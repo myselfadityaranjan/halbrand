@@ -89,6 +89,7 @@ events = to_observations("task-1/openhands", actions.shared)
 - `actions.tools` uses the harness's own tool names. `actions.shared` uses `read`, `search`, `edit`, `run`, `test` and `other`, so that harnesses can be compared.
 - A shell command that does several things counts as the first of `test`, `edit`, `run`, `search`, `read` that it does.
 - Importers keep the type and order of actions, and never text, code, paths or commands.
+- Published traces say which model ran, but you have not verified it. Label them `source = "self_declared"` and pass `allow_self_declared=True` to `write_labels`. `plan()` then warns about them.
 - A trace that does not say what the agent did is refused. The published OpenHands run for Claude Opus 4.5 is one: it records every action as `Action: unknown`.
 
 ### Trials that went wrong

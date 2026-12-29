@@ -219,6 +219,20 @@ def test_mini_swe_agent_traces() -> None:
     assert actions.shared == [(1, "read"), (2, "test")]
 
 
+def test_labels_nobody_verified_need_an_opt_in_and_a_warning(tmp_path: Path) -> None:
+    """Published traces say which model ran, but nobody here checked it."""
+    study = hb.Study.synthetic(tmp_path / "s.hb", preset="nine_agents")
+    assert not any("not verified" in w for w in study.plan()["warnings"])
+    published = [{**r, "source": "self_declared"} for r in study.bundle.read_labels()]
+    with pytest.raises(ValueError, match="SelfDeclared"):
+        study.bundle.write_labels(published)
+    with pytest.raises(ValueError, match="SelfDeclared"):
+        study.bundle.write_labels(published, allow_inferred=True)
+    study.bundle.write_labels(published, allow_self_declared=True)
+    warnings = study.plan()["warnings"]
+    assert f"{len(published)} labels are self_declared, not verified" in " ".join(warnings)
+
+
 def test_other_files_are_not_mistaken_for_traces() -> None:
     with pytest.raises(ValueError, match="not a mini-swe-agent trace"):
         mini_swe_agent({"astropy__astropy-1": {"model_patch": "x"}})
