@@ -1,0 +1,18 @@
+[package]
+name = "halbrand-gil"
+description = "Content-free behavioral signal utilities and deterministic feature extractors (counts, order, timing, pointer, scroll, typing) for Halbrand."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+halbrand-anor.workspace = true
+halbrand-ithil.workspace = true
+serde.workspace = true
+thiserror.workspace = true
