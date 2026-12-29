@@ -270,6 +270,8 @@ def why_unusable(assignment: dict[str, Any], view: dict[str, Any]) -> str | None
     """Why a trial can be neither named nor learned from, or None if it can."""
     if assignment["terminal_status"] != "completed":
         return str(assignment["terminal_status"])
+    if assignment["dropped_events"]:
+        return f"dropped_{assignment['dropped_events']}_events"
     if view["state"] != "issued" or view["exact_key"] is None:
         return str(view["reason"] or view["state"])
     return None

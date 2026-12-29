@@ -48,6 +48,7 @@ ASSIGNMENTS_SCHEMA = pa.schema(
         ("terminal_status", pa.string()),
         ("reason", pa.string()),
         ("participant_id", pa.string()),
+        ("dropped_events", pa.int64()),
     ]
 )
 
@@ -468,6 +469,7 @@ class RunBundle:
                 "terminal_status": r.get("terminal_status", "completed"),
                 "reason": r.get("reason"),
                 "participant_id": r.get("participant_id"),
+                "dropped_events": int(r.get("dropped_events") or 0),
             }
             for r in records
         ]
