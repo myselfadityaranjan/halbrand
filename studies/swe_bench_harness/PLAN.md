@@ -71,6 +71,11 @@ Short prefixes will collide between models, which makes strict targets impossibl
 - Tasks come from 12 repositories, and almost half from one of them. Tasks of one repository are related, but are treated as separate groups.
 - Test tasks are scored for many cells. That is acceptable for comparing the checks, but not for claiming that any one model works.
 
-## Changes after this commit
+## Changes after the first commit
 
-None.
+All of these were made on 2026-12-29 from pilot tasks only, before any comparison between agents.
+
+1. **One run cannot be read.** The published OpenHands run for Claude Opus 4.5 records every action as `Action: unknown`. All 66 of its pilot traces are refused by the importer. No comparison will run until this model is replaced or dropped, and that choice will be recorded here.
+2. **Own tool names are reported separately.** mini-swe-agent has a single tool, `bash`, so under the harness's own tool names all models look the same there. Those 96 cells are settled before the study starts. Rules 2 and 3 therefore use only the 96 cells in the shared vocabulary.
+3. **What counts as an action.** Submitting the answer is not an action. Nor is a mini-swe-agent reply without exactly one command, because the harness rejects it: all 95 pilot replies with several commands got a format error. In the shared vocabulary, `think` is left out but still uses up a step number.
+4. **The importer check passed** for the other seven runs. The largest share of `other` was 0.2%. The mapping is frozen as of commit `29c031d`.

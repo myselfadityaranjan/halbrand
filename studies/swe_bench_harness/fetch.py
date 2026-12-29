@@ -14,6 +14,7 @@ import sys
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from html import unescape
 from pathlib import Path
 
@@ -48,11 +49,11 @@ def list_objects(run: str) -> list[tuple[str, str]]:
         token = unescape(more[1])
 
 
-def fetch(root: Path, model: str, harness: str, key: str, md5: str) -> str:
+def fetch(folder: Path, key: str, md5: str) -> str:
     task = re.sub(r"(\.traj)?\.json$", "", key.rsplit("/", 1)[1])
     if not re.fullmatch(r"[\w.-]+", task) or not key.endswith(".json"):
         return "skipped"
-    path = root / harness / model / f"{task}.json"
+    path = folder / f"{task}.json"
     if path.exists() and hashlib.md5(path.read_bytes()).hexdigest() == md5:
         return "kept"
     with urllib.request.urlopen(f"{BUCKET}/{urllib.parse.quote(key)}", timeout=60) as r:
@@ -69,7 +70,8 @@ def main() -> None:
     for (model, harness), run in RUNS.items():
         objects = list_objects(run)
         with ThreadPoolExecutor(16) as pool:
-            done = list(pool.map(lambda o: fetch(root, model, harness, *o), objects))
+            get = partial(fetch, root / harness / model)
+            done = list(pool.map(get, *zip(*objects, strict=True)))
         counts = {state: done.count(state) for state in sorted(set(done))}
         print(f"{model} on {harness}: {counts}", flush=True)
 
