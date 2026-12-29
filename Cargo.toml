@@ -4,6 +4,8 @@ members = [
     "crates/halbrand-anor",
     "crates/halbrand-ithil",
     "crates/halbrand-gil",
+    "crates/halbrand-westfold",
+    "crates/halbrand-estel",
 ]
 
 [workspace.package]
