@@ -279,7 +279,8 @@ def compute_agent_scorecard(
     """Computes the full Blueprint pp. 30-31 denominator-preserving scorecard.
 
     Each row has `trial_id`, `block_id`, `true_label`, `runner`, `state`, `pred_label`,
-    and optional `raw_score`.
+    and optional `raw_score`. Uncertainty is measured across `group_id`, or across blocks if it is
+    not given.
     """
     outsiders = outsider_rows or []
     state_counts = Counter(r["state"] for r in known_rows)
@@ -325,8 +326,11 @@ def compute_agent_scorecard(
     )
     n_out_named = sum(1 for r in outsiders if r["state"] == "issued")
 
-    # Block-level bootstrap uncertainty over known accuracy
-    block_clusters = [
+    # Trials in one group are related, so the group is the unit of evidence.
+    by_group: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in known_rows:
+        by_group[r.get("group_id", r["block_id"])].append(r)
+    clusters = [
         (
             float(
                 sum(
@@ -337,18 +341,19 @@ def compute_agent_scorecard(
             ),
             float(len(rows)),
         )
-        for _, rows in sorted(by_block.items())
+        for _, rows in sorted(by_group.items())
     ]
     bootstrap_accuracy = (
-        grouped_bootstrap_ci(block_clusters, n_resamples=500, alpha=0.05, seed=seed)
-        if len(block_clusters) >= 2
+        grouped_bootstrap_ci(clusters, n_resamples=500, alpha=0.05, seed=seed)
+        if len(clusters) >= 2
         else None
     )
 
-    # A block without a single answer says nothing about how often answers are wrong.
+    # A group without a single answer says nothing about how often answers are wrong.
     answered_blocks = len({r["block_id"] for r in issued_rows})
+    answered_groups = len({r.get("group_id", r["block_id"]) for r in issued_rows})
     zero_err_bound = (
-        zero_error_upper_bound(answered_blocks, 0.05) if n_wrong == 0 and answered_blocks else None
+        zero_error_upper_bound(answered_groups, 0.05) if n_wrong == 0 and answered_groups else None
     )
 
     # Proper Brier calibration on issued rows with valid probability scores
@@ -397,9 +402,11 @@ def compute_agent_scorecard(
         },
         "paired_sensitivity": paired_factor_switches(known_rows),
         "uncertainty": {
-            "independent_blocks": len(by_block),
+            "blocks": len(by_block),
             "blocks_with_answers": answered_blocks,
-            "bootstrap_block_accuracy": bootstrap_accuracy,
+            "independent_groups": len(by_group),
+            "groups_with_answers": answered_groups,
+            "bootstrap_group_accuracy": bootstrap_accuracy,
             "zero_error_95_upper_limit": zero_err_bound,
         },
         "calibration": calibration,

@@ -10,6 +10,7 @@ pub const DEFAULT_SEED: u64 = 111;
 
 /// Pre-training feasibility audit parameters (Blueprint p. 13).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AuditConfig {
     #[serde(default = "default_min_complete_blocks")]
     pub min_complete_blocks: usize,
@@ -114,6 +115,7 @@ impl ExtractConfig {
 
 /// Optional parameters for Protocol B (`enrolled_continuity`) studies.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ContinuityConfig {
     #[serde(default = "default_min_samples")]
     pub min_samples: usize,
@@ -147,6 +149,7 @@ impl Default for ContinuityConfig {
 
 /// Data minimization and retention guardrails (Blueprint p. 33).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PrivacyConfig {
     #[serde(default = "default_retention_days")]
     pub retention_days: u32,
@@ -176,14 +179,17 @@ impl Default for PrivacyConfig {
 
 /// Parsed `study.toml` v1 specification (Blueprint p. 13).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StudyConfig {
     pub version: u32,
     pub recipe: RecipeKind,
     pub claim: ClaimLevel,
     #[serde(default)]
     pub candidates: Vec<String>,
+    /// Context fields that every candidate should be seen under. The plan checks them.
     #[serde(default)]
     pub vary: Vec<String>,
+    /// Context fields that define a group of related trials. Defaults to the task lineage.
     #[serde(default)]
     pub group_by: Vec<String>,
     pub views: Vec<String>,
@@ -280,10 +286,24 @@ impl StudyConfig {
                 detail: format!("primary cutoff {primary_cutoff} is not listed in cutoffs_ms"),
             });
         }
-        if self.recipe == RecipeKind::EnrolledContinuity && self.claim != ClaimLevel::EnrolledContinuity {
+        let enrolled = self.recipe == RecipeKind::EnrolledContinuity;
+        if enrolled != (self.claim == ClaimLevel::EnrolledContinuity) {
             return Err(AnorError::MalformedStudy {
-                detail: "enrolled_continuity recipe must declare claim = 'enrolled_continuity'".to_string(),
+                detail: "recipe = 'enrolled_continuity' and claim = 'enrolled_continuity' go together".to_string(),
             });
+        }
+        if self.continuity.is_some() && !enrolled {
+            return Err(AnorError::MalformedStudy {
+                detail: "[continuity] applies only to recipe = 'enrolled_continuity'".to_string(),
+            });
+        }
+        for (name, fields) in [("vary", &self.vary), ("group_by", &self.group_by)] {
+            let mut seen = HashSet::new();
+            if let Some(repeated) = fields.iter().find(|f| !seen.insert(f.as_str())) {
+                return Err(AnorError::MalformedStudy {
+                    detail: format!("{name} lists '{repeated}' twice"),
+                });
+            }
         }
         if let Some(ref c) = self.continuity {
             if !(0.0..=1.0).contains(&c.dev_false_match_limit) {
@@ -291,6 +311,11 @@ impl StudyConfig {
                     detail: "continuity.dev_false_match_limit must be in [0.0, 1.0]".to_string(),
                 });
             }
+        }
+        if self.privacy.allow_network_features {
+            return Err(AnorError::MalformedStudy {
+                detail: "privacy.allow_network_features cannot be enabled: no view reads network features".to_string(),
+            });
         }
         if !self.privacy.forbid_raw_content {
             return Err(AnorError::MalformedStudy {

@@ -41,14 +41,14 @@ The data stays on disk until you add `--delete`, which permanently removes the w
 
 ## Example `study.toml` v1
 
-`vary` and `group_by` are accepted but have no effect yet.
+Every setting below changes what Halbrand does. Unknown or misspelled settings are errors.
 
 ```toml
 version = 1
 recipe = "agent"
 claim = "model_family"
 candidates = ["agent-01", "agent-02", "agent-03"]
-vary = ["runner", "task_family", "action_limit"]
+vary = ["runner", "application_family", "action_limit"]
 group_by = ["application_family", "task_lineage"]
 views = ["counts_v1", "counts_bit_v1", "path_v1", "order_v1"]
 cutoffs_ms = [450, 800]
@@ -69,6 +69,16 @@ vocabulary = ["read", "open", "point", "scroll", "wait"]
 [gate]
 max_outsider_naming_rate = 0.10
 ```
+
+### Design settings
+
+- **`claim`** is stated on every prediction and report. `runner` is not supported yet, and `enrolled_continuity` studies cannot run through `Study`.
+- **`vary`** lists what you changed on purpose. `plan()` checks that every agent ran under every value, and warns if a factor was never recorded, never changed, or moved together with the agent.
+- **`group_by`** defines related trials, `task_lineage` by default. Trials that agree on every listed field stay in one split, and uncertainty is measured across groups. Splits that you supply are checked against it too.
+- **`seed` and `group_by`** cannot change once `plan()` has made the splits. Make a new study instead.
+- **`[privacy] retention_days`** (90 by default) makes `plan()` warn once the study is older than that. Halbrand never deletes a study by itself.
+
+Both `vary` and `group_by` can use any context field. Records passed to `write_context` may carry fields of your own, such as `action_limit`, as short text, numbers or true/false. Other tables reject fields they do not know.
 
 With `outside_candidate_test = true` (the default), a model may name agents only after calibration on outsiders. `max_outsider_naming_rate` is the largest share of calibration outsiders that may be given a known name.
 
