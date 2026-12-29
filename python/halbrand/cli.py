@@ -1,0 +1,129 @@
+"""Command-line interface for Halbrand (`halbrand plan|audit|fit|test|compare|demo`)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from halbrand.study import Study, compare_runs
+
+
+def _emit(payload: dict, *, as_json: bool, title: str) -> None:
+    if as_json:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    else:
+        print(f"HALBRAND / {title}")
+        print(json.dumps(payload, indent=2, sort_keys=True))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="halbrand",
+        description="Behavioral agent fingerprinting and biometric continuity framework.",
+    )
+    sub = p.add_subparsers(dest="command", required=True)
+
+    p_plan = sub.add_parser("plan", help="Audit crossed coverage and build lineage splits.")
+    p_plan.add_argument("target", type=Path, help="Path to study.toml or existing .hb directory.")
+    p_plan.add_argument("--out", type=Path, default=None, help="Output .hb directory for TOML.")
+    p_plan.add_argument("--json", action="store_true")
+
+    p_audit = sub.add_parser("audit", help="Run pre-training exact feasibility audit.")
+    p_audit.add_argument("bundle", type=Path, help="Path to .hb run directory.")
+    p_audit.add_argument("--target", type=int, default=None)
+    p_audit.add_argument("--budget", type=int, default=None)
+    p_audit.add_argument("--json", action="store_true")
+
+    p_fit = sub.add_parser("fit", help="Fit frozen baseline and challenger models inside hollin.")
+    p_fit.add_argument("bundle", type=Path, help="Path to .hb run directory.")
+    p_fit.add_argument(
+        "--model",
+        default="logistic",
+        choices=("majority", "single_feature", "cell_purity", "logistic", "white_tree"),
+    )
+    p_fit.add_argument("--challenger", default="white_tree")
+    p_fit.add_argument("--allow-negative-control", action="store_true")
+    p_fit.add_argument("--json", action="store_true")
+
+    p_test = sub.add_parser("test", help="Evaluate frozen model(s) on the sealed test split.")
+    p_test.add_argument("bundle", type=Path, help="Path to .hb run directory.")
+    p_test.add_argument("--model", default=None)
+    p_test.add_argument("--json", action="store_true")
+
+    p_cmp = sub.add_parser("compare", help="Compare two evaluated .hb runs on common attempts.")
+    p_cmp.add_argument("run_a", type=Path)
+    p_cmp.add_argument("run_b", type=Path)
+    p_cmp.add_argument("--json", action="store_true")
+
+    p_demo = sub.add_parser("demo", help="Generate and run a complete synthetic study.")
+    p_demo.add_argument("--preset", choices=("companion", "nine_agents"), default="companion")
+    p_demo.add_argument("--out", type=Path, default=Path("demo.hb"))
+    p_demo.add_argument("--json", action="store_true")
+
+    return p
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    ns = parser.parse_args(argv)
+    try:
+        if ns.command == "plan":
+            if ns.target.is_file():
+                out_dir = ns.out or ns.target.with_suffix(".hb")
+                study = Study.from_toml(ns.target, out_dir)
+                report = {"status": "initialized", "bundle": str(out_dir)}
+            else:
+                study = Study(ns.target)
+                report = study.plan()
+            _emit(report, as_json=ns.json, title="PLAN")
+            return 3 if report.get("status") in ("collect", "confounded_no_overlap") else 0
+
+        if ns.command == "audit":
+            study = Study(ns.bundle)
+            report = study.audit(target=ns.target, budget=ns.budget)
+            _emit(report, as_json=ns.json, title="AUDIT")
+            return 0
+
+        if ns.command == "fit":
+            study = Study(ns.bundle)
+            report = study.train(
+                estimator=ns.model,
+                challenger=ns.challenger if ns.challenger != "none" else None,
+                allow_negative_control=ns.allow_negative_control,
+            )
+            _emit(report, as_json=ns.json, title="FIT")
+            return 0
+
+        if ns.command == "test":
+            study = Study(ns.bundle)
+            report = study.evaluate(model_name=ns.model)
+            _emit(report, as_json=ns.json, title="TEST")
+            return 0
+
+        if ns.command == "compare":
+            report = compare_runs(ns.run_a, ns.run_b)
+            _emit(report, as_json=ns.json, title="COMPARE")
+            return 0
+
+        if ns.command == "demo":
+            study = Study.synthetic(ns.out, preset=ns.preset)
+            study.plan()
+            study.audit()
+            study.train()
+            study.evaluate()
+            if ns.json:
+                print(json.dumps(study.report(as_markdown=False), indent=2, sort_keys=True))
+            else:
+                print(study.report(as_markdown=True))
+            return 0
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"halbrand error: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
