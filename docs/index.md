@@ -2,6 +2,9 @@
 
 **Halbrand** is an open-source framework for behavioral agent fingerprinting and biometric continuity research. Its primary responsibility is to test whether an attribution or verification claim is mathematically achievable on your recorded evidence *before* fitting a model.
 
+!!! warning "Alpha software"
+    Halbrand has only been run on synthetic data, and v0.1.0 has [known bugs](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md) that can make an audit recommendation wrong.
+
 ## Why Halbrand Exists
 
 Behavioral attribution studies frequently fail for structural reasons that headline accuracy conceals:
@@ -17,11 +20,11 @@ Behavioral attribution studies frequently fail for structural reasons that headl
 ```python
 import halbrand as hb
 
-study = hb.Study("agents.hb")
+study = hb.Study.synthetic("agents.hb", preset="nine_agents")
 study.audit()
 study.train()
 study.evaluate()
-study.report()
+print(study.report(as_markdown=True))
 ```
 
 Underneath Python, a compiled Rust core (`PyO3` + `Rayon`) handles schema validation, two-clock deterministic replay, content-free feature extraction, crossed-factor planning, and exact Minimum *p*-Union feasibility optimization. The same Rust replay and extraction crates compile to WebAssembly for `@halbrand/browser`.
@@ -32,5 +35,5 @@ Underneath Python, a compiled Rust core (`PyO3` + `Rayon`) handles schema valida
 | --- | --- | --- |
 | Core Engine | Rust (`anor`, `ithil`, `gil`, `westfold`, `estel`) | Data contracts, two-clock replay, feature extraction, lineage splits, exact feasibility optimization, uncertainty bounds |
 | Python Host | Python + PyO3 (`halbrand._core`, `hollin`, `niniel`, `storage`) | `.hb` Parquet bundles, isolated model training, open-set calibration, Protocol B continuity, CLI |
-| Browser Host | TypeScript + WebAssembly (`halbrand-wasm`, `@halbrand/browser`) | Content-free browser event collection and bit-identical feature extraction |
+| Browser Host | TypeScript + WebAssembly (`halbrand-wasm`, `@halbrand/browser`) | Content-free browser event collection and feature extraction from the same Rust code (experimental) |
 | Benchmarks | Rust Criterion (`silvertine`) | Replay, extraction, and Minimum *p*-Union throughput profiling |

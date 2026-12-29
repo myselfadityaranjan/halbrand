@@ -1,5 +1,8 @@
 # Pre-Training Feasibility Audit (`estel`)
 
+!!! warning "Known problems in v0.1.0"
+    The method below is exact for the table it is given. In v0.1.0 `Study.audit()` can build that table incorrectly: it drops trials with missing evidence, and its keys do not always match the model input. See [known issues](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md).
+
 Before fitting any classifier, Halbrand evaluates whether a deterministic rule seeing *only* the declared observation view at `cutoff_ms` can satisfy your accuracy and outsider-error requirements on the development table.
 
 ## Equivalent-Point Ceiling (CORELS Bound)

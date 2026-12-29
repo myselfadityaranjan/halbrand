@@ -10,32 +10,43 @@ Halbrand tests whether a behavioral identity or continuity claim is mathematical
 
 ---
 
-## Five-Line Quickstart
+> [!WARNING]
+> **Halbrand is alpha software and has only been run on synthetic data.** v0.1.0 has known bugs that can make an audit recommendation wrong. Read [KNOWN_ISSUES.md](KNOWN_ISSUES.md) before relying on any result.
+
+## Quickstart
+
+Halbrand is not on PyPI yet. Install it from source with Python 3.11+ and a [Rust toolchain](https://rustup.rs):
 
 ```sh
-pip install halbrand
+git clone https://github.com/myselfadityaranjan/halbrand.git
+cd halbrand
+python3 -m venv .venv && source .venv/bin/activate
+pip install .
 ```
+
+Run a complete synthetic study in Python:
 
 ```python
 import halbrand as hb
 
-study = hb.Study("agents.hb")
+study = hb.Study.synthetic("agents.hb", preset="nine_agents")
 study.audit()
 study.train()
 study.evaluate()
-study.report()
+print(study.report(as_markdown=True))
 ```
 
-Or run a complete synthetic study directly from the command line:
+Or from the command line:
 
 ```sh
-halbrand demo --preset nine_agents --out agents.hb
-halbrand plan study.toml --out run-01.hb
-halbrand audit run-01.hb
-halbrand fit run-01.hb --model logistic --challenger white_tree
-halbrand test run-01.hb
-halbrand compare run-01.hb run-02.hb
+halbrand demo --preset nine_agents --out demo.hb
+halbrand plan demo.hb
+halbrand audit demo.hb
+halbrand fit demo.hb --model logistic --challenger white_tree
+halbrand test demo.hb
 ```
+
+There is no import command for your own recordings yet. `halbrand plan study.toml --out run-01.hb` creates an empty bundle that you fill through `halbrand.RunBundle`.
 
 Underneath those commands, a compiled Rust core (`PyO3` + `Rayon`) executes deterministic two-clock replay, content-free feature extraction, lineage-aware experimental design checks, and exact Minimum *p*-Union feasibility optimization—while the researcher never needs to write Rust.
 
@@ -49,8 +60,8 @@ Underneath those commands, a compiled Rust core (`PyO3` + `Rayon`) executes dete
 4. **Content-Free Behavioral Views (`gil`)**: Extracts `counts_v1`, `counts_bit_v1`, `order_v1`/`path_v1`, `timing_v1`, `pointer_v1`, `scroll_v1`, and `typing_v1` with explicit physical units, validity masks, and `summary_only` chronology guards.
 5. **Two Isolated Research Recipes (`hollin`)**:
    - **Protocol A (Open-Set Agent Attribution)**: Majority, single-feature, context-shortcut diagnostic, cell-purity, logistic regression, and `white_tree` decision-tree challenger with calibration-set open-set abstention and full denominator scorecards.
-   - **Protocol B (1-to-1 Enrolled Continuity)**: Disjoint-person development scale floors, temporal enrollment templates, robust scaled Manhattan distance, lookup-vs.-monotone-threshold gap diagnostics, and device-shift evaluation.
-6. **Browser-to-Server Parity (`halbrand-wasm` + `@halbrand/browser`)**: Compiles the identical Rust `anor` + `ithil` + `gil` crates to WebAssembly, verified bit-for-bit against the Python/Rust PyO3 host on the `west_gate` fixture suite.
+   - **Protocol B (1-to-1 Enrolled Continuity, experimental)**: Library functions only, not available from `hb.Study` or the CLI. Disjoint-person development scale floors, temporal enrollment templates, robust scaled Manhattan distance, lookup-vs.-monotone-threshold gap diagnostics, and device-shift evaluation.
+6. **Browser-to-Server Parity (`halbrand-wasm` + `@halbrand/browser`, experimental and unpublished)**: Compiles the identical Rust `anor` + `ithil` + `gil` crates to WebAssembly, checked for identical output against the Python/Rust PyO3 host on one shared fixture (`west_gate`).
 
 ---
 
@@ -112,8 +123,8 @@ flowchart TD
 | `crates/halbrand-wasm` | `wasm-bindgen` WebAssembly target compiling `anor`, `ithil`, and `gil` |
 | `crates/halbrand-silvertine` | Criterion performance benchmark suite |
 | `python/halbrand` | Public `hb.Study` API, `halbrand` CLI, `.hb` Parquet storage, `hollin` recipes, and `niniel` cohorts |
-| `packages/halbrand-browser` | `@halbrand/browser` TypeScript SDK and allowlist-only browser collector |
-| `tests/` | Companion-lab parity tests, all 12 fault-injection conformance tests, `west_gate` cross-host parity, and E2E CLI/SDK tests |
+| `packages/halbrand-browser` | `@halbrand/browser` TypeScript SDK and allowlist-only browser collector (experimental) |
+| `tests/` | Companion-lab parity tests, 12 fault-injection tests ([what each one exercises](docs/conformance.md)), `west_gate` cross-host parity, and E2E CLI/SDK tests |
 | `docs/` | MkDocs Material specification guides and annotated 34-source `PRIOR_ART.md` |
 
 ---
@@ -126,8 +137,8 @@ Measured via `cargo bench -p halbrand-silvertine --bench silvertine_bench` on Ap
 | --- | --- | ---: | ---: |
 | `ithil_replay_10k_events` | Two-clock filter, dedup, gap split (10,000 events) | 3.04 ms | 3.29 Melem/s |
 | `gil_extract_order_v1_10k_events` | Segment-bounded transition extraction (10,000 events) | 378.8 µs | 26.40 Melem/s |
-| `estel::exact_enumeration_width_12` | Exact Minimum *p*-Union curve (width 12) | 4.75 µs | — |
-| `estel::exact_branch_and_bound_width_18` | Exact Branch-and-Bound Minimum *p*-Union (width 18) | 7.52 µs | — |
+
+The solver figures published with v0.1.0 were removed because their input left the solver nothing to do.
 
 ---
 
@@ -138,16 +149,16 @@ git clone https://github.com/myselfadityaranjan/halbrand.git
 cd halbrand
 
 # 1. Build & test the Rust core workspace
-cargo test --workspace --exclude halbrand-py
+cargo test --workspace --exclude halbrand-py --locked
 
-# 2. Build the native Python extension and run the 24-test Python & conformance suite
+# 2. Build the native Python extension and run the Python tests (needs step 3 for WASM parity)
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev,docs]"
 maturin develop
 pytest -v
 
 # 3. Build WebAssembly + TypeScript browser SDK and run west_gate parity tests
-(cd packages/halbrand-browser && npm install && npm run build && npm test)
+(cd packages/halbrand-browser && npm ci && npm run build && npm test)
 ```
 
 ---
@@ -163,4 +174,4 @@ pytest -v
 
 ## License
 
-Licensed under the [Apache License, Version 2.0](LICENSE).
+Copyright 2026 Aditya Ranjan. Licensed under the [Apache License, Version 2.0](LICENSE).

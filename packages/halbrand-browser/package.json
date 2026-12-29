@@ -1,7 +1,7 @@
 {
   "name": "@halbrand/browser",
   "version": "0.1.0",
-  "description": "TypeScript + WebAssembly browser behavioral feature extractor for Halbrand with bit-for-bit Rust/Python parity.",
+  "description": "Experimental TypeScript + WebAssembly browser behavioral feature extractor for Halbrand.",
   "license": "Apache-2.0",
   "type": "module",
   "main": "./dist/index.js",

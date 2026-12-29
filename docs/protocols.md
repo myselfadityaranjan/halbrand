@@ -19,6 +19,9 @@ Halbrand enforces separate data contracts, estimators, calibration procedures, a
 
 ## Protocol B: 1-to-1 Enrolled Continuity
 
+!!! warning "Experimental"
+    Protocol B is a set of library functions tested on synthetic profiles. It is not available from `hb.Study` or the CLI, and it has never been run on data from real people.
+
 1. **Disjoint-Person Separation**: Population scale floors are fitted only on development participants; never search across unrelated enrolled people.
 2. **Temporal Direction**: Enrollment templates (`EnrolledReference`) are constructed strictly from earlier sessions; later sessions serve as probes.
 3. **Robust Scaled Distance (`RobustContinuityComparator`)**: Computes weighted scaled Manhattan distance across valid overlapping features, emitting `unsupported` on incompatible input modes/units and `insufficient` when sample counts or feature overlap fall below thresholds.

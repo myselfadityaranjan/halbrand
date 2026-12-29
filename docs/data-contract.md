@@ -18,7 +18,12 @@ run-01.hb/
 └── report/                 # plan.json, audit.json, fit.json, evaluation.json
 ```
 
+!!! warning "Only open bundles you created"
+    `model/` holds Python pickle files, which can run code when a bundle is evaluated. Checksums in `manifest.json` are recorded but not yet verified.
+
 ## Example `study.toml` v1
+
+v0.1.0 accepts `vary`, `group_by`, `outside_candidate_test` and `max_known_errors` but does not act on them.
 
 ```toml
 version = 1
@@ -42,8 +47,11 @@ solver_width_cap = 16
 
 ## Browser Host (`@halbrand/browser`)
 
+!!! warning "Experimental and unpublished"
+    This package is not on npm. Build it from the repository to try it.
+
 `crates/halbrand-wasm` compiles `halbrand-anor`, `halbrand-ithil`, and `halbrand-gil` directly to WebAssembly via `wasm-bindgen`. `@halbrand/browser` wraps these bindings in a TypeScript SDK alongside `BrowserSessionCollector`:
 
 - Allowlists relative pointer deltas (`dx`, `dy`), scroll deltas, approved action tokens, and privacy boundaries.
 - Never collects typed text, key codes, clipboard contents, form values, screenshots, or full URLs.
-- Verified bit-for-bit against the Python/Rust PyO3 host on the `west_gate` fixture suite across `counts_v1`, `counts_bit_v1`, `order_v1`, and `timing_v1`.
+- Checked for identical output against the Python/Rust PyO3 host on the `west_gate` fixture suite across `counts_v1`, `counts_bit_v1`, `order_v1`, and `timing_v1`.
