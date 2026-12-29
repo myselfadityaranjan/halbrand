@@ -1,0 +1,207 @@
+"""Typed Python bridge over the compiled Rust `halbrand._core` PyO3 extension."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from halbrand import _core
+
+
+def core_version() -> str:
+    return str(_core.core_version())
+
+
+def sha256_hex(data: bytes) -> str:
+    return str(_core.sha256_hex_bytes(data))
+
+
+def parse_study_toml(src: str) -> dict[str, Any]:
+    return json.loads(_core.parse_study_toml_json(src))
+
+
+def validate_assignments(records: list[dict[str, Any]]) -> bool:
+    return bool(_core.validate_assignments_json(json.dumps(records)))
+
+
+def validate_labels(labels: list[dict[str, Any]], *, allow_inferred: bool = False) -> bool:
+    return bool(_core.validate_labels_json(json.dumps(labels), allow_inferred))
+
+
+def verify_bundle_compatibility(
+    expected: dict[str, Any], actual: dict[str, Any]
+) -> bool:
+    return bool(
+        _core.verify_bundle_compatibility_json(json.dumps(expected), json.dumps(actual))
+    )
+
+
+def descriptor_for_view(
+    view: str, options: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    opts_json = json.dumps(options) if options is not None else None
+    return json.loads(_core.descriptor_for_view_json(view, opts_json))
+
+
+def replay_and_extract_batch(
+    trials: list[dict[str, Any]],
+    cutoff_ms: int,
+    view: str,
+    *,
+    options: dict[str, Any] | None = None,
+    source_granularity: str = "event_stream",
+    quarantine_policy: str = "quarantine",
+    require_zero_origin: bool = True,
+) -> list[dict[str, Any]]:
+    opts_json = json.dumps(options) if options is not None else None
+    raw = _core.replay_and_extract_batch_json(
+        json.dumps(trials),
+        int(cutoff_ms),
+        view,
+        opts_json,
+        source_granularity,
+        quarantine_policy,
+        require_zero_origin,
+    )
+    return json.loads(raw)
+
+
+def replay_bounded_queue(
+    trial_id: str,
+    observations: list[dict[str, Any]],
+    capacity: int,
+    cutoff_ms: int,
+) -> dict[str, Any]:
+    raw = _core.replay_bounded_queue_json(
+        trial_id, json.dumps(observations), int(capacity), int(cutoff_ms)
+    )
+    return json.loads(raw)
+
+
+def analyze_coverage(
+    observed: list[dict[str, Any]],
+    candidates: list[str],
+    runners: list[str],
+    conditions: list[str] | None = None,
+    *,
+    unit_cost: float = 1.0,
+) -> dict[str, Any]:
+    conds = conditions if conditions is not None else ["default"]
+    raw = _core.analyze_coverage_json(
+        json.dumps(observed), list(candidates), list(runners), list(conds), float(unit_cost)
+    )
+    return json.loads(raw)
+
+
+def assign_grouped_splits(
+    trials: list[tuple[str, str]],
+    *,
+    fit: float = 16.0 / 30.0,
+    selection: float = 4.0 / 30.0,
+    calibration: float = 4.0 / 30.0,
+    test: float = 6.0 / 30.0,
+    seed: int = 111,
+) -> list[dict[str, Any]]:
+    raw = _core.assign_grouped_splits_json(
+        trials, float(fit), float(selection), float(calibration), float(test), int(seed)
+    )
+    return json.loads(raw)
+
+
+def verify_disjoint_splits(rows: list[dict[str, Any]]) -> bool:
+    return bool(_core.verify_disjoint_splits_json(json.dumps(rows)))
+
+
+def compute_frontier(
+    groups: dict[str, list[tuple[str, str]]],
+    outsiders: dict[str, str],
+    *,
+    enum_width_limit: int = 16,
+    allow_branch_and_bound: bool = True,
+    bnb_width_limit: int = 64,
+    bnb_node_budget: int = 500_000,
+) -> dict[str, Any]:
+    raw = _core.compute_frontier_json(
+        json.dumps(groups),
+        json.dumps(outsiders),
+        int(enum_width_limit),
+        bool(allow_branch_and_bound),
+        int(bnb_width_limit),
+        int(bnb_node_budget),
+    )
+    return json.loads(raw)
+
+
+def zero_budget_intersection(
+    groups: dict[str, list[tuple[str, str]]],
+    outsiders: dict[str, str],
+) -> dict[str, Any]:
+    raw = _core.zero_budget_intersection_json(json.dumps(groups), json.dumps(outsiders))
+    return json.loads(raw)
+
+
+def empirical_ceiling(rows: list[tuple[str, str]]) -> dict[str, Any]:
+    return json.loads(_core.empirical_ceiling_json(rows))
+
+
+def profile_threshold_gap(
+    genuine: dict[str, list[int]],
+    nonmates: dict[str, int],
+    *,
+    assigned_pairs: int,
+    assigned_nonmates: int,
+    targets: list[int],
+) -> dict[str, Any]:
+    raw = _core.profile_threshold_gap_json(
+        json.dumps(genuine),
+        json.dumps(nonmates),
+        int(assigned_pairs),
+        int(assigned_nonmates),
+        [int(t) for t in targets],
+    )
+    return json.loads(raw)
+
+
+def zero_error_upper_bound(n: int, alpha: float = 0.05) -> float:
+    return float(_core.zero_error_upper_bound_py(int(n), float(alpha)))
+
+
+def clopper_pearson_ci(k: int, n: int, alpha: float = 0.05) -> dict[str, Any]:
+    return json.loads(_core.clopper_pearson_ci_json(int(k), int(n), float(alpha)))
+
+
+def grouped_bootstrap_ci(
+    clusters: list[tuple[float, float]],
+    *,
+    n_resamples: int = 1000,
+    alpha: float = 0.05,
+    seed: int = 111,
+) -> dict[str, Any]:
+    return json.loads(
+        _core.grouped_bootstrap_ci_json(
+            [(float(a), float(b)) for a, b in clusters],
+            int(n_resamples),
+            float(alpha),
+            int(seed),
+        )
+    )
+
+
+def brier_calibration(
+    probs: list[float], outcomes: list[bool], *, num_bins: int = 10
+) -> dict[str, Any]:
+    return json.loads(
+        _core.brier_calibration_json(
+            [float(p) for p in probs], [bool(y) for y in outcomes], int(num_bins)
+        )
+    )
+
+
+def apply_withdrawal(
+    ledger: dict[str, Any], record_id: str, reason: str
+) -> dict[str, Any]:
+    return json.loads(_core.apply_withdrawal_json(json.dumps(ledger), record_id, reason))
+
+
+def ensure_record_permitted(ledger: dict[str, Any], record_id: str) -> bool:
+    return bool(_core.ensure_record_permitted_json(json.dumps(ledger), record_id))
