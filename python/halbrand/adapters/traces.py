@@ -35,14 +35,12 @@ class Actions:
 
 
 def openhands(trace: Any) -> Actions:
-    """Reads the message list of one OpenHands trajectory."""
+    """Reads one OpenHands trajectory, either its message list or its raw event log."""
     if not isinstance(trace, list):
-        raise ValueError("not an OpenHands trace: expected a list of messages")
+        raise ValueError("not an OpenHands trace: expected a list of messages or events")
     actions = Actions()
-    for message in trace:
-        if message.get("role") != "assistant":
-            continue
-        for call in message.get("tool_calls") or []:
+    for entry in trace:
+        for call in _openhands_calls(entry):
             name = call["function"]["name"]
             if name != "finish":
                 actions._add(name, _openhands_action(name, _arguments(call)))
@@ -81,6 +79,22 @@ def to_observations(trial_id: str, actions: list[tuple[int, str]]) -> list[dict[
             "clock_domain": "step_order",
         }
         for seq, (step, name) in enumerate(actions)
+    ]
+
+
+def _openhands_calls(entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """The tool calls made in one message, or the one behind one event of the raw log."""
+    if entry.get("role") == "assistant":
+        return entry.get("tool_calls") or []
+    made = entry.get("tool_call_metadata")
+    if "action" not in entry or not made:
+        return []
+    # A reply can make several calls, and each of them has its own event.
+    return [
+        call
+        for choice in made["model_response"]["choices"]
+        for call in choice["message"].get("tool_calls") or []
+        if call["id"] == made["tool_call_id"]
     ]
 
 
