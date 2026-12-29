@@ -1,0 +1,226 @@
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{AnorError, AnorResult};
+use crate::schema::{ClaimLevel, RecipeKind};
+
+/// Default demonstration random seed across Halbrand synthetic studies.
+pub const DEFAULT_SEED: u64 = 111;
+
+/// Pre-training feasibility audit parameters (Blueprint p. 13).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditConfig {
+    #[serde(default = "default_min_complete_blocks")]
+    pub min_complete_blocks: usize,
+    #[serde(default)]
+    pub max_known_errors: usize,
+    #[serde(default)]
+    pub max_outside_names: usize,
+    #[serde(default = "default_solver_width_cap")]
+    pub solver_width_cap: usize,
+}
+
+fn default_min_complete_blocks() -> usize {
+    1
+}
+
+fn default_solver_width_cap() -> usize {
+    16
+}
+
+impl Default for AuditConfig {
+    fn default() -> Self {
+        Self {
+            min_complete_blocks: default_min_complete_blocks(),
+            max_known_errors: 0,
+            max_outside_names: 0,
+            solver_width_cap: default_solver_width_cap(),
+        }
+    }
+}
+
+/// Optional parameters for Protocol B (`enrolled_continuity`) studies.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContinuityConfig {
+    #[serde(default = "default_min_samples")]
+    pub min_samples: usize,
+    #[serde(default = "default_min_overlap")]
+    pub min_feature_overlap: usize,
+    #[serde(default = "default_dev_fmr_limit")]
+    pub dev_false_match_limit: f64,
+}
+
+fn default_min_samples() -> usize {
+    3
+}
+
+fn default_min_overlap() -> usize {
+    1
+}
+
+fn default_dev_fmr_limit() -> f64 {
+    0.05
+}
+
+impl Default for ContinuityConfig {
+    fn default() -> Self {
+        Self {
+            min_samples: default_min_samples(),
+            min_feature_overlap: default_min_overlap(),
+            dev_false_match_limit: default_dev_fmr_limit(),
+        }
+    }
+}
+
+/// Data minimization and retention guardrails (Blueprint p. 33).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrivacyConfig {
+    #[serde(default = "default_retention_days")]
+    pub retention_days: u32,
+    #[serde(default)]
+    pub allow_network_features: bool,
+    #[serde(default = "default_true")]
+    pub forbid_raw_content: bool,
+}
+
+fn default_retention_days() -> u32 {
+    90
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for PrivacyConfig {
+    fn default() -> Self {
+        Self {
+            retention_days: default_retention_days(),
+            allow_network_features: false,
+            forbid_raw_content: true,
+        }
+    }
+}
+
+/// Parsed `study.toml` v1 specification (Blueprint p. 13).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StudyConfig {
+    pub version: u32,
+    pub recipe: RecipeKind,
+    pub claim: ClaimLevel,
+    #[serde(default)]
+    pub candidates: Vec<String>,
+    #[serde(default)]
+    pub vary: Vec<String>,
+    #[serde(default)]
+    pub group_by: Vec<String>,
+    pub views: Vec<String>,
+    pub cutoffs_ms: Vec<i64>,
+    pub primary: String,
+    #[serde(default = "default_true")]
+    pub outside_candidate_test: bool,
+    #[serde(default = "default_seed")]
+    pub seed: u64,
+    #[serde(default)]
+    pub audit: AuditConfig,
+    #[serde(default)]
+    pub continuity: Option<ContinuityConfig>,
+    #[serde(default)]
+    pub privacy: PrivacyConfig,
+}
+
+fn default_seed() -> u64 {
+    DEFAULT_SEED
+}
+
+impl StudyConfig {
+    /// Parses `primary` into `(view_name, cutoff_ms)`.
+    pub fn primary_target(&self) -> AnorResult<(&str, i64)> {
+        let Some((view, ms_str)) = self.primary.split_once('@') else {
+            return Err(AnorError::MalformedStudy {
+                detail: format!("primary target '{}' must have format '<view>@<cutoff_ms>'", self.primary),
+            });
+        };
+        let cutoff: i64 = ms_str.parse().map_err(|_| AnorError::MalformedStudy {
+            detail: format!("invalid cutoff integer in primary target '{}'", self.primary),
+        })?;
+        Ok((view, cutoff))
+    }
+
+    /// Runs semantic invariant checks on the parsed `study.toml`.
+    pub fn validate(&self) -> AnorResult<()> {
+        if self.version != 1 {
+            return Err(AnorError::UnsupportedStudyVersion { found: self.version });
+        }
+        if self.recipe == RecipeKind::Agent && self.candidates.len() < 2 {
+            return Err(AnorError::MalformedStudy {
+                detail: "agent recipe requires at least two declared candidates".to_string(),
+            });
+        }
+        let unique_candidates: HashSet<&str> = self.candidates.iter().map(String::as_str).collect();
+        if unique_candidates.len() != self.candidates.len() {
+            return Err(AnorError::MalformedStudy {
+                detail: "candidates list contains duplicate entries".to_string(),
+            });
+        }
+        if self.views.is_empty() {
+            return Err(AnorError::MalformedStudy {
+                detail: "at least one permitted observation view must be specified".to_string(),
+            });
+        }
+        if self.cutoffs_ms.is_empty() {
+            return Err(AnorError::MalformedStudy {
+                detail: "at least one replay cutoff_ms must be specified".to_string(),
+            });
+        }
+        if self.cutoffs_ms.iter().any(|&c| c <= 0) {
+            return Err(AnorError::MalformedStudy {
+                detail: "all cutoffs_ms must be strictly positive".to_string(),
+            });
+        }
+        let mut sorted_cutoffs = self.cutoffs_ms.clone();
+        sorted_cutoffs.sort_unstable();
+        sorted_cutoffs.dedup();
+        if sorted_cutoffs.len() != self.cutoffs_ms.len() {
+            return Err(AnorError::MalformedStudy {
+                detail: "cutoffs_ms contains duplicate timestamps".to_string(),
+            });
+        }
+        let (primary_view, primary_cutoff) = self.primary_target()?;
+        if !self.views.iter().any(|v| v == primary_view) {
+            return Err(AnorError::MalformedStudy {
+                detail: format!("primary view '{primary_view}' is not listed in views"),
+            });
+        }
+        if !self.cutoffs_ms.contains(&primary_cutoff) {
+            return Err(AnorError::MalformedStudy {
+                detail: format!("primary cutoff {primary_cutoff} is not listed in cutoffs_ms"),
+            });
+        }
+        if self.recipe == RecipeKind::EnrolledContinuity && self.claim != ClaimLevel::EnrolledContinuity {
+            return Err(AnorError::MalformedStudy {
+                detail: "enrolled_continuity recipe must declare claim = 'enrolled_continuity'".to_string(),
+            });
+        }
+        if let Some(ref c) = self.continuity {
+            if !(0.0..=1.0).contains(&c.dev_false_match_limit) {
+                return Err(AnorError::MalformedStudy {
+                    detail: "continuity.dev_false_match_limit must be in [0.0, 1.0]".to_string(),
+                });
+            }
+        }
+        if !self.privacy.forbid_raw_content {
+            return Err(AnorError::MalformedStudy {
+                detail: "privacy.forbid_raw_content cannot be disabled in standard Halbrand studies".to_string(),
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Parses and validates a `study.toml` v1 document.
+pub fn parse_study_toml(src: &str) -> AnorResult<StudyConfig> {
+    let cfg: StudyConfig = toml::from_str(src).map_err(|e| AnorError::TomlParse(e.to_string()))?;
+    cfg.validate()?;
+    Ok(cfg)
+}
