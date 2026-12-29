@@ -1,0 +1,23 @@
+[package]
+name = "halbrand-wasm"
+description = "WebAssembly bindings exposing Halbrand's Rust two-clock replay (ithil), behavioral extractors (gil), and compatibility checks (anor) to browser hosts."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+halbrand-anor.workspace = true
+halbrand-ithil.workspace = true
+halbrand-gil.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+wasm-bindgen.workspace = true

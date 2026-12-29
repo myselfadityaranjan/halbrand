@@ -1,0 +1,51 @@
+{
+  "fixture_name": "west_gate_events_parity",
+  "description": "Shared cross-host behavioral stream verifying bit-for-bit parity between Rust/Python and TypeScript/WASM hosts (Blueprint p. 32).",
+  "trial_id": "west-gate-01",
+  "cutoffs_ms": [450, 800],
+  "views": ["counts_v1", "counts_bit_v1", "order_v1", "timing_v1"],
+  "observations": [
+    {
+      "trial_id": "west-gate-01",
+      "stream_id": "main",
+      "seq": 0,
+      "event_kind": "read",
+      "occurred_ms": 150,
+      "available_ms": 200,
+      "clock_domain": "service_availability",
+      "unit": "count",
+      "segment_id": 0,
+      "input_mode": "programmatic",
+      "quality_flags": [],
+      "revision": 1
+    },
+    {
+      "trial_id": "west-gate-01",
+      "stream_id": "main",
+      "seq": 1,
+      "event_kind": "open",
+      "occurred_ms": 380,
+      "available_ms": 550,
+      "clock_domain": "service_availability",
+      "unit": "count",
+      "segment_id": 0,
+      "input_mode": "programmatic",
+      "quality_flags": [],
+      "revision": 1
+    },
+    {
+      "trial_id": "west-gate-01",
+      "stream_id": "main",
+      "seq": 2,
+      "event_kind": "read",
+      "occurred_ms": 700,
+      "available_ms": 760,
+      "clock_domain": "service_availability",
+      "unit": "count",
+      "segment_id": 0,
+      "input_mode": "programmatic",
+      "quality_flags": [],
+      "revision": 1
+    }
+  ]
+}
