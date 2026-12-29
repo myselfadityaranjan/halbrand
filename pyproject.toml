@@ -1,0 +1,85 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "halbrand"
+version = "0.1.0"
+description = "Behavioral agent fingerprinting and biometric continuity framework with pre-training feasibility audits and two-clock deterministic replay."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+authors = [
+    { name = "Aditya Ranjan", email = "180805124+myselfadityaranjan@users.noreply.github.com" },
+]
+requires-python = ">=3.11"
+keywords = [
+    "agent-fingerprinting",
+    "behavioral-biometrics",
+    "feasibility-audit",
+    "minimum-p-union",
+    "open-set-recognition",
+    "reproducible-research",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Security",
+]
+dependencies = [
+    "numpy>=1.26",
+    "pyarrow>=17.0",
+    "scikit-learn>=1.5",
+]
+
+[project.optional-dependencies]
+dev = [
+    "maturin>=1.7",
+    "mypy>=1.11",
+    "pytest>=8.3",
+    "ruff>=0.7",
+]
+docs = [
+    "mkdocs>=1.6",
+    "mkdocs-material>=9.5",
+]
+
+[project.scripts]
+halbrand = "halbrand.cli:main"
+
+[project.urls]
+Homepage = "https://myselfadityaranjan.github.io/halbrand"
+Repository = "https://github.com/myselfadityaranjan/halbrand"
+Issues = "https://github.com/myselfadityaranjan/halbrand/issues"
+
+[tool.maturin]
+python-source = "python"
+manifest-path = "crates/halbrand-py/Cargo.toml"
+module-name = "halbrand._core"
+features = ["pyo3/extension-module"]
+strip = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["python", "tests", "examples"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.11"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = false
+ignore_missing_imports = true
