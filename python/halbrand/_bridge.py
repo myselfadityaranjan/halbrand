@@ -25,8 +25,15 @@ def validate_assignments(records: list[dict[str, Any]]) -> bool:
     return bool(_core.validate_assignments_json(json.dumps(records)))
 
 
-def validate_labels(labels: list[dict[str, Any]], *, allow_inferred: bool = False) -> bool:
-    return bool(_core.validate_labels_json(json.dumps(labels), allow_inferred))
+def validate_labels(
+    labels: list[dict[str, Any]],
+    *,
+    allow_inferred: bool = False,
+    allow_self_declared: bool = False,
+) -> bool:
+    return bool(
+        _core.validate_labels_json(json.dumps(labels), allow_inferred, allow_self_declared)
+    )
 
 
 def verify_bundle_compatibility(

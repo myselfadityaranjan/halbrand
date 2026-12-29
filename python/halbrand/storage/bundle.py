@@ -553,8 +553,13 @@ class RunBundle:
         return [{**r, **json.loads(r.pop("factors_json"))} for r in rows]
 
     def write_labels(
-        self, records: list[dict[str, Any]], *, allow_inferred: bool = False
+        self,
+        records: list[dict[str, Any]],
+        *,
+        allow_inferred: bool = False,
+        allow_self_declared: bool = False,
     ) -> None:
+        """Stores which agent made each trial. Labels nobody verified need an explicit opt-in."""
         _reject_unknown_fields("label", records, set(LABELS_SCHEMA.names))
         normalized = [
             {
@@ -568,7 +573,9 @@ class RunBundle:
             }
             for r in records
         ]
-        validate_labels(normalized, allow_inferred=allow_inferred)
+        validate_labels(
+            normalized, allow_inferred=allow_inferred, allow_self_declared=allow_self_declared
+        )
         self._write_table("labels.parquet", normalized)
 
     def read_labels(self) -> list[dict[str, Any]]:

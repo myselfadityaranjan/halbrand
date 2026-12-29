@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -124,6 +124,15 @@ def factor_warnings(factors: dict[str, dict[str, Any]]) -> list[str]:
                 f"with {name} = {value}"
             )
     return warnings
+
+
+def label_warnings(labels: list[dict[str, Any]]) -> list[str]:
+    """Says how many labels rest on someone's word or a guess."""
+    unverified = Counter(r["source"] for r in labels if r["source"] != "verified_lab")
+    return [
+        f"{count} labels are {source}, not verified: results are only as good as those labels"
+        for source, count in sorted(unverified.items())
+    ]
 
 
 def retention_warnings(manifest: dict[str, Any]) -> list[str]:

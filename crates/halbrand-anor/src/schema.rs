@@ -341,8 +341,12 @@ pub fn validate_observation(obs: &ObservationRecord) -> AnorResult<()> {
     Ok(())
 }
 
-/// Enforces that only independently verified lab labels may enter primary labeled evaluation.
-pub fn validate_label_trust(label: &LabelRecord, allow_inferred: bool) -> AnorResult<()> {
+/// Accepts verified lab labels, and other sources only if the caller opted in to them.
+pub fn validate_label_trust(
+    label: &LabelRecord,
+    allow_inferred: bool,
+    allow_self_declared: bool,
+) -> AnorResult<()> {
     validate_identifier("trial_id", &label.trial_id, 64)?;
     if label.interval_end_ms < label.interval_start_ms {
         return Err(AnorError::InvalidSchemaCombination {
@@ -360,6 +364,7 @@ pub fn validate_label_trust(label: &LabelRecord, allow_inferred: bool) -> AnorRe
     match label.source {
         LabelSource::VerifiedLab => Ok(()),
         LabelSource::Inferred if allow_inferred => Ok(()),
+        LabelSource::SelfDeclared if allow_self_declared => Ok(()),
         other => Err(AnorError::UntrustedLabelSource {
             trial_id: label.trial_id.clone(),
             source_kind: format!("{other:?}"),

@@ -138,7 +138,7 @@ fn self_declared_labels_cannot_enter_primary_evaluation() {
         segment_id: None,
     };
     assert!(matches!(
-        validate_label_trust(&lbl, false),
+        validate_label_trust(&lbl, false, false),
         Err(AnorError::UntrustedLabelSource { .. })
     ));
 }

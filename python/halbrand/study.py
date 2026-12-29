@@ -37,6 +37,7 @@ from halbrand._design import (
     check_labels_match_candidates,
     factor_warnings,
     group_trials,
+    label_warnings,
     retention_warnings,
 )
 from halbrand._slices import score_by_condition, unfamiliar_lines
@@ -339,6 +340,7 @@ class Study:
                 *outsider_warnings(
                     outsiders, labels, roles, expected=cfg["outside_candidate_test"]
                 ),
+                *label_warnings(self.bundle.read_labels()),
                 *retention_warnings(self.bundle.read_manifest()),
             ],
             "splits_materialized": True,
