@@ -95,6 +95,11 @@ _MODEL_SETTINGS = ("candidates", "extract", "gate", "outside_candidate_test", "p
 _REPORTS = ("plan", "audit", "fit", "evaluation")
 
 
+def _cutoff_unit(cfg: dict[str, Any]) -> str:
+    """What the cutoffs count. In step studies, report fields named `_ms` hold step numbers."""
+    return "steps" if cfg["cutoffs_steps"] else "ms"
+
+
 def _active_roles(splits: list[dict[str, Any]]) -> dict[str, str]:
     return {s["trial_id"]: s["role"] for s in splits if s["excluded_reason"] is None}
 
@@ -412,7 +417,7 @@ class Study:
         views: dict[str, Any] = {}
         for view_name in cfg["views"]:
             needs_order = descriptor_for_view(view_name, options)["requires_adjacency"]
-            for cutoff in cfg["cutoffs_ms"]:
+            for cutoff in cfg["cutoffs_ms"] or cfg["cutoffs_steps"]:
                 if needs_order and summary_only:
                     views[f"{view_name}@{cutoff}"] = {
                         "status": "unsupported",
@@ -436,6 +441,7 @@ class Study:
         report = {
             "scope": "development_table_only",
             "primary": cfg["primary"],
+            "cutoff_unit": _cutoff_unit(cfg),
             "dev_known_trials": len(table.known),
             "dev_outsider_trials": len(table.outsiders),
             "request": request,
@@ -592,6 +598,7 @@ class Study:
             "selection": selection,
             "view": view_name,
             "cutoff_ms": cutoff_ms,
+            "cutoff_unit": _cutoff_unit(cfg),
             "settings": {key: cfg[key] for key in _MODEL_SETTINGS},
             "models": trained_models,
             "warnings": warnings,
@@ -705,6 +712,7 @@ class Study:
             "negative_control": fit_report["negative_control"],
             "view": view_name,
             "cutoff_ms": cutoff_ms,
+            "cutoff_unit": _cutoff_unit(cfg),
             "candidates": cfg["candidates"],
             "selected_model": model_name or fit_report["selected_model"],
             "models": per_model_results,
