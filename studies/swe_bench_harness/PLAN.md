@@ -20,7 +20,7 @@ Public [SWE-bench Verified submissions](https://github.com/SWE-bench/experiments
 | Claude Sonnet 4 | 2025-05-24 | v1.0.0 |
 | GPT-5 | 2025-08-07 | v1.7.0 |
 | Kimi K2 | 2025-07-16 | v1.7.0 |
-| Claude Opus 4.5 | 2025-11-27 | v1.16.0 |
+| Qwen3-Coder 480B (replaces Claude Opus 4.5, see change 1) | 2025-08-05 | v1.0.0 |
 
 - **Blocks** are tasks. **Runners** are harnesses. A planned trial with no trace stays in the study as failed.
 - Each study lists two models as candidates. The other two are outsiders, one before the test and one only in it. That gives six studies.
@@ -75,7 +75,13 @@ Short prefixes will collide between models, which makes strict targets impossibl
 
 All of these were made on 2026-12-29 from pilot tasks only, before any comparison between agents.
 
-1. **One run cannot be read.** The published OpenHands run for Claude Opus 4.5 records every action as `Action: unknown`. All 66 of its pilot traces are refused by the importer. No comparison will run until this model is replaced or dropped, and that choice will be recorded here.
+1. **One run cannot be read.** The published OpenHands run for Claude Opus 4.5 records every action as `Action: unknown`. All 66 of its pilot traces are refused by the importer. It is replaced by Qwen3-Coder 480B, which ran on both harnesses in August 2025.
 2. **Own tool names are reported separately.** mini-swe-agent has a single tool, `bash`, so under the harness's own tool names all models look the same there. Those 96 cells are settled before the study starts. Rules 2 and 3 therefore use only the 96 cells in the shared vocabulary.
 3. **What counts as an action.** Submitting the answer is not an action. Nor is a mini-swe-agent reply without exactly one command, because the harness rejects it: all 95 pilot replies with several commands got a format error. In the shared vocabulary, `think` is left out but still uses up a step number.
-4. **The importer check passed** for the other seven runs. The largest share of `other` was 0.2%. The mapping is frozen as of commit `29c031d`.
+4. **The importer check passed** for all eight runs now used. The largest share of `other` was 0.3%. The command mapping is frozen as of commit `29c031d`; reading Qwen's event log did not change it.
+5. **Choices the plan left open**, settled before the analysis was written:
+   - The target is 10% of development tasks, rounded up. The budget is 10% of development outsider trials, and the tolerance is 5% of development known trials, both rounded down.
+   - The study vocabulary lists every shared action, including `other`. `counts_bit_v1` checks whether the second action is `read`, which is the default. For own tool names it checks for `execute_bash`.
+   - A trial repeats (rule 1) when its feature vector does, since that is what the bound uses. Repeats of the exact action sequence are also reported.
+   - The notebook check uses standardised features, a plain logistic regression and shuffled folds with seed 111.
+   - The harness test (rule 4) uses the same regression in the shared vocabulary. It trains on all tasks outside the test. For each pair of models, the drop is averaged over the 16 views and cutoffs and both directions, with a bootstrap over test tasks. A harness shortcut is declared for a pair, and the report says how many of the six show one.

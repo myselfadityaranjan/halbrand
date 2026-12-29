@@ -1,4 +1,4 @@
-"""Downloads the public SWE-bench traces this study uses, about 670 MB.
+"""Downloads the public SWE-bench traces this study uses, about 1.0 GB.
 
     python studies/swe_bench_harness/fetch.py ~/halbrand-data/swe-bench
 
@@ -26,8 +26,8 @@ RUNS = {
     ("gpt-5", "mini"): "bash-only/20250807_mini-v1.7.0_gpt-5",
     ("kimi-k2", "openhands"): "verified/20250716_openhands_kimi_k2",
     ("kimi-k2", "mini"): "bash-only/20250807_mini-v1.7.0_kimi-k2-instruct",
-    ("opus-4.5", "openhands"): "verified/20251127_openhands_claude-opus-4-5",
-    ("opus-4.5", "mini"): "bash-only/20251124_mini-v1.16.0_claude-opus-4-5-20251101",
+    ("qwen3-coder", "openhands"): "verified/20250805-openhands-Qwen3-Coder-480B-A35B-Instruct",
+    ("qwen3-coder", "mini"): "bash-only/20250802_mini-v1.0.0_qwen3-coder-480b-a35b-instruct",
 }
 
 
@@ -50,8 +50,9 @@ def list_objects(run: str) -> list[tuple[str, str]]:
 
 
 def fetch(folder: Path, key: str, md5: str) -> str:
-    task = re.sub(r"(\.traj)?\.json$", "", key.rsplit("/", 1)[1])
-    if not re.fullmatch(r"[\w.-]+", task) or not key.endswith(".json"):
+    # Either trajs/<task>.json, trajs/<task>/<task>.traj.json or trajs/<task>/trajectory.json.
+    task = key.split("/trajs/", 1)[1].split("/")[0].removesuffix(".json")
+    if not re.fullmatch(r"[a-z0-9-]+__[\w.-]+-\d+", task) or not key.endswith(".json"):
         return "skipped"
     path = folder / f"{task}.json"
     if path.exists() and hashlib.md5(path.read_bytes()).hexdigest() == md5:
