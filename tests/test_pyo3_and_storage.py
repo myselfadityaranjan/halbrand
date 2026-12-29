@@ -1,0 +1,127 @@
+"""Integration tests for the PyO3 Rust bridge (`halbrand._core`) and `.hb` Parquet storage."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+import halbrand as hb
+from halbrand.storage import RunBundle
+
+SAMPLE_TOML = """
+version = 1
+recipe = "agent"
+claim = "model_family"
+candidates = ["A", "B"]
+vary = ["runner", "task_family"]
+group_by = ["task_lineage"]
+views = ["counts_v1", "path_v1"]
+cutoffs_ms = [450, 800]
+primary = "path_v1@800"
+outside_candidate_test = true
+"""
+
+
+def test_core_bridge_frontier_and_parallel_replay() -> None:
+    assert hb.core_version() == "0.1.0"
+
+    trials = [
+        {
+            "trial_id": f"t-{i}",
+            "observations": [
+                {
+                    "trial_id": f"t-{i}",
+                    "stream_id": "main",
+                    "seq": 0,
+                    "event_kind": "read",
+                    "occurred_ms": 100,
+                    "available_ms": 150,
+                    "clock_domain": "service_availability",
+                    "unit": "count",
+                    "segment_id": 0,
+                    "input_mode": "programmatic",
+                    "quality_flags": [],
+                    "revision": 1,
+                },
+                {
+                    "trial_id": f"t-{i}",
+                    "stream_id": "main",
+                    "seq": 1,
+                    "event_kind": "open",
+                    "occurred_ms": 400,
+                    "available_ms": 600,
+                    "clock_domain": "service_availability",
+                    "unit": "count",
+                    "segment_id": 0,
+                    "input_mode": "programmatic",
+                    "quality_flags": [],
+                    "revision": 1,
+                },
+            ],
+        }
+        for i in range(12)
+    ]
+
+    early = hb.replay_and_extract_batch(trials, 450, "counts_v1")
+    assert len(early) == 12
+    assert all(item["replay"]["total_visible_events"] == 1 for item in early)
+    assert all(item["replay"]["late_excluded_events"] == 1 for item in early)
+
+    late = hb.replay_and_extract_batch(trials, 800, "path_v1")
+    assert all(item["view"]["exact_key"] == "read>open" for item in late)
+
+
+def test_run_bundle_parquet_isolation_and_withdrawal(tmp_path: Path) -> None:
+    bundle = RunBundle.init(tmp_path / "study-01.hb", SAMPLE_TOML)
+    cfg = bundle.read_study_config()
+    assert cfg["seed"] == 111
+
+    bundle.write_assignments(
+        [
+            {
+                "trial_id": "t-1",
+                "block_id": "east",
+                "planned_role": "known",
+                "terminal_status": "completed",
+            },
+            {
+                "trial_id": "t-2",
+                "block_id": "east",
+                "planned_role": "known",
+                "terminal_status": "timed_out",
+                "reason": "runner_timeout",
+            },
+        ]
+    )
+    assert len(bundle.read_assignments()) == 2
+
+    # Duplicate trial_id rejected by Rust anor before Parquet write
+    with pytest.raises(ValueError, match="duplicate trial_id"):
+        bundle.write_assignments(
+            [
+                {"trial_id": "t-1", "block_id": "east", "planned_role": "known"},
+                {"trial_id": "t-1", "block_id": "east", "planned_role": "known"},
+            ]
+        )
+
+    # Self-declared labels rejected for primary evaluation
+    with pytest.raises(ValueError, match="untrusted label source"):
+        bundle.write_labels(
+            [{"trial_id": "t-1", "target": "A", "source": "self_declared", "confidence": 1.0}]
+        )
+
+    bundle.write_labels(
+        [{"trial_id": "t-1", "target": "A", "source": "verified_lab", "confidence": 1.0}]
+    )
+    assert bundle.read_labels()[0]["target"] == "A"
+
+    # Lineage withdrawal
+    bundle.register_lineage("t-1", "source", [])
+    bundle.register_lineage("view-t-1", "view", ["t-1"])
+    bundle.register_lineage("model-01", "model", ["view-t-1"])
+    impact = bundle.revoke_record("t-1", "user_request")
+    assert impact["requires_retraining"] is True
+    assert "model-01" in impact["tainted_artifacts"]
+    with pytest.raises(ValueError, match="revoked"):
+        bundle.ensure_permitted("model-01")
