@@ -20,9 +20,12 @@ Halbrand is not on PyPI yet. Install it from source with Python 3.11+ and a [Rus
 ```sh
 git clone https://github.com/myselfadityaranjan/halbrand.git
 cd halbrand
+python3 --version   # must be 3.11 or newer
 python3 -m venv .venv && source .venv/bin/activate
 pip install .
 ```
+
+The `python3` that comes with macOS is 3.9, which is too old. If you see that version, install a newer Python and use its command instead, such as `python3.13`.
 
 Run a complete synthetic study in Python:
 
