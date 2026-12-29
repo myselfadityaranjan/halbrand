@@ -1,0 +1,76 @@
+# Study plan: does the audit change decisions on real coding agents?
+
+Written on 2026-12-29, before any comparison between agents was run on this data. Only the file layout of one trace per run had been inspected. Changes after this commit are listed at the end.
+
+## Question
+
+Halbrand's audit works out, before training, the fewest unlisted agents that any model must misname to complete a set of tasks. It has only been tried on synthetic data. On real traces:
+
+1. Do the audit's keys repeat often enough for the bound to mean anything?
+2. Does the exact audit reach different decisions from two cheaper checks?
+3. When they differ, which one predicts what a trained model then does on held-out tasks?
+4. How much of an apparent difference between models is really the harness?
+
+## Data
+
+Public [SWE-bench Verified submissions](https://github.com/SWE-bench/experiments): four models, each run on two harnesses, over up to 500 shared tasks. `fetch.py` lists the exact runs.
+
+| | OpenHands | mini-swe-agent |
+| --- | --- | --- |
+| Claude Sonnet 4 | 2025-05-24 | v1.0.0 |
+| GPT-5 | 2025-08-07 | v1.7.0 |
+| Kimi K2 | 2025-07-16 | v1.7.0 |
+| Claude Opus 4.5 | 2025-11-27 | v1.16.0 |
+
+- **Blocks** are tasks. **Runners** are harnesses. A planned trial with no trace stays in the study as failed.
+- Each study lists two models as candidates. The other two are outsiders, one before the test and one only in it. That gives six studies.
+- The traces have no timestamps, so the step number stands in for time. Views that use timing are not used.
+- Only the type and order of actions are read. No text, code, paths or commands are stored.
+
+**Two vocabularies.** Every action is recorded twice: under the harness's own tool name, and as one of the shared actions `read`, `search`, `edit`, `run`, `test` or `other`.
+
+**Pilot tasks.** Tasks whose SHA-256 of `pilot:<task>` is divisible by 8 (about 60) are used to write and check the importer, and are left out of every result.
+
+**Importer check.** On pilot tasks, `other` must be under 10% of shared actions in every one of the eight runs. The mapping is then frozen.
+
+## Settings
+
+- Views: `counts_v1`, `counts_bit_v1`, `path_v1`, `order_v1`. Cutoffs: 5, 10, 20 and 40 steps.
+- Six pairs, two vocabularies, four views and four cutoffs give 192 cells.
+- Halbrand's default splits with seed 111, default gate, and default models (`logistic`, with `white_tree` as challenger).
+
+## The three checks
+
+All see development tasks only, and each gives a yes or no per cell. The target is to complete 10% of development tasks. The budget is 10% of development outsider trials.
+
+- **Notebook.** What an analyst would do without Halbrand: five-fold cross-validated accuracy of a logistic regression on the known trials, ignoring tasks. Yes if it beats the larger class share by 10 points.
+- **Zero-budget check.** Yes if the target can be completed without naming any outsider.
+- **Exact audit.** Yes if the fewest outsiders that must be named is within budget. An unfinished solve counts as yes or no only if its proven range settles it.
+
+The last two are run twice: **strict**, with no known trial misnamed, and **tolerant**, with up to 5% of known development trials misnamed. Tolerant is primary, because the outcome below also allows some mistakes. For the audit, the bound for the feature vector is used, since both models read that.
+
+**Outcome.** A cell works if, on test tasks, the selected model names at least 20% of known trials, is wrong on at most 10% of those it names, and names at most 10% of outsiders.
+
+## Decision rules
+
+1. **Repeats.** A development trial repeats if another development trial of any agent on a different task has the same key. If the median share over the six pairs is under 10% at all four cutoffs, in the shared vocabulary, the exact bound is retired for that view.
+2. **Difference.** Count the cells where the tolerant exact audit and the tolerant zero-budget check disagree. If that is under 10% of cells, the optimizer is dropped and only the zero-budget check ships.
+3. **Being right.** The audit becomes the headline only if rule 2 finds a difference, and its balanced accuracy at predicting the outcome is at least 0.10 above both other checks. If it is not, the audit stays as an optional diagnostic and the coverage checks lead.
+4. **Harness.** Train on one harness and test on the other, against training and testing on the same one, on the same test tasks. A drop of 10 points or more in forced-choice accuracy, with a 95% interval over tasks that excludes zero, counts as a harness shortcut.
+
+If every cell has the same outcome, rule 3 cannot be applied, and the report will say so.
+
+## What I expect
+
+Short prefixes will collide between models, which makes strict targets impossible. Long prefixes will almost never repeat, which makes the bound trivially zero. If so, the exact audit can matter only in a narrow band between them.
+
+## Limits known in advance
+
+- Harness versions differ between models, so part of any "model" difference may be the harness version.
+- Four models and two harnesses are too few to generalise. The 192 cells share the same traces and are not independent, so the results are descriptive and come without significance tests.
+- Tasks come from 12 repositories, and almost half from one of them. Tasks of one repository are related, but are treated as separate groups.
+- Test tasks are scored for many cells. That is acceptable for comparing the checks, but not for claiming that any one model works.
+
+## Changes after this commit
+
+None.
