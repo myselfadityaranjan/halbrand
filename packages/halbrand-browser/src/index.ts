@@ -10,7 +10,8 @@
 export type ClockDomain =
   | "service_availability"
   | "device_monotonic"
-  | "mapped_cross_clock";
+  | "mapped_cross_clock"
+  | "step_order";
 
 export type PhysicalUnit =
   | "count"

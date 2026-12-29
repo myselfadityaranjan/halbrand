@@ -31,6 +31,8 @@ pub enum ClockDomain {
     ServiceAvailability,
     DeviceMonotonic,
     MappedCrossClock,
+    /// Step numbers, for traces that record the order of actions but no times.
+    StepOrder,
 }
 
 /// Explicit physical units attached to every observation and feature dimension.

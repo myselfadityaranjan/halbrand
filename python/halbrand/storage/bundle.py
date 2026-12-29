@@ -113,6 +113,9 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+_TIME_VIEWS = ("timing", "typing", "scroll")
+
+
 def _check_supported(cfg: dict[str, Any]) -> dict[str, Any]:
     """Refuses studies that parse but that no step of Halbrand could run."""
     if cfg["recipe"] != "agent":
@@ -127,6 +130,8 @@ def _check_supported(cfg: dict[str, Any]) -> dict[str, Any]:
         )
     for view in cfg["views"]:
         descriptor_for_view(view)
+        if cfg["cutoffs_steps"] and view.startswith(_TIME_VIEWS):
+            raise ValueError(f"{view} measures time, so it needs cutoffs_ms, not cutoffs_steps")
     return cfg
 
 
@@ -487,6 +492,13 @@ class RunBundle:
                 "device_monotonic times cannot be compared with a server cutoff; convert "
                 "available_ms to server time first, then use clock_domain = 'mapped_cross_clock'"
             )
+        in_steps = bool(self.read_study_config()["cutoffs_steps"])
+        default_clock = "step_order" if in_steps else "service_availability"
+        if any((r.get("clock_domain", default_clock) == "step_order") != in_steps for r in records):
+            raise ValueError(
+                "events with clock_domain = 'step_order' go with cutoffs_steps in study.toml, and "
+                "events with real times go with cutoffs_ms"
+            )
         rows = [
             {
                 "trial_id": r["trial_id"],
@@ -495,7 +507,7 @@ class RunBundle:
                 "event_kind": r["event_kind"],
                 "occurred_ms": int(r["occurred_ms"]),
                 "available_ms": int(r["available_ms"]),
-                "clock_domain": r.get("clock_domain", "service_availability"),
+                "clock_domain": r.get("clock_domain", default_clock),
                 "unit": r.get("unit", "count"),
                 "value": r.get("value"),
                 "dx": r.get("dx"),
