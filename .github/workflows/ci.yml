@@ -84,5 +84,6 @@ jobs:
       - name: Run the tests against the installed wheel
         run: |
           mv python python-source
-          pytest -q
+          # This test needs the browser build, and runs in the job above.
+          pytest -q --deselect tests/test_west_gate_parity.py::test_west_gate_python_and_wasm_hosts_are_bit_identical
 

@@ -54,3 +54,4 @@ These still affect the v0.1.0 release.
 - **Conformance tests mostly bypassed `Study`.** All 12 faults are now injected into complete studies.
 - **`Study` could not be told about lost events.** Set `dropped_events` on a trial. It is then degraded and never named.
 - **Results on unfamiliar conditions were averaged away.** Test results are now also reported per runner, platform and other recorded condition.
+- **Halbrand could not be installed on Python 3.14.** The Rust bindings stopped at 3.13. CI now installs the wheel on Linux, macOS and Windows with Python 3.11 and 3.14.
