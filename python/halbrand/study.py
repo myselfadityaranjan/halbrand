@@ -167,6 +167,11 @@ class Study:
         lineage_pairs: list[tuple[str, str]] = []
         outsider_ids: list[tuple[str, str]] = []
 
+        existing_splits = (
+            {s["trial_id"]: s["role"] for s in self.bundle.read_splits()}
+            if self.bundle.splits_path.exists()
+            else {}
+        )
         for a in assignments:
             tid = a["trial_id"]
             ctx = context.get(tid, {})
@@ -176,6 +181,9 @@ class Study:
                 outsider_ids.append((tid, lineage))
                 continue
             lineage_pairs.append((tid, lineage))
+            # Never inspect sealed test partitions when auditing training/development coverage.
+            if existing_splits and existing_splits.get(tid) not in ("fit", "selection"):
+                continue
             if lbl is not None and ctx:
                 known_slots.append(
                     {

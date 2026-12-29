@@ -8,6 +8,7 @@ members = [
     "crates/halbrand-estel",
     "crates/halbrand-py",
     "crates/halbrand-wasm",
+    "crates/halbrand-silvertine",
 ]
 
 [workspace.package]
@@ -22,6 +23,7 @@ keywords = ["behavioral-biometrics", "agent-fingerprinting", "feasibility", "ope
 categories = ["science", "algorithms", "mathematics"]
 
 [workspace.dependencies]
+criterion = { version = "0.5", features = ["html_reports"] }
 halbrand-anor = { path = "crates/halbrand-anor" }
 halbrand-ithil = { path = "crates/halbrand-ithil" }
 halbrand-gil = { path = "crates/halbrand-gil" }
