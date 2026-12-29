@@ -1,0 +1,42 @@
+site_name: Halbrand
+site_description: Behavioral agent fingerprinting and biometric continuity framework in Rust, Python, and WebAssembly.
+site_url: https://myselfadityaranjan.github.io/halbrand/
+repo_url: https://github.com/myselfadityaranjan/halbrand
+repo_name: myselfadityaranjan/halbrand
+
+theme:
+  name: material
+  palette:
+    - scheme: default
+      primary: slate
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      primary: slate
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.instant
+    - navigation.sections
+    - content.code.copy
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - tables
+
+nav:
+  - Overview: index.md
+  - Concepts & Two-Clock Replay: concepts.md
+  - Pre-Training Feasibility Audit: feasibility.md
+  - Protocols A & B: protocols.md
+  - Data Contract & Browser WASM: data-contract.md
+  - Conformance & Benchmarks: conformance.md
+  - Prior Art & References: PRIOR_ART.md
