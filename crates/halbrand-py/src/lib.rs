@@ -144,7 +144,7 @@ fn replay_and_extract_batch_json(
     };
 
     // Release the Python GIL while Rayon processes trials in parallel.
-    let results: Result<Vec<ReplayAndExtractItem>, String> = py.allow_threads(|| {
+    let results: Result<Vec<ReplayAndExtractItem>, String> = py.detach(|| {
         trials
             .par_iter()
             .map(|t| {
@@ -252,7 +252,7 @@ fn compute_frontier_json(
         bnb_node_budget,
     };
     let report = py
-        .allow_threads(|| compute_frontier_partial(&groups, &incomplete, &outsiders, cfg))
+        .detach(|| compute_frontier_partial(&groups, &incomplete, &outsiders, cfg))
         .map_err(to_py_err)?;
     serde_json::to_string(&report).map_err(to_py_err)
 }
@@ -294,7 +294,7 @@ fn profile_threshold_gap_json(
     let nonmates: BTreeMap<String, i64> =
         serde_json::from_str(nonmates_json).map_err(to_py_err)?;
     let report = py
-        .allow_threads(|| {
+        .detach(|| {
             profile_threshold_gap(
                 &genuine,
                 &nonmates,
@@ -329,7 +329,7 @@ fn grouped_bootstrap_ci_json(
     seed: u64,
 ) -> PyResult<String> {
     let ci = py
-        .allow_threads(|| grouped_bootstrap_ci(&clusters, n_resamples, alpha, seed))
+        .detach(|| grouped_bootstrap_ci(&clusters, n_resamples, alpha, seed))
         .map_err(to_py_err)?;
     serde_json::to_string(&ci).map_err(to_py_err)
 }
