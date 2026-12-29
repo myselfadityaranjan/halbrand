@@ -4,18 +4,29 @@ Halbrand enforces separate data contracts, estimators, calibration procedures, a
 
 ## Protocol A: Open-Set Agent Attribution
 
-1. **Crossed Experimental Design (`westfold`)**: Require candidates to overlap across runners and conditions inside matched task blocks. Diagonal designs (`A/X, B/Y`) are refused for unqualified attribution unless `allow_negative_control=True` is explicitly set.
-2. **Lineage-Disjoint Partitions**: Task clones, retries, and sibling windows stay grouped inside a single partition (`fit`, `selection`, `calibration`, `test`).
-3. **Training-Only Frozen Preprocessing**: `FrozenPreprocessor` fits median imputation and scaling solely on `fit` rows and enforces Rust `anor` positional column-order checks before every transform.
-4. **Built-In Baselines & Challenger**:
+1. **Crossed Experimental Design (`westfold`)**: Require candidates to overlap across runners and conditions inside matched task blocks. Only completed trials count as collected. The status is `confounded_no_overlap` when some candidates share no runner with the rest, even through a chain of others. Diagonal designs (`A/X, B/Y`) are refused for unqualified attribution unless `allow_negative_control=True` is explicitly set.
+2. **Lineage-Disjoint Partitions**: Task clones, retries, and sibling windows stay grouped inside a single partition (`fit`, `selection`, `calibration`, `test`). Models learn from `fit`, are compared on `selection`, and get their thresholds from `calibration` alone.
+3. **Unfamiliar Outsiders**: `plan()` also splits outsiders by the agent behind them, so the agents in the final test were never used before it. This needs at least three outsider agents. With two, development and calibration share one. With one, none is left for the test. An outsider trial whose task and agent fall in different splits is excluded, and `plan()` reports how many were.
+4. **Training-Only Frozen Preprocessing**: `FrozenPreprocessor` fits median imputation and scaling solely on `fit` rows and enforces Rust `anor` positional column-order checks before every transform.
+5. **Built-In Baselines & Challenger**:
    - `majority` — training prior baseline
    - `single_feature` — best single scalar feature chosen on training rows
    - `context_only_diagnostic` — predicts labels from environment metadata alone to flag experimental shortcuts
    - `cell_purity` — exact-key empirical lookup with `min_support` and `min_purity`
    - `logistic` — regularized L2 logistic regression
    - `white_tree` — regularized decision-tree challenger (`WhiteTreeChallenger`)
-5. **Open-Set Calibration (`OpenSetGate`)**: Selects top-score, margin-gap, and OOD standardized distance ceilings on the dedicated `calibration` partition.
-6. **Denominator-Preserving Scorecard**: Reports `known_coverage`, `selective_error` (`None` when zero names are issued), per-candidate recall, joint block success, assigned and eligible outsider naming rates, paired runner/agent factor switches, block-grouped bootstrap CIs, and proper Brier calibration loss.
+6. **Open-Set Calibration (`OpenSetGate`)**: Chooses the top-score and distance thresholds on the `calibration` partition. The gate starts closed, and a closed gate abstains on every trial. `gate.status` in the fit report is one of:
+
+    | Status | Meaning |
+    | --- | --- |
+    | `open` | A threshold keeps outsider naming within the limit and earns more than silence. |
+    | `no_calibration_trials` | There are no usable calibration trials. |
+    | `no_calibration_outsiders` | There are no usable calibration outsiders. Set `outside_candidate_test = false` to study only the listed agents. |
+    | `no_threshold_met_outsider_limit` | Every threshold names too many outsiders. |
+    | `no_threshold_beats_silence` | Names would be wrong too often. A wrong name costs twice what a right one earns. |
+
+    `cell_purity` is a lookup baseline and does not use the gate.
+7. **Denominator-Preserving Scorecard**: Reports `known_coverage`, `selective_error` (`None` when zero names are issued), per-candidate recall, joint block success, assigned and eligible outsider naming rates, paired runner/agent factor switches, block-grouped bootstrap CIs, an upper error limit based only on blocks with answers, and proper Brier calibration loss.
 
 ## Protocol B: 1-to-1 Enrolled Continuity
 

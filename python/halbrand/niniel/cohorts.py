@@ -135,8 +135,18 @@ def companion_agent_cohort(
     *,
     fit_blocks: int = 40,
     test_blocks: int = 20,
+    calibration_blocks: int = 20,
 ) -> dict[str, Any]:
-    """Exact reproduction of Blueprint pp. 35-36 & `halbrand-lab/lab.py` agent cohort."""
+    """Exact reproduction of Blueprint pp. 35-36 & `halbrand-lab/lab.py` agent cohort.
+
+    The fit, test and outsider-test trials are the blueprint's. Calibration trials and the
+    outsiders D (development) and E (calibration) are added so that every stage has data.
+    """
+    outsider_paths = {
+        "C": (("read", "open"), ("open", "open")),
+        "D": (("open", "read"), ("read", "read")),
+        "E": (("read", "open"), ("read", "read")),
+    }
     assignments: list[dict[str, Any]] = []
     observations: list[dict[str, Any]] = []
     context: list[dict[str, Any]] = []
@@ -149,8 +159,8 @@ def companion_agent_cohort(
             for agent in agents:
                 for runner in ("X", "Y"):
                     tid = f"{block_id}/{agent}/{runner}"
-                    if agent == "C":
-                        path = ("read", "open") if i % 2 == 0 else ("open", "open")
+                    if agent in outsider_paths:
+                        path = outsider_paths[agent][i % 2]
                         planned = "outsider"
                     else:
                         usual = (agent == "A") != (i % 5 == 0)
@@ -224,6 +234,9 @@ def companion_agent_cohort(
     emit("fit", "fit", fit_blocks, ("A", "B"))
     emit("test", "test", test_blocks, ("A", "B"))
     emit("outsider", "outsider_test", test_blocks, ("C",))
+    emit("calibration", "calibration", calibration_blocks, ("A", "B"))
+    emit("outsider-dev", "outsider_dev", calibration_blocks, ("D",))
+    emit("outsider-cal", "outsider_calibration", calibration_blocks, ("E",))
 
     study_toml = f"""version = 1
 recipe = "agent"
@@ -310,11 +323,11 @@ def companion_continuity_cohort(
 
 def nine_agent_benchmark(
     *,
-    blocks: int = 18,
+    blocks: int = 30,
     runners: tuple[str, ...] = ("runner-1", "runner-2", "runner-3"),
     seed: int = DEFAULT_SEED,
 ) -> dict[str, Any]:
-    """9-agent cross-runner synthetic study (`seed = 111`) with an outsider agent."""
+    """9-agent cross-runner synthetic study (`seed = 111`) with three outsider agents."""
     rng = np.random.default_rng(seed)
     candidates = [f"agent-{i:02d}" for i in range(1, 10)]
     # Each of the 9 agents has a distinct canonical 3-step action signature (with stochastic noise)
@@ -329,7 +342,11 @@ def nine_agent_benchmark(
         ("scroll", "open", "read"),
         ("read", "wait", "open"),
     ]
-    outsider_sig = ("wait", "scroll", "wait")
+    outsider_signatures = {
+        "agent-outsider-1": ("wait", "scroll", "wait"),
+        "agent-outsider-2": ("scroll", "wait", "scroll"),
+        "agent-outsider-3": ("wait", "wait", "open"),
+    }
 
     assignments: list[dict[str, Any]] = []
     observations: list[dict[str, Any]] = []
@@ -339,10 +356,10 @@ def nine_agent_benchmark(
     for b_idx in range(blocks):
         block_id = f"block-{b_idx:03d}"
         app_family = f"app-{b_idx % 3}"
-        all_actors = list(candidates) + ["agent-outsider"]
+        all_actors = candidates + list(outsider_signatures)
         for a_idx, actor in enumerate(all_actors):
-            is_out = actor == "agent-outsider"
-            sig = outsider_sig if is_out else signatures[a_idx]
+            is_out = actor in outsider_signatures
+            sig = outsider_signatures[actor] if is_out else signatures[a_idx]
             for r_idx, runner in enumerate(runners):
                 tid = f"{block_id}/{actor}/{runner}"
                 assignments.append(

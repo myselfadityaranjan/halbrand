@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import json
 import pickle
-from collections import defaultdict
+from collections import Counter, defaultdict
+from math import ceil
 from pathlib import Path
 from typing import Any, Literal
 
@@ -24,16 +25,18 @@ from halbrand._audit import (
     recommend,
     uses_vocabulary,
     vocabulary_coverage,
+    why_unusable,
 )
 from halbrand._bridge import (
     analyze_coverage,
-    assign_grouped_splits,
     descriptor_for_view,
     replay_and_extract_batch,
 )
+from halbrand._splits import outsider_warnings, split_by_task_and_outsider
 from halbrand.hollin import (
     CellPurityBaseline,
     ContextShortcutDiagnostic,
+    OpenSetGate,
     ScoringBatch,
     TrainingBatch,
     build_estimator,
@@ -75,6 +78,60 @@ def _extract_feature_map(
         )
         features.update((item["trial_id"], item) for item in extracted)
     return features
+
+
+def _active_roles(splits: list[dict[str, Any]]) -> dict[str, str]:
+    return {s["trial_id"]: s["role"] for s in splits if s["excluded_reason"] is None}
+
+
+def _decide(
+    estimator: Any,
+    gate: OpenSetGate,
+    rows: list[dict[str, Any]],
+    features: dict[str, dict[str, Any]],
+    *,
+    view_name: str,
+    cutoff_ms: int,
+) -> list[dict[str, Any]]:
+    """Names each trial or says why not, exactly as the sealed evaluation does."""
+    if not rows:
+        return []
+    ids = [a["trial_id"] for a in rows]
+    batch = _to_scoring_batch(ids, features, view_name=view_name, cutoff_ms=cutoff_ms)
+    margins = estimator.score(batch)
+    if isinstance(estimator, CellPurityBaseline):
+        decided = estimator.predict_stateful(batch)
+    else:
+        x = estimator.preprocessor.transform(batch)
+        decided = [
+            (d["state"], d["label"], d["reason"]) for d in gate.decide(batch, margins, x)
+        ]
+    out = []
+    for a, (state, label, reason), scores in zip(rows, decided, margins.scores, strict=True):
+        if a["terminal_status"] != "completed":
+            state, label, reason = "insufficient", None, a["terminal_status"]
+        out.append(
+            {
+                "trial_id": a["trial_id"],
+                "state": state,
+                "pred_label": label,
+                "reason": reason,
+                "raw_score": float(np.max(scores)),
+            }
+        )
+    return out
+
+
+def _gate_report(estimator: Any, gate: OpenSetGate) -> dict[str, Any]:
+    if isinstance(estimator, CellPurityBaseline):
+        return {"status": "not_used"}
+    return {
+        "status": gate.status,
+        "min_top_score": gate.min_top_score,
+        "min_margin_gap": gate.min_margin_gap,
+        "max_ood_z_distance": gate.max_ood_z_distance,
+        "calibration": gate.calibration,
+    }
 
 
 def _granularity(context: dict[str, dict[str, Any]], trial_id: str) -> str:
@@ -166,107 +223,77 @@ class Study:
         return view, int(ms_str)
 
     def plan(self) -> dict[str, Any]:
-        """Checks crossed-factor coverage via Rust `westfold` and materializes lineage splits."""
+        """Checks crossed-factor coverage and materializes splits by task and outsider agent."""
         cfg = self.bundle.read_study_config()
         assignments = self.bundle.read_assignments()
         context = {c["trial_id"]: c for c in self.bundle.read_context()}
-        labels = {lbl["trial_id"]: lbl for lbl in self.bundle.read_labels()}
+        labels = {lbl["trial_id"]: lbl["target"] for lbl in self.bundle.read_labels()}
 
-        known_slots: list[dict[str, Any]] = []
-        runners_seen: set[str] = set()
-        conds_seen: set[str] = set()
-        lineage_pairs: list[tuple[str, str]] = []
-        outsider_ids: list[tuple[str, str]] = []
+        def lineage(a: dict[str, Any]) -> str:
+            return context.get(a["trial_id"], {}).get("task_lineage", a["block_id"])
 
-        existing_splits = (
-            {s["trial_id"]: s["role"] for s in self.bundle.read_splits()}
-            if self.bundle.splits_path.exists()
-            else {}
-        )
-        for a in assignments:
-            tid = a["trial_id"]
-            ctx = context.get(tid, {})
-            lbl = labels.get(tid)
-            lineage = ctx.get("task_lineage", a["block_id"])
-            if a["planned_role"] == "outsider":
-                outsider_ids.append((tid, lineage))
-                continue
-            lineage_pairs.append((tid, lineage))
-            # Never inspect sealed test partitions when auditing training/development coverage.
-            if existing_splits and existing_splits.get(tid) not in ("fit", "selection"):
-                continue
-            if lbl is not None and ctx:
-                known_slots.append(
-                    {
-                        "block_id": a["block_id"],
-                        "candidate": lbl["target"],
-                        "runner": ctx["runner"],
-                        "condition": ctx.get("condition", "default"),
-                    }
+        if not self.bundle.splits_path.exists() and assignments:
+            self.bundle.write_splits(
+                split_by_task_and_outsider(
+                    [(a, lineage(a)) for a in assignments], labels, seed=cfg["seed"]
                 )
-                runners_seen.add(ctx["runner"])
-                conds_seen.add(ctx.get("condition", "default"))
+            )
+        splits = self.bundle.read_splits()
+        roles = _active_roles(splits)
 
+        # Never inspect sealed test partitions when auditing training/development coverage.
+        dev = [
+            a
+            for a in assignments
+            if a["planned_role"] == "known"
+            and roles.get(a["trial_id"]) in ("fit", "selection")
+            and a["trial_id"] in context
+            and a["trial_id"] in labels
+        ]
+        slots = [
+            {
+                "block_id": a["block_id"],
+                "candidate": labels[a["trial_id"]],
+                "runner": context[a["trial_id"]]["runner"],
+                "condition": context[a["trial_id"]].get("condition", "default"),
+                "completed": a["terminal_status"] == "completed",
+            }
+            for a in dev
+        ]
         coverage = analyze_coverage(
-            known_slots,
+            slots,
             candidates=cfg["candidates"],
-            runners=sorted(runners_seen) or ["default"],
-            conditions=sorted(conds_seen) or ["default"],
+            runners=sorted({s["runner"] for s in slots}) or ["default"],
+            conditions=sorted({s["condition"] for s in slots}) or ["default"],
         )
 
-        # Generate immutable lineage splits if not already present
-        if not self.bundle.splits_path.exists() and lineage_pairs:
-            split_rows = assign_grouped_splits(lineage_pairs, seed=cfg["seed"])
-            # Assign outsiders to match their block's split or outsider_test/outsider_dev
-            block_role = {r["group_id"]: r["role"] for r in split_rows}
-            for tid, lineage in outsider_ids:
-                parent_role = block_role.get(lineage, "test")
-                if parent_role == "test":
-                    out_role = "outsider_test"
-                elif parent_role == "calibration":
-                    out_role = "outsider_calibration"
-                else:
-                    out_role = "outsider_dev"
-                split_rows.append(
-                    {
-                        "trial_id": tid,
-                        "group_id": f"{lineage}::outsider",
-                        "role": out_role,
-                        "excluded_reason": None,
-                    }
-                )
-            self.bundle.write_splits(split_rows)
+        # How well agents can be told apart from the recording setup alone, on unseen tasks.
+        dev_labels = [labels[a["trial_id"]] for a in dev]
+        shortcut = ContextShortcutDiagnostic.held_out_accuracy(
+            [context[a["trial_id"]] for a in dev],
+            dev_labels,
+            [lineage(a) for a in dev],
+            seed=cfg["seed"],
+        )
 
-        # Context-only shortcut diagnostic on development rows
-        splits = {s["trial_id"]: s["role"] for s in self.bundle.read_splits()}
-        dev_ctx = [
-            context[a["trial_id"]]
-            for a in assignments
-            if a["planned_role"] == "known"
-            and splits.get(a["trial_id"], "fit") in ("fit", "selection")
-            and a["trial_id"] in context
-            and a["trial_id"] in labels
-        ]
-        dev_lbl = [
-            labels[a["trial_id"]]["target"]
-            for a in assignments
-            if a["planned_role"] == "known"
-            and splits.get(a["trial_id"], "fit") in ("fit", "selection")
-            and a["trial_id"] in context
-            and a["trial_id"] in labels
-        ]
-        ctx_acc = None
-        if len(set(dev_lbl)) >= 2:
-            diag = ContextShortcutDiagnostic().fit(dev_ctx, dev_lbl, seed=cfg["seed"])
-            ctx_acc = diag.accuracy(dev_ctx, dev_lbl)
-
+        outsiders = [a for a in assignments if a["planned_role"] == "outsider"]
+        outsider_agents = {labels[a["trial_id"]] for a in outsiders if a["trial_id"] in labels}
         report = {
             "scope": "study_plan",
             "status": coverage["status"],
             "assigned_trials": len(assignments),
             "coverage": coverage,
-            "context_shortcut_accuracy": ctx_acc,
-            "splits_materialized": self.bundle.splits_path.exists(),
+            "context_shortcut_accuracy": shortcut,
+            "context_shortcut_chance": max(Counter(dev_labels).values()) / len(dev_labels),
+            "outsiders": {
+                "trials": len(outsiders),
+                "agents": len(outsider_agents),
+                "excluded_trials": sum(a["trial_id"] not in roles for a in outsiders),
+            },
+            "warnings": outsider_warnings(
+                outsiders, labels, roles, expected=cfg["outside_candidate_test"]
+            ),
+            "splits_materialized": True,
         }
         self.bundle.write_report("plan.json", report)
         self._last_plan = report
@@ -285,7 +312,7 @@ class Study:
         assignments = self.bundle.read_assignments()
         obs_by_trial = _group_observations_by_trial(self.bundle.read_observations())
         labels = {lbl["trial_id"]: lbl["target"] for lbl in self.bundle.read_labels()}
-        splits = {s["trial_id"]: s["role"] for s in self.bundle.read_splits()}
+        splits = _active_roles(self.bundle.read_splits())
         context = {c["trial_id"]: c for c in self.bundle.read_context()}
 
         # Strictly use development splits (never touch the sealed test or calibration trials).
@@ -370,10 +397,9 @@ class Study:
 
         view_name, cutoff_ms = self._primary_view_cutoff()
         assignments = self.bundle.read_assignments()
-        observations = self.bundle.read_observations()
-        obs_by_trial = _group_observations_by_trial(observations)
+        obs_by_trial = _group_observations_by_trial(self.bundle.read_observations())
         labels = {lbl["trial_id"]: lbl["target"] for lbl in self.bundle.read_labels()}
-        splits = {s["trial_id"]: s["role"] for s in self.bundle.read_splits()}
+        roles = _active_roles(self.bundle.read_splits())
         context = {c["trial_id"]: c for c in self.bundle.read_context()}
 
         # Respect consent withdrawals before training ingestion
@@ -382,42 +408,41 @@ class Study:
             if a.get("participant_id"):
                 self.bundle.ensure_permitted(a["participant_id"])
 
-        fit_rows = [
-            a
-            for a in assignments
-            if a["planned_role"] == "known"
-            and splits.get(a["trial_id"]) == "fit"
-            and a["trial_id"] in labels
-        ]
-        cal_rows = [
-            a
-            for a in assignments
-            if a["planned_role"] == "known"
-            and splits.get(a["trial_id"]) in ("calibration", "selection")
-            and a["trial_id"] in labels
-        ]
-        cal_out_rows = [
-            a
-            for a in assignments
-            if a["planned_role"] == "outsider"
-            and splits.get(a["trial_id"]) in ("outsider_calibration", "outsider_dev")
-        ]
-
-        if not fit_rows:
+        by_role: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for a in assignments:
+            tid = a["trial_id"]
+            role = roles.get(tid)
+            is_known = a["planned_role"] == "known"
+            if (is_known and role in ("fit", "selection", "calibration") and tid in labels) or (
+                not is_known and role in ("outsider_dev", "outsider_calibration")
+            ):
+                by_role[role].append(a)
+        if not by_role["fit"]:
             raise ValueError("no fit-partition known trials available for training")
 
-        all_ids = [a["trial_id"] for a in fit_rows + cal_rows + cal_out_rows]
+        all_ids = [a["trial_id"] for rows in by_role.values() for a in rows]
         options = cfg["extract"]
         if uses_vocabulary(view_name):
             vocabulary_coverage((o for t in all_ids for o in obs_by_trial.get(t, [])), options)
-        feat_map = _extract_feature_map(
+        features = _extract_feature_map(
             all_ids, obs_by_trial, cutoff_ms, view_name, options, context
         )
+        usable = {
+            role: [a for a in rows if why_unusable(a, features[a["trial_id"]]["view"]) is None]
+            for role, rows in by_role.items()
+        }
+        if not usable["fit"]:
+            raise ValueError(f"no fit trial has enough evidence for {view_name}@{cutoff_ms}")
 
-        fit_ids = [a["trial_id"] for a in fit_rows]
-        fit_scoring = _to_scoring_batch(
-            fit_ids, feat_map, view_name=view_name, cutoff_ms=cutoff_ms
-        )
+        def batch(role: str) -> ScoringBatch | None:
+            ids = [a["trial_id"] for a in usable.get(role, [])]
+            if not ids:
+                return None
+            return _to_scoring_batch(ids, features, view_name=view_name, cutoff_ms=cutoff_ms)
+
+        fit_ids = [a["trial_id"] for a in usable["fit"]]
+        fit_scoring = batch("fit")
+        assert fit_scoring is not None
         train_batch = TrainingBatch(
             values=fit_scoring.values,
             validity_mask=fit_scoring.validity_mask,
@@ -430,65 +455,73 @@ class Study:
             cutoff_ms=cutoff_ms,
         )
 
-        cal_batch = (
-            _to_scoring_batch(
-                [a["trial_id"] for a in cal_rows],
-                feat_map,
-                view_name=view_name,
-                cutoff_ms=cutoff_ms,
+        limit = cfg["gate"]["max_outsider_naming_rate"]
+        calibration = usable.get("calibration", [])
+        outsiders = usable.get("outsider_calibration", [])
+        warnings = []
+        if outsiders and len(outsiders) * limit < 1:
+            warnings.append(
+                f"{len(outsiders)} calibration outsiders cannot check a limit of {limit:.0%}: "
+                f"naming even one would exceed it, so use at least {ceil(1 / limit)}"
+                if limit
+                else f"a limit of 0% was only checked on {len(outsiders)} calibration outsiders"
             )
-            if cal_rows
-            else None
-        )
-        cal_labels = [labels[a["trial_id"]] for a in cal_rows] if cal_rows else None
-        cal_out_batch = (
-            _to_scoring_batch(
-                [a["trial_id"] for a in cal_out_rows],
-                feat_map,
-                view_name=view_name,
-                cutoff_ms=cutoff_ms,
-            )
-            if cal_out_rows
-            else None
-        )
 
         trained_models: dict[str, dict[str, Any]] = {}
+        selection: dict[str, dict[str, int]] = {}
         model_names = [estimator] + ([challenger] if challenger and challenger != estimator else [])
         for name in model_names:
-            est = build_estimator(name)
             fitted_est, gate = fit_and_calibrate_estimator(
-                est,
+                build_estimator(name),
                 train_batch,
-                cal_batch,
-                cal_labels,
-                outsider_cal_batch=cal_out_batch,
+                batch("calibration"),
+                [labels[a["trial_id"]] for a in calibration],
+                outsider_cal_batch=batch("outsider_calibration"),
+                require_outsiders=cfg["outside_candidate_test"],
+                max_outsider_naming_rate=limit,
                 seed=cfg["seed"],
             )
             artifact_path = self.bundle.model_dir / f"{name}.pkl"
             with artifact_path.open("wb") as f:
                 pickle.dump({"estimator": fitted_est, "gate": gate}, f)
             self.bundle.register_lineage(f"model/{name}", "model", fit_ids[:32])
+
+            decisions = _decide(
+                fitted_est,
+                gate,
+                usable.get("selection", []) + usable.get("outsider_dev", []),
+                features,
+                view_name=view_name,
+                cutoff_ms=cutoff_ms,
+            )
+            named = [d for d in decisions if d["state"] == "issued"]
+            correct = sum(labels.get(d["trial_id"]) == d["pred_label"] for d in named)
+            selection[name] = {"correct": correct, "wrong": len(named) - correct}
             trained_models[name] = {
                 "artifact": f"model/{name}.pkl",
                 "view": view_name,
                 "cutoff_ms": cutoff_ms,
                 "fit_trials": len(fit_ids),
-                "calibration_trials": len(cal_rows),
-                "gate": {
-                    "min_top_score": gate.min_top_score,
-                    "min_margin_gap": gate.min_margin_gap,
-                    "max_ood_z_distance": gate.max_ood_z_distance,
-                },
+                "fit_trials_unusable": len(by_role["fit"]) - len(fit_ids),
+                "calibration_trials": len(calibration),
+                "gate": _gate_report(fitted_est, gate),
             }
 
         fit_report = {
             "scope": "research_only",
             "primary_model": estimator,
             "challenger_model": challenger,
+            # Same rule as the gate: a wrong name costs twice what a right one earns, and naming
+            # an outsider is wrong. Ties keep the requested estimator.
+            "selected_model": max(
+                model_names, key=lambda m: selection[m]["correct"] - 2 * selection[m]["wrong"]
+            ),
+            "selection": selection,
             "view": view_name,
             "cutoff_ms": cutoff_ms,
             "extract": options,
             "models": trained_models,
+            "warnings": warnings,
         }
         self.bundle.write_report("fit.json", fit_report)
         self._last_fit = fit_report
@@ -507,104 +540,66 @@ class Study:
             )
 
         assignments = self.bundle.read_assignments()
-        observations = self.bundle.read_observations()
-        obs_by_trial = _group_observations_by_trial(observations)
+        obs_by_trial = _group_observations_by_trial(self.bundle.read_observations())
         labels = {lbl["trial_id"]: lbl["target"] for lbl in self.bundle.read_labels()}
-        splits = {s["trial_id"]: s["role"] for s in self.bundle.read_splits()}
+        roles = _active_roles(self.bundle.read_splits())
         context = {c["trial_id"]: c for c in self.bundle.read_context()}
 
         test_known = [
             a
             for a in assignments
-            if a["planned_role"] == "known" and splits.get(a["trial_id"]) == "test"
+            if a["planned_role"] == "known" and roles.get(a["trial_id"]) == "test"
         ]
         test_outsiders = [
             a
             for a in assignments
-            if a["planned_role"] == "outsider" and splits.get(a["trial_id"]) == "outsider_test"
+            if a["planned_role"] == "outsider" and roles.get(a["trial_id"]) == "outsider_test"
         ]
         if not test_known:
             raise ValueError("no sealed test-partition trials found")
 
-        all_eval_ids = [a["trial_id"] for a in test_known + test_outsiders]
-        feat_map = _extract_feature_map(
-            all_eval_ids, obs_by_trial, cutoff_ms, view_name, cfg["extract"], context
+        rows = test_known + test_outsiders
+        features = _extract_feature_map(
+            [a["trial_id"] for a in rows],
+            obs_by_trial,
+            cutoff_ms,
+            view_name,
+            cfg["extract"],
+            context,
         )
 
         target_models = [model_name] if model_name else list(fit_report["models"].keys())
         per_model_results: dict[str, Any] = {}
-
         for name in target_models:
             self.bundle.ensure_permitted(f"model/{name}")
             with (self.bundle.model_dir / f"{name}.pkl").open("rb") as f:
                 saved = pickle.load(f)
-            est = saved["estimator"]
-            gate = saved["gate"]
-
-            def score_subset(
-                rows: list[dict[str, Any]],
-                *,
-                est_obj: Any = est,
-                gate_obj: Any = gate,
-                m_name: str = name,
-            ) -> list[dict[str, Any]]:
-                if not rows:
-                    return []
-                tids = [r["trial_id"] for r in rows]
-                batch = _to_scoring_batch(tids, feat_map, view_name=view_name, cutoff_ms=cutoff_ms)
-                if isinstance(est_obj, CellPurityBaseline):
-                    preds = est_obj.predict_stateful(batch)
-                    margins = est_obj.score(batch)
-                    out = []
-                    for i, r in enumerate(rows):
-                        st, pred_lbl, reason = preds[i]
-                        if r["terminal_status"] != "completed":
-                            st, pred_lbl, reason = "insufficient", None, r["terminal_status"]
-                        out.append(
-                            {
-                                "trial_id": r["trial_id"],
-                                "block_id": r["block_id"],
-                                "true_label": labels.get(r["trial_id"], "OUTSIDER"),
-                                "runner": context.get(r["trial_id"], {}).get("runner", "unknown"),
-                                "state": st,
-                                "pred_label": pred_lbl,
-                                "reason": reason,
-                                "raw_score": float(np.max(margins.scores[i])),
-                            }
-                        )
-                    return out
-
-                margins = est_obj.score(batch)
-                tx = est_obj.preprocessor.transform(batch)
-                decisions = gate_obj.decide(
-                    batch, margins, tx, question=cfg["claim"], model_name=m_name
+            scored = [
+                {
+                    **decision,
+                    "block_id": a["block_id"],
+                    "true_label": labels.get(a["trial_id"], "OUTSIDER"),
+                    "runner": context.get(a["trial_id"], {}).get("runner", "unknown"),
+                }
+                for a, decision in zip(
+                    rows,
+                    _decide(
+                        saved["estimator"],
+                        saved["gate"],
+                        rows,
+                        features,
+                        view_name=view_name,
+                        cutoff_ms=cutoff_ms,
+                    ),
+                    strict=True,
                 )
-                out = []
-                for r, dec in zip(rows, decisions, strict=True):
-                    st = dec["state"]
-                    pred_lbl = dec["label"]
-                    reason = dec["reason"]
-                    if r["terminal_status"] != "completed":
-                        st, pred_lbl, reason = "insufficient", None, r["terminal_status"]
-                    out.append(
-                        {
-                            "trial_id": r["trial_id"],
-                            "block_id": r["block_id"],
-                            "true_label": labels.get(r["trial_id"], "OUTSIDER"),
-                            "runner": context.get(r["trial_id"], {}).get("runner", "unknown"),
-                            "state": st,
-                            "pred_label": pred_lbl,
-                            "reason": reason,
-                            "raw_score": dec["raw_score"],
-                        }
-                    )
-                return out
-
-            known_scored = score_subset(test_known)
-            outsider_scored = score_subset(test_outsiders)
-            scorecard = compute_agent_scorecard(known_scored, outsider_scored, seed=cfg["seed"])
+            ]
+            known_scored, outsider_scored = scored[: len(test_known)], scored[len(test_known) :]
             per_model_results[name] = {
-                "scorecard": scorecard,
+                "gate": _gate_report(saved["estimator"], saved["gate"]),
+                "scorecard": compute_agent_scorecard(
+                    known_scored, outsider_scored, seed=cfg["seed"]
+                ),
                 "known_predictions": known_scored,
                 "outsider_predictions": outsider_scored,
             }
@@ -614,6 +609,7 @@ class Study:
             "view": view_name,
             "cutoff_ms": cutoff_ms,
             "candidates": cfg["candidates"],
+            "selected_model": model_name or fit_report["selected_model"],
             "models": per_model_results,
         }
         self.bundle.write_report("evaluation.json", eval_report)
@@ -643,9 +639,12 @@ class Study:
                 f"- Coverage Status: `{summary['plan']['status']}` "
                 f"(missing slots: `{summary['plan']['coverage']['missing_count']}`)"
             )
+            lines += [f"- Warning: {w}" for w in summary["plan"]["warnings"]]
         if summary["audit"]:
             rec = summary["audit"]["recommendation"]
             lines.append(f"- Feasibility Recommendation: `{json.dumps(rec)}`")
+        if summary["fit"]:
+            lines += [f"- Warning: {w}" for w in summary["fit"]["warnings"]]
         if summary["evaluation"]:
             for m_name, m_data in summary["evaluation"]["models"].items():
                 k = m_data["scorecard"]["known"]
@@ -654,7 +653,8 @@ class Study:
                     f"- Model `{m_name}`: coverage={k['coverage']:.3f}, "
                     f"correct={k['correct']}/{k['assigned']}, "
                     f"selective_error={k['selective_error']}, "
-                    f"outsiders_named={o['named_wrongly']}/{o['assigned']}"
+                    f"outsiders_named={o['named_wrongly']}/{o['assigned']}, "
+                    f"gate={m_data['gate']['status']}"
                 )
         return "\n".join(lines)
 
@@ -678,8 +678,8 @@ def compare_runs(run_a: str | Path, run_b: str | Path) -> dict[str, Any]:
     cfg_a = ba.read_study_config()
     cfg_b = bb.read_study_config()
 
-    primary_a = next(iter(eval_a["models"]))
-    primary_b = next(iter(eval_b["models"]))
+    primary_a = eval_a["selected_model"]
+    primary_b = eval_b["selected_model"]
     preds_a = {r["trial_id"]: r for r in eval_a["models"][primary_a]["known_predictions"]}
     preds_b = {r["trial_id"]: r for r in eval_b["models"][primary_b]["known_predictions"]}
 

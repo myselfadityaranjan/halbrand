@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import GroupKFold
 from sklearn.tree import DecisionTreeClassifier
 
 from halbrand.hollin.contracts import (
@@ -271,6 +272,30 @@ class ContextShortcutDiagnostic:
             return 0.0
         preds = self.clf_.predict(self._encode(context_rows))
         return float(np.mean(preds == np.asarray(labels)))
+
+    @classmethod
+    def held_out_accuracy(
+        cls,
+        context_rows: list[dict[str, Any]],
+        labels: list[str],
+        groups: list[str],
+        *,
+        seed: int = 111,
+    ) -> float | None:
+        """Accuracy on groups that were not used for fitting; None if it cannot be measured."""
+        folds = min(5, len(set(groups)))
+        if folds < 2 or len(set(labels)) < 2:
+            return None
+        hits = 0
+        for fit, held_out in GroupKFold(n_splits=folds).split(context_rows, labels, groups):
+            fit_labels = [labels[i] for i in fit]
+            truth = [labels[i] for i in held_out]
+            if len(set(fit_labels)) < 2:
+                hits += truth.count(fit_labels[0])
+                continue
+            model = cls().fit([context_rows[i] for i in fit], fit_labels, seed=seed)
+            hits += round(model.accuracy([context_rows[i] for i in held_out], truth) * len(truth))
+        return hits / len(labels)
 
 
 _REGISTRY: dict[str, type[Any]] = {

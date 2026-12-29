@@ -12,6 +12,13 @@ pub struct ObservedSlot {
     pub runner: String,
     #[serde(default = "default_condition")]
     pub condition: String,
+    /// False for a planned trial that produced no usable run: its block is still counted.
+    #[serde(default = "default_completed")]
+    pub completed: bool,
+}
+
+fn default_completed() -> bool {
+    true
 }
 
 fn default_condition() -> String {
@@ -96,6 +103,20 @@ fn count_contrasts(
     (agent_contrasts, runner_contrasts)
 }
 
+/// Whether every pair of candidates can be compared, directly or through a chain of candidates
+/// that ran on a common runner. Otherwise runner and candidate effects cannot be separated.
+fn linked_by_shared_runners(candidate_runners: &BTreeMap<String, BTreeSet<String>>) -> bool {
+    let mut remaining: Vec<&BTreeSet<String>> = candidate_runners.values().collect();
+    let Some(first) = remaining.pop() else {
+        return true;
+    };
+    let mut reached = first.clone();
+    while let Some(i) = remaining.iter().position(|rs| !rs.is_disjoint(&reached)) {
+        reached.extend(remaining.swap_remove(i).iter().cloned());
+    }
+    remaining.is_empty()
+}
+
 /// Analyzes crossed-factor coverage across `candidates × runners × conditions` per block,
 /// detects confounded no-overlap designs (e.g., diagonal A/X & B/Y), and ranks single-run
 /// and two-run repair bundles by newly completed contrasts per unit cost (Blueprint p. 18).
@@ -144,6 +165,9 @@ pub fn analyze_coverage(
             slot.condition.clone(),
         );
         let entry = by_block.entry(slot.block_id.clone()).or_default();
+        if !slot.completed {
+            continue;
+        }
         if !entry.insert(key) {
             return Err(WestfoldError::DuplicateSlot {
                 block_id: slot.block_id.clone(),
@@ -159,16 +183,7 @@ pub fn analyze_coverage(
             .insert(slot.runner.clone());
     }
 
-    // Check whether candidates overlap on at least one shared runner across the study.
-    let has_cross_runner_overlap = if runners.len() == 1 {
-        true
-    } else {
-        candidates.iter().all(|c| {
-            candidate_runners
-                .get(c)
-                .is_some_and(|rs| rs.len() >= 2)
-        })
-    };
+    let has_cross_runner_overlap = linked_by_shared_runners(&candidate_runners);
 
     let mut missing_slots = Vec::new();
     let mut complete_blocks = 0usize;
@@ -305,11 +320,11 @@ pub fn analyze_coverage(
 
     let (status, warning) = if missing_slots.is_empty() {
         (CoverageStatus::Crossed, None)
-    } else if !has_cross_runner_overlap && runners.len() > 1 {
+    } else if !has_cross_runner_overlap {
         (
             CoverageStatus::ConfoundedNoOverlap,
             Some(
-                "Candidates do not overlap across runners; unqualified model attribution is forbidden until missing crossed slots are collected."
+                "Some candidates share no runner with the others, so agent and runner effects cannot be separated; unqualified model attribution is forbidden until missing crossed slots are collected."
                     .to_string(),
             ),
         )
