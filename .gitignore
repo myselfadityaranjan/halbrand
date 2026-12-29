@@ -1,0 +1,31 @@
+# Rust
+/target/
+**/*.rs.bk
+*.pdb
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.so
+*.pyd
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+.coverage
+htmlcov/
+
+# Node / TypeScript / WASM
+node_modules/
+packages/halbrand-browser/dist/
+packages/halbrand-browser/pkg/
+packages/halbrand-browser/pkg-node/
+*.tsbuildinfo
+
+# Docs & local run artifacts
+site/
+*.hb/
+.DS_Store
