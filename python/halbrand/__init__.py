@@ -25,12 +25,15 @@ from halbrand._bridge import (
     zero_error_upper_bound,
 )
 from halbrand.storage import RunBundle
+from halbrand.study import Study, compare_runs
 
 __version__ = core_version()
 
 __all__ = [
     "__version__",
     "RunBundle",
+    "Study",
+    "compare_runs",
     "analyze_coverage",
     "apply_withdrawal",
     "assign_grouped_splits",
