@@ -167,6 +167,31 @@ def test_openhands_traces() -> None:
     assert "secret" not in json.dumps(stored) and "private" not in json.dumps(stored)
 
 
+def test_openhands_event_logs_match_message_lists() -> None:
+    """One reply made two calls here. Each has an action event, then its result."""
+    calls = [
+        {**call(name, **arguments)["tool_calls"][0], "id": name}
+        for name, arguments in (
+            ("str_replace_editor", {"command": "view", "path": "/secret"}),
+            ("execute_bash", {"command": "pytest", "is_input": "false"}),
+        )
+    ]
+    reply = {"choices": [{"message": {"tool_calls": calls}}]}
+    log: list[dict[str, Any]] = [
+        {"source": "agent", "action": "system"},
+        {"source": "user", "action": "message"},
+    ]
+    for c in calls:
+        made = {"tool_call_id": c["id"], "model_response": reply}
+        log += [
+            {"source": "agent", "action": "x", "tool_call_metadata": made},
+            {"source": "agent", "observation": "x", "tool_call_metadata": made},
+        ]
+    from_log = openhands(log)
+    assert from_log == openhands([{"role": "assistant", "tool_calls": calls}])
+    assert from_log.shared == [(1, "read"), (2, "test")]
+
+
 def test_openhands_traces_without_commands_are_refused() -> None:
     """Some published runs replaced every action with this placeholder."""
     trace = [

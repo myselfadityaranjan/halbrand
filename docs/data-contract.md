@@ -76,7 +76,7 @@ Many public agent traces record the order of actions but not when they happened.
 
 ### Importing agent traces
 
-`halbrand.adapters` reads OpenHands message lists and mini-swe-agent v1 trajectories:
+`halbrand.adapters` reads OpenHands traces, as message lists or raw event logs, and mini-swe-agent v1 trajectories:
 
 ```python
 import json
