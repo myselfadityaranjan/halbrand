@@ -13,13 +13,31 @@ run-01.hb/
 ├── context.parquet         # Experimental factors (excluded from default behavioral views)
 ├── labels.parquet          # Protected verified labels (self_declared rejected by default)
 ├── splits.parquet          # Immutable lineage-disjoint partition roles
-├── withdrawal_ledger.json  # Consent revocation DAG & retraining audit log
-├── model/                  # Frozen estimators, preprocessors, and open-set gates
+├── withdrawal_ledger.json  # What each model and report was made from, and what was withdrawn
+├── model/                  # Frozen estimators, preprocessors, and open-set gates (JSON)
 └── report/                 # plan.json, audit.json, fit.json, evaluation.json
 ```
 
-!!! warning "Only open bundles you created"
-    `model/` holds Python pickle files, which can run code when a bundle is evaluated. Checksums in `manifest.json` are recorded but not yet verified.
+Every file is a table, TOML or JSON, so opening a bundle does not run code from it. Bundles from v0.1.0 stored models as Python pickles. Those are never loaded; train again to replace them.
+
+### Checks on every read
+
+- **Checksums.** `manifest.json` records a SHA-256 for every file, and each file is checked when it is read. This catches damage, hand edits and mixed-up files. It does not stop someone who also edits the manifest.
+- **`study.toml`.** You can edit it, but the change counts only after you run `plan` again. If the change affects a trained model, train again too.
+- **Test set.** Every `evaluate()` is logged under `test_set_openings`. Reports say how often the test set was opened, and warn if it was already used to score a different model.
+
+### Withdrawing a trial or participant
+
+```bash
+halbrand withdraw run-01.hb PARTICIPANT_OR_TRIAL_ID --reason "consent withdrawn"
+```
+
+This takes effect at once:
+
+- Models, gates and reports that used the records are blocked. That includes calibration and selection trials, not only the ones a model was fitted on.
+- Later steps leave the withdrawn trials out, so training again gives a usable model. Their blocks stay in the audit as incomplete.
+
+The data stays on disk until you add `--delete`, which permanently removes the withdrawn observations, context and labels, and every model and report made from them. The design tables keep a row per trial, with no participant ID. Copies you made elsewhere are not affected.
 
 ## Example `study.toml` v1
 

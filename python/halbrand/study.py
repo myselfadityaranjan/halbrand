@@ -12,7 +12,6 @@ Enables the canonical 5-line workflow:
 from __future__ import annotations
 
 import json
-import pickle
 from collections import Counter, defaultdict
 from math import ceil
 from pathlib import Path
@@ -41,6 +40,8 @@ from halbrand.hollin import (
     TrainingBatch,
     build_estimator,
     compute_agent_scorecard,
+    dump_model,
+    load_model,
 )
 from halbrand.hollin.open_set import fit_and_calibrate_estimator
 from halbrand.niniel import companion_agent_cohort, nine_agent_benchmark
@@ -78,6 +79,11 @@ def _extract_feature_map(
         )
         features.update((item["trial_id"], item) for item in extracted)
     return features
+
+
+# Changing any of these after training would score a model under settings it was not made for.
+_MODEL_SETTINGS = ("candidates", "extract", "gate", "outside_candidate_test", "primary", "seed")
+_REPORTS = ("plan", "audit", "fit", "evaluation")
 
 
 def _active_roles(splits: list[dict[str, Any]]) -> dict[str, str]:
@@ -171,10 +177,6 @@ class Study:
     def __init__(self, path: str | Path) -> None:
         self.bundle = RunBundle(path)
         self.root = self.bundle.root
-        self._last_plan: dict[str, Any] | None = None
-        self._last_audit: dict[str, Any] | None = None
-        self._last_fit: dict[str, Any] | None = None
-        self._last_eval: dict[str, Any] | None = None
 
     @classmethod
     def from_toml(
@@ -223,16 +225,24 @@ class Study:
         return view, int(ms_str)
 
     def plan(self) -> dict[str, Any]:
-        """Checks crossed-factor coverage and materializes splits by task and outsider agent."""
+        """Checks crossed-factor coverage and materializes splits by task and outsider agent.
+
+        This is also the step that accepts changes to study.toml.
+        """
+        self.bundle.record_study_toml()
+        return self._plan()
+
+    def _plan(self) -> dict[str, Any]:
         cfg = self.bundle.read_study_config()
-        assignments = self.bundle.read_assignments()
+        withdrawn = self.bundle.withdrawn_trials()
+        assignments = [a for a in self.bundle.read_assignments() if a["trial_id"] not in withdrawn]
         context = {c["trial_id"]: c for c in self.bundle.read_context()}
         labels = {lbl["trial_id"]: lbl["target"] for lbl in self.bundle.read_labels()}
 
         def lineage(a: dict[str, Any]) -> str:
             return context.get(a["trial_id"], {}).get("task_lineage", a["block_id"])
 
-        if not self.bundle.splits_path.exists() and assignments:
+        if not self.bundle.read_splits() and assignments:
             self.bundle.write_splits(
                 split_by_task_and_outsider(
                     [(a, lineage(a)) for a in assignments], labels, seed=cfg["seed"]
@@ -282,6 +292,7 @@ class Study:
             "scope": "study_plan",
             "status": coverage["status"],
             "assigned_trials": len(assignments),
+            "withdrawn_trials": len(withdrawn),
             "coverage": coverage,
             "context_shortcut_accuracy": shortcut,
             "context_shortcut_chance": max(Counter(dev_labels).values()) / len(dev_labels),
@@ -295,8 +306,7 @@ class Study:
             ),
             "splits_materialized": True,
         }
-        self.bundle.write_report("plan.json", report)
-        self._last_plan = report
+        self.bundle.write_report("plan.json", report, sources=[a["trial_id"] for a in assignments])
         return report
 
     def audit(
@@ -314,11 +324,19 @@ class Study:
         vector, and for models that read the exact key.
         """
         cfg = self.bundle.read_study_config()
-        if not self.bundle.splits_path.exists():
-            self.plan()
+        if not self.bundle.read_splits():
+            self._plan()
 
-        assignments = self.bundle.read_assignments()
-        obs_by_trial = _group_observations_by_trial(self.bundle.read_observations())
+        # A withdrawn trial still leaves its block incomplete, so it stays in the table with
+        # nothing but its place in the design.
+        withdrawn = self.bundle.withdrawn_trials()
+        assignments = [
+            {**a, "terminal_status": "withdrawn"} if a["trial_id"] in withdrawn else a
+            for a in self.bundle.read_assignments()
+        ]
+        obs_by_trial = _group_observations_by_trial(
+            [o for o in self.bundle.read_observations() if o["trial_id"] not in withdrawn]
+        )
         labels = {lbl["trial_id"]: lbl["target"] for lbl in self.bundle.read_labels()}
         splits = _active_roles(self.bundle.read_splits())
         context = {c["trial_id"]: c for c in self.bundle.read_context()}
@@ -392,8 +410,8 @@ class Study:
             "views": views,
             "recommendation": recommend(views, **request, has_outsiders=bool(table.outsiders)),
         }
-        self.bundle.write_report("audit.json", report)
-        self._last_audit = report
+        used = [t for t in dev_ids if t not in withdrawn]
+        self.bundle.write_report("audit.json", report, sources=used)
         return report
 
     def train(
@@ -405,7 +423,7 @@ class Study:
     ) -> dict[str, Any]:
         """Fits frozen baseline + challenger inside `hollin` on the training partition only."""
         cfg = self.bundle.read_study_config()
-        plan_report = self._last_plan or self.plan()
+        plan_report = self._plan()
         if plan_report["status"] != "crossed" and not allow_negative_control:
             raise ValueError(
                 f"refusing unqualified attribution training on status='{plan_report['status']}'; "
@@ -413,17 +431,12 @@ class Study:
             )
 
         view_name, cutoff_ms = self._primary_view_cutoff()
-        assignments = self.bundle.read_assignments()
+        withdrawn = self.bundle.withdrawn_trials()
+        assignments = [a for a in self.bundle.read_assignments() if a["trial_id"] not in withdrawn]
         obs_by_trial = _group_observations_by_trial(self.bundle.read_observations())
         labels = {lbl["trial_id"]: lbl["target"] for lbl in self.bundle.read_labels()}
         roles = _active_roles(self.bundle.read_splits())
         context = {c["trial_id"]: c for c in self.bundle.read_context()}
-
-        # Respect consent withdrawals before training ingestion
-        for a in assignments:
-            self.bundle.ensure_permitted(a["trial_id"])
-            if a.get("participant_id"):
-                self.bundle.ensure_permitted(a["participant_id"])
 
         by_role: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for a in assignments:
@@ -498,10 +511,11 @@ class Study:
                 max_outsider_naming_rate=limit,
                 seed=cfg["seed"],
             )
-            artifact_path = self.bundle.model_dir / f"{name}.pkl"
-            with artifact_path.open("wb") as f:
-                pickle.dump({"estimator": fitted_est, "gate": gate}, f)
-            self.bundle.register_lineage(f"model/{name}", "model", fit_ids[:32])
+            artifact = self.bundle.write_model(name, dump_model(fitted_est, gate))
+            shaped_by = [*usable["fit"], *calibration, *outsiders]
+            self.bundle.register_lineage(
+                f"model/{name}", "model", [a["trial_id"] for a in shaped_by]
+            )
 
             decisions = _decide(
                 fitted_est,
@@ -515,7 +529,7 @@ class Study:
             correct = sum(labels.get(d["trial_id"]) == d["pred_label"] for d in named)
             selection[name] = {"correct": correct, "wrong": len(named) - correct}
             trained_models[name] = {
-                "artifact": f"model/{name}.pkl",
+                "artifact": artifact,
                 "view": view_name,
                 "cutoff_ms": cutoff_ms,
                 "fit_trials": len(fit_ids),
@@ -536,27 +550,30 @@ class Study:
             "selection": selection,
             "view": view_name,
             "cutoff_ms": cutoff_ms,
-            "extract": options,
+            "settings": {key: cfg[key] for key in _MODEL_SETTINGS},
             "models": trained_models,
             "warnings": warnings,
         }
-        self.bundle.write_report("fit.json", fit_report)
-        self._last_fit = fit_report
+        self.bundle.write_report("fit.json", fit_report, sources=all_ids)
         return fit_report
 
     def evaluate(self, *, model_name: str | None = None) -> dict[str, Any]:
         """Evaluates frozen trained model(s) on the sealed test and outsider partitions."""
         cfg = self.bundle.read_study_config()
-        fit_report = self._last_fit or self.bundle.read_report("fit.json")
+        fit_report = self.bundle.read_report("fit.json")
         view_name = fit_report["view"]
         cutoff_ms = int(fit_report["cutoff_ms"])
-        if fit_report["extract"] != cfg["extract"]:
-            raise ValueError(
-                "extraction settings changed since training: the model was fitted with "
-                f"{fit_report['extract']} but study.toml now has {cfg['extract']}; train again"
-            )
+        for key, fitted_with in fit_report["settings"].items():
+            if cfg[key] != fitted_with:
+                raise ValueError(
+                    f"{key} in study.toml changed since training, from {fitted_with} to "
+                    f"{cfg[key]}; train again"
+                )
+        target_models = [model_name] if model_name else list(fit_report["models"])
+        models = {name: load_model(self.bundle.read_model(name)) for name in target_models}
 
-        assignments = self.bundle.read_assignments()
+        withdrawn = self.bundle.withdrawn_trials()
+        assignments = [a for a in self.bundle.read_assignments() if a["trial_id"] not in withdrawn]
         obs_by_trial = _group_observations_by_trial(self.bundle.read_observations())
         labels = {lbl["trial_id"]: lbl["target"] for lbl in self.bundle.read_labels()}
         roles = _active_roles(self.bundle.read_splits())
@@ -575,6 +592,23 @@ class Study:
         if not test_known:
             raise ValueError("no sealed test-partition trials found")
 
+        nodes = self.bundle.read_ledger()["graph"]["nodes"]
+        test_ids = {a["trial_id"] for a in test_known + test_outsiders}
+        for name in target_models:
+            reused = test_ids.intersection(nodes[f"model/{name}"]["parents"])
+            if reused:
+                raise ValueError(f"{len(reused)} test trials were used to train {name}")
+
+        test_set = self.bundle.record_test_opening(target_models)
+        others = test_set["other_models_tested_before"]
+        warnings = (
+            [
+                f"the test set was already used to score {others} other model"
+                f"{'' if others == 1 else 's'}, so it is no longer unseen; confirm on new trials"
+            ]
+            if others
+            else []
+        )
         rows = test_known + test_outsiders
         features = _extract_feature_map(
             [a["trial_id"] for a in rows],
@@ -585,12 +619,8 @@ class Study:
             context,
         )
 
-        target_models = [model_name] if model_name else list(fit_report["models"].keys())
         per_model_results: dict[str, Any] = {}
-        for name in target_models:
-            self.bundle.ensure_permitted(f"model/{name}")
-            with (self.bundle.model_dir / f"{name}.pkl").open("rb") as f:
-                saved = pickle.load(f)
+        for name, (estimator, gate) in models.items():
             scored = [
                 {
                     **decision,
@@ -601,8 +631,8 @@ class Study:
                 for a, decision in zip(
                     rows,
                     _decide(
-                        saved["estimator"],
-                        saved["gate"],
+                        estimator,
+                        gate,
                         rows,
                         features,
                         view_name=view_name,
@@ -613,7 +643,7 @@ class Study:
             ]
             known_scored, outsider_scored = scored[: len(test_known)], scored[len(test_known) :]
             per_model_results[name] = {
-                "gate": _gate_report(saved["estimator"], saved["gate"]),
+                "gate": _gate_report(estimator, gate),
                 "scorecard": compute_agent_scorecard(
                     known_scored, outsider_scored, seed=cfg["seed"]
                 ),
@@ -628,20 +658,30 @@ class Study:
             "candidates": cfg["candidates"],
             "selected_model": model_name or fit_report["selected_model"],
             "models": per_model_results,
+            "test_set": test_set,
+            "warnings": warnings,
         }
-        self.bundle.write_report("evaluation.json", eval_report)
-        self._last_eval = eval_report
+        self.bundle.write_report(
+            "evaluation.json",
+            eval_report,
+            sources=[f"model/{name}" for name in models] + [a["trial_id"] for a in rows],
+        )
         return eval_report
 
     def report(self, *, as_markdown: bool = False) -> dict[str, Any] | str:
         """Assembles the unified study report across manifest, plan, audit, fit, and evaluation."""
         manifest = self.bundle.read_manifest()
+        nodes = self.bundle.read_ledger()["graph"]["nodes"]
+        written = [step for step in _REPORTS if self.bundle.has_report(f"{step}.json")]
+        withheld = [s for s in written if nodes[f"report/{s}.json"]["revoked"]]
         summary: dict[str, Any] = {
             "manifest": manifest,
-            "plan": self._load_if_present("plan.json", self._last_plan),
-            "audit": self._load_if_present("audit.json", self._last_audit),
-            "fit": self._load_if_present("fit.json", self._last_fit),
-            "evaluation": self._load_if_present("evaluation.json", self._last_eval),
+            **dict.fromkeys(_REPORTS),
+            **{s: self.bundle.read_report(f"{s}.json") for s in written if s not in withheld},
+            "withheld": [
+                f"report/{s}.json was made from withdrawn records; run that step again"
+                for s in withheld
+            ],
         }
         if not as_markdown:
             return summary
@@ -651,6 +691,7 @@ class Study:
             f"- Scope: `{manifest['scope']}` | Seed: `{manifest['seed']}`",
             f"- Input Snapshot SHA-256: `{manifest['input_snapshot_sha256'][:16]}...`",
         ]
+        lines += [f"- Withheld: {w}" for w in summary["withheld"]]
         if summary["plan"]:
             lines.append(
                 f"- Coverage Status: `{summary['plan']['status']}` "
@@ -663,6 +704,10 @@ class Study:
         if summary["fit"]:
             lines += [f"- Warning: {w}" for w in summary["fit"]["warnings"]]
         if summary["evaluation"]:
+            lines.append(
+                f"- Test set opened: {summary['evaluation']['test_set']['times_opened']} time(s)"
+            )
+            lines += [f"- Warning: {w}" for w in summary["evaluation"]["warnings"]]
             for m_name, m_data in summary["evaluation"]["models"].items():
                 k = m_data["scorecard"]["known"]
                 o = m_data["scorecard"]["outsider"]
@@ -675,15 +720,17 @@ class Study:
                 )
         return "\n".join(lines)
 
-    def _load_if_present(
-        self, filename: str, cached: dict[str, Any] | None
-    ) -> dict[str, Any] | None:
-        if cached is not None:
-            return cached
-        path = self.bundle.report_dir / filename
-        if path.exists():
-            return json.loads(path.read_text(encoding="utf-8"))
-        return None
+    def withdraw(self, record_id: str, reason: str) -> dict[str, Any]:
+        """Stops any use of a trial or participant, and of models and reports made from it.
+
+        Later steps leave the withdrawn trials out, so training again gives a usable model. The
+        data stays on disk until `delete_withdrawn` is called.
+        """
+        return self.bundle.revoke_record(record_id, reason)
+
+    def delete_withdrawn(self) -> dict[str, Any]:
+        """Permanently deletes withdrawn trials' data and everything made from it."""
+        return self.bundle.delete_withdrawn()
 
 
 def compare_runs(run_a: str | Path, run_b: str | Path) -> dict[str, Any]:

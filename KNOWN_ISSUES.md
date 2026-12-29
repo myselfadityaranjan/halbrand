@@ -2,7 +2,7 @@
 
 The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` move to [the last section](#fixed-on-main) until the next release. Every result Halbrand has produced so far comes from synthetic data.
 
-**Do not rely on an audit recommendation, a rejection rate or a consent-withdrawal result from v0.1.0.** Only open `.hb` bundles that you created yourself (see [Bundles](#bundles-and-settings)).
+**Do not rely on an audit recommendation, a rejection rate or a consent-withdrawal result from v0.1.0.** With v0.1.0, only open `.hb` bundles that you created yourself: evaluating one can run code hidden inside it.
 
 "Reproduced" means the behaviour was triggered against the compiled v0.1.0 core. "From reading" means it was found in the source and has not been triggered yet.
 
@@ -16,9 +16,6 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 
 | Issue | What happens | Basis |
 | --- | --- | --- |
-| Models are stored with `pickle` | Evaluating a bundle can run code hidden inside it. **Never evaluate a bundle from someone you do not trust.** | From reading |
-| Withdrawal is incomplete | Only the first 32 training trials are linked to a model. Withdrawing any other trial, or a participant ID, does not block evaluation. | Reproduced |
-| Checksums are not verified | `manifest.json` records hashes, but nothing checks them when a bundle is opened. | From reading |
 | Some settings have no effect | `study.toml` fields such as `vary` and `group_by` are accepted and then ignored. | From reading |
 
 ## Tests, benchmarks and packaging
@@ -51,3 +48,7 @@ These still affect the v0.1.0 release.
 - **Large studies were not solved.** Tables too wide for enumeration are now solved as integer programs. An unfinished solve keeps the points it proved, and gives a proven range for the others.
 - **`max_known_errors` had no effect.** The audit now honours it.
 - **Solver benchmarks measured nothing.** They now time solvable problems and check their size.
+- **Models were stored with `pickle`.** They are now JSON, and old pickles are never loaded.
+- **Checksums were not verified.** Every file is now checked when it is read, and edits to `study.toml` count only after `plan` runs again.
+- **Withdrawal was incomplete.** Withdrawing any trial or participant now blocks every model and report that used it, and later steps leave the records out. `halbrand withdraw --delete` also removes them.
+- **Looks at the test set were not counted.** Every evaluation is logged, with a warning once a different model has been scored on the same test set.

@@ -209,6 +209,12 @@ def brier_calibration(
     )
 
 
+def register_artifacts(
+    ledger: dict[str, Any], artifacts: list[tuple[str, str, list[str]]]
+) -> dict[str, Any]:
+    return json.loads(_core.register_artifacts_json(json.dumps(ledger), artifacts))
+
+
 def apply_withdrawal(
     ledger: dict[str, Any], record_id: str, reason: str
 ) -> dict[str, Any]:

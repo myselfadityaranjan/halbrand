@@ -345,6 +345,19 @@ fn brier_calibration_json(
     serde_json::to_string(&cal).map_err(to_py_err)
 }
 
+/// Registers `(artifact_id, kind, parents)` rows in the lineage graph.
+#[pyfunction]
+fn register_artifacts_json(
+    ledger_json: &str,
+    artifacts: Vec<(String, String, Vec<String>)>,
+) -> PyResult<String> {
+    let mut ledger: WithdrawalLedger = serde_json::from_str(ledger_json).map_err(to_py_err)?;
+    for (id, kind, parents) in artifacts {
+        ledger.register(&id, &kind, parents);
+    }
+    serde_json::to_string(&ledger).map_err(to_py_err)
+}
+
 #[pyfunction]
 fn apply_withdrawal_json(ledger_json: &str, record_id: &str, reason: &str) -> PyResult<String> {
     let mut ledger: WithdrawalLedger = serde_json::from_str(ledger_json).map_err(to_py_err)?;
@@ -385,6 +398,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(clopper_pearson_ci_json, m)?)?;
     m.add_function(wrap_pyfunction!(grouped_bootstrap_ci_json, m)?)?;
     m.add_function(wrap_pyfunction!(brier_calibration_json, m)?)?;
+    m.add_function(wrap_pyfunction!(register_artifacts_json, m)?)?;
     m.add_function(wrap_pyfunction!(apply_withdrawal_json, m)?)?;
     m.add_function(wrap_pyfunction!(ensure_record_permitted_json, m)?)?;
     Ok(())

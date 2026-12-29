@@ -8,6 +8,7 @@ from typing import Any, Protocol, runtime_checkable
 import numpy as np
 
 from halbrand._bridge import verify_bundle_compatibility
+from halbrand.hollin.scorers import finite_array
 
 
 @dataclass(frozen=True)
@@ -80,6 +81,10 @@ class AgentEstimator(Protocol):
 
     def score(self, batch: ScoringBatch) -> Margins: ...
 
+    def to_state(self) -> dict[str, Any]: ...
+
+    def load_state(self, state: dict[str, Any]) -> None: ...
+
 
 @dataclass
 class FrozenPreprocessor:
@@ -124,6 +129,22 @@ class FrozenPreprocessor:
         }
         self.fitted = True
         return self
+
+    def to_state(self) -> dict[str, Any]:
+        if self.medians is None or self.scales is None:
+            raise RuntimeError("FrozenPreprocessor must be fitted before it is saved")
+        return {
+            "expected_spec": self.expected_spec,
+            "medians": self.medians.tolist(),
+            "scales": self.scales.tolist(),
+        }
+
+    def load_state(self, state: dict[str, Any]) -> None:
+        shape = (len(state["expected_spec"]["feature_names"]),)
+        self.expected_spec = state["expected_spec"]
+        self.medians = finite_array(state["medians"], shape, "medians")
+        self.scales = finite_array(state["scales"], shape, "scales")
+        self.fitted = True
 
     def transform(self, batch: ScoringBatch) -> np.ndarray:
         if not self.fitted or self.medians is None or self.scales is None:
