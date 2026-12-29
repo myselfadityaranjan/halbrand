@@ -1,0 +1,16 @@
+[package]
+name = "halbrand-estel"
+description = "Pre-training feasibility optimization (exact Minimum p-Union), equivalent-point ceilings, 1-to-1 threshold gaps, and grouped confidence estimation for Halbrand."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
