@@ -74,6 +74,7 @@ class Margins:
 @runtime_checkable
 class AgentEstimator(Protocol):
     name: str
+    audit_input: str  # "feature_vector" or "exact_key": what predictions depend on
 
     def fit(self, train: TrainingBatch, seed: int = 111) -> AgentEstimator: ...
 

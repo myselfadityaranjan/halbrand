@@ -21,6 +21,7 @@ class MajorityBaseline:
     """Always scores the most common training candidate highest (shortcut sanity baseline)."""
 
     name = "majority"
+    audit_input = "feature_vector"
 
     def __init__(self) -> None:
         self.preprocessor = FrozenPreprocessor(model_id=self.name)
@@ -47,6 +48,7 @@ class SingleFeatureBaseline:
     """Fits a 1D logistic model per scalar feature on training data alone and selects the best."""
 
     name = "single_feature"
+    audit_input = "feature_vector"
 
     def __init__(self) -> None:
         self.preprocessor = FrozenPreprocessor(model_id=self.name)
@@ -91,6 +93,7 @@ class CellPurityBaseline:
     """Exact-key empirical table with support/purity thresholds (halbrand-lab parity)."""
 
     name = "cell_purity"
+    audit_input = "exact_key"
 
     def __init__(self, *, min_support: int = 5, min_purity: float = 0.75) -> None:
         if min_support < 1 or not (0.5 < min_purity <= 1.0):
@@ -158,6 +161,7 @@ class LogisticBaseline:
     """Regularized L2 logistic regression over frozen standardized behavioral features."""
 
     name = "logistic"
+    audit_input = "feature_vector"
 
     def __init__(self, *, regularization: float = 1.0) -> None:
         self.regularization = float(regularization)
@@ -191,6 +195,7 @@ class WhiteTreeChallenger:
     """`white_tree` — Regularized decision-tree challenger estimator in `hollin`."""
 
     name = "white_tree"
+    audit_input = "feature_vector"
 
     def __init__(self, *, max_depth: int = 5, min_samples_leaf: int = 3) -> None:
         self.max_depth = int(max_depth)
@@ -268,14 +273,24 @@ class ContextShortcutDiagnostic:
         return float(np.mean(preds == np.asarray(labels)))
 
 
+_REGISTRY: dict[str, type[Any]] = {
+    cls.name: cls
+    for cls in (
+        MajorityBaseline,
+        SingleFeatureBaseline,
+        CellPurityBaseline,
+        LogisticBaseline,
+        WhiteTreeChallenger,
+    )
+}
+
+
 def build_estimator(name: str, **kwargs: Any) -> Any:
-    registry: dict[str, type[Any]] = {
-        "majority": MajorityBaseline,
-        "single_feature": SingleFeatureBaseline,
-        "cell_purity": CellPurityBaseline,
-        "logistic": LogisticBaseline,
-        "white_tree": WhiteTreeChallenger,
-    }
-    if name not in registry:
-        raise ValueError(f"unknown estimator '{name}'; expected one of {sorted(registry)}")
-    return registry[name](**kwargs)
+    if name not in _REGISTRY:
+        raise ValueError(f"unknown estimator '{name}'; expected one of {sorted(_REGISTRY)}")
+    return _REGISTRY[name](**kwargs)
+
+
+def estimators_for_input(audit_input: str) -> list[str]:
+    """Names of the estimators whose predictions depend only on this kind of input."""
+    return sorted(name for name, cls in _REGISTRY.items() if cls.audit_input == audit_input)

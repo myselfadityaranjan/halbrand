@@ -22,6 +22,7 @@ from halbrand.hollin.estimators import (
     SingleFeatureBaseline,
     WhiteTreeChallenger,
     build_estimator,
+    estimators_for_input,
 )
 from halbrand.hollin.open_set import (
     OpenSetGate,
@@ -47,6 +48,7 @@ __all__ = [
     "WhiteTreeChallenger",
     "build_estimator",
     "compute_agent_scorecard",
+    "estimators_for_input",
     "evaluate_continuity_cohort",
     "paired_factor_switches",
     "select_continuity_threshold",

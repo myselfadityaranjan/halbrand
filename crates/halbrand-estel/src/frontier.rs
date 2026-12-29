@@ -91,6 +91,9 @@ pub struct FrontierReport {
     pub negative_rows: usize,
     pub conflicting_keys: Vec<String>,
     pub blocked_groups: Vec<String>,
+    /// Groups with missing evidence: counted in `groups`, never credited.
+    #[serde(default)]
+    pub incomplete_groups: Vec<String>,
     #[serde(default)]
     pub curve: Vec<FrontierPoint>,
 }
@@ -110,11 +113,18 @@ pub fn zero_budget_intersection(
     groups: &BTreeMap<String, Vec<(String, String)>>,
     outsiders: &BTreeMap<String, String>,
 ) -> EstelResult<ZeroBudgetReport> {
-    if groups.is_empty() || groups.values().any(|rows| rows.is_empty()) {
-        return Err(EstelError::EmptyInput {
-            detail: "nonempty groups required".to_string(),
-        });
-    }
+    zero_budget_intersection_partial(groups, &BTreeSet::new(), outsiders)
+}
+
+/// [`zero_budget_intersection`] for tables where some groups are missing evidence.
+///
+/// Rows of an `incomplete` group still create conflicts, but the group is never safe.
+pub fn zero_budget_intersection_partial(
+    groups: &BTreeMap<String, Vec<(String, String)>>,
+    incomplete: &BTreeSet<String>,
+    outsiders: &BTreeMap<String, String>,
+) -> EstelResult<ZeroBudgetReport> {
+    check_groups(groups, incomplete)?;
     let mut wanted: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for rows in groups.values() {
         for (k, lbl) in rows {
@@ -135,7 +145,10 @@ pub fn zero_budget_intersection(
 
     let safe_groups: Vec<String> = groups
         .iter()
-        .filter(|(_, rows)| rows.iter().all(|(k, _)| safe_keys_set.contains(k.as_str())))
+        .filter(|(g, rows)| {
+            !incomplete.contains(*g)
+                && rows.iter().all(|(k, _)| safe_keys_set.contains(k.as_str()))
+        })
         .map(|(g, _)| g.clone())
         .collect();
 
@@ -201,12 +214,71 @@ pub fn compute_frontier(
     outsiders: &BTreeMap<String, String>,
     config: SolverConfig,
 ) -> EstelResult<FrontierReport> {
-    if groups.is_empty() || outsiders.is_empty() || groups.values().any(|rows| rows.is_empty()) {
+    let outsiders = outsiders
+        .iter()
+        .map(|(id, key)| (id.clone(), Some(key.clone())))
+        .collect();
+    compute_frontier_partial(groups, &BTreeSet::new(), &outsiders, config)
+}
+
+/// [`compute_frontier`] for tables with missing evidence.
+///
+/// An `incomplete` group counts toward the total and its rows still create conflicts, but it can
+/// never be completed. An outsider with no key can never be named, so it costs nothing and stays
+/// in `negative_rows`.
+pub fn compute_frontier_partial(
+    groups: &BTreeMap<String, Vec<(String, String)>>,
+    incomplete: &BTreeSet<String>,
+    outsiders: &BTreeMap<String, Option<String>>,
+    config: SolverConfig,
+) -> EstelResult<FrontierReport> {
+    check_groups(groups, incomplete)?;
+    if outsiders.is_empty() {
         return Err(EstelError::EmptyInput {
-            detail: "nonempty groups and outsider rows required".to_string(),
+            detail: "at least one outsider row required".to_string(),
         });
     }
+    let usable: BTreeMap<String, String> = outsiders
+        .iter()
+        .filter_map(|(id, key)| key.as_ref().map(|k| (id.clone(), k.clone())))
+        .collect();
+    let mut report = solve_table(groups, incomplete, &usable, config)?;
+    report.negative_rows = outsiders.len();
+    report.incomplete_groups = incomplete.iter().cloned().collect();
+    Ok(report)
+}
 
+fn check_groups(
+    groups: &BTreeMap<String, Vec<(String, String)>>,
+    incomplete: &BTreeSet<String>,
+) -> EstelResult<()> {
+    if groups.is_empty() {
+        return Err(EstelError::EmptyInput {
+            detail: "at least one group required".to_string(),
+        });
+    }
+    if let Some((name, _)) = groups
+        .iter()
+        .find(|(name, rows)| rows.is_empty() && !incomplete.contains(*name))
+    {
+        return Err(EstelError::EmptyInput {
+            detail: format!("group '{name}' has no rows and is not marked incomplete"),
+        });
+    }
+    if let Some(name) = incomplete.iter().find(|name| !groups.contains_key(*name)) {
+        return Err(EstelError::InvalidParameter {
+            detail: format!("incomplete group '{name}' is not in the table"),
+        });
+    }
+    Ok(())
+}
+
+fn solve_table(
+    groups: &BTreeMap<String, Vec<(String, String)>>,
+    incomplete: &BTreeSet<String>,
+    outsiders: &BTreeMap<String, String>,
+    config: SolverConfig,
+) -> EstelResult<FrontierReport> {
     // Step 1: Identify conflicting known keys and filter to viable groups.
     let mut wanted: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for rows in groups.values() {
@@ -227,6 +299,9 @@ pub fn compute_frontier(
     let mut distinct_keys_set: BTreeSet<String> = BTreeSet::new();
 
     for (name, rows) in groups {
+        if incomplete.contains(name) {
+            continue;
+        }
         let ks: BTreeSet<String> = rows.iter().map(|(k, _)| k.clone()).collect();
         if ks.iter().any(|k| blocked_set.contains(k)) {
             blocked_groups.push(name.clone());
@@ -340,6 +415,7 @@ pub fn compute_frontier(
             negative_rows: outsiders.len(),
             conflicting_keys,
             blocked_groups,
+            incomplete_groups: Vec::new(),
             curve,
         });
     }
@@ -356,6 +432,7 @@ pub fn compute_frontier(
             negative_rows: outsiders.len(),
             conflicting_keys,
             blocked_groups,
+            incomplete_groups: Vec::new(),
             curve: Vec::new(),
         });
     }
@@ -545,6 +622,7 @@ fn solve_exact_branch_and_bound(
                 negative_rows: outsiders.len(),
                 conflicting_keys,
                 blocked_groups,
+                incomplete_groups: Vec::new(),
                 curve: Vec::new(),
             });
         }
@@ -589,6 +667,7 @@ fn solve_exact_branch_and_bound(
         negative_rows: outsiders.len(),
         conflicting_keys,
         blocked_groups,
+        incomplete_groups: Vec::new(),
         curve,
     })
 }

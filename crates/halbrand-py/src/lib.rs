@@ -1,7 +1,7 @@
 //! `halbrand-py` — PyO3 extension module (`halbrand._core`) bridging Python research
 //! workflows to the native Rust core with Rayon multi-threaded batch execution.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use halbrand_anor::{
     parse_study_toml, sha256_hex, validate_assignments, validate_label_trust,
@@ -9,8 +9,9 @@ use halbrand_anor::{
     LabelRecord, ObservationRecord, SourceGranularity, WithdrawalLedger,
 };
 use halbrand_estel::{
-    brier_calibration, clopper_pearson_ci, compute_frontier, empirical_ceiling,
-    grouped_bootstrap_ci, profile_threshold_gap, zero_budget_intersection, zero_error_upper_bound,
+    brier_calibration, clopper_pearson_ci, compute_frontier_partial, empirical_ceiling,
+    grouped_bootstrap_ci, profile_threshold_gap, zero_budget_intersection_partial,
+    zero_error_upper_bound,
     SolverConfig,
 };
 use halbrand_gil::{descriptor_for_view, extract_view, ExtractOptions, ViewKind};
@@ -227,7 +228,8 @@ fn verify_disjoint_splits_json(rows_json: &str) -> PyResult<bool> {
 }
 
 #[pyfunction]
-#[pyo3(signature = (groups_json, outsiders_json, enum_width_limit=16, allow_branch_and_bound=true, bnb_width_limit=64, bnb_node_budget=500000))]
+#[pyo3(signature = (groups_json, outsiders_json, enum_width_limit=16, allow_branch_and_bound=true, bnb_width_limit=64, bnb_node_budget=500000, incomplete_groups=Vec::new()))]
+#[allow(clippy::too_many_arguments)]
 fn compute_frontier_json(
     py: Python<'_>,
     groups_json: &str,
@@ -236,11 +238,13 @@ fn compute_frontier_json(
     allow_branch_and_bound: bool,
     bnb_width_limit: usize,
     bnb_node_budget: usize,
+    incomplete_groups: Vec<String>,
 ) -> PyResult<String> {
     let groups: BTreeMap<String, Vec<(String, String)>> =
         serde_json::from_str(groups_json).map_err(to_py_err)?;
-    let outsiders: BTreeMap<String, String> =
+    let outsiders: BTreeMap<String, Option<String>> =
         serde_json::from_str(outsiders_json).map_err(to_py_err)?;
+    let incomplete: BTreeSet<String> = incomplete_groups.into_iter().collect();
     let cfg = SolverConfig {
         enum_width_limit,
         allow_branch_and_bound,
@@ -248,18 +252,25 @@ fn compute_frontier_json(
         bnb_node_budget,
     };
     let report = py
-        .allow_threads(|| compute_frontier(&groups, &outsiders, cfg))
+        .allow_threads(|| compute_frontier_partial(&groups, &incomplete, &outsiders, cfg))
         .map_err(to_py_err)?;
     serde_json::to_string(&report).map_err(to_py_err)
 }
 
 #[pyfunction]
-fn zero_budget_intersection_json(groups_json: &str, outsiders_json: &str) -> PyResult<String> {
+#[pyo3(signature = (groups_json, outsiders_json, incomplete_groups=Vec::new()))]
+fn zero_budget_intersection_json(
+    groups_json: &str,
+    outsiders_json: &str,
+    incomplete_groups: Vec<String>,
+) -> PyResult<String> {
     let groups: BTreeMap<String, Vec<(String, String)>> =
         serde_json::from_str(groups_json).map_err(to_py_err)?;
     let outsiders: BTreeMap<String, String> =
         serde_json::from_str(outsiders_json).map_err(to_py_err)?;
-    let report = zero_budget_intersection(&groups, &outsiders).map_err(to_py_err)?;
+    let incomplete: BTreeSet<String> = incomplete_groups.into_iter().collect();
+    let report =
+        zero_budget_intersection_partial(&groups, &incomplete, &outsiders).map_err(to_py_err)?;
     serde_json::to_string(&report).map_err(to_py_err)
 }
 

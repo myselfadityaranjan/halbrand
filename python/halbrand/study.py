@@ -19,13 +19,17 @@ from typing import Any, Literal
 
 import numpy as np
 
+from halbrand._audit import (
+    DevelopmentTable,
+    recommend,
+    uses_vocabulary,
+    vocabulary_coverage,
+)
 from halbrand._bridge import (
     analyze_coverage,
     assign_grouped_splits,
-    compute_frontier,
-    empirical_ceiling,
+    descriptor_for_view,
     replay_and_extract_batch,
-    zero_budget_intersection,
 )
 from halbrand.hollin import (
     CellPurityBaseline,
@@ -54,20 +58,27 @@ def _extract_feature_map(
     obs_by_trial: dict[str, list[dict[str, Any]]],
     cutoff_ms: int,
     view_name: str,
-    options: dict[str, Any] | None = None,
-    source_granularity: str = "event_stream",
+    options: dict[str, Any],
+    context: dict[str, dict[str, Any]],
 ) -> dict[str, dict[str, Any]]:
-    payload = [
-        {"trial_id": tid, "observations": obs_by_trial.get(tid, [])} for tid in trial_ids
-    ]
-    extracted = replay_and_extract_batch(
-        payload,
-        cutoff_ms,
-        view_name,
-        options=options,
-        source_granularity=source_granularity,
-    )
-    return {item["trial_id"]: item for item in extracted}
+    by_source: dict[str, list[str]] = defaultdict(list)
+    for tid in trial_ids:
+        by_source[_granularity(context, tid)].append(tid)
+    features: dict[str, dict[str, Any]] = {}
+    for granularity, ids in by_source.items():
+        extracted = replay_and_extract_batch(
+            [{"trial_id": tid, "observations": obs_by_trial.get(tid, [])} for tid in ids],
+            cutoff_ms,
+            view_name,
+            options=options,
+            source_granularity=granularity,
+        )
+        features.update((item["trial_id"], item) for item in extracted)
+    return features
+
+
+def _granularity(context: dict[str, dict[str, Any]], trial_id: str) -> str:
+    return context.get(trial_id, {}).get("source_granularity") or "event_stream"
 
 
 def _to_scoring_batch(
@@ -261,166 +272,81 @@ class Study:
         self._last_plan = report
         return report
 
-    def audit(
-        self,
-        *,
-        target: int | None = None,
-        budget: int | None = None,
-        extract_options: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        """Runs pre-training exact feasibility audit on development splits via Rust `estel`."""
+    def audit(self, *, target: int | None = None, budget: int | None = None) -> dict[str, Any]:
+        """Finds the fewest outsiders any model must name to complete `target` blocks.
+
+        Uses development trials only. Each view is solved twice: for models that read the feature
+        vector, and for models that read the exact key.
+        """
         cfg = self.bundle.read_study_config()
         if not self.bundle.splits_path.exists():
             self.plan()
 
         assignments = self.bundle.read_assignments()
-        observations = self.bundle.read_observations()
-        obs_by_trial = _group_observations_by_trial(observations)
+        obs_by_trial = _group_observations_by_trial(self.bundle.read_observations())
         labels = {lbl["trial_id"]: lbl["target"] for lbl in self.bundle.read_labels()}
         splits = {s["trial_id"]: s["role"] for s in self.bundle.read_splits()}
         context = {c["trial_id"]: c for c in self.bundle.read_context()}
 
-        # Strictly use development splits (never touch sealed test!)
-        dev_known = [
-            a
-            for a in assignments
-            if a["planned_role"] == "known"
-            and splits.get(a["trial_id"]) in ("fit", "selection")
-            and a["trial_id"] in labels
-        ]
-        dev_outsiders = [
-            a
-            for a in assignments
-            if a["planned_role"] == "outsider"
-            and splits.get(a["trial_id"]) in ("outsider_dev", "selection", "fit")
-        ]
-        # Fall back to all non-test outsiders only if no dedicated outsider_dev split exists
-        if not dev_outsiders:
-            dev_outsiders = [
+        # Strictly use development splits (never touch the sealed test or calibration trials).
+        table = DevelopmentTable(
+            known=[
+                a
+                for a in assignments
+                if a["planned_role"] == "known"
+                and splits.get(a["trial_id"]) in ("fit", "selection")
+            ],
+            outsiders=[
                 a
                 for a in assignments
                 if a["planned_role"] == "outsider"
-                and splits.get(a["trial_id"]) != "outsider_test"
-            ]
-
-        dev_ids = [a["trial_id"] for a in dev_known + dev_outsiders]
+                and splits.get(a["trial_id"]) in ("outsider_dev", "selection", "fit")
+            ],
+            labels=labels,
+            context=context,
+            candidates=cfg["candidates"],
+        )
+        dev_ids = [a["trial_id"] for a in table.known + table.outsiders]
+        summary_only = [t for t in dev_ids if _granularity(context, t) == "summary_only"]
+        options = cfg["extract"]
         audit_cfg = cfg["audit"]
-        req_target = target if target is not None else audit_cfg["min_complete_blocks"]
-        req_budget = budget if budget is not None else audit_cfg["max_outside_names"]
-        width_cap = audit_cfg["solver_width_cap"]
+        request = {
+            "target": audit_cfg["min_complete_blocks"] if target is None else target,
+            "budget": audit_cfg["max_outside_names"] if budget is None else budget,
+        }
 
-        views_report: dict[str, Any] = {}
-        recommendation: dict[str, Any] = {"status": "no_listed_view_passes"}
+        vocabulary = None
+        if any(uses_vocabulary(view) for view in cfg["views"]):
+            vocabulary = vocabulary_coverage(
+                (o for tid in dev_ids for o in obs_by_trial.get(tid, [])), options
+            )
 
+        views: dict[str, Any] = {}
         for view_name in cfg["views"]:
+            needs_order = descriptor_for_view(view_name, options)["requires_adjacency"]
             for cutoff in cfg["cutoffs_ms"]:
-                key_name = f"{view_name}@{cutoff}"
-                feat_map = _extract_feature_map(
-                    dev_ids, obs_by_trial, cutoff, view_name, options=extract_options
+                if needs_order and summary_only:
+                    views[f"{view_name}@{cutoff}"] = {
+                        "status": "unsupported",
+                        "reason": f"{len(summary_only)} trials are summary_only (no event order)",
+                    }
+                    continue
+                features = _extract_feature_map(
+                    dev_ids, obs_by_trial, cutoff, view_name, options, context
                 )
-
-                ceiling_rows: list[tuple[str, str]] = []
-                groups: dict[str, list[tuple[str, str]]] = defaultdict(list)
-                for a in dev_known:
-                    tid = a["trial_id"]
-                    ek = feat_map[tid]["view"]["exact_key"]
-                    if ek is not None:
-                        lbl = labels[tid]
-                        ceiling_rows.append((ek, lbl))
-                        groups[a["block_id"]].append((ek, lbl))
-
-                outsider_keys: dict[str, str] = {}
-                for a in dev_outsiders:
-                    tid = a["trial_id"]
-                    ek = feat_map[tid]["view"]["exact_key"]
-                    if ek is not None:
-                        outsider_keys[tid] = ek
-
-                ceil_res = empirical_ceiling(ceiling_rows) if ceiling_rows else None
-                frontier_res = None
-                zero_res = None
-                if groups and outsider_keys:
-                    frontier_res = compute_frontier(
-                        dict(groups),
-                        outsider_keys,
-                        enum_width_limit=width_cap,
-                        allow_branch_and_bound=True,
-                    )
-                    zero_res = zero_budget_intersection(dict(groups), outsider_keys)
-                elif groups:
-                    zero_res = zero_budget_intersection(dict(groups), {})
-
-                # Per-runner safe block inspection on zero budget
-                safe_by_runner: dict[str, list[str]] = {}
-                if zero_res is not None:
-                    safe_set = set(zero_res["safe_keys"])
-                    runners = sorted(
-                        {
-                            context[a["trial_id"]]["runner"]
-                            for a in dev_known
-                            if a["trial_id"] in context
-                        }
-                    )
-                    blocks = sorted(groups)
-                    for r in runners:
-                        ok_blocks = []
-                        for b in blocks:
-                            b_rows = [
-                                a
-                                for a in dev_known
-                                if a["block_id"] == b
-                                and context.get(a["trial_id"], {}).get("runner") == r
-                            ]
-                            if b_rows and all(
-                                feat_map[a["trial_id"]]["view"]["exact_key"] in safe_set
-                                for a in b_rows
-                            ):
-                                ok_blocks.append(b)
-                        safe_by_runner[r] = ok_blocks
-
-                views_report[key_name] = {
-                    "ceiling": ceil_res,
-                    "frontier": frontier_res,
-                    "zero_budget_intersection": zero_res,
-                    "safe_by_runner": safe_by_runner,
-                }
-
-                if recommendation["status"] == "no_listed_view_passes":
-                    if (
-                        frontier_res is not None
-                        and frontier_res["status"] == "exact"
-                        and req_target < len(frontier_res["curve"])
-                    ):
-                        pt = frontier_res["curve"][req_target]
-                        if pt["status"] == "exact" and pt["minimum"] <= req_budget:
-                            recommendation = {
-                                "status": "test_on_fresh_data",
-                                "view": key_name,
-                                "minimum": pt["minimum"],
-                                "target": req_target,
-                                "budget": req_budget,
-                            }
-                    elif (
-                        frontier_res is None
-                        and zero_res is not None
-                        and len(zero_res["safe_groups"]) >= req_target
-                    ):
-                        recommendation = {
-                            "status": "test_on_fresh_data",
-                            "view": key_name,
-                            "minimum": 0,
-                            "target": req_target,
-                            "budget": req_budget,
-                        }
+                result = table.assess(features, width_cap=audit_cfg["solver_width_cap"])
+                if uses_vocabulary(view_name):
+                    result["evidence"]["vocabulary"] = vocabulary
+                views[f"{view_name}@{cutoff}"] = result
 
         report = {
             "scope": "development_table_only",
             "primary": cfg["primary"],
-            "dev_known_trials": len(dev_known),
-            "dev_outsider_trials": len(dev_outsiders),
-            "request": {"target": req_target, "budget": req_budget},
-            "views": views_report,
-            "recommendation": recommendation,
+            "dev_known_trials": len(table.known),
+            "dev_outsider_trials": len(table.outsiders),
+            "request": request,
+            "views": views,
+            "recommendation": recommend(views, **request, has_outsiders=bool(table.outsiders)),
         }
         self.bundle.write_report("audit.json", report)
         self._last_audit = report
@@ -432,7 +358,6 @@ class Study:
         estimator: str = "logistic",
         challenger: str | None = "white_tree",
         allow_negative_control: bool = False,
-        extract_options: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Fits frozen baseline + challenger inside `hollin` on the training partition only."""
         cfg = self.bundle.read_study_config()
@@ -449,6 +374,7 @@ class Study:
         obs_by_trial = _group_observations_by_trial(observations)
         labels = {lbl["trial_id"]: lbl["target"] for lbl in self.bundle.read_labels()}
         splits = {s["trial_id"]: s["role"] for s in self.bundle.read_splits()}
+        context = {c["trial_id"]: c for c in self.bundle.read_context()}
 
         # Respect consent withdrawals before training ingestion
         for a in assignments:
@@ -481,8 +407,11 @@ class Study:
             raise ValueError("no fit-partition known trials available for training")
 
         all_ids = [a["trial_id"] for a in fit_rows + cal_rows + cal_out_rows]
+        options = cfg["extract"]
+        if uses_vocabulary(view_name):
+            vocabulary_coverage((o for t in all_ids for o in obs_by_trial.get(t, [])), options)
         feat_map = _extract_feature_map(
-            all_ids, obs_by_trial, cutoff_ms, view_name, options=extract_options
+            all_ids, obs_by_trial, cutoff_ms, view_name, options, context
         )
 
         fit_ids = [a["trial_id"] for a in fit_rows]
@@ -558,23 +487,24 @@ class Study:
             "challenger_model": challenger,
             "view": view_name,
             "cutoff_ms": cutoff_ms,
+            "extract": options,
             "models": trained_models,
         }
         self.bundle.write_report("fit.json", fit_report)
         self._last_fit = fit_report
         return fit_report
 
-    def evaluate(
-        self,
-        *,
-        model_name: str | None = None,
-        extract_options: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+    def evaluate(self, *, model_name: str | None = None) -> dict[str, Any]:
         """Evaluates frozen trained model(s) on the sealed test and outsider partitions."""
         cfg = self.bundle.read_study_config()
         fit_report = self._last_fit or self.bundle.read_report("fit.json")
         view_name = fit_report["view"]
         cutoff_ms = int(fit_report["cutoff_ms"])
+        if fit_report["extract"] != cfg["extract"]:
+            raise ValueError(
+                "extraction settings changed since training: the model was fitted with "
+                f"{fit_report['extract']} but study.toml now has {cfg['extract']}; train again"
+            )
 
         assignments = self.bundle.read_assignments()
         observations = self.bundle.read_observations()
@@ -598,7 +528,7 @@ class Study:
 
         all_eval_ids = [a["trial_id"] for a in test_known + test_outsiders]
         feat_map = _extract_feature_map(
-            all_eval_ids, obs_by_trial, cutoff_ms, view_name, options=extract_options
+            all_eval_ids, obs_by_trial, cutoff_ms, view_name, cfg["extract"], context
         )
 
         target_models = [model_name] if model_name else list(fit_report["models"].keys())

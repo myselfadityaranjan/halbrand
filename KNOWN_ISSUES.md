@@ -1,6 +1,6 @@
 # Known issues
 
-These problems affect v0.1.0 and `main` until each one is marked fixed here. Every result Halbrand has produced so far comes from synthetic data.
+The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` move to [the last section](#fixed-on-main) until the next release. Every result Halbrand has produced so far comes from synthetic data.
 
 **Do not rely on an audit recommendation, a rejection rate or a consent-withdrawal result from v0.1.0.** Only open `.hb` bundles that you created yourself (see [Bundles](#bundles-and-settings)).
 
@@ -10,9 +10,6 @@ These problems affect v0.1.0 and `main` until each one is marked fixed here. Eve
 
 | Issue | What happens | Basis |
 | --- | --- | --- |
-| Missing evidence is dropped | A known trial with no usable evidence is removed from its block instead of making the block incomplete. In one test this moved the minimum number of false names from 1 to 0 and changed the recommendation to `test_on_fresh_data`. | Reproduced |
-| The audit key is not the model input | `counts_v1` keys leave out unlisted events that the model does see, so a target can be called impossible when it is not. `order_v1` keys hold the full sequence while the model sees only transition counts, so a target can look achievable when it is not. | Reproduced |
-| `pointer_v1` keys are rounded | The key keeps four decimals and the model sees full precision. | From reading |
 | Failed trials count as collected | `plan()` reports `crossed` even when every trial failed. | Reproduced |
 | Large studies are not solved | On random panels the solver ran out of budget at 30 blocks and discarded the points it had already solved. | Reproduced |
 
@@ -20,10 +17,8 @@ These problems affect v0.1.0 and `main` until each one is marked fixed here. Eve
 
 | Issue | What happens | Basis |
 | --- | --- | --- |
-| Fixed action vocabulary | Only `read`, `open`, `point`, `scroll` and `wait` are counted by default. A trial of `click`, `type` and `navigate` gives all zeros and is still reported as `issued`. | Reproduced |
 | Input order matters | The same records can give `issued` or `degraded` depending on the order they are supplied in. | Reproduced |
 | Resent events are discarded | An identical event that arrives twice is quarantined as a conflict, so the evidence disappears at later cutoffs. | Reproduced |
-| `summary_only` is ignored by `Study` | The guard works on the extraction function but is not applied by `audit()`, `train()` or `evaluate()`. | Reproduced |
 
 ## Models and scoring
 
@@ -51,3 +46,13 @@ These problems affect v0.1.0 and `main` until each one is marked fixed here. Eve
 | Conformance tests mostly bypass `Study` | See [the conformance matrix](docs/conformance.md) for what each test actually exercises. | From reading |
 | Not on PyPI, npm or crates.io | Install from source, as shown in the README. | Reproduced |
 | `@halbrand/browser` is a prototype | It does not ship its WebAssembly file, and it labels device time as server time. | From reading |
+
+## Fixed on `main`
+
+These still affect the v0.1.0 release.
+
+- **Missing evidence was dropped from the audit.** A block with a missing, failed, unlabelled or unassigned known trial now stays in the total and is never credited.
+- **The audit key did not match the model input.** The audit now solves each view for the exact feature vector and for the readable key, and says which models each result covers. `counts_v1` keys include unlisted events, and `timing_v1`, `pointer_v1`, `scroll_v1` and `typing_v1` keys are no longer rounded.
+- **An unfinished solve was reported as `no_listed_view_passes`.** It is now `unresolved`. A study without development outsiders is `outsiders_not_assessed`.
+- **The action vocabulary was fixed.** Set it under `[extract]` in `study.toml`. A vocabulary that matches no recorded event is an error.
+- **`Study` ignored `summary_only` sources.** Views that need event order are now `unsupported` in the audit and refused in training.

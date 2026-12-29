@@ -43,7 +43,16 @@ min_complete_blocks = 1
 max_known_errors = 0
 max_outside_names = 0
 solver_width_cap = 16
+
+[extract]
+vocabulary = ["read", "open", "point", "scroll", "wait"]
 ```
+
+### Extraction settings
+
+`[extract]` applies to the audit, training and evaluation alike. `vocabulary` lists the action names that the counts, order and path views use, so set it to the names in your own recordings. Halbrand stops with an error if the vocabulary matches none of the recorded events, and otherwise reports how many it leaves out. Changing any setting after training means training again.
+
+Optional fields: `bit_target_kind`, `min_timing_pairs`, `min_path_actions`, `scroll_burst_pause_ms`, `allowed_typing_modes` and `allowed_pointer_modes`.
 
 ## Browser Host (`@halbrand/browser`)
 

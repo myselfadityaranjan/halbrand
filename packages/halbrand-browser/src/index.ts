@@ -61,6 +61,7 @@ export interface FeatureView {
   state: "issued" | "abstain" | "insufficient" | "unsupported" | "degraded";
   reason?: string | null;
   exact_key?: string | null;
+  input_key?: string | null;
   available_at_ms: number;
 }
 

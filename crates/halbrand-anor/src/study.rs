@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AnorError, AnorResult};
-use crate::schema::{ClaimLevel, RecipeKind};
+use crate::schema::{validate_identifier, ClaimLevel, InputMode, RecipeKind};
 
 /// Default demonstration random seed across Halbrand synthetic studies.
 pub const DEFAULT_SEED: u64 = 111;
@@ -37,6 +37,54 @@ impl Default for AuditConfig {
             max_outside_names: 0,
             solver_width_cap: default_solver_width_cap(),
         }
+    }
+}
+
+/// Feature extraction settings shared by audit, training and evaluation.
+///
+/// Unset fields use the extractor defaults (`halbrand_gil::ExtractOptions`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExtractConfig {
+    /// Action names counted by the counts, order and path views.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vocabulary: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bit_target_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_timing_pairs: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_path_actions: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scroll_burst_pause_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_typing_modes: Option<Vec<InputMode>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_pointer_modes: Option<Vec<InputMode>>,
+}
+
+impl ExtractConfig {
+    fn validate(&self) -> AnorResult<()> {
+        if let Some(vocabulary) = &self.vocabulary {
+            if vocabulary.is_empty() {
+                return Err(AnorError::MalformedStudy {
+                    detail: "extract.vocabulary cannot be empty".to_string(),
+                });
+            }
+            let mut seen = HashSet::new();
+            for token in vocabulary {
+                validate_identifier("extract.vocabulary", token, 48)?;
+                if !seen.insert(token.as_str()) {
+                    return Err(AnorError::MalformedStudy {
+                        detail: format!("extract.vocabulary lists '{token}' more than once"),
+                    });
+                }
+            }
+        }
+        if let Some(kind) = &self.bit_target_kind {
+            validate_identifier("extract.bit_target_kind", kind, 48)?;
+        }
+        Ok(())
     }
 }
 
@@ -124,6 +172,8 @@ pub struct StudyConfig {
     #[serde(default)]
     pub audit: AuditConfig,
     #[serde(default)]
+    pub extract: ExtractConfig,
+    #[serde(default)]
     pub continuity: Option<ContinuityConfig>,
     #[serde(default)]
     pub privacy: PrivacyConfig,
@@ -186,6 +236,7 @@ impl StudyConfig {
                 detail: "cutoffs_ms contains duplicate timestamps".to_string(),
             });
         }
+        self.extract.validate()?;
         let (primary_view, primary_cutoff) = self.primary_target()?;
         if !self.views.iter().any(|v| v == primary_view) {
             return Err(AnorError::MalformedStudy {

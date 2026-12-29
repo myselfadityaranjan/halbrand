@@ -1,7 +1,7 @@
 # Pre-Training Feasibility Audit (`estel`)
 
-!!! warning "Known problems in v0.1.0"
-    The method below is exact for the table it is given. In v0.1.0 `Study.audit()` can build that table incorrectly: it drops trials with missing evidence, and its keys do not always match the model input. See [known issues](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md).
+!!! warning "Problems in v0.1.0"
+    The v0.1.0 release drops trials with missing evidence, and its keys do not always match the model input. Both are fixed on `main`. See [known issues](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md).
 
 Before fitting any classifier, Halbrand evaluates whether a deterministic rule seeing *only* the declared observation view at `cutoff_ms` can satisfy your accuracy and outsider-error requirements on the development table.
 
@@ -29,6 +29,29 @@ Fix a development panel, permitted view, and cutoff:
 - **Bitset Enumeration** (`group_unions` or `key_subsets`) up to width 16.
 - **Exact Branch-and-Bound** with monotone lower-bound pruning for wider panels under an explicit `bnb_node_budget`, returning `status = "unresolved"` if the budget is exhausted rather than conflating an unproved heuristic witness with a mathematical lower bound.
 - **Zero-Budget Intersection Baseline** (`zero_budget_intersection`) for `O(N)` comparison when zero outsider errors are permitted.
+
+## What `Study.audit()` Reports
+
+**Missing evidence.** A block stays in the total but can never be completed if any known trial failed, has no label, has too little evidence at the cutoff, or was never assigned. `evidence.incomplete_blocks` lists the reasons. Its other rows still count: giving their key the wrong name is still an error. An outsider without usable evidence can never be named, so it costs nothing and stays in the total.
+
+**What the model reads.** The bound only holds for models that see exactly what the key describes, so each view is solved twice:
+
+| Result | Key | Models |
+| --- | --- | --- |
+| `views[...]["feature_vector"]` | Every value and validity flag in the vector | `logistic`, `white_tree`, `single_feature`, `majority` |
+| `views[...]` (top level) | The readable `exact_key`, such as the full action sequence | `cell_purity` |
+
+The two can differ. With a single action, `order_v1` has no transitions to count, so every vector is the same while the keys are not.
+
+**Recommendation.** `recommendation.status` is one of:
+
+| Status | Meaning |
+| --- | --- |
+| `test_on_fresh_data` | A view meets the target within the budget on this table. `input` and `estimators` say for which models. |
+| `no_listed_view_passes` | Every listed view was solved, and none meets the target. |
+| `outsiders_not_assessed` | The known trials can be separated, but there are no development outsiders to test against. |
+| `unresolved` | The solver stopped before it could decide for the listed views. |
+| `unsupported` | No listed view works with this kind of source. |
 
 ## Worked Example: East/West One-Bit Resolution
 

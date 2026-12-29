@@ -223,8 +223,12 @@ pub struct FeatureView {
     pub state: AssessmentState,
     #[serde(default)]
     pub reason: Option<String>,
-    /// Canonical exact-equivalence key string used by pre-training feasibility audits.
+    /// Readable key for the full visible evidence. It may separate trials whose `values` are
+    /// equal, so it only bounds models that read the key itself (such as `cell_purity`).
     pub exact_key: Option<String>,
+    /// Exact key over `values` and `validity_mask`, which is all that a vector model receives.
+    #[serde(default)]
+    pub input_key: Option<String>,
     pub available_at_ms: i64,
 }
 
