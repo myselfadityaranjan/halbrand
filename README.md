@@ -1,7 +1,166 @@
 # Halbrand
 
-**Behavioral agent fingerprinting and biometric continuity framework.**
+**Behavioral agent fingerprinting and biometric continuity framework in Rust, Python, and WebAssembly.**
 
-Halbrand tests whether an identity or continuity claim is mathematically achievable on your recorded evidence *before* you train a model—combining a Rust computational core (`PyO3` + `WebAssembly`), a Python research SDK and CLI, and a TypeScript browser extractor.
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Rust Core](https://img.shields.io/badge/Core-Rust_PyO3_%2B_WASM-orange.svg)](#architecture)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
 
-> Active development under the `second_age` milestone.
+Halbrand tests whether a behavioral identity or continuity claim is mathematically achievable on your recorded evidence *before* you train a model. It surfaces runner shortcuts, two-clock telemetry leakage, split contamination, and unavoidable outsider collisions while it is still cheap to change the experiment.
+
+---
+
+## Five-Line Quickstart
+
+```sh
+pip install halbrand
+```
+
+```python
+import halbrand as hb
+
+study = hb.Study("agents.hb")
+study.audit()
+study.train()
+study.evaluate()
+study.report()
+```
+
+Or run a complete synthetic study directly from the command line:
+
+```sh
+halbrand demo --preset nine_agents --out agents.hb
+halbrand plan study.toml --out run-01.hb
+halbrand audit run-01.hb
+halbrand fit run-01.hb --model logistic --challenger white_tree
+halbrand test run-01.hb
+halbrand compare run-01.hb run-02.hb
+```
+
+Underneath those commands, a compiled Rust core (`PyO3` + `Rayon`) executes deterministic two-clock replay, content-free feature extraction, lineage-aware experimental design checks, and exact Minimum *p*-Union feasibility optimization—while the researcher never needs to write Rust.
+
+---
+
+## What Halbrand Checks Before Training
+
+1. **Crossed Experimental Coverage (`westfold`)**: Detects confounded factor designs (e.g., Agent A observed only on Runner X and Agent B only on Runner Y), refuses unqualified attribution training, and ranks single-run and two-run repair bundles by newly completed contrasts per unit cost.
+2. **Exact Minimum *p*-Union Feasibility (`estel`)**: Given a fixed observation view and service-availability cutoff, computes the exact minimum number of outsider trials forced to receive a known name to complete at least `k` matched task blocks across runners with zero wrong known names—via bitset enumeration (`<= 16`) and exact branch-and-bound pruning with explicit `unresolved` budget caps.
+3. **Two-Clock Deterministic Replay (`ithil`)**: Separates `occurred_ms` from `available_ms` so late-arriving observations never leak backward into offline training, quarantines conflicting duplicates, segments streams across collection/privacy gaps, and surfaces bounded-queue overload as an explicit `degraded` state.
+4. **Content-Free Behavioral Views (`gil`)**: Extracts `counts_v1`, `counts_bit_v1`, `order_v1`/`path_v1`, `timing_v1`, `pointer_v1`, `scroll_v1`, and `typing_v1` with explicit physical units, validity masks, and `summary_only` chronology guards.
+5. **Two Isolated Research Recipes (`hollin`)**:
+   - **Protocol A (Open-Set Agent Attribution)**: Majority, single-feature, context-shortcut diagnostic, cell-purity, logistic regression, and `white_tree` decision-tree challenger with calibration-set open-set abstention and full denominator scorecards.
+   - **Protocol B (1-to-1 Enrolled Continuity)**: Disjoint-person development scale floors, temporal enrollment templates, robust scaled Manhattan distance, lookup-vs.-monotone-threshold gap diagnostics, and device-shift evaluation.
+6. **Browser-to-Server Parity (`halbrand-wasm` + `@halbrand/browser`)**: Compiles the identical Rust `anor` + `ithil` + `gil` crates to WebAssembly, verified bit-for-bit against the Python/Rust PyO3 host on the `west_gate` fixture suite.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart TD
+    subgraph browserHost ["Browser Host (TypeScript + WebAssembly)"]
+        tsSdk["@halbrand/browser TS SDK"]
+        wasmBind["halbrand-wasm (wasm-bindgen)"]
+        tsSdk --> wasmBind
+    end
+
+    subgraph pythonSurface ["Public Python SDK & CLI"]
+        pyApi["hb.Study / halbrand CLI"]
+        hollin["hollin: Protocol A & B Training Host"]
+        niniel["niniel: Synthetic Cohorts (seed=111)"]
+        storage["Inspectable .hb Parquet & JSON Bundles"]
+        pyApi --> hollin
+        pyApi --> storage
+        niniel --> pyApi
+    end
+
+    subgraph rustWorkspace ["Rust Computational Core (PyO3 + Rayon)"]
+        pyo3Bridge["halbrand-py (_core ABI)"]
+        anor["anor: Schemas, Manifests & Withdrawal DAG"]
+        ithil["ithil: Two-Clock Deterministic Replay"]
+        gil["gil: Content-Free Feature Extractors"]
+        westfold["westfold: Lineage Splits & Coverage Planner"]
+        estel["estel: Min p-Union Solver & Uncertainty"]
+        silvertine["silvertine: Criterion Benchmarks"]
+    end
+
+    wasmBind --> ithil
+    wasmBind --> gil
+    wasmBind --> anor
+    pyApi --> pyo3Bridge
+    hollin --> pyo3Bridge
+    pyo3Bridge --> anor
+    pyo3Bridge --> ithil
+    pyo3Bridge --> gil
+    pyo3Bridge --> westfold
+    pyo3Bridge --> estel
+    silvertine --> ithil
+    silvertine --> gil
+    silvertine --> estel
+```
+
+### Repository Layout
+
+| Path | Role |
+| --- | --- |
+| `crates/halbrand-anor` | `study.toml` v1 parser, typed schemas, `.hb` manifests, positional compatibility guards, withdrawal lineage DAG |
+| `crates/halbrand-ithil` | Two-clock replay engine, revision isolation, duplicate quarantine, gap segmentation, bounded ingestion queue |
+| `crates/halbrand-gil` | Content-free behavioral feature extractors (`counts_v1`, `counts_bit_v1`, `order_v1`, `timing_v1`, `pointer_v1`, `scroll_v1`, `typing_v1`) |
+| `crates/halbrand-westfold` | Deterministic lineage-disjoint splits and generalized `N × M` crossed-factor collection planner |
+| `crates/halbrand-estel` | Exact enumeration & branch-and-bound Minimum *p*-Union solver, CORELS ceiling, 1-to-1 threshold gap, grouped bootstrap & Brier calibration |
+| `crates/halbrand-py` | PyO3 native extension (`halbrand._core`) with GIL-free Rayon batch execution |
+| `crates/halbrand-wasm` | `wasm-bindgen` WebAssembly target compiling `anor`, `ithil`, and `gil` |
+| `crates/halbrand-silvertine` | Criterion performance benchmark suite |
+| `python/halbrand` | Public `hb.Study` API, `halbrand` CLI, `.hb` Parquet storage, `hollin` recipes, and `niniel` cohorts |
+| `packages/halbrand-browser` | `@halbrand/browser` TypeScript SDK and allowlist-only browser collector |
+| `tests/` | Companion-lab parity tests, all 12 fault-injection conformance tests, `west_gate` cross-host parity, and E2E CLI/SDK tests |
+| `docs/` | MkDocs Material specification guides and annotated 34-source `PRIOR_ART.md` |
+
+---
+
+## Performance (`silvertine`)
+
+Measured via `cargo bench -p halbrand-silvertine --bench silvertine_bench` on Apple Silicon (`aarch64-apple-darwin`, single-threaded Rust release profile):
+
+| Benchmark | Workload | Median Latency | Throughput |
+| --- | --- | ---: | ---: |
+| `ithil_replay_10k_events` | Two-clock filter, dedup, gap split (10,000 events) | 3.04 ms | 3.29 Melem/s |
+| `gil_extract_order_v1_10k_events` | Segment-bounded transition extraction (10,000 events) | 378.8 µs | 26.40 Melem/s |
+| `estel::exact_enumeration_width_12` | Exact Minimum *p*-Union curve (width 12) | 4.75 µs | — |
+| `estel::exact_branch_and_bound_width_18` | Exact Branch-and-Bound Minimum *p*-Union (width 18) | 7.52 µs | — |
+
+---
+
+## Building from Source
+
+```sh
+git clone https://github.com/myselfadityaranjan/halbrand.git
+cd halbrand
+
+# 1. Build & test the Rust core workspace
+cargo test --workspace --exclude halbrand-py
+
+# 2. Build the native Python extension and run the 24-test Python & conformance suite
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev,docs]"
+maturin develop
+pytest -v
+
+# 3. Build WebAssembly + TypeScript browser SDK and run west_gate parity tests
+(cd packages/halbrand-browser && npm install && npm run build && npm test)
+```
+
+---
+
+## Documentation & Prior Art
+
+- Full documentation source lives in [`docs/`](docs/) (`mkdocs serve` to preview locally).
+- Research positioning and all 34 annotated public references are documented in [`docs/PRIOR_ART.md`](docs/PRIOR_ART.md).
+- Runnable examples are available in [`examples/`](examples/):
+  - [`examples/quickstart_nine_agents.py`](examples/quickstart_nine_agents.py)
+  - [`examples/east_west_feasibility.py`](examples/east_west_feasibility.py)
+  - [`examples/continuity_device_shift.py`](examples/continuity_device_shift.py)
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).
