@@ -1,0 +1,224 @@
+use halbrand_anor::{
+    parse_study_toml, sha256_hex, validate_assignments, validate_label_trust, validate_observation,
+    verify_bundle_compatibility, AnorError, AssignmentRecord, BundleCompatibilitySpec, ClaimLevel,
+    ClockDomain, InputMode, LabelRecord, LabelSource, ObservationRecord, PhysicalUnit, PlannedRole,
+    RecipeKind, RunManifest, TerminalStatus, WithdrawalLedger, DEFAULT_SEED,
+};
+use std::collections::BTreeMap;
+
+#[test]
+fn parses_blueprint_study_toml_v1_with_default_seed_111() {
+    let raw = r#"
+version = 1
+recipe = "agent"
+claim = "model_family"
+candidates = ["A", "B"]
+vary = ["runner", "task_family", "action_limit"]
+group_by = ["application_family", "task_lineage"]
+views = ["counts_v1", "path_v1"]
+cutoffs_ms = [500, 1500, 3000]
+primary = "path_v1@1500"
+outside_candidate_test = true
+
+[audit]
+min_complete_blocks = 1
+max_known_errors = 0
+max_outside_names = 0
+"#;
+    let cfg = parse_study_toml(raw).expect("blueprint study.toml must parse");
+    assert_eq!(cfg.version, 1);
+    assert_eq!(cfg.recipe, RecipeKind::Agent);
+    assert_eq!(cfg.claim, ClaimLevel::ModelFamily);
+    assert_eq!(cfg.seed, DEFAULT_SEED);
+    assert_eq!(cfg.seed, 111);
+    assert_eq!(cfg.primary_target().unwrap(), ("path_v1", 1500));
+}
+
+#[test]
+fn rejects_unsupported_study_version_and_mismatched_primary() {
+    let bad_ver = r#"
+version = 2
+recipe = "agent"
+claim = "model_family"
+candidates = ["A", "B"]
+views = ["counts_v1"]
+cutoffs_ms = [800]
+primary = "counts_v1@800"
+"#;
+    assert!(matches!(
+        parse_study_toml(bad_ver),
+        Err(AnorError::UnsupportedStudyVersion { found: 2 })
+    ));
+
+    let bad_primary = r#"
+version = 1
+recipe = "agent"
+claim = "model_family"
+candidates = ["A", "B"]
+views = ["counts_v1"]
+cutoffs_ms = [800]
+primary = "path_v1@800"
+"#;
+    assert!(matches!(
+        parse_study_toml(bad_primary),
+        Err(AnorError::MalformedStudy { .. })
+    ));
+}
+
+#[test]
+fn assignment_register_preserves_timed_out_trials_and_rejects_duplicates() {
+    let valid = vec![
+        AssignmentRecord {
+            trial_id: "t-001".into(),
+            block_id: "east".into(),
+            planned_role: PlannedRole::Known,
+            source_revision: "rev1".into(),
+            started_ms: 0,
+            terminal_status: TerminalStatus::Completed,
+            reason: None,
+            participant_id: None,
+        },
+        AssignmentRecord {
+            trial_id: "t-002".into(),
+            block_id: "east".into(),
+            planned_role: PlannedRole::Known,
+            source_revision: "rev1".into(),
+            started_ms: 10,
+            terminal_status: TerminalStatus::TimedOut,
+            reason: Some("runner_timeout".into()),
+            participant_id: None,
+        },
+    ];
+    validate_assignments(&valid).expect("timed-out assignments must be preserved");
+
+    let mut dup = valid.clone();
+    dup.push(valid[0].clone());
+    assert!(matches!(
+        validate_assignments(&dup),
+        Err(AnorError::DuplicateTrialId { trial_id }) if trial_id == "t-001"
+    ));
+}
+
+#[test]
+fn observation_validation_enforces_two_clock_causality() {
+    let bad = ObservationRecord {
+        trial_id: "t-001".into(),
+        stream_id: "s0".into(),
+        seq: 0,
+        event_kind: "read".into(),
+        occurred_ms: 900,
+        available_ms: 500,
+        clock_domain: ClockDomain::ServiceAvailability,
+        unit: PhysicalUnit::Count,
+        value: None,
+        dx: None,
+        dy: None,
+        segment_id: 0,
+        input_mode: InputMode::Programmatic,
+        quality_flags: vec![],
+        revision: 1,
+    };
+    assert!(matches!(
+        validate_observation(&bad),
+        Err(AnorError::InvalidTimestampOrder { .. })
+    ));
+}
+
+#[test]
+fn self_declared_labels_cannot_enter_primary_evaluation() {
+    let lbl = LabelRecord {
+        trial_id: "t-001".into(),
+        interval_start_ms: 0,
+        interval_end_ms: 800,
+        target: "agent-alpha".into(),
+        source: LabelSource::SelfDeclared,
+        confidence: 1.0,
+        segment_id: None,
+    };
+    assert!(matches!(
+        validate_label_trust(&lbl, false),
+        Err(AnorError::UntrustedLabelSource { .. })
+    ));
+}
+
+#[test]
+fn west_gate_bundle_compatibility_rejects_reordered_columns() {
+    let fixture_str = include_str!("../../../tests/fixtures/west_gate/schema_compat.json");
+    let v: serde_json::Value = serde_json::from_str(fixture_str).unwrap();
+    let expected: BundleCompatibilitySpec = serde_json::from_value(v["expected"].clone()).unwrap();
+    let valid: BundleCompatibilitySpec = serde_json::from_value(v["valid_actual"].clone()).unwrap();
+    let swapped: BundleCompatibilitySpec =
+        serde_json::from_value(v["swapped_columns_actual"].clone()).unwrap();
+
+    verify_bundle_compatibility(&expected, &valid).expect("identical spec must pass");
+    let err = verify_bundle_compatibility(&expected, &swapped)
+        .expect_err("reordered columns with equal array shape must fail");
+    assert!(matches!(
+        err,
+        AnorError::ColumnOrderMismatch {
+            index: 0,
+            ref expected,
+            ref found
+        } if expected == "count_read" && found == "count_open"
+    ));
+}
+
+#[test]
+fn withdrawal_ledger_taints_descendants_and_blocks_downstream_use() {
+    let mut ledger = WithdrawalLedger::new();
+    ledger.graph.register("participant-09", "source", vec![]);
+    ledger
+        .graph
+        .register("view-grey-havens-09", "view", vec!["participant-09".into()]);
+    ledger.graph.register(
+        "template-grey-havens-09",
+        "reference_template",
+        vec!["view-grey-havens-09".into()],
+    );
+    ledger.graph.register(
+        "report-eval-01",
+        "report",
+        vec!["template-grey-havens-09".into()],
+    );
+
+    let impact = ledger.revoke("participant-09", "participant_withdrawal_request");
+    assert!(impact.requires_retraining);
+    assert_eq!(
+        impact.tainted_artifacts,
+        vec![
+            "report-eval-01",
+            "template-grey-havens-09",
+            "view-grey-havens-09"
+        ]
+    );
+    assert!(matches!(
+        ledger.ensure_permitted("participant-09"),
+        Err(AnorError::WithdrawnRecord { .. })
+    ));
+    assert!(matches!(
+        ledger.ensure_permitted("template-grey-havens-09"),
+        Err(AnorError::WithdrawnRecord { .. })
+    ));
+}
+
+#[test]
+fn manifest_roundtrip_and_sha256_determinism() {
+    let manifest = RunManifest {
+        schema_version: 1,
+        study_revision: "second_age-01".into(),
+        study_sha256: sha256_hex(b"study.toml"),
+        input_snapshot_sha256: sha256_hex(b"snapshot"),
+        extractor_versions: BTreeMap::from([("gil".into(), "0.1.0".into())]),
+        seed: DEFAULT_SEED,
+        scope: "research_only".into(),
+        owner: "halbrand-ci".into(),
+        retention_days: 90,
+        allowed_outputs: vec!["report".into()],
+        view_descriptors: BTreeMap::new(),
+        artifact_checksums: BTreeMap::new(),
+    };
+    let json = manifest.to_json_pretty().unwrap();
+    let parsed = RunManifest::from_json(&json).unwrap();
+    assert_eq!(manifest, parsed);
+    assert_eq!(manifest.study_sha256.len(), 64);
+}

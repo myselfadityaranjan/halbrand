@@ -1,0 +1,173 @@
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{AnorError, AnorResult};
+
+/// A node in the Halbrand artifact dependency DAG (source records -> views -> splits -> models -> reports).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactNode {
+    pub artifact_id: String,
+    pub kind: String,
+    pub parents: Vec<String>,
+    #[serde(default)]
+    pub revoked: bool,
+}
+
+/// Immutable audit trail record emitted when a source trial or participant withdraws consent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WithdrawalAuditEntry {
+    pub record_id: String,
+    pub reason: String,
+    pub affected_artifacts: Vec<String>,
+    pub action: String,
+}
+
+/// Result of traversing the lineage graph after revoking a source record (Blueprint Fault 12).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WithdrawalImpact {
+    pub record_id: String,
+    pub tainted_artifacts: Vec<String>,
+    pub requires_retraining: bool,
+    pub audit_entry: WithdrawalAuditEntry,
+}
+
+/// Directed acyclic lineage graph tracking descendants of every source trial and participant.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ArtifactLineageGraph {
+    nodes: BTreeMap<String, ArtifactNode>,
+    children: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl ArtifactLineageGraph {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers a source record or derived artifact with its upstream parents.
+    pub fn register(&mut self, artifact_id: impl Into<String>, kind: impl Into<String>, parents: Vec<String>) {
+        let id = artifact_id.into();
+        for p in &parents {
+            self.children.entry(p.clone()).or_default().insert(id.clone());
+        }
+        self.nodes.insert(
+            id.clone(),
+            ArtifactNode {
+                artifact_id: id,
+                kind: kind.into(),
+                parents,
+                revoked: false,
+            },
+        );
+    }
+
+    /// Finds all transitive downstream artifacts derived from `source_id`.
+    pub fn descendants(&self, source_id: &str) -> Vec<String> {
+        let mut visited = BTreeSet::new();
+        let mut queue = VecDeque::new();
+        if let Some(direct) = self.children.get(source_id) {
+            for child in direct {
+                if visited.insert(child.clone()) {
+                    queue.push_back(child.clone());
+                }
+            }
+        }
+        while let Some(curr) = queue.pop_front() {
+            if let Some(next_children) = self.children.get(&curr) {
+                for next in next_children {
+                    if visited.insert(next.clone()) {
+                        queue.push_back(next.clone());
+                    }
+                }
+            }
+        }
+        visited.into_iter().collect()
+    }
+
+    /// Marks `source_id` and all transitive descendants as revoked, returning the full impact.
+    pub fn mark_revoked(&mut self, source_id: &str) -> Vec<String> {
+        if let Some(node) = self.nodes.get_mut(source_id) {
+            node.revoked = true;
+        }
+        let tainted = self.descendants(source_id);
+        for id in &tainted {
+            if let Some(node) = self.nodes.get_mut(id) {
+                node.revoked = true;
+            }
+        }
+        tainted
+    }
+
+    /// Returns whether an artifact or source record is revoked.
+    pub fn is_revoked(&self, artifact_id: &str) -> bool {
+        self.nodes.get(artifact_id).is_some_and(|n| n.revoked)
+    }
+
+    /// Returns the node metadata if registered.
+    pub fn get(&self, artifact_id: &str) -> Option<&ArtifactNode> {
+        self.nodes.get(artifact_id)
+    }
+}
+
+/// Ledger enforcing consent withdrawal and deletion/retraining review (Blueprint pp. 33, 40).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WithdrawalLedger {
+    pub graph: ArtifactLineageGraph,
+    pub revoked_reasons: BTreeMap<String, String>,
+    pub audit_log: Vec<WithdrawalAuditEntry>,
+}
+
+impl WithdrawalLedger {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Revokes a participant or trial record, taints all derived artifacts, blocks future use,
+    /// and logs the required deletion or retraining review action.
+    pub fn revoke(&mut self, record_id: impl Into<String>, reason: impl Into<String>) -> WithdrawalImpact {
+        let id = record_id.into();
+        let why = reason.into();
+        self.revoked_reasons.insert(id.clone(), why.clone());
+        let tainted = self.graph.mark_revoked(&id);
+        let requires_retraining = tainted.iter().any(|art_id| {
+            self.graph
+                .get(art_id)
+                .is_some_and(|n| n.kind == "model" || n.kind == "reference_template")
+        });
+        let action = if requires_retraining {
+            "delete_views_and_trigger_retraining_review".to_string()
+        } else {
+            "delete_derived_artifacts".to_string()
+        };
+        let audit_entry = WithdrawalAuditEntry {
+            record_id: id.clone(),
+            reason: why,
+            affected_artifacts: tainted.clone(),
+            action,
+        };
+        self.audit_log.push(audit_entry.clone());
+        WithdrawalImpact {
+            record_id: id,
+            tainted_artifacts: tainted,
+            requires_retraining,
+            audit_entry,
+        }
+    }
+
+    /// Guard checked prior to scoring, enrollment, or training ingestion.
+    pub fn ensure_permitted(&self, record_or_artifact_id: &str) -> AnorResult<()> {
+        if let Some(reason) = self.revoked_reasons.get(record_or_artifact_id) {
+            return Err(AnorError::WithdrawnRecord {
+                record_id: record_or_artifact_id.to_string(),
+                reason: reason.clone(),
+            });
+        }
+        if self.graph.is_revoked(record_or_artifact_id) {
+            return Err(AnorError::WithdrawnRecord {
+                record_id: record_or_artifact_id.to_string(),
+                reason: "derived from a revoked source record".to_string(),
+            });
+        }
+        Ok(())
+    }
+}
