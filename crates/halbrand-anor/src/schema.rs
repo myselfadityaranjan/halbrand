@@ -320,7 +320,7 @@ pub fn validate_observation(obs: &ObservationRecord) -> AnorResult<()> {
             available_ms: obs.available_ms,
         });
     }
-    if let Some(v) = obs.value {
+    for v in [obs.value, obs.dx, obs.dy].into_iter().flatten() {
         if !v.is_finite() {
             return Err(AnorError::InvalidSchemaCombination {
                 detail: format!("non-finite numeric value in trial '{}' seq {}", obs.trial_id, obs.seq),

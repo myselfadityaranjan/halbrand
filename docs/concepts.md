@@ -21,8 +21,10 @@ Offline logs contain both when an event occurred (`occurred_ms`) and when it bec
 1. **Strict causality**: Every observation must satisfy `0 <= occurred_ms <= available_ms`.
 2. **Service-availability cutoffs**: Replay at `cutoff_ms` retains only observations with `available_ms <= cutoff_ms` and records `late_excluded_events`.
 3. **Revision isolation**: Late corrections carrying a higher `revision` are applied only at cutoffs greater than or equal to the correction's `available_ms`.
-4. **Duplicate quarantine**: Identical repeats are deduplicated; conflicting same-revision duplicates are either quarantined (marking `AssessmentState::Degraded`) or rejected in fail-fast mode.
+4. **Duplicate quarantine**: An event sent more than once keeps its first arrival. If the newest revision of an event has conflicting versions, it is either quarantined (marking `AssessmentState::Degraded`) or rejected in fail-fast mode. A later revision settles the conflict.
 5. **Gap & privacy segmentation**: Missing sequence predecessors, sequence jumps, and `privacy_boundary` flags split streams into disjoint `ReplaySegment` spans so adjacency-dependent features (`order_v1`, `timing_v1`, `scroll_v1`) never bridge unobservable intervals.
+
+The result depends only on which records arrived by the cutoff. Their input order does not matter, and neither does anything that arrives later, even a malformed record.
 
 ## Explicit Silence States
 

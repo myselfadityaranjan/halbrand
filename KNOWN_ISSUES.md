@@ -13,13 +13,6 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | One odd trial can block every task | The audit allows no wrong names at all, so a single known trial that looks like another agent can make every block impossible, even when a model would get most names right. `max_known_errors` does not relax this yet. | Reproduced |
 | Large studies are not solved | On random panels the solver ran out of budget at 30 blocks and discarded the points it had already solved. | Reproduced |
 
-## Evidence and replay
-
-| Issue | What happens | Basis |
-| --- | --- | --- |
-| Input order matters | The same records can give `issued` or `degraded` depending on the order they are supplied in. | Reproduced |
-| Resent events are discarded | An identical event that arrives twice is quarantined as a conflict, so the evidence disappears at later cutoffs. | Reproduced |
-
 ## Bundles and settings
 
 | Issue | What happens | Basis |
@@ -55,3 +48,5 @@ These still affect the v0.1.0 release.
 - **Error limits ignored silence.** The upper error limit now counts only blocks with at least one answer.
 - **The context diagnostic scored its own training rows.** It is now measured on held-out tasks and reported next to chance.
 - **The `companion` demo skipped stages.** Both demos now include calibration trials and separate outsider agents for each split.
+- **Replay depended on input order.** The same records now always give the same result, and a resent event keeps its first arrival instead of being treated as a conflict.
+- **A malformed late record could break an earlier cutoff.** Records that have not arrived yet are now ignored completely.

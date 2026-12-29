@@ -134,3 +134,95 @@ fn bounded_queue_saturation_surfaces_explicit_degraded_state() {
         .unwrap()
         .contains("dropped_2"));
 }
+
+fn revised(seq: u64, kind: &str, available_ms: i64, revision: u32) -> ObservationRecord {
+    ObservationRecord {
+        revision,
+        ..ev(seq, kind, 10, available_ms)
+    }
+}
+
+#[test]
+fn newer_revision_settles_a_conflict_in_any_order() {
+    let records = [
+        revised(0, "open", 30, 1),
+        revised(0, "read", 30, 1),
+        revised(0, "wait", 40, 2),
+    ];
+    for order in [[0, 1, 2], [2, 0, 1], [0, 2, 1], [1, 2, 0], [1, 0, 2], [2, 1, 0]] {
+        let obs = order.map(|i| records[i].clone());
+        let got = replay_trial("t-01", &obs, &ReplayConfig::at_cutoff(100)).unwrap();
+        assert_eq!(got.state, AssessmentState::Issued, "{order:?}");
+        assert_eq!(got.visible_events()[0].event_kind, "wait");
+
+        // Before the correction arrives, nothing says which version is right.
+        let early = replay_trial("t-01", &obs, &ReplayConfig::at_cutoff(35)).unwrap();
+        assert_eq!(early.total_visible_events, 0);
+        assert_eq!(early.quarantined.len(), 1);
+    }
+}
+
+#[test]
+fn resent_event_keeps_its_first_arrival() {
+    let first = ev(0, "read", 10, 200);
+    let again = ev(0, "read", 10, 700);
+    for obs in [[first.clone(), again.clone()], [again, first]] {
+        for cutoff in [200, 800] {
+            let got = replay_trial("t-01", &obs, &ReplayConfig::at_cutoff(cutoff)).unwrap();
+            assert_eq!(got.state, AssessmentState::Issued);
+            assert_eq!(got.max_available_ms, 200);
+            assert_eq!(got.duplicates_deduplicated, usize::from(cutoff == 800));
+        }
+    }
+}
+
+#[test]
+fn malformed_late_record_cannot_change_an_earlier_cutoff() {
+    let mut bad = ev(1, "open", 950, 900);
+    let obs = [ev(0, "read", 10, 30), bad.clone()];
+    let early = replay_trial("t-01", &obs, &ReplayConfig::at_cutoff(500)).unwrap();
+    assert_eq!((early.total_visible_events, early.late_excluded_events), (1, 1));
+    assert!(replay_trial("t-01", &obs, &ReplayConfig::at_cutoff(1000)).is_err());
+
+    bad = ev(1, "open", 40, 50);
+    bad.dx = Some(f64::NAN);
+    assert!(replay_trial("t-01", &[bad], &ReplayConfig::at_cutoff(500)).is_err());
+}
+
+#[test]
+fn replay_depends_only_on_the_records_that_have_arrived() {
+    let mut state: u64 = 111;
+    let mut pick = |n: u64| {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((state >> 33) % n) as usize
+    };
+    for case in 0..400 {
+        let mut obs: Vec<ObservationRecord> = (0..pick(10) + 1)
+            .map(|_| ObservationRecord {
+                stream_id: ["main", "side"][pick(2)].into(),
+                segment_id: pick(2) as u32,
+                ..revised(
+                    pick(4) as u64,
+                    ["read", "open"][pick(2)],
+                    100 * (pick(9) as i64 + 1),
+                    pick(3) as u32 + 1,
+                )
+            })
+            .collect();
+        for cutoff in [300, 600, 900] {
+            let config = ReplayConfig::at_cutoff(cutoff);
+            let expected = replay_trial("t-01", &obs, &config).unwrap();
+            for _ in 0..4 {
+                for i in (1..obs.len()).rev() {
+                    obs.swap(i, pick(i as u64 + 1));
+                }
+                assert_eq!(replay_trial("t-01", &obs, &config).unwrap(), expected, "case {case}");
+            }
+            let arrived: Vec<_> = obs.iter().filter(|o| o.available_ms <= cutoff).cloned().collect();
+            let mut online = replay_trial("t-01", &arrived, &config).unwrap();
+            online.late_excluded_events = expected.late_excluded_events;
+            online.total_input_events = expected.total_input_events;
+            assert_eq!(online, expected, "case {case}");
+        }
+    }
+}

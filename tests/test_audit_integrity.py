@@ -244,6 +244,23 @@ def test_bad_extract_settings_are_rejected(tmp_path: Path, extra: str) -> None:
         make_study(tmp_path / "s.hb", BROWSER, extra=extra)
 
 
+# --- Order of the recorded events ---------------------------------------------------------
+
+
+def test_shuffled_and_resent_events_give_the_same_study(tmp_path: Path) -> None:
+    results = []
+    for name in ("clean", "messy"):
+        study = make_study(tmp_path / f"{name}.hb", BROWSER, views=("path_v1",), extra=VOCAB)
+        if name == "messy":
+            events = study.bundle.read_observations()
+            events += [{**e, "available_ms": e["available_ms"] + 5000} for e in events]
+            random.Random(111).shuffle(events)
+            study.bundle.write_observations(events)
+        study.train(estimator="logistic", challenger=None)
+        results.append((study.audit(), study.evaluate()))
+    assert results[0] == results[1]
+
+
 # --- Sources without event order ---------------------------------------------------------
 
 
