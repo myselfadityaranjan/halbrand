@@ -149,12 +149,12 @@ def test_malformed_models_are_refused(kind: str) -> None:
         load_model(broken(dump_model(fitted, gate), kind))
 
 
-def test_older_pickled_models_are_refused_with_advice(tmp_path: Path) -> None:
+def test_bundles_from_the_first_release_are_refused_with_advice(tmp_path: Path) -> None:
     study = crossed_study(tmp_path / "s.hb")
-    study.train()
-    (study.bundle.model_dir / "logistic.json").rename(study.bundle.model_dir / "logistic.pkl")
-    with pytest.raises(ValueError, match="logistic.json"):
-        study.evaluate()
+    manifest = study.bundle.read_manifest()
+    study.bundle.write_manifest({**manifest, "schema_version": 1})
+    with pytest.raises(ValueError, match="format 1.*create the study again"):
+        study.plan()
 
 
 # --- Checksums ---------------------------------------------------------------------------------
@@ -255,7 +255,7 @@ def test_withdrawn_records_are_left_out_of_every_step(tmp_path: Path) -> None:
     view, view_before = (a["views"]["order_v1@800"] for a in (audit, before))
     assert list(view["evidence"]["incomplete_blocks"]) == ["b00"]
     assert view["evidence"]["blocks"] == view_before["evidence"]["blocks"]
-    fit = study.train(allow_negative_control=True)
+    fit = study.train()
     assert fit["models"]["logistic"]["fit_trials"] == 44
     scored = study.evaluate()["models"]["logistic"]
     assert scored["scorecard"]["known"]["assigned"] == 12
@@ -272,7 +272,7 @@ def test_retrained_model_no_longer_depends_on_old_records(tmp_path: Path) -> Non
     study = crossed_study(tmp_path / "s.hb")
     study.train()
     study.withdraw("b00/A/X", "consent withdrawn")
-    study.train(allow_negative_control=True)
+    study.train()
     study.evaluate()
     # Withdrawing the same record again must not reach a model that never saw it.
     impact = study.withdraw("b00/A/X", "asked again")

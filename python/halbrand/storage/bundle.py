@@ -123,6 +123,7 @@ _TABLES = {
     "splits.parquet": SPLITS_SCHEMA,
 }
 _LEDGER = "withdrawal_ledger.json"
+_FORMAT = 2  # 1 was v0.1.0, which stored pickled models and incomplete lineage
 
 
 class RunBundle:
@@ -196,7 +197,7 @@ class RunBundle:
         bundle.study_toml_path.write_text(study_toml_text, encoding="utf-8")
 
         manifest = {
-            "schema_version": 1,
+            "schema_version": _FORMAT,
             "study_revision": study_revision,
             "study_sha256": sha256_hex(study_toml_text.encode("utf-8")),
             "input_snapshot_sha256": "",
@@ -293,7 +294,13 @@ class RunBundle:
         return json.loads(data)
 
     def read_manifest(self) -> dict[str, Any]:
-        return json.loads(self.manifest_path.read_text(encoding="utf-8"))
+        manifest = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+        if manifest["schema_version"] != _FORMAT:
+            raise ValueError(
+                f"{self.root} uses bundle format {manifest['schema_version']}, but this version "
+                f"of Halbrand reads format {_FORMAT}; create the study again from your own records"
+            )
+        return manifest
 
     def write_manifest(self, manifest: dict[str, Any]) -> None:
         self.manifest_path.write_text(

@@ -204,7 +204,7 @@ fn withdrawal_ledger_taints_descendants_and_blocks_downstream_use() {
 #[test]
 fn manifest_roundtrip_and_sha256_determinism() {
     let manifest = RunManifest {
-        schema_version: 1,
+        schema_version: 2,
         study_revision: "second_age-01".into(),
         study_sha256: sha256_hex(b"study.toml"),
         input_snapshot_sha256: sha256_hex(b"snapshot"),

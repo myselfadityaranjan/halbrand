@@ -18,7 +18,7 @@ run-01.hb/
 └── report/                 # plan.json, audit.json, fit.json, evaluation.json
 ```
 
-Every file is a table, TOML or JSON, so opening a bundle does not run code from it. Bundles from v0.1.0 stored models as Python pickles. Those are never loaded; train again to replace them.
+Every file is a table, TOML or JSON, so opening a bundle does not run code from it. Bundles from v0.1.0 stored models as Python pickles and use an older layout. Halbrand refuses to open them, so create those studies again from your own records.
 
 ### Checks on every read
 

@@ -350,3 +350,26 @@ def test_plan_gives_the_same_answer_twice(tmp_path: Path) -> None:
     rows = [trial(f"t{i}", a, r, KNOWN[a]) for i in range(9) for a in KNOWN for r in ("X", "Y")]
     study = make_study(tmp_path / "s.hb", rows, write_splits=False)
     assert study.plan() == study.plan()
+
+
+def test_training_needs_shared_runners_not_a_perfect_design(tmp_path: Path) -> None:
+    def design(name: str, runners: dict[str, str]) -> hb.Study:
+        paths = {"A": ("read", "open"), "B": ("open", "read")}
+        rows = [
+            trial(f"b{i}", agent, runner, paths[agent], split=split)
+            for i, split in enumerate(["fit", "fit", "test"])
+            for agent, used in runners.items()
+            for runner in used
+        ]
+        return make_study(tmp_path / name, rows)
+
+    gap = design("gap.hb", {"A": "X", "B": "XY"}).train(challenger=None)
+    assert gap["negative_control"] is False
+    assert "2 planned trials are missing" in gap["warnings"][0]
+
+    confounded = design("confounded.hb", {"A": "X", "B": "Y"})
+    with pytest.raises(ValueError, match="share no runner"):
+        confounded.train()
+    assert confounded.train(challenger=None, allow_negative_control=True)["negative_control"]
+    assert confounded.evaluate()["negative_control"] is True
+    assert "negative control" in str(confounded.report(as_markdown=True))

@@ -424,10 +424,13 @@ class Study:
         """Fits frozen baseline + challenger inside `hollin` on the training partition only."""
         cfg = self.bundle.read_study_config()
         plan_report = self._plan()
-        if plan_report["status"] != "crossed" and not allow_negative_control:
+        # Missing trials weaken a study. Agents that share no runner make it unanswerable.
+        confounded = plan_report["status"] == "confounded_no_overlap"
+        if confounded and not allow_negative_control:
             raise ValueError(
-                f"refusing unqualified attribution training on status='{plan_report['status']}'; "
-                "collect missing crossed slots or explicitly pass allow_negative_control=True"
+                "refusing unqualified attribution training: some agents share no runner with the "
+                "others, so a model could learn the runner instead. Collect the missing trials, or "
+                "pass allow_negative_control=True to train a model labelled as a negative control"
             )
 
         view_name, cutoff_ms = self._primary_view_cutoff()
@@ -489,6 +492,12 @@ class Study:
         calibration = usable.get("calibration", [])
         outsiders = usable.get("outsider_calibration", [])
         warnings = []
+        missing = plan_report["coverage"]["missing_count"]
+        if missing and not confounded:
+            warnings.append(
+                f"{missing} planned trials are missing from the development tasks, so agents are "
+                "not compared under exactly the same conditions"
+            )
         if outsiders and len(outsiders) * limit < 1:
             warnings.append(
                 f"{len(outsiders)} calibration outsiders cannot check a limit of {limit:.0%}: "
@@ -540,6 +549,7 @@ class Study:
 
         fit_report = {
             "scope": "research_only",
+            "negative_control": confounded,
             "primary_model": estimator,
             "challenger_model": challenger,
             # Same rule as the gate: a wrong name costs twice what a right one earns, and naming
@@ -653,6 +663,7 @@ class Study:
 
         eval_report = {
             "scope": "sealed_evaluation_research_only",
+            "negative_control": fit_report["negative_control"],
             "view": view_name,
             "cutoff_ms": cutoff_ms,
             "candidates": cfg["candidates"],
@@ -701,6 +712,11 @@ class Study:
         if summary["audit"]:
             rec = summary["audit"]["recommendation"]
             lines.append(f"- Feasibility Recommendation: `{json.dumps(rec)}`")
+        if summary["fit"] and summary["fit"]["negative_control"]:
+            lines.append(
+                "- This is a negative control: agents share no runner, so a good score may come "
+                "from the runner alone"
+            )
         if summary["fit"]:
             lines += [f"- Warning: {w}" for w in summary["fit"]["warnings"]]
         if summary["evaluation"]:

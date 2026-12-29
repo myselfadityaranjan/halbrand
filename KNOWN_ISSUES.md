@@ -48,7 +48,8 @@ These still affect the v0.1.0 release.
 - **Large studies were not solved.** Tables too wide for enumeration are now solved as integer programs. An unfinished solve keeps the points it proved, and gives a proven range for the others.
 - **`max_known_errors` had no effect.** The audit now honours it.
 - **Solver benchmarks measured nothing.** They now time solvable problems and check their size.
-- **Models were stored with `pickle`.** They are now JSON, and old pickles are never loaded.
+- **Models were stored with `pickle`.** They are now JSON. The bundle format changed with this, so v0.1.0 bundles must be created again.
 - **Checksums were not verified.** Every file is now checked when it is read, and edits to `study.toml` count only after `plan` runs again.
 - **Withdrawal was incomplete.** Withdrawing any trial or participant now blocks every model and report that used it, and later steps leave the records out. `halbrand withdraw --delete` also removes them.
+- **One missing trial blocked training.** Training is now refused only when agents share no runner. Missing trials give a warning, and a forced run is labelled a negative control in its reports.
 - **Looks at the test set were not counted.** Every evaluation is logged, with a warning once a different model has been scored on the same test set.
