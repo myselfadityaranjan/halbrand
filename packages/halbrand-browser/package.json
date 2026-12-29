@@ -1,0 +1,25 @@
+{
+  "name": "@halbrand/browser",
+  "version": "0.1.0",
+  "description": "TypeScript + WebAssembly browser behavioral feature extractor for Halbrand with bit-for-bit Rust/Python parity.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build:wasm": "cargo build --manifest-path ../../Cargo.toml -p halbrand-wasm --target wasm32-unknown-unknown --release && wasm-bindgen ../../target/wasm32-unknown-unknown/release/halbrand_wasm.wasm --target nodejs --out-dir ./pkg-node && node -e \"require('node:fs').writeFileSync('./pkg-node/package.json', JSON.stringify({type:'commonjs'}))\" && wasm-bindgen ../../target/wasm32-unknown-unknown/release/halbrand_wasm.wasm --target web --out-dir ./pkg",
+    "build:ts": "tsc -p tsconfig.json",
+    "build": "npm run build:wasm && npm run build:ts",
+    "test": "node --test test/west_gate.parity.test.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}
