@@ -13,12 +13,12 @@ categories.workspace = true
 
 [dependencies]
 halbrand-anor.workspace = true
-halbrand-ithil.workspace = true
-halbrand-gil.workspace = true
-halbrand-estel.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
+halbrand-ithil.workspace = true
+halbrand-gil.workspace = true
+halbrand-estel.workspace = true
 
 [[bench]]
 name = "silvertine_bench"
