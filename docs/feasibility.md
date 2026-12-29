@@ -14,7 +14,7 @@ Grouping rows by exact visible feature key `x`, any deterministic forced rule ca
 Fix a development panel, permitted view, and cutoff:
 
 - Every matched task block `b` requires all known `(candidate, runner)` slots to be named correctly.
-- Wrong known names are forbidden anywhere in the table; abstention is permitted.
+- Wrong known names are forbidden anywhere in the table, unless `max_known_errors` allows some; abstention is permitted.
 - Every outsider trial receiving a known name costs `1`.
 
 ### Proof Sketch
@@ -24,10 +24,15 @@ Fix a development panel, permitted view, and cutoff:
 3. Completing a subset `S` of `k` viable blocks forces every outsider trial in `union_{b in S} E(b)` to receive a name. Conversely, issuing only the keys in `union_{b in S} K(b)` and abstaining everywhere else attains that exact cost with zero wrong known names.
 4. Minimizing `|union_{b in S} E(b)|` over all subsets `S` of size `k` is the **Minimum *p*-Union** problem.
 
-`halbrand-estel` solves this exactly via:
+`Study.audit()` solves this exactly in one of two ways:
 
-- **Bitset Enumeration** (`group_unions` or `key_subsets`) up to width 16.
-- **Exact Branch-and-Bound** with monotone lower-bound pruning for wider panels under an explicit `bnb_node_budget`, returning `status = "unresolved"` if the budget is exhausted rather than conflating an unproved heuristic witness with a mathematical lower bound.
+- **Enumeration** in Rust (`group_unions` or `key_subsets`) up to `solver_width_cap`, 16 by default.
+- **An integer program** (`hb.solve_frontier`, using SciPy's HiGHS solver) for anything wider. It solves the requested target first, then fills in the rest of the curve until `solver_time_limit_s` runs out. On random tables of 500 blocks, one target took under 3 seconds.
+
+Points that were not proved in time are `unresolved`. They carry the range that was proved, as `at_least` and `at_most`, and the recommendation uses that range when it settles the question. Halbrand never reports an unproved value as a minimum.
+
+`hb.compute_frontier` gives direct access to the Rust solver, which also has an exact branch-and-bound search for use without Python.
+
 - **Zero-Budget Intersection Baseline** (`zero_budget_intersection`) for `O(N)` comparison when zero outsider errors are permitted.
 
 ## What `Study.audit()` Reports
@@ -42,6 +47,8 @@ Fix a development panel, permitted view, and cutoff:
 | `views[...]` (top level) | The readable `exact_key`, such as the full action sequence | `cell_purity` |
 
 The two can differ. With a single action, `order_v1` has no transitions to count, so every vector is the same while the keys are not.
+
+**Allowed mistakes.** With `max_known_errors = 0`, one trial that looks like another agent blocks every block that shares its key. Raise it to ask how a rule does if it may give that many known trials a wrong name. The proof above covers zero mistakes; the integer program handles the general case directly.
 
 **Recommendation.** `recommendation.status` is one of:
 

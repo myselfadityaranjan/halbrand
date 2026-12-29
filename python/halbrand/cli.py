@@ -35,6 +35,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_audit.add_argument("bundle", type=Path, help="Path to .hb run directory.")
     p_audit.add_argument("--target", type=int, default=None)
     p_audit.add_argument("--budget", type=int, default=None)
+    p_audit.add_argument("--max-known-errors", type=int, default=None)
     p_audit.add_argument("--json", action="store_true")
 
     p_fit = sub.add_parser("fit", help="Fit frozen baseline and challenger models inside hollin.")
@@ -83,7 +84,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if ns.command == "audit":
             study = Study(ns.bundle)
-            report = study.audit(target=ns.target, budget=ns.budget)
+            report = study.audit(
+                target=ns.target, budget=ns.budget, max_known_errors=ns.max_known_errors
+            )
             _emit(report, as_json=ns.json, title="AUDIT")
             return 0
 

@@ -58,7 +58,7 @@ Underneath those commands, a compiled Rust core (`PyO3` + `Rayon`) executes dete
 ## What Halbrand Checks Before Training
 
 1. **Crossed Experimental Coverage (`westfold`)**: Detects confounded factor designs (e.g., Agent A observed only on Runner X and Agent B only on Runner Y), refuses unqualified attribution training, and ranks single-run and two-run repair bundles by newly completed contrasts per unit cost.
-2. **Exact Minimum *p*-Union Feasibility (`estel`)**: Given a fixed observation view and service-availability cutoff, computes the exact minimum number of outsider trials forced to receive a known name to complete at least `k` matched task blocks across runners with zero wrong known names—via bitset enumeration (`<= 16`) and exact branch-and-bound pruning with explicit `unresolved` budget caps.
+2. **Exact Minimum *p*-Union Feasibility (`estel`)**: Given a fixed observation view and service-availability cutoff, computes the exact minimum number of outsider trials forced to receive a known name to complete at least `k` matched task blocks across runners with no more wrong known names than you allow (zero by default). Small tables are enumerated in Rust and larger ones are solved as integer programs. Anything not proved in time is reported as `unresolved`, with the range that was proved.
 3. **Two-Clock Deterministic Replay (`ithil`)**: Separates `occurred_ms` from `available_ms` so late-arriving observations never leak backward into offline training, quarantines conflicting duplicates, segments streams across collection/privacy gaps, and surfaces bounded-queue overload as an explicit `degraded` state.
 4. **Content-Free Behavioral Views (`gil`)**: Extracts `counts_v1`, `counts_bit_v1`, `order_v1`/`path_v1`, `timing_v1`, `pointer_v1`, `scroll_v1`, and `typing_v1` with explicit physical units, validity masks, and `summary_only` chronology guards.
 5. **Two Isolated Research Recipes (`hollin`)**:
@@ -140,8 +140,10 @@ Measured via `cargo bench -p halbrand-silvertine --bench silvertine_bench` on Ap
 | --- | --- | ---: | ---: |
 | `ithil_replay_10k_events` | Two-clock filter, dedup, gap split (10,000 events) | 3.04 ms | 3.29 Melem/s |
 | `gil_extract_order_v1_10k_events` | Segment-bounded transition extraction (10,000 events) | 378.8 µs | 26.40 Melem/s |
+| `exact_enumeration_width_12` | Full frontier for 12 overlapping blocks | 409 µs | |
+| `exact_branch_and_bound_width_18` | Full frontier for 18 overlapping blocks | 29.2 ms | |
 
-The solver figures published with v0.1.0 were removed because their input left the solver nothing to do.
+The solver figures published with v0.1.0 (4.75 µs and 7.52 µs) were wrong, because every block in their input was impossible.
 
 ---
 

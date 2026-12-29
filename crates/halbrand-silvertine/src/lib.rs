@@ -35,22 +35,45 @@ pub fn synthetic_event_stream(trial_id: &str, n_events: usize) -> Vec<Observatio
         .collect()
 }
 
-/// Generates a deterministic Minimum p-Union feasibility panel with `n_groups` viable blocks.
+/// Generates a solvable Minimum p-Union panel whose width is `n_groups`.
+///
+/// Neighbouring blocks share a key, and each key has one label, so no block is blocked and the
+/// solver has to weigh overlapping outsider costs.
 pub fn synthetic_frontier_panel(
     n_groups: usize,
 ) -> (BTreeMap<String, Vec<(String, String)>>, BTreeMap<String, String>) {
+    let row = |i: usize| (format!("k{i:02}"), if i % 2 == 0 { "A" } else { "B" }.to_string());
     let mut groups = BTreeMap::new();
     let mut outsiders = BTreeMap::new();
     for i in 0..n_groups {
-        let k1 = format!("k{:02}", i);
-        let k2 = format!("k{:02}", (i + 1) % n_groups);
-        groups.insert(
-            format!("blk-{i:02}"),
-            vec![(k1.clone(), "A".to_string()), (k2, "B".to_string())],
-        );
-        if i % 2 == 0 {
-            outsiders.insert(format!("out-{i:02}"), k1);
+        groups.insert(format!("blk-{i:02}"), vec![row(i), row((i + 1) % n_groups)]);
+        for copy in 0..(i * 7) % 4 {
+            outsiders.insert(format!("out-{i:02}-{copy}"), row(i).0);
         }
     }
     (groups, outsiders)
+}
+
+#[cfg(test)]
+mod tests {
+    use halbrand_estel::{compute_frontier, FrontierStatus, SolverConfig};
+
+    use super::synthetic_frontier_panel;
+
+    /// A benchmark on an impossible or trivial panel would only time an early exit.
+    #[test]
+    fn frontier_benchmarks_measure_real_problems() {
+        for (n, method, config) in [
+            (12, "key_subsets", SolverConfig::lab_strict()),
+            (18, "exact_branch_and_bound", SolverConfig::default()),
+        ] {
+            let (groups, outsiders) = synthetic_frontier_panel(n);
+            let report = compute_frontier(&groups, &outsiders, config).unwrap();
+            assert_eq!(report.status, FrontierStatus::Exact);
+            assert_eq!((report.method.as_str(), report.width), (method, n));
+            assert!(report.blocked_groups.is_empty());
+            assert!(report.subsets_examined >= 4096, "{}", report.subsets_examined);
+            assert_eq!(report.curve[n].minimum, Some(outsiders.len()));
+        }
+    }
 }

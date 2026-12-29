@@ -299,8 +299,16 @@ class Study:
         self._last_plan = report
         return report
 
-    def audit(self, *, target: int | None = None, budget: int | None = None) -> dict[str, Any]:
+    def audit(
+        self,
+        *,
+        target: int | None = None,
+        budget: int | None = None,
+        max_known_errors: int | None = None,
+    ) -> dict[str, Any]:
         """Finds the fewest outsiders any model must name to complete `target` blocks.
+
+        The model may give at most `max_known_errors` known trials a wrong name.
 
         Uses development trials only. Each view is solved twice: for models that read the feature
         vector, and for models that read the exact key.
@@ -340,6 +348,9 @@ class Study:
         request = {
             "target": audit_cfg["min_complete_blocks"] if target is None else target,
             "budget": audit_cfg["max_outside_names"] if budget is None else budget,
+            "max_known_errors": (
+                audit_cfg["max_known_errors"] if max_known_errors is None else max_known_errors
+            ),
         }
 
         vocabulary = None
@@ -361,7 +372,13 @@ class Study:
                 features = _extract_feature_map(
                     dev_ids, obs_by_trial, cutoff, view_name, options, context
                 )
-                result = table.assess(features, width_cap=audit_cfg["solver_width_cap"])
+                result = table.assess(
+                    features,
+                    target=request["target"],
+                    max_known_errors=request["max_known_errors"],
+                    width_cap=audit_cfg["solver_width_cap"],
+                    time_limit_s=audit_cfg["solver_time_limit_s"],
+                )
                 if uses_vocabulary(view_name):
                     result["evidence"]["vocabulary"] = vocabulary
                 views[f"{view_name}@{cutoff}"] = result

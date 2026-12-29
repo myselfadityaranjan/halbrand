@@ -7,11 +7,11 @@ from collections.abc import Iterable
 from typing import Any
 
 from halbrand._bridge import (
-    compute_frontier,
     descriptor_for_view,
     empirical_ceiling,
     zero_budget_intersection,
 )
+from halbrand._solver import solve_frontier
 from halbrand.hollin import estimators_for_input
 
 # What a model reads: the numeric vector, or the readable key itself.
@@ -93,8 +93,22 @@ class DevelopmentTable:
             for block in self.blocks
         }
 
-    def assess(self, features: dict[str, dict[str, Any]], *, width_cap: int) -> dict[str, Any]:
+    def assess(
+        self,
+        features: dict[str, dict[str, Any]],
+        *,
+        target: int,
+        max_known_errors: int,
+        width_cap: int,
+        time_limit_s: float,
+    ) -> dict[str, Any]:
         """Solves one view and cutoff for each kind of model input."""
+        solver = {
+            "first_target": target,
+            "max_known_errors": max_known_errors,
+            "enum_width_limit": width_cap,
+            "time_limit_s": time_limit_s,
+        }
         views = {tid: item["view"] for tid, item in features.items()}
         problems = {
             a["trial_id"]: why_unusable(a, views[a["trial_id"]])
@@ -125,7 +139,7 @@ class DevelopmentTable:
                 continue
             solved[kind] = {
                 "keys": keys,
-                "report": self._solve(usable, keys, sorted(incomplete), width_cap),
+                "report": self._solve(usable, keys, sorted(incomplete), solver),
             }
 
         return {
@@ -147,7 +161,7 @@ class DevelopmentTable:
         usable: list[dict[str, Any]],
         keys: dict[str, str | None],
         incomplete: list[str],
-        width_cap: int,
+        solver: dict[str, Any],
     ) -> dict[str, Any]:
         groups: dict[str, list[tuple[str, str]]] = {block: [] for block in self.blocks}
         rows: list[tuple[str, str]] = []
@@ -168,9 +182,14 @@ class DevelopmentTable:
         zero = zero_budget_intersection(groups, nameable, incomplete_groups=incomplete)
         frontier = None
         if outsider_keys:
-            frontier = compute_frontier(
-                groups, outsider_keys, incomplete_groups=incomplete, enum_width_limit=width_cap
+            frontier = solve_frontier(
+                groups, outsider_keys, incomplete_groups=incomplete, **solver
             )
+            # One worked example is enough; repeating it for every target would swamp the report.
+            for point in frontier["curve"]:
+                if point["target"] != solver["first_target"]:
+                    for detail in ("groups_met", "outside_rows_named", "required_keys"):
+                        del point[detail]
         return {
             "ceiling": empirical_ceiling(rows) if rows else None,
             "frontier": frontier,
@@ -192,10 +211,15 @@ class DevelopmentTable:
 
 
 def recommend(
-    views: dict[str, dict[str, Any]], *, target: int, budget: int, has_outsiders: bool
+    views: dict[str, dict[str, Any]],
+    *,
+    target: int,
+    budget: int,
+    max_known_errors: int,
+    has_outsiders: bool,
 ) -> dict[str, Any]:
     """Picks the first view that meets the request, preferring one that vector models can use."""
-    request = {"target": target, "budget": budget}
+    request = {"target": target, "budget": budget, "max_known_errors": max_known_errors}
     assessed = {name: v for name, v in views.items() if v["status"] == "assessed"}
     if not assessed:
         return {"status": "unsupported", **request}
@@ -213,22 +237,25 @@ def recommend(
                 if zero_cost and name not in not_assessed:
                     not_assessed.append(name)
                 continue
-            minimum = 0 if zero_cost else None
-            if minimum is None and frontier["status"] != "exact":
-                if name not in unresolved:
-                    unresolved.append(name)
+            curve = frontier["curve"]
+            point = curve[target] if target < len(curve) else None
+            if point is None or point["status"] == "impossible":
                 continue
-            if minimum is None and target < len(frontier["curve"]):
-                minimum = frontier["curve"][target]["minimum"]
-            if minimum is not None and minimum <= budget:
+            # An unproved minimum can still settle the question through its proven range.
+            minimum = point["minimum"]
+            at_most = 0 if zero_cost else point["at_most"] if minimum is None else minimum
+            if at_most is not None and at_most <= budget:
                 return {
                     "status": "test_on_fresh_data",
                     "view": name,
                     "input": kind,
                     "estimators": estimators_for_input(kind),
-                    "minimum": minimum,
+                    "minimum": at_most if zero_cost else minimum,
+                    "at_most": at_most,
                     **request,
                 }
+            if minimum is None and point["at_least"] <= budget and name not in unresolved:
+                unresolved.append(name)
     if not_assessed:
         return {"status": "outsiders_not_assessed", "views": not_assessed, **request}
     if unresolved:
