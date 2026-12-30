@@ -17,7 +17,8 @@ Implements the Blueprint pp. 13-14 layout:
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -274,16 +275,24 @@ class RunBundle:
             raise ValueError("study.toml has changed since the last plan; run plan again to use it")
         return parse_study_toml(text)
 
-    def record_study_toml(self) -> dict[str, Any]:
-        """Accepts the current study.toml, so later steps can tell if it changes again."""
+    @contextmanager
+    def accepting_study_toml(self) -> Iterator[None]:
+        """Accepts the current study.toml for later steps, unless the work inside fails."""
         text = self.study_toml_path.read_text(encoding="utf-8")
         cfg = _check_supported(parse_study_toml(text))
         manifest = self.read_manifest()
-        manifest["study_sha256"] = sha256_hex(text.encode("utf-8"))
-        manifest["seed"] = cfg["seed"]
-        manifest["retention_days"] = cfg["privacy"]["retention_days"]
-        self.write_manifest(manifest)
-        return cfg
+        accepted = {
+            "study_sha256": sha256_hex(text.encode("utf-8")),
+            "seed": cfg["seed"],
+            "retention_days": cfg["privacy"]["retention_days"],
+        }
+        earlier = {field: manifest[field] for field in accepted}
+        self.write_manifest({**manifest, **accepted})
+        try:
+            yield
+        except BaseException:
+            self.write_manifest({**self.read_manifest(), **earlier})
+            raise
 
     def _read(self, name: str) -> bytes | None:
         """Returns a file's bytes after checking them, or None if it was never written."""
@@ -331,7 +340,11 @@ class RunBundle:
 
     def _read_table(self, name: str) -> list[dict[str, Any]]:
         data = self._read(name)
-        return [] if data is None else pq.read_table(pa.BufferReader(data)).to_pylist()
+        if data is None:
+            return []
+        # Columns added since the file was written read as empty.
+        empty = dict.fromkeys(_TABLES[name].names)
+        return [{**empty, **row} for row in pq.read_table(pa.BufferReader(data)).to_pylist()]
 
     def _write_json(self, name: str, payload: Any) -> Path:
         text = json.dumps(payload, indent=2, sort_keys=True) + "\n"
@@ -350,7 +363,7 @@ class RunBundle:
                 f"{self.root} uses bundle format {manifest['schema_version']}, but this version "
                 f"of Halbrand reads format {_FORMAT}; create the study again from your own records"
             )
-        return manifest
+        return {"created_at": None, "splits_made_with": None, **manifest}
 
     def write_manifest(self, manifest: dict[str, Any]) -> None:
         self.manifest_path.write_text(
@@ -550,7 +563,7 @@ class RunBundle:
 
     def read_context(self) -> list[dict[str, Any]]:
         rows = self._read_table("context.parquet")
-        return [{**r, **json.loads(r.pop("factors_json"))} for r in rows]
+        return [{**r, **json.loads(r.pop("factors_json") or "{}")} for r in rows]
 
     def write_labels(
         self,
