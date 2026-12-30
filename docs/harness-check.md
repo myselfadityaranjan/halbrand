@@ -35,6 +35,8 @@ elsewhere.
 
 Within one harness, the actions of GPT-5 and Qwen3-Coder tell them apart 88% of the time. A classifier that learned this in one harness does no better than a coin toss in the other. So "GPT-5 works like this" is a statement about GPT-5 in that harness, not about GPT-5.
 
+These traces also come from different versions of each harness, depending on the model. So part of what tells two models apart within a harness may be its version.
+
 The Opus 4.5 rows are there because its published OpenHands traces do not record what the agent did. `import` reports that, and `check` then has only one harness to go on.
 
 ## What each answer means
