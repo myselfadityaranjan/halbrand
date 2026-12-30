@@ -31,15 +31,17 @@ pub(crate) fn work(model: &Model, width: usize) -> u64 {
     (subsets(width) as u64).saturating_mul(per_subset as u64)
 }
 
-/// The best names for completing exactly 0, 1, 2, ... groups, or None if the time ran out.
+/// The best names for completing at least 0, 1, 2, ... groups, as far as that is possible. None if
+/// the time ran out.
 ///
-/// Of several equally cheap sets it takes the one with the fewest names, then the first in order.
+/// Of several equally cheap sets it takes the one that completes the most groups, then the one with
+/// the fewest names, then the first in order.
 pub(crate) fn best_names(
     model: &Model,
     units: Units,
     width: usize,
     meter: &mut Meter,
-) -> Option<Vec<Option<Best>>> {
+) -> Option<Vec<Best>> {
     let bits = model.names.len();
     let groups: Vec<Vec<u64>> = model
         .groups
@@ -54,6 +56,7 @@ pub(crate) fn best_names(
             &single
         }
     };
+    // For completing exactly so many groups.
     let mut best: Vec<Option<Best>> = vec![None; groups.len() + 1];
     for subset in 0..subsets(width) {
         if meter.left() == 0 {
@@ -79,7 +82,16 @@ pub(crate) fn best_names(
             best[met] = Some(found);
         }
     }
-    Some(best)
+    // One pass from the end, because there can be far more groups than keys.
+    let mut at_least: Vec<Best> = Vec::new();
+    for found in best.into_iter().rev() {
+        let more = at_least.last();
+        let cheaper = found.filter(|f| more.is_none_or(|more| f.outsiders < more.outsiders));
+        let next = cheaper.or_else(|| more.cloned());
+        at_least.extend(next);
+    }
+    at_least.reverse();
+    Some(at_least)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

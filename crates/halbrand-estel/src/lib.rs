@@ -21,8 +21,8 @@ pub use ceiling::{empirical_ceiling, CeilingReport};
 pub use enumerate::MAX_ENUM_WIDTH;
 pub use error::{EstelError, EstelResult};
 pub use frontier::{
-    compute_frontier, within_budget, First, FrontierMethod, FrontierPoint, FrontierPointStatus,
-    FrontierReport, FrontierStatus, SolverConfig, Witness,
+    compute_frontier, within_budget, Examples, First, FrontierMethod, FrontierPoint,
+    FrontierPointStatus, FrontierReport, FrontierStatus, SolverConfig, Witness, MAX_EXAMPLE_NAMES,
 };
 pub use limits::{Limits, StopReason, DEFAULT_WORK_LIMIT};
 pub use table::{zero_budget_intersection, FrontierTable, Groups, ZeroBudgetReport};

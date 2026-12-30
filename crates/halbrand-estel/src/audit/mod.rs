@@ -16,7 +16,7 @@ pub use evidence::{why_unusable, PlannedTrial, TrialView};
 
 use crate::ceiling::{empirical_ceiling, CeilingReport};
 use crate::error::{EstelError, EstelResult};
-use crate::frontier::{compute_frontier, First, FrontierReport, SolverConfig};
+use crate::frontier::{compute_frontier, Examples, First, FrontierReport, SolverConfig};
 use crate::limits::Limits;
 use crate::table::{zero_budget_intersection, ZeroBudgetReport};
 use evidence::{Design, Evidence};
@@ -284,18 +284,13 @@ fn solve<'a>(
             target: request.target,
             budget: Some(request.budget),
         }),
+        // One for each target would swamp the report.
+        examples: Examples::FirstTarget,
         ..SolverConfig::default()
     };
-    let mut frontier = compute_frontier(&table, &config, solver.limits)?;
+    let frontier = compute_frontier(&table, &config, solver.limits)?;
     let shuffle = || shuffles.check(evidence, kind, request, solver.limits);
     let answer = Answer::new(&frontier, request, evidence, kind, &labels, shuffle)?;
-    // One worked example is enough. Repeating it for every target would swamp the report.
-    for point in &mut frontier.curve {
-        point.witness = point
-            .witness
-            .take()
-            .filter(|_| point.target == request.target);
-    }
     let rows = evidence.rows(kind, &labels);
     let rows: Vec<_> = rows
         .map(|(_, key, label)| (key.to_string(), label.to_string()))

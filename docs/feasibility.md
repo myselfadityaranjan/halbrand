@@ -93,6 +93,8 @@ On 64 tables from public SWE-bench traces, each with 288 blocks, all 18,496 poin
 
 Hundreds of blocks that compete for few keys are the hard case, above all with many allowed mistakes. Some targets then stay open at the default limit, and more work helps only slowly.
 
+Memory grows with the size of the study. An audit of 2,000 blocks with 16,000 trials of known agents, 2,000 outsiders and 12 views took about 530 MB, of which Python and the input took 260 MB.
+
 If the solver reaches a limit, the points that it did not prove are `unresolved`. They carry the range that was proved, as `at_least` and `at_most`. The audit uses that range when it settles the question. An unproved value is never reported as a minimum. A point whose two ends meet is `exact`.
 
 | Setting under `[audit]` | Default | Meaning |
@@ -106,7 +108,7 @@ If the solver reaches a limit, the points that it did not prove are `unresolved`
 
 The 19 tables with shuffled names share one more limit of the same size, so each of them gets a nineteenth of the steps and of the time.
 
-`hb.compute_frontier` gives direct access to the solver. Each solved point comes with an example of a rule: `groups_met`, `required_keys` and `outside_rows_named`. In very large tables, such as 2,000 blocks with 6 trials each, only the first points and `first_target` have one.
+`hb.compute_frontier` gives direct access to the solver. Each solved point comes with an example of a rule: `groups_met`, `required_keys` and `outside_rows_named`. One for every target can be far longer than the table, so together they hold about a million names at most. In large tables, such as 1,000 blocks that all look different, only the first points and `first_target` have one. The audit only writes the example for its own target.
 
 - **Zero-Budget Intersection Baseline** (`zero_budget_intersection`) for `O(N)` comparison when zero outsider errors are permitted.
 
