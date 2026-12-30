@@ -2,12 +2,16 @@
 
 mod common;
 
+use std::collections::BTreeSet;
+
 use common::{easy_study, fit_request, run, trial, trials, A, B, BETWEEN};
+use halbrand_anor::ClaimLevel;
 use halbrand_hollin::{
-    compare_runs, Change, Comparison, EstimatorName, EvaluationReport, HollinError, LeftOut, Run,
-    TrainingData, Trial,
+    compare_runs, Change, Comparison, EstimatorName, EvaluationReport, LeftOut, Run, TrainingData,
+    Trial,
 };
 use halbrand_westfold::SplitRole::{Calibration, Fit, OutsiderTest, Test};
+use proptest::prelude::*;
 use serde_json::json;
 use EstimatorName::{Logistic, Majority};
 
@@ -88,8 +92,10 @@ fn trials_that_only_share_an_id_are_left_out() {
     test.next().unwrap().record.role = OutsiderTest;
     test.next().unwrap().record.trial_id = "renamed".to_string();
     let (a, b) = (evaluate(&first, Logistic), evaluate(&second, Logistic));
-    assert_eq!(compare(&b, &a).left_out, compare(&a, &b).left_out);
     let found = compare(&a, &b);
+    let swapped = compare(&b, &a);
+    assert_eq!(swapped.left_out, found.left_out);
+    assert_eq!((swapped.only_in_a, swapped.only_in_b), (1, 1));
     let expected = LeftOut {
         different_recordings: 1,
         different_labels: 1,
@@ -102,6 +108,24 @@ fn trials_that_only_share_an_id_are_left_out() {
         (10, 8)
     );
     assert_eq!((found.only_in_a, found.only_in_b), (1, 1));
+}
+
+#[test]
+fn outsiders_that_only_share_an_id_are_left_out() {
+    let mut second = study();
+    let mut outsiders = second.iter_mut().filter(|t| t.record.is_outsider());
+    outsiders.next().unwrap().record.recording_sha256 = "another recording".to_string();
+    outsiders.next().unwrap().record.label = Some("P".to_string());
+    let found = compare(&evaluate(&study(), Logistic), &evaluate(&second, Logistic));
+    let expected = LeftOut {
+        different_recordings: 1,
+        different_labels: 1,
+        ..LeftOut::default()
+    };
+    assert_eq!(found.left_out, expected);
+    let outsiders = found.outsiders;
+    assert_eq!((outsiders.compared_trials, outsiders.agents), (1, 1));
+    assert_eq!((outsiders.named_a, outsiders.named_b), (1, 1));
 }
 
 #[test]
@@ -162,6 +186,47 @@ fn trials_related_in_either_run_form_one_group() {
     assert_eq!(chained.independent_groups, 1);
     let separate = compare(&regroup(|i| i / 2), &regroup(|i| i / 4));
     assert_eq!(separate.independent_groups, 3);
+}
+
+/// Counts the groups by giving related trials the smallest number among them until nothing changes.
+fn groups_by_hand(related: &[(u8, u8)]) -> usize {
+    let mut group: Vec<usize> = (0..related.len()).collect();
+    for _ in related {
+        for (i, a) in related.iter().enumerate() {
+            for (j, b) in related.iter().enumerate() {
+                if a.0 == b.0 || a.1 == b.1 {
+                    group[i] = group[i].min(group[j]);
+                }
+            }
+        }
+    }
+    group.iter().collect::<BTreeSet<_>>().len()
+}
+
+proptest! {
+    #[test]
+    fn groups_that_meet_in_either_run_are_merged(
+        related in prop::collection::vec((0..6_u8, 0..6_u8), 12)
+    ) {
+        let mut a = evaluate(&study(), Majority);
+        let mut b = a.clone();
+        for (i, (in_a, in_b)) in related.iter().enumerate() {
+            for (report, group) in [(&mut a, in_a), (&mut b, in_b)] {
+                let model = report.models.get_mut(&Majority).unwrap();
+                model.known_predictions[i].scored.group_id = Some(format!("task {group}"));
+            }
+        }
+        prop_assert_eq!(compare(&a, &b).independent_groups, groups_by_hand(&related));
+    }
+}
+
+#[test]
+fn a_change_of_claim_is_listed() {
+    let first = evaluate(&study(), Logistic);
+    let mut second = first.clone();
+    second.claim = ClaimLevel::Runner;
+    let changed = compare(&first, &second).changed_settings;
+    assert_eq!(changed.into_keys().collect::<Vec<_>>(), ["claim"]);
 }
 
 #[test]
@@ -291,20 +356,11 @@ fn a_long_list_of_disagreements_is_cut() {
 }
 
 #[test]
-fn an_evaluation_without_fingerprints_is_refused() {
-    let mut old = json!(evaluate(&easy_study(), Logistic));
-    old.as_object_mut().unwrap().remove("settings");
-    let error = Run::read("old.hb", old).unwrap_err();
-    assert_eq!(
-        error,
-        HollinError::OldEvaluation {
-            run: "old.hb".to_string()
-        }
-    );
+fn an_evaluation_that_cannot_be_read_is_refused_by_name() {
     let error = Run::read("odd.hb", json!({ "settings": 1 })).unwrap_err();
-    assert!(error
-        .to_string()
-        .starts_with("cannot read the evaluation of odd.hb"));
+    let error = error.to_string();
+    assert!(error.starts_with("cannot read the evaluation of odd.hb"));
+    assert!(error.ends_with("run test again"));
 }
 
 #[test]

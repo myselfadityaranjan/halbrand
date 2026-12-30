@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,7 @@ from halbrand.hollin import (
     select_continuity_threshold,
 )
 from halbrand.hollin.models import fit_models
+from halbrand.storage.bundle import RunBundle
 from study_factory import make_study, trial
 
 SPLITS = {"fit": 6, "selection": 3, "calibration": 6, "test": 4}
@@ -305,6 +307,83 @@ def test_an_evaluation_whose_training_was_withdrawn_is_withheld(tmp_path: Path) 
     assert isinstance(summary, dict)
     assert summary["fit"] is None and summary["evaluation"] is None
     assert summary["withheld"][-1].endswith("missing or withheld; run fit and test again")
+
+
+def swap_labels(bundle: RunBundle, block: str) -> None:
+    labels = bundle.read_labels()
+    for label in labels:
+        if label["trial_id"].startswith(block):
+            label["target"] = {"A": "B", "B": "A"}[label["target"]]
+    bundle.write_labels(labels)
+
+
+def drop_recording(bundle: RunBundle, trial_id: str) -> None:
+    rows = bundle.read_observations()
+    bundle.write_observations([row for row in rows if row["trial_id"] != trial_id])
+
+
+def change_context(bundle: RunBundle, trial_id: str, **changed: Any) -> None:
+    rows = bundle.read_context()
+    bundle.write_context([row | changed if row["trial_id"] == trial_id else row for row in rows])
+
+
+@pytest.mark.parametrize(
+    ("change", "again"),
+    [
+        (lambda b: swap_labels(b, "test-0/"), "the test data changed"),
+        (lambda b: drop_recording(b, "test-0/A/X"), "the test data changed"),
+        (lambda b: change_context(b, "test-0/A/X", site="new"), "the test data changed"),
+        (lambda b: swap_labels(b, "fit-0/"), "the training data changed"),
+        (lambda b: drop_recording(b, "selection-0/A/X"), "the training data changed"),
+    ],
+    ids=["test labels", "test recording", "test context", "fit labels", "selection recording"],
+)
+def test_an_evaluation_of_data_that_changed_since_is_withheld(
+    tmp_path: Path, change: Callable[[RunBundle], None], again: str
+) -> None:
+    study = study_at(tmp_path / "a.hb")
+    study.train()
+    study.evaluate()
+    shutil.copytree(tmp_path / "a.hb", tmp_path / "b.hb")
+    change(study.bundle)
+    summary = study.report()
+    assert isinstance(summary, dict)
+    assert summary["fit"] is not None and summary["evaluation"] is None
+    assert again in summary["withheld"][0]
+    with pytest.raises(ValueError, match=again):
+        hb.compare_runs(tmp_path / "b.hb", tmp_path / "a.hb")
+    study.train()
+    tested = study.evaluate()
+    assert study.report()["evaluation"] == tested  # type: ignore[index]
+
+
+def test_a_study_that_lost_its_grouping_field_can_still_be_reported(tmp_path: Path) -> None:
+    rows = known() + far_outsiders()
+    for row in rows:
+        row["context"] = {"site": row["block"]}
+    study = study_at(tmp_path / "s.hb", rows, extra='group_by = ["site"]')
+    study.train()
+    study.evaluate()
+    assert study.report()["evaluation"] is not None  # type: ignore[index]
+    change_context(study.bundle, "test-0/A/X", site=None)
+    withheld = study.report()["withheld"]  # type: ignore[index]
+    assert "cannot be checked against the study: group_by uses site" in withheld[0]
+
+
+def test_a_missing_or_revoked_report_says_which_step_to_run(tmp_path: Path) -> None:
+    study = study_at(tmp_path / "s.hb")
+    with pytest.raises(ValueError, match=r"has no report/fit\.json yet; run fit first"):
+        study.evaluate()
+    study.train()
+    with pytest.raises(ValueError, match=r"no report/evaluation\.json yet; run test first"):
+        hb.compare_runs(tmp_path / "s.hb", tmp_path / "s.hb")
+    study.evaluate()
+    study.withdraw("selection-0/A/X", "consent withdrawn")
+    with pytest.raises(ValueError, match="a trial that it used was withdrawn; run fit again"):
+        study.evaluate()
+    study.withdraw("test-0/A/X", "consent withdrawn")
+    with pytest.raises(ValueError, match="a trial that it used was withdrawn; run test again"):
+        hb.compare_runs(tmp_path / "s.hb", tmp_path / "s.hb")
 
 
 def test_known_trials_without_a_label_are_counted_and_warned_about(tmp_path: Path) -> None:

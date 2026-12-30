@@ -84,7 +84,7 @@ Both models are applied to the `selection` and `outsider_dev` trials, with their
 - a recording, a label, the context or a split of the training trials changed,
 - a test trial was used in training, or is related to a trial that was.
 
-`report()` shows an evaluation only beside the training that it belongs to. It leaves the evaluation out, and says why, if the models, the settings, the training data or the selected model are not the same any more. If you chose the model yourself for the test, a later selection does not matter. `compare` refuses such a run.
+`report()` shows an evaluation only while it still describes the study. It leaves the evaluation out, and says why, if the models, the settings, the selected model, the training data or the test data are not the same any more. Data are the recordings, labels, context and splits. If you chose the model yourself for the test, a later selection does not matter. `compare` refuses such a run. Run the test again to see results for the study as it is now. That counts as one more opening of the test set.
 
 No test trial is dropped without a count:
 

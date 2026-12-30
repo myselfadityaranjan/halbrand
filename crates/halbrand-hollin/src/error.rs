@@ -92,12 +92,6 @@ pub enum HollinError {
     #[error("no model called '{name}' was trained; run fit first, or choose one of: {trained}")]
     NotTrained { name: String, trained: String },
 
-    #[error(
-        "{run} was tested by an earlier version of Halbrand, which did not record what each \
-         trial looked like; run test again before comparing it"
-    )]
-    OldEvaluation { run: String },
-
     #[error("cannot read the evaluation of {run}: {detail}; run test again")]
     MalformedEvaluation { run: String, detail: String },
 }

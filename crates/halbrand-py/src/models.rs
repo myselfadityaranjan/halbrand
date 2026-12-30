@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use halbrand_anor::{FeatureView, ObservationRecord};
 use halbrand_hollin::{
-    compare_runs, fit_models, markdown_lines, recording_digest, why_stale, EstimatorName,
-    EvaluationReport, FitReport, FitRequest, Model, Run, Scorecard, SealedTest, TestRequest,
+    compare_runs, fit_models, markdown_lines, recording_digest, EstimatorName, EvaluationReport,
+    FitReport, FitRequest, Model, Run, Scorecard, SealedTest, StoredEvaluation, TestRequest,
     TestSet,
 };
 use pyo3::prelude::*;
@@ -93,17 +93,11 @@ fn evaluation_markdown(report_json: &str) -> PyResult<Vec<String>> {
     Ok(markdown_lines(&read(report_json)?))
 }
 
-/// Why `evaluation.json` does not belong to the training in `fit.json`, if it does not.
-/// `checksums_json` holds the checksums of the study's files as they are now, by path.
+/// Why a stored evaluation no longer describes its study, if it does not.
 #[pyfunction]
-fn why_evaluation_is_stale(
-    evaluation_json: &str,
-    fit_json: &str,
-    checksums_json: &str,
-) -> PyResult<Option<String>> {
-    let checksums = read(checksums_json)?;
-    let stale = why_stale(read(evaluation_json)?, read(fit_json)?, &checksums);
-    Ok(stale.map(|why| why.to_string()))
+fn why_evaluation_is_stale(stored_json: &str) -> PyResult<Option<String>> {
+    let stored: StoredEvaluation = read(stored_json)?;
+    Ok(stored.why_stale().map(|why| why.to_string()))
 }
 
 /// Compares two evaluations. Returns the report and its text.

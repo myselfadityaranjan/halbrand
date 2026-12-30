@@ -32,7 +32,7 @@ pub use scorecard::{
     ReliabilityBin, ScoreCalibration, Scorecard, ScoredTrial, Uncertainty, WithdrawnTrial,
 };
 pub use slices::{KnownCounts, OutsiderCounts, Slice, Slices, WideField};
-pub use stale::{why_stale, Stale};
+pub use stale::{Stale, StoredEvaluation};
 pub use study::{
     fit_models, Cutoff, Design, EvaluationReport, FitReport, FitRequest, FittedModel, GateSettings,
     ModelResult, Prediction, SealedTest, SelectedBecause, SelectionResult, Settings, StoredModel,

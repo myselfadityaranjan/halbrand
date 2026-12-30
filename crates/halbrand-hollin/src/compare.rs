@@ -103,13 +103,8 @@ pub struct Run<'a> {
 }
 
 impl<'a> Run<'a> {
-    /// Reads `evaluation.json`, and refuses one that lacks what a comparison needs.
+    /// Reads `evaluation.json`.
     pub fn read(name: &str, evaluation: Value) -> HollinResult<EvaluationReport> {
-        if evaluation.get("settings").is_none() {
-            return Err(HollinError::OldEvaluation {
-                run: name.to_string(),
-            });
-        }
         serde_json::from_value(evaluation).map_err(|e| HollinError::MalformedEvaluation {
             run: name.to_string(),
             detail: e.to_string(),

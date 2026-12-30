@@ -557,6 +557,7 @@ impl SealedTest {
             candidates: fit.settings.candidates.clone(),
             settings: fit.settings.clone(),
             training_records_sha256: fit.training_records_sha256.clone(),
+            test_records_sha256: records_digest(test),
             selected_model: *selected_model,
             selected_because: match request.chosen {
                 Some(_) => Some(SelectedBecause::ChosenForTest),
@@ -598,6 +599,8 @@ pub struct EvaluationReport {
     pub settings: Settings,
     /// Fingerprint of the trials behind the models. `None` if an earlier version trained them.
     pub training_records_sha256: Option<String>,
+    /// Fingerprint of the sealed trials that were scored.
+    pub test_records_sha256: String,
     pub selected_model: EstimatorName,
     pub selected_because: Option<SelectedBecause>,
     pub models: BTreeMap<EstimatorName, ModelResult>,

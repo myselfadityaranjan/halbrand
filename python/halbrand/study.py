@@ -142,6 +142,50 @@ def _in_splits(
     return [a for a in assignments if roles.get(a["trial_id"]) in wanted[a["planned_role"]]]
 
 
+class _StudyData:
+    """Everything recorded about the trials of a study that were not withdrawn."""
+
+    def __init__(self, bundle: RunBundle, group_by: list[str]) -> None:
+        self.withdrawn = bundle.withdrawn_trials()
+        self.planned = bundle.read_assignments()
+        self.assignments = [a for a in self.planned if a["trial_id"] not in self.withdrawn]
+        self.observations = _group_observations_by_trial(bundle.read_observations())
+        self.labels = {lbl["trial_id"]: lbl["target"] for lbl in bundle.read_labels()}
+        self.roles = _active_roles(bundle.read_splits())
+        self.context = {c["trial_id"]: c for c in bundle.read_context()}
+        self.groups = group_trials(self.assignments, self.context, group_by)
+
+    def records(self, splits: dict[str, set[str]]) -> list[dict[str, Any]]:
+        """The trials of some splits, as the models see them."""
+        rows = _in_splits(self.assignments, self.roles, splits)
+        digests = recording_digests(
+            {a["trial_id"]: self.observations.get(a["trial_id"], []) for a in rows}
+        )
+        return [
+            {
+                "trial_id": a["trial_id"],
+                "block_id": a["block_id"],
+                "group_id": self.groups[a["trial_id"]],
+                "role": self.roles[a["trial_id"]],
+                "label": self.labels.get(a["trial_id"]),
+                "terminal_status": a["terminal_status"],
+                "dropped_events": a["dropped_events"] or 0,
+                "context": as_conditions(self.context.get(a["trial_id"], {})),
+                "recording_sha256": digests[a["trial_id"]],
+            }
+            for a in rows
+        ]
+
+    def trials(
+        self, splits: dict[str, set[str]], view: str, cutoff: int, options: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        """The same trials with their features at a cutoff."""
+        records = self.records(splits)
+        ids = [r["trial_id"] for r in records]
+        features = _extract_feature_map(ids, self.observations, cutoff, view, options, self.context)
+        return [{"record": r, "view": features[r["trial_id"]]["view"]} for r in records]
+
+
 class Study:
     """Researcher-facing handle for a Halbrand `.hb` study bundle."""
 
@@ -383,34 +427,6 @@ class Study:
         self.bundle.write_report("audit.json", report, sources=used)
         return report
 
-    def _trials(
-        self,
-        rows: list[dict[str, Any]],
-        roles: dict[str, str],
-        groups: dict[str, str],
-        observations: dict[str, list[dict[str, Any]]],
-        labels: dict[str, str],
-        context: dict[str, dict[str, Any]],
-    ) -> list[dict[str, Any]]:
-        """Everything recorded about each trial, as the models see it."""
-        digests = recording_digests(
-            {a["trial_id"]: observations.get(a["trial_id"], []) for a in rows}
-        )
-        return [
-            {
-                "trial_id": a["trial_id"],
-                "block_id": a["block_id"],
-                "group_id": groups[a["trial_id"]],
-                "role": roles[a["trial_id"]],
-                "label": labels.get(a["trial_id"]),
-                "terminal_status": a["terminal_status"],
-                "dropped_events": a["dropped_events"] or 0,
-                "context": as_conditions(context.get(a["trial_id"], {})),
-                "recording_sha256": digests[a["trial_id"]],
-            }
-            for a in rows
-        ]
-
     def train(
         self,
         *,
@@ -425,21 +441,11 @@ class Study:
         cfg = self.bundle.read_study_config()
         plan = self._plan()
         view, cutoff = self._primary_view_cutoff()
-        withdrawn = self.bundle.withdrawn_trials()
-        assignments = [a for a in self.bundle.read_assignments() if a["trial_id"] not in withdrawn]
-        observations = _group_observations_by_trial(self.bundle.read_observations())
-        labels = {lbl["trial_id"]: lbl["target"] for lbl in self.bundle.read_labels()}
-        roles = _active_roles(self.bundle.read_splits())
-        context = {c["trial_id"]: c for c in self.bundle.read_context()}
-
-        rows = _in_splits(assignments, roles, _DEVELOPMENT)
-        ids = [a["trial_id"] for a in rows]
+        data = _StudyData(self.bundle, cfg["group_by"])
+        ids = [a["trial_id"] for a in _in_splits(data.assignments, data.roles, _DEVELOPMENT)]
         options = cfg["extract"]
-        if rows and uses_vocabulary(view):
-            vocabulary_coverage((o for t in ids for o in observations.get(t, [])), options)
-        features = _extract_feature_map(ids, observations, cutoff, view, options, context)
-        groups = group_trials(assignments, context, cfg["group_by"])
-        records = self._trials(rows, roles, groups, observations, labels, context)
+        if ids and uses_vocabulary(view):
+            vocabulary_coverage((o for t in ids for o in data.observations.get(t, [])), options)
         fitted = fit_models(
             {
                 "estimator": estimator,
@@ -450,7 +456,7 @@ class Study:
                 "cutoff_unit": _cutoff_unit(cfg),
                 "plan": plan,
                 "allow_negative_control": allow_negative_control,
-                "trials": [{"record": r, "view": features[r["trial_id"]]["view"]} for r in records],
+                "trials": data.trials(_DEVELOPMENT, view, cutoff, options),
             }
         )
 
@@ -472,7 +478,7 @@ class Study:
             check_estimator(model_name)
         cfg = self.bundle.read_study_config()
         self.bundle.check_trials()
-        fit = self.bundle.read_report("fit.json")
+        fit = _read_result(self.bundle, "fit")
         names = [n for n in fit["models"] if model_name in (None, n)]
         models = {
             name: {
@@ -482,23 +488,8 @@ class Study:
             for name in names
         }
 
-        withdrawn = self.bundle.withdrawn_trials()
-        planned = self.bundle.read_assignments()
-        assignments = [a for a in planned if a["trial_id"] not in withdrawn]
-        observations = _group_observations_by_trial(self.bundle.read_observations())
-        labels = {lbl["trial_id"]: lbl["target"] for lbl in self.bundle.read_labels()}
-        roles = _active_roles(self.bundle.read_splits())
-        context = {c["trial_id"]: c for c in self.bundle.read_context()}
-        groups = group_trials(assignments, context, cfg["group_by"])
-
-        test = _in_splits(planned, roles, _SEALED)
-        rows = [a for a in test if a["trial_id"] not in withdrawn]
-        ids = [a["trial_id"] for a in rows]
-        development = _in_splits(assignments, roles, _DEVELOPMENT)
-        features = _extract_feature_map(
-            ids, observations, int(fit["cutoff_ms"]), fit["view"], cfg["extract"], context
-        )
-        records = self._trials(rows, roles, groups, observations, labels, context)
+        data = _StudyData(self.bundle, cfg["group_by"])
+        test = data.trials(_SEALED, fit["view"], int(fit["cutoff_ms"]), cfg["extract"])
         nodes = self.bundle.read_ledger()["graph"]["nodes"]
         sealed_test = SealedTest(
             {
@@ -508,24 +499,21 @@ class Study:
                 "chosen": model_name,
                 "claim": cfg["claim"],
                 "vary": cfg["vary"],
-                "trials": [{"record": r, "view": features[r["trial_id"]]["view"]} for r in records],
+                "trials": test,
                 "withdrawn": [
                     {"block_id": a["block_id"], "outsider": a["planned_role"] == "outsider"}
-                    for a in test
-                    if a["trial_id"] in withdrawn
+                    for a in _in_splits(data.planned, data.roles, _SEALED)
+                    if a["trial_id"] in data.withdrawn
                 ],
-                "development": self._trials(
-                    development, roles, groups, observations, labels, context
-                ),
+                "development": data.records(_DEVELOPMENT),
                 "made_from": sorted({t for n in names for t in nodes[f"model/{n}"]["parents"]}),
             }
         )
         # Splits can be replaced after planning, so they are checked again.
         check_tables(self.bundle)
         report = sealed_test.run(self.bundle.record_test_opening(names))
-        self.bundle.write_report(
-            "evaluation.json", report, sources=[f"model/{name}" for name in names] + ids
-        )
+        sources = [f"model/{name}" for name in names] + [t["record"]["trial_id"] for t in test]
+        self.bundle.write_report("evaluation.json", report, sources=sources)
         return report
 
     def report(self, *, as_markdown: bool = False) -> dict[str, Any] | str:
@@ -610,23 +598,46 @@ class Study:
         return self.bundle.delete_withdrawn()
 
 
+def _read_result(bundle: RunBundle, step: Literal["fit", "test"]) -> dict[str, Any]:
+    """The report of an earlier step. Without a usable one, the error says which step to run."""
+    name = {"fit": "fit.json", "test": "evaluation.json"}[step]
+    if not bundle.has_report(name):
+        raise ValueError(f"{bundle.root} has no report/{name} yet; run {step} first")
+    if bundle.read_ledger()["graph"]["nodes"][f"report/{name}"]["revoked"]:
+        raise ValueError(
+            f"report/{name} of {bundle.root} was revoked, because a trial that it used was "
+            f"withdrawn; run {step} again"
+        )
+    return bundle.read_report(name)
+
+
 def _why_stale(bundle: RunBundle) -> str | None:
-    """Why a study's evaluation does not belong to its latest training, if it does not."""
+    """Why a study's evaluation no longer describes the study, if it does not."""
     trained = bundle.read_ledger()["graph"]["nodes"].get("report/fit.json")
     usable = trained is not None and not trained["revoked"]
-    return _core.why_evaluation_is_stale(
-        json.dumps(bundle.read_report("evaluation.json")),
-        json.dumps(bundle.read_report("fit.json") if usable else None),
-        json.dumps(bundle.read_manifest()["artifact_checksums"]),
-    )
+    evaluation = bundle.read_report("evaluation.json")
+    # Earlier versions stored no settings. Their evaluations are refused for that reason.
+    group_by = evaluation.get("settings", {}).get("group_by", [])
+    try:
+        data = _StudyData(bundle, group_by)
+    except ValueError as error:
+        return f"report/evaluation.json cannot be checked against the study: {error}"
+    stored = {
+        "evaluation": evaluation,
+        "fit": bundle.read_report("fit.json") if usable else None,
+        "checksums": bundle.read_manifest()["artifact_checksums"],
+        "development": data.records(_DEVELOPMENT),
+        "test": data.records(_SEALED),
+    }
+    return _core.why_evaluation_is_stale(json.dumps(stored))
 
 
 def _evaluation(run: str | Path) -> str:
     bundle = RunBundle(run)
-    evaluation = json.dumps(bundle.read_report("evaluation.json"))
+    evaluation = _read_result(bundle, "test")
     if stale := _why_stale(bundle):
         raise ValueError(f"cannot compare {run}: {stale}")
-    return evaluation
+    return json.dumps(evaluation)
 
 
 def compare_runs(run_a: str | Path, run_b: str | Path) -> dict[str, Any]:

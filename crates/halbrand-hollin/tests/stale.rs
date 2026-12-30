@@ -1,23 +1,21 @@
-//! An evaluation is shown only beside the training that it belongs to.
+//! An evaluation is shown only beside the training and the data that it belongs to.
 
 mod common;
 
-use std::collections::BTreeMap;
-
 use common::{easy_study, fit_request, test_request, trials, A, FIRST_LOOK};
 use halbrand_hollin::{
-    fit_models, why_stale, EstimatorName, EvaluationReport, FitReport, FitRequest, SealedTest,
-    Stale,
+    fit_models, EstimatorName, EvaluationReport, FitReport, FitRequest, SealedTest, Stale,
+    StoredEvaluation, TrialRecord,
 };
-use halbrand_westfold::SplitRole::Selection;
+use halbrand_westfold::SplitRole::{Selection, Test};
 use serde_json::{json, Value};
 use EstimatorName::{Logistic, WhiteTree};
 
-/// A training and its test, with the checksums of the model files.
+/// A training and its test, and the rest of the study as it is now.
 struct Tested {
     fit: FitReport,
     evaluation: EvaluationReport,
-    checksums: BTreeMap<String, String>,
+    study: StoredEvaluation,
 }
 
 fn tested(chosen: Option<EstimatorName>, change: fn(&mut FitReport)) -> Tested {
@@ -32,19 +30,35 @@ fn tested(chosen: Option<EstimatorName>, change: fn(&mut FitReport)) -> Tested {
     request.chosen = chosen;
     let checksums = request.models.iter();
     let checksums = checksums.map(|(name, m)| (format!("model/{name}.json"), m.sha256.clone()));
-    let checksums = checksums.collect();
+    let study = StoredEvaluation {
+        evaluation: Value::Null,
+        fit: Value::Null,
+        checksums: checksums.collect(),
+        development: request.development.clone(),
+        test: request.trials.iter().map(|t| t.record.clone()).collect(),
+    };
     let fit = request.fit.clone();
     let evaluation = SealedTest::new(request).unwrap().run(FIRST_LOOK).unwrap();
     Tested {
         fit,
         evaluation,
-        checksums,
+        study,
     }
 }
 
 impl Tested {
     fn why(&self) -> Option<Stale> {
-        why_stale(json!(self.evaluation), json!(self.fit), &self.checksums)
+        self.why_with(json!(self.evaluation), json!(self.fit))
+    }
+
+    fn why_with(&self, evaluation: Value, fit: Value) -> Option<Stale> {
+        let study = self.study.clone();
+        StoredEvaluation {
+            evaluation,
+            fit,
+            ..study
+        }
+        .why_stale()
     }
 }
 
@@ -65,8 +79,8 @@ fn a_test_of_other_models_is_stale() {
         "another checksum".to_string()
     }
     // The file was replaced, removed, or belongs to another training than the report.
-    let replaced = after(|s| drop(s.checksums.insert(path(), other())));
-    let removed = after(|s| drop(s.checksums.remove(&path())));
+    let replaced = after(|s| drop(s.study.checksums.insert(path(), other())));
+    let removed = after(|s| drop(s.study.checksums.remove(&path())));
     let unrelated = after(|s| s.fit.models.get_mut(&Logistic).unwrap().sha256 = Some(other()));
     // A file from an earlier training stays on disk, but `fit.json` no longer lists it.
     let left_over = after(|s| drop(s.fit.models.remove(&WhiteTree)));
@@ -105,6 +119,33 @@ fn a_test_before_another_selection_is_stale_unless_the_user_chose_the_model() {
 }
 
 #[test]
+fn a_test_of_data_that_changed_since_is_stale() {
+    type Change = fn(&mut Vec<TrialRecord>);
+    let changes: [Change; 6] = [
+        |all| all[0].label = Some("B".to_string()),
+        |all| all[0].recording_sha256 = "another recording".to_string(),
+        |all| all[0].group_id = "another group".to_string(),
+        |all| drop(all[0].context.insert("runner".to_string(), "Y".to_string())),
+        |all| drop(all.pop()),
+        |all| all.push(trials(1, Test, "A", &A).remove(0).record),
+    ];
+    let mut study = tested(None, |_| {});
+    let now = study.study.clone();
+    for change in changes {
+        change(&mut study.study.test);
+        assert_eq!(study.why(), Some(Stale::TestDataChanged));
+        study.study = now.clone();
+        change(&mut study.study.development);
+        assert_eq!(study.why(), Some(Stale::TrainingDataChanged));
+        study.study = now.clone();
+    }
+    // The order in which trials are stored means nothing.
+    study.study.test.reverse();
+    study.study.development.reverse();
+    assert_eq!(study.why(), None);
+}
+
+#[test]
 fn models_from_before_checksums_were_recorded_can_be_tested_and_shown() {
     let mut old = tested(None, |fit| {
         fit.models.values_mut().for_each(|m| m.sha256 = None);
@@ -117,17 +158,16 @@ fn models_from_before_checksums_were_recorded_can_be_tested_and_shown() {
     );
     assert_eq!(old.why(), None);
     let path = "model/logistic.json".to_string();
-    old.checksums.insert(path, "another checksum".to_string());
+    old.study
+        .checksums
+        .insert(path, "another checksum".to_string());
     assert_eq!(old.why(), Some(Stale::OtherModels));
 }
 
 #[test]
 fn a_report_that_is_missing_or_too_old_says_what_to_do() {
     let study = tested(None, |_| {});
-    let why = |evaluation, fit| {
-        let found = why_stale(evaluation, fit, &study.checksums);
-        found.unwrap().to_string()
-    };
+    let why = |evaluation, fit| study.why_with(evaluation, fit).unwrap().to_string();
     let (evaluation, fit) = (json!(study.evaluation), json!(study.fit));
     assert!(why(evaluation, Value::Null).ends_with("missing or withheld; run fit and test again"));
     let old = json!({ "models": { "logistic": {} } });
