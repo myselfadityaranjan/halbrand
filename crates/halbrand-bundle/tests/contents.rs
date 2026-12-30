@@ -129,7 +129,10 @@ fn results_of_records_that_changed_meanwhile_are_not_stored() {
         |bundle| {
             let toml = STUDY.replace("[\"A\", \"B\"]", "[\"A\", \"C\"]");
             fs::write(bundle.root().join("study.toml"), toml).unwrap();
-            bundle.accept_study().unwrap();
+            let mut newest = bundle.load_newest().unwrap();
+            bundle
+                .store(&mut newest, |_| Ok::<_, BundleError>(()))
+                .unwrap();
         },
     ];
     for change in changes {
@@ -162,16 +165,24 @@ fn reports_that_someone_else_stores_meanwhile_do_no_harm() {
 fn a_new_study_toml_counts_once_a_step_stored_its_result() {
     let (_folder, bundle) = empty_study();
     small_study(&bundle);
-    let toml = format!("{STUDY}seed = 5\n");
+    let first = bundle.manifest().unwrap();
+    let toml = format!("{STUDY}seed = 5\n[privacy]\nretention_days = 7\n");
     fs::write(bundle.root().join("study.toml"), &toml).unwrap();
     assert!(matches!(bundle.load(), Err(BundleError::StudyChanged)));
 
     let mut contents = bundle.load_newest().unwrap();
     assert_eq!(contents.study.seed, 5);
     assert!(matches!(bundle.load(), Err(BundleError::StudyChanged)));
+    let failed = bundle.store(&mut contents, |update| {
+        update.report("../new.json", &json!({}), &names(&[]))
+    });
+    assert!(matches!(failed, Err(BundleError::BadName(_))));
+    assert_eq!(bundle.manifest().unwrap(), first);
+
     store_report(&bundle, &mut contents).unwrap();
     assert_eq!(bundle.load().unwrap().study.seed, 5);
-    assert_eq!(bundle.manifest().unwrap().seed, 5);
+    let manifest = bundle.manifest().unwrap();
+    assert_eq!((manifest.seed, manifest.retention_days), (5, 7));
 }
 
 #[test]

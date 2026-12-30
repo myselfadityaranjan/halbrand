@@ -20,7 +20,7 @@ const KINDS_IN_ERROR: usize = 12;
 const KINDS_IN_REPORT: usize = 20;
 
 /// Does the same for every trial on all cores. The first trial that fails is the one reported.
-fn for_each<I: Sync, T: Send>(
+pub(crate) fn for_each<I: Sync, T: Send>(
     items: &[I],
     stop: &StopSignal,
     work: impl Fn(&I) -> Result<T> + Sync,

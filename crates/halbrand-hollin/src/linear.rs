@@ -1,5 +1,7 @@
 //! Logistic regression on the features of trials, as a model file stores it.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use halbrand_math::logistic::{softmax, Problem};
 use halbrand_math::{dot, largest, Matrix};
 use serde::{Deserialize, Serialize};
@@ -16,8 +18,13 @@ pub struct LinearModel {
 
 impl LinearModel {
     /// Learns from the fit trials. `labels` are class numbers below `classes`, and there must be at
-    /// least two classes.
-    pub fn fit(x: &Matrix, labels: &[usize], classes: usize) -> HollinResult<Self> {
+    /// least two classes. It fails once `stop` is true.
+    pub fn fit(
+        x: &Matrix,
+        labels: &[usize],
+        classes: usize,
+        stop: &AtomicBool,
+    ) -> HollinResult<Self> {
         let mut seen = vec![0.0; labels.len() * classes];
         for (row, label) in seen.chunks_exact_mut(classes).zip(labels) {
             row[*label] = 1.0;
@@ -27,8 +34,14 @@ impl LinearModel {
             seen: &seen,
             classes,
             intercepts: true,
+            stop: Some(stop),
         };
-        let model = problem.solve().map_err(|_| HollinError::NotSettled)?;
+        let model = problem
+            .solve()
+            .map_err(|_| match stop.load(Ordering::Relaxed) {
+                true => HollinError::Stopped,
+                false => HollinError::NotSettled,
+            })?;
         let blocks = model.blocks().map(|(w, intercept)| (w.to_vec(), intercept));
         let (weights, intercepts) = blocks.unzip();
         Ok(Self {

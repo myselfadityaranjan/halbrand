@@ -182,18 +182,24 @@ fn a_name_that_is_given_twice_and_a_cost_that_is_none_are_refused() {
             .unwrap_err()
             .to_string()
     };
-    let twice =
-        |factor: &str| format!("invalid split configuration: {factor} names something twice");
+    let twice = |names: &str| format!("this design cannot be planned: {names} twice");
     let (two, one) = (&["A", "B"][..], &["x"][..]);
     let default = &["default"][..];
-    assert_eq!(refused(&["A", "A"], one, default, 1.0), twice("candidates"));
-    assert_eq!(refused(two, &["x", "x"], default, 1.0), twice("runners"));
-    assert_eq!(refused(two, one, &["c", "c"], 1.0), twice("conditions"));
+    assert_eq!(
+        refused(&["A", "A"], one, default, 1.0),
+        twice("candidates lists 'A'")
+    );
+    assert_eq!(
+        refused(two, &["x", "x"], default, 1.0),
+        twice("runners lists 'x'")
+    );
+    assert_eq!(
+        refused(two, one, &["c", "c"], 1.0),
+        twice("conditions lists 'c'")
+    );
     for cost in [0.0, -5.0, f64::NAN, f64::INFINITY] {
-        assert_eq!(
-            refused(two, one, default, cost),
-            "invalid split configuration: unit_cost must be a number above 0"
-        );
+        let error = refused(two, one, default, cost);
+        assert!(error.contains("unit_cost must be a number from"), "{error}");
     }
     let plan = analyze_coverage(&runs, &names(two), &names(one), &names(default), 2.5).unwrap();
     assert_eq!(plan.recommendations[0].estimated_cost, 2.5);

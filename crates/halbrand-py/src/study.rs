@@ -1,7 +1,7 @@
 //! The steps of a study. Reports go to Python as JSON text.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use halbrand::{
     AuditOptions, AuditReport, CheckReport, Comparison, EstimatorName, EvaluationReport,
@@ -33,15 +33,34 @@ impl PyStudy {
         py: Python<'_>,
         step: impl FnOnce(&Study) -> halbrand::Result<T> + Send,
     ) -> PyResult<String> {
-        // A signal stops a study for good, so every step has its own.
-        let study = Study::open(&self.0);
-        let signal = study.stop_signal();
-        interruptible(
-            py,
-            move || signal.stop(),
-            || to_json(&step(&study).map_err(raise)?),
-        )
+        on_study(py, &self.0, |study| to_json(&step(study).map_err(raise)?))
     }
+}
+
+/// Works on a study while other Python threads go on, until it is done or Ctrl-C stops it.
+pub(crate) fn on_study<T: Send>(
+    py: Python<'_>,
+    folder: &Path,
+    work: impl FnOnce(&Study) -> PyResult<T> + Send,
+) -> PyResult<T> {
+    // A signal stops a study for good, so each piece of work has its own.
+    let study = Study::open(folder).on_wait(log);
+    let signal = study.stop_signal();
+    interruptible(py, move || signal.stop(), || work(&study))
+}
+
+/// Tells the user why nothing happens. Python prints this on stderr, unless the program has set
+/// up its logs in another way.
+fn log(text: &str) {
+    Python::attach(|py| {
+        let logger = py
+            .import("logging")
+            .and_then(|logging| logging.call_method1("getLogger", ("halbrand",)));
+        let logged = logger.and_then(|logger| logger.call_method1("warning", (text,)));
+        if let Err(problem) = logged {
+            problem.write_unraisable(py, None);
+        }
+    });
 }
 
 #[pymethods]
@@ -63,9 +82,9 @@ impl PyStudy {
     fn audit(
         &self,
         py: Python<'_>,
-        target: Option<i64>,
-        budget: Option<i64>,
-        max_known_errors: Option<i64>,
+        target: Option<&Bound<'_, PyAny>>,
+        budget: Option<&Bound<'_, PyAny>>,
+        max_known_errors: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<String> {
         let options = AuditOptions {
             target: count("target", target)?,
@@ -104,9 +123,8 @@ impl PyStudy {
     }
 
     fn report_markdown(&self, py: Python<'_>) -> PyResult<String> {
-        detached(py, || {
-            let report = Study::open(&self.0).report().map_err(raise)?;
-            Ok(report.to_string())
+        on_study(py, &self.0, |study| {
+            Ok(study.report().map_err(raise)?.to_string())
         })
     }
 }
@@ -174,7 +192,7 @@ fn named(estimator: &str) -> PyResult<EstimatorName> {
     estimator.parse().map_err(raise)
 }
 
-fn count(argument: &str, value: Option<i64>) -> PyResult<Option<usize>> {
+fn count(argument: &str, value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<usize>> {
     let value = value.map(|value| convert::count(argument, value));
     value.transpose()
 }

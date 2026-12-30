@@ -60,9 +60,11 @@ Fix a development panel, permitted view, and cutoff:
 The solver is written in Rust and is exact:
 
 - **Narrow tables** are solved by trying every combination of blocks or of keys, up to `solver_width_cap`.
-- **Wider tables** are solved by branch and bound. The solver asks whether some rule stays within a given number of outsiders, and proves for each number that it is too small or finds a rule. For the proof, every key shares its outsiders among the blocks that need it. No rule can be cheaper than the blocks with the smallest shares.
+- **Wider tables** are solved by branch and bound. The solver asks whether some rule stays within a given number of outsiders, and proves for each number that it is too small or finds a rule. For the proof, every key shares its outsiders among the blocks that need it. No rule can be cheaper than the blocks with the smallest shares. If agents compete for a key, naming it has a price of its own, because a rule can give it to only one of them. Allowed mistakes have a price for the same reason: there are only so many.
 
-On 64 tables from public SWE-bench traces, each with 288 blocks, all 18,496 points were proved in 8 seconds together, and the slowest table took 3 seconds. Tables in which many blocks need the same few keys are much harder. With 200 blocks and 6 trials in each, some targets stay open at the default limit.
+On 64 tables from public SWE-bench traces, each with 288 blocks, all 18,496 points were proved in 4 seconds together, and the slowest table took 0.6 seconds. The question is harder if 5 or 10 in 100 known trials may get a wrong name. On 32 such tables, with 334 blocks and 2 or 3 agents, all 10,720 points were proved in 21 seconds together, and the slowest table took 5 seconds.
+
+Hundreds of blocks that compete for few keys are the hard case, above all with many allowed mistakes. Some targets then stay open at the default limit, and more work helps only slowly.
 
 If the solver reaches a limit, the points that it did not prove are `unresolved`. They carry the range that was proved, as `at_least` and `at_most`. The audit uses that range when it settles the question. An unproved value is never reported as a minimum. A point whose two ends meet is `exact`.
 

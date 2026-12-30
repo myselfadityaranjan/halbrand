@@ -5,6 +5,8 @@
 //! Intercepts cost nothing. This is what scikit-learn's `LogisticRegression` fits by default, and
 //! there is only one such model.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use crate::numbers::{add, dot, Matrix};
 
 /// Stop once no part of the gradient is larger than this.
@@ -70,6 +72,8 @@ pub struct Problem<'a, R> {
     pub classes: usize,
     /// Without intercepts, turning the sign of a row turns the answer.
     pub intercepts: bool,
+    /// The fit gives up soon after this becomes true.
+    pub stop: Option<&'a AtomicBool>,
 }
 
 /// What a model learned: one block of weights for each class, and an intercept behind each block if
@@ -83,7 +87,7 @@ pub struct Model {
     blocks: Vec<f64>,
 }
 
-/// The fit stopped before the optimum, because the numbers are too extreme to go on.
+/// The fit ended before the optimum: it was stopped, or the numbers are too extreme to go on.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Unsettled {
     /// The best model that was found.
@@ -180,6 +184,9 @@ impl<R: Rows> Problem<'_, R> {
             if here.gradient.iter().all(|slope| slope.abs() <= FLAT) {
                 return Ok(model(at));
             }
+            if self.is_stopped() {
+                break;
+            }
             let step = self.step(&here);
             let Some((next, there)) = self.walk(&at, &here, &step) else {
                 break;
@@ -187,6 +194,10 @@ impl<R: Rows> Problem<'_, R> {
             (at, here) = (next, there);
         }
         Err(Unsettled { closest: model(at) })
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.stop.is_some_and(|stop| stop.load(Ordering::Relaxed))
     }
 
     /// Goes along `step`, or as far as the loss gets smaller.
@@ -291,7 +302,8 @@ impl<R: Rows> Problem<'_, R> {
         let mut direction = rest.clone();
         let mut size = dot(&rest, &rest);
         for _ in 0..10 * step.len() {
-            if size.sqrt() <= enough {
+            // One step can take long if there are many rows.
+            if size.sqrt() <= enough || self.is_stopped() {
                 break;
             }
             let bent = self.curvature(here, &direction);
@@ -320,6 +332,24 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn a_fit_ends_early_when_it_should_stop() {
+        let rows = Matrix::from_rows(1, [[0.0], [1.0], [2.0]]);
+        let ends = |stop: bool| {
+            let problem = Problem {
+                rows: &rows,
+                seen: &[1.0, 0.0, 1.0, 0.0, 0.0, 1.0],
+                classes: 2,
+                intercepts: true,
+                stop: Some(&AtomicBool::new(stop)),
+            };
+            let start = problem.look(&[0.0, 0.0]);
+            let moves = problem.step(&start).iter().any(|s| *s != 0.0);
+            (moves, problem.solve().is_ok())
+        };
+        assert_eq!((ends(false), ends(true)), ((true, true), (false, false)));
+    }
+
     fn flags<'a>(columns: usize, on: &[&'a [usize]]) -> Flags<'a> {
         Flags {
             columns,
@@ -333,6 +363,7 @@ mod tests {
             seen,
             classes,
             intercepts: true,
+            stop: None,
         };
         problem.solve().unwrap()
     }
@@ -434,6 +465,7 @@ mod tests {
                 seen: &[0.0, 1.0, 0.0, 2.0, 0.0, 0.5, 0.0, 1.0],
                 classes: 2,
                 intercepts: false,
+                stop: None,
             };
             problem.solve_from(start.to_vec()).unwrap()
         };
@@ -454,6 +486,7 @@ mod tests {
                 seen: &[1.0, 2.0 * times, 0.0, 2.0 * times, 0.0, 2.0 * times],
                 classes: 2,
                 intercepts: true,
+                stop: None,
             };
             let expected = problem.solve().unwrap();
             for start in [[0.0, 1.3, -1.0, -1.7], [0.0, 9.0, -9.0, -30.0], [30.0; 4]] {
@@ -520,6 +553,7 @@ mod tests {
                 seen: &[1.0, 0.0, 0.0, 1.0, 1.0, 0.0],
                 classes: 2,
                 intercepts: true,
+                stop: None,
             };
             assert!(problem.solve().is_err(), "{extreme}");
         }
@@ -600,7 +634,7 @@ mod tests {
         ) {
             let x = Matrix::from_rows(3, rows.iter().map(|(x, _)| x));
             let seen: Vec<f64> = rows.iter().flat_map(|(_, seen)| seen.clone()).collect();
-            let problem = Problem { rows: &x, seen: &seen, classes, intercepts };
+            let problem = Problem { rows: &x, seen: &seen, classes, intercepts, stop: None };
             let model = problem.solve().unwrap();
             let best: Vec<_> = model.blocks().map(|(w, i)| (w.to_vec(), i)).collect();
             let least = loss(&rows, classes, &best);

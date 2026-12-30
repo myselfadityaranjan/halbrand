@@ -451,6 +451,11 @@ fn a_file_that_is_too_large_is_not_read() {
         );
         fs::write(bundle.root().join(name), before).unwrap();
     }
+    // The last size that fits is read, and then it is not the study that was planned.
+    let study = fs::read_to_string(bundle.root().join("study.toml")).unwrap();
+    let comment = "#".repeat((1 << 20) - study.len());
+    fs::write(bundle.root().join("study.toml"), study + &comment).unwrap();
+    assert!(matches!(bundle.study(), Err(BundleError::StudyChanged)));
     let long = format!("\"{}\"\n", "x".repeat(256 << 20));
     let error = bundle
         .write_model("m", &long, &common::names(&["t1"]))

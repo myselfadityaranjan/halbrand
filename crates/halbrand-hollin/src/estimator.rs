@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
+use std::sync::atomic::AtomicBool;
 
 use halbrand_math::{largest, Matrix};
 use serde::{Deserialize, Serialize};
@@ -134,11 +135,16 @@ impl Scorer {
     }
 
     /// Fits every feature on its own and keeps the first that names the most fit trials right.
-    pub fn one_feature(x: &Matrix, labels: &[usize], classes: usize) -> HollinResult<Self> {
+    pub fn one_feature(
+        x: &Matrix,
+        labels: &[usize],
+        classes: usize,
+        stop: &AtomicBool,
+    ) -> HollinResult<Self> {
         let mut best: Option<(usize, Self)> = None;
         for column in 0..x.columns() {
             let alone = Matrix::from_rows(1, x.column(column).map(|value| [value]));
-            let linear = LinearModel::fit(&alone, labels, classes)?;
+            let linear = LinearModel::fit(&alone, labels, classes, stop)?;
             let trials = alone.rows().zip(labels);
             let right = trials
                 .filter(|(row, label)| linear.predict(row) == **label)

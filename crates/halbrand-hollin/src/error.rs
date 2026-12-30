@@ -57,6 +57,9 @@ pub enum HollinError {
         agent: String,
     },
 
+    #[error("the training was stopped before it was done")]
+    Stopped,
+
     #[error("the logistic model did not settle; check the features for extreme values")]
     NotSettled,
 

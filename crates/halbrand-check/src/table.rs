@@ -68,6 +68,7 @@ pub fn fit(table: &Table, scale: &[f64], weights: &[f64], start: &[f64]) -> Vec<
         seen: &seen,
         classes: 2,
         intercepts: false,
+        stop: None,
     };
     let start = columns.iter().map(|&j| start[j]).collect();
     let model = problem

@@ -1,7 +1,7 @@
 //! A table as typed columns, and its Parquet form.
 
 use std::collections::HashMap;
-use std::panic::catch_unwind;
+use std::panic::{catch_unwind, UnwindSafe};
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -25,13 +25,26 @@ const KEY: &str = "trial_id";
 /// Rows that are stored together. A reader needs memory for this many at a time.
 const ROW_GROUP: usize = 1 << 20;
 /// Rows that are converted at a time.
-const BATCH: usize = 1 << 13;
+pub(crate) const BATCH: usize = 1 << 13;
 /// The most bytes that one text can have. No field comes near it, but a small file could hold many
 /// texts of any length.
 const LONGEST: usize = 1 << 16;
 pub(crate) const TOO_LONG: &str = "is longer than 65536 bytes, the most that Halbrand reads";
 /// The most characters of an error of the Parquet library that are worth showing.
 const LONGEST_ERROR: usize = 200;
+
+/// Why the Parquet library cannot read a file.
+pub(crate) fn unreadable(file: &str, error: &ParquetError) -> BundleError {
+    BundleError::unreadable(file, shortened(&error.to_string(), LONGEST_ERROR))
+}
+
+/// Does something with a file. The Parquet library panics on some damaged ones.
+pub(crate) fn without_panic<T>(
+    file: &str,
+    work: impl FnOnce() -> Result<T> + UnwindSafe,
+) -> Result<T> {
+    catch_unwind(work).unwrap_or_else(|_| Err(BundleError::unreadable(file, "it is damaged")))
+}
 
 pub(crate) fn too_many_rows(most: usize) -> String {
     format!("it has more than {most} rows, the most that Halbrand reads")
@@ -149,21 +162,6 @@ impl Column {
             Self::Bool(values) => at(values, row, Value::Flag),
         }
     }
-
-    fn keep(&mut self, wanted: &[bool]) {
-        fn only<T>(values: &mut Vec<T>, wanted: &[bool]) {
-            let mut wanted = wanted.iter();
-            values.retain(|_| wanted.next().copied().unwrap_or(false));
-        }
-        match self {
-            Self::Text(texts) => only(&mut texts.rows, wanted),
-            Self::Int64(values) => only(values, wanted),
-            Self::UInt64(values) => only(values, wanted),
-            Self::UInt32(values) => only(values, wanted),
-            Self::Float(values) => only(values, wanted),
-            Self::Bool(values) => only(values, wanted),
-        }
-    }
 }
 
 const MISSING: u32 = u32::MAX;
@@ -178,7 +176,7 @@ pub struct Texts {
 
 impl PartialEq for Texts {
     fn eq(&self, other: &Self) -> bool {
-        self.rows.len() == other.rows.len() && self.iter().eq(other.iter())
+        self.iter().eq(other.iter())
     }
 }
 
@@ -229,8 +227,7 @@ impl Texts {
         (place != MISSING).then_some(place as usize)
     }
 
-    /// Every text that occurs, in the order in which it first does. After rows were removed, it can
-    /// hold texts that no longer occur.
+    /// Every text that occurs, in the order in which it first does.
     #[must_use]
     pub fn distinct(&self) -> &[String] {
         &self.distinct
@@ -286,20 +283,6 @@ impl Table {
         }
     }
 
-    pub(crate) fn column_mut(&mut self, name: &str) -> Option<&mut Column> {
-        self.columns
-            .iter_mut()
-            .find_map(|(spec, column)| (spec.name == name).then_some(column))
-    }
-
-    /// Keeps the rows whose place in `wanted` is true.
-    pub(crate) fn keep(&mut self, wanted: &[bool]) {
-        for (_, column) in &mut self.columns {
-            column.keep(wanted);
-        }
-        self.rows = wanted.iter().filter(|wanted| **wanted).count();
-    }
-
     /// The row and the column of the first text that nobody could read again.
     pub(crate) fn long_text(&self) -> Option<(usize, &'static str)> {
         self.columns().find_map(|(name, column)| match column {
@@ -341,8 +324,9 @@ impl Table {
     }
 
     /// Reads a Parquet file. Columns that it lacks are filled with missing values, because older
-    /// versions stored fewer. `wanted` limits which columns are read; the others stay missing. The
-    /// trials are always read, because a file can claim any number of rows without having them.
+    /// versions stored fewer. `wanted` limits which columns are read; the others stay missing, and
+    /// can be ones that only newer versions know. The trials are always read, because a file can
+    /// claim any number of rows without having them.
     pub(crate) fn from_parquet(
         file: &'static str,
         bytes: Vec<u8>,
@@ -350,9 +334,7 @@ impl Table {
         wanted: Option<&[&str]>,
         most_rows: usize,
     ) -> Result<Self> {
-        // The parquet crate panics on some damaged files.
-        catch_unwind(|| Self::read(file, bytes, specs, wanted, most_rows))
-            .unwrap_or_else(|_| Err(BundleError::unreadable(file, "it is damaged")))
+        without_panic(file, || Self::read(file, bytes, specs, wanted, most_rows))
     }
 
     fn read(
@@ -362,30 +344,30 @@ impl Table {
         wanted: Option<&[&str]>,
         most_rows: usize,
     ) -> Result<Self> {
-        let unreadable = |e: ParquetError| {
-            BundleError::unreadable(file, shortened(&e.to_string(), LONGEST_ERROR))
-        };
+        let unreadable = |e: ParquetError| unreadable(file, &e);
         let reader = SerializedFileReader::new(Bytes::from(bytes)).map_err(unreadable)?;
         let schema = reader.metadata().file_metadata().schema_descr();
         let mut places = Vec::new();
-        for found in schema.columns() {
+        for (i, found) in schema.columns().iter().enumerate() {
             let name = found.path().string();
-            let place = specs.iter().position(|spec| spec.name == name);
-            let place = place.ok_or_else(|| {
+            let Some(place) = specs.iter().position(|spec| spec.name == name) else {
+                if wanted.is_some() {
+                    continue;
+                }
                 let problem = format!(
                     "this version of Halbrand does not know its column '{}'; use the version that \
                      wrote it",
                     shown_field(&name)
                 );
-                BundleError::unreadable(file, problem)
-            })?;
+                return Err(BundleError::unreadable(file, problem));
+            };
             if found.physical_type() != specs[place].kind.physical() || found.max_rep_level() > 0 {
                 let problem = format!("column '{name}' does not hold {:?}", specs[place].kind);
                 return Err(BundleError::unreadable(file, problem));
             }
-            places.push(place);
+            places.push((i, place));
         }
-        if !places.iter().any(|&place| specs[place].name == KEY) {
+        if !places.iter().any(|&(_, place)| specs[place].name == KEY) {
             let problem = format!("it has no column '{KEY}'");
             return Err(BundleError::unreadable(file, problem));
         }
@@ -402,7 +384,7 @@ impl Table {
         for group in 0..reader.num_row_groups() {
             let group = reader.get_row_group(group).map_err(unreadable)?;
             let rows = usize::try_from(group.metadata().num_rows()).unwrap_or(usize::MAX);
-            for (i, &place) in places.iter().enumerate() {
+            for &(i, place) in &places {
                 let (spec, column) = &mut table.columns[place];
                 let skip = |wanted: &[&str]| spec.name != KEY && !wanted.contains(&spec.name);
                 if wanted.is_some_and(skip) {
@@ -428,7 +410,11 @@ impl Table {
     }
 }
 
-fn other_kind() -> ParquetError {
+pub(crate) fn rows_are_missing(rows: usize) -> ParquetError {
+    ParquetError::EOF(format!("{rows} rows are missing"))
+}
+
+pub(crate) fn other_kind() -> ParquetError {
     ParquetError::General("a column does not have the kind its schema says".to_owned())
 }
 
@@ -549,7 +535,7 @@ fn read_values<T: DataType>(
         let (found, _, _) =
             source.read_records(wanted, optional.then_some(&mut levels), None, &mut values)?;
         if found == 0 {
-            return Err(ParquetError::EOF(format!("{left} rows are missing")).into());
+            return Err(rows_are_missing(left).into());
         }
         left -= found;
         if optional {
@@ -566,7 +552,13 @@ fn read_values<T: DataType>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Column, ColumnSpec, Kind, Table, BATCH, ROW_GROUP};
+    use std::sync::Arc;
+
+    use parquet::column::writer::ColumnWriter;
+    use parquet::file::writer::SerializedFileWriter;
+    use parquet::schema::parser::parse_message_type;
+
+    use super::{Column, ColumnSpec, Kind, Table, BATCH, LONGEST, ROW_GROUP};
 
     fn column(name: &'static str, kind: Kind, column: Column) -> (ColumnSpec, Column) {
         (ColumnSpec { name, kind }, column)
@@ -647,11 +639,62 @@ mod tests {
 
     #[test]
     fn a_table_without_rows_keeps_its_columns() {
-        let mut table = table();
-        table.keep(&[false; 3]);
-        assert!(table.is_empty());
+        let specs = specs(&table());
+        let columns = specs.iter().map(|s| (*s, Column::empty(s.kind)));
+        let table = Table::new(0, columns.collect());
         let bytes = table.to_parquet("t.parquet").unwrap();
-        assert_eq!(read(bytes, &specs(&table)).unwrap(), table);
+        assert_eq!(read(bytes, &specs).unwrap(), table);
+    }
+
+    /// The names of three trials, as another program could store them.
+    fn trials(kind: &str, definitions: Option<&[i16]>, repetitions: Option<&[i16]>) -> Vec<u8> {
+        let schema = format!("message schema {{ {kind} binary trial_id (UTF8); }}");
+        let schema = Arc::new(parse_message_type(&schema).unwrap());
+        let mut file = SerializedFileWriter::new(Vec::new(), schema, Arc::default()).unwrap();
+        let mut group = file.next_row_group().unwrap();
+        let mut column = group.next_column().unwrap().unwrap();
+        let ColumnWriter::ByteArrayColumnWriter(out) = column.untyped() else {
+            panic!("text is stored as bytes");
+        };
+        let names = ["a", "b", "c"].map(Into::into);
+        out.write_batch(&names, definitions, repetitions).unwrap();
+        column.close().unwrap();
+        group.close().unwrap();
+        file.into_inner().unwrap()
+    }
+
+    #[test]
+    fn a_column_whose_values_cannot_be_missing_is_read_and_one_of_lists_is_not() {
+        let spec = ColumnSpec {
+            name: "trial_id",
+            kind: Kind::Text,
+        };
+        let found = read(trials("required", None, None), &[spec]).unwrap();
+        let expected = texts([Some("a"), Some("b"), Some("c")]);
+        assert_eq!(found.column("trial_id"), Some(&expected));
+        let lists = trials("repeated", Some(&[1, 1, 1]), Some(&[0, 0, 0]));
+        assert_eq!(
+            read(lists, &[spec]).unwrap_err(),
+            "t.parquet cannot be read: column 'trial_id' does not hold Text"
+        );
+    }
+
+    #[test]
+    fn the_first_text_that_is_too_long_is_found() {
+        let found = |sizes: [usize; 3]| {
+            let rows = sizes.map(|size| Some("x".repeat(size)));
+            let column = column(
+                "trial_id",
+                Kind::Text,
+                Column::Text(rows.into_iter().collect()),
+            );
+            Table::new(3, vec![column]).long_text()
+        };
+        assert_eq!(found([1, LONGEST, 0]), None);
+        assert_eq!(
+            found([LONGEST, LONGEST + 1, LONGEST + 2]),
+            Some((1, "trial_id"))
+        );
     }
 
     #[test]
@@ -670,6 +713,8 @@ mod tests {
         let older = &specs(&table)[..5];
         let error = read(bytes.clone(), older).unwrap_err();
         assert!(error.contains("does not know its column 'flag'"), "{error}");
+        let some = Table::from_parquet("t.parquet", bytes.clone(), older, Some(&["large"]), 100);
+        assert_eq!(some.unwrap().column("large"), table.column("large"));
 
         let mut other = specs(&table);
         other[2].kind = Kind::Text;

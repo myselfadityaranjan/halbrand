@@ -80,10 +80,7 @@ impl Study {
         write(&unfinished.study(), &planned, options)?;
         stop.check()?;
         unfinished.finish(&folder)?;
-        let study = Self {
-            bundle: Bundle::at(folder),
-            stop: stop.clone(),
-        };
+        let study = Self::new(Bundle::at(folder), stop.clone());
         Ok((study, planned.report))
     }
 }
@@ -91,22 +88,25 @@ impl Study {
 /// What the import of a study warned about, which holds for every later result as well.
 pub(crate) fn warnings(bundle: &Bundle) -> Result<Vec<String>> {
     let mut stored = bundle.reports(&[REPORT])?;
-    let report = match stored.reports.remove(REPORT) {
-        Some(StoredReport::Text(text)) => serde_json::from_str::<ImportReport>(&text).ok(),
-        Some(StoredReport::Withdrawn) => None,
-        Some(StoredReport::NotWritten) | None if stored.manifest.imported_with.is_none() => {
-            return Ok(Vec::new());
-        }
-        Some(StoredReport::NotWritten) | None => None,
-    };
-    Ok(match report {
-        Some(report) => report.warnings,
-        None => vec![
-            "What the import of the traces warned about is no longer known, because some of the \
-             trials were withdrawn."
-                .to_owned(),
-        ],
-    })
+    if let Some(StoredReport::Text(text)) = stored.reports.remove(REPORT) {
+        return Ok(match serde_json::from_str::<ImportReport>(&text) {
+            Ok(report) => report.warnings,
+            Err(problem) => vec![format!(
+                "Halbrand cannot tell what the import warned about, because it cannot read \
+                 report/{REPORT}: {problem}."
+            )],
+        });
+    }
+    // The report falls with the first trial that is withdrawn.
+    let count = stored.manifest.imported_with.map_or(0, |i| i.warnings);
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let s = if count == 1 { "" } else { "s" };
+    Ok(vec![format!(
+        "The import gave {count} warning{s} about the traces. The text is no longer available, \
+         because some of the trials were withdrawn."
+    )])
 }
 
 /// A folder beside the study in which it is made. Only one import at a time can use it, and the
@@ -227,6 +227,7 @@ fn write(folder: &Path, planned: &Import, options: &ImportOptions) -> Result<()>
             halbrand: env!("CARGO_PKG_VERSION").to_owned(),
             layout: options.layout.to_string(),
             tools: options.tools.own_rules(),
+            warnings: planned.report.warnings.len(),
         });
         update.report(REPORT, &planned.report, &sources)
     })?;

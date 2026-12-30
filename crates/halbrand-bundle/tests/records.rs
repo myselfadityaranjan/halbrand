@@ -17,8 +17,8 @@ use halbrand_anor::{
     OutcomeRecord, QualityFlag, TerminalStatus, TestOpening, MAX_EXACT_INTEGER,
 };
 use halbrand_bundle::{
-    columns_of, json_file, record, records, Bundle, BundleError, Column, Named, Record, Row, Trust,
-    Value,
+    columns_of, json_file, record, records, Bundle, BundleError, Column, Named, Record, Row, Texts,
+    Trust, Value,
 };
 use halbrand_westfold::{SplitRole, TrialSplitRow};
 use proptest::collection::{btree_map, vec};
@@ -354,6 +354,17 @@ fn an_error_names_the_row_the_trial_and_the_field() {
         refused::<LabelRecord>(&bad),
         "label 1: source must be one of verified_lab, self_declared, inferred (trial 't1')"
     );
+    // Only the name of the trial is shown.
+    let bad = [
+        ("target", text("SECRET")),
+        ("source", text("controller")),
+        ("trial_id", text("t1")),
+    ];
+    assert!(refused::<LabelRecord>(&bad).ends_with("inferred (trial 't1')"));
+    assert_eq!(
+        refused::<LabelRecord>(&bad[..2]),
+        "label 1: trial_id is missing"
+    );
     let bad = [("trial_id", text("t1")), ("solve", Value::Flag(true))];
     assert_eq!(
         refused::<OutcomeRecord>(&bad),
@@ -418,6 +429,12 @@ fn numbers_are_never_rounded_or_guessed() {
             "must be a whole number",
         ),
         ("occurred_ms", Value::Number(1e30), "must be a whole number"),
+        // The first one that does not fit.
+        (
+            "occurred_ms",
+            Value::Number(2f64.powi(63)),
+            "must be a whole number",
+        ),
         ("occurred_ms", text("225"), "must be a whole number"),
         ("occurred_ms", Value::Flag(true), "must be a whole number"),
         ("seq", Value::Whole(-1), "cannot be negative"),
@@ -1007,6 +1024,9 @@ fn trials_that_lack_events_are_named_with_advice() {
              lost (late, second): number the events of each stream from 0, or set dropped_events",
         ]
     );
+    let three = found.clone().among(&names(&["a", "c", "d"]));
+    let start = "3 completed trials have no events (d, c, a): either";
+    assert!(three.warnings()[0].starts_with(start), "{three:?}");
     let found = found.among(&names(&["a", "lost", "nobody"]));
     assert_eq!(
         found.warnings(),
@@ -1108,4 +1128,15 @@ fn texts_that_repeat_are_kept_once() {
     };
     assert_eq!(trials.distinct(), ["a", "b"]);
     assert_eq!((trials.get(3), trials.place_of(3)), (Some("b"), Some(1)));
+
+    let texts = |rows: &[Option<&str>]| rows.iter().copied().collect::<Texts>();
+    let some = [Some("a"), None, Some("b")];
+    assert_eq!(texts(&some), texts(&some));
+    for other in [
+        &some[..2],
+        &[Some("a"), None, None],
+        &[Some("b"), None, Some("a")],
+    ] {
+        assert_ne!(texts(&some), texts(other));
+    }
 }

@@ -31,6 +31,8 @@ print(hb.report_text("check", report))
 
 Ctrl-C stops a step at any time, and the study then stays as it was. If it comes in the last moment, the step may be done already.
 
+If another program is changing the same study, a step waits until it is done. After a second it says so through Python's `logging`, under the name `halbrand`. Python prints that on the error output unless you set up logging yourself. Ctrl-C ends the wait.
+
 The types are in `halbrand.reports`, so that an editor can complete the keys and mypy can check them:
 
 ```python

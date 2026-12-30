@@ -81,7 +81,7 @@ impl Trials {
             .map(|trial| {
                 let features = features(&trial, &views, &self.cutoffs)?;
                 let actions = match features.iter().any(Option::is_some) {
-                    true => actions(&trial)?,
+                    true => actions(&trial),
                     false => BTreeMap::new(),
                 };
                 Ok(Run {
@@ -145,18 +145,18 @@ fn features(
     Ok(if acted { found } else { nothing })
 }
 
-/// How often the whole run did each kind of action, or nothing if parts of it cannot be read. An
-/// event that was sent twice counts once.
-fn actions(trial: &Trial) -> Result<BTreeMap<String, u64>, CheckError> {
+/// How often the whole run did each kind of action. An event that was sent twice counts once.
+///
+/// There is nothing if parts of the run cannot be read. That is no error, because a malformed event
+/// after the last cutoff must not stop a check that never looks at it.
+fn actions(trial: &Trial) -> BTreeMap<String, u64> {
     let mut found = BTreeMap::new();
-    let whole = replay(trial, i64::MAX)?;
-    if whole.state == AssessmentState::Degraded {
-        return Ok(found);
-    }
-    for event in whole.visible_events() {
+    let whole = replay(trial, i64::MAX).ok();
+    let whole = whole.filter(|whole| whole.state != AssessmentState::Degraded);
+    for event in whole.iter().flat_map(ReplaySummary::visible_events) {
         *found.entry(event.event_kind.clone()).or_default() += 1;
     }
-    Ok(found)
+    found
 }
 
 fn replay(trial: &Trial, cutoff: i64) -> Result<ReplaySummary, CheckError> {

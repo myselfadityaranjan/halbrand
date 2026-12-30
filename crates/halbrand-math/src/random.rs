@@ -19,11 +19,12 @@ impl Rng {
     /// An independent stream for each `stream` of the same seed.
     pub fn new(seed: u64, stream: u64) -> Self {
         let mut rng = Self(mix(seed) ^ stream);
-        rng.next();
+        rng.bits();
         rng
     }
 
-    fn next(&mut self) -> u64 {
+    /// 64 random bits.
+    pub fn bits(&mut self) -> u64 {
         let number = mix(self.0);
         self.0 = self.0.wrapping_add(STEP);
         number
@@ -31,13 +32,13 @@ impl Rng {
 
     /// A whole number from 0 up to, but not including, `n`.
     pub fn below(&mut self, n: usize) -> usize {
-        ((u128::from(self.next()) * n as u128) >> 64) as usize
+        ((u128::from(self.bits()) * n as u128) >> 64) as usize
     }
 
     /// Whether something happens that has this chance, from 0 for never to 1 for always.
     pub fn chance(&mut self, chance: f64) -> bool {
         // The upper 53 bits make a number from 0 up to, but not including, 1.
-        ((self.next() >> 11) as f64) * f64::EPSILON / 2.0 < chance
+        ((self.bits() >> 11) as f64) * f64::EPSILON / 2.0 < chance
     }
 
     /// Puts items into a random order.
@@ -63,7 +64,7 @@ mod tests {
             4_593_380_528_125_082_431,
             16_408_922_859_458_223_821,
         ];
-        assert_eq!(first.map(|_| rng.next()), first);
+        assert_eq!(first.map(|_| rng.bits()), first);
         assert_eq!(mix(1_234_567), first[0]);
     }
 

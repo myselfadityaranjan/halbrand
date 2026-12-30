@@ -152,6 +152,7 @@ fn every_field_of_the_manifest_is_documented() {
         halbrand: "1.0.0".to_owned(),
         layout: "harbor".to_owned(),
         tools: BTreeMap::new(),
+        warnings: 0,
     });
     let manifest = serde_json::to_value(manifest).unwrap();
     let mut expected: Vec<&str> = manifest

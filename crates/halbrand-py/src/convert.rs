@@ -8,6 +8,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use crate::errors::to_py_err;
+use crate::whole;
 
 /// Reads an argument. An error names the part of it that is wrong.
 pub(crate) fn read<T: DeserializeOwned>(argument: &str, json: &str) -> PyResult<T> {
@@ -18,10 +19,9 @@ pub(crate) fn to_json(value: &impl Serialize) -> PyResult<String> {
     serde_json::to_string(value).map_err(to_py_err)
 }
 
-/// A number that Python may have given as a negative one.
-pub(crate) fn count(argument: &str, value: i64) -> PyResult<usize> {
-    usize::try_from(value)
-        .map_err(|_| to_py_err(format!("{argument} cannot be negative (got {value})")))
+/// Reads how many there are of something.
+pub(crate) fn count(argument: &str, value: &Bound<'_, PyAny>) -> PyResult<usize> {
+    whole(argument, value, 0..=isize::MAX.unsigned_abs())
 }
 
 pub(crate) fn seconds(argument: &str, value: f64) -> PyResult<Duration> {

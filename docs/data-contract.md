@@ -37,7 +37,7 @@ Every file is a table, TOML or JSON, so opening a bundle does not run code from 
 ### Changes are all or nothing
 
 - If a program is stopped while it writes, or the disk is full, the study is still the one from before the change. The next change cleans up what was left.
-- Programs that write at the same time wait for each other. On a file system without locks, such as some network drives, write from one program at a time.
+- Programs that write at the same time wait for each other. After a second, a program that waits says so, and Ctrl-C stops it. On a file system without locks, such as some network drives, write from one program at a time.
 - If another program keeps an old file from being replaced, for example because it has the file open on Windows, you get an error that names the file. The change is stored, and Halbrand reads the new version. Close that program and do the same again to get rid of the old file.
 - If you read `manifest.json` with `RunBundle`, change it and write it back, Halbrand refuses it if the study has changed in between. It also refuses a manifest without the earlier `test_set_openings` or with other `artifact_checksums`. Fields that Halbrand does not know are kept, but it rounds whole numbers in them that do not fit into 64 bits, so store those as text.
 - If you do the same with the ledger, you can only add to it. Halbrand refuses a ledger that lacks a stored entry or changes one, so an old copy cannot hide what a report was made from. `register_lineage` replaces an entry.
@@ -55,7 +55,7 @@ This takes effect at once:
 
 A withdrawal reaches every trial that a table names, also one that was dropped from the assignments since. A trial that was withdrawn once stays withdrawn, and so does every trial that you add later for someone who withdrew.
 
-The data stays on disk until you add `--delete`, which permanently removes the withdrawn observations, context, labels and outcomes, and every model and report made from them. If another program has one of these files open, the command can fail and name the file. Close that program and run the command again, because data can still be on the disk until then. Copies you made elsewhere are not affected.
+The data stays on disk until you add `--delete`, which permanently removes the withdrawn observations, context, labels and outcomes, and every model and report made from them. This also works if a newer version of Halbrand added columns to the study. If another program has one of these files open, the command can fail and name the file. Close that program and run the command again, because data can still be on the disk until then. Copies you made elsewhere are not affected.
 
 These things stay after `--delete`, and the command lists them:
 
@@ -291,7 +291,7 @@ Halbrand writes this file. `RunBundle.read_manifest()` returns it.
 | `input_snapshot_sha256` | One checksum over those of all tables |
 | `splits_made_with` | The settings that made the splits, or nothing if you supplied them |
 | `checked_before_split` | Whether `check` ran before the tasks were split, and so has seen the test tasks |
-| `imported_with` | For an imported study: the version of Halbrand, the layout, and the rules from your file for `--tools` |
+| `imported_with` | For an imported study: the version of Halbrand, the layout, the rules from your file for `--tools`, and how many warnings the import gave |
 | `test_set_openings` | Every look at the test set: when, and with which models. The first one lists the trials. |
 | `changes` | How often the study was changed |
 | `written_by` | The version of Halbrand that wrote each model and report |

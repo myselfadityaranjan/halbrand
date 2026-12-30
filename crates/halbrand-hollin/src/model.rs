@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use halbrand_anor::{
     shown_field, stored_json_problem, AssessmentState, FeatureView, TerminalStatus,
@@ -152,24 +153,39 @@ impl<'a> FitTrials<'a> {
 }
 
 impl Model {
-    /// Learns from the fit trials. The model stays silent until it is calibrated.
-    pub fn fit(name: EstimatorName, trials: &FitTrials, seed: u64) -> HollinResult<Self> {
+    /// Learns from the fit trials, unless `stop` becomes true. The model stays silent until it is
+    /// calibrated.
+    pub fn fit(
+        name: EstimatorName,
+        trials: &FitTrials,
+        seed: u64,
+        stop: &AtomicBool,
+    ) -> HollinResult<Self> {
         let preprocessor = Preprocessor::fit(name.as_str(), &trials.evidence);
         let x = preprocessor.transform(&trials.evidence)?;
         let (labels, classes) = (&trials.labels, trials.agents.len());
         let scorer = match name {
             EstimatorName::CellPurity => None,
             EstimatorName::Majority => Some(Scorer::majority(labels, classes)),
-            EstimatorName::WhiteTree => Some(Scorer::Tree(Tree::grow(&x, labels, classes, seed))),
+            EstimatorName::WhiteTree => {
+                let tree = Tree::grow(&x, labels, classes, seed, stop);
+                Some(Scorer::Tree(tree))
+            }
             EstimatorName::SingleFeature | EstimatorName::Logistic if classes < 2 => {
                 return Err(HollinError::OneAgent {
                     estimator: name.as_str(),
                     agent: trials.agents.join(""),
                 })
             }
-            EstimatorName::SingleFeature => Some(Scorer::one_feature(&x, labels, classes)?),
-            EstimatorName::Logistic => Some(Scorer::Linear(LinearModel::fit(&x, labels, classes)?)),
+            EstimatorName::SingleFeature => Some(Scorer::one_feature(&x, labels, classes, stop)?),
+            EstimatorName::Logistic => {
+                let linear = LinearModel::fit(&x, labels, classes, stop)?;
+                Some(Scorer::Linear(linear))
+            }
         };
+        if stop.load(Ordering::Relaxed) {
+            return Err(HollinError::Stopped);
+        }
         let rule = match scorer {
             Some(scorer) => Rule::Scores {
                 scorer,

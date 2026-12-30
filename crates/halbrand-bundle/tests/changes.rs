@@ -2,10 +2,12 @@
 
 mod common;
 
-use std::fs;
+use std::fs::{self, File};
 use std::path::Path;
-use std::sync::Barrier;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use common::{
     assignment, empty_study, files, label, lay_out, names, new_study, observation, record_checksum,
@@ -14,6 +16,7 @@ use common::{
 use halbrand_anor::{LabelRecord, ObservationRecord, RunManifest, WithdrawalLedger};
 use halbrand_bundle::{Bundle, BundleError, NewStudy, Trust};
 use halbrand_westfold::SplitRole;
+use parquet::file::reader::{FileReader, SerializedFileReader};
 use serde_json::{json, Value};
 
 /// Reads everything there is to read.
@@ -226,6 +229,39 @@ fn a_write_that_the_disk_refuses_changes_nothing() {
     refuse("model", &|| bundle.delete_withdrawn().err());
 }
 
+/// Whoever reads that a file is missing would make a new one.
+#[cfg(unix)]
+#[test]
+fn a_file_that_may_not_be_read_is_not_called_missing() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    let folder = bundle.root().join("model");
+    let allow = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o000);
+    let is_refused = fs::metadata(folder.join("m.json")).is_err();
+    let read = bundle.read_model("m");
+    allow(0o700);
+    // The administrator may read everything.
+    if !is_refused {
+        return;
+    }
+    assert!(matches!(read, Err(BundleError::Io { .. })), "{read:?}");
+
+    // Files that wait there could be what a stopped deletion took away.
+    let pending = bundle.root().join(".pending");
+    fs::create_dir(&pending).unwrap();
+    let allow = |mode| fs::set_permissions(&pending, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o300);
+    let written = bundle.write_model("m", "[1]\n", &names(&[]));
+    allow(0o700);
+    assert!(
+        matches!(written, Err(BundleError::OldFileLeft { .. })),
+        "{written:?}"
+    );
+    assert_eq!(bundle.read_model("m").unwrap(), "{}\n");
+}
+
 /// Another program can keep an old file where it is. The change counts, but whoever made it must
 /// know that the old file is still there.
 #[cfg(unix)]
@@ -300,6 +336,62 @@ fn programs_that_write_at_the_same_time_wait_for_each_other() {
             assert_eq!(node.parents, [format!("source-{writer}-{i}")]);
         }
     }
+}
+
+/// What another program does that keeps the study for itself.
+fn hold(bundle: &Bundle) -> File {
+    let lock = File::create(bundle.root().join(".lock")).unwrap();
+    lock.lock().unwrap();
+    lock
+}
+
+#[test]
+fn a_change_that_waits_for_another_program_can_be_stopped() {
+    let (_folder, bundle) = empty_study();
+    let held = hold(&bundle);
+    let before = files(bundle.root());
+    let stop = Arc::new(AtomicBool::new(false));
+    let waiting = bundle.clone().stopped_by(stop.clone());
+    let result = thread::scope(|scope| {
+        let writer = scope.spawn(|| waiting.write_report("r.json", "{}", &names(&[])));
+        thread::sleep(Duration::from_millis(100));
+        assert!(!writer.is_finished());
+        stop.store(true, Ordering::Relaxed);
+        let clock = Instant::now();
+        while !writer.is_finished() && clock.elapsed() < Duration::from_secs(10) {
+            thread::sleep(Duration::from_millis(10));
+        }
+        drop(held);
+        writer.join().unwrap()
+    });
+    assert!(matches!(result, Err(BundleError::Stopped)), "{result:?}");
+    assert_eq!(files(bundle.root()), before);
+}
+
+#[test]
+fn a_change_says_once_that_it_has_to_wait() {
+    static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let (_folder, bundle) = empty_study();
+    let bundle = bundle.on_wait(|text| SAID.lock().unwrap().push(text.to_owned()));
+    let write = |text| bundle.write_report("r.json", text, &names(&[]));
+    write("{}").unwrap();
+    assert!(SAID.lock().unwrap().is_empty());
+
+    let held = hold(&bundle);
+    thread::scope(|scope| {
+        let writer = scope.spawn(|| write("[]"));
+        while SAID.lock().unwrap().is_empty() {
+            thread::sleep(Duration::from_millis(10));
+        }
+        // Long enough to say it again.
+        thread::sleep(Duration::from_millis(1200));
+        drop(held);
+        writer.join().unwrap().unwrap();
+    });
+    let root = bundle.root().display();
+    let expected = format!("another program is changing {root}; waiting until it is done");
+    assert_eq!(*SAID.lock().unwrap(), [expected]);
+    assert_eq!(bundle.read_report("r.json").unwrap(), "[]");
 }
 
 #[test]
@@ -716,36 +808,6 @@ fn a_deletion_removes_no_file_but_models_and_reports() {
 }
 
 #[test]
-fn a_study_toml_counts_once_it_is_accepted() {
-    let (_folder, bundle) = empty_study();
-    let path = bundle.root().join("study.toml");
-    let first = bundle.manifest().unwrap();
-    let edited = format!("{STUDY}seed = 7\n[privacy]\nretention_days = 5\n");
-    fs::write(&path, &edited).unwrap();
-    assert!(matches!(bundle.study(), Err(BundleError::StudyChanged)));
-
-    let accepted = bundle.accept_study().unwrap();
-    assert_eq!(bundle.study().unwrap().seed, 7);
-    let manifest = bundle.manifest().unwrap();
-    assert_eq!((manifest.seed, manifest.retention_days), (7, 5));
-
-    bundle.take_back(&accepted).unwrap();
-    assert!(matches!(bundle.study(), Err(BundleError::StudyChanged)));
-    let manifest = bundle.manifest().unwrap();
-    assert_eq!(
-        (manifest.seed, manifest.retention_days),
-        (first.seed, first.retention_days)
-    );
-
-    // Another program accepted a newer version meanwhile, and that one stays.
-    let accepted = bundle.accept_study().unwrap();
-    fs::write(&path, format!("{STUDY}seed = 8\n")).unwrap();
-    bundle.accept_study().unwrap();
-    bundle.take_back(&accepted).unwrap();
-    assert_eq!(bundle.study().unwrap().seed, 8);
-}
-
-#[test]
 fn line_ends_do_not_change_a_study_toml() {
     let (_folder, bundle) = empty_study();
     let path = bundle.root().join("study.toml");
@@ -761,7 +823,7 @@ fn a_study_cannot_switch_between_steps_and_times() {
     small_study(&bundle);
     let in_steps = STUDY.replace("cutoffs_ms", "cutoffs_steps");
     fs::write(bundle.root().join("study.toml"), &in_steps).unwrap();
-    let error = bundle.accept_study().unwrap_err().to_string();
+    let error = bundle.load_newest().unwrap_err().to_string();
     assert!(error.contains("step_order"), "{error}");
 }
 
@@ -803,6 +865,93 @@ fn a_study_that_cannot_run_is_refused_with_a_reason() {
         let error = Bundle::create(folder.path(), &study, new).unwrap_err();
         assert!(error.to_string().contains(reason), "{error}");
     }
+}
+
+#[test]
+fn a_study_toml_that_nobody_could_read_makes_no_study() {
+    let create = |size: usize| {
+        let folder = tempfile::tempdir().unwrap();
+        let study = STUDY.to_owned() + &"#".repeat(size - STUDY.len());
+        let new = NewStudy {
+            revision: "r",
+            owner: "o",
+            scope: "s",
+        };
+        Bundle::create(folder.path(), &study, new).map(|bundle| bundle.study().unwrap())
+    };
+    let most = 1 << 20;
+    create(most).unwrap();
+    assert_eq!(
+        create(most + 1).unwrap_err().to_string(),
+        "study.toml cannot be stored: it is larger than 1 MiB, the most that Halbrand reads"
+    );
+}
+
+/// The rows of a table as text, with every column that is stored.
+fn rows(root: &Path, table: &str) -> Vec<String> {
+    let file = fs::File::open(root.join(table)).unwrap();
+    let reader = SerializedFileReader::new(file).unwrap();
+    let rows = reader.get_row_iter(None).unwrap();
+    rows.map(|row| row.unwrap().to_string()).collect()
+}
+
+#[test]
+fn withdrawn_trials_can_be_deleted_from_a_study_with_columns_of_a_newer_version() {
+    let newer = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/bundles/with-newer-columns"
+    );
+    let folder = tempfile::tempdir().unwrap();
+    lay_out(folder.path(), &files(Path::new(newer)));
+    let bundle = Bundle::at(folder.path());
+    let of = |trials: &[&str], rows: &[String]| -> Vec<String> {
+        let starts: Vec<_> = trials
+            .iter()
+            .map(|t| format!("{{trial_id: \"{t}\""))
+            .collect();
+        let ours = |row: &&String| starts.iter().any(|start| row.starts_with(start));
+        rows.iter().filter(ours).cloned().collect()
+    };
+    let tables = ["observations", "context", "labels", "outcomes"].map(|t| format!("{t}.parquet"));
+    let before = tables.each_ref().map(|table| rows(folder.path(), table));
+    let assigned = rows(folder.path(), "assignments.parquet");
+    assert!(assigned[2].contains("later_text: \"said by person-1\", later_small: -1"));
+
+    bundle.revoke("person-1", "asked").unwrap();
+    assert_eq!(bundle.withdrawn_trials().unwrap(), names(&["t1", "t3"]));
+    assert_eq!(bundle.delete_withdrawn().unwrap().trials, 2);
+
+    for (table, before) in tables.iter().zip(&before) {
+        let (left, kept) = (rows(folder.path(), table), of(&["t2", "t4"], before));
+        assert!(!kept.is_empty() && kept.len() < before.len());
+        assert_eq!(left, kept, "{table}");
+    }
+    let left = rows(folder.path(), "assignments.parquet");
+    assert_eq!(of(&["t2", "t4"], &left), of(&["t2", "t4"], &assigned));
+    let redacted = |trial, block| {
+        format!(
+            "{{trial_id: \"{trial}\", block_id: \"{block}\", planned_role: \"known\", \
+             source_revision: \"v1\", started_ms: 0, terminal_status: \"interrupted\", \
+             reason: \"withdrawn\", participant_id: null, dropped_events: 0, later_text: null, \
+             later_small: null, later_float: null, later_flag: null, later_time: null, \
+             later_code: null, later_list: null, later_pair: null}}"
+        )
+    };
+    assert_eq!(
+        of(&["t1", "t3"], &left),
+        [redacted("t1", "b0"), redacted("t3", "b1")]
+    );
+    for (name, bytes) in files(folder.path()) {
+        let mentions = bytes.windows(8).any(|w| w == b"person-1");
+        assert_eq!(mentions, name == "withdrawal_ledger.json", "{name}");
+    }
+
+    // Nothing else reads such a study, because the columns could matter.
+    let error = bundle.tables().unwrap_err().to_string();
+    assert!(
+        error.contains("does not know its column 'later_text'"),
+        "{error}"
+    );
 }
 
 #[test]

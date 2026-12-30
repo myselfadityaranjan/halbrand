@@ -2,24 +2,24 @@
 
 mod common;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::fs;
 use std::path::Path;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::{
     assignment, context, easy, events, files, fill, label, replace, run, study, Run, STUDY,
 };
-use halbrand::records::{OutcomeRecord, SplitRole, TerminalStatus, Trust};
+use halbrand::records::{OutcomeRecord, SourceGranularity, SplitRole, TerminalStatus, Trust};
 use halbrand::{
     compare, AuditOptions, AuditReport, CheckScope, Error, EstimatorName, FitOptions, NewStudy,
     Study, TestOptions, Verdict,
 };
-use halbrand_anor::sha256_hex;
+use halbrand_anor::{sha256_hex, Factor};
 use halbrand_bundle::BundleError;
-use halbrand_estel::audit::{EvidenceReport, ViewReport};
+use halbrand_estel::audit::{Decision, EvidenceReport, ViewReport};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
@@ -92,6 +92,13 @@ fn a_study_goes_from_its_records_to_the_final_test() {
     let audit = study.audit(&options).unwrap();
     assert_stored(&study, "audit.json", &audit);
     assert!(audit.answer().contains("is worth a test on fresh data"));
+    let Decision::TestOnFreshData(best) = &audit.recommendation.decision else {
+        panic!("{:?}", audit.recommendation);
+    };
+    assert_eq!(
+        best.estimators,
+        ["logistic", "single_feature", "white_tree"]
+    );
 
     let fit = study.fit(&TREE).unwrap();
     assert_stored(&study, "fit.json", &fit);
@@ -112,6 +119,13 @@ fn a_study_goes_from_its_records_to_the_final_test() {
     assert_same(&report.audit, &audit);
     assert_same(&report.fit, &fit);
     assert_same(&report.evaluation, &again);
+    let page = report.to_string();
+    for line in [
+        "- Coverage Status: `crossed` (missing slots: `0`)",
+        "- Claim tested: `model_family`",
+    ] {
+        assert!(page.lines().any(|found| found == line), "{page}");
+    }
 }
 
 /// Its tasks are grouped by a number, and the splits and models hold the text of that number.
@@ -335,6 +349,37 @@ fn every_step_stops_when_it_is_asked_to_and_stores_nothing() {
 }
 
 #[test]
+fn a_step_that_waits_for_another_program_can_be_stopped() {
+    let (_folder, study) = easy_study();
+    let root = study.bundle().root().to_owned();
+    let before = files(&root);
+    type Step = fn(&Study) -> Result<(), Error>;
+    let steps: [Step; 3] = [
+        |s| s.plan().map(drop),
+        |s| s.check().map(drop),
+        |s| s.withdraw("t0/A/X", "asked").map(drop),
+    ];
+    for step in steps {
+        let study = Study::open(&root);
+        let lock = fs::File::create(root.join(".lock")).unwrap();
+        lock.lock().unwrap();
+        let error = thread::scope(|scope| {
+            let running = scope.spawn(|| step(&study));
+            thread::sleep(Duration::from_millis(300));
+            study.stop_signal().stop();
+            let clock = Instant::now();
+            while !running.is_finished() && clock.elapsed() < Duration::from_secs(10) {
+                thread::sleep(Duration::from_millis(10));
+            }
+            drop(lock);
+            running.join().unwrap().unwrap_err()
+        });
+        assert!(matches!(error, Error::Stopped), "{error}");
+        assert_eq!(files(&root), before);
+    }
+}
+
+#[test]
 fn a_check_that_is_stopped_halfway_leaves_no_trace() {
     let folder = tempdir().unwrap();
     let root = folder.path().join("s.hb");
@@ -362,6 +407,56 @@ fn a_check_that_is_stopped_halfway_leaves_no_trace() {
         timer.join().unwrap();
     }
     assert!(stopped > 0);
+}
+
+#[test]
+fn a_training_can_be_stopped_long_before_it_is_done() {
+    let folder = tempdir().unwrap();
+    let root = folder.path().join("s.hb");
+    // A model of 26 agents for each pair of 52 actions takes minutes to train.
+    const NAMES: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let names: Vec<&str> = NAMES.split_terminator("").skip(1).collect();
+    let quoted = |names: &[&str]| format!("[\"{}\"]", names.join("\", \""));
+    let toml = STUDY
+        .replace("800", "8000")
+        .replace(r#"["A", "B"]"#, &quoted(&names[..26]))
+        .replace(r#"["read", "open", "wait"]"#, &quoted(&names));
+    let mut runs = Vec::new();
+    for i in 0..520 {
+        let actions = (0..80).map(|j| names[(j * j + i * j + i * i) % names.len()]);
+        let actions: Vec<_> = actions.collect();
+        let harness = ["X", "Y"][i / 26 % 2];
+        runs.push(run(
+            format!("t{}", i / 52),
+            names[i % 26],
+            harness,
+            &actions,
+        ));
+    }
+    study(&root, &toml, &runs);
+    let options = |estimator| FitOptions {
+        estimator,
+        challenger: None,
+        allow_negative_control: false,
+    };
+    // The majority is known at once, so this is the time for all but the training.
+    let clock = Instant::now();
+    let quick = options(EstimatorName::Majority);
+    Study::open(&root).fit(&quick).unwrap();
+    let before = clock.elapsed();
+    let models = files(&root.join("model"));
+
+    let study = Study::open(&root);
+    thread::scope(|scope| {
+        let training = scope.spawn(|| study.fit(&options(EstimatorName::SingleFeature)));
+        thread::sleep(2 * before);
+        study.stop_signal().stop();
+        let clock = Instant::now();
+        let error = training.join().unwrap().unwrap_err();
+        assert!(matches!(error, Error::Stopped), "{error}");
+        assert!(clock.elapsed() < Duration::from_secs(5));
+    });
+    assert_eq!(files(&root.join("model")), models);
 }
 
 #[test]
@@ -415,6 +510,21 @@ fn a_check_sees_the_test_tasks_only_before_the_split() {
     assert_eq!(some.found.tasks_held_back, 10);
 }
 
+#[test]
+fn a_check_does_not_read_an_order_out_of_a_summary() {
+    let (_folder, study) = easy_study();
+    let runs = |study: &Study| study.check().unwrap().found.comparisons[0].runs;
+    assert_eq!(runs(&study), 120);
+    let mut contexts: Vec<_> = easy(30).iter().map(context).collect();
+    for record in &mut contexts {
+        if ["t0", "t1"].contains(&&*record.task_lineage) {
+            record.source_granularity = SourceGranularity::SummaryOnly;
+        }
+    }
+    study.bundle().write_context(&contexts).unwrap();
+    assert_eq!(runs(&study), 112);
+}
+
 /// Four tasks in five are solved by A in X, and one in five by everyone else.
 fn scored(score: impl Fn(&mut Run, bool)) -> Vec<Run> {
     let mut runs = Vec::new();
@@ -449,6 +559,34 @@ fn a_check_compares_the_scores_in_the_outcomes_table() {
     });
     assert_eq!(means(&both), [[[0.9, 0.6], [0.6, 0.6]]]);
     assert_eq!(means(&scored(|_, _| {})), [] as [[[f64; 2]; 2]; 0]);
+}
+
+#[test]
+fn a_check_names_the_versions_of_each_harness() {
+    let runs = easy(30);
+    let folder = tempdir().unwrap();
+    let study = study(&folder.path().join("s.hb"), STUDY, &runs);
+    let contexts = runs.iter().map(|run| {
+        let mut context = context(run);
+        if run.harness == "X" {
+            let version = Factor::Text("1.2".to_owned());
+            let versions = [("harness_version".to_owned(), Some(version))];
+            context.factors = versions.into_iter().collect();
+        }
+        context
+    });
+    let contexts: Vec<_> = contexts.collect();
+    study.bundle().write_context(&contexts).unwrap();
+    let versions = study.check().unwrap().found.versions;
+    let of = |version: Option<&str>| {
+        let agents = ["A", "B"].map(|agent| (agent.to_owned(), vec![version.map(str::to_owned)]));
+        BTreeMap::from(agents)
+    };
+    let expected = [
+        ("X".to_owned(), of(Some("1.2"))),
+        ("Y".to_owned(), of(None)),
+    ];
+    assert_eq!(versions, BTreeMap::from(expected));
 }
 
 /// This character shows the text after it from right to left.
@@ -940,6 +1078,41 @@ fn a_withdrawn_trial_leaves_its_task_incomplete_in_an_audit() {
 }
 
 #[test]
+fn an_audit_of_summaries_answers_for_the_views_that_need_no_order() {
+    let toml = STUDY.replace(r#"["path_v1"]"#, r#"["counts_v1", "path_v1"]"#);
+    let runs = easy(30);
+    let folder = tempdir().unwrap();
+    let study = study(&folder.path().join("s.hb"), &toml, &runs);
+    let answered = |study: &Study| {
+        let views = study.audit(&AuditOptions::default()).unwrap().views;
+        let answers = views.into_iter().map(|(name, view)| match view {
+            ViewReport::Assessed(_) => (name, String::new()),
+            ViewReport::Unsupported { reason } => (name, reason),
+        });
+        answers.collect::<Vec<_>>()
+    };
+    let nothing = String::new();
+    let expected = |path: &str| {
+        let path = path.to_owned();
+        [
+            ("counts_v1@800".to_owned(), nothing.clone()),
+            ("path_v1@800".to_owned(), path),
+        ]
+    };
+    assert_eq!(answered(&study), expected(""));
+
+    let mut contexts: Vec<_> = runs.iter().map(context).collect();
+    for context in &mut contexts {
+        context.source_granularity = SourceGranularity::SummaryOnly;
+    }
+    study.bundle().write_context(&contexts).unwrap();
+    assert_eq!(
+        answered(&study),
+        expected("120 trials are summary_only (no event order)")
+    );
+}
+
+#[test]
 fn an_audit_says_which_actions_a_view_does_not_count() {
     let toml = STUDY
         .replace(r#"["path_v1"]"#, r#"["path_v1", "timing_v1"]"#)
@@ -1003,6 +1176,25 @@ fn a_test_leaves_out_withdrawn_trials_and_falls_with_its_model() {
         .withdraw(&first(SplitRole::Fit).trial_id, "asked")
         .unwrap();
     assert!(bundle.ensure_permitted("report/evaluation.json").is_err());
+}
+
+/// Agents may do something new after the training, and that is a result as well.
+#[test]
+fn a_test_of_runs_whose_actions_nobody_listed_still_has_a_result() {
+    let (_folder, study) = easy_study();
+    study.fit(&TREE).unwrap();
+    let splits = study.bundle().tables().unwrap().splits;
+    let tested = splits.iter().filter(|row| row.role == SplitRole::Test);
+    let tested: BTreeSet<&str> = tested.map(|row| row.trial_id.as_str()).collect();
+    let mut runs = easy(30);
+    for run in runs.iter_mut().filter(|run| tested.contains(&*run.id())) {
+        run.actions = vec!["other"; 2];
+    }
+    let events: Vec<_> = runs.iter().flat_map(events).collect();
+    study.bundle().write_observations(&events).unwrap();
+    let test = study.test(&TestOptions::default()).unwrap();
+    let known = &test.models[&EstimatorName::WhiteTree].scorecard.known;
+    assert_eq!(known.assigned, tested.len());
 }
 
 #[test]

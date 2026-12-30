@@ -273,9 +273,38 @@ fn a_check_repeats_what_the_import_warned_about() {
 
     study.withdraw("t2/one/beta", "asked").unwrap();
     let check = study.check().unwrap();
-    let unknown = "What the import of the traces warned about is no longer known, because some of \
-                   the trials were withdrawn.";
-    assert_eq!(check.warnings, [unknown]);
+    let gone = "The import gave 1 warning about the traces. The text is no longer available, \
+                because some of the trials were withdrawn.";
+    assert_eq!(check.warnings, [gone]);
+    study.delete_withdrawn().unwrap();
+    assert_eq!(study.check().unwrap().warnings, [gone]);
+}
+
+#[test]
+fn a_check_has_no_warnings_after_an_import_without_any() {
+    let folder = traces(3);
+    let study = import(&folder, &ImportOptions::default()).unwrap();
+    assert_eq!(study.check().unwrap().warnings, [""; 0]);
+    study.withdraw("t2/one/beta", "asked").unwrap();
+    assert_eq!(study.check().unwrap().warnings, [""; 0]);
+}
+
+#[test]
+fn a_check_says_that_it_cannot_read_the_report_of_the_import() {
+    let folder = traces(3);
+    let study = import(&folder, &ImportOptions::default()).unwrap();
+    let report = r#"{"tasks": 3}"#;
+    let bundle = study.bundle();
+    bundle
+        .write_report("import.json", report, &[].into())
+        .unwrap();
+    let warnings = study.check().unwrap().warnings;
+    let [warning] = &warnings[..] else {
+        panic!("{warnings:?}")
+    };
+    let expected = "Halbrand cannot tell what the import warned about, because it cannot read \
+                    report/import.json: missing field";
+    assert!(warning.starts_with(expected), "{warning}");
 }
 
 #[test]

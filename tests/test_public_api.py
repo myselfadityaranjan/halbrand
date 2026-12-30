@@ -5,8 +5,10 @@ from __future__ import annotations
 import doctest
 import json
 import re
+import signal
 import subprocess
 import sys
+import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Literal, get_args, get_origin, get_type_hints, is_typeddict
@@ -401,11 +403,11 @@ def test_a_bug_in_the_core_is_an_ordinary_exception(capfd: pytest.CaptureFixture
 @pytest.mark.parametrize(
     ("call", "message"),
     [
-        (lambda: hb.replay_bounded_queue("t", [], -1, 5), "capacity cannot be negative (got -1)"),
-        (lambda: hb.zero_error_upper_bound(-1), "n cannot be negative (got -1)"),
-        (lambda: hb.clopper_pearson_ci(-1, 5), "k cannot be negative (got -1)"),
-        (lambda: hb.grouped_interval([(-1, 5)]), "successes cannot be negative (got -1)"),
-        (lambda: hb.brier_calibration([], [], num_bins=-1), "num_bins cannot be negative (got -1)"),
+        (lambda: hb.replay_bounded_queue("t", [], -1, 5), "capacity is a whole number from 0 to"),
+        (lambda: hb.zero_error_upper_bound(-1), "n is a whole number from 0 to"),
+        (lambda: hb.clopper_pearson_ci(-1, 5), "k is a whole number from 0 to"),
+        (lambda: hb.grouped_interval([(-1, 5)]), "successes is a whole number from 0 to"),
+        (lambda: hb.brier_calibration([], [], num_bins=-1), "num_bins is a whole number from 0 to"),
         (
             lambda: hb.extract_features(
                 [{"trial_id": "t", "observations": [{**event("t", 0, "a", 10), "seq": "x"}]}],
@@ -551,6 +553,36 @@ def test_a_reader_that_stops_early_is_no_error(traces: Path) -> None:
     run.stdout.close()
     assert run.stderr.read() == ""
     assert run.wait() == 3
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs SIGINT")
+@pytest.mark.usefixtures("ctrl_c_works")
+@pytest.mark.parametrize(
+    "command", [["plan", "s.hb"], ["withdraw", "s.hb", "fit-00000/A/X", "--reason", "asked"]]
+)
+def test_a_command_says_that_it_waits_for_another_program_and_can_be_stopped(
+    tmp_path: Path, command: list[str]
+) -> None:
+    import fcntl
+
+    study = hb.Study.synthetic(tmp_path / "s.hb")
+    before = study.bundle.read_manifest()
+    with (study.root / ".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with halbrand(*command, folder=tmp_path) as run:
+            too_long = threading.Timer(60, run.kill)
+            too_long.start()
+            try:
+                assert run.stderr is not None
+                waits = "another program is changing s.hb; waiting until it is done\n"
+                assert run.stderr.readline() == waits
+                run.send_signal(signal.SIGINT)
+                assert run.communicate() == ("", "halbrand stopped\n")
+            finally:
+                too_long.cancel()
+                run.kill()
+        assert run.returncode == 130
+    assert study.bundle.read_manifest() == before
 
 
 def test_ctrl_c_does_not_print_a_traceback(

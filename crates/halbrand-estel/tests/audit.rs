@@ -4,9 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use halbrand_estel::audit::{
-    audit, why_unusable, Answer, Assessment, AuditInput, AuditReport, Choice, Decision, InputKind,
-    Pass, PlannedTrial, Request, Shows, ShuffleCheck, SolverSettings, TrialView, ViewInput,
-    ViewReport,
+    audit, why_unusable, Answer, Assessment, AuditInput, AuditReport, BlocksInReach, Choice,
+    Decision, InputKind, Pass, PlannedTrial, Request, Shows, ShuffleCheck, SolverSettings,
+    TrialView, ViewInput, ViewReport,
 };
 use halbrand_estel::{EstelError, Limits, StopReason};
 use proptest::prelude::*;
@@ -136,6 +136,13 @@ fn assessed(report: &AuditReport, index: usize) -> &Assessment {
     }
 }
 
+fn assessed_mut(report: &mut AuditReport, index: usize) -> &mut Assessment {
+    match &mut report.views[index].1 {
+        ViewReport::Assessed(found) => found,
+        ViewReport::Unsupported { reason } => panic!("{reason}"),
+    }
+}
+
 fn choice(report: &AuditReport) -> &Choice {
     match &report.recommendation.decision {
         Decision::TestOnFreshData(choice) | Decision::BoundIsUninformative(choice) => choice,
@@ -217,6 +224,23 @@ fn a_pass_that_shuffled_names_reach_too_says_nothing() {
     let check = pass.shuffle.unwrap();
     assert_eq!((check.passed, check.undecided), (19, 0));
     let expected = "This audit cannot say anything yet: counts@800 passes, but so do 19 of 19 \
+                    tables with shuffled names.";
+    assert_eq!(report.answer(), expected);
+}
+
+#[test]
+fn one_passing_shuffle_is_enough_to_doubt_a_pass() {
+    // A shuffle passes if it swaps the names in all blocks or in none.
+    let request = Request {
+        target: 7,
+        ..STRICT
+    };
+    let report = run(
+        &one_view(&steady_agents(7), &[outsider(Some("c"))]),
+        request,
+    );
+    assert_eq!(choice(&report).pass.shuffle.unwrap().passed, 1);
+    let expected = "This audit cannot say anything yet: counts@800 passes, but so does 1 of 19 \
                     tables with shuffled names.";
     assert_eq!(report.answer(), expected);
 }
@@ -567,6 +591,23 @@ fn the_best_view_is_recommended() {
 }
 
 #[test]
+fn an_outsider_can_share_the_numbers_of_an_agent_but_not_its_key() {
+    let known = steady_agents(12);
+    let outsiders = [outsider(Some("c"))];
+    let numbers = |key: &str| if key == "c" { "a" } else { key }.to_string();
+    let views = vec![view("counts@800", &known, &outsiders, numbers)];
+    let request = Request {
+        target: 12,
+        ..STRICT
+    };
+    let report = run(&study(&known, &outsiders, views), request);
+    let found = assessed(&report, 0);
+    assert_eq!(found.feature_vector.answer, Answer::DoesNotPass);
+    assert!(matches!(found.exact_key.answer, Answer::TestOnFreshData(_)));
+    assert_eq!(choice(&report).input, InputKind::ExactKey);
+}
+
+#[test]
 fn a_stopped_solver_decides_nothing() {
     let known = steady_agents(30);
     let input = one_view(&known, &[outsider(Some("a"))]);
@@ -587,9 +628,37 @@ fn a_stopped_solver_decides_nothing() {
             unconfirmed_pass: None
         }
     );
+    // One key belongs to an outsider, but nothing was proved, so all blocks may be in reach.
+    let expected = BlocksInReach {
+        at_least: 0,
+        at_most: 30,
+    };
+    assert_eq!(
+        assessed(&report, 0).feature_vector.blocks_in_reach,
+        expected
+    );
     let answer = "Not decided for counts@800: the solver reached a limit first.\n  Raise \
                   solver_work_limit under [audit] in study.toml.";
     assert!(report.to_string().contains(answer), "{report}");
+}
+
+#[test]
+fn an_audit_that_met_both_limits_names_both() {
+    let known = steady_agents(30);
+    let outsiders = [outsider(Some("a"))];
+    let own_key = |key: &str| key.to_string();
+    let views = ["a@800", "b@800"].map(|name| view(name, &known, &outsiders, own_key));
+    let request = Request {
+        target: 30,
+        ..STRICT
+    };
+    let mut report = run_with(&study(&known, &outsiders, views.into()), request, 0).unwrap();
+    assessed_mut(&mut report, 1).feature_vector.answer = Answer::Unresolved {
+        stopped_by: StopReason::TimeLimit,
+        unconfirmed_pass: None,
+    };
+    let advice = "Raise solver_work_limit and solver_time_limit_s under [audit]";
+    assert!(report.to_string().contains(advice), "{report}");
 }
 
 /// 40 blocks in which each agent uses 13 keys of its own, and an outsider for every key.
@@ -763,6 +832,21 @@ fn advice_never_asks_for_more_blocks_than_can_be_completed() {
         ));
         assert!(report.to_string().contains(advice), "{report}");
     }
+
+    // What nobody proved is not promised.
+    let mut report = run(
+        &input,
+        Request {
+            target: 5,
+            ..STRICT
+        },
+    );
+    let reach = &mut assessed_mut(&mut report, 0).feature_vector.blocks_in_reach;
+    reach.at_most = 9;
+    assert!(
+        report.to_string().contains("Up to 6 are in reach."),
+        "{report}"
+    );
 }
 
 #[test]

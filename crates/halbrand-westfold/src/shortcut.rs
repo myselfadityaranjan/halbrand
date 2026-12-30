@@ -299,6 +299,7 @@ fn fit(learned: &BTreeMap<&[usize], Vec<f64>>, columns: usize, classes: &[usize]
         seen: &seen,
         classes: classes.len(),
         intercepts: true,
+        stop: None,
     };
     problem.solve().unwrap_or_else(|last| last.closest)
 }
