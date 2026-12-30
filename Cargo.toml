@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/halbrand",
     "crates/halbrand-anor",
     "crates/halbrand-bundle",
     "crates/halbrand-ithil",
@@ -29,6 +30,7 @@ categories = ["science", "algorithms", "mathematics"]
 [workspace.dependencies]
 bytes = "1"
 criterion = { version = "0.5", features = ["html_reports"] }
+halbrand = { path = "crates/halbrand", version = "0.3.0" }
 halbrand-anor = { path = "crates/halbrand-anor", version = "0.3.0" }
 halbrand-ithil = { path = "crates/halbrand-ithil", version = "0.3.0" }
 halbrand-gil = { path = "crates/halbrand-gil", version = "0.3.0" }
