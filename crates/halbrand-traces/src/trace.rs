@@ -72,9 +72,14 @@ pub enum TraceError {
     NotJson,
     #[error("line {line} is not valid JSON")]
     LineNotJson { line: usize },
+    #[error("{problem}")]
+    NotRead { problem: String },
     #[error("it has an unexpected structure: {problem}")]
     Structure { problem: String },
-    #[error("no action in it was recognised, so its format may not be supported")]
+    #[error(
+        "no action in it was recognised, so its format may not be supported. Write such runs in \
+         the format of Halbrand, which is in docs/data-contract.md"
+    )]
     NoActions,
     #[error("{}", no_replies(.status.as_deref()))]
     NoReplies {
@@ -116,6 +121,12 @@ pub enum TraceError {
     Line { line: usize, problem: String },
 }
 
+impl From<String> for TraceError {
+    fn from(problem: String) -> Self {
+        Self::NotRead { problem }
+    }
+}
+
 impl TraceError {
     /// Whether the file is still known to be about a run.
     pub(crate) fn is_of_run(&self) -> bool {
@@ -129,6 +140,7 @@ impl TraceError {
             | Self::Part { .. } => true,
             Self::NotJson
             | Self::LineNotJson { .. }
+            | Self::NotRead { .. }
             | Self::Structure { .. }
             | Self::NoActions
             | Self::Unsupported { .. }

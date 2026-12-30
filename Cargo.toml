@@ -50,7 +50,9 @@ halbrand-traces = { path = "crates/halbrand-traces", version = "0.3.0" }
 halbrand-westfold = { path = "crates/halbrand-westfold", version = "0.3.0" }
 libc = "0.2"
 libm = "0.2"
+memchr = "2"
 parquet = { version = "60", default-features = false, features = ["snap"] }
+peak_alloc = "0.3"
 proptest = "1.6"
 pyo3 = "0.30"
 rawzip = "0.5"

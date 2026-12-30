@@ -21,22 +21,6 @@ const COMMAND: &str = r"```bash\s*\n(.*?)\n```";
 const LARGEST_PATTERN: usize = 1 << 17;
 /// Where a file keeps the pattern that found its commands.
 const ACTION_REGEX: &str = "/info/config/agent/action_regex";
-/// How other harnesses write a call into the text of a reply, in small letters.
-const WRITTEN_CALLS: [&str; 13] = [
-    "<execute_",
-    "<function=",
-    "<function_call",
-    "<invoke",
-    "<tool_call",
-    "<tool_use",
-    "<|tool_call",
-    "<｜tool",
-    "[tool_call",
-    "[tool_request",
-    "[tool_use",
-    "action input:",
-    "action: {",
-];
 /// A command that prints one of these hands in the result.
 const SUBMIT: [&str; 3] = [
     "COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT",
@@ -50,14 +34,25 @@ struct Reply {
     at: Option<i64>,
 }
 
-/// Whether this is a trajectory. Early ones do not say their format, but how the run ended. They
-/// record no tool calls.
+/// Whether this is a trajectory. Early ones do not name their format, and record no tool calls. The
+/// commands in the text of another harness can be quotes, which nobody ran.
 pub(super) fn is_trajectory(data: &Value) -> bool {
     let has_calls = |message: &Value| calls_in(message).map_or(true, |calls| !calls.is_empty());
-    let is_early = data.pointer("/info/exit_status").is_some();
     let messages = data.get("messages").and_then(Value::as_array);
-    messages.is_some_and(|m| m.iter().any(lists_commands) || is_early && !m.iter().any(has_calls))
+    messages
+        .is_some_and(|m| m.iter().any(lists_commands) || is_early(data) && !m.iter().any(has_calls))
         || text_at(data, "/trajectory_format").is_some_and(|format| format.starts_with(HARNESS))
+}
+
+/// Whether a file has what only this harness writes: the pattern that finds its commands, or
+/// exactly these numbers about the model.
+fn is_early(data: &Value) -> bool {
+    let has = |place: &str| data.pointer(place).is_some();
+    let stats = data.pointer("/info/model_stats").and_then(Value::as_object);
+    let has_stats = stats.is_some_and(|stats| {
+        stats.len() == 2 && stats.contains_key("api_calls") && stats.contains_key("instance_cost")
+    });
+    has(ACTION_REGEX) || has_stats && has("/info/exit_status") && has("/info/submission")
 }
 
 fn lists_commands(message: &Value) -> bool {
@@ -107,13 +102,7 @@ fn read_actions<'a>(data: &Value, mut recorder: Recorder<'a>) -> Result<Recorder
     };
     let status = text_at(data, "/info/exit_status");
     let mut replies = if !is_newer {
-        let pattern = pattern(data)?;
-        let replies = commands_in_text(messages, &pattern)?;
-        let says_harness = ["/trajectory_format", ACTION_REGEX];
-        if says_harness.iter().all(|at| text_at(data, at).is_none()) {
-            refuse_other_harness(messages, &replies, &pattern)?;
-        }
-        replies
+        commands_in_text(messages, &pattern(data)?)?
     } else {
         listed_commands(messages)?
     };
@@ -172,39 +161,11 @@ fn commands_in_text(messages: &[Value], pattern: &Regex) -> Result<Vec<Reply>, T
         .collect()
 }
 
-/// Refuses a file that says how its run ended, as those of early versions do, but whose replies are
-/// not made of commands. The commands in them are then quotes, which nobody ran.
-fn refuse_other_harness(
-    messages: &[Value],
-    replies: &[Reply],
-    pattern: &Regex,
-) -> Result<(), TraceError> {
-    for message in messages.iter().filter(|message| is_reply(message)) {
-        let text = message_text(message)?;
-        let around = pattern.replace_all(&text, "").to_lowercase();
-        if let Some(call) = WRITTEN_CALLS.iter().find(|call| around.contains(**call)) {
-            return Err(TraceError::UnknownCall {
-                name: format!("{call}..."),
-            });
-        }
-    }
-    let with_command = replies.iter().filter(|reply| !reply.commands.is_empty());
-    let with_command = with_command.count();
-    if with_command > 0 && 2 * with_command < replies.len() {
-        return Err(TraceError::Structure {
-            problem: "it looks like a trace of mini-swe-agent 1, but most of its replies hold no \
-                      command, so another harness may have written it"
-                .to_owned(),
-        });
-    }
-    Ok(())
-}
-
 /// The commands that the harness noted for each message, or the calls of the model if a file lost
 /// these notes.
 fn listed_commands(messages: &[Value]) -> Result<Vec<Reply>, TraceError> {
     let mut replies = Vec::new();
-    let mut says_commands = false;
+    let mut has_notes = false;
     for message in messages {
         let noted = message
             .get("extra")
@@ -212,14 +173,13 @@ fn listed_commands(messages: &[Value]) -> Result<Vec<Reply>, TraceError> {
         let commands = match noted {
             Some(extra) => {
                 let actions = optional_list(extra, "actions")?.iter();
-                let commands = actions.map(|action| Ok(text(action, "command")?.to_owned()));
-                says_commands = true;
+                let commands = actions.map(|action| text(action, "command").map(str::to_owned));
+                has_notes = true;
                 commands.collect::<Result<Vec<_>, _>>()?
             }
             None if is_reply(message) => {
-                let calls = calls_of(message)?;
-                says_commands |= !calls.is_empty();
                 // The harness refuses all calls of a reply if it cannot run one.
+                let calls = calls_of(message)?;
                 let commands = calls.iter().map(command_of);
                 commands.collect::<Option<_>>().unwrap_or_default()
             }
@@ -231,7 +191,9 @@ fn listed_commands(messages: &[Value]) -> Result<Vec<Reply>, TraceError> {
             replies.push(Reply { commands, at });
         }
     }
-    if !replies.is_empty() && !says_commands {
+    let has_calls = |message: &Value| calls_of(message).map_or(true, |calls| !calls.is_empty());
+    let is_idle = || has_notes && !messages.iter().filter(|m| is_reply(m)).any(has_calls);
+    if !replies.is_empty() && replies.iter().all(|r| r.commands.is_empty()) && !is_idle() {
         return Err(TraceError::Structure {
             problem: "none of its messages says which commands ran".to_owned(),
         });

@@ -82,14 +82,24 @@ AssessmentState = Literal["issued", "abstain", "insufficient", "unsupported", "d
 
 
 class ImportedRuns(TypedDict):
-    """What was read of one agent in one harness."""
+    """What was read of one agent in one harness.
+
+    `runs_per_task` holds the fewest and the most runs of a task. `copy_example` names two files
+    that hold the same, and `other_model` a model that does not look like the agent.
+    """
 
     harness: str
     agent: str
     traces: int
     unreadable: int
     missing: int
+    runs_per_task: list[int]
     versions: dict[str, int]
+    unknown_versions: int
+    unknown_ends: int
+    copies: int
+    copy_example: list[str] | None
+    other_model: str | None
     steps: int
     other_steps: int
     commands: int
@@ -240,6 +250,7 @@ class PlanReport(TypedDict):
     context_shortcut_chance: float | None
     context_shortcut_fields: list[str]
     context_shortcut_pairs: list[list[str]]
+    context_shortcut_pairs_need_tasks: int | None
     parts: dict[SplitRole, Part]
     outsiders: Outsiders
     factors: dict[str, FactorUse]

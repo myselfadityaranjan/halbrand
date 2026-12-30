@@ -327,7 +327,11 @@ impl StudyConfig {
             ("vary", &self.vary),
             ("group_by", &self.group_by),
         ] {
-            check_names(setting, names)?;
+            if let Some(problem) = problem_with_names(names) {
+                return Err(AnorError::MalformedStudy {
+                    detail: format!("{setting} {problem}"),
+                });
+            }
         }
         if self.views.is_empty() {
             return Err(AnorError::MalformedStudy {
@@ -423,27 +427,25 @@ impl StudyConfig {
     }
 }
 
-/// A name in a list must be one that a label or a context field can have, and be there once.
-fn check_names(setting: &str, names: &[String]) -> AnorResult<()> {
+/// What is wrong with a list of names, if anything. Each must be a name, and be there once.
+#[must_use]
+pub fn problem_with_names(names: &[String]) -> Option<String> {
     let mut seen = HashSet::new();
-    for name in names {
-        let problem = if name.is_empty() {
-            "lists an empty name".to_string()
+    names.iter().find_map(|name| {
+        if name.is_empty() {
+            Some("lists an empty name".to_string())
         } else if !is_name(name) {
-            format!(
-                "lists '{}', which is not one line of at most {LONGEST_TEXT} characters",
+            Some(format!(
+                "lists '{}', which is not one line of at most {LONGEST_TEXT} characters, some of \
+                 them visible",
                 shortened(name, 80)
-            )
+            ))
         } else if !seen.insert(name) {
-            format!("lists '{}' twice", printable(name))
+            Some(format!("lists '{}' twice", printable(name)))
         } else {
-            continue;
-        };
-        return Err(AnorError::MalformedStudy {
-            detail: format!("{setting} {problem}"),
-        });
-    }
-    Ok(())
+            None
+        }
+    })
 }
 
 /// What is wrong with a TOML file, on one line.

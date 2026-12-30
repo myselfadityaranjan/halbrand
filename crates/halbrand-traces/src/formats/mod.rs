@@ -13,6 +13,9 @@ mod outage;
 mod own;
 mod swe_agent;
 
+use std::borrow::Borrow;
+use std::iter;
+
 use serde_json::Value;
 
 use crate::json::{parse_json, parse_lines};
@@ -20,7 +23,6 @@ use crate::trace::{read_value, Context, Trace, TraceError};
 
 pub(crate) use atif::CONTINUED;
 pub(crate) use inspect::from_archive;
-pub(crate) use own::is_own;
 
 /// How many lines, or files, are looked at to find out what something is.
 pub(crate) const LOOKED_AT: usize = 10;
@@ -31,11 +33,19 @@ pub(crate) type Line = (usize, Value);
 
 /// Reads the text of a file.
 pub(crate) fn read(text: &str, context: Context) -> Traces {
-    if let Some(data) = parse_json(text) {
-        return read_value(data, context);
+    let lines = || parse_lines(text, 1);
+    let mut full = text.lines().filter(|line| !line.trim().is_empty());
+    let first = full.next().filter(|_| full.next().is_some());
+    // A first line that is a value cannot be the start of one that goes over several lines.
+    if first.is_none_or(|line| parse_json(line).is_none()) {
+        if let Some(data) = parse_json(text) {
+            return read_value(data, context);
+        }
     }
-    let mut lines = parse_lines(text, 1);
-    from_lines(Start::of(&mut lines), lines, context)
+    match Kind::of(lines())? {
+        Kind::Alone(kind) => kind.read(lines(), context),
+        Kind::Together => together(lines().collect::<Result<_, _>>()?, context),
+    }
 }
 
 /// Reads a file that holds one object.
@@ -53,8 +63,10 @@ pub(crate) fn from_object(data: Value, context: Context) -> Traces {
     } else if let Some(messages) = data.get("messages").and_then(Value::as_array) {
         Ok(vec![openhands::read(messages, context)])
     } else {
-        let mut line = std::iter::once(Ok((1, data)));
-        from_lines(Start::of(&mut line), line, context)
+        match Kind::of(iter::once(Ok((1, &data))))? {
+            Kind::Alone(kind) => kind.read(iter::once(Ok((1, data))), context),
+            Kind::Together => together(vec![(1, data)], context),
+        }
     }
 }
 
@@ -74,71 +86,82 @@ pub(crate) fn from_events(events: &[Value], context: Context) -> Trace {
     openhands_sdk::read(events, context)
 }
 
-/// The first lines of a file with one JSON value on each line, and what they say about the others.
-#[derive(Default)]
-pub(crate) struct Start {
-    lines: Vec<Result<Line, TraceError>>,
-    kind: Kind,
+/// What a file with one JSON value on each line is.
+pub(crate) enum Kind {
+    /// All lines together are one run.
+    Together,
+    /// Every line can be read without the others, which matters for large files.
+    Alone(Alone),
 }
 
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(crate) enum Alone {
     /// Each line is a run of a benchmark of `OpenHands`.
     Rows,
     /// Each line is a step or an end in the format of Halbrand.
     Own,
-    /// All lines together are one run.
-    #[default]
-    Log,
 }
 
-impl Start {
-    pub(crate) fn of(all: &mut impl Iterator<Item = Result<Line, TraceError>>) -> Self {
-        let mut lines = Vec::new();
-        while lines.len() < LOOKED_AT {
-            let Some(line) = all.next() else { break };
-            let is_row = matches!(&line, Ok((_, value)) if openhands::is_row(value));
-            lines.push(line);
-            if is_row {
-                let kind = Kind::Rows;
-                return Self { lines, kind };
+impl Kind {
+    /// Judged by the first lines, each of which is dropped before the next one is read.
+    pub(crate) fn of<V: Borrow<Value>>(
+        lines: impl Iterator<Item = Result<(usize, V), TraceError>>,
+    ) -> Result<Self, TraceError> {
+        let (mut is_json, mut is_log, mut is_own) = (false, false, false);
+        let mut is_first = true;
+        for (at, line) in lines.take(LOOKED_AT).enumerate() {
+            let value = match line {
+                Ok((_, value)) => value,
+                Err(TraceError::LineNotJson { .. }) => continue,
+                Err(problem) => return Err(problem),
+            };
+            let value = value.borrow();
+            if openhands::is_row(value) {
+                return Ok(Self::Alone(Alone::Rows));
             }
+            // One wrong line does not make it another kind of file.
+            is_json |= at == 0 || value.is_object();
+            is_log |= is_first && atif_v2::is_log(value);
+            is_own |= own::is_line(value, is_first, 1);
+            is_first = false;
         }
-        let values = || lines.iter().flatten().map(|(_, value)| value);
-        let is_own = !values().next().is_some_and(atif_v2::is_log) && is_own(values(), 1);
-        let kind = if is_own { Kind::Own } else { Kind::Log };
-        Self { lines, kind }
-    }
-
-    /// Whether every line can be read without the others, which matters for large files.
-    pub(crate) fn stands_alone(&self) -> bool {
-        self.kind != Kind::Log
+        if !is_json {
+            Err(TraceError::NotJson)
+        } else if is_own && !is_log {
+            Ok(Self::Alone(Alone::Own))
+        } else {
+            Ok(Self::Together)
+        }
     }
 }
 
-/// Reads a file with one JSON value on each line.
-pub(crate) fn from_lines(
-    start: Start,
-    others: impl Iterator<Item = Result<Line, TraceError>>,
-    context: Context,
-) -> Traces {
-    let Start { lines, kind } = start;
-    let has_object = lines.iter().flatten().any(|(_, value)| value.is_object());
-    // One wrong line does not make it another kind of file.
-    if !matches!(lines.first(), Some(Ok(_))) && !has_object {
-        return Err(TraceError::NotJson);
-    }
-    let mut lines = lines.into_iter().chain(others);
-    match kind {
-        Kind::Rows => lines
-            .map(|line| Ok(openhands::read_row(&line?.1, context)))
-            .collect(),
-        Kind::Own => own::read(lines, context),
-        Kind::Log => from_all_lines(lines.by_ref().collect::<Result<_, _>>()?, context),
+impl Alone {
+    pub(crate) fn read<V: Borrow<Value>>(
+        self,
+        lines: impl Iterator<Item = Result<(usize, V), TraceError>>,
+        context: Context,
+    ) -> Traces {
+        match self {
+            Self::Rows => lines
+                .map(|line| Ok(openhands::read_row(line?.1.borrow(), context)))
+                .collect(),
+            Self::Own => own::read(lines, context),
+        }
     }
 }
 
-fn from_all_lines(lines: Vec<Line>, context: Context) -> Traces {
+/// Whether the first lines show that a file was meant for the format of Halbrand, even if something
+/// in them is wrong.
+pub(crate) fn is_own<V: Borrow<Value>>(
+    lines: impl Iterator<Item = Result<(usize, V), TraceError>>,
+) -> bool {
+    let mut lines = lines.take(LOOKED_AT).flatten().enumerate();
+    lines.any(|(at, (_, value))| {
+        let value = value.borrow();
+        !openhands::is_row(value) && own::is_line(value, at == 0, 2)
+    })
+}
+
+fn together(lines: Vec<Line>, context: Context) -> Traces {
     if lines
         .first()
         .is_some_and(|(_, first)| atif_v2::is_log(first))

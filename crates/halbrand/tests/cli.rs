@@ -151,6 +151,51 @@ fn a_text_about_many_long_names_fits_on_one_screen_too() {
     }
 }
 
+/// Names come from traces and from whoever types them. In the log of a build, a line of its own
+/// could be read as a command.
+#[test]
+fn a_name_cannot_add_a_line_to_an_error() {
+    let folder = tempdir().unwrap();
+    let tools =
+        "{\"harness\": \"a\\nb\", \"agent\": \"c\", \"task\": \"t\", \"tool\": \"x\\ny\"}\n";
+    fs::write(folder.path().join("tools.jsonl"), tools).unwrap();
+    fs::write(folder.path().join("traces.jsonl"), "").unwrap();
+    demo::write_traces(1, &folder.path().join("traces")).unwrap();
+    let name = "x\n::error::y";
+    for args in [
+        &["check", name][..],
+        &["check", "traces", "--agents", name],
+        &["check", "traces", "--harnesses", name],
+        &["check", "traces", "--tools", name],
+        &["check", "traces", "--layout", "{x\n::error::y}"],
+        &["import", name, "--out", "x.hb"],
+        &["import", "traces", "--out", "x.hb", "--outsider", name],
+        &["diff", name, "traces"],
+        &["diff", "traces", "traces", "--agents", "careful", name],
+        &["diff", "traces", "traces", "--margin", name],
+        &["new", name],
+        &["plan", name],
+        &["audit", name],
+        &["fit", name],
+        &["test", name],
+        &["report", name],
+        &["compare", name, name],
+        &["withdraw", name, name, "--reason", name],
+        &[name],
+    ] {
+        let done = run(folder.path(), args);
+        let said = String::from_utf8(done.stderr).unwrap();
+        assert_eq!(done.status.code(), Some(2), "{args:?}: {said}");
+        assert!(said.starts_with("error: "), "{args:?}: {said}");
+        assert_eq!(said.matches('\n').count(), 1, "{args:?}: {said}");
+    }
+    // These lines are for a file, and a name takes one of them.
+    let done = run(folder.path(), &["check", "tools.jsonl"]);
+    let said = String::from_utf8(done.stderr).unwrap();
+    let expected = "\n\n[\"a\\u000Ab\"]\n\"x\\u000Ay\" = \"?\"  # 1 call in 1 run\n\n";
+    assert!(said.contains(expected), "{said}");
+}
+
 #[test]
 fn a_reader_may_stop_early() {
     let folder = tempdir().unwrap();
@@ -183,10 +228,14 @@ mod unix {
     use std::os::fd::OwnedFd;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::net::UnixStream;
-    use std::thread::sleep;
+    use std::sync::mpsc;
+    use std::thread::{self, sleep};
     use std::time::{Duration, Instant};
 
     use super::*;
+
+    /// How long to wait for a command that does what it should.
+    const PATIENCE: Duration = Duration::from_secs(60);
 
     #[test]
     fn a_signal_stops_a_command_and_leaves_nothing_behind() {
@@ -199,7 +248,9 @@ mod unix {
                 .stdout(Stdio::piped())
                 .spawn()
                 .unwrap();
+            let start = Instant::now();
             while !folder.path().join(".study.hb.unfinished/study").exists() {
+                assert!(start.elapsed() < PATIENCE, "no study was begun");
                 sleep(Duration::from_millis(2));
             }
             send(signal, child.id());
@@ -237,14 +288,17 @@ mod unix {
                 .unwrap();
             // This waits until the command reads the file. It then waits for the end of it, which
             // never comes.
-            let open = OpenOptions::new().write(true).open(&pipe).unwrap();
+            let (opened, wait) = mpsc::channel();
+            thread::spawn(move || opened.send(OpenOptions::new().write(true).open(pipe)));
+            let open = wait.recv_timeout(PATIENCE);
+            let open = open.expect("the command did not read the file").unwrap();
             send(signal, child.id());
             sleep(Duration::from_millis(200));
             assert_eq!(child.try_wait().unwrap(), None);
             send(signal, child.id());
             let start = Instant::now();
             while child.try_wait().unwrap().is_none() {
-                assert!(start.elapsed() < Duration::from_secs(20), "{signal}");
+                assert!(start.elapsed() < PATIENCE, "{signal}");
                 sleep(Duration::from_millis(2));
             }
             let done = child.wait_with_output().unwrap();

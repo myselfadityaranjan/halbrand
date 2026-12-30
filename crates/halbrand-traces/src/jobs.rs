@@ -6,14 +6,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use halbrand_anor::sha256_hex;
 use rayon::prelude::*;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use crate::folder::{composed, linked, refuse_if_stopped, Files, Found, ImportError, Run};
 use crate::formats::{read, CONTINUED};
 use crate::json::parse_json;
-use crate::read::{text_within, File};
-use crate::room::Share;
+use crate::read::{text_in, texts_of, File};
+use crate::room::ROOM;
 use crate::tools::ToolMap;
 use crate::trace::{read_value, Context, Outcome, Trace};
 
@@ -37,10 +37,24 @@ struct Trial {
     agent_info: Agent,
     #[serde(default)]
     exception_info: Option<Exception>,
-    #[serde(default)]
-    verifier_result: Value,
-    #[serde(default)]
-    agent_result: Value,
+    #[serde(default, rename = "verifier_result", deserialize_with = "reward")]
+    score: Option<f64>,
+    #[serde(default, rename = "agent_result", deserialize_with = "cost")]
+    cost_usd: Option<f64>,
+}
+
+/// These parts can hold anything, which is not kept.
+fn number_in<'a, D: Deserializer<'a>>(part: D, place: &str) -> Result<Option<f64>, D::Error> {
+    let part = Value::deserialize(part)?;
+    Ok(part.pointer(place).and_then(Value::as_f64))
+}
+
+fn reward<'a, D: Deserializer<'a>>(part: D) -> Result<Option<f64>, D::Error> {
+    number_in(part, "/rewards/reward")
+}
+
+fn cost<'a, D: Deserializer<'a>>(part: D) -> Result<Option<f64>, D::Error> {
+    number_in(part, "/cost_usd")
 }
 
 #[derive(Deserialize)]
@@ -139,8 +153,8 @@ pub(crate) fn read_jobs(
             // A trial that was cut off has no result.
             let folder = name.strip_suffix("config.json")?;
             let finished = files.contains_key(&format!("{folder}result.json"));
-            let is_trial = || is_trial(&json_of(file, &mut Share::new()));
-            (!finished && is_trial()).then_some((name, Entry::Nameless))
+            let is_trial = || with_json(file, |data| data.get("trial_name").is_some());
+            (!finished && is_trial() == Some(true)).then_some((name, Entry::Nameless))
         })
         .collect();
     refuse_if_stopped(stop)?;
@@ -175,23 +189,20 @@ pub(crate) fn read_jobs(
     Ok((found, places))
 }
 
-fn is_trial(data: &Option<Value>) -> bool {
-    data.as_ref().is_some_and(|d| d.get("trial_name").is_some())
-}
-
-fn json_of(file: &File, share: &mut Share) -> Option<Value> {
-    parse_json(&text_within(file, share).ok()?)
+/// Hands the values in a file to `read`, which must not keep them.
+fn with_json<T>(file: &File, read: impl FnOnce(Value) -> T) -> Option<T> {
+    let held = text_in(&ROOM, file).ok()?;
+    let [text] = &held.value;
+    parse_json(text).map(read)
 }
 
 /// What a `result.json` says about its trial, or what it is instead.
 fn describe(result: &File) -> Result<Trial, Entry> {
-    let mut share = Share::new();
-    let data = json_of(result, &mut share);
-    if data.is_some() && !is_trial(&data) {
-        return Err(Entry::Job);
-    }
-    let trial = data.and_then(|data| serde_json::from_value(data).ok());
-    trial.ok_or(Entry::Nameless)
+    let trial = with_json(result, |data| match data.get("trial_name") {
+        None => Err(Entry::Job),
+        Some(_) => serde_json::from_value(data).map_err(|_| Entry::Nameless),
+    });
+    trial.unwrap_or(Err(Entry::Nameless))
 }
 
 fn read_trial(files: &Files, name: &str, folder: &str, result: &File, tools: &ToolMap) -> Entry {
@@ -202,10 +213,9 @@ fn read_trial(files: &Files, name: &str, folder: &str, result: &File, tools: &To
     let harness = composed(&trial.agent_info.name);
     let error = trial.exception_info.as_ref();
     let log = read_log(files, folder, error, tools, &harness);
-    let reward = trial.verifier_result.pointer("/rewards/reward");
-    let reward = reward.filter(|_| error.is_none_or(Exception::left_a_valid_reward));
+    let has_valid_score = error.is_none_or(Exception::left_a_valid_reward);
+    let score = trial.score.filter(|_| has_valid_score);
     let model = trial.agent_info.model_info.and_then(|model| model.name);
-    let cost = trial.agent_result.get("cost_usd").and_then(Value::as_f64);
     let (trace, content_sha256) = match log {
         Ok((trace, sha256)) => (Ok(trace), Some(sha256)),
         Err(reason) => (Err(reason), None),
@@ -223,9 +233,9 @@ fn read_trial(files: &Files, name: &str, folder: &str, result: &File, tools: &To
         repeat: None,
         file: name.to_owned(),
         outcome: Outcome {
-            score: reward.and_then(Value::as_f64),
+            score,
             solved: None,
-            cost_usd: cost.or(cost_of_log),
+            cost_usd: trial.cost_usd.or(cost_of_log),
         },
         trace: trace.and_then(|t| t.actions.map_err(|problem| problem.to_string())),
         content_sha256,
@@ -254,18 +264,21 @@ fn read_log(
             LOGS[0]
         ));
     };
-    let mut share = Share::new();
-    let text = text_within(log, &mut share)?;
-    let sha256 = sha256_hex(text.as_bytes());
     let context = Context {
         tools,
         harness: Some(harness),
     };
-    let mut traces = match whole_log(files, folder, text, &mut share)? {
-        Log::Whole(log) => read_value(log, context),
-        Log::Lines(text) => read(&text, context),
-    }
-    .map_err(|problem| problem.to_string())?;
+    let (sha256, traces) = {
+        let held = text_in(&ROOM, log)?;
+        let [text] = &held.value;
+        let is_whole = !text.contains(CONTINUED);
+        let traces = is_whole.then(|| read(text, context));
+        (sha256_hex(text.as_bytes()), traces)
+    };
+    let mut traces = match traces {
+        Some(traces) => traces.map_err(|problem| problem.to_string())?,
+        None => read_parts(&parts_of(files, folder, log)?, context)?,
+    };
     match (traces.pop(), traces.len()) {
         (Some(trace), 0) => Ok((trace, sha256)),
         (Some(_), others) => Err(format!("its {name} holds {} runs", others + 1)),
@@ -273,40 +286,108 @@ fn read_log(
     }
 }
 
-enum Log {
-    Whole(Value),
-    Lines(String),
+/// A file in which a log goes on, by its name. The first part has none.
+type Part<'a> = (String, &'a File);
+
+fn not_joined(next: &str, problem: &str) -> String {
+    format!("its log goes on in {next}, which {problem}")
 }
 
-/// Reads a log. With one of its settings, Terminus 2 starts another file each time that it sums up
-/// its context. Each file names the next one, and the last one has the costs of all.
-fn whole_log(files: &Files, folder: &str, text: String, share: &mut Share) -> Result<Log, String> {
-    let Some(mut log) = parse_json(&text) else {
-        return Ok(Log::Lines(text));
-    };
+/// All files of a log. With one of its settings, Terminus 2 starts another file each time that it
+/// sums up its context, and each file names the next one.
+fn parts_of<'a>(files: &'a Files, folder: &str, log: &'a File) -> Result<Vec<Part<'a>>, String> {
+    let mut parts = Vec::new();
     let mut seen = BTreeSet::new();
-    while let Some(next) = log.get(CONTINUED).and_then(Value::as_str) {
-        let next = next.to_owned();
-        let problem = |problem| format!("its log goes on in {next}, which {problem}");
+    let mut part = (String::new(), log);
+    loop {
+        let next = with_json(part.1, |data| {
+            let next = data.get(CONTINUED).and_then(Value::as_str);
+            next.map(str::to_owned)
+        });
+        parts.push(part);
+        let Some(next) = next.flatten() else {
+            return Ok(parts);
+        };
         if !seen.insert(next.clone()) {
-            return Err(problem("was already part of it"));
+            return Err(not_joined(&next, "was already part of it"));
         }
         // Only listed files are found, so no name leads out of the folder of the trial.
         let file = files.get(&format!("{folder}agent/{next}"));
-        let text = text_within(file.ok_or_else(|| problem("is missing"))?, share)?;
-        let mut part = parse_json(&text).ok_or_else(|| problem("is not valid JSON"))?;
+        let file = file.ok_or_else(|| not_joined(&next, "is missing"))?;
+        part = (next, file);
+    }
+}
+
+/// Reads a log from all of its parts. The last one has the costs of all.
+fn read_parts(parts: &[Part], context: Context) -> Result<Vec<Trace>, String> {
+    let files: Vec<&File> = parts.iter().map(|(_, file)| *file).collect();
+    let texts = texts_of(&files)?;
+    let mut texts = parts.iter().zip(&texts.value);
+    let Some((_, first)) = texts.next() else {
+        return Ok(Vec::new());
+    };
+    let Some(mut log) = parse_json(first) else {
+        // The newer format has a value on each line, and never goes on elsewhere.
+        return read(first, context).map_err(|problem| problem.to_string());
+    };
+    for ((name, _), text) in texts {
+        let part = parse_json(text);
+        let mut part = part.ok_or_else(|| not_joined(name, "is not valid JSON"))?;
         let (Some(steps), Some(more)) = (steps_of(&mut log), steps_of(&mut part)) else {
-            return Err(problem(
-                "cannot be joined to it, because one of them has no steps",
-            ));
+            let problem = "cannot be joined to it, because one of them has no steps";
+            return Err(not_joined(name, problem));
         };
         steps.append(more);
         std::mem::swap(steps, more);
         log = part;
     }
-    Ok(Log::Whole(log))
+    read_value(log, context).map_err(|problem| problem.to_string())
 }
 
 fn steps_of(log: &mut Value) -> Option<&mut Vec<Value>> {
     log.get_mut("steps")?.as_array_mut()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::sync::atomic::AtomicBool;
+
+    use serde_json::json;
+    use tempfile::TempDir;
+
+    use super::read_jobs;
+    use crate::folder::Files;
+    use crate::room::{waits, FREE};
+    use crate::tools::ToolMap;
+
+    #[test]
+    fn every_file_of_a_trial_waits_for_room() {
+        let blank = " ".repeat(usize::try_from(FREE).unwrap());
+        let result = json!({"trial_name": "1", "task_name": "t", "agent_info": {"name": "h"}});
+        let last = include_str!("../tests/fixtures/atif_v1.json");
+        let first = last.replacen('{', r#"{"continued_trajectory_ref": "2.json","#, 1);
+        let texts = [
+            ("result.json", result.to_string()),
+            ("agent/trajectory.json", first),
+            ("agent/2.json", last.to_owned()),
+        ];
+        for (large, _) in &texts {
+            let folder = TempDir::new().unwrap();
+            fs::create_dir(folder.path().join("agent")).unwrap();
+            let files = texts.iter().map(|(name, text)| {
+                let path = folder.path().join(name);
+                let blank = if name == large { &blank } else { "" };
+                fs::write(&path, format!("{text}{blank}")).unwrap();
+                ((*name).to_owned(), Ok(path))
+            });
+            let files: Files = files.collect();
+            let (tools, stop) = (ToolMap::default(), AtomicBool::new(false));
+            let read = || {
+                let (found, _) = read_jobs(folder.path(), &files, &tools, &stop).unwrap();
+                found.runs[0].trace.is_ok()
+            };
+            assert_eq!(waits(read), (true, true), "{large}");
+        }
+    }
 }

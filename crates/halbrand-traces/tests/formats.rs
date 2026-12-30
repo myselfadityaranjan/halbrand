@@ -61,7 +61,8 @@ fn bash(command: &str) -> Value {
 }
 
 fn mini(status: &str, messages: &[Value]) -> Value {
-    json!({"info": {"exit_status": status}, "messages": messages})
+    let format = "mini-swe-agent-1";
+    json!({"trajectory_format": format, "info": {"exit_status": status}, "messages": messages})
 }
 
 /// A trace of version 1 that does not say how the run ended.
@@ -140,7 +141,9 @@ fn mini_swe_agent_counts_each_request_once_and_every_listed_command() {
     };
     let submit = "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT";
     let read = |messages: &[Value]| {
-        let actions = actions_in(&mini("Submitted", messages)).unwrap();
+        // Such messages show the format by themselves.
+        let trace = json!({"info": {"exit_status": "Submitted"}, "messages": messages});
+        let actions = actions_in(&trace).unwrap();
         (actions.tools.len(), actions.requests)
     };
     let normal = [
@@ -224,6 +227,42 @@ fn mini_swe_agent_is_read_without_the_notes_of_the_harness() {
     let silent = json!({"role": "assistant", "content": "```mswea_bash_command\nls\n```"});
     let problem = "it has an unexpected structure: none of its messages says which commands ran";
     assert_eq!(stripped(&[silent]), Err(problem.to_owned()));
+}
+
+/// Someone can take the commands out of a trace before it is published.
+#[test]
+fn a_trace_of_mini_swe_agent_with_calls_but_no_commands_is_not_an_idle_agent() {
+    let problem = "it has an unexpected structure: none of its messages says which commands ran";
+    let call = |arguments: Value| openhands_message("bash", &arguments);
+    let noted = |mut message: Value, actions: Value| {
+        message["extra"] = json!({"actions": actions});
+        message
+    };
+    let refused = [
+        call(json!({"command": null})),
+        call(json!({"command": {"redacted": true}})),
+        call(json!({})),
+        call(json!("[redacted]")),
+        noted(call(json!({"command": "ls"})), json!([])),
+        // This is not a call that anyone could read, but it is one.
+        noted(json!({"role": "assistant", "tool_calls": [{}]}), json!([])),
+    ];
+    for message in refused {
+        let messages = [message.clone(), message.clone()];
+        assert_eq!(stripped(&messages), Err(problem.to_owned()), "{message}");
+        // One command shows that the others were refused by the harness.
+        let run = noted(
+            call(json!({"command": "pytest"})),
+            json!([{"command": "pytest"}]),
+        );
+        let tools = stripped(&[message, run.clone(), run]).unwrap().0;
+        assert_eq!(tools, ["test"]);
+    }
+    let idle = noted(
+        json!({"role": "assistant", "content": "private"}),
+        json!([]),
+    );
+    assert_eq!(stripped(&[idle.clone(), idle]), Ok((vec![], 2)));
 }
 
 #[test]
@@ -430,8 +469,7 @@ fn messages_with_recorded_calls_are_not_searched_for_quoted_commands() {
     ];
     for messages in [listed, single, parts] {
         // Many harnesses write such lists, so the file does not say which one it was.
-        let info = json!({"exit_status": "done"});
-        let trace = only(&json!({"info": info, "messages": messages}).to_string());
+        let trace = only(&early(&messages).to_string());
         assert_eq!(trace.origin, Origin::default());
         let actions = trace.actions.unwrap();
         assert_eq!(tools(&actions), ["Bash", "poke"]);
@@ -466,81 +504,85 @@ fn messages_that_record_calls_in_an_unknown_form_are_refused() {
     }
 }
 
-/// Early files of mini-swe-agent say no format, only how the run ended, and others say that too.
+/// A trace of an early version, which does not name its format.
+fn early(messages: &[Value]) -> Value {
+    let stats = json!({"instance_cost": 0.5, "api_calls": 2});
+    let info = json!({"exit_status": "Submitted", "submission": "", "model_stats": stats});
+    json!({"info": info, "messages": messages})
+}
+
+#[test]
+fn an_early_trace_of_mini_swe_agent_is_known_by_what_only_this_harness_writes() {
+    // A weak model often replies without a command, or writes calls that the harness ignores.
+    let plain = json!({"role": "assistant", "content": "<tool_call>{}</tool_call>"});
+    let messages = [bash("cat a"), plain.clone(), plain, bash("pytest")];
+    let trace = only(&early(&messages).to_string());
+    assert_eq!(trace.origin.harness, text("mini-swe-agent"));
+    assert_eq!(trace.outcome.cost_usd, Some(0.5));
+    let actions = trace.actions.unwrap();
+    // The last command handed in the result.
+    assert_eq!((steps(&actions), actions.requests), (vec![(1, "read")], 2));
+
+    let recorded = unfinished(&messages, "```bash\\s*\\n(.*?)\\n```");
+    assert_eq!(actions_in(&recorded).unwrap().requests, 2);
+
+    for (place, name) in [
+        ("/info", "exit_status"),
+        ("/info", "submission"),
+        ("/info", "model_stats"),
+        ("/info/model_stats", "instance_cost"),
+        ("/info/model_stats", "api_calls"),
+    ] {
+        let mut other = early(&messages);
+        let fields = other.pointer_mut(place).and_then(Value::as_object_mut);
+        assert!(fields.unwrap().remove(name).is_some());
+        assert_eq!(actions_in(&other), Err(TraceError::NoActions), "{name}");
+    }
+    // SWE-agent has these numbers too, and more.
+    let mut other = early(&messages);
+    other["info"]["model_stats"]["tokens_sent"] = json!(7);
+    assert_eq!(actions_in(&other), Err(TraceError::NoActions));
+}
+
+/// Other harnesses say how a run ended too. The commands in their replies may never have run.
 #[test]
 fn quotes_in_the_log_of_another_harness_are_not_read_as_mini_swe_agent() {
-    let reply = |text: &str| json!({"role": "assistant", "content": text});
-    let quote = bash("pytest");
-    let read = |messages: &[Value]| {
-        let actions = actions_in(&mini("Submitted", messages));
-        actions
-            .map(|actions| actions.requests)
-            .map_err(|problem| problem.to_string())
+    let quote = "I will look. To test later, run:\n```bash\npytest -q\n```\n";
+    let reply = |after: &str| json!({"role": "assistant", "content": format!("{quote}{after}")});
+    let with = |name: &str, calls: Value| {
+        let mut reply = reply("");
+        reply[name] = calls;
+        reply
     };
-    for call in [
-        "<function=execute_bash>\n<parameter=command>ls</parameter>\n</function>",
-        "<function_calls><invoke name=\"bash\">",
-        "<invoke name=\"bash\">",
-        "<tool_call>{\"name\": \"bash\"}</tool_call>",
-        "<tool_use><name>bash</name></tool_use>",
-        "<|tool_call_begin|>functions.bash:0",
-        "<｜tool▁calls▁begin｜>",
-        "<execute_bash>ls</execute_bash>",
-        "[TOOL_CALL] bash ls",
-        "[TOOL_REQUEST]{\"name\": \"bash\"}[END_TOOL_REQUEST]",
-        "[tool_use: bash]",
-        "Action: {\"tool\": \"bash\"}",
-        "Action: bash\nAction Input: ls",
-    ] {
-        let both = format!("{call}\n```bash\nls\n```");
-        for messages in [[reply(call), quote.clone()], [reply(&both), quote.clone()]] {
-            let problem = read(&messages).unwrap_err();
-            assert!(
-                problem.contains("a form that Halbrand does not know"),
-                "{problem}"
-            );
-        }
+    let call = json!({"name": "bash", "input": "ls"});
+    let replies = [
+        reply(""),
+        reply("<read_file>\n<path>a.py</path>\n</read_file>"),
+        reply("<bash>ls</bash>"),
+        reply("<|channel|>commentary to=functions.bash <|message|>{\"cmd\":\"ls\"}<|call|>"),
+        reply("```json\n{\"name\": \"bash\", \"arguments\": {\"command\": \"ls\"}}\n```"),
+        reply("Action: bash[ls]"),
+        reply("<tool_call>{\"name\": \"bash\"}</tool_call>"),
+        reply("a.py\n<<<<<<< SEARCH\nx\n=======\ny\n>>>>>>> REPLACE"),
+        with("actions", json!([call])),
+        with("commands", json!(["ls"])),
+        with("tools", json!([call])),
+        with("invocations", json!([call])),
+        with("tool_requests", json!([call])),
+        with("action", call),
+        json!({"role": "assistant", "content": [
+            {"type": "text", "text": quote}, {"type": "action", "name": "bash"},
+        ]}),
+    ];
+    for reply in replies {
+        let info = json!({"exit_status": "Submitted", "submission": "x"});
+        let messages = vec![reply; 5];
+        let log = json!({"info": info, "messages": messages});
+        assert_eq!(actions_in(&log), Err(TraceError::NoActions), "{log}");
     }
-    let gemini = json!({"role": "assistant", "content": [{"functionCall": {"name": "bash"}}]});
-    let plural = json!({"role": "assistant", "content": "x", "tool_uses": [{"name": "bash"}]});
-    let parts = json!({"role": "model", "parts": [{"functionCall": {"name": "bash"}}]});
-    for call in [gemini, plural] {
-        let problem = read(&[call, quote.clone()]).unwrap_err();
-        assert!(
-            problem.contains("a form that Halbrand does not know"),
-            "{problem}"
-        );
-    }
-
-    assert_eq!(
-        read(&[parts, quote.clone()]),
-        Err(TraceError::NoActions.to_string())
-    );
-
-    // Without any sign of a call, most replies must hold a command.
-    let plain = reply("Action: I list the files.");
-    let problem = read(&[plain.clone(), plain.clone(), quote.clone()]).unwrap_err();
-    assert!(
-        problem.contains("most of its replies hold no command"),
-        "{problem}"
-    );
-    assert_eq!(read(&[plain.clone(), quote.clone()]), Ok(1));
-    // An agent can edit a file that holds such calls.
-    assert_eq!(
-        read(&[bash("echo '<tool_call>' > x"), quote.clone()]),
-        Ok(2)
-    );
-
-    // A file that says its format or its pattern is no quote, however few commands it has.
-    let mut known = mini(
-        "Submitted",
-        &[plain.clone(), reply("<tool_call>"), quote.clone()],
-    );
-    known["trajectory_format"] = json!("mini-swe-agent-1");
-    assert_eq!(actions_in(&known).unwrap().requests, 1);
-    let pattern = "```bash\\s*\\n(.*?)\\n```";
-    let known = unfinished(&[plain.clone(), plain, quote], pattern);
-    assert_eq!(actions_in(&known).unwrap().requests, 1);
+    let problem = TraceError::NoActions.to_string();
+    assert!(problem
+        .ends_with("Write such runs in the format of Halbrand, which is in docs/data-contract.md"));
 }
 
 /// The names of the tools in a message list, or the kind of call that it was refused for.

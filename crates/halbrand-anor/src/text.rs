@@ -6,6 +6,8 @@ use std::fmt;
 
 /// How many characters fit on a line of a report.
 pub const WIDTH: usize = 96;
+/// How many lines there are on a screen.
+pub const SCREEN: usize = 40;
 /// How many fit on a line of a table.
 const TABLE_WIDTH: usize = 100;
 
@@ -88,12 +90,15 @@ pub fn percent_in_tenths(share: f64) -> String {
 /// `a`, `a and b`, or `a, b and c`.
 #[must_use]
 pub fn listed(names: &[impl AsRef<str>]) -> String {
-    let names: Vec<&str> = names.iter().map(AsRef::as_ref).collect();
-    match &names[..] {
+    match &printables(names)[..] {
         [] => String::new(),
-        [one] => (*one).to_owned(),
+        [one] => one.clone(),
         [first @ .., last] => format!("{} and {last}", first.join(", ")),
     }
+}
+
+fn printables(names: &[impl AsRef<str>]) -> Vec<String> {
+    names.iter().map(|name| printable(name.as_ref())).collect()
 }
 
 /// The same for the first `most` names, and how many follow: `a, b and 3 more`.
@@ -105,6 +110,13 @@ pub fn list_some(names: &[impl AsRef<str>], most: usize) -> String {
         shown.push(format!("{} more", names.len() - shown.len()));
     }
     listed(&shown)
+}
+
+/// The first names of a list with `all` names: `a, b, ...`, or `a, b` if that is all of them.
+#[must_use]
+pub fn first_of(all: usize, first: &[impl AsRef<str>]) -> String {
+    let more = if all > first.len() { ", ..." } else { "" };
+    printables(first).join(", ") + more
 }
 
 /// How many there are, with up to three examples: `2 tasks (a, b)` or `14 tasks (a, b, c, ...)`.
@@ -122,13 +134,8 @@ pub fn with_examples_in(width: usize, names: &[impl AsRef<str>], one: &str) -> S
 }
 
 fn examples(names: &[impl AsRef<str>], one: &str, most: usize) -> String {
-    let shown: Vec<&str> = names.iter().take(most).map(AsRef::as_ref).collect();
-    let more = if names.len() > shown.len() {
-        ", ..."
-    } else {
-        ""
-    };
-    format!("{} ({}{more})", count(names.len(), one), shown.join(", "))
+    let first = first_of(names.len(), &names[..names.len().min(most)]);
+    format!("{} ({first})", count(names.len(), one))
 }
 
 /// A paragraph, broken into lines of at most [`WIDTH`] characters. A longer word stays whole.
@@ -325,6 +332,8 @@ mod tests {
         assert_eq!(list_some(&names, 4), "a, b, c and d");
         assert_eq!(list_some(&names, 3), "a, b, c and 1 more");
         assert_eq!(list_some(&names, 1), "a and 3 more");
+        assert_eq!(first_of(2, &["a", "b"]), "a, b");
+        assert_eq!(first_of(3, &["a", "b"]), "a, b, ...");
         assert_eq!(with_examples(&names, "task"), "4 tasks (a, b, c, ...)");
         assert_eq!(with_examples(&names[..1], "task"), "1 task (a)");
         assert_eq!(with_examples(&names[..3], "task"), "3 tasks (a, b, c)");
@@ -416,6 +425,15 @@ mod tests {
 
     #[test]
     fn a_name_cannot_break_a_line() {
+        let names = ["a\n::error::b", "c\u{202e}"];
+        let shown = "a\\n::error::b and c\\u{202e}";
+        assert_eq!(listed(&names), shown);
+        assert_eq!(list_some(&names, 2), shown);
+        assert_eq!(first_of(2, &names), shown.replace(" and", ","));
+        assert_eq!(
+            with_examples(&names[..1], "task"),
+            "1 task (a\\n::error::b)"
+        );
         assert_eq!(wrap("from a\nb  to c"), "from a\\nb to c");
         assert_eq!(wrap(""), "");
     }

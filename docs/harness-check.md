@@ -33,15 +33,16 @@ difference between them could come from the version.
   -> Run them in the same version before comparing them.
 
 YES. What sets these agents apart in one harness does not fully carry over to the other.
-  Agents                   Harness          Tasks          5 steps  10 steps  20 steps  40 steps
-  gpt-5 vs qwen3-coder     mini, openhands    500  within      91%       96%       98%       99%
-                                                   across      40%       31%       49%       90%
-  qwen3-coder vs sonnet-4  mini, openhands    500  within      78%       78%       77%       79%
-                                                   across      72%       51%       49%       61%
-  ...
-  gpt-5 vs qwen3-coder: lost at 5, 10 and 20 steps; not settled at 40 steps.
-  qwen3-coder vs sonnet-4: lost at 10, 20 and 40 steps; holds at 5 steps.
-  ...
+  Agents                Harness          Tasks          5 steps  10 steps  20 steps  40 steps
+  gpt-5 vs sonnet-4     mini, openhands    500  within      90%       96%       98%       99%
+                                                across      45%       31%       47%       93%
+  gpt-5 vs qwen3-coder  mini, openhands    500  within      91%       96%       98%       99%
+                                                across      40%       31%       49%       90%
+  gpt-5 vs kimi-k2      mini, openhands    447  within      95%       96%       95%       98%
+                                                across      34%       43%       54%       84%
+  kimi-k2 vs sonnet-4   mini, openhands    447  within      85%       88%       88%       86%
+                                                across      52%       65%       54%       56%
+  ... and 2 more, listed with --json
   -> Compare them within one harness at a time, and say which.
 ...
 ```
@@ -163,6 +164,19 @@ All other answers were "can't tell". In particular:
 | 12, uneven | 101 | 0 of 400 | 112 of 400 | 34 of 200 |
 
 So the promise of the check holds with related tasks if the study names their groups. If it does not, a false YES can become common. The check never said NO when the harness mattered.
+
+**A harness that is updated during the study.** The last tasks ran in a new version of one harness. In it, the difference between the agents stays, is lost or turns around. There were 200 studies of each kind with 100 tasks, and 80 with 300 tasks:
+
+| Tasks | In the new version | The difference stays: NO | It is lost there: YES | It is lost there: NO | It turns around there: YES |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 10% | 39% | 8% | 32% | 99% |
+| 100 | 25% | 0% | 24% | 0% | 100% |
+| 100 | 50% | 0% | 47% | 0% | 100% |
+| 300 | 10% | 100% | 15% | 85% | 100% |
+| 300 | 25% | 21% | 65% | 0% | 100% |
+| 300 | 50% | 64% | 76% | 0% | 100% |
+
+All other answers were "can't tell", except for 2 of 840 studies in which the difference stays and the answer was YES. So the check never said NO when the update mattered for more than a tenth of the tasks. The price is that a NO takes enough tasks in every version, so an update that changes nothing often ends with "can't tell". If a difference is lost for a tenth of the tasks or less, the answer can be NO, because a drop of up to 10 points counts as none.
 
 We also drew random samples of the real traces above. As they are, the check said YES for 60% of the samples with 10 tasks, 91% with 50 and all with 300, and never NO. With the names of the harnesses or of the agents shuffled, so that the harness cannot matter, 9 of 2,880 samples got a false YES. These samples overlap and come from four models and two harnesses, so other data may behave differently.
 

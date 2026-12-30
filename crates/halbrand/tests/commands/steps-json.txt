@@ -30,6 +30,7 @@ $ halbrand plan tiny.hb --json
   "context_shortcut_chance": 0.5,
   "context_shortcut_fields": [],
   "context_shortcut_pairs": [],
+  "context_shortcut_pairs_need_tasks": null,
   "coverage": {
     "blocks": 3,
     "complete_blocks": 3,

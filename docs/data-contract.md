@@ -305,7 +305,7 @@ Halbrand writes this file. `RunBundle.read_manifest()` returns it.
 
 ## Example `study.toml` v1
 
-Every setting below changes what Halbrand does. Unknown or misspelled settings are errors. So are an empty name and a name that a list holds twice.
+Every setting below changes what Halbrand does. Unknown or misspelled settings are errors. Each name in a list must be one line of at most 256 characters, some of them visible, and must be there only once.
 
 ```toml
 version = 1
@@ -361,8 +361,8 @@ halbrand import traces/ --out study.hb
 - A folder that cannot be opened stops the import, because its runs would be missing without a trace.
 - `--outsider NAME` keeps an agent for testing unknown agents only.
 - A file with traces whose path does not fit the layout is not in the study. The command finds it by what it holds, whatever its ending. It says how many such files there are, and names a layout that fits them too if only the ending differs.
-- A file packed with gzip, such as `t1.json.gz`, has to be unpacked first. The command names those that the layout does not fit, and counts the others as unreadable.
-- Files that are not traces are ignored, and the command names some of them.
+- Packed files, such as `t1.json.gz` or `logs.tar.gz`, have to be unpacked first. If the layout fits such a file, it counts as unreadable.
+- The command warns about files that the layout does not fit if they are packed, or if they look like traces but cannot be read, for example because a line is damaged. Any other file that Halbrand cannot read as a trace is ignored, and the command names some of them.
 - The study is written in one go: if you stop the command, nothing is left behind. If it is killed, a folder such as `.study.hb.unfinished` stays, which the next import removes. It never writes into a folder that holds files.
 - `report/import.json` in the study keeps what the command found. `halbrand check` repeats its warnings.
 
@@ -389,12 +389,12 @@ halbrand import traces/ --out study.hb
 - Two files can name the same model in two ways, such as `openai/gpt-5` and `azure/gpt-5`. These count as two agents, and the command warns about them.
 - An `output.jsonl` of OpenHands and a log of Inspect name all of their runs, so the layout needs no names: `halbrand import output.jsonl --layout "*.jsonl" --out study.hb`, or `--layout "*.eval"` for a folder of logs.
 - A list of messages can stand alone or in a field `messages`. It is read if the messages of the agent record its tool calls in the form of OpenAI (`tool_calls`, `function_call`) or of Anthropic (`tool_use`, `server_tool_use`, `mcp_tool_use`). With calls in another form, or with none, it is refused, because commands that the text only quotes may never have run.
-- mini-swe-agent 1 is the exception, because it takes its commands from the text. Its files are known by `trajectory_format`, or by `exit_status` in `info`. A file with only the latter is refused if a reply holds a call in another form, such as `<function=...>` or `[TOOL_CALL]`, or if most replies hold no command.
-- mini-swe-agent 2 and 3 note the commands of each message. If a message lacks these notes, the calls in it count. A trace is refused if none of its messages has either.
+- mini-swe-agent 1 is the exception, because it takes its commands from the text. Its files are known by `trajectory_format`, or by the recorded `action_regex`. Early ones have neither, so their `info` must hold `exit_status`, `submission` and `model_stats` with exactly `instance_cost` and `api_calls`. Any other list of messages without recorded calls is refused, even if it says how the run ended.
+- mini-swe-agent 2 and 3 note the commands of each message. If a message lacks these notes, the calls in it count. A trace is refused if none of its messages has either, or if there are calls but none of them says its command.
 - For a folder of OpenHands events, the layout ends in the folder: `--layout "{harness}/{agent}/{task}/events"`. The run counts as failed if one of the numbered events is missing or there twice.
 - Inspect names the solver as the harness, such as `react`. Rules for tools can stand under that name.
-- In an `.eval` file of Inspect, each sample is read by itself. One that is damaged is a failed run, and the others count. A log of an evaluation that was stopped has the samples that were done until then.
-- A file can have any size if each of its lines is a run or a step, as in an `output.jsonl` of OpenHands or in Halbrand's own format. Any other file, each line and each sample can have up to 512 MB, or less if it holds very many small values, because these need far more memory than their text. If files are large, the import reads fewer of them at the same time, so that their content takes about 4 GB of memory at most.
+- In an `.eval` file of Inspect, each sample is read by itself. One that is damaged is a failed run, and the others count. If the name of a part is damaged, the whole file is refused, because a sample could be missing. A log of an evaluation that was stopped has the samples that were done until then.
+- A file can have any size if each of its lines is a run or a step, as in an `output.jsonl` of OpenHands or in Halbrand's own format. Any other file, each line and each sample can have up to 512 MB, or less if it holds very many small values, because these need far more memory than their text. If files are large, the import reads fewer of them at the same time, so that their content takes about 4 GB of memory at most, with any number of threads.
 - What a subagent did is not read, only that it was started.
 - Halbrand reads the order of the actions. Many formats also record the time of each action, but a study does not use it.
 - Scores and costs that a trace records are stored in the [outcomes](#outcomesparquet) of the study. `check` compares the scores. A run that was cut short keeps its cost, but not its score.

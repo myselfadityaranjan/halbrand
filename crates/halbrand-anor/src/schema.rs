@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AnorError, AnorResult};
+use crate::text::is_invisible;
 
 /// The two distinct research recipes supported by Halbrand.
 /// A common record format does not force a common model or scoring rule.
@@ -391,11 +392,12 @@ fn is_one_line(text: &str, longest: usize) -> bool {
     text.chars().count() <= longest && !text.chars().any(char::is_control)
 }
 
-/// Whether a record can hold this as the name of an agent or of a field: one line that is neither
-/// empty nor too long.
+/// Whether an agent, a harness or a field can be listed under this name: one line of at most 256
+/// characters, some of them visible.
 #[must_use]
 pub fn is_name(text: &str) -> bool {
-    !text.is_empty() && is_one_line(text, LONGEST_TEXT)
+    let is_visible = |c: char| !c.is_whitespace() && !is_invisible(c);
+    is_one_line(text, LONGEST_TEXT) && text.chars().any(is_visible)
 }
 
 fn validate_name(field: &str, value: &str, trial_id: &str) -> AnorResult<()> {

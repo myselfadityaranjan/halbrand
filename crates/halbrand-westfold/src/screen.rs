@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 
-use halbrand_anor::text::{count, percent, printable, with_examples_in, wrap, wrap_after, Table};
+use halbrand_anor::text::{
+    count, percent, printable, with_examples_in, wrap, wrap_after, Table, SCREEN,
+};
 
 use crate::plan::{PlanReport, WarningCode};
 use crate::planner::{CoverageStatus, MissingSlot};
@@ -27,13 +29,27 @@ const PARTS: [(SplitRole, &str); 7] = [
     (SplitRole::OutsiderTest, "the final test"),
 ];
 
+/// The whole plan on one screen. If it is too long, it lists fewer of the missing runs.
 impl fmt::Display for PlanReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut rows = MOST_ROWS;
+        let mut text = self.with_rows(rows);
+        while text.lines().count() > SCREEN && rows > 1 {
+            rows -= 1;
+            text = self.with_rows(rows);
+        }
+        f.write_str(&text)
+    }
+}
+
+impl PlanReport {
+    /// The text with up to this many kinds of missing runs.
+    fn with_rows(&self, rows: usize) -> String {
         let mut sections = vec![
             "Does every agent have a run of every task in every harness (runner)?".to_owned(),
             wrap(&self.answer()),
         ];
-        sections.extend(self.missing_runs());
+        sections.extend(self.missing_runs(rows));
         sections.push(format!("How the runs are used:\n{}", self.parts_table()));
         let notes: Vec<String> = self.notes().iter().map(|note| wrap(note)).collect();
         if !notes.is_empty() {
@@ -43,11 +59,9 @@ impl fmt::Display for PlanReport {
         let warnings = self.warnings.iter();
         let others = warnings.filter(|text| Some(*text) != self.coverage.warning.as_ref());
         sections.extend(others.map(|text| wrap(&format!("Warning: {text}"))));
-        f.write_str(&sections.join("\n\n"))
+        sections.join("\n\n")
     }
-}
 
-impl PlanReport {
     /// Whether every run is there. It starts with YES only if the plan is complete.
     pub fn answer(&self) -> String {
         let coverage = &self.coverage;
@@ -100,8 +114,8 @@ impl PlanReport {
         answer.join(" ")
     }
 
-    /// Which runs to collect, by agent and harness.
-    fn missing_runs(&self) -> Option<String> {
+    /// Which runs to collect, by agent and harness, in up to `rows` rows.
+    fn missing_runs(&self, rows: usize) -> Option<String> {
         let mut kinds: BTreeMap<(&str, &str, &str), Vec<&str>> = BTreeMap::new();
         let development = &self.coverage.missing_slots;
         for slot in development.iter().chain(&self.sealed_missing_slots) {
@@ -119,15 +133,15 @@ impl PlanReport {
             table = table.names("Condition");
         }
         table = table.words("Missing from");
-        for ((agent, harness, condition), tasks) in kinds.iter().take(MOST_ROWS) {
+        for ((agent, harness, condition), tasks) in kinds.iter().take(rows) {
             let condition = conditions.then_some(*condition);
             let tasks = with_examples_in(TASKS_WIDTH, tasks, "task");
             let cells = [Some(*agent), Some(*harness), condition, Some(&tasks)];
             table.row(cells.into_iter().flatten());
         }
         let mut text = format!("What to collect:\n{table}");
-        if kinds.len() > MOST_ROWS {
-            let more = kinds.len() - MOST_ROWS;
+        if kinds.len() > rows {
+            let more = kinds.len() - rows;
             let _ = write!(text, "\n  ... and {more} more, listed with --json");
         }
         let runs: Vec<String> = start.iter().map(one_run).collect();
@@ -200,6 +214,12 @@ impl PlanReport {
                 "The recording setup alone names the right agent in {} of runs. Chance is {}.",
                 percent(accuracy),
                 percent(chance)
+            ));
+        }
+        if let Some(needed) = self.context_shortcut_pairs_need_tasks {
+            notes.push(format!(
+                "It takes {needed} independent fit and selection tasks to tell whether two fields \
+                 of the recording setup give the agent away together, and there are fewer."
             ));
         }
         let outsiders = count(self.outsiders.trials, "outsider run");

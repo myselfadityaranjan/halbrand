@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use halbrand_anor::text::list_some;
+use halbrand_anor::text::{list_some, printable};
 
 use crate::error::{Error, Result};
 
@@ -56,19 +56,19 @@ impl Selection {
 }
 
 /// Fails if one of the `chosen` names is not among those that are `there`.
-pub(crate) fn known<'a, 'b>(
+fn known<'a>(
     what: &str,
-    chosen: impl IntoIterator<Item = &'a String>,
-    there: impl IntoIterator<Item = &'b str>,
+    chosen: &[String],
+    there: impl IntoIterator<Item = &'a str>,
 ) -> Result<()> {
     let there: BTreeSet<&str> = there.into_iter().collect();
-    let mut chosen = chosen.into_iter();
-    let Some(wrong) = chosen.find(|name| !there.contains(name.as_str())) else {
+    let Some(wrong) = chosen.iter().find(|name| !there.contains(name.as_str())) else {
         return Ok(());
     };
     let there: Vec<&str> = there.into_iter().collect();
     Err(Error::Setting(format!(
-        "no run has the {what} '{wrong}'; choose among {}",
+        "no run has the {what} '{}'; choose among {}",
+        printable(wrong),
         list_some(&there, MOST_NAMES)
     )))
 }

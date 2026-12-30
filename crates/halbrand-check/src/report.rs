@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use halbrand_anor::text::{
-    count, list_some, listed, with_examples_in, wrap, wrap_after, Table, WIDTH,
+    count, list_some, listed, with_examples_in, wrap, wrap_after, Table, SCREEN, WIDTH,
 };
 use serde::ser::{SerializeStruct, Serializer};
 use serde::{Deserialize, Serialize};
@@ -519,11 +519,12 @@ impl Serialize for Report {
 
 /// Longer lists are left to the full report.
 const MOST_ROWS: usize = 8;
+/// A table shows this many rows before the notes below it are shortened.
+const FEW_ROWS: usize = 3;
 const MOST_CUTOFFS: usize = 4;
 /// Lists that take more than two lines show fewer examples.
 const LONG_LIST: usize = 2 * WIDTH;
-/// How many lines there are on a screen.
-pub const SCREEN: usize = 40;
+const SHORT_LIST: usize = WIDTH;
 
 /// A finding, what it is about, and what to do.
 struct Section<'a> {
@@ -557,11 +558,18 @@ impl fmt::Display for Report {
 impl Report {
     /// The text of the report in at most `most` lines, if that is possible.
     pub fn in_lines(&self, most: usize) -> String {
-        // First its tables show fewer rows, then its lists are only counted and the remarks on its
-        // rows are left out, and in the end some tables are too.
+        // First its tables show fewer rows, then its lists are shorter or only counted, then the
+        // remarks on its rows are left out, and in the end some tables are too.
+        let ways = [
+            (LONG_LIST, true, FEW_ROWS),
+            (SHORT_LIST, true, FEW_ROWS),
+            (0, true, FEW_ROWS),
+            (0, false, 1),
+            (0, false, 0),
+        ];
         let mut text = String::new();
-        for (width, fewest_rows) in [(LONG_LIST, 1), (0, 1), (0, 0)] {
-            text = self.shortened(most, width, fewest_rows);
+        for (width, with_remarks, fewest_rows) in ways {
+            text = self.shortened(most, width, with_remarks, fewest_rows);
             if text.lines().count() <= most {
                 break;
             }
@@ -569,20 +577,33 @@ impl Report {
         text
     }
 
-    /// The report with as many rows as fit into `most` lines, and with lists of up to `width`
-    /// characters. The first table always keeps a row.
-    fn shortened(&self, most: usize, width: usize, fewest_rows: usize) -> String {
-        let mut sections = self.behaviour(width);
-        sections.extend(self.score_gaps(width));
+    /// The report with as many rows as fit into `most` lines, but at least `fewest_rows` of each
+    /// table, and with lists of up to `width` characters. The first table always keeps a row.
+    fn shortened(
+        &self,
+        most: usize,
+        width: usize,
+        with_remarks: bool,
+        fewest_rows: usize,
+    ) -> String {
+        // Without its names, a no does not say what may be compared.
+        let names = if fewest_rows > 0 {
+            width.max(SHORT_LIST)
+        } else {
+            width
+        };
+        let mut sections = self.behaviour(names);
+        sections.extend(self.score_gaps(names));
         let notes = self.notes(width);
         let rows = sections.iter().map(|section| section.about.rows());
         let mut shown: Vec<usize> = rows.map(|rows| rows.min(MOST_ROWS)).collect();
         loop {
-            let text = self.screen(&sections, &shown, &notes, width > 0);
+            let text = self.screen(&sections, &shown, &notes, with_remarks);
             if text.lines().count() <= most {
                 return text;
             }
-            let longest = shown.iter_mut().max().filter(|rows| **rows > 1);
+            let longest = shown.iter_mut().max();
+            let longest = longest.filter(|rows| **rows > fewest_rows.max(1));
             if let Some(rows) = longest {
                 *rows -= 1;
                 continue;
@@ -877,7 +898,7 @@ impl Report {
         let mut notes = Vec::new();
         let has_rates = self.comparisons.iter().any(|c| !c.steps.is_empty());
         if has_rates {
-            let note = match is_counted {
+            let note = match width < LONG_LIST {
                 true => {
                     "Within and across: how often a classifier knows which run is whose, if it \
                      learned in the same harness (within) or in the other (across). 50% is a coin \
@@ -991,9 +1012,11 @@ impl Report {
             );
         }
         if !unknown.is_empty() {
-            let unknown = match is_counted {
+            let named = list_some(&unknown, MOST_ROWS);
+            let is_long = named.chars().count() > WIDTH / 2;
+            let unknown = match is_counted && is_long {
                 true => of_all(unknown.len()),
-                false => list_some(&unknown, MOST_ROWS),
+                false => named,
             };
             notes.push(format!("No version is recorded for {unknown}."));
         }

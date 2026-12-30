@@ -105,6 +105,21 @@ fn numbers_that_make_no_sense_are_refused() {
         refused(&[vec![1], vec![]], &[3], 1),
         "profile 'p001' has no distance; leave it out"
     );
+    for (distances, expected) in [
+        (
+            vec![-1],
+            r"a distance cannot be negative (got -1 for 'a\u{1b}[2J')",
+        ),
+        (
+            vec![],
+            r"profile 'a\u{1b}[2J' has no distance; leave it out",
+        ),
+    ] {
+        let genuine = BTreeMap::from([("a\u{1b}[2J".to_owned(), distances)]);
+        let nonmates = BTreeMap::from([("b".to_owned(), 2)]);
+        let found = profile_threshold_gap(&genuine, &nonmates, 1, 1, &[1], Limits::default());
+        assert_eq!(found.unwrap_err().to_string(), expected);
+    }
     let nothing = "nonempty genuine pairs and nonmates required";
     assert_eq!(refused(&[], &[3], 1), nothing);
     assert_eq!(refused(&[vec![1]], &[], 1), nothing);

@@ -1,0 +1,8 @@
+{"harness": "edi\ntor", "agent": "alpha\n::error::x", "task": "fix-01", "action": "read"}
+{"harness": "terminal", "agent": "alpha\n::error::x", "task": "fix-01", "action": "read"}
+{"harness": "edi\ntor", "agent": "beta", "task": "fix-01", "action": "read"}
+{"harness": "terminal", "agent": "beta", "task": "fix-01", "action": "read"}
+{"harness": "edi\ntor", "agent": "alpha\n::error::x", "task": "fix-02", "action": "read"}
+{"harness": "terminal", "agent": "alpha\n::error::x", "task": "fix-02", "action": "read"}
+{"harness": "edi\ntor", "agent": "beta", "task": "fix-02", "action": "read"}
+{"harness": "terminal", "agent": "beta", "task": "fix-02", "action": "read"}

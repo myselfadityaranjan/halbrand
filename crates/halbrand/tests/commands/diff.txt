@@ -318,6 +318,68 @@ notes.txt.
 Next: add --partial if tasks were left out on purpose
 [exit 4]
 
+$ halbrand diff mixed mixed --agents alpha,beta
+Is the new version (beta) worse than the old one (alpha)?
+
+CAN'T TELL. With 2 tasks, the new version could be worse by 5 points or more, but it could also
+be as good as the old one.
+-> About 160 tasks usually tell a loss of 5 points from no loss. New tasks help at least as much
+as repeated runs.
+
+  Per run    Old    New          Change (95% interval)
+  Solved   50.0%  50.0%  0.0 points (-100.0 to +100.0)
+  Actions    4.0    3.0           -1.0 (too few tasks)
+  Cost     $0.40  $0.30         -$0.10 (too few tasks)
+
+Does it act differently?
+
+CAN'T TELL. No clear difference was found, but there are too few tasks to rule one out.
+
+- Old: alpha, 2 runs of 2 tasks. New: beta, 2 runs of 2 tasks. Harness: editor.
+- Some runs do not say which version of the harness they ran in. If it changed, the answer is
+  about that change too.
+- 0 runs of the old version and 1 of the new one crashed without a score. They count as not
+  solved.
+- The cost is only known on 1 task for both versions.
+- If nothing changed, about 1 comparison in 40 still says WORSE, and about 1 in 40 says YES to
+  the second question.
+
+Warning: 1 file in mixed was ignored, because it is not a trace or does not fit the layout:
+notes.txt.
+
+Warning: 1 trace of the new version cannot be read. A run without a readable trace counts as
+failed, unless its score is known.
+[exit 4]
+
+$ halbrand diff mixed mixed --agents alpha,beta --layout "{harness}/{agent}/{task}.jsonl"
+Is the new version (beta) worse than the old one (alpha)?
+
+CAN'T TELL. With 1 task, the new version could be worse by 5 points or more, but it could also
+be as good as the old one.
+-> About 160 tasks usually tell a loss of 5 points from no loss. New tasks help at least as much
+as repeated runs.
+
+  Per run     Old     New          Change (95% interval)
+  Solved   100.0%  100.0%  0.0 points (-100.0 to +100.0)
+  Actions     4.0     3.0           -1.0 (too few tasks)
+  Cost      $0.40   $0.30         -$0.10 (too few tasks)
+
+Does it act differently?
+
+CAN'T TELL. No clear difference was found, but there are too few tasks to rule one out.
+
+- Old: alpha, 2 runs of 2 tasks. New: beta, 1 run of 1 task. Harness: editor 1.4.
+- Not all runs can be compared: the new version has 1 missing run. They are left out.
+- If nothing changed, about 1 comparison in 40 still says WORSE, and about 1 in 40 says YES to
+  the second question.
+
+Warning: 1 file cannot be read, so it is not in the study. It may hold damaged traces, for
+example editor/beta/fix-02.json: not valid JSON.
+
+Warning: 1 file in mixed was ignored, because it is not a trace or does not fit the layout:
+notes.txt.
+[exit 4]
+
 $ halbrand import tiny.jsonl --out tiny.hb
 Imported 5 tasks into tiny.hb
 

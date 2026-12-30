@@ -49,10 +49,7 @@ pub(super) fn overview(report: &StudyReport, study: &str) -> String {
         lines.push(wrap_after(&format!("  {step:<5}  "), "         ", &found));
     }
     lines.push(String::new());
-    lines.push(
-        "Run a step again to see more of it. All warnings: --format md. All numbers: --format json."
-            .to_owned(),
-    );
+    lines.push("All warnings: --format md. All numbers: --format json.".to_owned());
     lines.join("\n")
 }
 

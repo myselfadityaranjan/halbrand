@@ -136,6 +136,10 @@ fn some_agents_of_a_study_can_be_checked_without_changing_its_report() {
             some(&[], &["shell"]),
             "no run has the harness 'shell'; choose among editor and terminal",
         ),
+        (
+            some(&[], &["a\nb"]),
+            "no run has the harness 'a\\nb'; choose among editor and terminal",
+        ),
     ] {
         for error in [
             study.check_some(&wrong, &|_| ()).unwrap_err(),
@@ -262,24 +266,141 @@ fn traces_and_studies_are_compared_alike() {
 fn a_folder_gives_the_same_warnings_as_its_study() {
     let folder = tempdir().unwrap();
     let at = |name: &str| folder.path().join(name);
-    let [mut old, new] = versions();
+    let [mut old, mut new] = versions();
     // Nobody knows how these runs ended.
-    for run in &mut old {
+    for run in old.iter_mut().chain(&mut new[10..12]) {
         run.end = Value::Null;
     }
+    // These have no trace that can be read, and one of them has a score all the same.
+    for run in &mut new[..3] {
+        run.end = json!({ "status": "failed", "reason": "the machine stopped" });
+    }
+    new[2].end["score"] = 1.0.into();
     write(&at("old/runs.jsonl"), &old);
-    write(&at("both/runs.jsonl"), &[old, new.clone()].concat());
     write(&at("new/runs.jsonl"), &new);
+    write(&at("both/runs.jsonl"), &[old, new].concat());
     Study::import(at("both"), at("both.hb"), &ImportOptions::default()).unwrap();
-    let warnings = |from: &str| between(&at(from), &at(from), &agents("v1", "v2")).warnings;
-    let expected = "Some traces do not say how their run ended, so all of these runs count as \
-                    complete: 60 in mini. Take out those that the machine or the model's service \
-                    cut short.";
-    assert_eq!(warnings("both.hb"), [expected]);
-    assert_eq!(warnings("both"), [expected]);
+    let ends = |runs: usize| {
+        format!(
+            "Some traces do not say how their run ended, so all of these runs count as complete: \
+             {runs} in mini. Take out those that the machine or the model's service cut short."
+        )
+    };
+    let unreadable = |which: &str| {
+        format!(
+            "3 traces of the {which} version cannot be read. A run without a readable trace \
+             counts as failed, unless its score is known."
+        )
+    };
+    for place in ["both.hb", "both"] {
+        for (options, which) in [(agents("v1", "v2"), "new"), (agents("v2", "v1"), "old")] {
+            let report = between(&at(place), &at(place), &options);
+            assert_eq!(report.warnings, [ends(62), unreadable(which)], "{place}");
+        }
+    }
     // A folder with one agent is too little for a study, but not for this.
     let apart = between(&at("old"), &at("new"), &DiffOptions::default());
-    assert_eq!(apart.warnings, [expected]);
+    assert_eq!(apart.warnings, [ends(60), ends(2), unreadable("new")]);
+}
+
+/// Everything that can be odd about runs, but only in those of `third`.
+fn third_is_odd() -> Vec<Run> {
+    let [old, new] = versions();
+    let mut runs = [old, new].concat();
+    let third = (0..60).map(|task| {
+        let mut run = run("third", task, true);
+        match task {
+            // Another version of the harness, and a trace that cannot be read.
+            0..20 => run.end["harness_version"] = "2".into(),
+            20 => run.end = json!({ "status": "failed", "reason": "the machine stopped" }),
+            // Nobody knows how these ended.
+            21..40 => run.end = Value::Null,
+            _ => {}
+        }
+        run
+    });
+    runs.extend(third);
+    runs
+}
+
+#[test]
+fn warnings_are_only_about_the_agents_that_are_compared() {
+    let folder = tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    write(&at("all/runs.jsonl"), &third_is_odd());
+    let options = ImportOptions::default();
+    let (study, report) = Study::import(at("all"), at("all.hb"), &options).unwrap();
+    assert!(report.warnings.len() >= 2, "{:?}", report.warnings);
+
+    for (old, new) in [
+        ("all", "all"),
+        ("all.hb", "all.hb"),
+        ("all", "all.hb"),
+        ("all.hb", "all"),
+    ] {
+        let report = between(&at(old), &at(new), &agents("v1", "v2"));
+        assert_eq!(report.warnings, [""; 0], "{old} and {new}");
+    }
+    let odd = |place: &str| between(&at(place), &at(place), &agents("v1", "third")).warnings;
+    assert_eq!(odd("all"), odd("all.hb"));
+    assert_eq!(odd("all").len(), report.warnings.len() + 1);
+
+    let some = Selection {
+        agents: names(&["v1", "v2"]),
+        harnesses: Vec::new(),
+    };
+    let warnings = study.check_some(&some, &|_| ()).unwrap().warnings;
+    assert_eq!(warnings, [""; 0]);
+    let (check, _) = check_traces(at("all"), &options, &some, &|_| ()).unwrap();
+    assert_eq!(check.warnings, [""; 0]);
+}
+
+#[test]
+fn a_check_of_one_agent_is_refused_alike_for_traces_and_studies() {
+    let folder = tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    let [old, new] = versions();
+    write(&at("old/runs.jsonl"), &old);
+    write(&at("both/runs.jsonl"), &[old, new].concat());
+    let options = ImportOptions::default();
+    let (study, _) = Study::import(at("both"), at("both.hb"), &options).unwrap();
+    let one = Selection {
+        agents: names(&["v1"]),
+        harnesses: Vec::new(),
+    };
+    for error in [
+        study.check_some(&one, &|_| ()).unwrap_err(),
+        check_traces(at("both"), &options, &one, &|_| ()).unwrap_err(),
+        check_traces(at("old"), &options, &Selection::default(), &|_| ()).unwrap_err(),
+    ] {
+        assert_eq!(error.to_string(), "a check needs at least two agents");
+    }
+}
+
+#[test]
+fn a_cost_below_zero_is_not_known() {
+    let folder = tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    for (agent, cost) in [("v1", 0.5), ("v2", 0.25)] {
+        for task in 0..12 {
+            // A cost below zero stands for one that the harness does not know.
+            let cost = if task == 0 { -1.0 } else { cost };
+            let trace = json!({
+                "trajectory_format": "mini-swe-agent-1",
+                "info": { "exit_status": "Submitted", "model_stats": { "instance_cost": cost } },
+                "messages": [{ "role": "assistant", "content": "```bash\nls\n```" }],
+            });
+            let file = at("both").join(format!("mini/{agent}/task-{task}.json"));
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, trace.to_string()).unwrap();
+        }
+    }
+    Study::import(at("both"), at("both.hb"), &ImportOptions::default()).unwrap();
+    for place in ["both", "both.hb"] {
+        let report = between(&at(place), &at(place), &agents("v1", "v2"));
+        let cost = report.found.comparison.unwrap().cost.unwrap();
+        assert_eq!((cost.old, cost.new, cost.tasks), (0.5, 0.25, 11), "{place}");
+    }
 }
 
 #[test]

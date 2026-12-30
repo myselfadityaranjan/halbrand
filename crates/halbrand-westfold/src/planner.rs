@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use halbrand_anor::{is_name, printable, problem_with_names};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{WestfoldError, WestfoldResult};
@@ -115,20 +116,17 @@ pub fn analyze_coverage(
             COSTS.end()
         ));
     }
-    if observed.iter().any(|slot| slot.block_id.is_empty()) {
-        return invalid("the block_id of a run is empty".into());
+    if !observed.iter().all(|slot| is_name(&slot.block_id)) {
+        let needed = "a block_id must be one line of at most 256 characters, some of them visible";
+        return invalid(needed.into());
     }
     for (levels, names) in [
         ("candidates", candidates),
         ("runners", runners),
         ("conditions", conditions),
     ] {
-        let mut seen = BTreeSet::new();
-        if let Some(name) = names.iter().find(|name| !seen.insert(*name)) {
-            return invalid(format!("{levels} lists '{name}' twice"));
-        }
-        if names.iter().any(String::is_empty) {
-            return invalid(format!("{levels} lists an empty name"));
+        if let Some(problem) = problem_with_names(names) {
+            return invalid(format!("{levels} {problem}"));
         }
     }
     let design = Design {
@@ -143,11 +141,11 @@ pub fn analyze_coverage(
             || !conditions.contains(&slot.condition)
     });
     if let Some(slot) = unknown {
-        return invalid(format!(
+        return invalid(printable(&format!(
             "the run of {} by {} in {} under {} is not part of it; list its agent, runner and \
              condition",
             slot.block_id, slot.candidate, slot.runner, slot.condition
-        ));
+        )));
     }
     let tasks = observed.iter().map(|slot| &*slot.block_id).collect();
     let completed = observed.iter().filter(|slot| slot.completed);

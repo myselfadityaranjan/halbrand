@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use halbrand_anor::{LabelSource, PlannedRole, TerminalStatus};
+use halbrand_anor::{printable, LabelSource, PlannedRole, TerminalStatus};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{WestfoldError, WestfoldResult};
@@ -175,7 +175,7 @@ impl StudyTables {
             let Some(label) = agents.get(t.trial_id.as_str()) else {
                 continue;
             };
-            let (trial_id, label_text) = (t.trial_id.clone(), (*label).to_owned());
+            let (trial_id, label_text) = (t.trial_id.clone(), printable(label));
             match (t.planned_role, listed.contains(label)) {
                 (PlannedRole::Known, false) => {
                     return Err(WestfoldError::NotACandidate {

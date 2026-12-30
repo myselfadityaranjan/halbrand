@@ -597,8 +597,8 @@ fn an_agent_whose_name_no_study_can_hold_stops_the_import_and_is_named() {
     let error = import(&folder, &ImportOptions::default()).unwrap_err();
     assert_eq!(
         error.to_string(),
-        "an agent cannot be named 'al\\npha', because a name is one line of at most 256 characters. \
-         Correct it in the traces"
+        "an agent cannot be named 'al\\npha', because a name is one line of at most 256 characters, \
+         some of them visible. Correct it in the traces"
     );
     assert!(!folder.path().join("s.hb").exists());
 }

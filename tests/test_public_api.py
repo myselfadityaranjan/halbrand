@@ -75,8 +75,9 @@ def test_no_public_name_appears_or_goes_away_by_accident() -> None:
 
 def trace(*replies: str) -> str:
     messages = [{"role": "assistant", "content": reply} for reply in replies]
-    # The ending is how the format is recognised.
-    return json.dumps({"messages": messages, "info": {"exit_status": "LimitsExceeded"}})
+    info = {"exit_status": "LimitsExceeded"}
+    form = "mini-swe-agent-1"
+    return json.dumps({"messages": messages, "info": info, "trajectory_format": form})
 
 
 def write(path: Path, text: str) -> None:

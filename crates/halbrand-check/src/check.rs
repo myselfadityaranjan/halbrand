@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use crate::estimate::{real, Estimate};
 use crate::paired::{divided, resampled, Rates, Side};
-use crate::questions::{not_compared, places_of, questions, Place, Question};
+use crate::questions::{left_out, not_compared, places_of, questions, Place, Question};
 use crate::report::{
     AtCutoff, Comparison, HarnessEffect, LengthAlone, Report, ScoreComparison, ScoreVerdict,
     Verdict,
@@ -162,8 +162,10 @@ pub fn check_watched(study: Study, effort: Effort, watch: Watch) -> Result<Repor
     let tests = steps.sum::<usize>() + scores.len();
     comparisons.retain(|(question, c)| question.is_worth(c.verdict.answer()));
     scores.retain(|(question, s)| question.is_worth(s.verdict.answer()));
-    let mut left = not_compared(&scored, scores.iter().map(|(question, _)| question));
-    left.extend(not_compared(&acted, comparisons.iter().map(|(q, _)| q)));
+    let mut left = left_out(&scored, scores.iter().map(|(question, _)| question));
+    for (key, runs) in left_out(&acted, comparisons.iter().map(|(q, _)| q)) {
+        left.entry(key).or_default().extend(runs);
+    }
 
     let harness_effects = effects
         .into_par_iter()
@@ -179,7 +181,7 @@ pub fn check_watched(study: Study, effort: Effort, watch: Watch) -> Result<Repor
         tests,
         comparisons: comparisons.into_iter().map(|(_, c)| c).collect(),
         scores: scores.into_iter().map(|(_, s)| s).collect(),
-        not_compared: left.into_values().collect(),
+        not_compared: not_compared(left),
         without_actions,
         unit,
         tasks,
