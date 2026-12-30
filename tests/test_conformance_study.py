@@ -66,7 +66,8 @@ def test_fault_02_related_splits(tmp_path: Path, capsys: pytest.CaptureFixture[s
             t["context"]["task_lineage"] = "checkout"
     cloned = make_study(tmp_path / "s.hb", rows)
     assert main(["plan", str(cloned.root)]) == 2
-    assert "'checkout'" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert "'fit0/A/X' (fit) and 'test0/A/X' (test) belong to one group" in error
 
 
 def test_fault_03_future_evidence(tmp_path: Path) -> None:

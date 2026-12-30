@@ -608,7 +608,7 @@ fn records_that_make_no_sense_are_refused() {
     check(
         bundle.write_splits(&leak, None),
         "splits.parquet: split leakage detected: trials 't1' (fit) and 't2' (test) belong to one \
-         group, so they need the same role",
+         group, so they need the same part of the study",
     );
     let left_out = TrialSplitRow {
         excluded_reason: Some("broken".into()),

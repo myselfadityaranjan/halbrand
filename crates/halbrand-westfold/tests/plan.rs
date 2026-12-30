@@ -545,11 +545,11 @@ fn an_outsider_run_of_a_task_belongs_to_the_same_stage() {
     plan(&tables).unwrap();
     tables.splits.last_mut().unwrap().role = SplitRole::OutsiderTest;
     let error = plan(&tables).unwrap_err();
-    let expected = WestfoldError::SplitLeakage {
-        group_id: "t00".into(),
-        partitions: "development and test".into(),
+    let WestfoldError::SplitLeakage { trials, roles } = error else {
+        panic!("{error}");
     };
-    assert_eq!(error, expected);
+    assert_eq!(roles, [SplitRole::Fit, SplitRole::OutsiderTest]);
+    assert!(trials.iter().all(|t| t.starts_with("t00/")), "{trials:?}");
 }
 
 // --- Too little to train on --------------------------------------------------------------------

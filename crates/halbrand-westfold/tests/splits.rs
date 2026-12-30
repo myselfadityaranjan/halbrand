@@ -146,7 +146,7 @@ fn a_group_cannot_be_in_two_splits() {
     for (i, role) in [SplitRole::Fit, SplitRole::Test].into_iter().enumerate() {
         rows.push(TrialSplitRow {
             trial_id: format!("t{i}"),
-            group_id: "g".into(),
+            group_id: "private words".into(),
             role,
             excluded_reason: None,
         });
@@ -154,7 +154,9 @@ fn a_group_cannot_be_in_two_splits() {
     let error = verify_disjoint_splits(&rows).unwrap_err().to_string();
     assert_eq!(
         error,
-        "split leakage detected: related trials of group 'g' are in fit and test"
+        "split leakage detected: trials 't0' (fit) and 't1' (test) belong to one group, so they \
+         need the same part of the study; correct the splits if you made them yourself, or make a \
+         new study"
     );
     rows[1].excluded_reason = Some("left out".into());
     verify_disjoint_splits(&rows).unwrap();

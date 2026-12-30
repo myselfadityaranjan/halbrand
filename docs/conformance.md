@@ -7,7 +7,7 @@ Blueprint p. 40 lists 12 faults that a release must catch. `tests/test_conforman
 | # | Injected fault | What the study must do |
 | --- | --- | --- |
 | 01 | Runner shortcut | Refuse to train when agents share no runner, and list the missing slots. A forced run is labelled a negative control. |
-| 02 | Related splits | Refuse a split that puts copies of one task on both sides, even under different names, and name the task |
+| 02 | Related splits | Refuse a split that puts copies of one task on both sides, even under different names, and name two of the runs |
 | 03 | Future evidence | Ignore an event that happened before the cutoff but arrived after it |
 | 04 | False chronology | Refuse order-based views for `summary_only` sources, and still allow counts |
 | 05 | Colliding inputs | Reject runners that each pass on different tasks, and count a shared outsider once |

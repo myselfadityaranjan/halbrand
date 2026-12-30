@@ -1,5 +1,7 @@
 use thiserror::Error;
 
+use crate::splits::SplitRole;
+
 pub type WestfoldResult<T> = Result<T, WestfoldError>;
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -39,10 +41,16 @@ pub enum WestfoldError {
     #[error("trial {trial_id} has more than one row in the split table")]
     TwoSplits { trial_id: String },
 
-    #[error("split leakage detected: related trials of group '{group_id}' are in {partitions}")]
+    /// The group is left out, because its name can be any text.
+    #[error(
+        "split leakage detected: trials '{}' ({}) and '{}' ({}) belong to one group, so they need \
+         the same part of the study; correct the splits if you made them yourself, or make a new \
+         study",
+        .trials[0], .roles[0].as_str(), .trials[1], .roles[1].as_str()
+    )]
     SplitLeakage {
-        group_id: String,
-        partitions: String,
+        trials: [String; 2],
+        roles: [SplitRole; 2],
     },
 
     #[error(

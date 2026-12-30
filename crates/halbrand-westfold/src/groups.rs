@@ -78,39 +78,48 @@ fn stage(role: SplitRole) -> &'static str {
     }
 }
 
+/// A trial and its role, by the group that they belong to.
+type FirstOfGroup<'a> = BTreeMap<&'a str, (&'a str, SplitRole)>;
+
+/// Refuses a trial that `clashes` with the first one of its group.
+fn check_with_first<'a>(
+    first: &mut FirstOfGroup<'a>,
+    group: &'a str,
+    trial: (&'a str, SplitRole),
+    clashes: impl Fn(SplitRole, SplitRole) -> bool,
+) -> WestfoldResult<()> {
+    let first = *first.entry(group).or_insert(trial);
+    if clashes(first.1, trial.1) {
+        return Err(WestfoldError::SplitLeakage {
+            trials: [first, trial].map(|(id, _)| id.to_owned()),
+            roles: [first, trial].map(|(_, role)| role),
+        });
+    }
+    Ok(())
+}
+
 /// Catches related trials on both sides of a split, whatever the split table calls them.
 pub fn check_groups_are_not_split(
     trials: &[Trial],
     roles: &BTreeMap<&str, SplitRole>,
 ) -> WestfoldResult<()> {
-    let mut known: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    let mut stages: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let (mut known, mut all) = (BTreeMap::new(), BTreeMap::new());
     for trial in trials {
-        if let Some(role) = roles.get(trial.id) {
-            let group = trial.group.as_str();
-            stages.entry(group).or_default().insert(stage(*role));
-            if trial.known() {
-                known.entry(group).or_default().insert(role.as_str());
-            }
+        let Some(&role) = roles.get(trial.id) else {
+            continue;
+        };
+        let placed = (trial.id, role);
+        if trial.known() {
+            check_with_first(&mut known, &trial.group, placed, |a, b| a != b)?;
         }
-    }
-    for (group, stages) in stages {
-        let crossed = known.remove(group).filter(|k| k.len() > 1);
-        let crossed = crossed.unwrap_or(stages);
-        if crossed.len() > 1 {
-            return Err(WestfoldError::SplitLeakage {
-                group_id: group.to_owned(),
-                partitions: Vec::from_iter(crossed).join(" and "),
-            });
-        }
+        check_with_first(&mut all, &trial.group, placed, |a, b| stage(a) != stage(b))?;
     }
     Ok(())
 }
 
 /// Checks a split table on its own: one row per trial, and one role per group.
 pub fn verify_disjoint_splits(rows: &[TrialSplitRow]) -> WestfoldResult<()> {
-    let mut seen = BTreeSet::new();
-    let mut group_roles: BTreeMap<&str, BTreeSet<SplitRole>> = BTreeMap::new();
+    let (mut seen, mut first) = (BTreeSet::new(), BTreeMap::new());
     for row in rows {
         if !seen.insert(row.trial_id.as_str()) {
             return Err(WestfoldError::TwoSplits {
@@ -118,19 +127,11 @@ pub fn verify_disjoint_splits(rows: &[TrialSplitRow]) -> WestfoldResult<()> {
             });
         }
         if row.excluded_reason.is_none() {
-            group_roles
-                .entry(&row.group_id)
-                .or_default()
-                .insert(row.role);
+            let placed = (row.trial_id.as_str(), row.role);
+            check_with_first(&mut first, &row.group_id, placed, |a, b| a != b)?;
         }
     }
-    match group_roles.into_iter().find(|(_, roles)| roles.len() > 1) {
-        None => Ok(()),
-        Some((group, roles)) => Err(WestfoldError::SplitLeakage {
-            group_id: group.to_owned(),
-            partitions: Vec::from_iter(roles.into_iter().map(SplitRole::as_str)).join(" and "),
-        }),
-    }
+    Ok(())
 }
 
 #[cfg(test)]
