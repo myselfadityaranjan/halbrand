@@ -130,6 +130,16 @@ test("the installed package runs in Node.js", () => {
   assert.equal(stdout, `${packed.version} read=1,open=0,point=0,scroll=0,wait=0`);
 });
 
+test("a program that uses require() can load it too", () => {
+  const script = `
+    const { HalbrandBrowserEngine } = require("@halbrand/browser");
+    HalbrandBrowserEngine.load().then((engine) => process.stdout.write(engine.version()));
+  `;
+  const options = { cwd: project, encoding: "utf8" };
+  const { stdout } = spawnSync(process.execPath, ["--input-type=commonjs", "-e", script], options);
+  assert.equal(stdout, packed.version);
+});
+
 test("the types need neither browser nor Node.js types, and catch misspelled names", () => {
   const source = `
     import { BrowserSessionCollector, HalbrandBrowserEngine } from "@halbrand/browser";

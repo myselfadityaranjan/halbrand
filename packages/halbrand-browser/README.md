@@ -92,7 +92,7 @@ console.log(lost, table.feature_names, table.rows[0].values);
 - `60_000` means that only events count that arrived in the first minute of the trial.
 - `vocabulary` lists the actions to count: `click`, `key_press`, `pointer_move`, `scroll`, and your own. [What each view measures](https://myselfadityaranjan.github.io/halbrand/features/) explains every number and setting.
 
-You can also do this on the page, without a server. Then use `collector.snapshot()` instead of `sendBatches()`, and count times from when the page was opened. Use a worker for long recordings: 100,000 events take about a second, in which the page stands still, and 100 MB of memory.
+You can also do this on the page, without a server. Then use `collector.snapshot()` instead of `sendBatches()`, and count times from when the page was opened. Use a worker for long recordings: 100,000 events take about a second, in which the page stands still, and up to 160 MB of memory.
 
 ## If load() fails
 
