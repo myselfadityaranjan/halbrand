@@ -28,6 +28,8 @@ const SCROLL_FOLLOWS_WITHIN_MS = 500;
 /** How long a page may go on scrolling by itself after a finger was lifted. */
 const LONGEST_GLIDE_MS = 5000;
 
+export type UserInput = ReturnType<typeof followInput>;
+
 /**
  * Follows what the user does, to tell with what kind of device an event was made. Browsers say it for
  * pointers only. For keys and scrolling it is the most likely answer.
@@ -83,6 +85,7 @@ export function followInput(listen: Listen) {
     begin(pointer, event.composedPath());
   });
   listenToUser("keydown", (event) => {
+    if (!(event instanceof KeyboardEvent)) return;
     // Keys scroll what has the focus, or else what was clicked last.
     begin(madeWith(event), [...event.composedPath(), ...pressed]);
   });
@@ -92,6 +95,8 @@ export function followInput(listen: Listen) {
       goOn(event.buttons > 0);
     });
   }
+  // While something is dragged or a menu is open, the page does not get the release of the button.
+  for (const type of ["drop", "dragend", "contextmenu"]) listenToUser(type, () => goOn(false));
   // When a finger starts to scroll, its pointer is cancelled, but the finger is still there.
   for (const type of ["touchend", "touchcancel"]) {
     listenToUser<TouchEvent>(type, (event) => goOn(event.touches.length > 0));

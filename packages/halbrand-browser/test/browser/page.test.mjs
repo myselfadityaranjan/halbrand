@@ -133,6 +133,98 @@ test("a click on a label is one click for a script too, and in a web component",
   assert.deepEqual(await tab.recorded(), [script, script, script, script, mouse, script, script]);
 });
 
+test("a click of the user counts, whatever the page clicks at the same moment", async () => {
+  const tab = await open("page-clicks");
+  await tab.run(`{
+    const [button, label, field] = ["#button", "label", "#text"].map((name) => document.querySelector(name));
+    const clickLate = () => {
+      const end = performance.now() + 30;
+      while (performance.now() < end);
+      field.click();
+    };
+    for (const type of ["pointerup", "keydown"]) button.addEventListener(type, clickLate);
+    label.addEventListener("click", ({ target }) => target === label && field.click());
+  }`);
+  let count = 0;
+  /** With what the clicks since the last call were made. */
+  const clicks = async () => {
+    const all = (await tab.recorded()).filter(([kind]) => kind === "click").map(([, mode]) => mode);
+    return all.slice(count, (count = all.length));
+  };
+  await tab.click(10, 10);
+  assert.deepEqual(await clicks(), ["programmatic", "mouse_keyboard"]);
+  await tab.press("Enter", 13, "\r");
+  assert.deepEqual(await clicks(), ["programmatic", "mouse_keyboard"]);
+  // Here the page's click comes between the one on the label and its echo.
+  await tab.click(100, 60);
+  assert.deepEqual(await clicks(), ["mouse_keyboard", "programmatic"]);
+  await tab.run("document.querySelector('label').click()");
+  assert.deepEqual(await clicks(), ["programmatic", "programmatic"]);
+  assert.equal(await tab.run("document.querySelector('[type=checkbox]').checked"), false);
+  await tab.touchScreen();
+  await tab.touch("touchStart", [10, 10]);
+  await tab.touch("touchEnd");
+  await tab.until("collector.snapshot().at(-1).input_mode === 'touch'");
+  assert.deepEqual(await clicks(), ["programmatic", "touch"]);
+});
+
+test("a form that the browser fills in was not typed", async () => {
+  const tab = await open("autofill");
+  await tab.run(`{
+    const field = (name) => '<input autocomplete="' + name + '">';
+    document.getElementById("drawing").innerHTML = "<form>" + field("name") + field("postal-code") + "</form>";
+    window.fields = [...document.querySelectorAll("form input")];
+    window.filled = [];
+    document.addEventListener("keydown", (event) => filled.push(event.isTrusted), true);
+  }`);
+  await tab.click(310, 10);
+  await tab.press("a", 65, "a");
+  await tab.run("fields[0].value = ''; filled.length = 0;");
+  await tab.pause(600);
+  const { result } = await tab.send("Runtime.evaluate", { expression: "fields[0]" });
+  const { node } = await tab.send("DOM.describeNode", { objectId: result.objectId });
+  const address = [["NAME_FULL", "Test Person"], ["ADDRESS_HOME_ZIP", "12345"]];
+  await tab.send("Autofill.enable");
+  await tab.send("Autofill.trigger", {
+    fieldId: node.backendNodeId,
+    address: { fields: address.map(([name, value]) => ({ name, value })) },
+  });
+  await tab.until("fields[1].value");
+  assert.deepEqual(await tab.run("fields.map((field) => field.value)"), ["Test Person", "12345"]);
+  // Chrome sends an event for each field, as if a key had been pressed.
+  assert.deepEqual(await tab.run("filled"), [true, true]);
+  // Nor is it an input after which the page scrolls.
+  await tab.run("scrollTo(0, 30)");
+  await tab.until("collector.recordedEvents > 2");
+  assert.deepEqual(await tab.recorded(), [
+    ["click", "mouse_keyboard"],
+    ["key_press", "mouse_keyboard"],
+    ["scroll", "programmatic", 30],
+  ]);
+});
+
+test("the time is that of the event, not of the moment when a busy page gets to it", async () => {
+  const slow = `window.seen = [];
+    for (const type of ["click", "keydown", "pointermove", "scroll"]) {
+      addEventListener(type, (event) => {
+        seen.push(Math.round(event.timeStamp));
+        const end = performance.now() + 30;
+        while (performance.now() < end);
+      }, true);
+    }`;
+  const tab = await open("busy", `${slow}\n${RECORD}`);
+  await tab.mouse("mouseMoved", 5, 10);
+  await tab.mouse("mouseMoved", 10, 10);
+  await tab.click(10, 10);
+  await tab.press("a", 65, "a");
+  await tab.run("document.getElementById('box').scrollTop = 10");
+  await tab.until("collector.recordedEvents === 4");
+  const events = await tab.run("collector.snapshot()");
+  assert.deepEqual(events.map((e) => e.event_kind), ["pointer_move", "click", "key_press", "scroll"]);
+  const [, ...seen] = await tab.run("seen");
+  assert.deepEqual(events.map((e) => e.occurred_ms), seen);
+});
+
 test("a key that is held down is one key press", async () => {
   const tab = await open("repeat");
   const key = { key: "a", code: "KeyA", windowsVirtualKeyCode: 65, text: "a" };
@@ -193,6 +285,75 @@ test("what was scrolled before recording started does not count", async () => {
   assert.deepEqual((await tab.recorded()).at(-1), ["scroll", "programmatic", 30]);
 });
 
+test("a part that the page takes out and puts back is at its top again", async () => {
+  const tab = await open("moved");
+  let top = 0;
+  const wheel = async (x) => {
+    const count = await tab.run("collector.recordedEvents");
+    await tab.wheel(x, 300, 100);
+    await tab.until(`collector.recordedEvents > ${count}`);
+    await tab.until(`performance.now() - collector.snapshot().at(-1).occurred_ms > 100`);
+  };
+  await tab.run(`{
+    window.box = document.getElementById("box");
+    window.host = document.getElementById("host");
+    host.attachShadow({ mode: "open" }).innerHTML =
+      '<section><div style="height: 200px; overflow: auto"><p style="height: 3000px"></p></div></section>';
+    window.section = host.shadowRoot.firstChild;
+    window.inner = section.firstChild;
+  }`);
+  await tab.mouse("mouseMoved", 400, 300);
+  const steps = [
+    [100, "box", "document.body.append(box)"],
+    [100, "box", "document.body.prepend(box)"],
+    [400, "inner", "document.body.append(host)"],
+    [400, "inner", "section.append(inner)"],
+    [400, "inner", "host.shadowRoot.append(section)"],
+  ];
+  for (const [x, name, move] of steps) {
+    await wheel(x);
+    assert.equal(await tab.run(`${name}.scrollTop`), 100);
+    await tab.run(move);
+    assert.equal(await tab.run(`${name}.scrollTop`), 0);
+  }
+  // Something else is removed, and this moves a part that keeps its place.
+  await wheel(100);
+  await tab.run("document.getElementById('button').remove(); document.body.moveBefore(box, null)");
+  await wheel(100);
+  assert.equal(await tab.run("box.scrollTop"), 200);
+  await wheel(400);
+  const scrolls = (await tab.recorded()).filter(([kind]) => kind === "scroll");
+  assert.deepEqual(scrolls, Array(8).fill(["scroll", "mouse_keyboard", 100]));
+});
+
+test("a part that scrolls while the page removes something else is recorded", async () => {
+  const tab = await open("removes");
+  await tab.run(`{
+    const box = document.getElementById("box");
+    box.scrollTop = 100;
+    setTimeout(() => {
+      box.scrollTop = 150;
+      document.getElementById("button").remove();
+    }, 200);
+  }`);
+  await tab.until("collector.recordedEvents === 2");
+  const script = "programmatic";
+  assert.deepEqual(await tab.recorded(), [["scroll", script, 100], ["scroll", script, 50]]);
+});
+
+test("a part that the page throws away is not kept in memory", async () => {
+  const tab = await open("thrown-away");
+  await tab.run(`{
+    const box = document.getElementById("box");
+    box.scrollTop = 100;
+    window.gone = new WeakRef(box);
+  }`);
+  await tab.until("collector.recordedEvents === 1");
+  await tab.run("gone.deref().remove()");
+  await tab.send("HeapProfiler.collectGarbage");
+  assert.equal(await tab.run("gone.deref() === undefined"), true);
+});
+
 test("a page that scrolls while it loads is recorded", async () => {
   const scroll = `addEventListener("load", () => (document.getElementById("box").scrollTop = 30), true);`;
   const tab = await open("load-scroll", `${scroll}\n${RECORD}`);
@@ -212,7 +373,8 @@ test("what a script does is not taken for a person", async () => {
     button.dispatchEvent(new KeyboardEvent("keydown", { key: "a", isComposing: true, bubbles: true }));
     const move = { pointerId: 9, pointerType: "mouse", bubbles: true };
     button.dispatchEvent(new PointerEvent("pointermove", { ...move, clientX: 1 }));
-    button.dispatchEvent(new PointerEvent("pointermove", { ...move, clientX: 5 }));
+    button.dispatchEvent(new PointerEvent("pointerout", move));
+    document.dispatchEvent(new PointerEvent("pointermove", { ...move, clientX: 5 }));
     button.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 8, pointerType: "touch", bubbles: true }));
   }`);
   await tab.press("b", 66, "b");
@@ -284,6 +446,31 @@ test("scrolling goes on after a finger is lifted, and is still a touch", async (
   assert.ok(last > 500, String(last));
   const events = (await tab.recorded()).filter(([kind]) => kind === "scroll");
   assertScrolls(events, "touch", await tab.run("document.getElementById('box').scrollTop"));
+});
+
+test("a page glides for at most five seconds after a finger was lifted", async () => {
+  const tab = await open("long-fling");
+  await tab.touchScreen();
+  await tab.run(`{
+    let ahead = 0;
+    const { now } = performance;
+    performance.now = () => now.call(performance) + ahead;
+    addEventListener("touchend", () => (window.scrolls = 0));
+    addEventListener("scroll", () => {
+      scrolls += 1;
+      // As if it had glided for four seconds, and then for five.
+      if (scrolls === 2) ahead = 4000;
+      if (scrolls === 4) ahead = 5000;
+    }, true);
+    addEventListener("scrollend", () => (window.stopped = true), true);
+  }`);
+  const fling = { x: 100, y: 380, yDistance: -150, speed: 6000, gestureSourceType: "touch" };
+  await tab.send("Input.synthesizeScrollGesture", { ...fling, preventFling: false });
+  await tab.until("window.stopped");
+  const events = (await tab.recorded()).filter(([kind]) => kind === "scroll").slice(-(await tab.run("scrolls")));
+  const modes = events.map(([, mode]) => mode);
+  assert.ok(modes.length > 5, String(modes));
+  assert.deepEqual(modes, modes.map((_, i) => (i < 4 ? "touch" : "programmatic")));
 });
 
 test("a script that scrolls for long is taken for the user for half a second only", async () => {
@@ -364,6 +551,56 @@ test("a finger or a button that rests before it scrolls is still there", async (
   await isOver(mouse, "mouse_keyboard", await mouse.run("document.getElementById('box').scrollTop"));
 });
 
+test("a touch that the system takes away is over", async () => {
+  const tab = await open("cancelled");
+  await tab.touchScreen();
+  await tab.touch("touchStart", [100, 380]);
+  await tab.touch("touchMove", [100, 340]);
+  await tab.touch("touchMove", [100, 300]);
+  await tab.until("document.getElementById('box').scrollTop > 0");
+  await tab.touch("touchCancel");
+  await isOver(tab, "touch", await tab.run("document.getElementById('box').scrollTop"));
+});
+
+const TAKE_IT = 'addEventListener("dragover", (event) => event.preventDefault());';
+for (const [what, page] of [
+  ["dragged and dropped", TAKE_IT],
+  ["dragged and dropped, and removed by the page,", `${TAKE_IT} addEventListener("drop", () => dragged.remove());`],
+  ["dragged to where nothing takes it", ""],
+]) {
+  test(`something that was ${what} is no longer held`, async () => {
+    const tab = await open("drag");
+    await tab.run(`{
+      const thing = document.createElement("p");
+      Object.assign(thing, { textContent: "Thing", draggable: true });
+      document.querySelector("#box > div").append(thing);
+      thing.addEventListener("dragstart", () => (window.dragged = thing));
+      for (const type of ["drop", "dragend"]) addEventListener(type, () => (window.dropped = true));
+      ${page}
+    }`);
+    await tab.mouse("mousePressed", 20, 225);
+    for (const x of [40, 80, 120]) {
+      await tab.mouse("mouseMoved", x, 300, { button: "left", buttons: 1 });
+    }
+    await tab.until("window.dragged");
+    await tab.mouse("mouseReleased", 120, 300);
+    await tab.until("window.dropped");
+    await tab.pause(600);
+    await tab.run("document.getElementById('box').scrollTop = 10");
+    await tab.until("collector.snapshot().at(-1)?.event_kind === 'scroll'");
+    assert.deepEqual((await tab.recorded()).at(-1), ["scroll", "programmatic", 10]);
+  });
+}
+
+test("a button that opened a menu is no longer held, although its release never comes", async () => {
+  const tab = await open("menu");
+  await tab.mouse("mousePressed", 100, 300, { button: "right" });
+  await tab.pause(600);
+  await tab.run("document.getElementById('box').scrollTop = 10");
+  await tab.until("collector.recordedEvents === 1");
+  assert.deepEqual(await tab.recorded(), [["scroll", "programmatic", 10]]);
+});
+
 test("the half second after an input begins when the button is released", async () => {
   const tab = await open("long-press");
   await tab.run(`addEventListener("pointerup", () => (document.getElementById("box").scrollTop = 10))`);
@@ -385,16 +622,17 @@ test("scrolling sideways is not recorded", async () => {
   assert.deepEqual(await tab.recorded(), [["scroll", "mouse_keyboard", 50]]);
 });
 
-test("scrolling is recorded in web components, also in nested and in later ones", async () => {
-  const inside = `(host, name) => {
+/** A web component whose content is scrolled down by 300. */
+const COMPONENT = `const component = (host, name) => {
     const root = host.attachShadow({ mode: "open" });
     root.innerHTML = '<div style="height: 200px; overflow: auto"><p style="height: 3000px"></p></div>';
     window[name] = root.firstChild;
     return root;
-  }`;
-  const component = `const component = ${inside};
-    const outer = component(document.getElementById("host"), "outer");
-    outer.firstChild.scrollTop = 300;`;
+  };
+  const root = component(document.getElementById("host"), "outer");
+  outer.scrollTop = 300;`;
+
+test("scrolling is recorded in web components, also in nested and in later ones", async () => {
   const wheel = async (tab, name, top, deltaY) => {
     const count = await tab.run("collector.recordedEvents");
     await tab.wheel(400, 300, deltaY);
@@ -403,9 +641,9 @@ test("scrolling is recorded in web components, also in nested and in later ones"
   };
   const user = (value) => ["scroll", "mouse_keyboard", value];
 
-  const before = await open("component-before", `${component}
+  const before = await open("component-before", `${COMPONENT}
     const nested = document.createElement("div");
-    outer.append(nested);
+    root.append(nested);
     component(nested, "inner");
     await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
     ${RECORD}`);
@@ -415,7 +653,7 @@ test("scrolling is recorded in web components, also in nested and in later ones"
   assert.deepEqual(await before.recorded(), [user(200), ["scroll", "programmatic", 70]]);
 
   // A page usually defines its components after it has started to record.
-  const loading = await open("component-loading", `${RECORD}\n${component}`);
+  const loading = await open("component-loading", `${RECORD}\n${COMPONENT}`);
   await loading.until("document.readyState === 'complete'");
   await loading.pause(50);
   await loading.run("outer.scrollTop = 310");
@@ -423,12 +661,45 @@ test("scrolling is recorded in web components, also in nested and in later ones"
   assert.deepEqual(await loading.recorded(), [["scroll", "programmatic", 10]]);
 
   const later = await open("component-later");
-  await later.run(`{ ${component} }`);
+  await later.run(`{ ${COMPONENT} }`);
   await later.pause(50);
   await later.mouse("mouseMoved", 400, 300);
   await wheel(later, "outer", 500, 200);
   await wheel(later, "outer", 400, -100);
   assert.deepEqual(await later.recorded(), [user(200), user(-100)]);
+});
+
+test("a later web component is also found by a key press, a touch or a turn of the wheel", async () => {
+  const byKey = await open("component-key");
+  await byKey.run(`{ ${COMPONENT} outer.tabIndex = 0; outer.focus(); }`);
+  await byKey.pause(50);
+  await byKey.press("ArrowDown", 40);
+  await byKey.until("outer.scrollTop === 340");
+  await byKey.until("performance.now() - collector.snapshot().at(-1).occurred_ms > 100");
+  assertScrolls((await byKey.recorded()).slice(1), "mouse_keyboard", 40);
+
+  const byTouch = await open("component-touch");
+  await byTouch.touchScreen();
+  await byTouch.run(`{ ${COMPONENT} }`);
+  await byTouch.pause(50);
+  await byTouch.touch("touchStart", [400, 300]);
+  await byTouch.touch("touchEnd");
+  await byTouch.until("collector.recordedEvents === 1");
+  await byTouch.run("outer.scrollTop = 310");
+  await byTouch.until("collector.recordedEvents === 2");
+  assert.deepEqual(await byTouch.recorded(), [["click", "touch"], ["scroll", "touch", 10]]);
+
+  // It appears under a mouse that rests. The first turn can be over before it is found.
+  const byWheel = await open("component-wheel");
+  await byWheel.mouse("mouseMoved", 400, 300);
+  await byWheel.run(`{ ${COMPONENT} }`);
+  await byWheel.pause(50);
+  for (const top of [400, 500]) {
+    await byWheel.wheel(400, 300, 100);
+    await byWheel.until(`outer.scrollTop === ${top}`);
+    await byWheel.pause(100);
+  }
+  assert.deepEqual((await byWheel.recorded()).at(-1), ["scroll", "mouse_keyboard", 100]);
 });
 
 test("two fingers are two movements, and a finger that comes back is a new one", async () => {
@@ -460,32 +731,85 @@ test("the way of the mouse outside the page is no movement", async () => {
   assert.deepEqual(await tab.recorded(), [["pointer_move", mouse, [-5, 0]], ["pointer_move", mouse, [0, 10]]]);
 });
 
+const HERE = "127.0.0.1";
+const IN_COMPONENT = 'document.body.appendChild(document.createElement("div")).attachShadow({ mode: "open" })';
+for (const [what, tag, host, root = "document.body"] of [
+  ["a frame of the same site", "iframe", HERE],
+  ["a frame of another site", "iframe", "localhost"],
+  ["a frame in a web component", "iframe", HERE, IN_COMPONENT],
+  ["a page in an object", "object", HERE],
+  ["an embedded page", "embed", HERE],
+]) {
+  test(`the way of the mouse through ${what} is no movement`, async () => {
+    const inside = "addEventListener('pointermove', () => parent.postMessage('moved', '*'));";
+    const address = new URL(site.page("inside", inside));
+    address.hostname = host;
+    const tab = await open("around");
+    /** Moves the mouse as a hand does. Commands to the debugger skip what the browser does between frames. */
+    const moveTo = (...points) => tab.run(`new Promise((done) => {
+      const actions = ${JSON.stringify(points)}.flatMap(([x, y]) =>
+        [{ name: "pointerMove", x, y }, { name: "pause", duration: 0.05 }]);
+      chrome.gpuBenchmarking.pointerActionSequence([{ source: "mouse", actions }], done);
+    })`);
+    await tab.run(`new Promise((done) => {
+      window.frame = document.createElement("${tag}");
+      frame.type = "text/html";
+      frame[frame instanceof HTMLObjectElement ? "data" : "src"] = ${JSON.stringify(address)};
+      frame.style = "position: absolute; left: 100px; top: 100px; width: 400px; height: 300px; border: 0";
+      frame.onload = () => done();
+      addEventListener("message", () => (window.movedInside = true));
+      ${root}.append(frame);
+    })`);
+    await moveTo([50, 150], [90, 150], [120, 150], [300, 350], [480, 390], [520, 390], [530, 395]);
+    await tab.until("window.movedInside");
+    // Then the page takes the frame away while the mouse is in it.
+    await moveTo([480, 390], [300, 200]);
+    await tab.run("frame.remove()");
+    await moveTo([450, 390], [450, 380]);
+    const user = (...way) => ["pointer_move", "mouse_keyboard", way];
+    assert.deepEqual(await tab.recorded(), [user(40, 0), user(10, 5), user(0, -10)]);
+  });
+}
+
 test("a key press comes from the keyboard, unless it was on the screen", async () => {
   const tab = await open("keys");
-  const [key, onScreen] = [["a", 65, "a"], ["Unidentified", 229, undefined, ""]];
+  let count = 0;
+  /** With what a key was pressed on a real keyboard, and on one on the screen. */
   const type = async () => {
-    await tab.press(...key);
-    await tab.press(...onScreen);
+    await tab.press("a", 65, "a");
+    await tab.press("Unidentified", 229, undefined, "");
+    const keys = (await tab.recorded()).filter(([kind]) => kind === "key_press");
+    return keys.map(([, mode]) => mode).slice(count, (count = keys.length));
   };
-  await type();
+  const tap = async (x, y) => {
+    const before = await tab.run("collector.recordedEvents");
+    await tab.touch("touchStart", [x, y]);
+    await tab.touch("touchEnd");
+    await tab.until(`collector.recordedEvents > ${before}`);
+  };
+  const mouse = "mouse_keyboard";
+  assert.deepEqual(await type(), [mouse, mouse]);
   await tab.click(50, 120, { pointerType: "pen" });
-  await type();
+  assert.deepEqual(await type(), [mouse, "unknown"]);
   await tab.touchScreen();
-  await tab.touch("touchStart", [50, 120]);
-  await tab.touch("touchEnd");
-  await tab.until("collector.recordedEvents === 6");
-  await type();
-  const modes = (await tab.recorded()).map(([kind, mode]) => `${kind} ${mode}`);
-  assert.deepEqual(modes, [
-    "key_press mouse_keyboard",
-    "key_press mouse_keyboard",
-    "click pen",
-    "key_press mouse_keyboard",
-    "key_press unknown",
-    "click touch",
-    "key_press mouse_keyboard",
-    "key_press touch",
+  await tap(50, 120);
+  assert.deepEqual(await type(), [mouse, "touch"]);
+  // Moving the mouse is enough to be back at it.
+  await tab.mouse("mouseMoved", 60, 120);
+  assert.deepEqual(await type(), [mouse, mouse]);
+  // A click by a key is made with what the key was pressed with.
+  await tap(50, 120);
+  await tab.run("document.getElementById('button').focus()");
+  await tab.press("Enter", 13, "\r", "");
+  await tab.press("Enter", 13, "\r");
+  assert.deepEqual((await tab.recorded()).slice(-4), [
+    ["key_press", "touch"], ["click", "touch"], ["key_press", mouse], ["click", mouse],
   ]);
+  // Chrome leaves the place of such a key empty, but the standard has a word for it too.
+  await tap(50, 120);
+  await tab.run(`{ Object.defineProperty(KeyboardEvent.prototype, "code", { value: "Unidentified" }); undefined; }`);
+  await tab.press("a", 65, "a");
+  assert.deepEqual((await tab.recorded()).at(-1), ["key_press", "touch"]);
 });
 
 test("every key that goes to an input method is marked", async () => {
@@ -510,7 +834,11 @@ test("a kind of pointer that is not known is not guessed", async () => {
 });
 
 test("recording never holds up the page, and leaves nothing behind", async () => {
-  const tab = await open("listeners");
+  const observers = `window.observing = 0;
+    const { observe, disconnect } = MutationObserver.prototype;
+    MutationObserver.prototype.observe = function (...of) { observing += 1; observe.apply(this, of); };
+    MutationObserver.prototype.disconnect = function () { observing = 0; disconnect.call(this); };`;
+  const tab = await open("listeners", `${observers}\n${RECORD}`);
   await tab.run(`{
     const root = document.getElementById("host").attachShadow({ mode: "open" });
     root.innerHTML = '<p style="height: 200px"></p>';
@@ -528,8 +856,10 @@ test("recording never holds up the page, and leaves nothing behind", async () =>
   const [onWindow, onDocument, onComponent] = await listeners();
   assert.ok(onWindow.length > 10 && onWindow.every(Boolean));
   assert.deepEqual([onDocument, onComponent], [[], [true, true]]);
+  assert.equal(await tab.run("observing"), 2);
   await tab.run("stop()");
   assert.deepEqual(await listeners(), [[], [], []]);
+  assert.equal(await tab.run("observing"), 0);
 });
 
 test("a pen is a pen", async () => {

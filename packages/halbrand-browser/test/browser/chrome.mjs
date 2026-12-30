@@ -27,6 +27,8 @@ export async function startChrome() {
       "--no-default-browser-check",
       "--disable-background-networking",
       "--use-mock-keychain",
+      // Lets a page move the mouse as a hand does, also between the processes of its frames.
+      "--enable-gpu-benchmarking",
       "about:blank",
     ],
     { stdio: ["ignore", "ignore", "pipe"] }

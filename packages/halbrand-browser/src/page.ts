@@ -1,6 +1,7 @@
 import type { BrowserSessionCollector } from "./collector.js";
-import { followInput, type Listen } from "./input.js";
+import { followInput, type Listen, type UserInput } from "./input.js";
 import { checkSettings } from "./numbers.js";
+import { recordScrolling } from "./scroll.js";
 
 /** What `recordPage` records, by the names that the events get. */
 export const PAGE_EVENTS = ["click", "key_press", "pointer_move", "scroll"] as const;
@@ -12,10 +13,11 @@ export interface PageSettings {
   events?: readonly PageEvent[];
 }
 
-/** After a click on a label, the browser itself clicks the field that belongs to it. */
-const LABEL_FOLLOWS_WITHIN_MS = 10;
+const ECHO_FOLLOWS_WITHIN_MS = 10;
 /** The code of every key that goes to an input method, whichever key it is. */
 const TAKEN_BY_INPUT_METHOD = 229;
+/** What the mouse does in one of these is hidden from the page around it. */
+const FRAMES = "iframe, object, embed";
 
 let recording = false;
 
@@ -57,22 +59,16 @@ export function recordPage(
   const user = followInput(listen);
 
   if (events.includes("click")) {
-    let last = { at: -Infinity, input: user.lastInput(), field: undefined as unknown };
+    const isEcho = echoesOfLabels(user);
     listen("click", (event) => {
-      const { isTrusted, timeStamp } = event;
-      const path = event.composedPath();
-      const input = user.lastInput();
-      const isRepeated =
-        timeStamp - last.at < LABEL_FOLLOWS_WITHIN_MS &&
-        (isTrusted ? last.input === input : last.field === path[0]);
-      const field = path.find((node) => node instanceof HTMLLabelElement)?.control;
-      last = { at: timeStamp, input, field: field === path[0] ? undefined : field };
-      if (!isRepeated) collector.recordClick(timeStamp, user.madeWith(event));
+      if (!isEcho(event)) collector.recordClick(event.timeStamp, user.madeWith(event));
     });
   }
 
   if (events.includes("key_press")) {
-    listen<KeyboardEvent>("keydown", (event) => {
+    listen("keydown", (event) => {
+      // A browser that fills in a form sends events of another kind, and nobody pressed a key.
+      if (!(event instanceof KeyboardEvent)) return;
       // A key that is held down repeats without being pressed again.
       if (event.repeat) return;
       // The first key of a composition comes before `isComposing` is set.
@@ -92,50 +88,17 @@ export function recordPage(
       if (!before || (x === before.x && y === before.y)) return;
       collector.recordPointerDelta(x - before.x, y - before.y, event.timeStamp, user.madeWith(event));
     };
+    const forget = (event: PointerEvent) => event.isTrusted && places.delete(event.pointerId);
+    const isOnFrame = (event: Event) => (event.composedPath()[0] as Element).matches?.(FRAMES);
     listen("pointerdown", move);
-    listen("pointermove", move);
+    // The first movement in a frame can reach the page around it, but none after that.
+    listen<PointerEvent>("pointermove", (event) => !isOnFrame(event) && move(event));
+    listen<PointerEvent>("pointerover", (event) => isOnFrame(event) && forget(event));
     // A finger was lifted, or the mouse left the page. It can come back somewhere else.
-    listen<PointerEvent>("pointerout", (event) => {
-      if (event.isTrusted && !event.relatedTarget) places.delete(event.pointerId);
-    });
+    listen<PointerEvent>("pointerout", (event) => !event.relatedTarget && forget(event));
   }
 
-  if (events.includes("scroll")) {
-    const tops = new WeakMap<Element, number>();
-    const scrolled = ({ target, timeStamp }: Event) => {
-      const box = target === document ? document.scrollingElement : target;
-      if (!(target && box instanceof Element)) return;
-      const delta = box.scrollTop - (tops.get(box) ?? 0);
-      if (delta === 0) return;
-      tops.set(box, box.scrollTop);
-      collector.recordScroll(delta, timeStamp, user.scrolledWith(target));
-    };
-    const known = new WeakSet<Node>();
-    /** Scrolling in a web component is seen only from inside it. */
-    const explore = (root: Document | ShadowRoot) => {
-      const isNew = !known.has(root);
-      if (isNew) {
-        known.add(root);
-        const on = root === document ? window : root;
-        listen("scroll", scrolled, on);
-        listen("scrollend", ({ target }) => user.stopped(target), on);
-      }
-      for (const box of root.querySelectorAll("*")) {
-        if (isNew && box.scrollTop !== 0) tops.set(box, box.scrollTop);
-        if (box.shadowRoot) explore(box.shadowRoot);
-      }
-    };
-    explore(document);
-    listen("load", () => explore(document));
-    // Components that the page adds later are found when the user gets to them.
-    for (const type of ["pointermove", "pointerdown", "wheel", "keydown"]) {
-      listen(type, (event) => {
-        for (const node of event.composedPath()) {
-          if (node instanceof ShadowRoot && !known.has(node)) explore(node);
-        }
-      });
-    }
-  }
+  if (events.includes("scroll")) recordScrolling(collector, user, listen, listeners.signal);
 
   // The browser can keep a page while the user visits another one, and show it again.
   listen<PageTransitionEvent>("pageshow", (event) => {
@@ -150,5 +113,27 @@ export function recordPage(
     recording = false;
     // Whatever is recorded later does not follow directly on what was recorded here.
     collector.recordPrivacyBoundary();
+  };
+}
+
+/**
+ * After a click on a label, the browser itself clicks the field that belongs to it. The function that
+ * this returns says whether a click is only such an echo.
+ */
+function echoesOfLabels(user: UserInput): (click: Event) => boolean {
+  /** When the user made a click with this input, or when the label of this field was clicked. */
+  const clicked = new WeakMap<object, number>();
+  return (click) => {
+    const { isTrusted, timeStamp } = click;
+    const path = click.composedPath();
+    const field = path[0] as EventTarget;
+    // A closed web component hides the label. But one input of the user makes one click.
+    const cause = isTrusted ? user.lastInput() : field;
+    const isEcho = timeStamp - (clicked.get(cause) ?? -Infinity) < ECHO_FOLLOWS_WITHIN_MS;
+    clicked.delete(field);
+    if (isTrusted) clicked.set(cause, timeStamp);
+    const labelled = path.find((node) => node instanceof HTMLLabelElement)?.control;
+    if (labelled && labelled !== field) clicked.set(labelled, timeStamp);
+    return isEcho;
   };
 }

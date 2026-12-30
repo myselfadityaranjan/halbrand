@@ -66,6 +66,8 @@ test("the package holds the engine once, its licence and no tests", () => {
     "dist/numbers.js",
     "dist/page.d.ts",
     "dist/page.js",
+    "dist/scroll.d.ts",
+    "dist/scroll.js",
     "dist/send.d.ts",
     "dist/send.js",
     "dist/types.d.ts",

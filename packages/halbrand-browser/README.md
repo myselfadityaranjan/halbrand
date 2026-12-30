@@ -132,8 +132,11 @@ You can also do this on the page, without a server. Then use `collector.snapshot
 - Browsers let a closing page send 64 KiB, in all its requests together. That is about 200 events, and fewer if other scripts on the page send something at that moment. If more are waiting, for example after a time without a connection, the rest is lost. `lost` counts them. If nothing arrives after that moment, because the browser crashed or the connection was gone, `lost` cannot include the last events.
 - The collector keeps up to 100,000 events that were not sent. Later ones are lost, and `lost` counts them too. `maxEvents` changes the number.
 - Every page, frame and worker has a clock of its own. Give each its own collector, with the same trial name.
+- You cannot give a collector to a frame (`iframe`, `object` or `embed`) from another site. What the user does in it is missing, and `lost` does not count it.
+- The way of the mouse outside the page or through a frame is missing too. `pointer_v1` joins the parts before and after it. If the frame is in a web component with a closed shadow root, the way through it counts as one straight movement.
+- When the browser fills in a form by itself, nothing is recorded.
 - Scrolling sideways is not recorded, only up and down.
-- Scrolling inside a web component is not recorded if its shadow root is closed. If the page adds a component after it has loaded, scrolling in it is recorded once the user has moved the pointer over it, or has clicked or pressed a key in it.
+- Scrolling inside a web component is not recorded if its shadow root is closed. If the page adds a component after it has loaded, scrolling in it is recorded once the user has moved the pointer over it, or has clicked, pressed a key or turned the wheel in it. That first turn can be missing.
 - A program that controls the real mouse or keyboard looks like a person.
 - Browsers say how a click or a pointer movement was made, but not how a key press or a scroll was. These are the most likely answers:
   - A key press counts as `touch` if it came from a keyboard on the screen and the user touched the page last. After a pen it is then `unknown`. Every other key press of a user counts as `mouse_keyboard`.
