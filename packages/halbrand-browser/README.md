@@ -73,11 +73,12 @@ export function store(batch) {
   recorded.set(batch.stream_id, Math.max(before, batch.recorded_events));
   const receivedMs = Date.now() - trialStart;
   const deviceOffsetMs = receivedMs - batch.sent_ms;
-  let events = [];
+  let events;
   try {
     events = engine.toServerClock(batch.events, { deviceOffsetMs, receivedMs });
   } catch (error) {
     console.error(error); // it would be refused again, so the answer is still 204
+    return;
   }
   for (const event of events) {
     const name = `${event.stream_id} ${event.seq}`;
@@ -89,6 +90,7 @@ export function store(batch) {
 - An event can arrive twice, so keep only the first copy.
 - `toServerClock()` refuses a batch if, for example, an event is older than the trial. Answer 204 all the same. Otherwise the page sends the same events again and again, and no newer ones.
 - Anyone can send something to this address. `toServerClock()` also refuses what is not an event, but only you can check who sent it.
+- In TypeScript, the type of `batch` is `EventBatch`. This package exports it.
 
 [The same in Python](https://myselfadityaranjan.github.io/halbrand/data-contract/#from-device-time-to-server-time) works too.
 

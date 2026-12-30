@@ -7,6 +7,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
+import { examples } from "./readme.mjs";
+
 const root = fileURLToPath(new URL("..", import.meta.url));
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "halbrand-browser-"));
 after(() => fs.rmSync(work, { recursive: true }));
@@ -209,6 +211,24 @@ test("the types fit what browsers have, with the strictest settings", () => {
     verbatimModuleSyntax: true,
   };
   assert.deepEqual(typeErrors(source, { lib: dom, ...bundler }), []);
+});
+
+test("the examples of the README compile in a strict TypeScript project", () => {
+  const [record, stop, own] = examples("1. Record a page and send it");
+  const [receive] = examples("2. Receive it on the server");
+  const [extract] = examples("3. Extract features");
+  const [bundler] = examples("If load() fails");
+  const typed = receive.replace("store(batch)", "store(batch: EventBatch)");
+  assert.notEqual(typed, receive);
+  const lib = ["lib.es2022.d.ts", "lib.dom.d.ts"];
+  for (const example of [
+    record + stop,
+    `import { BrowserSessionCollector } from "@halbrand/browser";\n${own}`,
+    `import type { EventBatch } from "@halbrand/browser";\n${typed}${extract}`,
+    `import { HalbrandBrowserEngine } from "@halbrand/browser";\n${bundler}`,
+  ]) {
+    assert.deepEqual(typeErrors(example, { lib, noUncheckedIndexedAccess: false }), [], example);
+  }
 });
 
 test("the types describe what the engine returns, field by field", async () => {
