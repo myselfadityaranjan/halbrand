@@ -143,12 +143,9 @@ impl<'a> FitTrials<'a> {
         })
     }
 
-    pub fn len(&self) -> usize {
+    /// How many there are, which is never none.
+    pub fn count(&self) -> usize {
         self.labels.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.labels.is_empty()
     }
 }
 

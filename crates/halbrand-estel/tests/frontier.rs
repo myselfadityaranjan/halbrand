@@ -198,6 +198,21 @@ proptest! {
         check_witnesses(&small, &report, errors);
     }
 
+    #[test]
+    fn a_table_with_forty_copies_of_each_row_costs_the_same(
+        small in small(10, 24, 3, 40), errors in 0usize..6
+    ) {
+        let mut copied = small.clone();
+        for (rows, _) in &mut copied.groups {
+            *rows = rows.repeat(40);
+        }
+        let [once, often] = [(small, errors), (copied, 40 * errors)].map(|(small, errors)| {
+            let config = search_only(errors);
+            compute_frontier(&small.table(), &config, Limits::default()).unwrap()
+        });
+        prop_assert_eq!(minima(&once), minima(&often));
+    }
+
     /// With hardly any outsiders, a rule can cost just as much as it may.
     #[test]
     fn mistakes_and_labels_are_limits_too(

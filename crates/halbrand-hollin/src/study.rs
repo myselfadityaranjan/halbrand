@@ -298,8 +298,8 @@ pub fn fit_models_until(
             FittedModel {
                 artifact: format!("model/{name}.json"),
                 sha256: None,
-                fit_trials: fit.len(),
-                fit_trials_unusable: assigned - fit.len(),
+                fit_trials: fit.count(),
+                fit_trials_unusable: assigned - fit.count(),
                 calibration_trials: calibration.len(),
                 gate: model.gate(),
             },
