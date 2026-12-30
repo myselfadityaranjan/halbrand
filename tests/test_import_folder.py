@@ -94,6 +94,44 @@ def test_unreadable_traces_fail_and_other_files_are_ignored(folder: Path, tmp_pa
     }
 
 
+@pytest.mark.parametrize(
+    ("trace", "reason"),
+    [
+        ([{"role": "assistant", "tool_calls": [{"id": "1"}]}], "unexpected structure"),
+        ({"messages": ["hello"]}, "unexpected structure"),
+        # A newer mini-swe-agent calls tools instead of writing a bash block.
+        ({"messages": [{"role": "assistant", "content": "", "tool_calls": [{}]}]}, "no action"),
+        ([{"role": "user", "content": "hi"}], "no action"),
+    ],
+)
+def test_traces_from_other_versions_are_reported_not_counted_as_idle(
+    folder: Path, tmp_path: Path, trace: Any, reason: str
+) -> None:
+    write(folder, "openhands/alpha/t1.json", trace)
+    report = import_traces(folder, tmp_path / "s.hb")
+    [found] = report["unreadable"]
+    assert found.startswith("openhands/alpha") and reason in found
+    rows = hb.Study(tmp_path / "s.hb").bundle.read_assignments()
+    [row] = [a for a in rows if a["trial_id"] == "t1/openhands/alpha"]
+    assert (row["terminal_status"], row["reason"]) == ("failed", "unreadable_trace")
+
+
+def test_an_agent_that_got_nothing_done_still_completed_its_run(
+    folder: Path, tmp_path: Path
+) -> None:
+    """Real Kimi K2 runs: the harness refused replies with two commands, then the agent gave up."""
+    refused = "```bash\nls\n```\n```bash\ncat a.py\n```"
+    gave_up = "```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\n```"
+    replies = [{"role": "assistant", "content": text} for text in (refused, gave_up)]
+    write(folder, "mini/alpha/t1.json", {"messages": replies})
+    finish = {"id": "1", "function": {"name": "finish", "arguments": "{}"}}
+    write(folder, "openhands/alpha/t1.json", [{"role": "assistant", "tool_calls": [finish]}])
+    assert import_traces(folder, tmp_path / "s.hb")["unreadable"] == {}
+    rows = hb.Study(tmp_path / "s.hb").bundle.read_assignments()
+    found = {a["trial_id"]: a["terminal_status"] for a in rows}
+    assert found["t1/mini/alpha"] == found["t1/openhands/alpha"] == "completed"
+
+
 def test_a_harness_an_agent_never_used_is_not_a_failure(folder: Path, tmp_path: Path) -> None:
     for path in (folder / "mini/beta").iterdir():
         path.unlink()

@@ -21,11 +21,14 @@ class Actions:
     """What an agent did, as (step number, name) pairs counted from 1.
 
     `tools` uses the harness's own tool names. `shared` uses `SHARED_ACTIONS`, and leaves out steps
-    that touch neither the code nor the machine, so its step numbers can skip.
+    that touch neither the code nor the machine, so its step numbers can skip. `requests` counts
+    everything the agent asked for in the harness's format, including what the harness refused. If
+    it is zero, the trace is probably in another format.
     """
 
     tools: list[tuple[int, str]] = field(default_factory=list)
     shared: list[tuple[int, str]] = field(default_factory=list)
+    requests: int = 0
 
     def _add(self, tool: str, action: str | None) -> None:
         step = len(self.tools) + 1
@@ -41,6 +44,7 @@ def openhands(trace: Any) -> Actions:
     actions = Actions()
     for entry in trace:
         for call in _openhands_calls(entry):
+            actions.requests += 1
             name = call["function"]["name"]
             if name != "finish":
                 actions._add(name, _openhands_action(name, _arguments(call)))
@@ -61,6 +65,7 @@ def mini_swe_agent(trace: Any) -> Actions:
         if message.get("role") != "assistant":
             continue
         blocks = _BASH_BLOCK.findall(_text(message))
+        actions.requests += len(blocks)
         # The harness runs a reply only if it holds exactly one command.
         if len(blocks) == 1 and not any(marker in blocks[0] for marker in _SUBMIT):
             actions._add("bash", shell_action(blocks[0]))
