@@ -1294,8 +1294,9 @@ The version of Y is not recorded.
             text.contains("  Agents  Harness  Groups          5 steps\n"),
             "{text}"
         );
-        assert!(text
-            .contains("  -> Collect more groups of related tasks. About 790 should settle it, of which a"));
+        assert!(text.contains(
+            "  -> Collect more groups of related tasks. About 790 should settle it, of which a"
+        ));
         assert!(text.contains(
             "\nThe 500 tasks belong to 100 groups of related tasks. Each group counts once.\n"
         ));
