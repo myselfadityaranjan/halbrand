@@ -5,60 +5,53 @@ use std::fmt::Write as _;
 
 use crate::error::{WestfoldError, WestfoldResult};
 use crate::splits::{SplitRole, TrialSplitRow};
-use crate::tables::{recorded, Context, ContextFields, Trial};
+use crate::tables::{recorded, Context, Trial};
 
-/// Names the group of each (trial, block): its task lineage, or the values of the `group_by`
-/// fields.
+const LINEAGE: &str = "task_lineage";
+
+/// Names the group of each (trial, block): the values of the `group_by` fields, or its task
+/// lineage if there are none.
 ///
-/// A trial without a recorded lineage has the one of its block. If the block has none either, the
-/// block stands for the task.
+/// A trial that does not record a value has the one of its block. If no trial of the block records
+/// a lineage, the block stands for the task.
 pub fn name_groups(
     trials: &[(&str, &str)],
     context: &Context,
     group_by: &[String],
 ) -> WestfoldResult<Vec<String>> {
-    if !group_by.is_empty() {
-        let named = trials.iter();
-        return named
-            .map(|(trial, _)| group_by_fields(trial, context.get(*trial), group_by))
-            .collect();
+    let fields = match group_by {
+        [] => vec![LINEAGE],
+        fields => fields.iter().map(String::as_str).collect(),
+    };
+    let own = |trial: &str, field| recorded(context.get(trial)?, field);
+    let mut of_block: BTreeMap<(&str, &str), BTreeSet<&str>> = BTreeMap::new();
+    for (trial, block) in trials {
+        for field in &fields {
+            let values = of_block.entry((block, field)).or_default();
+            values.extend(own(trial, field));
+        }
     }
-    let lineage = |trial: &str| context.get(trial)?.get("task_lineage")?.as_deref();
-    let recorded: BTreeSet<(&str, &str)> = trials
-        .iter()
-        .filter_map(|(trial, block)| Some((*block, lineage(trial)?)))
-        .collect();
-    let of_block: BTreeMap<&str, &str> = recorded.into_iter().collect();
     let name = |(trial, block): &(&str, &str)| {
-        let known = lineage(trial).or_else(|| of_block.get(block).copied());
-        Ok(known.unwrap_or(block).to_owned())
+        let mut values = Vec::with_capacity(fields.len());
+        for field in &fields {
+            let others = &of_block[&(*block, *field)];
+            let value = own(trial, field).or_else(|| match *field {
+                LINEAGE => Some(others.last().copied().unwrap_or(block)),
+                _ => others.first().copied().filter(|_| others.len() == 1),
+            });
+            values.push(value.ok_or_else(|| WestfoldError::GroupNotRecorded {
+                field: (*field).to_owned(),
+                trial_id: (*trial).to_owned(),
+                block_id: (*block).to_owned(),
+            })?);
+        }
+        Ok(match values[..] {
+            [one] => one.to_owned(),
+            // A plain separator could also occur inside a value and merge two groups.
+            _ => json_list(&values),
+        })
     };
     trials.iter().map(name).collect()
-}
-
-fn group_by_fields(
-    trial_id: &str,
-    context: Option<&ContextFields>,
-    group_by: &[String],
-) -> WestfoldResult<String> {
-    let value = |field: &'_ String| context.and_then(|c| recorded(c, field));
-    let missing: Vec<&str> = group_by
-        .iter()
-        .filter(|field| value(field).is_none())
-        .map(String::as_str)
-        .collect();
-    if !missing.is_empty() {
-        return Err(WestfoldError::GroupNotRecorded {
-            fields: missing.join(", "),
-            trial_id: trial_id.to_owned(),
-        });
-    }
-    let values: Vec<&str> = group_by.iter().filter_map(value).collect();
-    Ok(match values[..] {
-        [one] => one.to_owned(),
-        // A plain separator could also occur inside a value and merge two groups.
-        _ => json_list(&values),
-    })
 }
 
 /// A list of texts exactly as Python's `json.dumps` writes it, because stored splits hold such

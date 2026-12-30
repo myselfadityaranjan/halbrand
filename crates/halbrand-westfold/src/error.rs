@@ -37,9 +37,14 @@ pub enum WestfoldError {
     OutsiderIsCandidate { trial_id: String, label: String },
 
     #[error(
-        "group_by uses {fields}, but trial {trial_id} has no such value in its context record"
+        "group_by uses {field}, but trial {trial_id} does not record it, and the other runs of \
+         task {block_id} record no value or several; record it for this trial, then plan again"
     )]
-    GroupNotRecorded { fields: String, trial_id: String },
+    GroupNotRecorded {
+        field: String,
+        trial_id: String,
+        block_id: String,
+    },
 
     #[error("trial {trial_id} has more than one row in the split table")]
     TwoSplits { trial_id: String },

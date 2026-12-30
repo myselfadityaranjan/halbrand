@@ -178,6 +178,24 @@ def test_a_planned_run_that_finished_after_training_is_not_ignored(tmp_path: Pat
         study.evaluate()
 
 
+def test_a_test_run_takes_its_group_from_any_run_of_its_task(tmp_path: Path) -> None:
+    """The only context record of this test task is from an outsider that nothing uses."""
+    rows = crossed(range(20)) + outsiders(range(20), ["O1"])
+    study = unsplit(tmp_path / "s.hb", rows, extra='group_by = ["application_family"]')
+    context = [{**c, "application_family": c["trial_id"][:3]} for c in study.bundle.read_context()]
+    study.bundle.write_context(context)
+    study.plan()
+    task = next(t[:3] for t, (role, _) in roles(study).items() if role == "test")
+    unused = f"{task}/O1/X"
+    assert roles(study)[unused][1] is not None
+    study.bundle.write_context(
+        [c for c in context if c["trial_id"][:3] != task or c["trial_id"] == unused]
+    )
+    study.train()
+    known = study.evaluate()["models"]["logistic"]["scorecard"]["known"]
+    assert known["assigned"] == 12
+
+
 def test_supplied_splits_must_cover_every_trial(tmp_path: Path) -> None:
     rows = [r for i in range(4) for r in crossed([i], split=["fit", "fit", "test", "fit"][i])]
     study = make_study(tmp_path / "s.hb", rows, extra=NO_OUTSIDERS)

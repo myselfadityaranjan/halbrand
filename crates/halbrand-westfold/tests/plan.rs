@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use common::{add, add_task, crossed, parts, plan_and_store, record, study};
 use halbrand_anor::{LabelSource, TerminalStatus};
 use halbrand_westfold::{
-    check_factor, check_tables, plan, setup_shortcut, CoverageStatus, FactorStatus, PlanReport,
-    SplitRole, StudyTables, TrialSplitRow, WarningCode, WestfoldError,
+    check_factor, check_tables, name_groups, plan, setup_shortcut, CoverageStatus, FactorStatus,
+    PlanReport, SplitRole, StudyTables, TrialSplitRow, WarningCode, WestfoldError,
 };
 use proptest::prelude::*;
 
@@ -643,17 +643,69 @@ fn groups_can_be_made_from_several_fields() {
     assert_eq!(tables.splits[0].group_id, r#"["a0", "b0"]"#);
     let groups: BTreeSet<&str> = tables.splits.iter().map(|s| &*s.group_id).collect();
     assert_eq!(groups.len(), 12);
+}
 
-    let first = tables.trials[0].trial_id.clone();
-    tables
+/// A run that was registered before it happened has no context record yet.
+#[test]
+fn a_run_takes_the_group_of_the_other_runs_of_its_task() {
+    let mut tables = crossed(12);
+    tables.settings.group_by = vec!["team".into(), "task_lineage".into()];
+    record(&mut tables, "team", |_, _, i| {
+        Some(format!("team {}", i / 16))
+    });
+    let mut unfinished = tables.clone();
+    unfinished
         .context
-        .get_mut(&first)
-        .unwrap()
-        .insert("team".into(), Some(String::new()));
-    let error = plan(&tables).unwrap_err().to_string();
-    let expected =
-        format!("group_by uses team, but trial {first} has no such value in its context record");
+        .retain(|id, _| !id.contains("/B/") && !id.starts_with("t11"));
+    let error = plan(&unfinished).unwrap_err().to_string();
+    let expected = "group_by uses team, but trial t11/A/X/44 does not record it, and the other \
+                    runs of task t11 record no value or several; record it for this trial, then \
+                    plan again";
     assert_eq!(error, expected);
+
+    for id in ["t11/A/X/44", "t11/A/Y/45"] {
+        let of_trial = tables.context[id].clone();
+        unfinished.context.insert(id.into(), of_trial);
+    }
+    plan_and_store(&mut unfinished).unwrap();
+    plan_and_store(&mut tables).unwrap();
+    assert_eq!(unfinished.splits, tables.splits);
+
+    // With two teams in one task, nothing says which one a third run is from.
+    let run = tables.context.get_mut("t11/A/X/44").unwrap();
+    run.insert("team".into(), Some("another".into()));
+    let run = tables.context.get_mut("t11/B/X/46").unwrap();
+    run.insert("team".into(), Some(String::new()));
+    let error = plan(&tables).unwrap_err().to_string();
+    assert_eq!(error, expected.replace("t11/A/X/44", "t11/B/X/46"));
+}
+
+proptest! {
+    #[test]
+    fn grouping_by_the_task_lineage_is_the_default(
+        runs in prop::collection::vec((0..4usize, prop::option::of(0..3usize)), 1..12),
+    ) {
+        let mut tables = study();
+        for (task, _) in &runs {
+            add(&mut tables, &format!("t{task}"), "A", "X");
+        }
+        record(&mut tables, "task_lineage", |_, _, i| runs[i].1.map(|v| format!("family {v}")));
+        let groups = |group_by: &[String]| {
+            let trials = tables.trials.iter();
+            let trials: Vec<_> = trials.map(|t| (&*t.trial_id, &*t.block_id)).collect();
+            name_groups(&trials, &tables.context, group_by).unwrap()
+        };
+        let by_default = groups(&[]);
+        prop_assert_eq!(&groups(&["task_lineage".into()]), &by_default);
+        for ((task, lineage), group) in runs.iter().zip(by_default) {
+            let of_task = runs.iter().filter(|run| run.0 == *task);
+            let expected = match lineage.or(of_task.filter_map(|run| run.1).max()) {
+                Some(family) => format!("family {family}"),
+                None => format!("t{task}"),
+            };
+            prop_assert_eq!(group, expected);
+        }
+    }
 }
 
 /// Related tasks count as one piece of evidence, however many there are.
