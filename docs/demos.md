@@ -103,7 +103,7 @@ What is known about companion.hb
 ...
 ```
 
-Both agents do each action equally often, so counting cannot tell them apart. The order of the actions could: a rule that reads it is right in 80% of the runs. The model stays silent all the same. In calibration, an unknown agent does in half of its runs exactly what a known one does. A model may name at most 10% of such runs, so here it may name nobody. [Models and the sealed test](protocols.md) explains this rule.
+Both agents do each action equally often, so counting cannot tell them apart. The order of the actions could: a rule that reads it is right in 80% of the runs. The model stays silent all the same. In calibration, an unknown agent does in half of its runs exactly what a known one does. A model may give a name to at most 10% of the runs of unknown agents, so here it may name nobody. [Models and the sealed test](protocols.md) explains this rule.
 
 ## Other studies of the same kind
 

@@ -23,7 +23,7 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install .
 ```
 
-`python3 --version` shows your version of Python. The one that comes with macOS is 3.9, which is too old. Install a newer one and use its name in the third line, such as `python3.13`.
+`python3 --version` shows your version of Python. The one that comes with macOS is 3.9, which is too old. Install a newer one and use its name in the third line, such as `python3.13`. On Windows, `.venv\Scripts\activate` replaces `source .venv/bin/activate`.
 
 ## 2. Look at a finished answer
 
@@ -129,7 +129,7 @@ You see this part only if the traces hold scores. In `editor`, `careful` scores 
 
 ## 3. Ask about your own traces
 
-Put one file for each run into a folder, as `harness/agent/task.json`. The same task needs the same file name everywhere:
+To find out whether a difference holds, both agents need runs of the same tasks in at least two harnesses. Put one file for each run into a folder, as `harness/agent/task.json`. The same task needs the same file name everywhere:
 
 <!-- not printed: a picture of a folder -->
 ```text
@@ -185,6 +185,8 @@ Imported 60 tasks into study.hb
 - **Traces** are the runs that could be read.
 - **Unreadable** are files that hold no usable trace. The text below the table says why.
 - **Missing** are runs without a file. Halbrand expects every agent to run every task in each harness where it ran at all.
+
+Read the lines that start with `Warning:` too. They name what could mislead you, such as two agents in different versions of a harness.
 
 The import also makes a study, which is a folder that keeps the runs and all reports. Ask it again at any time, without reading the traces anew:
 
@@ -258,11 +260,11 @@ This is not a weak YES or a weak NO. The first sentence says what is missing:
 
 ## 5. Compare two versions of one agent
 
-Did you change the prompt or the model of your agent? Run the old and the new version on the same tasks in the same harness, and give both folders to `diff`:
+Did you change the prompt or the model of your agent? Run the old and the new version on the same tasks in the same harness. Then `halbrand diff traces-old traces-new` compares the two folders. To try it on the made-up traces, take `quick` for the new version of `careful`:
 
 <!-- run -->
 ```sh
-halbrand diff traces-old traces-new
+halbrand diff traces traces --agents careful,quick
 ```
 
 <!-- printed -->
@@ -278,7 +280,7 @@ WORSE. The new version solves fewer tasks.
 ...
 ```
 
-The old version solved 70.8% of its runs, and the new one 39.2%. The true loss is most likely between 19.8 and 42.6 points, so chance does not explain it. The answer needs traces that say whether the task was solved. Without that, `diff` can only say whether the versions act differently. [Is the new version worse?](compare-versions.md) explains the rest of the screen.
+The old version solved 70.8% of its runs, and the new one 39.2%. The true loss is most likely between 19.8 and 42.6 points, so chance does not explain it. This answer needs traces that say whether the task was solved, and many do not. Without that, `diff` can only say whether the versions act differently. [Is the new version worse?](compare-versions.md) explains the rest of the screen.
 
 ## When it stops with an error
 

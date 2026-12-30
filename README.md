@@ -78,7 +78,7 @@ Halbrand reads the traces of:
 
 - **Is my result about the agents or the harness?** `halbrand check` compares every pair of agents across harnesses. [Agent or harness?](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/harness-check.md)
 - **Is the new version of my agent worse?** `halbrand diff` compares the results and the behaviour of two versions, and its exit code can stop a pipeline. [Is the new version worse?](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/compare-versions.md)
-- **Can an agent be recognised by its behaviour?** `halbrand plan`, `audit`, `fit` and `test` take you from the plan to one honest test. [Recognise an agent](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/recognise.md)
+- **Can an agent be recognised by its behaviour?** `halbrand plan`, `audit`, `fit` and `test` lead from the plan to a test on tasks that no model has seen. [Recognise an agent](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/recognise.md)
 
 ## From Python and Rust
 
@@ -108,7 +108,7 @@ Halbrand is alpha software. Do not use the results of v0.1.0, the only published
 - **`check` rarely says YES by mistake.** With made-up agents for which the harness does not matter, that happened in at most 7 of 200 studies of one kind and size. If your tasks are related, for example because they come from a few repositories, [name their groups](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/harness-check.md). Without that, it happened in 91 of 200 studies in the worst case that we tried.
 - **`check` often says CAN'T TELL.** With 100 tasks and a harness that does not matter, 4 of 5 studies ended that way.
 - **`diff` rarely says WORSE by mistake.** If nothing had changed, that happened in at most 3.1% of the studies of any kind.
-- **No model could reliably name agents on real traces.** All 72 setups in [our study](https://github.com/myselfadityaranjan/halbrand/blob/main/studies/swe_bench_harness/REPORT.md) failed.
+- **No model could reliably name agents on real traces.** All 72 setups in [our study](https://github.com/myselfadityaranjan/halbrand/blob/main/studies/swe_bench_harness/REPORT.md) failed the test that was fixed beforehand.
 - **Much has never been tried.** Only published traces of mini-swe-agent and OpenHands were read. The readers for other formats follow source code and documentation. `diff` has not been tried on two versions of one real agent.
 
 ## More
