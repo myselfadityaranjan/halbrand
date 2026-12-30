@@ -2,6 +2,7 @@
 
 `halbrand plan` answers one question: does every agent have a run of every task in every harness? It also decides which tasks a model may learn from, and which ones stay unseen for the final test.
 
+<!-- run -->
 ```sh
 halbrand plan study.hb
 ```

@@ -603,6 +603,8 @@ def test_the_command_says_which_runs_are_missing(
         "tasks\nlack 4 runs." in out
     )
     assert "  B      Y        12 tasks (" in out
+    page = Path(__file__).parent.parent / "docs" / "plan.md"
+    assert out in page.read_text(encoding="utf-8")
     apart = [r for r in crossed(range(12)) if (r["agent"], r["runner"]) in (("A", "X"), ("B", "Y"))]
     study = unsplit(tmp_path / "apart.hb", apart)
     assert main(["plan", str(study.root), "--json"]) == 3

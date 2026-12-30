@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use halbrand_anor::text::{wrap, Table};
+use halbrand_anor::text::{count, wrap, wrap_after, Table};
 use halbrand_anor::{parse_study_toml, printable, sha256_hex};
 use serde::{Deserialize, Serialize};
 
@@ -706,21 +706,16 @@ impl fmt::Display for Report {
         }
         for found in &self.unreadable {
             let cell = printable(&format!("{}/{}", found.harness, found.agent));
-            write!(
-                f,
-                "\n  {} x {cell}: {}",
-                found.traces,
-                printable(&found.reason)
-            )?;
-            write!(f, "\n      {}", examples(&found.examples, found.traces))?;
+            let head = format!("  {} x {cell}: ", found.traces);
+            write!(f, "\n{}", wrap_after(&head, "      ", &found.reason))?;
+            let names = examples(&found.examples, found.traces);
+            write!(f, "\n{}", wrap_after("      ", "      ", &names))?;
         }
         if self.ignored_files > 0 {
+            let ignored = count(self.ignored_files, "file");
             let files = examples(&self.ignored_examples, self.ignored_files);
-            write!(
-                f,
-                "\n\nIgnored {} files that are not traces: {files}",
-                self.ignored_files
-            )?;
+            let ignored = format!("Ignored {ignored} without a trace: {files}");
+            write!(f, "\n\n{}", wrap(&ignored))?;
         }
         for note in &self.notes {
             write!(f, "\n\n{}", wrap(note))?;

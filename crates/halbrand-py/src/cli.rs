@@ -16,10 +16,11 @@ pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
 #[pyfunction]
 fn cli(py: Python<'_>, argv: Vec<OsString>) -> PyResult<u8> {
     let stop = StopSignal::default();
-    let before = stop_on_sigterm(py);
+    let before = ["SIGINT", "SIGTERM"].map(|name| stop_on(py, name));
     let done = interruptible(py, || stop.stop(), || Ok(halbrand::cli::run(argv, &stop)));
-    if let Some((signal, handler)) = before {
-        signal.call_method1("signal", (signal.getattr("SIGTERM")?, handler))?;
+    for (signal, handler) in before.into_iter().flatten() {
+        py.import("signal")?
+            .call_method1("signal", (signal, handler))?;
     }
     match done {
         // The command has said so already.
@@ -28,17 +29,17 @@ fn cli(py: Python<'_>, argv: Vec<OsString>) -> PyResult<u8> {
     }
 }
 
-/// Makes SIGTERM do the same as Ctrl-C, and returns what it did before. Python allows this in the
-/// main thread only. In others, nothing changes.
-fn stop_on_sigterm(py: Python<'_>) -> Option<(Bound<'_, PyModule>, Bound<'_, PyAny>)> {
-    let signal = py.import("signal").ok()?;
-    let sigterm = signal.getattr("SIGTERM").ok()?;
-    let before = signal.call_method1("getsignal", (&sigterm,)).ok()?;
-    let handler = signal.getattr("default_int_handler").ok()?;
+/// Makes a signal stop the command, as in the program, and returns what it did before. Python
+/// allows this in the main thread only. In others, nothing changes.
+fn stop_on<'py>(py: Python<'py>, name: &str) -> Option<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+    let signals = py.import("signal").ok()?;
+    let signal = signals.getattr(name).ok()?;
+    let before = signals.call_method1("getsignal", (&signal,)).ok()?;
     // Python cannot put back a handler that is not its own.
     if before.is_none() {
         return None;
     }
-    signal.call_method1("signal", (sigterm, handler)).ok()?;
+    let handler = signals.getattr("default_int_handler").ok()?;
+    signals.call_method1("signal", (&signal, handler)).ok()?;
     Some((signal, before))
 }

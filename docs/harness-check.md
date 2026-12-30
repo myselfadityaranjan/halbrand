@@ -2,12 +2,20 @@
 
 Two coding agents behave differently in your traces. Is that because the agents differ, or because of the harness they ran in, such as OpenHands or mini-swe-agent? `halbrand check` answers that before you publish the comparison.
 
+<!-- run -->
+```sh
+halbrand check traces/
+```
+
+This writes nothing. If you want to keep the runs, make a study of them first. It stores the report too:
+
+<!-- run -->
 ```sh
 halbrand import traces/ --out study.hb
 halbrand check study.hb
 ```
 
-`import` expects one file per run at `harness/model/task.json`. [Importing agent traces](data-contract.md#importing-agent-traces) covers other layouts and formats. Without traces of your own, `halbrand demo --preset harness` shows the check on [made-up agents](demos.md).
+Both expect one file per run at `harness/model/task.json`. [Importing agent traces](data-contract.md#importing-agent-traces) covers other layouts and formats. Without traces of your own, `halbrand demo` shows the check on [made-up agents](demos.md).
 
 ## A real case
 
@@ -24,13 +32,16 @@ between them could come from the version.
   -> Run them in the same version before comparing them.
 
 YES. What sets these agents apart in one harness does not fully carry over to the other.
-  Agents                   Harness          Tasks          5 steps  10 steps  20 steps  40 steps
-  gpt-5 vs qwen3-coder     mini, openhands    500  within      91%       96%       98%       99%
-                                                   across      40%       31%       49%       90%
-  qwen3-coder vs sonnet-4  mini, openhands    500  within      78%       78%       77%       79%
-                                                   across      72%       51%       49%       61%
-  ...
+  Agents                Harness          Tasks          5 steps  10 steps  20 steps  40 steps
+  gpt-5 vs sonnet-4     mini, openhands    500  within      90%       96%       98%       99%
+                                                across      45%       31%       47%       93%
+  gpt-5 vs qwen3-coder  mini, openhands    500  within      91%       96%       98%       99%
+                                                across      40%       31%       49%       90%
+  gpt-5 vs kimi-k2      mini, openhands    447  within      95%       96%       95%       98%
+                                                across      34%       43%       54%       84%
+  ... and 3 more, listed with --json
   -> Compare them within one harness at a time, and say which.
+...
 ```
 
 Take two runs of the same task in the same harness, one by GPT-5 and one by Qwen3-Coder. After 10 steps, a classifier that learned from other tasks in that harness says correctly which is whose 96% of the time. One that learned in the other harness is right only 31% of the time, which is worse than a coin toss. So what looks typical of GPT-5 early in one harness is typical of Qwen3-Coder in the other.

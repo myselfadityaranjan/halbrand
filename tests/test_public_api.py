@@ -288,7 +288,7 @@ def test_the_page_about_python_is_true(traces: Path, capfd: pytest.CaptureFixtur
         step = getattr(hb if owner == "hb" else hb.Study, name)
         assert wanted in str(step.__annotations__["return"]).split("|")[0]
         assert is_typeddict(getattr(reports, wanted))
-        assert command in commands or (name, command) == ("report", "")
+        assert command in commands
     listed = set(re.findall(r"^\| `(\w+Error)` \|", page, re.M))
     errors = {name for name in hb.__all__ if name.endswith("Error")}
     assert listed == errors - {"HalbrandError"}
@@ -552,7 +552,12 @@ def test_a_reader_that_stops_early_is_no_error(traces: Path) -> None:
 def test_a_stopped_command_leaves_no_traceback_and_no_folder(
     tmp_path: Path, which: signal.Signals
 ) -> None:
-    run = halbrand("demo", "--preset", "nine-agents", "--out", "study.hb", folder=tmp_path)
+    # A shell script starts a command with `&` in this way.
+    before = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        run = halbrand("demo", "--preset", "nine-agents", "--out", "study.hb", folder=tmp_path)
+    finally:
+        signal.signal(signal.SIGINT, before)
     while not (tmp_path / ".study.hb.unfinished" / "study").exists():
         assert run.poll() is None
         time.sleep(0.002)
@@ -563,13 +568,14 @@ def test_a_stopped_command_leaves_no_traceback_and_no_folder(
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has other signals")
-def test_a_command_gives_the_signals_back() -> None:
-    before = signal.getsignal(signal.SIGTERM)
-    handler = signal.signal(signal.SIGTERM, lambda *_: None)
+@pytest.mark.parametrize("which", [signal.SIGINT, signal.SIGTERM])
+def test_a_command_gives_the_signals_back(which: signal.Signals) -> None:
+    def mine(*_: Any) -> None:
+        raise AssertionError
+
+    before = signal.signal(which, mine)
     try:
-        mine = signal.getsignal(signal.SIGTERM)
         assert cli.main(["--version"]) == 0
-        assert signal.getsignal(signal.SIGTERM) is mine
+        assert signal.getsignal(which) is mine
     finally:
-        signal.signal(signal.SIGTERM, handler)
-    assert signal.getsignal(signal.SIGTERM) == before
+        signal.signal(which, before)

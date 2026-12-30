@@ -48,13 +48,23 @@ fn without_noise(text: &str) -> String {
     NOISE.replace_all(&text, plain).into_owned()
 }
 
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
 /// Runs every command of a transcript in a folder of its own, and writes down what it printed.
 fn replay(transcript: &str) -> String {
     let folder = tempdir().unwrap();
-    for file in fs::read_dir(Path::new(FOLDER).join("files")).unwrap() {
-        let file = file.unwrap();
-        fs::copy(file.path(), folder.path().join(file.file_name())).unwrap();
-    }
+    copy(&Path::new(FOLDER).join("files"), folder.path());
     let mut found = String::new();
     for line in transcript.lines().filter(|line| line.starts_with("$ ")) {
         let words = words(line.strip_prefix("$ halbrand").unwrap());

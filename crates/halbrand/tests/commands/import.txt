@@ -221,3 +221,31 @@ $ halbrand import small.jsonl --tools study.toml --out x.hb
 ! error: the tools file study.toml cannot be used: it says candidates = ["alpha", "beta"]. Write a section [candidates] with a line for each tool, or the name of another harness with the same tools in quotes
 [exit 2]
 
+$ halbrand import mixed --out mixed.hb
+Imported 2 tasks into mixed.hb
+
+  Harness  Agent  Traces  Unreadable  Missing
+  editor   alpha       2           0        0
+  editor   beta        1           1        0
+
+These traces cannot be read. They stay in the study as failed runs:
+  1 x editor/beta: not valid JSON
+      editor/beta/fix-02.json
+
+Ignored 1 file without a trace: notes.txt
+
+Next: halbrand check mixed.hb
+
+$ halbrand check mixed
+Could the harness explain the differences between these agents?
+
+CAN'T TELL. These agents have completed runs in only one shared harness, so nothing shows
+whether a difference holds elsewhere.
+  Agents         Harness
+  alpha vs beta  editor
+  -> Say which harness the comparison is about, or run both agents in a second one.
+
+1 trace cannot be read; --json says why. Nothing was written. To keep these runs as a study, use
+halbrand import.
+[exit 4]
+

@@ -326,6 +326,7 @@ Many public agent traces record the order of actions but not when they happened.
 
 `halbrand import` makes a study from a folder of agent traces. It finds out the format of each file by itself:
 
+<!-- run -->
 ```sh
 halbrand import traces/ --out study.hb
 ```

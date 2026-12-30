@@ -7,7 +7,43 @@ You changed the prompt, the model or the harness version of your agent, and ran 
 
 ## What to run
 
-There is no command for this yet. The function `compare` in the Rust crate `halbrand-check` takes the runs of both versions:
+Run both versions on the same tasks in the same harness, and name both folders of traces. Studies work too:
+
+```sh
+halbrand diff traces-old traces-new
+```
+
+Nothing is written. If a folder holds several agents, `--agents OLD,NEW` chooses one for each side. You can try that on [made-up agents](demos.md), as if `quick` were the new version of `careful`:
+
+<!-- run -->
+```sh
+halbrand demo --traces traces
+halbrand diff traces traces --agents careful,quick
+```
+
+<!-- printed -->
+```text
+Is the new version (quick) worse than the old one (careful)?
+
+WORSE. The new version solves fewer tasks.
+
+  Per run    Old    New          Change (95% interval)
+  Solved   70.8%  39.2%  -31.7 points (-42.6 to -19.8)
+...
+```
+
+The command exits with 0 if the new version is better or no worse, with 3 if it is worse, and with 4 if it cannot tell. With fewer than about 100 tasks, 4 is common. To stop a script only if the new version is worse, write `halbrand diff old new || [ $? -eq 4 ]`.
+
+| Option | Meaning |
+| --- | --- |
+| `--margin 5` | The [margin](#how-to-read-the-first-answer), in points of 100 |
+| `--scores 0 10` | The range of the scores |
+| `--partial` | You left out runs on purpose |
+| `--with-harness` | The harness is part of the change |
+| `--markdown` | Prints a report for a pull request |
+| `--json` | Prints all numbers |
+
+From Rust, use `halbrand::diff` for folders. The function `compare` in the crate `halbrand-check` takes runs that you read yourself:
 
 ```rust
 use halbrand_check::diff::{compare, Report, Versions};
