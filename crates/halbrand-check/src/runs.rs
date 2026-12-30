@@ -22,13 +22,24 @@ pub enum CheckError {
     Version { which: &'static str, detail: String },
     #[error("trial '{trial_id}' cannot be read: {detail}")]
     Trial { trial_id: String, detail: String },
-    #[error("run {index} ({agent} in {harness}) does not fit the listed measures: {detail}")]
+    #[error("run {index} ({agent} in {harness}) cannot be compared: {detail}")]
     Malformed {
         index: usize,
         agent: String,
         harness: String,
         detail: String,
     },
+}
+
+impl CheckError {
+    pub(crate) fn malformed(index: usize, run: &Run, detail: String) -> Self {
+        Self::Malformed {
+            index,
+            agent: run.agent.clone(),
+            harness: run.harness.clone(),
+            detail,
+        }
+    }
 }
 
 /// One of the tables of features: what was looked at, and how much of each run was seen.
@@ -95,6 +106,10 @@ impl Run {
     }
 }
 
+/// No number of a run may be larger. Up to here, whole numbers and the squares of all numbers are
+/// still exact enough to compare.
+const LARGEST: f64 = 1e15;
+
 /// What every run of a study must look like.
 pub struct Shape {
     /// The length of the vectors of each measure, once one was seen.
@@ -109,14 +124,10 @@ impl Shape {
     }
 
     pub fn check(&mut self, index: usize, run: &Run) -> Result<(), CheckError> {
-        self.problem(run).map_or(Ok(()), |detail| {
-            Err(CheckError::Malformed {
-                index,
-                agent: run.agent.clone(),
-                harness: run.harness.clone(),
-                detail,
-            })
-        })
+        match self.problem(run) {
+            Some(detail) => Err(CheckError::malformed(index, run, detail)),
+            None => Ok(()),
+        }
     }
 
     fn problem(&mut self, run: &Run) -> Option<String> {
@@ -139,7 +150,16 @@ impl Shape {
         if run.cost_usd.is_some_and(|c| !c.is_finite() || c < 0.0) {
             return Some("the cost is not a number of zero or more".into());
         }
-        None
+        let too_large = |what: &str, value: f64| {
+            let large = value.abs() > LARGEST;
+            large.then(|| format!("{what} is {value:e}, which is too large to compare"))
+        };
+        let mut vectors = run.features.iter().flatten().flatten();
+        let mut actions = run.actions.values();
+        (vectors.find_map(|value| too_large("a value", *value)))
+            .or_else(|| actions.find_map(|n| too_large("a number of actions", *n as f64)))
+            .or_else(|| too_large("the score", run.score?))
+            .or_else(|| too_large("the cost", run.cost_usd?))
     }
 }
 
