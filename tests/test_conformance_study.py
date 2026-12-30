@@ -189,15 +189,17 @@ def test_fault_08_changed_device(tmp_path: Path) -> None:
     assert study.bundle.read_model("logistic") == before
     familiar, tablet = (result["slices"]["platform"][name] for name in ("", "tablet"))
     assert familiar == {
-        "seen_in_training": True,
+        "seen_in_fit": True,
+        "seen_in_calibration": True,
         "groups": 2,
-        "known": {"assigned": 8, "correct": 8, "wrong": 0, "silent": 0},
+        "known": {"assigned": 8, "correct": 8, "wrong": 0, "silent": 0, "unlabelled": 0},
         "outsiders": {"assigned": 0, "named": 0},
     }
     assert tablet == {
-        "seen_in_training": False,
+        "seen_in_fit": False,
+        "seen_in_calibration": False,
         "groups": 2,
-        "known": {"assigned": 8, "correct": 3, "wrong": 4, "silent": 1},
+        "known": {"assigned": 8, "correct": 3, "wrong": 4, "silent": 1, "unlabelled": 0},
         "outsiders": {"assigned": 0, "named": 0},
     }
     assert "platform = tablet" in str(study.report(as_markdown=True))
@@ -241,7 +243,7 @@ def test_fault_10_model_mismatch(tmp_path: Path) -> None:
     study.bundle.write_model("logistic", same_order)
     assert study.evaluate()["models"]["logistic"]["scorecard"]["known"]["correct"] == 16
     study.bundle.write_model("logistic", other_order)
-    with pytest.raises(ValueError, match="column order mismatch"):
+    with pytest.raises(ValueError, match="not the model that report/fit.json describes"):
         study.evaluate()
 
 

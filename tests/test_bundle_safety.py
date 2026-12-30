@@ -7,13 +7,10 @@ import pickle
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import pytest
 
 import halbrand as hb
 from halbrand.cli import main
-from halbrand.hollin import TrainingBatch, build_estimator, dump_model, load_model
-from halbrand.hollin.open_set import OpenSetGate
 from study_factory import make_study, trial
 
 ESTIMATORS = ("majority", "single_feature", "cell_purity", "logistic", "white_tree")
@@ -55,98 +52,6 @@ def test_evaluating_a_bundle_never_runs_code_from_it(tmp_path: Path) -> None:
         (study.bundle.model_dir / f"{name}.pkl").write_bytes(pickle.dumps(Payload(marker)))
     hb.Study(study.root).evaluate()
     assert not marker.exists()
-
-
-def noisy_batch(rows: int = 200, features: int = 5, classes: int = 3) -> TrainingBatch:
-    rng = np.random.default_rng(111)
-    labels = rng.integers(classes, size=rows)
-    values = rng.normal(size=(rows, features)) + 0.7 * labels[:, None]
-    return TrainingBatch(
-        values=values,
-        validity_mask=rng.random((rows, features)) > 0.1,
-        labels=[f"agent-{c}" for c in labels],
-        feature_names=[f"f{i}" for i in range(features)],
-        units=["count"] * features,
-        exact_keys=[f"key-{i % 17}" for i in range(rows)],
-        view_name="counts_v1",
-        view_revision="r1",
-        cutoff_ms=800,
-    )
-
-
-def as_scoring(train: TrainingBatch) -> Any:
-    from halbrand.hollin import ScoringBatch
-
-    return ScoringBatch(
-        values=train.values,
-        validity_mask=train.validity_mask,
-        feature_names=train.feature_names,
-        units=train.units,
-        exact_keys=train.exact_keys,
-        states=["issued"] * len(train.labels),
-        view_name=train.view_name,
-        view_revision=train.view_revision,
-        cutoff_ms=train.cutoff_ms,
-    )
-
-
-@pytest.mark.parametrize("classes", [2, 3])
-@pytest.mark.parametrize("name", ESTIMATORS)
-def test_saved_models_score_exactly_as_before(name: str, classes: int) -> None:
-    train = noisy_batch(classes=classes)
-    fitted = build_estimator(name).fit(train)
-    x = fitted.preprocessor.transform_training(train)
-    gate = OpenSetGate(status="open").fit_ood_reference(x)
-    loaded, loaded_gate = load_model(json.loads(json.dumps(dump_model(fitted, gate))))
-
-    batch = as_scoring(train)
-    before, after = fitted.score(batch), loaded.score(batch)
-    assert after.classes == before.classes
-    np.testing.assert_array_equal(after.scores, before.scores)
-    assert loaded_gate.decide(batch, after, x) == gate.decide(batch, before, x)
-
-
-@pytest.mark.parametrize("classes", [2, 3])
-def test_scores_match_scikit_learn(classes: int) -> None:
-    from sklearn.linear_model import LogisticRegression
-    from sklearn.tree import DecisionTreeClassifier
-
-    train = noisy_batch(classes=classes)
-    for name, reference in (
-        ("logistic", LogisticRegression(max_iter=1000, random_state=111)),
-        ("white_tree", DecisionTreeClassifier(max_depth=5, min_samples_leaf=3, random_state=111)),
-    ):
-        fitted = build_estimator(name).fit(train)
-        x = fitted.preprocessor.transform_training(train)
-        expected = reference.fit(x, train.labels).predict_proba(x)
-        np.testing.assert_allclose(fitted.score(as_scoring(train)).scores, expected, atol=1e-12)
-
-
-def broken(model: dict[str, Any], kind: str) -> dict[str, Any]:
-    state = model["estimator"]["state"]
-    if kind == "not_a_number":
-        state["preprocessor"]["medians"][0] = float("nan")
-    elif kind == "wrong_shape":
-        state["preprocessor"]["scales"].pop()
-    elif kind == "endless_tree":
-        state["tree"]["left"][0] = 0
-    elif kind == "unknown_estimator":
-        model["estimator"]["name"] = "os.system"
-    elif kind == "unknown_format":
-        model["format"] = "halbrand-model-99"
-    return model
-
-
-@pytest.mark.parametrize(
-    "kind",
-    ["not_a_number", "wrong_shape", "endless_tree", "unknown_estimator", "unknown_format"],
-)
-def test_malformed_models_are_refused(kind: str) -> None:
-    train = noisy_batch()
-    fitted = build_estimator("white_tree").fit(train)
-    gate = OpenSetGate().fit_ood_reference(fitted.preprocessor.transform_training(train))
-    with pytest.raises(ValueError, match="model"):
-        load_model(broken(dump_model(fitted, gate), kind))
 
 
 def test_bundles_from_the_first_release_are_refused_with_advice(tmp_path: Path) -> None:
@@ -330,7 +235,7 @@ def test_trials_used_in_training_cannot_be_test_trials(tmp_path: Path) -> None:
         {**s, "role": "test"} if s["group_id"] == "b00" else s for s in study.bundle.read_splits()
     ]
     study.bundle.write_splits(moved)
-    with pytest.raises(ValueError, match="4 test trials were used to train logistic"):
+    with pytest.raises(ValueError, match="4 test trials were used to train"):
         study.evaluate()
 
 

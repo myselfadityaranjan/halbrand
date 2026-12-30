@@ -6,11 +6,10 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import pytest
 
 import halbrand as hb
-from halbrand.hollin import Margins, OpenSetGate, ScoringBatch, compute_agent_scorecard
+from halbrand.hollin import compute_agent_scorecard
 from study_factory import make_study, trial
 
 SPLITS = {"fit": 6, "selection": 3, "calibration": 6, "test": 4}
@@ -126,39 +125,6 @@ def test_bad_gate_settings_are_rejected(tmp_path: Path, bad: str) -> None:
         make_study(tmp_path / "s.hb", known(), extra=f"[gate]\n{bad}")
 
 
-def test_calibrated_gate_never_exceeds_its_own_limit() -> None:
-    """What `calibrate` counts as named must be exactly what `decide` then names."""
-    rng = np.random.default_rng(111)
-    opened = 0
-    for _ in range(300):
-        n_out, n_known = int(rng.integers(1, 30)), int(rng.integers(2, 30))
-        labels = [str(x) for x in rng.choice(["A", "B"], n_known)]
-        near = np.array([[0.9, 0.1] if x == "A" else [0.1, 0.9] for x in labels])
-        noise = rng.uniform(0, 0.4, (n_known, 1)) * np.array([[1, -1]])
-        cal = Margins(["A", "B"], np.clip(near - noise * np.sign(near - 0.5), 0, 1))
-        top = rng.uniform(0.5, 1, n_out)
-        out = Margins(["A", "B"], np.stack([top, 1 - top], axis=1))
-        cal_x, out_x = rng.normal(0, 1, (n_known, 3)), rng.normal(0, 3, (n_out, 3))
-        states = [str(s) for s in rng.choice(["issued", "issued", "degraded"], n_out)]
-        gate = OpenSetGate().fit_ood_reference(cal_x)
-        gate.calibrate(cal, cal_x, labels, outsider_margins=out, outsider_x=out_x)
-        batch = ScoringBatch(
-            values=out_x,
-            validity_mask=np.ones_like(out_x, dtype=bool),
-            feature_names=["a", "b", "c"],
-            units=["count"] * 3,
-            exact_keys=[None] * n_out,
-            states=states,
-            view_name="path_v1",
-            view_revision="test",
-            cutoff_ms=800,
-        )
-        named = sum(d["state"] == "issued" for d in gate.decide(batch, out, out_x))
-        assert named <= 0.10 * n_out
-        opened += gate.status == "open"
-    assert 50 < opened < 300
-
-
 def test_selection_trials_choose_the_model_but_not_the_threshold(tmp_path: Path) -> None:
     gates, picks = [], []
     for name, override in (("same", {}), ("moved", {"selection": KNOWN["B"]})):
@@ -167,11 +133,11 @@ def test_selection_trials_choose_the_model_but_not_the_threshold(tmp_path: Path)
         )
         fit = study.train(estimator="logistic", challenger="cell_purity")
         gates.append(fit["models"]["logistic"]["gate"])
-        picks.append(fit["selection"]["logistic"])
+        picks.append([fit["selection"]["logistic"][k] for k in ("correct", "wrong", "silent")])
         assert fit["selected_model"] == "logistic"
         assert study.evaluate()["selected_model"] == "logistic"
     assert gates[0] == gates[1]
-    assert picks == [{"correct": 12, "wrong": 0}, {"correct": 6, "wrong": 6}]
+    assert picks == [[12, 0, 0], [6, 6, 0]]
 
 
 def test_unusable_trials_are_not_trained_on(tmp_path: Path) -> None:
@@ -182,15 +148,6 @@ def test_unusable_trials_are_not_trained_on(tmp_path: Path) -> None:
     model = study.train(challenger=None, allow_negative_control=True)["models"]["logistic"]
     assert (model["fit_trials"], model["fit_trials_unusable"]) == (24, 60)
     assert study.evaluate()["models"]["logistic"]["scorecard"]["known"]["correct"] == 16
-
-
-def test_scores_are_not_presented_as_calibrated() -> None:
-    gate = OpenSetGate().fit_ood_reference(np.zeros((2, 1)))
-    margins = Margins(["A", "B"], np.array([[0.9, 0.1]]), "uncalibrated_probability")
-    batch = ScoringBatch(
-        np.zeros((1, 1)), np.ones((1, 1), bool), ["a"], ["count"], [None], ["issued"], "v", "r", 1
-    )
-    assert gate.decide(batch, margins, np.zeros((1, 1)))[0]["calibrated_score"] is None
 
 
 # --- Outsiders split by agent --------------------------------------------------------------

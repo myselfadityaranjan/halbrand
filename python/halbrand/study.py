@@ -13,12 +13,10 @@ from __future__ import annotations
 
 import json
 from collections import Counter, defaultdict
-from math import ceil
 from pathlib import Path
 from typing import Any, Literal
 
-import numpy as np
-
+from halbrand import _core
 from halbrand._audit import (
     DevelopmentTable,
     recommend,
@@ -41,20 +39,16 @@ from halbrand._design import (
     label_warnings,
     retention_warnings,
 )
-from halbrand._slices import score_by_condition, unfamiliar_lines
 from halbrand._splits import outsider_warnings, split_by_task_and_outsider
-from halbrand.hollin import (
-    CellPurityBaseline,
-    ContextShortcutDiagnostic,
-    OpenSetGate,
-    ScoringBatch,
-    TrainingBatch,
-    build_estimator,
-    compute_agent_scorecard,
-    dump_model,
-    load_model,
+from halbrand.hollin.models import (
+    EstimatorName,
+    SealedTest,
+    as_conditions,
+    check_estimator,
+    fit_models,
+    recording_digests,
+    setup_shortcut,
 )
-from halbrand.hollin.open_set import fit_and_calibrate_estimator
 from halbrand.niniel import companion_agent_cohort, nine_agent_benchmark
 from halbrand.storage import RunBundle
 
@@ -139,85 +133,15 @@ def _active_roles(splits: list[dict[str, Any]]) -> dict[str, str]:
     return {s["trial_id"]: s["role"] for s in splits if s["excluded_reason"] is None}
 
 
-def _decide(
-    estimator: Any,
-    gate: OpenSetGate,
-    rows: list[dict[str, Any]],
-    features: dict[str, dict[str, Any]],
-    *,
-    view_name: str,
-    cutoff_ms: int,
-) -> list[dict[str, Any]]:
-    """Names each trial or says why not, exactly as the sealed evaluation does."""
-    if not rows:
-        return []
-    ids = [a["trial_id"] for a in rows]
-    batch = _to_scoring_batch(ids, features, view_name=view_name, cutoff_ms=cutoff_ms)
-    margins = estimator.score(batch)
-    if isinstance(estimator, CellPurityBaseline):
-        decided = estimator.predict_stateful(batch)
-    else:
-        x = estimator.preprocessor.transform(batch)
-        decided = [(d["state"], d["label"], d["reason"]) for d in gate.decide(batch, margins, x)]
-    out = []
-    for a, (state, label, reason), scores in zip(rows, decided, margins.scores, strict=True):
-        if a["terminal_status"] != "completed":
-            state, label, reason = "insufficient", None, a["terminal_status"]
-        elif a["dropped_events"]:
-            state, label, reason = "degraded", None, f"dropped_{a['dropped_events']}_events"
-        out.append(
-            {
-                "trial_id": a["trial_id"],
-                "state": state,
-                "pred_label": label,
-                "reason": reason,
-                "raw_score": float(np.max(scores)),
-            }
-        )
-    return out
-
-
-def _gate_report(estimator: Any, gate: OpenSetGate) -> dict[str, Any]:
-    if isinstance(estimator, CellPurityBaseline):
-        return {"status": "not_used"}
-    return {
-        "status": gate.status,
-        "min_top_score": gate.min_top_score,
-        "min_margin_gap": gate.min_margin_gap,
-        "max_ood_z_distance": gate.max_ood_z_distance,
-        "calibration": gate.calibration,
-    }
-
-
 def _granularity(context: dict[str, dict[str, Any]], trial_id: str) -> str:
     return context.get(trial_id, {}).get("source_granularity") or "event_stream"
 
 
-def _to_scoring_batch(
-    trial_ids: list[str],
-    feat_map: dict[str, dict[str, Any]],
-    *,
-    view_name: str,
-    cutoff_ms: int,
-    candidate_set_version: str = "v1",
-) -> ScoringBatch:
-    first_view = feat_map[trial_ids[0]]["view"]
-    values = np.array([feat_map[t]["view"]["values"] for t in trial_ids], dtype=np.float64)
-    masks = np.array([feat_map[t]["view"]["validity_mask"] for t in trial_ids], dtype=bool)
-    keys = [feat_map[t]["view"]["exact_key"] for t in trial_ids]
-    states = [feat_map[t]["view"]["state"] for t in trial_ids]
-    return ScoringBatch(
-        values=values,
-        validity_mask=masks,
-        feature_names=list(first_view["feature_names"]),
-        units=list(first_view["units"]),
-        exact_keys=keys,
-        states=states,
-        view_name=view_name,
-        view_revision=first_view["view_revision"],
-        cutoff_ms=cutoff_ms,
-        candidate_set_version=candidate_set_version,
-    )
+def _is_development(assignment: dict[str, Any], role: str | None, labels: dict[str, str]) -> bool:
+    """Whether training may use a trial, to fit, choose or calibrate models."""
+    if assignment["planned_role"] == "known":
+        return role in ("fit", "selection", "calibration") and assignment["trial_id"] in labels
+    return role in ("outsider_dev", "outsider_calibration")
 
 
 class Study:
@@ -336,11 +260,10 @@ class Study:
 
         # How well agents can be told apart from the recording setup alone, on unseen tasks.
         dev_labels = [labels[a["trial_id"]] for a in dev]
-        shortcut = ContextShortcutDiagnostic.held_out_accuracy(
+        shortcut = setup_shortcut(
             [context[a["trial_id"]] for a in dev],
             dev_labels,
             [groups[a["trial_id"]] for a in dev],
-            seed=cfg["seed"],
         )
 
         factors = check_factors(
@@ -578,14 +501,45 @@ class Study:
         self.bundle.write_report("audit.json", report, sources=used)
         return report
 
+    def _trials(
+        self,
+        rows: list[dict[str, Any]],
+        roles: dict[str, str],
+        groups: dict[str, str],
+        observations: dict[str, list[dict[str, Any]]],
+        labels: dict[str, str],
+        context: dict[str, dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Everything recorded about each trial, as the models see it."""
+        digests = recording_digests(
+            {a["trial_id"]: observations.get(a["trial_id"], []) for a in rows}
+        )
+        return [
+            {
+                "trial_id": a["trial_id"],
+                "block_id": a["block_id"],
+                "group_id": groups[a["trial_id"]],
+                "role": roles[a["trial_id"]],
+                "label": labels.get(a["trial_id"]),
+                "terminal_status": a["terminal_status"],
+                "dropped_events": a["dropped_events"] or 0,
+                "context": as_conditions(context.get(a["trial_id"], {})),
+                "recording_sha256": digests[a["trial_id"]],
+            }
+            for a in rows
+        ]
+
     def train(
         self,
         *,
-        estimator: str = "logistic",
-        challenger: str | None = "white_tree",
+        estimator: EstimatorName = "logistic",
+        challenger: EstimatorName | None = "white_tree",
         allow_negative_control: bool = False,
     ) -> dict[str, Any]:
-        """Fits frozen baseline + challenger inside `hollin` on the training partition only."""
+        """Trains, calibrates and selects models without looking at any test trial."""
+        check_estimator(estimator)
+        if challenger:
+            check_estimator(challenger)
         cfg = self.bundle.read_study_config()
         plan_report = self._plan()
         # Missing trials weaken a study. Agents that share no runner make it unanswerable.
@@ -597,260 +551,115 @@ class Study:
                 "pass allow_negative_control=True to train a model labelled as a negative control"
             )
 
-        view_name, cutoff_ms = self._primary_view_cutoff()
+        view, cutoff = self._primary_view_cutoff()
         withdrawn = self.bundle.withdrawn_trials()
         assignments = [a for a in self.bundle.read_assignments() if a["trial_id"] not in withdrawn]
-        obs_by_trial = _group_observations_by_trial(self.bundle.read_observations())
+        observations = _group_observations_by_trial(self.bundle.read_observations())
         labels = {lbl["trial_id"]: lbl["target"] for lbl in self.bundle.read_labels()}
         roles = _active_roles(self.bundle.read_splits())
         context = {c["trial_id"]: c for c in self.bundle.read_context()}
 
-        by_role: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for a in assignments:
-            tid = a["trial_id"]
-            role = roles.get(tid)
-            is_known = a["planned_role"] == "known"
-            if (is_known and role in ("fit", "selection", "calibration") and tid in labels) or (
-                not is_known and role in ("outsider_dev", "outsider_calibration")
-            ):
-                by_role[role].append(a)
-        if not by_role["fit"]:
-            raise ValueError("no fit-partition known trials available for training")
-
-        all_ids = [a["trial_id"] for rows in by_role.values() for a in rows]
+        rows = [a for a in assignments if _is_development(a, roles.get(a["trial_id"]), labels)]
+        ids = [a["trial_id"] for a in rows]
         options = cfg["extract"]
-        if uses_vocabulary(view_name):
-            vocabulary_coverage((o for t in all_ids for o in obs_by_trial.get(t, [])), options)
-        features = _extract_feature_map(
-            all_ids, obs_by_trial, cutoff_ms, view_name, options, context
-        )
-        usable = {
-            role: [a for a in rows if why_unusable(a, features[a["trial_id"]]["view"]) is None]
-            for role, rows in by_role.items()
-        }
-        if not usable["fit"]:
-            raise ValueError(f"no fit trial has enough evidence for {view_name}@{cutoff_ms}")
-
-        def batch(role: str) -> ScoringBatch | None:
-            ids = [a["trial_id"] for a in usable.get(role, [])]
-            if not ids:
-                return None
-            return _to_scoring_batch(ids, features, view_name=view_name, cutoff_ms=cutoff_ms)
-
-        fit_ids = [a["trial_id"] for a in usable["fit"]]
-        fit_scoring = batch("fit")
-        assert fit_scoring is not None
-        train_batch = TrainingBatch(
-            values=fit_scoring.values,
-            validity_mask=fit_scoring.validity_mask,
-            labels=[labels[t] for t in fit_ids],
-            feature_names=fit_scoring.feature_names,
-            units=fit_scoring.units,
-            exact_keys=fit_scoring.exact_keys,
-            view_name=view_name,
-            view_revision=fit_scoring.view_revision,
-            cutoff_ms=cutoff_ms,
-        )
-
-        limit = cfg["gate"]["max_outsider_naming_rate"]
-        calibration = usable.get("calibration", [])
-        outsiders = usable.get("outsider_calibration", [])
-        warnings = []
-        missing = plan_report["coverage"]["missing_count"]
-        if missing and not confounded:
-            warnings.append(
-                f"{missing} planned trials are missing from the development tasks, so agents are "
-                "not compared under exactly the same conditions"
-            )
-        if outsiders and len(outsiders) * limit < 1:
-            warnings.append(
-                f"{len(outsiders)} calibration outsiders cannot check a limit of {limit:.0%}: "
-                f"naming even one would exceed it, so use at least {ceil(1 / limit)}"
-                if limit
-                else f"a limit of 0% was only checked on {len(outsiders)} calibration outsiders"
-            )
-
-        trained_models: dict[str, dict[str, Any]] = {}
-        selection: dict[str, dict[str, int]] = {}
-        model_names = [estimator] + ([challenger] if challenger and challenger != estimator else [])
-        for name in model_names:
-            fitted_est, gate = fit_and_calibrate_estimator(
-                build_estimator(name),
-                train_batch,
-                batch("calibration"),
-                [labels[a["trial_id"]] for a in calibration],
-                outsider_cal_batch=batch("outsider_calibration"),
-                require_outsiders=cfg["outside_candidate_test"],
-                max_outsider_naming_rate=limit,
-                seed=cfg["seed"],
-            )
-            artifact = self.bundle.write_model(name, dump_model(fitted_est, gate))
-            shaped_by = [*usable["fit"], *calibration, *outsiders]
-            self.bundle.register_lineage(
-                f"model/{name}", "model", [a["trial_id"] for a in shaped_by]
-            )
-
-            decisions = _decide(
-                fitted_est,
-                gate,
-                usable.get("selection", []) + usable.get("outsider_dev", []),
-                features,
-                view_name=view_name,
-                cutoff_ms=cutoff_ms,
-            )
-            named = [d for d in decisions if d["state"] == "issued"]
-            correct = sum(labels.get(d["trial_id"]) == d["pred_label"] for d in named)
-            selection[name] = {"correct": correct, "wrong": len(named) - correct}
-            trained_models[name] = {
-                "artifact": artifact,
-                "view": view_name,
-                "cutoff_ms": cutoff_ms,
-                "fit_trials": len(fit_ids),
-                "fit_trials_unusable": len(by_role["fit"]) - len(fit_ids),
-                "calibration_trials": len(calibration),
-                "gate": _gate_report(fitted_est, gate),
+        if rows and uses_vocabulary(view):
+            vocabulary_coverage((o for t in ids for o in observations.get(t, [])), options)
+        features = _extract_feature_map(ids, observations, cutoff, view, options, context)
+        groups = group_trials(assignments, context, cfg["group_by"])
+        records = self._trials(rows, roles, groups, observations, labels, context)
+        report, models = fit_models(
+            {
+                "estimator": estimator,
+                "challenger": challenger,
+                "settings": {key: cfg[key] for key in _MODEL_SETTINGS},
+                "view": view,
+                "cutoff_ms": cutoff,
+                "cutoff_unit": _cutoff_unit(cfg),
+                "negative_control": confounded,
+                "missing_trials": plan_report["coverage"]["missing_count"],
+                "trials": [{"record": r, "view": features[r["trial_id"]]["view"]} for r in records],
             }
+        )
 
-        fit_report = {
-            "scope": "research_only",
-            "negative_control": confounded,
-            "primary_model": estimator,
-            "challenger_model": challenger,
-            # Same rule as the gate: a wrong name costs twice what a right one earns, and naming
-            # an outsider is wrong. Ties keep the requested estimator.
-            "selected_model": max(
-                model_names, key=lambda m: selection[m]["correct"] - 2 * selection[m]["wrong"]
-            ),
-            "selection": selection,
-            "view": view_name,
-            "cutoff_ms": cutoff_ms,
-            "cutoff_unit": _cutoff_unit(cfg),
-            "settings": {key: cfg[key] for key in _MODEL_SETTINGS},
-            "models": trained_models,
-            "warnings": warnings,
-        }
-        self.bundle.write_report("fit.json", fit_report, sources=all_ids)
-        return fit_report
+        made_from = [
+            a["trial_id"]
+            for a in rows
+            if roles[a["trial_id"]] in ("fit", "calibration", "outsider_calibration")
+            and why_unusable(a, features[a["trial_id"]]["view"]) is None
+        ]
+        for name, model in models.items():
+            path = self.bundle.write_model(name, model)
+            self.bundle.register_lineage(f"model/{name}", "model", made_from)
+            report["models"][name]["sha256"] = self._checksum(path)
+        self.bundle.write_report("fit.json", report, sources=ids)
+        return report
 
-    def evaluate(self, *, model_name: str | None = None) -> dict[str, Any]:
-        """Evaluates frozen trained model(s) on the sealed test and outsider partitions."""
+    def _checksum(self, path: str) -> str:
+        sha256: str = self.bundle.read_manifest()["artifact_checksums"][path]
+        return sha256
+
+    def evaluate(self, *, model_name: EstimatorName | None = None) -> dict[str, Any]:
+        """Scores the trained models on the sealed test trials."""
+        if model_name:
+            check_estimator(model_name)
         cfg = self.bundle.read_study_config()
-        fit_report = self.bundle.read_report("fit.json")
-        view_name = fit_report["view"]
-        cutoff_ms = int(fit_report["cutoff_ms"])
-        for key, fitted_with in fit_report["settings"].items():
-            if cfg[key] != fitted_with:
-                raise ValueError(
-                    f"{key} in study.toml changed since training, from {fitted_with} to "
-                    f"{cfg[key]}; train again"
-                )
-        target_models = [model_name] if model_name else list(fit_report["models"])
-        models = {name: load_model(self.bundle.read_model(name)) for name in target_models}
+        fit = self.bundle.read_report("fit.json")
+        names = [n for n in fit["models"] if model_name in (None, n)]
+        models = {
+            name: {
+                "file": self.bundle.read_model(name),
+                "sha256": self._checksum(f"model/{name}.json"),
+            }
+            for name in names
+        }
 
         withdrawn = self.bundle.withdrawn_trials()
-        assignments = [a for a in self.bundle.read_assignments() if a["trial_id"] not in withdrawn]
-        obs_by_trial = _group_observations_by_trial(self.bundle.read_observations())
+        planned = self.bundle.read_assignments()
+        assignments = [a for a in planned if a["trial_id"] not in withdrawn]
+        observations = _group_observations_by_trial(self.bundle.read_observations())
         labels = {lbl["trial_id"]: lbl["target"] for lbl in self.bundle.read_labels()}
         roles = _active_roles(self.bundle.read_splits())
         context = {c["trial_id"]: c for c in self.bundle.read_context()}
+        groups = group_trials(assignments, context, cfg["group_by"])
 
-        test_known = [
-            a
-            for a in assignments
-            if a["planned_role"] == "known" and roles.get(a["trial_id"]) == "test"
+        sealed = {"known": "test", "outsider": "outsider_test"}
+        test = [a for a in planned if roles.get(a["trial_id"]) == sealed[a["planned_role"]]]
+        rows = [a for a in test if a["trial_id"] not in withdrawn]
+        ids = [a["trial_id"] for a in rows]
+        development = [
+            a for a in assignments if _is_development(a, roles.get(a["trial_id"]), labels)
         ]
-        test_outsiders = [
-            a
-            for a in assignments
-            if a["planned_role"] == "outsider" and roles.get(a["trial_id"]) == "outsider_test"
-        ]
-        if not test_known:
-            raise ValueError("no sealed test-partition trials found")
-
-        nodes = self.bundle.read_ledger()["graph"]["nodes"]
-        test_ids = {a["trial_id"] for a in test_known + test_outsiders}
-        for name in target_models:
-            reused = test_ids.intersection(nodes[f"model/{name}"]["parents"])
-            if reused:
-                raise ValueError(f"{len(reused)} test trials were used to train {name}")
-
-        test_set = self.bundle.record_test_opening(target_models)
-        others = test_set["other_models_tested_before"]
-        warnings = (
-            [
-                f"the test set was already used to score {others} other model"
-                f"{'' if others == 1 else 's'}, so it is no longer unseen; confirm on new trials"
-            ]
-            if others
-            else []
-        )
-        rows = test_known + test_outsiders
-        groups = group_trials(rows, context, cfg["group_by"])
         features = _extract_feature_map(
-            [a["trial_id"] for a in rows],
-            obs_by_trial,
-            cutoff_ms,
-            view_name,
-            cfg["extract"],
-            context,
+            ids, observations, int(fit["cutoff_ms"]), fit["view"], cfg["extract"], context
         )
-
-        per_model_results: dict[str, Any] = {}
-        for name, (estimator, gate) in models.items():
-            scored = [
-                {
-                    **decision,
-                    "claim": cfg["claim"],
-                    "block_id": a["block_id"],
-                    "group_id": groups[a["trial_id"]],
-                    "true_label": labels.get(a["trial_id"], "OUTSIDER"),
-                    "runner": context.get(a["trial_id"], {}).get("runner", "unknown"),
-                }
-                for a, decision in zip(
-                    rows,
-                    _decide(
-                        estimator,
-                        gate,
-                        rows,
-                        features,
-                        view_name=view_name,
-                        cutoff_ms=cutoff_ms,
-                    ),
-                    strict=True,
-                )
-            ]
-            known_scored, outsider_scored = scored[: len(test_known)], scored[len(test_known) :]
-            per_model_results[name] = {
-                "gate": _gate_report(estimator, gate),
-                "scorecard": compute_agent_scorecard(
-                    known_scored, outsider_scored, seed=cfg["seed"]
+        records = self._trials(rows, roles, groups, observations, labels, context)
+        nodes = self.bundle.read_ledger()["graph"]["nodes"]
+        sealed_test = SealedTest(
+            {
+                "fit": fit,
+                "settings": {key: cfg[key] for key in _MODEL_SETTINGS},
+                "models": models,
+                "chosen": model_name,
+                "claim": cfg["claim"],
+                "trials": [{"record": r, "view": features[r["trial_id"]]["view"]} for r in records],
+                "withdrawn": [
+                    {"block_id": a["block_id"], "outsider": a["planned_role"] == "outsider"}
+                    for a in test
+                    if a["trial_id"] in withdrawn
+                ],
+                "development": self._trials(
+                    development, roles, groups, observations, labels, context
                 ),
-                "slices": score_by_condition(
-                    known_scored, outsider_scored, context, nodes[f"model/{name}"]["parents"]
-                ),
-                "known_predictions": known_scored,
-                "outsider_predictions": outsider_scored,
+                "made_from": sorted({t for n in names for t in nodes[f"model/{n}"]["parents"]}),
             }
-
-        eval_report = {
-            "scope": "sealed_evaluation_research_only",
-            "claim": cfg["claim"],
-            "negative_control": fit_report["negative_control"],
-            "view": view_name,
-            "cutoff_ms": cutoff_ms,
-            "cutoff_unit": _cutoff_unit(cfg),
-            "candidates": cfg["candidates"],
-            "selected_model": model_name or fit_report["selected_model"],
-            "models": per_model_results,
-            "test_set": test_set,
-            "warnings": warnings,
-        }
-        self.bundle.write_report(
-            "evaluation.json",
-            eval_report,
-            sources=[f"model/{name}" for name in models] + [a["trial_id"] for a in rows],
         )
-        return eval_report
+        # Splits can be replaced after planning, so they are checked again.
+        check_groups_are_not_split(assignments, roles, groups)
+        report = sealed_test.run(self.bundle.record_test_opening(names))
+        self.bundle.write_report(
+            "evaluation.json", report, sources=[f"model/{name}" for name in names] + ids
+        )
+        return report
 
     def report(self, *, as_markdown: bool = False) -> dict[str, Any] | str:
         """Assembles the unified study report across manifest, plan, audit, fit, and evaluation."""
@@ -867,6 +676,13 @@ class Study:
                 for s in withheld
             ],
         }
+        if summary["evaluation"]:
+            stale = _core.why_evaluation_is_stale(
+                json.dumps(summary["fit"]), json.dumps(summary["evaluation"])
+            )
+            if stale:
+                summary["evaluation"] = None
+                summary["withheld"].append(stale)
         if not as_markdown:
             return summary
 
@@ -903,17 +719,7 @@ class Study:
             )
             lines += [f"- Warning: {w}" for w in summary["evaluation"]["warnings"]]
             lines.append(f"- Claim tested: `{summary['evaluation']['claim']}`")
-            for m_name, m_data in summary["evaluation"]["models"].items():
-                k = m_data["scorecard"]["known"]
-                o = m_data["scorecard"]["outsider"]
-                lines.append(
-                    f"- Model `{m_name}`: coverage={k['coverage']:.3f}, "
-                    f"correct={k['correct']}/{k['assigned']}, "
-                    f"selective_error={k['selective_error']}, "
-                    f"outsiders_named={o['named_wrongly']}/{o['assigned']}, "
-                    f"gate={m_data['gate']['status']}"
-                )
-                lines += unfamiliar_lines(m_data.get("slices", {}))
+            lines += _core.evaluation_markdown(json.dumps(summary["evaluation"]))
         return "\n".join(lines)
 
     def withdraw(self, record_id: str, reason: str) -> dict[str, Any]:
@@ -930,62 +736,13 @@ class Study:
 
 
 def compare_runs(run_a: str | Path, run_b: str | Path) -> dict[str, Any]:
-    """Matched cross-run comparison on common eligible attempts (Blueprint p. 11)."""
-    ba = RunBundle(run_a)
-    bb = RunBundle(run_b)
-    eval_a = ba.read_report("evaluation.json")
-    eval_b = bb.read_report("evaluation.json")
-    cfg_a = ba.read_study_config()
-    cfg_b = bb.read_study_config()
+    """Compares the selected models of two tested runs on the trials that they share."""
+    report, _ = compare_with_text(run_a, run_b)
+    return report
 
-    primary_a = eval_a["selected_model"]
-    primary_b = eval_b["selected_model"]
-    preds_a = {r["trial_id"]: r for r in eval_a["models"][primary_a]["known_predictions"]}
-    preds_b = {r["trial_id"]: r for r in eval_b["models"][primary_b]["known_predictions"]}
 
-    common_ids = sorted(set(preds_a) & set(preds_b))
-    common_eligible = [
-        tid
-        for tid in common_ids
-        if preds_a[tid]["state"] != "insufficient" and preds_b[tid]["state"] != "insufficient"
-    ]
-    a_correct_common = sum(
-        1
-        for tid in common_eligible
-        if preds_a[tid]["state"] == "issued"
-        and preds_a[tid]["pred_label"] == preds_a[tid]["true_label"]
-    )
-    b_correct_common = sum(
-        1
-        for tid in common_eligible
-        if preds_b[tid]["state"] == "issued"
-        and preds_b[tid]["pred_label"] == preds_b[tid]["true_label"]
-    )
-    disagreements = [
-        tid
-        for tid in common_eligible
-        if (preds_a[tid]["state"], preds_a[tid]["pred_label"])
-        != (preds_b[tid]["state"], preds_b[tid]["pred_label"])
-    ]
-
-    return {
-        "run_a": str(run_a),
-        "run_b": str(run_b),
-        "model_a": primary_a,
-        "model_b": primary_b,
-        "changed_settings": {
-            "view_changed": eval_a["view"] != eval_b["view"],
-            "cutoff_changed": eval_a["cutoff_ms"] != eval_b["cutoff_ms"],
-            "candidates_changed": cfg_a["candidates"] != cfg_b["candidates"],
-            "view_a": eval_a["view"],
-            "view_b": eval_b["view"],
-            "cutoff_a": eval_a["cutoff_ms"],
-            "cutoff_b": eval_b["cutoff_ms"],
-        },
-        "common_assigned_trials": len(common_ids),
-        "common_eligible_trials": len(common_eligible),
-        "run_a_correct_on_common_eligible": a_correct_common,
-        "run_b_correct_on_common_eligible": b_correct_common,
-        "disagreement_count": len(disagreements),
-        "disagreement_trials": disagreements[:25],
-    }
+def compare_with_text(run_a: str | Path, run_b: str | Path) -> tuple[dict[str, Any], str]:
+    """The comparison as data and as text for a reader."""
+    a, b = (json.dumps(RunBundle(run).read_report("evaluation.json")) for run in (run_a, run_b))
+    found = json.loads(_core.compare_runs_json(str(run_a), a, str(run_b), b))
+    return found["report"], found["text"]

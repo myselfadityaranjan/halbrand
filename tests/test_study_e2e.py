@@ -47,7 +47,7 @@ def test_presets_grey_havens_and_compare_runs(tmp_path: Path) -> None:
 
     cmp_report = hb.compare_runs(run1, run2)
     assert cmp_report["common_assigned_trials"] == 80
-    assert cmp_report["changed_settings"]["view_changed"] is False
+    assert cmp_report["changed_settings"] == {"model": {"a": "logistic", "b": "white_tree"}}
 
 
 def test_cli_workflow_plan_audit_fit_test_compare_demo(tmp_path: Path, capsys) -> None:

@@ -11,7 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from halbrand.adapters.folder import LAYOUT, import_with_text, list_tools
-from halbrand.study import Study, compare_runs
+from halbrand.hollin.models import ESTIMATORS, evaluation_text, fit_text
+from halbrand.study import Study, compare_with_text
 
 
 def _emit(payload: dict[str, Any], *, as_json: bool, title: str) -> None:
@@ -79,23 +80,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_audit.add_argument("--max-known-errors", type=int, default=None)
     p_audit.add_argument("--json", action="store_true")
 
-    p_fit = sub.add_parser("fit", help="Fit frozen baseline and challenger models inside hollin.")
+    p_fit = sub.add_parser("fit", help="Train models and choose one, without the test trials.")
     p_fit.add_argument("bundle", type=Path, help="Path to .hb run directory.")
-    p_fit.add_argument(
-        "--model",
-        default="logistic",
-        choices=("majority", "single_feature", "cell_purity", "logistic", "white_tree"),
-    )
-    p_fit.add_argument("--challenger", default="white_tree")
+    p_fit.add_argument("--model", default="logistic", choices=ESTIMATORS)
+    p_fit.add_argument("--challenger", default="white_tree", choices=(*ESTIMATORS, "none"))
     p_fit.add_argument("--allow-negative-control", action="store_true")
     p_fit.add_argument("--json", action="store_true")
 
-    p_test = sub.add_parser("test", help="Evaluate frozen model(s) on the sealed test split.")
+    p_test = sub.add_parser("test", help="Score the trained models on the sealed test trials.")
     p_test.add_argument("bundle", type=Path, help="Path to .hb run directory.")
-    p_test.add_argument("--model", default=None)
+    p_test.add_argument(
+        "--model", choices=ESTIMATORS, help="Score this model alone, not all that were trained."
+    )
     p_test.add_argument("--json", action="store_true")
 
-    p_cmp = sub.add_parser("compare", help="Compare two evaluated .hb runs on common attempts.")
+    p_cmp = sub.add_parser("compare", help="Compare two tested .hb runs on the trials they share.")
     p_cmp.add_argument("run_a", type=Path)
     p_cmp.add_argument("run_b", type=Path)
     p_cmp.add_argument("--json", action="store_true")
@@ -168,18 +167,22 @@ def main(argv: Sequence[str] | None = None) -> int:
                 challenger=ns.challenger if ns.challenger != "none" else None,
                 allow_negative_control=ns.allow_negative_control,
             )
-            _emit(report, as_json=ns.json, title="FIT")
+            if ns.json:
+                print(json.dumps(report, indent=2, sort_keys=True))
+            else:
+                print(f"{fit_text(report)}\n\nNext: halbrand test {shlex.quote(str(ns.bundle))}")
             return 0
 
         if ns.command == "test":
             study = Study(ns.bundle)
             report = study.evaluate(model_name=ns.model)
-            _emit(report, as_json=ns.json, title="TEST")
+            text = evaluation_text(report)
+            print(json.dumps(report, indent=2, sort_keys=True) if ns.json else text)
             return 0
 
         if ns.command == "compare":
-            report = compare_runs(ns.run_a, ns.run_b)
-            _emit(report, as_json=ns.json, title="COMPARE")
+            report, text = compare_with_text(ns.run_a, ns.run_b)
+            print(json.dumps(report, indent=2, sort_keys=True) if ns.json else text)
             return 0
 
         if ns.command == "withdraw":
