@@ -66,7 +66,7 @@ The report takes the 500 tasks for unrelated, but they come from 12 projects. If
 | CAN'T TELL | `no_runs` | One of the agents has no completed run with usable actions | Find out why |
 | CAN'T TELL | `one_harness` | They have completed runs in only one shared harness | Name it, or add a second one |
 | CAN'T TELL | `too_few_tasks` | Fewer than 10 independent tasks were run by both agents in both harnesses | Collect more tasks |
-| CAN'T TELL | `versions_differ` | The difference holds, but the versions of the harnesses could explain it as well | Run them in the same version of one |
+| CAN'T TELL | `versions_differ` | The difference holds, but the versions of the harnesses could explain it as well | Run them in the same version of one, and record it |
 | CAN'T TELL | `unclear` | The tasks do not settle it | Collect more. The report says about how many |
 | NO | `no_difference` | At every number of steps, the agents are told apart less than 60% of the time | Nothing |
 | NO | `holds` | They are told apart in both harnesses, and "across" is less than 10 points below "within" at every number of steps | Nothing |
@@ -80,9 +80,15 @@ The answer is YES even if a difference is lost only at some numbers of steps. Th
 
 ### Versions of a harness
 
-If two agents ran in different versions of a harness, the version could be what sets them apart. The check looks at the runs that it compares. Say the agents were in different versions for 40% of the tasks. If only the version mattered, a classifier could be right for all of those and for half of the others, so 70% of the time. A `holds` needs more than that in at least one of the two harnesses. A few runs in another version, or without a recorded one, therefore change little.
+If two agents ran in different versions of a harness, the version could be what sets them apart. The check looks at the runs that it compares. Say the agents were in different versions for 40% of the tasks. If only the version mattered, a classifier could be right for all of those and for half of the others, so 70% of the time. A `holds` needs more than that in at least one of the two harnesses. A few runs in another version therefore change little.
 
-If both agents ran at least half of their common tasks in two versions of a harness, the versions are compared with each other like two harnesses, and runs in any other version are left out. Otherwise the harness counts as one, for example when it was updated during the study.
+If the versions are known to differ in one harness and are not known in the other, they count as different there too. If no run of a study says its version, the report only says so.
+
+A harness can also be updated during a study. What sets two agents apart could then hold in one version and turn around in the next, and the mean over all tasks would hide that. So each version in which both agents ran more than a tenth of their common tasks gets its own row in the table, such as `X 1.0, Y` and `X 1.1, Y`. The other tasks, also those without a recorded version, share one more row if they are more than a tenth together. A row with fewer than 30 tasks can be a YES, but never a NO.
+
+A tenth of the tasks or less cannot move the mean by more than 10 points, so such a version stays with the others. If it has at least 10 tasks, the check still looks at it on its own, and shows it only if the answer is YES. Runs that are in no comparison are listed under the report with their versions, and as `not_compared` in `--json`.
+
+If both agents ran at least half of their common tasks in two versions of a harness, these versions are also compared with each other, like two harnesses.
 
 ### Related tasks
 
@@ -90,7 +96,7 @@ Tasks from one repository often have more in common than others. If an agent has
 
 Name the groups before `halbrand plan`, because they cannot change afterwards. `halbrand import` reads them from the [layout of your folders](data-contract.md#importing-agent-traces), with `{group}`. In a study of your own, list any field of the context table under [`group_by` in `study.toml`](data-contract.md#example-studytoml-v1).
 
-With few groups there is little to learn from. Fewer than 10 are never enough, and a NO takes far more.
+With few groups there is little to learn from. Fewer than 10 are never enough, and a NO takes at least 30.
 
 ### If the runs have scores
 
@@ -125,7 +131,7 @@ The work is shared by all processor cores. The real case above takes about 10 se
 
 ## Which tasks it uses
 
-A study that you just imported is checked on all of its tasks. If you want to train a model later and test it on tasks that nobody has looked at, run `halbrand plan` first. `check` then uses only the development tasks and says how many it left alone. If they are too few, it says how many tasks the whole study needs, or that the ones left alone would have been enough. If you check first, `plan`, `fit` and `test` warn that the test tasks have been seen.
+A study that you just imported is checked on all of its tasks. If you want to train a model later and test it on tasks that nobody has looked at, run `halbrand plan` first. `check` then uses only the development tasks and says how many it left alone. If they are too few, it says how many tasks the whole study needs, or that the ones left alone should be enough. If you check first, `plan`, `fit` and `test` warn that the test tasks have been seen.
 
 ## How often it is wrong
 

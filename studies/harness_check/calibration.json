@@ -790,5 +790,126 @@
       },
       "coverage": 0.995
     }
+  },
+  "updated for 10% of the tasks: the difference is lost": {
+    "100": {
+      "verdicts": {
+        "cannot_tell": 120,
+        "no": 64,
+        "yes": 16
+      }
+    },
+    "300": {
+      "verdicts": {
+        "no": 68,
+        "yes": 12
+      }
+    }
+  },
+  "updated for 10% of the tasks: the difference stays": {
+    "100": {
+      "verdicts": {
+        "cannot_tell": 121,
+        "no": 78,
+        "yes": 1
+      }
+    },
+    "300": {
+      "verdicts": {
+        "no": 80
+      }
+    }
+  },
+  "updated for 10% of the tasks: the difference turns around": {
+    "100": {
+      "verdicts": {
+        "cannot_tell": 3,
+        "yes": 197
+      }
+    },
+    "300": {
+      "verdicts": {
+        "yes": 80
+      }
+    }
+  },
+  "updated for 25% of the tasks: the difference is lost": {
+    "100": {
+      "verdicts": {
+        "cannot_tell": 153,
+        "yes": 47
+      }
+    },
+    "300": {
+      "verdicts": {
+        "cannot_tell": 28,
+        "yes": 52
+      }
+    }
+  },
+  "updated for 25% of the tasks: the difference stays": {
+    "100": {
+      "verdicts": {
+        "cannot_tell": 200
+      }
+    },
+    "300": {
+      "verdicts": {
+        "cannot_tell": 63,
+        "no": 17
+      }
+    }
+  },
+  "updated for 25% of the tasks: the difference turns around": {
+    "100": {
+      "verdicts": {
+        "yes": 200
+      }
+    },
+    "300": {
+      "verdicts": {
+        "yes": 80
+      }
+    }
+  },
+  "updated for 50% of the tasks: the difference is lost": {
+    "100": {
+      "verdicts": {
+        "cannot_tell": 106,
+        "yes": 94
+      }
+    },
+    "300": {
+      "verdicts": {
+        "cannot_tell": 19,
+        "yes": 61
+      }
+    }
+  },
+  "updated for 50% of the tasks: the difference stays": {
+    "100": {
+      "verdicts": {
+        "cannot_tell": 199,
+        "yes": 1
+      }
+    },
+    "300": {
+      "verdicts": {
+        "cannot_tell": 29,
+        "no": 51
+      }
+    }
+  },
+  "updated for 50% of the tasks: the difference turns around": {
+    "100": {
+      "verdicts": {
+        "yes": 200
+      }
+    },
+    "300": {
+      "verdicts": {
+        "yes": 80
+      }
+    }
   }
 }
