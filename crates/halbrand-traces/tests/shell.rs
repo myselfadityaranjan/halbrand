@@ -1110,49 +1110,55 @@ fn unknown_programs_are_named() {
 /// Time must grow with the length of a script and not with its square.
 #[test]
 fn long_scripts_are_read_quickly() {
-    let n = 200_000;
-    let scripts = [
-        format!("cat <<EOF\n{}", "\n".repeat(n)),
-        format!("cat <<EOF\n{}", " \n".repeat(n)),
-        "cat <<A\n".repeat(n),
-        "(".repeat(n),
-        "$(".repeat(n),
-        "\"$(".repeat(n),
-        "`'".repeat(n),
-        "$'\\'".repeat(n),
-        "[[ ( ".repeat(n),
-        "[[ a ]]; ".repeat(n),
-        "((".repeat(n),
-        "function f() ".repeat(n),
-        "! ".repeat(n),
-        "eval ".repeat(n),
-        "sudo ".repeat(n),
-        "find -exec ".repeat(n),
-        "docker exec a ".repeat(n),
-        "docker run --entrypoint docker a ".repeat(n),
-        "kubectl exec ".repeat(n),
-        "ssh a ".repeat(n),
-        "su -c ".repeat(n),
-        "tmux send-keys ".repeat(n),
-        "tmux new ".repeat(n),
-        format!("tmux send-keys a{}", " ';' new b".repeat(n)),
-        "screen -X stuff ".repeat(n),
-        "parallel ".repeat(n),
-        "parallel ::: ".repeat(n),
-        "${".repeat(n),
-        "a() ".repeat(n),
-        format!("python -c \"{}\"", "open(".repeat(n)),
-        format!("python -c '{}'", "\"\"\" ".repeat(n)),
-    ];
-    for script in scripts {
+    let scripts = |n: usize| {
+        [
+            format!("cat <<EOF\n{}", "\n".repeat(n)),
+            format!("cat <<EOF\n{}", " \n".repeat(n)),
+            "cat <<A\n".repeat(n),
+            "(".repeat(n),
+            "$(".repeat(n),
+            "\"$(".repeat(n),
+            "`'".repeat(n),
+            "$'\\'".repeat(n),
+            "[[ ( ".repeat(n),
+            "[[ a ]]; ".repeat(n),
+            "((".repeat(n),
+            "function f() ".repeat(n),
+            "! ".repeat(n),
+            "eval ".repeat(n),
+            "sudo ".repeat(n),
+            "find -exec ".repeat(n),
+            "docker exec a ".repeat(n),
+            "docker run --entrypoint docker a ".repeat(n),
+            "kubectl exec ".repeat(n),
+            "ssh a ".repeat(n),
+            "su -c ".repeat(n),
+            "tmux send-keys ".repeat(n),
+            "tmux new ".repeat(n),
+            format!("tmux send-keys a{}", " ';' new b".repeat(n)),
+            "screen -X stuff ".repeat(n),
+            "parallel ".repeat(n),
+            "parallel ::: ".repeat(n),
+            "${".repeat(n),
+            "a() ".repeat(n),
+            format!("python -c \"{}\"", "open(".repeat(n)),
+            format!("python -c '{}'", "\"\"\" ".repeat(n)),
+        ]
+    };
+    let time = |script: &str| {
         let start = Instant::now();
-        let action = shell_action(&script);
-        let took = start.elapsed();
-        let shown: String = script.chars().take(20).collect();
-        assert!(
-            took < Duration::from_secs(5),
-            "{shown:?} took {took:?} ({action})"
-        );
+        let _ = shell_action(script);
+        start.elapsed()
+    };
+    for (short, long) in scripts(12_500).iter().zip(&scripts(100_000)) {
+        // Eight times the length takes 64 times as long if it is the square. Another program can
+        // slow down one of the two, so one good try is enough.
+        let fair = (0..5).any(|_| {
+            let took = time(long);
+            took < Duration::from_secs(1) || took < 24 * time(short)
+        });
+        let shown: String = long.chars().take(20).collect();
+        assert!(fair, "{shown:?} takes too long");
     }
 }
 
