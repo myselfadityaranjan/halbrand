@@ -2,6 +2,7 @@
 
 use halbrand_anor::{
     AssessmentState, ClockDomain, FeatureView, InputMode, ObservationRecord, PhysicalUnit,
+    MAX_EXACT_INTEGER,
 };
 use halbrand_gil::{
     extract_view, ExtractOptions, ExtractRequest, Extraction, TrialEvents, ViewKind,
@@ -35,7 +36,8 @@ fn happening() -> impl Strategy<Value = ObservationRecord> {
         8 => Just(MouseKeyboard),
         1 => select(vec![Touch, Assisted, Programmatic, Unknown]),
     ];
-    let number = || prop_oneof![1 => Just(0.0), 4 => -50.0..50.0, 1 => Just(1e200)];
+    let largest = MAX_EXACT_INTEGER as f64;
+    let number = || prop_oneof![1 => Just(0.0), 4 => -50.0..50.0, 1 => -largest..=largest];
     let numbers = (
         weighted(0.9, number()),
         weighted(0.9, number()),
@@ -341,7 +343,7 @@ fn pointer(runs: &[Run], options: &ExtractOptions) -> Expected {
             travelled += f64::sqrt(dx * dx + dy * dy);
         }
         let net = f64::sqrt(x * x + y * y);
-        if travelled > 1e-9 && travelled < f64::INFINITY && net < f64::INFINITY {
+        if travelled > 1e-9 {
             efficiencies.push(if net < travelled {
                 net / travelled
             } else {
@@ -459,7 +461,7 @@ proptest! {
     }
 
     /// `batches` says where a page was cut, how late each part arrived and how far its clock
-    /// estimate was off.
+    /// estimate was off. The true offset is 0, so that some events seem to lie before the start.
     #[test]
     fn features_do_not_depend_on_how_a_page_was_sent(
         page in page("main"),
@@ -467,7 +469,7 @@ proptest! {
         options in options(),
     ) {
         let last = page.iter().map(|e| e.occurred_ms).max().unwrap_or(0);
-        let at_once = BatchClock { device_offset_ms: 1000, received_ms: last + 1000 };
+        let at_once = BatchClock { device_offset_ms: 0, received_ms: last };
         let whole = to_server_clock(page.clone(), at_once).unwrap();
 
         let mut parts = Vec::new();
@@ -480,8 +482,8 @@ proptest! {
             rest = later;
             let sent = part.iter().map(|e| e.occurred_ms).max().unwrap();
             let clock = BatchClock {
-                device_offset_ms: 1000 + error,
-                received_ms: sent + 1000 + delay,
+                device_offset_ms: *error,
+                received_ms: sent + delay,
             };
             parts.extend(to_server_clock(part.to_vec(), clock).unwrap());
         }

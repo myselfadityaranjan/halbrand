@@ -69,6 +69,12 @@ def test_a_wrong_request_is_an_error() -> None:
         hb.extract_features([], ["counts_v1"], [400.5])  # type: ignore[list-item]
 
 
+def test_a_movement_too_large_to_measure_is_an_error() -> None:
+    too_far = recording("t1", ["pointer_move"], dx=1e160, dy=0.0)
+    with pytest.raises(ValueError, match=r"dx \(1e160\) must be from -9007199254740991 to"):
+        hb.extract_features([too_far], ["pointer_v1"], [400])
+
+
 def test_numbers_are_read_and_written_exactly() -> None:
     # A quick parser is off by one digit on numbers like these.
     numbers = [0.1 + 0.2, 1 / 3, 2 / 3 * 1e-7, 123456.78901234567, 5e-324, 1.7976931348623157e308]

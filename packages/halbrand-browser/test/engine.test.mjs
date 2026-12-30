@@ -91,7 +91,7 @@ test("the server converts device time and keeps the original", () => {
   const convert = (events, deviceOffsetMs, receivedMs) => () =>
     engine.toServerClock(events, { deviceOffsetMs, receivedMs });
   assert.throws(convert(onServer, 0, 2000), /device_monotonic.*convert each event once/);
-  assert.throws(convert(onDevice, -101, 2000), /before the start of the trial/);
+  assert.throws(convert(onDevice, -1101, 2000), /before the start of the trial/);
   assert.throws(convert(onDevice, NaN, 2000), /deviceOffsetMs must be a finite number/);
   assert.throws(convert(onDevice, 0, undefined), /receivedMs must be a finite number/);
   assert.throws(convert(onDevice, 0, -1), /receivedMs must be from 0/);

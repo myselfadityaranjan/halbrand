@@ -1,11 +1,14 @@
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::hash::Hash;
 
 use halbrand_anor::{
     validate_observation, AnorError, AssessmentState, ObservationRecord, SourceGranularity,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+use crate::clock::START_TOLERANCE_MS;
 
 pub type IthilResult<T> = Result<T, IthilError>;
 
@@ -33,7 +36,7 @@ pub enum IthilError {
         seq: u64,
     },
 
-    #[error("trial '{trial_id}' stream '{stream_id}' seq {seq} lies before the start of the trial: device time {device_ms} plus offset {device_offset_ms} is negative")]
+    #[error("trial '{trial_id}' stream '{stream_id}' seq {seq} was recorded before the start of the trial: device time {device_ms} plus offset {device_offset_ms} is more than {limit} ms below 0; check the offset, or leave out what happened before the trial", limit = START_TOLERANCE_MS)]
     BeforeTrialStart {
         trial_id: String,
         stream_id: String,
@@ -151,29 +154,33 @@ impl ReplaySummary {
     }
 }
 
-/// Whether two records are copies of one event, whenever each copy arrived.
-fn same_event(a: &ObservationRecord, b: &ObservationRecord) -> bool {
+/// How many different versions of one event there are, whenever each copy arrived.
+fn count_versions(copies: &[&ObservationRecord]) -> usize {
+    // Nearly every event arrives once.
+    if copies.len() < 2 {
+        return copies.len();
+    }
+    let versions: HashSet<_> = copies.iter().map(|o| version(o)).collect();
+    versions.len()
+}
+
+/// Everything that copies of one event have in common.
+fn version(o: &ObservationRecord) -> impl Eq + Hash + '_ {
     // A converted time is an estimate that may change when an event is sent again. The device's
     // own time does not.
-    let same_time = match (a.device_ms, b.device_ms) {
-        (Some(on_device), Some(again)) => on_device == again,
-        (None, None) => a.occurred_ms == b.occurred_ms,
-        _ => false,
-    };
-    same_time
-        && a.trial_id == b.trial_id
-        && a.stream_id == b.stream_id
-        && a.seq == b.seq
-        && a.event_kind == b.event_kind
-        && a.clock_domain == b.clock_domain
-        && a.unit == b.unit
-        && a.value == b.value
-        && a.dx == b.dx
-        && a.dy == b.dy
-        && a.segment_id == b.segment_id
-        && a.input_mode == b.input_mode
-        && a.quality_flags == b.quality_flags
-        && a.revision == b.revision
+    let time = (o.device_ms, o.device_ms.is_none().then_some(o.occurred_ms));
+    // Adding zero turns -0 into 0, which is the same number.
+    let numbers = [o.value, o.dx, o.dy].map(|v| v.map(|v| (v + 0.0).to_bits()));
+    let origin = (o.clock_domain, o.unit, o.input_mode);
+    (
+        o.revision,
+        time,
+        &o.event_kind,
+        numbers,
+        origin,
+        o.segment_id,
+        &o.quality_flags,
+    )
 }
 
 /// Sequence order, with the newest revision and its first arrival in front.
@@ -232,20 +239,13 @@ pub fn replay_trial(
     let mut quarantined = Vec::new();
     let mut kept: BTreeMap<&str, Vec<&ObservationRecord>> = BTreeMap::new();
     for slot in arrived.chunk_by(|a, b| a.stream_id == b.stream_id && a.seq == b.seq) {
-        let mut distinct: Vec<&ObservationRecord> = Vec::with_capacity(1);
-        for obs in slot {
-            if distinct.iter().any(|seen| same_event(seen, obs)) {
-                duplicates_deduplicated += 1;
-            } else {
-                distinct.push(obs);
-            }
-        }
-        let newest = distinct[0];
-        let versions = distinct
-            .iter()
-            .filter(|o| o.revision == newest.revision)
-            .count();
-        superseded_revisions += distinct.len() - versions;
+        let newest = slot[0];
+        let (current, older) =
+            slot.split_at(slot.partition_point(|o| o.revision == newest.revision));
+        let versions = count_versions(current);
+        let superseded = count_versions(older);
+        duplicates_deduplicated += slot.len() - versions - superseded;
+        superseded_revisions += superseded;
 
         let events = kept.entry(&newest.stream_id).or_default();
         if versions == 1 {

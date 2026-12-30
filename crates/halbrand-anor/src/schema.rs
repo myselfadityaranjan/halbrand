@@ -314,8 +314,8 @@ pub fn validate_assignments(records: &[AssignmentRecord]) -> AnorResult<()> {
     Ok(())
 }
 
-/// The largest whole number that JavaScript and `f64` hold exactly. Times and sequence numbers stay
-/// below it, so that every host reads the same record.
+/// The largest whole number that JavaScript and `f64` hold exactly. No time, sequence number or
+/// movement may be larger, so that every host reads the same record and distances can be added up.
 pub const MAX_EXACT_INTEGER: i64 = (1 << 53) - 1;
 
 /// Validates a single behavioral observation record against two-clock and content-free contracts.
@@ -370,6 +370,16 @@ pub fn validate_observation(obs: &ObservationRecord) -> AnorResult<()> {
             return Err(AnorError::InvalidSchemaCombination {
                 detail: format!(
                     "non-finite numeric value in trial '{}' seq {}",
+                    obs.trial_id, obs.seq
+                ),
+            });
+        }
+    }
+    for (name, moved) in [("dx", obs.dx), ("dy", obs.dy)] {
+        if let Some(moved) = moved.filter(|moved| moved.abs() > MAX_EXACT_INTEGER as f64) {
+            return Err(AnorError::InvalidSchemaCombination {
+                detail: format!(
+                    "{name} ({moved:e}) must be from -{MAX_EXACT_INTEGER} to {MAX_EXACT_INTEGER} (trial '{}' seq {})",
                     obs.trial_id, obs.seq
                 ),
             });

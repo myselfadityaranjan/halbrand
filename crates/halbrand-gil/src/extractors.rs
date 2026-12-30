@@ -368,12 +368,9 @@ impl PointerPath {
         self.travelled += length(dx, dy);
     }
 
-    /// Net distance over travelled distance, or `None` if the pointer did not move or the
-    /// distances are too large to add up.
+    /// Net distance over travelled distance, or `None` if the pointer did not move.
     fn efficiency(&self) -> Option<f64> {
-        let net = length(self.dx, self.dy);
-        let measurable = self.travelled > 1e-9 && self.travelled.is_finite() && net.is_finite();
-        measurable.then(|| (net / self.travelled).min(1.0))
+        (self.travelled > 1e-9).then(|| (length(self.dx, self.dy) / self.travelled).min(1.0))
     }
 }
 

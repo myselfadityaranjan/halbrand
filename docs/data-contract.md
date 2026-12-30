@@ -307,7 +307,7 @@ events = hb.to_server_clock(batch, device_offset_ms=offset, received_ms=received
 ```
 
 - Both numbers count milliseconds from the start of the trial. `received_ms` is when the batch arrived, and `device_offset_ms` is what to add to a device time to get the server's.
-- The offset is an estimate. An event that would then lie after its own arrival is placed at its arrival.
+- The offset is an estimate. An event that would then lie after its own arrival is placed at its arrival, and one that would lie up to 1 second before the start of the trial is placed at the start. An event that lies even earlier is an error, because it does not belong to the trial.
 - Each event keeps its device time in `device_ms`. Because of that, a batch can safely be sent again: the copies are recognised even if the offset was estimated anew, and the times between events do not depend on how a recording was sent.
 
 ### Lost events

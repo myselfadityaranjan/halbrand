@@ -1,6 +1,7 @@
 use halbrand_anor::FeatureView;
 use halbrand_anor::{
     AssessmentState, ClockDomain, InputMode, ObservationRecord, PhysicalUnit, SourceGranularity,
+    MAX_EXACT_INTEGER,
 };
 use halbrand_gil::{descriptor_for_view, extract_view, ExtractOptions, GilError, ViewKind};
 use halbrand_ithil::{replay_trial, ReplayConfig};
@@ -380,19 +381,13 @@ fn pointer_efficiency_is_the_mean_over_paths() {
 }
 
 #[test]
-fn a_pointer_that_did_not_move_or_overflowed_has_no_path() {
+fn a_pointer_that_did_not_move_has_no_path() {
     let nothing = (
         vec![None, None],
         INSUFFICIENT,
         Some("no_nonzero_pointer_paths"),
     );
-    for steps in [
-        vec![],
-        vec![(0.0, 0.0), (0.0, 0.0)],
-        vec![(1e-10, 0.0)],
-        vec![(1e200, 1e200)],
-        vec![(f64::MAX, 0.0), (f64::MAX, 0.0)],
-    ] {
+    for steps in [vec![], vec![(0.0, 0.0), (0.0, 0.0)], vec![(1e-10, 0.0)]] {
         assert_eq!(
             seen(&view(&moves(&steps), ViewKind::PointerV1)),
             nothing,
@@ -403,6 +398,13 @@ fn a_pointer_that_did_not_move_or_overflowed_has_no_path() {
     // Rounding must not make a straight line more than straight.
     let straight = moves(&[(0.8, 1.5), (0.8, 1.5), (0.8, 1.5)]);
     assert_eq!(view(&straight, ViewKind::PointerV1).values, [1.0, 1.0]);
+
+    // The largest movement a record may hold can still be measured.
+    let most = MAX_EXACT_INTEGER as f64;
+    let out_and_back = moves(&[(most, most), (-most, -most)]);
+    assert_eq!(view(&out_and_back, ViewKind::PointerV1).values, [0.0, 1.0]);
+    let onwards = moves(&[(most, 0.0); 9]);
+    assert_eq!(view(&onwards, ViewKind::PointerV1).values, [1.0, 1.0]);
 
     // A move without a direction adds nothing, and does not end the path.
     let mut events = moves(&[(3.0, 0.0), (9.0, 9.0), (9.0, 9.0), (0.0, 4.0)]);
@@ -763,12 +765,22 @@ fn a_descriptor_has_one_name_unit_and_meaning_for_each_value() {
 
 #[test]
 fn descriptors_list_the_input_modes_that_each_view_accepts() {
-    let modes = |kind| {
-        let descriptor = descriptor_for_view(kind, &ExtractOptions::default()).unwrap();
-        descriptor.supported_input_modes.len()
+    use InputMode::{Assisted, MouseKeyboard, Programmatic, Touch, Unknown};
+    let options = ExtractOptions {
+        allowed_typing_modes: vec![Touch],
+        allowed_pointer_modes: vec![Assisted, Touch],
+        ..ExtractOptions::default()
     };
-    let expected = [5, 5, 5, 5, 5, 2, 3, 1];
-    assert_eq!(ViewKind::ALL.map(modes), expected);
+    for kind in ViewKind::ALL {
+        let expected = match kind {
+            ViewKind::TypingV1 => vec![Touch],
+            ViewKind::PointerV1 => vec![Assisted, Touch],
+            ViewKind::ScrollV1 => vec![MouseKeyboard, Touch, Programmatic],
+            _ => vec![MouseKeyboard, Touch, Assisted, Programmatic, Unknown],
+        };
+        let descriptor = descriptor_for_view(kind, &options).unwrap();
+        assert_eq!(descriptor.supported_input_modes, expected, "{kind:?}");
+    }
 }
 
 #[test]

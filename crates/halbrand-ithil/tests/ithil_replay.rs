@@ -400,20 +400,46 @@ fn copies_that_arrive_together_give_the_same_replay_in_any_order() {
     assert_eq!(kept(replay(&minus_zero, &zero)), Some(0));
 
     // Without its device time, nothing says that this is the same event.
-    let unknown = mapped(10, None, 1.0);
-    assert_eq!(replay(&early, &unknown).quarantined.len(), 1);
+    for occurred_ms in [5, 10] {
+        let unknown = mapped(occurred_ms, None, 1.0);
+        assert_eq!(replay(&early, &unknown).quarantined.len(), 1);
+    }
+}
+
+#[test]
+fn many_versions_of_one_event_take_no_longer_than_many_events() {
+    let records: Vec<_> = (0..60_000)
+        .map(|i| ObservationRecord {
+            value: Some(f64::from(i / 2)),
+            revision: 1 + u32::from(i < 40_000),
+            ..ev(0, "read", 10, 20)
+        })
+        .collect();
+    let started = std::time::Instant::now();
+    let summary = replay_trial("t-01", &records, &ReplayConfig::at_cutoff(100)).unwrap();
+    assert_eq!(summary.quarantined.len(), 1);
+    assert_eq!(summary.duplicates_deduplicated, 30_000);
+    assert_eq!(summary.superseded_revisions, 10_000);
+    // This takes a fraction of a second, but half a minute if all versions are compared in pairs.
+    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
 }
 
 #[test]
 fn malformed_records_are_refused_with_a_reason() {
     let too_big = MAX_EXACT_INTEGER + 1;
-    let cases: [(Change, &str); 15] = [
+    let cases: [(Change, &str); 18] = [
         (|e| e.revision = 0, "revision must be >= 1"),
         (|e| e.occurred_ms = -1, "negative timestamp"),
         (|e| e.occurred_ms = 21, "invalid timestamp ordering"),
         (|e| e.value = Some(f64::NAN), "non-finite"),
+        (|e| e.value = Some(f64::INFINITY), "non-finite"),
         (|e| e.dx = Some(f64::INFINITY), "non-finite"),
         (|e| e.dy = Some(f64::NEG_INFINITY), "non-finite"),
+        (
+            |e| e.dx = Some(MAX_EXACT_INTEGER as f64 + 1.0),
+            "dx (9.007199254740992e15) must be from -9007199254740991 to 9007199254740991",
+        ),
+        (|e| e.dy = Some(-1e160), "dy (-1e160) must be from"),
         (|e| e.stream_id = String::new(), "between 1 and 64"),
         (|e| e.stream_id = "s".repeat(65), "between 1 and 64"),
         (|e| e.stream_id = "two words".into(), "characters permitted"),
@@ -456,6 +482,9 @@ fn malformed_records_are_refused_with_a_reason() {
         seq: MAX_EXACT_INTEGER as u64,
         stream_id: "s".repeat(64),
         event_kind: "A-z_0/9.".repeat(6),
+        value: Some(f64::MAX),
+        dx: Some(MAX_EXACT_INTEGER as f64),
+        dy: Some(-MAX_EXACT_INTEGER as f64),
         ..ev(0, "read", 10, MAX_EXACT_INTEGER)
     };
     let latest = ReplayConfig::at_cutoff(i64::MAX);

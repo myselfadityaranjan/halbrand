@@ -78,6 +78,27 @@ fn a_recording_sent_twice_is_not_a_conflict_even_if_the_offset_changed() {
 }
 
 #[test]
+fn an_offset_that_is_a_little_too_small_places_events_at_the_start() {
+    let page = vec![on_device(0, 2), on_device(1, 50), on_device(2, 90)];
+    let mut all = to_server_clock(page.clone(), clock(0, 100)).unwrap();
+    let again = to_server_clock(page, clock(-3, 300)).unwrap();
+    let times: Vec<_> = again.iter().map(|e| (e.occurred_ms, e.device_ms)).collect();
+    assert_eq!(times, [(0, Some(2)), (47, Some(50)), (87, Some(90))]);
+
+    all.extend(again);
+    let summary = replay_trial("t", &all, &ReplayConfig::at_cutoff(5000)).unwrap();
+    assert_eq!(summary.state, AssessmentState::Issued);
+    assert_eq!(summary.duplicates_deduplicated, 3);
+
+    // More than a second early is no error of an estimate.
+    let at = |device_ms, offset| to_server_clock(vec![on_device(0, device_ms)], clock(offset, 10));
+    assert_eq!(at(5, -1005).unwrap()[0].occurred_ms, 0);
+    let error = at(5, -1006).unwrap_err().to_string();
+    let reason = "device time 5 plus offset -1006 is more than 1000 ms below 0; check the offset";
+    assert!(error.contains(reason), "{error}");
+}
+
+#[test]
 fn conversion_says_what_is_wrong_with_a_batch() {
     let convert =
         |record, clock| to_server_clock(vec![on_device(0, 5), record], clock).unwrap_err();
@@ -90,11 +111,11 @@ fn conversion_says_what_is_wrong_with_a_batch() {
     assert!(error.to_string().contains("convert each event once"));
 
     assert!(matches!(
-        convert(on_device(1, 4), clock(-5, 10)),
+        convert(on_device(1, 4), clock(-1005, 10)),
         IthilError::BeforeTrialStart {
             seq: 1,
             device_ms: 4,
-            device_offset_ms: -5,
+            device_offset_ms: -1005,
             ..
         }
     ));

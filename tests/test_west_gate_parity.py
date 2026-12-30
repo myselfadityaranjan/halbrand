@@ -71,15 +71,15 @@ def assert_same(folder: Path, calls: list[tuple[str, ...]]) -> list[dict[str, st
     return ours
 
 
-def number(rng: random.Random) -> float | None:
-    """Mostly numbers that no decimal writes exactly, some of them very large or small."""
+def number(rng: random.Random, largest: int = 15) -> float | None:
+    """Mostly numbers that no decimal writes exactly, some very small or up to 10**`largest`."""
     kind = rng.random()
     if kind < 0.05:
         return None
     if kind < 0.15:
         return float(rng.randint(-3, 3))
     if kind < 0.25:
-        return rng.uniform(-1, 1) * 10.0 ** rng.randint(-300, 300)
+        return rng.uniform(-1, 1) * 10.0 ** rng.randint(-300, largest)
     return rng.gauss(0, 40)
 
 
@@ -100,7 +100,7 @@ def recording(rng: random.Random, trial_id: str) -> list[dict[str, Any]]:
                 "available_ms": at + rng.choice([0, 5, 400]),
                 "clock_domain": "mapped_cross_clock" if converted else "service_availability",
                 "unit": "count",
-                "value": number(rng),
+                "value": number(rng, largest=300),
                 "dx": number(rng),
                 "dy": number(rng),
                 "segment_id": int(rng.random() < 0.02),

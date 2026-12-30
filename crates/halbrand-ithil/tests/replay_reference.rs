@@ -25,7 +25,7 @@ fn record() -> impl Strategy<Value = ObservationRecord> {
         "automated_insert",
     ]);
     (
-        (select(vec!["main", "side"]), 0..7u64, 1..3u32),
+        (select(vec!["main", "side"]), 0..7u64, 1..4u32),
         (select(vec!["read", "open"]), weighted(0.2, -1..2i32)),
         (0..5i64, 0..5i64, weighted(0.3, 0..3i64)),
         (weighted(0.1, Just(1u32)), weighted(0.1, flag)),
