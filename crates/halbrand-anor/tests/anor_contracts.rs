@@ -120,6 +120,13 @@ fn every_mistake_in_a_study_file_is_named() {
             r#"vary = ["runner", "runner"]"#,
             "vary lists 'runner' twice",
         ),
+        (
+            r#"candidates = ["", "B"]"#,
+            "each name in candidates must be one line of 1 to 256 characters",
+        ),
+        (r#"candidates = ["A\nB", "B"]"#, "each name in candidates"),
+        (r#"vary = [""]"#, "each name in vary"),
+        (r#"group_by = ["a\tb"]"#, "each name in group_by"),
         (r#"group_by = ["x", "y", "x"]"#, "group_by lists 'x' twice"),
         (
             "[gate]\nmax_outsider_naming_rate = 1.01",
@@ -162,6 +169,27 @@ fn every_mistake_in_a_study_file_is_named() {
     for (line, message) in cases {
         let error = parse_study_toml(&with(STUDY, line)).expect_err(line);
         assert!(error.to_string().contains(message), "{line}: {error}");
+    }
+
+    // A study that someone sends must not take over the screen with its error.
+    for (line, message) in [
+        (
+            "extract.vocabulary = [\"read\\u001b[2J\"]".to_owned(),
+            "'read\\u{1b}[2J' in extract.vocabulary must be 1 to 48",
+        ),
+        (
+            "extract.vocabulary = [\"read\", \"read\"]\nodd\u{202e} = 1".to_owned(),
+            "\\u{202e}",
+        ),
+        (
+            format!("extract.vocabulary = [\"{}\"]", "x".repeat(70_000)),
+            "x... must be 1 to 48",
+        ),
+    ] {
+        let error = parse_study_toml(&with(STUDY, &line)).unwrap_err();
+        let error = error.to_string();
+        assert!(error.contains(message), "{error}");
+        assert!(error.len() < 1000 && !error.contains(['\u{1b}', '\u{202e}']));
     }
 
     let least = "[extract]\nscroll_burst_pause_ms = 0\nvocabulary = [\"read\", \"open\"]";

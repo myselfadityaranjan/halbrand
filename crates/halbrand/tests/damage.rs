@@ -2,14 +2,13 @@
 
 mod common;
 
-use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::fs;
 use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use common::{easy, files, study, STUDY};
+use common::{easy, files, study, Files, STUDY};
 use halbrand::records::{
     AssignmentRecord, ContextRecord, LabelRecord, ObservationRecord, OutcomeRecord,
 };
@@ -21,8 +20,6 @@ use halbrand_westfold::TrialSplitRow;
 use proptest::prelude::*;
 use serde::Serialize;
 use serde_json::{json, Value};
-
-type Files = BTreeMap<String, Vec<u8>>;
 
 const TREE: FitOptions = FitOptions {
     estimator: EstimatorName::WhiteTree,

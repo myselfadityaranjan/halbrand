@@ -7,9 +7,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use halbrand_anor::{
-    AssignmentRecord, ClockDomain, ContextRecord, Factor, ImportedWith, InputMode, LabelRecord,
-    LabelSource, ObservationRecord, OutcomeRecord, PhysicalUnit, PlannedRole, SourceGranularity,
-    TerminalStatus,
+    printable, AssignmentRecord, ClockDomain, ContextRecord, Factor, ImportedWith, InputMode,
+    LabelRecord, LabelSource, ObservationRecord, OutcomeRecord, PhysicalUnit, PlannedRole,
+    SourceGranularity, TerminalStatus,
 };
 use halbrand_bundle::{Bundle, BundleError, NewStudy, StoredReport, Trust};
 use halbrand_traces::{
@@ -258,11 +258,8 @@ fn observations(trial: &Trial) -> impl Iterator<Item = ObservationRecord> + '_ {
 }
 
 fn context(trial: &Trial) -> ContextRecord {
-    let version = trial
-        .harness_version
-        .as_ref()
-        .filter(|text| !text.is_empty());
-    let version = version.map(|text| ("harness_version".to_owned(), text.clone()));
+    let version = trial.harness_version.as_deref().and_then(one_line);
+    let version = version.map(|text| ("harness_version".to_owned(), text));
     ContextRecord {
         trial_id: trial.trial_id.clone(),
         task_lineage: trial.task.clone(),
@@ -278,6 +275,12 @@ fn context(trial: &Trial) -> ContextRecord {
             .map(|(name, text)| (name, Some(Factor::Text(text))))
             .collect(),
     }
+}
+
+/// The first line of a text from a trace, as far as a context field can hold it.
+fn one_line(text: &str) -> Option<String> {
+    let line = text.trim().lines().next()?;
+    Some(printable(line.trim_end()).chars().take(128).collect())
 }
 
 fn label(trial: &Trial) -> LabelRecord {
