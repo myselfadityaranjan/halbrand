@@ -26,8 +26,8 @@ YES. What sets these agents apart in one harness does not carry over to the othe
   qwen3-coder vs sonnet-4  mini, openhands    334     67%     51%
   -> Compare them within one harness at a time, and say which.
 
-CAN'T TELL. These agents shared only one harness, so nothing shows whether a difference holds
-elsewhere.
+CAN'T TELL. These agents have completed runs in only one shared harness, so nothing shows
+whether a difference holds elsewhere.
   Agents                   Harness
   gpt-5 vs opus-4.5        mini
   ...
@@ -43,9 +43,10 @@ The Opus 4.5 rows are there because its published OpenHands traces do not record
 
 | Answer | Verdict in `--json` | When | What to do |
 | --- | --- | --- | --- |
-| YES | `confounded` | The two agents never ran in the same harness | Run them in the same one |
+| YES | `confounded` | The two agents have no completed runs in the same harness | Run them in the same one |
 | YES | `depends_on_harness` | Accuracy drops by 10 points or more across harnesses, and the 95% interval excludes zero | Compare within one harness, and name it |
-| CAN'T TELL | `one_harness` | They shared only one harness | Name it, or add a second one |
+| CAN'T TELL | `no_runs` | One of the agents has no completed run | Find out why its runs failed |
+| CAN'T TELL | `one_harness` | They have completed runs in only one shared harness | Name it, or add a second one |
 | CAN'T TELL | `too_few_tasks` | Fewer than 30 independent tasks were run by both agents in both harnesses | Collect more tasks |
 | CAN'T TELL | `unclear` | The interval leaves it open | Collect more tasks |
 | NO | `no_difference` | The agents cannot be told apart by 10 points or more even within a harness | Nothing |

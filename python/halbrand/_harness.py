@@ -26,8 +26,8 @@ _MOST_ROWS = 10
 MEANING = {
     "confounded": (
         "YES",
-        "These agents never ran in the same harness, so any difference between them could come "
-        "from it.",
+        "These agents have no completed runs in the same harness, so any difference between them "
+        "could come from it.",
         "Run them in the same harness before comparing them.",
     ),
     "depends_on_harness": (
@@ -35,10 +35,15 @@ MEANING = {
         "What sets these agents apart in one harness does not carry over to the other.",
         "Compare them within one harness at a time, and say which.",
     ),
+    "no_runs": (
+        "CAN'T TELL",
+        "At least one of these agents has no completed run.",
+        "Find out why its runs failed. `halbrand import` lists the traces it could not read.",
+    ),
     "one_harness": (
         "CAN'T TELL",
-        "These agents shared only one harness, so nothing shows whether a difference holds "
-        "elsewhere.",
+        "These agents have completed runs in only one shared harness, so nothing shows whether a "
+        "difference holds elsewhere.",
         "Say which harness the comparison is about, or run both agents in a second one.",
     ),
     "too_few_tasks": (
@@ -94,11 +99,12 @@ def check_harness(
     for pair in itertools.combinations(agents, 2):
         shared = sorted(used[pair[0]] & used[pair[1]])
         if len(shared) < 2:
+            unshared = "confounded" if all(used[agent] for agent in pair) else "no_runs"
             rows.append(
                 {
                     "agents": list(pair),
                     "harnesses": shared,
-                    "verdict": "one_harness" if shared else "confounded",
+                    "verdict": "one_harness" if shared else unshared,
                     "ran_in": {agent: sorted(used[agent]) for agent in pair},
                 }
             )
@@ -228,7 +234,7 @@ def _table(rows: list[dict[str, Any]]) -> list[str]:
     cells = [["Agents", "Harness", "Tasks", "Within", "Across"]]
     for row in rows:
         where = ", ".join(row["harnesses"]) or "; ".join(
-            f"{agent}: {', '.join(found)}" for agent, found in row["ran_in"].items()
+            f"{agent}: {', '.join(found) or 'none'}" for agent, found in row["ran_in"].items()
         )
         scores = [f"{row['accuracy'][k]:.0%}" for k in ("same", "other")] if "drop" in row else []
         cells.append([" vs ".join(row["agents"]), where, str(row.get("tasks", "")), *scores])

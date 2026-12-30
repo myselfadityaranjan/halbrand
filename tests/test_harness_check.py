@@ -87,6 +87,20 @@ def test_only_matched_and_completed_development_runs_count(tmp_path: Path) -> No
     assert row["tasks"] == 55
 
 
+def test_an_agent_without_a_completed_run_is_not_blamed_on_the_harness(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rows = runs(SAME_IN_BOTH)
+    for t in rows:
+        if t["agent"] == "B":
+            t["status"] = "failed"
+    make_study(tmp_path / "s.hb", rows, extra="outside_candidate_test = false")
+    assert main(["check", str(tmp_path / "s.hb")]) == 3
+    shown = capsys.readouterr().out
+    assert "CAN'T TELL. At least one of these agents has no completed run." in shown
+    assert "A: X, Y; B: none" in shown
+
+
 def test_each_pair_of_agents_and_harnesses_gets_its_own_answer(tmp_path: Path) -> None:
     """A and B differ alike in X and Y, but the other way round in Z. C only ever ran in X."""
     habits = SAME_IN_BOTH | {("A", "Z"): EDITOR, ("B", "Z"): READER, ("C", "X"): EVEN}
@@ -134,7 +148,7 @@ def test_check_from_the_command_line(
     assert max(map(len, shown.splitlines())) <= 100
     assert main(["check", str(tmp_path / "bad.hb")]) == 3
     shown = capsys.readouterr().out
-    assert "YES. These agents never ran in the same harness" in shown
+    assert "YES. These agents have no completed runs in the same harness" in shown
     assert "A vs B  A: X; B: Y" in shown and "Within" not in shown
     assert main(["check", str(tmp_path / "bad.hb"), "--json"]) == 3
     assert json.loads(capsys.readouterr().out)["verdict"] == "confounded"
