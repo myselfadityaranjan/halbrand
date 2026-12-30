@@ -32,8 +32,10 @@ fn problem(lines: &[Value]) -> String {
 #[test]
 fn steps_name_an_action_or_a_tool() {
     let traces = read(&[
-        line(json!({"action": "read"})),
-        line(json!({"action": "run", "tool": "deploy", "time": "2026-01-01T00:00:01Z"})),
+        line(json!({"action": "read", "group": "shop"})),
+        line(json!({
+            "action": "run", "tool": "deploy", "time": "2026-01-01T00:00:01Z", "group": "shop",
+        })),
         json!({
             "harness": "claude-code", "agent": "a", "task": "t",
             "tool": "Bash", "arguments": {"command": "pytest"},
@@ -217,12 +219,38 @@ fn two_runs_under_one_name_are_noticed() {
         "line 2: the run has a second step 1. If this is another run of the same task, tell them \
          apart with 'run'"
     );
-    for name in ["harness_version", "group"] {
-        let of = |text: &str| line(json!({"action": "read", name: text}));
-        let expected =
-            format!("line 3: '{name}' must be the same in the whole run, which started on line 1");
-        assert_eq!(problem(&[of("1"), of("1"), of("2")]), expected);
-    }
+    let of = |version: &str| line(json!({"action": "read", "harness_version": version}));
+    assert_eq!(
+        problem(&[of("1"), of("1"), of("2")]),
+        "line 3: 'harness_version' must be the same in the whole run, which started on line 1"
+    );
+}
+
+#[test]
+fn tasks_of_two_groups_can_have_the_same_name() {
+    let of = |group: Value, action| line(json!({"action": action, "group": group}));
+    let (shop, blog) = (
+        |action| of("shop".into(), action),
+        |action| of("blog".into(), action),
+    );
+    let traces = read(&[shop("read"), blog("test"), shop("edit")]).unwrap();
+    let found = traces.iter().map(|trace| {
+        let group = trace.origin.group.as_deref().unwrap();
+        (group, steps(trace.actions.as_ref().unwrap()))
+    });
+    assert_eq!(
+        Vec::from_iter(found),
+        [("shop", vec!["read", "edit"]), ("blog", vec!["test"])]
+    );
+
+    let none = || of(Value::Null, "read");
+    let mut other = line(json!({"action": "read"}));
+    other["agent"] = "another".into();
+    assert_eq!(
+        problem(&[shop("read"), other, blog("read"), none(), none()]),
+        "line 4: this line has no 'group', but line 3 of the same run does. Name it on every line \
+         of the run"
+    );
 }
 
 #[test]
