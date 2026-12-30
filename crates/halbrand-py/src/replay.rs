@@ -100,7 +100,7 @@ fn replay_bounded_queue_json(
     py: Python<'_>,
     trial_id: &str,
     observations_json: &str,
-    capacity: i64,
+    capacity: &Bound<'_, PyAny>,
     cutoff_ms: i64,
 ) -> PyResult<String> {
     #[derive(Serialize)]

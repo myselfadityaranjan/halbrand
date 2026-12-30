@@ -138,8 +138,12 @@ def test_width_limit_that_could_run_for_ever_is_refused(width: int) -> None:
 @pytest.mark.parametrize(
     ("setting", "message"),
     [
-        ({"max_known_errors": -1}, "max_known_errors cannot be negative"),
-        ({"work_limit": -1}, "work_limit cannot be negative"),
+        ({"max_known_errors": -1}, "max_known_errors is a whole number from 0 to"),
+        ({"max_known_errors": 2**70}, "max_known_errors is a whole number from 0 to"),
+        ({"work_limit": -1}, "work_limit is a whole number from 0 to"),
+        ({"work_limit": 2**64}, "work_limit is a whole number from 0 to"),
+        ({"enum_width_limit": 2**70}, "enum_width_limit is a whole number from 0 to"),
+        ({"first_target": 2**70}, "first_target is a whole number from 0 to"),
         ({"time_limit_s": -1.0}, "time_limit_s must be 0 or more"),
         ({"time_limit_s": float("nan")}, "time_limit_s must be 0 or more"),
         ({"first_target": 4}, "the target is 4 groups, but the table has only 3"),
