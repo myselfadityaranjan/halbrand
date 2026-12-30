@@ -298,6 +298,51 @@ fn an_import_never_writes_over_anything() {
     );
 }
 
+/// Imports into a path that names a folder in a way of its own.
+fn import_to(folder: &TempDir, out: &Path) -> Result<Study, Error> {
+    let traces = folder.path().join("traces");
+    Study::import(traces, out, &ImportOptions::default()).map(|(study, _)| study)
+}
+
+#[test]
+fn an_import_fills_an_empty_folder() {
+    let folder = traces(3);
+    let (new, empty) = (folder.path().join("new"), folder.path().join("empty"));
+    fs::create_dir(&empty).unwrap();
+    import_to(&folder, &new).unwrap();
+    import_to(&folder, &empty).unwrap();
+    let (made, filled) = (files(&new), files(&empty));
+    assert!(made.keys().eq(filled.keys()) && made.contains_key("report/import.json"));
+    let expected = ["empty", "new", "traces"].map(String::from);
+    assert_eq!(names(folder.path()), expected.into());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_import_fills_the_folder_that_a_link_points_to() {
+    use std::os::unix::fs::{symlink, MetadataExt};
+
+    let folder = traces(3);
+    let (real, link) = (folder.path().join("far/real"), folder.path().join("link"));
+    symlink(&real, &link).unwrap();
+    let error = import_to(&folder, &link).unwrap_err().to_string();
+    assert!(
+        error.ends_with(
+            "link is a link to a folder that does not exist; create that folder, or choose \
+             another path"
+        ),
+        "{error}"
+    );
+
+    fs::create_dir_all(&real).unwrap();
+    let before = fs::metadata(&real).unwrap().ino();
+    import_to(&folder, &link).unwrap().plan().unwrap();
+    assert!(link.is_symlink() && real.join("manifest.json").exists());
+    // A shell that is in the folder must not lose it.
+    assert_eq!(fs::metadata(&real).unwrap().ino(), before);
+    assert_eq!(names(&folder.path().join("far")), ["real".into()].into());
+}
+
 #[test]
 fn the_same_traces_always_make_the_same_study() {
     let study = |folder: &TempDir| {

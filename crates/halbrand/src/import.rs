@@ -119,10 +119,11 @@ struct Unfinished {
 
 impl Unfinished {
     fn start(study: &Path) -> Result<Self> {
+        let place = real_path(study)?;
         let mut name = OsString::from(".");
-        name.push(study.file_name().unwrap_or_default());
+        name.push(place.file_name().unwrap_or_default());
         name.push(".unfinished");
-        let folder = study.with_file_name(name);
+        let folder = place.with_file_name(name);
         fs::create_dir_all(&folder).map_err(at(&folder))?;
         let path = folder.join("lock");
         let lock = File::create(&path).map_err(at(&path))?;
@@ -153,13 +154,24 @@ impl Unfinished {
         self.folder.join("study")
     }
 
-    /// Gives the study its name.
+    /// Puts the study where it belongs.
     fn finish(self, study: &Path) -> Result<()> {
         Bundle::check_is_free(study)?;
-        if study.exists() {
-            fs::remove_dir(study).map_err(at(study))?;
+        let made = self.study();
+        if !study.exists() {
+            return fs::rename(made, study).map_err(at(study));
         }
-        fs::rename(self.study(), study).map_err(at(study))
+        // An empty folder stays the same one, because somebody can be in it.
+        let entries = fs::read_dir(&made).map_err(at(&made))?;
+        let names: io::Result<Vec<_>> = entries.map(|entry| Ok(entry?.file_name())).collect();
+        let mut names = names.map_err(at(&made))?;
+        // Nothing takes it for a study before it has its manifest.
+        names.sort_by_key(|name| name == "manifest.json");
+        for name in names {
+            let to = study.join(&name);
+            fs::rename(made.join(&name), &to).map_err(at(&to))?;
+        }
+        Ok(())
     }
 }
 
@@ -168,6 +180,21 @@ impl Drop for Unfinished {
         // If this fails, the next import tries again.
         let _ = fs::remove_dir_all(&self.folder);
     }
+}
+
+/// Where a study goes that is named by a link, or by a path without a name such as `.`.
+fn real_path(study: &Path) -> Result<PathBuf> {
+    if study.exists() {
+        return fs::canonicalize(study).map_err(at(study));
+    }
+    if study.is_symlink() {
+        return Err(Error::Setting(format!(
+            "{} is a link to a folder that does not exist; create that folder, or choose another \
+             path",
+            study.display()
+        )));
+    }
+    Ok(study.to_owned())
 }
 
 fn at(path: &Path) -> impl FnOnce(io::Error) -> Error {

@@ -267,6 +267,17 @@ def test_a_place_that_holds_files_is_left_alone(folder: Path, tmp_path: Path) ->
         import_traces(folder, notes.parent)
 
 
+def test_the_folder_that_you_are_in_can_become_the_study(
+    folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    place = tmp_path / "place"
+    place.mkdir()
+    monkeypatch.chdir(place)
+    assert main(["import", str(folder), "--out", "."]) == 0
+    assert (Path.cwd() / "manifest.json").exists()
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["place", "traces"]
+
+
 def test_a_harness_an_agent_never_used_is_not_a_failure(folder: Path, tmp_path: Path) -> None:
     for path in (folder / "mini/beta").iterdir():
         path.unlink()
