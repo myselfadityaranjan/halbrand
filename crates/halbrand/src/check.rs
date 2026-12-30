@@ -4,11 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 
-use halbrand_anor::text::wrap;
+use halbrand_anor::text::{wrap, SCREEN};
 use halbrand_anor::StudyConfig;
 use halbrand_bundle::{json_line, BundleError, Contents};
-use halbrand_check::{check_watched, CheckError, Effort, Trials, Watch, SCREEN};
+use halbrand_check::{check_watched, CheckError, Effort, Trials, Watch};
 use halbrand_gil::ExtractOptions;
+use halbrand_traces::ImportError;
 use halbrand_westfold::{check_tables, SplitRole};
 use serde::{Deserialize, Serialize};
 
@@ -94,7 +95,7 @@ impl Study {
         let mut report = CheckReport {
             scope: checked.scope,
             found: checked.found,
-            warnings: [import::warnings(&self.bundle)?, checked.warnings].concat(),
+            warnings: [import::warnings(&self.bundle, only)?, checked.warnings].concat(),
         };
         let not_stored = self.store_if_possible(&mut contents, |update| {
             if checked.scope == CheckScope::AllTasks {
@@ -118,7 +119,11 @@ pub fn check_traces(
     only: &Selection,
     progress: &(dyn Fn(u8) + Sync),
 ) -> Result<(CheckReport, ImportReport)> {
-    let import = import::read(traces.as_ref(), options, only)?;
+    let import = import::read(traces.as_ref(), options, only).map_err(|error| match error {
+        // Its message is about outsiders, which a check does not have.
+        Error::Import(ImportError::OneAgent { .. }) => CheckError::OneAgent.into(),
+        other => other,
+    })?;
     let contents = Contents::in_memory(&import.study_toml, &import::records(&import.trials))?;
     let checked = check_contents(&contents, &Selection::default(), &options.stop, progress)?;
     let report = CheckReport {

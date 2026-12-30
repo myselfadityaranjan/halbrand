@@ -328,8 +328,8 @@ as repeated runs.
 
   Per run    Old    New          Change (95% interval)
   Solved   50.0%  50.0%  0.0 points (-100.0 to +100.0)
-  Actions    4.0    3.0                           -1.0
-  Cost     $0.40  $0.30                         -$0.10
+  Actions    4.0    3.0           -1.0 (too few tasks)
+  Cost     $0.40  $0.30         -$0.10 (too few tasks)
 
 Does it act differently?
 
@@ -361,20 +361,23 @@ as repeated runs.
 
   Per run     Old     New          Change (95% interval)
   Solved   100.0%  100.0%  0.0 points (-100.0 to +100.0)
-  Actions     4.0     3.0                           -1.0
-  Cost      $0.40   $0.30                         -$0.10
+  Actions     4.0     3.0           -1.0 (too few tasks)
+  Cost      $0.40   $0.30         -$0.10 (too few tasks)
 
 Does it act differently?
 
 CAN'T TELL. No clear difference was found, but there are too few tasks to rule one out.
 
 - Old: alpha, 2 runs of 2 tasks. New: beta, 1 run of 1 task. Harness: editor 1.4.
-- Not all results are known: the new version has 1 missing run. They are left out.
+- Not all runs can be compared: the new version has 1 missing run. They are left out.
 - If nothing changed, about 1 comparison in 40 still says WORSE, and about 1 in 40 says YES to
   the second question.
 
-Warning: 2 files in mixed were ignored, because they are not traces or do not fit the layout,
-for example editor/beta/fix-02.json.
+Warning: 1 file cannot be read, so it is not in the study. It may hold damaged traces, for
+example editor/beta/fix-02.json: not valid JSON.
+
+Warning: 1 file in mixed was ignored, because it is not a trace or does not fit the layout:
+notes.txt.
 [exit 4]
 
 $ halbrand import tiny.jsonl --out tiny.hb

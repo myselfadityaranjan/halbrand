@@ -454,13 +454,22 @@ $ halbrand check small.jsonl --json
       {
         "agent": "alpha",
         "commands": 0,
+        "copies": 0,
+        "copy_example": null,
         "harness": "editor",
         "missing": 0,
+        "other_model": null,
         "other_steps": 0,
+        "runs_per_task": [
+          1,
+          1
+        ],
         "steps": 51,
         "traces": 12,
         "unclear_commands": 0,
+        "unknown_ends": 0,
         "unknown_programs": {},
+        "unknown_versions": 0,
         "unreadable": 0,
         "versions": {
           "1.4": 12
@@ -469,13 +478,22 @@ $ halbrand check small.jsonl --json
       {
         "agent": "beta",
         "commands": 0,
+        "copies": 0,
+        "copy_example": null,
         "harness": "editor",
         "missing": 0,
+        "other_model": null,
         "other_steps": 0,
+        "runs_per_task": [
+          1,
+          1
+        ],
         "steps": 39,
         "traces": 12,
         "unclear_commands": 0,
+        "unknown_ends": 0,
         "unknown_programs": {},
+        "unknown_versions": 0,
         "unreadable": 0,
         "versions": {
           "1.4": 12
@@ -484,13 +502,22 @@ $ halbrand check small.jsonl --json
       {
         "agent": "alpha",
         "commands": 0,
+        "copies": 0,
+        "copy_example": null,
         "harness": "terminal",
         "missing": 0,
+        "other_model": null,
         "other_steps": 0,
+        "runs_per_task": [
+          1,
+          1
+        ],
         "steps": 39,
         "traces": 12,
         "unclear_commands": 0,
+        "unknown_ends": 0,
         "unknown_programs": {},
+        "unknown_versions": 0,
         "unreadable": 0,
         "versions": {
           "1.4": 12
@@ -499,13 +526,22 @@ $ halbrand check small.jsonl --json
       {
         "agent": "beta",
         "commands": 0,
+        "copies": 0,
+        "copy_example": null,
         "harness": "terminal",
         "missing": 0,
+        "other_model": null,
         "other_steps": 0,
+        "runs_per_task": [
+          1,
+          1
+        ],
         "steps": 39,
         "traces": 12,
         "unclear_commands": 0,
+        "unknown_ends": 0,
         "unknown_programs": {},
+        "unknown_versions": 0,
         "unreadable": 0,
         "versions": {
           "1.4": 12

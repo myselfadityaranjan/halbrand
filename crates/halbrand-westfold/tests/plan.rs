@@ -2153,6 +2153,36 @@ fn a_study_can_lack_links_without_lacking_runs() {
     assert!(screen.contains(answer), "{screen}");
 }
 
+/// Long names take several lines, so fewer of the missing runs are listed.
+#[test]
+fn many_long_names_fit_on_one_screen() {
+    let long = |kind: &str, i| format!("{kind}-{i}-of-the-{}evaluation", "very-long-".repeat(5));
+    let screen = |agents: usize| {
+        let mut tables = study();
+        tables.settings.candidates = (0..agents).map(|i| long("agent", i)).collect();
+        for task in 0..8 {
+            for agent in 0..agents {
+                for harness in 0..4 {
+                    // Every agent lacks runs in every harness.
+                    if (task + agent + harness) % 4 > 0 {
+                        let (agent, harness) = (long("agent", agent), long("harness", harness));
+                        add(&mut tables, &format!("t{task}"), &agent, &harness);
+                    }
+                }
+            }
+        }
+        report(&tables).to_string()
+    };
+    for (agents, more) in [(2, 2), (6, 18)] {
+        let screen = screen(agents);
+        // Each row takes 3 lines, and there is no room for another one.
+        assert!((38..=40).contains(&screen.lines().count()), "{screen}");
+        assert!(screen.lines().all(|line| line.chars().count() <= 100));
+        let more = format!("\n  ... and {more} more, listed with --json\n");
+        assert!(screen.contains(&more), "{screen}");
+    }
+}
+
 /// Names come from the study, so they could try to change what the terminal shows.
 #[test]
 fn a_name_cannot_hide_or_move_text() {

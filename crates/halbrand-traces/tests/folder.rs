@@ -6,8 +6,8 @@ use std::path::Path;
 
 use halbrand_anor::parse_study_toml;
 use halbrand_traces::{
-    plan_study, read_folder, read_folder_until, Action, Failure, Found, Import, ImportError, Known,
-    Layout, ToolMap, CUTOFFS,
+    describe, plan_study, read_folder, read_folder_until, Action, Failure, Found, Import,
+    ImportError, Known, Layout, ToolMap, CUTOFFS,
 };
 use proptest::prelude::*;
 use serde_json::json;
@@ -1272,6 +1272,55 @@ fn a_model_that_does_not_fit_the_name_of_the_agent_is_pointed_out() {
         warnings.contains("mine in h name the model x/gpt"),
         "{warnings}"
     );
+}
+
+/// Warnings about some agents are those of a folder that holds no others.
+#[test]
+fn warnings_can_be_about_some_of_the_agents() {
+    let root = TempDir::new().unwrap();
+    let put = |place: &str, content: String| write(root.path(), &format!("{place}.json"), content);
+    for harness in ["h1", "h2"] {
+        for task in ["t1", "t2", "t3"] {
+            for (agent, version) in [("calm", "1"), ("newer", "2")] {
+                let place = format!("{harness}/{version}/{agent}/1/{task}");
+                put(&place, numbered(&place));
+            }
+        }
+    }
+    put("h1/1/odd/1/t1", trace_of(&["frob a", "frob b"]));
+    put("h1/1/odd/1/t2", trace_of(&["frob a", "frob b"]));
+    put("h1/3/odd/2/t1", trace().replace("LimitsExceeded", ""));
+    put("h1/1/odd/1/t3", named("t3", "x/gpt"));
+    let found = |chosen: &[&str]| {
+        let layout = "{harness}/{version}/{agent}/{run}/{task}.json"
+            .parse()
+            .unwrap();
+        // It has a section that nothing uses, which is worth a warning whoever is chosen.
+        let tools = "[h3]\nbash = \"read\"".parse().unwrap();
+        let mut found = read_folder(root.path(), &layout, &tools).unwrap();
+        found.runs.retain(|run| chosen.contains(&&*run.agent));
+        describe(&found).unwrap()
+    };
+    let agents = ["calm", "newer", "odd"];
+    let all = found(&agents);
+    for (chosen, count) in [
+        (&agents[..0], 1),
+        (&agents[..1], 1),
+        (&agents[1..2], 1),
+        // Both harnesses ran in two versions.
+        (&agents[..2], 3),
+        // The version, a copy, another model, uneven repeats, an unknown end, unclear steps and
+        // unknown programs.
+        (&agents[2..], 8),
+        (&agents[1..], 8),
+        (&agents[..], 9),
+    ] {
+        let warnings = all.warnings_about(|cell| chosen.contains(&&*cell.agent));
+        assert_eq!(warnings.len(), count, "{chosen:?}: {warnings:#?}");
+        if !chosen.is_empty() {
+            assert_eq!(warnings, found(chosen).warnings, "{chosen:?}");
+        }
+    }
 }
 
 /// Two runs in the format of Halbrand.

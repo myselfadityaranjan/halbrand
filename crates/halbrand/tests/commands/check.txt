@@ -130,8 +130,33 @@ $ halbrand check unknown-tools.jsonl
 ! A tool can be read, search, edit, run, test or other. Use ignore for planning, finish for the call that hands in the result, and { shell = "command" } for a tool that runs the shell command in its argument 'command'
 [exit 2]
 
+$ halbrand check unknown-tools.jsonl --tools tools.toml
+Could the harness explain the differences between these agents?
+
+CAN'T TELL. These agents have completed runs in only one shared harness, so nothing shows
+whether a difference holds elsewhere.
+  Agents         Harness
+  alpha vs beta  mini
+  -> Say which harness the comparison is about, or run both agents in a second one.
+
+- No version is recorded for mini.
+
+Warning: Some traces do not say how their run ended, so all of these runs count as complete: 4
+in mini. Take out those that the machine or the model's service cut short.
+
+Nothing was written. To keep these runs as a study, use halbrand import.
+[exit 4]
+
 $ halbrand check small.jsonl --agents alpha,gamma
 ! error: no run has the agent 'gamma'; choose among alpha and beta
+[exit 2]
+
+$ halbrand check small.jsonl --agents alpha
+! error: a check needs at least two agents
+[exit 2]
+
+$ halbrand check small.hb --agents alpha
+! error: a check needs at least two agents
 [exit 2]
 
 $ halbrand check small.hb --harnesses shell

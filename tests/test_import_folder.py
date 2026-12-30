@@ -19,6 +19,7 @@ import pytest
 import halbrand as hb
 from halbrand.adapters import import_traces, list_tools, read_trace
 from halbrand.cli import main
+from halbrand.reports import ImportedRuns
 
 SECRET = "cat private_notes.py"
 
@@ -193,13 +194,20 @@ def test_repeated_runs_and_versions_are_kept_apart(folder: Path, tmp_path: Path)
         "traces": 6,
         "unreadable": 0,
         "missing": 0,
+        "runs_per_task": [2, 2],
         "versions": {"1": 3, "2": 3},
+        "unknown_versions": 0,
+        "unknown_ends": 0,
+        "copies": 5,
+        "copy_example": ["mini-v1/alpha/run1/t1.json", "mini-v2/alpha/run2/t1.json"],
+        "other_model": None,
         "steps": 12,
         "other_steps": 0,
         "commands": 12,
         "unclear_commands": 0,
         "unknown_programs": {},
     }
+    assert report["runs"][0].keys() == ImportedRuns.__annotations__.keys()
     assert "mini did not run in the same version" in report["warnings"][0]
     context = {r["trial_id"]: r for r in hb.Study(tmp_path / "s.hb").bundle.read_context()}
     assert context["t1/mini/alpha/2"]["harness_version"] == "2"

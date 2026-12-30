@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use halbrand_anor::text::{wrap, wrap_after, Table};
+use halbrand_anor::text::{first_of, listed, wrap, wrap_after, Table};
 use halbrand_anor::{is_name, printable, sha256_hex, shortened, StudyConfig};
 use serde::{Deserialize, Serialize};
 
@@ -87,8 +87,25 @@ pub struct Cell {
     pub unreadable: usize,
     /// Tasks that others ran but this agent has no trace of here.
     pub missing: usize,
+    /// The fewest and the most runs of a task, among the tasks that it ran at all.
+    #[serde(default)]
+    pub runs_per_task: [usize; 2],
     /// How many runs used each version of the harness, where the version is known.
     pub versions: BTreeMap<String, usize>,
+    /// Usable traces that do not say the version.
+    #[serde(default)]
+    pub unknown_versions: usize,
+    /// Usable traces that do not say how their run ended.
+    #[serde(default)]
+    pub unknown_ends: usize,
+    /// Usable traces that hold the same as another file, and an example of two such files.
+    #[serde(default)]
+    pub copies: usize,
+    #[serde(default)]
+    pub copy_example: Option<[String; 2]>,
+    /// A model that the traces name and that does not look like the agent.
+    #[serde(default)]
+    pub other_model: Option<String>,
     /// Steps in the study, and how many of them count as `other`.
     pub steps: usize,
     pub other_steps: usize,
@@ -107,6 +124,17 @@ pub struct Unreadable {
     pub reason: String,
     pub traces: usize,
     pub examples: Vec<String>,
+}
+
+impl Report {
+    /// The warnings, but of those about some of the runs only the ones about chosen runs.
+    pub fn warnings_about(&self, is_chosen: impl Fn(&Cell) -> bool) -> Vec<String> {
+        let about_runs = warnings_about_runs(&self.runs.iter().collect::<Vec<_>>());
+        let general = self.warnings.iter().filter(|w| !about_runs.contains(w));
+        let chosen: Vec<&Cell> = self.runs.iter().filter(|cell| is_chosen(cell)).collect();
+        let chosen = warnings_about_runs(&chosen);
+        general.cloned().chain(chosen).collect()
+    }
 }
 
 type CellKey<'a> = (&'a str, &'a str);
@@ -205,9 +233,13 @@ pub fn describe(found: &Found) -> Result<Report, ImportError> {
     let tools = found.known_tools()?.tools;
     let cells: BTreeSet<CellKey> = found.runs.iter().map(cell_of).collect();
     let by_task = by_task(&found.runs);
-    let runs: Vec<Cell> = cells.iter().map(|cell| summary(*cell, &by_task)).collect();
-    let mut warnings = warnings(found, &cells, &by_task);
-    warnings.extend(runs.iter().flat_map(unclear));
+    let originals = originals(&found.runs);
+    let runs = cells.iter();
+    let runs: Vec<Cell> = runs
+        .map(|cell| summary(*cell, &by_task, &originals))
+        .collect();
+    let mut warnings = general_warnings(found, &cells, &by_task);
+    warnings.extend(warnings_about_runs(&runs.iter().collect::<Vec<_>>()));
     Ok(Report {
         tasks: by_task.len(),
         notes: notes(found, &by_task, &runs, &tools),
@@ -455,14 +487,24 @@ fn by_task(runs: &[Run]) -> ByTask<'_> {
     by_task
 }
 
-fn summary(cell: CellKey, by_task: &ByTask) -> Cell {
-    let runs = || {
-        by_task
-            .values()
-            .filter_map(|of_task| of_task.get(&cell))
-            .flatten()
-    };
-    let traces = runs().filter(|run| run.trace.is_ok()).count();
+/// The first of all files that hold the same, by the digest of what they hold.
+fn originals(runs: &[Run]) -> BTreeMap<&str, &str> {
+    let mut originals = BTreeMap::new();
+    for run in runs.iter().filter(|run| run.trace.is_ok()) {
+        if let Some(sha256) = &run.content_sha256 {
+            let first = originals.entry(&**sha256).or_insert(&*run.file);
+            *first = (*first).min(&*run.file);
+        }
+    }
+    originals
+}
+
+fn summary(cell: CellKey, by_task: &ByTask, originals: &BTreeMap<&str, &str>) -> Cell {
+    let tasks = || by_task.values().filter_map(|of_task| of_task.get(&cell));
+    let runs = || tasks().flatten();
+    let counts = || tasks().map(|runs| usable(runs).max(1));
+    let readable = || runs().filter(|run| run.trace.is_ok());
+    let traces = readable().count();
     let mut versions = BTreeMap::new();
     for version in runs().filter_map(|run| run.harness_version.clone()) {
         *versions.entry(version).or_default() += 1;
@@ -473,13 +515,27 @@ fn summary(cell: CellKey, by_task: &ByTask) -> Cell {
         *unknown_programs.entry(program.clone()).or_default() += count;
     }
     let is_other = |(_, action): &&(u32, Action)| *action == Action::Other;
+    let copies = || {
+        readable().filter_map(|run| {
+            let original = *originals.get(run.content_sha256.as_deref()?)?;
+            (original != run.file).then(|| [original.to_owned(), run.file.clone()])
+        })
+    };
     Cell {
         harness: cell.0.to_owned(),
         agent: cell.1.to_owned(),
         traces,
         unreadable: runs().count() - traces,
         missing: by_task.values().filter(|t| !t.contains_key(&cell)).count(),
+        runs_per_task: [counts().min(), counts().max()].map(Option::unwrap_or_default),
         versions,
+        unknown_versions: readable()
+            .filter(|run| run.harness_version.is_none())
+            .count(),
+        unknown_ends: readable().filter(|run| !run.says_end).count(),
+        copies: copies().count(),
+        copy_example: copies().next(),
+        other_model: other_model(cell.1, runs()),
         steps: done().map(|actions| actions.shared.len()).sum(),
         other_steps: done()
             .map(|actions| actions.shared.iter().filter(is_other).count())
@@ -514,7 +570,7 @@ fn unreadable(runs: &[Run]) -> Vec<Unreadable> {
         .collect()
 }
 
-fn warnings(found: &Found, cells: &BTreeSet<CellKey>, by_task: &ByTask) -> Vec<String> {
+fn general_warnings(found: &Found, cells: &BTreeSet<CellKey>, by_task: &ByTask) -> Vec<String> {
     let mut warnings = Vec::new();
     if let Some(example) = found.nameless.first() {
         let trials = counted(
@@ -536,37 +592,46 @@ fn warnings(found: &Found, cells: &BTreeSet<CellKey>, by_task: &ByTask) -> Vec<S
         ));
     }
     let harnesses: BTreeSet<&str> = cells.iter().map(|(harness, _)| *harness).collect();
-    warnings.extend(
-        harnesses
-            .iter()
-            .filter_map(|harness| mixed_versions(harness, &found.runs)),
-    );
-    warnings.extend(copies(&found.runs));
-    warnings.extend(same_model(cells));
     warnings.extend(nothing_in_common(&harnesses, by_task));
-    warnings.extend(
-        cells
-            .iter()
-            .filter_map(|cell| other_model(*cell, &found.runs)),
-    );
+    warnings
+}
+
+/// Warnings that are only about these runs, and would be others without some of them.
+fn warnings_about_runs(cells: &[&Cell]) -> Vec<String> {
+    let harnesses: BTreeSet<&str> = cells.iter().map(|cell| &*cell.harness).collect();
+    let harnesses = harnesses.into_iter();
+    let mut warnings: Vec<String> = harnesses
+        .filter_map(|harness| mixed_versions(harness, cells))
+        .collect();
+    warnings.extend(copies(cells));
+    warnings.extend(same_model(cells));
+    for Cell {
+        harness,
+        agent,
+        other_model,
+        ..
+    } in cells
+    {
+        warnings.extend(other_model.iter().map(|other| {
+            format!(
+                "The traces of {agent} in {harness} name the model {other}. Make sure that they \
+                 belong to this agent."
+            )
+        }));
+    }
     for cell in cells {
-        let counts = || {
-            by_task
-                .values()
-                .filter_map(|of_task| of_task.get(cell))
-                .map(|runs| usable(runs).max(1))
-        };
-        let (fewest, most) = (counts().min().unwrap_or(0), counts().max().unwrap_or(0));
+        let [fewest, most] = cell.runs_per_task;
         if fewest != most {
             warnings.push(format!(
                 "{}/{} has {} of some tasks and {most} of others.",
-                cell.0,
-                cell.1,
+                cell.harness,
+                cell.agent,
                 counted(fewest, "run", "runs")
             ));
         }
     }
-    warnings.extend(unknown_ends(&found.runs));
+    warnings.extend(unknown_ends(cells));
+    warnings.extend(cells.iter().flat_map(|cell| unclear(cell)));
     warnings
 }
 
@@ -709,7 +774,7 @@ fn most_common(programs: &BTreeMap<&str, usize>) -> String {
     if names.is_empty() {
         String::new()
     } else {
-        format!(", such as {}", names.join(", "))
+        format!(", such as {}", listed(&names))
     }
 }
 
@@ -783,9 +848,9 @@ fn ambiguous(found: &Found) -> Option<String> {
 
 /// Points out agents that differ only in who serves the model, which the part before the last
 /// slash says.
-fn same_model(cells: &BTreeSet<CellKey>) -> Vec<String> {
+fn same_model(cells: &[&Cell]) -> Vec<String> {
     let mut models: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
-    for (_, agent) in cells {
+    for Cell { agent, .. } in cells {
         let model = agent.rsplit('/').next().unwrap_or(agent);
         models
             .entry(model.to_lowercase())
@@ -798,23 +863,16 @@ fn same_model(cells: &BTreeSet<CellKey>) -> Vec<String> {
             "The agents {} seem to be the same model from different services, but they count as \
              different agents. If they are the same, give them one name with {{agent}} in the \
              layout.",
-            Vec::from_iter(agents).join(" and ")
+            listed(&Vec::from_iter(agents))
         )
     });
     warnings.collect()
 }
 
 /// Points out files that hold the same as another one. The second one is no evidence.
-fn copies(runs: &[Run]) -> Option<String> {
-    let mut files: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for run in runs.iter().filter(|run| run.trace.is_ok()) {
-        if let Some(sha256) = &run.content_sha256 {
-            files.entry(sha256).or_default().insert(&run.file);
-        }
-    }
-    let copied = || files.values().filter(|same| same.len() > 1);
-    let example: Vec<&str> = copied().next()?.iter().take(2).copied().collect();
-    let count: usize = copied().map(|same| same.len() - 1).sum();
+fn copies(cells: &[&Cell]) -> Option<String> {
+    let example = cells.iter().find_map(|cell| cell.copy_example.as_ref())?;
+    let count = cells.iter().map(|cell| cell.copies).sum();
     Some(format!(
         "{} exactly the same as another one, for example {}. A copy is not a run \
          of its own, so make sure that every file is in the right place.",
@@ -824,10 +882,10 @@ fn copies(runs: &[Run]) -> Option<String> {
 }
 
 /// Counts the runs that an outage may have ended without a word about it.
-fn unknown_ends(runs: &[Run]) -> Option<String> {
+fn unknown_ends(cells: &[&Cell]) -> Option<String> {
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-    for run in runs.iter().filter(|run| run.trace.is_ok() && !run.says_end) {
-        *counts.entry(&run.harness).or_default() += 1;
+    for cell in cells.iter().filter(|cell| cell.unknown_ends > 0) {
+        *counts.entry(&cell.harness).or_default() += cell.unknown_ends;
     }
     let counts = counts
         .iter()
@@ -842,35 +900,31 @@ fn unknown_ends(runs: &[Run]) -> Option<String> {
     })
 }
 
-/// Points out traces that name another model than their agent.
-fn other_model(cell: CellKey, runs: &[Run]) -> Option<String> {
+/// A model that the traces of an agent name and that seems to be another one.
+fn other_model<'a>(agent: &str, runs: impl Iterator<Item = &'a &'a Run>) -> Option<String> {
     let plain = |name: &str| {
         let kept = name.chars().filter(|c| c.is_alphanumeric());
         kept.collect::<String>().to_lowercase()
     };
-    let agent = plain(cell.1);
-    let of_cell = runs.iter().filter(|run| cell_of(run) == cell);
-    let models: BTreeSet<&str> = of_cell.filter_map(|run| run.model.as_deref()).collect();
-    let mut others = models.iter().filter(|model| {
+    let agent = plain(agent);
+    let models: BTreeSet<&str> = runs.filter_map(|run| run.model.as_deref()).collect();
+    let mut others = models.into_iter().filter(|model| {
         // What stands before a slash is who serves the model.
         let model = plain(model.rsplit('/').next().unwrap_or(model));
         !model.contains(&agent) && !agent.contains(&model)
     });
-    let other = others.next()?;
-    Some(format!(
-        "The traces of {} in {} name the model {other}. Make sure that they belong to this agent.",
-        cell.1, cell.0
-    ))
+    others.next().map(str::to_owned)
 }
 
 /// Says which agent used which version, if a harness did not run in one version for all of them.
-fn mixed_versions(harness: &str, runs: &[Run]) -> Option<String> {
+fn mixed_versions(harness: &str, cells: &[&Cell]) -> Option<String> {
     let mut agents: BTreeMap<Option<&str>, BTreeSet<&str>> = BTreeMap::new();
-    for run in runs.iter().filter(|run| run.harness == harness) {
-        let version = run.harness_version.as_deref();
+    for cell in cells.iter().filter(|cell| cell.harness == harness) {
+        let known = cell.versions.keys().map(|version| Some(&**version));
         // A run that left no trace may have been unable to say its version.
-        if version.is_some() || run.trace.is_ok() {
-            agents.entry(version).or_default().insert(&run.agent);
+        let unknown = (cell.unknown_versions > 0).then_some(None);
+        for version in known.chain(unknown) {
+            agents.entry(version).or_default().insert(&cell.agent);
         }
     }
     if agents.len() < 2 {
@@ -941,11 +995,11 @@ impl fmt::Display for Report {
             let cell = printable(&format!("{}/{}", found.harness, found.agent));
             let head = format!("  {} x {cell}: ", found.traces);
             write!(f, "\n{}", wrap_after(&head, "      ", &found.reason))?;
-            let names = examples(&found.examples, found.traces);
+            let names = first_of(found.traces, &found.examples);
             write!(f, "\n{}", wrap_after("      ", "      ", &names))?;
         }
         if self.ignored_files > 0 {
-            let files = examples(&self.ignored_examples, self.ignored_files);
+            let files = first_of(self.ignored_files, &self.ignored_examples);
             let count = counted(self.ignored_files, "file", "files");
             let ignored = format!("Ignored {count} that Halbrand cannot read as traces: {files}");
             write!(f, "\n\n{}", wrap(&ignored))?;
@@ -958,12 +1012,6 @@ impl fmt::Display for Report {
         }
         Ok(())
     }
-}
-
-fn examples(names: &[String], of: usize) -> String {
-    let more = if of > names.len() { ", ..." } else { "" };
-    let names: Vec<String> = names.iter().map(|name| printable(name)).collect();
-    names.join(", ") + more
 }
 
 #[cfg(test)]

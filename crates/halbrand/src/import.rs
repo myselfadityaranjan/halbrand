@@ -25,6 +25,8 @@ use crate::study::Study;
 const REPORT: &str = "import.json";
 /// Why a planned run failed that nobody found a trace of.
 pub(crate) const NO_TRACE: &str = "no_trace";
+/// Why a run failed whose trace cannot be read.
+pub(crate) const UNREADABLE_TRACE: &str = "unreadable_trace";
 
 /// What an import found. Its text form is what `halbrand import` prints.
 pub type ImportReport = halbrand_traces::Report;
@@ -120,12 +122,13 @@ pub(crate) fn ignored(folder: &Path, report: &ImportReport) -> Option<String> {
     })
 }
 
-/// What the import of a study warned about, which holds for every later result as well.
-pub(crate) fn warnings(bundle: &Bundle) -> Result<Vec<String>> {
+/// What the import of a study warned about, as far as it is about these runs. It holds for every
+/// later result as well.
+pub(crate) fn warnings(bundle: &Bundle, only: &Selection) -> Result<Vec<String>> {
     let mut stored = bundle.reports(&[REPORT])?;
     if let Some(StoredReport::Text(text)) = stored.reports.remove(REPORT) {
         return Ok(match serde_json::from_str::<ImportReport>(&text) {
-            Ok(report) => report.warnings,
+            Ok(report) => report.warnings_about(|cell| only.has(&cell.agent, &cell.harness)),
             Err(problem) => vec![format!(
                 "Halbrand cannot tell what the import warned about, because it cannot read \
                  report/{REPORT}: {problem}."
@@ -306,7 +309,7 @@ fn assignment(trial: &Trial) -> AssignmentRecord {
         reason: trial.failed.map(|failure| {
             let reason = match failure {
                 Failure::NoTrace => NO_TRACE,
-                Failure::UnreadableTrace => "unreadable_trace",
+                Failure::UnreadableTrace => UNREADABLE_TRACE,
             };
             reason.to_owned()
         }),

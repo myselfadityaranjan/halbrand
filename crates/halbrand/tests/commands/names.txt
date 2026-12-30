@@ -80,7 +80,7 @@ $ halbrand diff "line breaks.jsonl" "line breaks.jsonl" --agents beta,gamma
 [exit 2]
 
 $ halbrand import "line breaks.jsonl" --out broken.hb
-! error: context record 1: runner must be one line of at most 256 characters (trial 'fix-01/edi-tor/alpha---error--x-44d24554cedf')
+! error: an agent cannot be named 'alpha\n::error::x', because a name is one line of at most 256 characters, some of them visible. Correct it in the traces
 [exit 2]
 
 $ halbrand import tiny.jsonl --out "it's.hb"

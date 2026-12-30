@@ -17,7 +17,7 @@ use crate::check::{as_trials, may_be_seen, place, recorded, settings};
 use crate::error::Result;
 use crate::import::{self, ImportOptions};
 use crate::results::{self, usual_kind, Kind, Known};
-use crate::select::known;
+use crate::select::Selection;
 use crate::study::is_study;
 use crate::tables::{self, Trial};
 
@@ -92,12 +92,23 @@ pub fn diff(
     options: &DiffOptions,
     progress: &(dyn Fn(u8) + Sync),
 ) -> Result<DiffReport> {
-    let [old_agent, new_agent] = match &options.agents {
-        Some([old, new]) => [Some(old), Some(new)],
-        None => [None, None],
+    let (old, new) = (old.as_ref(), new.as_ref());
+    let agents = options.agents.as_ref();
+    let source = |which, path, side: usize| Source {
+        which,
+        path,
+        agent: agents.map(|both| &both[side]),
+        compared: Selection {
+            agents: match agents {
+                Some(both) if old == new => both.to_vec(),
+                Some(both) => vec![both[side].clone()],
+                None => Vec::new(),
+            },
+            harnesses: Vec::new(),
+        },
     };
-    let mut old = Side::read("old", old.as_ref(), old_agent, &options.import)?;
-    let mut new = Side::read("new", new.as_ref(), new_agent, &options.import)?;
+    let mut old = Side::read(&source("old", old, 0), &options.import)?;
+    let mut new = Side::read(&source("new", new, 1), &options.import)?;
     let mut warnings: Vec<String> = Vec::new();
     for warning in old.warnings.drain(..).chain(new.warnings.drain(..)) {
         if !warnings.contains(&warning) {
@@ -134,6 +145,34 @@ pub fn diff(
     Ok(DiffReport { found, warnings })
 }
 
+/// Where one version is.
+struct Source<'a> {
+    which: &'static str,
+    path: &'a Path,
+    /// Whose runs they are, if it holds runs of others too.
+    agent: Option<&'a String>,
+    /// What to warn about: the runs of this version, and those of the other one if they are in the
+    /// same place.
+    compared: Selection,
+}
+
+impl Source<'_> {
+    fn is_wanted(&self, agent: &str) -> bool {
+        self.agent.is_none_or(|wanted| wanted == agent)
+    }
+
+    fn unreadable(&self, traces: usize) -> Option<String> {
+        (traces > 0).then(|| {
+            format!(
+                "{} of the {} version cannot be read. A run without a readable trace counts as \
+                 failed, unless its score is known.",
+                count(traces, "trace"),
+                self.which
+            )
+        })
+    }
+}
+
 /// The runs of one version.
 struct Side {
     trials: Trials,
@@ -145,23 +184,25 @@ struct Side {
 }
 
 impl Side {
-    fn read(which: &str, path: &Path, agent: Option<&String>, how: &ImportOptions) -> Result<Self> {
-        if is_study(path) {
-            Self::of_study(path, agent, how)
+    fn read(source: &Source, how: &ImportOptions) -> Result<Self> {
+        if is_study(source.path) {
+            Self::of_study(source, how)
         } else {
-            Self::of_traces(which, path, agent, how)
+            Self::of_traces(source, how)
         }
     }
 
-    fn of_study(folder: &Path, agent: Option<&String>, how: &ImportOptions) -> Result<Self> {
-        let bundle = Bundle::at(folder);
+    fn of_study(source: &Source, how: &ImportOptions) -> Result<Self> {
+        let bundle = Bundle::at(source.path);
         let contents = bundle.load()?;
         check_tables(&tables::of_design(&contents)?)?;
         let recorded = recorded(&contents)?;
-        known("agent", agent, recorded.iter().map(|t| place(t).0))?;
-        let is_run = |t: &&Trial| t.plan.reason.as_deref() != Some(import::NO_TRACE);
-        let is_wanted = |t: &&Trial| agent.is_none_or(|agent| agent == place(t).0);
-        let runs = recorded.iter().filter(is_run).filter(is_wanted);
+        source.compared.check(recorded.iter().map(place))?;
+        let failed = |t: &Trial, why| t.plan.reason.as_deref() == Some(why);
+        let runs = recorded.iter().filter(|t| source.is_wanted(place(t).0));
+        let runs = runs.filter(|t| !failed(t, import::NO_TRACE));
+        let unreadable = runs.clone().filter(|t| failed(t, import::UNREADABLE_TRACE));
+        let unreadable = source.unreadable(unreadable.count());
         let (open, sealed): (Vec<&Trial>, Vec<&Trial>) =
             runs.partition(|t| may_be_seen(&contents, t));
 
@@ -183,31 +224,21 @@ impl Side {
                 .map(|(trial, known)| (trial.to_owned(), known))
                 .collect(),
             sealed: sealed.iter().map(|t| task_name(t, is_imported)).collect(),
-            warnings: import::warnings(&bundle)?,
+            warnings: import::warnings(&bundle, &source.compared)?
+                .into_iter()
+                .chain(unreadable)
+                .collect(),
         })
     }
 
-    fn of_traces(
-        which: &str,
-        folder: &Path,
-        agent: Option<&String>,
-        how: &ImportOptions,
-    ) -> Result<Self> {
-        let found = import::read_traces(folder, how)?;
+    fn of_traces(source: &Source, how: &ImportOptions) -> Result<Self> {
+        let found = import::read_traces(source.path, how)?;
         let report = halbrand_traces::describe(&found)?;
-        known("agent", agent, found.runs.iter().map(|run| &*run.agent))?;
+        let compared = &source.compared;
+        compared.check(found.runs.iter().map(|run| (&*run.agent, &*run.harness)))?;
         let runs = found.runs.iter();
-        let runs: Vec<_> = runs
-            .filter(|run| agent.is_none_or(|agent| *agent == run.agent))
-            .collect();
+        let runs: Vec<_> = runs.filter(|run| source.is_wanted(&run.agent)).collect();
         let unreadable = runs.iter().filter(|run| run.trace.is_err()).count();
-        let unreadable = (unreadable > 0).then(|| {
-            format!(
-                "{} of the {which} version cannot be read. A run without a readable trace counts \
-                 as failed, unless its score is known.",
-                count(unreadable, "trace")
-            )
-        });
         let ids = (1..).map(|n| format!("run-{n}"));
         let results = ids.clone().zip(&runs).map(|(trial, run)| {
             let Outcome { score, solved, .. } = run.outcome;
@@ -238,8 +269,8 @@ impl Side {
             &BTreeSet::new(),
             &BTreeSet::new(),
         )?;
-        let ignored = import::ignored(folder, &report);
-        let warnings = report.warnings.into_iter();
+        let warnings = report.warnings_about(|cell| compared.has(&cell.agent, &cell.harness));
+        let warnings = warnings.into_iter().chain(source.unreadable(unreadable));
         Ok(Self {
             trials: Trials {
                 trials,
@@ -247,7 +278,9 @@ impl Side {
             },
             results,
             sealed: BTreeSet::new(),
-            warnings: warnings.chain(unreadable).chain(ignored).collect(),
+            warnings: warnings
+                .chain(import::ignored(source.path, &report))
+                .collect(),
         })
     }
 

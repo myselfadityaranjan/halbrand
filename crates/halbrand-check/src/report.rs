@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use halbrand_anor::text::{
-    count, list_some, listed, with_examples_in, wrap, wrap_after, Table, WIDTH,
+    count, list_some, listed, with_examples_in, wrap, wrap_after, Table, SCREEN, WIDTH,
 };
 use serde::ser::{SerializeStruct, Serializer};
 use serde::{Deserialize, Serialize};
@@ -522,8 +522,6 @@ const MOST_ROWS: usize = 8;
 const MOST_CUTOFFS: usize = 4;
 /// Lists that take more than two lines show fewer examples.
 const LONG_LIST: usize = 2 * WIDTH;
-/// How many lines there are on a screen.
-pub const SCREEN: usize = 40;
 
 /// A finding, what it is about, and what to do.
 struct Section<'a> {
