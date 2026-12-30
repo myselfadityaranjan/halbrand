@@ -202,6 +202,7 @@ impl Drop for Taken<'_> {
 mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::thread;
+    use std::time::Duration;
 
     use super::{memory_of, too_large, Room, Share, MEMORY};
 
@@ -250,6 +251,29 @@ mod tests {
         drop(share);
         assert_eq!(has(&Share::with_most(1)), None);
         assert_eq!(has(&Share::of(u64::MAX)), Some(MEMORY));
+    }
+
+    #[test]
+    fn nothing_new_starts_while_one_waits_for_more() {
+        let room = Room::new(100);
+        let first = room.take(60);
+        let started = AtomicU64::new(0);
+        thread::scope(|scope| {
+            scope.spawn(|| room.take(10).grow(50));
+            while room.state().growing == 0 {
+                thread::yield_now();
+            }
+            scope.spawn(|| {
+                let _taken = room.take(20);
+                started.store(1, Ordering::SeqCst);
+            });
+            // There is room for it, so it would be there by now.
+            thread::sleep(Duration::from_millis(50));
+            assert_eq!(started.load(Ordering::SeqCst), 0);
+            drop(first);
+        });
+        assert_eq!(started.into_inner(), 1);
+        assert_eq!(room.state().free, 100);
     }
 
     #[test]
