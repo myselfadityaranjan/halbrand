@@ -31,18 +31,22 @@ impl Default for Rhythms {
 /// Every person compared with their own profile and with that of the person before them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rhythm {
-    /// People for choosing a threshold, on the device they enrolled with and on a changed one.
+    /// People for choosing a threshold, on the device they enrolled with.
     pub dev_familiar: Vec<Compared>,
+    /// The same people on a changed device.
     pub dev_shifted: Vec<Compared>,
-    /// Other people, for testing that threshold.
+    /// Other people for testing that threshold, on the device they enrolled with.
     pub eval_familiar: Vec<Compared>,
+    /// Those other people on a changed device.
     pub eval_shifted: Vec<Compared>,
     /// For each person of the first group who can be compared on both devices, the two distances
     /// from their own profile.
     pub gap_genuine: BTreeMap<String, [i64; 2]>,
     /// The distances from somebody else's profile.
     pub gap_nonmates: BTreeMap<String, i64>,
+    /// How many people `gap_genuine` would hold if all of them could be compared.
     pub assigned_pairs: usize,
+    /// How many distances `gap_nonmates` would hold if all of them could be measured.
     pub assigned_nonmates: usize,
 }
 

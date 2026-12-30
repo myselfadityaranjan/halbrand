@@ -34,21 +34,30 @@ pub const LARGEST_SEED: u64 = i64::MAX as u64;
 /// Why a made-up study could not be made.
 #[derive(Debug, Error)]
 pub enum DemoError {
+    /// No study has this name.
     #[error("there is no made-up study called '{0}'; there are {names}", names = names())]
     UnknownPreset(String),
+    /// A seed was given to a study without chance.
     #[error("nothing in '{0}' is random, so a seed would change nothing; leave the seed out")]
     NotRandom(Preset),
+    /// `study.toml` cannot hold this seed.
     #[error("a seed is a whole number from 0 to {LARGEST_SEED} (got {0})")]
     LargeSeed(u64),
+    /// There is no study with this many agents.
     #[error("a made-up study can list 3, 7 or 9 agents, not {0}")]
     AgentCount(usize),
+    /// Something is already in the folder for the traces.
     #[error("{} already exists and is not an empty folder", .0.display())]
     NotEmpty(PathBuf),
+    /// A trace could not be written.
     #[error("{}: {error}", .path.display())]
     Io {
+        /// The file or folder that is the problem.
         path: PathBuf,
+        /// What the system said.
         error: std::io::Error,
     },
+    /// The study could not be written.
     #[error(transparent)]
     Bundle(#[from] BundleError),
 }
@@ -60,9 +69,13 @@ pub struct MadeUpStudy {
     pub revision: &'static str,
     /// The content of `study.toml`.
     pub study_toml: String,
+    /// The runs that were planned, and how each ended.
     pub assignments: Vec<AssignmentRecord>,
+    /// What happened in each run, one action at a time.
     pub observations: Vec<ObservationRecord>,
+    /// The task and the conditions of each run.
     pub context: Vec<ContextRecord>,
+    /// Which agent each run is from.
     pub labels: Vec<LabelRecord>,
     /// Empty if the plan is to decide.
     pub splits: Vec<TrialSplitRow>,
@@ -118,6 +131,7 @@ pub enum Preset {
 }
 
 impl Preset {
+    /// All of them, with the one to start with first.
     pub const ALL: [Self; 3] = [Self::Harness, Self::Companion, Self::NineAgents];
 
     /// The name that `halbrand demo` knows it by.
