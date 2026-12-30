@@ -6,6 +6,7 @@ writes them anew.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shlex
@@ -103,44 +104,43 @@ def test_a_second_signal_ends_the_command_at_once(which: signal.Signals, tmp_pat
     assert run.returncode == 130
 
 
-# Withdraws a trial while someone else changes the study. Signals come while it waits for them.
+# Withdraws the trial that is named, as a program that runs a command inside Python does.
 WITHDRAW = """
-import fcntl, os, signal, sys, threading, time
+import signal, sys
 from halbrand import cli
-
-def interrupt():
-    while signal.getsignal(signal.SIGINT) is signal.default_int_handler:
-        time.sleep(0.001)
-    for _ in range(int(sys.argv[1])):
-        time.sleep(0.3)
-        os.kill(os.getpid(), signal.SIGINT)
-    time.sleep(0.3)
-    lock.close()
 
 # Python has another handler if a shell script started the tests with `&`.
 signal.signal(signal.SIGINT, signal.default_int_handler)
-lock = open("s.hb/.lock", "w")
-fcntl.flock(lock, fcntl.LOCK_EX)
-threading.Thread(target=interrupt, daemon=True).start()
-code = cli.main(["withdraw", "s.hb", sys.argv[2], "--reason", "asked to"])
+code = cli.main(["withdraw", "s.hb", sys.argv[1], "--reason", "asked to"])
 assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
-time.sleep(0.1)
 print("returned", code)
 """
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has other signals")
-def test_a_command_that_finishes_after_a_signal_says_so(tmp_path: Path) -> None:
+def test_a_signal_that_comes_after_the_work_does_not_change_the_answer(tmp_path: Path) -> None:
     study = hb.Study.synthetic(tmp_path / "s.hb")
     trial = study.bundle.read_labels()[0]["trial_id"]
-
-    def withdraw(signals: int) -> subprocess.CompletedProcess[str]:
-        command = [sys.executable, "-c", WITHDRAW, str(signals), trial]
-        return subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, timeout=60)
-
-    twice = withdraw(signals=2)
-    assert (twice.returncode, twice.stdout, twice.stderr) == (130, "", "")
-    once = withdraw(signals=1)
-    assert (once.returncode, once.stderr) == (0, "")
-    assert once.stdout.startswith(f"Withdrew {trial}")
-    assert once.stdout.endswith("\nreturned 0\n")
+    ours, theirs = os.pipe()
+    # The command cannot print what it did before somebody reads this.
+    os.set_blocking(theirs, False)
+    for size in (4096, 1):
+        with contextlib.suppress(BlockingIOError):
+            while os.write(theirs, b"." * size):
+                pass
+    os.set_blocking(theirs, True)
+    command = [sys.executable, "-c", WITHDRAW, trial]
+    run = subprocess.Popen(command, cwd=tmp_path, stdout=theirs, stderr=subprocess.PIPE)
+    os.close(theirs)
+    deadline = time.monotonic() + 60
+    while not study.bundle.withdrawn_trials():
+        assert run.poll() is None and time.monotonic() < deadline
+        time.sleep(0.05)
+    run.send_signal(signal.SIGINT)
+    time.sleep(0.3)
+    with open(ours, encoding="utf-8") as printed:
+        text = printed.read().lstrip(".")
+    assert run.communicate(timeout=60) == (None, b"")
+    assert run.returncode == 0
+    assert text.startswith(f"Withdrew {trial}")
+    assert text.endswith("\nreturned 0\n")

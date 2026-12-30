@@ -119,9 +119,7 @@ def test_a_request_that_makes_no_sense_is_refused(
         study.audit(**request_)
     [(name, value)] = request_.items()
     assert main(["audit", str(study.root), f"--{name.replace('_', '-')}={value}"]) == 2
-    if value < 0:
-        message = "give a whole number from 0 to 1000000000"
-    assert message in capfd.readouterr().err
+    assert message.replace(f"{name} is a", "give a") in capfd.readouterr().err
 
 
 @pytest.mark.parametrize("width", [21, 64, 70])
@@ -182,7 +180,7 @@ def test_the_command_prints_one_screen(tmp_path: Path, capfd: pytest.CaptureFixt
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs folders that are read-only")
 def test_the_command_names_no_file_if_the_study_is_read_only(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     study = make_study(tmp_path / "s.hb", steady(6) + [stranger("wait", "wait")])
     for has_earlier_report in (False, True):
@@ -193,7 +191,7 @@ def test_the_command_names_no_file_if_the_study_is_read_only(
             assert main(["audit", str(study.root), "--target", "6"]) == 0
         finally:
             study.root.chmod(0o755)
-        text = capsys.readouterr().out
+        text = capfd.readouterr().out
         assert "This report was not stored" in " ".join(text.split())
         assert "Full report:" not in text
         assert study.bundle.has_report("audit.json") == has_earlier_report
