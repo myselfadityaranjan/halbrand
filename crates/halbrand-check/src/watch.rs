@@ -43,7 +43,7 @@ impl<'a> Work<'a> {
 
     fn done(&self, parts: usize) {
         let mut done = self.done.lock().unwrap_or_else(PoisonError::into_inner);
-        done.0 = self.parts.min(done.0 + parts);
+        done.0 = self.parts.min(done.0.saturating_add(parts));
         let percent = (100 * done.0).checked_div(self.parts).unwrap_or(100) as u8;
         if percent > done.1 && !self.is_stopped() {
             done.1 = percent;
