@@ -86,22 +86,53 @@ for (const how of ["hidden", "left"]) {
       page.document.visibilityState = "hidden";
       page.document.dispatchEvent(new Event("visibilitychange"));
     }
-    assert.equal(sent.length, 2);
-    assert.equal(seqs(sent[1])[0], seqs(sent[0]).length);
-    const bytes = size(sent[0]) + size(sent[1]);
-    assert.ok(bytes > 59_000 && bytes <= 60_000, String(bytes));
+    const count = sent.length;
+    const seq = sent.flatMap(seqs);
+    assert.deepEqual(seq, Array.from({ length: seq.length }, (_, i) => i));
+    const sizes = sent.map(size);
+    const bytes = sizes.reduce((sum, one) => sum + one);
+    assert.ok(bytes > 58_000 && bytes <= 60_000, String(bytes));
+    // A request for one or two events more would not be worth it.
+    assert.ok(Math.min(...sizes) > 800, String(sizes));
     // Now nothing more fits.
     page.window.dispatchEvent(new Event("pagehide"));
-    assert.equal(sent.length, 2);
+    assert.equal(sent.length, count);
   });
 }
 
-test("a page that is left before anything was sent uses all the room", (t) => {
-  const { record, sent } = start(t);
-  record(1000);
+test("a page that is left with little to send makes one request", (t) => {
+  const { record, sent, seqs } = start(t);
+  record(100);
   page.window.dispatchEvent(new Event("pagehide"));
-  const sizes = sent.map(size);
-  assert.ok(sizes.length === 1 && sizes[0] > 59_000 && sizes[0] <= 60_000, String(sizes));
+  assert.deepEqual(sent.map((batch) => seqs(batch).length), [100]);
+});
+
+test("a page that is left uses the room that its other requests have left", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const warn = t.mock.method(console, "warn", () => {});
+  for (const [others, least] of [[0, 58_000], [10_000, 45_000], [40_000, 15_000], [60_000, 1_000]]) {
+    warn.mock.resetCalls();
+    const collector = new BrowserSessionCollector("t1");
+    for (let i = 0; i < 1000; i++) collector.recordClick(10);
+    // As a browser does it: whatever does not fit is refused as a whole, and the rest is on its way.
+    let room = 65_536 - others;
+    let arrived = 0;
+    const send = async (batch) => {
+      const bytes = JSON.stringify(batch).length;
+      if (bytes > room) throw new TypeError("Failed to fetch");
+      room -= bytes;
+      arrived += size(batch);
+      return new Promise(() => {});
+    };
+    sendBatches(collector, { send });
+    page.window.dispatchEvent(new Event("pagehide"));
+    await settled();
+    page.document.visibilityState = "hidden";
+    page.document.dispatchEvent(new Event("visibilitychange"));
+    await settled();
+    assert.ok(arrived >= least, `${arrived} of ${65_536 - others}`);
+    assert.equal(warn.mock.callCount(), others > 0 ? 1 : 0);
+  }
 });
 
 test("what was not confirmed is sent again, less and less often", async (t) => {
@@ -137,6 +168,33 @@ test("what was not confirmed is sent again, less and less often", async (t) => {
   record(1);
   t.mock.timers.tick(1000);
   assert.deepEqual(seqs(sent.at(-1)), [1]);
+});
+
+test("a pace slower than once a minute stays as it is when a request fails", async (t) => {
+  const { record, sent, answer } = start(t, { everyMs: 100_000 });
+  record(1);
+  for (let i = 1; i <= 4; i++) {
+    t.mock.timers.tick(99_999);
+    assert.equal(sent.length, i - 1);
+    t.mock.timers.tick(1);
+    assert.equal(sent.length, i);
+    await answer(false);
+  }
+});
+
+test("events come back in the order in which they were recorded", async (t) => {
+  const { record, answer, stop } = start(t);
+  for (let i = 0; i < 3; i++) {
+    record(2);
+    t.mock.timers.tick(1000);
+  }
+  await answer(false);
+  await answer(false);
+  await answer(false);
+  const left = stop();
+  await settled();
+  await answer(false);
+  assert.deepEqual((await left).map((e) => e.seq), [0, 1, 2, 3, 4, 5]);
 });
 
 test("a lost request loses no event, whatever is recorded meanwhile", async (t) => {
@@ -188,6 +246,8 @@ test("stopping sends the rest, and gives back what was not confirmed", async (t)
   record(1);
   t.mock.timers.tick(100_000);
   page.window.dispatchEvent(new Event("pagehide"));
+  page.document.visibilityState = "hidden";
+  page.document.dispatchEvent(new Event("visibilitychange"));
   assert.equal(sent.length, 4);
   assert.equal(collector.takeBatch().length, 1);
 });
@@ -213,8 +273,11 @@ test("settings that cannot work are refused", () => {
   assert.throws(start({ send, every: 5 }), {
     message: "sendBatches was given an unknown setting; it knows only: send, everyMs",
   });
-  for (const bad of [0, -1, 1.5, NaN, "5"]) {
-    assert.throws(start({ send, everyMs: bad }), /^RangeError: everyMs must be a whole number from 1/);
+  // A timer cannot wait longer than this, and would not wait at all.
+  const longest = 2 ** 31 - 1;
+  for (const bad of [0, -1, 1.5, NaN, "5", Infinity, longest + 1]) {
+    const message = /^RangeError: everyMs must be a whole number from 1 to 2147483647 \(got /;
+    assert.throws(start({ send, everyMs: bad }), message);
   }
   delete globalThis.document;
   assert.throws(start({ send }), /sendBatches\(\) works on a page; elsewhere, call takeBatch\(\)/);

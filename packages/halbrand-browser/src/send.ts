@@ -7,8 +7,9 @@ export type Answer = boolean | { readonly ok: boolean };
 
 export interface SendSettings {
   /**
-   * Sends one batch, and says whether the server has stored it. If not, or if it fails, the events
-   * are sent again. With `fetch()`, set `keepalive: true`, so that the request outlives the page.
+   * Sends one batch, and says whether the server is done with it. If not, or if it fails, the events
+   * are sent again. With `fetch()`, set `keepalive: true`, so that the request outlives the page, and
+   * a time limit in `signal`, because nothing else ends a request that is never answered.
    */
   send: (batch: EventBatch) => Answer | PromiseLike<Answer>;
   /** How often to send what was recorded. 1000 by default. */
@@ -22,9 +23,13 @@ export interface SendSettings {
 const MOST_BYTES_ON_THE_WAY = 60_000;
 /** While the user stays, half of it is kept free for the moment when they leave. */
 const BYTES_WHILE_STAYING = MOST_BYTES_ON_THE_WAY / 2;
-/** More events than fit into that. */
+/** Less than this is not worth another request. */
+const LEAST_BYTES_LEFT = 2000;
+/** More events than fit into all of it. */
 const MOST_EVENTS_TAKEN = 300;
 const LONGEST_WAIT_MS = 60_000;
+/** `setTimeout()` does not wait at all if it is given more. */
+const LONGEST_TIMER_MS = 2 ** 31 - 1;
 
 /**
  * Sends the events of a collector to your server: every second, and when the user leaves the page.
@@ -42,7 +47,7 @@ export function sendBatches(
   checkSettings("sendBatches", settings, ["send", "everyMs"]);
   const { send } = settings;
   if (typeof send !== "function") throw new TypeError("send must be a function");
-  const everyMs = wholeFromOne("everyMs", settings.everyMs ?? 1000);
+  const everyMs = wholeFromOne("everyMs", settings.everyMs ?? 1000, LONGEST_TIMER_MS);
   if (typeof document === "undefined") {
     throw new Error("sendBatches() works on a page; elsewhere, call takeBatch() and send that");
   }
@@ -52,9 +57,13 @@ export function sendBatches(
   const requests = new Set<Promise<void>>();
   let bytesOnTheWay = 0;
   let wait = everyMs;
+  let failed = false;
 
-  /** Sends as many events as the browser allows. It starts the request before it returns. */
-  function sendNext(most = BYTES_WHILE_STAYING): void {
+  /**
+   * Sends one batch, if no more than this many bytes are then on their way. It starts the request
+   * before it returns, and says whether there was something to send.
+   */
+  function sendNext(most = BYTES_WHILE_STAYING): boolean {
     const missing = MOST_EVENTS_TAKEN - waiting.length;
     if (missing > 0) waiting.push(...collector.takeBatch(missing));
     let bytes = 0;
@@ -66,22 +75,31 @@ export function sendBatches(
       bytes += size;
       count += 1;
     }
-    if (count === 0) return;
+    if (count === 0) return false;
     const events = waiting.splice(0, count);
     bytesOnTheWay += bytes;
     const request = isStored(events).then((stored) => {
       requests.delete(request);
       bytesOnTheWay -= bytes;
       if (!stored) {
-        waiting.unshift(...events);
-        wait = Math.min(2 * wait, Math.max(everyMs, LONGEST_WAIT_MS));
-        return;
+        waiting.push(...events);
+        waiting.sort((a, b) => a.seq - b.seq);
+      } else if (waiting.length > 0) {
+        // These did not fit. Anything newer can wait for its turn.
+        sendNext();
       }
-      wait = everyMs;
-      // These did not fit. Anything newer can wait for its turn.
-      if (waiting.length > 0) sendNext();
     });
     requests.add(request);
+    return true;
+  }
+
+  /**
+   * Fills the room that a closing page has. Other requests of the page may have taken a part of it,
+   * and a request that does not fit is refused as a whole. So each takes half of what is left.
+   */
+  function sendWhileLeaving(): void {
+    const left = () => MOST_BYTES_ON_THE_WAY - bytesOnTheWay;
+    while (left() > LEAST_BYTES_LEFT && sendNext(bytesOnTheWay + left() / 2));
   }
 
   async function isStored(events: ObservationRecord[]): Promise<boolean> {
@@ -98,25 +116,27 @@ export function sendBatches(
         throw new TypeError("send() must return the answer of fetch(), or true or false");
       }
       if (!stored) throw new Error("the server did not say that it has stored them");
+      failed = false;
       return true;
     } catch (error) {
       // Once is enough if a server stays away.
-      if (wait === everyMs) console.warn("Halbrand could not send events, and tries again:", error);
+      if (!failed) console.warn("Halbrand could not send events, and tries again:", error);
+      failed = true;
       return false;
     }
   }
 
   let timer = setTimeout(function next() {
+    wait = failed ? Math.min(2 * wait, Math.max(everyMs, LONGEST_WAIT_MS)) : everyMs;
     sendNext();
     timer = setTimeout(next, wait);
   }, everyMs);
   const listeners = new AbortController();
   const { signal } = listeners;
   // On phones, a page that was hidden often ends without another event.
-  const leaving = () => sendNext(MOST_BYTES_ON_THE_WAY);
-  const hidden = () => document.visibilityState === "hidden" && leaving();
+  const hidden = () => document.visibilityState === "hidden" && sendWhileLeaving();
   document.addEventListener("visibilitychange", hidden, { signal });
-  addEventListener("pagehide", leaving, { signal });
+  addEventListener("pagehide", sendWhileLeaving, { signal });
 
   async function allAnswered(): Promise<void> {
     while (requests.size > 0) await Promise.all(requests);

@@ -8,18 +8,19 @@ import { examples, exampleServer, readme, run } from "./readme.mjs";
 const read = (path) => fs.readFileSync(new URL(path, import.meta.url), "utf8");
 const manifest = JSON.parse(read("../package.json"));
 
+const batch = (collector, events = collector.takeBatch()) => ({
+  trial_id: "trial-01",
+  stream_id: collector.streamId,
+  sent_ms: performance.now(),
+  recorded_events: collector.recordedEvents,
+  events,
+});
+
 test("the server example stores the first copy, and counts what is missing", async () => {
   const server = await exampleServer();
   const pages = ["page-1", "page-2"].map(
     (streamId) => new BrowserSessionCollector("trial-01", { streamId, maxEvents: 3 })
   );
-  const batch = (collector, events = collector.takeBatch()) => ({
-    trial_id: "trial-01",
-    stream_id: collector.streamId,
-    sent_ms: performance.now(),
-    recorded_events: collector.recordedEvents,
-    events,
-  });
   const [first, second] = pages;
   first.recordClick(performance.now());
   first.recordKeyPress(performance.now());
@@ -42,6 +43,30 @@ test("the server example stores the first copy, and counts what is missing", asy
   ]);
   assert.equal(lost, 3);
   assert.deepEqual(table.rows[0].values, [5, 1, 6]);
+});
+
+test("a trial in which nobody did what is counted has zeros", async () => {
+  const server = await exampleServer();
+  const page = new BrowserSessionCollector("trial-01", { streamId: "page-1" });
+  page.recordScroll(200, performance.now());
+  server.store(batch(page));
+  const { lost, table } = server.result();
+  assert.deepEqual([lost, table.rows[0].values], [0, [0, 0, 1]]);
+});
+
+test("a batch that the server example refuses is counted as lost, and newer ones are stored", async (t) => {
+  const { mock } = t.mock.method(console, "error", () => {});
+  const server = await exampleServer();
+  const page = new BrowserSessionCollector("trial-01", { streamId: "page-1" });
+  page.recordClick(0);
+  // The page was opened long before the trial began.
+  server.store({ ...batch(page), sent_ms: 60_000 });
+  assert.match(mock.calls[0].arguments[0].message, /before the start of the trial/);
+  assert.equal(server.result().lost, 1);
+  page.recordClick(performance.now());
+  server.store(batch(page));
+  const { observations, lost } = server.result();
+  assert.deepEqual([observations.map((e) => e.seq), lost], [[1], 1]);
 });
 
 test("the example with an action of one's own works", async () => {

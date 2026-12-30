@@ -10,14 +10,19 @@ let receive;
 const arrivals = [];
 const chrome = await startChrome();
 const site = await startSite((batch, path) => {
+  if (path === "/other") return undefined;
   assert.equal(path, "/events");
-  receive(batch);
+  const status = receive(batch);
   for (const { enough, resolve } of arrivals) if (enough()) resolve();
+  return status;
 });
 after(async () => {
   await chrome.close();
   site.close();
 });
+
+/** For tests that wait for the last requests of a page. */
+const LIMIT = { timeout: 60_000 };
 
 /** Waits for a batch after which this is true. */
 function until(enough) {
@@ -39,21 +44,22 @@ async function open(name, script = PAGE) {
   };
   const tab = await chrome.open(site.page(name, script, `<button style="height: 40px">Button</button>`));
   await tab.until("window.ready");
-  return { tab, server, batches };
+  const arrived = () => batches.reduce((sum, batch) => sum + batch.events.length, 0);
+  return { tab, server, batches, arrived };
 }
 
 test("the README's page and server record, send, convert and count", async () => {
   const started = Date.now();
-  const { tab, server, batches } = await open("readme");
+  const { tab, server, arrived } = await open("readme");
   for (const type of ["mousePressed", "mouseReleased"]) {
     await tab.send("Input.dispatchMouseEvent", { type, x: 10, y: 10, button: "left", clickCount: 1 });
   }
   await tab.send("Input.dispatchKeyEvent", { type: "keyDown", key: "a", text: "a" });
-  await until(() => batches.flatMap((b) => b.events).length === 2);
+  await until(() => arrived() === 2);
   // Leaving sends what the timer has not sent yet.
   await tab.run("collector.recordKeyPress(performance.now())");
   await tab.visit(site.elsewhere);
-  await until(() => batches.flatMap((b) => b.events).length === 3);
+  await until(() => arrived() === 3);
 
   const { observations, lost, table } = server.result();
   assert.equal(lost, 0);
@@ -77,32 +83,53 @@ test("when the trial ends on an open page, everything has arrived", async () => 
 });
 
 for (const count of [0, 200, 250, 20_000]) {
-  test(`${count} events at once, and the page is left: what does not arrive is counted`, async (t) => {
-    const { tab, server, batches } = await open(`leave-${count}`);
+  test(`${count} events at once, and the page is left: what does not arrive is counted`, LIMIT, async () => {
+    const { tab, server, batches, arrived } = await open(`leave-${count}`);
     await tab.run(`{ const count = ${count}; ${CLICKS} location = "/elsewhere"; }`);
     await tab.until("document.title === 'elsewhere'");
-    if (count === 0) {
-      assert.equal(batches.length, 0);
-      return;
-    }
-    await until(() => batches.length > 0);
-    const { observations, lost } = server.result();
-    t.diagnostic(`${observations.length} arrived, ${lost} lost and counted`);
-    assert.equal(observations.length + lost, count);
-    if (count <= 200) assert.equal(lost, 0);
     // As many as the browser allows.
-    else assert.ok(observations.length > 200, String(observations.length));
+    await until(() => arrived() >= Math.min(count, 220));
+    const { observations, lost } = server.result();
+    assert.equal(observations.length + lost, count);
+    assert.equal(batches.length > 0, count > 0);
   });
 
   test(`${count} events, and the page stays open for them: all arrive`, async () => {
-    const { tab, server, batches } = await open(`stay-${count}`);
+    const { tab, server, batches, arrived } = await open(`stay-${count}`);
     await tab.run(`{ const count = ${count}; ${CLICKS} }`);
-    if (count > 0) await until(() => server.result().observations.length === count);
+    await until(() => arrived() === count);
     await tab.visit(site.elsewhere);
-    if (count === 0) assert.equal(batches.length, 0);
-    else assert.equal(server.result().lost, 0);
+    const { observations, lost } = server.result();
+    assert.deepEqual([observations.length, lost], [count, 0]);
+    assert.equal(batches.length > 0, count > 0);
   });
 }
+
+for (const [bytes, least] of [[10_000, 150], [58_000, 1]]) {
+  test(`the page itself sends ${bytes} bytes when it is left: the rest of the room is used`, LIMIT, async () => {
+    const other = `addEventListener("pagehide", () =>
+      navigator.sendBeacon("/other", JSON.stringify("x".repeat(${bytes}))));`;
+    const { tab, server, arrived } = await open(`other-${bytes}`, `${other}\n${PAGE}`);
+    await tab.run(`{ const count = 250; ${CLICKS} location = "/elsewhere"; }`);
+    await tab.until("document.title === 'elsewhere'");
+    await until(() => arrived() >= least);
+    const { observations, lost } = server.result();
+    assert.equal(observations.length + lost, 250);
+  });
+}
+
+test("a server that never answers does not keep the page waiting", async () => {
+  const { tab } = await open("silent", `const [request, { timeout }] = [fetch, AbortSignal];
+    window.asked = new Set();
+    AbortSignal.timeout = (ms) => asked.add(ms) && timeout.call(AbortSignal, 200);
+    window.fetch = (url, settings) => asked.add(settings.keepalive) && request(url, settings);
+    ${PAGE}`);
+  receive = () => new Promise(() => {});
+  await tab.run(`{ const count = 10; ${CLICKS} }`);
+  const left = await tab.run(`(async () => { ${STOP} return unconfirmed.map((e) => e.seq); })()`);
+  assert.deepEqual(left, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.deepEqual(await tab.run("[...asked]"), [10_000, true]);
+});
 
 test("the engine needs one word in a Content Security Policy, and says so", async () => {
   const load = `

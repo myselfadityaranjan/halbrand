@@ -32,9 +32,10 @@ function within(name: string, value: unknown, lowest: number): number {
   return number;
 }
 
-export function wholeFromOne(name: string, value: unknown): number {
-  if (!Number.isInteger(value) || (value as number) < 1) {
-    throw new RangeError(`${name} must be a whole number from 1 (got ${shown(value)})`);
+export function wholeFromOne(name: string, value: unknown, highest = Infinity): number {
+  if (!Number.isInteger(value) || (value as number) < 1 || (value as number) > highest) {
+    const range = highest === Infinity ? "from 1" : `from 1 to ${highest}`;
+    throw new RangeError(`${name} must be a whole number ${range} (got ${shown(value)})`);
   }
   return value as number;
 }

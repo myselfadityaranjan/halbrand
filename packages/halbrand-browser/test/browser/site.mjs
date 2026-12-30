@@ -10,7 +10,8 @@ const TYPES = { ".js": "text/javascript", ".wasm": "application/wasm" };
 const IMPORTS = JSON.stringify({ imports: { "@halbrand/browser": "/package/dist/index.js" } });
 
 /**
- * `receive` gets every batch that arrives. A page is made with `page(name, script, body, headers)`,
+ * `receive` gets everything that is sent, and returns the status to answer with, or a promise of it.
+ * Without one it is 204. A page is made with `page(name, script, body, headers)`,
  * and its script says that it is done with `ready = true`.
  */
 export async function startSite(receive = () => {}) {
@@ -19,8 +20,8 @@ export async function startSite(receive = () => {}) {
     const { pathname } = new URL(request.url, "http://localhost");
     if (request.method === "POST") {
       const parts = await Array.fromAsync(request);
-      receive(JSON.parse(Buffer.concat(parts).toString()), pathname);
-      response.writeHead(204).end();
+      const status = await receive(JSON.parse(Buffer.concat(parts).toString()), pathname);
+      response.writeHead(status ?? 204).end();
     } else if (pages.has(pathname)) {
       const { html, headers } = pages.get(pathname);
       response.writeHead(200, { "content-type": "text/html; charset=utf-8", ...headers }).end(html);
