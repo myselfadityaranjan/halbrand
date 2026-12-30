@@ -5,6 +5,9 @@ use std::fmt;
 use crate::report::{entry, paragraph};
 use crate::runs::printable;
 
+/// Longer lists of names are cut, so that a report fits on one screen.
+const MOST_NAMES: usize = 5;
+
 /// One part of a page. Names that come from a study are marked with backticks.
 #[derive(Debug, Clone)]
 pub enum Part {
@@ -103,12 +106,18 @@ pub fn count(n: usize, one: &str) -> String {
     format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
-/// `a`, `a and b`, or `a, b and c`.
+/// `a`, `a and b`, or `a, b and c`. A long list ends with how many more there are.
 pub fn listed(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [one] => one.clone(),
-        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+        [first @ .., last] if items.len() <= MOST_NAMES => {
+            format!("{} and {last}", first.join(", "))
+        }
+        _ => {
+            let (first, more) = items.split_at(MOST_NAMES);
+            format!("{} and {} more", first.join(", "), more.len())
+        }
     }
 }
 

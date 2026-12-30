@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use super::change::Kind;
+use super::change::Changes;
 use super::tasks::{Pair, Paired, Tasks};
 use crate::estimate::Estimate;
 use crate::runs::Run;
@@ -30,7 +30,8 @@ pub enum Verdict {
     NoWorse,
     /// There are too few tasks to say.
     Unclear,
-    /// It depends on runs that are missing or cannot be compared.
+    /// It depends on runs that are missing or cannot be compared. An unclear answer only does so if
+    /// these are a fifth of the runs of a version, or more.
     MissingResults,
     /// Not both versions have scores.
     NoScores,
@@ -106,11 +107,12 @@ struct Scale {
     outcome: Outcome,
     range: Range,
     margin: f64,
+    seed: u64,
 }
 
 impl Scale {
     /// `margin` is a share of the range of scores.
-    fn new(tasks: &Tasks, scores: Option<[f64; 2]>, margin: f64) -> Self {
+    fn new(tasks: &Tasks, scores: Option<[f64; 2]>, margin: f64, seed: u64) -> Self {
         let runs = |v: usize| tasks.values().flat_map(move |both| &both.runs[v]);
         // If every run crashed, nothing was there to score.
         let scored = |v| runs(v).any(|r| r.score.is_some()) || runs(v).all(|r| !r.completed);
@@ -135,6 +137,7 @@ impl Scale {
                 given: scores.is_some(),
             },
             margin: margin * (highest - lowest),
+            seed,
         }
     }
 
@@ -146,11 +149,8 @@ impl Scale {
         }
     }
 
-    fn kind(self, paired: &Paired) -> Kind {
-        match self.outcome != Outcome::Score && paired.single_runs() {
-            true => Kind::YesNo,
-            false => Kind::Graded,
-        }
+    fn changes(self, paired: &Paired) -> Changes {
+        paired.changes(self.outcome != Outcome::Score)
     }
 
     fn width(self) -> f64 {
@@ -158,24 +158,19 @@ impl Scale {
     }
 
     fn estimate(self, paired: &Paired) -> Estimate {
-        paired.changes().within(self.width(), self.kind(paired))
+        self.changes(paired).within(self.width(), self.seed)
     }
 
-    fn judge(self, paired: &Paired) -> Verdict {
-        let Estimate { low, high, .. } = self.estimate(paired);
-        settle(low, high, self.margin)
+    fn judge(self, change: Estimate) -> Verdict {
+        settle(change.low, change.high, self.margin)
     }
 
     fn tasks_needed(self, paired: &Paired) -> usize {
-        let changes = paired.changes();
-        round_up(changes.tasks_needed(self.width(), self.kind(paired), self.margin))
+        round_up(self.changes(paired).tasks_needed(self.width(), self.margin))
     }
 
-    fn tasks_for_this_change(self, paired: &Paired) -> Option<usize> {
-        let Estimate { value, error, .. } = self.estimate(paired);
-        let changes = paired.changes();
-        let tasks = || round_up(changes.tasks_for_this_change(self.width(), self.kind(paired)));
-        (value.abs() > error).then(tasks)
+    fn tasks_for_this_change(self, paired: &Paired) -> usize {
+        round_up(self.changes(paired).tasks_for_this_change(self.width()))
     }
 }
 
@@ -187,11 +182,13 @@ pub fn results(
     scores: Option<[f64; 2]>,
     margin: f64,
     partial: bool,
+    seed: u64,
 ) -> (Results, [Unknown; 2]) {
-    let scale = Scale::new(tasks, scores, margin);
+    let scale = Scale::new(tasks, scores, margin, seed);
     let all = Listed::new(tasks, scale, partial, |_| true);
     let paired = all.known();
-    let verdict = match all.verdict(scale) {
+    let change = scale.estimate(&paired);
+    let verdict = match all.verdict(scale, change) {
         verdict if scale.outcome != Outcome::Finished => verdict,
         Verdict::Worse => Verdict::Worse,
         _ => Verdict::NoScores,
@@ -203,27 +200,31 @@ pub fn results(
         .flat_map(|both| both.runs.iter().flatten())
         .any(|run| lost(run));
     let without_crashes = (any_lost && scale.outcome != Outcome::Finished)
-        .then(|| Listed::new(tasks, scale, partial, |run| !lost(run)).verdict(scale))
+        .then(|| {
+            let others = Listed::new(tasks, scale, partial, |run| !lost(run));
+            others.verdict(scale, scale.estimate(&others.known()))
+        })
         .filter(|other| *other != verdict);
     let [old, new] = paired.means();
     let tasks_needed = (verdict == Verdict::Unclear).then(|| scale.tasks_needed(&paired));
-    let for_this_change = tasks_needed.and_then(|needed| {
-        let tasks = scale.tasks_for_this_change(&paired)?;
-        (tasks < needed).then_some(tasks)
+    let beyond_luck = change.value.abs() > change.error;
+    let tasks_for_this_change = tasks_needed.filter(|_| beyond_luck).and_then(|needed| {
+        let tasks = scale.tasks_for_this_change(&paired);
+        (paired.tasks().len() < tasks && tasks < needed).then_some(tasks)
     });
     let found = Results {
         outcome: scale.outcome,
         verdict,
         old,
         new,
-        change: scale.estimate(&paired),
+        change,
         margin: scale.margin,
         range: scale.range,
         tasks: paired.tasks().len(),
         groups: paired.groups().len(),
         single_runs: paired.single_runs(),
         tasks_needed,
-        tasks_for_this_change: for_this_change,
+        tasks_for_this_change,
         without_crashes,
         worse: changed(&paired, -1.0),
         better: changed(&paired, 1.0),
@@ -325,25 +326,36 @@ impl<'a> Listed<'a> {
         read.collect()
     }
 
-    /// The answer must be the same if all unknown results were as bad or as good for the new version
-    /// as they can be.
-    fn verdict(&self, scale: Scale) -> Verdict {
-        let known = self.known();
-        if known.is_empty() {
+    /// What the known results say, whose mean change is `change`. The answer must be the same if all
+    /// unknown results were as bad or as good for the new version as they can be.
+    fn verdict(&self, scale: Scale, change: Estimate) -> Verdict {
+        if self.known().is_empty() {
             return Verdict::Unclear;
         }
-        let verdict = scale.judge(&known);
+        let verdict = scale.judge(change);
         let Range {
             lowest, highest, ..
         } = scale.range;
-        let differs = |with: [f64; 2]| scale.judge(&self.read(|v| Some(with[v]))) != verdict;
-        if verdict != Verdict::Unclear
+        let differs = |with: [f64; 2]| {
+            let change = scale.estimate(&self.read(|v| Some(with[v])));
+            scale.judge(change) != verdict
+        };
+        // If nothing is clear anyway, a few unknown results are not the reason.
+        if (verdict != Verdict::Unclear || self.much_is_unknown())
             && self.unknown.iter().any(Unknown::any)
             && (differs([highest, lowest]) || differs([lowest, highest]))
         {
             return Verdict::MissingResults;
         }
         verdict
+    }
+
+    /// Whether nobody knows the results of a fifth of the runs of a version, or more.
+    fn much_is_unknown(&self) -> bool {
+        [0, 1].into_iter().any(|v| {
+            let results = || self.tasks.iter().flat_map(|pair| &pair.values[v]);
+            results().filter(|r| r.is_none()).count() * 5 >= results().count()
+        })
     }
 }
 

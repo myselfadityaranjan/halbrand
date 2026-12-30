@@ -144,6 +144,22 @@ fn actions_after_the_last_cutoff_count_too() {
 }
 
 #[test]
+fn a_malformed_event_after_the_last_cutoff_does_not_stop_the_check() {
+    let mut late = trial("t", "A", "X", "1", &["read", "edit", "read", "read"]);
+    // It happened after it was available.
+    late.observations[3].occurred_ms += 1;
+    let measured = study(&["counts_v1"], vec![late.clone()]).measure().unwrap();
+    let before = [Some(vec![1.0, 0.0, 1.0]), Some(vec![2.0, 1.0, 3.0])];
+    assert_eq!(measured.runs[0].features, before);
+    // Nobody can say what the whole run did.
+    assert!(measured.runs[0].actions.is_empty());
+    // Before the last cutoff, it is an error.
+    late.observations[2].occurred_ms += 1;
+    let error = study(&["counts_v1"], vec![late]).measure().unwrap_err();
+    assert!(matches!(error, CheckError::Trial { .. }), "{error}");
+}
+
+#[test]
 fn only_views_that_all_runs_have_are_compared() {
     let mut trials = Vec::new();
     for task in 0..12 {

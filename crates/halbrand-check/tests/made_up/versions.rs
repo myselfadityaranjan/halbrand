@@ -186,6 +186,57 @@ pub fn graded(tasks: usize, scores: Scores, change: f64, seed: u64) -> Versions 
     versions
 }
 
+/// A few large groups of related tasks next to single tasks. In each group, the new version is better
+/// or worse as a coin falls, on top of the true change. The old version solves 6 tasks in 10.
+#[derive(Debug, Clone, Copy)]
+pub struct Uneven {
+    /// How many large groups there are, and how many tasks each of them has.
+    pub large: [usize; 2],
+    pub single: usize,
+    /// How far each group is from the true change.
+    pub apart: f64,
+    /// Of each task, by each version.
+    pub runs: usize,
+    /// Scores that are this far from their mean, at most, instead of solved or not.
+    pub noise: Option<f64>,
+}
+
+pub fn uneven(study: Uneven, change: f64, seed: u64) -> Versions {
+    let mut dice = Dice::new(seed);
+    let mut runs = [Vec::new(), Vec::new()];
+    let [large, size] = study.large;
+    let sizes = std::iter::repeat_n(size, large).chain(std::iter::repeat_n(1, study.single));
+    for (group, size) in sizes.enumerate() {
+        let own = if dice.roll() < 0.5 {
+            study.apart
+        } else {
+            -study.apart
+        };
+        for task in 0..size {
+            for (v, mean) in [0.6, 0.6 + change + own].into_iter().enumerate() {
+                runs[v].extend((0..study.runs).map(|_| Run {
+                    agent: ["v1", "v2"][v].into(),
+                    harness: "mini".into(),
+                    task: format!("g{group} t{task}"),
+                    group: format!("g{group}"),
+                    score: Some(match study.noise {
+                        Some(far) => mean + far * (2.0 * dice.roll() - 1.0),
+                        None => f64::from(dice.roll() < mean),
+                    }),
+                    ..Run::default()
+                }));
+            }
+        }
+    }
+    let [old, new] = runs;
+    Versions {
+        old,
+        new,
+        seed,
+        ..Versions::default()
+    }
+}
+
 /// How often the versions ran, and how alike these runs are.
 #[derive(Debug, Clone, Copy)]
 pub struct Repeats {
