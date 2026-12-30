@@ -138,7 +138,7 @@ What a run can say about itself:
 
 ## A real case
 
-These are public runs of two coding models in mini-swe-agent on the 500 tasks of SWE-bench Verified, compared as if the second model were a new version of the first:
+These are public runs of two coding models in mini-swe-agent on the 500 tasks of SWE-bench Verified, compared as if the second model were a new version of the first. The traces do not say which tasks were solved, so the scores were added from the published results:
 
 <!-- not printed: the public traces are too large to run it here -->
 ```text
@@ -159,7 +159,7 @@ WORSE. The new version solves fewer tasks.
 Does it act differently?
 
 YES. After 40 steps, a classifier tells which version a run is from 85% of the time (82% to
-89%). A guess is right 50% of the time.
+88%). A guess is right 50% of the time.
 
   Actions per run   Old   New  Change (95% interval)
   read             10.0  20.1  +10.1 (+8.2 to +12.0)

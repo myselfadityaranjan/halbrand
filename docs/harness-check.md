@@ -33,15 +33,16 @@ difference between them could come from the version.
   -> Run them in the same version before comparing them.
 
 YES. What sets these agents apart in one harness does not fully carry over to the other.
-  Agents                   Harness          Tasks          5 steps  10 steps  20 steps  40 steps
-  gpt-5 vs qwen3-coder     mini, openhands    500  within      91%       96%       98%       99%
-                                                   across      40%       31%       49%       90%
-  qwen3-coder vs sonnet-4  mini, openhands    500  within      78%       78%       77%       79%
-                                                   across      72%       51%       49%       61%
-  ...
-  gpt-5 vs qwen3-coder: lost at 5, 10 and 20 steps; not settled at 40 steps.
-  qwen3-coder vs sonnet-4: lost at 10, 20 and 40 steps; holds at 5 steps.
-  ...
+  Agents                Harness          Tasks          5 steps  10 steps  20 steps  40 steps
+  gpt-5 vs sonnet-4     mini, openhands    500  within      90%       96%       98%       99%
+                                                across      45%       31%       47%       93%
+  gpt-5 vs qwen3-coder  mini, openhands    500  within      91%       96%       98%       99%
+                                                across      40%       31%       49%       90%
+  gpt-5 vs kimi-k2      mini, openhands    447  within      95%       96%       95%       98%
+                                                across      34%       43%       54%       84%
+  kimi-k2 vs sonnet-4   mini, openhands    447  within      85%       88%       88%       86%
+                                                across      52%       65%       54%       56%
+  ... and 2 more, listed with --json
   -> Compare them within one harness at a time, and say which.
 ...
 ```
