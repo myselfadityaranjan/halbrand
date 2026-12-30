@@ -178,7 +178,7 @@ pub struct Texts {
 
 impl PartialEq for Texts {
     fn eq(&self, other: &Self) -> bool {
-        self.rows.len() == other.rows.len() && self.iter().eq(other.iter())
+        self.iter().eq(other.iter())
     }
 }
 

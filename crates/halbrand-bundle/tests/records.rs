@@ -17,7 +17,8 @@ use halbrand_anor::{
     OutcomeRecord, QualityFlag, TerminalStatus, TestOpening, MAX_EXACT_INTEGER,
 };
 use halbrand_bundle::{
-    columns_of, record, records, Bundle, BundleError, Column, Named, Record, Row, Trust, Value,
+    columns_of, record, records, Bundle, BundleError, Column, Named, Record, Row, Texts, Trust,
+    Value,
 };
 use halbrand_westfold::{SplitRole, TrialSplitRow};
 use proptest::collection::{btree_map, vec};
@@ -1110,4 +1111,15 @@ fn texts_that_repeat_are_kept_once() {
     };
     assert_eq!(trials.distinct(), ["a", "b"]);
     assert_eq!((trials.get(3), trials.place_of(3)), (Some("b"), Some(1)));
+
+    let texts = |rows: &[Option<&str>]| rows.iter().copied().collect::<Texts>();
+    let some = [Some("a"), None, Some("b")];
+    assert_eq!(texts(&some), texts(&some));
+    for other in [
+        &some[..2],
+        &[Some("a"), None, None],
+        &[Some("b"), None, Some("a")],
+    ] {
+        assert_ne!(texts(&some), texts(other));
+    }
 }

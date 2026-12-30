@@ -189,10 +189,12 @@ fn a_check_repeats_what_the_import_warned_about() {
         .ends_with(&format!("\n\nWarning: {warning}\n")));
 
     study.withdraw("t2/one/beta", "asked").unwrap();
-    let check = study.check().unwrap();
     let unknown = "What the import of the traces warned about is no longer known, because some of \
                    the trials were withdrawn.";
-    assert_eq!(check.warnings, [unknown]);
+    assert_eq!(study.check().unwrap().warnings, [unknown]);
+    // Then the report of the import is gone.
+    study.delete_withdrawn().unwrap();
+    assert_eq!(study.check().unwrap().warnings, [unknown]);
 }
 
 #[test]
