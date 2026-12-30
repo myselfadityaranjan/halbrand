@@ -136,14 +136,13 @@ impl SplitFraction {
         })
     }
 
-    fn wants(&self, part: SplitRole) -> bool {
-        let share = match part {
+    fn of(&self, part: SplitRole) -> f64 {
+        match part {
             SplitRole::Fit => self.fit,
             SplitRole::Selection => self.selection,
             SplitRole::Calibration => self.calibration,
             _ => self.test,
-        };
-        share > 0.0
+        }
     }
 }
 
@@ -167,14 +166,11 @@ fn shuffled<'a>(groups: impl IntoIterator<Item = &'a str>, seed: u64) -> Vec<&'a
 /// The part of each of `n` groups: every part gets its rounded share, and the test the rest.
 fn rounded_shares(n: usize, fractions: &SplitFraction) -> Vec<SplitRole> {
     let mut parts = Vec::with_capacity(n);
-    for (part, share) in [
-        (SplitRole::Fit, fractions.fit),
-        (SplitRole::Selection, fractions.selection),
-        (SplitRole::Calibration, fractions.calibration),
-    ] {
-        let wanted = (n as f64 * share).round() as usize;
-        parts.extend(std::iter::repeat_n(part, wanted.min(n - parts.len())));
+    for part in [SplitRole::Fit, SplitRole::Selection, SplitRole::Calibration] {
+        let wanted = (n as f64 * fractions.of(part)).round() as usize;
+        parts.extend(std::iter::repeat_n(part, wanted));
     }
+    // Rounding can ask for more groups than there are.
     parts.resize(n, SplitRole::Test);
     parts
 }
@@ -189,7 +185,7 @@ fn fill_needed_parts(parts: &mut [SplitRole], known: &[bool], fractions: &SplitF
             let of_part = parts.iter().zip(known).filter(|(p, k)| **p == part && **k);
             of_part.count()
         };
-        if !fractions.wants(need) || has(need) > 0 {
+        if fractions.of(need) <= 0.0 || has(need) > 0 {
             continue;
         }
         let from = if has(SplitRole::Selection) > 0 {

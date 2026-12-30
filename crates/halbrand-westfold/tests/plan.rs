@@ -1720,6 +1720,53 @@ fn the_screen_of_a_confounded_study() {
     assert_eq!(screen, include_str!("screens/confounded.txt").trim_end());
 }
 
+/// In a study with several conditions, a missing run is one of a condition.
+#[test]
+fn the_screen_names_the_condition_of_a_missing_run() {
+    let mut tables = study();
+    for task in 0..12 {
+        for condition in ["easy", "hard"] {
+            for (agent, runner) in [("A", "X"), ("A", "Y"), ("B", "X"), ("B", "Y")] {
+                let id = add(&mut tables, &format!("t{task:02}"), agent, runner);
+                let context = tables.context.get_mut(&id).unwrap();
+                context.insert("condition".into(), Some(condition.into()));
+            }
+        }
+    }
+    tables.trials.remove(3);
+    let screen = report(&tables).to_string();
+    let rows =
+        "\n  Agent  Harness  Condition  Missing from\n  B      Y        easy       1 task (t00)";
+    assert!(screen.contains(rows), "{screen}");
+}
+
+/// Eleven kinds of missing runs do not fit on the screen, and ten do.
+#[test]
+fn the_screen_says_how_many_kinds_of_missing_runs_it_left_out() {
+    let missing = |agents: usize| {
+        let mut tables = study();
+        tables.settings.candidates = (0..agents).map(|i| format!("agent-{i:02}")).collect();
+        for task in 0..12 {
+            for agent in 0..agents {
+                add(
+                    &mut tables,
+                    &format!("t{task:02}"),
+                    &format!("agent-{agent:02}"),
+                    "X",
+                );
+            }
+        }
+        add(&mut tables, "t00", "agent-00", "Y");
+        report(&tables).to_string()
+    };
+    assert!(missing(11).contains("\n  ... and 1 more, listed with --json\n"));
+    let ten = missing(10);
+    assert!(
+        ten.contains("agent-09") && !ten.contains("more, listed"),
+        "{ten}"
+    );
+}
+
 #[test]
 fn the_plan_repeats_what_is_known_about_the_recordings_and_earlier_checks() {
     let mut tables = crossed(8);

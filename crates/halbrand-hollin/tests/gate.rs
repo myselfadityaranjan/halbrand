@@ -270,6 +270,24 @@ fn cell_purity_is_held_to_a_share_of_the_outsiders() {
 }
 
 #[test]
+fn cell_purity_has_to_be_worth_more_than_silence() {
+    // The evidence of agent A belongs to B in some calibration trials, which costs twice as much.
+    let gate = |wrong: usize| {
+        let mut study = easy_study();
+        study.retain(|t| t.record.role != Calibration);
+        study.extend(trials(4, Calibration, "A", &A));
+        study.extend(trials(wrong, Calibration, "B", &A));
+        let (report, _) = fit_models(fit_request(&study, EstimatorName::CellPurity)).unwrap();
+        report.models[&EstimatorName::CellPurity].gate.clone()
+    };
+    assert_eq!(gate(1).status, GateStatus::Open);
+    let even = gate(2);
+    assert_eq!(even.status, GateStatus::NoThresholdBeatsSilence);
+    let found = even.calibration.result.unwrap();
+    assert_eq!((found.correct, found.wrong), (4, 2));
+}
+
+#[test]
 fn a_closed_gate_never_names_and_an_open_one_does() {
     use common::run;
     let study = easy_study();

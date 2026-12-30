@@ -225,11 +225,20 @@ fn a_design_that_makes_no_sense_is_refused() {
         refused(&[], &ab, &x, &default, 1.0),
         "no run is given; name at least one task, even if its runs failed"
     );
-    assert_eq!(
-        refused(&[slot("b1", "C", "X")], &ab, &x, &default, 1.0),
-        "the run of b1 by C in X under default is not part of it; list its agent, runner and \
-         condition"
-    );
+    let elsewhere = ObservedSlot {
+        condition: "late".into(),
+        ..slot("b1", "A", "X")
+    };
+    for (run, what) in [
+        (slot("b1", "C", "X"), "by C in X under default"),
+        (slot("b1", "A", "Y"), "by A in Y under default"),
+        (elsewhere, "by A in X under late"),
+    ] {
+        assert_eq!(
+            refused(&[observed[0].clone(), run], &ab, &x, &default, 1.0),
+            format!("the run of b1 {what} is not part of it; list its agent, runner and condition")
+        );
+    }
     let none: &[String] = &[];
     for (agents, runners, conditions) in [
         (&ab[..1], &x[..], &default[..]),
@@ -247,6 +256,15 @@ fn a_design_that_makes_no_sense_is_refused() {
             format!("unit_cost must be a number from 1e-9 to 1e15 (got {cost:?})")
         );
     }
+}
+
+#[test]
+fn a_run_counts_as_completed_under_default_unless_it_says_otherwise() {
+    let run = r#"{"block_id": "b1", "candidate": "A", "runner": "X"}"#;
+    assert_eq!(
+        serde_json::from_str::<ObservedSlot>(run).unwrap(),
+        slot("b1", "A", "X")
+    );
 }
 
 /// The cost of a run changes what a recommendation costs, but not which one comes first.

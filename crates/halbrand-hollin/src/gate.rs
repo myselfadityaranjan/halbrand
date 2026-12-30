@@ -1,6 +1,6 @@
 //! When a model may name an agent, and when it has to stay silent.
 
-use halbrand_math::{largest, mean, quantile, Matrix};
+use halbrand_math::{deviation, largest, mean, quantile, Matrix};
 use serde::{Deserialize, Serialize};
 
 const TOP_SCORES: [f64; 9] = [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9];
@@ -148,13 +148,12 @@ pub struct Reference {
 
 impl Reference {
     pub fn fit(x: &Matrix) -> Self {
-        let rows = x.rows().len() as f64;
         let (centre, std) = (0..x.columns())
             .map(|column| {
-                let centre = x.column(column).sum::<f64>() / rows;
-                let squares = x.column(column).map(|v| (v - centre) * (v - centre));
-                let std = (squares.sum::<f64>() / rows).sqrt();
-                (centre, if std > SMALLEST_SPREAD { std } else { 1.0 })
+                let values: Vec<f64> = x.column(column).collect();
+                let std = deviation(&values);
+                let std = if std > SMALLEST_SPREAD { std } else { 1.0 };
+                (mean(&values), std)
             })
             .unzip();
         Self { centre, std }

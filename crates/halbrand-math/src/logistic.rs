@@ -292,7 +292,8 @@ impl<R: Rows> Problem<'_, R> {
             }
             let bent = self.curvature(here, &direction);
             let along = size / dot(&direction, &bent);
-            if !along.is_finite() || along <= 0.0 {
+            // A curve that rounding made flat or hollow has no lowest point.
+            if !(0.0..f64::INFINITY).contains(&along) {
                 break;
             }
             add(&mut step, along, &direction);

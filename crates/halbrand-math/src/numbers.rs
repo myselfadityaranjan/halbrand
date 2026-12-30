@@ -70,9 +70,6 @@ pub(crate) fn add(to: &mut [f64], times: f64, what: &[f64]) {
 pub fn sum(values: &[f64]) -> f64 {
     const BLOCK: usize = 128;
     let n = values.len();
-    if n < 8 {
-        return values.iter().sum();
-    }
     if n > BLOCK {
         let half = n / 2;
         let half = half - half % 8;
@@ -145,7 +142,9 @@ mod tests {
     fn known_values() {
         assert_eq!(mean(&[1.0, 2.0, 6.0]), 3.0);
         assert_eq!(deviation(&[2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]), 2.0);
+        assert_eq!(median(&[3.0, 1.0]), Some(2.0));
         assert_eq!(median(&[3.0, 1.0, 2.0]), Some(2.0));
+        assert_eq!(median(&[5.0, 3.0, 1.0, 2.0, 4.0]), Some(3.0));
         assert_eq!(median(&[4.0, 1.0, 2.0, 3.0]), Some(2.5));
         assert_eq!(median(&[]), None);
         assert_eq!(quantile(&[0.0, 10.0], 0.25), Some(2.5));
@@ -158,11 +157,31 @@ mod tests {
         assert_eq!(largest(&[]), None);
     }
 
+    /// From numpy.std and numpy.quantile. Other ways to write the same formulas round differently.
+    #[test]
+    fn the_last_digit_is_the_one_that_numpy_gives() {
+        let far = [100_000_000.1, 100_000_000.2, 100_000_000.4];
+        assert_eq!(deviation(&far), 0.12472191740596884);
+        assert_eq!(quantile(&[0.2, 0.6], 0.1), Some(0.24000000000000002));
+        assert_eq!(quantile(&[0.1, 0.7], 0.5), Some(0.39999999999999997));
+        assert_eq!(quantile(&[0.2, 0.8], 0.8), Some(0.68));
+    }
+
     #[test]
     fn a_sum_adds_in_numpys_order() {
-        // From left to right, this harmonic series adds up to 6.282663880299502.
-        let values: Vec<f64> = (1..=300).map(|i| 1.0 / f64::from(i)).collect();
-        assert_eq!(sum(&values), 6.282663880299504);
+        // From numpy.sum. From left to right, all but the first two differ in the last digit.
+        let series = |n: i32| (1..=n).map(|i| 1.0 / f64::from(i * i)).collect::<Vec<_>>();
+        let sums = [0, 1, 128, 129, 300].map(|n| sum(&series(n)));
+        let from_numpy = [
+            0.0,
+            1.0,
+            1.6371520049544623,
+            1.6372120974969775,
+            1.641606282897623,
+        ];
+        assert_eq!(sums, from_numpy);
+        let eight: Vec<f64> = (3..11).map(|i| 1.0 / f64::from(i)).collect();
+        assert_eq!(sum(&eight), 1.4289682539682538);
         let table = Matrix::from_rows(2, [[1.0, 2.0], [3.0, 4.0]]);
         assert_eq!(table.column(1).collect::<Vec<_>>(), [2.0, 4.0]);
         assert_eq!(table.rows().len(), 2);

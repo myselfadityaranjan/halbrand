@@ -1,8 +1,9 @@
 use halbrand_anor::{
     parse_study_toml, sha256_hex, validate_assignments, validate_label_trust, validate_observation,
     verify_bundle_compatibility, AnorError, AssignmentRecord, BundleCompatibilitySpec, ClaimLevel,
-    ClockDomain, InputMode, LabelRecord, LabelSource, ObservationRecord, PhysicalUnit, PlannedRole,
-    RecipeKind, RunManifest, TerminalStatus, ViewDescriptor, WithdrawalLedger, DEFAULT_SEED,
+    ClockDomain, ContinuityConfig, InputMode, LabelRecord, LabelSource, ObservationRecord,
+    PhysicalUnit, PlannedRole, RecipeKind, RunManifest, TerminalStatus, ViewDescriptor,
+    WithdrawalLedger, DEFAULT_SEED,
 };
 use std::collections::BTreeMap;
 
@@ -32,6 +33,42 @@ max_outside_names = 0
     assert_eq!(cfg.seed, DEFAULT_SEED);
     assert_eq!(cfg.seed, 111);
     assert_eq!(cfg.primary_target().unwrap(), ("path_v1", 1500));
+}
+
+#[test]
+fn settings_that_are_left_out_have_the_documented_values() {
+    let study =
+        parse_study_toml(&with(STUDY, "[privacy]\nallow_network_features = false")).unwrap();
+    assert!(study.outside_candidate_test && study.privacy.forbid_raw_content);
+    assert_eq!(study.privacy.retention_days, 90);
+    assert_eq!(study.privacy, parse_study_toml(STUDY).unwrap().privacy);
+    assert_eq!(
+        (study.cutoffs(), study.cutoff_unit()),
+        (&[500, 800][..], "ms")
+    );
+
+    let own = with(STUDY, r#"recipe = "enrolled_continuity""#);
+    let own = with(&own, r#"claim = "enrolled_continuity""#);
+    let continuity = parse_study_toml(&with(&own, "[continuity]"))
+        .unwrap()
+        .continuity
+        .unwrap();
+    assert_eq!(
+        (continuity.min_samples, continuity.min_feature_overlap),
+        (3, 1)
+    );
+    assert_eq!(continuity.dev_false_match_limit, 0.05);
+    assert_eq!(continuity, ContinuityConfig::default());
+}
+
+#[test]
+fn a_study_can_count_steps() {
+    let steps = STUDY.replace("cutoffs_ms = [500, 800]", "cutoffs_steps = [5, 800]");
+    let steps = parse_study_toml(&steps).unwrap();
+    assert_eq!(
+        (steps.cutoffs(), steps.cutoff_unit()),
+        (&[5, 800][..], "steps")
+    );
 }
 
 #[test]
