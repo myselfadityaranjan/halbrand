@@ -1453,6 +1453,9 @@ fn a_trace_outside_the_layout_is_known_by_what_it_holds() {
     assert_eq!(outside("x/t.traj.GZ", gzip), packed);
     assert_eq!(outside("x/t.tar.gz", gzip), ignored);
     assert_eq!(outside("x/t.json", br#"{"usd": 1}"#), ignored);
+    assert_eq!(outside("x/t.json", br#"{"messages": ["#), ignored);
+    let talk = br#"[{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hi"}]"#;
+    assert_eq!(outside("x/t.json", talk), ignored);
     assert_eq!(outside("x/t.txt", b""), ignored);
 }
 
