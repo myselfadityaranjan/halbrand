@@ -66,11 +66,7 @@ export function recordPage(
         timeStamp - last.at < LABEL_FOLLOWS_WITHIN_MS &&
         (isTrusted ? last.input === input : last.field === path[0]);
       const field = path.find((node) => node instanceof HTMLLabelElement)?.control;
-      last = {
-        at: isRepeated ? -Infinity : timeStamp,
-        input,
-        field: field === path[0] ? undefined : field,
-      };
+      last = { at: timeStamp, input, field: field === path[0] ? undefined : field };
       if (!isRepeated) collector.recordClick(timeStamp, user.madeWith(event));
     });
   }
