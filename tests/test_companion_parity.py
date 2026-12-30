@@ -107,8 +107,9 @@ def test_a_changed_device_has_its_known_gap_and_threshold() -> None:
             for i, (is_mate, d) in enumerate(items)
         ]
 
-    # Even without a single false match, 27 people cannot show a rate below 5%.
-    with pytest.warns(UserWarning, match="27 enrolled profiles.*it could be 10.5%.*59 people"):
+    # Even without a single false match, 27 people cannot show a rate below 5%. The interval of the
+    # evaluation below ends at the same number.
+    with pytest.warns(UserWarning, match="27 enrolled profiles.*interval reaches 12.8%.*72 people"):
         thresh = select_continuity_threshold(wrap(cohort["dev_familiar"]))
     assert thresh == 2.0
     familiar = evaluate_continuity_cohort(wrap(cohort["eval_familiar"]), thresh)

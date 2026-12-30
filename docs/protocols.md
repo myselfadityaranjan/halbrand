@@ -128,17 +128,19 @@ profile = comparator.enroll("person 1", earlier, earlier_mask, **features)
 result = comparator.compare(profile, later, later_mask, is_genuine=True, **features)
 ```
 
-Samples are lists or arrays with one row per sample and one column per feature. A value counts only if its mask is true and it is a finite number.
+Samples are lists or arrays with one row per sample and one column per feature. A mask has the same shape and holds true and false, or 1 and 0. A value counts only if its mask is true and it is a finite number.
+
+The comparator and the profiles are dataclasses of plain values. To keep them until a later session, save `dataclasses.asdict(comparator)` as JSON, and restore it with `RobustContinuityComparator(**stored)`. The same works for `EnrolledReference`. What you restore is checked when you use it.
 
 ### 1. Other people set the scales
 
-`fit_population` learns how much each feature varies, from people who are neither enrolled nor tested. `people` names the person of each row. The scale of a feature is
+`fit_population` learns how much each feature varies, from people who are neither enrolled nor tested. `people` names the person of each row. Everybody has the same weight, however many samples they have. The scale of a feature is
 
 - the median distance from its median, times 1.4826, which is the standard deviation if the values follow a bell curve,
 - or the standard deviation itself if more than half of the values are the same,
 - but at least the smallest difference that matters in its unit: 1 for `milliseconds`, `count`, `pixels` and `scroll_delta`, and 0.01 for `ratio` and `boolean_flag`. `dimensionless` has no such limit.
 
-A feature that does not vary, or was measured in only one person, is not used. You get a warning about it, and also if there are fewer than 20 people, because the scales are rough then. Fewer than 2 people are refused.
+A feature that does not vary, or was measured in only one person, is not used. You get a warning about it, and also about every feature that was measured in fewer than 20 people, because its scale is rough then. Fewer than 2 people are refused.
 
 ### 2. Earlier sessions make the profile
 
@@ -161,7 +163,7 @@ A feature that does not vary, or was measured in only one person, is not used. Y
 
 `select_continuity_threshold` matches as many genuine probes as it can within a limit on false matches, 5% unless you say otherwise. The strictest threshold wins a tie, and there is none if no genuine probe can be matched. Choose it on one group of people and test it on another.
 
-It warns if there are too few enrolled people to show that the limit holds. Without a single false match among 10 people, the true rate could still be 25.9%. It takes 59 people to show that it is at most 5%.
+It warns if there are too few enrolled people to show that the limit holds. Without a single false match among 10 people, the 95% interval still reaches 30.8%. It takes 72 people to bring it down to 5%.
 
 ### 5. The test counts everybody
 

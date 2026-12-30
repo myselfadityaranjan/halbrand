@@ -1,40 +1,131 @@
 //! The experimental comparison of one person with their own earlier sessions.
 
+use std::num::NonZeroUsize;
+
 use halbrand_anor::{InputMode, PhysicalUnit};
 use halbrand_bundle::Named;
 use halbrand_hollin::continuity::{
     choose_threshold, evaluate, Comparison, Feature, Missing, NoDistance, Population, Profile,
-    Rules, Samples,
+    Rules, Samples, Scale,
 };
-use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-use crate::to_py_err;
+use crate::{to_py_err, whole};
 
 pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_class::<PyPopulation>()?;
+    m.add_function(wrap_pyfunction!(continuity_scales, m)?)?;
+    m.add_function(wrap_pyfunction!(continuity_profile, m)?)?;
+    m.add_function(wrap_pyfunction!(continuity_comparison, m)?)?;
     m.add_function(wrap_pyfunction!(choose_continuity_threshold, m)?)?;
     m.add_function(wrap_pyfunction!(evaluate_continuity_json, m)?)
 }
 
+/// The fields of `RobustContinuityComparator`. Python keeps plain data, which can be stored and
+/// changed, so it is checked whenever it is used.
+#[derive(FromPyObject)]
+struct Comparator<'py> {
+    min_samples: Bound<'py, PyAny>,
+    min_feature_overlap: Bound<'py, PyAny>,
+    allowed_input_modes: Vec<String>,
+    feature_names_: Vec<String>,
+    units_: Vec<String>,
+    scales_: Vec<Option<f64>>,
+    people_: Vec<usize>,
+}
+
+/// The fields of `EnrolledReference` that a comparison needs.
+#[derive(FromPyObject)]
+struct Reference {
+    feature_names: Vec<String>,
+    units: Vec<String>,
+    feature_medians: Vec<Option<f64>>,
+    input_mode: String,
+}
+
+/// The fields of `ContinuityComparison` that a threshold depends on.
+#[derive(FromPyObject)]
+struct Compared {
+    reference_id: String,
+    is_genuine: bool,
+    state: String,
+    distance: Option<f64>,
+}
+
+/// One entry of a mask. Arrays often have 1 and 0 instead of true and false.
+struct Valid(bool);
+
+impl<'py> FromPyObject<'_, 'py> for Valid {
+    type Error = PyErr;
+
+    fn extract(given: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        match given.extract::<f64>() {
+            Ok(1.0) => Ok(Self(true)),
+            Ok(0.0) => Ok(Self(false)),
+            _ => Err(to_py_err(format!(
+                "a mask holds true and false, or 1 and 0 (got {})",
+                *given
+            ))),
+        }
+    }
+}
+
 type Rows<T> = Vec<Vec<T>>;
-/// The name and the unit of each feature.
-type Features = Vec<(String, String)>;
-/// The enrolled profile, whether the probe is of the same person, the state and the distance.
-type Compared = (String, bool, String, Option<f64>);
+/// The scale of each feature, how many people each comes from, and what to know before trusting
+/// them.
+type Learnt = (Vec<Option<f64>>, Vec<usize>, Vec<String>);
+
+impl Comparator<'_> {
+    fn rules(&self) -> PyResult<Rules> {
+        let from_one = NonZeroUsize::MIN..=NonZeroUsize::MAX;
+        let modes = self.allowed_input_modes.iter();
+        Ok(Rules {
+            min_samples: whole("min_samples", &self.min_samples, from_one.clone())?,
+            min_features: whole("min_feature_overlap", &self.min_feature_overlap, from_one)?,
+            input_modes: modes
+                .map(|mode| input_mode(mode))
+                .collect::<PyResult<_>>()?,
+        })
+    }
+
+    fn population(self) -> PyResult<Population> {
+        if self.feature_names_.is_empty() {
+            let problem = "call fit_population first, to learn how much each feature varies";
+            return Err(to_py_err(problem));
+        }
+        if self.people_.len() != self.scales_.len() {
+            return Err(to_py_err("scales_ and people_ must have the same length"));
+        }
+        let rules = self.rules()?;
+        let scales = self.scales_.into_iter().zip(self.people_);
+        let scales = scales.map(|(value, people)| value.map(|value| Scale { value, people }));
+        let features = features(self.feature_names_, self.units_)?;
+        Population::new(features, scales.collect(), rules).map_err(to_py_err)
+    }
+}
 
 fn known<T: Named>(what: &str, name: &str) -> PyResult<T> {
     T::from_name(name).ok_or_else(|| {
         let names: Vec<&str> = T::ALL.iter().map(|one| one.name()).collect();
         let names = names.join(", ");
-        PyValueError::new_err(format!(
+        to_py_err(format!(
             "there is no {what} '{name}'; choose one of {names}"
         ))
     })
 }
 
-fn features(names: Features) -> PyResult<Vec<Feature>> {
-    let features = names.into_iter().map(|(name, unit)| {
+fn input_mode(name: &str) -> PyResult<InputMode> {
+    known("input mode", name)
+}
+
+fn features(names: Vec<String>, units: Vec<String>) -> PyResult<Vec<Feature>> {
+    if names.len() != units.len() {
+        return Err(to_py_err(format!(
+            "there are {} feature names, but {} units",
+            names.len(),
+            units.len()
+        )));
+    }
+    let features = names.into_iter().zip(units).map(|(name, unit)| {
         let unit = known::<PhysicalUnit>("unit", &unit)?;
         Ok(Feature { name, unit })
     });
@@ -42,83 +133,78 @@ fn features(names: Features) -> PyResult<Vec<Feature>> {
 }
 
 /// Puts the values and their mask together.
-fn samples(names: Features, values: Rows<Option<f64>>, mask: Rows<bool>) -> PyResult<Samples> {
+fn samples(
+    values: Rows<Option<f64>>,
+    mask: Rows<Valid>,
+    names: Vec<String>,
+    units: Vec<String>,
+) -> PyResult<Samples> {
     let widths = values.iter().map(Vec::len);
     if !widths.eq(mask.iter().map(Vec::len)) {
         let problem = "the mask must have one entry for every value of the samples";
-        return Err(PyValueError::new_err(problem));
+        return Err(to_py_err(problem));
     }
     let rows = values.into_iter().zip(mask).map(|(values, mask)| {
         let row = values.into_iter().zip(mask);
-        row.map(|(value, valid)| value.filter(|_| valid)).collect()
+        row.map(|(value, valid)| value.filter(|_| valid.0))
+            .collect()
     });
-    Samples::new(features(names)?, rows.collect()).map_err(to_py_err)
+    Samples::new(features(names, units)?, rows.collect()).map_err(to_py_err)
 }
 
-/// Other people, who say how much each feature varies.
-#[pyclass(name = "Population", module = "halbrand._core", frozen)]
-struct PyPopulation(Population);
+#[pyfunction]
+fn continuity_scales(
+    comparator: Comparator<'_>,
+    values: Rows<Option<f64>>,
+    mask: Rows<Valid>,
+    names: Vec<String>,
+    units: Vec<String>,
+    people: Vec<String>,
+) -> PyResult<Learnt> {
+    let samples = samples(values, mask, names, units)?;
+    let learnt = Population::learn(&samples, &people, comparator.rules()?).map_err(to_py_err)?;
+    let scales = learnt.scales().iter();
+    let (values, people) = scales
+        .map(|scale| (scale.map(|s| s.value), scale.map_or(0, |s| s.people)))
+        .unzip();
+    Ok((values, people, learnt.warnings()))
+}
 
-#[pymethods]
-impl PyPopulation {
-    #[staticmethod]
-    fn learn(
-        names: Features,
-        values: Rows<Option<f64>>,
-        mask: Rows<bool>,
-        people: Vec<String>,
-        min_samples: usize,
-        min_feature_overlap: usize,
-        input_modes: Vec<String>,
-    ) -> PyResult<Self> {
-        let input_modes = input_modes.iter().map(|mode| known("input mode", mode));
-        let rules = Rules {
-            min_samples,
-            min_features: min_feature_overlap,
-            input_modes: input_modes.collect::<PyResult<_>>()?,
-        };
-        let population = Population::learn(&samples(names, values, mask)?, &people, rules);
-        population.map(Self).map_err(to_py_err)
-    }
+/// Returns the median of each feature.
+#[pyfunction]
+fn continuity_profile(
+    comparator: Comparator<'_>,
+    values: Rows<Option<f64>>,
+    mask: Rows<Valid>,
+    names: Vec<String>,
+    units: Vec<String>,
+    mode: &str,
+) -> PyResult<Vec<Option<f64>>> {
+    let population = comparator.population()?;
+    let earlier = samples(values, mask, names, units)?;
+    let profile = population.enroll(&earlier, input_mode(mode)?);
+    Ok(profile.map_err(to_py_err)?.medians().to_vec())
+}
 
-    fn scales(&self) -> Vec<Option<f64>> {
-        self.0.scales().to_vec()
-    }
-
-    fn warnings(&self) -> Vec<String> {
-        self.0.warnings()
-    }
-
-    /// Returns the median of each feature.
-    fn enroll(
-        &self,
-        names: Features,
-        values: Rows<Option<f64>>,
-        mask: Rows<bool>,
-        input_mode: &str,
-    ) -> PyResult<Vec<Option<f64>>> {
-        let mode = known::<InputMode>("input mode", input_mode)?;
-        let profile = self.0.enroll(&samples(names, values, mask)?, mode);
-        Ok(profile.map_err(to_py_err)?.medians().to_vec())
-    }
-
-    /// `profile` holds its features, their medians and the input mode. Returns the state, the
-    /// distance, how many features could be compared, and the reason.
-    fn compare(
-        &self,
-        profile: (Features, Vec<Option<f64>>, String),
-        names: Features,
-        values: Rows<Option<f64>>,
-        mask: Rows<bool>,
-        input_mode: &str,
-    ) -> PyResult<(&'static str, Option<f64>, usize, String)> {
-        let (enrolled, medians, enrolled_mode) = profile;
-        let enrolled_mode = known::<InputMode>("input mode", &enrolled_mode)?;
-        let profile = Profile::new(features(enrolled)?, medians, enrolled_mode);
-        let profile = profile.map_err(to_py_err)?;
-        let probe = samples(names, values, mask)?;
-        let mode = known::<InputMode>("input mode", input_mode)?;
-        Ok(match self.0.compare(&profile, &probe, mode) {
+/// Returns the state, the distance, how many features could be compared, and the reason.
+#[pyfunction]
+fn continuity_comparison(
+    comparator: Comparator<'_>,
+    reference: Reference,
+    values: Rows<Option<f64>>,
+    mask: Rows<Valid>,
+    names: Vec<String>,
+    units: Vec<String>,
+    mode: &str,
+) -> PyResult<(&'static str, Option<f64>, usize, String)> {
+    let population = comparator.population()?;
+    let enrolled = features(reference.feature_names, reference.units)?;
+    let enrolled_mode = input_mode(&reference.input_mode)?;
+    let profile = Profile::new(enrolled, reference.feature_medians, enrolled_mode);
+    let profile = profile.map_err(to_py_err)?;
+    let probe = samples(values, mask, names, units)?;
+    Ok(
+        match population.compare(&profile, &probe, input_mode(mode)?) {
             Ok(found) => {
                 let reason = "scored_1to1_comparison".to_owned();
                 ("issued", Some(found.value), found.features, reason)
@@ -130,8 +216,8 @@ impl PyPopulation {
                 };
                 (state(why.kind()), None, shared, why.to_string())
             }
-        })
-    }
+        },
+    )
 }
 
 fn state(missing: Missing) -> &'static str {
@@ -142,25 +228,22 @@ fn state(missing: Missing) -> &'static str {
 }
 
 fn comparisons(compared: Vec<Compared>) -> PyResult<Vec<Comparison>> {
-    let compared = compared
-        .into_iter()
-        .map(|(claimed, genuine, name, distance)| {
-            let distance = match (name.as_str(), distance) {
-                ("issued", Some(distance)) => Ok(distance),
-                ("issued", None) => {
-                    let problem = "a comparison that was issued needs a distance";
-                    return Err(PyValueError::new_err(problem));
-                }
-                ("insufficient", _) => Err(Missing::Insufficient),
-                ("unsupported", _) => Err(Missing::Unsupported),
-                (other, _) => {
-                    return Err(PyValueError::new_err(format!(
-                        "a comparison is issued, insufficient or unsupported, not '{other}'"
-                    )))
-                }
-            };
-            Comparison::new(claimed, genuine, distance).map_err(to_py_err)
-        });
+    let compared = compared.into_iter().map(|one| {
+        let distance = match (one.state.as_str(), one.distance) {
+            ("issued", Some(distance)) => Ok(distance),
+            ("issued", None) => {
+                return Err(to_py_err("a comparison that was issued needs a distance"));
+            }
+            ("insufficient", _) => Err(Missing::Insufficient),
+            ("unsupported", _) => Err(Missing::Unsupported),
+            (other, _) => {
+                return Err(to_py_err(format!(
+                    "a comparison is issued, insufficient or unsupported, not '{other}'"
+                )));
+            }
+        };
+        Comparison::new(one.reference_id, one.is_genuine, distance).map_err(to_py_err)
+    });
     compared.collect()
 }
 

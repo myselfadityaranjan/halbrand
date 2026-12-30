@@ -84,5 +84,7 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 [tool.mypy]
 python_version = "3.11"
 packages = ["halbrand"]
-mypy_path = "python"
+# Calls as a user writes them, with arrays instead of lists.
+modules = ["test_typed_calls"]
+mypy_path = ["python", "tests"]
 strict = true

@@ -10,13 +10,17 @@ from __future__ import annotations
 import json
 import warnings
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Protocol
 
 from halbrand import _core
 
-Rows = Sequence[Sequence[Any]]
-"""One row for each sample and one column for each feature, as lists or as an array."""
+
+class Rows(Protocol):
+    """One row for each sample and one column for each feature, as lists or as an array."""
+
+    def __len__(self) -> int: ...
+    def __getitem__(self, index: int, /) -> Any: ...
 
 
 @dataclass(frozen=True)
@@ -48,13 +52,22 @@ class ContinuityComparison:
 
 @dataclass
 class RobustContinuityComparator:
-    """Compares medians feature by feature and averages the gaps, each in its own scale."""
+    """Compares medians feature by feature and averages the gaps, each in its own scale.
+
+    `fit_population` fills the fields that end in an underscore. All fields are plain data, so
+    `dataclasses.asdict` stores a comparator and `RobustContinuityComparator(**stored)` restores it.
+    """
 
     min_samples: int = 3
     min_feature_overlap: int = 1
     allowed_input_modes: tuple[str, ...] = ("mouse_keyboard", "touch", "programmatic")
     threshold_: float | None = None
-    _population: _core.Population | None = field(default=None, init=False, repr=False)
+    feature_names_: tuple[str, ...] = ()
+    units_: tuple[str, ...] = ()
+    scales_: tuple[float | None, ...] = ()
+    """The scale of each feature, in its unit. `None` means that the feature is not used."""
+    people_: tuple[int, ...] = ()
+    """How many people each scale was learned from."""
 
     def fit_population(
         self,
@@ -71,28 +84,15 @@ class RobustContinuityComparator:
         extracts, such as "milliseconds", "ratio" or "count". A value counts only where the mask is
         true and the value is a finite number.
         """
-        self._population = _core.Population.learn(
-            _features(feature_names, units),
-            dev_values,
-            dev_mask,
-            [str(person) for person in people],
-            self.min_samples,
-            self.min_feature_overlap,
-            self.allowed_input_modes,
+        names = [str(person) for person in people]
+        scales, measured, problems = _core.continuity_scales(
+            self, dev_values, dev_mask, feature_names, units, names
         )
-        for warning in self._population.warnings():
-            warnings.warn(warning, stacklevel=2)
+        self.feature_names_, self.units_ = tuple(feature_names), tuple(units)
+        self.scales_, self.people_ = tuple(scales), tuple(measured)
+        for problem in problems:
+            warnings.warn(problem, stacklevel=2)
         return self
-
-    @property
-    def scales_(self) -> tuple[float | None, ...]:
-        """The scale of each feature, in its unit. `None` means that the feature is not used."""
-        return tuple(self._fitted().scales())
-
-    def _fitted(self) -> _core.Population:
-        if self._population is None:
-            raise ValueError("call fit_population first, to learn how much each feature varies")
-        return self._population
 
     def enroll(
         self,
@@ -105,8 +105,8 @@ class RobustContinuityComparator:
         input_mode: str = "mouse_keyboard",
     ) -> EnrolledReference:
         """Builds a profile from earlier sessions, which must have the population's features."""
-        medians = self._fitted().enroll(
-            _features(feature_names, units), earlier_samples, earlier_mask, input_mode
+        medians = _core.continuity_profile(
+            self, earlier_samples, earlier_mask, feature_names, units, input_mode
         )
         return EnrolledReference(
             reference_id=reference_id,
@@ -130,13 +130,8 @@ class RobustContinuityComparator:
         slice_name: str = "familiar",
     ) -> ContinuityComparison:
         """The distance between a probe and the claimed profile, or the reason why there is none."""
-        profile = (
-            _features(reference.feature_names, reference.units),
-            reference.feature_medians,
-            reference.input_mode,
-        )
-        state, distance, overlap, reason = self._fitted().compare(
-            profile, _features(feature_names, units), probe_samples, probe_mask, probe_input_mode
+        state, distance, overlap, reason = _core.continuity_comparison(
+            self, reference, probe_samples, probe_mask, feature_names, units, probe_input_mode
         )
         consistent = None
         if distance is not None and self.threshold_ is not None:
@@ -153,18 +148,6 @@ class RobustContinuityComparator:
         )
 
 
-def _features(names: Sequence[str], units: Sequence[str]) -> list[tuple[str, str]]:
-    if len(names) != len(units):
-        raise ValueError(f"there are {len(names)} feature names, but {len(units)} units")
-    return list(zip(names, units, strict=True))
-
-
-def _compared(
-    comparisons: Iterable[ContinuityComparison],
-) -> list[tuple[str, bool, str, float | None]]:
-    return [(c.reference_id, c.is_genuine, c.state, c.distance) for c in comparisons]
-
-
 def select_continuity_threshold(
     dev_comparisons: Iterable[ContinuityComparison],
     *,
@@ -175,7 +158,7 @@ def select_continuity_threshold(
     The smallest one wins a tie. `None` if no threshold matches any genuine probe. Warns if there
     are too few enrolled people to show that the limit holds.
     """
-    chosen = _core.choose_continuity_threshold(_compared(dev_comparisons), max_false_match_rate)
+    chosen = _core.choose_continuity_threshold(list(dev_comparisons), max_false_match_rate)
     if chosen is None:
         return None
     threshold, warning = chosen
@@ -193,7 +176,5 @@ def evaluate_continuity_cohort(
     The intervals treat all comparisons with one enrolled person as one piece of evidence.
     `warnings` says what so few people cannot show.
     """
-    found: dict[str, Any] = json.loads(
-        _core.evaluate_continuity_json(_compared(comparisons), threshold)
-    )
+    found: dict[str, Any] = json.loads(_core.evaluate_continuity_json(list(comparisons), threshold))
     return found

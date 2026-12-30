@@ -1,6 +1,9 @@
 """Protocol B as Python users call it. The Rust tests cover the arithmetic."""
 
-import numpy as np
+import copy
+import pickle
+from dataclasses import asdict, replace
+
 import pytest
 
 from halbrand.hollin import (
@@ -23,37 +26,115 @@ def comparator() -> RobustContinuityComparator:
     )
 
 
-def test_lists_and_arrays_give_the_same(comparator: RobustContinuityComparator) -> None:
+def test_a_distance_and_what_it_means(comparator: RobustContinuityComparator) -> None:
     assert comparator.scales_ == pytest.approx((14.826, 0.14826))
-    earlier = [[100.0, 0.5], [90.0, 0.4], [110.0, 0.9]]
-    later = [[114.826, 0.5], [130.0, None], [100.0, 0.5]]
-    mask = [[True, True], [True, False], [True, True]]
-    profile = comparator.enroll("p", earlier, [[True, True]] * 3, **GAP_AND_PATH)
+    assert comparator.people_ == (25, 25)
+    earlier = [[100.0, 0.5], [90.0, 0.4], [110.0, 0.9], [100.0, 0.5]]
+    profile = comparator.enroll("p", earlier, [[True, True]] * 4, **GAP_AND_PATH)
     assert profile.feature_medians == (100.0, 0.5)
-    assert (profile.sample_count, profile.units) == (3, ("milliseconds", "ratio"))
-    found = comparator.compare(profile, later, mask, is_genuine=True, **GAP_AND_PATH)
-    assert (found.state, found.reason) == ("issued", "scored_1to1_comparison")
-    # Two of the three paths are too few, so only the time counts.
-    assert found.overlap_count == 1
-    assert found.distance == pytest.approx(1.0)
-    assert found.consistent is None
+    assert (profile.sample_count, profile.units) == (4, ("milliseconds", "ratio"))
 
-    arrays = comparator.enroll("p", np.array(earlier), np.ones((3, 2), dtype=bool), **GAP_AND_PATH)
-    assert arrays == profile
-    comparator.threshold_ = 0.5
-    again = comparator.compare(
-        profile,
-        np.array(later, dtype=float),
-        np.array(mask),
-        is_genuine=True,
-        **GAP_AND_PATH,
-        slice_name="new phone",
+    def compare(**options):
+        later = [[114.826, 0.5 + 3 * 0.14826]] * 3
+        mask = [[True, True]] * 3
+        return comparator.compare(profile, later, mask, is_genuine=True, **GAP_AND_PATH, **options)
+
+    found = compare()
+    assert (found.state, found.reason) == ("issued", "scored_1to1_comparison")
+    assert (found.distance, found.overlap_count) == (pytest.approx(2.0), 2)
+    assert found.consistent is None
+    comparator.threshold_ = 1.5
+    again = compare(slice_name="new phone")
+    assert (again.distance, again.consistent, again.slice_name) == (
+        found.distance,
+        False,
+        "new phone",
     )
-    assert again.distance == found.distance
-    assert (again.consistent, again.slice_name) == (False, "new phone")
     # A distance that is exactly the threshold still counts as the same person.
     comparator.threshold_ = found.distance
-    assert comparator.compare(profile, later, mask, is_genuine=True, **GAP_AND_PATH).consistent
+    assert compare().consistent
+
+
+def test_what_the_mask_leaves_out_does_not_count(comparator: RobustContinuityComparator) -> None:
+    samples = [[100.0, 0.5], [100.0, 0.5], [100.0, 0.5], [900.0, 0.9]]
+    without_last = [[1, 1], [1, 1], [1, 1], [0, 0]]
+    profile = comparator.enroll("p", samples, without_last, **GAP_AND_PATH)
+    assert profile.feature_medians == (100.0, 0.5)
+    samples = [[100.0, 0.5], [100.0, 0.5], [900.0, 0.5], [900.0, 0.5]]
+    mask = [[True, True], [True, True], [False, True], [False, True]]
+    found = comparator.compare(profile, samples, mask, is_genuine=True, **GAP_AND_PATH)
+    # Two of the four times are too few.
+    assert (found.distance, found.overlap_count) == (0.0, 1)
+    strict = replace(comparator, min_feature_overlap=2)
+    found = strict.compare(profile, samples, mask, is_genuine=True, **GAP_AND_PATH)
+    assert (found.state, found.reason, found.overlap_count) == (
+        "insufficient",
+        "overlap_1_below_min_2",
+        1,
+    )
+
+    # Every fourth person has a time of 500 ms that does not count.
+    values = [[0.0, 0.0], [10.0, 0.1], [500.0, 0.3], [20.0, 0.2]] * 6
+    masks = [[True, True], [True, True], [False, True], [True, True]] * 6
+    fitted = RobustContinuityComparator()
+    with pytest.warns(UserWarning, match="fewer than 20 people.*: 'key_gap' from 18$"):
+        fitted.fit_population(values, masks, **GAP_AND_PATH, people=range(24))
+    assert fitted.scales_ == pytest.approx((14.826, 0.14826))
+    assert fitted.people_ == (18, 24)
+
+
+def test_input_modes_are_compared_with_themselves(comparator: RobustContinuityComparator) -> None:
+    samples, mask = [[100.0, 0.5]] * 3, [[True, True]] * 3
+    touch = comparator.enroll("p", samples, mask, **GAP_AND_PATH, input_mode="touch")
+    mouse = comparator.enroll("p", samples, mask, **GAP_AND_PATH)
+    assert (touch.input_mode, mouse.input_mode) == ("touch", "mouse_keyboard")
+
+    def outcome(comparator, profile, mode: str) -> tuple[str, str]:
+        found = comparator.compare(
+            profile, samples, mask, is_genuine=True, **GAP_AND_PATH, probe_input_mode=mode
+        )
+        return found.state, found.reason
+
+    issued = ("issued", "scored_1to1_comparison")
+    differs = ("unsupported", "input_mode_differs_from_reference")
+    assert outcome(comparator, touch, "touch") == outcome(comparator, mouse, "mouse_keyboard")
+    assert outcome(comparator, touch, "touch") == issued
+    assert outcome(comparator, touch, "mouse_keyboard") == differs
+    assert outcome(comparator, mouse, "touch") == differs
+    touch_only = replace(comparator, allowed_input_modes=("touch",))
+    assert outcome(touch_only, touch, "touch") == issued
+    assert outcome(touch_only, mouse, "mouse_keyboard") == (
+        "unsupported",
+        "unsupported_input_mode:mouse_keyboard",
+    )
+
+
+def test_a_comparator_can_be_kept_and_is_checked_when_used(
+    comparator: RobustContinuityComparator,
+) -> None:
+    comparator.threshold_ = 0.25
+    copies = [
+        copy.deepcopy(comparator),
+        pickle.loads(pickle.dumps(comparator)),
+        RobustContinuityComparator(**asdict(comparator)),
+    ]
+    assert copies == [comparator] * 3
+    samples, mask = [[100.0, 0.5]] * 3, [[True, True]] * 3
+    for changed, message in [
+        ({"scales_": (1.0,), "people_": (25,)}, "one scale for each of the 2 features .got 1"),
+        ({"people_": (25,)}, "scales_ and people_ must have the same length"),
+        ({"scales_": (1.0, 0.0)}, "scale of 'path' has to be a number above 0"),
+        ({"people_": (25, 1)}, "at least 2 people .got 0.14826.* from 1"),
+        ({"units_": ("milliseconds", "metres")}, "no unit 'metres'"),
+        ({"min_samples": -1}, "min_samples is a whole number from 1 to .* .got -1"),
+        ({"min_feature_overlap": 0}, "min_feature_overlap is a whole number from 1"),
+        ({"min_samples": 2.5}, "min_samples is a whole number .* .got 2.5"),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            replace(comparator, **changed).enroll("p", samples, mask, **GAP_AND_PATH)
+    # A setting that is changed later counts from then on.
+    comparator.min_samples = 4
+    assert comparator.enroll("p", samples, mask, **GAP_AND_PATH).feature_medians == (None, None)
 
 
 def test_what_cannot_be_compared_gets_no_distance(comparator: RobustContinuityComparator) -> None:
@@ -96,6 +177,16 @@ def test_mistakes_are_named(comparator: RobustContinuityComparator) -> None:
         )
     with pytest.raises(ValueError, match="mask must have one entry for every value"):
         comparator.enroll("p", row, mask[:2], **GAP_AND_PATH)
+    with pytest.raises(ValueError, match="a mask holds true and false, or 1 and 0 .got 2"):
+        comparator.enroll("p", row, [[1, 2]] * 3, **GAP_AND_PATH)
+    with pytest.raises(ValueError, match="a mask holds true and false.* .got None"):
+        comparator.enroll("p", row, [[None, True]] * 3, **GAP_AND_PATH)
+    with pytest.raises(ValueError, match="sample 1 has 1e101 for 'key_gap'"):
+        comparator.enroll("p", [[1e101, 0.5]] * 3, mask, **GAP_AND_PATH)
+    with pytest.raises(ValueError, match="min_samples is a whole number from 1"):
+        RobustContinuityComparator(min_samples=0).fit_population(
+            row, mask, **GAP_AND_PATH, people="abc"
+        )
     with pytest.raises(ValueError, match="no unit 'ms'; choose one of count, milliseconds, ratio"):
         comparator.enroll("p", row, mask, feature_names=["a", "b"], units=["ms", "ratio"])
     with pytest.raises(ValueError, match="there are 2 feature names, but 1 units"):
@@ -108,7 +199,7 @@ def test_mistakes_are_named(comparator: RobustContinuityComparator) -> None:
 
 def test_few_people_come_with_a_warning() -> None:
     values, mask = [[1.0, 0.5], [2.0, 0.6], [3.0, 0.7]], [[True, True]] * 3
-    with pytest.warns(UserWarning, match="only 3 people") as caught:
+    with pytest.warns(UserWarning, match="'key_gap' from 3, 'path' from 3") as caught:
         RobustContinuityComparator().fit_population(values, mask, **GAP_AND_PATH, people="abc")
     assert caught[0].filename == __file__
 
@@ -118,36 +209,40 @@ def comparison(person: int, genuine: bool, distance: float | None, state: str = 
 
 
 def test_a_threshold_and_what_it_does_to_other_people() -> None:
-    people = range(60)
+    people = range(80)
     dev = [comparison(i, True, (100 + i) / 100) for i in people]
-    dev += [comparison(i, False, 1.5 if i < 3 else 4.0) for i in people]
-    # Three of sixty are exactly the limit of 5%.
+    dev += [comparison(i, False, 1.5 if i < 4 else 4.0) for i in people]
+    # Four of eighty are exactly the limit of 5%.
     threshold = select_continuity_threshold(dev)
-    assert threshold == 1.59
-    assert select_continuity_threshold(dev[:60]) is None
+    assert threshold == 1.79
+    with pytest.warns(UserWarning, match="at most 4% of strangers match") as caught:
+        assert select_continuity_threshold(dev, max_false_match_rate=0.04) == 1.49
+    assert caught[0].filename == __file__
+    assert select_continuity_threshold(dev[:80]) is None
 
-    later = [comparison(i, True, 2.0 if i < 6 else 1.0) for i in people]
+    later = [comparison(i, True, 2.0 if i < 8 else 1.0) for i in people]
     later += [comparison(i, False, 9.0) for i in people]
     later.append(comparison(99, False, None, "unsupported"))
-    report = evaluate_continuity_cohort(later, threshold)
+    later += [comparison(i, False, None, "insufficient") for i in (98, 99)]
+    report = evaluate_continuity_cohort(iter(later), threshold)
     assert report["threshold"] == threshold
     assert report["mate"] == {
-        "assigned": 60,
-        "scored": 60,
+        "assigned": 80,
+        "scored": 80,
         "insufficient": 0,
         "unsupported": 0,
-        "matches": 54,
-        "nonmatches": 6,
+        "matches": 72,
+        "nonmatches": 8,
         "rate": 0.9,
-        "people": 60,
+        "people": 80,
     }
     assert (report["false_nonmatch_rate"], report["false_match_rate"]) == (0.1, 0.0)
-    assert report["nonmate"]["unsupported"] == 1
-    # No false match among 60 people still leaves room for a few percent.
+    assert (report["nonmate"]["unsupported"], report["nonmate"]["insufficient"]) == (1, 2)
+    # No false match among 80 people still leaves room for a few percent.
     assert report["false_match_interval"][0] == 0.0
-    assert 0.05 < report["false_match_interval"][1] < 0.07
+    assert 0.04 < report["false_match_interval"][1] < 0.05
     assert report["warnings"] == []
-    few = evaluate_continuity_cohort(later[:5] + later[60:65], threshold)
+    few = evaluate_continuity_cohort(later[:5] + later[80:85], threshold)
     assert few["warnings"][0].startswith("with 5 enrolled profiles, nobody can show")
 
 

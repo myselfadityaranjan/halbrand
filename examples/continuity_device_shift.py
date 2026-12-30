@@ -61,7 +61,7 @@ def main() -> None:
     if threshold is None:
         raise SystemExit("No threshold tells these people apart.")
 
-    print("At a threshold that lets at most 5% of strangers in:\n")
+    print("When the threshold was chosen, it let at most 5% of strangers in. On other people:\n")
     for device, slower in (("same device", 0), ("new device", 25)):
         report = evaluate_continuity_cohort(compare_all(comparator, test, slower), threshold)
         for who, rate in (

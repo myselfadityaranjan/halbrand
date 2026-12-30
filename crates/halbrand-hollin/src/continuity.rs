@@ -7,22 +7,23 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::num::NonZeroUsize;
 
 use halbrand_anor::{InputMode, PhysicalUnit};
 use halbrand_estel::{grouped_interval, zero_error_upper_bound};
 use serde::Serialize;
 use thiserror::Error;
 
-use crate::numeric::{deviation, mean, median};
+use crate::numeric::{mean, median};
 use crate::text::{counted, percent};
 
 /// Turns the median absolute deviation into the standard deviation of a bell curve.
 const TO_DEVIATION: f64 = 1.4826;
-/// Below this many people, a scale can easily be off by more than a quarter.
+/// With fewer people, a scale can easily be off by more than a quarter.
 const PEOPLE_FOR_SCALES: usize = 20;
 /// The false match rate that an evaluation should be able to rule out.
 const USUAL_LIMIT: f64 = 0.05;
-/// How often an interval or an upper bound may miss the truth.
+/// How often an interval may miss the truth, half of the time on each side.
 const ALPHA: f64 = 0.05;
 /// No feature comes near this, and larger numbers could not be added up.
 const LARGEST_VALUE: f64 = 1e100;
@@ -43,14 +44,14 @@ pub enum ContinuityError {
         found: usize,
         expected: usize,
     },
-    #[error("sample {number} has {value} for '{feature}', which is too large to be a measurement")]
+    #[error(
+        "sample {number} has {value:?} for '{feature}', which is too large to be a measurement"
+    )]
     TooLarge {
         number: usize,
         feature: String,
         value: f64,
     },
-    #[error("{name} must be at least 1")]
-    Zero { name: &'static str },
     #[error("there are {samples} samples but {people} names; name the person of every sample")]
     PeopleCount { samples: usize, people: usize },
     #[error("the scales have to come from at least 2 people (got {0})")]
@@ -65,11 +66,20 @@ pub enum ContinuityError {
         found: PhysicalUnit,
         expected: PhysicalUnit,
     },
-    #[error("a profile needs one median for each of its {expected} features (got {found})")]
-    ProfileWidth { found: usize, expected: usize },
-    #[error("a distance or a threshold is a number from 0 up (got {0})")]
+    #[error("there has to be one {what} for each of the {expected} features (got {found})")]
+    OnePerFeature {
+        what: &'static str,
+        found: usize,
+        expected: usize,
+    },
+    #[error(
+        "the scale of '{feature}' has to be a number above 0 that comes from at least 2 people \
+         (got {:?} from {})", .scale.value, .scale.people
+    )]
+    NotAScale { feature: String, scale: Scale },
+    #[error("a distance or a threshold is a number from 0 up (got {0:?})")]
     NotADistance(f64),
-    #[error("the limit for false matches is a share from 0 to 1 (got {0})")]
+    #[error("the limit for false matches is a share from 0 to 1 (got {0:?})")]
     NotAShare(f64),
 }
 
@@ -99,6 +109,17 @@ fn same_names(a: &[Feature], b: &[Feature]) -> bool {
     a.iter().map(|f| &f.name).eq(b.iter().map(|f| &f.name))
 }
 
+fn check_features(features: &[Feature]) -> Result<()> {
+    if features.is_empty() {
+        return Err(ContinuityError::NoFeatures);
+    }
+    let mut seen = BTreeSet::new();
+    match features.iter().find(|f| !seen.insert(&f.name)) {
+        Some(twice) => Err(ContinuityError::FeatureTwice(twice.name.clone())),
+        None => Ok(()),
+    }
+}
+
 /// Measurements, with one value per feature in each sample.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Samples {
@@ -110,13 +131,7 @@ impl Samples {
     /// Each row holds one sample, in the order of the features. What is not a finite number counts
     /// as missing.
     pub fn new(features: Vec<Feature>, mut rows: Vec<Vec<Option<f64>>>) -> Result<Self> {
-        if features.is_empty() {
-            return Err(ContinuityError::NoFeatures);
-        }
-        let mut seen = BTreeSet::new();
-        if let Some(twice) = features.iter().find(|f| !seen.insert(&f.name)) {
-            return Err(ContinuityError::FeatureTwice(twice.name.clone()));
-        }
+        check_features(&features)?;
         for (i, row) in rows.iter_mut().enumerate() {
             if row.len() != features.len() {
                 return Err(ContinuityError::SampleWidth {
@@ -155,18 +170,19 @@ impl Samples {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rules {
     /// Values that a feature needs in a session before its median counts.
-    pub min_samples: usize,
+    pub min_samples: NonZeroUsize,
     /// Features that a profile and a probe must have in common.
-    pub min_features: usize,
+    pub min_features: NonZeroUsize,
     /// The ways of input that can be compared, each with itself.
     pub input_modes: Vec<InputMode>,
 }
 
 impl Default for Rules {
     fn default() -> Self {
+        const THREE: NonZeroUsize = NonZeroUsize::new(3).unwrap();
         Self {
-            min_samples: 3,
-            min_features: 1,
+            min_samples: THREE,
+            min_features: NonZeroUsize::MIN,
             input_modes: vec![
                 InputMode::MouseKeyboard,
                 InputMode::Touch,
@@ -176,14 +192,21 @@ impl Default for Rules {
     }
 }
 
+/// One step of distance for a feature.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Scale {
+    /// In the unit of the feature.
+    pub value: f64,
+    /// How many people it was learned from.
+    pub people: usize,
+}
+
 /// How much each feature varies among other people. Only a population can enroll and compare.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Population {
-    rules: Rules,
     features: Vec<Feature>,
-    /// One step of distance for each feature. `None` if it is not used.
-    scales: Vec<Option<f64>>,
-    people: usize,
+    scales: Vec<Option<Scale>>,
+    rules: Rules,
 }
 
 /// The medians of one person's earlier sessions.
@@ -265,35 +288,60 @@ fn smallest_scale(unit: PhysicalUnit) -> f64 {
     }
 }
 
+/// A value and its weight.
+type Weighted = (f64, f64);
+
+/// The value with half of the weight on each side, or the mean of the two values next to the middle.
+fn weighted_median(mut values: Vec<Weighted>) -> Option<f64> {
+    values.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+    let half = values.iter().map(|(_, weight)| weight).sum::<f64>() / 2.0;
+    let first_above = |limit: f64| {
+        let mut sum = 0.0;
+        let mut values = values.iter();
+        let found = values.find(|(_, weight)| {
+            sum += weight;
+            sum > limit
+        });
+        found.map(|(value, _)| *value)
+    };
+    // Weights such as 1/3 do not add up exactly.
+    let slack = 1e-9 * half;
+    Some((first_above(half - slack)? + first_above(half + slack)?) / 2.0)
+}
+
+fn weighted_deviation(values: &[Weighted]) -> f64 {
+    let total: f64 = values.iter().map(|(_, weight)| weight).sum();
+    let mean = |of: &dyn Fn(f64) -> f64| {
+        let parts = values.iter().map(|(value, weight)| weight * of(*value));
+        parts.sum::<f64>() / total
+    };
+    let centre = mean(&|value| value);
+    mean(&|value| (value - centre).powi(2)).sqrt()
+}
+
 /// The spread of the values, or `None` if they are all the same.
-fn scale(values: &[f64], unit: PhysicalUnit) -> Option<f64> {
-    if values.iter().all(|value| *value == values[0]) {
+fn spread(values: Vec<Weighted>, unit: PhysicalUnit) -> Option<f64> {
+    if values.iter().all(|(value, _)| *value == values[0].0) {
         return None;
     }
-    let centre = median(values)?;
-    let gaps: Vec<f64> = values.iter().map(|v| (v - centre).abs()).collect();
-    let usual = TO_DEVIATION * median(&gaps)?;
+    let centre = weighted_median(values.clone())?;
+    let gaps = values
+        .iter()
+        .map(|(v, weight)| ((v - centre).abs(), *weight));
+    let usual = TO_DEVIATION * weighted_median(gaps.collect())?;
     // If more than half of the values are the same, their usual gap says nothing about the others.
     let spread = if usual > 0.0 {
         usual
     } else {
-        deviation(values)
+        weighted_deviation(&values)
     };
-    Some(spread.max(smallest_scale(unit))).filter(|scale| *scale > 0.0)
+    Some(spread.max(smallest_scale(unit))).filter(|spread| *spread > 0.0)
 }
 
 impl Population {
     /// Learns the scales. `people` names the person of each sample, and none of them may be
     /// enrolled or tested later.
     pub fn learn(samples: &Samples, people: &[String], rules: Rules) -> Result<Self> {
-        for (name, value) in [
-            ("min_samples", rules.min_samples),
-            ("min_feature_overlap", rules.min_features),
-        ] {
-            if value == 0 {
-                return Err(ContinuityError::Zero { name });
-            }
-        }
         if people.len() != samples.rows.len() {
             return Err(ContinuityError::PeopleCount {
                 samples: samples.rows.len(),
@@ -304,24 +352,46 @@ impl Population {
         if everyone.len() < 2 {
             return Err(ContinuityError::OnePerson(everyone.len()));
         }
-        let features = samples.features.iter().enumerate();
-        let scales: Vec<Option<f64>> = features
-            .map(|(column, feature)| {
-                let measured = samples.rows.iter().zip(people);
-                let measured = measured.filter_map(|(row, person)| Some((person, row[column]?)));
-                let (measured_people, values): (BTreeSet<_>, Vec<_>) = measured.unzip();
-                // One person cannot show how much people vary.
-                (measured_people.len() > 1).then(|| scale(&values, feature.unit))?
+        let scale = |(column, feature): (usize, &Feature)| {
+            let measured = samples.rows.iter().zip(people);
+            let measured = measured.filter_map(|(row, person)| Some((person, row[column]?)));
+            let mut counts: BTreeMap<&String, usize> = BTreeMap::new();
+            for (person, _) in measured.clone() {
+                *counts.entry(person).or_default() += 1;
+            }
+            // One person cannot show how much people vary.
+            if counts.len() < 2 {
+                return None;
+            }
+            // Everybody has the same weight, however often they were recorded.
+            let weighted = measured.map(|(person, value)| (value, 1.0 / counts[person] as f64));
+            Some(Scale {
+                value: spread(weighted.collect(), feature.unit)?,
+                people: counts.len(),
             })
-            .collect();
+        };
+        let scales = samples.features.iter().enumerate().map(scale).collect();
+        Self::new(samples.features.clone(), scales, rules)
+    }
+
+    /// Puts a stored population together again. A feature without a scale is not used.
+    pub fn new(features: Vec<Feature>, scales: Vec<Option<Scale>>, rules: Rules) -> Result<Self> {
+        check_features(&features)?;
+        one_per_feature("scale", scales.len(), &features)?;
+        for (feature, scale) in features.iter().zip(&scales) {
+            let usable = |s: &Scale| s.value.is_finite() && s.value > 0.0 && s.people > 1;
+            if let Some(scale) = scale.filter(|scale| !usable(scale)) {
+                let feature = feature.name.clone();
+                return Err(ContinuityError::NotAScale { feature, scale });
+            }
+        }
         if scales.iter().all(Option::is_none) {
             return Err(ContinuityError::NothingVaries);
         }
         Ok(Self {
-            rules,
-            features: samples.features.clone(),
+            features,
             scales,
-            people: everyone.len(),
+            rules,
         })
     }
 
@@ -330,30 +400,36 @@ impl Population {
     }
 
     /// The scale of each feature, or `None` for one that is not used.
-    pub fn scales(&self) -> &[Option<f64>] {
+    pub fn scales(&self) -> &[Option<Scale>] {
         &self.scales
     }
 
     /// What to know before trusting these scales.
     pub fn warnings(&self) -> Vec<String> {
-        let mut warnings = Vec::new();
-        if self.people < PEOPLE_FOR_SCALES {
-            warnings.push(format!(
-                "the scales come from only {} people, so they are rough; use at least \
-                 {PEOPLE_FOR_SCALES}",
-                self.people
-            ));
-        }
-        let features = self.features.iter().zip(&self.scales);
-        let unused = features.filter(|(_, scale)| scale.is_none());
-        let unused: Vec<Feature> = unused.map(|(feature, _)| feature.clone()).collect();
-        if !unused.is_empty() {
-            warnings.push(format!(
-                "these features do not vary between the people, so they are not used: {}",
-                named(&unused)
-            ));
-        }
+        let features = || self.features.iter().zip(&self.scales);
+        let rough = features().filter_map(|(feature, scale)| {
+            let people = scale.map(|scale| scale.people)?;
+            (people < PEOPLE_FOR_SCALES).then(|| format!("'{}' from {people}", feature.name))
+        });
+        let unused = features().filter(|(_, scale)| scale.is_none());
+        let unused = unused.map(|(feature, _)| format!("'{}'", feature.name));
+        let warnings = [
+            (
+                format!(
+                    "these scales come from fewer than {PEOPLE_FOR_SCALES} people, so they are \
+                     rough"
+                ),
+                rough.collect::<Vec<_>>(),
+            ),
+            (
+                "these features do not vary between the people, so they are not used".to_owned(),
+                unused.collect(),
+            ),
+        ];
+        let warnings = warnings.into_iter().filter(|(_, names)| !names.is_empty());
         warnings
+            .map(|(problem, names)| format!("{problem}: {}", names.join(", ")))
+            .collect()
     }
 
     /// Makes a profile from the earlier sessions of one person. A feature with too few values stays
@@ -375,7 +451,7 @@ impl Population {
         }
         Ok(Profile {
             features: self.features.clone(),
-            medians: earlier.medians(self.rules.min_samples),
+            medians: earlier.medians(self.rules.min_samples.get()),
             input_mode,
         })
     }
@@ -401,7 +477,7 @@ impl Population {
                 return Err(NoDistance::OtherUnits);
             }
         }
-        let needed = self.rules.min_samples;
+        let needed = self.rules.min_samples.get();
         if probe.rows.len() < needed {
             let found = probe.rows.len();
             return Err(NoDistance::FewSamples { found, needed });
@@ -410,10 +486,10 @@ impl Population {
         let pairs = profile.medians.iter().zip(&probed).zip(&self.scales);
         let gaps: Vec<f64> = pairs
             .filter_map(|((enrolled, probed), scale)| {
-                Some(((*probed)? - (*enrolled)?).abs() / (*scale)?)
+                Some(((*probed)? - (*enrolled)?).abs() / (*scale)?.value)
             })
             .collect();
-        let (shared, needed) = (gaps.len(), self.rules.min_features);
+        let (shared, needed) = (gaps.len(), self.rules.min_features.get());
         if shared < needed {
             return Err(NoDistance::FewFeatures { shared, needed });
         }
@@ -424,6 +500,18 @@ impl Population {
     }
 }
 
+fn one_per_feature(what: &'static str, found: usize, features: &[Feature]) -> Result<()> {
+    let expected = features.len();
+    if found == expected {
+        return Ok(());
+    }
+    Err(ContinuityError::OnePerFeature {
+        what,
+        found,
+        expected,
+    })
+}
+
 impl Profile {
     /// Puts a stored profile together again.
     pub fn new(
@@ -431,10 +519,7 @@ impl Profile {
         medians: Vec<Option<f64>>,
         input_mode: InputMode,
     ) -> Result<Self> {
-        let (found, expected) = (medians.len(), features.len());
-        if found != expected {
-            return Err(ContinuityError::ProfileWidth { found, expected });
-        }
+        one_per_feature("median", medians.len(), &features)?;
         // A stored median has to meet the same rules as a measurement.
         let Samples { features, rows } = Samples::new(features, vec![medians])?;
         Ok(Self {
@@ -535,18 +620,19 @@ fn people_in(comparisons: &[Comparison], genuine: bool) -> usize {
 
 /// Says so if this many people cannot show that false matches stay within a limit.
 fn too_few_people(people: usize, limit: f64) -> Option<String> {
-    let possible = zero_error_upper_bound(people, ALPHA).ok()?;
+    // The upper end of the interval that an evaluation without any false match reports.
+    let possible = zero_error_upper_bound(people, ALPHA / 2.0).ok()?;
     if possible <= limit {
         return None;
     }
-    let needed = (ALPHA.ln() / (-limit).ln_1p()).ceil();
+    let needed = ((ALPHA / 2.0).ln() / (-limit).ln_1p()).ceil();
     let advice = match needed.is_finite() {
         true => format!("; that takes at least {needed} people"),
         false => String::new(),
     };
     Some(format!(
         "with {}, nobody can show that at most {} of strangers match: even without any false match, \
-         it could be {}{advice}",
+         the 95% interval reaches {}{advice}",
         counted(people, "enrolled profile"),
         percent(limit),
         percent(possible),
