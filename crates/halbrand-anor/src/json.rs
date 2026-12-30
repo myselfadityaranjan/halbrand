@@ -128,6 +128,12 @@ mod tests {
             "trials: invalid type: integer `5`, expected a sequence"
         );
         assert_eq!(problem("[{"), "trials[0]: EOF while parsing an object");
+        let error =
+            read_json::<std::collections::BTreeMap<String, u8>>("limits", "{\"most\": 300}");
+        assert_eq!(
+            error.unwrap_err().to_string(),
+            format!("limits.most: {wrong_number}")
+        );
     }
 
     #[test]

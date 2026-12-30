@@ -174,6 +174,32 @@ fn only_the_best_recommendations_are_kept() {
 }
 
 #[test]
+fn a_name_that_is_given_twice_and_a_cost_that_is_none_are_refused() {
+    let runs = [slot("b", "A", "x")];
+    let refused = |agents: &[&str], runners: &[&str], conditions: &[&str], cost: f64| {
+        let (agents, runners) = (names(agents), names(runners));
+        analyze_coverage(&runs, &agents, &runners, &names(conditions), cost)
+            .unwrap_err()
+            .to_string()
+    };
+    let twice =
+        |factor: &str| format!("invalid split configuration: {factor} names something twice");
+    let (two, one) = (&["A", "B"][..], &["x"][..]);
+    let default = &["default"][..];
+    assert_eq!(refused(&["A", "A"], one, default, 1.0), twice("candidates"));
+    assert_eq!(refused(two, &["x", "x"], default, 1.0), twice("runners"));
+    assert_eq!(refused(two, one, &["c", "c"], 1.0), twice("conditions"));
+    for cost in [0.0, -5.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(
+            refused(two, one, default, cost),
+            "invalid split configuration: unit_cost must be a number above 0"
+        );
+    }
+    let plan = analyze_coverage(&runs, &names(two), &names(one), &names(default), 2.5).unwrap();
+    assert_eq!(plan.recommendations[0].estimated_cost, 2.5);
+}
+
+#[test]
 fn repeated_runs_count_once() {
     let mut observed = vec![
         slot("b1", "A", "X"),

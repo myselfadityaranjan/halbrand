@@ -251,6 +251,7 @@ fn events_can_be_read_trial_by_trial() {
     bundle.write_assignments(&trials).unwrap();
     let stored = bundle.tables().unwrap().observations;
     assert_eq!((stored.len(), stored.is_empty()), (300, false));
+    assert!(empty_study().1.tables().unwrap().observations.is_empty());
     assert_eq!(stored.trials().collect::<Vec<_>>(), ["a", "b", "c"]);
     for trial in ["a", "b", "c", "idle", "nobody"] {
         let expected: Vec<_> = events

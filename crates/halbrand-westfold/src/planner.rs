@@ -94,7 +94,7 @@ pub(crate) type Cell<'a> = (&'a str, &'a str, &'a str, &'a str);
 /// Compares the completed runs of each block with every combination of candidate, runner and
 /// condition, and ranks the missing runs by how many comparisons they complete for their cost.
 ///
-/// Repeated runs of one combination count once.
+/// Repeated runs of one combination count once. `unit_cost` is what one run costs.
 pub fn analyze_coverage(
     observed: &[ObservedSlot],
     candidates: &[String],
@@ -113,6 +113,24 @@ pub fn analyze_coverage(
         conditions,
     };
     design.check()?;
+    let factors = [
+        ("candidates", candidates),
+        ("runners", runners),
+        ("conditions", conditions),
+    ];
+    for (factor, names) in factors {
+        let distinct: BTreeSet<&String> = names.iter().collect();
+        if distinct.len() < names.len() {
+            return Err(WestfoldError::InvalidConfig {
+                detail: format!("{factor} names something twice"),
+            });
+        }
+    }
+    if !(unit_cost.is_finite() && unit_cost > 0.0) {
+        return Err(WestfoldError::InvalidConfig {
+            detail: "unit_cost must be a number above 0".to_string(),
+        });
+    }
     let unknown = observed.iter().find(|slot| {
         !candidates.contains(&slot.candidate)
             || !runners.contains(&slot.runner)
@@ -189,14 +207,13 @@ impl Design<'_> {
         missing: Vec<MissingSlot>,
         unit_cost: f64,
     ) -> CollectionPlan {
-        let cost = if unit_cost > 0.0 { unit_cost } else { 1.0 };
         let mut runs_in: BTreeMap<&str, usize> = BTreeMap::new();
         for (_, _, runner, _) in done {
             *runs_in.entry(runner).or_default() += 1;
         }
         let met: BTreeSet<(&str, &str)> = done.iter().map(|(_, a, r, _)| (*a, *r)).collect();
         let recommend = |slots: &[&MissingSlot], agents: usize, runners: usize| {
-            let estimated_cost = cost * slots.len() as f64;
+            let estimated_cost = unit_cost * slots.len() as f64;
             RepairRecommendation {
                 slots: slots.iter().map(|slot| (*slot).clone()).collect(),
                 newly_completed_agent_contrasts: agents,

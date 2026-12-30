@@ -2,7 +2,8 @@ use halbrand_anor::{
     parse_study_toml, sha256_hex, validate_assignments, validate_label_trust, validate_observation,
     verify_bundle_compatibility, AnorError, AssignmentRecord, BundleCompatibilitySpec, ClaimLevel,
     ClockDomain, InputMode, LabelRecord, LabelSource, ObservationRecord, PhysicalUnit, PlannedRole,
-    RecipeKind, RunManifest, TerminalStatus, ViewDescriptor, WithdrawalLedger, DEFAULT_SEED,
+    QualityFlag, RecipeKind, RunManifest, TerminalStatus, ViewDescriptor, WithdrawalLedger,
+    DEFAULT_SEED,
 };
 use std::collections::BTreeMap;
 
@@ -390,6 +391,74 @@ fn withdrawal_ledger_taints_descendants_and_blocks_downstream_use() {
         ledger.ensure_permitted("template-grey-havens-09"),
         Err(AnorError::WithdrawnRecord { .. })
     ));
+}
+
+#[test]
+fn only_a_model_made_from_a_withdrawn_trial_needs_a_new_training() {
+    let revoke = |kind: &str| {
+        let mut ledger = WithdrawalLedger::new();
+        ledger.graph.register("made", kind, vec!["trial".into()]);
+        let impact = ledger.revoke("trial", "asked");
+        assert_eq!(impact.tainted_artifacts, ["made"], "{kind}");
+        (impact.requires_retraining, impact.audit_entry.action)
+    };
+    let retrain = "delete_views_and_trigger_retraining_review".to_owned();
+    assert_eq!(revoke("model"), (true, retrain.clone()));
+    assert_eq!(revoke("reference_template"), (true, retrain));
+    assert_eq!(
+        revoke("report"),
+        (false, "delete_derived_artifacts".to_owned())
+    );
+}
+
+#[test]
+fn an_event_in_json_needs_only_what_it_says_itself() {
+    let json = r#"{"trial_id": "t", "stream_id": "s", "seq": 0, "event_kind": "read",
+        "occurred_ms": 5, "available_ms": 6, "clock_domain": "device_monotonic", "unit": "count"}"#;
+    let expected = ObservationRecord {
+        trial_id: "t".into(),
+        stream_id: "s".into(),
+        seq: 0,
+        event_kind: "read".into(),
+        occurred_ms: 5,
+        available_ms: 6,
+        device_ms: None,
+        clock_domain: ClockDomain::DeviceMonotonic,
+        unit: PhysicalUnit::Count,
+        value: None,
+        dx: None,
+        dy: None,
+        segment_id: 0,
+        input_mode: InputMode::Programmatic,
+        quality_flags: vec![],
+        revision: 1,
+    };
+    let read: ObservationRecord = serde_json::from_str(json).unwrap();
+    assert_eq!(read, expected);
+    validate_observation(&read).unwrap();
+}
+
+#[test]
+fn a_gap_in_the_recording_separates_events_and_an_insert_does_not() {
+    let separate = QualityFlag::ALL.into_iter().filter(|f| f.is_boundary());
+    assert_eq!(
+        separate.collect::<Vec<_>>(),
+        [
+            QualityFlag::PrivacyBoundary,
+            QualityFlag::PrivacyInterruption,
+            QualityFlag::CollectionGap,
+            QualityFlag::SegmentReset,
+        ]
+    );
+}
+
+#[test]
+fn an_unknown_quality_flag_gets_the_list_of_those_there_are() {
+    assert_eq!(
+        AnorError::UnknownQualityFlag.to_string(),
+        "quality_flags may hold only privacy_boundary, privacy_interruption, collection_gap, \
+         segment_reset, automated_insert, composition_span"
+    );
 }
 
 #[test]

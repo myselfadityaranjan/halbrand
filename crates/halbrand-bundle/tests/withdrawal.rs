@@ -73,6 +73,28 @@ fn a_withdrawal_blocks_what_was_made_from_it() {
         .to_string()
         .contains("revoked"));
     assert!(bundle.has_report("r.json").unwrap());
+    assert!(!bundle.has_report("other.json").unwrap());
+}
+
+#[test]
+fn a_withdrawal_reaches_what_a_program_registered_itself() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    let made_from = |trial: &str| {
+        bundle
+            .register("my/chart.svg", "chart", &names(&[trial]))
+            .unwrap();
+    };
+    made_from("t2");
+    made_from("t1");
+    let stored = bundle.ledger().unwrap();
+    let node = stored.graph.get("my/chart.svg").unwrap();
+    assert_eq!(
+        (node.kind.as_str(), &node.parents[..]),
+        ("chart", &["t1".to_owned()][..])
+    );
+    let impact = bundle.revoke("t1", "asked").unwrap();
+    assert_eq!(impact.tainted_artifacts, ["model/m", "my/chart.svg"]);
 }
 
 #[test]
@@ -277,6 +299,23 @@ fn a_deletion_keeps_no_reason_and_no_link_to_the_person() {
              it was, so that nobody adds the data again",
         ]
     );
+}
+
+/// The manifest lists the trials of the first test.
+#[test]
+fn a_deletion_says_if_the_first_test_still_names_the_trial() {
+    let was_kept = |tested: &str| {
+        let (_folder, bundle) = empty_study();
+        small_study(&bundle);
+        let split = split(tested, "g", SplitRole::Test);
+        bundle.write_splits(&[split], None).unwrap();
+        bundle.record_test_opening(&names(&["m"])).unwrap();
+        bundle.revoke("t1", "asked").unwrap();
+        let kept = bundle.delete_withdrawn().unwrap().kept;
+        let of_test = "manifest.json keeps the IDs of the trials that were in the first test";
+        kept.iter().any(|line| line == of_test)
+    };
+    assert_eq!((was_kept("t1"), was_kept("t2")), (true, false));
 }
 
 #[test]
