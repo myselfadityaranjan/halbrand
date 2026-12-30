@@ -124,8 +124,8 @@ def test_other_harnesses_are_refused_by_name() -> None:
 
 def test_a_harbor_job_becomes_a_study(jobs: Path, tmp_path: Path) -> None:
     report = import_traces(jobs, tmp_path / "s.hb", layout="harbor")
-    assert report["tasks"] == 2 and report["unreadable"] == {}
-    assert {(r["runner"], r["agent"], r["traces"]) for r in report["runs"]} == {
+    assert report["tasks"] == 2 and report["unreadable"] == []
+    assert {(r["harness"], r["agent"], r["traces"]) for r in report["runs"]} == {
         (h, a, 2) for h in ("mini-swe-agent", "opencode-v2") for a in ("maker/alpha", "maker/beta")
     }
     bundle = hb.Study(tmp_path / "s.hb").bundle
@@ -150,7 +150,7 @@ def test_only_runs_that_harbor_or_the_api_broke_count_as_failed(jobs: Path, tmp_
     assert set(status.values()) == {"completed"}
     status = {t: found[f"{t}/mini-swe-agent/maker/alpha"][0] for t in ("t5", "t6", "t7")}
     assert set(status.values()) == {"failed"}
-    reasons = " ".join(report["unreadable"])
+    reasons = " ".join(u["reason"] for u in report["unreadable"])
     assert "ApiRateLimitError" in reasons and "EnvironmentStartTimeoutError" in reasons
     assert "no agent/trajectory.json" in reasons
 
@@ -160,7 +160,7 @@ def test_a_newer_log_format_says_what_to_do(jobs: Path, tmp_path: Path) -> None:
     (folder / "agent").mkdir()
     (folder / "agent" / "trajectory.atif.jsonl").write_text("{}\n")
     report = import_traces(jobs, tmp_path / "s.hb", layout="harbor")
-    assert any("--atif-version 1" in reason for reason in report["unreadable"])
+    assert "--atif-version 1" in report["unreadable"][0]["reason"]
 
 
 def test_a_damaged_result_file_leaves_its_run_missing(jobs: Path, tmp_path: Path) -> None:
@@ -168,7 +168,7 @@ def test_a_damaged_result_file_leaves_its_run_missing(jobs: Path, tmp_path: Path
     broken.write_text('{"trial_name": ')
     trial(jobs, "opencode-v2", "alpha", "t3", log("opencode-v2", *shell("shell", "ls")))
     report = import_traces(jobs, tmp_path / "s.hb", layout="harbor")
-    assert report["ignored_examples"] == [broken.relative_to(jobs).as_posix()]
+    assert f"example {broken.relative_to(jobs).as_posix()}" in report["warnings"][0]
     assert rows(tmp_path / "s.hb")["t3/mini-swe-agent/maker/alpha"] == ("failed", "no_trace")
 
 
@@ -180,18 +180,34 @@ def test_models_that_share_a_short_name_stay_apart(jobs: Path, tmp_path: Path) -
     assert {r["agent"] for r in report["runs"]} == {"maker/alpha", "maker/beta", "other/alpha:free"}
 
 
-def test_two_runs_of_the_same_task_are_refused(jobs: Path, tmp_path: Path) -> None:
+def test_repeated_runs_of_a_task_are_all_kept(jobs: Path, tmp_path: Path) -> None:
     again = log("mini-swe-agent", *shell("bash", "ls"))
     trial(jobs / "again", "mini-swe-agent", "alpha", "org/t1", again)
-    with pytest.raises(ValueError, match="two runs of org/t1 by maker/alpha in mini-swe-agent"):
-        import_traces(jobs, tmp_path / "s.hb", layout="harbor")
-    assert not (tmp_path / "s.hb").exists()
+    report = import_traces(jobs, tmp_path / "s.hb", layout="harbor")
+    assert report["runs"][0]["traces"] == 3
+    assert "has 1 runs of some tasks and 2 of others" in report["warnings"][0]
+    found = rows(tmp_path / "s.hb")
+    assert {f"org/t1/mini-swe-agent/maker/alpha{n}" for n in ("", "/2")} <= found.keys()
+
+
+def test_a_trial_that_was_cut_off_is_pointed_out(jobs: Path, tmp_path: Path) -> None:
+    (jobs / "job/cut").mkdir()
+    (jobs / "job/cut/config.json").write_text(json.dumps({"trial_name": "cut"}))
+    (jobs / "job/config.json").write_text(json.dumps({"job_name": "job"}))
+    [warning] = import_traces(jobs, tmp_path / "s.hb", layout="harbor")["warnings"]
+    assert "1 Harbor trials have no usable result.json" in warning and "job/cut" in warning
 
 
 def test_a_folder_without_harbor_runs_says_so(tmp_path: Path) -> None:
-    (tmp_path / "empty").mkdir()
+    empty = tmp_path / "empty"
+    with pytest.raises(ValueError, match="there is no folder"):
+        import_traces(empty, tmp_path / "s.hb", layout="harbor")
+    empty.mkdir()
+    with pytest.raises(ValueError, match="there are no files"):
+        import_traces(empty, tmp_path / "s.hb", layout="harbor")
+    (empty / "notes.txt").write_text("x")
     with pytest.raises(ValueError, match="no Harbor runs"):
-        import_traces(tmp_path / "empty", tmp_path / "s.hb", layout="harbor")
+        import_traces(empty, tmp_path / "s.hb", layout="harbor")
 
 
 def test_mixed_harness_versions_are_pointed_out(
@@ -201,10 +217,13 @@ def test_mixed_harness_versions_are_pointed_out(
     trial(jobs, "mini-swe-agent", "alpha", "t3", newer, version="2")
     args = ["import", str(jobs), "--layout", "harbor", "--out", str(tmp_path / "s.hb")]
     assert main([*args, "--json"]) == 0
-    versions = json.loads(capsys.readouterr().out)["versions"]
-    assert versions == {"mini-swe-agent": ["1", "2"], "opencode-v2": ["1"]}
+    runs = json.loads(capsys.readouterr().out)["runs"]
+    assert [r["versions"] for r in runs] == [{"1": 2, "2": 1}, {"1": 2}, {"1": 2}, {"1": 2}]
     assert main([*args[:-1], str(tmp_path / "again.hb")]) == 0
-    assert "mini-swe-agent ran in 2 versions: 1, 2" in capsys.readouterr().out
+    shown = capsys.readouterr().out
+    assert "1 (maker/alpha, maker/beta); 2 (maker/alpha)" in shown
+    context = hb.Study(tmp_path / "s.hb").bundle.read_context()
+    assert {r.get("harness_version") for r in context} == {"1", "2", None}
 
 
 def test_the_usual_layout_points_harbor_users_to_theirs(jobs: Path, tmp_path: Path) -> None:

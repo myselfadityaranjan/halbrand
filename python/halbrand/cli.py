@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from halbrand._harness import as_text
-from halbrand.adapters.folder import LAYOUT, import_traces
+from halbrand.adapters.folder import LAYOUT, import_with_text
 from halbrand.study import Study, compare_runs
 
 
@@ -20,35 +21,6 @@ def _emit(payload: dict[str, Any], *, as_json: bool, title: str) -> None:
     else:
         print(f"HALBRAND / {title}")
         print(json.dumps(payload, indent=2, sort_keys=True))
-
-
-def _imported(report: dict[str, Any]) -> str:
-    """What `import` found, as a table with a line for anything that needs a look."""
-    rows = [("Harness", "Agent", "Traces", "Unreadable", "Missing")]
-    rows += [
-        (r["runner"], r["agent"], str(r["traces"]), str(r["unreadable"]), str(r["missing"]))
-        for r in report["runs"]
-    ]
-    widths = [max(len(row[i]) for row in rows) for i in range(5)]
-    lines = [f"Imported {report['tasks']} tasks into {report['bundle']}", ""]
-    for row in rows:
-        names = [cell.ljust(w) for cell, w in zip(row[:2], widths[:2], strict=True)]
-        counts = [cell.rjust(w) for cell, w in zip(row[2:], widths[2:], strict=True)]
-        lines.append("  " + "  ".join(names + counts))
-    if report["unreadable"]:
-        lines += ["", "Unreadable traces stay in the study as failed runs:"]
-        lines += [f"  {count} x {reason}" for reason, count in report["unreadable"].items()]
-    if report["ignored_files"]:
-        examples = ", ".join(report["ignored_examples"])
-        lines += ["", f"Ignored {report['ignored_files']} files that are not traces: {examples}"]
-    for runner, seen in report["versions"].items():
-        if len(seen) > 1:
-            lines += [
-                "",
-                f"{runner} ran in {len(seen)} versions: {', '.join(seen)}. If they are not the "
-                "same for every agent, a difference between agents may come from them.",
-            ]
-    return "\n".join(lines)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -64,8 +36,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_import.add_argument(
         "--layout",
         default=LAYOUT,
-        help="Where a file's path names the harness ({runner}), agent and task, or `harbor` for "
-        "the jobs folder of Harbor. Default: %(default)s",
+        help="Where a file's path names the harness, agent and task, or `harbor` for the jobs "
+        "folder of Harbor. {run}, {version} and * can be used too. Default: %(default)s",
     )
     p_import.add_argument(
         "--outsider",
@@ -141,8 +113,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     ns = parser.parse_args(argv)
     try:
         if ns.command == "import":
-            report = import_traces(ns.folder, ns.out, layout=ns.layout, outsiders=ns.outsider)
-            print(json.dumps(report, indent=2, sort_keys=True) if ns.json else _imported(report))
+            report, text = import_with_text(ns.folder, ns.out, ns.layout, ns.outsider)
+            if ns.json:
+                print(json.dumps(report, indent=2, sort_keys=True))
+            else:
+                print(f"Imported {report['tasks']} tasks into {ns.out}\n{text}")
+                print(f"\nNext: halbrand check {shlex.quote(str(ns.out))}")
             return 0
 
         if ns.command == "check":

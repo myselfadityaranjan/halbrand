@@ -12,6 +12,22 @@ pub fn parse_json(text: &str) -> Option<Value> {
         .ok()
 }
 
+/// The text in a file, which is UTF-8 unless a mark at its start says that it is UTF-16.
+pub(crate) fn decode(bytes: Vec<u8>) -> Option<String> {
+    let units = |of: fn([u8; 2]) -> u16| {
+        let pairs = bytes[2..].chunks_exact(2);
+        let whole = pairs.remainder().is_empty();
+        let units: Vec<u16> = pairs.map(|pair| of([pair[0], pair[1]])).collect();
+        String::from_utf16(&units).ok().filter(|_| whole)
+    };
+    match bytes[..] {
+        [0xEF, 0xBB, 0xBF, ..] => String::from_utf8(bytes[3..].to_vec()).ok(),
+        [0xFF, 0xFE, ..] => units(u16::from_le_bytes),
+        [0xFE, 0xFF, ..] => units(u16::from_be_bytes),
+        _ => String::from_utf8(bytes).ok(),
+    }
+}
+
 fn standard_json(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;

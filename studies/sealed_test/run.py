@@ -469,7 +469,7 @@ def gates(data: Path, billed: float, settings_seen: bool) -> None:
         for event in bundle.read_observations():
             trial = event["trial_id"]
             kinds[ran_in[trial], ran[trial]][event["event_kind"]] += 1
-    read = {(r["runner"], r["agent"]): r["traces"] for r in report["runs"]}
+    read = {(r["harness"], r["agent"]): r["traces"] for r in report["runs"]}
     for row in rows:
         seen = kinds[row["harness"], row["model"]]
         row["readable"] = read[row["harness"], row["model"]] / len(task_list()["groups"]["pilot"])

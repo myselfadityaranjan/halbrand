@@ -139,7 +139,10 @@ pub fn harbor(trace: &Value) -> Result<Actions> {
             harness: harness.to_owned(),
         });
     };
-    let mut actions = Actions::default();
+    let mut actions = Actions {
+        harness_version: version_at(trace, "/agent/version"),
+        ..Actions::default()
+    };
     for step in list(field(trace, "steps")?)? {
         let copied = optional(step, "is_copied_context").is_some();
         if text(field(step, "source")?)? != "agent" || copied {
@@ -230,7 +233,10 @@ fn openhands_arguments(function: &Value) -> Result<Map<String, Value>> {
 
 /// Reads one mini-swe-agent v1 trajectory. Its only tool is `bash`.
 pub fn mini_swe_agent(trace: &Value) -> Result<Actions> {
-    let mut actions = Actions::default();
+    let mut actions = Actions {
+        harness_version: version_at(trace, "/info/mini_version"),
+        ..Actions::default()
+    };
     for message in list(field(trace, "messages")?)? {
         if object(message)?.get("role").and_then(Value::as_str) != Some("assistant") {
             continue;
@@ -256,6 +262,9 @@ fn bash_blocks(text: &str) -> Vec<&str> {
     let mut rest = text;
     while let Some(at) = rest.find(OPEN) {
         rest = &rest[at + OPEN.len()..];
+        if !rest.contains(CLOSE) {
+            break;
+        }
         let blank = rest.len() - rest.trim_start().len();
         // The block starts after the last blank line that still leaves room for its end.
         let block = rest[..blank].rmatch_indices('\n').find_map(|(newline, _)| {
@@ -288,6 +297,11 @@ fn message_text(message: &Value) -> Result<String> {
             Ok(texts?.join("\n"))
         }
     }
+}
+
+fn version_at(trace: &Value, place: &str) -> Option<String> {
+    let version = trace.pointer(place)?.as_str()?;
+    (!version.is_empty()).then(|| version.to_owned())
 }
 
 fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value> {

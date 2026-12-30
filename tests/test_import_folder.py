@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ import pytest
 import halbrand as hb
 from halbrand.adapters import import_traces
 from halbrand.cli import main
+from halbrand.storage import RunBundle
 
 SECRET = "cat private_notes.py"
 
@@ -49,7 +51,7 @@ def folder(tmp_path: Path) -> Path:
 def test_every_planned_run_is_in_the_study(folder: Path, tmp_path: Path) -> None:
     report = import_traces(folder, tmp_path / "s.hb")
     assert report["tasks"] == 3
-    counts = {(r["runner"], r["agent"]): (r["traces"], r["missing"]) for r in report["runs"]}
+    counts = {(r["harness"], r["agent"]): (r["traces"], r["missing"]) for r in report["runs"]}
     assert counts == {
         ("mini", "alpha"): (3, 0),
         ("mini", "beta"): (2, 1),
@@ -80,9 +82,12 @@ def test_unreadable_traces_fail_and_other_files_are_ignored(folder: Path, tmp_pa
     write(folder, "mini/alpha/preds.json", {"t1": {"patch": "x"}})
     write(folder, "README.md", "about these runs")
     report = import_traces(folder, tmp_path / "s.hb")
-    assert sorted(report["unreadable"].values()) == [1, 1]
-    assert any("Action: unknown" in reason for reason in report["unreadable"])
-    assert any("not valid JSON" in reason for reason in report["unreadable"])
+    assert [(u["traces"], u["examples"]) for u in report["unreadable"]] == [
+        (1, ["mini/alpha/t2.json"]),
+        (1, ["openhands/alpha/t1.json"]),
+    ]
+    broken, unknown_actions = (u["reason"] for u in report["unreadable"])
+    assert broken == "not valid JSON" and "Action: unknown" in unknown_actions
     assert report["ignored_examples"] == ["README.md", "mini/alpha/preds.json"]
     assert report["tasks"] == 3
     rows = hb.Study(tmp_path / "s.hb").bundle.read_assignments()
@@ -110,7 +115,8 @@ def test_traces_from_other_versions_are_reported_not_counted_as_idle(
     write(folder, "openhands/alpha/t1.json", trace)
     report = import_traces(folder, tmp_path / "s.hb")
     [found] = report["unreadable"]
-    assert found.startswith("openhands/alpha") and reason in found
+    assert (found["harness"], found["agent"]) == ("openhands", "alpha")
+    assert reason in found["reason"]
     rows = hb.Study(tmp_path / "s.hb").bundle.read_assignments()
     [row] = [a for a in rows if a["trial_id"] == "t1/openhands/alpha"]
     assert (row["terminal_status"], row["reason"]) == ("failed", "unreadable_trace")
@@ -126,27 +132,86 @@ def test_an_agent_that_got_nothing_done_still_completed_its_run(
     write(folder, "mini/alpha/t1.json", {"messages": replies})
     finish = {"id": "1", "function": {"name": "finish", "arguments": "{}"}}
     write(folder, "openhands/alpha/t1.json", [{"role": "assistant", "tool_calls": [finish]}])
-    assert import_traces(folder, tmp_path / "s.hb")["unreadable"] == {}
+    assert import_traces(folder, tmp_path / "s.hb")["unreadable"] == []
     rows = hb.Study(tmp_path / "s.hb").bundle.read_assignments()
     found = {a["trial_id"]: a["terminal_status"] for a in rows}
     assert found["t1/mini/alpha"] == found["t1/openhands/alpha"] == "completed"
 
 
-def test_one_file_that_cannot_be_opened_does_not_stop_the_import(
+@pytest.mark.skipif(
+    os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs file permissions",
+)
+def test_a_file_that_cannot_be_opened_is_a_failed_run_but_a_folder_stops_the_import(
+    folder: Path, tmp_path: Path
+) -> None:
+    locked = folder / "openhands/alpha/t1.json"
+    locked.chmod(0)
+    [found] = import_traces(folder, tmp_path / "s.hb")["unreadable"]
+    assert found["reason"] == "the file could not be opened (Permission denied)"
+    locked.parent.chmod(0)
+    try:
+        with pytest.raises(ValueError, match="openhands/alpha cannot be opened: Permission denied"):
+            import_traces(folder, tmp_path / "again.hb")
+    finally:
+        locked.parent.chmod(0o755)
+    assert not (tmp_path / "again.hb").exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links need extra rights on Windows")
+def test_linked_folders_are_read_like_any_other(folder: Path, tmp_path: Path) -> None:
+    (folder / "mini").rename(tmp_path / "elsewhere")
+    (folder / "mini").symlink_to(tmp_path / "elsewhere")
+    (folder / "mini/alpha/loop").symlink_to(folder)
+    report = import_traces(folder, tmp_path / "s.hb")
+    assert [r["harness"] for r in report["runs"]] == ["mini", "mini", "openhands", "openhands"]
+
+
+def test_repeated_runs_and_versions_are_kept_apart(folder: Path, tmp_path: Path) -> None:
+    other = tmp_path / "other"
+    for path in folder.rglob("*.json"):
+        harness, agent, name = path.relative_to(folder).parts
+        for run in ("1", "2"):
+            write(other, f"{harness}-v{run}/{agent}/run{run}/{name}", path.read_text())
+    layout = "{harness}-v{version}/{agent}/run{run}/{task}.json"
+    report = import_traces(other, tmp_path / "s.hb", layout=layout)
+    assert report["runs"][0] == {
+        "harness": "mini",
+        "agent": "alpha",
+        "traces": 6,
+        "unreadable": 0,
+        "missing": 0,
+        "versions": {"1": 3, "2": 3},
+    }
+    assert "mini did not run in the same version" in report["warnings"][0]
+    context = {r["trial_id"]: r for r in hb.Study(tmp_path / "s.hb").bundle.read_context()}
+    assert context["t1/mini/alpha/2"]["harness_version"] == "2"
+    assert len(context) == 22 + 1  # Nobody ran t3 with beta in mini, which counts once.
+
+
+def test_a_place_that_holds_files_is_left_alone(folder: Path, tmp_path: Path) -> None:
+    notes = tmp_path / "s.hb" / "study.toml"
+    notes.parent.mkdir()
+    notes.write_text("mine")
+    with pytest.raises(ValueError, match="not an empty folder"):
+        import_traces(folder, notes.parent)
+    assert notes.read_text() == "mine"
+    notes.unlink()
+    import_traces(folder, notes.parent)
+    with pytest.raises(ValueError, match="already holds a study"):
+        import_traces(folder, notes.parent)
+
+
+def test_an_interrupted_import_leaves_nothing_behind(
     folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    read_text = Path.read_text
+    def interrupt(*_: Any, **__: Any) -> None:
+        raise KeyboardInterrupt
 
-    def refuse_one(path: Path, *args: Any, **kwargs: Any) -> str:
-        if path.as_posix().endswith("openhands/alpha/t1.json"):
-            raise PermissionError(13, "Permission denied")
-        return read_text(path, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "read_text", refuse_one)
-    report = import_traces(folder, tmp_path / "s.hb")
-    assert report["unreadable"] == {
-        "openhands/alpha: the file could not be opened (Permission denied)": 1
-    }
+    monkeypatch.setattr(RunBundle, "write_labels", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        import_traces(folder, tmp_path / "s.hb")
+    assert [p.name for p in tmp_path.iterdir()] == ["traces"]
 
 
 def test_a_harness_an_agent_never_used_is_not_a_failure(folder: Path, tmp_path: Path) -> None:
@@ -186,9 +251,10 @@ def test_layout_says_where_the_names_are(folder: Path, tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("options", "message"),
     [
-        ({"layout": "{agent}/{task}.json"}, "must say where {runner}"),
-        ({"layout": "{runner}/{agent}/{task}/{run}.json"}, "uses {run}"),
-        ({"layout": "{runner}/{agent}/{task}.traj"}, "no OpenHands or mini-swe-agent"),
+        ({"layout": "{agent}/{task}.json"}, "must say where {harness}"),
+        ({"layout": "{runner}/{agent}/{task}/{seed}.json"}, "uses {seed}"),
+        ({"layout": "{runner}/{agent}/{task}.traj"}, "for example mini/alpha/t1.json"),
+        ({"cutoffs": [5, 5]}, "different whole numbers"),
         ({"outsiders": ["gamma"]}, "no traces of outsider gamma; found alpha, beta"),
         ({"outsiders": ["beta"]}, "at least two agents, but only alpha"),
     ],
