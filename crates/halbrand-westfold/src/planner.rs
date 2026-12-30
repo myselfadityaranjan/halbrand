@@ -1,8 +1,11 @@
+//! Which runs of a crossed design are missing, and which of them to collect first.
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::splits::{WestfoldError, WestfoldResult};
+use crate::error::{WestfoldError, WestfoldResult};
+use crate::links::link_agents;
 
 /// An observed known-candidate experimental slot in a matched task block.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,7 +37,7 @@ pub struct MissingSlot {
     pub condition: String,
 }
 
-/// Ranked collection repair bundle (single trial or 2-trial contrast repair, Blueprint p. 18).
+/// One run or two runs to collect, and how many comparisons they complete.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RepairRecommendation {
     pub slots: Vec<MissingSlot>,
@@ -55,7 +58,7 @@ pub enum CoverageStatus {
     ConfoundedNoOverlap,
 }
 
-/// Complete coverage audit and ranked collection plan (Blueprint pp. 8, 18, 40).
+/// What was collected of a crossed design, and what to collect next.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CollectionPlan {
     pub status: CoverageStatus,
@@ -103,23 +106,10 @@ fn count_contrasts(
     (agent_contrasts, runner_contrasts)
 }
 
-/// Whether every pair of candidates can be compared, directly or through a chain of candidates
-/// that ran on a common runner. Otherwise runner and candidate effects cannot be separated.
-fn linked_by_shared_runners(candidate_runners: &BTreeMap<String, BTreeSet<String>>) -> bool {
-    let mut remaining: Vec<&BTreeSet<String>> = candidate_runners.values().collect();
-    let Some(first) = remaining.pop() else {
-        return true;
-    };
-    let mut reached = first.clone();
-    while let Some(i) = remaining.iter().position(|rs| !rs.is_disjoint(&reached)) {
-        reached.extend(remaining.swap_remove(i).iter().cloned());
-    }
-    remaining.is_empty()
-}
-
-/// Analyzes crossed-factor coverage across `candidates × runners × conditions` per block,
-/// detects confounded no-overlap designs (e.g., diagonal A/X & B/Y), and ranks single-run
-/// and two-run repair bundles by newly completed contrasts per unit cost (Blueprint p. 18).
+/// Compares the completed runs of each block with every combination of candidate, runner and
+/// condition, and ranks the missing runs by how many comparisons they complete for their cost.
+///
+/// Repeated runs of one combination count once.
 pub fn analyze_coverage(
     observed: &[ObservedSlot],
     candidates: &[String],
@@ -146,7 +136,7 @@ pub fn analyze_coverage(
     let mut by_block: BTreeMap<String, BTreeSet<(String, String, String)>> = BTreeMap::new();
     let mut runner_counts: BTreeMap<String, usize> =
         runners.iter().map(|r| (r.clone(), 0)).collect();
-    let mut candidate_runners: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut candidate_runners: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
 
     for slot in observed {
         if !cand_set.contains(slot.candidate.as_str())
@@ -166,19 +156,19 @@ pub fn analyze_coverage(
             slot.condition.clone(),
         );
         let entry = by_block.entry(slot.block_id.clone()).or_default();
-        if !slot.completed {
+        if !slot.completed || !entry.insert(key) {
             continue;
         }
-        // A repeated run fills the same slot.
-        entry.insert(key);
         *runner_counts.entry(slot.runner.clone()).or_insert(0) += 1;
         candidate_runners
-            .entry(slot.candidate.clone())
+            .entry(&slot.candidate)
             .or_default()
-            .insert(slot.runner.clone());
+            .insert(&slot.runner);
     }
 
-    let has_cross_runner_overlap = linked_by_shared_runners(&candidate_runners);
+    let runs = observed.iter().filter(|slot| slot.completed);
+    let runs = runs.map(|slot| (slot.candidate.as_str(), slot.runner.as_str()));
+    let gap = link_agents(candidates, runs).gap();
 
     let mut missing_slots = Vec::new();
     let mut complete_blocks = 0usize;
@@ -208,7 +198,7 @@ pub fn analyze_coverage(
 
         let (base_ac, base_rc) = count_contrasts(present, candidates, runners, conditions);
 
-        // Evaluate 1-run additions
+        let mut max_single = 0;
         for ms in &block_missing {
             let mut next = present.clone();
             next.insert((
@@ -221,8 +211,9 @@ pub fn analyze_coverage(
             let drc = new_rc - base_rc;
             let total = dac + drc;
             let fixes_overlap = !candidate_runners
-                .get(&ms.candidate)
-                .is_some_and(|rs| rs.contains(&ms.runner));
+                .get(ms.candidate.as_str())
+                .is_some_and(|rs| rs.contains(ms.runner.as_str()));
+            max_single = max_single.max(total);
 
             recommendations.push(RepairRecommendation {
                 slots: vec![ms.clone()],
@@ -235,13 +226,7 @@ pub fn analyze_coverage(
             });
         }
 
-        // Evaluate 2-run repair bundles when no single run adds a contrast (Blueprint p. 18)
-        let max_single = recommendations
-            .iter()
-            .filter(|r| r.slots.len() == 1 && r.slots[0].block_id == *block_id)
-            .map(|r| r.total_new_contrasts)
-            .max()
-            .unwrap_or(0);
+        // Two runs may complete a comparison where no single run does.
         if max_single == 0 && block_missing.len() >= 2 && block_missing.len() <= 12 {
             for i in 0..block_missing.len() {
                 for j in (i + 1)..block_missing.len() {
@@ -279,7 +264,7 @@ pub fn analyze_coverage(
         missing_slots.extend(block_missing);
     }
 
-    // Priority rule (Blueprint p. 18):
+    // What to collect first:
     // 1. Required missing factor overlap
     // 2. Contrasts completed per unit cost (descending)
     // 3. Least-represented runner environment (ascending count)
@@ -322,14 +307,9 @@ pub fn analyze_coverage(
 
     let (status, warning) = if missing_slots.is_empty() {
         (CoverageStatus::Crossed, None)
-    } else if !has_cross_runner_overlap {
-        (
-            CoverageStatus::ConfoundedNoOverlap,
-            Some(
-                "Some candidates share no runner with the others, so agent and runner effects cannot be separated; unqualified model attribution is forbidden until missing crossed slots are collected."
-                    .to_string(),
-            ),
-        )
+    } else if let Some(gap) = &gap {
+        let text = format!("{gap}, so a difference between them could come from the runner");
+        (CoverageStatus::ConfoundedNoOverlap, Some(text))
     } else {
         (CoverageStatus::Collect, None)
     };
@@ -339,7 +319,7 @@ pub fn analyze_coverage(
         blocks: by_block.len(),
         complete_blocks,
         missing_count: missing_slots.len(),
-        has_cross_runner_overlap,
+        has_cross_runner_overlap: gap.is_none(),
         missing_slots,
         next_block_missing,
         recommendations,

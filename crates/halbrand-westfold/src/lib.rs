@@ -1,14 +1,36 @@
-//! `westfold` — Dataset partitioning, lineage leakage prevention, and crossed-factor
-//! collection planning (Blueprint pp. 18, 24, 40).
+//! `westfold` plans a study: which runs are missing, which tasks go into which part, and what the
+//! design cannot show.
 
-pub mod planner;
-pub mod splits;
+mod error;
+mod factors;
+mod groups;
+mod links;
+mod logistic;
+mod outsiders;
+mod plan;
+mod planner;
+mod screen;
+mod shortcut;
+mod splits;
+mod study_splits;
+mod tables;
+mod text;
 
+pub use error::{WestfoldError, WestfoldResult};
+pub use factors::{check_factor, FactorStatus, FactorUse};
+pub use groups::{group_of, verify_disjoint_splits};
+pub use links::{check_fit, link_agents, AgentLinks, FitProblems};
+pub use outsiders::{AgentRoles, AGENT_RESERVED, AGENT_UNKNOWN};
+pub use plan::{
+    check_splits, plan, Outsiders, Part, Plan, PlanReport, SplitOrigin, Warning, WarningCode,
+};
 pub use planner::{
     analyze_coverage, CollectionPlan, CoverageStatus, MissingSlot, ObservedSlot,
     RepairRecommendation,
 };
-pub use splits::{
-    assign_grouped_splits, verify_disjoint_splits, SplitFraction, SplitRole, TrialSplitRow,
-    WestfoldError, WestfoldResult,
+pub use shortcut::{setup_shortcut, SetupField, SetupShortcut};
+pub use splits::{assign_grouped_splits, SplitFraction, SplitRole, TrialSplitRow, SPLIT_RULE};
+pub use study_splits::StudySplits;
+pub use tables::{
+    Context, ContextFields, Label, MadeWith, PlannedTrial, Retention, Settings, StudyTables, Trial,
 };

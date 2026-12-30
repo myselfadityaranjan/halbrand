@@ -1,0 +1,21 @@
+Does every agent have a run of every task in every harness (runner)?
+
+NOT YET. 6 runs missing, from 6 of 13 fit and selection tasks.
+
+What to collect for the fit and selection tasks:
+  Agent  Harness  Missing from
+  B      Y        6 tasks (t04, t05, t06, ...)
+  -> Start with B in Y on t04.
+
+How the runs are used:
+  Part         Tasks  Independent  Agents  Runs  Usable  Missing  Used for
+  fit             11            6       2    38      38        6  learning to tell agents apart
+  selection        2            1       2     8       8        0  choosing a model
+  calibration      2            1       2     6       6        2  deciding when to name an agent
+  test             6            3       2    21      21        3  the final test
+
+4 runs joined after the first plan. No earlier run changed its part.
+1 withdrawn run left out.
+
+Warning: the recording setup alone (platform) names the right agent in 96% of runs, and chance
+is 57%: a model could learn the setup instead of the agent

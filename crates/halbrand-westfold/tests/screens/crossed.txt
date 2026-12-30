@@ -1,0 +1,17 @@
+Does every agent have a run of every task in every harness (runner)?
+
+YES, in 8 fit and selection tasks and 2 harnesses.
+
+How the runs are used:
+  Part                  Tasks  Agents  Runs  Usable  Missing  Used for
+  fit                       6       2    24      24        0  learning to tell agents apart
+  selection                 2       2     8       8        0  choosing a model
+  calibration               2       2     8       8        0  deciding when to name an agent
+  test                      2       2     8       8        0  the final test
+  outsider_dev              8       1     8       8           choosing a model
+  outsider_calibration      2       1     2       2           deciding when to name nobody
+  outsider_test             2       1     2       2           the final test
+
+The recording setup alone names the right agent in 50% of runs. Chance is 50%.
+24 of 36 outsider runs are left out, because their agent is unknown or belongs to another part
+than their task.

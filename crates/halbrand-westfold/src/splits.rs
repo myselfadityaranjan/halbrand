@@ -1,26 +1,19 @@
+//! Shares out groups of related trials between the parts of a study.
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
-pub type WestfoldResult<T> = Result<T, WestfoldError>;
+use crate::error::{WestfoldError, WestfoldResult};
+use crate::groups::verify_disjoint_splits;
 
-#[derive(Debug, Error, Clone, PartialEq, Eq)]
-pub enum WestfoldError {
-    #[error("split leakage detected: lineage group '{group_id}' appears in multiple partitions ({partitions:?})")]
-    SplitLeakage {
-        group_id: String,
-        partitions: Vec<String>,
-    },
+/// The version of the rule that shares out groups. It is stored with the splits.
+///
+/// 1. Each part gets its share of the groups, rounded, and the test gets the rest.
+/// 2. The same, but fit, test and calibration each get a task if there are at least three.
+pub const SPLIT_RULE: u32 = 2;
 
-    #[error("trial {trial_id} has more than one row in the split table")]
-    TwoSplits { trial_id: String },
-
-    #[error("invalid split configuration: {detail}")]
-    InvalidConfig { detail: String },
-}
-
-/// Immutable experimental partition role assigned at the group/lineage level.
+/// What a trial may be used for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SplitRole {
@@ -33,17 +26,56 @@ pub enum SplitRole {
     OutsiderTest,
 }
 
-/// Partition assignment row persisted to `splits.parquet`.
+impl SplitRole {
+    /// The parts that tasks are shared out between, in the order in which groups fill them.
+    pub const PARTS: [Self; 4] = [Self::Fit, Self::Selection, Self::Calibration, Self::Test];
+    /// The parts without which a model can be neither trained, trusted nor tested.
+    pub(crate) const NEEDED: [Self; 3] = [Self::Fit, Self::Test, Self::Calibration];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Fit => "fit",
+            Self::Selection => "selection",
+            Self::Calibration => "calibration",
+            Self::Test => "test",
+            Self::OutsiderDev => "outsider_dev",
+            Self::OutsiderCalibration => "outsider_calibration",
+            Self::OutsiderTest => "outsider_test",
+        }
+    }
+
+    /// The role of an outsider trial whose task is in this part.
+    pub(crate) fn for_outsiders(self) -> Self {
+        match self {
+            Self::Fit | Self::Selection | Self::OutsiderDev => Self::OutsiderDev,
+            Self::Calibration | Self::OutsiderCalibration => Self::OutsiderCalibration,
+            Self::Test | Self::OutsiderTest => Self::OutsiderTest,
+        }
+    }
+
+    /// The part that a task is in, judged by one of its trials.
+    pub(crate) fn part(self) -> Self {
+        match self {
+            Self::OutsiderDev => Self::Fit,
+            Self::OutsiderCalibration => Self::Calibration,
+            Self::OutsiderTest => Self::Test,
+            part => part,
+        }
+    }
+}
+
+/// One row of `splits.parquet`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrialSplitRow {
     pub trial_id: String,
     pub group_id: String,
     pub role: SplitRole,
+    /// Why nothing may use the trial, if that is so.
     #[serde(default)]
     pub excluded_reason: Option<String>,
 }
 
-/// Desired fractional allocation across standard development and sealed partitions.
+/// The share of the groups that each part gets.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SplitFraction {
     pub fit: f64,
@@ -53,8 +85,8 @@ pub struct SplitFraction {
 }
 
 impl Default for SplitFraction {
+    /// Out of 30 tasks, 16 to learn from, 4 to choose a model, 4 to calibrate it and 6 to test it.
     fn default() -> Self {
-        // Blueprint p. 24 sizing rehearsal ratio: 16 / 4 / 4 / 6 out of 30 lineages.
         Self {
             fit: 16.0 / 30.0,
             selection: 4.0 / 30.0,
@@ -64,27 +96,174 @@ impl Default for SplitFraction {
     }
 }
 
-/// Deterministic splitmix64 PRNG so group shuffling is 100% reproducible across Rust/Python/WASM.
-fn splitmix64(mut x: u64) -> u64 {
-    x = x.wrapping_add(0x9e3779b97f4a7c15);
+impl SplitFraction {
+    fn validate(&self) -> WestfoldResult<()> {
+        let shares = [self.fit, self.selection, self.calibration, self.test];
+        let sum: f64 = shares.iter().sum();
+        // Written so that a NaN fails as well.
+        if (sum - 1.0).abs() <= 1e-6 && shares.iter().all(|share| *share >= 0.0) {
+            return Ok(());
+        }
+        Err(WestfoldError::InvalidConfig {
+            detail: format!("split fractions must be nonnegative and sum to 1.0 (got {sum})"),
+        })
+    }
+
+    fn wants(&self, part: SplitRole) -> bool {
+        let share = match part {
+            SplitRole::Fit => self.fit,
+            SplitRole::Selection => self.selection,
+            SplitRole::Calibration => self.calibration,
+            _ => self.test,
+        };
+        share > 0.0
+    }
+}
+
+/// Deterministic, so that a split is the same in every language and on every machine.
+fn splitmix64(x: u64) -> u64 {
+    let x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
     let mut z = x;
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     z ^ (z >> 31)
 }
 
 fn stable_group_hash(seed: u64, group_id: &str) -> u64 {
-    let mut h: u64 = 0xcbf29ce484222325 ^ seed;
-    for b in group_id.as_bytes() {
-        h ^= *b as u64;
-        h = h.wrapping_mul(0x100000001b3);
-    }
-    splitmix64(h)
+    let hash = group_id
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325 ^ seed, |h: u64, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        });
+    splitmix64(hash)
 }
 
-/// Assigns `(trial_id, group_id)` items into disjoint partitions such that all trials
-/// sharing a `group_id` (task lineage, application family, or participant) land in the
-/// exact same split role.
+/// The groups in an order that depends only on the seed and their names.
+fn shuffled<'a>(groups: impl IntoIterator<Item = &'a str>, seed: u64) -> Vec<&'a str> {
+    let mut groups: Vec<&str> = groups.into_iter().collect();
+    groups.sort_by_key(|g| (stable_group_hash(seed, g), *g));
+    groups
+}
+
+/// The part of each of `n` groups: every part gets its rounded share, and the test the rest.
+fn rounded_shares(n: usize, fractions: &SplitFraction) -> Vec<SplitRole> {
+    let mut parts = Vec::with_capacity(n);
+    for (part, share) in [
+        (SplitRole::Fit, fractions.fit),
+        (SplitRole::Selection, fractions.selection),
+        (SplitRole::Calibration, fractions.calibration),
+    ] {
+        let wanted = (n as f64 * share).round() as usize;
+        parts.extend(std::iter::repeat_n(part, wanted.min(n - parts.len())));
+    }
+    parts.resize(n, SplitRole::Test);
+    parts
+}
+
+/// Gives each part that a study cannot do without a group with known trials, if it has none.
+///
+/// The group comes from the selection part, which a study can do without, or else from the part
+/// that has the most. `known` says which groups hold trials of listed agents.
+fn fill_needed_parts(parts: &mut [SplitRole], known: &[bool], fractions: &SplitFraction) {
+    for need in SplitRole::NEEDED {
+        let has = |part: SplitRole| {
+            let of_part = parts.iter().zip(known).filter(|(p, k)| **p == part && **k);
+            of_part.count()
+        };
+        if !fractions.wants(need) || has(need) > 0 {
+            continue;
+        }
+        let from = if has(SplitRole::Selection) > 0 {
+            SplitRole::Selection
+        } else {
+            // The first of those that have the most.
+            let others = [SplitRole::Fit, SplitRole::Calibration, SplitRole::Test];
+            let most = others.iter().map(|part| has(*part)).max().unwrap_or(0);
+            // Nothing works without a part to learn from, so that one may take the last group.
+            if most < if need == SplitRole::Fit { 1 } else { 2 } {
+                continue;
+            }
+            match others.into_iter().find(|part| has(*part) == most) {
+                Some(part) => part,
+                None => continue,
+            }
+        };
+        let last = (0..parts.len()).rfind(|i| parts[*i] == from && known[*i]);
+        if let Some(i) = last {
+            parts[i] = need;
+        }
+    }
+}
+
+/// The part of each group. `groups` says which of them hold trials of listed agents.
+pub(crate) fn share_out(
+    groups: &BTreeMap<&str, bool>,
+    fractions: &SplitFraction,
+    seed: u64,
+) -> BTreeMap<String, SplitRole> {
+    let order = shuffled(groups.keys().copied(), seed);
+    let known: Vec<bool> = order.iter().map(|g| groups[g]).collect();
+    let mut parts = rounded_shares(order.len(), fractions);
+    fill_needed_parts(&mut parts, &known, fractions);
+    order.into_iter().map(str::to_owned).zip(parts).collect()
+}
+
+/// Finds a part for groups that came later, without moving any other.
+///
+/// Each goes to the part that lacks the most groups compared with a fresh split of them all.
+/// `groups` has every group, and `parts` has the ones that were placed before.
+pub(crate) fn share_out_new(
+    groups: &BTreeMap<&str, bool>,
+    parts: &mut BTreeMap<String, SplitRole>,
+    seed: u64,
+) {
+    let new: Vec<&str> = groups
+        .keys()
+        .copied()
+        .filter(|g| !parts.contains_key(*g))
+        .collect();
+    let fractions = SplitFraction::default();
+    let mut fresh = rounded_shares(parts.len() + new.len(), &fractions);
+    let all_known = vec![true; fresh.len()];
+    fill_needed_parts(&mut fresh, &all_known, &fractions);
+
+    let mut lacks: BTreeMap<SplitRole, i64> = SplitRole::PARTS.map(|part| (part, 0)).into();
+    for part in fresh {
+        *lacks.entry(part).or_default() += 1;
+    }
+    for part in parts.values() {
+        *lacks.entry(*part).or_default() -= 1;
+    }
+    let has_known = |part: &SplitRole| {
+        groups
+            .iter()
+            .any(|(g, k)| *k && parts.get(*g) == Some(part))
+    };
+    let mut needed = SplitRole::NEEDED.to_vec();
+    needed.retain(|part| !has_known(part));
+
+    for group in shuffled(new, seed) {
+        let part = if groups[group] && !needed.is_empty() {
+            needed.remove(0)
+        } else {
+            // The last of equals wins, so ties go to the test first.
+            let order = [
+                SplitRole::Selection,
+                SplitRole::Fit,
+                SplitRole::Calibration,
+                SplitRole::Test,
+            ];
+            order
+                .into_iter()
+                .max_by_key(|part| lacks[part])
+                .unwrap_or(SplitRole::Test)
+        };
+        *lacks.entry(part).or_default() -= 1;
+        parts.insert(group.to_owned(), part);
+    }
+}
+
+/// Splits `(trial, group)` pairs so that all trials of a group land in the same part.
 pub fn assign_grouped_splits(
     trials: &[(String, String)],
     fractions: SplitFraction,
@@ -95,90 +274,19 @@ pub fn assign_grouped_splits(
             detail: "cannot partition empty trial list".to_string(),
         });
     }
-    let sum = fractions.fit + fractions.selection + fractions.calibration + fractions.test;
-    if (sum - 1.0).abs() > 1e-6
-        || fractions.fit < 0.0
-        || fractions.selection < 0.0
-        || fractions.calibration < 0.0
-        || fractions.test < 0.0
-    {
-        return Err(WestfoldError::InvalidConfig {
-            detail: format!("split fractions must be nonnegative and sum to 1.0 (got {sum})"),
-        });
-    }
-
-    let mut unique_groups: Vec<String> = trials
-        .iter()
-        .map(|(_, g)| g.clone())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-
-    // Deterministically permute groups via keyed hash of (seed, group_id).
-    unique_groups.sort_by_key(|g| (stable_group_hash(seed, g), g.clone()));
-
-    let n = unique_groups.len();
-    let n_fit = ((n as f64) * fractions.fit).round() as usize;
-    let n_sel = ((n as f64) * fractions.selection).round() as usize;
-    let n_cal = ((n as f64) * fractions.calibration).round() as usize;
-    let n_fit = n_fit.min(n);
-    let n_sel = n_sel.min(n.saturating_sub(n_fit));
-    let n_cal = n_cal.min(n.saturating_sub(n_fit + n_sel));
-
-    let mut group_role: BTreeMap<String, SplitRole> = BTreeMap::new();
-    for (idx, g) in unique_groups.into_iter().enumerate() {
-        let role = if idx < n_fit {
-            SplitRole::Fit
-        } else if idx < n_fit + n_sel {
-            SplitRole::Selection
-        } else if idx < n_fit + n_sel + n_cal {
-            SplitRole::Calibration
-        } else {
-            SplitRole::Test
-        };
-        group_role.insert(g, role);
-    }
-
-    let out: Vec<TrialSplitRow> = trials
+    fractions.validate()?;
+    let groups: BTreeSet<&str> = trials.iter().map(|(_, group)| group.as_str()).collect();
+    let groups = groups.into_iter().map(|group| (group, true)).collect();
+    let parts = share_out(&groups, &fractions, seed);
+    let rows: Vec<TrialSplitRow> = trials
         .iter()
         .map(|(trial_id, group_id)| TrialSplitRow {
             trial_id: trial_id.clone(),
             group_id: group_id.clone(),
-            role: group_role[group_id],
+            role: parts[group_id],
             excluded_reason: None,
         })
         .collect();
-
-    verify_disjoint_splits(&out)?;
-    Ok(out)
-}
-
-/// Verifies that every trial has one row, and that no `group_id` (task lineage, clone, sibling
-/// window, or participant) crosses partition boundaries.
-pub fn verify_disjoint_splits(rows: &[TrialSplitRow]) -> WestfoldResult<()> {
-    let mut seen = BTreeSet::new();
-    let mut group_roles: BTreeMap<&str, BTreeSet<SplitRole>> = BTreeMap::new();
-    for row in rows {
-        if !seen.insert(row.trial_id.as_str()) {
-            return Err(WestfoldError::TwoSplits {
-                trial_id: row.trial_id.clone(),
-            });
-        }
-        if row.excluded_reason.is_some() {
-            continue;
-        }
-        group_roles
-            .entry(row.group_id.as_str())
-            .or_default()
-            .insert(row.role);
-    }
-    for (group_id, roles) in group_roles {
-        if roles.len() > 1 {
-            return Err(WestfoldError::SplitLeakage {
-                group_id: group_id.to_string(),
-                partitions: roles.into_iter().map(|r| format!("{r:?}")).collect(),
-            });
-        }
-    }
-    Ok(())
+    verify_disjoint_splits(&rows)?;
+    Ok(rows)
 }

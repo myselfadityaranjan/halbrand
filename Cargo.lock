@@ -561,7 +561,10 @@ dependencies = [
 name = "halbrand-westfold"
 version = "0.3.0"
 dependencies = [
+ "halbrand-anor",
+ "proptest",
  "serde",
+ "serde_json",
  "thiserror",
 ]
 
