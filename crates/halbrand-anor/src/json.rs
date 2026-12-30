@@ -28,6 +28,10 @@ pub fn read_json<T: DeserializeOwned>(argument: &str, json: &str) -> AnorResult<
 /// Reads a file that someone else may have written. The error says where it is wrong, but never
 /// repeats what is there, which can be private.
 pub fn read_stored_json<T: DeserializeOwned>(json: &str) -> AnorResult<T> {
+    // Keeping track of the place takes time, so only a file with a mistake is read that way.
+    if let Ok(value) = serde_json::from_str(json) {
+        return Ok(value);
+    }
     let mut json = serde_json::Deserializer::from_str(json);
     let value = serde_path_to_error::deserialize(&mut json).map_err(|error| {
         let place = shortened(&error.path().to_string(), LONGEST_PLACE);
