@@ -1010,6 +1010,9 @@ fn trials_that_lack_events_are_named_with_advice() {
              lost (late, second): number the events of each stream from 0, or set dropped_events",
         ]
     );
+    let three = found.clone().among(&names(&["a", "c", "d"]));
+    let start = "3 completed trials have no events (d, c, a): either";
+    assert!(three.warnings()[0].starts_with(start), "{three:?}");
     let found = found.among(&names(&["a", "lost", "nobody"]));
     assert_eq!(
         found.warnings(),
