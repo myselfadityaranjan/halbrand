@@ -55,7 +55,7 @@ This takes effect at once:
 
 A withdrawal reaches every trial that a table names, also one that was dropped from the assignments since. A trial that was withdrawn once stays withdrawn, and so does every trial that you add later for someone who withdrew.
 
-The data stays on disk until you add `--delete`, which permanently removes the withdrawn observations, context, labels and outcomes, and every model and report made from them. If another program has one of these files open, the command can fail and name the file. Close that program and run the command again, because data can still be on the disk until then. Copies you made elsewhere are not affected.
+The data stays on disk until you add `--delete`, which permanently removes the withdrawn observations, context, labels and outcomes, and every model and report made from them. This also works if a newer version of Halbrand added columns to the study. If another program has one of these files open, the command can fail and name the file. Close that program and run the command again, because data can still be on the disk until then. Copies you made elsewhere are not affected.
 
 These things stay after `--delete`, and the command lists them:
 

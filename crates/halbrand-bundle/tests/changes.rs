@@ -14,6 +14,7 @@ use common::{
 use halbrand_anor::{LabelRecord, ObservationRecord, RunManifest, WithdrawalLedger};
 use halbrand_bundle::{Bundle, BundleError, NewStudy, Trust};
 use halbrand_westfold::SplitRole;
+use parquet::file::reader::{FileReader, SerializedFileReader};
 use serde_json::{json, Value};
 
 /// Reads everything there is to read.
@@ -855,6 +856,73 @@ fn a_study_toml_that_nobody_could_read_makes_no_study() {
     assert_eq!(
         create(most + 1).unwrap_err().to_string(),
         "study.toml cannot be stored: it is larger than 1 MiB, the most that Halbrand reads"
+    );
+}
+
+/// The rows of a table as text, with every column that is stored.
+fn rows(root: &Path, table: &str) -> Vec<String> {
+    let file = fs::File::open(root.join(table)).unwrap();
+    let reader = SerializedFileReader::new(file).unwrap();
+    let rows = reader.get_row_iter(None).unwrap();
+    rows.map(|row| row.unwrap().to_string()).collect()
+}
+
+#[test]
+fn withdrawn_trials_can_be_deleted_from_a_study_with_columns_of_a_newer_version() {
+    let newer = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/bundles/with-newer-columns"
+    );
+    let folder = tempfile::tempdir().unwrap();
+    lay_out(folder.path(), &files(Path::new(newer)));
+    let bundle = Bundle::at(folder.path());
+    let of = |trials: &[&str], rows: &[String]| -> Vec<String> {
+        let starts: Vec<_> = trials
+            .iter()
+            .map(|t| format!("{{trial_id: \"{t}\""))
+            .collect();
+        let ours = |row: &&String| starts.iter().any(|start| row.starts_with(start));
+        rows.iter().filter(ours).cloned().collect()
+    };
+    let tables = ["observations", "context", "labels", "outcomes"].map(|t| format!("{t}.parquet"));
+    let before = tables.each_ref().map(|table| rows(folder.path(), table));
+    let assigned = rows(folder.path(), "assignments.parquet");
+    assert!(assigned[2].contains("later_text: \"said by person-1\", later_small: -1"));
+
+    bundle.revoke("person-1", "asked").unwrap();
+    assert_eq!(bundle.withdrawn_trials().unwrap(), names(&["t1", "t3"]));
+    assert_eq!(bundle.delete_withdrawn().unwrap().trials, 2);
+
+    for (table, before) in tables.iter().zip(&before) {
+        let (left, kept) = (rows(folder.path(), table), of(&["t2", "t4"], before));
+        assert!(!kept.is_empty() && kept.len() < before.len());
+        assert_eq!(left, kept, "{table}");
+    }
+    let left = rows(folder.path(), "assignments.parquet");
+    assert_eq!(of(&["t2", "t4"], &left), of(&["t2", "t4"], &assigned));
+    let redacted = |trial, block| {
+        format!(
+            "{{trial_id: \"{trial}\", block_id: \"{block}\", planned_role: \"known\", \
+             source_revision: \"v1\", started_ms: 0, terminal_status: \"interrupted\", \
+             reason: \"withdrawn\", participant_id: null, dropped_events: 0, later_text: null, \
+             later_small: null, later_float: null, later_flag: null, later_time: null, \
+             later_code: null, later_list: null, later_pair: null}}"
+        )
+    };
+    assert_eq!(
+        of(&["t1", "t3"], &left),
+        [redacted("t1", "b0"), redacted("t3", "b1")]
+    );
+    for (name, bytes) in files(folder.path()) {
+        let mentions = bytes.windows(8).any(|w| w == b"person-1");
+        assert_eq!(mentions, name == "withdrawal_ledger.json", "{name}");
+    }
+
+    // Nothing else reads such a study, because the columns could matter.
+    let error = bundle.tables().unwrap_err().to_string();
+    assert!(
+        error.contains("does not know its column 'later_text'"),
+        "{error}"
     );
 }
 

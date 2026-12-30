@@ -16,6 +16,7 @@ mod table;
 mod tables;
 mod time;
 mod trials;
+mod withdrawn;
 
 pub use bundle::{AcceptedStudy, Bundle, Deleted, NewStudy, Observations, Tables, TestUse, Trust};
 pub use contents::{Contents, Reports, StoredReport, Update};
