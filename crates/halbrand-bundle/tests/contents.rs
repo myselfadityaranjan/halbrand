@@ -130,7 +130,9 @@ fn results_of_records_that_changed_meanwhile_are_not_stored() {
             let toml = STUDY.replace("[\"A\", \"B\"]", "[\"A\", \"C\"]");
             fs::write(bundle.root().join("study.toml"), toml).unwrap();
             let mut newest = bundle.load_newest().unwrap();
-            bundle.store(&mut newest, |_| Ok(())).unwrap();
+            bundle
+                .store(&mut newest, |_| Ok::<_, BundleError>(()))
+                .unwrap();
         },
     ];
     for change in changes {

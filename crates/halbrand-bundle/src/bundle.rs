@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 use halbrand_anor::{
     read_stored_json, validate_identifier, validate_label_trust, validate_one_row_per_trial,
@@ -156,6 +158,22 @@ impl Bundle {
     pub fn at(root: impl Into<PathBuf>) -> Self {
         let files = Files::new(root);
         Self { files }
+    }
+
+    /// Makes changes fail with [`BundleError::Stopped`] once `stop` is true, also while they wait
+    /// for another program. One that has begun is still finished.
+    #[must_use]
+    pub fn stopped_by(mut self, stop: Arc<AtomicBool>) -> Self {
+        self.files.stop = stop;
+        self
+    }
+
+    /// Calls `tell` with a sentence for the user when a change has waited for another program for
+    /// a second.
+    #[must_use]
+    pub fn on_wait(mut self, tell: fn(&str)) -> Self {
+        self.files.on_wait = tell;
+        self
     }
 
     #[must_use]

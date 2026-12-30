@@ -15,7 +15,6 @@ impl Study {
     pub fn plan(&self) -> Result<PlanReport> {
         let mut contents = self.bundle.load_newest()?;
         let plan = before_a_step(&mut contents)?;
-        self.stop.check()?;
         self.bundle
             .store(&mut contents, |update| store(update, &plan))?;
         Ok(plan.report)

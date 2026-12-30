@@ -24,19 +24,19 @@ pub struct Study {
 impl Study {
     /// The study in a folder. Its files are read when a step needs them.
     pub fn open(folder: impl Into<PathBuf>) -> Self {
-        Self {
-            bundle: Bundle::at(folder),
-            stop: StopSignal::default(),
-        }
+        Self::new(Bundle::at(folder), StopSignal::default())
+    }
+
+    pub(crate) fn new(bundle: Bundle, stop: StopSignal) -> Self {
+        let bundle = bundle.stopped_by(stop.flag().clone());
+        Self { bundle, stop }
     }
 
     /// Creates a study without records from the text of a `study.toml`. The folder must be empty
     /// or not exist. Write the records with the methods of [`bundle`](Self::bundle).
     pub fn create(folder: impl Into<PathBuf>, study_toml: &str, new: NewStudy) -> Result<Self> {
-        Ok(Self {
-            bundle: Bundle::create(folder, study_toml, new)?,
-            stop: StopSignal::default(),
-        })
+        let bundle = Bundle::create(folder, study_toml, new)?;
+        Ok(Self::new(bundle, StopSignal::default()))
     }
 
     /// The files of the study.
@@ -47,6 +47,16 @@ impl Study {
     /// Stops the steps of this study from another thread.
     pub fn stop_signal(&self) -> StopSignal {
         self.stop.clone()
+    }
+
+    /// Calls `tell` with a sentence for the user when a step has waited for a second, because
+    /// another program is changing the study. Without it, the step waits in silence.
+    #[must_use]
+    pub fn on_wait(self, tell: fn(&str)) -> Self {
+        Self {
+            bundle: self.bundle.on_wait(tell),
+            ..self
+        }
     }
 
     /// Stops any use of a trial or participant, and of the models and reports made from it. The
@@ -67,7 +77,6 @@ impl Study {
         contents: &mut Contents,
         work: impl FnOnce(&mut halbrand_bundle::Update) -> halbrand_bundle::Result<()>,
     ) -> Result<Option<String>> {
-        self.stop.check()?;
         match self.bundle.store(contents, work) {
             Ok(()) => Ok(None),
             Err(BundleError::Io { error, .. })

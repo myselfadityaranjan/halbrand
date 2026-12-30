@@ -37,7 +37,7 @@ Every file is a table, TOML or JSON, so opening a bundle does not run code from 
 ### Changes are all or nothing
 
 - If a program is stopped while it writes, or the disk is full, the study is still the one from before the change. The next change cleans up what was left.
-- Programs that write at the same time wait for each other. On a file system without locks, such as some network drives, write from one program at a time.
+- Programs that write at the same time wait for each other. After a second, a program that waits says so, and Ctrl-C stops it. On a file system without locks, such as some network drives, write from one program at a time.
 - If another program keeps an old file from being replaced, for example because it has the file open on Windows, you get an error that names the file. The change is stored, and Halbrand reads the new version. Close that program and do the same again to get rid of the old file.
 - If you read `manifest.json` with `RunBundle`, change it and write it back, Halbrand refuses it if the study has changed in between. It also refuses a manifest without the earlier `test_set_openings` or with other `artifact_checksums`. Fields that Halbrand does not know are kept, but it rounds whole numbers in them that do not fit into 64 bits, so store those as text.
 - If you do the same with the ledger, you can only add to it. Halbrand refuses a ledger that lacks a stored entry or changes one, so an old copy cannot hide what a report was made from. `register_lineage` replaces an entry.

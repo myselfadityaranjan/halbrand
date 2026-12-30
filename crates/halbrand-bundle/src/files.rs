@@ -6,9 +6,13 @@
 //! at any moment leaves either the old bundle or the new one. The next change tidies up.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use halbrand_anor::{sha256_hex, AnorError, RunManifest};
 
@@ -32,9 +36,18 @@ fn largest(name: &str) -> u64 {
     }
 }
 
+/// How often a change looks whether another program is done with the bundle.
+const LOOK_AGAIN: Duration = Duration::from_millis(10);
+/// How long it waits before it says so.
+const QUIET: Duration = Duration::from_secs(1);
+
 #[derive(Debug, Clone)]
 pub(crate) struct Files {
     root: PathBuf,
+    /// No change begins once this is true.
+    pub(crate) stop: Arc<AtomicBool>,
+    /// Hears about a change that has to wait.
+    pub(crate) on_wait: fn(&str),
 }
 
 /// The files that one version of the manifest records.
@@ -59,7 +72,11 @@ struct Lock {
 
 impl Files {
     pub(crate) fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            stop: Arc::default(),
+            on_wait: |_| {},
+        }
     }
 
     pub(crate) fn root(&self) -> &Path {
@@ -124,10 +141,10 @@ impl Files {
         work: impl FnOnce(&mut Change) -> Result<()>,
     ) -> Result<()> {
         disk::make_folder(&self.root).at(&self.root)?;
-        let lock = self.lock()?;
-        if self.path(MANIFEST).exists() {
-            return Err(BundleError::AlreadyAStudy(self.root.clone()));
-        }
+        // Whoever has the lock of a new folder is creating a study in it.
+        let lock = self.try_lock()?;
+        let lock = lock.filter(|_| !self.path(MANIFEST).exists());
+        let lock = lock.ok_or_else(|| BundleError::AlreadyAStudy(self.root.clone()))?;
         for folder in ["model", "report"] {
             let path = self.path(folder);
             disk::make_folder(&path).at(&path)?;
@@ -174,6 +191,28 @@ impl Files {
 
     /// Waits until nobody else changes the bundle.
     fn lock(&self) -> Result<Lock> {
+        let start = Instant::now();
+        let mut said = false;
+        loop {
+            if self.stop.load(Ordering::Relaxed) {
+                return Err(BundleError::Stopped);
+            }
+            if let Some(lock) = self.try_lock()? {
+                return Ok(lock);
+            }
+            if !said && start.elapsed() >= QUIET {
+                let root = self.root.display();
+                (self.on_wait)(&format!(
+                    "another program is changing {root}; waiting until it is done"
+                ));
+                said = true;
+            }
+            thread::sleep(LOOK_AGAIN);
+        }
+    }
+
+    /// The lock of the bundle, or `None` if another program has it.
+    fn try_lock(&self) -> Result<Option<Lock>> {
         let path = self.path(LOCK);
         if fs::symlink_metadata(&path).is_ok_and(|found| !found.is_file()) {
             return Err(BundleError::NotReal(LOCK.to_owned()));
@@ -184,11 +223,7 @@ impl Files {
             .write(true)
             .open(&path)
             .at(&path)?;
-        // Without a lock, `prepare` still notices most other writers.
-        let is_locked = is_locked(file.lock(), &path)?;
-        Ok(Lock {
-            _file: is_locked.then_some(file),
-        })
+        lock_of(file.try_lock().map(|()| file), &path)
     }
 
     /// Finishes a change whose manifest is in place, or removes the traces of one that stopped
@@ -407,13 +442,14 @@ impl Change<'_> {
     }
 }
 
-/// Whether the file is locked now. It is not if the drive has no locks.
-fn is_locked(tried: io::Result<()>, path: &Path) -> Result<bool> {
+/// The lock that the drive gave, or `None` if another program has it.
+fn lock_of(tried: Result<File, TryLockError>, path: &Path) -> Result<Option<Lock>> {
     match tried {
-        Err(e) if has_no_locks(&e) => Ok(false),
-        // Only the caller knows whether the signal means that it should stop.
-        Err(e) if e.kind() == ErrorKind::Interrupted => Err(BundleError::Interrupted),
-        locked => locked.at(path).map(|()| true),
+        Ok(file) => Ok(Some(Lock { _file: Some(file) })),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        // Without a lock, `prepare` still notices most other writers.
+        Err(TryLockError::Error(e)) if has_no_locks(&e) => Ok(Some(Lock { _file: None })),
+        Err(TryLockError::Error(e)) => Err(e).at(path),
     }
 }
 
@@ -526,7 +562,7 @@ mod tests {
 
     use tempfile::TempDir;
 
-    use super::{sha256_hex, Files, MANIFEST};
+    use super::{sha256_hex, Files, Ordering, MANIFEST};
     use crate::{Bundle, BundleError, NewStudy};
 
     const STUDY: &str = "version = 1\nrecipe = \"agent\"\nclaim = \"model_family\"\n\
@@ -592,17 +628,22 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_drive_without_locks_is_told_from_one_that_fails() {
+        use std::fs::TryLockError;
         use std::io::Error;
         use std::path::Path;
-        let tried = |code| super::is_locked(Err(Error::from_raw_os_error(code)), Path::new("x"));
+        let tried = |error| super::lock_of(Err(error), Path::new("x"));
+        let failed = |code| tried(TryLockError::Error(Error::from_raw_os_error(code)));
         for code in [libc::ENOLCK, libc::EOPNOTSUPP, libc::ENOSYS] {
-            assert!(!tried(code).unwrap(), "{code}");
+            let lock = failed(code).unwrap();
+            assert!(lock.is_some_and(|lock| lock._file.is_none()), "{code}");
         }
         for code in [libc::EIO, libc::EACCES] {
-            assert!(matches!(tried(code), Err(BundleError::Io { .. })), "{code}");
+            assert!(
+                matches!(failed(code), Err(BundleError::Io { .. })),
+                "{code}"
+            );
         }
-        assert!(matches!(tried(libc::EINTR), Err(BundleError::Interrupted)));
-        assert!(super::is_locked(Ok(()), Path::new("x")).unwrap());
+        assert!(tried(TryLockError::WouldBlock).unwrap().is_none());
     }
 
     #[test]
@@ -613,6 +654,21 @@ mod tests {
         assert!(matches!(again, Err(BundleError::AlreadyAStudy(_))));
         assert_eq!(files.manifest().unwrap(), manifest);
         assert_eq!(fs::read_to_string(files.path("study.toml")).unwrap(), STUDY);
+    }
+
+    #[test]
+    fn nobody_waits_to_create_a_study_where_another_one_appears() {
+        let (folder, _bundle, files) = study();
+        let manifest = files.manifest().unwrap();
+        let new = Files::new(folder.path().join("new.hb"));
+        fs::create_dir(new.root()).unwrap();
+        let lock = new.try_lock().unwrap();
+        assert!(lock.is_some());
+        // If it waited, this would stop it.
+        new.stop.store(true, Ordering::Relaxed);
+        let created = new.create(manifest, STUDY, |_| Ok(()));
+        assert!(matches!(created, Err(BundleError::AlreadyAStudy(_))));
+        assert!(!new.path("study.toml").exists());
     }
 
     #[test]

@@ -6,9 +6,7 @@ use std::path::PathBuf;
 use halbrand_anor::{
     AssignmentRecord, ContextRecord, LabelRecord, ObservationRecord, OutcomeRecord, RunManifest,
 };
-use halbrand_bundle::{
-    record, Bundle, BundleError, Column, Named, NewStudy, Record, Row, Table, Trust, Value,
-};
+use halbrand_bundle::{record, Bundle, Column, Named, NewStudy, Record, Row, Table, Trust, Value};
 use halbrand_westfold::TrialSplitRow;
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
@@ -17,37 +15,23 @@ use pyo3::IntoPyObjectExt;
 
 use crate::convert::{read, to_json};
 use crate::errors::{detached, raise, to_py_err};
+use crate::study::on_study;
 
 pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyBundle>()
 }
 
-/// Works on the files of a study while other Python threads go on. A signal can end the wait for
-/// another program that is changing the study.
-fn on_files<T: Send>(
-    py: Python<'_>,
-    work: impl Fn() -> halbrand_bundle::Result<T> + Sync,
-) -> PyResult<T> {
-    loop {
-        match detached(py, || Ok(work()))? {
-            // Python decides whether the signal ends the program, as Ctrl-C does.
-            Err(BundleError::Interrupted) => py.check_signals()?,
-            done => return done.map_err(raise),
-        }
-    }
-}
-
 /// A study in its folder.
 #[pyclass(name = "Bundle", module = "halbrand._core", frozen)]
-struct PyBundle(Bundle);
+struct PyBundle(PathBuf);
 
 impl PyBundle {
     fn run<T: Send>(
         &self,
         py: Python<'_>,
-        work: impl Fn(&Bundle) -> halbrand_bundle::Result<T> + Sync,
+        work: impl FnOnce(&Bundle) -> halbrand_bundle::Result<T> + Send,
     ) -> PyResult<T> {
-        on_files(py, || work(&self.0))
+        on_study(py, &self.0, |study| work(study.bundle()).map_err(raise))
     }
 
     /// Stores an iterable of dicts, and returns how many there were.
@@ -75,7 +59,7 @@ impl PyBundle {
 impl PyBundle {
     #[new]
     fn new(root: PathBuf) -> Self {
-        Self(Bundle::at(root))
+        Self(root)
     }
 
     #[staticmethod]
@@ -91,13 +75,16 @@ impl PyBundle {
         study_revision: &str,
         owner: &str,
         scope: &str,
-    ) -> PyResult<Self> {
+    ) -> PyResult<()> {
         let new = NewStudy {
             revision: study_revision,
             owner,
             scope,
         };
-        on_files(py, || Bundle::create(&root, study_toml, new)).map(Self)
+        detached(py, || {
+            let created = Bundle::create(root, study_toml, new);
+            created.map(drop).map_err(raise)
+        })
     }
 
     fn manifest_json(&self, py: Python<'_>) -> PyResult<String> {

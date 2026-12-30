@@ -7,7 +7,7 @@ use std::fmt::Display;
 use std::fs;
 use std::path::Path;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::{
     assignment, context, easy, events, files, fill, label, replace, run, study, Run, STUDY,
@@ -345,6 +345,37 @@ fn every_step_stops_when_it_is_asked_to_and_stores_nothing() {
         let error = step(&study).unwrap_err();
         assert!(matches!(error, Error::Stopped), "{name}: {error}");
         assert_eq!(files(&root), before, "{name}");
+    }
+}
+
+#[test]
+fn a_step_that_waits_for_another_program_can_be_stopped() {
+    let (_folder, study) = easy_study();
+    let root = study.bundle().root().to_owned();
+    let before = files(&root);
+    type Step = fn(&Study) -> Result<(), Error>;
+    let steps: [Step; 3] = [
+        |s| s.plan().map(drop),
+        |s| s.check().map(drop),
+        |s| s.withdraw("t0/A/X", "asked").map(drop),
+    ];
+    for step in steps {
+        let study = Study::open(&root);
+        let lock = fs::File::create(root.join(".lock")).unwrap();
+        lock.lock().unwrap();
+        let error = thread::scope(|scope| {
+            let running = scope.spawn(|| step(&study));
+            thread::sleep(Duration::from_millis(300));
+            study.stop_signal().stop();
+            let clock = Instant::now();
+            while !running.is_finished() && clock.elapsed() < Duration::from_secs(10) {
+                thread::sleep(Duration::from_millis(10));
+            }
+            drop(lock);
+            running.join().unwrap().unwrap_err()
+        });
+        assert!(matches!(error, Error::Stopped), "{error}");
+        assert_eq!(files(&root), before);
     }
 }
 

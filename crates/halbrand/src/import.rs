@@ -80,10 +80,7 @@ impl Study {
         write(&unfinished.study(), &planned, options)?;
         stop.check()?;
         unfinished.finish(&folder)?;
-        let study = Self {
-            bundle: Bundle::at(folder),
-            stop: stop.clone(),
-        };
+        let study = Self::new(Bundle::at(folder), stop.clone());
         Ok((study, planned.report))
     }
 }

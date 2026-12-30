@@ -2,10 +2,12 @@
 
 mod common;
 
-use std::fs;
+use std::fs::{self, File};
 use std::path::Path;
-use std::sync::Barrier;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use common::{
     assignment, empty_study, files, label, lay_out, names, new_study, observation, record_checksum,
@@ -334,6 +336,62 @@ fn programs_that_write_at_the_same_time_wait_for_each_other() {
             assert_eq!(node.parents, [format!("source-{writer}-{i}")]);
         }
     }
+}
+
+/// What another program does that keeps the study for itself.
+fn hold(bundle: &Bundle) -> File {
+    let lock = File::create(bundle.root().join(".lock")).unwrap();
+    lock.lock().unwrap();
+    lock
+}
+
+#[test]
+fn a_change_that_waits_for_another_program_can_be_stopped() {
+    let (_folder, bundle) = empty_study();
+    let held = hold(&bundle);
+    let before = files(bundle.root());
+    let stop = Arc::new(AtomicBool::new(false));
+    let waiting = bundle.clone().stopped_by(stop.clone());
+    let result = thread::scope(|scope| {
+        let writer = scope.spawn(|| waiting.write_report("r.json", "{}", &names(&[])));
+        thread::sleep(Duration::from_millis(100));
+        assert!(!writer.is_finished());
+        stop.store(true, Ordering::Relaxed);
+        let clock = Instant::now();
+        while !writer.is_finished() && clock.elapsed() < Duration::from_secs(10) {
+            thread::sleep(Duration::from_millis(10));
+        }
+        drop(held);
+        writer.join().unwrap()
+    });
+    assert!(matches!(result, Err(BundleError::Stopped)), "{result:?}");
+    assert_eq!(files(bundle.root()), before);
+}
+
+#[test]
+fn a_change_says_once_that_it_has_to_wait() {
+    static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let (_folder, bundle) = empty_study();
+    let bundle = bundle.on_wait(|text| SAID.lock().unwrap().push(text.to_owned()));
+    let write = |text| bundle.write_report("r.json", text, &names(&[]));
+    write("{}").unwrap();
+    assert!(SAID.lock().unwrap().is_empty());
+
+    let held = hold(&bundle);
+    thread::scope(|scope| {
+        let writer = scope.spawn(|| write("[]"));
+        while SAID.lock().unwrap().is_empty() {
+            thread::sleep(Duration::from_millis(10));
+        }
+        // Long enough to say it again.
+        thread::sleep(Duration::from_millis(1200));
+        drop(held);
+        writer.join().unwrap().unwrap();
+    });
+    let root = bundle.root().display();
+    let expected = format!("another program is changing {root}; waiting until it is done");
+    assert_eq!(*SAID.lock().unwrap(), [expected]);
+    assert_eq!(bundle.read_report("r.json").unwrap(), "[]");
 }
 
 #[test]

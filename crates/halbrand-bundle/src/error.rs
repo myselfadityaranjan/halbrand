@@ -70,6 +70,9 @@ pub enum BundleError {
     )]
     ChangedMeanwhile,
 
+    #[error("the change was stopped before it began, so nothing was stored")]
+    Stopped,
+
     #[error("the new manifest.json leaves out looks at the test set; that log can only grow")]
     LostOpenings,
 
@@ -95,10 +98,6 @@ pub enum BundleError {
         change: &'static str,
         error: Box<BundleError>,
     },
-
-    /// A signal came while the bundle waited. Whoever called decides whether to go on.
-    #[error("interrupted while another program changed the study; nothing was done, so try again")]
-    Interrupted,
 
     #[error("study.toml has changed since the last plan; run plan again to use it")]
     StudyChanged,

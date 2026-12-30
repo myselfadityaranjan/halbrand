@@ -139,6 +139,7 @@ impl From<BundleError> for Error {
                     None => Self::Study(AnorError::WithdrawnRecord { record_id }.into()),
                 }
             }
+            BundleError::Stopped => Self::Stopped,
             other => Self::Study(other),
         }
     }

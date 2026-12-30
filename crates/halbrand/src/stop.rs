@@ -15,7 +15,7 @@ impl StopSignal {
         self.0.store(true, Ordering::Relaxed);
     }
 
-    pub(crate) fn flag(&self) -> &AtomicBool {
+    pub(crate) fn flag(&self) -> &Arc<AtomicBool> {
         &self.0
     }
 
