@@ -4,8 +4,7 @@ use std::collections::BTreeSet;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use halbrand_anor::WithdrawalImpact;
-use halbrand_bundle::{Bundle, BundleError, Contents, Deleted, NewStudy};
+use halbrand_bundle::{Bundle, BundleError, Contents, Deleted, NewStudy, Withdrawal};
 use serde::Serialize;
 
 use crate::error::Result;
@@ -69,8 +68,9 @@ impl Study {
     }
 
     /// Stops any use of a trial or participant, and of the models and reports made from it. The
-    /// data stays on disk until [`delete_withdrawn`](Self::delete_withdrawn).
-    pub fn withdraw(&self, record_id: &str, reason: &str) -> Result<WithdrawalImpact> {
+    /// data stays on disk until [`delete_withdrawn`](Self::delete_withdrawn). A damaged table does
+    /// not stop this; the result names it.
+    pub fn withdraw(&self, record_id: &str, reason: &str) -> Result<Withdrawal> {
         Ok(self.bundle.revoke(record_id, reason)?)
     }
 

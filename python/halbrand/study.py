@@ -186,7 +186,8 @@ class Study:
         """Stops any use of a trial or participant, and of models and reports made from it.
 
         Later steps leave the withdrawn trials out, so training again gives a usable model. The
-        data stays on disk until `delete_withdrawn` is called.
+        data stays on disk until `delete_withdrawn` is called. A damaged table does not stop this;
+        `not_searched` in the result names it.
         """
         return self.bundle.revoke_record(record_id, reason)
 

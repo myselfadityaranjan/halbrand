@@ -140,14 +140,28 @@ pub enum BundleError {
         example: Option<String>,
     },
 
-    #[error("no trial, participant or artifact called '{0}'")]
-    NothingToWithdraw(String),
+    #[error("no trial, participant or artifact called '{id}'{}", elsewhere(.not_searched))]
+    NothingToWithdraw {
+        id: String,
+        /// The tables that could not be read, and may name it.
+        not_searched: Vec<&'static str>,
+    },
 
     #[error(transparent)]
     Rule(#[from] AnorError),
 
     #[error("{}: {error}", .path.display())]
     Io { path: PathBuf, error: io::Error },
+}
+
+fn elsewhere(not_searched: &[&str]) -> String {
+    match not_searched {
+        [] => String::new(),
+        files => format!(
+            ", but Halbrand could not read {}; repair that and withdraw it again",
+            files.join(", ")
+        ),
+    }
 }
 
 impl BundleError {

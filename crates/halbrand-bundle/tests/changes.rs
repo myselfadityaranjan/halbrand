@@ -553,7 +553,7 @@ fn a_withdrawal_reaches_entries_that_were_written_by_hand() {
     bundle.write_ledger(&by_hand).unwrap();
     assert!(bundle.ensure_permitted("model/late").is_err());
     bundle.ensure_permitted("model/n").unwrap();
-    let impact = bundle.revoke("person-2", "asked").unwrap();
+    let impact = bundle.revoke("person-2", "asked").unwrap().impact;
     assert_eq!(impact.tainted_artifacts, ["model/n", "report/r.json", "t2"]);
     let deleted = bundle.delete_withdrawn().unwrap().artifacts;
     assert_eq!(

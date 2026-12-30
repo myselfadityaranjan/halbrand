@@ -80,7 +80,7 @@ pub use study::Study;
 pub use test::TestOptions;
 
 pub use halbrand_anor::WithdrawalImpact;
-pub use halbrand_bundle::{Bundle, Deleted, NewStudy};
+pub use halbrand_bundle::{Bundle, Deleted, NewStudy, Withdrawal};
 pub use halbrand_check::diff::Answer as DiffAnswer;
 pub use halbrand_check::{Answer, Verdict};
 pub use halbrand_estel::AuditReport;

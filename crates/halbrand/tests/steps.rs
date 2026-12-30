@@ -842,7 +842,10 @@ fn withdrawn_trials_are_left_out_of_every_step() {
         .iter()
         .find(|s| s.role == SplitRole::Fit && s.trial_id.contains("/A/"));
     let gone = &fitted.unwrap().trial_id;
-    let impact = study.withdraw(gone, "the participant asked").unwrap();
+    let impact = study
+        .withdraw(gone, "the participant asked")
+        .unwrap()
+        .impact;
     assert_eq!(impact.record_id, *gone);
 
     let report = study.report().unwrap();
@@ -924,7 +927,7 @@ fn a_withdrawn_trial_takes_down_every_result_that_looked_at_it() {
             let folder = tempdir().unwrap();
             copy(study.bundle().root(), folder.path());
             let study = Study::open(folder.path());
-            let impact = study.withdraw(trial, "asked").unwrap();
+            let impact = study.withdraw(trial, "asked").unwrap().impact;
             let expected = looked_at.iter().filter(|(_, roles)| roles.contains(&role));
             let expected: BTreeSet<&str> = expected.map(|(name, _)| *name).collect();
             let fallen: BTreeSet<&str> = impact.tainted_artifacts.iter().map(|a| &**a).collect();

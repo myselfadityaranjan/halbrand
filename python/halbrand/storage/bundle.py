@@ -159,7 +159,11 @@ class RunBundle:
         self._core.register(artifact_id, kind, set(parents or ()))
 
     def revoke_record(self, record_id: str, reason: str) -> Withdrawal:
-        """Withdraws a trial or participant, along with everything made from it."""
+        """Withdraws a trial or participant, along with everything made from it.
+
+        A table that cannot be read does not stop this, unless nothing else knows the ID.
+        `not_searched` in the result names it.
+        """
         impact: Withdrawal = json.loads(self._core.revoke_json(record_id, reason))
         return impact
 

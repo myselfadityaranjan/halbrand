@@ -1074,12 +1074,16 @@ class WithdrawalRecord(TypedDict):
 
 
 class Withdrawal(TypedDict):
-    """What `Study.withdraw` returns: the models and reports that may no longer be used."""
+    """What `Study.withdraw` returns: the models and reports that may no longer be used.
+
+    `not_searched` lists the tables that could not be read. Without `assignments.parquet`, trials of
+    a participant can be missing here. Repair it and withdraw the participant again."""
 
     record_id: str
     tainted_artifacts: list[str]
     requires_retraining: bool
     audit_entry: WithdrawalRecord
+    not_searched: list[str]
 
 
 class Deletion(TypedDict):

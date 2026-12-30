@@ -725,6 +725,26 @@ fn a_view_that_was_described_by_an_earlier_version_can_be_read() {
 }
 
 #[test]
+fn the_first_test_is_the_first_one_that_lists_its_trials() {
+    let trials = |openings: &str| {
+        let json = format!(
+            r#"{{"schema_version": 2, "study_revision": "r", "study_sha256": "",
+                "input_snapshot_sha256": "", "extractor_versions": {{}}, "seed": 1, "scope": "s",
+                "owner": "o", "retention_days": 1, "allowed_outputs": [],
+                "test_set_openings": [{openings}]}}"#
+        );
+        let manifest = RunManifest::from_json(&json).unwrap();
+        manifest.first_test_trials().cloned()
+    };
+    let old = r#"{"opened_at": "now", "models": {}}"#;
+    let new =
+        |trial: &str| format!(r#"{{"opened_at": "now", "models": {{}}, "trials": ["{trial}"]}}"#);
+    assert_eq!(trials(old), None);
+    let all = [old.to_owned(), new("t1"), new("t2")].join(", ");
+    assert_eq!(trials(&all), Some(["t1".to_owned()].into()));
+}
+
+#[test]
 fn a_manifest_without_its_test_openings_or_of_another_format_is_refused() {
     let manifest = |format: u32, openings: &str| {
         let json = format!(

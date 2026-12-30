@@ -8,9 +8,9 @@ use serde::Serialize;
 use serde_json::Value as Json;
 
 use crate::bundle::{
-    accept, accepted_study, artifact_file, first_manifest, ledger, newest_study, open_test, owner,
-    read_tables, register, withdrawn_trials, write_table, Bundle, NewStudy, Packed, Records,
-    Tables, TestUse,
+    accept, accepted_study, artifact_file, first_manifest, ledger, newest_study, open_test,
+    people_of, read_tables, register, withdrawn_trials, write_table, Bundle, NewStudy, Packed,
+    Records, Tables, TestUse,
 };
 use crate::error::{BundleError, Result};
 use crate::files::{Change, Snapshot};
@@ -56,7 +56,7 @@ impl Contents {
     fn read(snapshot: &Snapshot, study: StudyConfig, study_sha256: String) -> Result<Self> {
         let tables = read_tables(snapshot)?;
         let ledger = ledger(snapshot)?;
-        let withdrawn = withdrawn_trials(&ledger, tables.assignments.iter().map(owner));
+        let withdrawn = withdrawn_trials(&ledger, people_of(&tables.assignments));
         let events = tables.observations.table();
         Ok(Self {
             incomplete: IncompleteTrials::find(&tables.assignments, events, &withdrawn),
@@ -128,7 +128,7 @@ impl Update<'_, '_> {
             .ok_or(BundleError::NotWritten(file))
     }
 
-    /// Logs one look at the test set, which has the trials in `sealed`.
+    /// Logs one look at the test set, which has the trials in `sealed` that nobody withdrew.
     pub fn open_test(
         &mut self,
         models: &BTreeSet<String>,

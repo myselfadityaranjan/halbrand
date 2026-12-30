@@ -3143,6 +3143,7 @@ $ halbrand withdraw tiny.hb fix-01/editor/alpha --reason "asked to" --delete --j
       "reason": "asked to",
       "record_id": "fix-01/editor/alpha"
     },
+    "not_searched": [],
     "record_id": "fix-01/editor/alpha",
     "requires_retraining": true,
     "tainted_artifacts": [

@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use halbrand_anor::{
     sha256_hex, AssignmentRecord, ClockDomain, ContextRecord, InputMode, LabelRecord, LabelSource,
-    ObservationRecord, PhysicalUnit, PlannedRole, SourceGranularity, TerminalStatus,
+    ObservationRecord, OutcomeRecord, PhysicalUnit, PlannedRole, SourceGranularity, TerminalStatus,
 };
 use halbrand_bundle::for_tests::before_each_change;
 use halbrand_bundle::{Bundle, NewStudy, Trust};
@@ -113,6 +113,15 @@ pub fn split(trial: &str, group: &str, role: SplitRole) -> TrialSplitRow {
     }
 }
 
+pub fn outcome(trial: &str) -> OutcomeRecord {
+    OutcomeRecord {
+        trial_id: trial.into(),
+        score: Some(0.5),
+        solved: None,
+        cost_usd: None,
+    }
+}
+
 /// Two trials of two people, with a model of the first and a report of the second.
 pub fn small_study(bundle: &Bundle) {
     let trials = [
@@ -135,6 +144,18 @@ pub fn small_study(bundle: &Bundle) {
     bundle
         .write_report("r.json", "{}\n", &names(&["t2"]))
         .unwrap();
+}
+
+/// The small study with splits and outcomes.
+pub fn full_study(bundle: &Bundle) {
+    small_study(bundle);
+    let outcomes = [outcome("t1"), outcome("t2")];
+    bundle.write_outcomes(&outcomes).unwrap();
+    let splits = [
+        split("t1", "g", SplitRole::Fit),
+        split("t2", "g", SplitRole::Fit),
+    ];
+    bundle.write_splits(&splits, None).unwrap();
 }
 
 pub fn names(names: &[&str]) -> BTreeSet<String> {

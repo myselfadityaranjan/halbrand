@@ -1116,6 +1116,24 @@ fn a_test_opening_is_compared_with_the_first_one_that_lists_its_trials() {
 }
 
 #[test]
+fn a_withdrawn_trial_is_neither_in_a_test_nor_left_out_of_it() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    let rows = ["t1", "t2"].map(|trial| split(trial, trial, SplitRole::Test));
+    bundle.write_splits(&rows, None).unwrap();
+    bundle.revoke("t2", "asked").unwrap();
+    let opened = |bundle: &Bundle| bundle.record_test_opening(&names(&["m"])).unwrap();
+    assert_eq!(opened(&bundle).left_out, [] as [&str; 0]);
+    let listed = bundle.manifest().unwrap();
+    assert_eq!(listed.first_test_trials(), Some(&names(&["t1"])));
+    // The model is not made from this one.
+    bundle.write_model("m", "{}\n", &names(&[])).unwrap();
+    bundle.revoke("person-1", "asked").unwrap();
+    let later = opened(&bundle);
+    assert_eq!((later.left_out, later.added), (vec![], vec![]));
+}
+
+#[test]
 fn texts_that_repeat_are_kept_once() {
     let (_folder, bundle) = empty_study();
     let events: Vec<_> = (0..100)

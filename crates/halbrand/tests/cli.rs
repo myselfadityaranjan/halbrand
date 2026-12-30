@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-use halbrand::demo;
+use halbrand::{demo, Study};
 use halbrand_math::Rng;
 use serde_json::{json, Value};
 use tempfile::tempdir;
@@ -194,6 +194,42 @@ fn a_name_cannot_add_a_line_to_an_error() {
     let said = String::from_utf8(done.stderr).unwrap();
     let expected = "\n\n[\"a\\u000Ab\"]\n\"x\\u000Ay\" = \"?\"  # 1 call in 1 run\n\n";
     assert!(said.contains(expected), "{said}");
+}
+
+#[test]
+fn a_run_can_be_withdrawn_from_a_damaged_study() {
+    let folder = tempdir().unwrap();
+    assert!(run(folder.path(), &["demo"]).status.success());
+    let study = Study::open(folder.path().join("demo.hb"));
+    let id = &study.bundle().tables().unwrap().assignments[0].trial_id;
+    let withdraw = ["withdraw", "demo.hb", id, "--reason", "asked"];
+
+    for (file, more) in [
+        ("labels.parquet", ""),
+        (
+            "assignments.parquet",
+            "It may not know every run of a participant without that. Repair the study and",
+        ),
+    ] {
+        let table = study.bundle().root().join(file);
+        let whole = fs::read(&table).unwrap();
+        fs::write(&table, "no table").unwrap();
+        let done = run(folder.path(), &withdraw);
+        let said = String::from_utf8(done.stdout).unwrap();
+        let said = said.replace('\n', " ");
+        assert_eq!(done.status.code(), Some(0), "{said}");
+        assert!(said.contains(&format!("could not read {file}.")), "{said}");
+        assert!(said.contains(more), "{said}");
+        assert_eq!(said.contains("Repair"), !more.is_empty(), "{said}");
+
+        let done = run(folder.path(), &[&withdraw[..], &["--delete"]].concat());
+        let said = String::from_utf8(done.stderr).unwrap();
+        assert_eq!(done.status.code(), Some(2), "{said}");
+        let expected = format!("{id} is withdrawn, but not all of its data could be deleted: ");
+        assert!(said.contains(&expected), "{said}");
+        assert!(said.contains(file), "{said}");
+        fs::write(&table, whole).unwrap();
+    }
 }
 
 #[test]

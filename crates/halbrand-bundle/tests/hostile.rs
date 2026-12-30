@@ -3,11 +3,20 @@
 mod common;
 
 use std::fs;
+use std::sync::Arc;
 
-use common::{empty_study, label, observation, record_checksum, small_study};
-use halbrand_anor::{AssignmentRecord, ContextRecord, LabelRecord, ObservationRecord};
+use common::{empty_study, full_study, label, observation, record_checksum, small_study};
+use halbrand_anor::{
+    AssignmentRecord, ContextRecord, LabelRecord, ObservationRecord, OutcomeRecord,
+};
 use halbrand_bundle::for_tests::table_file;
 use halbrand_bundle::{columns_of, Bundle, BundleError, Column, ColumnSpec, Kind, Record, Trust};
+use halbrand_westfold::TrialSplitRow;
+use parquet::basic::{Compression, Encoding};
+use parquet::data_type::{ByteArray, ByteArrayType};
+use parquet::file::properties::{EnabledStatistics, WriterProperties};
+use parquet::file::writer::SerializedFileWriter;
+use parquet::schema::parser::parse_message_type;
 
 const HOSTILE: &str = "SECRET\u{1b}[2J";
 
@@ -41,6 +50,7 @@ fn put_value<R: Record>(bundle: &Bundle, name: &str, value: Column) {
         (Column::Int64(old), Column::Int64(new)) => old[rows - 1] = new[0],
         (Column::Float(old), Column::Float(new)) => old[rows - 1] = new[0],
         (Column::UInt32(old), Column::UInt32(new)) => old[rows - 1] = new[0],
+        (Column::UInt64(old), Column::UInt64(new)) => old[rows - 1] = new[0],
         (column, value) => panic!("{column:?} does not fit {value:?}"),
     }
     put(bundle, R::FILE, &table_file(rows, columns).unwrap());
@@ -60,11 +70,16 @@ fn refused(bundle: &Bundle) -> String {
         Ok::<_, BundleError>(())
     };
     let error = read().unwrap_err().to_string();
-    assert!(
-        !error.contains("SECRET") && !error.contains('\u{1b}'),
-        "{error:?}"
-    );
+    assert!(!repeats_a_value(&error), "{error:?}");
     error
+}
+
+/// A number that no error can have for another reason.
+const PRIVATE: i64 = 70_314_159;
+
+fn repeats_a_value(error: &str) -> bool {
+    let digits: String = error.chars().filter(char::is_ascii_digit).collect();
+    error.contains("SECRET") || error.contains('\u{1b}') || digits.contains("70314159")
 }
 
 #[test]
@@ -75,7 +90,28 @@ fn an_error_names_the_file_the_row_and_the_field_and_not_the_value() {
         format!("{name} must be 1 to {longest} ASCII letters, digits, '-', '_', '/' or '.'")
     };
     type Put = fn(&Bundle, &str, Column);
-    let cases: [(Put, &str, &str, Column, String); 21] = [
+    let cases: [(Put, &str, &str, Column, String); 24] = [
+        (
+            put_value::<ObservationRecord>,
+            "observations",
+            "occurred_ms",
+            Column::Int64(vec![Some(-PRIVATE)]),
+            "occurred_ms cannot be negative".into(),
+        ),
+        (
+            put_value::<ObservationRecord>,
+            "observations",
+            "occurred_ms",
+            Column::Int64(vec![Some(PRIVATE)]),
+            "available_ms cannot be before occurred_ms".into(),
+        ),
+        (
+            put_value::<ObservationRecord>,
+            "observations",
+            "dx",
+            Column::Float(vec![Some(PRIVATE as f64 * 1e300)]),
+            "dx must be from -9007199254740991 to 9007199254740991".into(),
+        ),
         (
             put_value::<AssignmentRecord>,
             "assignments",
@@ -224,15 +260,108 @@ fn an_error_names_the_file_the_row_and_the_field_and_not_the_value() {
             "revision must be at least 1".into(),
         ),
     ];
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    let whole = common::files(bundle.root());
     for (put_value, file, field, value, problem) in cases {
-        let (_folder, bundle) = empty_study();
-        small_study(&bundle);
+        common::lay_out(bundle.root(), &whole);
         put_value(&bundle, field, value);
         let row = if file == "observations" { 3 } else { 2 };
         let expected = format!("{file}.parquet, row {row}: {problem}");
         let error = refused(&bundle);
         assert!(error.starts_with(&expected), "{error}\n{expected}");
         assert!(error.ends_with(" (trial 't2')"), "{error}");
+    }
+}
+
+/// Whatever is in a field, no error of any step repeats it.
+#[test]
+fn no_error_repeats_the_value_of_any_field() {
+    fn check<R: Record>(bundle: &Bundle) {
+        let whole = common::files(bundle.root());
+        let number = PRIVATE as f64;
+        for spec in columns_of::<R>() {
+            let values = match spec.kind {
+                Kind::Text => vec![
+                    text(HOSTILE),
+                    text(&"SECRET".repeat(100)),
+                    text("[\"SECRET\"]"),
+                    text("{\"a\": [70314159]}"),
+                    text("{\"a\": \"SECRET\\n\"}"),
+                ],
+                Kind::Int64 => [-PRIVATE, PRIVATE, i64::MIN]
+                    .map(|n| Column::Int64(vec![Some(n)]))
+                    .to_vec(),
+                Kind::Float => [number, -number, number * 1e300, number * 1e9]
+                    .map(|n| Column::Float(vec![Some(n)]))
+                    .to_vec(),
+                Kind::UInt32 => vec![Column::UInt32(vec![Some(70_314_159)])],
+                Kind::UInt64 => vec![Column::UInt64(vec![Some(70_314_159)])],
+                Kind::Bool => Vec::new(),
+            };
+            for value in values {
+                put_value::<R>(bundle, spec.name, value);
+                let read = bundle.tables().and_then(|tables| {
+                    let mut trials = tables.observations.trials();
+                    trials.try_for_each(|t| tables.observations.of_trial(t).map(|_| ()))
+                });
+                let errors = [
+                    read.err(),
+                    bundle.check_trials().err(),
+                    bundle.records::<R>().err(),
+                ];
+                for error in errors.into_iter().flatten() {
+                    let error = error.to_string();
+                    assert!(!repeats_a_value(&error), "{}: {error:?}", spec.name);
+                    assert!(error.contains(R::FILE), "{}: {error}", spec.name);
+                }
+                common::lay_out(bundle.root(), &whole);
+            }
+        }
+    }
+    let (_folder, bundle) = empty_study();
+    full_study(&bundle);
+    check::<AssignmentRecord>(&bundle);
+    check::<ContextRecord>(&bundle);
+    check::<LabelRecord>(&bundle);
+    check::<ObservationRecord>(&bundle);
+    check::<TrialSplitRow>(&bundle);
+    check::<OutcomeRecord>(&bundle);
+}
+
+/// Other tables are compared with the assignments, so nothing in them can be trusted before.
+#[test]
+fn a_study_with_odd_assignments_is_refused_by_every_step() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    let both = || {
+        let read = refused(&bundle);
+        assert_eq!(bundle.check_trials().unwrap_err().to_string(), read);
+        read
+    };
+    let whole = common::files(bundle.root());
+    let id = "trial_id must be 1 to 64 ASCII letters, digits, '-', '_', '/' or '.'";
+    let odd = format!("assignments.parquet, row 2: {id}");
+    put_value::<AssignmentRecord>(&bundle, "trial_id", text(HOSTILE));
+    assert_eq!(both(), odd);
+    // Both tables name this trial, so nothing else would stop an error from doing so.
+    let labels = [label("t1", "A"), label("t2", "A")];
+    bundle.write_labels(&labels, Trust::default()).unwrap();
+    put_value::<LabelRecord>(&bundle, "trial_id", text(HOSTILE));
+    assert_eq!(both(), odd);
+
+    common::lay_out(bundle.root(), &whole);
+    put_value::<AssignmentRecord>(&bundle, "trial_id", text("t1"));
+    assert_eq!(
+        both(),
+        "assignments.parquet: duplicate trial_id 't1': there must be one row for each trial"
+    );
+    // It belongs to either person, so either can withdraw it.
+    for person in ["person-1", "person-2"] {
+        let withdrawn = bundle.revoke(person, "asked").unwrap().impact;
+        assert!(withdrawn.tainted_artifacts.contains(&"model/m".to_owned()));
+        common::lay_out(bundle.root(), &whole);
+        put_value::<AssignmentRecord>(&bundle, "trial_id", text("t1"));
     }
 }
 
@@ -309,6 +438,69 @@ fn texts_and_tables_that_would_fill_the_memory_are_refused() {
         bundle.table::<ObservationRecord>().unwrap().len(),
         1_000_001
     );
+}
+
+/// Each row can take as much memory as its longest text, however little the file does.
+#[test]
+fn a_small_file_with_much_text_is_refused() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    let long = "x".repeat(65_536);
+    let with_reasons = |rows: usize| {
+        let columns = columns_of::<AssignmentRecord>().into_iter();
+        let columns = columns.filter(|spec| ["trial_id", "reason"].contains(&spec.name));
+        let columns = columns.map(|spec| {
+            let value = if spec.name == "reason" { &long } else { "t1" };
+            let texts = vec![Some(value); rows];
+            (spec, Column::Text(texts.into_iter().collect()))
+        });
+        table_file(rows, columns.collect()).unwrap()
+    };
+    let bytes = with_reasons(9_000);
+    assert!(bytes.len() < 50_000, "{}", bytes.len());
+    put(&bundle, "assignments.parquet", &bytes);
+    let too_much = "assignments.parquet cannot be read: the texts of all its rows have more than \
+                    512 MiB, the most that Halbrand reads";
+    assert_eq!(refused(&bundle), too_much);
+    // Only the columns that a step needs count.
+    let withdrawn = bundle.revoke("t1", "asked").unwrap();
+    assert_eq!(withdrawn.not_searched, [] as [&str; 0]);
+    assert_eq!(bundle.delete_withdrawn().unwrap().trials, 1);
+
+    // Here each text says how much of the one before it to repeat.
+    let bytes = delta_encoded(20_000, &long);
+    assert!(bytes.len() < 1_000_000, "{}", bytes.len());
+    put(&bundle, "assignments.parquet", &bytes);
+    assert_eq!(
+        refused(&bundle),
+        "assignments.parquet cannot be read: Parquet error: it uses the encoding \
+         DELTA_BYTE_ARRAY, which Halbrand never writes"
+    );
+}
+
+/// The IDs of some trials, all with the same long start.
+fn delta_encoded(rows: usize, start: &str) -> Vec<u8> {
+    let schema = parse_message_type("message schema { optional binary trial_id (UTF8); }");
+    let properties = WriterProperties::builder()
+        .set_dictionary_enabled(false)
+        .set_encoding(Encoding::DELTA_BYTE_ARRAY)
+        .set_statistics_enabled(EnabledStatistics::None)
+        .set_compression(Compression::SNAPPY);
+    let schema = Arc::new(schema.unwrap());
+    let properties = Arc::new(properties.build());
+    let mut writer = SerializedFileWriter::new(Vec::new(), schema, properties).unwrap();
+    let mut group = writer.next_row_group().unwrap();
+    let mut column = group.next_column().unwrap().unwrap();
+    for first in (0..rows).step_by(100) {
+        let texts =
+            (first..first + 100).map(|row| ByteArray::from(format!("{start}{row}").into_bytes()));
+        let texts: Vec<ByteArray> = texts.collect();
+        let column = column.typed::<ByteArrayType>();
+        column.write_batch(&texts, Some(&[1; 100]), None).unwrap();
+    }
+    column.close().unwrap();
+    group.close().unwrap();
+    writer.into_inner().unwrap()
 }
 
 /// Otherwise a study could be written that nobody can open.

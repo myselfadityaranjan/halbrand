@@ -32,7 +32,7 @@ Every file is a table, TOML or JSON, so opening a bundle does not run code from 
 - **`study.toml`.** You can edit it, but the change counts only after you run `plan` again. If the change affects a trained model, train again too. Until then, `report()` leaves out the old evaluation and names the setting that changed. An error in this file names the setting, and the line if the file cannot be read, but not the value.
 - **Models.** `fit.json` holds a checksum of each model file and of the training data. `evaluate()` refuses to test anything else, and `report()` leaves out an evaluation that belongs to another training.
 - **Test set.** Every `evaluate()` is logged under `test_set_openings`. Reports say how often the test set was opened, and warn if it was already used to score a different model. The first opening also lists the trials of the test set. Later evaluations compare theirs with it, and name every trial that was left out or added since. The opening, the evaluation and the plan it rests on are stored in one change.
-- **Trials.** `plan`, `check`, `audit`, `train` and `evaluate` stop if a table has rows of a trial that is not in `assignments.parquet`. They also stop if the labels of a trial disagree, or if a trial has two rows of context, splits or outcomes. Such rows can no longer be written, but older studies can have them. `plan` and `audit` warn about completed trials without events, and about events that are not counted from 0.
+- **Trials.** `plan`, `check`, `audit`, `train` and `evaluate` stop if a table has rows of a trial that is not in `assignments.parquet`. They also stop if the labels of a trial disagree, or if a trial has two rows of assignments, context, splits or outcomes. Such rows can no longer be written, but older studies can have them. `plan` and `audit` warn about completed trials without events, and about events that are not counted from 0.
 
 ### Changes are all or nothing
 
@@ -55,6 +55,8 @@ This takes effect at once:
 - Later steps leave the withdrawn trials out, so training again gives a usable model. Their blocks stay in the audit as incomplete, unless the same agent has another usable run there. A test counts them as `withdrawn`, leaves them out of every share, and does not let their blocks pass.
 
 A withdrawal reaches every trial that a table names, also one that was dropped from the assignments since. A trial that was withdrawn once stays withdrawn, and so does every trial that you add later for someone who withdrew.
+
+A damaged or missing table does not stop a withdrawal. The result lists it under `not_searched`. If it lists `assignments.parquet`, Halbrand may not know every trial of a participant, so repair the table and withdraw the participant again. If nothing that can be read knows the ID, the command fails and names the tables that it could not read. `--delete` needs all tables, because it has to take the rows out of them.
 
 The data stays on disk until you add `--delete`, which permanently removes the withdrawn observations, context, labels and outcomes, and every model and report made from them. This also works if a newer version of Halbrand added columns to the study. If another program has one of these files open, the command can fail and name the file. Close that program and run the command again, because data can still be on the disk until then. Copies you made elsewhere are not affected.
 

@@ -13,12 +13,13 @@ use halbrand_anor::{
 };
 use halbrand_gil::GIL_EXTRACTOR_REVISION;
 use halbrand_westfold::{SplitRole, TrialSplitRow};
+use serde::Serialize;
 use serde_json::Value as Json;
 
 use crate::error::{At, BundleError, Result};
 use crate::files::{is_inside, Change, Files, Snapshot};
 use crate::json;
-use crate::record::{check_each, columns_of, from_table, to_table, Record};
+use crate::record::{check_each, columns_of, from_table, required, to_table, Record};
 use crate::study;
 use crate::table::{Column, Table, Texts};
 use crate::time::now;
@@ -60,6 +61,16 @@ impl Default for NewStudy<'_> {
 pub struct Trust {
     pub inferred: bool,
     pub self_declared: bool,
+}
+
+/// What [`Bundle::revoke`] withdrew.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Withdrawal {
+    #[serde(flatten)]
+    pub impact: WithdrawalImpact,
+    /// The tables that could not be read. Without `assignments.parquet`, trials of a participant
+    /// can be missing from the impact. Repair it and withdraw the participant again.
+    pub not_searched: Vec<&'static str>,
 }
 
 /// What [`Bundle::delete_withdrawn`] deleted.
@@ -272,25 +283,34 @@ impl Bundle {
             .change(|change| register(change, id, kind, parents))
     }
 
-    /// Withdraws a trial or participant, along with everything made from it.
-    pub fn revoke(&self, record_id: &str, reason: &str) -> Result<WithdrawalImpact> {
+    /// Withdraws a trial or participant, along with everything made from it. A table that cannot be
+    /// read does not stop this, unless nothing else knows the ID.
+    pub fn revoke(&self, record_id: &str, reason: &str) -> Result<Withdrawal> {
         self.files.change(|change| {
             let mut ledger = ledger(change.before())?;
-            let owners = owners(change.before())?;
-            link_to_participants(&mut ledger, &owners);
-            for trial in trials_in_any_table(change.before())? {
-                if ledger.graph.get(&trial).is_none() {
-                    ledger.register(&trial, "trial", Vec::new());
+            if let Ok(people) = read_people(change.before()) {
+                link_to_participants(&mut ledger, people_in(&people));
+            }
+            let mut is_known = ledger.graph.mentions(record_id) || ledger.is_withdrawn(record_id);
+            let mut not_searched = Vec::new();
+            for (file, table) in trials_of_each_table(change.before()) {
+                match table {
+                    Ok(table) => is_known |= trials_in(&table).contains(record_id),
+                    Err(_) => not_searched.push(file),
                 }
             }
-            let is_participant = |(_, person): &Owned| person.as_deref() == Some(record_id);
-            let is_known = ledger.graph.mentions(record_id) || ledger.is_withdrawn(record_id);
-            if !is_known && !owners.iter().any(is_participant) {
-                return Err(BundleError::NothingToWithdraw(record_id.to_owned()));
+            if !is_known {
+                return Err(BundleError::NothingToWithdraw {
+                    id: record_id.to_owned(),
+                    not_searched,
+                });
             }
             let impact = ledger.revoke(record_id, reason);
             write_ledger(change, &ledger)?;
-            Ok(impact)
+            Ok(Withdrawal {
+                impact,
+                not_searched,
+            })
         })
     }
 
@@ -315,6 +335,7 @@ impl Bundle {
     pub fn delete_withdrawn(&self) -> Result<Deleted> {
         self.files.change(|change| {
             let mut ledger = ledger(change.before())?;
+            link_to_participants(&mut ledger, people_in(&read_people(change.before())?));
             let gone = withdrawn_anywhere(change.before(), &ledger)?;
             let assignments = read_columns::<AssignmentRecord>(change.before(), &[])?;
             let assigned = trials_in(&assignments);
@@ -426,12 +447,15 @@ impl Bundle {
     /// Logs one look at the test set, and compares it with the looks before.
     pub fn record_test_opening(&self, model_names: &BTreeSet<String>) -> Result<TestUse> {
         self.files.change(|change| {
-            let splits = read_records::<TrialSplitRow>(change.before())?.into_iter();
-            let sealed = splits.filter(|row| {
+            let splits = read_table::<TrialSplitRow>(change.before())?;
+            let mut sealed = BTreeSet::new();
+            for row in records_in::<TrialSplitRow>(&splits) {
+                let row = row?;
                 let is_test = matches!(row.role, SplitRole::Test | SplitRole::OutsiderTest);
-                is_test && row.excluded_reason.is_none()
-            });
-            let sealed = sealed.map(|row| row.trial_id).collect();
+                if is_test && row.excluded_reason.is_none() {
+                    sealed.insert(row.trial_id);
+                }
+            }
             open_test(change, model_names, sealed)
         })
     }
@@ -443,16 +467,20 @@ impl Bundle {
         let table = to_table(records)?;
         self.files.change(|change| {
             let assigned = trials_in(&table);
-            // Writing a damaged table again repairs the study.
-            let mut lost = owners(change.before()).unwrap_or_default();
             let mut ledger = ledger(change.before())?;
-            lost.retain(|(trial, participant)| {
-                let is_dropped = !assigned.contains(trial.as_str());
-                let participant = participant.as_deref();
-                participant.is_some_and(|p| is_dropped || ledger.is_withdrawn(p))
+            let is_from_withdrawn = |(_, participant): &(&str, Option<&str>)| {
+                participant.is_some_and(|p| ledger.is_withdrawn(p))
+            };
+            // Writing a damaged table again repairs the study.
+            let before = read_people(change.before()).ok();
+            let lost = before.iter().flat_map(people_in).filter(|person| {
+                let is_dropped = person.1.is_some() && !assigned.contains(person.0);
+                is_dropped || is_from_withdrawn(person)
             });
-            if !lost.is_empty() {
-                link_to_participants(&mut ledger, &lost);
+            let new = people_in(&table).filter(is_from_withdrawn);
+            let linked: Vec<_> = lost.chain(new).collect();
+            if !linked.is_empty() {
+                link_to_participants(&mut ledger, linked);
                 write_ledger(change, &ledger)?;
             }
             write_table::<AssignmentRecord>(change, &table)
@@ -518,7 +546,7 @@ impl Bundle {
         self.files.read(|snapshot| {
             let events = check_trials(snapshot)?;
             let assignments = read_records(snapshot)?;
-            let withdrawn = withdrawn_trials(&ledger(snapshot)?, assignments.iter().map(owner));
+            let withdrawn = withdrawn_trials(&ledger(snapshot)?, people_of(&assignments));
             Ok(IncompleteTrials::find(&assignments, &events, &withdrawn))
         })
     }
@@ -612,12 +640,15 @@ pub(crate) fn register(
     write_ledger(change, &ledger)
 }
 
-/// Logs one look at the test set, which has the trials in `sealed`.
+/// Logs one look at the test set, which has the trials in `sealed` that nobody withdrew.
 pub(crate) fn open_test(
     change: &mut Change,
     model_names: &BTreeSet<String>,
-    sealed: BTreeSet<String>,
+    mut sealed: BTreeSet<String>,
 ) -> Result<TestUse> {
+    let people = read_people(change.before())?;
+    let withdrawn = withdrawn_trials(&ledger(change.before())?, people_in(&people));
+    sealed.retain(|trial| !withdrawn.contains(trial));
     let mut models = BTreeMap::new();
     for name in model_names {
         let file = format!("model/{name}.json");
@@ -625,17 +656,20 @@ pub(crate) fn open_test(
         let sha = sha.ok_or_else(|| BundleError::NotWritten(file.clone()))?;
         models.insert(name.clone(), sha.clone());
     }
+    let first = change.manifest.first_test_trials();
+    let is_first = first.is_none();
+    let first = first.unwrap_or(&sealed);
+    let left_out = first
+        .difference(&sealed)
+        .filter(|trial| !withdrawn.contains(*trial));
+    let left_out = left_out.cloned().collect();
+    let added = sealed.difference(first).cloned().collect();
     let openings = &mut change.manifest.test_set_openings;
     let mut others: BTreeSet<&String> = openings.iter().flat_map(|o| o.models.values()).collect();
     for sha in models.values() {
         others.remove(sha);
     }
     let other_models_tested_before = others.len();
-    let first = openings.iter().find_map(|opening| opening.trials.as_ref());
-    let is_first = first.is_none();
-    let first = first.unwrap_or(&sealed);
-    let left_out = first.difference(&sealed).cloned().collect();
-    let added = sealed.difference(first).cloned().collect();
     openings.push(TestOpening {
         opened_at: now(),
         models,
@@ -676,10 +710,10 @@ fn read_columns<R: Record>(snapshot: &Snapshot, wanted: &[&str]) -> Result<Table
     read_some::<R>(snapshot, Some(wanted))
 }
 
-/// The records of a table, without a check, so that someone can read them to correct them.
-fn records_of<R: Record>(table: &Table) -> Result<Vec<R>> {
-    let rows = 0..table.len();
-    rows.map(|row| from_table(table, row, |_| Ok(()))).collect()
+/// The records of a table one by one, without a check, so that someone can read them to correct
+/// them.
+fn records_in<R: Record>(table: &Table) -> impl Iterator<Item = Result<R>> + '_ {
+    (0..table.len()).map(|row| from_table(table, row, |_| Ok(())))
 }
 
 fn checked_records_of<R: Record>(table: &Table) -> Result<Vec<R>> {
@@ -689,7 +723,7 @@ fn checked_records_of<R: Record>(table: &Table) -> Result<Vec<R>> {
 }
 
 fn read_records<R: Record>(snapshot: &Snapshot) -> Result<Vec<R>> {
-    records_of(&read_table::<R>(snapshot)?)
+    records_in(&read_table::<R>(snapshot)?).collect()
 }
 
 pub(crate) fn write_table<R: Record>(change: &mut Change, table: &Table) -> Result<()> {
@@ -701,37 +735,60 @@ pub(crate) fn write_table<R: Record>(change: &mut Change, table: &Table) -> Resu
     Ok(())
 }
 
-/// A trial, and the participant whose it is.
-type Owned = (String, Option<String>);
-
-pub(crate) fn owner(trial: &AssignmentRecord) -> Owned {
-    (trial.trial_id.clone(), trial.participant_id.clone())
+/// Reads whose trials the assigned ones are, for [`people_in`].
+fn read_people(snapshot: &Snapshot) -> Result<Table> {
+    read_columns::<AssignmentRecord>(snapshot, &["participant_id"])
 }
 
-/// Whose the trials are. This does not mind columns that only newer versions know.
-fn owners(snapshot: &Snapshot) -> Result<Vec<Owned>> {
-    let table = read_columns::<AssignmentRecord>(snapshot, &["participant_id"])?;
-    let owners = texts_in(&table, "trial_id").zip(texts_in(&table, "participant_id"));
-    let owners = owners.map(|(trial, person)| Some((trial?.to_owned(), person.map(str::to_owned))));
-    let owners: Option<Vec<Owned>> = owners.collect();
-    owners.ok_or_else(|| BundleError::unreadable(AssignmentRecord::FILE, "a trial has no name"))
+/// The trial and the participant in each row.
+fn people_in(assignments: &Table) -> impl Iterator<Item = (&str, Option<&str>)> {
+    let people = texts_in(assignments, "participant_id");
+    let trials = texts_in(assignments, "trial_id").zip(people);
+    trials.filter_map(|(trial, participant)| Some((trial?, participant)))
 }
 
-pub(crate) fn withdrawn_trials(
+pub(crate) fn people_of(
+    assignments: &[AssignmentRecord],
+) -> impl Iterator<Item = (&str, Option<&str>)> {
+    let trials = assignments.iter();
+    trials.map(|t| (t.trial_id.as_str(), t.participant_id.as_deref()))
+}
+
+/// The assigned trials that were withdrawn themselves or belong to a withdrawn participant.
+pub(crate) fn withdrawn_trials<'a>(
     ledger: &WithdrawalLedger,
-    trials: impl IntoIterator<Item = Owned>,
+    people: impl Iterator<Item = (&'a str, Option<&'a str>)>,
 ) -> BTreeSet<String> {
-    let gone = trials.into_iter().filter(|(trial, participant)| {
-        let participant = participant.as_deref();
+    let gone = people.filter(|(trial, participant)| {
         ledger.is_withdrawn(trial) || participant.is_some_and(|p| ledger.is_withdrawn(p))
     });
-    gone.map(|(trial, _)| trial).collect()
+    gone.map(|(trial, _)| trial.to_owned()).collect()
+}
+
+/// The same, with the trials that only have rows in other tables.
+fn withdrawn_anywhere(snapshot: &Snapshot, ledger: &WithdrawalLedger) -> Result<BTreeSet<String>> {
+    let mut gone = withdrawn_trials(ledger, people_in(&read_people(snapshot)?));
+    for (_, table) in trials_of_each_table(snapshot) {
+        let table = table?;
+        let trials = trials_in(&table).into_iter();
+        let withdrawn = trials.filter(|id| ledger.is_withdrawn(id));
+        gone.extend(withdrawn.map(str::to_owned));
+    }
+    Ok(gone)
 }
 
 /// Notes in the ledger whose trials these are.
-fn link_to_participants(ledger: &mut WithdrawalLedger, trials: &[Owned]) {
-    for (trial, participant) in trials {
-        let parents: Vec<String> = participant.iter().cloned().collect();
+fn link_to_participants<'a>(
+    ledger: &mut WithdrawalLedger,
+    people: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+) {
+    // A damaged table can name two participants for one trial, and either may withdraw.
+    let mut parents: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for (trial, participant) in people {
+        parents.entry(trial).or_default().extend(participant);
+    }
+    for (trial, parents) in parents {
+        let parents: Vec<String> = parents.into_iter().map(str::to_owned).collect();
         let known = ledger.graph.get(trial);
         // One that was withdrawn stays withdrawn, whoever it is said to be from later.
         if known.is_none_or(|node| !node.revoked && node.parents != parents) {
@@ -740,30 +797,25 @@ fn link_to_participants(ledger: &mut WithdrawalLedger, trials: &[Owned]) {
     }
 }
 
-/// Every withdrawn trial, also one that only has rows in other tables because nobody assigns it any
-/// more.
-fn withdrawn_anywhere(snapshot: &Snapshot, ledger: &WithdrawalLedger) -> Result<BTreeSet<String>> {
-    let mut gone = withdrawn_trials(ledger, owners(snapshot)?);
-    let others = trials_in_any_table(snapshot)?;
-    gone.extend(others.into_iter().filter(|id| ledger.is_withdrawn(id)));
-    Ok(gone)
-}
-
-/// Every trial that a table names, whether or not it is assigned.
-fn trials_in_any_table(snapshot: &Snapshot) -> Result<BTreeSet<String>> {
-    fn add<R: Record>(snapshot: &Snapshot, found: &mut BTreeSet<String>) -> Result<()> {
-        let table = read_columns::<R>(snapshot, &[])?;
-        found.extend(trials_in(&table).into_iter().map(str::to_owned));
-        Ok(())
+/// Reads one table after the other, but only which trials it is about.
+fn trials_of_each_table<'a>(
+    snapshot: &'a Snapshot,
+) -> impl Iterator<Item = (&'static str, Result<Table>)> + 'a {
+    type Read = fn(&Snapshot) -> Result<Table>;
+    fn one<R: Record>() -> (&'static str, Read) {
+        (R::FILE, |snapshot| read_columns::<R>(snapshot, &[]))
     }
-    let mut found = BTreeSet::new();
-    add::<AssignmentRecord>(snapshot, &mut found)?;
-    add::<ObservationRecord>(snapshot, &mut found)?;
-    add::<ContextRecord>(snapshot, &mut found)?;
-    add::<LabelRecord>(snapshot, &mut found)?;
-    add::<TrialSplitRow>(snapshot, &mut found)?;
-    add::<OutcomeRecord>(snapshot, &mut found)?;
-    Ok(found)
+    let tables = [
+        one::<AssignmentRecord>(),
+        one::<ObservationRecord>(),
+        one::<ContextRecord>(),
+        one::<LabelRecord>(),
+        one::<TrialSplitRow>(),
+        one::<OutcomeRecord>(),
+    ];
+    tables
+        .into_iter()
+        .map(|(file, read)| (file, read(snapshot)))
 }
 
 /// What the study still says after a deletion.
@@ -878,7 +930,7 @@ impl Packed {
 
     /// Checks that the rows of the tables fit together.
     pub fn checked(self) -> Result<Tables> {
-        let assigned = trials_in(&self.assignments);
+        let assigned = assigned_trials(&self.assignments)?;
         only_assigned::<ObservationRecord>(&self.observations, &assigned)?;
         one_row_per_trial::<ContextRecord>(&self.context, &assigned)?;
         one_target_per_trial(&self.labels, &assigned)?;
@@ -899,7 +951,7 @@ impl Packed {
 /// identifies the events.
 fn check_trials(snapshot: &Snapshot) -> Result<Table> {
     let assignments = read_columns::<AssignmentRecord>(snapshot, &[])?;
-    let assigned = trials_in(&assignments);
+    let assigned = assigned_trials(&assignments)?;
     one_row_per_trial::<ContextRecord>(&read_columns::<ContextRecord>(snapshot, &[])?, &assigned)?;
     one_target_per_trial(
         &read_columns::<LabelRecord>(snapshot, &["target"])?,
@@ -910,6 +962,21 @@ fn check_trials(snapshot: &Snapshot) -> Result<Table> {
     let events = read_columns::<ObservationRecord>(snapshot, &["stream_id", "seq"])?;
     only_assigned::<ObservationRecord>(&events, &assigned)?;
     Ok(events)
+}
+
+/// The trials that the other tables are compared with, which errors name. So this comes first.
+fn assigned_trials(assignments: &Table) -> Result<HashSet<&str>> {
+    for (row, id) in texts_in(assignments, "trial_id").enumerate() {
+        let id = required("trial_id", Ok(id));
+        id.and_then(|id| validate_identifier("trial_id", id, 64))
+            .map_err(|problem| BundleError::Row {
+                file: AssignmentRecord::FILE,
+                row: row + 1,
+                problem,
+            })?;
+    }
+    one_row::<AssignmentRecord>(assignments)?;
+    Ok(trials_in(assignments))
 }
 
 fn trials_in(table: &Table) -> HashSet<&str> {
@@ -936,6 +1003,10 @@ fn only_assigned<R: Record>(table: &Table, assigned: &HashSet<&str>) -> Result<(
 /// Older versions stored a second row of a trial.
 fn one_row_per_trial<R: Record>(table: &Table, assigned: &HashSet<&str>) -> Result<()> {
     only_assigned::<R>(table, assigned)?;
+    one_row::<R>(table)
+}
+
+fn one_row<R: Record>(table: &Table) -> Result<()> {
     validate_one_row_per_trial(texts_in(table, "trial_id").flatten()).map_err(in_table::<R>)
 }
 

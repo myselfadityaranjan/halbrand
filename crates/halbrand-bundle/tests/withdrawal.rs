@@ -2,22 +2,17 @@
 
 mod common;
 
+use std::fs;
+use std::path::Path;
+
 use common::{
-    assignment, context, empty_study, files, label, names, observation, small_study, split,
+    assignment, context, empty_study, files, full_study, label, lay_out, names, observation,
+    outcome, small_study, split,
 };
 use halbrand_anor::{AssignmentRecord, OutcomeRecord, TerminalStatus};
-use halbrand_bundle::{Bundle, BundleError, Trust};
+use halbrand_bundle::{Bundle, BundleError, Trust, TABLE_FILES};
 use halbrand_westfold::{SplitRole, TrialSplitRow};
 use proptest::prelude::*;
-
-fn outcome(trial: &str) -> OutcomeRecord {
-    OutcomeRecord {
-        trial_id: trial.into(),
-        score: Some(0.5),
-        solved: None,
-        cost_usd: None,
-    }
-}
 
 /// Every trial that the file of a table still names.
 fn trials_on_disk(bundle: &Bundle) -> Vec<(&'static str, Vec<String>)> {
@@ -42,18 +37,6 @@ fn trials_on_disk(bundle: &Bundle) -> Vec<(&'static str, Vec<String>)> {
     ]
 }
 
-/// The small study with splits and outcomes.
-fn full_study(bundle: &Bundle) {
-    small_study(bundle);
-    let outcomes = [outcome("t1"), outcome("t2")];
-    bundle.write_outcomes(&outcomes).unwrap();
-    let splits = [
-        split("t1", "g", SplitRole::Fit),
-        split("t2", "g", SplitRole::Fit),
-    ];
-    bundle.write_splits(&splits, None).unwrap();
-}
-
 #[test]
 fn a_withdrawal_blocks_what_was_made_from_it() {
     let (_folder, bundle) = empty_study();
@@ -65,7 +48,7 @@ fn a_withdrawal_blocks_what_was_made_from_it() {
         .to_string()
         .contains("revoked"));
     assert_eq!(bundle.read_report("r.json").unwrap(), "{}\n");
-    let impact = bundle.revoke("t2", "asked").unwrap();
+    let impact = bundle.revoke("t2", "asked").unwrap().impact;
     assert_eq!(impact.tainted_artifacts, ["report/r.json"]);
     assert!(bundle
         .read_report("r.json")
@@ -74,6 +57,118 @@ fn a_withdrawal_blocks_what_was_made_from_it() {
         .contains("revoked"));
     assert!(bundle.has_report("r.json").unwrap());
     assert!(!bundle.has_report("other.json").unwrap());
+}
+
+/// Otherwise the model of someone who withdrew stays in use for as long as the table is damaged.
+#[test]
+fn a_withdrawal_takes_effect_even_if_a_table_cannot_be_read() {
+    type Lose = fn(&Path);
+    let damage: Lose = |file| fs::write(file, "PAR1").unwrap();
+    let remove: Lose = |file| fs::remove_file(file).unwrap();
+    let (_folder, bundle) = empty_study();
+    full_study(&bundle);
+    let whole = files(bundle.root());
+    for file in TABLE_FILES {
+        for (way, lose) in [("damaged", damage), ("missing", remove)] {
+            for id in ["t1", "person-1"] {
+                let case = format!("{way} {file}, {id}");
+                lay_out(bundle.root(), &whole);
+                lose(&bundle.root().join(file));
+                let before = files(bundle.root());
+                let withdrawn = bundle.revoke(id, "asked");
+                if file == "assignments.parquet" && id == "person-1" {
+                    // Nothing else says whose trials these are.
+                    let expected = "no trial, participant or artifact called 'person-1', but \
+                                    Halbrand could not read assignments.parquet; repair that and \
+                                    withdraw it again";
+                    assert_eq!(withdrawn.unwrap_err().to_string(), expected, "{case}");
+                    assert_eq!(files(bundle.root()), before, "{case}");
+                    continue;
+                }
+                let withdrawn = withdrawn.unwrap();
+                assert_eq!(withdrawn.not_searched, [file], "{case}");
+                let reached = withdrawn.impact.tainted_artifacts;
+                assert!(reached.contains(&"model/m".to_owned()), "{case}");
+                let error = bundle.read_model("m").unwrap_err().to_string();
+                assert!(error.contains("revoked"), "{case}: {error}");
+                // Nobody can take the rows out of a table that cannot be read.
+                let error = bundle.delete_withdrawn().unwrap_err().to_string();
+                assert!(error.starts_with(file), "{case}: {error}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_trial_that_only_a_damaged_table_may_name_is_not_withdrawn() {
+    let (_folder, bundle) = empty_study();
+    full_study(&bundle);
+    for file in ["labels.parquet", "outcomes.parquet"] {
+        fs::write(bundle.root().join(file), "PAR1").unwrap();
+    }
+    assert_eq!(
+        bundle.revoke("t9", "asked").unwrap_err().to_string(),
+        "no trial, participant or artifact called 't9', but Halbrand could not read \
+         labels.parquet, outcomes.parquet; repair that and withdraw it again"
+    );
+    // One that a table names is known, whatever else cannot be read.
+    let mut events = vec![observation("t1", 0), observation("t2", 0)];
+    events.push(observation("t8", 0));
+    bundle.write_observations(&events).unwrap();
+    let withdrawn = bundle.revoke("t8", "asked").unwrap();
+    assert_eq!(
+        withdrawn.not_searched,
+        ["labels.parquet", "outcomes.parquet"]
+    );
+    assert!(bundle.ensure_permitted("t8").is_err());
+}
+
+/// A study in which the ledger knows of `person-1`, but not that `t3` is theirs too.
+fn with_a_trial_that_the_ledger_does_not_know(bundle: &Bundle) -> Vec<AssignmentRecord> {
+    small_study(bundle);
+    bundle.revoke("t2", "asked").unwrap();
+    let trials = vec![
+        assignment("t1", Some("person-1")),
+        assignment("t2", Some("person-2")),
+        assignment("t3", Some("person-1")),
+    ];
+    bundle.write_assignments(&trials).unwrap();
+    bundle.write_model("n", "{}\n", &names(&["t3"])).unwrap();
+    trials
+}
+
+#[test]
+fn a_withdrawal_reaches_the_other_trials_of_the_person_once_the_assignments_are_repaired() {
+    let withdraw = |bundle: &Bundle| {
+        let withdrawn = bundle.revoke("person-1", "asked").unwrap();
+        assert_eq!(withdrawn.not_searched, ["assignments.parquet"]);
+        assert_eq!(withdrawn.impact.tainted_artifacts, ["model/m", "t1"]);
+        assert!(bundle.read_model("n").is_ok());
+    };
+    let (_folder, bundle) = empty_study();
+    let trials = with_a_trial_that_the_ledger_does_not_know(&bundle);
+    let table = bundle.root().join("assignments.parquet");
+    fs::write(&table, "PAR1").unwrap();
+    withdraw(&bundle);
+    bundle.write_assignments(&trials).unwrap();
+    assert!(bundle.read_model("n").is_err());
+    assert_eq!(
+        bundle.withdrawn_trials().unwrap(),
+        names(&["t1", "t2", "t3"])
+    );
+
+    // Someone can also put the old file back.
+    let (_folder, bundle) = empty_study();
+    with_a_trial_that_the_ledger_does_not_know(&bundle);
+    let table = bundle.root().join("assignments.parquet");
+    let whole = fs::read(&table).unwrap();
+    fs::remove_file(&table).unwrap();
+    withdraw(&bundle);
+    fs::write(&table, whole).unwrap();
+    let deleted = bundle.delete_withdrawn().unwrap();
+    assert_eq!(deleted.trials, 3);
+    assert_eq!(deleted.artifacts, ["model/m", "model/n", "report/r.json"]);
+    assert!(!bundle.root().join("model/n.json").exists());
 }
 
 #[test]
@@ -93,7 +188,7 @@ fn a_withdrawal_reaches_what_a_program_registered_itself() {
         (node.kind.as_str(), &node.parents[..]),
         ("chart", &["t1".to_owned()][..])
     );
-    let impact = bundle.revoke("t1", "asked").unwrap();
+    let impact = bundle.revoke("t1", "asked").unwrap().impact;
     assert_eq!(impact.tainted_artifacts, ["model/m", "my/chart.svg"]);
 }
 
@@ -189,7 +284,10 @@ fn a_trial_that_was_never_assigned_can_be_withdrawn() {
         assert!(trials.is_empty(), "{file}: {trials:?}");
     }
     let error = bundle.revoke("nobody", "asked").unwrap_err();
-    assert!(matches!(error, BundleError::NothingToWithdraw(id) if id == "nobody"));
+    assert_eq!(
+        error.to_string(),
+        "no trial, participant or artifact called 'nobody'"
+    );
 }
 
 #[test]
@@ -214,6 +312,38 @@ fn trials_stay_withdrawn_when_a_second_person_withdraws() {
     bundle.delete_withdrawn().unwrap();
     bundle.revoke("person-2", "asked").unwrap();
     assert_eq!(bundle.withdrawn_trials().unwrap(), names(&["t1", "t2"]));
+}
+
+#[test]
+fn a_withdrawn_trial_that_is_given_to_someone_else_stays_withdrawn() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    let withdrawn = || {
+        let contents = bundle.load().unwrap();
+        assert_eq!(contents.withdrawn, bundle.withdrawn_trials().unwrap());
+        contents.withdrawn
+    };
+    let trials = |of_first: &str| {
+        let trials = [
+            assignment("t1", Some(of_first)),
+            assignment("t2", Some("person-2")),
+        ];
+        bundle.write_assignments(&trials).unwrap();
+    };
+    // Rows that say nothing new change nothing else.
+    let before = bundle.ledger().unwrap();
+    trials("person-1");
+    assert_eq!(bundle.ledger().unwrap(), before);
+    assert_eq!(withdrawn(), names(&[]));
+
+    bundle.revoke("person-1", "asked").unwrap();
+    trials("jane");
+    assert_eq!(withdrawn(), names(&["t1"]));
+    // A trial can be withdrawn without its person.
+    bundle.revoke("t2", "asked").unwrap();
+    assert_eq!(withdrawn(), names(&["t1", "t2"]));
+    assert!(bundle.ensure_permitted("jane").is_ok());
+    assert!(bundle.ensure_permitted("person-2").is_ok());
 }
 
 /// Nothing links a deleted trial to its person any more, so it has to stand for itself.
@@ -273,11 +403,11 @@ fn a_withdrawal_goes_by_the_person_that_the_assignments_name_now() {
     ];
     bundle.write_assignments(&trials).unwrap();
     assert!(bundle.read_model("m").is_ok());
-    let impact = bundle.revoke("jane", "asked").unwrap();
+    let impact = bundle.revoke("jane", "asked").unwrap().impact;
     assert_eq!(impact.tainted_artifacts, ["model/m", "t1"]);
     assert!(bundle.read_model("m").is_err());
     let error = bundle.revoke("person-1", "asked").unwrap_err();
-    assert!(matches!(error, BundleError::NothingToWithdraw(_)));
+    assert!(matches!(error, BundleError::NothingToWithdraw { .. }));
 }
 
 /// The reason can hold a name or an address, and so can that of an excluded trial.
