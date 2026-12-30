@@ -121,6 +121,14 @@ test("a failed attempt does not spoil one at the same time, or a later one", () 
   assert.deepEqual(output.map((line) => line.split(" ")[0]).sort(), [VERSION, VERSION, VERSION, "something"]);
 });
 
+test("whoever loads it at the same time or later gets the same engine", () => {
+  const output = fresh(`
+    const engines = await Promise.all([load(file), load(), load(file)]);
+    engines.push(await load(), await load(file));
+    console.log(new Set(engines).size);`);
+  assert.deepEqual(output, ["1"]);
+});
+
 test("without WebAssembly, the error says so", () => {
   const [line] = fresh("delete globalThis.WebAssembly; await say(load());");
   assert.equal(line, "WebAssembly is switched off here, so features cannot be extracted");
