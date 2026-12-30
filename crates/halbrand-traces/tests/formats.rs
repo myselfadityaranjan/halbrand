@@ -615,6 +615,20 @@ fn openhands_arguments_that_cannot_be_read_count_as_none() {
     assert_eq!(steps(&actions_in(&trace).unwrap()), [(1, "other")]);
 }
 
+/// Python writes such values without a complaint.
+#[test]
+fn huge_numbers_and_deep_values_do_not_hide_what_the_agent_did() {
+    let digits = "7".repeat(400);
+    let deep = "[".repeat(5000) + &"]".repeat(5000);
+    for value in ["1e999", "-1e999", "NaN", &digits, &deep] {
+        let arguments = format!(r#"{{"timeout": {value}, "command": "pytest"}}"#);
+        let call = json!({"function": {"name": "execute_bash", "arguments": arguments}});
+        let messages = json!([{"role": "assistant", "note": "VALUE", "tool_calls": [call]}]);
+        let actions = only(&messages.to_string().replace("\"VALUE\"", value)).actions;
+        assert_eq!(steps(&actions.unwrap()), [(1, "test")], "{value:.9}");
+    }
+}
+
 #[test]
 fn openhands_traces_without_commands_are_refused() {
     // Some published runs replaced every action with this placeholder.
