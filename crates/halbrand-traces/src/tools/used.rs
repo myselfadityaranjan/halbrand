@@ -51,38 +51,55 @@ impl ToolUse {
 pub(crate) fn tools_used<'a>(
     runs: impl IntoIterator<Item = (&'a str, &'a Actions)>,
 ) -> Vec<ToolUse> {
-    let mut used: BTreeMap<(&str, &str), ToolUse> = BTreeMap::new();
+    let mut used: BTreeMap<(&str, &str), (ToolUse, usize)> = BTreeMap::new();
     for (harness, actions) in runs {
         for (tool, calls) in &actions.calls {
-            let tool = used.entry((harness, tool)).or_insert_with(|| ToolUse {
-                harness: harness.to_owned(),
-                tool: tool.clone(),
-                calls: 0,
-                runs: 0,
-                known: calls.known.clone(),
-                incomplete: 0,
-                problem: None,
-                arguments: BTreeSet::new(),
+            let (tool, typed) = used.entry((harness, tool)).or_insert_with(|| {
+                let tool = ToolUse {
+                    harness: harness.to_owned(),
+                    tool: tool.clone(),
+                    calls: 0,
+                    runs: 0,
+                    known: calls.known.clone(),
+                    incomplete: 0,
+                    problem: None,
+                    arguments: BTreeSet::new(),
+                };
+                (tool, 0)
             });
             tool.known = std::mem::take(&mut tool.known).and(calls.known.clone());
             tool.calls += calls.count;
             tool.runs += 1;
             tool.incomplete += calls.incomplete;
             tool.arguments.extend(calls.arguments.iter().cloned());
+            *typed += calls.typed;
         }
     }
-    let tools = used.into_values().map(|mut tool| {
-        // One incomplete call is a slip of the agent, but if all are, the rule is wrong.
-        if tool.incomplete == tool.calls {
-            let rule = match &tool.known {
-                Known::BuiltIn(rule) | Known::FromUser(rule) => rule.as_str(),
-                Known::Nowhere | Known::FromTrace => "",
-            };
-            tool.problem = Some(format!("no call has what the rule {rule} asks for"));
-        }
+    let tools = used.into_values().map(|(mut tool, typed)| {
+        tool.problem = problem(&tool, tool.calls - typed);
         tool
     });
     tools.collect()
+}
+
+/// Why the rule for a tool does not fit the `calls` that it looked at. A few incomplete calls are
+/// slips of the agent. If most are, the harness names its arguments in another way.
+fn problem(tool: &ToolUse, calls: usize) -> Option<String> {
+    let incomplete = tool.incomplete;
+    let (rule, fits) = match &tool.known {
+        Known::BuiltIn(rule) => (rule, incomplete <= calls / 2),
+        // Whoever wrote the rule was told how many calls lack the argument.
+        Known::FromUser(rule) => (rule, incomplete == 0 || incomplete < calls),
+        Known::Nowhere | Known::FromTrace => return None,
+    };
+    if fits {
+        return None;
+    }
+    Some(if incomplete == tool.calls {
+        format!("no call has what the rule {rule} asks for")
+    } else {
+        format!("{incomplete} of them lack what the rule {rule} asks for")
+    })
 }
 
 /// Tools, printed as a file for `halbrand import --tools`.

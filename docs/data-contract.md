@@ -451,7 +451,7 @@ shell = { shell = "command" }
 - If your harness has the same tools as another one, write `my-harness = "claude-code"` above the first section.
 - A section needs the name that the report or `--list-tools` shows for the harness. The import warns about a section whose name fits no harness in the traces.
 - The report of the import lists the rules that came from your file, and `imported_with` in the study's manifest keeps them.
-- If no call has the argument that a rule looks at, the import asks about the tool. If only some lack it, these count as `other`, and the report says how many.
+- If most calls of a tool lack the argument that a rule of Halbrand looks at, the import asks about the tool. If fewer lack it, these count as `other`, and the report says how many. A rule in your own file holds as long as one call fits it.
 
 The import warns if more than 10% of an agent's steps count as `other`, because then little is known about what it did.
 

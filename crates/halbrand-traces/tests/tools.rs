@@ -279,15 +279,13 @@ fn a_rule_that_fits_no_call_is_a_mistake() {
     let line = "exec_command = \"?\"  # 2 calls in 1 run; no call has what the rule { shell = \
                 \"cmd\" } asks for, with command";
     assert!(asked.to_string().contains(line), "{asked}");
-    // One such call among others is a slip of the agent.
-    let text = log(
-        "codex",
-        &[&calls[..], &[("exec_command", json!({"cmd": "ls"}))]].concat(),
-    );
+    // Up to half of the calls can be slips of the agent.
+    let right = ("exec_command", json!({"cmd": "ls"}));
+    let text = log("codex", &[&calls[..], &[right.clone(), right]].concat());
     let traces = read_traces(&text, &ToolMap::default(), None).unwrap();
     let actions = traces[0].actions.as_ref().unwrap();
     assert_eq!(UnknownTools::in_trace(&traces[0].origin, actions), None);
-    assert_eq!(shared(actions), ["other", "other", "read"]);
+    assert_eq!(shared(actions), ["other", "other", "read", "read"]);
     // If it is the only call, nothing says that the rule is right.
     let text = log("codex", &calls[..1]);
     let trace = read_traces(&text, &ToolMap::default(), None)
@@ -314,7 +312,46 @@ fn a_rule_that_looks_at_a_missing_argument_is_a_mistake_too() {
     assert!(text.contains("file_editor = \"?\"  # 2 calls in 1 run; no call has what the rule { "));
     assert!(text.contains(" asks for, with cmd, command\n"), "{text}");
     assert!(!text.contains("rm /x"), "{text}");
-    assert_eq!(asked(&[renamed, broken, json!({"command": "view"})]), None);
+    let known = json!({"command": "view"});
+    assert_eq!(asked(&[renamed, broken, known.clone(), known]), None);
+}
+
+/// Whether a trace of `OpenHands` with calls of its shell is asked about, and what the text says.
+fn asked_about_shell(calls: &[(usize, Value)], tools: &str) -> Option<String> {
+    let calls = calls.iter().flat_map(|(count, arguments)| {
+        std::iter::repeat_n(("execute_bash", arguments.clone()), *count)
+    });
+    let text = log("openhands", &Vec::from_iter(calls));
+    let traces = read_traces(&text, &tools.parse().unwrap(), None).unwrap();
+    let actions = traces[0].actions.as_ref().unwrap();
+    UnknownTools::in_trace(&traces[0].origin, actions).map(|asked| asked.to_string())
+}
+
+#[test]
+fn a_rule_that_most_calls_do_not_fit_is_asked_about() {
+    let (right, renamed) = (json!({"command": "ls"}), json!({"cmd": "ls"}));
+    let typed = json!({"command": "y", "is_input": "true"});
+    let asked = asked_about_shell(&[(4, right.clone()), (5, renamed.clone())], "").unwrap();
+    let line = "execute_bash = \"?\"  # 9 calls in 1 run; 5 of them lack what the rule ";
+    assert!(asked.contains(line), "{asked}");
+    assert!(asked.contains(" asks for, with cmd\n"), "{asked}");
+    let even = [(5, right.clone()), (5, renamed.clone())];
+    assert_eq!(asked_about_shell(&even, ""), None);
+
+    // Text for a program that already runs says nothing about the rule.
+    let hidden = [(5, renamed.clone()), (90, typed.clone())];
+    let asked = asked_about_shell(&hidden, "").unwrap();
+    let line = "execute_bash = \"?\"  # 95 calls in 1 run; 5 of them lack what the rule ";
+    assert!(asked.contains(line), "{asked}");
+    assert_eq!(asked_about_shell(&[(3, typed)], ""), None);
+
+    // The user can say that the rule is right, unless not one call fits it.
+    let own = "[openhands]\nexecute_bash = { shell = \"command\" }";
+    assert_eq!(
+        asked_about_shell(&[(1, right), (9, renamed.clone())], own),
+        None
+    );
+    assert!(asked_about_shell(&[(9, renamed)], own).is_some());
 }
 
 #[test]

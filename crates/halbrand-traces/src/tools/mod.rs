@@ -50,6 +50,8 @@ pub(crate) enum Meaning {
     Shell(Script),
     /// The call lacks the argument that says what the tool should do.
     Missing,
+    /// The call typed text into a program that already ran.
+    Typed,
     Ignore,
     Finish,
     Unknown,
@@ -271,7 +273,7 @@ impl Rule {
             } => {
                 let typed = typed.as_ref().and_then(|name| arguments.get(name));
                 if typed.is_some_and(is_true) {
-                    return Meaning::Does(Action::Other);
+                    return Meaning::Typed;
                 }
                 match names.iter().find_map(|name| arguments.get(name)) {
                     Some(Value::String(script)) => Meaning::Shell(read_script(script)),
