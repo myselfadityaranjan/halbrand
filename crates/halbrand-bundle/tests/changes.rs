@@ -914,7 +914,8 @@ fn withdrawn_trials_can_be_deleted_from_a_study_with_columns_of_a_newer_version(
     };
     let tables = ["observations", "context", "labels", "outcomes"].map(|t| format!("{t}.parquet"));
     let before = tables.each_ref().map(|table| rows(folder.path(), table));
-    let assigned = rows(folder.path(), "assignments.parquet");
+    let [assigned, splits] =
+        ["assignments", "splits"].map(|t| rows(folder.path(), &format!("{t}.parquet")));
     assert!(assigned[2].contains("later_text: \"said by person-1\", later_small: -1"));
 
     bundle.revoke("person-1", "asked").unwrap();
@@ -941,6 +942,12 @@ fn withdrawn_trials_can_be_deleted_from_a_study_with_columns_of_a_newer_version(
         of(&["t1", "t3"], &left),
         [redacted("t1", "b0"), redacted("t3", "b1")]
     );
+    let left = rows(folder.path(), "splits.parquet");
+    let emptied = splits
+        .iter()
+        .map(|row| row.replace("\"said by person-1\"", "null"));
+    assert_eq!(left, emptied.collect::<Vec<_>>());
+    assert_ne!(left, splits);
     for (name, bytes) in files(folder.path()) {
         let mentions = bytes.windows(8).any(|w| w == b"person-1");
         assert_eq!(mentions, name == "withdrawal_ledger.json", "{name}");
