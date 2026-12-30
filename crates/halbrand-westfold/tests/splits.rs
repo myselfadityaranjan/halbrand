@@ -318,6 +318,50 @@ fn outsiders_labelled_after_the_plan_are_placed_then() {
     assert_eq!(second.splits.added_trials, 0);
 }
 
+/// One or two outsider agents serve twice, but their first runs may show only one of these roles,
+/// or none.
+#[test]
+fn agents_from_older_splits_get_all_their_roles_back() {
+    for agents in [&["O1"][..], &["O1", "O2"], &["O1", "O2", "O3", "O4"]] {
+        for seed in 0..20 {
+            for first in 0..12 {
+                let mut tables = with_outsiders(12, agents, seed);
+                let other_task = format!("t{first:02}/O");
+                let id = |t: &str| t.contains("/O") && !t.starts_with(&other_task);
+                let later: Vec<_> = tables.trials.extract_if(.., |t| id(&t.trial_id)).collect();
+                plan_and_store(&mut tables).unwrap();
+                let mut old = tables.clone();
+                old.splits_made_with.as_mut().unwrap().outsider_agents = None;
+                for study in [&mut tables, &mut old] {
+                    study.trials.extend(later.clone());
+                    plan_and_store(study).unwrap();
+                }
+                assert_eq!(old.splits, tables.splits);
+                assert_eq!(agent_roles(&old), agent_roles(&tables));
+            }
+        }
+    }
+}
+
+/// Without the withdrawn agent, the others would get other roles.
+#[test]
+fn an_agent_from_older_splits_never_gets_a_role_that_its_runs_contradict() {
+    for seed in 0..20 {
+        let mut tables = with_outsiders(12, &["O1", "O2", "O3", "O4"], seed);
+        plan_and_store(&mut tables).unwrap();
+        let before = agent_roles(&tables);
+        let gone = tables.trials.iter().filter(|t| t.trial_id.contains("/O1"));
+        tables.withdrawn = gone.map(|t| t.trial_id.clone()).collect();
+        tables.splits_made_with.as_mut().unwrap().outsider_agents = None;
+        add(&mut tables, "t12", "O2", "X");
+        plan_and_store(&mut tables).unwrap();
+        let after = agent_roles(&tables);
+        for agent in ["O2", "O3", "O4"] {
+            assert_eq!(after[agent], before[agent], "seed {seed}");
+        }
+    }
+}
+
 #[test]
 fn an_agent_that_comes_later_serves_in_one_part_only() {
     let mut tables = with_outsiders(12, &["O1", "O2", "O3"], 111);

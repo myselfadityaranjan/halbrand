@@ -130,13 +130,12 @@ impl StudySplits {
     }
 
     fn agent_roles(&self, trials: &[Trial]) -> AgentRoles {
-        let stored = self
-            .made_with
-            .as_ref()
-            .and_then(|m| m.outsider_agents.as_ref());
-        stored.cloned().unwrap_or_else(|| {
+        let Some(made_with) = &self.made_with else {
+            return AgentRoles::new();
+        };
+        made_with.outsider_agents.clone().unwrap_or_else(|| {
             let agents = trials.iter().filter_map(|t| Some((t.id, t.agent?)));
-            roles_in_use(&self.rows, &agents.collect())
+            roles_in_use(&self.rows, &agents.collect(), made_with.seed)
         })
     }
 
