@@ -119,13 +119,12 @@ pub fn diff(
     let results = old.results.values().chain(new.results.values());
     let (kind, unused_results) = usual_kind(results.copied());
     warnings.extend(unused_results);
-    let [old, new] = [old, new].map(|side| side.judged_by(kind).measure());
     let versions = Versions {
         margin: options.margin,
         scores: options.scores,
         partial: options.partial,
         with_harness: options.with_harness,
-        ..Versions::of(old?, new?)?
+        ..Versions::measure(old.judged_by(kind), new.judged_by(kind))?
     };
     let stop = &options.import.stop;
     stop.check()?;

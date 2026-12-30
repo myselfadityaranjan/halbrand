@@ -10,7 +10,8 @@ use halbrand_check::diff::{
     compare, compare_watched, Answer, BehaviourVerdict, Comparison, HarnessRuns, Outcome, Report,
     Unfair, Verdict, Versions,
 };
-use halbrand_check::{CheckError, Effort, Measure, Run, Study, Watch};
+use halbrand_check::{CheckError, Effort, Measure, Run, Study, Trials, Watch};
+use halbrand_gil::ExtractOptions;
 use made_up::versions::*;
 use made_up::*;
 use proptest::prelude::*;
@@ -1265,6 +1266,31 @@ fn two_studies_must_have_been_measured_in_the_same_way() {
     assert_eq!((same.seed, same.margin, same.measures.len()), (3, 0.05, 1));
     let error = Versions::of(study(10), study(20)).unwrap_err();
     assert!(matches!(error, CheckError::Settings(_)));
+}
+
+/// The columns of a view stand for the actions of the vocabulary, in its order.
+#[test]
+fn two_studies_must_have_the_same_vocabulary() {
+    let trials = |vocabulary: [&str; 2]| Trials {
+        agents: vec!["v1".into()],
+        views: vec!["counts".into()],
+        cutoffs: vec![10],
+        unit: "steps".into(),
+        extract: ExtractOptions {
+            vocabulary: vocabulary.map(String::from).to_vec(),
+            ..ExtractOptions::default()
+        },
+        trials: Vec::new(),
+        tasks_held_back: 0,
+        tasks_in_groups: None,
+        seed: 3,
+    };
+    let error = Versions::measure(trials(["read", "edit"]), trials(["edit", "read"])).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the two studies measure runs differently; give both the same [extract] settings in \
+         study.toml"
+    );
 }
 
 #[test]

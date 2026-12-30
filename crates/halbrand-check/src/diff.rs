@@ -47,6 +47,7 @@ pub use results::{ChangedTask, Outcome, Range, Results, Unknown, Verdict};
 
 use crate::check::{Effort, Study};
 use crate::runs::{shown, CheckError, Measure, Run, Shape};
+use crate::trials::Trials;
 use crate::watch::{unwatched, Watch, Work};
 use tasks::Tasks;
 
@@ -93,6 +94,19 @@ impl Default for Versions {
 }
 
 impl Versions {
+    /// The runs of two studies, which are measured in the same way.
+    pub fn measure(old: Trials, new: Trials) -> Result<Self, CheckError> {
+        // Otherwise, the same number could stand for different actions.
+        if old.extract != new.extract {
+            return Err(CheckError::Settings(
+                "the two studies measure runs differently; give both the same [extract] settings \
+                 in study.toml"
+                    .into(),
+            ));
+        }
+        Self::of(old.measure()?, new.measure()?)
+    }
+
     /// The runs of two studies that were measured in the same way.
     pub fn of(old: Study, new: Study) -> Result<Self, CheckError> {
         if (&old.measures, &old.unit) != (&new.measures, &new.unit) {
