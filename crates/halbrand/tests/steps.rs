@@ -749,7 +749,8 @@ fn a_check_names_the_versions_of_each_harness() {
     study.bundle().write_context(&contexts).unwrap();
     let versions = study.check().unwrap().found.versions;
     let of = |version: Option<&str>| {
-        let agents = ["A", "B"].map(|agent| (agent.to_owned(), vec![version.map(str::to_owned)]));
+        let versions = BTreeSet::from([version.map(str::to_owned)]);
+        let agents = ["A", "B"].map(|agent| (agent.to_owned(), versions.clone()));
         BTreeMap::from(agents)
     };
     let expected = [

@@ -4,7 +4,7 @@ $ halbrand check small.jsonl --json
   "command": "check",
   "comparisons": [
     {
-      "advice": "Collect more tasks.",
+      "advice": "Collect more independent tasks.",
       "agents": [
         "alpha",
         "beta"
@@ -598,6 +598,7 @@ $ halbrand check small.jsonl --json
     "unreadable": [],
     "warnings": []
   },
+  "not_compared": [],
   "scope": "all_tasks",
   "scores": [
     {
@@ -708,7 +709,7 @@ $ halbrand check small.hb --json
   "command": "check",
   "comparisons": [
     {
-      "advice": "Collect more tasks.",
+      "advice": "Collect more independent tasks.",
       "agents": [
         "alpha",
         "beta"
@@ -1150,6 +1151,7 @@ $ halbrand check small.hb --json
       ]
     }
   ],
+  "not_compared": [],
   "scope": "all_tasks",
   "scores": [
     {

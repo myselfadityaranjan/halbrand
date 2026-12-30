@@ -4,7 +4,8 @@ Could the harness explain the differences between these agents?
 CAN'T TELL. Too few independent tasks were run by both agents in both harnesses.
   Agents                         Harness                   Tasks
   al\u{202e}pha vs be\u{200b}ta  edi\u{2066}tor, terminal      8
-  -> Run both agents on more of the same tasks in both harnesses.
+  -> Run both agents on more tasks in both harnesses. A check takes at least 10, and a NO at
+     least 30.
 
 - No version is recorded for edi\u{2066}tor and terminal.
 

@@ -8,8 +8,9 @@
 //! Asks for verdicts on made-up agents whose differences are known. Some of their tasks are
 //! related: in each group, the agents have habits that no other group shows. `named` says that the
 //! study names these groups. In others, one harness is updated during the study, and the difference
-//! between the agents stays, is lost or turns around in the new version. If a study is given as trials, also asks about random samples of its
-//! tasks:
+//! between the agents stays, is lost or turns around in the new version.
+//!
+//! If a study is given as trials, it also asks about random samples of its tasks:
 //!
 //! - `real`: the runs as they are.
 //! - `harness shuffled`: for each task, a coin decides whether the two harnesses swap names for

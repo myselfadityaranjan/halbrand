@@ -682,21 +682,26 @@ impl Report {
         Some(advice)
     }
 
+    /// Whether the study says of some tasks that they are related. A group can also be one task.
+    fn has_related_tasks(&self) -> bool {
+        self.tasks_in_groups.is_some_and(|tasks| tasks > self.tasks)
+    }
+
     /// What a task counts as in this report.
     fn counted_as(&self, how_many: usize) -> &'static str {
-        match (self.tasks_in_groups, how_many) {
-            (None, 1) => "task",
-            (None, _) => "tasks",
-            (Some(_), 1) => "group of related tasks",
-            (Some(_), _) => "groups of related tasks",
+        match (self.has_related_tasks(), how_many) {
+            (false, 1) => "task",
+            (false, _) => "tasks",
+            (true, 1) => "group of related tasks",
+            (true, _) => "groups of related tasks",
         }
     }
 
     /// The same, above a column.
     fn column_of_tasks(&self) -> &'static str {
-        match self.tasks_in_groups {
-            Some(_) => "Groups",
-            None => "Tasks",
+        match self.has_related_tasks() {
+            true => "Groups",
+            false => "Tasks",
         }
     }
 
@@ -888,13 +893,13 @@ impl Report {
             };
             notes.push(note.to_owned());
         }
-        if let Some(tasks) = self.tasks_in_groups {
+        if let Some(tasks) = self.tasks_in_groups.filter(|_| self.has_related_tasks()) {
             notes.push(format!(
                 "The {tasks} tasks belong to {} {}. Each group counts once.",
                 self.tasks,
                 self.counted_as(self.tasks)
             ));
-        } else if has_rates || !self.scores.is_empty() {
+        } else if self.tasks_in_groups.is_none() && (has_rates || !self.scores.is_empty()) {
             notes.push(
                 "If some tasks are related, such as tasks from one repository, the answers are too \
                  sure. Name their groups then, with `{group}` in the layout of an import or with \
@@ -1610,6 +1615,18 @@ YES. The gap between the scores of these agents changes with the harness.
             "{text}"
         );
         assert!(text.contains("\n- The 500 tasks belong to 1 group of related tasks."));
+    }
+
+    #[test]
+    fn a_study_can_say_that_no_task_is_related_to_another() {
+        let clear = [(0.9, 0.05), (0.8, 0.05)];
+        let text = Report {
+            tasks_in_groups: Some(100),
+            ..report(vec![judged(vec![at(clear, (0.0, 0.2), false)], |_| ())])
+        }
+        .to_string();
+        assert!(text.contains("  Agents  Harness  Tasks "), "{text}");
+        assert!(!text.contains("related"), "{text}");
     }
 
     /// The advice on two agents that could use `tasks` of the 100 that were seen.
