@@ -1,0 +1,10 @@
+{
+ "kind": "MessageEvent",
+ "id": "00000001-aaaa-bbbb-cccc-dddddddddddd",
+ "timestamp": "2026-01-01T00:00:01.500000",
+ "source": "user",
+ "llm_message": {
+  "role": "user",
+  "content": []
+ }
+}

@@ -6,15 +6,23 @@ use std::path::Path;
 
 use halbrand_anor::parse_study_toml;
 use halbrand_traces::{
-    plan_study, read_folder, Failure, Found, Import, ImportError, Layout, CUTOFFS,
+    plan_study, read_folder, Failure, Found, Import, ImportError, Known, Layout, ToolMap, CUTOFFS,
 };
 use proptest::prelude::*;
 use serde_json::json;
 use tempfile::TempDir;
 
-/// A mini-swe-agent trace of one `ls`.
+/// A mini-swe-agent trace of some commands.
+fn trace_of(commands: &[&str]) -> String {
+    let replies = commands
+        .iter()
+        .map(|command| json!({"role": "assistant", "content": format!("```bash\n{command}\n```")}));
+    let replies: Vec<_> = replies.collect();
+    json!({"info": {"exit_status": "LimitsExceeded"}, "messages": replies}).to_string()
+}
+
 fn trace() -> String {
-    json!({"messages": [{"role": "assistant", "content": "```bash\nls\n```"}]}).to_string()
+    trace_of(&["ls"])
 }
 
 fn write(root: &Path, name: &str, content: impl AsRef<[u8]>) {
@@ -41,11 +49,11 @@ fn folder() -> TempDir {
 }
 
 fn read(root: &TempDir) -> Result<Found, ImportError> {
-    read_folder(root.path(), &Layout::default())
+    read_folder(root.path(), &Layout::default(), &ToolMap::default())
 }
 
 fn plan(root: &TempDir, layout: &str) -> Result<Import, ImportError> {
-    let found = read_folder(root.path(), &layout.parse()?)?;
+    let found = read_folder(root.path(), &layout.parse()?, &ToolMap::default())?;
     plan_study(&found, &BTreeSet::new(), &CUTOFFS)
 }
 
@@ -175,6 +183,46 @@ fn one_name_can_be_spelled_with_different_characters() {
     let import = plan_default(&root);
     let agents: BTreeSet<_> = import.trials.iter().map(|t| t.agent.as_str()).collect();
     assert_eq!(agents, BTreeSet::from(["b\u{e9}t", "x"]));
+
+    // Two spellings of one task are two runs of it.
+    let spellings = ["\u{e9}", "e\u{301}"];
+    let root = TempDir::new().unwrap();
+    let lines = spellings.map(|task| {
+        json!({"harness": "h", "agent": "a", "task": task, "action": "read"}).to_string()
+    });
+    write(root.path(), "runs.jsonl", lines.join("\n"));
+    let refused = problem(plan(&root, "{harness}/{agent}/{task}.json"));
+    let expected = "there are two runs of \u{e9} by a in h";
+    assert!(refused.starts_with(expected), "{refused}");
+
+    let root = TempDir::new().unwrap();
+    for (n, task) in spellings.iter().enumerate() {
+        let name = n.to_string();
+        harbor_trial(root.path(), &name, "a", json!({"task_name": task}));
+        let log = include_str!("fixtures/atif_v1.json");
+        write(root.path(), &format!("job/{n}/agent/trajectory.json"), log);
+    }
+    let found = read_folder(root.path(), &Layout::Harbor, &ToolMap::default()).unwrap();
+    let second = Some("2".to_owned());
+    assert_eq!(
+        repeats(&found, "\u{e9}"),
+        [("a".to_owned(), None), ("a".to_owned(), second)]
+    );
+
+    // The path, the file and the user's rules can each spell a name in another way.
+    let root = TempDir::new().unwrap();
+    write(
+        root.path(),
+        "h/a/e\u{301}.json",
+        named("\u{e9}", "example/a"),
+    );
+    let look = chat("look_at", &json!({}));
+    write(root.path(), "e\u{301}/a/t1.json", look);
+    let tools = "[\"\u{e9}\"]\nlook_at = \"read\"".parse().unwrap();
+    let found = read_folder(root.path(), &Layout::default(), &tools).unwrap();
+    let names: Vec<_> = found.runs.iter().map(|r| (&*r.harness, &*r.task)).collect();
+    assert_eq!(names, [("\u{e9}", "t1"), ("h", "\u{e9}")]);
+    assert!(found.tools().0.iter().all(|tool| !tool.is_unknown()));
 }
 
 #[test]
@@ -209,7 +257,8 @@ fn a_layout_without_repeats_refuses_a_second_run() {
 #[test]
 fn nothing_usable_says_what_was_found_instead() {
     let root = TempDir::new().unwrap();
-    let nowhere = read_folder(&root.path().join("nowhere"), &Layout::default());
+    let nowhere = root.path().join("nowhere");
+    let nowhere = read_folder(&nowhere, &Layout::default(), &ToolMap::default());
     assert!(matches!(nowhere, Err(ImportError::NoFolder { .. })));
     assert!(matches!(read(&root), Err(ImportError::NoFiles { .. })));
     write(root.path(), "deep/er/h1/a/t1.json", trace());
@@ -248,7 +297,7 @@ fn harnesses_that_share_no_task_are_pointed_out() {
 #[test]
 fn versions_come_from_the_trace_or_the_path() {
     let root = folder();
-    let newer = trace().replacen('{', r#"{"info": {"mini_version": "1.7.0"}, "#, 1);
+    let newer = trace().replacen("exit_status", r#"mini_version": "1.7.0", "exit_status"#, 1);
     write(root.path(), "h1/a/t1.json", &newer);
     write(root.path(), "h1/a/t2.json", &newer);
     let report = plan_default(&root).report;
@@ -257,6 +306,13 @@ fn versions_come_from_the_trace_or_the_path() {
         panic!("one warning")
     };
     assert!(warning.contains("1.7.0 (a); not recorded (b)"), "{warning}");
+    // A run that left nothing says no version either, and that is no reason to warn.
+    for task in ["t1", "t2"] {
+        write(root.path(), &format!("h1/b/{task}.json"), &newer);
+    }
+    write(root.path(), "h1/b/t2.json", "broken");
+    let warnings = plan_default(&root).report.warnings.join("\n");
+    assert!(!warnings.contains("same version"), "{warnings}");
     // The path knows better, because someone wrote it there on purpose.
     let root = TempDir::new().unwrap();
     for agent in ["a", "b"] {
@@ -303,6 +359,724 @@ fn names_cannot_change_what_the_terminal_shows() {
     );
 }
 
+/// Any character in the name of a tool can be written back into the file of the user.
+#[test]
+fn a_tool_whose_name_has_a_line_break_can_be_explained() {
+    let root = folder();
+    for agent in ["a", "b"] {
+        let text = chat("read\nfile", &json!({}));
+        write(root.path(), &format!("mine/{agent}/t1.json"), text);
+    }
+    let list = read(&root).unwrap().tools().to_string();
+    let line = r#""read\u000Afile" = "?"  # 2 calls in 2 runs"#;
+    assert!(list.ends_with(line), "{list}");
+    let tools = list.replace("\"?\"", "\"read\"").parse().unwrap();
+    let found = read_folder(root.path(), &Layout::default(), &tools).unwrap();
+    assert!(plan_study(&found, &BTreeSet::new(), &CUTOFFS).is_ok());
+}
+
+fn chat(tool: &str, arguments: &serde_json::Value) -> String {
+    let call = json!({"function": {"name": tool, "arguments": arguments.to_string()}});
+    json!([{"role": "assistant", "tool_calls": [call]}]).to_string()
+}
+
+#[test]
+fn an_unknown_tool_stops_the_import_and_is_asked_for() {
+    let root = folder();
+    for agent in ["a", "b"] {
+        let text = chat("look_at", &json!({"where": "/secret"}));
+        write(root.path(), &format!("mine/{agent}/t1.json"), text);
+    }
+    let asked = problem(plan(&root, "{harness}/{agent}/{task}.json"));
+    let lines = "[mine]\nlook_at = \"?\"  # 2 calls in 2 runs, with where\n";
+    assert!(asked.contains(lines), "{asked}");
+    // The list has the known tools too.
+    let list = read(&root).unwrap().tools().to_string();
+    let known = "[h1]\nbash = { shell = \"command\" }  # 4 calls in 4 runs\n\n[h2]\n";
+    assert!(list.starts_with(known), "{list}");
+    assert!(list.ends_with(lines.trim_end()), "{list}");
+
+    let tools: ToolMap = list.replace("\"?\"", "\"read\"").parse().unwrap();
+    let found = read_folder(root.path(), &Layout::default(), &tools).unwrap();
+    let import = plan_study(&found, &BTreeSet::new(), &CUTOFFS).unwrap();
+    let text = import.report.to_string();
+    assert!(
+        text.contains("Your own rules say what these tools do"),
+        "{text}"
+    );
+    assert!(text.contains("mine: look_at = \"read\""), "{text}");
+    let tool = import.report.tools.iter().find(|t| t.tool == "look_at");
+    let tool = tool.unwrap();
+    assert_eq!((tool.calls, tool.runs), (2, 2));
+    assert_eq!(tool.known, Known::FromUser("\"read\"".into()));
+}
+
+#[test]
+fn calls_that_do_not_say_what_they_do_are_pointed_out() {
+    let root = folder();
+    let calls = |arguments: &[&str]| {
+        let calls = arguments.iter().map(|name| {
+            let arguments = json!({*name: "ls"}).to_string();
+            json!({"function": {"name": "execute_bash", "arguments": arguments}})
+        });
+        let calls: Vec<_> = calls.collect();
+        json!([{"role": "assistant", "tool_calls": calls}]).to_string()
+    };
+    write(root.path(), "s/a/t1.json", calls(&["command"; 11]));
+    let report = plan_default(&root).report;
+    assert_eq!(report.notes, [""; 0]);
+    write(
+        root.path(),
+        "s/a/t2.json",
+        calls(&["command", "cmd", "command", "cmd"]),
+    );
+    let import = plan_default(&root);
+    assert_eq!(
+        import.report.notes,
+        ["Some calls lack the argument that says what they do, so they count as 'other': 2 of 15 \
+          calls of execute_bash in s, with cmd."]
+    );
+    let tool = import.report.tools.iter().find(|t| t.harness == "s");
+    assert_eq!(tool.unwrap().incomplete, 2);
+    let list = read(&root).unwrap().tools().to_string();
+    let end = "  # 15 calls in 2 runs; 2 without what it asks for, with cmd";
+    assert!(list.ends_with(end), "{list}");
+}
+
+#[test]
+fn the_report_says_how_much_could_not_be_told() {
+    let root = folder();
+    write(
+        root.path(),
+        "h1/a/t1.json",
+        trace_of(&["frob x", "ls", "ls", "ls"]),
+    );
+    let report = plan_default(&root).report;
+    let [first, ..] = &report.runs[..] else {
+        panic!("no runs")
+    };
+    assert_eq!((first.steps, first.other_steps), (5, 1));
+    assert_eq!((first.commands, first.unclear_commands), (5, 1));
+    assert_eq!(first.unknown_programs, [("frob".to_owned(), 1)].into());
+    let text = report.to_string();
+    for expected in [
+        "\n\n1 of 11 shell commands (9.1%) start a program that Halbrand does not know, such as \
+         frob. That program does not count.",
+        "\n\nWarning: 20.0% of the steps of a in h1 count as 'other'",
+        "\n\nWarning: 20.0% of the shell commands of a in h1 start a program that Halbrand does \
+         not know, such as frob.",
+    ] {
+        assert!(text.contains(expected), "{text}");
+    }
+    // One of eight is more than a tenth, and one of ten is not.
+    for (known, warnings) in [(6, 2), (8, 0)] {
+        let texts: Vec<&str> = std::iter::repeat_n("ls", known).chain(["frob x"]).collect();
+        write(root.path(), "h1/a/t1.json", trace_of(&texts));
+        assert_eq!(plan_default(&root).report.warnings.len(), warnings);
+    }
+}
+
+#[test]
+fn the_first_runs_of_a_task_form_one_block_and_the_second_ones_another() {
+    let root = TempDir::new().unwrap();
+    for (agent, repeats) in [
+        ("a", &["r1", "r2", "r3"][..]),
+        ("b", &["r2"]),
+        ("c", &["r1", "r2"]),
+    ] {
+        for repeat in repeats {
+            write(root.path(), &format!("h/{agent}/{repeat}/t1.json"), trace());
+        }
+    }
+    write(root.path(), "h/a/r1/t2.json", trace());
+    let import = plan(&root, "{harness}/{agent}/{run}/{task}.json").unwrap();
+    let blocks: Vec<_> = import
+        .trials
+        .iter()
+        .map(|t| (&*t.trial_id, &*t.block_id, &*t.task, t.failed))
+        .collect();
+    let missing = Some(Failure::NoTrace);
+    assert_eq!(
+        blocks,
+        [
+            ("t1/h/a/r1", "t1", "t1", None),
+            ("t1/h/a/r2", "t1/2", "t1", None),
+            ("t1/h/a/r3", "t1/3", "t1", None),
+            ("t1/h/b/r2", "t1", "t1", None),
+            ("t1/h/c/r1", "t1", "t1", None),
+            ("t1/h/c/r2", "t1/2", "t1", None),
+            ("t2/h/a/r1", "t2", "t2", None),
+            ("t2/h/b", "t2", "t2", missing),
+            ("t2/h/c", "t2", "t2", missing),
+        ]
+    );
+}
+
+/// A newer mini-swe-agent trace, which names its task and its model.
+fn named(task: &str, model: &str) -> String {
+    json!({
+        "trajectory_format": "mini-swe-agent-1.1",
+        "instance_id": task,
+        "info": {
+            "config": {"model": {"model_name": model}},
+            "model_stats": {"instance_cost": 0.5},
+        },
+        "messages": [{"role": "assistant", "extra": {"actions": [{"command": "ls"}]}}],
+    })
+    .to_string()
+}
+
+#[test]
+fn what_the_path_does_not_say_comes_from_the_file() {
+    let root = TempDir::new().unwrap();
+    for (n, model) in ["x/one", "x/two"].iter().enumerate() {
+        write(root.path(), &format!("{n}.json"), named("t1", model));
+    }
+    let import = plan(&root, "*.json").unwrap();
+    let ids: Vec<_> = import.trials.iter().map(|t| &*t.trial_id).collect();
+    assert_eq!(ids, ["t1/mini-swe-agent/x/one", "t1/mini-swe-agent/x/two"]);
+    assert_eq!(import.trials[0].outcome.unwrap().cost_usd, Some(0.5));
+    let text = import.report.to_string();
+    assert!(
+        text.contains("named after the models in the files"),
+        "{text}"
+    );
+    // The path is what a person wrote, so it counts first.
+    let import = plan(&root, "{agent}.json").unwrap();
+    assert_eq!(import.trials[0].agent, "0");
+    assert!(import.report.notes.is_empty());
+}
+
+#[test]
+fn what_neither_the_path_nor_the_file_says_stops_the_import() {
+    let root = folder();
+    assert_eq!(
+        problem(plan(&root, "{harness}/*/{task}.json")),
+        "the layout must say where {agent} is in the path, because h1/a/t1.json does not say it"
+    );
+    let text = include_str!("fixtures/swe_agent.traj");
+    write(root.path(), "s/x/t1.traj", text);
+    let refused = problem(plan(&root, "{harness}/*/*.traj"));
+    assert!(refused.contains("where {agent} and {task} is"), "{refused}");
+    assert!(
+        refused.contains("the model example/model-a, which is known to be wrong"),
+        "{refused}"
+    );
+    write(root.path(), "one.json", "[");
+    assert_eq!(
+        problem(plan(&root, "*.json")),
+        "one.json cannot be read, and nothing else says which runs it holds: not valid JSON. Correct \
+         it, or move it out of the folder if it holds no runs"
+    );
+}
+
+#[test]
+fn different_runs_never_get_the_same_id() {
+    let line = |harness: &str, agent: &str, task: &str, run: Option<u32>| {
+        json!({"harness": harness, "agent": agent, "task": task, "run": run, "action": "read"})
+            .to_string()
+    };
+    let lines = [
+        line("h", "a", "t", None),
+        // The second run of one task, and the first run of another task or another agent.
+        line("h", "a", "t", Some(2)),
+        line("h", "a", "t/2", None),
+        line("h", "a/2", "t", None),
+        // Two harnesses whose names end where those of their agents begin.
+        line("h/x", "y", "t", None),
+        line("h", "x/y", "t", None),
+    ];
+    let root = TempDir::new().unwrap();
+    write(root.path(), "runs.jsonl", lines.join("\n"));
+    let trials = plan(&root, "{harness}/{agent}/{task}").unwrap().trials;
+    let ids: BTreeSet<_> = trials.iter().map(|t| &*t.trial_id).collect();
+    assert_eq!(ids.len(), trials.len());
+    let block = |id: &str| &trials.iter().find(|t| t.trial_id == id).unwrap().block_id;
+    // Names that nothing else looks like stay as they are.
+    assert_eq!(block("t/h/a"), "t");
+    let alike = ["t/h/a/2", "t/h/x/y", "t/2/h/a/2"];
+    assert_eq!(alike.map(|id| ids.contains(id)), [false, false, true]);
+    let tasks_of = trials.iter().map(|t| (&t.block_id, &t.task));
+    let blocks: BTreeSet<_> = tasks_of.collect();
+    let names: BTreeSet<_> = trials.iter().map(|t| &t.block_id).collect();
+    assert_eq!((names.len(), blocks.len()), (3, 3));
+}
+
+#[test]
+fn a_path_and_a_file_that_name_different_tasks_stop_the_import() {
+    let root = TempDir::new().unwrap();
+    for agent in ["one", "two"] {
+        write(
+            root.path(),
+            &format!("h/{agent}/t1.json"),
+            named("t1", agent),
+        );
+    }
+    assert_eq!(plan_default(&root).report.warnings, [""; 0]);
+    write(root.path(), "h/two/t1.json", named("t2", "two"));
+    assert_eq!(
+        problem(plan(&root, "{harness}/{agent}/{task}.json")),
+        "the path of h/two/t1.json names the task t1, but the file says that it is t2. Correct the \
+         name, or write * instead of {task} in the layout to use what the files say"
+    );
+    let import = plan(&root, "{harness}/{agent}/*.json").unwrap();
+    assert_eq!(import.report.tasks, 2);
+}
+
+#[test]
+fn a_model_that_does_not_fit_the_name_of_the_agent_is_pointed_out() {
+    let root = TempDir::new().unwrap();
+    for (agent, model) in [
+        ("opus-4.5", "x/Opus-4-5-2026"),
+        ("gpt-5-high", "x/gpt-5"),
+        ("mine", "x/gpt"),
+    ] {
+        write(
+            root.path(),
+            &format!("h/{agent}/t1.json"),
+            named("t1", model),
+        );
+    }
+    assert_eq!(
+        plan_default(&root).report.warnings,
+        ["The traces of mine in h name the model x/gpt. Make sure that they belong to this agent."]
+    );
+    // One wrong file among many is enough.
+    write(root.path(), "h/mine/t1.json", named("t1", "a/mine"));
+    write(root.path(), "h/mine/t2.json", named("t2", "x/gpt"));
+    let warnings = plan_default(&root).report.warnings.join("\n");
+    assert!(
+        warnings.contains("mine in h name the model x/gpt"),
+        "{warnings}"
+    );
+}
+
+/// Two runs in the format of Halbrand.
+fn own() -> String {
+    let line =
+        |agent: &str| json!({"harness": "o", "agent": agent, "task": "t1", "action": "read"});
+    format!("{}\n{}\n", line("a"), line("b"))
+}
+
+#[test]
+fn files_in_the_format_of_halbrand_name_their_runs_themselves() {
+    let root = folder();
+    write(root.path(), "anywhere/else.jsonl", own());
+    write(root.path(), "notes.jsonl", "{\"harness\": 1}\n");
+    let found = read(&root).unwrap();
+    assert_eq!(found.ignored, ["notes.jsonl"]);
+    assert_eq!(found.runs.len(), 10);
+    let import = plan_default(&root);
+    assert!(import.trials.iter().any(|t| t.trial_id == "t1/o/a"));
+    // One file can be a whole study.
+    let file = root.path().join("anywhere/else.jsonl");
+    let found = read_folder(&file, &Layout::default(), &ToolMap::default()).unwrap();
+    assert_eq!(found.runs.len(), 2);
+    assert_eq!(found.runs[0].file, "else.jsonl");
+    // A mistake in it cannot be one failed run, because nothing says which one.
+    write(root.path(), "anywhere/else.jsonl", own() + "{");
+    let refused = problem(plan(&root, "{harness}/{agent}/{task}.json"));
+    assert!(refused.contains("line 3 is not valid JSON"), "{refused}");
+}
+
+#[test]
+fn a_mistake_in_the_first_line_does_not_hide_a_file() {
+    let root = folder();
+    let refused = |content: &str| {
+        write(root.path(), "more/two.jsonl", content);
+        problem(plan(&root, "{harness}/{agent}/{task}.json"))
+    };
+    let start = "more/two.jsonl cannot be read, and nothing else says which runs it holds: ";
+    for (content, line) in [
+        (own().replacen(':', "", 1), 1),
+        (format!("\n\n{{\n{{\n{}", own()), 3),
+    ] {
+        let expected = format!("{start}line {line} is not valid JSON. Correct it, or ");
+        let refused = refused(&content);
+        assert!(refused.starts_with(&expected), "{refused}");
+    }
+    // A wrong or missing name is one too.
+    let renamed = refused(&own().replacen("agent", "agnet", 1));
+    assert!(renamed.contains("there is no field 'agnet'"), "{renamed}");
+    let nameless = refused("{\"agent\": \"a\", \"task\": \"t1\", \"action\": \"read\"}");
+    assert!(
+        nameless.contains("line 1: 'harness' is missing"),
+        "{nameless}"
+    );
+}
+
+#[test]
+fn files_that_only_look_like_the_format_of_halbrand_are_ignored() {
+    let root = folder();
+    write(
+        root.path(),
+        "results.jsonl",
+        r#"{"task": "t", "status": "resolved", "tokens": 5}"#,
+    );
+    write(
+        root.path(),
+        "log.jsonl",
+        r#"{"agent": "a", "action": "start", "ts": 5}"#,
+    );
+    write(root.path(), "text.jsonl", "not JSON\n".repeat(20));
+    let report = plan_default(&root).report;
+    let ignored = ["log.jsonl", "results.jsonl", "text.jsonl"];
+    assert_eq!(report.ignored_examples, ignored);
+    assert_eq!(report.tasks, 2);
+}
+
+/// The runs of one task in a study, as (agent, repeat).
+fn repeats(found: &Found, task: &str) -> Vec<(String, Option<String>)> {
+    let runs = found.runs.iter().filter(|run| run.task == task);
+    runs.map(|run| (run.agent.clone(), run.repeat.clone()))
+        .collect()
+}
+
+#[test]
+fn a_path_can_number_files_that_hold_repeats_themselves() {
+    for (ending, log, task) in [
+        ("json", include_str!("fixtures/inspect.json"), "shop/shop-7"),
+        (
+            "jsonl",
+            include_str!("fixtures/openhands_rows.jsonl"),
+            "shop-7",
+        ),
+    ] {
+        let root = TempDir::new().unwrap();
+        for name in ["1-x", "2-x", "2-y"] {
+            let log = log.replace("model-a", if name == "2-y" { "model-b" } else { "model-a" });
+            write(root.path(), &format!("{name}.{ending}"), log);
+        }
+        let read = |layout: &str| {
+            let layout = format!("{layout}.{ending}").parse().unwrap();
+            read_folder(root.path(), &layout, &ToolMap::default())
+        };
+        let refused = read("*").unwrap_err().to_string();
+        assert!(
+            refused.contains("say with {run} in the layout"),
+            "{refused}"
+        );
+        let refused = read("*-{run}").map(|found| repeats(&found, task));
+        let refused = refused.unwrap_err().to_string();
+        assert!(refused.contains("same in both paths"), "{refused}");
+        let run = |model: &str, repeat: &str| (format!("example/{model}"), Some(repeat.to_owned()));
+        assert_eq!(
+            repeats(&read("{run}-*").unwrap(), task),
+            [
+                run("model-a", "1"),
+                run("model-a", "1/2"),
+                run("model-a", "2"),
+                run("model-a", "2/2"),
+                run("model-b", "2"),
+                run("model-b", "2/2"),
+            ]
+        );
+    }
+}
+
+#[test]
+fn two_files_of_halbrand_with_the_same_run_say_where_to_number_it() {
+    let root = TempDir::new().unwrap();
+    write(root.path(), "1.jsonl", own());
+    write(root.path(), "2.jsonl", own());
+    for layout in ["*.jsonl", "{run}.jsonl"] {
+        let refused = problem(plan(&root, layout));
+        let end =
+            "2.jsonl is the second. If they are repeats, tell them apart with 'run' in their \
+                   lines";
+        assert!(refused.ends_with(end), "{refused}");
+    }
+}
+
+#[test]
+fn a_file_that_names_its_runs_needs_no_names_in_the_layout() {
+    let inspect = include_str!("fixtures/inspect.json");
+    let rows = include_str!("fixtures/openhands_rows.jsonl");
+    for (name, log, layout) in [
+        ("output.jsonl", rows, "*.jsonl"),
+        ("logs.old/a.json", inspect, "*/*.json"),
+    ] {
+        let root = TempDir::new().unwrap();
+        write(root.path(), "README.md", "about these runs");
+        write(root.path(), name, log);
+        let refused = problem(plan(&root, "{harness}/{agent}/{task}.json"));
+        let hint = format!(". {name} names its runs itself, so --layout '{layout}' is enough");
+        assert!(refused.contains(&hint), "{refused}");
+        let layout = layout.parse().unwrap();
+        let found = read_folder(root.path(), &layout, &ToolMap::default()).unwrap();
+        assert_eq!(found.runs.len(), 4);
+    }
+    // This one does not name its task.
+    let root = TempDir::new().unwrap();
+    write(root.path(), "a.json", trace());
+    let refused = problem(plan(&root, "{harness}/{agent}/{task}.json"));
+    assert!(refused.ends_with("the agent and the task"), "{refused}");
+}
+
+#[test]
+fn a_tool_must_be_known_in_every_run() {
+    for (first, second) in [("a", "b"), ("b", "a")] {
+        let root = TempDir::new().unwrap();
+        let line =
+            |agent: &str| json!({"harness": "o", "agent": agent, "task": "t", "tool": "poke"});
+        let mut told = line(first);
+        told["action"] = json!("edit");
+        write(
+            root.path(),
+            "all.jsonl",
+            format!("{told}\n{}\n", line(second)),
+        );
+        let asked = problem(plan(&root, "{harness}/{agent}/{task}.json"));
+        assert!(
+            asked.contains("poke = \"?\"  # 2 calls in 2 runs"),
+            "{asked}"
+        );
+    }
+}
+
+#[test]
+fn a_folder_of_openhands_events_is_one_trace() {
+    let root = TempDir::new().unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openhands_events");
+    for agent in ["a", "b"] {
+        for file in fs::read_dir(&fixtures).unwrap() {
+            let file = file.unwrap();
+            let name = file.file_name().into_string().unwrap();
+            let content = fs::read(file.path()).unwrap();
+            write(
+                root.path(),
+                &format!("oh/{agent}/t1/events/{name}"),
+                content,
+            );
+        }
+        write(root.path(), &format!("oh/{agent}/t1/base_state.json"), "{}");
+    }
+    let import = plan(&root, "{harness}/{agent}/{task}/events").unwrap();
+    let actions: Vec<_> = import.trials[0]
+        .actions
+        .iter()
+        .map(|(_, a)| a.as_str())
+        .collect();
+    assert_eq!(actions, ["read", "edit", "test"]);
+    assert_eq!((import.trials.len(), import.report.ignored_files), (2, 2));
+}
+
+/// The numbers in the names say the order, also when there are more digits.
+#[test]
+fn a_missing_or_doubled_event_makes_an_openhands_run_unreadable() {
+    let root = TempDir::new().unwrap();
+    let event = |command: &str| {
+        let arguments = json!({"command": command}).to_string();
+        let call = json!({"arguments": arguments});
+        json!({"kind": "ActionEvent", "tool_name": "terminal", "action": {"kind": "x"}, "tool_call": call})
+            .to_string()
+    };
+    let write = |name: &str, content: &str| {
+        write(
+            root.path(),
+            &format!("oh/a/t/events/event-{name}.json"),
+            content,
+        );
+    };
+    for number in 0..12 {
+        write(&format!("{number}-x"), &event("ls"));
+    }
+    write("12-x", &event("rg x"));
+    let read = || {
+        read_folder(
+            root.path(),
+            &"{harness}/{agent}/{task}/events".parse().unwrap(),
+            &ToolMap::default(),
+        )
+    };
+    let run = read().unwrap().runs.remove(0);
+    let actions = run.trace.unwrap().shared;
+    let last = actions.last().unwrap();
+    assert_eq!((actions.len(), last.1.as_str()), (13, "search"));
+    let reason = || match read() {
+        Err(ImportError::NoneReadable { reason, .. }) => reason,
+        other => panic!("{other:?}"),
+    };
+    write("5-y", &event("pytest"));
+    assert_eq!(reason(), "oh/a: two of its files hold the event 5");
+    fs::remove_file(root.path().join("oh/a/t/events/event-5-x.json")).unwrap();
+    fs::remove_file(root.path().join("oh/a/t/events/event-5-y.json")).unwrap();
+    assert_eq!(reason(), "oh/a: its event 5 is missing");
+    write("5-x", "{");
+    assert_eq!(reason(), "oh/a: its event 5 is not valid JSON");
+}
+
+#[test]
+fn compressed_logs_say_how_to_turn_them_into_text() {
+    let root = folder();
+    write(root.path(), "h1/a/t1.json", b"PK\x03\x04\x14\x00");
+    let reason = &plan_default(&root).report.unreadable[0].reason;
+    assert!(reason.contains("inspect log convert --to json"), "{reason}");
+}
+
+fn harbor_trial(root: &Path, name: &str, model: &str, more: serde_json::Value) {
+    let info = json!({"name": "claude-code", "version": "2.1.0", "model_info": {"name": model}});
+    let mut result = json!({"trial_name": name, "task_name": "t1", "agent_info": info});
+    let fields = result.as_object_mut().unwrap();
+    fields.extend(more.as_object().unwrap().clone());
+    write(root, &format!("job/{name}/result.json"), result.to_string());
+}
+
+#[test]
+fn harbor_trials_keep_their_reward_and_cost_and_can_have_the_newer_log() {
+    let root = TempDir::new().unwrap();
+    let ended = json!({
+        "verifier_result": {"rewards": {"reward": 1.0}},
+        "agent_result": {"cost_usd": 0.7},
+    });
+    harbor_trial(root.path(), "1", "a", ended);
+    harbor_trial(root.path(), "2", "b", json!({"verifier_result": null}));
+    harbor_trial(root.path(), "3", "b", json!({}));
+    let old = include_str!("fixtures/atif_v1.json");
+    let new = include_str!("fixtures/atif_v2.atif.jsonl");
+    write(root.path(), "job/1/agent/trajectory.json", old);
+    write(root.path(), "job/2/agent/trajectory.atif.jsonl", new);
+    // Every trial has its settings beside its result, and only one that was cut off has no result.
+    write(root.path(), "job/1/config.json", r#"{"trial_name": "1"}"#);
+    // If both are there, the older one counts.
+    write(root.path(), "job/3/agent/trajectory.json", old);
+    write(root.path(), "job/3/agent/trajectory.atif.jsonl", "broken");
+    let import = plan(&root, "harbor").unwrap();
+    let warnings = import.report.warnings.join("\n");
+    assert!(!warnings.contains("result.json"), "{warnings}");
+    let [first, second, third] = &import.trials[..] else {
+        panic!("three trials")
+    };
+    assert_eq!(first.actions, second.actions);
+    assert_eq!(first.actions, third.actions);
+    assert_eq!(
+        (&*third.trial_id, &*third.block_id),
+        ("t1/claude-code/b/2", "t1/2")
+    );
+    let outcome = first.outcome.unwrap();
+    assert_eq!((outcome.score, outcome.cost_usd), (Some(1.0), Some(0.7)));
+    // The log knows the cost too.
+    let outcome = second.outcome.unwrap();
+    assert_eq!((outcome.score, outcome.cost_usd), (None, Some(0.6)));
+    let plain = plan_default(&folder());
+    assert!(plain.trials.iter().all(|trial| trial.outcome.is_none()));
+}
+
+#[test]
+fn an_error_after_the_run_does_not_take_its_trace() {
+    let root = TempDir::new().unwrap();
+    let grading = [
+        "AddTestsDirError",
+        "DownloadVerifierDirError",
+        "RewardFileEmptyError",
+        "RewardFileNotFoundError",
+        "VerifierOutputParseError",
+        "VerifierTimeoutError",
+    ];
+    for error in grading.iter().chain(&["EnvironmentStartTimeoutError"]) {
+        let more = json!({"exception_info": {"exception_type": error}});
+        harbor_trial(root.path(), error, error, more);
+        let log = include_str!("fixtures/atif_v1.json");
+        write(
+            root.path(),
+            &format!("job/{error}/agent/trajectory.json"),
+            log,
+        );
+    }
+    let found = read_folder(root.path(), &Layout::Harbor, &ToolMap::default()).unwrap();
+    for run in found.runs {
+        let is_grading = grading.contains(&run.agent.as_str());
+        assert_eq!(run.trace.is_ok(), is_grading, "{}", run.agent);
+    }
+}
+
+/// One part of a log of Terminus 2. It repeats what the parts before it hold.
+fn part(copied: &[&str], own: &[&str], next: Option<&str>) -> String {
+    let step = |command: &str, is_copied: bool| {
+        let call = json!({"function_name": "Bash", "arguments": {"command": command}});
+        json!({"source": "agent", "tool_calls": [call], "is_copied_context": is_copied})
+    };
+    let copied = copied.iter().map(|command| step(command, true));
+    let steps: Vec<_> = copied.chain(own.iter().map(|c| step(c, false))).collect();
+    json!({
+        "schema_version": "ATIF-v1.7", "agent": {"name": "claude-code"}, "steps": steps,
+        "final_metrics": {"total_cost_usd": steps.len()},
+        "continued_trajectory_ref": next,
+    })
+    .to_string()
+}
+
+#[test]
+fn a_harbor_log_can_go_on_in_other_files() {
+    let root = TempDir::new().unwrap();
+    harbor_trial(root.path(), "1", "a", json!({}));
+    harbor_trial(root.path(), "2", "b", json!({}));
+    let old = include_str!("fixtures/atif_v1.json");
+    write(root.path(), "job/2/agent/trajectory.json", old);
+    let write = |name: &str, content: &str| {
+        write(root.path(), &format!("job/1/agent/{name}"), content);
+    };
+    let (second, third) = ("trajectory.cont-1.json", "trajectory.cont-2.json");
+    write("trajectory.json", &part(&[], &["ls"], Some(second)));
+    write(second, &part(&["ls"], &["rg x"], Some(third)));
+    write(third, &part(&["ls", "rg x"], &["pytest"], None));
+    let first = || plan(&root, "harbor").unwrap().trials.remove(0);
+    let trial = first();
+    let actions: Vec<_> = trial
+        .actions
+        .iter()
+        .map(|(n, a)| (*n, a.as_str()))
+        .collect();
+    assert_eq!(actions, [(1, "read"), (2, "search"), (3, "test")]);
+    // The last part has the cost of all.
+    assert_eq!(trial.outcome.unwrap().cost_usd, Some(3.0));
+
+    let reason = || {
+        assert_eq!(first().failed, Some(Failure::UnreadableTrace));
+        plan(&root, "harbor").unwrap().report.unreadable[0]
+            .reason
+            .clone()
+    };
+    let goes_on = |next: &str, problem: &str| format!("its log goes on in {next}, which {problem}");
+    write(third, "{");
+    assert_eq!(reason(), goes_on(third, "is not valid JSON"));
+    write(third, r#"{"steps": 3}"#);
+    let no_steps = "cannot be joined to it, because one of them has no steps";
+    assert_eq!(reason(), goes_on(third, no_steps));
+    write(third, &part(&[], &[], Some(second)));
+    assert_eq!(reason(), goes_on(second, "was already part of it"));
+    fs::remove_file(root.path().join("job/1/agent").join(third)).unwrap();
+    assert_eq!(reason(), goes_on(third, "is missing"));
+    // A name cannot lead to the files of another trial.
+    let elsewhere = "../../2/agent/trajectory.json";
+    write(second, &part(&[], &["ls"], Some(elsewhere)));
+    assert_eq!(reason(), goes_on(elsewhere, "is missing"));
+}
+
+#[test]
+fn harbor_logs_of_a_harness_without_rules_ask_for_them() {
+    let root = TempDir::new().unwrap();
+    for (n, model) in ["a", "b"].iter().enumerate() {
+        harbor_trial(root.path(), &n.to_string(), model, json!({}));
+        let log = include_str!("fixtures/atif_v1.json").replace("claude-code", "goose");
+        write(root.path(), &format!("job/{n}/agent/trajectory.json"), log);
+    }
+    // The name in the result comes first, and Halbrand knows its tools.
+    assert!(plan(&root, "harbor").is_ok());
+    for n in ["0", "1"] {
+        let path = root.path().join(format!("job/{n}/result.json"));
+        let result = fs::read_to_string(&path)
+            .unwrap()
+            .replace("claude-code", "goose");
+        fs::write(path, result).unwrap();
+    }
+    let asked = problem(plan(&root, "harbor"));
+    assert!(
+        asked.contains("[goose]\nBash = \"?\"  # 2 calls in 2 runs, with command\n"),
+        "{asked}"
+    );
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
@@ -329,7 +1103,7 @@ proptest! {
             "schema_version": "ATIF-v1", "agent": {"name": "opencode"},
             "steps": [{"source": "agent"}],
         }).to_string());
-        let found = read_folder(root.path(), &Layout::Harbor).unwrap();
+        let found = read_folder(root.path(), &Layout::Harbor, &ToolMap::default()).unwrap();
         prop_assert_eq!(found.runs.len() + found.nameless.len(), 2);
     }
 }

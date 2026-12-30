@@ -1,0 +1,250 @@
+# What the tools of each harness do. A file for `halbrand import --tools` has the same form.
+#
+# A name here stands for tools that were looked up in the source or the documentation of the
+# harness. Leave out a tool whose name does not say what it does, such as one that runs code against
+# other tools: the import then stops and asks.
+
+# Harnesses with the tools of another one.
+opencode-v2 = "opencode"
+openhands-sdk = "openhands"
+
+[mini-swe-agent]
+bash = { shell = "command" }
+
+[openhands]
+# The first engine.
+execute_bash = { shell = "command", typed = "is_input" }
+execute_ipython_cell = { python = "code" }
+str_replace_editor = { by = "command", values = { view = "read", create = "edit", str_replace = "edit", insert = "edit", undo_edit = "edit" } }
+edit_file = "edit"
+view = "read"
+get_entity_contents = "read"
+explore_tree_structure = "read"
+search_code_snippets = "search"
+browser = "other"
+web_read = "other"
+delegate_to_browsing_agent = "other"
+request_condensation = "ignore"
+# The agent SDK.
+terminal = { shell = "command", typed = "is_input" }
+file_editor = { by = "command", values = { view = "read", create = "edit", str_replace = "edit", insert = "edit", undo_edit = "edit" } }
+planning_file_editor = { by = "command", values = { view = "read", create = "edit", str_replace = "edit", insert = "edit", undo_edit = "edit" } }
+apply_patch = "edit"
+edit = "edit"
+write_file = "edit"
+read_file = "read"
+list_directory = "read"
+glob = "search"
+grep = "search"
+"browser_*" = "other"
+ask_oracle = "other"
+ask_user = "other"
+delegate = "other"
+invoke_skill = "other"
+task = "other"
+tom_consult = "other"
+workflow = "other"
+think = "ignore"
+task_tracker = "ignore"
+finish = "finish"
+
+[opencode]
+bash = { shell = "command" }
+shell = { shell = "command" }
+read = "read"
+list = "read"
+glob = "search"
+grep = "search"
+lsp = "search"
+apply_patch = "edit"
+edit = "edit"
+multiedit = "edit"
+patch = "edit"
+write = "edit"
+codesearch = "other"
+generate_image = "other"
+generate_video = "other"
+handoff = "other"
+invalid = "other"
+list_mcp_events = "other"
+list_mcp_resources = "other"
+question = "other"
+read_mcp_resource = "other"
+skill = "other"
+subagent = "other"
+task = "other"
+webfetch = "other"
+websearch = "other"
+plan_enter = "ignore"
+plan_exit = "ignore"
+todoread = "ignore"
+todowrite = "ignore"
+
+[terminus-2]
+bash_command = { shell = "keystrokes" }
+mark_task_complete = "finish"
+
+[claude-code]
+Bash = { shell = "command" }
+Monitor = { shell = "command" }
+PowerShell = "run"
+LS = "read"
+NotebookRead = "read"
+Read = "read"
+Glob = "search"
+Grep = "search"
+LSP = "search"
+Edit = "edit"
+MultiEdit = "edit"
+NotebookEdit = "edit"
+Write = "edit"
+Agent = "other"
+Artifact = "other"
+AskUserQuestion = "other"
+BashOutput = "other"
+"Cron*" = "other"
+EndConversation = "other"
+EnterWorktree = "other"
+ExitWorktree = "other"
+KillBash = "other"
+KillShell = "other"
+ListMcpResourcesTool = "other"
+PushNotification = "other"
+ReadMcpResourceTool = "other"
+RemoteTrigger = "other"
+ScheduleWakeup = "other"
+SendMessage = "other"
+Skill = "other"
+SlashCommand = "other"
+Task = "other"
+TaskOutput = "other"
+TaskStop = "other"
+ToolSearch = "other"
+WaitForMcpServers = "other"
+WebFetch = "other"
+WebSearch = "other"
+Workflow = "other"
+EnterPlanMode = "ignore"
+ExitPlanMode = "ignore"
+TaskCreate = "ignore"
+TaskGet = "ignore"
+TaskList = "ignore"
+TaskUpdate = "ignore"
+TodoWrite = "ignore"
+
+[codex]
+exec_command = { shell = "cmd" }
+shell = { shell = "command" }
+shell_command = { shell = "command" }
+local_shell_call = { shell = "command" }
+view_image = "read"
+apply_patch = "edit"
+close_agent = "other"
+curr_time = "other"
+followup_task = "other"
+interrupt_agent = "other"
+list_agents = "other"
+list_mcp_resource_templates = "other"
+list_mcp_resources = "other"
+read_mcp_resource = "other"
+request_permissions = "other"
+request_user_input = "other"
+resume_agent = "other"
+send_input = "other"
+send_message = "other"
+sleep = "other"
+spawn_agent = "other"
+stop_agent = "other"
+tool_search = "other"
+wait = "other"
+wait_agent = "other"
+web_search_call = "other"
+write_stdin = "other"
+image_generation_call = "other"
+get_context_remaining = "ignore"
+new_context = "ignore"
+update_plan = "ignore"
+
+[gemini-cli]
+run_shell_command = { shell = "command" }
+list_directory = "read"
+read_file = "read"
+read_many_files = "read"
+glob = "search"
+grep_search = "search"
+search_file_content = "search"
+replace = "edit"
+write_file = "edit"
+activate_skill = "other"
+ask_user = "other"
+cli_help = "other"
+codebase_investigator = "other"
+get_internal_docs = "other"
+google_web_search = "other"
+invoke_agent = "other"
+list_mcp_resources = "other"
+read_mcp_resource = "other"
+save_memory = "other"
+web_fetch = "other"
+enter_plan_mode = "ignore"
+exit_plan_mode = "ignore"
+"tracker_*" = "ignore"
+update_topic = "ignore"
+write_todos = "ignore"
+complete_task = "finish"
+
+[swe-agent]
+bash = { shell = "command" }
+str_replace_editor = { by = "command", values = { view = "read", create = "edit", str_replace = "edit", insert = "edit", undo_edit = "edit" } }
+filemap = "read"
+goto = "read"
+open = "read"
+scroll_down = "read"
+scroll_up = "read"
+view_image = "read"
+find_file = "search"
+search_dir = "search"
+search_file = "search"
+create = "edit"
+edit = "edit"
+insert = "edit"
+click_mouse = "other"
+close_site = "other"
+double_click_mouse = "other"
+drag_mouse = "other"
+execute_script_on_page = "other"
+get_console_output = "other"
+move_mouse = "other"
+navigate_back = "other"
+navigate_forward = "other"
+open_site = "other"
+press_keys_on_page = "other"
+reload_page = "other"
+screenshot_site = "other"
+scroll_on_page = "other"
+set_browser_window_size = "other"
+type_text = "other"
+wait_time = "other"
+exit_forfeit = "finish"
+submit = "finish"
+
+[inspect]
+bash = { shell = ["command", "cmd"] }
+bash_session = { by = "action", values = { type = { shell = "input" }, type_submit = { shell = "input" }, read = "other", restart = "other", interrupt = "other" } }
+python = { python = "code" }
+text_editor = { by = "command", values = { view = "read", create = "edit", str_replace = "edit", insert = "edit", undo_edit = "edit" } }
+list_files = "read"
+read_file = "read"
+view_image = "read"
+grep = "search"
+ask_user = "other"
+code_execution = "run"
+computer = "other"
+memory = "other"
+notify_user = "other"
+skill = "other"
+"web_browser*" = "other"
+web_search = "other"
+think = "ignore"
+todo_write = "ignore"
+submit = "finish"

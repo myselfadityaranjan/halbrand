@@ -459,6 +459,7 @@ dependencies = [
  "halbrand-anor",
  "proptest",
  "rayon",
+ "regex",
  "serde",
  "serde_json",
  "tempfile",

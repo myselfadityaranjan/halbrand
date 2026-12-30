@@ -2,6 +2,8 @@
 
 use serde_json::Value;
 
+use crate::trace::TraceError;
+
 /// Parses JSON, including two things that Python writes although the standard forbids them: the
 /// numbers `NaN` and `Infinity`, which become `null`, and halves of a character in `\u` escapes,
 /// which become the replacement character. Returns `None` for anything else that is not JSON.
@@ -10,6 +12,19 @@ pub fn parse_json(text: &str) -> Option<Value> {
     serde_json::from_str(text)
         .or_else(|_| serde_json::from_str(&standard_json(text)))
         .ok()
+}
+
+/// Parses JSON lines, with their numbers. Empty lines are skipped.
+pub(crate) fn parse_lines(
+    text: &str,
+) -> impl Iterator<Item = Result<(usize, Value), TraceError>> + '_ {
+    let lines = text.lines().enumerate().map(|(at, line)| (at + 1, line));
+    lines
+        .filter(|(_, line)| !line.trim().is_empty())
+        .map(|(line, text)| {
+            let value = parse_json(text).ok_or(TraceError::LineNotJson { line })?;
+            Ok((line, value))
+        })
 }
 
 /// The text in a file, which is UTF-8 unless a mark at its start says that it is UTF-16.

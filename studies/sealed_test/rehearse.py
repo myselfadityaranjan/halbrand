@@ -87,6 +87,15 @@ def renamed(harness: str, call: Call) -> Call:
     return ("file_editor" if name == "str_replace_editor" else name), arguments
 
 
+def reply(number: int, harness: str, call: Call) -> dict[str, Any]:
+    """One reply of the agent. OpenCode has no tool to finish with: its agent just stops."""
+    name, arguments = call
+    made = [{"tool_call_id": str(number), "function_name": name, "arguments": arguments}]
+    if harness == "opencode-v2" and name == "finish":
+        made = []
+    return {"step_id": number, "source": "agent", "message": "", "tool_calls": made}
+
+
 def write_run(job: tuple[Path, str, str, Path]) -> str | None:
     """Writes one run as a Harbor trial, and says so if its actions came out differently."""
     path, harness, model, folder = job
@@ -113,15 +122,7 @@ def write_run(job: tuple[Path, str, str, Path]) -> str | None:
     made = calls(source, trace)
     if source != "mini":
         made = [renamed(harness, call) for call in made]
-    steps = [
-        {
-            "step_id": n,
-            "source": "agent",
-            "message": "",
-            "tool_calls": [{"tool_call_id": str(n), "function_name": f, "arguments": a}],
-        }
-        for n, (f, a) in enumerate(made, 1)
-    ]
+    steps = [reply(n, harness, call) for n, call in enumerate(made, 1)]
     log = {"schema_version": "ATIF-v1.7", "agent": {"name": harness}, "steps": steps}
     (folder / "agent").mkdir()
     (folder / "agent" / "trajectory.json").write_text(json.dumps(log))

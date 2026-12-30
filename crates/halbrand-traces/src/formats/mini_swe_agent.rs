@@ -1,0 +1,201 @@
+//! mini-swe-agent, whose only tool is a shell. The format of version 1 keeps the text of each reply,
+//! and the format of versions 2 and 3 also lists the commands in it.
+
+use regex::{Regex, RegexBuilder};
+use serde_json::{json, Value};
+
+use super::openhands::calls_in;
+use crate::fields::{list, message_text, number_at, optional, optional_list, text, text_at};
+use crate::recorder::Recorder;
+use crate::time::millis;
+use crate::trace::{status_name, Context, Origin, Outcome, Trace, TraceError};
+
+const HARNESS: &str = "mini-swe-agent";
+/// How version 1 finds a command, unless its configuration says something else.
+const COMMAND: &str = r"```bash\s*\n(.*?)\n```";
+/// The memory that a recorded pattern can take, in bytes. The time for a search grows with it. One
+/// `\w` needs 50,000.
+const LARGEST_PATTERN: usize = 1 << 17;
+/// A command that prints one of these hands in the result.
+const SUBMIT: [&str; 3] = [
+    "COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT",
+    "MICRO_SWE_AGENT_FINAL_OUTPUT",
+    "MINI_SWE_AGENT_FINAL_OUTPUT",
+];
+
+/// The commands in one reply of the agent.
+struct Reply {
+    commands: Vec<String>,
+    at: Option<i64>,
+}
+
+/// Whether this is a trajectory. Early ones do not say their format, but how the run ended. They
+/// record no tool calls.
+pub(super) fn is_trajectory(data: &Value) -> bool {
+    let has_calls = |message: &Value| calls_in(message).map_or(true, |calls| !calls.is_empty());
+    let is_early = data.pointer("/info/exit_status").is_some();
+    let messages = data.get("messages").and_then(Value::as_array);
+    messages.is_some_and(|m| m.iter().any(lists_commands) || is_early && !m.iter().any(has_calls))
+        || text_at(data, "/trajectory_format").is_some_and(|format| format.starts_with(HARNESS))
+}
+
+fn lists_commands(message: &Value) -> bool {
+    message.pointer("/extra/actions").is_some()
+}
+
+pub(super) fn read(data: &Value, context: Context) -> Trace {
+    let model = text_at(data, "/info/config/model/model_name");
+    Trace {
+        origin: Origin {
+            harness: Some(HARNESS.to_owned()),
+            harness_version: text_at(data, "/info/mini_version"),
+            agent: model.clone(),
+            model,
+            task: text_at(data, "/instance_id"),
+            ..Origin::default()
+        },
+        actions: read_actions(data, context.recorder(HARNESS)).map(|recorder| {
+            let version = text_at(data, "/info/mini_version");
+            recorder.finish(version)
+        }),
+        outcome: Outcome {
+            cost_usd: number_at(data, "/info/model_stats/instance_cost"),
+            ..Outcome::default()
+        },
+    }
+}
+
+fn read_actions<'a>(data: &Value, mut recorder: Recorder<'a>) -> Result<Recorder<'a>, TraceError> {
+    let messages = list(data, "messages")?;
+    if !messages.iter().all(Value::is_object) {
+        return Err(TraceError::Structure {
+            problem: "'messages' holds something that is not an object".to_owned(),
+        });
+    }
+    let is_newer = match text_at(data, "/trajectory_format").as_deref() {
+        Some("mini-swe-agent-1") => false,
+        Some("mini-swe-agent-1.1") => true,
+        Some(other) if other.starts_with(HARNESS) => {
+            return Err(TraceError::UnknownVersion {
+                format: HARNESS,
+                version: other.to_owned(),
+            })
+        }
+        _ => messages.iter().any(lists_commands),
+    };
+    let status = text_at(data, "/info/exit_status");
+    let mut replies = if is_newer {
+        listed_commands(messages)?
+    } else {
+        commands_in_text(messages, &pattern(data)?)?
+    };
+    if replies.is_empty() {
+        return Err(TraceError::NoReplies {
+            status: status.as_deref().and_then(status_name),
+        });
+    }
+    if is_newer {
+        let idle = replies.iter().filter(|reply| reply.commands.is_empty());
+        idle.for_each(|_| recorder.request());
+    }
+    // Version 1 refuses a reply with several commands, so it cannot hand in a result either.
+    let last = replies.last_mut();
+    if let Some(last) = last.filter(|last| is_newer || last.commands.len() == 1) {
+        let submission = submission(status.as_deref(), &last.commands);
+        for _ in last.commands.drain(submission..) {
+            recorder.request();
+        }
+    }
+    for reply in &replies {
+        if !is_newer && reply.commands.len() > 1 {
+            reply.commands.iter().for_each(|_| recorder.request());
+            continue;
+        }
+        for command in &reply.commands {
+            recorder.call("bash", &json!({"command": command}), reply.at);
+        }
+    }
+    if recorder.is_empty() {
+        return Err(TraceError::NoActions);
+    }
+    Ok(recorder)
+}
+
+fn commands_in_text(messages: &[Value], pattern: &Regex) -> Result<Vec<Reply>, TraceError> {
+    let replies = messages.iter().filter(|message| is_reply(message));
+    // With an unusual pattern, each search can go through all of the text. Two commands are enough
+    // to know that the harness refused the reply.
+    let is_usual = pattern.as_str() == COMMAND;
+    let most = if is_usual { usize::MAX } else { 2 };
+    replies
+        .map(|message| {
+            let text = message_text(message)?;
+            let found = pattern.captures_iter(&text).take(most);
+            let found = found.filter_map(|found| {
+                let command = found.get(1).or_else(|| found.get(0))?;
+                Some(command.as_str().to_owned())
+            });
+            Ok(Reply {
+                commands: found.collect(),
+                at: time_of(message),
+            })
+        })
+        .collect()
+}
+
+fn listed_commands(messages: &[Value]) -> Result<Vec<Reply>, TraceError> {
+    let mut replies = Vec::new();
+    for message in messages {
+        let actions = match optional(message, "extra") {
+            Some(extra) => optional_list(extra, "actions")?,
+            None => &[],
+        };
+        // The harness runs what a message lists, whoever wrote it.
+        if is_reply(message) || !actions.is_empty() {
+            let commands = actions.iter().map(|action| text(action, "command"));
+            replies.push(Reply {
+                commands: commands
+                    .map(|command| command.map(str::to_owned))
+                    .collect::<Result<_, _>>()?,
+                at: time_of(message),
+            });
+        }
+    }
+    Ok(replies)
+}
+
+fn is_reply(message: &Value) -> bool {
+    let is = |name: &str, value: &str| message.get(name).and_then(Value::as_str) == Some(value);
+    is("role", "assistant") || is("object", "response")
+}
+
+fn time_of(message: &Value) -> Option<i64> {
+    message.pointer("/extra/timestamp").and_then(millis)
+}
+
+fn pattern(data: &Value) -> Result<Regex, TraceError> {
+    let recorded = text_at(data, "/info/config/agent/action_regex");
+    RegexBuilder::new(recorded.as_deref().unwrap_or(COMMAND))
+        .dot_matches_new_line(true)
+        .size_limit(LARGEST_PATTERN)
+        .build()
+        .map_err(|problem| TraceError::Pattern {
+            problem: match problem {
+                regex::Error::CompiledTooBig(_) => "it is too large".to_owned(),
+                _ => "it is not valid, or it looks ahead, looks back or refers back".to_owned(),
+            },
+        })
+}
+
+/// The number of commands in the last reply that ran before the agent handed in its result.
+///
+/// `status` is how the harness says that the run ended.
+pub(super) fn submission(status: Option<&str>, last_reply: &[impl AsRef<str>]) -> usize {
+    let submits = |command: &dyn AsRef<str>| SUBMIT.iter().any(|m| command.as_ref().contains(m));
+    let marked = last_reply.iter().position(|command| submits(command));
+    match status {
+        None => marked.unwrap_or(last_reply.len()),
+        Some("Submitted") => marked.unwrap_or(last_reply.len().saturating_sub(1)),
+        Some(_) => last_reply.len(),
+    }
+}

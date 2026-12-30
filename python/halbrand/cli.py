@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from halbrand.adapters.folder import LAYOUT, import_with_text
+from halbrand.adapters.folder import LAYOUT, import_with_text, list_tools
 from halbrand.study import Study, compare_runs
 
 
@@ -30,8 +30,20 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command", required=True)
 
     p_import = sub.add_parser("import", help="Create a study from a folder of agent traces.")
-    p_import.add_argument("folder", type=Path, help="Folder of agent traces.")
-    p_import.add_argument("--out", type=Path, required=True, help="Path of the new .hb study.")
+    p_import.add_argument("folder", type=Path, help="Folder of agent traces, or one file.")
+    result = p_import.add_mutually_exclusive_group(required=True)
+    result.add_argument("--out", type=Path, help="Path of the new .hb study.")
+    result.add_argument(
+        "--list-tools",
+        action="store_true",
+        help="Only print the tools in the traces and what each counts as, as a file for --tools.",
+    )
+    p_import.add_argument(
+        "--tools",
+        type=Path,
+        metavar="FILE",
+        help="A TOML file that says what tools do, for tools that Halbrand does not know.",
+    )
     p_import.add_argument(
         "--layout",
         default=LAYOUT,
@@ -112,7 +124,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     ns = parser.parse_args(argv)
     try:
         if ns.command == "import":
-            report, text = import_with_text(ns.folder, ns.out, ns.layout, ns.outsider)
+            if ns.list_tools:
+                print(list_tools(ns.folder, layout=ns.layout, tools=ns.tools))
+                return 0
+            report, text = import_with_text(
+                ns.folder, ns.out, ns.layout, ns.outsider, tools=ns.tools
+            )
             if ns.json:
                 print(json.dumps(report, indent=2, sort_keys=True))
             else:

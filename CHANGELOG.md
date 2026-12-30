@@ -9,7 +9,10 @@ There was no 0.2 release. Its changes are included here.
 ### Added
 
 - `halbrand check` tells whether the harness could explain the differences between agents, on one screen or as JSON. It runs in Rust, in the new crate `halbrand-check`, and [its error rates are measured](docs/harness-check.md#how-often-it-is-wrong).
-- `halbrand import` turns a folder of OpenHands or mini-swe-agent traces into a study, or the runs of a [Harbor](https://github.com/harbor-framework/harbor) job with `--layout harbor`.
+- `halbrand import` turns a folder of traces into a study. It reads OpenHands, mini-swe-agent, SWE-agent, Claude Code, Codex, JSON logs of Inspect, and the runs of a [Harbor](https://github.com/harbor-framework/harbor) job with `--layout harbor`.
+- A [trace format of our own](docs/data-contract.md#a-format-you-can-write-yourself), with one JSON object per line, for harnesses that Halbrand does not know.
+- `halbrand import` stops if it meets a tool that it does not know. `--list-tools` prints the tools in a folder as a file, and `--tools FILE` reads the file that says what they do.
+- The report of an import says how many shell commands could not be told, and warns if too much of what an agent did is unclear.
 - Cutoffs can be counted in steps, for recordings without times.
 - `halbrand withdraw` removes a trial or participant, and blocks every model and report that used it.
 - Settings in `study.toml` for the action vocabulary, the naming gate and the grouping of related tasks.
@@ -22,6 +25,9 @@ There was no 0.2 release. Its changes are included here.
 
 - Traces are read by Rust, in the new crate `halbrand-traces`. `halbrand.adapters.read_trace` takes the text of a trace and detects its format.
 - `halbrand import` keeps repeated runs of a task, stores the version of the harness for each run, follows links, and names the files it could not read. It reads the folder in Rust and uses all processor cores.
+- Shell commands are read as a shell reads them. Python code in a command that writes files is an `edit`, code that starts tests is a `test`, and test runners of other languages are known. About 2% of the commands in the public SWE-bench traces count as something else than before, so import older studies again.
+- Repeats of a task form blocks of their own, so agents can have different numbers of repeats.
+- Two different runs never share an id. Only names that would look the same when joined get a new one, such as the second run of `t` and the first run of `t/2`.
 - The naming gate stays closed unless calibration data supports opening it.
 - Outsiders are split by agent, so test outsiders were never seen earlier.
 - Models are stored as JSON instead of pickle.

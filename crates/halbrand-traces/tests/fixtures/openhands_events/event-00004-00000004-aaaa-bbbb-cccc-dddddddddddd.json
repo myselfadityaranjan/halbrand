@@ -1,0 +1,20 @@
+{
+ "kind": "ActionEvent",
+ "id": "00000004-aaaa-bbbb-cccc-dddddddddddd",
+ "timestamp": "2026-01-01T00:00:04.500000",
+ "source": "agent",
+ "thought": [],
+ "tool_name": "think",
+ "tool_call_id": "c4",
+ "tool_call": {
+  "id": "c4",
+  "name": "think",
+  "arguments": "{\"thought\": \"It is the total.\"}",
+  "origin": "completion"
+ },
+ "action": {
+  "kind": "SomeAction",
+  "thought": "It is the total."
+ },
+ "llm_response_id": "r4"
+}

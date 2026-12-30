@@ -1,0 +1,108 @@
+{
+ "trajectory": [
+  {
+   "action": "ls -la",
+   "observation": "ok",
+   "response": "I look first.",
+   "thought": "I look first.",
+   "state": {
+    "working_dir": "/shop"
+   },
+   "execution_time": 0.1,
+   "query": [],
+   "extra_info": {}
+  },
+  {
+   "action": "open basket.py 10",
+   "observation": "ok",
+   "response": "I look first.",
+   "thought": "I look first.",
+   "state": {
+    "working_dir": "/shop"
+   },
+   "execution_time": 0.1,
+   "query": [],
+   "extra_info": {}
+  },
+  {
+   "action": "search_dir total",
+   "observation": "ok",
+   "response": "I look first.",
+   "thought": "I look first.",
+   "state": {
+    "working_dir": "/shop"
+   },
+   "execution_time": 0.1,
+   "query": [],
+   "extra_info": {}
+  },
+  {
+   "action": "edit 3:4\ntotal = 1\nend_of_edit",
+   "observation": "ok",
+   "response": "I look first.",
+   "thought": "I look first.",
+   "state": {
+    "working_dir": "/shop"
+   },
+   "execution_time": 0.1,
+   "query": [],
+   "extra_info": {}
+  },
+  {
+   "action": "",
+   "observation": "ok",
+   "response": "I look first.",
+   "thought": "I look first.",
+   "state": {
+    "working_dir": "/shop"
+   },
+   "execution_time": 0.1,
+   "query": [],
+   "extra_info": {}
+  },
+  {
+   "action": "cd shop && python -m pytest -q",
+   "observation": "ok",
+   "response": "I look first.",
+   "thought": "I look first.",
+   "state": {
+    "working_dir": "/shop"
+   },
+   "execution_time": 0.1,
+   "query": [],
+   "extra_info": {}
+  },
+  {
+   "action": "submit",
+   "observation": "ok",
+   "response": "I look first.",
+   "thought": "I look first.",
+   "state": {
+    "working_dir": "/shop"
+   },
+   "execution_time": 0.1,
+   "query": [],
+   "extra_info": {}
+  }
+ ],
+ "history": [
+  {
+   "role": "assistant",
+   "content": "DISCUSSION\nI look first.\n```\nls -la\n```",
+   "agent": "main",
+   "message_type": "action"
+  }
+ ],
+ "info": {
+  "swe_agent_version": "1.1.0",
+  "exit_status": "submitted (exit_context)",
+  "submission": "diff",
+  "model_stats": {
+   "instance_cost": 0.4,
+   "tokens_sent": 1,
+   "tokens_received": 1,
+   "api_calls": 5
+  }
+ },
+ "environment": "main"
+}

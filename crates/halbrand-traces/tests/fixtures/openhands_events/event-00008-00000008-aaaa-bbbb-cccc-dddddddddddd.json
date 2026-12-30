@@ -1,0 +1,20 @@
+{
+ "kind": "ActionEvent",
+ "id": "00000008-aaaa-bbbb-cccc-dddddddddddd",
+ "timestamp": "2026-01-01T00:00:08.500000",
+ "source": "agent",
+ "thought": [],
+ "tool_name": "terminal",
+ "tool_call_id": "c8",
+ "tool_call": {
+  "id": "c8",
+  "name": "terminal",
+  "arguments": "{\"command\": \"pytest -q\"}",
+  "origin": "completion"
+ },
+ "action": {
+  "kind": "SomeAction",
+  "command": "pytest -q"
+ },
+ "llm_response_id": "r8"
+}

@@ -13,6 +13,18 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | A complete block is a strict test | A block counts only if every known trial in it is named correctly. With many agents per block, a few odd trials rule out most blocks even when a model gets most names right. | Reproduced |
 | The naming gate searches coarsely | It tries nine score thresholds, none above 0.9. On real coding traces it stayed shut in 66 of 72 setups. A finer search opened more, but often named too many unseen outsiders. | Reproduced |
 
+## Importing traces
+
+| Issue | What happens | Basis |
+| --- | --- | --- |
+| Most trace formats have not met real files | Only mini-swe-agent 1 and OpenHands (message lists and the first event log) were tried on published traces. The other readers follow source code and documentation, so a real file may be refused or misread. | From reading |
+| The published studies used older rules | [The first study](studies/swe_bench_harness/REPORT.md) and [the error rates on real traces](docs/harness-check.md#how-often-it-is-wrong) were computed before shell commands were read as they are now. | Reproduced |
+| The six actions are fixed for imported traces | `[extract]` in `study.toml` can name other actions, but `halbrand import` always writes `read`, `search`, `edit`, `run`, `test` and `other`. | From reading |
+| Rules from `--tools` are not stored in the study | The report shows them, but the bundle does not keep them. A wrong rule can look like a difference between harnesses, so keep the file next to the study. | Reproduced |
+| Compressed logs of Inspect cannot be read | A `.eval` file counts as an unreadable run. Turn it into JSON with `inspect log convert --to json`. | Reproduced |
+| What subagents did is not read | Only the call that started them counts. | From reading |
+| Some tests count as `run` | A script such as `./run_tests.sh` or `python test_foo.py`, and tests behind `docker run` or `ssh`. | Reproduced |
+
 ## Tests, benchmarks and packaging
 
 | Issue | What happens | Basis |

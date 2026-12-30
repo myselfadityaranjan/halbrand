@@ -6,13 +6,18 @@ use std::fmt::{self, Write as _};
 use halbrand_anor::{parse_study_toml, sha256_hex};
 use serde::{Deserialize, Serialize};
 
-use crate::action::Action;
+use crate::action::{Action, Known};
 use crate::folder::{Found, ImportError, Run};
+use crate::tools::{ToolList, ToolUse, UnknownTools};
+use crate::trace::Outcome;
 
 /// The numbers of steps after which a study looks at a run, unless others are asked for.
 pub const CUTOFFS: [i64; 4] = [5, 10, 20, 40];
 /// How many files the report names where it can only give examples.
 const EXAMPLES: usize = 5;
+/// The share of steps, or of shell commands, above which the report warns that it could not tell
+/// what they do.
+const UNCLEAR: f64 = 0.1;
 
 /// A study made from a folder of traces.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -24,9 +29,10 @@ pub struct Import {
 }
 
 /// One planned run of an agent on a task, whether or not it left a usable trace.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Trial {
     pub trial_id: String,
+    /// The task, and which of its repeats this is.
     pub block_id: String,
     pub outsider: bool,
     pub harness: String,
@@ -37,6 +43,8 @@ pub struct Trial {
     pub failed: Option<Failure>,
     /// What the agent did, as (step number, action) pairs.
     pub actions: Vec<(u32, Action)>,
+    /// How the run ended, if the trace says so.
+    pub outcome: Option<Outcome>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -52,8 +60,12 @@ pub struct Report {
     pub tasks: usize,
     pub runs: Vec<Cell>,
     pub unreadable: Vec<Unreadable>,
+    /// Every tool that the agents used, and what it counts as.
+    pub tools: Vec<ToolUse>,
     pub ignored_files: usize,
     pub ignored_examples: Vec<String>,
+    /// What is good to know, but takes nothing from the study.
+    pub notes: Vec<String>,
     /// What could make the study say less, or something else, than it seems to.
     pub warnings: Vec<String>,
 }
@@ -70,6 +82,14 @@ pub struct Cell {
     pub missing: usize,
     /// How many runs used each version of the harness, where the version is known.
     pub versions: BTreeMap<String, usize>,
+    /// Steps in the study, and how many of them count as `other`.
+    pub steps: usize,
+    pub other_steps: usize,
+    /// Shell commands, and how many of them start a program that Halbrand does not know.
+    pub commands: usize,
+    pub unclear_commands: usize,
+    /// In how many commands each of those programs was started.
+    pub unknown_programs: BTreeMap<String, usize>,
 }
 
 /// Traces of one agent in one harness that cannot be read for the same reason.
@@ -85,7 +105,8 @@ pub struct Unreadable {
 type CellKey<'a> = (&'a str, &'a str);
 
 /// Plans a study in which each agent is expected on every task, under each harness it was used
-/// with. A run without a usable trace stays in the study as failed.
+/// with. A run without a usable trace stays in the study as failed. The first runs of a task by all
+/// agents form a block, the second ones another, and so on.
 ///
 /// Agents in `outsiders` are used only to test for unknown agents.
 pub fn plan_study(
@@ -93,6 +114,10 @@ pub fn plan_study(
     outsiders: &BTreeSet<String>,
     cutoffs: &[i64],
 ) -> Result<Import, ImportError> {
+    let ToolList(tools) = found.tools();
+    if let Some(unknown) = UnknownTools::among(&tools) {
+        return Err(ImportError::UnknownTools(unknown));
+    }
     let cells: BTreeSet<CellKey> = found.runs.iter().map(cell_of).collect();
     let agents: BTreeSet<&str> = cells.iter().map(|(_, agent)| *agent).collect();
     let harnesses: BTreeSet<&str> = cells.iter().map(|(harness, _)| *harness).collect();
@@ -125,26 +150,44 @@ pub fn plan_study(
         let of_task = by_task.entry(&run.task).or_default();
         of_task.entry(cell_of(run)).or_default().push(run);
     }
-    let mut trials = Vec::new();
+    let mut slots = Vec::new();
     for (task, of_task) in &by_task {
         for cell in &cells {
-            let outsider = outsiders.contains(cell.1);
-            match of_task.get(cell) {
-                Some(runs) => trials.extend(runs.iter().map(|run| trial(run, outsider))),
-                None => trials.push(missing_trial(task, *cell, outsider)),
-            }
+            let runs: Vec<Option<&Run>> = match of_task.get(cell) {
+                Some(runs) => runs.iter().copied().map(Some).collect(),
+                None => vec![None],
+            };
+            slots.extend((1..).zip(runs).map(|(number, run)| Slot {
+                task,
+                cell: *cell,
+                number,
+                run,
+            }));
         }
     }
+    let trial_names: Vec<_> = slots.iter().map(Slot::trial_name).collect();
+    let block_names: Vec<_> = slots.iter().map(Slot::block_name).collect();
+    let ids = identifiers(&trial_names)
+        .into_iter()
+        .zip(identifiers(&block_names));
+    let trials = slots.iter().zip(ids);
+    let trials = trials.map(|(slot, (trial, block))| slot.trial(trial, block, outsiders));
+    let trials: Vec<Trial> = trials.collect();
+    let runs: Vec<Cell> = cells.iter().map(|cell| summary(*cell, &by_task)).collect();
+    let mut warnings = warnings(found, &cells, &by_task);
+    warnings.extend(runs.iter().flat_map(unclear));
     Ok(Import {
         study_toml: study_toml(&candidates, cutoffs, !outsiders.is_empty())?,
         trials,
         report: Report {
             tasks: by_task.len(),
-            runs: cells.iter().map(|cell| summary(*cell, &by_task)).collect(),
+            notes: notes(found, &runs, &tools),
+            runs,
             unreadable: unreadable(&found.runs),
+            tools,
             ignored_files: found.ignored.len(),
             ignored_examples: found.ignored.iter().take(EXAMPLES).cloned().collect(),
-            warnings: warnings(found, &cells, &by_task),
+            warnings,
         },
     })
 }
@@ -168,54 +211,92 @@ fn refuse_almost_the_same(what: &'static str, names: &BTreeSet<&str>) -> Result<
     Ok(())
 }
 
-fn trial(run: &Run, outsider: bool) -> Trial {
-    let mut id = format!("{}/{}/{}", run.task, run.harness, run.agent);
-    if let Some(repeat) = &run.repeat {
-        id = format!("{id}/{repeat}");
+/// One planned run of an agent on a task.
+struct Slot<'a> {
+    task: &'a str,
+    cell: CellKey<'a>,
+    /// Which run of the task it is for this agent in this harness, counted from 1.
+    number: usize,
+    run: Option<&'a Run>,
+}
+
+impl Slot<'_> {
+    fn trial_name(&self) -> Vec<String> {
+        let repeat = self.run.and_then(|run| run.repeat.as_deref());
+        let parts = [
+            Some(self.task),
+            Some(self.cell.0),
+            Some(self.cell.1),
+            repeat,
+        ];
+        parts.into_iter().flatten().map(str::to_owned).collect()
     }
-    Trial {
-        trial_id: identifier(&id),
-        block_id: identifier(&run.task),
-        outsider,
-        harness: run.harness.clone(),
-        harness_version: run.harness_version.clone(),
-        agent: run.agent.clone(),
-        task: run.task.clone(),
-        failed: run.trace.is_err().then_some(Failure::UnreadableTrace),
-        actions: match &run.trace {
-            Ok(actions) => actions.shared.clone(),
-            Err(_) => Vec::new(),
-        },
+
+    fn block_name(&self) -> Vec<String> {
+        let number = (self.number > 1).then(|| self.number.to_string());
+        [self.task.to_owned()].into_iter().chain(number).collect()
+    }
+
+    fn trial(&self, trial_id: String, block_id: String, outsiders: &BTreeSet<String>) -> Trial {
+        let actions = self.run.map(|run| run.trace.as_ref());
+        Trial {
+            trial_id,
+            block_id,
+            outsider: outsiders.contains(self.cell.1),
+            harness: self.cell.0.to_owned(),
+            harness_version: self.run.and_then(|run| run.harness_version.clone()),
+            agent: self.cell.1.to_owned(),
+            task: self.task.to_owned(),
+            failed: match actions {
+                None => Some(Failure::NoTrace),
+                Some(Err(_)) => Some(Failure::UnreadableTrace),
+                Some(Ok(_)) => None,
+            },
+            actions: match actions {
+                Some(Ok(actions)) => actions.shared.clone(),
+                _ => Vec::new(),
+            },
+            outcome: self.run.map(|run| run.outcome).filter(Outcome::is_known),
+        }
     }
 }
 
-fn missing_trial(task: &str, (harness, agent): CellKey, outsider: bool) -> Trial {
-    Trial {
-        trial_id: identifier(&format!("{task}/{harness}/{agent}")),
-        block_id: identifier(task),
-        outsider,
-        harness: harness.to_owned(),
-        harness_version: None,
-        agent: agent.to_owned(),
-        task: task.to_owned(),
-        failed: Some(Failure::NoTrace),
-        actions: Vec::new(),
+/// The ids for names that have several parts. Parts can hold a slash themselves, so two names that
+/// would get the same id get a digest of their parts as well.
+fn identifiers(names: &[Vec<String>]) -> Vec<String> {
+    let mut alike: BTreeMap<String, BTreeSet<&[String]>> = BTreeMap::new();
+    for name in names {
+        alike.entry(name.join("/")).or_default().insert(name);
     }
+    let ids = names.iter().map(|name| {
+        let joined = name.join("/");
+        if alike[&joined].len() == 1 {
+            identifier(&joined)
+        } else {
+            with_digest(&joined, &format!("{name:?}"))
+        }
+    });
+    ids.collect()
 }
 
 /// A name as an id, which holds at most 64 plain characters.
 fn identifier(name: &str) -> String {
-    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '-');
-    if !name.is_empty() && name.len() <= 64 && name.chars().all(plain) {
+    if !name.is_empty() && name.len() <= 64 && name.chars().all(is_plain) {
         return name.to_owned();
     }
-    let digest = sha256_hex(name.as_bytes());
-    let start: String = name
-        .chars()
-        .take(51)
-        .map(|c| if plain(c) { c } else { '-' })
-        .collect();
+    with_digest(name, name)
+}
+
+/// The start of a name, and a digest of what makes it unique.
+fn with_digest(name: &str, unique: &str) -> String {
+    let digest = sha256_hex(unique.as_bytes());
+    let start = name.chars().take(51);
+    let start: String = start.map(|c| if is_plain(c) { c } else { '-' }).collect();
     format!("{start}-{}", &digest[..12])
+}
+
+fn is_plain(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '-')
 }
 
 fn study_toml(
@@ -280,6 +361,12 @@ fn summary(cell: CellKey, by_task: &ByTask) -> Cell {
     for version in runs().filter_map(|run| run.harness_version.clone()) {
         *versions.entry(version).or_default() += 1;
     }
+    let mut unknown_programs = BTreeMap::new();
+    let done = || runs().filter_map(|run| run.trace.as_ref().ok());
+    for (program, count) in done().flat_map(|actions| &actions.shell.programs) {
+        *unknown_programs.entry(program.clone()).or_default() += count;
+    }
+    let is_other = |(_, action): &&(u32, Action)| *action == Action::Other;
     Cell {
         harness: cell.0.to_owned(),
         agent: cell.1.to_owned(),
@@ -287,6 +374,13 @@ fn summary(cell: CellKey, by_task: &ByTask) -> Cell {
         unreadable: runs().count() - traces,
         missing: by_task.values().filter(|t| !t.contains_key(&cell)).count(),
         versions,
+        steps: done().map(|actions| actions.shared.len()).sum(),
+        other_steps: done()
+            .map(|actions| actions.shared.iter().filter(is_other).count())
+            .sum(),
+        commands: done().map(|actions| actions.shell.commands).sum(),
+        unclear_commands: done().map(|actions| actions.shell.unclear).sum(),
+        unknown_programs,
     }
 }
 
@@ -330,6 +424,11 @@ fn warnings(found: &Found, cells: &BTreeSet<CellKey>, by_task: &ByTask) -> Vec<S
             .filter_map(|harness| mixed_versions(harness, &found.runs)),
     );
     warnings.extend(nothing_in_common(&harnesses, by_task));
+    warnings.extend(
+        cells
+            .iter()
+            .filter_map(|cell| other_model(*cell, &found.runs)),
+    );
     for cell in cells {
         let counts = || {
             by_task
@@ -346,6 +445,124 @@ fn warnings(found: &Found, cells: &BTreeSet<CellKey>, by_task: &ByTask) -> Vec<S
         }
     }
     warnings
+}
+
+fn notes(found: &Found, runs: &[Cell], tools: &[ToolUse]) -> Vec<String> {
+    let mut notes = Vec::new();
+    if found.agents_from_files {
+        notes.push(
+            "The agents are named after the models in the files, because the layout does not say \
+             where {agent} is in the path."
+                .to_owned(),
+        );
+    }
+    let from_user = tools.iter().filter_map(|tool| match &tool.known {
+        Known::FromUser(rule) => Some(format!("{}: {} = {rule}", tool.harness, tool.tool)),
+        _ => None,
+    });
+    let from_user: Vec<String> = from_user.collect();
+    if !from_user.is_empty() {
+        notes.push(format!(
+            "Your own rules say what these tools do: {}.",
+            from_user.join("; ")
+        ));
+    }
+    let incomplete = tools.iter().filter(|tool| tool.incomplete > 0);
+    let incomplete = incomplete.map(|tool| {
+        let (harness, name, hints) = (&tool.harness, &tool.tool, tool.hints());
+        let (part, calls) = (tool.incomplete, tool.calls);
+        format!("{part} of {calls} calls of {name} in {harness}{hints}")
+    });
+    let incomplete: Vec<String> = incomplete.collect();
+    if !incomplete.is_empty() {
+        notes.push(format!(
+            "Some calls lack the argument that says what they do, so they count as 'other': {}.",
+            incomplete.join("; ")
+        ));
+    }
+    let commands: usize = runs.iter().map(|cell| cell.commands).sum();
+    let unclear: usize = runs.iter().map(|cell| cell.unclear_commands).sum();
+    if unclear > 0 {
+        let mut programs: BTreeMap<&str, usize> = BTreeMap::new();
+        for (program, count) in runs.iter().flat_map(|cell| &cell.unknown_programs) {
+            *programs.entry(program).or_default() += count;
+        }
+        notes.push(format!(
+            "{unclear} of {commands} shell commands ({}) start a program that Halbrand does not \
+             know{}. That program does not count.",
+            percent(unclear, commands),
+            most_common(&programs)
+        ));
+    }
+    notes
+}
+
+/// Warns if much of what an agent did could not be told.
+fn unclear(cell: &Cell) -> Vec<String> {
+    #[allow(clippy::cast_precision_loss)]
+    let is_much = |part: usize, of: usize| part as f64 > UNCLEAR * of as f64;
+    let Cell { harness, agent, .. } = cell;
+    let mut warnings = Vec::new();
+    if is_much(cell.other_steps, cell.steps) {
+        warnings.push(format!(
+            "{} of the steps of {agent} in {harness} count as 'other', so little is known about \
+             them. If another harness names the same things more clearly, that alone looks like a \
+             difference.",
+            percent(cell.other_steps, cell.steps)
+        ));
+    }
+    if is_much(cell.unclear_commands, cell.commands) {
+        let programs = cell.unknown_programs.iter().map(|(name, n)| (&**name, *n));
+        warnings.push(format!(
+            "{} of the shell commands of {agent} in {harness} start a program that Halbrand does \
+             not know{}.",
+            percent(cell.unclear_commands, cell.commands),
+            most_common(&programs.collect())
+        ));
+    }
+    warnings
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn percent(part: usize, of: usize) -> String {
+    format!("{:.1}%", 100.0 * part as f64 / of as f64)
+}
+
+/// The most common programs, as the end of a sentence.
+fn most_common(programs: &BTreeMap<&str, usize>) -> String {
+    let mut programs: Vec<_> = programs.iter().collect();
+    programs.sort_by_key(|(name, count)| (std::cmp::Reverse(**count), **name));
+    let names: Vec<&str> = programs
+        .iter()
+        .take(EXAMPLES)
+        .map(|(name, _)| **name)
+        .collect();
+    if names.is_empty() {
+        String::new()
+    } else {
+        format!(", such as {}", names.join(", "))
+    }
+}
+
+/// Points out traces that name another model than their agent.
+fn other_model(cell: CellKey, runs: &[Run]) -> Option<String> {
+    let plain = |name: &str| {
+        let kept = name.chars().filter(|c| c.is_alphanumeric());
+        kept.collect::<String>().to_lowercase()
+    };
+    let agent = plain(cell.1);
+    let of_cell = runs.iter().filter(|run| cell_of(run) == cell);
+    let models: BTreeSet<&str> = of_cell.filter_map(|run| run.model.as_deref()).collect();
+    let mut others = models.iter().filter(|model| {
+        // What stands before a slash is who serves the model.
+        let model = plain(model.rsplit('/').next().unwrap_or(model));
+        !model.contains(&agent) && !agent.contains(&model)
+    });
+    let other = others.next()?;
+    Some(format!(
+        "The traces of {} in {} name the model {other}. Make sure that they belong to this agent.",
+        cell.1, cell.0
+    ))
 }
 
 /// Says which agent used which version, if a harness did not run in one version for all of them.
@@ -446,6 +663,9 @@ impl fmt::Display for Report {
                 self.ignored_files
             )?;
         }
+        for note in &self.notes {
+            write!(f, "\n\n{}", shown(note))?;
+        }
         for warning in &self.warnings {
             write!(f, "\n\nWarning: {}", shown(warning))?;
         }
@@ -470,4 +690,24 @@ fn shown(name: &str) -> String {
         }
     }
     safe
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn only_the_same_name_gets_the_same_id(names in vec(vec("[a/2]{1,3}", 1..4), 1..20)) {
+            let ids = identifiers(&names);
+            for (name, id) in names.iter().zip(&ids) {
+                for (other, other_id) in names.iter().zip(&ids) {
+                    prop_assert_eq!(name == other, id == other_id, "{:?} {:?}", name, other);
+                }
+            }
+        }
+    }
 }

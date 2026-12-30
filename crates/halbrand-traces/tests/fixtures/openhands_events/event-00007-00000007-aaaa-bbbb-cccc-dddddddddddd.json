@@ -1,0 +1,9 @@
+{
+ "kind": "AgentErrorEvent",
+ "id": "00000007-aaaa-bbbb-cccc-dddddddddddd",
+ "timestamp": "2026-01-01T00:00:07.500000",
+ "source": "agent",
+ "tool_name": "file_editor",
+ "tool_call_id": "c6",
+ "error": "Missing path."
+}

@@ -1,0 +1,20 @@
+{
+ "kind": "ActionEvent",
+ "id": "00000009-aaaa-bbbb-cccc-dddddddddddd",
+ "timestamp": "2026-01-01T00:00:09.500000",
+ "source": "agent",
+ "thought": [],
+ "tool_name": "finish",
+ "tool_call_id": "c9",
+ "tool_call": {
+  "id": "c9",
+  "name": "finish",
+  "arguments": "{\"message\": \"Done.\"}",
+  "origin": "completion"
+ },
+ "action": {
+  "kind": "SomeAction",
+  "message": "Done."
+ },
+ "llm_response_id": "r9"
+}

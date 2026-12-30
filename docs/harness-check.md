@@ -26,16 +26,16 @@ between them could come from the version.
 YES. What sets these agents apart in one harness does not fully carry over to the other.
   Agents                   Harness          Tasks          5 steps  10 steps  20 steps  40 steps
   gpt-5 vs qwen3-coder     mini, openhands    500  within      91%       96%       98%       99%
-                                                   across      34%       20%       33%       86%
-  qwen3-coder vs sonnet-4  mini, openhands    500  within      79%       77%       77%       79%
-                                                   across      72%       52%       50%       64%
+                                                   across      40%       31%       49%       90%
+  qwen3-coder vs sonnet-4  mini, openhands    500  within      78%       78%       77%       79%
+                                                   across      72%       51%       49%       61%
   ...
   -> Compare them within one harness at a time, and say which.
 ```
 
-Take two runs of the same task in the same harness, one by GPT-5 and one by Qwen3-Coder. After 20 steps, a classifier that learned from other tasks in that harness says correctly which is whose 98% of the time. One that learned in the other harness is right only 33% of the time, which is worse than a coin toss. So what looks typical of GPT-5 early in one harness is typical of Qwen3-Coder in the other.
+Take two runs of the same task in the same harness, one by GPT-5 and one by Qwen3-Coder. After 10 steps, a classifier that learned from other tasks in that harness says correctly which is whose 96% of the time. One that learned in the other harness is right only 31% of the time, which is worse than a coin toss. So what looks typical of GPT-5 early in one harness is typical of Qwen3-Coder in the other.
 
-After 40 steps, most of the difference carries over: 86% against 99%. So "GPT-5 works like this" can be a fair statement about whole runs, but not about how they start.
+After 40 steps, most of the difference carries over: 90% against 99%. So "GPT-5 works like this" can be a fair statement about whole runs, but not about how they start.
 
 The Opus 4.5 rows are there because its published OpenHands traces do not record what the agent did. That leaves only mini-swe-agent, which it ran in a newer version than GPT-5 and Kimi K2 did.
 

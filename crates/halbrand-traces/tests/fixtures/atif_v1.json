@@ -1,0 +1,128 @@
+{
+ "schema_version": "ATIF-v1.7",
+ "session_id": "s1",
+ "agent": {
+  "name": "claude-code",
+  "version": "2.1.0",
+  "model_name": "model-a"
+ },
+ "steps": [
+  {
+   "step_id": 1,
+   "source": "user",
+   "message": "Fix the basket.",
+   "timestamp": "2026-01-01T00:00:00Z"
+  },
+  {
+   "step_id": 2,
+   "source": "agent",
+   "message": "",
+   "timestamp": "2026-01-01T00:00:01Z",
+   "model_name": "model-a",
+   "tool_calls": [
+    {
+     "tool_call_id": "t1",
+     "function_name": "Glob",
+     "arguments": {
+      "pattern": "*.py"
+     }
+    },
+    {
+     "tool_call_id": "t2",
+     "function_name": "Read",
+     "arguments": {
+      "file_path": "/shop/basket.py"
+     }
+    }
+   ]
+  },
+  {
+   "step_id": 3,
+   "source": "agent",
+   "message": "",
+   "timestamp": "2026-01-01T00:00:02Z",
+   "tool_calls": [
+    {
+     "tool_call_id": "t3",
+     "function_name": "TodoWrite",
+     "arguments": {
+      "todos": []
+     }
+    }
+   ]
+  },
+  {
+   "step_id": 4,
+   "source": "agent",
+   "message": "",
+   "timestamp": "2026-01-01T00:00:03Z",
+   "tool_calls": [
+    {
+     "tool_call_id": "t4",
+     "function_name": "Task",
+     "arguments": {
+      "prompt": "Look for other baskets."
+     }
+    }
+   ]
+  },
+  {
+   "step_id": 5,
+   "source": "agent",
+   "message": "",
+   "timestamp": "2026-01-01T00:00:03Z",
+   "tool_calls": [
+    {
+     "tool_call_id": "t5",
+     "function_name": "Grep",
+     "arguments": {
+      "pattern": "total"
+     }
+    }
+   ],
+   "extra": {
+    "is_sidechain": true
+   }
+  },
+  {
+   "step_id": 6,
+   "source": "agent",
+   "message": "",
+   "timestamp": "2026-01-01T00:00:04Z",
+   "tool_calls": [
+    {
+     "tool_call_id": "t6",
+     "function_name": "Edit",
+     "arguments": {
+      "file_path": "/shop/basket.py"
+     }
+    }
+   ]
+  },
+  {
+   "step_id": 7,
+   "source": "agent",
+   "message": "",
+   "timestamp": "2026-01-01T00:00:05Z",
+   "tool_calls": [
+    {
+     "tool_call_id": "t7",
+     "function_name": "Bash",
+     "arguments": {
+      "command": "cd /shop && python -m pytest -q"
+     }
+    }
+   ]
+  },
+  {
+   "step_id": 8,
+   "source": "agent",
+   "message": "Done.",
+   "timestamp": "2026-01-01T00:00:06Z"
+  }
+ ],
+ "final_metrics": {
+  "total_cost_usd": 0.6,
+  "total_steps": 8
+ }
+}
