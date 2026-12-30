@@ -193,6 +193,14 @@ test("what was scrolled before recording started does not count", async () => {
   assert.deepEqual((await tab.recorded()).at(-1), ["scroll", "programmatic", 30]);
 });
 
+test("a page that scrolls while it loads is recorded", async () => {
+  const scroll = `addEventListener("load", () => (document.getElementById("box").scrollTop = 30), true);`;
+  const tab = await open("load-scroll", `${scroll}\n${RECORD}`);
+  await tab.until("document.readyState === 'complete'");
+  await tab.until("performance.now() - performance.getEntriesByType('navigation')[0].loadEventEnd > 100");
+  assert.deepEqual(await tab.recorded(), [["scroll", "programmatic", 30]]);
+});
+
 test("what a script does is not taken for a person", async () => {
   const tab = await open("script");
   await tab.mouse("mouseMoved", 10, 10);
