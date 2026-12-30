@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections import Counter
@@ -90,13 +91,13 @@ def import_traces(
         )
 
     tasks = sorted({task for _, _, task in traces})
-    trials = [(r, a, t, f"{t}/{r}/{a}") for t in tasks for r, a in used_with]
+    trials = [(r, a, t, _identifier(f"{t}/{r}/{a}")) for t in tasks for r, a in used_with]
     bundle = RunBundle.init(out, _study_toml(candidates, cutoffs, bool(outsiders)))
     bundle.write_assignments(
         [
             {
                 "trial_id": tid,
-                "block_id": task,
+                "block_id": _identifier(task),
                 "planned_role": "known" if agent in candidates else "outsider",
                 "terminal_status": "completed" if traces.get((r, agent, task)) else "failed",
                 "reason": None
@@ -233,6 +234,14 @@ def _broken_by(error: dict[str, Any] | None) -> str | None:
         return None
     # Harbor keeps the score of a run whose error was the agent's own, such as a timeout.
     return None if (error.get("policy") or {}).get("has_valid_reward") else error["exception_type"]
+
+
+def _identifier(name: str) -> str:
+    """A name as an id, which holds at most 64 plain characters."""
+    if len(name) <= 64 and re.fullmatch(r"[\w./-]+", name, re.ASCII):
+        return name
+    digest = hashlib.sha256(name.encode()).hexdigest()[:12]
+    return re.sub(r"[^\w./-]", "-", name, flags=re.ASCII)[:51] + "-" + digest
 
 
 def _load(path: Path) -> Any:
