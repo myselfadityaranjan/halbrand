@@ -24,3 +24,6 @@ halbrand-gil.workspace = true
 [[bench]]
 name = "silvertine_bench"
 harness = false
+
+[lints]
+workspace = true

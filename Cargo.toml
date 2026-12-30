@@ -27,6 +27,9 @@ homepage = "https://myselfadityaranjan.github.io/halbrand"
 keywords = ["ai-agents", "evaluation", "benchmark", "confounding", "reproducibility"]
 categories = ["science", "algorithms", "mathematics"]
 
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
 [workspace.dependencies]
 bytes = "1"
 criterion = { version = "0.5", features = ["html_reports"] }
