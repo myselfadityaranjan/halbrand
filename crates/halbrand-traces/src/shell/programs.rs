@@ -1,6 +1,7 @@
 //! What programs do, by their name and first arguments.
 
 use super::launchers::{is_option, without_options};
+use super::DEEPEST;
 use crate::action::Action;
 
 pub type Words = &'static [&'static str];
@@ -248,49 +249,59 @@ fn is_test_program(name: &str) -> bool {
 }
 
 fn tests(name: &str, arguments: &[String]) -> bool {
-    if is_test_program(name) {
-        return true;
-    }
-    if matches!(name, "clj" | "clojure") {
-        // Their options name what to use from the project, as in `-M:dev:test`.
-        return arguments
-            .iter()
-            .filter(|word| is_option(word))
-            .any(|word| word.split(':').any(is_test_target));
-    }
-    if matches!(name, "cmake" | "nx") {
-        let is_check = |target| name == "cmake" && target == "check";
-        if targets_in_options(arguments).any(|t| is_test_target(t) || is_check(t)) {
+    let (mut name, mut arguments) = (name, arguments);
+    // One of these programs can start another one, as in `yarn nx test`.
+    for _ in 0..DEEPEST {
+        if is_test_program(name) {
             return true;
         }
-    }
-    if let Some(more) = words_of(&BUILD_PROGRAMS, name) {
-        let mut words = arguments;
-        while let Some((target, after)) = without_options(words, BUILD_VALUES).split_first() {
-            if is_test_target(target) || more.contains(&target.as_str()) {
+        if matches!(name, "clj" | "clojure") {
+            // Their options name what to use from the project, as in `-M:dev:test`.
+            return arguments
+                .iter()
+                .filter(|word| is_option(word))
+                .any(|word| word.split(':').any(is_test_target));
+        }
+        if matches!(name, "cmake" | "nx") {
+            let is_check = |target| name == "cmake" && target == "check";
+            if targets_in_options(arguments).any(|t| is_test_target(t) || is_check(t)) {
                 return true;
             }
-            words = after;
         }
-        return false;
-    }
-    let Some((_, for_testing, before)) = command_program(name) else {
-        return false;
-    };
-    let values = if name == "npm" {
-        NPM_VALUES
-    } else {
-        COMMAND_VALUES
-    };
-    let mut words = without_options(arguments, values);
-    while let Some((word, after)) = words.split_first() {
-        if !before.contains(&word.as_str()) {
-            let is_test = is_test_target(word) || for_testing.contains(&word.as_str());
-            return is_test || tests(word, after);
+        if let Some(more) = words_of(&BUILD_PROGRAMS, name) {
+            let mut words = arguments;
+            while let Some((target, after)) = without_options(words, BUILD_VALUES).split_first() {
+                if is_test_target(target) || more.contains(&target.as_str()) {
+                    return true;
+                }
+                words = after;
+            }
+            return false;
         }
-        // The name of the workspace comes next.
-        let skipped = usize::from(word == "workspace").min(after.len());
-        words = without_options(&after[skipped..], values);
+        let Some((_, for_testing, before)) = command_program(name) else {
+            return false;
+        };
+        let values = if name == "npm" {
+            NPM_VALUES
+        } else {
+            COMMAND_VALUES
+        };
+        let mut words = without_options(arguments, values);
+        while let Some((word, after)) = words.split_first() {
+            if !before.contains(&word.as_str()) {
+                break;
+            }
+            // The name of the workspace comes next.
+            let skipped = usize::from(word == "workspace").min(after.len());
+            words = without_options(&after[skipped..], values);
+        }
+        let Some((word, after)) = words.split_first() else {
+            return false;
+        };
+        if is_test_target(word) || for_testing.contains(&word.as_str()) {
+            return true;
+        }
+        (name, arguments) = (word, after);
     }
     false
 }
