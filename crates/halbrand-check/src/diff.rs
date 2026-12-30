@@ -68,8 +68,8 @@ pub struct Versions {
     /// Whether tasks or repeats were left out on purpose. Otherwise, a run that is not there may be
     /// one that failed.
     pub partial: bool,
-    /// Whether another version of the harness is part of the change. Otherwise, versions that ran in
-    /// different ones are not compared.
+    /// Whether another version of the harness is part of the change. Otherwise, a run is only compared
+    /// with runs of the same task in the same one.
     pub with_harness: bool,
     pub seed: u64,
 }
@@ -111,12 +111,19 @@ impl Versions {
     }
 }
 
+/// How many runs were in one version of a harness. `None` stands for runs that do not say.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HarnessRuns {
+    pub version: Option<String>,
+    pub runs: usize,
+}
+
 /// One version of the agent, and what became of its runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Version {
     pub agent: String,
-    /// The versions of each harness it ran in. `None` stands for runs that do not say.
-    pub harnesses: BTreeMap<String, BTreeSet<Option<String>>>,
+    /// The harnesses it ran in, with the versions of each.
+    pub harnesses: BTreeMap<String, Vec<HarnessRuns>>,
     pub tasks: usize,
     pub runs: usize,
     /// The fewest and the most runs of a task in one harness, among those that it ran at all.
@@ -141,18 +148,26 @@ impl Version {
                 ));
             }
         };
-        let mut harnesses: BTreeMap<String, BTreeSet<Option<String>>> = BTreeMap::new();
+        let mut harnesses: BTreeMap<&str, BTreeMap<Option<&str>, usize>> = BTreeMap::new();
         let mut repeats: BTreeMap<[&str; 2], usize> = BTreeMap::new();
         for run in runs {
-            let versions = harnesses.entry(run.harness.clone()).or_default();
-            versions.insert(run.harness_version.clone());
+            let versions = harnesses.entry(&run.harness).or_default();
+            *versions.entry(run.harness_version.as_deref()).or_default() += 1;
             *repeats.entry([&run.harness, &run.task]).or_default() += 1;
         }
+        let in_version = |(version, runs): (Option<&str>, usize)| HarnessRuns {
+            version: version.map(String::from),
+            runs,
+        };
+        let harnesses = harnesses.into_iter().map(|(harness, versions)| {
+            let runs = versions.into_iter().map(in_version).collect();
+            (harness.to_string(), runs)
+        });
         let repeats = || repeats.values().copied();
         let count = |of: fn(&Run) -> bool| runs.iter().filter(|run| of(run)).count();
         Ok(Self {
             agent,
-            harnesses,
+            harnesses: harnesses.collect(),
             tasks: runs.iter().map(|r| &r.task).collect::<BTreeSet<_>>().len(),
             runs: runs.len(),
             runs_per_task: [repeats().min(), repeats().max()].map(Option::unwrap_or_default),
@@ -222,9 +237,9 @@ pub fn compare(versions: Versions, effort: Effort) -> Result<Report, CheckError>
             run.task = format!("{} in {}", run.task, run.harness);
         }
     }
-    let tasks: Tasks = tasks::by_task([&old, &new]);
+    let tasks: Tasks = tasks::by_task([&old, &new], with_harness);
     let sides = versions.each_ref();
-    let comparison = match fair::unfair(sides, &tasks, partial, with_harness) {
+    let comparison = match fair::unfair(sides, &tasks, partial) {
         Some(unfair) => Err(unfair),
         None => {
             let (results, unknown) = results::results(&tasks, scores, margin, partial);
@@ -233,7 +248,10 @@ pub fn compare(versions: Versions, effort: Effort) -> Result<Report, CheckError>
                 unknown,
                 behaviour: behaviour::behaviour(&tasks, &measures, effort, seed),
                 cost: behaviour::cost(&tasks, seed),
-                harness_changes: fair::harness_changes(sides),
+                harness_changes: match with_harness {
+                    true => fair::harness_changes(sides),
+                    false => BTreeMap::new(),
+                },
                 look_alike: fair::same_runs(&tasks),
                 partial,
                 unit,

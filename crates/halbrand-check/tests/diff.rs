@@ -5,7 +5,8 @@ mod made_up;
 use std::collections::BTreeMap;
 
 use halbrand_check::diff::{
-    compare, Answer, BehaviourVerdict, Comparison, Outcome, Report, Unfair, Verdict, Versions,
+    compare, Answer, BehaviourVerdict, Comparison, HarnessRuns, Outcome, Report, Unfair, Verdict,
+    Versions,
 };
 use halbrand_check::{CheckError, Effort, Measure, Run, Study};
 use made_up::versions::*;
@@ -59,6 +60,13 @@ fn verdict(versions: Versions) -> Verdict {
 fn text(versions: Versions) -> String {
     let text = report(versions).to_string();
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn in_harness(version: &str, runs: usize) -> HarnessRuns {
+    HarnessRuns {
+        version: Some(version.into()),
+        runs,
+    }
 }
 
 fn crash(run: &mut Run) {
@@ -631,8 +639,8 @@ fn what_cannot_be_fair_is_said_before_anything_else() {
         unfair(&new(|run| run.harness_version = Some("2.0".into()))),
         Unfair::HarnessChanged {
             harness: "mini".into(),
-            old: vec!["1.0".into()],
-            new: vec!["2.0".into()],
+            old: vec![in_harness("1.0", 100)],
+            new: vec![in_harness("2.0", 100)],
         }
     );
     assert_eq!(unfair(&new(|run| run.task += "x")), Unfair::NoSharedTasks);
@@ -677,6 +685,139 @@ fn a_changed_harness_is_not_blamed_on_the_agent() {
 }
 
 #[test]
+fn a_harness_that_changed_for_most_runs_is_not_blamed_on_the_agent() {
+    // The upgrade came while both versions were running.
+    let mut upgraded = versions(100, |_| true, |t| t >= 20);
+    let old = upgraded.old[..2].iter_mut();
+    old.for_each(|run| run.harness_version = Some("2.0".into()));
+    let new = upgraded.new[1..].iter_mut();
+    new.for_each(|run| run.harness_version = Some("2.0".into()));
+    let said = text(upgraded.clone());
+    assert!(
+        said.contains(
+            "CAN'T TELL. The harness changed as well: mini went from 1.0 (98 runs) and 2.0 (2 \
+             runs) to 1.0 (1 run) and 2.0 (99 runs)."
+        ),
+        "{said}"
+    );
+    upgraded.with_harness = true;
+    let found = fair(upgraded);
+    assert_eq!(found.results.verdict, Verdict::Worse);
+    assert_eq!(
+        found.harness_changes["mini"],
+        [
+            vec![in_harness("1.0", 98), in_harness("2.0", 2)],
+            vec![in_harness("1.0", 1), in_harness("2.0", 99)],
+        ]
+    );
+}
+
+#[test]
+fn runs_in_another_version_of_the_harness_count_as_unknown() {
+    // The new version solves what the old one does, and a harness 2.0 breaks 20 tasks of 200.
+    let mut mixed = versions(200, |_| true, |t| t >= 20);
+    let late = mixed.new[..20].iter_mut();
+    late.for_each(|run| run.harness_version = Some("2.0".into()));
+    let found = report(mixed.clone());
+    let results = &found.comparison.as_ref().unwrap().results;
+    assert_eq!(
+        (results.verdict, results.tasks, results.change.value),
+        (Verdict::MissingResults, 180, 0.0)
+    );
+    let said = text(mixed.clone());
+    assert!(
+        said.contains(
+            "The answer depends on runs that are missing or cannot be compared: the old version has \
+             20 runs in another version of the harness and the new version has 20 runs in another \
+             version of the harness. -> Run both versions in the same version of the harness"
+        ),
+        "{said}"
+    );
+    // They are not left out on purpose, whatever else is.
+    mixed.partial = true;
+    assert_eq!(verdict(mixed.clone()), Verdict::MissingResults);
+    mixed.with_harness = true;
+    assert_eq!(verdict(mixed), Verdict::Worse);
+
+    // Two such runs cannot change a clear answer. The run that is lost is not one of them.
+    let mut worse = versions(200, |_| true, |t| t >= 40);
+    worse.old.remove(50);
+    worse.new[198..]
+        .iter_mut()
+        .for_each(|run| run.harness_version = Some("2.0".into()));
+    let found = fair(worse);
+    assert_eq!(found.results.verdict, Verdict::Worse);
+    let unknown = found.unknown.map(|u| (u.missing, u.other_harness));
+    assert_eq!(unknown, [(1, 2), (0, 2)]);
+}
+
+#[test]
+fn repeats_are_compared_in_the_version_of_the_harness_that_both_share() {
+    // Harness 2.0 breaks every task. The old version ran it once in three times, and the new one
+    // twice, so the plain means differ by a third.
+    let mut mixed = versions(0, |_| true, |_| true);
+    for task in 0..100 {
+        for (runs, agent, late) in [(&mut mixed.old, "v1", 1), (&mut mixed.new, "v2", 2)] {
+            runs.extend((0..3).map(|repeat| Run {
+                harness_version: Some(if repeat < late { "2.0" } else { "1.0" }.into()),
+                ..run(agent, task, f64::from(repeat >= late))
+            }));
+        }
+    }
+    let found = fair(mixed);
+    assert_eq!(found.results.change.value, 0.0);
+    let other = found.unknown.map(|unknown| unknown.other_harness);
+    assert_eq!(other.iter().sum::<usize>(), 300);
+    assert_eq!(found.unknown.map(|unknown| unknown.missing), [0, 0]);
+}
+
+#[test]
+fn a_harness_that_does_not_say_its_version_is_only_trusted_if_one_is_known() {
+    let with = |old: &dyn Fn(usize) -> Option<&'static str>,
+                new: &dyn Fn(usize) -> Option<&'static str>| {
+        let mut mixed = versions(100, |_| true, |t| t >= 20);
+        for (runs, version) in [(&mut mixed.old, old), (&mut mixed.new, new)] {
+            for (i, run) in runs.iter_mut().enumerate() {
+                run.harness_version = version(i).map(String::from);
+            }
+        }
+        report(mixed)
+    };
+    let known = |t: usize| (t < 50).then_some("1.0");
+    assert_eq!(with(&known, &|_| None).answer(), Answer::Worse);
+    assert_eq!(with(&|_| None, &|_| None).answer(), Answer::Worse);
+    let changed = with(&|_| None, &|t| Some(if t < 50 { "1.0" } else { "2.0" }));
+    assert!(
+        changed
+            .finding()
+            .contains("mini` went from no known version to `1.0` (50 runs) and `2.0`"),
+        "{}",
+        changed.finding()
+    );
+    assert_eq!(changed.answer(), Answer::CannotTell);
+}
+
+#[test]
+fn a_change_of_one_harness_in_two_stops_the_comparison() {
+    let mut both = versions(200, |_| true, |t| t >= 40);
+    for (i, run) in both.old.iter_mut().chain(&mut both.new).enumerate() {
+        if i % 4 == 0 {
+            run.harness = "openhands".into();
+            run.harness_version = Some(if i < 200 { "1.0" } else { "2.0" }.into());
+        }
+    }
+    let unfair = report(both).comparison.unwrap_err();
+    assert_eq!(
+        unfair,
+        Unfair::HarnessChanged {
+            harness: "openhands".into(),
+            old: vec![in_harness("1.0", 50)],
+            new: vec![in_harness("2.0", 50)],
+        }
+    );
+}
+
+#[test]
 fn a_change_of_the_harness_can_be_what_is_compared() {
     let mut upgraded = versions(100, |_| true, |t| t >= 20);
     for run in &mut upgraded.new {
@@ -708,6 +849,27 @@ fn a_few_other_tasks_do_not_stop_a_comparison() {
     // 33 of 167 tasks are too few, unless the others were left out on purpose.
     mixed.partial = false;
     assert!(report(mixed).comparison.is_err());
+}
+
+#[test]
+fn tasks_and_repeats_are_counted_in_each_harness() {
+    // The same 30 tasks, three times each in one harness and once in the other.
+    let mut both = versions(30, |_| true, |_| true);
+    for runs in [&mut both.old, &mut both.new] {
+        let mut other = runs.clone();
+        other
+            .iter_mut()
+            .for_each(|run| run.harness = "openhands".into());
+        *runs = [vec![runs.clone(); 3].concat(), other].concat();
+        runs.iter_mut().for_each(|run| run.group.clear());
+    }
+    let found = report(both);
+    assert_eq!(found.old.runs_per_task, [1, 3]);
+    let comparison = found.comparison.unwrap();
+    assert_eq!(comparison.unknown.map(|unknown| unknown.missing), [0, 0]);
+    // A task is related to itself in the other harness, also if nobody gave it a group.
+    let results = comparison.results;
+    assert_eq!((results.tasks, results.groups), (60, 30));
 }
 
 #[test]
@@ -1198,7 +1360,7 @@ as much as repeated runs.
 
 - Old: `v1`, 40 runs of 40 tasks. New: `v2`, 39 runs of 39 tasks. Harness: `mini` `1.0`.
 - 1 run of the old version and 0 of the new one crashed without a score. They count as not solved.
-- Not all results are known: the new version has 1 missing run. They are left out.
+- Not all runs can be compared: the new version has 1 missing run. They are left out.
 - If nothing changed, about 1 comparison in 40 still says WORSE, and about 1 in 40 says YES to \
 the second question.
 ";
@@ -1333,7 +1495,8 @@ fn the_data_says_the_same_as_the_text() {
             .len(),
         20
     );
-    assert_eq!(data["new"]["harnesses"]["mini"][0], "1.0");
+    let harness = serde_json::json!([{"version": "1.0", "runs": 100}]);
+    assert_eq!(data["new"]["harnesses"]["mini"], harness);
     let mut other = versions(100, |_| true, |_| true);
     other
         .new
@@ -1504,6 +1667,7 @@ fn any_version(agent: &'static str) -> impl Strategy<Value = Vec<Run>> {
     let score = prop::option::of(prop::sample::select(vec![0.0, 0.5, 1.0]));
     let kinds =
         prop::collection::btree_map(prop::sample::select(vec!["read", "edit"]), 1u64..9, 0..3);
+    let harness = prop::option::weighted(0.9, prop::sample::select(vec!["1.0", "1.0", "2.0"]));
     let one = (
         0usize..12,
         0usize..4,
@@ -1511,9 +1675,11 @@ fn any_version(agent: &'static str) -> impl Strategy<Value = Vec<Run>> {
         score,
         prop::option::of(0.0..2.0f64),
         kinds,
+        harness,
     );
     let one = one.prop_map(
-        move |(task, group, completed, score, cost_usd, actions)| Run {
+        move |(task, group, completed, score, cost_usd, actions, harness)| Run {
+            harness_version: harness.map(String::from),
             group: format!("g{group}"),
             completed,
             score,

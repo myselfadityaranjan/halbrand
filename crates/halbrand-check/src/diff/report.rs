@@ -1,16 +1,16 @@
 //! What a comparison found, as data, on one screen, and as Markdown for a pull request.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::ser::{SerializeStruct, Serializer};
 use serde::Serialize;
 
 use super::behaviour::{Behaviour, Change, Verdict as Acts};
-use super::fair::Unfair;
+use super::fair::{in_versions, Unfair};
 use super::page::{count, listed, name, Page, Part};
 use super::results::{ChangedTask, Outcome, Range, Results, Unknown, Verdict};
-use super::Version;
+use super::{HarnessRuns, Version};
 use crate::check::MIN_TASKS;
 use crate::estimate::Estimate;
 
@@ -42,8 +42,9 @@ pub struct Comparison {
     pub behaviour: Option<Behaviour>,
     /// US dollars for each run. None if that is not known for both versions.
     pub cost: Option<Change>,
-    /// The harnesses that ran in other versions than before, with these.
-    pub harness_changes: BTreeMap<String, [Vec<String>; 2]>,
+    /// If the harness is part of the change: every harness that ran in several versions, with the runs
+    /// of the old and the new version in each.
+    pub harness_changes: BTreeMap<String, [Vec<HarnessRuns>; 2]>,
     /// Whether every run of the new version looks like one of the old version, although too little
     /// was recorded to be sure that it is the same.
     pub look_alike: bool,
@@ -134,15 +135,15 @@ impl Report {
 
     /// Every harness, with its versions if they are the same on both sides.
     fn harness(&self) -> String {
-        let shown = |(harness, versions): (&String, &BTreeSet<Option<String>>)| {
-            let known: Option<Vec<String>> =
-                versions.iter().map(|v| v.as_deref().map(name)).collect();
-            match known {
-                Some(known) if self.new.harnesses.get(harness) == Some(versions) => {
-                    format!("{} {}", name(harness), listed(&known))
-                }
-                _ => name(harness),
+        let known = |runs: &Vec<HarnessRuns>| -> Option<Vec<String>> {
+            let versions = runs.iter().map(|of| of.version.as_deref());
+            versions.map(|version| version.map(name)).collect()
+        };
+        let shown = |(harness, runs): (&String, &Vec<HarnessRuns>)| match known(runs) {
+            Some(old) if self.new.harnesses.get(harness).and_then(known).as_ref() == Some(&old) => {
+                format!("{} {}", name(harness), listed(&old))
             }
+            _ => name(harness),
         };
         let mut shown: Vec<String> = self.old.harnesses.iter().map(shown).collect();
         let others = self.new.harnesses.keys();
@@ -288,7 +289,7 @@ impl Comparison {
             ),
             Verdict::MissingResults => {
                 format!(
-                    "The answer depends on runs without a known result: {}.",
+                    "The answer depends on runs that are missing or cannot be compared: {}.",
                     self.missing()
                 )
             }
@@ -319,6 +320,11 @@ impl Comparison {
                  purpose, say that the runs are partial."
                     .into(),
             ),
+            Verdict::MissingResults if self.unknown.iter().any(|u| u.other_harness > 0) => Some(
+                "Run both versions in the same version of the harness, or say that the harness is \
+                 part of the change."
+                    .into(),
+            ),
             Verdict::MissingResults => Some("Give every run a score.".into()),
             Verdict::NoScores => Some("Add a score to every run of both versions.".into()),
         }
@@ -346,11 +352,16 @@ impl Comparison {
     fn missing(&self) -> String {
         let side = |(which, unknown): (&str, &Unknown)| {
             let kinds = [
-                (unknown.missing, "missing run"),
-                (unknown.unscored, "unscored run"),
+                (unknown.missing, "missing run", ""),
+                (unknown.unscored, "unscored run", ""),
+                (
+                    unknown.other_harness,
+                    "run",
+                    " in another version of the harness",
+                ),
             ];
-            let kinds = kinds.into_iter().filter(|(n, _)| *n > 0);
-            let kinds: Vec<String> = kinds.map(|(n, kind)| count(n, kind)).collect();
+            let kinds = kinds.into_iter().filter(|(n, ..)| *n > 0);
+            let kinds: Vec<String> = kinds.map(|(n, kind, more)| count(n, kind) + more).collect();
             (!kinds.is_empty()).then(|| format!("the {which} version has {}", listed(&kinds)))
         };
         let sides = ["old", "new"].into_iter().zip(&self.unknown);
@@ -482,19 +493,19 @@ impl Comparison {
 
     fn notes(&self, versions: [&Version; 2], notes: &mut Vec<String>) {
         for (harness, [old, new]) in &self.harness_changes {
-            let known =
-                |versions: &[String]| listed(&versions.iter().map(|v| name(v)).collect::<Vec<_>>());
             notes.push(format!(
                 "{} went from {} to {}, so the answer is about that change too.",
                 name(harness),
-                known(old),
-                known(new)
+                in_versions(old),
+                in_versions(new)
             ));
         }
-        if versions
-            .iter()
-            .any(|v| v.harnesses.values().flatten().any(Option::is_none))
-        {
+        if versions.iter().any(|v| {
+            v.harnesses
+                .values()
+                .flatten()
+                .any(|of| of.version.is_none())
+        }) {
             notes.push(
                 "Some runs do not say which version of the harness they ran in. If it changed, the \
                  answer is about that change too."
@@ -528,7 +539,7 @@ impl Comparison {
                      against it."
                 }
             };
-            notes.push(format!("Not all results are known: {missing}. {rest}"));
+            notes.push(format!("Not all runs can be compared: {missing}. {rest}"));
         }
         if versions[0].runs_per_task != versions[1].runs_per_task
             || versions

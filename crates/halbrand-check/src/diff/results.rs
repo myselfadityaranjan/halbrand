@@ -30,7 +30,7 @@ pub enum Verdict {
     NoWorse,
     /// There are too few tasks to say.
     Unclear,
-    /// It depends on runs whose result is not known.
+    /// It depends on runs that are missing or cannot be compared.
     MissingResults,
     /// Not both versions have scores.
     NoScores,
@@ -80,13 +80,21 @@ pub struct Range {
     pub given: bool,
 }
 
-/// Runs whose result nobody knows, for each version.
+/// Runs whose result nobody knows, or that cannot be compared, for each version.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Unknown {
     /// Runs that ended normally and have no score.
     pub unscored: usize,
     /// Runs that are not there, although the other version or other tasks have them.
     pub missing: usize,
+    /// Runs in another version of the harness than those of the other version of the agent.
+    pub other_harness: usize,
+}
+
+impl Unknown {
+    pub fn any(&self) -> bool {
+        *self != Self::default()
+    }
 }
 
 /// How results are read as numbers, and how much of a loss is accepted.
@@ -255,18 +263,20 @@ impl<'a> Listed<'a> {
         let mut unknown = [Unknown::default(); 2];
         let mut listed = Vec::new();
         for (task, both) in tasks {
-            if partial && both.runs.iter().any(Vec::is_empty) {
+            if partial && [0, 1].iter().any(|v| both.ran(*v) == 0) {
                 continue;
             }
             let values = [0, 1].map(|v| {
                 let there = both.runs[v].iter().filter(|run| counts(run));
                 let mut values: Vec<Option<f64>> = there.map(|run| scale.result(run)).collect();
+                let missing = match partial {
+                    true => 0,
+                    false => planned[both.harness][v].saturating_sub(both.ran(v)),
+                };
                 unknown[v].unscored += values.iter().filter(|r| r.is_none()).count();
-                if !partial {
-                    let missing = planned[both.harness()][v].saturating_sub(both.runs[v].len());
-                    unknown[v].missing += missing;
-                    values.extend(vec![None; missing]);
-                }
+                unknown[v].missing += missing;
+                unknown[v].other_harness += both.other_harness[v];
+                values.extend(vec![None; missing + both.other_harness[v]]);
                 values
             });
             let group = both.group;
@@ -312,7 +322,7 @@ impl<'a> Listed<'a> {
         } = scale.range;
         let differs = |with: [f64; 2]| scale.judge(&self.read(|v| Some(with[v]))) != verdict;
         if verdict != Verdict::Unclear
-            && self.unknown.iter().any(|u| u.unscored + u.missing > 0)
+            && self.unknown.iter().any(Unknown::any)
             && (differs([highest, lowest]) || differs([lowest, highest]))
         {
             return Verdict::MissingResults;
@@ -327,9 +337,9 @@ impl<'a> Listed<'a> {
 fn planned<'a>(tasks: &'a Tasks) -> BTreeMap<&'a str, [usize; 2]> {
     let mut runs: BTreeMap<&str, [Vec<usize>; 2]> = BTreeMap::new();
     for both in tasks.values() {
-        let counts = runs.entry(both.harness()).or_default();
+        let counts = runs.entry(both.harness).or_default();
         for v in [0, 1] {
-            counts[v].extend(Some(both.runs[v].len()).filter(|n| *n > 0));
+            counts[v].extend(Some(both.ran(v)).filter(|n| *n > 0));
         }
     }
     let of = |counts: [Vec<usize>; 2]| {
