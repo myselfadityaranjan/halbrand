@@ -19,10 +19,17 @@ pub struct AuditConfig {
     pub max_outside_names: usize,
     #[serde(default = "default_solver_width_cap")]
     pub solver_width_cap: usize,
+    /// Longest time to spend on one view and cutoff before reporting what was proved.
+    #[serde(default = "default_solver_time_limit_s")]
+    pub solver_time_limit_s: u64,
 }
 
 fn default_min_complete_blocks() -> usize {
     1
+}
+
+fn default_solver_time_limit_s() -> u64 {
+    10
 }
 
 fn default_solver_width_cap() -> usize {
@@ -36,6 +43,7 @@ impl Default for AuditConfig {
             max_known_errors: 0,
             max_outside_names: 0,
             solver_width_cap: default_solver_width_cap(),
+            solver_time_limit_s: default_solver_time_limit_s(),
         }
     }
 }

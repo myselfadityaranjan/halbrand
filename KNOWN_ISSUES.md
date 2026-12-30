@@ -10,8 +10,7 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 
 | Issue | What happens | Basis |
 | --- | --- | --- |
-| One odd trial can block every task | The audit allows no wrong names at all, so a single known trial that looks like another agent can make every block impossible, even when a model would get most names right. `max_known_errors` does not relax this yet. | Reproduced |
-| Large studies are not solved | On random panels the solver ran out of budget at 30 blocks and discarded the points it had already solved. | Reproduced |
+| A complete block is a strict test | A block counts only if every known trial in it is named correctly. With many agents per block, a few odd trials rule out most blocks even when a model gets most names right. | Reproduced |
 
 ## Bundles and settings
 
@@ -20,13 +19,12 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | Models are stored with `pickle` | Evaluating a bundle can run code hidden inside it. **Never evaluate a bundle from someone you do not trust.** | From reading |
 | Withdrawal is incomplete | Only the first 32 training trials are linked to a model. Withdrawing any other trial, or a participant ID, does not block evaluation. | Reproduced |
 | Checksums are not verified | `manifest.json` records hashes, but nothing checks them when a bundle is opened. | From reading |
-| Some settings have no effect | `study.toml` fields such as `vary`, `group_by` and `max_known_errors` are accepted and then ignored. | From reading |
+| Some settings have no effect | `study.toml` fields such as `vary` and `group_by` are accepted and then ignored. | From reading |
 
 ## Tests, benchmarks and packaging
 
 | Issue | What happens | Basis |
 | --- | --- | --- |
-| Solver benchmarks measured nothing | Every block in the benchmark input was impossible, so the solver had no work to do. The published 4.75 µs and 7.52 µs figures have been removed. | Reproduced |
 | Conformance tests mostly bypass `Study` | See [the conformance matrix](docs/conformance.md) for what each test actually exercises. | From reading |
 | Not on PyPI, npm or crates.io | Install from source, as shown in the README. | Reproduced |
 | `@halbrand/browser` is a prototype | It does not ship its WebAssembly file, and it labels device time as server time. | From reading |
@@ -50,3 +48,6 @@ These still affect the v0.1.0 release.
 - **The `companion` demo skipped stages.** Both demos now include calibration trials and separate outsider agents for each split.
 - **Replay depended on input order.** The same records now always give the same result, and a resent event keeps its first arrival instead of being treated as a conflict.
 - **A malformed late record could break an earlier cutoff.** Records that have not arrived yet are now ignored completely.
+- **Large studies were not solved.** Tables too wide for enumeration are now solved as integer programs. An unfinished solve keeps the points it proved, and gives a proven range for the others.
+- **`max_known_errors` had no effect.** The audit now honours it.
+- **Solver benchmarks measured nothing.** They now time solvable problems and check their size.

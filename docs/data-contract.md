@@ -23,7 +23,7 @@ run-01.hb/
 
 ## Example `study.toml` v1
 
-`vary`, `group_by` and `max_known_errors` are accepted but have no effect yet.
+`vary` and `group_by` are accepted but have no effect yet.
 
 ```toml
 version = 1
@@ -43,6 +43,7 @@ min_complete_blocks = 1
 max_known_errors = 0
 max_outside_names = 0
 solver_width_cap = 16
+solver_time_limit_s = 10
 
 [extract]
 vocabulary = ["read", "open", "point", "scroll", "wait"]

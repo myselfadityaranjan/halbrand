@@ -62,6 +62,8 @@ pub enum FrontierStatus {
 pub enum FrontierPointStatus {
     Exact,
     Impossible,
+    /// The search stopped before proving this point; see `at_least` and `at_most`.
+    Unresolved,
 }
 
 /// Exact lower-bound curve point for completing at least `target` matched groups.
@@ -76,6 +78,33 @@ pub struct FrontierPoint {
     pub outside_rows_named: Vec<String>,
     #[serde(default)]
     pub required_keys: Vec<String>,
+    /// Proven bounds on `minimum` for an unresolved point.
+    #[serde(default)]
+    pub at_least: Option<usize>,
+    #[serde(default)]
+    pub at_most: Option<usize>,
+}
+
+impl FrontierPoint {
+    fn blank(target: usize, status: FrontierPointStatus) -> Self {
+        Self {
+            target,
+            status,
+            minimum: None,
+            groups_met: Vec::new(),
+            outside_rows_named: Vec::new(),
+            required_keys: Vec::new(),
+            at_least: None,
+            at_most: None,
+        }
+    }
+
+    fn zero() -> Self {
+        Self {
+            minimum: Some(0),
+            ..Self::blank(0, FrontierPointStatus::Exact)
+        }
+    }
 }
 
 /// Complete Minimum p-Union feasibility audit output for one development table and view.
@@ -433,7 +462,18 @@ fn solve_table(
             conflicting_keys,
             blocked_groups,
             incomplete_groups: Vec::new(),
-            curve: Vec::new(),
+            curve: std::iter::once(FrontierPoint::zero())
+                .chain((1..=groups.len()).map(|quota| {
+                    if quota > viable_names.len() {
+                        FrontierPoint::blank(quota, FrontierPointStatus::Impossible)
+                    } else {
+                        FrontierPoint {
+                            at_least: Some(0),
+                            ..FrontierPoint::blank(quota, FrontierPointStatus::Unresolved)
+                        }
+                    }
+                }))
+                .collect(),
         });
     }
 
@@ -489,25 +529,14 @@ fn solve_exact_branch_and_bound(
     let mut curve = Vec::with_capacity(total_groups + 1);
 
     // Quota 0 is always 0 cost with empty key set.
-    curve.push(FrontierPoint {
-        target: 0,
-        status: FrontierPointStatus::Exact,
-        minimum: Some(0),
-        groups_met: Vec::new(),
-        outside_rows_named: Vec::new(),
-        required_keys: Vec::new(),
-    });
+    curve.push(FrontierPoint::zero());
+    // Once one quota runs out of budget, later ones only get the bounds already proved.
+    let mut proved_minimum = 0usize;
+    let mut out_of_budget = false;
 
     for quota in 1..=total_groups {
         if quota > m {
-            curve.push(FrontierPoint {
-                target: quota,
-                status: FrontierPointStatus::Impossible,
-                minimum: None,
-                groups_met: Vec::new(),
-                outside_rows_named: Vec::new(),
-                required_keys: Vec::new(),
-            });
+            curve.push(FrontierPoint::blank(quota, FrontierPointStatus::Impossible));
             continue;
         }
 
@@ -521,6 +550,15 @@ fn solve_exact_branch_and_bound(
             .iter()
             .filter(|vm| vm.is_subset_of(&init_bs))
             .count();
+        let unresolved = |at_most: usize| FrontierPoint {
+            at_least: Some(proved_minimum),
+            at_most: Some(at_most),
+            ..FrontierPoint::blank(quota, FrontierPointStatus::Unresolved)
+        };
+        if out_of_budget {
+            curve.push(unresolved(init_cost));
+            continue;
+        }
 
         struct State<'a> {
             ordered_masks: &'a [BitSet],
@@ -612,19 +650,9 @@ fn solve_exact_branch_and_bound(
         total_nodes += st.nodes;
 
         if st.exhausted {
-            return Ok(FrontierReport {
-                status: FrontierStatus::Unresolved,
-                method: "exact_branch_and_bound".to_string(),
-                reason: Some("branch_and_bound_budget_exhausted".to_string()),
-                width: m,
-                subsets_examined: total_nodes,
-                groups: total_groups,
-                negative_rows: outsiders.len(),
-                conflicting_keys,
-                blocked_groups,
-                incomplete_groups: Vec::new(),
-                curve: Vec::new(),
-            });
+            curve.push(unresolved(st.best.0));
+            out_of_budget = true;
+            continue;
         }
 
         let (cost, _, _, key_idxs) = st.best;
@@ -647,20 +675,26 @@ fn solve_exact_branch_and_bound(
             .collect();
         debug_assert_eq!(cost, outside_rows_named.len());
 
+        proved_minimum = cost;
         curve.push(FrontierPoint {
-            target: quota,
-            status: FrontierPointStatus::Exact,
             minimum: Some(cost),
             groups_met,
             outside_rows_named,
             required_keys,
+            ..FrontierPoint::blank(quota, FrontierPointStatus::Exact)
         });
     }
 
+    let (status, reason) = if out_of_budget {
+        let reason = "branch_and_bound_budget_exhausted".to_string();
+        (FrontierStatus::Unresolved, Some(reason))
+    } else {
+        (FrontierStatus::Exact, None)
+    };
     Ok(FrontierReport {
-        status: FrontierStatus::Exact,
+        status,
         method: "exact_branch_and_bound".to_string(),
-        reason: None,
+        reason,
         width: m,
         subsets_examined: total_nodes,
         groups: total_groups,
@@ -688,14 +722,7 @@ fn build_curve(
             .map(|(&n, (cost, size, idxs))| (*cost, -(n as isize), *size, idxs.clone()))
             .min();
         match chosen {
-            None => curve.push(FrontierPoint {
-                target: quota,
-                status: FrontierPointStatus::Impossible,
-                minimum: None,
-                groups_met: Vec::new(),
-                outside_rows_named: Vec::new(),
-                required_keys: Vec::new(),
-            }),
+            None => curve.push(FrontierPoint::blank(quota, FrontierPointStatus::Impossible)),
             Some((cost, neg_complete, _, key_idxs)) => {
                 let required_keys: Vec<String> = key_idxs.iter().map(|&i| keys[i].clone()).collect();
                 let named_set: BTreeSet<&str> = required_keys.iter().map(String::as_str).collect();
@@ -717,12 +744,11 @@ fn build_curve(
                 debug_assert_eq!(cost, outside_rows_named.len());
                 debug_assert_eq!(groups_met.len(), (-neg_complete) as usize);
                 curve.push(FrontierPoint {
-                    target: quota,
-                    status: FrontierPointStatus::Exact,
                     minimum: Some(cost),
                     groups_met,
                     outside_rows_named,
                     required_keys,
+                    ..FrontierPoint::blank(quota, FrontierPointStatus::Exact)
                 });
             }
         }

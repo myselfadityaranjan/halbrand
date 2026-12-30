@@ -110,11 +110,11 @@ def test_calibration_outsiders_are_not_borrowed(tmp_path: Path) -> None:
 def test_unsolved_view_is_not_reported_as_failing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def gives_up(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        report = hb.compute_frontier(*args, **kwargs)
-        return {**report, "status": "unresolved", "reason": "test", "curve": []}
+    def out_of_time(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        limits = {"enum_width_limit": 0, "time_limit_s": 0.0}
+        return hb.solve_frontier(*args, **{**kwargs, **limits})
 
-    monkeypatch.setattr("halbrand._audit.compute_frontier", gives_up)
+    monkeypatch.setattr("halbrand._audit.solve_frontier", out_of_time)
     audit = make_study(tmp_path / "s.hb", panel() + outsiders()).audit()
     assert audit["recommendation"]["status"] == "unresolved"
     assert audit["recommendation"]["views"] == ["order_v1@800"]

@@ -24,6 +24,7 @@ from halbrand._bridge import (
     zero_budget_intersection,
     zero_error_upper_bound,
 )
+from halbrand._solver import solve_frontier
 from halbrand.storage import RunBundle
 from halbrand.study import Study, compare_runs
 
@@ -50,6 +51,7 @@ __all__ = [
     "replay_and_extract_batch",
     "replay_bounded_queue",
     "sha256_hex",
+    "solve_frontier",
     "validate_assignments",
     "validate_labels",
     "verify_bundle_compatibility",
