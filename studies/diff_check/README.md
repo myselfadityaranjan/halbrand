@@ -1,6 +1,8 @@
 # How often is a comparison of two versions right?
 
-[calibrate_versions.rs](../../crates/halbrand-check/examples/calibrate_versions.rs) compares made-up versions whose true change is known, and counts the answers. [The documentation](../../docs/compare-versions.md#how-often-it-is-wrong) summarises them.
+This folder says how often `halbrand diff` gives a wrong answer. [How versions are compared](../../docs/method-diff.md) sums it up in words. Read on if you want the numbers, or if you want to measure them again.
+
+The program [calibrate_versions.rs](../../crates/halbrand-check/examples/calibrate_versions.rs) makes up two versions of an agent whose true change is known. It asks for the answer many times and counts what it gets. Run it from the root of the repository:
 
 ```sh
 run="cargo run --release -p halbrand-check --example calibrate_versions --"
@@ -12,7 +14,11 @@ $run behaviour behaviour.json
 $run strength strength.json
 ```
 
-`results`, `behaviour` and `real` take about ten minutes with 4 threads, and the others up to two. The numbers are percent of all studies in a row.
+`results`, `behaviour` and `real` take about ten minutes each with 4 threads, and the others up to two.
+
+## The files
+
+Each file is a list of rows. The numbers in a row are percent of all studies that it counts.
 
 | File | What it holds |
 | --- | --- |
@@ -23,5 +29,7 @@ $run strength strength.json
 | `behaviour.json` | How often the second answer is YES, and how often the cost counts as changed. The cost never truly changes. `repeats` are the runs of each task by the old and the new version, and `runs` says how alike they are |
 | `strength.json` | The same with the classifier, which can also lead to a NO (`alike`) |
 | `real.json` | The answers for real runs, where a coin decides for each task which of two agents plays the old version. No difference is left, so every answer but `no_worse` is a false alarm |
+
+## Measure on real runs
 
 `real.json` needs runs that have scores: `$run real real.json trials.json`. The runs are those of [../swe_bench_harness](../swe_bench_harness) in mini-swe-agent. `trials.json` comes from [../harness_check/export.py](../harness_check/export.py), with `score` and `cost_usd` added to each trial from the per-task results that [SWE-bench/experiments](https://github.com/SWE-bench/experiments) publishes for the same runs.

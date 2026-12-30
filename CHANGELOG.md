@@ -15,7 +15,7 @@ There was no version 0.2.
 **Your own traces**
 
 - `halbrand import` makes a study from a folder of traces. It reads OpenHands, mini-swe-agent, SWE-agent, Claude Code, Codex, Inspect, and the jobs of Harbor. For any other harness, there is [a small format that you can write yourself](docs/import.md).
-- An import keeps the type and order of the actions, and the score and cost of each run. It never keeps text, code or paths.
+- An import keeps the type and order of the actions, and the score and cost of each run. It keeps no messages, no code and no arguments of commands.
 - If a trace uses a tool that Halbrand does not know, the import stops and asks what the tool does. `--list-tools` and `--tools` let you answer in a file.
 
 **Studies**

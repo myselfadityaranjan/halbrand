@@ -39,6 +39,7 @@ All results on real traces come from one public set: about 5,000 runs of coding 
 - **Model names must differ in more than upper and lower case.** This concerns `RunBundle.write_model` in Python. On most Macs and Windows PCs, `M` and `m` are one file, and reading the first one fails with a checksum error.
 - **A study from a newer version may not open.** If its tables have columns that your version does not know, the steps ask for the version that wrote it. `halbrand withdraw --delete` still works.
 - **Very large whole numbers in your own fields of `manifest.json` are rounded.** This holds for numbers with more than 64 bits. Store them as text.
+- **The report of an import can hold a word from a command.** If Halbrand does not know the program that a command starts, it keeps its name in `report/import.json`. In a broken command, this can be any word, even a password. Read this file before you share a study.
 - **`report --format md` prints names as they are.** A name can hold a link or a picture. Read the page before you post a report on someone else's study. `diff --markdown` is safe, because it prints names as code.
 - **Some network drives have no file locks.** There, let only one program change a study at a time. We know this from the code.
 - **Deleted data can stay on the drive.** Halbrand deletes the files. It cannot reach free space, snapshots or backups.
