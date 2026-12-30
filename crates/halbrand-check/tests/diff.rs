@@ -390,6 +390,41 @@ fn most_repeats_of_one_version_cannot_get_lost_unseen() {
 }
 
 #[test]
+fn one_lost_or_extra_run_does_not_change_the_plan() {
+    let with = |repeats: [usize; 2]| {
+        let mut planned = versions(300, |_| true, |_| true);
+        planned.old = vec![planned.old; repeats[0]].concat();
+        planned.new = vec![planned.new; repeats[1]].concat();
+        planned
+    };
+    let mut lost = with([5, 3]);
+    lost.new.pop();
+    let found = fair(lost);
+    assert_eq!(
+        (found.results.verdict, found.unknown.map(|u| u.missing)),
+        (Verdict::NoWorse, [0, 1])
+    );
+    let mut extra = with([3, 1]);
+    extra.new.push(extra.new[7].clone());
+    let found = fair(extra);
+    assert_eq!(
+        (found.results.verdict, found.unknown.map(|u| u.missing)),
+        (Verdict::NoWorse, [0, 0])
+    );
+    let mut small = versions(10, |_| true, |_| true);
+    small.old = vec![small.old; 3].concat();
+    small.new.push(small.new[7].clone());
+    assert_eq!(fair(small).unknown.map(|u| u.missing), [0, 0]);
+    // 15 of 300 tasks with more runs are a few, and 16 are not.
+    let more = |tasks: usize| {
+        let mut extra = with([3, 1]);
+        extra.new.extend(extra.new[..tasks].to_vec());
+        fair(extra).unknown[1].missing
+    };
+    assert_eq!((more(15), more(16)), (0, 600 - 16));
+}
+
+#[test]
 fn repeated_runs_are_not_read_as_yes_or_no() {
     // Two runs of each task, and on 20 of 100 tasks, one of the new ones failed. So the mean change
     // is -0.1, the variance 0.04, and the third moment -0.012. The t quantile is 1.984217.
@@ -400,7 +435,7 @@ fn repeated_runs_are_not_read_as_yes_or_no() {
     let half = 1.984217 * (0.04_f64 / 99.0).sqrt();
     let lean = 1.447 / 100.0 * 0.012 / 0.04;
     assert!((change.low + 0.1 + half + lean).abs() < 1e-6, "{change:?}");
-    assert!((change.high + 0.1 - half + lean).abs() < 1e-6, "{change:?}");
+    assert!((change.high + 0.1 - half).abs() < 1e-6, "{change:?}");
 }
 
 #[test]
@@ -1570,6 +1605,36 @@ fn a_false_answer_is_rare_and_a_large_change_is_found() {
 }
 
 #[test]
+fn a_few_flaky_tasks_do_not_raise_a_false_alarm() {
+    for runs in [[2, 1], [2, 2]] {
+        let design = Design { runs, ..ONE_RUN };
+        let mean = mean(design, FLAKY);
+        let same = Studies::new(1000, |seed| Versions {
+            margin: 0.001,
+            ..scored(300, design, FLAKY, mean, 0.0, seed)
+        });
+        let rates = [same.say(Verdict::Worse), same.say(Verdict::Better)];
+        assert!(rates.iter().all(|r| *r < 4.0), "{runs:?}: {rates:?}");
+    }
+}
+
+#[test]
+fn a_harness_upgrade_in_the_middle_never_makes_the_agent_look_worse() {
+    for (upgraded, repeats) in [
+        ([0.1, 0.9], 1),
+        ([0.02, 0.98], 1),
+        ([0.3, 0.9], 1),
+        ([0.3, 0.7], 3),
+    ] {
+        let said = (1..=100).filter(|seed| {
+            let mixed = harness_mix(200, repeats, upgraded, *seed);
+            report(mixed).answer() != Answer::CannotTell
+        });
+        assert_eq!(said.count(), 0, "{upgraded:?}");
+    }
+}
+
+#[test]
 fn a_false_answer_is_rare_for_other_scores_too() {
     for scores in [
         Scores::Noisy(0.03),
@@ -1638,6 +1703,55 @@ fn as_many_tasks_as_the_report_asks_for_usually_settle_it() {
         let share = 100.0 * share / settled.len() as f64;
         assert!((70.0..92.0).contains(&share), "{tasks} tasks: {share}");
     }
+}
+
+#[test]
+fn a_large_loss_asks_for_few_tasks() {
+    // Five of five tasks got lost, and seven settle it.
+    let lost = report(versions(5, |_| true, |_| false));
+    let results = &lost.comparison.as_ref().unwrap().results;
+    assert_eq!(results.tasks_for_this_change, Some(7));
+    assert_eq!(
+        lost.advice().unwrap(),
+        "If the loss is really as large as it looks, about 7 tasks usually show it. It takes about \
+         3300 to tell a loss of 5 points from no loss. New tasks help at least as much as repeated \
+         runs."
+    );
+    // The same for a gain, and tasks of the same groups do not help.
+    let mut gained = versions(10, |_| false, |_| true);
+    let runs = gained.old.iter_mut().chain(&mut gained.new).enumerate();
+    runs.for_each(|(i, run)| run.group = format!("project {}", i % 5));
+    let advice = report(gained).advice().unwrap();
+    assert!(
+        advice.starts_with("If the gain is really as large as it looks, about 13 tasks")
+            && advice.ends_with("Tasks of new groups help the most."),
+        "{advice}"
+    );
+    // One loss in 20 tasks is no more than luck.
+    let results = fair(versions(20, |_| true, |t| t > 0)).results;
+    assert_eq!(
+        (results.verdict, results.tasks_for_this_change),
+        (Verdict::Unclear, None)
+    );
+}
+
+#[test]
+fn as_many_tasks_as_a_real_loss_asks_for_usually_show_it() {
+    let mean = mean(ONE_RUN, COMMON);
+    let study = |tasks, seed| fair(scored(tasks, ONE_RUN, COMMON, mean, -0.4, seed)).results;
+    let asked = (1..=300).filter_map(|seed| {
+        let needed = study(10, seed).tasks_for_this_change?;
+        assert!(needed < 100, "{needed}");
+        Some(study(needed, 1000 + seed).verdict == Verdict::Worse)
+    });
+    let settled: Vec<bool> = asked.collect();
+    let share = settled.iter().filter(|settled| **settled).count() as f64;
+    let share = 100.0 * share / settled.len() as f64;
+    assert!(
+        settled.len() > 100 && share > 70.0,
+        "{share} of {}",
+        settled.len()
+    );
 }
 
 #[test]
@@ -1715,6 +1829,8 @@ proptest! {
         let all_numbers = serde_json::to_string(&found).unwrap();
         prop_assert!(!all_numbers.contains("NaN") && !found.to_string().contains("NaN"));
         if let Ok(found) = found.comparison {
+            let more = found.results.tasks_for_this_change;
+            prop_assert!(more.is_none_or(|tasks| tasks > found.results.tasks));
             let change = found.results.change;
             prop_assert!(change.low <= change.value && change.value <= change.high);
             prop_assert!((found.results.new - found.results.old - change.value).abs() < 1e-9);

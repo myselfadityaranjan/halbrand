@@ -305,16 +305,7 @@ impl Comparison {
         let results = &self.results;
         match results.verdict {
             Verdict::Worse | Verdict::Better | Verdict::NoWorse => None,
-            Verdict::Unclear => Some(match results.tasks_needed {
-                Some(tasks) if tasks > results.tasks => format!(
-                    "About {tasks} tasks usually tell a loss of {} from no loss. New tasks help at \
-                     least as much as repeated runs.",
-                    results.size(results.margin)
-                ),
-                _ => "This many tasks are usually enough, so the true change may be a small loss. \
-                      Only many more tasks would show that."
-                    .into(),
-            }),
+            Verdict::Unclear => Some(self.more_tasks()),
             Verdict::MissingResults if self.unknown.iter().any(|u| u.missing > 0) => Some(
                 "Find out why they are missing, and run them again. If they were left out on \
                  purpose, say that the runs are partial."
@@ -335,6 +326,33 @@ impl Comparison {
         match self.results.groups < self.results.tasks {
             true => "groups of related tasks",
             false => "tasks",
+        }
+    }
+
+    /// How many tasks would settle it.
+    fn more_tasks(&self) -> String {
+        let results = &self.results;
+        let margin = results.size(results.margin);
+        let which = match results.groups < results.tasks {
+            true => "Tasks of new groups help the most.",
+            false => "New tasks help at least as much as repeated runs.",
+        };
+        let seen = if results.change.value < 0.0 {
+            "loss"
+        } else {
+            "gain"
+        };
+        match (results.tasks_for_this_change, results.tasks_needed) {
+            (Some(tasks), Some(needed)) => format!(
+                "If the {seen} is really as large as it looks, about {tasks} tasks usually show it. \
+                 It takes about {needed} to tell a loss of {margin} from no loss. {which}"
+            ),
+            (None, Some(needed)) if needed > results.tasks => format!(
+                "About {needed} tasks usually tell a loss of {margin} from no loss. {which}"
+            ),
+            _ => "This many tasks are usually enough, so the true change may be a small loss. Only \
+                  many more tasks would show that."
+                .into(),
         }
     }
 

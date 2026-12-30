@@ -13,6 +13,8 @@ pub struct Success {
     middle: f64,
     /// How much tasks differ, on the same scale.
     spread: f64,
+    /// The share of tasks that are solved by chance, one time in two.
+    flaky: f64,
 }
 
 pub const RARE: Success = success("one in ten", -2.7, 1.2);
@@ -21,17 +23,25 @@ pub const HALF: Success = success("half", 0.0, 1.5);
 pub const SURE: Success = success("half, always the same tasks", 0.0, 6.0);
 pub const COMMON: Success = success("85 in 100", 2.3, 1.5);
 pub const NEARLY_ALL: Success = success("98 in 100", 4.0, 0.5);
+pub const FLAKY: Success = Success {
+    flaky: 0.05,
+    ..success("always, but for 5 flaky tasks in 100", 100.0, 0.0)
+};
 
 const fn success(name: &'static str, middle: f64, spread: f64) -> Success {
     Success {
         name,
         middle,
         spread,
+        flaky: 0.0,
     }
 }
 
 impl Success {
     fn draw(&self, moved: f64, dice: &mut Dice) -> f64 {
+        if self.flaky > 0.0 && dice.roll() < self.flaky {
+            return 0.5;
+        }
         1.0 / (1.0 + (-self.middle - moved - self.spread * dice.normal()).exp())
     }
 }

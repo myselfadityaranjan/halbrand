@@ -64,6 +64,9 @@ pub struct Results {
     /// If they are too few: about how many tasks tell a loss of the margin from no loss at all, four
     /// times in five.
     pub tasks_needed: Option<usize>,
+    /// About how many tasks show that there is a change, four times in five, if the true one is as
+    /// large as this one. Only if it is well away from zero and takes fewer tasks than the margin.
+    pub tasks_for_this_change: Option<usize>,
     /// What the answer would be without the runs that crashed, if it would be another one.
     pub without_crashes: Option<Verdict>,
     /// From the largest to the smallest change.
@@ -167,6 +170,13 @@ impl Scale {
         let changes = paired.changes();
         round_up(changes.tasks_needed(self.width(), self.kind(paired), self.margin))
     }
+
+    fn tasks_for_this_change(self, paired: &Paired) -> Option<usize> {
+        let Estimate { value, error, .. } = self.estimate(paired);
+        let changes = paired.changes();
+        let tasks = || round_up(changes.tasks_for_this_change(self.width(), self.kind(paired)));
+        (value.abs() > error).then(tasks)
+    }
 }
 
 /// `scores` are the lowest and the highest that there can be, if that is known, and `margin` is a
@@ -196,6 +206,11 @@ pub fn results(
         .then(|| Listed::new(tasks, scale, partial, |run| !lost(run)).verdict(scale))
         .filter(|other| *other != verdict);
     let [old, new] = paired.means();
+    let tasks_needed = (verdict == Verdict::Unclear).then(|| scale.tasks_needed(&paired));
+    let for_this_change = tasks_needed.and_then(|needed| {
+        let tasks = scale.tasks_for_this_change(&paired)?;
+        (tasks < needed).then_some(tasks)
+    });
     let found = Results {
         outcome: scale.outcome,
         verdict,
@@ -207,7 +222,8 @@ pub fn results(
         tasks: paired.tasks().len(),
         groups: paired.groups().len(),
         single_runs: paired.single_runs(),
-        tasks_needed: (verdict == Verdict::Unclear).then(|| scale.tasks_needed(&paired)),
+        tasks_needed,
+        tasks_for_this_change: for_this_change,
         without_crashes,
         worse: changed(&paired, -1.0),
         better: changed(&paired, 1.0),
@@ -331,9 +347,9 @@ impl<'a> Listed<'a> {
     }
 }
 
-/// How many runs each version was meant to have for every task, by harness. If all tasks have the
-/// same number, it is that one. If not, some runs got lost, perhaps on most tasks, and the usual
-/// number of the version that has more of them counts.
+/// How many runs each version was meant to have for every task, by harness: its usual number. If more
+/// than a few tasks have even more runs, then most tasks may have lost some, and the usual number of
+/// the other version counts if it is higher.
 fn planned<'a>(tasks: &'a Tasks) -> BTreeMap<&'a str, [usize; 2]> {
     let mut runs: BTreeMap<&str, [Vec<usize>; 2]> = BTreeMap::new();
     for both in tasks.values() {
@@ -344,9 +360,12 @@ fn planned<'a>(tasks: &'a Tasks) -> BTreeMap<&'a str, [usize; 2]> {
     }
     let of = |counts: [Vec<usize>; 2]| {
         let usual = counts.each_ref().map(|counts| usual(counts.clone()));
-        [0, 1].map(|v| match counts[v].iter().all(|n| *n == usual[v]) {
-            true => usual[v],
-            false => usual[0].max(usual[1]),
+        [0, 1].map(|v| {
+            let more = counts[v].iter().filter(|n| **n > usual[v]).count();
+            match more <= 1 || more * 20 <= counts[v].len() {
+                true => usual[v],
+                false => usual[0].max(usual[1]),
+            }
         })
     };
     runs.into_iter()
