@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -38,7 +39,9 @@ def group_trials(
                 f"group_by uses {', '.join(missing)}, but trial {a['trial_id']} has no such "
                 "value in its context record"
             )
-        groups[a["trial_id"]] = "|".join(str(row[field]) for field in group_by)
+        values = [str(row[field]) for field in group_by]
+        # A plain separator could also occur inside a value and merge two groups.
+        groups[a["trial_id"]] = values[0] if len(values) == 1 else json.dumps(values)
     return groups
 
 
@@ -137,6 +140,11 @@ def label_warnings(labels: list[dict[str, Any]]) -> list[str]:
 
 def retention_warnings(manifest: dict[str, Any]) -> list[str]:
     days = manifest["retention_days"]
+    if manifest["created_at"] is None:
+        return [
+            f"this study does not say when it was created, so its retention period of {days} days "
+            "cannot be checked"
+        ]
     age = datetime.now(UTC) - datetime.fromisoformat(manifest["created_at"])
     if age <= timedelta(days=days):
         return []

@@ -32,13 +32,16 @@ _IGNORED = ("", "cd", "done", "echo", "esac", "exit", "export", "fi", "for", "pr
 _IGNORED += ("sleep", "true", "unset", "}", ")", "[", "popd", "pushd")
 
 _HEREDOC = re.compile(r"(<<-?\s*(['\"]?)(\w+)\2[^\n]*)\n.*?(?:\n\s*\3[ \t]*(?=\n|$)|\Z)", re.DOTALL)
-_COMMENT = re.compile(r"^\s*#.*$", re.MULTILINE)
+# A comment starts at a word that begins with an unquoted #. Quoted text is matched first and kept.
+_COMMENT = re.compile(
+    r"""('[^']*'|"(?:\\.|[^"\\])*"|\\.#*)|(?:^|(?<=[\s;&|()]))#[^\n]*""", re.DOTALL
+)
 _OPERATORS = ";&|<>\n"
 
 
 def shell_action(command: str) -> str:
     """Returns `read`, `search`, `edit`, `run`, `test` or `other`."""
-    text = _COMMENT.sub("", _HEREDOC.sub(r"\1", command))
+    text = _COMMENT.sub(lambda m: m[1] or "", _HEREDOC.sub(r"\1", command))
     found = {_simple_action(words, writes) for words, writes in _simple_commands(text)}
     return next((action for action in _STRONGEST_FIRST if action in found), "other")
 
