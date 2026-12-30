@@ -203,6 +203,13 @@ fn a_population_needs_people_who_differ() {
     assert_eq!(refused(&none, &[]), ContinuityError::OnePerson(0));
     let same = samples(&gap_and_path(), &[[1.0, 0.1]; 2]);
     assert_eq!(refused(&same, &["a", "b"]), ContinuityError::NothingVaries);
+    // The square of the only difference is too small for a number.
+    let rows = [0.0, 0.0, 1e-200].map(|value| vec![Some(value)]);
+    let close = Samples::new(vec![feature("score", Dimensionless)], rows.into()).unwrap();
+    assert_eq!(
+        refused(&close, &["a", "b", "c"]),
+        ContinuityError::NothingVaries
+    );
 }
 
 #[test]
