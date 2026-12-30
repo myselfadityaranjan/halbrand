@@ -8,7 +8,7 @@ use halbrand_anor::{is_name, printable, sha256_hex, shortened, StudyConfig};
 use serde::{Deserialize, Serialize};
 
 use crate::action::{Action, Known};
-use crate::folder::{Found, ImportError, Run};
+use crate::folder::{counted, Found, ImportError, Run};
 use crate::layout::Layout;
 use crate::tools::ToolUse;
 use crate::trace::Outcome;
@@ -241,11 +241,11 @@ fn refuse_almost_the_same(what: &'static str, names: &BTreeSet<&str>) -> Result<
 
 /// If one harness names groups and another one does not, the same task would be two tasks.
 fn refuse_missing_groups(runs: &[Run]) -> Result<(), ImportError> {
-    let file = |has_group| runs.iter().find(|run| run.group.is_some() == has_group);
-    match (file(true), file(false)) {
+    let run = |has_group| runs.iter().find(|run| run.group.is_some() == has_group);
+    match (run(true), run(false)) {
         (Some(with), Some(without)) => Err(ImportError::NoGroup {
-            with: with.file.clone(),
-            without: without.file.clone(),
+            with: with.shown(),
+            without: without.shown(),
         }),
         _ => Ok(()),
     }
@@ -517,10 +517,13 @@ fn unreadable(runs: &[Run]) -> Vec<Unreadable> {
 fn warnings(found: &Found, cells: &BTreeSet<CellKey>, by_task: &ByTask) -> Vec<String> {
     let mut warnings = Vec::new();
     if let Some(example) = found.nameless.first() {
+        let trials = counted(
+            found.nameless.len(),
+            "Harbor trial has no usable result.json, so it is",
+            "Harbor trials have no usable result.json, so they are",
+        );
         warnings.push(format!(
-            "{} Harbor trials have no usable result.json, so nothing says which runs they were and \
-             they are not in the study, for example {example}.",
-            found.nameless.len()
+            "{trials} not in the study, because nothing says what ran, for example {example}."
         ));
     }
     warnings.extend(outside(found));
@@ -556,8 +559,10 @@ fn warnings(found: &Found, cells: &BTreeSet<CellKey>, by_task: &ByTask) -> Vec<S
         let (fewest, most) = (counts().min().unwrap_or(0), counts().max().unwrap_or(0));
         if fewest != most {
             warnings.push(format!(
-                "{}/{} has {fewest} runs of some tasks and {most} of others.",
-                cell.0, cell.1
+                "{}/{} has {} of some tasks and {most} of others.",
+                cell.0,
+                cell.1,
+                counted(fewest, "run", "runs")
             ));
         }
     }
@@ -576,9 +581,12 @@ fn notes(found: &Found, by_task: &ByTask, runs: &[Cell], tools: &[ToolUse]) -> V
     }
     if let Some(example) = found.linked.first() {
         notes.push(format!(
-            "{} of the files are links to other files that were read, so they are not runs of \
-             their own, for example {example}.",
-            found.linked.len()
+            "{}, for example {example}.",
+            counted(
+                found.linked.len(),
+                "file is a link to one that was read already, so it is no run of its own",
+                "files are links to others that were read already, so they are no runs of their own"
+            )
         ));
     }
     notes.extend(replaced(by_task));
@@ -597,8 +605,8 @@ fn notes(found: &Found, by_task: &ByTask, runs: &[Cell], tools: &[ToolUse]) -> V
     let incomplete = tools.iter().filter(|tool| tool.incomplete > 0);
     let incomplete = incomplete.map(|tool| {
         let (harness, name, hints) = (&tool.harness, &tool.tool, tool.hints());
-        let (part, calls) = (tool.incomplete, tool.calls);
-        format!("{part} of {calls} calls of {name} in {harness}{hints}")
+        let (part, calls) = (tool.incomplete, counted(tool.calls, "call", "calls"));
+        format!("{part} of {calls} of {name} in {harness}{hints}")
     });
     let incomplete: Vec<String> = incomplete.collect();
     if !incomplete.is_empty() {
@@ -615,9 +623,11 @@ fn notes(found: &Found, by_task: &ByTask, runs: &[Cell], tools: &[ToolUse]) -> V
             *programs.entry(program).or_default() += count;
         }
         notes.push(format!(
-            "{unclear} of {commands} shell commands ({}) start a program that Halbrand does not \
-             know{}. That program does not count.",
+            "{unclear} of {} ({}) {} a program that Halbrand does not know{}. That program does \
+             not count.",
+            counted(commands, "shell command", "shell commands"),
             percent(unclear, commands),
+            if unclear == 1 { "starts" } else { "start" },
             most_common(&programs)
         ));
     }
@@ -630,12 +640,9 @@ fn replaced(by_task: &ByTask) -> Option<String> {
     let replaced = of_cells.filter(|runs| usable(runs) > 0).flatten();
     let replaced: Vec<&&Run> = replaced.filter(|run| run.trace.is_err()).collect();
     let example = &replaced.first()?.file;
-    let failed = match replaced.len() {
-        1 => "1 failed run has".to_owned(),
-        count => format!("{count} failed runs have"),
-    };
     Some(format!(
-        "{failed} a usable run of the same agent and task to count instead, for example {example}."
+        "{} a usable run of the same agent and task to count instead, for example {example}.",
+        counted(replaced.len(), "failed run has", "failed runs have")
     ))
 }
 
@@ -712,9 +719,11 @@ fn outside(found: &Found) -> Vec<String> {
     let mut warnings = Vec::new();
     if let Some(example) = outside.traces.first() {
         let layout = &outside.layout;
-        let (files, are_they, them) = match outside.traces.len() {
-            1 => ("1 file with traces does".to_owned(), "it is", "it"),
-            count => (format!("{count} files with traces do"), "they are", "them"),
+        let count = outside.traces.len();
+        let files = counted(count, "file with traces does", "files with traces do");
+        let (are_they, them) = match count {
+            1 => ("it is", "it"),
+            _ => ("they are", "them"),
         };
         let advice = match &outside.wider {
             Some(wider) => format!("The layout {wider} fits {them} too."),
@@ -735,13 +744,19 @@ fn outside(found: &Found) -> Vec<String> {
         ));
     }
     if let Some(example) = outside.packed.first() {
-        let (files, them, traces) = match outside.packed.len() {
-            1 => ("1 file is".to_owned(), "it", "it is a trace"),
-            count => (format!("{count} files are"), "them", "they are traces"),
-        };
         warnings.push(format!(
-            "{files} packed with gzip, which Halbrand does not unpack, for example {example}. \
-             Unpack {them} first if {traces}."
+            "{} not in the study, for example {example}. Unpack what holds traces first.",
+            counted(outside.packed.len(), "packed file is", "packed files are")
+        ));
+    }
+    if let Some((example, reason)) = outside.damaged.first() {
+        let files = counted(
+            outside.damaged.len(),
+            "file cannot be read, so it is not in the study. It",
+            "files cannot be read, so they are not in the study. They",
+        );
+        warnings.push(format!(
+            "{files} may hold damaged traces, for example {example}: {reason}."
         ));
     }
     warnings
@@ -800,13 +815,10 @@ fn copies(runs: &[Run]) -> Option<String> {
     let copied = || files.values().filter(|same| same.len() > 1);
     let example: Vec<&str> = copied().next()?.iter().take(2).copied().collect();
     let count: usize = copied().map(|same| same.len() - 1).sum();
-    let copies = match count {
-        1 => "1 trace holds".to_owned(),
-        _ => format!("{count} traces hold"),
-    };
     Some(format!(
-        "{copies} exactly the same as another one, for example {}. A copy is not a run \
+        "{} exactly the same as another one, for example {}. A copy is not a run \
          of its own, so make sure that every file is in the right place.",
+        counted(count, "trace holds", "traces hold"),
         example.join(" and ")
     ))
 }
@@ -934,11 +946,9 @@ impl fmt::Display for Report {
         }
         if self.ignored_files > 0 {
             let files = examples(&self.ignored_examples, self.ignored_files);
-            let what = match self.ignored_files {
-                1 => "1 file that is not a trace".to_owned(),
-                n => format!("{n} files that are not traces"),
-            };
-            write!(f, "\n\n{}", wrap(&format!("Ignored {what}: {files}")))?;
+            let count = counted(self.ignored_files, "file", "files");
+            let ignored = format!("Ignored {count} that Halbrand cannot read as traces: {files}");
+            write!(f, "\n\n{}", wrap(&ignored))?;
         }
         for note in &self.notes {
             write!(f, "\n\n{}", wrap(note))?;

@@ -175,7 +175,8 @@ fn a_link_to_another_run_is_not_a_second_run() {
         panic!("one note: {:?}", report.notes)
     };
     assert!(
-        note.contains("4 of the files are links") && note.contains("a-newer-name-of-h1/a/t1.json"),
+        note.starts_with("4 files are links to others")
+            && note.contains("a-newer-name-of-h1/a/t1.json"),
         "{note}"
     );
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
@@ -213,7 +214,7 @@ fn a_link_to_a_harbor_job_is_not_a_second_run() {
     let import = plan(&root, "harbor").unwrap();
     assert_eq!(import.trials.len(), 2);
     let notes = import.report.notes.join("\n");
-    assert!(notes.contains("2 of the files are links"), "{notes}");
+    assert!(notes.contains("2 files are links to others"), "{notes}");
 }
 
 #[test]
@@ -374,15 +375,69 @@ fn nothing_usable_says_what_was_found_instead() {
     write(root.path(), "job/trial/result.json", "{}");
     let text = problem(plan(&root, "{harness}/{agent}/{task}.json"));
     assert!(
-        text.contains("1 files") && text.contains("--layout harbor"),
+        text.starts_with("1 file in ") && text.contains("--layout harbor"),
         "{text}"
     );
 
     write(root.path(), "job/trial/result.json", "[");
     let text = problem(plan(&root, "{harness}/{agent}/{task}.json"));
     assert!(
-        text.contains("(1 times) was job/trial: not valid JSON"),
+        text.contains("(1 of 1) was job/trial: not valid JSON"),
         "{text}"
+    );
+}
+
+#[test]
+fn one_of_something_is_worded_as_one() {
+    let said = |count: usize| {
+        let root = TempDir::new().unwrap();
+        for agent in ["a", "b"] {
+            harbor_trial(root.path(), agent, agent, json!({}));
+            let log = include_str!("fixtures/atif_v1.json").replace("shop", agent);
+            write(
+                root.path(),
+                &format!("job/{agent}/agent/trajectory.json"),
+                log,
+            );
+        }
+        for i in 0..count {
+            let cut_off = json!({"trial_name": "cut"}).to_string();
+            write(root.path(), &format!("job/cut{i}/config.json"), cut_off);
+            write(root.path(), &format!("notes{i}.txt"), "x");
+            write(root.path(), &format!("trace{i}.json"), trace());
+            write(root.path(), &format!("bad{i}.json"), "{");
+            write(root.path(), &format!("logs{i}.gz"), b"\x1F\x8B");
+        }
+        let report = plan(&root, "harbor").unwrap().report.to_string();
+        let parts = report.split("\n\n").skip(1);
+        // The report is as wide as a screen.
+        let parts = parts.map(|part| part.replace('\n', " "));
+        let firsts = parts.map(|part| part.split(". ").next().unwrap().to_owned());
+        firsts.take(5).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        said(1),
+        [
+            "Ignored 1 file that Halbrand cannot read as traces: notes0.txt",
+            "Warning: 1 Harbor trial has no usable result.json, so it is not in the study, because \
+             nothing says what ran, for example job/cut0/config.json.",
+            "Warning: 1 file with traces does not fit the layout harbor, so it is not in the \
+             study, for example trace0.json",
+            "Warning: 1 packed file is not in the study, for example logs0.gz",
+            "Warning: 1 file cannot be read, so it is not in the study",
+        ]
+    );
+    assert_eq!(
+        said(2),
+        [
+            "Ignored 2 files that Halbrand cannot read as traces: notes0.txt, notes1.txt",
+            "Warning: 2 Harbor trials have no usable result.json, so they are not in the study, \
+             because nothing says what ran, for example job/cut0/config.json.",
+            "Warning: 2 files with traces do not fit the layout harbor, so they are not in the \
+             study, for example trace0.json",
+            "Warning: 2 packed files are not in the study, for example logs0.gz",
+            "Warning: 2 files cannot be read, so they are not in the study",
+        ]
     );
 }
 
@@ -410,7 +465,7 @@ fn different_numbers_of_repeats_are_pointed_out() {
     // Tasks without a run are in the table already.
     assert_eq!(
         import.report.warnings,
-        ["h/a has 1 runs of some tasks and 2 of others."]
+        ["h/a has 1 run of some tasks and 2 of others."]
     );
 }
 
@@ -799,7 +854,7 @@ fn the_report_says_how_much_could_not_be_told() {
     let text = report.to_string();
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     for expected in [
-        " 1 of 11 shell commands (9.1%) start a program that Halbrand does not know, such as \
+        " 1 of 11 shell commands (9.1%) starts a program that Halbrand does not know, such as \
          frob. That program does not count.",
         " Warning: 20.0% of the steps of a in h1 count as 'other'",
         " Warning: 20.0% of the shell commands of a in h1 start a program that Halbrand does \
@@ -1365,21 +1420,28 @@ fn a_wrong_first_row_does_not_hide_an_openhands_file() {
 #[test]
 fn files_that_only_look_like_the_format_of_halbrand_are_ignored() {
     let root = folder();
-    write(
-        root.path(),
-        "results.jsonl",
-        r#"{"task": "t", "status": "resolved", "tokens": 5}"#,
-    );
-    write(
-        root.path(),
-        "log.jsonl",
-        r#"{"agent": "a", "action": "start", "ts": 5}"#,
-    );
-    write(root.path(), "text.jsonl", "not JSON\n".repeat(20));
+    let event = json!({"action": "run", "args": {"command": "ls"}});
+    let mut row = json!({"harness": "h", "agent": "a", "task": "t1", "status": "done"});
+    row["instance_id"] = json!("t1");
+    row["history"] = json!([event]);
+    for (name, line) in [
+        (
+            "log.jsonl",
+            json!({"agent": "a", "action": "start", "ts": 5}),
+        ),
+        (
+            "results.jsonl",
+            json!({"task": "t", "status": "resolved", "tokens": 5}),
+        ),
+        // OpenHands has this list of events, whatever else someone wrote into its rows.
+        ("rows.jsonl", row),
+    ] {
+        write(root.path(), name, line.to_string());
+    }
     let report = plan_default(&root).report;
-    let ignored = ["log.jsonl", "results.jsonl", "text.jsonl"];
+    let ignored = ["log.jsonl", "results.jsonl", "rows.jsonl"];
     assert_eq!(report.ignored_examples, ignored);
-    assert_eq!(report.tasks, 2);
+    assert_eq!((report.tasks, report.warnings), (2, vec![]));
 }
 
 /// The runs of one task in a study, as (agent, repeat).
@@ -1506,14 +1568,20 @@ fn a_trace_outside_the_layout_is_known_by_what_it_holds() {
             found.outside.traces,
             found.outside.packed,
             found.ignored,
+            found
+                .outside
+                .damaged
+                .into_iter()
+                .map(|(file, _)| file)
+                .collect(),
         ];
-        let places: Vec<usize> = (0..4)
+        let places: Vec<usize> = (0..5)
             .filter(|place| named[*place].iter().any(|file| file == name))
             .collect();
         assert_eq!(places.len(), 1, "{name}: {named:?}");
         places[0]
     };
-    let (run, trace, packed, ignored) = (0, 1, 2, 3);
+    let (run, trace, packed, ignored, damaged) = (0, 1, 2, 3, 4);
     let of_run = numbered("1");
     for ending in ["", ".txt", ".log", ".JSON", ".json.bak"] {
         assert_eq!(outside(&format!("x/t{ending}"), of_run.as_bytes()), trace);
@@ -1542,9 +1610,28 @@ fn a_trace_outside_the_layout_is_known_by_what_it_holds() {
     let gzip = b"\x1F\x8B\x08";
     assert_eq!(outside("x/t.json.gz", gzip), packed);
     assert_eq!(outside("x/t.traj.GZ", gzip), packed);
-    assert_eq!(outside("x/t.tar.gz", gzip), ignored);
+    // What a packed file holds does not show in its name.
+    for name in ["x/t.tar.gz", "x/t.json", "x/t"] {
+        assert_eq!(outside(name, gzip), packed, "{name}");
+    }
+    for start in [&b"\x28\xB5\x2F\xFD\x04"[..], b"\xFD7zXZ\0\0", b"BZh91AY"] {
+        assert_eq!(outside("x/t", start), packed, "{start:?}");
+    }
+    assert_eq!(outside("x/t.zip", b"PK\x03\x04"), damaged);
+
     assert_eq!(outside("x/t.json", br#"{"usd": 1}"#), ignored);
-    assert_eq!(outside("x/t.json", br#"{"messages": ["#), ignored);
+    for name in ["x/t.json", "x/t.txt"] {
+        let cut = &of_run.as_bytes()[..of_run.len() - 1];
+        assert_eq!(outside(name, cut), damaged, "{name}");
+    }
+    let blank = " ".repeat(1 << 16);
+    assert_eq!(outside("x/t.json", (blank + &of_run).as_bytes()), trace);
+    let headed = format!("# exported\n{}", session("1"));
+    assert_eq!(outside("x/t.jsonl", headed.as_bytes()), damaged);
+    let typo = own.replace("action", "acton");
+    assert_eq!(outside("x/t.ndjson", typo.as_bytes()), damaged);
+    let hidden = r#"{"messages": [{"role": "assistant", "tool_calls": [{}]}]}"#;
+    assert_eq!(outside("x/t.json", hidden.as_bytes()), damaged);
     let talk = br#"[{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hi"}]"#;
     assert_eq!(outside("x/t.json", talk), ignored);
     assert_eq!(outside("x/t.txt", b""), ignored);
@@ -1554,12 +1641,12 @@ fn a_trace_outside_the_layout_is_known_by_what_it_holds() {
 fn a_packed_file_has_to_be_unpacked_first() {
     let root = folder();
     write(root.path(), "x/t1.json.gz", b"\x1F\x8B\x08");
-    let one = "1 file is packed with gzip, which Halbrand does not unpack, for example \
-               x/t1.json.gz. Unpack it first if it is a trace.";
+    let one = "1 packed file is not in the study, for example x/t1.json.gz. Unpack what holds \
+               traces first.";
     assert_eq!(plan_default(&root).report.warnings, [one]);
     write(root.path(), "x/t2.json.gz", b"\x1F\x8B\x08");
-    let two = "2 files are packed with gzip, which Halbrand does not unpack, for example \
-               x/t1.json.gz. Unpack them first if they are traces.";
+    let two = "2 packed files are not in the study, for example x/t1.json.gz. Unpack what holds \
+               traces first.";
     assert_eq!(plan_default(&root).report.warnings, [two]);
     write(root.path(), "h1/a/t1.json", b"\x1F\x8B\x08");
     let import = plan_default(&root);
@@ -1567,6 +1654,19 @@ fn a_packed_file_has_to_be_unpacked_first() {
         panic!("one reason")
     };
     assert_eq!(unreadable.reason, "it is packed. Unpack it first");
+}
+
+#[test]
+fn a_damaged_trace_outside_the_layout_is_named_with_its_problem() {
+    let root = folder();
+    write(root.path(), "x/t1.jsonl", session("1") + "\n{");
+    let one = "1 file cannot be read, so it is not in the study. It may hold damaged traces, for \
+               example x/t1.jsonl: line 2 is not valid JSON.";
+    assert_eq!(plan_default(&root).report.warnings, [one]);
+    write(root.path(), "x/t2.json", "{");
+    let two = "2 files cannot be read, so they are not in the study. They may hold damaged \
+               traces, for example x/t1.jsonl: line 2 is not valid JSON.";
+    assert_eq!(plan_default(&root).report.warnings, [two]);
 }
 
 #[cfg(unix)]
@@ -1737,9 +1837,9 @@ fn a_run_without_a_group_among_others_is_refused() {
     write(root.path(), "own.jsonl", own(json!(null)).to_string());
     assert_eq!(
         problem(plan(&root, GROUPED)),
-        "h/a/django/1.json says which group its task belongs to, but own.jsonl does not. Name the \
-         group of every run or of none. A task that is related to no other one is a group of its \
-         own"
+        "the run of 1 by a in h (in h/a/django/1.json) names the group of its task, but the run of \
+         1 by a in k (in own.jsonl) does not. Name the group of every run or of none. A task that \
+         is related to no other one is a group of its own"
     );
     write(root.path(), "own.jsonl", own(json!("Django")).to_string());
     let refused = problem(plan(&root, GROUPED));

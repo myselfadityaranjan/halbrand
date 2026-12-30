@@ -201,7 +201,7 @@ def test_repeated_runs_of_a_task_are_all_kept(jobs: Path, tmp_path: Path) -> Non
     trial(jobs / "again", "mini-swe-agent", "alpha", "org/t1", again)
     report = import_traces(jobs, tmp_path / "s.hb", layout="harbor")
     assert report["runs"][0]["traces"] == 3
-    assert "has 1 runs of some tasks and 2 of others" in report["warnings"][0]
+    assert "has 1 run of some tasks and 2 of others" in report["warnings"][0]
     found = rows(tmp_path / "s.hb")
     assert {f"org/t1/mini-swe-agent/maker/alpha{n}" for n in ("", "/2")} <= found.keys()
 
@@ -211,7 +211,7 @@ def test_a_trial_that_was_cut_off_is_pointed_out(jobs: Path, tmp_path: Path) -> 
     (jobs / "job/cut/config.json").write_text(json.dumps({"trial_name": "cut"}))
     (jobs / "job/config.json").write_text(json.dumps({"job_name": "job"}))
     [warning] = import_traces(jobs, tmp_path / "s.hb", layout="harbor")["warnings"]
-    assert "1 Harbor trials have no usable result.json" in warning and "job/cut" in warning
+    assert "1 Harbor trial has no usable result.json" in warning and "job/cut" in warning
 
 
 def test_a_folder_without_harbor_runs_says_so(tmp_path: Path) -> None:

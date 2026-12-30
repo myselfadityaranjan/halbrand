@@ -361,8 +361,8 @@ halbrand import traces/ --out study.hb
 - A folder that cannot be opened stops the import, because its runs would be missing without a trace.
 - `--outsider NAME` keeps an agent for testing unknown agents only.
 - A file with traces whose path does not fit the layout is not in the study. The command finds it by what it holds, whatever its ending. It says how many such files there are, and names a layout that fits them too if only the ending differs.
-- A file packed with gzip, such as `t1.json.gz`, has to be unpacked first. The command names those that the layout does not fit, and counts the others as unreadable.
-- Files that are not traces are ignored, and the command names some of them.
+- Packed files, such as `t1.json.gz` or `logs.tar.gz`, have to be unpacked first. If the layout fits such a file, it counts as unreadable.
+- The command warns about files that the layout does not fit if they are packed, or if they look like traces but cannot be read, for example because a line is damaged. Any other file that Halbrand cannot read as a trace is ignored, and the command names some of them.
 - The study is written in one go: if you stop the command, nothing is left behind. If it is killed, a folder such as `.study.hb.unfinished` stays, which the next import removes. It never writes into a folder that holds files.
 - `report/import.json` in the study keeps what the command found. `halbrand check` repeats its warnings.
 
