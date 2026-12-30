@@ -127,7 +127,8 @@ export class BrowserSessionCollector {
 
 /** The names that Halbrand accepts. Checked here, because on the server it would be too late. */
 function identifier(what: string, value: string, maxLength: number): string {
-  if (!/^[A-Za-z0-9_./-]+$/.test(value) || value.length > maxLength) {
+  const plain = typeof value === "string" && /^[A-Za-z0-9_./-]+$/.test(value);
+  if (!plain || value.length > maxLength) {
     throw new Error(
       `${what} must be 1 to ${maxLength} letters, digits or any of - _ / . in plain ASCII`
     );

@@ -125,11 +125,21 @@ test("the types describe what the engine returns, field by field", async () => {
   assert.equal(degraded.replay.quarantined.length, 1);
   assert.ok(degraded.replay.degraded_reason);
 
+  // The engine's list of views must be the one that the types offer.
+  let views;
+  try {
+    engine.descriptorForView("no_such_view");
+  } catch (error) {
+    views = error.message.match(/[a-z_]+_v\d+/g);
+  }
+  assert.ok(views?.length >= 8, String(views));
+
   // TypeScript refuses a literal with a missing, unknown or wrongly typed field.
   const literal = (type, value) => `const _${literal.n++}: ${type} = ${JSON.stringify(value)};\n`;
   literal.n = 0;
   const source =
     'import type * as h from "@halbrand/browser";\n' +
+    literal("h.ViewName[]", views) +
     literal("h.ObservationRecord[]", server) +
     literal("h.ReplayExtractResult", result) +
     literal("h.ReplayExtractResult", degraded) +

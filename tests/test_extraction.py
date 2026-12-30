@@ -130,3 +130,17 @@ def test_the_core_takes_and_returns_text() -> None:
     (table,) = json.loads(raw)
     assert table["rows"] == []
     assert table["feature_names"][-1] == "total_observed_events"
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+def test_a_number_that_is_not_finite_is_named_with_its_event(bad: float) -> None:
+    events = recording("t", ["read", "read"])["observations"]
+    events[1]["dx"] = bad
+    trials = [{"trial_id": "t", "observations": events}]
+    message = "dx must be a finite number \\(trial 't' seq 1\\)"
+    with pytest.raises(ValueError, match=message):
+        hb.extract_features(trials, ["counts_v1"], [100])
+    with pytest.raises(ValueError, match=message):
+        hb.replay_and_extract_batch(trials, 100, "counts_v1")
+    with pytest.raises(ValueError, match=message):
+        hb.to_server_clock(events, device_offset_ms=0, received_ms=100)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Iterable, Mapping, Sequence
 from operator import index
 from typing import Any, TypedDict
@@ -97,7 +98,7 @@ def extract_features(
         views, cutoffs_ms, options, source_granularity, quarantine_policy, require_zero_origin
     )
     tables: list[FeatureTable] = json.loads(
-        _core.extract_features_json(json.dumps(trials), json.dumps(request))
+        _core.extract_features_json(_trials_json(trials), json.dumps(request))
     )
     return tables
 
@@ -121,7 +122,24 @@ def replay_and_extract_batch(
         quarantine_policy,
         require_zero_origin,
     )
-    return _rows(_core.replay_and_extract_json(json.dumps(trials), json.dumps(request)))
+    return _rows(_core.replay_and_extract_json(_trials_json(trials), json.dumps(request)))
+
+
+def _events_json(payload: list[dict[str, Any]], events: Iterable[dict[str, Any]]) -> str:
+    """The payload as JSON, which has no way to write NaN or an infinite number."""
+    try:
+        return json.dumps(payload, allow_nan=False)
+    except ValueError:
+        for event in events:
+            for field, value in event.items():
+                if isinstance(value, float) and not math.isfinite(value):
+                    where = f"trial '{event.get('trial_id')}' seq {event.get('seq')}"
+                    raise ValueError(f"{field} must be a finite number ({where})") from None
+        raise
+
+
+def _trials_json(trials: list[dict[str, Any]]) -> str:
+    return _events_json(trials, (e for trial in trials for e in trial["observations"]))
 
 
 def _extract_request(
@@ -151,7 +169,7 @@ def to_server_clock(
     to get the server's. Both count from the start of the trial.
     """
     clock = {"device_offset_ms": device_offset_ms, "received_ms": received_ms}
-    return _rows(_core.to_server_clock_json(json.dumps(records), json.dumps(clock)))
+    return _rows(_core.to_server_clock_json(_events_json(records, records), json.dumps(clock)))
 
 
 def replay_bounded_queue(

@@ -48,7 +48,7 @@ The counts, and whether the second event was a certain action. Use it to see whe
 | `total_observed_events` | count | How many events there are, including those outside the vocabulary. | 12 |
 | `second_is_read` | boolean_flag | 1 if the second event is 'read', and 0 if it is another one. | 0 |
 
-The setting `bit_target_kind` names the action. The last value is missing if there is no second event yet, if events before it were lost, or if the trial has more than one stream, because then nothing says which event came second.
+The setting `bit_target_kind` names the action. The last value is missing if there is no second event yet, if events before it were lost, if recording was interrupted between the first two events, or if the trial has more than one stream, because then nothing says which event came second.
 
 ## `order_v1`
 
@@ -130,7 +130,7 @@ Nothing is measured across a place where something may be missing:
 - an event flagged `privacy_boundary`, `privacy_interruption`, `collection_gap` or `segment_reset`
 - a new `segment_id`
 
-Each of these is reported in the replay under `gaps`. Events in different streams are never neighbours either.
+Each of these is reported in the replay under `gaps`, if later events follow it. Events that arrived in conflicting versions are also listed under `quarantined`. Events in different streams are never neighbours either.
 
 Lost events alone never make a result `degraded`, and events lost at the end of a recording do not even leave a gap. So count what your recorder loses, and store the number as [`dropped_events`](data-contract.md#lost-events) of the trial. A study then neither trains on that trial nor names it. If you extract features yourself, leave such trials out.
 

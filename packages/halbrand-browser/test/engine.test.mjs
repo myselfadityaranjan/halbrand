@@ -125,6 +125,8 @@ test("the server converts device time and keeps the original", () => {
   // Fractions are rounded to the nearest millisecond.
   const arrivals = [1140.4, 1140.6].map((at) => convert(onDevice, 0, at)()[0].available_ms);
   assert.deepEqual(arrivals, [1140, 1141]);
+  const shifted = [999.4, 999.6].map((by) => convert(onDevice, by, 2000)()[0].occurred_ms);
+  assert.deepEqual(shifted, [1099, 1100]);
 });
 
 test("sending a recording again does not degrade the trial", () => {

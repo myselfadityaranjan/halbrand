@@ -27,6 +27,15 @@ test("events carry the device's time, and only names, movement and times", () =>
   ]);
 });
 
+test("every privacy boundary starts a new segment", () => {
+  const collector = clicks();
+  for (let at = 0; at < 3; at++) {
+    collector.recordAction("click", at);
+    collector.recordPrivacyBoundary();
+  }
+  assert.deepEqual(collector.snapshot().map((e) => e.segment_id), [0, 1, 2]);
+});
+
 test("only listed actions can be recorded, and the error does not repeat the text", () => {
   const collector = clicks();
   assert.throws(
@@ -71,7 +80,7 @@ test("an unknown input mode is refused at once and leaves no hole in the numberi
 });
 
 test("names that Halbrand would refuse later are refused when the collector is made", () => {
-  for (const bad of ["", "two words", "naïve", "x".repeat(65)]) {
+  for (const bad of ["", "two words", "naïve", "x".repeat(65), 42]) {
     assert.throws(() => new BrowserSessionCollector(bad), /trialId must be 1 to 64/);
     assert.throws(() => clicks({ streamId: bad }), /streamId must be 1 to 64/);
     assert.throws(() => clicks({ actions: [bad] }), /an action name must be 1 to 48/);

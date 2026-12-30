@@ -330,6 +330,19 @@ fn a_trial_with_nothing_but_conflicts_is_degraded_and_one_without_events_is_not(
         Some("quarantined_1_conflicting_duplicates")
     );
 
+    let two = [
+        &conflict[..],
+        &[ev(1, "open", 10, 30), ev(1, "read", 10, 30)],
+    ]
+    .concat();
+    assert_eq!(
+        replay_trial("t-01", &two, &config)
+            .unwrap()
+            .degraded_reason
+            .as_deref(),
+        Some("quarantined_2_conflicting_duplicates")
+    );
+
     let silent = replay_trial("t-01", &[], &config).unwrap();
     assert_eq!(silent.state, AssessmentState::Insufficient);
     assert_eq!(silent.degraded_reason, None);
@@ -494,6 +507,25 @@ fn malformed_records_are_refused_with_a_reason() {
         too_late.to_string().contains("must be at most"),
         "{too_late}"
     );
+}
+
+#[test]
+fn only_converted_events_have_a_device_time() {
+    let with = |clock_domain| ObservationRecord {
+        clock_domain,
+        device_ms: Some(5),
+        ..ev(0, "read", 10, 20)
+    };
+    let replay = |event| replay_trial("t-01", &[event], &ReplayConfig::at_cutoff(100));
+    assert!(replay(with(ClockDomain::MappedCrossClock)).is_ok());
+    for other in [
+        ClockDomain::ServiceAvailability,
+        ClockDomain::StepOrder,
+        ClockDomain::DeviceMonotonic,
+    ] {
+        let error = replay(with(other)).unwrap_err().to_string();
+        assert!(error.contains("device_ms"), "{other:?}: {error}");
+    }
 }
 
 #[test]

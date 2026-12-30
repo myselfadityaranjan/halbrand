@@ -54,6 +54,12 @@ lto = "thin"
 codegen-units = 1
 opt-level = 3
 
+# Every page that extracts features downloads the browser engine, so it is built for size.
+[profile.browser]
+inherits = "release"
+lto = "fat"
+opt-level = "s"
+
 # These run real statistics in their tests, which takes minutes without optimization.
 [profile.dev.package.halbrand-check]
 opt-level = 3

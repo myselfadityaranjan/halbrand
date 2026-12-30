@@ -16,8 +16,10 @@ function run(command, args, stdout = "inherit") {
 }
 
 const target = "wasm32-unknown-unknown";
-run("cargo", ["build", "--locked", "--release", "-p", "halbrand-wasm", "--target", target]);
+run("cargo", ["build", "--locked", "--profile=browser", "-p", "halbrand-wasm", "--target", target]);
 // Ask cargo where it builds, because CARGO_TARGET_DIR and cargo's own settings can move it.
 const metadata = run("cargo", ["metadata", "--no-deps", "--format-version=1"], "pipe");
-const built = path.join(JSON.parse(metadata).target_directory, target, "release");
-run("wasm-bindgen", ["--target", "web", "--out-dir", pkg, path.join(built, "halbrand_wasm.wasm")]);
+const built = path.join(JSON.parse(metadata).target_directory, target, "browser");
+const file = path.join(built, "halbrand_wasm.wasm");
+// The names of the Rust functions are a third of the file, and only a debugger reads them.
+run("wasm-bindgen", ["--target", "web", "--remove-name-section", "--out-dir", pkg, file]);
