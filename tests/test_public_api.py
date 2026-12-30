@@ -208,6 +208,10 @@ def reports_of_steps(folder: Path, traces: Path) -> Iterator[tuple[Any, Any]]:
     """The type and the content of what the steps say about a few different studies."""
     write(traces / "harness-1/agent-a/40.json", "{")
     yield reports.ImportReport, hb.import_traces(traces, folder / "imported.hb")
+    spans = (ROOT / "crates/halbrand-traces/tests/fixtures/otel_claude_code.jsonl").read_text()
+    for agent in ("a", "b"):
+        write(folder / f"spans/claude-code/{agent}/t.json", spans)
+    yield reports.ImportReport, hb.import_traces(folder / "spans", folder / "spans.hb")
     imported = hb.Study(folder / "imported.hb")
     runs = [row["trial_id"] for row in imported.bundle.read_assignments()]
     imported.bundle.write_outcomes([{"trial_id": run, "score": len(run) % 3} for run in runs])

@@ -252,6 +252,7 @@ fn read_trial(files: &Files, name: &str, folder: &str, result: &File, tools: &To
         trace: trace.and_then(|t| t.actions.map_err(|problem| problem.to_string())),
         content_sha256,
         says_end: true,
+        spans: None,
         harness,
     }))
 }

@@ -464,6 +464,7 @@ $ halbrand check small.jsonl --json
           1,
           1
         ],
+        "spans": null,
         "steps": 51,
         "traces": 12,
         "unclear_commands": 0,
@@ -488,6 +489,7 @@ $ halbrand check small.jsonl --json
           1,
           1
         ],
+        "spans": null,
         "steps": 39,
         "traces": 12,
         "unclear_commands": 0,
@@ -512,6 +514,7 @@ $ halbrand check small.jsonl --json
           1,
           1
         ],
+        "spans": null,
         "steps": 39,
         "traces": 12,
         "unclear_commands": 0,
@@ -536,6 +539,7 @@ $ halbrand check small.jsonl --json
           1,
           1
         ],
+        "spans": null,
         "steps": 39,
         "traces": 12,
         "unclear_commands": 0,

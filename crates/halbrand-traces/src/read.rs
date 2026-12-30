@@ -7,10 +7,10 @@ use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
 use crate::archive::{is_archive, Archive};
-use crate::formats::{self, is_own, refuse_binary, Kind};
+use crate::formats::{self, is_export_start, is_own, refuse_binary, Kind};
 use crate::json::{decode, decode_start, is_utf16, parse_json, parse_line, parse_lines};
 use crate::room::{Held, Room, ROOM};
-use crate::trace::{read_events, Context, Trace, TraceError};
+use crate::trace::{read_events, read_value, Context, Trace, TraceError};
 
 /// How many bytes of a file are read at first to find out what it is.
 const START: usize = 1 << 16;
@@ -163,6 +163,36 @@ pub(crate) fn read_event_files(
     })
 }
 
+/// Reads the parts of an export of OpenTelemetry by their names. The spans of one run can be in
+/// several of them.
+pub(crate) fn read_export_files(
+    files: &[(String, File)],
+    context: Context,
+) -> Result<Content, TraceError> {
+    let in_part = |name: &String, problem: String| TraceError::Part {
+        part: name.clone(),
+        problem,
+    };
+    let text = |(name, file): &(String, File)| {
+        text_of(file).map_err(|problem| in_part(name, problem).to_string())
+    };
+    let size = files.iter().map(|(_, file)| size_of(file)).sum();
+    let texts = ROOM.read(size, || {
+        files.iter().map(text).collect::<Result<Vec<_>, _>>()
+    })?;
+    let mut sha256 = Sha256::new();
+    let mut exports = Vec::new();
+    for ((name, _), text) in files.iter().zip(&texts.value) {
+        sha256.update(text);
+        let values = formats::values(text);
+        exports.extend(values.map_err(|problem| in_part(name, problem.to_string()))?);
+    }
+    Ok(Content {
+        traces: read_value(exports.into(), context)?,
+        sha256: hex(sha256),
+    })
+}
+
 fn hex(sha256: Sha256) -> String {
     format!("{:x}", sha256.finalize())
 }
@@ -260,8 +290,12 @@ impl<'a, R: BufRead + Seek> Iterator for Lines<'a, R> {
 pub(crate) enum Look {
     /// An object, a list of them, or a ZIP file, which can hold some.
     Json,
+    /// The same in a file of OpenTelemetry, which can be one of several.
+    Export,
     /// A packed file, which can hold anything.
     Packed,
+    /// An empty file, or one that cannot be opened.
+    Nothing,
     Other,
 }
 
@@ -269,8 +303,8 @@ pub(crate) fn look_at(path: &Path) -> Look {
     let mut start = Vec::new();
     let read =
         std::fs::File::open(path).map(|file| file.take(START as u64).read_to_end(&mut start));
-    if !matches!(read, Ok(Ok(_))) {
-        return Look::Other;
+    if !matches!(read, Ok(Ok(1..))) {
+        return Look::Nothing;
     }
     if is_packed(&start) {
         return Look::Packed;
@@ -279,10 +313,13 @@ pub(crate) fn look_at(path: &Path) -> Look {
     let text = text.trim_start();
     let entry = text.strip_prefix('[').map_or(text, str::trim_start);
     let is_object = |after: &str| after.trim_start().starts_with('"');
-    if is_archive(&start) || entry.strip_prefix('{').is_some_and(is_object) {
-        Look::Json
-    } else {
-        Look::Other
+    if is_archive(&start) {
+        return Look::Json;
+    }
+    match entry.strip_prefix('{').is_some_and(is_object) {
+        true if is_export_start(text) => Look::Export,
+        true => Look::Json,
+        false => Look::Other,
     }
 }
 
@@ -315,7 +352,8 @@ mod tests {
     use tempfile::NamedTempFile;
 
     use super::{
-        is_own_file, open, read_event_files, read_within, text_in, text_of, Content, File, Lines,
+        is_own_file, open, read_event_files, read_export_files, read_within, text_in, text_of,
+        Content, File, Lines,
     };
     use crate::formats;
     use crate::json::parse_json;
@@ -447,6 +485,9 @@ mod tests {
         };
         let read = || read_event_files(&[(0, event.clone())], context).is_ok();
         assert_eq!(waits(read), (true, true));
+        let parts = [("part".to_owned(), event.clone())];
+        let read = || read_export_files(&parts, context).is_ok();
+        assert_eq!(waits(read), (true, true));
     }
 
     #[test]
@@ -529,7 +570,7 @@ mod tests {
                 prop::sample::select(vec![
                     OWN, OWN, ROW, LOG, LIST, "\n", "\n", "\n", "\r\n", " ", "{", "}", "[", "]", ",", "1",
                     "NaN", "\"a", r#"{"harness": "h"}"#, r#"{"role": "assistant"}"#,
-                    r#"{"messages": []}"#, "{\"messages\":\n[]}",
+                    r#"{"messages": []}"#, "{\"messages\":\n[]}", r#"{"resourceSpans": []}"#,
                 ]),
                 0..14,
             ),

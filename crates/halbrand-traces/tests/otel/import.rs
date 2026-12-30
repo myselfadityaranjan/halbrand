@@ -1,0 +1,672 @@
+//! What an import makes of a folder with exports, and what it says about them.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+use std::sync::atomic::AtomicBool;
+
+use halbrand_traces::{
+    describe, plan_study, read_folder, read_folder_until, Found, Import, ImportError, ToolMap,
+    CUTOFFS,
+};
+use serde_json::{json, Value};
+use tempfile::TempDir;
+
+use crate::build::{agent, call, export, in_trace, named, span, with};
+
+const TOOLS: &str = "[\"*\"]\nread_file = \"read\"\nshell = { shell = \"command\" }";
+const BY_TASK: &str = "{harness}/{agent}/{task}.jsonl";
+const BY_FOLDER: &str = "{harness}/{agent}/{task}/*.jsonl";
+
+fn write(root: &TempDir, name: &str, content: impl AsRef<[u8]>) {
+    let path = root.path().join(name);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, content).unwrap();
+}
+
+fn read(root: &Path, layout: &str) -> Result<Found, ImportError> {
+    let tools: ToolMap = TOOLS.parse().unwrap();
+    read_folder(root, &layout.parse().unwrap(), &tools)
+}
+
+fn plan(root: &TempDir, layout: &str) -> Result<Import, ImportError> {
+    let found = read(root.path(), layout)?;
+    plan_study(&found, &BTreeSet::new(), &CUTOFFS)
+}
+
+fn problem(root: &TempDir, layout: &str) -> String {
+    plan(root, layout).unwrap_err().to_string()
+}
+
+/// One agent that reads a file as often as this, one time after the other.
+fn run(calls: u64) -> Vec<Value> {
+    let calls = (2..calls + 2).map(|id| call(id, 1, (id, id + 1), "read_file", arguments()));
+    calls.chain([agent(1, 0, (0, 50))]).collect()
+}
+
+fn arguments() -> Value {
+    json!({"gen_ai.tool.call.arguments": {"path": "a"}})
+}
+
+/// The same spans with this library as their author.
+fn written_by(library: &str, spans: &[Value]) -> String {
+    let scope = json!({"scope": {"name": library}, "spans": spans});
+    let resource =
+        json!({"attributes": [{"key": "service.name", "value": {"stringValue": "app"}}]});
+    json!({"resourceSpans": [{"resource": resource, "scopeSpans": [scope]}]}).to_string()
+}
+
+/// A study of two agents, the first of which has these files.
+fn study(files: &[(&str, String)]) -> TempDir {
+    let root = TempDir::new().unwrap();
+    for (name, text) in files {
+        write(&root, name, text);
+    }
+    write(&root, "h/b/t.jsonl", export(&run(3)));
+    root
+}
+
+fn is_about_rules(note: &str) -> bool {
+    note.starts_with("Your own rules say")
+}
+
+/// What the report says about the first agent, besides what it says about every such study.
+fn remarks(files: &[(&str, String)]) -> Vec<String> {
+    let mut report = plan(&study(files), BY_TASK).unwrap().report;
+    report.warnings.extend(
+        report
+            .notes
+            .into_iter()
+            .filter(|note| !is_about_rules(note)),
+    );
+    report.warnings
+}
+
+#[test]
+fn a_study_from_complete_exports_says_nothing_special() {
+    assert_eq!(remarks(&[("h/a/t.jsonl", export(&run(2)))]), [""; 0]);
+}
+
+#[test]
+fn names_that_the_layout_leaves_out_are_asked_for_with_what_the_file_says() {
+    let root = TempDir::new().unwrap();
+    let mut spans = run(1);
+    let model = json!({"gen_ai.operation.name": "chat", "gen_ai.request.model": "m",
+        "gen_ai.conversation.id": "c".repeat(70)});
+    spans.push(span(9, 1, "chat m", (1, 2), model));
+    write(&root, "traces.jsonl", written_by("l", &spans));
+    let holds = format!(
+        "gen_ai.agent.name 'coder', service.name 'app', gen_ai.conversation.id '{}...' and the \
+         model 'm'",
+        "c".repeat(60)
+    );
+    assert_eq!(
+        problem(&root, "*.jsonl"),
+        format!(
+            "the layout must say where {{harness}}, {{agent}} and {{task}} is in the path, \
+             because traces.jsonl does not say it. It holds {holds}. If some of these are the \
+             names, put them into the path of the file"
+        )
+    );
+    // The same if the file does not fit the layout at all.
+    let asked = problem(&root, BY_TASK);
+    let end = format!("traces.jsonl holds {holds}, some of which can be these names");
+    assert!(
+        asked.contains("Say with --layout where the path names"),
+        "{asked}"
+    );
+    assert!(asked.ends_with(&end), "{asked}");
+    // Files that nothing tells apart are not read as one, so a damaged one changes nothing.
+    write(&root, "z.jsonl", "{\"resourceSpans\": [\n{");
+    assert!(problem(&root, "*.jsonl").contains(&holds));
+    fs::remove_file(root.path().join("z.jsonl")).unwrap();
+    // The agent is asked for too, although the file names a model.
+    write(&root, "h/t.jsonl", export(&run(1)));
+    let asked = problem(&root, "{harness}/{task}.jsonl");
+    assert!(asked.contains("where {agent} is"), "{asked}");
+    assert!(
+        asked.contains("It holds gen_ai.agent.name 'coder'. If"),
+        "{asked}"
+    );
+    // What it says is one visible line, whatever the trace holds.
+    let odd = [
+        named(1, 0, (0, 9), "a\n\u{202e}b"),
+        call(2, 1, (1, 2), "read_file", arguments()),
+    ];
+    write(&root, "h/t.jsonl", export(&odd));
+    let asked = problem(&root, "{harness}/{task}.jsonl");
+    assert!(
+        asked.contains(r"It holds gen_ai.agent.name 'a\n\u{202e}b'. If"),
+        "{asked}"
+    );
+}
+
+#[test]
+fn an_export_that_was_split_into_files_is_read_as_a_whole() {
+    let root = TempDir::new().unwrap();
+    let mut spans = run(4);
+    let last = spans.split_off(3);
+    // The agent stands in the last file, and the calls in the wrong order before it.
+    write(&root, "h/a/t/1.jsonl", export(&last));
+    write(
+        &root,
+        "h/a/t/2.jsonl",
+        format!("{}\n{}\n", export(&spans[2..]), export(&spans[..2])),
+    );
+    write(
+        &root,
+        "h/a/t/metrics.jsonl",
+        "{\"resourceMetrics\": []}\n{\"resourceMetrics\": []}\n",
+    );
+    let pretty: Value = serde_json::from_str(&export(&run(2))).unwrap();
+    write(
+        &root,
+        "h/b/t/1.jsonl",
+        serde_json::to_string_pretty(&pretty).unwrap(),
+    );
+    let import = plan(&root, BY_FOLDER).unwrap();
+    let steps: Vec<usize> = import.trials.iter().map(|t| t.actions.len()).collect();
+    assert_eq!(steps, [4, 2]);
+    assert_eq!(import.report.warnings, [""; 0]);
+    assert_eq!(
+        import.report.notes[..1],
+        ["Lines with logs or metrics of OpenTelemetry that were skipped: 2."]
+    );
+    // Without their agent, the same files would be two runs that are not complete.
+    let warnings = plan(&root, "{harness}/{agent}/t/{task}.jsonl");
+    let warnings = warnings.unwrap().report.warnings.join("\n");
+    assert!(
+        warnings.contains("1 lack spans that others name as their parent"),
+        "{warnings}"
+    );
+
+    // Nothing was written to the last file yet, or to the first one.
+    for name in ["h/a/t/3.jsonl", "h/a/t/0.jsonl", "h/b/t/2.jsonl"] {
+        write(&root, name, "");
+        let import = plan(&root, BY_FOLDER).unwrap();
+        let steps: Vec<usize> = import.trials.iter().map(|t| t.actions.len()).collect();
+        assert_eq!(steps, [4, 2], "{name}");
+        assert_eq!(import.report.unreadable, []);
+    }
+
+    fs::remove_file(root.path().join("h/a/t/metrics.jsonl")).unwrap();
+    write(&root, "h/a/t/2.jsonl", "{\"resourceSpans\": [\n{");
+    let found = read(root.path(), BY_FOLDER).unwrap();
+    assert_eq!(
+        found.runs[0].trace.as_ref().unwrap_err(),
+        "its part h/a/t/2.jsonl cannot be read: line 1 is not valid JSON"
+    );
+}
+
+#[test]
+fn a_part_can_be_a_list_or_text_in_utf_16() {
+    let root = TempDir::new().unwrap();
+    let spans = run(3);
+    let list = format!("[\n{},\n{}]", export(&spans[..1]), export(&spans[1..2]));
+    write(&root, "h/a/t/1.jsonl", list);
+    let rest = format!("\u{feff}{}", export(&spans[2..]));
+    let rest: Vec<u8> = rest.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    write(&root, "h/a/t/2.jsonl", rest);
+    let found = read(root.path(), BY_FOLDER).unwrap();
+    assert_eq!(found.runs.len(), 1);
+    assert_eq!(found.runs[0].trace.as_ref().unwrap().shared.len(), 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_part_that_cannot_be_opened_is_named() {
+    let root = TempDir::new().unwrap();
+    write(&root, "h/a/t/1.jsonl", export(&run(1)));
+    write(&root, "h/b/t/1.jsonl", export(&run(1)));
+    std::os::unix::fs::symlink("nowhere", root.path().join("h/a/t/2.jsonl")).unwrap();
+    let found = read(root.path(), BY_FOLDER).unwrap();
+    assert_eq!(found.runs.len(), 2);
+    assert_eq!(
+        found.runs[0].trace.as_ref().unwrap_err(),
+        "its part h/a/t/2.jsonl cannot be read: the file could not be opened (No such file or \
+         directory)"
+    );
+}
+
+/// Each part alone would be small enough. On a Mac and on Linux, the empty rest takes no space.
+#[cfg(unix)]
+#[test]
+fn the_parts_of_an_export_have_the_limit_of_one_file() {
+    let root = TempDir::new().unwrap();
+    write(&root, "h/b/t/1.jsonl", export(&run(1)));
+    for part in ["h/a/t/1.jsonl", "h/a/t/2.jsonl"] {
+        write(&root, part, export(&run(1)));
+        let mut file = fs::OpenOptions::new();
+        let file = file.write(true).open(root.path().join(part)).unwrap();
+        file.set_len(300 << 20).unwrap();
+    }
+    let found = read(root.path(), BY_FOLDER).unwrap();
+    let refused = found.runs[0].trace.as_ref().unwrap_err();
+    let reason = "it holds more in one piece than can be read at once";
+    assert!(refused.starts_with(reason), "{refused}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_any_part_is_no_trace_outside_the_layout() {
+    let root = TempDir::new().unwrap();
+    let spans = run(2);
+    write(&root, "h/a/t/1.jsonl", export(&spans[..1]));
+    write(&root, "h/a/t/2.jsonl", export(&spans[1..]));
+    std::os::unix::fs::symlink("h/a/t/2.jsonl", root.path().join("last.jsonl")).unwrap();
+    let found = read(root.path(), BY_FOLDER).unwrap();
+    assert_eq!(found.runs.len(), 1);
+    assert_eq!(found.outside.traces, [""; 0]);
+}
+
+#[test]
+fn exports_outside_the_layout_are_named_if_they_can_hold_runs() {
+    let root = study(&[("h/a/t.jsonl", export(&run(1)))]);
+    let console = json!({"name": "x", "context": {"trace_id": "0x1"}, "start_time": "1"});
+    let of_helper = json!({"tool_name": "Read", "agent_id": "1"});
+    let of_helper = span(2, 0, "claude_code.tool", (1, 2), of_helper);
+    let of_server = span(1, 0, "GET /", (1, 2), json!({}));
+    for (name, text) in [
+        ("logs.jsonl", "{\"resourceLogs\": []}\n".repeat(2)),
+        ("metrics.jsonl", "{\"resourceMetrics\": []}".to_owned()),
+        ("run.txt", export(&run(1))),
+        ("helper.jsonl", export(&[of_helper])),
+        ("console.json", format!("{console:#}\n{console:#}")),
+        ("server.jsonl", export(&[of_server])),
+        ("idle.jsonl", export(&[agent(1, 0, (0, 1))])),
+    ] {
+        write(&root, name, text);
+    }
+    let outside = read(root.path(), BY_TASK).unwrap();
+    assert_eq!(outside.ignored, ["logs.jsonl", "metrics.jsonl"]);
+    let outside = outside.outside;
+    assert_eq!(outside.traces, ["helper.jsonl", "run.txt"]);
+    let damaged = outside.damaged.iter().map(|(name, _)| name);
+    assert_eq!(
+        Vec::from_iter(damaged),
+        ["console.json", "idle.jsonl", "server.jsonl"]
+    );
+}
+
+#[test]
+fn an_import_can_be_stopped_while_exports_are_joined() {
+    let root = TempDir::new().unwrap();
+    write(&root, "h/a/t/1.jsonl", export(&run(1)));
+    write(&root, "h/a/t/2.jsonl", export(&run(1)));
+    let layout = BY_FOLDER.parse().unwrap();
+    let stop = AtomicBool::new(true);
+    let found = read_folder_until(root.path(), &layout, &ToolMap::default(), &stop);
+    assert_eq!(found, Err(ImportError::Stopped));
+}
+
+#[test]
+fn a_warning_about_some_agents_is_only_repeated_for_these() {
+    let root = TempDir::new().unwrap();
+    let invalid = json!({"pydantic_ai.tool.failure_stage": "validation"});
+    let open = [
+        with(agent(1, 0, (0, 9)), "endTimeUnixNano", "0"),
+        call(2, 1, (1, 4), "read_file", json!({})),
+        call(3, 1, (2, 3), "read_file", arguments()),
+        call(4, 1, (5, 6), "read_file", invalid),
+        call(5, 0, (5, 6), "read_file", arguments()),
+        span(6, 1, "x", (5, 6), json!({"gen_ai.operation.name": "do"})),
+    ];
+    let session = json!({"gen_ai.operation.name": "invoke_agent", "session.id": "s"});
+    let part = |trace| {
+        let spans = [
+            span(1, 0, "invoke_agent", (trace, 9), session.clone()),
+            call(2, 1, (trace, 9), "read_file", arguments()),
+        ];
+        written_by("one", &spans.map(|span| in_trace(span, trace)))
+    };
+    let without_agent = [call(2, 0, (1, 2), "read_file", arguments())];
+    write(&root, "h/bare/t.jsonl", written_by("one", &without_agent));
+    write(&root, "h/calm/t.jsonl", written_by("one", &run(1)));
+    write(&root, "h/open/t.jsonl", written_by("other", &open));
+    write(&root, "h/parts/t.jsonl", [part(1), part(2)].join("\n"));
+    let found = read(root.path(), BY_TASK).unwrap();
+    let about = |agents: &[&str]| {
+        let mut found = found.clone();
+        found.runs.retain(|run| agents.contains(&&*run.agent));
+        describe(&found).unwrap()
+    };
+    let agents = ["bare", "calm", "open", "parts"];
+    let all = about(&agents);
+    for (chosen, count) in [
+        (&agents[1..2], 0),
+        // How the run ended, and that no span says what belongs to it.
+        (&agents[..2], 2),
+        // The end that is missing, and one for each of the other five.
+        (&agents[2..3], 6),
+        // Two libraries as well.
+        (&agents[1..3], 7),
+        // The file with several runs.
+        (&agents[3..], 1),
+        (&agents[..], 10),
+    ] {
+        let warnings = all.warnings_about(|cell| chosen.contains(&&*cell.agent));
+        assert_eq!(warnings.len(), count, "{chosen:?}: {warnings:#?}");
+        assert_eq!(warnings, about(chosen).warnings, "{chosen:?}");
+    }
+}
+
+#[test]
+fn an_empty_file_is_left_out_only_beside_an_export() {
+    let root = TempDir::new().unwrap();
+    write(&root, "h/a/t/1.jsonl", "");
+    write(&root, "h/a/t/2.jsonl", "");
+    write(&root, "h/a/u/1.jsonl", export(&run(1)));
+    let refused = problem(&root, BY_FOLDER);
+    assert!(
+        refused.contains("there are two runs of t by a in h"),
+        "{refused}"
+    );
+    fs::remove_file(root.path().join("h/a/t/2.jsonl")).unwrap();
+    let found = read(root.path(), BY_FOLDER).unwrap();
+    let is_read: Vec<bool> = found.runs.iter().map(|run| run.trace.is_ok()).collect();
+    assert_eq!(is_read, [false, true]);
+}
+
+#[test]
+fn only_exports_with_the_same_names_are_read_together() {
+    let root = TempDir::new().unwrap();
+    write(&root, "h/a/t/1.jsonl", export(&run(1)));
+    write(
+        &root,
+        "h/a/t/other.jsonl",
+        "{\"role\": \"assistant\"}\n{\"role\": \"user\"}",
+    );
+    write(&root, "h/a/u/1.jsonl", export(&run(2)));
+    let refused = problem(&root, BY_FOLDER);
+    assert!(
+        refused.contains("there are two runs of t by a in h"),
+        "{refused}"
+    );
+    fs::remove_file(root.path().join("h/a/t/other.jsonl")).unwrap();
+    let found = read(root.path(), BY_FOLDER).unwrap();
+    assert_eq!(found.runs.len(), 2);
+}
+
+#[test]
+fn the_runs_of_one_file_are_repeats() {
+    let root = TempDir::new().unwrap();
+    let conversation = |trace: u64, id: &str| {
+        let more = json!({"gen_ai.operation.name": "invoke_agent", "session.id": id});
+        let top = span(1, 0, "invoke_agent", (trace, 50), more);
+        let calls = [top, call(2, 1, (trace, 50), "read_file", arguments())];
+        export(&calls.map(|span| in_trace(span, trace)))
+    };
+    write(
+        &root,
+        "h/a/t.jsonl",
+        [conversation(1, "x"), conversation(2, "y")].join("\n"),
+    );
+    write(&root, "h/b/t.jsonl", conversation(3, "z"));
+    let import = plan(&root, BY_TASK).unwrap();
+    let ids: Vec<&str> = import.trials.iter().map(|t| &*t.trial_id).collect();
+    assert_eq!(ids, ["t/h/a", "t/h/a/2", "t/h/b"]);
+    let several =
+        "OpenTelemetry files with several runs: 1, for example h/a/t.jsonl. Each topmost \
+                   span of an agent is a run, and the runs of a file count as repeats of the task \
+                   that its path names.";
+    assert_eq!(import.report.warnings, [several]);
+
+    write(
+        &root,
+        "h/a/t.jsonl",
+        [conversation(1, "x"), conversation(2, "x")].join("\n"),
+    );
+    let warnings = plan(&root, BY_TASK).unwrap().report.warnings;
+    let parts = " In 1 of these files, runs belong to the same conversation, so they may be parts \
+                 of one run.";
+    assert_eq!(warnings, [format!("{several}{parts}")]);
+
+    // The path can number the files as well.
+    fs::rename(root.path().join("h/a"), root.path().join("h/a-1")).unwrap();
+    let found = read(root.path(), "{harness}/{agent}-{run}/{task}.jsonl").unwrap();
+    let repeats: Vec<_> = found.runs.iter().map(|run| run.repeat.as_deref()).collect();
+    assert_eq!(repeats, [Some("1"), Some("1/2")]);
+}
+
+#[test]
+fn what_the_spans_leave_open_is_in_the_report() {
+    let with_calls = |calls: &[Value]| {
+        let spans = [&[agent(1, 0, (0, 50))], calls].concat();
+        remarks(&[("h/a/t.jsonl", export(&spans))])
+    };
+    let read_file = |id, times| call(id, 1, times, "read_file", arguments());
+    let bare = call(2, 1, (1, 2), "read_file", json!({}));
+    assert_eq!(
+        with_calls(&[bare, read_file(3, (3, 4))]),
+        [
+            "Some tool calls in OpenTelemetry traces have no arguments that can be read: 1 of 5 in \
+             h. Only the name of the tool says what these did. Many programs record arguments only \
+             if a setting says so."
+        ]
+    );
+    assert_eq!(
+        with_calls(&[read_file(2, (1, 4)), read_file(3, (2, 3)), read_file(4, (5, 6))]),
+        [
+            "Some tool calls in OpenTelemetry traces ran at the same time as another one: 2 of 6 in \
+             h. They count in the order in which they started, which may not be the order in which \
+             the agent asked for them."
+        ]
+    );
+    let invalid = json!({"pydantic_ai.tool.failure_stage": "validation"});
+    assert_eq!(
+        with_calls(&[
+            read_file(2, (1, 2)),
+            call(3, 1, (3, 4), "read_file", invalid)
+        ]),
+        [
+            "Tool calls that the agent asked for but that never ran, because their arguments were \
+             not valid: 1. They do not count as steps."
+        ]
+    );
+    let of_nobody = with(read_file(3, (3, 4)), "parentSpanId", "");
+    assert_eq!(
+        with_calls(&[read_file(2, (1, 2)), of_nobody]),
+        ["Tool calls in OpenTelemetry traces that stand below no agent: 1. They are left out."]
+    );
+    let odd = |id, name| span(id, 1, "x", (3, 4), json!({"gen_ai.operation.name": name}));
+    assert_eq!(
+        with_calls(&[read_file(2, (1, 2)), odd(3, "use_tool"), odd(4, "do"), odd(5, "do")]),
+        [
+            "Halbrand does not know these values of gen_ai.operation.name: do, use_tool. If one of \
+             them is the call of a tool, that call is missing in the study. Please report it."
+        ]
+    );
+    let helper = [
+        agent(3, 2, (1, 2)),
+        call(4, 3, (1, 2), "read_file", json!({})),
+    ];
+    assert_eq!(
+        with_calls(&[&[read_file(2, (1, 2))], &helper[..]].concat()),
+        [
+            "Tool calls of subagents in OpenTelemetry traces: 1. They are left out, and only the \
+             call that started the subagent counts."
+        ]
+    );
+}
+
+#[test]
+fn an_agent_that_ended_with_an_unknown_error_is_in_the_report() {
+    let failed = with(agent(1, 0, (0, 50)), "status", json!({"code": 2}));
+    let calls = call(2, 1, (1, 2), "read_file", arguments());
+    assert_eq!(
+        remarks(&[("h/a/t.jsonl", export(&[failed, calls]))]),
+        [
+            "Some traces do not say how their run ended, so all of these runs count as complete: 1 \
+             in h. Take out those that the machine or the model's service cut short."
+        ]
+    );
+}
+
+#[test]
+fn one_section_of_a_tools_file_holds_for_all_spans() {
+    let root = TempDir::new().unwrap();
+    let claude = |id, tool: &str| {
+        let fields = json!({"tool_name": tool, "file_path": "a"});
+        span(id, 0, "claude_code.tool", (id, id), fields)
+    };
+    write(
+        &root,
+        "my/a/t.jsonl",
+        export(&[claude(2, "Read"), claude(3, "buy")]),
+    );
+    write(
+        &root,
+        "my/b/t.jsonl",
+        export(&[call(2, 0, (1, 2), "buy", arguments())]),
+    );
+    let actions = |tools: &str| {
+        let tools: ToolMap = tools.parse().unwrap();
+        let found = read_folder(root.path(), &BY_TASK.parse().unwrap(), &tools).unwrap();
+        let actions = found.runs.iter().map(|run| {
+            let shared = &run.trace.as_ref().unwrap().shared;
+            shared
+                .iter()
+                .map(|(_, action)| action.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+        });
+        let actions: Vec<String> = actions.collect();
+        (
+            actions.join(", "),
+            plan_study(&found, &BTreeSet::new(), &CUTOFFS).is_ok(),
+        )
+    };
+    assert_eq!(actions(""), ("read, ".to_owned(), false));
+    assert_eq!(
+        actions("[otel]\nbuy = \"run\""),
+        ("read run, run".to_owned(), true)
+    );
+    // The section of the program that wrote the spans counts first, and that of the harness more.
+    let both = "[otel]\nbuy = \"run\"\n[claude-code]\nbuy = \"edit\"";
+    assert_eq!(actions(both).0, "read edit, run");
+    assert_eq!(
+        actions(&format!("{both}\n[my]\nbuy = \"test\"")).0,
+        "read test, test"
+    );
+}
+
+#[test]
+fn a_run_that_was_cut_short_is_left_out_of_the_warnings() {
+    let fields = json!({"gen_ai.operation.name": "invoke_agent",
+        "error.type": "openai.RateLimitError"});
+    let spans = [
+        span(1, 0, "invoke_agent", (0, 0), fields),
+        call(2, 1, (1, 2), "read_file", json!({})),
+        call(3, 7, (1, 2), "read_file", json!({})),
+    ];
+    let root = study(&[
+        ("h/a/t.jsonl", export(&run(1))),
+        ("h/a/u.jsonl", export(&spans)),
+    ]);
+    write(&root, "h/b/u.jsonl", export(&run(2)));
+    let report = plan(&root, BY_TASK).unwrap().report;
+    assert_eq!(report.warnings, [""; 0]);
+    assert_eq!(report.unreadable.len(), 1);
+}
+
+#[test]
+fn runs_that_may_be_incomplete_are_in_the_report() {
+    let calls = |parent| call(2, parent, (1, 2), "read_file", arguments());
+    let of = |spans: &[Value]| remarks(&[("h/a/t.jsonl", export(spans))]);
+    let start = "Some runs from OpenTelemetry traces may be incomplete, for example h/a/t.jsonl:";
+    let top = agent(1, 0, (0, 9));
+    assert_eq!(
+        of(&[with(top.clone(), "endTimeUnixNano", "0"), calls(1)]),
+        [format!("{start} 1 have a span without an end.")]
+    );
+    let lost = with(top.clone(), "droppedAttributesCount", 1);
+    assert_eq!(
+        of(&[with(lost, "parentSpanId", "0000000000000007"), calls(1)]),
+        [format!(
+            "{start} 1 lack spans that others name as their parent, 1 lost attributes of a span."
+        )]
+    );
+    let warnings = of(&[calls(1)]);
+    assert!(warnings[0].starts_with("Some traces do not say how their run ended"));
+    assert_eq!(
+        warnings[1..],
+        [
+            format!("{start} 1 lack spans that others name as their parent."),
+            "OpenTelemetry traces without a span of the agent: 1, for example h/a/t.jsonl. All \
+             tool calls in such a trace count as one run. Some programs never write that span. \
+             Others write it when the agent ends, and then the run may be incomplete."
+                .to_owned()
+        ]
+    );
+}
+
+#[test]
+fn harnesses_that_were_traced_by_different_libraries_are_pointed_out() {
+    let warnings = |libraries: [&str; 3]| {
+        let root = TempDir::new().unwrap();
+        let paths = ["h/a/t.jsonl", "h/b/t.jsonl", "i/a/t.jsonl"];
+        for (path, library) in paths.into_iter().zip(libraries) {
+            let spans = [run(1), vec![span(9, 1, path, (1, 2), json!({}))]].concat();
+            write(&root, path, written_by(library, &spans));
+        }
+        plan(&root, BY_TASK).unwrap().report.warnings
+    };
+    assert_eq!(warnings(["x", "x", "x"]), [""; 0]);
+    // Nobody knows which one wrote these.
+    assert_eq!(warnings(["x", "x", ""]), [""; 0]);
+    assert_eq!(
+        warnings(["x.y", "x.y", "z"]),
+        [
+            "The spans of these runs were written by different libraries: x.y (h); z (i). Each \
+             names and nests them in its own way, so a difference may come from the tracing and \
+             not from the agents."
+        ]
+    );
+}
+
+#[test]
+fn a_shell_without_its_commands_is_asked_for() {
+    let root = TempDir::new().unwrap();
+    for agent_name in ["a", "b"] {
+        let bash = json!({"tool_name": "Bash", "tool_use_id": "1"});
+        let spans = [span(2, 0, "claude_code.tool", (1, 2), bash)];
+        write(
+            &root,
+            &format!("my-claude/{agent_name}/t.jsonl"),
+            export(&spans),
+        );
+    }
+    let asked = problem(&root, BY_TASK);
+    let line = "[my-claude]\nBash = \"?\"  # 2 calls in 2 runs; no call has what the rule { shell \
+                = \"command\" } asks for";
+    assert!(asked.contains(line), "{asked}");
+}
+
+#[test]
+fn files_in_other_forms_are_failed_runs_that_say_what_to_do() {
+    let mut binary = vec![0x0a, 0x9a, 0x01, 0x0a, 0x20, 0x0a, 0x1e, 0x0a, 0x0c];
+    binary.extend(b"service.name\x12\x0e\x0a\x0cunknown_name\x12\x10\xff\xfe\x80\x0a");
+    let mut prefixed = vec![0, 0, 0, binary.len() as u8];
+    prefixed.extend(&binary);
+    let root = study(&[("h/a/t.jsonl", export(&run(1)))]);
+    write(&root, "h/a/u.jsonl", &binary);
+    write(&root, "h/b/u.jsonl", &prefixed);
+    write(&root, "h/a/v.jsonl", b"service.name\xff\xfe");
+    write(&root, "h/b/v.jsonl", "{\"resourceLogs\": []}");
+    let report = plan(&root, BY_TASK).unwrap().report;
+    let reasons = report.unreadable.iter();
+    let reasons: Vec<_> = reasons.map(|u| (&*u.agent, &*u.reason, u.traces)).collect();
+    let is_binary = "OTLP in its binary form cannot be read. Export the spans of OpenTelemetry as \
+                     OTLP JSON, for example with the file exporter of the collector";
+    let is_empty = "an OpenTelemetry file without spans cannot be read. Export the traces as OTLP \
+                    JSON, because logs and metrics do not say what an agent did in which order";
+    assert_eq!(
+        reasons,
+        [
+            ("a", is_binary, 1),
+            ("a", "it is not text in UTF-8 or UTF-16", 1),
+            ("b", is_binary, 1),
+            ("b", is_empty, 1),
+        ]
+    );
+}

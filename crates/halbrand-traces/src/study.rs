@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::action::{Action, Known};
 use crate::folder::{counted, Found, ImportError, Run};
 use crate::layout::Layout;
+use crate::spans::{self, SpanCounts};
 use crate::tools::ToolUse;
 use crate::trace::Outcome;
 
@@ -114,6 +115,9 @@ pub struct Cell {
     pub unclear_commands: usize,
     /// In how many commands each of those programs was started.
     pub unknown_programs: BTreeMap<String, usize>,
+    /// What is only known of traces of OpenTelemetry.
+    #[serde(default)]
+    pub spans: Option<SpanCounts>,
 }
 
 /// Traces of one agent in one harness that cannot be read for the same reason.
@@ -546,6 +550,7 @@ fn summary(cell: CellKey, by_task: &ByTask, originals: &BTreeMap<&str, &str>) ->
         commands: done().map(|actions| actions.shell.commands).sum(),
         unclear_commands: done().map(|actions| actions.shell.unclear).sum(),
         unknown_programs,
+        spans: SpanCounts::of(runs().copied()),
     }
 }
 
@@ -634,6 +639,7 @@ fn warnings_about_runs(cells: &[&Cell]) -> Vec<String> {
         }
     }
     warnings.extend(unknown_ends(cells));
+    warnings.extend(spans::warnings(cells));
     warnings.extend(cells.iter().flat_map(|cell| unclear(cell)));
     warnings
 }
@@ -659,6 +665,7 @@ fn notes(found: &Found, by_task: &ByTask, runs: &[Cell], tools: &[ToolUse]) -> V
     }
     notes.extend(replaced(by_task));
     notes.extend(groups(by_task));
+    notes.extend(spans::notes(&found.runs));
     let from_user = tools.iter().filter_map(|tool| match &tool.known {
         Known::FromUser(rule) => Some(format!("{}: {} = {rule}", tool.harness, tool.tool)),
         _ => None,

@@ -27,7 +27,7 @@ pub use folder::{read_folder, read_folder_until, Found, ImportError, Outside, Ru
 pub use json::parse_json;
 pub use layout::{Layout, Pattern};
 pub use shell::{read_script, shell_action, Script};
-pub use spans::Spans;
+pub use spans::{SpanCounts, Spans};
 pub use study::{
     describe, plan_study, study_toml, Cell, Failure, Import, Report, Trial, Unreadable, CUTOFFS,
 };

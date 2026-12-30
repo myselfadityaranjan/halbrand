@@ -15,7 +15,10 @@ use crate::action::Actions;
 use crate::formats::LOOKED_AT;
 use crate::jobs;
 use crate::layout::{Layout, Name, Names, Pattern};
-use crate::read::{is_own_file, look_at, read_event_files, read_file, said, Content, File, Look};
+use crate::read::{
+    is_own_file, look_at, read_event_files, read_export_files, read_file, said, Content, File, Look,
+};
+use crate::spans::Spans;
 use crate::study::TaskKey;
 use crate::tools::{tools_used, ToolList, ToolMap, UnknownTools};
 use crate::trace::{Context, Origin, Outcome, Trace, TraceError};
@@ -175,6 +178,8 @@ pub struct Run {
     pub trace: Result<Actions, String>,
     /// Whether something would say that an outage ended the run.
     pub says_end: bool,
+    /// What else there is to say about a run that was read from spans of OpenTelemetry.
+    pub spans: Option<Spans>,
     /// How the run ended. One that was cut short has a cost, but no result.
     pub outcome: Outcome,
     /// The checksum of what the file holds, to find copies.
@@ -417,6 +422,8 @@ enum Source {
     File(File),
     /// A folder of `OpenHands` with a file for each event, and the numbers of the events.
     Events(Vec<(usize, File)>),
+    /// The parts of an export of OpenTelemetry, by their names in the folder.
+    Export(Vec<(String, File)>),
 }
 
 /// What an import does with a file.
@@ -445,9 +452,14 @@ impl Use {
 impl Source {
     /// The file, or the first of several.
     fn file(&self) -> Option<&File> {
+        self.files().into_iter().next()
+    }
+
+    fn files(&self) -> Vec<&File> {
         match self {
-            Self::File(file) => Some(file),
-            Self::Events(files) => files.first().map(|(_, file)| file),
+            Self::File(file) => vec![file],
+            Self::Events(files) => files.iter().map(|(_, file)| file).collect(),
+            Self::Export(files) => files.iter().map(|(_, file)| file).collect(),
         }
     }
 
@@ -456,6 +468,7 @@ impl Source {
         match self {
             Self::File(file) => read_file(file, context),
             Self::Events(files) => read_event_files(files, context),
+            Self::Export(files) => read_export_files(files, context),
         }
     }
 
@@ -473,17 +486,21 @@ impl Source {
         matches!(self, Self::File(Ok(path)) if ends_in(path, endings))
     }
 
+    fn look(&self) -> Look {
+        match self {
+            Self::File(Ok(path)) => look_at(path),
+            Self::File(Err(_)) => Look::Nothing,
+            Self::Events(_) => Look::Json,
+            Self::Export(_) => Look::Export,
+        }
+    }
+
     /// What to do with a file whose path says nothing.
     fn outside(&self, tools: &ToolMap) -> Use {
-        let look = match self {
-            Self::File(Ok(path)) => look_at(path),
-            Self::File(Err(_)) => Look::Other,
-            Self::Events(_) => Look::Json,
-        };
-        match look {
+        match self.look() {
             Look::Packed => return Use::Packed,
-            Look::Other if !self.is_named(&ENDINGS) => return Use::Ignored,
-            Look::Other | Look::Json => {}
+            Look::Nothing | Look::Other if !self.is_named(&ENDINGS) => return Use::Ignored,
+            Look::Nothing | Look::Other | Look::Json | Look::Export => {}
         }
         let is_run = |trace: &Trace| match &trace.actions {
             Ok(_) => true,
@@ -495,7 +512,10 @@ impl Source {
             Err(problem) => Some(problem),
         };
         match problem {
-            None | Some(TraceError::NoActions | TraceError::NoReplies { .. }) => Use::Ignored,
+            None
+            | Some(TraceError::NoActions | TraceError::NoReplies { .. } | TraceError::NoSpans) => {
+                Use::Ignored
+            }
             // Many files have fields with the same names.
             Some(TraceError::Line { .. }) if !self.has_own_lines() => Use::Ignored,
             Some(problem) => Use::Damaged(problem),
@@ -515,6 +535,12 @@ impl Source {
             } = &trace.origin;
             harness.is_some() && agent.is_some() && task.is_some()
         })
+    }
+
+    /// What an export says that can name its runs.
+    fn offer(&self, tools: &ToolMap) -> Option<String> {
+        let content = self.read(tools, None).ok()?;
+        content.traces.first()?.origin.offer()
     }
 }
 
@@ -543,6 +569,49 @@ fn sources(files: Files) -> BTreeMap<String, Source> {
     sources
 }
 
+/// Puts the exports of OpenTelemetry together that the layout gives the same names, under the first
+/// of their paths. A program can start a new file at any time, also in the middle of a run.
+fn join_exports(sources: &mut BTreeMap<String, Source>, pattern: &Pattern, stop: &AtomicBool) {
+    let mut alike: HashMap<Names, Vec<&String>> = HashMap::new();
+    for file in sources.keys() {
+        let names = pattern.names(file);
+        if let Some(names) = names.filter(|names| names.get(Name::Task).is_some()) {
+            alike.entry(names).or_default().push(file);
+        }
+    }
+    let exports = alike
+        .into_par_iter()
+        .filter(|(_, files)| files.len() > 1 && !stop.load(Ordering::Relaxed))
+        .filter_map(|(_, files)| parts_of_export(files, sources));
+    let exports: Vec<Vec<String>> = exports.collect();
+    for names in exports {
+        let first = names[0].clone();
+        let parts = names.into_iter().filter_map(|name| {
+            let Source::File(file) = sources.remove(&name)? else {
+                return None;
+            };
+            Some((name, file))
+        });
+        let parts = Source::Export(parts.collect());
+        sources.insert(first, parts);
+    }
+}
+
+/// Which of these files hold one export together, if several do.
+fn parts_of_export(
+    mut files: Vec<&String>,
+    sources: &BTreeMap<String, Source>,
+) -> Option<Vec<String>> {
+    let mut has_export = false;
+    files.retain(|file| {
+        let look = sources[*file].look();
+        has_export |= look == Look::Export;
+        // An empty file can be the next part, and one that cannot be opened must not go unnoticed.
+        matches!(look, Look::Export | Look::Nothing)
+    });
+    (has_export && files.len() > 1).then(|| files.into_iter().cloned().collect())
+}
+
 /// The folder and the number in a path such as `run/events/event-00012-<id>.json`.
 fn event_number(path: &str) -> Option<(&str, usize)> {
     let (folder, name) = path.rsplit_once('/')?;
@@ -562,12 +631,13 @@ fn read_paths(
     stop: &AtomicBool,
 ) -> Result<Found, ImportError> {
     let has_results = files.keys().any(|name| name.ends_with("/result.json"));
-    let sources = sources(files);
+    let mut sources = sources(files);
+    join_exports(&mut sources, pattern, stop);
     let mut found = read_sources(folder, &sources, Some(pattern), tools, stop)?;
     let matching = sources.iter();
     let matching = matching.filter(|(name, _)| pattern.names(name).is_some());
     let matching: Vec<_> = matching.collect();
-    let used = matching.iter().filter_map(|(_, source)| source.file());
+    let used = matching.iter().flat_map(|(_, source)| source.files());
     let outside = &mut found.outside;
     forget_links(&mut outside.traces, &sources, used);
     let wider = pattern.with_open_end();
@@ -582,6 +652,10 @@ fn read_paths(
         let mut some = sources.iter().take(LOOKED_AT);
         some.find(|(_, source)| source.names_runs(tools))
     };
+    let offered = || {
+        let mut some = sources.iter().take(LOOKED_AT);
+        some.find_map(|(file, source)| Some((file, source.offer(tools)?)))
+    };
     let hint = if has_results {
         ". This looks like a jobs folder of Harbor, which needs --layout harbor".to_owned()
     } else if let (Some(file), Some(wider)) = (found.outside.traces.first(), &found.outside.wider) {
@@ -591,6 +665,8 @@ fn read_paths(
         let ending = Path::new(file).extension().unwrap_or_default();
         let layout = format!("{folders}*.{}", ending.to_string_lossy());
         format!(". {file} names its runs itself, so --layout '{layout}' is enough for it")
+    } else if let Some((file, offer)) = offered() {
+        format!(". {file} holds {offer}, some of which can be these names")
     } else {
         String::new()
     };
@@ -771,8 +847,11 @@ fn run(file: &str, names: &Names, trace: Trace, sha256: &str) -> Result<Run, Imp
             });
         }
     }
-    let hint = match (&origin.agent, &origin.model) {
-        (None, Some(model)) => format!(
+    let hint = match (origin.offer(), &origin.agent, &origin.model) {
+        (Some(offer), ..) => format!(
+            ". It holds {offer}. If some of these are the names, put them into the path of the file"
+        ),
+        (None, None, Some(model)) => format!(
             ". It records the model {model}, which is known to be wrong in some files of this \
              format"
         ),
@@ -812,6 +891,7 @@ fn run(file: &str, names: &Names, trace: Trace, sha256: &str) -> Result<Run, Imp
         },
         trace: trace.actions.map_err(|problem| problem.to_string()),
         says_end: origin.says_end,
+        spans: origin.spans,
         content_sha256: Some(sha256.to_owned()),
     })
 }
@@ -844,6 +924,7 @@ fn broken(file: &str, names: &Names, problem: TraceError) -> Result<Run, ImportE
         file: file.to_owned(),
         trace: Err(problem.to_string()),
         says_end: false,
+        spans: None,
         outcome: Outcome::default(),
         content_sha256: None,
     })

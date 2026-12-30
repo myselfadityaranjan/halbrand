@@ -35,6 +35,12 @@ pub(super) fn is_export(lines: &[Value]) -> bool {
     lines.iter().any(is_signal)
 }
 
+/// Whether a file with this start is an export, which can go on in another file.
+pub(crate) fn is_export_start(start: &str) -> bool {
+    let is_in_start = |signal| start.contains(&format!("\"{signal}\""));
+    SIGNALS.into_iter().any(is_in_start)
+}
+
 pub(super) fn read(lines: &[Value], context: Context) -> Traces {
     let mut spans = Vec::new();
     for line in lines {

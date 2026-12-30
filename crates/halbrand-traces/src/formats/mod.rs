@@ -24,7 +24,7 @@ use crate::trace::{read_value, Context, Trace, TraceError};
 
 pub(crate) use atif::CONTINUED;
 pub(crate) use inspect::from_archive;
-pub(crate) use otel::refuse_binary;
+pub(crate) use otel::{is_export_start, refuse_binary};
 
 /// How many lines, or files, are looked at to find out what something is.
 pub(crate) const LOOKED_AT: usize = 10;
@@ -62,6 +62,15 @@ fn one_value(text: &str) -> Result<Option<Value>, TraceError> {
     match parse_json(text) {
         None if first.is_none() => Err(TraceError::NotJson),
         value => Ok(value),
+    }
+}
+
+/// All values in the text of a file, which is one value, a list of them, or one on each line.
+pub(crate) fn values(text: &str) -> Result<Vec<Value>, TraceError> {
+    match one_value(text) {
+        Ok(Some(Value::Array(values))) => Ok(values),
+        Ok(Some(value)) => Ok(vec![value]),
+        Ok(None) | Err(_) => parse_lines(text, 1).map(|line| Ok(line?.1)).collect(),
     }
 }
 
