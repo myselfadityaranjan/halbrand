@@ -383,13 +383,14 @@ fn a_limit_that_so_few_people_cannot_show_comes_with_a_warning() {
     assert_eq!(choose(1, 1.0), None);
 
     // Many probes against one profile are not many people.
-    let probe = |genuine| Comparison::new("one".into(), genuine, Ok(1.0)).unwrap();
-    let mut comparisons = vec![probe(false); 100];
-    comparisons.push(probe(true));
+    let probe = |claimed: &str, genuine| Comparison::new(claimed.into(), genuine, Ok(1.0)).unwrap();
+    let mut comparisons = vec![probe("one", false); 100];
+    comparisons.extend([probe("one", true), probe("two", true)]);
     let threshold = choose_threshold(&comparisons, 1.0).unwrap().unwrap();
     assert_eq!(threshold.warning, None);
     let found = evaluate(&comparisons, 0.5).unwrap();
     assert_eq!((found.nonmate.scored, found.nonmate.people), (100, 1));
+    assert_eq!((found.mate.scored, found.mate.people), (2, 2));
     assert!(found.warnings[0].starts_with("with 1 enrolled profile, nobody"));
     assert_eq!(found.false_match_interval, None);
 }

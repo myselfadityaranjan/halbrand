@@ -51,6 +51,9 @@ def test_lists_and_arrays_give_the_same(comparator: RobustContinuityComparator) 
     )
     assert again.distance == found.distance
     assert (again.consistent, again.slice_name) == (False, "new phone")
+    # A distance that is exactly the threshold still counts as the same person.
+    comparator.threshold_ = found.distance
+    assert comparator.compare(profile, later, mask, is_genuine=True, **GAP_AND_PATH).consistent
 
 
 def test_what_cannot_be_compared_gets_no_distance(comparator: RobustContinuityComparator) -> None:
