@@ -11,7 +11,7 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | Issue | What happens | Basis |
 | --- | --- | --- |
 | A complete block is a strict test | A block counts only if every known trial in it is named correctly. With many agents per block, a few odd trials rule out most blocks even when a model gets most names right. | Reproduced |
-| Tangled tables may stay open | If hundreds of blocks share many keys, the solver can reach its work limit. The points it did not prove are `unresolved`, with a proved range. | Reproduced |
+| Tangled tables may stay open | If 200 blocks or more share few keys, the solver can reach its work limit. The points it did not prove are `unresolved`, with a proved range. | Reproduced |
 | The naming gate searches coarsely | It tries nine score thresholds, none above 0.9. On real coding traces it stayed shut in 66 of 72 setups. A finer search opened more, but often named too many unseen outsiders. | Reproduced |
 
 ## Importing traces
@@ -112,3 +112,5 @@ These still affect the v0.1.0 release.
 - **Protocol B refused many genuine people.** Every scale was at least 1, whatever the unit, so ratios barely counted. Each unit now has its own smallest scale, and one person with many samples no longer sets the scales for everybody.
 - **Protocol B compared what cannot be compared.** Swapped features, values that are not numbers and profiles made before the scales were learned got a distance. They are now refused or count as missing.
 - **A seed for the `companion` study was ignored.** It is now an error.
+- **Hidden characters in names could change what a report shows.** An agent or harness with such a name could turn text around on the screen. Every screen now shows these characters as codes.
+- **Negative counts gave an unclear `OverflowError`.** The error now names the argument and the value.

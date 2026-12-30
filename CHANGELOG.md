@@ -12,6 +12,7 @@ There was no 0.2 release. Its changes are included here.
 - `halbrand check` tells whether the harness could explain the differences between agents, on one screen or as JSON. It runs in Rust, in the new crate `halbrand-check`, and [its error rates are measured](docs/harness-check.md#how-often-it-is-wrong).
 - `halbrand import` turns a folder of traces into a study. It reads OpenHands, mini-swe-agent, SWE-agent, Claude Code, Codex, JSON logs of Inspect, and the runs of a [Harbor](https://github.com/harbor-framework/harbor) job with `--layout harbor`.
 - `halbrand import` keeps the score, result and cost of each run, and `halbrand check` compares the scores. `check` also repeats what the import warned about.
+- `halbrand import` warns if the traces do not say how their runs ended, because failed runs then count like finished ones.
 - [Using Halbrand from Python](docs/python.md): `import_traces`, `Study.from_traces`, `report_text`, `python -m halbrand`, a type for every report in `halbrand.reports`, and exact exceptions such as `NotReadyError`. All of them are still a `ValueError`.
 - The Rust crate `halbrand` has every step of a study, from `Study::import` to `Study::test`, and the made-up studies.
 - `halbrand_check::diff` in Rust compares two versions of one agent on the same tasks: worse, better, no worse than a margin, or can't tell. It has no command yet. [Its error rates are measured](docs/compare-versions.md#how-often-it-is-wrong).
@@ -29,6 +30,7 @@ There was no 0.2 release. Its changes are included here.
 - `halbrand plan` says which runs are missing and [how many tasks each part has](docs/plan.md). It expects every listed agent to run every task in each harness and condition that any trial used, and its exit code covers all four parts. Trials that you add later join the study when `plan` runs again, until the test set was opened.
 - A warning when the recording setup alone gives an agent away, when a part has no usable run of an agent, and when an outsider agent is named more often than the limit allows.
 - The audit shuffles the names of the agents. If shuffled names pass too, it says `bound_is_uninformative`.
+- The audit says `no_usable_evidence` for a view in which no known trial can be used, and an `unresolved` answer says which limit stopped it (`stopped_by`).
 - `halbrand compare` shows wrong names, silence, outsiders and changed settings. It says whether both models learned from the same data and whether the difference could be chance.
 - An optional table `outcomes` for the score, success and cost of each trial.
 - [Every table and column](docs/data-contract.md) is documented, with a complete example that builds a study from your own records.
@@ -51,6 +53,7 @@ There was no 0.2 release. Its changes are included here.
 - Every record is checked when it is written. Errors name the trial and the field, and never repeat the value.
 - A write that fails or is stopped leaves the study as it was, and programs that write at the same time wait for each other.
 - Audits of any size are solved exactly, with the same answer on every machine. `solver_work_limit` replaces the time limit in most cases, `solver_width_cap` can be at most 20, and `compute_frontier` replaces `solve_frontier`.
+- The audit asks first whether your own limit can be kept, which is easier to prove than the exact minimum. Tables in which many blocks share a few keys are now proved too, and `solver_work_limit` is 5,000,000,000 by default.
 - Studies with 3 to 5 groups of related tasks always get a fit, a calibration and a test part. Existing splits stay as they are.
 - If several limits of the naming gate are equally good in calibration, the strictest are used. The outsider limit also applies to `cell_purity`.
 - Logistic regression is solved to the optimum, so a newly trained model can differ slightly from one trained before.
@@ -59,6 +62,7 @@ There was no 0.2 release. Its changes are included here.
 - Traces are read by Rust, in the new crate `halbrand-traces`. `halbrand.adapters.read_trace` takes the text of a trace and detects its format.
 - `halbrand import` keeps repeated runs of a task, stores the version of the harness for each run, follows links, and names the files it could not read. It reads the folder in Rust and uses all processor cores.
 - Shell commands are read as a shell reads them. Python code in a command that writes files is an `edit`, code that starts tests is a `test`, and test runners of other languages are known. About 2% of the commands in the public SWE-bench traces count as something else than before, so import older studies again.
+- A plan lists at most 100 recommended runs. `missing_count` still counts all that are missing.
 - Repeats of a task form blocks of their own, so agents can have different numbers of repeats.
 - Two different runs never share an id. Only names that would look the same when joined get a new one, such as the second run of `t` and the first run of `t/2`.
 - The naming gate stays closed unless calibration data supports opening it.
