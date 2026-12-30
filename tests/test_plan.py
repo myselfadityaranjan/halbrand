@@ -478,18 +478,31 @@ def test_repeated_runs_can_be_planned_and_trained(tmp_path: Path) -> None:
 # --- What later steps repeat -------------------------------------------------------------------
 
 
-def test_a_setup_that_names_the_agent_is_in_every_report(tmp_path: Path) -> None:
-    rows = [
-        {**r, "context": {**r["context"], "platform": "mac" if r["agent"] == "A" else "linux"}}
-        for r in crossed(range(24))
-    ]
+@pytest.mark.parametrize(
+    ("mac", "fields", "pairs", "named"),
+    [
+        ([("A", "X"), ("A", "Y")], ["platform"], [], "platform"),
+        ([("A", "X"), ("B", "Y")], [], [["platform", "runner"]], "platform with runner"),
+    ],
+    ids=["one field", "two fields together"],
+)
+def test_a_setup_that_names_the_agent_is_in_every_report(
+    tmp_path: Path, mac: list[tuple[str, str]], fields: list[str], pairs: list[Any], named: str
+) -> None:
+    def platform(r: dict[str, Any]) -> str:
+        return "mac" if (r["agent"], r["runner"]) in mac else "linux"
+
+    rows = [{**r, "context": {**r["context"], "platform": platform(r)}} for r in crossed(range(24))]
     study = unsplit(tmp_path / "s.hb", rows)
     warning = (
-        "the recording setup alone (platform) names the right agent in 100% of runs, and chance "
+        f"the recording setup alone ({named}) names the right agent in 100% of runs, and chance "
         "is 50%: a model could learn the setup instead of the agent"
     )
     planned = study.plan()
-    assert (planned["status"], planned["context_shortcut_fields"]) == ("crossed", ["platform"])
+    assert planned["status"] == "crossed"
+    assert planned["context_shortcut_accuracy"] == 1.0
+    assert planned["context_shortcut_fields"] == fields
+    assert planned["context_shortcut_pairs"] == pairs
     reports = [planned, study.audit(), study.train(), study.evaluate()]
     assert [r["warnings"] for r in reports] == [[warning]] * 4
     text = str(study.report(as_markdown=True))

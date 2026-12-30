@@ -767,11 +767,12 @@ fn ten_points_above_chance_are_worth_a_warning() {
     }
 }
 
-/// The runner varies too, so two fields are tested and luck gets two chances: 2 / 2^5 is more than
-/// 0.05, and 2 / 2^6 is less. Fields that never change are not tested.
+/// The first task shows what a value stands for, and each other one is a toss of a coin. The runner
+/// varies too, so two fields are tested and luck gets two chances: 2 / 2^5 is more than 0.05, and
+/// 2 / 2^6 is less. Fields that never change are not tested.
 #[test]
 fn luck_is_counted_for_every_field_that_varies() {
-    for (tasks, fields) in [(5, &[][..]), (6, &["platform"][..])] {
+    for (tasks, fields) in [(6, &[][..]), (7, &["platform"][..])] {
         let mut tables = crossed(8);
         for constant in ["network", "region"] {
             record(&mut tables, constant, |_, _, _| Some("same".into()));
@@ -809,9 +810,10 @@ fn the_warning_quotes_what_works_best() {
             Some(format!("{}", i * i * noise % 23))
         });
     }
-    let (together, percent) = quoted(&tables);
-    assert!(together < 0.70, "{together}");
-    assert_eq!(percent, "75%");
+    let trials = tables.join().unwrap();
+    let together = setup_shortcut(&trials.iter().collect::<Vec<_>>()).accuracy;
+    assert!(together.unwrap() < 0.70, "{together:?}");
+    assert_eq!(quoted(&tables), (0.75, "75%".to_owned()));
 }
 
 /// Nine fields that each say next to nothing: one agent has five of them switched on, the other
@@ -834,6 +836,117 @@ fn fields_can_give_the_agent_away_together() {
           model could learn the setup instead of the agent"
         ]
     );
+}
+
+/// Agent A ran on a Mac under runner X and on Linux under Y, and agent B the other way round.
+fn swap_sides(tables: &mut StudyTables, field: &str) {
+    record(tables, field, |agent, runner, _| {
+        let mac = (agent == "A") == (runner == "X");
+        Some(if mac { "mac" } else { "linux" }.into())
+    });
+}
+
+#[test]
+fn two_fields_can_give_the_agent_away_that_say_nothing_alone() {
+    let mut tables = crossed(30);
+    swap_sides(&mut tables, "platform");
+    let found = report(&tables);
+    assert_eq!(found.status, CoverageStatus::Crossed);
+    assert_eq!(found.context_shortcut_accuracy, Some(1.0));
+    assert_eq!(found.context_shortcut_fields, Vec::<String>::new());
+    assert_eq!(found.context_shortcut_pairs, [["platform", "runner"]]);
+    assert_eq!(problems(&found), [WarningCode::SetupNamesAgent]);
+    assert_eq!(
+        found.warnings,
+        [
+            "the recording setup alone (platform with runner) names the right agent in 100% of \
+             runs, and chance is 50%: a model could learn the setup instead of the agent"
+        ]
+    );
+
+    // A field that tells everything on its own needs no partner.
+    record(&mut tables, "version", |agent, _, _| Some(agent.into()));
+    let found = report(&tables);
+    assert_eq!(found.context_shortcut_fields, ["version"]);
+    assert_eq!(found.context_shortcut_pairs, [["platform", "runner"]]);
+    let expected = "the recording setup alone (version, platform with runner) names";
+    assert!(
+        found.warnings[0].starts_with(expected),
+        "{}",
+        found.warnings[0]
+    );
+}
+
+#[test]
+fn a_warning_names_three_pairs_and_counts_the_rest() {
+    for (fields, expected) in [
+        (3, "(f0 with runner, f1 with runner, f2 with runner)"),
+        (
+            4,
+            "(f0 with runner, f1 with runner, f2 with runner, 1 more pair)",
+        ),
+        (
+            5,
+            "(f0 with runner, f1 with runner, f2 with runner, 2 more pairs)",
+        ),
+    ] {
+        let mut tables = crossed(30);
+        for field in 0..fields {
+            swap_sides(&mut tables, &format!("f{field}"));
+        }
+        let report = report(&tables);
+        assert_eq!(report.context_shortcut_pairs.len(), fields);
+        let warning = &report.warnings[0];
+        assert!(
+            warning.contains(&format!("alone {expected} names")),
+            "{warning}"
+        );
+    }
+}
+
+/// One pair is right in all of 5 tasks after the first by luck once in 32 times. With a third field
+/// there are three pairs, so that 3 / 2^5 is more than 0.05, and 3 / 2^6 is less.
+#[test]
+fn luck_is_counted_for_every_pair() {
+    for (noise, tasks, clear) in [
+        (false, 5, false),
+        (false, 6, true),
+        (true, 6, false),
+        (true, 7, true),
+    ] {
+        let mut tables = crossed(tasks);
+        swap_sides(&mut tables, "platform");
+        if noise {
+            record(&mut tables, "noise", |_, _, i| {
+                Some((i * i % 7 % 2).to_string())
+            });
+        }
+        let trials = tables.join().unwrap();
+        let shortcut = setup_shortcut(&trials.iter().collect::<Vec<_>>());
+        assert_eq!(!shortcut.pairs.is_empty(), clear, "{noise} {tasks}");
+    }
+}
+
+/// Six fields that have nothing to do with the agent make 21 pairs with the runner.
+#[test]
+fn noise_is_rarely_taken_for_a_shortcut() {
+    let mut rng = halbrand_math::Rng::new(5, 0);
+    let (mut fields, mut pairs) = (0, 0);
+    for _ in 0..200 {
+        let mut tables = crossed(12);
+        for field in 0..6 {
+            let values: Vec<usize> = (0..48).map(|_| rng.below(2 + field % 3)).collect();
+            record(&mut tables, &format!("f{field}"), |_, _, i| {
+                Some(values[i].to_string())
+            });
+        }
+        let trials = tables.join().unwrap();
+        let shortcut = setup_shortcut(&trials.iter().collect::<Vec<_>>());
+        fields += usize::from(!shortcut.fields.is_empty());
+        pairs += usize::from(!shortcut.pairs.is_empty());
+    }
+    // Luck may do either in 1 of 20 studies, so in 10 of these.
+    assert!(fields <= 10 && pairs <= 10, "{fields} {pairs}");
 }
 
 #[test]

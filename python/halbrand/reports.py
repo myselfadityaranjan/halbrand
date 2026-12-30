@@ -239,6 +239,7 @@ class PlanReport(TypedDict):
     context_shortcut_accuracy: float | None
     context_shortcut_chance: float | None
     context_shortcut_fields: list[str]
+    context_shortcut_pairs: list[list[str]]
     parts: dict[SplitRole, Part]
     outsiders: Outsiders
     factors: dict[str, FactorUse]
