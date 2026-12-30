@@ -12,7 +12,7 @@ use serde_json::Value;
 use crate::folder::{composed, linked, refuse_if_stopped, Files, Found, ImportError, Run};
 use crate::formats::{read, CONTINUED};
 use crate::json::parse_json;
-use crate::read::{size_of, text_within, File};
+use crate::read::{text_within, File};
 use crate::room::Share;
 use crate::tools::ToolMap;
 use crate::trace::{read_value, Context, Outcome, Trace};
@@ -111,7 +111,7 @@ pub(crate) fn read_jobs(
             // A trial that was cut off has no result.
             let folder = name.strip_suffix("config.json")?;
             let finished = files.contains_key(&format!("{folder}result.json"));
-            let is_trial = || is_trial(&json_of(file, &mut Share::of(size_of(file))));
+            let is_trial = || is_trial(&json_of(file, &mut Share::new()));
             (!finished && is_trial()).then_some((name, Entry::Nameless))
         })
         .collect();
@@ -149,7 +149,7 @@ fn json_of(file: &File, share: &mut Share) -> Option<Value> {
 
 /// What a `result.json` says about its trial, or what it is instead.
 fn describe(result: &File) -> Result<Trial, Entry> {
-    let mut share = Share::of(size_of(result));
+    let mut share = Share::new();
     let data = json_of(result, &mut share);
     if data.is_some() && !is_trial(&data) {
         return Err(Entry::Job);
@@ -218,7 +218,7 @@ fn read_log(
             LOGS[0]
         ));
     };
-    let mut share = Share::of(size_of(log));
+    let mut share = Share::new();
     let text = text_within(log, &mut share)?;
     let sha256 = sha256_hex(text.as_bytes());
     let context = Context {

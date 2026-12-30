@@ -6,6 +6,8 @@ import itertools
 import json
 import os
 import signal
+import subprocess
+import sys
 import threading
 import zipfile
 from pathlib import Path
@@ -449,6 +451,25 @@ def test_import_from_the_command_line(
     assert main(["plan", out, "--json"]) == 3  # one run is missing
     assert json.loads(capfd.readouterr().out)["warnings"]
     assert main(["audit", out, "--json"]) == 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not say how much was used")
+def test_the_arguments_of_a_step_are_not_kept(tmp_path: Path) -> None:
+    arguments = {"command": "ls", "small": [{"": 1}] * 14_000}
+    run = {"harness": "openhands", "task": "t", "tool": "execute_bash", "arguments": arguments}
+    lines = [json.dumps({"agent": agent, **run}) for agent in ("alpha", "beta")]
+    write(tmp_path, "traces/runs.jsonl", "\n".join(lines * 60))
+    code = """if True:
+        import resource, sys
+        from halbrand.adapters import import_traces
+        import_traces(sys.argv[1], sys.argv[2])
+        print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    """
+    command = [sys.executable, "-c", code, str(tmp_path / "traces"), str(tmp_path / "s.hb")]
+    used = int(subprocess.run(command, check=True, capture_output=True, text=True).stdout)
+    megabytes = used >> (20 if sys.platform == "darwin" else 10)
+    # The values of all lines together need about 2,000 MB.
+    assert megabytes < 500
 
 
 def test_logs_of_inspect_can_stay_packed(tmp_path: Path) -> None:

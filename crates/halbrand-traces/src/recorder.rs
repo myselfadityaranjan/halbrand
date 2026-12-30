@@ -7,6 +7,16 @@ use crate::json::parse_json;
 use crate::shell::Script;
 use crate::tools::{is_name, Meaning, Rule, Tools};
 
+/// What a call counts as.
+#[derive(Clone, Copy)]
+pub(crate) enum Step {
+    Does(Action),
+    /// Planning and the like, which has a number but no action.
+    Planning,
+    /// The call that hands in the result is no step.
+    Finish,
+}
+
 pub(crate) struct Recorder<'a> {
     tools: Tools<'a>,
     actions: Actions,
@@ -41,6 +51,18 @@ impl<'a> Recorder<'a> {
 
     /// A call of a tool. The arguments are an object, or text that holds one.
     pub(crate) fn call(&mut self, tool: &str, arguments: &Value, at: Option<i64>) {
+        let step = self.read(tool, arguments);
+        self.add(tool.to_owned(), step, at);
+    }
+
+    /// A call whose meaning the trace itself gives.
+    pub(crate) fn explained_call(&mut self, tool: &str, meaning: Meaning, at: Option<i64>) {
+        let step = self.explain(tool, meaning);
+        self.add(tool.to_owned(), step, at);
+    }
+
+    /// Counts a call of a tool, whose step can be added later.
+    pub(crate) fn read(&mut self, tool: &str, arguments: &Value) -> Step {
         let parsed;
         let arguments = match arguments {
             Value::String(text) => {
@@ -68,16 +90,44 @@ impl<'a> Recorder<'a> {
         }
         calls.incomplete += usize::from(meaning == Meaning::Missing);
         calls.typed += usize::from(meaning == Meaning::Typed);
-        self.record(tool, meaning, at);
+        self.step(meaning)
     }
 
-    /// A call whose meaning the trace itself gives.
-    pub(crate) fn explained_call(&mut self, tool: &str, meaning: Meaning, at: Option<i64>) {
+    /// Counts a call whose meaning the trace itself gives.
+    pub(crate) fn explain(&mut self, tool: &str, meaning: Meaning) -> Step {
         self.calls(tool.to_owned(), Known::FromTrace);
-        self.record(tool, meaning, at);
+        self.step(meaning)
+    }
+
+    fn step(&mut self, meaning: Meaning) -> Step {
+        match meaning {
+            Meaning::Finish => Step::Finish,
+            Meaning::Does(action) => Step::Does(action),
+            Meaning::Shell(script) => {
+                self.count_programs(&script);
+                Step::Does(script.action)
+            }
+            Meaning::Missing | Meaning::Typed => Step::Does(Action::Other),
+            Meaning::Ignore | Meaning::Unknown => Step::Planning,
+        }
+    }
+
+    /// Adds the next step of the agent.
+    pub(crate) fn add(&mut self, tool: String, step: Step, at: Option<i64>) {
+        let action = match step {
+            Step::Finish => return,
+            Step::Planning => None,
+            Step::Does(action) => Some(action),
+        };
+        let actions = &mut self.actions;
+        let number = actions.tools.last().map_or(1, |(last, _)| last + 1);
+        actions.tools.push((number, tool));
+        actions.shared.extend(action.map(|action| (number, action)));
+        actions.times_ms.extend(at.map(|at| (number, at)));
     }
 
     fn calls(&mut self, name: String, known: Known) -> &mut Calls {
+        self.request();
         let calls = self.actions.calls.entry(name).or_default();
         calls.known = match calls.count {
             0 => known,
@@ -85,26 +135,6 @@ impl<'a> Recorder<'a> {
         };
         calls.count += 1;
         calls
-    }
-
-    fn record(&mut self, tool: &str, meaning: Meaning, at: Option<i64>) {
-        self.request();
-        let action = match meaning {
-            Meaning::Finish => return,
-            Meaning::Does(action) => Some(action),
-            Meaning::Shell(script) => {
-                self.count_programs(&script);
-                Some(script.action)
-            }
-            Meaning::Missing | Meaning::Typed => Some(Action::Other),
-            Meaning::Ignore | Meaning::Unknown => None,
-        };
-        let step = self.actions.tools.last().map_or(1, |(last, _)| last + 1);
-        self.actions.tools.push((step, tool.to_owned()));
-        self.actions
-            .shared
-            .extend(action.map(|action| (step, action)));
-        self.actions.times_ms.extend(at.map(|at| (step, at)));
     }
 
     fn count_programs(&mut self, script: &Script) {
