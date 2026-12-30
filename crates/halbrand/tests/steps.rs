@@ -510,6 +510,21 @@ fn a_check_sees_the_test_tasks_only_before_the_split() {
     assert_eq!(some.found.tasks_held_back, 10);
 }
 
+#[test]
+fn a_check_does_not_read_an_order_out_of_a_summary() {
+    let (_folder, study) = easy_study();
+    let runs = |study: &Study| study.check().unwrap().found.comparisons[0].runs;
+    assert_eq!(runs(&study), 120);
+    let mut contexts: Vec<_> = easy(30).iter().map(context).collect();
+    for record in &mut contexts {
+        if ["t0", "t1"].contains(&&*record.task_lineage) {
+            record.source_granularity = SourceGranularity::SummaryOnly;
+        }
+    }
+    study.bundle().write_context(&contexts).unwrap();
+    assert_eq!(runs(&study), 112);
+}
+
 /// Four tasks in five are solved by A in X, and one in five by everyone else.
 fn scored(score: impl Fn(&mut Run, bool)) -> Vec<Run> {
     let mut runs = Vec::new();
