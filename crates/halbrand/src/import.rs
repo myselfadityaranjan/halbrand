@@ -235,6 +235,10 @@ fn real_path(study: &Path) -> Result<PathBuf> {
             study.display()
         )));
     }
+    if study.file_name().is_none() {
+        let problem = format!("{} does not end in the name of a folder", study.display());
+        return Err(Error::Setting(problem));
+    }
     Ok(study.to_owned())
 }
 
