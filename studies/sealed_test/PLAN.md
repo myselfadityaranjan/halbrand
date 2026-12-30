@@ -57,9 +57,9 @@ Prices are per million tokens, read from OpenRouter on the date above. They are 
 
 **Harnesses.** mini-swe-agent 3.1.0, OpenHands SDK 1.73.1, and OpenCode 2.6.7. All three run through [Harbor](https://github.com/harbor-framework/harbor) 0.32.0, which writes one log format for all of them.
 
-**Tasks.** The `2026_03` part of the [SWE-rebench leaderboard set](https://huggingface.co/datasets/nebius/SWE-rebench-leaderboard) (CC BY 4.0): 110 tasks from 79 projects, dated March to May 2026. Two come from projects in the first study and are left out. Projects are put in order by the SHA-256 of `sealed-test:<project>`, and fill the pilot (6 tasks), development (40) and sealed (40) groups in turn. A project is never in two groups. The rest are spares.
+**Tasks.** The `2026_03` part of the [SWE-rebench leaderboard set](https://huggingface.co/datasets/nebius/SWE-rebench-leaderboard) (CC BY 4.0): 110 tasks from 79 projects, dated March to May 2026. Two come from projects in the first study and are left out. Projects are put in order by the SHA-256 of `sealed-test:<project>`, and fill the pilot (6 tasks), development (40) and sealed (40) groups in turn. A project is never in two groups. If a group fills up partway through a project, the rest of that project is left out. The 21 tasks of the remaining 15 projects are spares. The list is in [tasks.json](tasks.json).
 
-**Runs.** One run per model, harness and task. The 12 runs of a task are made together, and tasks are taken in shuffled order. Each run stops after 45 replies, since the check reads only the first 40 steps. A run stopped by the limit counts as completed. Reasoning effort is set to medium in all three harnesses. OpenCode's web tools are off, because the other two have none.
+**Runs.** One run per model, harness and task. The 12 runs of a task are made together, and tasks are taken in shuffled order. Each run stops after 45 replies, since the check reads only the first 40 steps. A run stopped by the limit counts as completed, and so does one stopped after an hour. The pilot shows how often that happens. Reasoning effort is set to medium in all three harnesses. OpenCode's web tools are off, because the other two have none. Its extra request for a session title is off too.
 
 mini-swe-agent and OpenHands never tell the agent about a limit. OpenCode does, in the request for its last allowed reply. That is reply 45, which comes after the 40 steps that are read.
 
@@ -101,7 +101,7 @@ Each API key gets a hard limit equal to its credit, with automatic top-up off. A
 
 ## Steps
 
-1. **Free work.** Add an importer for Harbor's logs. Write the run and analysis scripts and try them on the old traces. Commit them with this plan and the task list.
+1. **Free work.** Add an importer for Harbor's logs. Write the run and analysis scripts and try them on the old traces. Commit them with this plan and the task list. The scripts are [run.py](run.py) and [analyse.py](analyse.py), and [rehearse.py](rehearse.py) tries them on the old traces.
 2. **Pilot, $10.80.** 6 tasks, 4 models and 3 harnesses. It passes if:
    - at least 90% of runs give a readable log, in every model and harness combination;
    - under 10% of actions are `other` in each combination, after which the mapping is frozen;
@@ -116,7 +116,7 @@ Each API key gets a hard limit equal to its credit, with automatic top-up off. A
 
 **Keeping it sealed.** Sealed logs go to their own folder. Until step 5, only the number of runs, their cost and whether they finished are read. SHA-256 sums of the logs are committed before step 4.
 
-**Failed runs.** A run is repeated, at most twice, only if the container or the API failed, never because of what the agent did. A task is replaced by a spare only if its container does not start before any model has run on it. A comparison with fewer than 30 complete development tasks is reported as CAN'T TELL, and one with fewer than 30 complete sealed tasks as open.
+**Failed runs.** A run is repeated, at most twice, only if the container or the API failed, never because of what the agent did. A run that something outside cut off is made again: the credit limit, a wrong key or setting, or a stop by hand. A task is replaced by a spare only if its container does not start before any model has run on it. A comparison with fewer than 30 complete development tasks is reported as CAN'T TELL, and one with fewer than 30 complete sealed tasks as open.
 
 ## What it needs
 
@@ -150,3 +150,4 @@ All before any run, on 29 December 2026:
 - **A wrong price is corrected.** GLM-5.3-Flash was listed at Fireworks' low-priority price. Its normal price is twice that, which raises the likely cost from $42 to $49. The most that can be spent is the same.
 - OpenCode is pinned to 2.6.7, the version its log mapping was written from.
 - A comparison with too few complete sealed tasks is open.
+- The scripts settled some details: which tasks are spares, the one-hour limit, no session title in OpenCode, and which cut-off runs are made again.
