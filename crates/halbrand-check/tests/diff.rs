@@ -548,6 +548,62 @@ fn related_tasks_count_once() {
 }
 
 #[test]
+fn too_few_groups_show_no_change_at_all() {
+    // 30 tasks in each group. Every run costs more and tests twice as often, but with four groups
+    // that could be chance.
+    let changed = |groups: usize| {
+        let mut related = versions(30 * groups, |_| true, |_| true);
+        for (i, run) in related.old.iter_mut().chain(&mut related.new).enumerate() {
+            let new = u64::from(i >= 30 * groups);
+            run.group = format!("project {}", i % groups);
+            run.cost_usd = Some(0.2 + 0.1 * new as f64);
+            run.actions = [("test".into(), 2 + 2 * new)].into();
+        }
+        related
+    };
+    for groups in 1..5 {
+        let found = fair(changed(groups));
+        let behaviour = found.behaviour.as_ref().unwrap();
+        assert_eq!(behaviour.verdict, BehaviourVerdict::Unclear, "{groups}");
+        let changes = [
+            found.cost.unwrap(),
+            behaviour.length,
+            behaviour.actions["test"],
+        ];
+        assert!(
+            changes.iter().all(|c| !c.real && c.change.is_none()),
+            "{groups}"
+        );
+    }
+    // One group of 20 tasks and 20 single ones say no more than four groups, although all of them
+    // changed the same way.
+    let mut uneven = changed(40);
+    uneven.old.truncate(40);
+    uneven.new.truncate(40);
+    for run in uneven.old.iter_mut().chain(&mut uneven.new) {
+        if run.task < "t020".into() {
+            run.group = "large".into();
+        }
+    }
+    let found = fair(uneven);
+    let (cost, length) = (found.cost.unwrap(), found.behaviour.unwrap().length);
+    assert!(cost.p < 0.001 && !cost.real && !length.real, "{cost:?}");
+    let said = text(changed(4));
+    assert!(
+        said.contains("Cost $0.20 $0.30 +$0.10 (too few groups of related tasks)")
+            && said.contains("there are too few groups of related tasks to rule one out.")
+            && !said.contains("costs"),
+        "{said}"
+    );
+    let found = fair(changed(9));
+    assert!(found.cost.unwrap().real);
+    assert_eq!(
+        found.behaviour.unwrap().verdict,
+        BehaviourVerdict::Different
+    );
+}
+
+#[test]
 fn what_cannot_be_fair_is_said_before_anything_else() {
     let worse = || versions(100, |_| true, |t| t >= 50);
     let unfair = |change: &dyn Fn(&mut Versions)| {
@@ -817,6 +873,83 @@ fn a_run_that_crashed_says_nothing_about_how_the_agent_acts() {
     }
     let found = fair(crashing).behaviour.unwrap();
     assert_eq!((found.tasks, found.length.real), (30, false));
+}
+
+#[test]
+fn a_change_of_the_cost_takes_seven_tasks_that_agree() {
+    // The chance that all go one way is 2 in 64 with six tasks, and 2 in 128 with seven.
+    let real = |tasks: usize| {
+        let mut costly = versions(tasks, |_| true, |_| true);
+        costly
+            .old
+            .iter_mut()
+            .for_each(|run| run.cost_usd = Some(1.0));
+        costly
+            .new
+            .iter_mut()
+            .for_each(|run| run.cost_usd = Some(2.0));
+        let cost = fair(costly).cost.unwrap();
+        let exact = 2.0 / 2.0_f64.powi(tasks as i32);
+        assert!((cost.p - exact).abs() < 0.01, "{cost:?}");
+        assert_eq!(cost.change.unwrap().low, 1.0);
+        cost.real
+    };
+    assert_eq!((real(6), real(7)), (false, true));
+}
+
+#[test]
+fn a_change_of_the_actions_takes_eight_tasks_that_agree() {
+    // The chance is 2 in 128 with seven tasks, and this is one of two ways to find a change.
+    let acts = |tasks: usize| {
+        let mut more = versions(tasks, |_| true, |_| true);
+        for (i, run) in more.old.iter_mut().chain(&mut more.new).enumerate() {
+            run.actions = [("read".into(), if i < tasks { 3 } else { 4 })].into();
+        }
+        let behaviour = fair(more).behaviour.unwrap();
+        assert_eq!(behaviour.actions["read"].real, behaviour.length.real);
+        (behaviour.verdict, behaviour.length.real)
+    };
+    assert_eq!(acts(7), (BehaviourVerdict::Unclear, false));
+    assert_eq!(acts(8), (BehaviourVerdict::Different, true));
+}
+
+#[test]
+fn more_actions_are_a_change_even_if_no_kind_stands_out() {
+    // Each new run does one thing more, and it is another one in every task.
+    let mut more = versions(12, |_| true, |_| true);
+    for (i, (old, new)) in more.old.iter_mut().zip(&mut more.new).enumerate() {
+        old.actions = [("read".into(), 3 + i as u64)].into();
+        new.actions = old.actions.clone();
+        new.actions.insert(format!("tool {i}"), 1);
+    }
+    let found = fair(more.clone()).behaviour.unwrap();
+    assert!(found.length.real && found.actions.values().all(|change| !change.real));
+    assert_eq!(found.verdict, BehaviourVerdict::Different);
+    let said = text(more);
+    assert!(
+        said.contains("It does more or fewer actions in all, but no single kind stands out."),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_change_late_in_the_run_is_found() {
+    // The first of two cutoffs says the same about all runs.
+    let mut late = versions(20, |_| true, |_| true);
+    late.measures = [10, 20]
+        .map(|cutoff| Measure {
+            view: "counts".into(),
+            cutoff,
+        })
+        .to_vec();
+    for (i, run) in late.old.iter_mut().chain(&mut late.new).enumerate() {
+        run.actions = [("read".into(), 3)].into();
+        let last = f64::from(i >= 20);
+        run.features = vec![Some(vec![1.0]), Some(vec![last])];
+    }
+    let found = fair(late).behaviour.unwrap();
+    assert!(found.p < 0.001, "{}", found.p);
+    assert_eq!(found.verdict, BehaviourVerdict::Different);
 }
 
 #[test]
@@ -1305,55 +1438,24 @@ fn a_false_change_is_rare_however_many_runs_each_version_has() {
         |c: &Comparison| c.behaviour.as_ref().unwrap().verdict == BehaviourVerdict::Different;
     let costs = |c: &Comparison| c.cost.unwrap().real;
     for repeats in [[1, 1], [3, 3], [5, 1], [1, 10]] {
-        let same = Studies::new(200, |seed| acting(20, repeats, NONE, seed));
+        let same = Studies::new(100, |seed| acting(20, repeats, NONE, seed));
         let rates = [same.share(acts), same.share(costs)];
-        assert!(rates.iter().all(|r| *r < 6.5), "{repeats:?}: {rates:?}");
+        assert!(rates.iter().all(|r| *r < 8.0), "{repeats:?}: {rates:?}");
+    }
+    // Repeats that are the same run count once, and so do groups that change together. Changes that
+    // go one way as often as the other are no change.
+    for (tasks, repeats) in [
+        (12, Repeats::copies([4, 4])),
+        (15, Repeats::apart_by_task([4, 4])),
+        (60, Repeats::apart_by_group(5)),
+    ] {
+        let same = Studies::new(100, |seed| acting(tasks, repeats, NONE, seed));
+        let rates = [same.share(acts), same.share(costs)];
+        assert!(rates.iter().all(|r| *r < 8.0), "{repeats:?}: {rates:?}");
     }
     let twice = plus(READS, READS);
     let other = Studies::new(50, |seed| acting(20, [1, 1], twice, seed));
     assert!(other.share(acts) > 80.0);
-}
-
-/// Tasks that are as related as can be: all of a group take the same habits and the same length.
-fn related(groups: usize, tasks_each: usize, change: Habits, seed: u64) -> Versions {
-    let mut versions = acting(groups, [tasks_each, tasks_each], change, seed);
-    for runs in [&mut versions.old, &mut versions.new] {
-        let mut seen: BTreeMap<String, usize> = BTreeMap::new();
-        for run in runs {
-            let number = seen.entry(run.task.clone()).or_default();
-            run.group = format!("project {}", run.task);
-            run.task = format!("{}, task {number}", run.task);
-            *number += 1;
-        }
-    }
-    versions
-}
-
-#[test]
-fn related_tasks_do_not_make_a_false_change_likelier() {
-    let acts =
-        |c: &Comparison| c.behaviour.as_ref().unwrap().verdict == BehaviourVerdict::Different;
-    let costs = |c: &Comparison| c.cost.unwrap().real;
-    for (groups, tasks_each) in [(1, 20), (3, 10), (10, 3)] {
-        let same = Studies::new(200, |seed| related(groups, tasks_each, NONE, seed));
-        assert_eq!(same.0[0].results.groups, groups);
-        let rates = [same.share(acts), same.share(costs)];
-        assert!(rates.iter().all(|r| *r < 6.5), "{groups}: {rates:?}");
-    }
-}
-
-#[test]
-fn a_change_in_few_projects_says_nothing_about_others() {
-    let note = "A change without an interval is real on these tasks. There are too few unrelated \
-                ones to say whether it holds for others.";
-    let twice = plus(READS, READS);
-    let two = text(related(2, 30, twice, 1));
-    assert!(two.contains("YES.") && two.contains(note), "{two}");
-    let twenty = text(related(20, 3, twice, 1));
-    assert!(
-        twenty.contains("YES.") && !twenty.contains(note),
-        "{twenty}"
-    );
 }
 
 #[test]

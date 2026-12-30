@@ -324,6 +324,14 @@ impl Comparison {
         }
     }
 
+    /// What counts once.
+    fn units(&self) -> &'static str {
+        match self.results.groups < self.results.tasks {
+            true => "groups of related tasks",
+            false => "tasks",
+        }
+    }
+
     /// `100 tasks`, or `100 tasks in 12 related groups`.
     fn tasks(&self) -> String {
         let tasks = count(self.results.tasks, "task");
@@ -367,12 +375,33 @@ impl Comparison {
             ],
         ];
         if let Some(behaviour) = &self.behaviour {
-            rows.push(row("Actions".into(), &behaviour.length, "", 1));
+            rows.push(self.row("Actions".into(), &behaviour.length, "", 1));
         }
         if let Some(cost) = &self.cost {
-            rows.push(row("Cost".into(), cost, "$", 2));
+            rows.push(self.row("Cost".into(), cost, "$", 2));
         }
         Part::Table(rows)
+    }
+
+    fn row(&self, label: String, change: &Change, unit: &str, digits: usize) -> Vec<String> {
+        let digits = self::digits(digits, change.old.max(change.new));
+        let level = |x: f64| format!("{unit}{x:.digits$}");
+        let moved = |x: f64| {
+            let text = signed(x, digits);
+            match text.strip_prefix(['+', '-']) {
+                Some(size) => format!("{}{unit}{size}", &text[..1]),
+                None => format!("{unit}{text}"),
+            }
+        };
+        let interval = match &change.change {
+            Some(estimate) => with_interval(estimate, moved),
+            None => format!(
+                "{} (too few {})",
+                moved(change.new - change.old),
+                self.units()
+            ),
+        };
+        vec![label, level(change.old), level(change.new), interval]
     }
 
     fn behaviour(&self, parts: &mut Vec<Part>) {
@@ -397,7 +426,7 @@ impl Comparison {
             )
         });
         let strength = strength.unwrap_or_else(|| match found.groups < MIN_TASKS {
-            true => "There are too few tasks to say how strongly.".into(),
+            true => format!("There are too few {} to say how strongly.", self.units()),
             false => "How strongly is not known, because these runs have no features.".into(),
         });
         let (word, text) = match found.verdict {
@@ -414,8 +443,10 @@ impl Comparison {
             ),
             Acts::Unclear => (
                 "CAN'T TELL",
-                "No clear difference was found, but there are too few tasks to rule one out."
-                    .into(),
+                format!(
+                    "No clear difference was found, but there are too few {} to rule one out.",
+                    self.units()
+                ),
             ),
         };
         parts.push(Part::Answer(word, text));
@@ -441,7 +472,7 @@ impl Comparison {
         let head = ["Actions per run", "Old", "New", "Change (95% interval)"];
         let mut rows = vec![head.map(String::from).to_vec()];
         let shown = changed.iter().take(MOST_ACTIONS);
-        rows.extend(shown.map(|(kind, change)| row(name(kind), change, "", 1)));
+        rows.extend(shown.map(|(kind, change)| self.row(name(kind), change, "", 1)));
         parts.push(Part::Table(rows));
         if changed.len() > MOST_ACTIONS {
             let more = count(changed.len() - MOST_ACTIONS, "other kind");
@@ -552,15 +583,6 @@ impl Comparison {
                 self.tasks()
             ));
         }
-        let changes = self.behaviour.iter().flat_map(|b| b.actions.values());
-        let mut changes = changes.chain(&self.cost);
-        if changes.any(|change| change.real && change.change.is_none()) {
-            notes.push(
-                "A change without an interval is real on these tasks. There are too few unrelated \
-                 ones to say whether it holds for others."
-                    .into(),
-            );
-        }
         let [old, new] = versions.map(|v| v.without_actions);
         if old + new > 0 && self.behaviour.is_some() {
             notes.push(format!(
@@ -610,23 +632,6 @@ impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.page().fmt(f)
     }
-}
-
-fn row(label: String, change: &Change, unit: &str, digits: usize) -> Vec<String> {
-    let digits = self::digits(digits, change.old.max(change.new));
-    let level = |x: f64| format!("{unit}{x:.digits$}");
-    let moved = |x: f64| {
-        let text = signed(x, digits);
-        match text.strip_prefix(['+', '-']) {
-            Some(size) => format!("{}{unit}{size}", &text[..1]),
-            None => format!("{unit}{text}"),
-        }
-    };
-    let interval = match &change.change {
-        Some(estimate) => with_interval(estimate, moved),
-        None => moved(change.new - change.old),
-    };
-    vec![label, level(change.old), level(change.new), interval]
 }
 
 fn with_interval(estimate: &Estimate, show: impl Fn(f64) -> String) -> String {
