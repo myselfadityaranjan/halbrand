@@ -1,11 +1,13 @@
+//! The best any rule can score on a table, however it was found.
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::frontier::{EstelError, EstelResult};
+use crate::error::{empty, EstelResult};
 
-/// Empirical ceiling on deterministic forced accuracy for a fixed finite table and view
-/// (Blueprint p. 17, CORELS equivalent-point bound).
+/// The best score on a table for a rule that must answer every row, and rows that look the same
+/// must get the same answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CeilingReport {
     pub n: usize,
@@ -16,15 +18,11 @@ pub struct CeilingReport {
     pub conflicting_keys: Vec<String>,
 }
 
-/// Groups exactly equal visible keys and sums the majority-class count in each equivalence class.
-///
-/// Even perfect memorization of this development table incurs at least `unavoidable_errors`
-/// deterministic forced errors.
+/// Gives each key its most frequent label. A rule that knew the whole table by heart would still
+/// make `unavoidable_errors` mistakes on it.
 pub fn empirical_ceiling(rows: &[(String, String)]) -> EstelResult<CeilingReport> {
     if rows.is_empty() {
-        return Err(EstelError::EmptyInput {
-            detail: "cannot compute empirical ceiling on an empty sample".to_string(),
-        });
+        return empty("a ceiling needs at least one row");
     }
 
     let mut table: BTreeMap<&str, BTreeMap<&str, usize>> = BTreeMap::new();

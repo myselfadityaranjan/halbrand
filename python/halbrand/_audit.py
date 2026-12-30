@@ -7,11 +7,11 @@ from collections.abc import Iterable
 from typing import Any
 
 from halbrand._bridge import (
+    compute_frontier,
     descriptor_for_view,
     empirical_ceiling,
     zero_budget_intersection,
 )
-from halbrand._solver import solve_frontier
 from halbrand.hollin.models import estimators_for_input
 
 # What a model reads: the numeric vector, or the readable key itself.
@@ -184,7 +184,9 @@ class DevelopmentTable:
         zero = zero_budget_intersection(groups, nameable, incomplete_groups=incomplete)
         frontier = None
         if outsider_keys:
-            frontier = solve_frontier(groups, outsider_keys, incomplete_groups=incomplete, **solver)
+            frontier = compute_frontier(
+                groups, outsider_keys, incomplete_groups=incomplete, **solver
+            )
             # One worked example is enough; repeating it for every target would swamp the report.
             for point in frontier["curve"]:
                 if point["target"] != solver["first_target"]:

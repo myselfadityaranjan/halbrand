@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import itertools
 import random
+import signal
+import subprocess
+import sys
+import textwrap
 from pathlib import Path
 from typing import Any
 
@@ -54,11 +58,11 @@ def brute_force(
 
 
 @pytest.mark.parametrize("errors", [0, 1, 2, 4])
-def test_integer_program_matches_brute_force(errors: int) -> None:
+def test_solver_matches_brute_force(errors: int) -> None:
     rng = random.Random(111 + errors)
     for _ in range(40):
         groups, outsiders, incomplete = random_table(rng)
-        got = hb.solve_frontier(
+        got = hb.compute_frontier(
             groups,
             outsiders,
             incomplete_groups=incomplete,
@@ -79,34 +83,162 @@ def planted(blocks: int, burdened: int) -> tuple[Groups, dict[str, str]]:
 
 def test_study_sized_table_is_solved_exactly() -> None:
     groups, outsiders = planted(200, 120)
-    got = hb.solve_frontier(groups, outsiders)
+    got = hb.compute_frontier(groups, outsiders)
     assert got["status"] == "exact"
     assert [p["minimum"] for p in got["curve"]] == [max(0, k - 80) for k in range(201)]
     assert len(got["curve"][90]["outside_rows_named"]) == 10
 
 
+def tangled(rng: random.Random, blocks: int, keys: int, outsiders: int) -> tuple[Groups, Any]:
+    """Every block needs four keys out of a few, so that the blocks compete for outsiders."""
+
+    def key() -> str:
+        return f"k{rng.randrange(keys)}"
+
+    groups = {f"b{i:03d}": [(key(), "A") for _ in range(4)] for i in range(blocks)}
+    return groups, {f"o{i:03d}": key() for i in range(outsiders)}
+
+
 def test_unfinished_solve_keeps_what_it_proved() -> None:
-    groups, outsiders = planted(30, 30)
-    got = hb.compute_frontier(groups, outsiders, bnb_node_budget=2000)
-    assert got["status"] == "unresolved"
-    states = [p["status"] for p in got["curve"]]
-    assert states[0] == "exact" and states[1] == "exact" and "unresolved" in states
-    for point in got["curve"]:
+    groups, outsiders = tangled(random.Random(111), 60, 40, 60)
+    full = hb.compute_frontier(groups, outsiders)
+    got = hb.compute_frontier(groups, outsiders, work_limit=2_000_000)
+    assert full["status"] == "exact"
+    assert (got["status"], got["reason"]) == ("unresolved", "work_limit")
+    assert {p["status"] for p in got["curve"]} == {"exact", "unresolved"}
+    for point, truth in zip(got["curve"], full["curve"], strict=True):
         if point["status"] == "exact":
-            assert point["minimum"] == point["target"]
+            assert point["minimum"] == truth["minimum"]
         else:
             assert point["minimum"] is None
-            assert point["at_least"] <= point["target"] <= point["at_most"]
+            assert point["at_least"] <= truth["minimum"] <= point["at_most"]
+    assert got == hb.compute_frontier(groups, outsiders, work_limit=2_000_000)
 
 
 def test_time_limit_leaves_bounds_not_guesses() -> None:
     groups, outsiders = planted(60, 60)
-    got = hb.solve_frontier(groups, outsiders, time_limit_s=0.0, first_target=30)
-    assert got["status"] == "unresolved"
+    got = hb.compute_frontier(groups, outsiders, time_limit_s=0.0, first_target=30)
+    assert (got["status"], got["reason"]) == ("unresolved", "time_limit")
     for point in got["curve"]:
         if point["status"] == "unresolved":
             assert point["at_least"] <= point["target"]
             assert point["at_most"] is None or point["at_most"] >= point["target"]
+
+
+@pytest.mark.parametrize("width", [21, 64, 100, 2**40])
+def test_width_limit_that_could_run_for_ever_is_refused(width: int) -> None:
+    groups, outsiders = planted(70, 5)
+    with pytest.raises(ValueError, match="can be at most 20"):
+        hb.compute_frontier(groups, outsiders, enum_width_limit=width)
+
+
+@pytest.mark.parametrize(
+    ("setting", "message"),
+    [
+        ({"max_known_errors": -1}, "max_known_errors cannot be negative"),
+        ({"work_limit": -1}, "work_limit cannot be negative"),
+        ({"time_limit_s": -1.0}, "time_limit_s must be 0 or more"),
+        ({"time_limit_s": float("nan")}, "time_limit_s must be 0 or more"),
+        ({"first_target": 4}, "the target is 4 groups, but the table has only 3"),
+    ],
+)
+def test_settings_without_a_meaning_are_refused(setting: dict[str, Any], message: str) -> None:
+    groups, outsiders = planted(3, 1)
+    with pytest.raises(ValueError, match=message):
+        hb.compute_frontier(groups, outsiders, **setting)
+
+
+@pytest.mark.parametrize("errors", [0, 1])
+def test_tables_are_checked_with_and_without_allowed_mistakes(errors: int) -> None:
+    def solve(groups: Groups, **setting: Any) -> dict[str, Any]:
+        return hb.compute_frontier(groups, {"o": "k"}, max_known_errors=errors, **setting)
+
+    with pytest.raises(ValueError, match="group 'g' has no rows"):
+        solve({"g": []})
+    with pytest.raises(ValueError, match="at least one group"):
+        solve({})
+    with pytest.raises(ValueError, match="'x' is not in the table"):
+        solve({"g": [("k", "A")]}, incomplete_groups=["x"])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs SIGINT")
+def test_a_long_solve_can_be_interrupted() -> None:
+    script = """
+        import random, signal
+        import halbrand as hb
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        rng = random.Random(1)
+        groups = {f"g{i}": [(f"k{rng.randrange(400)}", "A") for _ in range(6)] for i in range(400)}
+        outsiders = {f"o{i}": f"k{i}" for i in range(400)}
+        print("solving", flush=True)
+        try:
+            hb.compute_frontier(groups, outsiders, work_limit=10**15, time_limit_s=None)
+        except KeyboardInterrupt:
+            print("stopped")
+    """
+    with subprocess.Popen(
+        [sys.executable, "-c", textwrap.dedent(script)], stdout=subprocess.PIPE, text=True
+    ) as solver:
+        try:
+            assert solver.stdout is not None
+            assert solver.stdout.readline() == "solving\n"
+            with pytest.raises(subprocess.TimeoutExpired):
+                solver.wait(timeout=1)
+            solver.send_signal(signal.SIGINT)
+            output, _ = solver.communicate(timeout=20)
+        finally:
+            solver.kill()
+        assert output == "stopped\n"
+
+
+def integer_program(
+    groups: Groups, outsiders: dict[str, str | None], incomplete: list[str], errors: int
+) -> list[int | None]:
+    """The same question as an integer program, solved by someone else's code."""
+    optimize = pytest.importorskip("scipy.optimize")
+    numpy = pytest.importorskip("numpy")
+    names = sorted({row for rows in groups.values() for row in rows})
+    done = sorted(g for g in groups if g not in incomplete)
+    known = [row for rows in groups.values() for row in rows]
+    cost = [sum(o == k for o in outsiders.values()) for k, _ in names] + [0] * len(done)
+    wrong = [sum(k == key and other != label for k, other in known) for key, label in names]
+    rows: list[list[int]] = [wrong + [0] * len(done)]
+    limits: list[float] = [errors]
+    for key in sorted({k for k, _ in names}):
+        rows.append([int(k == key) for k, _ in names] + [0] * len(done))
+        limits.append(1)
+    for i, g in enumerate(done):
+        for name in set(groups[g]):
+            rows.append([-int(n == name) for n in names] + [int(j == i) for j in range(len(done))])
+            limits.append(0)
+    best: list[int | None] = []
+    for target in range(len(groups) + 1):
+        needed = [0] * len(names) + [-1] * len(done)
+        solved = optimize.milp(
+            cost,
+            integrality=numpy.ones(len(cost)),
+            bounds=optimize.Bounds(0, 1),
+            constraints=optimize.LinearConstraint([*rows, needed], ub=[*limits, -target]),
+        )
+        assert solved.status in (0, 2)
+        best.append(round(solved.fun) if solved.status == 0 else None)
+    return best
+
+
+@pytest.mark.parametrize("errors", [0, 3])
+def test_solver_matches_an_integer_program_on_larger_tables(errors: int) -> None:
+    rng = random.Random(errors)
+    for _ in range(4):
+        groups, outsiders = tangled(rng, 24, 20, 30)
+        for rows in groups.values():
+            if rng.random() < 0.3:
+                rows[0] = (rows[0][0], "B")
+        incomplete = [g for g in groups if rng.random() < 0.1]
+        got = hb.compute_frontier(
+            groups, outsiders, incomplete_groups=incomplete, max_known_errors=errors
+        )
+        expected = integer_program(groups, outsiders, incomplete, errors)
+        assert [p["minimum"] for p in got["curve"]] == expected
 
 
 # --- Through Study -----------------------------------------------------------------------

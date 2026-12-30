@@ -52,6 +52,8 @@ walkdir = "2.5"
 wasm-bindgen = "0.2.131"
 
 [profile.release]
+# A wrapped number is a wrong answer that looks right, so stop instead.
+overflow-checks = true
 lto = "thin"
 codegen-units = 1
 opt-level = 3

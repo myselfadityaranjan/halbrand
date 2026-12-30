@@ -1,7 +1,8 @@
 //! Error bounds and calibration.
 
 use halbrand_estel::{
-    brier_calibration, clopper_pearson_ci, grouped_bootstrap_ci, zero_error_upper_bound,
+    brier_calibration, clopper_pearson_ci, grouped_bootstrap_ci, grouped_interval,
+    zero_error_upper_bound,
 };
 use pyo3::prelude::*;
 
@@ -10,6 +11,7 @@ use crate::to_py_err;
 pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(zero_error_upper_bound_py, m)?)?;
     m.add_function(wrap_pyfunction!(clopper_pearson_ci_json, m)?)?;
+    m.add_function(wrap_pyfunction!(grouped_interval_json, m)?)?;
     m.add_function(wrap_pyfunction!(grouped_bootstrap_ci_json, m)?)?;
     m.add_function(wrap_pyfunction!(brier_calibration_json, m)?)?;
     Ok(())
@@ -23,6 +25,12 @@ fn zero_error_upper_bound_py(n: usize, alpha: f64) -> PyResult<f64> {
 #[pyfunction]
 fn clopper_pearson_ci_json(k: usize, n: usize, alpha: f64) -> PyResult<String> {
     let ci = clopper_pearson_ci(k, n, alpha).map_err(to_py_err)?;
+    serde_json::to_string(&ci).map_err(to_py_err)
+}
+
+#[pyfunction]
+fn grouped_interval_json(groups: Vec<(usize, usize)>, alpha: f64) -> PyResult<String> {
+    let ci = grouped_interval(&groups, alpha).map_err(to_py_err)?;
     serde_json::to_string(&ci).map_err(to_py_err)
 }
 
