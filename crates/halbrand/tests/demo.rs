@@ -74,6 +74,7 @@ fn check_tasks(seed: u64, used: impl Fn(usize) -> bool) -> Report {
         unit: "steps".into(),
         extract: serde_json::from_value(json!(settings.extract)).unwrap(),
         tasks_held_back: 0,
+        tasks_in_groups: None,
         seed,
     };
     check(trials.measure().unwrap(), Effort::default()).unwrap()

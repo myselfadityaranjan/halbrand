@@ -6,18 +6,21 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{
     assignment, context, easy, events, files, fill, label, replace, run, study, Run, STUDY,
 };
-use halbrand::records::{OutcomeRecord, SourceGranularity, SplitRole, TerminalStatus, Trust};
+use halbrand::records::{
+    Factor, ObservationRecord, OutcomeRecord, SourceGranularity, SplitRole, TerminalStatus, Trust,
+};
 use halbrand::{
     compare, AuditOptions, AuditReport, CheckScope, Error, EstimatorName, FitOptions, NewStudy,
     Study, TestOptions, Verdict,
 };
-use halbrand_anor::{sha256_hex, Factor};
+use halbrand_anor::sha256_hex;
 use halbrand_bundle::BundleError;
 use halbrand_estel::audit::{Decision, EvidenceReport, ViewReport};
 use serde::de::DeserializeOwned;
@@ -495,6 +498,30 @@ fn a_test_that_is_stopped_changes_nothing() {
 }
 
 #[test]
+fn a_check_says_how_far_it_is_and_can_be_stopped_there() {
+    let folder = tempdir().unwrap();
+    let root = folder.path().join("s.hb");
+    let study = study(&root, STUDY, &easy(40));
+    let before = files(&root);
+    let stopped = Study::open(&root);
+    let signal = stopped.stop_signal();
+    let halfway = |percent| {
+        if percent >= 50 {
+            signal.stop();
+        }
+    };
+    let error = stopped.check_with_progress(&halfway).unwrap_err();
+    assert!(matches!(error, Error::Stopped), "{error}");
+    assert_eq!(files(&root), before);
+
+    let last = AtomicU8::new(0);
+    let heard = |percent| assert!(last.swap(percent, Ordering::Relaxed) < percent);
+    let report = study.check_with_progress(&heard).unwrap();
+    assert_eq!(last.into_inner(), 100);
+    assert_stored(&study, "check.json", &report);
+}
+
+#[test]
 fn a_check_sees_the_test_tasks_only_before_the_split() {
     let (_folder, study) = easy_study();
     let all = study.check().unwrap();
@@ -505,6 +532,11 @@ fn a_check_sees_the_test_tasks_only_before_the_split() {
     let plan = study.plan().unwrap();
     let warned = |warning: &String| warning.contains("`check` ran before the tasks were split");
     assert!(plan.warnings.iter().any(warned));
+    // Whoever reads only the results of the models must know it too.
+    let fit = study.fit(&TREE).unwrap();
+    assert!(fit.warnings.iter().any(warned));
+    let test = study.test(&TestOptions::default()).unwrap();
+    assert!(test.warnings.iter().any(warned));
     let some = study.check().unwrap();
     assert_eq!(some.scope, CheckScope::DevelopmentTasks);
     assert_eq!(some.found.tasks_held_back, 10);
@@ -523,6 +555,86 @@ fn a_check_does_not_read_an_order_out_of_a_summary() {
     }
     study.bundle().write_context(&contexts).unwrap();
     assert_eq!(runs(&study), 112);
+}
+
+#[test]
+fn a_check_counts_related_tasks_once_if_the_study_names_their_groups() {
+    let counted = |toml: &str| {
+        let folder = tempdir().unwrap();
+        let study = study(&folder.path().join("s.hb"), toml, &easy(30));
+        let contexts = easy(30).into_iter().map(|run| {
+            let mut context = context(&run);
+            let task: usize = run.task[1..].parse().unwrap();
+            let group = Some(Factor::Whole((task / 3) as i64));
+            context.factors.insert("group".to_owned(), group);
+            context
+        });
+        let contexts: Vec<_> = contexts.collect();
+        study.bundle().write_context(&contexts).unwrap();
+        let report = study.check().unwrap();
+        let tasks: Vec<usize> = report.found.comparisons.iter().map(|c| c.tasks).collect();
+        (report.found.tasks, report.found.tasks_in_groups, tasks)
+    };
+    // Nobody but an import gives the field a meaning of its own.
+    assert_eq!(counted(STUDY), (30, None, vec![30]));
+    let named = format!("group_by = [\"group\"]\n{STUDY}");
+    assert_eq!(counted(&named), (10, Some(30), vec![10]));
+}
+
+#[test]
+fn a_check_says_which_recordings_look_incomplete() {
+    let folder = tempdir().unwrap();
+    let study = study(&folder.path().join("s.hb"), STUDY, &easy(30));
+    assert_eq!(study.check().unwrap().warnings, [] as [String; 0]);
+    // One run starts with its second event, and one has none.
+    let runs = easy(30);
+    let late = events(&runs[0]).into_iter().skip(1);
+    let others = runs[2..].iter().flat_map(events);
+    let records: Vec<_> = late.chain(others).collect();
+    study.bundle().write_observations(&records).unwrap();
+    let warnings = study.check().unwrap().warnings;
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert!(
+        warnings
+            .iter()
+            .all(|w| w.starts_with("1 completed trial has")),
+        "{warnings:?}"
+    );
+    // The same words as in the plan.
+    let plan = study.plan().unwrap().warnings;
+    let planned = |text: &String| plan.iter().any(|w| w.contains(text.as_str()));
+    assert!(warnings.iter().all(planned), "{plan:?}");
+}
+
+#[test]
+fn a_check_without_usable_runs_says_what_is_wrong_with_them() {
+    let numbered_from_1 = |harnesses: &[&str]| {
+        let folder = tempdir().unwrap();
+        let study = study(&folder.path().join("s.hb"), STUDY, &easy(30));
+        let runs = easy(30);
+        let events = runs.iter().flat_map(|run| {
+            let first = u64::from(harnesses.contains(&run.harness));
+            let events = events(run).into_iter();
+            events.map(move |event| ObservationRecord {
+                seq: event.seq + first,
+                ..event
+            })
+        });
+        let events: Vec<_> = events.collect();
+        study.bundle().write_observations(&events).unwrap();
+        study.check()
+    };
+    let advice = "number the events of each stream from 0";
+    let error = numbered_from_1(&["X", "Y"]).unwrap_err().to_string();
+    assert!(
+        error.starts_with("there are no runs to check: 120 completed trials have events that do"),
+        "{error}"
+    );
+    assert!(error.contains(advice), "{error}");
+    let report = numbered_from_1(&["Y"]).unwrap();
+    let screen = report.to_string();
+    let words: Vec<&str> = screen.split_whitespace().collect();
+    assert!(words.join(" ").contains(advice), "{screen}");
 }
 
 /// Four tasks in five are solved by A in X, and one in five by everyone else.

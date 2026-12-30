@@ -1874,8 +1874,12 @@ fn the_plan_repeats_what_is_known_about_the_recordings_and_earlier_checks() {
     assert_eq!(new.len(), 2);
     assert_eq!(new[0], "3 completed trials have no events");
     assert!(new[1].contains("already used the test tasks"), "{}", new[1]);
-    // They are about the data and the test, and do not limit every result.
-    assert!(report.design_problems.is_empty());
+    // An audit does not look at the test tasks.
+    let [problem] = &report.design_problems[..] else {
+        panic!("{:?}", report.design_problems)
+    };
+    assert_eq!(problem.code, WarningCode::TestTasksSeen);
+    assert_eq!(problem.limits, [Step::Fit, Step::Evaluation]);
 }
 
 #[test]

@@ -1,11 +1,12 @@
 //! How often two agents' runs of the same task can be told apart, inside a harness and across two.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::ops::Range;
 
 use halbrand_math::{Rng, TIE};
 use rayon::prelude::*;
 
 use crate::table::{fit, margin, Table};
+use crate::watch::Work;
 
 const FOLDS: usize = 5;
 /// Resamples draw their random numbers from this stream on, and divisions from 0 on.
@@ -55,18 +56,30 @@ pub fn divided<const N: usize>(
     groups: usize,
     times: usize,
     seed: u64,
-    stop: &AtomicBool,
+    work: &Work,
 ) -> Vec<Vec<Rates<N>>> {
     let all = vec![1.0; groups];
-    (0..times)
-        .into_par_iter()
-        .map(|i| {
-            if stop.load(Ordering::Relaxed) {
-                return nothing(sides);
-            }
-            rates(sides, &all, &mut Rng::new(seed, i as u64))
-        })
-        .collect()
+    each(0..times, sides, work, |i| {
+        rates(sides, &all, &mut Rng::new(seed, i))
+    })
+}
+
+/// Calculates one result for each number, or nothing useful once nobody waits for them.
+fn each<const N: usize>(
+    numbers: Range<usize>,
+    sides: &[Side; N],
+    work: &Work,
+    rates: impl Fn(u64) -> Vec<Rates<N>> + Sync,
+) -> Vec<Vec<Rates<N>>> {
+    let numbers = numbers.into_par_iter().map(|i| {
+        if work.is_stopped() {
+            return nothing(sides);
+        }
+        let rates = rates(i as u64);
+        work.done(1);
+        rates
+    });
+    numbers.collect()
 }
 
 /// What stands in for results that nobody will read.
@@ -75,28 +88,23 @@ fn nothing<const N: usize>(sides: &[Side; N]) -> Vec<Rates<N>> {
     vec![[[0.0; N]; N]; cutoffs]
 }
 
-/// The same for studies with other tasks: draws groups again and learns anew each time.
+/// The same for studies with other tasks: draws groups again and learns anew each time. The number
+/// of a study decides which groups it has.
 pub fn resampled<const N: usize>(
     sides: &[Side; N],
     groups: usize,
-    times: usize,
+    numbers: Range<usize>,
     seed: u64,
-    stop: &AtomicBool,
+    work: &Work,
 ) -> Vec<Vec<Rates<N>>> {
-    (0..times)
-        .into_par_iter()
-        .map(|i| {
-            if stop.load(Ordering::Relaxed) {
-                return nothing(sides);
-            }
-            let mut rng = Rng::new(seed, RESAMPLES | i as u64);
-            let mut counts = vec![0.0; groups];
-            for _ in 0..groups {
-                counts[rng.below(groups)] += 1.0;
-            }
-            rates(sides, &counts, &mut rng)
-        })
-        .collect()
+    each(numbers, sides, work, |i| {
+        let mut rng = Rng::new(seed, RESAMPLES | i);
+        let mut counts = vec![0.0; groups];
+        for _ in 0..groups {
+            counts[rng.below(groups)] += 1.0;
+        }
+        rates(sides, &counts, &mut rng)
+    })
 }
 
 fn rates<const N: usize>(sides: &[Side; N], counts: &[f64], rng: &mut Rng) -> Vec<Rates<N>> {

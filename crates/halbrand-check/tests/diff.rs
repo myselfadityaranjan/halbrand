@@ -3,12 +3,14 @@
 mod made_up;
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 use halbrand_check::diff::{
-    compare, Answer, BehaviourVerdict, Comparison, HarnessRuns, Outcome, Report, Unfair, Verdict,
-    Versions,
+    compare, compare_watched, Answer, BehaviourVerdict, Comparison, HarnessRuns, Outcome, Report,
+    Unfair, Verdict, Versions,
 };
-use halbrand_check::{CheckError, Effort, Measure, Run, Study};
+use halbrand_check::{CheckError, Effort, Measure, Run, Study, Watch};
 use made_up::versions::*;
 use made_up::*;
 use proptest::prelude::*;
@@ -17,6 +19,7 @@ use proptest::prelude::*;
 const QUICK: Effort = Effort {
     divisions: 2,
     resamples: 2,
+    if_clear: 2,
 };
 
 fn run(agent: &str, task: usize, score: f64) -> Run {
@@ -1255,6 +1258,7 @@ fn two_studies_must_have_been_measured_in_the_same_way() {
         unit: "steps".into(),
         runs: Vec::new(),
         tasks_held_back: 0,
+        tasks_in_groups: None,
         seed: 3,
     };
     let same = Versions::of(study(10), study(10)).unwrap();
@@ -1276,6 +1280,39 @@ fn a_change_in_what_it_does_is_found_and_named() {
     assert!(!behaviour.length.real, "{:?}", behaviour.length);
     let last = behaviour.told_apart.last().unwrap();
     assert!(last.cutoff == 40 && last.rate.value > 0.75, "{last:?}");
+}
+
+#[test]
+fn a_comparison_can_be_watched_and_stopped() {
+    let versions = || acting(60, [1, 1], NONE, 5);
+    let said = Mutex::new(Vec::new());
+    let all = |percent| said.lock().unwrap().push(percent);
+    let stop = AtomicBool::new(false);
+    let watch = Watch {
+        stop: &stop,
+        progress: &all,
+    };
+    let found = compare_watched(versions(), QUICK, watch).unwrap();
+    assert_eq!(found, report(versions()));
+    let said = said.into_inner().unwrap();
+    assert!(
+        said.len() > 20 && said.is_sorted_by(|a, b| a < b),
+        "{said:?}"
+    );
+    assert_eq!(said.last(), Some(&100));
+
+    // It would take hours, but somebody stops it.
+    let endless = Effort {
+        divisions: 1_000_000,
+        ..QUICK
+    };
+    let stop_early = |_| stop.store(true, Ordering::Relaxed);
+    let watch = Watch {
+        stop: &stop,
+        progress: &stop_early,
+    };
+    let stopped = compare_watched(versions(), endless, watch);
+    assert_eq!(stopped, Err(CheckError::Stopped));
 }
 
 #[test]

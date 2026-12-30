@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import json
 import random
+import signal
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 import halbrand as hb
+from halbrand import _core
 from halbrand.cli import main
 from study_factory import make_study, trial
 
@@ -89,13 +93,16 @@ def test_runs_under_different_conditions_are_not_mixed(tmp_path: Path) -> None:
     assert (row["verdict"], row["tasks"]) == ("too_few_tasks", 0)
 
 
-def test_versions_are_read_from_the_context(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("old", "new"), [("1.0", "2.0"), (1, 2), (1.5, 2.5)])
+def test_versions_are_read_from_the_context(
+    tmp_path: Path, old: str | float, new: str | float
+) -> None:
     rows = runs({("A", "X"): READER, ("B", "X"): EDITOR}, tasks=20)
     for t in rows:
-        t["context"]["harness_version"] = "1.0" if t["agent"] == "A" else "2.0"
+        t["context"]["harness_version"] = old if t["agent"] == "A" else new
     report = check(tmp_path, rows)
     assert report["comparisons"][0]["verdict"] == "confounded_by_version"
-    assert report["versions"] == {"X": {"A": ["1.0"], "B": ["2.0"]}}
+    assert report["versions"] == {"X": {"A": [str(old)], "B": [str(new)]}}
 
 
 def test_withdrawing_a_run_withholds_the_check(tmp_path: Path) -> None:
@@ -158,3 +165,52 @@ def test_many_agents_still_fit_on_one_screen(
     shown = capsys.readouterr().out
     assert "... and 20 more, listed with --json" in shown
     assert len(shown.splitlines()) < 25
+
+
+def test_a_check_can_be_interrupted() -> None:
+    kinds = ("read", "open")
+    agents = [f"agent-{i}" for i in range(24)]
+    rng = random.Random(3)
+
+    def run(agent: str, harness: str, task: int) -> dict[str, Any]:
+        event = {"trial_id": f"{agent}/{harness}/{task}", "stream_id": "main", "revision": 1}
+        event |= {"clock_domain": "step_order", "unit": "count", "segment_id": 0}
+        event |= {"input_mode": "programmatic"}
+        acted = enumerate(rng.choices(kinds, k=6))
+        times = ("occurred_ms", "available_ms")
+        return {
+            "trial_id": event["trial_id"],
+            "agent": agent,
+            "harness": harness,
+            "task": f"t{task}",
+            "group": f"t{task}",
+            "completed": True,
+            "source_granularity": "event_stream",
+            "observations": [
+                event | {"seq": i, "event_kind": kind} | dict.fromkeys(times, i)
+                for i, kind in acted
+            ],
+        }
+
+    asked = {
+        "agents": agents,
+        "views": ["counts_v1", "order_v1"],
+        "cutoffs": [2, 4, 6],
+        "unit": "steps",
+        "extract": {"vocabulary": kinds},
+        "trials": [run(a, h, t) for a in agents for h in "XY" for t in range(100)],
+        "seed": 1,
+    }
+    text = json.dumps(asked)
+    timer = threading.Timer(0.2, signal.raise_signal, [signal.SIGINT])
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    worked = time.process_time()
+    timer.start()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            _core.check_trials_json(text)
+        # The whole check takes more than 30 seconds of processor time.
+        assert time.process_time() - worked < 10
+    finally:
+        timer.cancel()
+        signal.signal(signal.SIGINT, before)

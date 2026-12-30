@@ -3,7 +3,7 @@
 
 pub mod versions;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use halbrand_check::{Measure, Run, Study};
 
@@ -94,29 +94,78 @@ impl Dice {
 
 /// Every agent of `cells` on the same `tasks`. A task changes the habits of all agents alike.
 pub fn study(tasks: usize, cells: &[Cell], seed: u64) -> Study {
+    study_where(tasks, cells, seed, |_, _| ())
+}
+
+/// The same, but something changes the actions of the agent in this cell.
+pub fn study_where(
+    tasks: usize,
+    cells: &[Cell],
+    seed: u64,
+    change: impl Fn(&Cell, &mut Vec<usize>),
+) -> Study {
     let mut dice = Dice::new(seed);
-    let mut agents: Vec<String> = cells.iter().map(|c| c.agent.to_string()).collect();
-    agents.sort();
-    agents.dedup();
+    let tasks = (0..tasks).map(|task| task.to_string());
+    let runs = tasks.flat_map(|task| runs_on(&task, cells, &mut dice, &change));
+    study_of(runs.collect(), cells, seed)
+}
+
+/// The same with groups of related tasks of these sizes. In each group, every agent has habits of
+/// its own in every harness. They say nothing about other groups, so they are no real difference.
+pub fn study_in_groups(sizes: &[usize], cells: &[Cell], own_habits: f64, seed: u64) -> Study {
+    let mut dice = Dice::new(seed);
     let mut runs = Vec::new();
-    for task in 0..tasks {
-        let taste: Habits = std::array::from_fn(|_| 0.4 * dice.normal());
-        for cell in cells {
-            let actions: Vec<usize> = (0..USUAL_STEPS)
-                .map(|step| {
-                    let habits = if step < 20 { cell.early } else { cell.late };
-                    dice.action(plus(plus(USUAL, taste), habits))
-                })
-                .collect();
-            runs.push(run(cell.agent, cell.harness, &format!("t{task}"), &actions));
+    for (group, size) in sizes.iter().enumerate() {
+        let mut cells = cells.to_vec();
+        for cell in &mut cells {
+            let own: Habits = std::array::from_fn(|_| own_habits * dice.normal());
+            cell.early = plus(cell.early, own);
+            cell.late = plus(cell.late, own);
+        }
+        for task in 0..*size {
+            let mut related = runs_on(&format!("{group}-{task}"), &cells, &mut dice, |_, _| ());
+            for run in &mut related {
+                run.group = format!("g{group}");
+            }
+            runs.extend(related);
         }
     }
     Study {
-        agents,
+        tasks_in_groups: Some(sizes.iter().sum()),
+        ..study_of(runs, cells, seed)
+    }
+}
+
+/// One run of every agent on this task.
+fn runs_on(
+    task: &str,
+    cells: &[Cell],
+    dice: &mut Dice,
+    change: impl Fn(&Cell, &mut Vec<usize>),
+) -> Vec<Run> {
+    let taste: Habits = std::array::from_fn(|_| 0.4 * dice.normal());
+    let mut run_of = |cell: &Cell| {
+        let mut actions: Vec<usize> = (0..USUAL_STEPS)
+            .map(|step| {
+                let habits = if step < 20 { cell.early } else { cell.late };
+                dice.action(plus(plus(USUAL, taste), habits))
+            })
+            .collect();
+        change(cell, &mut actions);
+        run(cell.agent, cell.harness, &format!("t{task}"), &actions)
+    };
+    cells.iter().map(&mut run_of).collect()
+}
+
+fn study_of(runs: Vec<Run>, cells: &[Cell], seed: u64) -> Study {
+    let agents: BTreeSet<String> = cells.iter().map(|c| c.agent.to_string()).collect();
+    Study {
+        agents: agents.into_iter().collect(),
         measures: measures(),
         unit: "steps".into(),
         runs,
         tasks_held_back: 0,
+        tasks_in_groups: None,
         seed,
     }
 }
@@ -158,6 +207,7 @@ pub fn run(agent: &str, harness: &str, task: &str, actions: &[usize]) -> Run {
         group: task.into(),
         features: counts.into_iter().chain(order).collect(),
         actions: kinds,
+        lengths: CUTOFFS.map(|c| seen(c).len() as u64).repeat(2),
         ..Run::default()
     }
 }

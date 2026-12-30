@@ -2,16 +2,19 @@
 
 mod made_up;
 
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 use halbrand_check::{
-    check, check_until, Answer, CheckError, Effort, Report, Run, ScoreVerdict, Study, Verdict,
+    check, check_watched, Answer, CheckError, Effort, Report, Run, ScoreVerdict, Study, Verdict,
+    Watch,
 };
 use made_up::*;
 
 const QUICK: Effort = Effort {
     divisions: 6,
     resamples: 40,
+    if_clear: 40,
 };
 
 /// How many made-up studies each of these tests looks at.
@@ -81,6 +84,91 @@ fn a_difference_that_starts_late_is_found() {
     let found = verdicts(200, &late([READS, EDITS], [READS, EDITS]));
     assert_eq!(count(&found, Verdict::NoDifference), 0, "{found:?}");
     assert_eq!(count(&found, Verdict::DependsOnHarness), 0, "{found:?}");
+}
+
+#[test]
+fn a_fixed_opening_is_said_with_the_steps_that_it_hides() {
+    // The harness Y starts every run with five reads. After that, both agents act as in X.
+    let cells = two_by_two([READS, EDITS], [READS, EDITS]);
+    let opened = study_where(200, &cells, 1, |cell, actions| {
+        if cell.harness == "Y" {
+            actions.splice(0..0, [0; 5]);
+        }
+    });
+    let report = ask(opened);
+    let found = &report.comparisons[0];
+    assert_eq!(found.verdict, Verdict::DependsOnHarness);
+    assert_eq!(found.steps[0].within[1].value, 0.5);
+    let carried: Vec<_> = found.steps.iter().map(|step| step.carries_over).collect();
+    assert_eq!(carried[0], Some(false));
+    assert_eq!(carried[3], Some(true));
+    let text = report.to_string();
+    let text: Vec<&str> = text.split_whitespace().collect();
+    let text = text.join(" ");
+    assert!(
+        text.contains("At 5 steps, their runs in Y are alike."),
+        "{text}"
+    );
+    assert!(
+        text.contains("A vs B: lost at 5 steps; ") && text.contains("holds at"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_step_limit_in_one_harness_is_said_to_be_a_matter_of_length() {
+    // Both act alike, but B stops early in X. In Y, a step limit ends all runs before that.
+    let cells = two_by_two([NONE, NONE], [NONE, NONE]);
+    let study = |stops_early_in: &'static [&'static str], limit_in_y| {
+        study_where(100, &cells, 1, move |cell, actions| {
+            if cell.agent == "B" && stops_early_in.contains(&cell.harness) {
+                actions.truncate(25);
+            }
+            if cell.harness == "Y" {
+                actions.truncate(limit_in_y);
+            }
+        })
+    };
+    let limited = ask(study(&["X", "Y"], 20));
+    let found = &limited.comparisons[0];
+    assert_eq!(found.verdict, Verdict::DependsOnHarness);
+    let last = found.steps[3].length_alone.as_ref().unwrap();
+    assert_eq!(last.within.map(|w| w.value), [1.0, 0.5]);
+    assert_eq!(last.across.map(|a| a.value), [0.5, 0.5]);
+    let text = limited.to_string();
+    assert!(
+        text.contains("number of actions alone shows this for A vs B."),
+        "{text}"
+    );
+    // The same difference in both harnesses is none of the harness.
+    let free = ask(study(&["X", "Y"], 45));
+    assert_ne!(free.comparisons[0].verdict, Verdict::DependsOnHarness);
+    assert!(!free.to_string().contains("number of actions alone"));
+}
+
+#[test]
+fn the_length_of_runs_is_left_out_if_one_of_them_does_not_say_it() {
+    let mut some = study(20, &two_by_two([READS, EDITS], [READS, EDITS]), 1);
+    let all = ask(some.clone());
+    assert!(all.comparisons[0]
+        .steps
+        .iter()
+        .all(|s| s.length_alone.is_some()));
+    some.runs[9].lengths.clear();
+    let mut without = ask(some);
+    assert!(without.comparisons[0]
+        .steps
+        .iter()
+        .all(|s| s.length_alone.is_none()));
+    // Nothing else depends on it.
+    for (step, other) in without.comparisons[0]
+        .steps
+        .iter_mut()
+        .zip(&all.comparisons[0].steps)
+    {
+        step.length_alone.clone_from(&other.length_alone);
+    }
+    assert_eq!(without.comparisons, all.comparisons);
 }
 
 #[test]
@@ -190,6 +278,30 @@ fn related_tasks_count_once() {
 }
 
 #[test]
+fn what_agents_do_in_one_group_of_tasks_only_is_no_reason_to_worry() {
+    let groups = [46, 15, 9, 7, 6, 4, 4, 4, 2, 2, 1, 1];
+    let verdicts = |cells: &[Cell], named: bool| {
+        let studies = (1..=STUDIES).map(|seed| {
+            let mut study = study_in_groups(&groups, cells, 0.3, seed);
+            if !named {
+                study
+                    .runs
+                    .iter_mut()
+                    .for_each(|r| r.group.clone_from(&r.task));
+            }
+            ask(study).comparisons[0].verdict
+        });
+        count(&studies.collect::<Vec<_>>(), Verdict::DependsOnHarness)
+    };
+    let alike = two_by_two([NONE, NONE], [NONE, NONE]);
+    assert_eq!(verdicts(&alike, true), 0);
+    // This is what happens if nobody says that the tasks are related.
+    assert!(verdicts(&alike, false) >= 3);
+    let reversed = two_by_two([READS, EDITS], [EDITS, READS]);
+    assert_eq!(verdicts(&reversed, true), 8);
+}
+
+#[test]
 fn tasks_that_one_of_them_did_not_run_are_left_out() {
     let mut some = study(50, &two_by_two([READS, EDITS], [READS, EDITS]), 3);
     some.runs
@@ -260,6 +372,108 @@ fn versions_that_differ_between_agents_are_never_called_fine() {
     assert!(text.join(" ").contains("A 1.0, B not recorded"));
 }
 
+/// Says for a trial in which version it ran: from the agent, the harness and the task.
+fn in_versions(
+    tasks: usize,
+    version: impl Fn(&str, &str, usize) -> Option<&'static str>,
+) -> Report {
+    let mut study = study(tasks, &two_by_two([READS, EDITS], [READS, EDITS]), 1);
+    for run in &mut study.runs {
+        let task = run.task[1..].parse().unwrap();
+        run.harness_version = version(&run.agent, &run.harness, task).map(String::from);
+    }
+    ask(study)
+}
+
+#[test]
+fn a_few_odd_versions_do_not_hide_that_the_others_differ() {
+    let by_agent = |agent: &str| Some(if agent == "A" { "1.0" } else { "2.0" });
+    let verdict = |report: Report| report.comparisons[0].verdict;
+    let stray = in_versions(300, |agent, harness, task| match (harness, task) {
+        ("X", 0) => Some("2.0"),
+        _ => by_agent(agent),
+    });
+    assert_eq!(stray.comparisons[0].versions_apart, [299.0 / 300.0, 1.0]);
+    assert_eq!(verdict(stray), Verdict::VersionsDiffer);
+    let missing = in_versions(300, |agent, harness, task| match (harness, task) {
+        ("X", 0) => None,
+        _ => by_agent(agent),
+    });
+    assert_eq!(missing.comparisons[0].versions_apart, [1.0, 1.0]);
+    assert_eq!(verdict(missing), Verdict::VersionsDiffer);
+    let several = in_versions(300, |agent, _, task| match task < 3 {
+        true => Some("2.0"),
+        false => by_agent(agent),
+    });
+    assert_eq!(verdict(several), Verdict::VersionsDiffer);
+    // Even if only one task says anything about the versions.
+    let one_known = in_versions(300, |agent, _, task| by_agent(agent).filter(|_| task == 7));
+    assert_eq!(verdict(one_known), Verdict::VersionsDiffer);
+}
+
+#[test]
+fn a_new_version_during_a_study_does_not_hide_a_clear_answer() {
+    for upgraded_at in [1, 150] {
+        let report = in_versions(300, |_, _, task| {
+            Some(if task < upgraded_at { "1.0" } else { "1.1" })
+        });
+        assert_eq!(report.comparisons.len(), 1);
+        assert_eq!(report.comparisons[0].harnesses, ["X", "Y"]);
+        assert_eq!(report.comparisons[0].tasks, 300);
+        assert_eq!(report.answer(), Answer::No);
+        let text = report.to_string();
+        assert!(
+            text.contains("\nThe runs in X are not all from one version: 1.0 and 1.1.\n"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn versions_in_one_harness_are_compared_even_without_a_common_task() {
+    let mut apart = with_versions(
+        study(20, &two_by_two([READS, EDITS], [READS, EDITS])[..2], 1),
+        |agent, _, _| Some(if agent == "A" { "1.0" } else { "2.0" }.into()),
+    );
+    for run in apart.runs.iter_mut().filter(|run| run.agent == "B") {
+        run.task.push_str(" of B");
+    }
+    let report = ask(apart);
+    assert_eq!(report.comparisons[0].versions_apart, [1.0]);
+    assert_eq!(report.comparisons[0].verdict, Verdict::ConfoundedByVersion);
+}
+
+/// The first `again` of 40 tasks ran in both versions of one harness, the others only in the first.
+#[test]
+fn versions_are_compared_with_each_other_if_most_tasks_ran_in_both() {
+    let harnesses = |again: usize| {
+        let mut both = study(40, &two_by_two([READS, EDITS], [READS, EDITS]), 1);
+        both.runs
+            .retain(|run| run.harness == "X" || run.task[1..].parse::<usize>().unwrap() < again);
+        for run in &mut both.runs {
+            run.harness_version = Some(if run.harness == "X" { "1.0" } else { "2.0" }.into());
+            run.harness = "H".into();
+        }
+        let report = ask(both);
+        let effects = report
+            .harness_effects
+            .iter()
+            .map(|e| e.harnesses.join(" and "));
+        (
+            report.comparisons[0].harnesses.clone(),
+            effects.collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(
+        harnesses(20),
+        (
+            vec!["H 1.0".to_string(), "H 2.0".into()],
+            vec!["H 1.0 and H 2.0".to_string(); 2],
+        )
+    );
+    assert_eq!(harnesses(19), (vec!["H".to_string()], vec![]));
+}
+
 #[test]
 fn two_versions_that_both_agents_used_are_compared_like_two_harnesses() {
     let cells = two_by_two([READS, EDITS], [EDITS, READS]);
@@ -291,6 +505,7 @@ fn with_scores(tasks: usize, chances: [f64; 4], seed: u64) -> Report {
     for (i, run) in study.runs.iter_mut().enumerate() {
         run.score = Some(f64::from(dice.roll() < chances[i % 4]));
         run.features = vec![Some(vec![0.0])];
+        run.lengths.clear();
     }
     ask(study)
 }
@@ -447,6 +662,9 @@ fn input_that_makes_no_sense_is_refused() {
     hostile.runs[3].harness = "Y\u{1b}[2J".into();
     hostile.runs[3].features.pop();
     assert!(error(hostile).starts_with("run 3 (B in Y?[2J) cannot be compared"));
+    let mut unmeasured = good();
+    unmeasured.runs[3].lengths.pop();
+    assert!(error(unmeasured).ends_with("7 lengths instead of 8"));
     let mut narrow = good();
     narrow.runs[3].features[0] = Some(vec![1.0]);
     assert!(error(narrow).ends_with("a vector has another length than before"));
@@ -530,12 +748,62 @@ fn a_report_can_be_read_back() {
 }
 
 #[test]
-fn a_check_that_nobody_waits_for_stops() {
-    let made_up = study(40, &two_by_two([READS, EDITS], [EDITS, READS]), 1);
+fn a_check_can_be_watched_and_stopped() {
+    let made_up = || study(40, &two_by_two([READS, EDITS], [EDITS, READS]), 1);
+    let said = Mutex::new(Vec::new());
+    let all = |percent| said.lock().unwrap().push(percent);
+    let stop = AtomicBool::new(false);
+    let watch = Watch {
+        stop: &stop,
+        progress: &all,
+    };
+    let report = check_watched(made_up(), QUICK, watch).unwrap();
+    assert_eq!(report, ask(made_up()));
+    let said = said.into_inner().unwrap();
+    assert!(
+        said.len() > 20 && said.is_sorted_by(|a, b| a < b),
+        "{said:?}"
+    );
+    assert_eq!(said.last(), Some(&100));
+
+    // It would take hours, but somebody stops it.
     let endless = Effort {
         divisions: 1_000_000,
-        resamples: 1_000_000,
+        ..QUICK
     };
-    let stopped = check_until(made_up, endless, &AtomicBool::new(true));
-    assert_eq!(stopped, Err(CheckError::Stopped));
+    let stop_early = |_| stop.store(true, Ordering::Relaxed);
+    let watch = Watch {
+        stop: &stop,
+        progress: &stop_early,
+    };
+    assert_eq!(
+        check_watched(made_up(), endless, watch),
+        Err(CheckError::Stopped)
+    );
+}
+
+#[test]
+fn a_clear_answer_takes_fewer_resamples_and_stays_the_same() {
+    let asked = |cells: &[Cell], if_clear| {
+        let effort = Effort {
+            divisions: 6,
+            resamples: 60,
+            if_clear,
+        };
+        check(study(100, cells, 1), effort)
+            .unwrap()
+            .comparisons
+            .remove(0)
+    };
+    let turned = two_by_two([READS, EDITS], [EDITS, READS]);
+    let (quick, thorough) = (asked(&turned, 20), asked(&turned, 60));
+    assert_eq!(quick.verdict, Verdict::DependsOnHarness);
+    assert_eq!(thorough.verdict, quick.verdict);
+    for (a, b) in quick.steps.iter().zip(&thorough.steps) {
+        assert_eq!(a.drop.value, b.drop.value);
+        assert_ne!(a.drop.error, b.drop.error);
+    }
+    let weaker = two_by_two([READS, EDITS], [READS, NONE]);
+    assert_eq!(asked(&weaker, 60).verdict, Verdict::Unclear);
+    assert_eq!(asked(&weaker, 20), asked(&weaker, 60));
 }

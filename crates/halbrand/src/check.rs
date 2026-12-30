@@ -5,7 +5,7 @@ use std::fmt;
 
 use halbrand_anor::OutcomeRecord;
 use halbrand_bundle::{json_line, BundleError, Contents};
-use halbrand_check::{check_until, Effort, Trials};
+use halbrand_check::{check_watched, CheckError, Effort, Trials, Watch};
 use halbrand_gil::ExtractOptions;
 use halbrand_westfold::{check_tables, SplitRole};
 use serde::{Deserialize, Serialize};
@@ -57,6 +57,12 @@ impl Study {
     /// A study without splits is checked on all of its tasks. One that keeps tasks for a sealed
     /// test is checked on the others.
     pub fn check(&self) -> Result<CheckReport> {
+        self.check_with_progress(&|_| ())
+    }
+
+    /// Like [`Study::check`], for a check that takes long. `progress` hears how much of it is done,
+    /// in percent, each time that grows.
+    pub fn check_with_progress(&self, progress: &(dyn Fn(u8) + Sync)) -> Result<CheckReport> {
         let mut contents = self.bundle.load()?;
         check_tables(&tables::of_design(&contents)?)?;
         let recorded: Vec<Trial> = tables::join(&contents)?
@@ -75,7 +81,18 @@ impl Study {
         let trials = self.recorded(&contents, &recorded, &used)?;
         let study = trials.measure().map_err(Error::from)?;
         self.stop.check()?;
-        let found = check_until(study, Effort::default(), self.stop.flag())?;
+        let watch = Watch {
+            stop: self.stop.flag(),
+            progress,
+        };
+        let incomplete = contents.incomplete.clone().among(&used_ids).warnings();
+        let found =
+            check_watched(study, Effort::default(), watch).map_err(|error| match error {
+                CheckError::NoRuns if !incomplete.is_empty() => {
+                    Error::NothingUsable(incomplete.join("; "))
+                }
+                error => error.into(),
+            })?;
         let mut report = CheckReport {
             scope: if was_split {
                 CheckScope::DevelopmentTasks
@@ -83,7 +100,7 @@ impl Study {
                 CheckScope::AllTasks
             },
             found,
-            warnings: import::warnings(&self.bundle)?,
+            warnings: [import::warnings(&self.bundle)?, incomplete].concat(),
         };
         let not_stored = self.store_if_possible(&mut contents, |update| {
             if !was_split {
@@ -100,6 +117,8 @@ impl Study {
     fn recorded(&self, contents: &Contents, recorded: &[Trial], used: &[&Trial]) -> Result<Trials> {
         let study = &contents.study;
         let seen: BTreeSet<&String> = used.iter().filter_map(|t| t.group.as_ref()).collect();
+        let tasks = used.iter().filter_map(|t| Some(&t.context?.task_lineage));
+        let tasks = tasks.collect::<BTreeSet<_>>().len();
         let split = recorded.iter().filter(|t| t.role.is_some());
         let split: BTreeSet<&String> = split.filter_map(|t| t.group.as_ref()).collect();
         let scores = scores(contents, used);
@@ -135,6 +154,7 @@ impl Study {
             extract: ExtractOptions::from(&study.extract),
             trials: trials.collect::<Result<_>>()?,
             tasks_held_back: split.difference(&seen).count(),
+            tasks_in_groups: (seen.len() < tasks).then_some(tasks),
             seed: study.seed,
         })
     }

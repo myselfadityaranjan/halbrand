@@ -197,7 +197,9 @@ fn tasks_of_one_group_count_as_related() {
         assert!(record.task_lineage.starts_with(&format!("{group}/")));
     }
 
-    let pairs = &study.check().unwrap().found.comparisons;
+    let found = study.check().unwrap().found;
+    assert_eq!((found.tasks, found.tasks_in_groups), (20, Some(60)));
+    let pairs = &found.comparisons;
     assert!(
         !pairs.is_empty() && pairs.iter().all(|pair| pair.tasks == 20),
         "{pairs:?}"

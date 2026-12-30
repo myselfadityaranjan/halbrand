@@ -21,9 +21,15 @@ use rayon::prelude::*;
 
 use super::halves::Halves;
 use super::tasks::without_rounding;
+use crate::watch::Work;
 
 /// How often runs are dealt out. The first time stands for the real runs.
 const DEALS: u64 = 5000;
+/// So many times are one part of the work.
+const PER_PART: u64 = 25;
+/// How many parts of the work one call of [`chances`] is at most: the runs are dealt out, and then
+/// the groups are turned around.
+pub const PARTS: usize = 2 * DEALS.div_ceil(PER_PART) as usize;
 
 /// What was counted in one run. Every run has the same columns.
 pub type Row = Vec<f64>;
@@ -46,13 +52,19 @@ pub struct Chances {
     pub together: f64,
 }
 
-/// The larger chance of the two tests. The first `each` columns are judged one by one.
-pub fn chances(tasks: &[Rows], each: usize, seed: u64) -> Chances {
+/// The larger chance of the two tests. The first `each` columns are judged one by one. The result
+/// means nothing if the work was stopped.
+pub fn chances(tasks: &[Rows], each: usize, seed: u64, work: &Work) -> Chances {
     let table = Table::new(tasks);
     let groups = Groups::new(&table, tasks);
-    let dealt = share_as_large(DEALS, |deal| table.dealt(deal, seed), each);
+    let dealt = share_as_large(DEALS, |deal| table.dealt(deal, seed), each, work);
     let halves = Halves::new(groups.changes.len(), seed);
-    let turned = share_as_large(halves.count(), |n| groups.turned(halves.half(n)), each);
+    let turned = share_as_large(
+        halves.count(),
+        |n| groups.turned(halves.half(n)),
+        each,
+        work,
+    );
     let both = dealt.each.iter().zip(&turned.each);
     Chances {
         each: both.map(|(a, b)| a.max(*b)).collect(),
@@ -61,7 +73,12 @@ pub fn chances(tasks: &[Rows], each: usize, seed: u64) -> Chances {
 }
 
 /// How often changes are as large as the real ones, which are those with the number 0.
-fn share_as_large(count: u64, changes: impl Fn(u64) -> Vec<f64> + Sync, each: usize) -> Chances {
+fn share_as_large(
+    count: u64,
+    changes: impl Fn(u64) -> Vec<f64> + Sync,
+    each: usize,
+    work: &Work,
+) -> Chances {
     let sizes = |number: u64| -> (Vec<f64>, f64) {
         let changes = changes(number);
         let mut sizes: Vec<f64> = changes.iter().map(|change| change * change).collect();
@@ -73,6 +90,12 @@ fn share_as_large(count: u64, changes: impl Fn(u64) -> Vec<f64> + Sync, each: us
     // is 1.
     let reached = |size: f64, real: f64| u64::from(size >= real - 1e-9 * (1.0 + real));
     let counted = (0..count).into_par_iter().map(|number| {
+        if work.is_stopped() {
+            return vec![0; real.len() + 1];
+        }
+        if number.is_multiple_of(PER_PART) {
+            work.done(1);
+        }
         let (sizes, rest) = sizes(number);
         let largest = sizes.into_iter().fold(0.0, f64::max);
         let each = real.iter().map(|real| reached(largest, *real));
@@ -236,9 +259,20 @@ fn add(values: &[f64], times: f64, totals: &mut [f64]) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicBool;
+
     use proptest::prelude::*;
 
     use super::*;
+    use crate::watch::{unwatched, Watch};
+
+    fn likely(tasks: &[Rows], each: usize, seed: u64) -> Chances {
+        unwatched(|watch| chances(tasks, each, seed, &Work::new(watch, PARTS)))
+    }
+
+    fn all_shares(count: u64, changes: impl Fn(u64) -> Vec<f64> + Sync, each: usize) -> Chances {
+        unwatched(|watch| share_as_large(count, changes, each, &Work::new(watch, PARTS)))
+    }
 
     /// Tasks with one column, from the runs of the old and the new version.
     fn tasks(runs: &[(&[f64], &[f64])]) -> Vec<Rows> {
@@ -258,7 +292,7 @@ mod tests {
 
     /// The chance of a change in the only column, judged alone or together with no other.
     fn chance(tasks: &[Rows], each: usize) -> f64 {
-        let found = chances(tasks, each, 0);
+        let found = likely(tasks, each, 0);
         found.each.first().copied().unwrap_or(found.together)
     }
 
@@ -266,16 +300,16 @@ mod tests {
     fn turned(tasks: &[Rows], each: usize) -> Chances {
         let groups = Groups::new(&Table::new(tasks), tasks);
         let halves = Halves::new(groups.changes.len(), 0);
-        share_as_large(halves.count(), |n| groups.turned(halves.half(n)), each)
+        all_shares(halves.count(), |n| groups.turned(halves.half(n)), each)
     }
 
     #[test]
     fn ten_changes_in_one_direction_come_up_twice_in_1024() {
         let mut runs = [(&[0.0][..], &[1.0][..]); 10];
-        let p = chances(&tasks(&runs), 1, 0).each[0];
+        let p = likely(&tasks(&runs), 1, 0).each[0];
         assert!((p - 2.0 / 1024.0).abs() < 0.002, "{p}");
         runs[3] = (&[1.0], &[0.0]);
-        let p = chances(&tasks(&runs), 1, 0).each[0];
+        let p = likely(&tasks(&runs), 1, 0).each[0];
         assert!((p - 22.0 / 1024.0).abs() < 0.008, "{p}");
     }
 
@@ -308,7 +342,7 @@ mod tests {
         // 40 tasks go up. In 8 groups, 2 of 256 ways to turn them around get as far, and in one group
         // both do.
         let up = tasks(&[(&[0.0][..], &[1.0][..]); 40]);
-        let p = |size| chances(&in_groups(up.clone(), size), 1, 0).each[0];
+        let p = |size| likely(&in_groups(up.clone(), size), 1, 0).each[0];
         assert!(p(1) < 0.001);
         assert!((p(5) - 2.0 / 256.0).abs() < 0.006, "{}", p(5));
         assert_eq!(p(40), 1.0);
@@ -322,12 +356,26 @@ mod tests {
             each: vec![1.0; each],
             together: 1.0,
         };
-        assert_eq!(chances(&same, 1, 0), certain(1));
-        assert_eq!(chances(&same, 0, 0), certain(0));
+        assert_eq!(likely(&same, 1, 0), certain(1));
+        assert_eq!(likely(&same, 0, 0), certain(0));
         // 0.1 + 0.2 is not 0.3.
         let run: (&[f64], &[f64]) = (&[0.1 + 0.2], &[0.3]);
-        assert_eq!(chances(&tasks(&[run; 12]), 1, 0), certain(1));
-        assert_eq!(chances(&[], 0, 0), certain(0));
+        assert_eq!(likely(&tasks(&[run; 12]), 1, 0), certain(1));
+        assert_eq!(likely(&[], 0, 0), certain(0));
+    }
+
+    #[test]
+    fn no_runs_are_dealt_out_after_a_stop() {
+        let run: (&[f64], &[f64]) = (&[0.1], &[0.1]);
+        let same = tasks(&[run; 8]);
+        // Each time that runs are dealt out here, the change is as large as the real one.
+        assert_eq!(likely(&same, 1, 0).each, [1.0]);
+        let watch = Watch {
+            stop: &AtomicBool::new(true),
+            progress: &|_| (),
+        };
+        let stopped = chances(&same, 1, 0, &Work::new(watch, PARTS));
+        assert_eq!(stopped.each, [0.0]);
     }
 
     #[test]
@@ -339,7 +387,7 @@ mod tests {
             (&[-1.0, 3.0], &[3.0]),
             (&[-1.0], &[1.0]),
         ];
-        assert_eq!(chances(&tasks(&runs), 1, 0).each, [1.0]);
+        assert_eq!(likely(&tasks(&runs), 1, 0).each, [1.0]);
     }
 
     #[test]
@@ -349,7 +397,7 @@ mod tests {
             let runs = [vec![vec![0.0, 0.0]], vec![vec![common, 0.1]]];
             Rows { group, runs }
         };
-        let found = chances(&(0..20).map(task).collect::<Vec<_>>(), 0, 0);
+        let found = likely(&(0..20).map(task).collect::<Vec<_>>(), 0, 0);
         assert!(found.together < 0.001, "{found:?}");
     }
 
@@ -392,7 +440,7 @@ mod tests {
                 let runs = [vec![vec![0.5; 100]], vec![new]];
                 Rows { group, runs }
             };
-            chances(&(0..12).map(&mut task).collect::<Vec<_>>(), 100, 0).each[0]
+            likely(&(0..12).map(&mut task).collect::<Vec<_>>(), 100, 0).each[0]
         };
         // 11 of 12 in one direction: 26 of 4096.
         assert!((values(true) - 26.0 / 4096.0).abs() < 0.005);
@@ -450,7 +498,7 @@ mod tests {
             };
             let table = Table::new(&tasks.iter().enumerate().map(rows).collect::<Vec<_>>());
             let exact = exact(&tasks);
-            let found = |each| share_as_large(DEALS, |deal| table.dealt(deal, seed), each);
+            let found = |each| all_shares(DEALS, |deal| table.dealt(deal, seed), each);
             // Five standard errors of the share among 5000 deals.
             prop_assert!((found(1).each[0] - exact).abs() < 0.036);
             prop_assert!((found(0).together - exact).abs() < 0.036);

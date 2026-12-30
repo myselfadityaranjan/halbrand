@@ -47,6 +47,7 @@ pub use results::{ChangedTask, Outcome, Range, Results, Unknown, Verdict};
 
 use crate::check::{Effort, Study};
 use crate::runs::{printable, CheckError, Measure, Run, Shape};
+use crate::watch::{unwatched, Watch, Work};
 use tasks::Tasks;
 
 /// A loss of 5 points in the solve rate is accepted, unless the caller says otherwise.
@@ -194,6 +195,15 @@ fn problem(run: &Run, scores: Option<[f64; 2]>) -> Option<String> {
 /// Says whether the new version gets worse results than the old one, and whether it acts
 /// differently.
 pub fn compare(versions: Versions, effort: Effort) -> Result<Report, CheckError> {
+    unwatched(|watch| compare_watched(versions, effort, watch))
+}
+
+/// Like [`compare`], for somebody who may stop it, or wants to know how far it is.
+pub fn compare_watched(
+    versions: Versions,
+    effort: Effort,
+    watch: Watch,
+) -> Result<Report, CheckError> {
     let Versions {
         mut old,
         mut new,
@@ -243,6 +253,8 @@ pub fn compare(versions: Versions, effort: Effort) -> Result<Report, CheckError>
             run.task = format!("{} in {}", run.task, run.harness);
         }
     }
+    // The actions and the costs are shuffled, and the actions are learned.
+    let work = Work::new(watch, 2 * shuffles::PARTS + effort.rounds());
     let comparison = left_out.and_then(|other_harnesses| {
         let tasks: Tasks = tasks::by_task([&old, &new], with_harness);
         let sides = versions.each_ref();
@@ -253,8 +265,8 @@ pub fn compare(versions: Versions, effort: Effort) -> Result<Report, CheckError>
         Ok(Comparison {
             results,
             unknown,
-            behaviour: behaviour::behaviour(&tasks, &measures, effort, seed),
-            cost: behaviour::cost(&tasks, seed),
+            behaviour: behaviour::behaviour(&tasks, &measures, effort, seed, &work),
+            cost: behaviour::cost(&tasks, seed, &work),
             harness_changes: match with_harness {
                 true => fair::harness_changes(sides),
                 false => BTreeMap::new(),
@@ -265,6 +277,10 @@ pub fn compare(versions: Versions, effort: Effort) -> Result<Report, CheckError>
             unit,
         })
     });
+    if work.is_stopped() {
+        return Err(CheckError::Stopped);
+    }
+    work.all_done();
     let [old, new] = versions;
     Ok(Report {
         old,

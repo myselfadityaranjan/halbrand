@@ -16,8 +16,8 @@ This is part of the check on public SWE-bench Verified traces of five coding mod
 ```text
 Could the harness explain the differences between these agents?
 
-YES. These agents share one harness but ran in different versions of it, so any difference
-between them could come from the version.
+YES. These agents share one harness but ran most tasks in different versions of it, so any
+difference between them could come from the version.
   Agents               Harness
   gpt-5 vs opus-4.5    mini
   kimi-k2 vs opus-4.5  mini
@@ -30,31 +30,57 @@ YES. What sets these agents apart in one harness does not fully carry over to th
   qwen3-coder vs sonnet-4  mini, openhands    500  within      78%       78%       77%       79%
                                                    across      72%       51%       49%       61%
   ...
+  gpt-5 vs qwen3-coder: lost at 5, 10 and 20 steps; not settled at 40 steps.
+  qwen3-coder vs sonnet-4: lost at 10, 20 and 40 steps; holds at 5 steps.
+  ...
   -> Compare them within one harness at a time, and say which.
 ```
 
 Take two runs of the same task in the same harness, one by GPT-5 and one by Qwen3-Coder. After 10 steps, a classifier that learned from other tasks in that harness says correctly which is whose 96% of the time. One that learned in the other harness is right only 31% of the time, which is worse than a coin toss. So what looks typical of GPT-5 early in one harness is typical of Qwen3-Coder in the other.
 
+Each number in the table is the mean of both harnesses. `--json` has them one by one: that 96% is 92% in mini-swe-agent and 99% in OpenHands.
+
 After 40 steps, most of the difference carries over: 90% against 99%. So "GPT-5 works like this" can be a fair statement about whole runs, but not about how they start.
 
 The Opus 4.5 rows are there because its published OpenHands traces do not record what the agent did. That leaves only mini-swe-agent, which it ran in a newer version than GPT-5 and Kimi K2 did.
+
+The report takes the 500 tasks for unrelated, but they come from 12 projects. If each project [counts once](#related-tasks), the three pairs with GPT-5 still get a YES, and the other three get CAN'T TELL.
 
 ## What each answer means
 
 | Answer | Verdict in `--json` | When | What to do |
 | --- | --- | --- | --- |
 | YES | `confounded` | The two agents have no completed runs in the same harness | Run them in the same one |
-| YES | `confounded_by_version` | They share one harness, but ran in different versions of it | Run them in the same version |
+| YES | `confounded_by_version` | They share one harness, but ran most tasks in different versions of it | Run them in the same version |
 | YES | `depends_on_harness` | At some number of steps, "across" is at least 10 points below "within", and chance does not explain it | Compare within one harness, and name it |
 | CAN'T TELL | `no_runs` | One of the agents has no completed run with usable actions | Find out why |
 | CAN'T TELL | `one_harness` | They have completed runs in only one shared harness | Name it, or add a second one |
 | CAN'T TELL | `too_few_tasks` | Fewer than 10 independent tasks were run by both agents in both harnesses | Collect more tasks |
-| CAN'T TELL | `versions_differ` | The difference holds, but the agents ran in different versions of both harnesses | Run them in the same version of one |
+| CAN'T TELL | `versions_differ` | The difference holds, but the versions of the harnesses could explain it as well | Run them in the same version of one |
 | CAN'T TELL | `unclear` | The tasks do not settle it | Collect more. The report says about how many |
 | NO | `no_difference` | At every number of steps, the agents are told apart less than 60% of the time | Nothing |
 | NO | `holds` | They are told apart in both harnesses, and "across" is less than 10 points below "within" at every number of steps | Nothing |
 
-If both agents ran in two or more versions of a harness, each version is treated as a harness of its own.
+### Where the difference is lost
+
+The answer is YES even if a difference is lost only at some numbers of steps. The report then says at which ones it is lost, at which ones it holds and at which ones the tasks do not settle it. Two common causes are named if the numbers show them:
+
+- **Both agents act alike at first in one harness.** Some harnesses open every run in the same way, for example by reading the same five files. After 5 steps, the agents then cannot be told apart in that harness, although they differ as much as ever later. If you only make claims about longer runs, look at the last columns.
+- **The number of actions is enough to show it.** The report learns once more from nothing but the number of actions, and says if the difference is lost there as well. A step limit in one harness can do that, or several actions in one step. `length_alone` in `--json` has the numbers.
+
+### Versions of a harness
+
+If two agents ran in different versions of a harness, the version could be what sets them apart. The check looks at the runs that it compares. Say the agents were in different versions for 40% of the tasks. If only the version mattered, a classifier could be right for all of those and for half of the others, so 70% of the time. A `holds` needs more than that in at least one of the two harnesses. A few runs in another version, or without a recorded one, therefore change little.
+
+If both agents ran at least half of their common tasks in two versions of a harness, the versions are compared with each other like two harnesses, and runs in any other version are left out. Otherwise the harness counts as one, for example when it was updated during the study.
+
+### Related tasks
+
+Tasks from one repository often have more in common than others. If an agent has a habit in one repository only, 50 tasks from there say little more than one. So name the groups, and each group counts once, however many tasks it has. The report then gives the number of groups instead of the number of tasks. If no groups are named, it says that every task counts as unrelated to the others, and its answers are too sure if that is wrong.
+
+Name the groups before `halbrand plan`, because they cannot change afterwards. `halbrand import` reads them from the [layout of your folders](data-contract.md#importing-agent-traces), with `{group}`. In a study of your own, list any field of the context table under [`group_by` in `study.toml`](data-contract.md#example-studytoml-v1).
+
+With few groups there is little to learn from. Fewer than 10 are never enough, and a NO takes far more.
 
 The command exits with 0 if every answer is NO, with 3 if any is YES, and with 4 otherwise, so it can guard a pipeline. `--json` gives the full numbers, with a 95% interval for each.
 
@@ -64,14 +90,16 @@ The command exits with 0 if every answer is NO, with 3 if any is YES, and with 4
 2. For each pair of agents, only tasks that both ran in both harnesses are used. Failed runs and runs without usable actions are left out, and the output says how many of the latter there are. If agents ran a task several times, their first runs of it are compared with each other, then their second runs, and so on. The output says how many repeats had no counterpart.
 3. A classifier sees one run of each agent on the same task in the same harness, and says which is whose. It learns from the difference between the two runs. So whatever a harness does to both agents alike cancels out, and so does whatever a task does.
 4. It learns from other tasks in the same harness ("within") or in the other one ("across"), from the first 5, 10, 20 and 40 steps.
-5. For the uncertainty, the check draws the tasks anew 200 times and learns again each time. Repeated runs of a task count once, and so do tasks that the study records as related. `halbrand import` takes each task for unrelated to the others, unless you name [groups of tasks](data-contract.md#importing-agent-traces).
+5. For the uncertainty, the check draws the tasks anew 50 times and learns again each time. If a somewhat larger or smaller uncertainty could change the answer, it goes on to 200 times. Repeated runs of a task count once, and so do [related tasks](#related-tasks) if the study names their groups.
 6. One YES among many comparisons could be chance. The limit is set so that a study in which no harness matters gets any YES at most 1 time in 40.
 
 All of this runs in Rust, in the crate `halbrand-check`. The same study always gets the same answer, on every system.
 
+The work is shared by all processor cores. The real case above takes about 10 seconds of processor time. Ten agents in three harnesses on 500 tasks, which makes 135 comparisons, take about 170 seconds, so half a minute on six free cores. Ctrl-C stops a check within about a second, and the study then stays as it was.
+
 ## Which tasks it uses
 
-A study that you just imported is checked on all of its tasks. If you want to train a model later and test it on tasks that nobody has looked at, run `halbrand plan` first. `check` then uses only the development tasks and says how many it left alone. If you check first, `plan` warns that the test tasks have been seen.
+A study that you just imported is checked on all of its tasks. If you want to train a model later and test it on tasks that nobody has looked at, run `halbrand plan` first. `check` then uses only the development tasks and says how many it left alone. If they are too few, it says how many tasks the whole study needs, or that the ones left alone would have been enough. If you check first, `plan`, `fit` and `test` warn that the test tasks have been seen.
 
 ## How often it is wrong
 
@@ -91,9 +119,20 @@ All other answers were "can't tell". In particular:
 - **It never said NO when the harness mattered**, in 3,240 studies of the last two kinds. It can say NO if the harness only weakens a difference: `holds` means that the drop is below 10 points, not that it is zero. When the difference was half as large in the second harness, 76 of 80 studies with 300 tasks said NO.
 - **A NO takes many tasks.** Where the harness does not matter, 80% of the studies with 100 tasks still end with "can't tell". The report says about how many tasks should settle it.
 - **A false YES is rare.** The worst kind and size had 7 in 200. In 80 studies with 84 comparisons each, 1 had a false YES.
-- **The 95% intervals are a little too narrow in one case.** They held the true drop at least 93% of the time, except when the difference exists in only one harness. There it was 94% with 10 tasks and 84% with 300.
+- **The 95% intervals are a little too narrow in one case.** They held the true drop at least 93% of the time, except when the difference exists in only one harness. There it was 94% with 10 tasks and 82% with 300.
 
-We also drew random samples of the real traces above. As they are, the check said YES for 62% of the samples with 10 tasks, 91% with 50 and all with 300, and never NO. With the names of the harnesses or of the agents shuffled, so that the harness cannot matter, 10 of 2,880 samples got a false YES. These samples overlap and come from four models and two harnesses, so other data may behave differently.
+**Related tasks.** We put the tasks into groups and gave each agent habits of its own in every group and harness. That is no difference between the agents, because the next group brings other habits. In three kinds of study, each group has 5 tasks. In the last one, the groups are as uneven as the projects in SWE-bench Verified: the largest has 46 of 101 tasks. There were 200 studies of each kind and size.
+
+| Groups | Tasks | The harness does not matter: false YES if the groups are named | False YES if they are not | The difference exists in only one harness: right YES if the groups are named |
+| ---: | ---: | ---: | ---: | ---: |
+| 12 | 60 | 1 of 400 | 19 of 400 | 36 of 200 |
+| 30 | 150 | 0 of 400 | 4 of 400 | 120 of 200 |
+| 60 | 300 | 1 of 400 | 6 of 400 | 146 of 200 |
+| 12, uneven | 101 | 0 of 400 | 112 of 400 | 34 of 200 |
+
+So the promise of the check holds with related tasks if the study names their groups. If it does not, a false YES can become common. The check never said NO when the harness mattered.
+
+We also drew random samples of the real traces above. As they are, the check said YES for 60% of the samples with 10 tasks, 91% with 50 and all with 300, and never NO. With the names of the harnesses or of the agents shuffled, so that the harness cannot matter, 9 of 2,880 samples got a false YES. These samples overlap and come from four models and two harnesses, so other data may behave differently.
 
 The [script and its output](https://github.com/myselfadityaranjan/halbrand/tree/main/studies/harness_check) are in the repository.
 
