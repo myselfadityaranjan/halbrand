@@ -115,6 +115,7 @@ There was no 0.2 release. Its changes are included here.
 - `halbrand import` refuses an agent whose name no label could have before it writes anything.
 - `halbrand diff` leaves out the score of a failed attempt that was tried again in a folder of traces too, as it does in the study made of it.
 - `halbrand diff` refuses two studies whose `[extract]` settings differ, because their numbers would stand for different actions.
+- In a sealed test, a failed attempt no longer fails its block if a repeat of the same run is named right. The audit has the same rule.
 - `halbrand plan` says how many tasks are independent if some of them are repeats or related.
 - The score of a run that something other than the agent ended, such as a lost connection, no longer counts. It could turn the answer of `halbrand check` into YES.
 - An audit of thousands of blocks needs about a tenth of the memory, and keeps its time limit on much larger studies. `halbrand.compute_frontier` stops writing example rules after about a million names.

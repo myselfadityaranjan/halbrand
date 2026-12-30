@@ -71,6 +71,19 @@ impl ScoredTrial {
         }
     }
 
+    /// Whether a model could learn or be tested on it. The audit counts runs in the same way.
+    fn is_usable(&self) -> bool {
+        use AssessmentState::{Abstain, Issued};
+        self.true_label.is_some() && matches!(self.state, Issued | Abstain)
+    }
+
+    /// What it shares with repeats of the same run: block, agent, harness and condition.
+    fn slot(&self) -> [Option<&str>; 4] {
+        let agent = self.true_label.as_deref();
+        let (runner, condition) = (self.runner.as_deref(), self.condition.as_deref());
+        [Some(&self.block_id), agent, runner, condition]
+    }
+
     pub fn group(&self) -> &str {
         self.group_id.as_deref().unwrap_or(&self.block_id)
     }
@@ -143,7 +156,8 @@ pub struct AgentScore {
     pub times_named: usize,
 }
 
-/// Task blocks in which every planned trial was named, and named right.
+/// Task blocks in which every planned trial was named, and named right. A trial without usable
+/// evidence is not missed if a repeat of the same run has some.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JointSuccess {
     pub scheduled_blocks: usize,
@@ -312,10 +326,13 @@ fn joint_success<'a>(
     known: &'a [ScoredTrial],
     incomplete_blocks: impl Iterator<Item = &'a str>,
 ) -> JointSuccess {
+    let usable = known.iter().filter(|trial| trial.is_usable());
+    let usable: BTreeSet<_> = usable.map(ScoredTrial::slot).collect();
     let mut blocks: BTreeMap<&str, bool> = BTreeMap::new();
     for trial in known {
+        let is_replaced = !trial.is_usable() && usable.contains(&trial.slot());
         let passed = blocks.entry(&trial.block_id).or_insert(true);
-        *passed &= trial.outcome() == Outcome::Correct;
+        *passed &= is_replaced || trial.outcome() == Outcome::Correct;
     }
     for block in incomplete_blocks {
         blocks.insert(block, false);

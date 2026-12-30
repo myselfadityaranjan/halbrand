@@ -709,7 +709,10 @@ class KnownScore(TypedDict):
 
 
 class JointSuccess(TypedDict):
-    """The blocks in which every known trial was named correctly."""
+    """The blocks in which every known trial was named correctly.
+
+    A trial without usable evidence is not missed if a repeat of the same run has some.
+    """
 
     scheduled_blocks: int
     passed_blocks: int
