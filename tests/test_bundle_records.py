@@ -437,6 +437,32 @@ def test_a_killed_writer_leaves_a_study_that_works(tmp_path: Path) -> None:
     study.plan()
 
 
+# --- The documentation -------------------------------------------------------------------------
+
+
+def test_the_example_in_the_documentation_works(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    page = Path(__file__).parent.parent / "docs" / "data-contract.md"
+    text = page.read_text(encoding="utf-8")
+    text = text[text.index("## Build a study from your own records") :]
+    python, shell, output = re.findall(r"^```(?:python|sh|text)\n(.*?)^```", text, re.S | re.M)[:3]
+
+    monkeypatch.chdir(tmp_path)
+    exec(compile(python, str(page), "exec"), {})
+    program, *arguments = shell.split()
+    assert program == "halbrand"
+    capsys.readouterr()
+    assert main(arguments) == 3  # The harness does explain the difference.
+    assert capsys.readouterr().out == output
+
+    study = hb.Study("my-study.hb")
+    assert study.plan()["warnings"] == []
+    assert len(study.bundle.read_observations()) == 60 * (4 + 4 + 3 + 3)
+    assert {row["harness_version"] for row in study.bundle.read_context()} == {"1.4"}
+    assert len(study.bundle.read_outcomes()) == 240
+
+
 # --- Where to go next --------------------------------------------------------------------------
 
 
