@@ -1,6 +1,7 @@
 [package]
 name = "halbrand"
 description = "Find out whether a comparison between AI agents is about the agents or about the harness they ran in."
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,6 +1,7 @@
 [package]
 name = "halbrand-bundle"
-description = "Creates, reads, checks and updates the .hb study bundles of Halbrand."
+description = "Creates, reads, checks and updates the .hb studies of Halbrand."
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

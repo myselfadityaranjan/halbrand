@@ -1,6 +1,7 @@
 [package]
 name = "halbrand-hollin"
 description = "Trains models that name agents by their behaviour, decides when they may give a name, and scores them on sealed trials, for Halbrand."
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

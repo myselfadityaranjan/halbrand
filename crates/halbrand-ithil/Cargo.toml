@@ -1,6 +1,7 @@
 [package]
 name = "halbrand-ithil"
-description = "Deterministic two-clock temporal replay, duplicate quarantine, gap segmentation, and bounded-queue overload detection for Halbrand."
+description = "Replays the recorded events of an agent as they were known at a given moment, for Halbrand."
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

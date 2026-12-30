@@ -1,6 +1,7 @@
 [package]
 name = "halbrand-westfold"
 description = "Plans a Halbrand study: which runs are missing, which tasks go into which split, and what the design cannot show."
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

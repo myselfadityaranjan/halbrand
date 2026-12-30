@@ -1,6 +1,6 @@
 [package]
 name = "halbrand-silvertine"
-description = "Criterion performance benchmark harness (silvertine) profiling Halbrand's Rust replay, extraction, and Minimum p-Union solvers."
+description = "Benchmarks of the Rust code of Halbrand."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

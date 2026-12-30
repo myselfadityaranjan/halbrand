@@ -1,6 +1,7 @@
 [package]
 name = "halbrand-anor"
-description = "Runtime initialization, study.toml v1 parsing, typed data contracts, .hb manifests, and withdrawal lineage for Halbrand."
+description = "The settings, records and file formats that all parts of Halbrand share."
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
