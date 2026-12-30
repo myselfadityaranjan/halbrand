@@ -214,6 +214,10 @@ fn the_bootstrap_draws_whole_groups() {
     // Half of all draws from two opposite groups give 0.5, so the middle tenth does.
     let ci = grouped_bootstrap_ci(&[(0.0, 1.0), (1.0, 1.0)], 500, 0.9, 1).unwrap();
     assert_eq!((ci.lower, ci.upper), (0.5, 0.5));
+    for alpha in [f64::MIN_POSITIVE, 1.0 - f64::EPSILON] {
+        let ci = grouped_bootstrap_ci(&clusters, 500, alpha, 111).unwrap();
+        assert!(ci.lower <= ci.upper);
+    }
 }
 
 #[test]
@@ -224,11 +228,18 @@ fn calibration_compares_probabilities_with_outcomes() {
     assert_close(report.expected_calibration_error, 0.15);
     let support: Vec<usize> = report.bins.iter().map(|b| b.support).collect();
     assert_eq!(support, [1, 1, 0, 0, 2]);
+    let edges = report.bins.iter().map(|b| (b.lower_edge, b.upper_edge));
+    let expected = [(0.0, 0.2), (0.2, 0.4), (0.4, 0.6), (0.6, 0.8), (0.8, 1.0)];
+    assert_eq!(edges.collect::<Vec<_>>(), expected);
     let predicted: Vec<_> = report.bins.iter().map(|b| b.mean_predicted).collect();
     assert_eq!(predicted[..4], [Some(0.1), Some(0.2), None, None]);
     assert_close(predicted[4].unwrap(), 0.85);
     let observed: Vec<_> = report.bins.iter().map(|b| b.observed_frequency).collect();
     assert_eq!(observed, [Some(0.0), Some(0.0), None, None, Some(1.0)]);
+
+    let certain = brier_calibration(&[1.0, 0.0], &[true, false], 5).unwrap();
+    let support: Vec<usize> = certain.bins.iter().map(|b| b.support).collect();
+    assert_eq!((support, certain.brier_loss), (vec![1, 0, 0, 0, 1], 0.0));
 }
 
 #[test]

@@ -673,6 +673,14 @@ fn runs_without_a_label_or_context_are_counted() {
             ),
         ]
     );
+
+    let mut tables = crossed(30);
+    tables.labels.drain(..3);
+    let three = format!(
+        "3 known trials ({}, {}, {}) without",
+        ids[0], ids[1], ids[2]
+    );
+    assert!(self::report(&tables).warnings[0].starts_with(&three));
 }
 
 // --- The recording setup -----------------------------------------------------------------------

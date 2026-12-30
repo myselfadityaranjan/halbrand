@@ -305,7 +305,13 @@ fn separate(groups: usize, burdened: usize) -> FrontierTable {
 /// Neighbours on a ring share a key, and every key has an outsider. Completing `t` groups in a row
 /// takes `t + 1` keys, and nothing is cheaper.
 fn ring(groups: usize) -> FrontierTable {
+    ring_and_free(groups, 0)
+}
+
+/// A ring, and groups that cost nothing.
+fn ring_and_free(groups: usize, free: usize) -> FrontierTable {
     let key = |i: usize| format!("k{:03}", i % groups);
+    let free = (0..free).map(|i| (format!("free{i:03}"), vec![row(format!("f{i:03}"), "A")]));
     FrontierTable::new(
         (0..groups)
             .map(|i| {
@@ -314,6 +320,7 @@ fn ring(groups: usize) -> FrontierTable {
                     vec![row(key(i), "A"), row(key(i + 1), "A")],
                 )
             })
+            .chain(free)
             .collect(),
         BTreeSet::new(),
         (0..groups)
@@ -359,9 +366,10 @@ fn a_table_is_enumerated_only_if_the_work_limit_allows_all_of_it() {
         }
         let config = SolverConfig::default();
         let table = table(rows, &[]);
-        compute_frontier(&table, &config, steps(work))
-            .unwrap()
-            .method
+        let report = compute_frontier(&table, &config, steps(work)).unwrap();
+        let enumerated = report.method != ExactBranchAndBound;
+        assert!(!enumerated || report.status == FrontierStatus::Exact);
+        report.method
     };
     // There are 2^3 sets of groups. Each takes 3 + 3 steps for every 64 keys that there are.
     assert_eq!(method(3, 70, 96), GroupUnions);
@@ -588,7 +596,8 @@ fn a_table_too_wide_to_enumerate_is_left_open_if_nothing_else_is_allowed() {
     assert_eq!(report.status, FrontierStatus::Unresolved);
     assert_eq!(report.method, FrontierMethod::EnumerationLimit);
     assert_eq!(report.reason, Some(StopReason::EnumerationLimit));
-    assert_eq!(report.curve[0].minimum, Some(0));
+    let nothing = &report.curve[0];
+    assert_eq!((nothing.minimum, nothing.known_errors), (Some(0), Some(0)));
     assert!(report.curve[1..]
         .iter()
         .all(|p| p.range() == Some((0, None))));
@@ -729,6 +738,11 @@ fn the_first_target_is_solved_before_the_rest() {
     let report = compute_frontier(&ring(150), &start_with(70, None), limits).unwrap();
     assert_eq!(report.status, FrontierStatus::Unresolved);
     assert_eq!(report.curve[70].minimum, Some(71));
+
+    // With 40 groups that cost nothing, 110 are as hard as 70 are without them.
+    let table = ring_and_free(150, 40);
+    let report = compute_frontier(&table, &start_with(110, None), limits).unwrap();
+    assert_eq!(report.curve[110].minimum, Some(71));
 }
 
 #[test]

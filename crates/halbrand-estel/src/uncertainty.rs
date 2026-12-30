@@ -239,12 +239,10 @@ pub fn grouped_bootstrap_ci(
         return invalid("the values of the groups are too large to add up or divide");
     }
     estimates.sort_by(f64::total_cmp);
+    // Alpha lies between 0 and 1, so both places are within the list.
     let count = estimates.len() as f64;
-    let last = estimates.len() - 1;
-    let lower = ((alpha / 2.0 * count).floor() as usize).min(last);
-    let upper = (((1.0 - alpha / 2.0) * count).ceil() as usize)
-        .saturating_sub(1)
-        .min(last);
+    let lower = (alpha / 2.0 * count).floor() as usize;
+    let upper = (((1.0 - alpha / 2.0) * count).ceil() as usize).saturating_sub(1);
 
     Ok(BootstrapCi {
         mean,
