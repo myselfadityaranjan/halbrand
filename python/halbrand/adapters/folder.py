@@ -199,7 +199,7 @@ def _read_harbor_jobs(files: dict[str, Path], found: _Found) -> None:
                 continue
             ran = result["agent_info"]
             model = (ran.get("model_info") or {}).get("name") or "unknown"
-            key = (ran["name"], model.rsplit("/", 1)[-1], result["task_name"])
+            key = (ran["name"], model, result["task_name"])
         except (KeyError, TypeError, ValueError):
             found.not_traces.append(name)  # Nothing says which run this was.
             continue
