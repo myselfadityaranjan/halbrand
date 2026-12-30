@@ -813,7 +813,8 @@ fn label_warnings(labels: &[Label]) -> Vec<Warning> {
 fn tasks_seen() -> Warning {
     let text = "`check` ran before the tasks were split, so its answers already used the test \
                 tasks; for a test nobody has looked at, plan first and check afterwards";
-    warn(WarningCode::TestTasksSeen, text.to_owned())
+    let limits = &[Step::Fit, Step::Evaluation];
+    problem(WarningCode::TestTasksSeen, text.to_owned(), limits)
 }
 
 fn retention_warning(retention: &Retention) -> Option<Warning> {
