@@ -108,7 +108,7 @@ fn read_actions<'a>(data: &Value, mut recorder: Recorder<'a>) -> Result<Recorder
     }
     for reply in &replies {
         if !is_newer && reply.commands.len() > 1 {
-            recorder.request();
+            reply.commands.iter().for_each(|_| recorder.request());
             continue;
         }
         for command in &reply.commands {
@@ -123,11 +123,14 @@ fn read_actions<'a>(data: &Value, mut recorder: Recorder<'a>) -> Result<Recorder
 
 fn commands_in_text(messages: &[Value], pattern: &Regex) -> Result<Vec<Reply>, TraceError> {
     let replies = messages.iter().filter(|message| is_reply(message));
+    // With an unusual pattern, each search can go through all of the text. Two commands are enough
+    // to know that the harness refused the reply.
+    let is_usual = pattern.as_str() == COMMAND;
+    let most = if is_usual { usize::MAX } else { 2 };
     replies
         .map(|message| {
             let text = message_text(message)?;
-            // Two are enough to know that the harness refused the reply.
-            let found = pattern.captures_iter(&text).take(2);
+            let found = pattern.captures_iter(&text).take(most);
             let found = found.filter_map(|found| {
                 let command = found.get(1).or_else(|| found.get(0))?;
                 Some(command.as_str().to_owned())

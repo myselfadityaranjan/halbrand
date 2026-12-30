@@ -241,7 +241,7 @@ The end of a run has these:
 - Lines of different runs can be mixed. One file can hold one run or all of them, and several files can form one study.
 - These files name their runs themselves, so `--layout` does not matter for them. They can lie next to traces in other formats.
 - A field with another name is an error, so that a typing mistake cannot go unnoticed. Errors name the line.
-- A file that does not fit the layout is taken for this format if a line has at least two of `harness`, `agent` and `task`, and also an `action`, a `tool` or a `status`. Other files are ignored, and the command names some of them.
+- A file that does not fit the layout is taken for this format if its first line has `harness`, `agent` and `task`, or two of them and an `action`, a `tool` or a `status`. Other files are ignored, and the command names some of them.
 
 #### In Python
 

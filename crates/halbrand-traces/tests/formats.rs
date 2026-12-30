@@ -84,12 +84,12 @@ fn harbor_log(harness: &str, calls: &[(&str, Value)]) -> Value {
 fn mini_swe_agent_1() {
     let trace = only(fixture!("mini_swe_agent_v1.json"));
     let actions = trace.actions.unwrap();
-    // A reply with two commands is refused as a whole, and a marker counts only at the end.
+    // A reply with two commands is refused, and a marker counts only at the end.
     assert_eq!(
         steps(&actions),
         [(1, "read"), (2, "read"), (3, "edit"), (4, "test")]
     );
-    assert_eq!(actions.requests, 6);
+    assert_eq!(actions.requests, 7);
     assert_eq!(
         trace.origin,
         Origin {
@@ -223,8 +223,16 @@ fn a_reply_that_quotes_many_commands_is_read_quickly() {
         .map(|text| json!({"role": "assistant", "content": text}));
     let actions = actions_in(&unfinished(&replies, ".*[^A-Z]|[A-Z]")).unwrap();
     assert_eq!(steps(&actions), [(1, "read")]);
-    // The harness refused the first reply as a whole.
-    assert_eq!(actions.requests, 2);
+    // Only so many commands are looked for as show that the harness refused the reply.
+    assert_eq!(actions.requests, 3);
+    // With the usual pattern, all of them are counted.
+    let replies = [
+        "```bash\nls\n```\n".repeat(20_000),
+        "```bash\nls\n```".into(),
+    ]
+    .map(|text| json!({"role": "assistant", "content": text}));
+    let actions = actions_in(&mini("LimitsExceeded", &replies)).unwrap();
+    assert_eq!(actions.requests, 20_001);
     assert!(started.elapsed().as_secs() < 5);
 }
 
@@ -345,8 +353,9 @@ fn messages_with_recorded_calls_are_not_searched_for_quoted_commands() {
         json!({"role": "assistant", "content": [part("poke", json!({}))]}),
     ];
     for messages in [listed, single, parts] {
-        let trace = only(&json!({"model": "m", "messages": messages}).to_string());
         // Many harnesses write such lists, so the file does not say which one it was.
+        let info = json!({"exit_status": "done"});
+        let trace = only(&json!({"info": info, "messages": messages}).to_string());
         assert_eq!(trace.origin, Origin::default());
         let actions = trace.actions.unwrap();
         assert_eq!(tools(&actions), ["Bash", "poke"]);

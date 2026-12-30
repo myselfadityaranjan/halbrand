@@ -452,9 +452,10 @@ fn read_paths(
     let hint = if has_results {
         ". This looks like a jobs folder of Harbor, which needs --layout harbor".to_owned()
     } else if let Some((file, _)) = named() {
-        let layout = "*/".repeat(file.matches('/').count());
-        let ending = file.rfind('.').map_or("", |at| &file[at..]);
-        format!(". {file} names its runs itself, so --layout '{layout}*{ending}' is enough for it")
+        let folders = "*/".repeat(file.matches('/').count());
+        let ending = Path::new(file).extension().unwrap_or_default();
+        let layout = format!("{folders}*.{}", ending.to_string_lossy());
+        format!(". {file} names its runs itself, so --layout '{layout}' is enough for it")
     } else {
         String::new()
     };

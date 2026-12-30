@@ -794,7 +794,7 @@ fn a_file_that_names_its_runs_needs_no_names_in_the_layout() {
     let rows = include_str!("fixtures/openhands_rows.jsonl");
     for (name, log, layout) in [
         ("output.jsonl", rows, "*.jsonl"),
-        ("logs/a.json", inspect, "*/*.json"),
+        ("logs.old/a.json", inspect, "*/*.json"),
     ] {
         let root = TempDir::new().unwrap();
         write(root.path(), "README.md", "about these runs");
@@ -806,6 +806,11 @@ fn a_file_that_names_its_runs_needs_no_names_in_the_layout() {
         let found = read_folder(root.path(), &layout, &ToolMap::default()).unwrap();
         assert_eq!(found.runs.len(), 4);
     }
+    // This one does not name its task.
+    let root = TempDir::new().unwrap();
+    write(root.path(), "a.json", trace());
+    let refused = problem(plan(&root, "{harness}/{agent}/{task}.json"));
+    assert!(refused.ends_with("the agent and the task"), "{refused}");
 }
 
 #[test]

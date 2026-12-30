@@ -194,6 +194,8 @@ fn every_mistake_names_its_line_and_its_field() {
     // The first line can be the wrong one too.
     let nameless = json!({"harness": "h", "task": "t", "action": "read"});
     assert_eq!(problem(&[nameless]), "line 1: 'agent' is missing");
+    let nameless = json!({"task": "t", "action": "read"});
+    assert_eq!(problem(&[nameless]), "line 1: 'harness' is missing");
     let empty = problem(&[line(json!({}))]);
     assert!(empty.starts_with("line 1: a step needs"), "{empty}");
 }
