@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -142,11 +143,36 @@ def test_the_core_takes_and_returns_text() -> None:
 def test_a_number_that_is_not_finite_is_named_with_its_event(bad: float) -> None:
     events = recording("t", ["read", "read"])["observations"]
     events[1]["dx"] = bad
-    trials = [{"trial_id": "t", "observations": events}]
-    message = "dx must be a finite number \\(trial 't' seq 1\\)"
-    with pytest.raises(ValueError, match=message):
+    trials = [recording("t0", []), recording("t1", ["read"])]
+    trials.append({"trial_id": "t", "observations": events})
+    place = r"^trials\[2\].observations\[1\].dx must be a finite number$"
+    with pytest.raises(hb.HalbrandError, match=place):
         hb.extract_features(trials, ["counts_v1"], [100])
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(hb.HalbrandError, match=place):
         hb.replay_and_extract_batch(trials, 100, "counts_v1")
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(hb.HalbrandError, match=r"^records\[1\].dx must be a finite number$"):
         hb.to_server_clock(events, device_offset_ms=0, received_ms=100)
+
+
+def test_no_error_repeats_text_from_an_event() -> None:
+    secret = "my password is hunter2"
+    good = event("t1", 0, "read", 100, clock_domain="device_monotonic")
+    calls: list[Callable[[dict[str, Any]], object]] = [
+        lambda e: hb.to_server_clock([e], device_offset_ms=0, received_ms=200),
+        lambda e: hb.extract_features(
+            [{"trial_id": "t1", "observations": [e]}], ["path_v1"], [200]
+        ),
+        lambda e: hb.extract_features(
+            [{"trial_id": e["trial_id"], "observations": [good]}], ["path_v1"], [200]
+        ),
+    ]
+    refused = set()
+    for name in [*good, secret]:
+        for changes in ({name: secret}, {name: float("nan")}, {name: secret, "dx": float("nan")}):
+            for call in calls:
+                try:
+                    call({**good, **changes})
+                except ValueError as error:
+                    assert "hunter2" not in str(error)
+                    refused.add(name)
+    assert refused == {*good, secret}

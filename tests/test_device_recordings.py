@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
 import halbrand as hb
@@ -38,28 +41,32 @@ def test_the_clocks_of_browsers_count_in_fractions() -> None:
     assert [(e["occurred_ms"], e["available_ms"]) for e in converted] == [(1100, 6000)]
     (first,) = hb.to_server_clock(page, device_offset_ms=0, received_ms=-0.4)
     assert first["available_ms"] == 0
-    for bad in (float("nan"), float("inf")):
-        with pytest.raises(hb.HalbrandError, match="^device_offset_ms must be a finite number$"):
-            hb.to_server_clock(page, device_offset_ms=bad, received_ms=5)
-        with pytest.raises(hb.HalbrandError, match="^received_ms must be a finite number$"):
-            hb.to_server_clock(page, device_offset_ms=5, received_ms=bad)
+
+
+@pytest.mark.parametrize("number", [Decimal("4.6"), Fraction(23, 5), np.float32(4.6), np.int64(5)])
+def test_a_clock_can_have_numbers_of_any_library(number: Any) -> None:
+    page = on_device("t1", [100])
+    (converted,) = hb.to_server_clock(page, device_offset_ms=number, received_ms=number * 100)
+    times = (converted["occurred_ms"], converted["available_ms"])
+    assert times == (105, round(float(number) * 100))
 
 
 @pytest.mark.parametrize(
-    ("bad", "problem"),
-    [
-        ("my secret", "invalid type: string, expected f64"),
-        (None, "invalid type: null, expected f64"),
-        ([1], "invalid type: sequence, expected f64"),
-        (True, "invalid type: boolean `true`, expected f64"),
-        (2**53, "must be from -9007199254740991 to 9007199254740991"),
-        (10**400, "number out of range"),
-    ],
+    "bad", ["my secret", "5", None, [1], True, 1j, 10**400, Decimal("sNaN"), Decimal("inf"), np.nan]
 )
-def test_a_clock_that_is_no_number_is_named(bad: Any, problem: str) -> None:
+def test_a_clock_that_is_no_number_is_named(bad: Any) -> None:
     page = on_device("t1", [100])
     for name in ("device_offset_ms", "received_ms"):
         clock = {"device_offset_ms": 5, "received_ms": 5, name: bad}
+        with pytest.raises(hb.HalbrandError, match=f"^{name} must be a finite number$"):
+            hb.to_server_clock(page, **clock)
+
+
+def test_a_clock_that_is_too_far_away_is_named() -> None:
+    page = on_device("t1", [100])
+    for name in ("device_offset_ms", "received_ms"):
+        clock = {"device_offset_ms": 5, "received_ms": 5, name: 2**53}
+        problem = "must be from -9007199254740991 to 9007199254740991"
         with pytest.raises(hb.HalbrandError, match=f"^clock.{name}: {problem}"):
             hb.to_server_clock(page, **clock)
 

@@ -247,6 +247,31 @@ fn a_replay_that_fails_says_why() {
 }
 
 #[test]
+fn events_must_belong_to_their_trial_and_an_odd_name_is_not_repeated() {
+    let request = request(r#"{"views": ["timing_v1"], "cutoffs_ms": [100]}"#).unwrap();
+    let extraction = Extraction::new(&request).unwrap();
+    let problem = |trial_id: &str, event: &str| {
+        let observations = vec![serde_json::from_str(event).unwrap()];
+        let trial_id = trial_id.to_owned();
+        let trial = TrialEvents {
+            trial_id,
+            observations,
+        };
+        extraction.rows(&trial).unwrap_err().to_string()
+    };
+    let event = r#"{"trial_id": "t", "stream_id": "s", "seq": 0, "event_kind": "click",
+        "occurred_ms": 1, "available_ms": 1, "clock_domain": "service_availability", "unit": "count"}"#;
+    assert_eq!(
+        problem("other", event),
+        "trial 'other' was given events of another trial; group the events by their trial_id"
+    );
+    assert_eq!(
+        problem("my secret", event),
+        "trial_id must be 1 to 64 ASCII letters, digits, '-', '_', '/' or '.'"
+    );
+}
+
+#[test]
 fn what_a_study_leaves_out_has_its_default() {
     let study = |json: &str| {
         let config: ExtractConfig = serde_json::from_str(json).unwrap();

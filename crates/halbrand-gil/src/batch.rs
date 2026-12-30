@@ -4,7 +4,7 @@ use halbrand_anor::{
     validate_identifier, AssessmentState, ExtractConfig, FeatureView, ObservationRecord,
     PhysicalUnit, SourceGranularity,
 };
-use halbrand_ithil::{replay_trial, QuarantinePolicy, ReplayConfig, ReplaySummary};
+use halbrand_ithil::{replay_trial, IthilError, QuarantinePolicy, ReplayConfig, ReplaySummary};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{GilError, GilResult};
@@ -164,6 +164,7 @@ impl Extraction {
         trial: &TrialEvents,
         extract: impl Fn(&Extractor, &ReplaySummary) -> GilResult<T>,
     ) -> GilResult<Vec<T>> {
+        validate_identifier("trial_id", &trial.trial_id, 64).map_err(IthilError::from)?;
         let own = |event: &ObservationRecord| event.trial_id == trial.trial_id;
         if !trial.observations.iter().all(own) {
             return Err(GilError::EventsOfAnotherTrial {

@@ -297,6 +297,7 @@ test("no error of the engine repeats text from an event", () => {
       () => engine.toServerClock(events, clock),
       () => engine.replayAndExtract("t1", events, 9, "timing_v1"),
       () => engine.replayAndExtract("t1", events, 9, "counts_v1"),
+      () => engine.replayAndExtract(events[0].trial_id, recorded, 9, "timing_v1"),
     ]) {
       try {
         call();
