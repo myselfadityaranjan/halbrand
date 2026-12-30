@@ -19,7 +19,7 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | --- | --- | --- |
 | Not on PyPI, npm or crates.io | Install from source, as shown in the README. | Reproduced |
 | Protocol B does not run through `Study` | Enrolled-continuity comparisons are available as functions only. | From reading |
-| `@halbrand/browser` is a prototype | It does not ship its WebAssembly file, and it labels device time as server time. | From reading |
+| `@halbrand/browser` is experimental | It has been tried by hand in one browser, and its automatic tests run in Node.js. It is not on npm. | Reproduced |
 
 ## Fixed on `main`
 
@@ -52,6 +52,7 @@ These still affect the v0.1.0 release.
 - **Related trials could cross a split unnoticed.** Splits you supply are now checked against the recorded task lineage or `group_by`, not only against their own group names.
 - **Unexpected fields were dropped without warning.** Tables now reject them, and known trials must be labelled with a listed candidate.
 - **Device time could be used as server time in a study.** Events marked `device_monotonic` are now refused until they are converted.
+- **The browser package could not be used as published.** It had no way to load its own WebAssembly, labelled device time as server time, and could record neither scrolling nor action names such as `click`.
 - **Conformance tests mostly bypassed `Study`.** All 12 faults are now injected into complete studies.
 - **`Study` could not be told about lost events.** Set `dropped_events` on a trial. It is then degraded and never named.
 - **Results on unfamiliar conditions were averaged away.** Test results are now also reported per runner, platform and other recorded condition.

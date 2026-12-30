@@ -70,10 +70,10 @@ test("west_gate WASM extraction respects two-clock cutoffs and summary_only guar
 test("BrowserSessionCollector records content-free pointer deltas and privacy boundaries", () => {
   const engine = new HalbrandBrowserEngine(wasm);
   const collector = new BrowserSessionCollector("browser-trial-01");
-  collector.recordPointerDelta(3, 0, 100, 110);
-  collector.recordPointerDelta(0, 4, 150, 160);
+  collector.recordPointerDelta(3, 0, 100);
+  collector.recordPointerDelta(0, 4, 150);
   collector.recordPrivacyBoundary();
-  collector.recordAction("read", 200, 210);
+  collector.recordAction("read", 200);
 
   const res = engine.replayAndExtract(
     "browser-trial-01",
