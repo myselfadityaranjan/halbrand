@@ -1,6 +1,6 @@
 [package]
 name = "halbrand-wasm"
-description = "WebAssembly bindings exposing Halbrand's Rust two-clock replay (ithil), behavioral extractors (gil), and compatibility checks (anor) to browser hosts."
+description = "The replay and the features of Halbrand for the browser."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -38,6 +38,8 @@ jobs:
           cargo fmt --all --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo doc --workspace --no-deps --locked
+      - name: Check that every crate could be published
+        run: cargo publish --workspace --dry-run --no-verify --locked
       - name: Check the Python code
         run: |
           python -m venv .venv

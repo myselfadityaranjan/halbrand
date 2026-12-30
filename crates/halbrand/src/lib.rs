@@ -90,3 +90,8 @@ pub mod records {
     pub use halbrand_bundle::Trust;
     pub use halbrand_westfold::{SplitRole, TrialSplitRow};
 }
+
+/// Compiles the example in the readme.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;

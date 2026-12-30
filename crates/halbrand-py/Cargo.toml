@@ -1,6 +1,6 @@
 [package]
 name = "halbrand-py"
-description = "PyO3 native Python extension exposing the Rust Halbrand core (anor, bundle, ithil, gil, westfold, estel, traces) with Rayon batch parallelism."
+description = "The Python module halbrand._core."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

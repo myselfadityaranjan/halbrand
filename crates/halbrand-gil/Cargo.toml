@@ -1,6 +1,7 @@
 [package]
 name = "halbrand-gil"
-description = "Content-free behavioral signal utilities and deterministic feature extractors (counts, order, timing, pointer, scroll, typing) for Halbrand."
+description = "Turns the recorded events of an agent into numbers that describe its behaviour, for Halbrand."
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,6 +1,7 @@
 [package]
 name = "halbrand-traces"
 description = "Reads the traces that AI agents leave behind and keeps only what they did, in which order, for Halbrand."
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
