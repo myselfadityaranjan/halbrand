@@ -7,7 +7,7 @@ use halbrand_ithil::ReplaySummary;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub const GIL_EXTRACTOR_REVISION: &str = "gil-1.0.0";
+pub const GIL_EXTRACTOR_REVISION: &str = "gil-1.1.0";
 
 pub type GilResult<T> = Result<T, GilError>;
 
@@ -83,7 +83,10 @@ impl ViewKind {
 }
 
 /// Configurable extraction options shared across Python, Rust, and Browser WASM hosts.
+///
+/// Fields left out of a JSON payload use their defaults; unknown fields are rejected.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct ExtractOptions {
     /// Approved action vocabulary for counts/order views.
     pub vocabulary: Vec<String>,
@@ -218,6 +221,19 @@ fn compute_coverage(mask: &[bool]) -> f64 {
     valid as f64 / mask.len() as f64
 }
 
+/// Exact key over what a vector model receives: every valid value, with masked columns as `_`.
+///
+/// `f64` display output round-trips, so two keys are equal only when the values are equal.
+fn input_key(values: &[f64], mask: &[bool]) -> String {
+    values
+        .iter()
+        .zip(mask)
+        // Adding 0.0 turns -0.0 into 0.0, which models cannot tell apart.
+        .map(|(v, ok)| if *ok { (v + 0.0).to_string() } else { "_".to_string() })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 fn preserve_degraded(summary: &ReplaySummary, computed: AssessmentState) -> (AssessmentState, Option<String>) {
     if summary.state == AssessmentState::Degraded {
         (AssessmentState::Degraded, summary.degraded_reason.clone())
@@ -247,16 +263,18 @@ pub fn extract_view(
 
     let desc = descriptor_for_view(view, opts);
 
-    match view {
-        ViewKind::CountsV1 => Ok(extract_counts(summary, opts, desc, false)),
-        ViewKind::CountsBitV1 => Ok(extract_counts(summary, opts, desc, true)),
-        ViewKind::OrderV1 => Ok(extract_order(summary, opts, desc, false)),
-        ViewKind::PathV1 => Ok(extract_order(summary, opts, desc, true)),
-        ViewKind::TimingV1 => Ok(extract_timing(summary, opts, desc)),
-        ViewKind::PointerV1 => Ok(extract_pointer(summary, opts, desc)),
-        ViewKind::ScrollV1 => Ok(extract_scroll(summary, opts, desc)),
-        ViewKind::TypingV1 => Ok(extract_typing(summary, opts, desc)),
-    }
+    let mut extracted = match view {
+        ViewKind::CountsV1 => extract_counts(summary, opts, desc, false),
+        ViewKind::CountsBitV1 => extract_counts(summary, opts, desc, true),
+        ViewKind::OrderV1 => extract_order(summary, opts, desc, false),
+        ViewKind::PathV1 => extract_order(summary, opts, desc, true),
+        ViewKind::TimingV1 => extract_timing(summary, opts, desc),
+        ViewKind::PointerV1 => extract_pointer(summary, opts, desc),
+        ViewKind::ScrollV1 => extract_scroll(summary, opts, desc),
+        ViewKind::TypingV1 => extract_typing(summary, opts, desc),
+    };
+    extracted.input_key = Some(input_key(&extracted.values, &extracted.validity_mask));
+    Ok(extracted)
 }
 
 fn extract_counts(
@@ -281,6 +299,15 @@ fn extract_counts(
         values.push(c as f64);
         mask.push(has_events);
         key_parts.push(format!("{tok}={c}"));
+    }
+    // The model sees the total, so the key must also count events outside the vocabulary.
+    let listed: usize = opts
+        .vocabulary
+        .iter()
+        .map(|tok| counts.get(tok.as_str()).copied().unwrap_or(0))
+        .sum();
+    if visible.len() > listed {
+        key_parts.push(format!("(unlisted)={}", visible.len() - listed));
     }
     values.push(visible.len() as f64);
     mask.push(has_events);
@@ -351,6 +378,7 @@ fn extract_counts(
             }
         }),
         exact_key,
+        input_key: None,
         available_at_ms: summary.max_available_ms,
     }
 }
@@ -363,7 +391,8 @@ fn extract_order(
 ) -> FeatureView {
     let mut transitions: BTreeMap<(&str, &str), usize> = BTreeMap::new();
     let mut eligible_pairs = 0usize;
-    let mut path_tokens: Vec<String> = Vec::new();
+    let mut path_actions = 0usize;
+    let mut segment_keys: Vec<String> = Vec::new();
 
     for stream in summary.streams.values() {
         for seg in &stream.segments {
@@ -374,8 +403,10 @@ fn extract_order(
                 .filter(|&k| !non_point_path_mode || k != "point")
                 .collect();
 
-            for tok in &filtered {
-                path_tokens.push((*tok).to_string());
+            path_actions += filtered.len();
+            // Segments stay separate so gaps and streams never look like adjacent actions.
+            if !filtered.is_empty() {
+                segment_keys.push(filtered.join(">"));
             }
             for win in filtered.windows(2) {
                 *transitions.entry((win[0], win[1])).or_insert(0) += 1;
@@ -385,7 +416,7 @@ fn extract_order(
     }
 
     let sufficient = if non_point_path_mode {
-        !summary.has_discontinuity() && path_tokens.len() >= opts.min_path_actions
+        !summary.has_discontinuity() && path_actions >= opts.min_path_actions
     } else {
         !summary.visible_events().is_empty()
     };
@@ -403,28 +434,7 @@ fn extract_order(
     values.push(eligible_pairs as f64);
     mask.push(sufficient || eligible_pairs > 0);
 
-    let exact_key = if sufficient {
-        if non_point_path_mode {
-            Some(path_tokens.join(">"))
-        } else {
-            // Segment-aware canonical sequence so gaps never masquerade as continuous adjacency.
-            let mut seg_keys = Vec::new();
-            for stream in summary.streams.values() {
-                for seg in &stream.segments {
-                    let s = seg
-                        .events
-                        .iter()
-                        .map(|e| e.event_kind.as_str())
-                        .collect::<Vec<_>>()
-                        .join(">");
-                    seg_keys.push(s);
-                }
-            }
-            Some(seg_keys.join("||"))
-        }
-    } else {
-        None
-    };
+    let exact_key = sufficient.then(|| segment_keys.join("||"));
 
     let base_state = if sufficient {
         AssessmentState::Issued
@@ -452,6 +462,7 @@ fn extract_order(
             }
         }),
         exact_key,
+        input_key: None,
         available_at_ms: summary.max_available_ms,
     }
 }
@@ -511,10 +522,11 @@ fn extract_timing(
             }
         }),
         exact_key: if enough {
-            Some(format!("med={:.3}|n={}", med, valid_pairs))
+            Some(format!("med={med}|n={valid_pairs}"))
         } else {
             None
         },
+        input_key: None,
         available_at_ms: summary.max_available_ms,
     }
 }
@@ -593,10 +605,11 @@ fn extract_pointer(
         state,
         reason: degraded.or(reason),
         exact_key: if valid_eff {
-            Some(format!("eff={:.4}|segs={}", eff, valid_segments))
+            Some(format!("eff={eff}|segs={valid_segments}"))
         } else {
             None
         },
+        input_key: None,
         available_at_ms: summary.max_available_ms,
     }
 }
@@ -668,10 +681,11 @@ fn extract_scroll(
             }
         }),
         exact_key: if enough {
-            Some(format!("rev={:.4}|pairs={}", frac, pairs))
+            Some(format!("rev={frac}|pairs={pairs}"))
         } else {
             None
         },
+        input_key: None,
         available_at_ms: summary.max_available_ms,
     }
 }
@@ -759,10 +773,11 @@ fn extract_typing(
         state,
         reason: degraded.or(reason),
         exact_key: if valid_med {
-            Some(format!("key_med={:.3}|n={}", med, valid_pairs))
+            Some(format!("key_med={med}|n={valid_pairs}"))
         } else {
             None
         },
+        input_key: None,
         available_at_ms: summary.max_available_ms,
     }
 }

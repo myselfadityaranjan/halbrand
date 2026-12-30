@@ -9,12 +9,12 @@ The suite covers 12 faults, each with a positive control. Most tests call one fu
 | 01 | Runner shortcut | Refuse unqualified fit on diagonal `A/X, B/Y`; list missing slots; permit explicit `negative_control` | `Study` |
 | 02 | Related splits | Reject clone/retry crossing partitions and name the shared `group_id` | Function |
 | 03 | Future evidence | Exclude events with `occurred_ms <= cutoff < available_ms` | Function |
-| 04 | False chronology | Reject `order_v1` on `summary_only` telemetry while permitting `counts_v1` | Function. `Study` ignores the guard |
+| 04 | False chronology | Reject `order_v1` on `summary_only` telemetry while permitting `counts_v1` | Function and `Study` |
 | 05 | Colliding inputs | Reject disjoint runner passes at zero budget; deduplicate shared outsider exposures | Function |
 | 06 | Absent candidate | Count every outsider false name; mark conflicts `impossible`; cap search as `unresolved` | Function |
 | 07 | No names issued | Report `coverage = 0`, `selective_error = None`, fail coverage gate | Function |
 | 08 | Changed device | Keep threshold frozen and report familiar vs. shifted FNMR and sparsity separately | Function |
-| 09 | Dropped attempts | Preserve timed-out zero-event planned trials in assignment register and denominators | Storage only. `Study.audit()` still drops the trial |
+| 09 | Dropped attempts | Preserve timed-out zero-event planned trials in assignment register and denominators | Storage and `Study.audit()` |
 | 10 | Model mismatch | Fail compatibility check before inference on shape-preserving column swaps | Function |
 | 11 | Runtime overload | Saturate bounded queue; preserve `dropped_count` and explicit `degraded` state | Function |
 | 12 | Withdrawal | Revoke record in `grey_havens`; taint derived artifacts; block evaluation & log retraining action | `Study`, for the first 32 training trials only |

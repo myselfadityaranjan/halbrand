@@ -26,6 +26,7 @@ import pyarrow.parquet as pq
 from halbrand._bridge import (
     apply_withdrawal,
     core_version,
+    descriptor_for_view,
     ensure_record_permitted,
     parse_study_toml,
     sha256_hex,
@@ -180,7 +181,10 @@ class RunBundle:
             "study_revision": study_revision,
             "study_sha256": sha256_hex(study_toml_text.encode("utf-8")),
             "input_snapshot_sha256": "",
-            "extractor_versions": {"halbrand_core": core_version(), "gil": "gil-1.0.0"},
+            "extractor_versions": {
+                "halbrand_core": core_version(),
+                "gil": descriptor_for_view("counts_v1")["revision"],
+            },
             "seed": cfg["seed"],
             "scope": scope,
             "owner": owner,

@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use halbrand_estel::{
-    brier_calibration, clopper_pearson_ci, compute_frontier, empirical_ceiling,
-    grouped_bootstrap_ci, profile_threshold_gap, zero_budget_intersection, zero_error_upper_bound,
-    FrontierPointStatus, FrontierStatus, SolverConfig,
+    brier_calibration, clopper_pearson_ci, compute_frontier, compute_frontier_partial,
+    empirical_ceiling, grouped_bootstrap_ci, profile_threshold_gap, zero_budget_intersection,
+    zero_error_upper_bound, FrontierPointStatus, FrontierStatus, SolverConfig,
 };
 
 fn brute_force(
@@ -257,4 +257,108 @@ fn blueprint_p17_ceiling_p22_profile_gap_and_p31_uncertainty_bounds() {
     assert_eq!(gap.comparison[0].smallest_threshold, 4);
     assert_eq!(gap.comparison[0].threshold_false_matches, 1);
     assert_eq!(gap.comparison[0].threshold_penalty, 1);
+}
+
+/// Tries every set of names that is never wrong, straight from the problem definition.
+fn brute_force_partial(
+    groups: &BTreeMap<String, Vec<(String, String)>>,
+    incomplete: &BTreeSet<String>,
+    outsiders: &BTreeMap<String, Option<String>>,
+) -> Vec<Option<usize>> {
+    let mut labels: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for (key, label) in groups.values().flatten() {
+        labels.entry(key).or_default().insert(label);
+    }
+    let safe: Vec<&str> = labels
+        .iter()
+        .filter(|(_, l)| l.len() == 1)
+        .map(|(k, _)| *k)
+        .collect();
+    let mut best = vec![None; groups.len() + 1];
+    for mask in 0..(1usize << safe.len()) {
+        let named: BTreeSet<&str> = (0..safe.len())
+            .filter(|i| mask >> i & 1 == 1)
+            .map(|i| safe[i])
+            .collect();
+        let done = groups
+            .iter()
+            .filter(|(g, rows)| {
+                !incomplete.contains(*g) && rows.iter().all(|(k, _)| named.contains(k.as_str()))
+            })
+            .count();
+        let cost = outsiders
+            .values()
+            .flatten()
+            .filter(|k| named.contains(k.as_str()))
+            .count();
+        for slot in best.iter_mut().take(done + 1) {
+            *slot = Some(slot.map_or(cost, |c: usize| c.min(cost)));
+        }
+    }
+    best
+}
+
+#[test]
+fn missing_evidence_matches_brute_force_for_both_solvers() {
+    let mut state: u64 = 111;
+    // The low bits of this generator repeat quickly, so draw from the high ones.
+    let mut pick = |n: u64| {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((state >> 33) % n) as usize
+    };
+    for _ in 0..400 {
+        let n_groups = pick(6) + 1;
+        let mut groups = BTreeMap::new();
+        let mut incomplete = BTreeSet::new();
+        for g in 0..n_groups {
+            let name = format!("g{g}");
+            let rows: Vec<(String, String)> = (0..pick(4))
+                .map(|_| {
+                    let key = pick(7);
+                    // Most keys keep one label; some rows disagree and create conflicts.
+                    let label = (key + usize::from(pick(10) == 0)) % 2;
+                    (format!("k{key}"), format!("a{label}"))
+                })
+                .collect();
+            if rows.is_empty() || pick(4) == 0 {
+                incomplete.insert(name.clone());
+            }
+            groups.insert(name, rows);
+        }
+        let outsiders: BTreeMap<String, Option<String>> = (0..pick(6) + 1)
+            .map(|o| {
+                let key = (pick(5) > 0).then(|| format!("k{}", pick(9)));
+                (format!("o{o}"), key)
+            })
+            .collect();
+
+        let expected = brute_force_partial(&groups, &incomplete, &outsiders);
+        for enum_width_limit in [16, 0] {
+            let cfg = SolverConfig {
+                enum_width_limit,
+                ..SolverConfig::default()
+            };
+            let report = compute_frontier_partial(&groups, &incomplete, &outsiders, cfg).unwrap();
+            let got: Vec<Option<usize>> = report.curve.iter().map(|p| p.minimum).collect();
+            assert_eq!(got, expected, "{groups:?} {incomplete:?} {outsiders:?}");
+            assert_eq!(report.negative_rows, outsiders.len());
+            assert_eq!(report.groups, groups.len());
+        }
+    }
+}
+
+#[test]
+fn empty_group_must_be_marked_incomplete() {
+    let groups = BTreeMap::from([("g".to_string(), Vec::new())]);
+    let outsiders = BTreeMap::from([("o".to_string(), Some("k".to_string()))]);
+    let cfg = SolverConfig::default();
+    assert!(compute_frontier_partial(&groups, &BTreeSet::new(), &outsiders, cfg).is_err());
+
+    let unknown = BTreeSet::from(["other".to_string()]);
+    assert!(compute_frontier_partial(&groups, &unknown, &outsiders, cfg).is_err());
+
+    let marked = BTreeSet::from(["g".to_string()]);
+    let report = compute_frontier_partial(&groups, &marked, &outsiders, cfg).unwrap();
+    assert_eq!(report.incomplete_groups, vec!["g".to_string()]);
+    assert_eq!(report.curve[1].minimum, None);
 }

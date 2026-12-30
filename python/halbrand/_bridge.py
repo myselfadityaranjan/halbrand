@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from halbrand import _core
@@ -114,13 +115,19 @@ def verify_disjoint_splits(rows: list[dict[str, Any]]) -> bool:
 
 def compute_frontier(
     groups: dict[str, list[tuple[str, str]]],
-    outsiders: dict[str, str],
+    outsiders: Mapping[str, str | None],
     *,
+    incomplete_groups: Iterable[str] = (),
     enum_width_limit: int = 16,
     allow_branch_and_bound: bool = True,
     bnb_width_limit: int = 64,
     bnb_node_budget: int = 500_000,
 ) -> dict[str, Any]:
+    """Fewest outsiders that must be named to complete each number of groups.
+
+    `incomplete_groups` count toward the total but can never be completed. An outsider whose key
+    is None can never be named.
+    """
     raw = _core.compute_frontier_json(
         json.dumps(groups),
         json.dumps(outsiders),
@@ -128,6 +135,7 @@ def compute_frontier(
         bool(allow_branch_and_bound),
         int(bnb_width_limit),
         int(bnb_node_budget),
+        list(incomplete_groups),
     )
     return json.loads(raw)
 
@@ -135,8 +143,12 @@ def compute_frontier(
 def zero_budget_intersection(
     groups: dict[str, list[tuple[str, str]]],
     outsiders: dict[str, str],
+    *,
+    incomplete_groups: Iterable[str] = (),
 ) -> dict[str, Any]:
-    raw = _core.zero_budget_intersection_json(json.dumps(groups), json.dumps(outsiders))
+    raw = _core.zero_budget_intersection_json(
+        json.dumps(groups), json.dumps(outsiders), list(incomplete_groups)
+    )
     return json.loads(raw)
 
 

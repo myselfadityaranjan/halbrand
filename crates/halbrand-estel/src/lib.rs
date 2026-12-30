@@ -7,7 +7,8 @@ pub mod uncertainty;
 
 pub use ceiling::{empirical_ceiling, CeilingReport};
 pub use frontier::{
-    compute_frontier, profile_threshold_gap, zero_budget_intersection, EstelError, EstelResult,
+    compute_frontier, compute_frontier_partial, profile_threshold_gap, zero_budget_intersection,
+    zero_budget_intersection_partial, EstelError, EstelResult,
     FrontierPoint, FrontierPointStatus, FrontierReport, FrontierStatus, ProfileGapReport,
     ProfileGapRow, SolverConfig, ZeroBudgetReport,
 };

@@ -178,3 +178,36 @@ fn pointer_scroll_timing_and_typing_extractors_enforce_guards() {
     assert_eq!(v_human.state, AssessmentState::Issued);
     assert!((v_human.values[0] - 100.0).abs() < 1e-9); // median of [80, 120] = 100
 }
+
+#[test]
+fn keys_separate_everything_the_model_can_see() {
+    let opts = ExtractOptions::default();
+    let view = |obs: &[ObservationRecord], kind| {
+        let replay = replay_trial("t-1", obs, &ReplayConfig::at_cutoff(1000)).unwrap();
+        extract_view(&replay, kind, &opts).unwrap()
+    };
+
+    // Events outside the vocabulary change the total, so they must change the key.
+    let one = view(&[action(0, "read", 10), action(1, "click", 20)], ViewKind::CountsV1);
+    let two = view(
+        &[action(0, "read", 10), action(1, "click", 20), action(2, "click", 30)],
+        ViewKind::CountsV1,
+    );
+    assert_ne!(one.exact_key, two.exact_key);
+    assert!(one.exact_key.unwrap().ends_with(",(unlisted)=1"));
+
+    // Two streams are not one path: only the second trial has an adjacent pair.
+    let mut other_stream = action(0, "open", 20);
+    other_stream.stream_id = "s1".into();
+    let split = view(&[action(0, "read", 10), other_stream], ViewKind::PathV1);
+    let joined = view(&[action(0, "read", 10), action(1, "open", 20)], ViewKind::PathV1);
+    assert_eq!(split.exact_key.as_deref(), Some("read||open"));
+    assert_eq!(joined.exact_key.as_deref(), Some("read>open"));
+
+    // The sequence is finer than the vector: one action gives no transitions to count.
+    let read = view(&[action(0, "read", 10)], ViewKind::OrderV1);
+    let open = view(&[action(0, "open", 10)], ViewKind::OrderV1);
+    assert_ne!(read.exact_key, open.exact_key);
+    assert_eq!(read.input_key, open.input_key);
+    assert!(read.input_key.unwrap().starts_with("_,_,"));
+}
