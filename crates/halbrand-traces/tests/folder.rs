@@ -7,7 +7,7 @@ use std::path::Path;
 use halbrand_anor::parse_study_toml;
 use halbrand_traces::{
     describe, plan_study, read_folder, read_folder_until, Action, Failure, Found, Import,
-    ImportError, Known, Layout, ToolMap, CUTOFFS,
+    ImportError, Known, Layout, Report, ToolMap, CUTOFFS,
 };
 use proptest::prelude::*;
 use serde_json::json;
@@ -1320,6 +1320,56 @@ fn warnings_can_be_about_some_of_the_agents() {
         if !chosen.is_empty() {
             assert_eq!(warnings, found(chosen).warnings, "{chosen:?}");
         }
+    }
+}
+
+/// Studies imported by an earlier version do not hold everything that the warnings are made of.
+#[test]
+fn the_warnings_of_an_earlier_version_are_repeated_as_they_are() {
+    let root = TempDir::new().unwrap();
+    for (agent, version, command) in [
+        ("a", Some("1"), "ls"),
+        ("b", Some("2"), "frob"),
+        ("c", None, "ls"),
+    ] {
+        // An empty status does not say how the run ended.
+        let status = if version.is_some() { "" } else { "Submitted" };
+        let trace = trace_of(&[command]).replace("LimitsExceeded", status);
+        let trace = trace.replacen('{', &format!("{{\"run\": \"{agent}\", "), 1);
+        let version = version.map_or(String::new(), |v| format!(r#""mini_version": "{v}", "#));
+        let trace = trace.replacen(r#""exit_status""#, &format!(r#"{version}"exit_status""#), 1);
+        write(root.path(), &format!("h/{agent}/t1.json"), trace);
+    }
+    let now = plan_default(&root).report;
+    let starts = |warnings: &[String]| -> Vec<String> {
+        let start = |w: &String| w.chars().take(52).collect();
+        warnings.iter().map(start).collect()
+    };
+    let expected = [
+        "h did not run in the same version for every run: 1 (",
+        "Some traces do not say how their run ended, so all o",
+        "100.0% of the steps of b in h count as 'other', so l",
+        "100.0% of the shell commands of b in h start a progr",
+    ];
+    assert_eq!(starts(&now.warnings), expected);
+    assert!(now.warnings[0].contains(": 1 (a); 2 (b); not recorded (c)."));
+    assert_eq!(
+        starts(&now.warnings_about(|cell| cell.agent == "a")),
+        expected[1..2]
+    );
+
+    for field in ["unknown_versions", "unknown_ends"] {
+        let mut earlier = serde_json::to_value(&now).unwrap();
+        for cell in earlier["runs"].as_array_mut().unwrap() {
+            cell.as_object_mut().unwrap().remove(field).unwrap();
+        }
+        let earlier: Report = serde_json::from_value(earlier).unwrap();
+        assert_eq!(earlier.warnings_about(|_| true), now.warnings, "{field}");
+        assert_eq!(
+            earlier.warnings_about(|cell| cell.agent == "a"),
+            now.warnings,
+            "{field}"
+        );
     }
 }
 
