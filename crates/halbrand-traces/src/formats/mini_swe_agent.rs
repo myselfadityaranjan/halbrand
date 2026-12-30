@@ -4,19 +4,31 @@
 use regex::{Regex, RegexBuilder};
 use serde_json::{json, Value};
 
-use super::calls::calls_in;
+use super::calls::{calls_in, function, Call};
 use super::outage::refuse_outage;
 use crate::fields::{list, message_text, number_at, optional, optional_list, text, text_at};
+use crate::json::parse_json;
 use crate::recorder::Recorder;
 use crate::time::millis;
 use crate::trace::{status_name, Context, Origin, Outcome, Trace, TraceError};
 
 const HARNESS: &str = "mini-swe-agent";
+const TOOL: &str = "bash";
 /// How version 1 finds a command, unless its configuration says something else.
 const COMMAND: &str = r"```bash\s*\n(.*?)\n```";
 /// The memory that a recorded pattern can take, in bytes. The time for a search grows with it. One
 /// `\w` needs 50,000.
 const LARGEST_PATTERN: usize = 1 << 17;
+/// Where a file keeps the pattern that found its commands.
+const ACTION_REGEX: &str = "/info/config/agent/action_regex";
+/// How other harnesses write a call into the text of a reply.
+const WRITTEN_CALLS: [&str; 5] = [
+    "<function=",
+    "<function_call",
+    "<invoke",
+    "<tool_call",
+    "<tool_use",
+];
 /// A command that prints one of these hands in the result.
 const SUBMIT: [&str; 3] = [
     "COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT",
@@ -86,10 +98,18 @@ fn read_actions<'a>(data: &Value, mut recorder: Recorder<'a>) -> Result<Recorder
         _ => messages.iter().any(lists_commands),
     };
     let status = text_at(data, "/info/exit_status");
-    let mut replies = if is_newer {
+    let mut replies = if !is_newer {
+        let pattern = pattern(data)?;
+        let replies = commands_in_text(messages, &pattern)?;
+        let says_harness = ["/trajectory_format", ACTION_REGEX];
+        if says_harness.iter().all(|at| text_at(data, at).is_none()) {
+            refuse_other_harness(messages, &replies, &pattern)?;
+        }
+        replies
+    } else if messages.iter().any(|m| m.get("extra").is_some()) {
         listed_commands(messages)?
     } else {
-        commands_in_text(messages, &pattern(data)?)?
+        called_commands(messages)?
     };
     if replies.is_empty() {
         return Err(TraceError::NoReplies {
@@ -115,7 +135,7 @@ fn read_actions<'a>(data: &Value, mut recorder: Recorder<'a>) -> Result<Recorder
             continue;
         }
         for command in &reply.commands {
-            recorder.call("bash", &json!({"command": command}), reply.at);
+            recorder.call(TOOL, &json!({"command": command}), reply.at);
         }
     }
     if recorder.is_empty() {
@@ -146,6 +166,34 @@ fn commands_in_text(messages: &[Value], pattern: &Regex) -> Result<Vec<Reply>, T
         .collect()
 }
 
+/// Refuses a file that says how its run ended, as those of early versions do, but whose replies are
+/// not made of commands. The commands in them are then quotes, which nobody ran.
+fn refuse_other_harness(
+    messages: &[Value],
+    replies: &[Reply],
+    pattern: &Regex,
+) -> Result<(), TraceError> {
+    for message in messages.iter().filter(|message| is_reply(message)) {
+        let text = message_text(message)?;
+        let around = pattern.replace_all(&text, "");
+        if let Some(call) = WRITTEN_CALLS.iter().find(|call| around.contains(**call)) {
+            return Err(TraceError::UnknownCall {
+                name: format!("{call}...>"),
+            });
+        }
+    }
+    let with_command = replies.iter().filter(|reply| !reply.commands.is_empty());
+    let with_command = with_command.count();
+    if with_command > 0 && 2 * with_command < replies.len() {
+        return Err(TraceError::Structure {
+            problem: "it looks like a trace of mini-swe-agent 1, but most of its replies hold no \
+                      command, so another harness may have written it"
+                .to_owned(),
+        });
+    }
+    Ok(())
+}
+
 fn listed_commands(messages: &[Value]) -> Result<Vec<Reply>, TraceError> {
     let mut replies = Vec::new();
     for message in messages {
@@ -167,6 +215,43 @@ fn listed_commands(messages: &[Value]) -> Result<Vec<Reply>, TraceError> {
     Ok(replies)
 }
 
+/// The commands of a file that lost what the harness noted about each message. The calls of the
+/// model are still there, and the harness refuses all calls of a reply if it cannot run one.
+fn called_commands(messages: &[Value]) -> Result<Vec<Reply>, TraceError> {
+    let replies = messages.iter().filter(|message| is_reply(message));
+    let calls = replies.map(|message| {
+        let mut calls = calls_in(message)?;
+        for item in optional_list(message, "output")? {
+            if item.get("type").and_then(Value::as_str) == Some("function_call") {
+                calls.push(function(item, None)?);
+            }
+        }
+        Ok(calls)
+    });
+    let calls = calls.collect::<Result<Vec<_>, TraceError>>()?;
+    if !calls.is_empty() && calls.iter().all(Vec::is_empty) {
+        return Err(TraceError::Structure {
+            problem: "none of its messages says which commands ran".to_owned(),
+        });
+    }
+    let replies = calls.iter().map(|calls| Reply {
+        commands: calls
+            .iter()
+            .map(command_of)
+            .collect::<Option<_>>()
+            .unwrap_or_default(),
+        at: None,
+    });
+    Ok(replies.collect())
+}
+
+fn command_of(call: &Call) -> Option<String> {
+    let parsed = call.arguments.as_str().and_then(parse_json);
+    let arguments = parsed.as_ref().unwrap_or(call.arguments);
+    let command = arguments.get("command")?.as_str()?;
+    (call.tool == TOOL).then(|| command.to_owned())
+}
+
 fn is_reply(message: &Value) -> bool {
     let is = |name: &str, value: &str| message.get(name).and_then(Value::as_str) == Some(value);
     is("role", "assistant") || is("object", "response")
@@ -177,7 +262,7 @@ fn time_of(message: &Value) -> Option<i64> {
 }
 
 fn pattern(data: &Value) -> Result<Regex, TraceError> {
-    let recorded = text_at(data, "/info/config/agent/action_regex");
+    let recorded = text_at(data, ACTION_REGEX);
     RegexBuilder::new(recorded.as_deref().unwrap_or(COMMAND))
         .dot_matches_new_line(true)
         .size_limit(LARGEST_PATTERN)
