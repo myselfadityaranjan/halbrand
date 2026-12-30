@@ -3,7 +3,7 @@
 use halbrand_check::{check, Effort, Trials};
 use pyo3::prelude::*;
 
-use crate::to_py_err;
+use crate::errors::{detached, to_py_err};
 
 pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(check_trials_json, m)?)
@@ -12,7 +12,7 @@ pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
 /// Returns the report as JSON and as text.
 #[pyfunction]
 fn check_trials_json(py: Python<'_>, trials_json: &str) -> PyResult<(String, String)> {
-    py.detach(|| {
+    detached(py, || {
         let trials: Trials = serde_json::from_str(trials_json).map_err(to_py_err)?;
         let study = trials.measure().map_err(to_py_err)?;
         let report = check(study, Effort::default()).map_err(to_py_err)?;

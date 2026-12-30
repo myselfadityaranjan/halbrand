@@ -10,11 +10,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from halbrand._audit import audit_text
-from halbrand._design import plan_as_text
-from halbrand.adapters.folder import LAYOUT, import_with_text, list_tools
-from halbrand.hollin.models import ESTIMATORS, evaluation_text, fit_text
-from halbrand.study import Study, compare_with_text
+from halbrand.adapters.folder import LAYOUT, import_traces, list_tools
+from halbrand.hollin.models import ESTIMATORS
+from halbrand.study import Study, compare_runs, report_text
 
 
 def _emit(payload: dict[str, Any], *, as_json: bool, title: str) -> None:
@@ -149,18 +147,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             if ns.list_tools:
                 print(list_tools(ns.folder, layout=ns.layout, tools=ns.tools))
                 return 0
-            report, text = import_with_text(
-                ns.folder, ns.out, ns.layout, ns.outsider, tools=ns.tools
+            report = import_traces(
+                ns.folder, ns.out, layout=ns.layout, outsiders=ns.outsider, tools=ns.tools
             )
             if ns.json:
                 print(json.dumps(report, indent=2, sort_keys=True))
             else:
-                print(f"Imported {report['tasks']} tasks into {ns.out}\n{text}")
+                print(f"Imported {report['tasks']} tasks into {ns.out}")
+                print(report_text("import", report))
                 print(f"\nNext: halbrand check {shlex.quote(str(ns.out))}")
             return 0
 
         if ns.command == "check":
-            report, text = Study(ns.bundle)._check()
+            report = Study(ns.bundle).check()
+            text = report_text("check", report)
             print(json.dumps(report, indent=2, sort_keys=True) if ns.json else text)
             return {"no": 0, "yes": 3, "cannot_tell": 4}[report["answer"]]
 
@@ -182,7 +182,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 complete = True
             else:
                 report = Study(ns.target).plan()
-                text = plan_as_text(report)
+                text = report_text("plan", report)
                 complete = report["complete"]
             print(json.dumps(report, indent=2, sort_keys=True) if ns.json else text)
             return 0 if complete else 3
@@ -195,7 +195,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if ns.json:
                 print(json.dumps(report, indent=2, sort_keys=True))
             else:
-                print(audit_text(report))
+                print(report_text("audit", report))
                 print(f"\nFull report: {ns.bundle / 'report' / 'audit.json'}")
             return 0
 
@@ -209,18 +209,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             if ns.json:
                 print(json.dumps(report, indent=2, sort_keys=True))
             else:
-                print(f"{fit_text(report)}\n\nNext: halbrand test {shlex.quote(str(ns.bundle))}")
+                print(report_text("fit", report))
+                print(f"\nNext: halbrand test {shlex.quote(str(ns.bundle))}")
             return 0
 
         if ns.command == "test":
             study = Study(ns.bundle)
             report = study.evaluate(model_name=ns.model)
-            text = evaluation_text(report)
+            text = report_text("test", report)
             print(json.dumps(report, indent=2, sort_keys=True) if ns.json else text)
             return 0
 
         if ns.command == "compare":
-            report, text = compare_with_text(ns.run_a, ns.run_b)
+            report = compare_runs(ns.run_a, ns.run_b)
+            text = report_text("compare", report)
             print(json.dumps(report, indent=2, sort_keys=True) if ns.json else text)
             return 0
 
@@ -236,7 +238,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             study = Study.synthetic(ns.out, preset=ns.preset, seed=ns.seed)
             study.plan()
             if ns.preset == "harness":
-                report, text = study._check()
+                report = study.check()
+                text = report_text("check", report)
                 print(json.dumps(report, indent=2, sort_keys=True) if ns.json else text)
                 return 0
             study.audit()

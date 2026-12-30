@@ -11,8 +11,9 @@ use halbrand_bundle::{to_table, Record};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 
-use crate::bundle::{raise as raise_bundle, rows};
-use crate::{to_py_err, whole};
+use crate::bundle::rows;
+use crate::errors::{self, detached, to_py_err};
+use crate::whole;
 
 pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(write_demo, m)?)?;
@@ -41,7 +42,7 @@ impl<'py> FromPyObject<'_, 'py> for Seed {
 
 fn raise(error: DemoError) -> PyErr {
     match error {
-        DemoError::Bundle(error) => raise_bundle(error),
+        DemoError::Bundle(error) => errors::raise(error),
         DemoError::Io { error: ref io, .. } => io::Error::new(io.kind(), error.to_string()).into(),
         other => to_py_err(other),
     }
@@ -50,7 +51,7 @@ fn raise(error: DemoError) -> PyErr {
 /// The file and the tables of a study, as Python writes them into a bundle.
 fn tables<'py>(py: Python<'py>, study: &MadeUpStudy) -> PyResult<Bound<'py, PyDict>> {
     fn table<'py, R: Record>(py: Python<'py>, records: &[R]) -> PyResult<Bound<'py, PyList>> {
-        rows(py, &to_table(records).map_err(raise_bundle)?)
+        rows(py, &to_table(records).map_err(errors::raise)?)
     }
     if study.assignments.is_empty() {
         let problem = "a made-up study needs at least one task and one runner";
@@ -74,14 +75,16 @@ fn tables<'py>(py: Python<'py>, study: &MadeUpStudy) -> PyResult<Bound<'py, PyDi
 #[pyfunction]
 #[pyo3(signature = (folder, preset, seed))]
 fn write_demo(py: Python<'_>, folder: PathBuf, preset: &str, seed: Option<Seed>) -> PyResult<()> {
-    let written = py.detach(|| demo::write(preset.parse::<Preset>()?, seed.map(|s| s.0), folder));
-    written.map(drop).map_err(raise)
+    detached(py, || {
+        let preset: Preset = preset.parse().map_err(raise)?;
+        demo::write(preset, seed.map(|s| s.0), folder).map_err(raise)
+    })
+    .map(drop)
 }
 
 #[pyfunction]
 fn write_demo_traces(py: Python<'_>, folder: PathBuf, seed: Seed) -> PyResult<usize> {
-    py.detach(|| demo::write_traces(seed.0, &folder))
-        .map_err(raise)
+    detached(py, || demo::write_traces(seed.0, &folder).map_err(raise))
 }
 
 #[pyfunction]

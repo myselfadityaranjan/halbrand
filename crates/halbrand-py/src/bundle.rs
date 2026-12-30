@@ -1,7 +1,6 @@
 //! Studies in their `.hb` folders.
 
 use std::collections::BTreeSet;
-use std::io;
 use std::path::PathBuf;
 
 use halbrand_anor::{
@@ -12,37 +11,26 @@ use halbrand_bundle::{
     Value,
 };
 use halbrand_westfold::TrialSplitRow;
-use pyo3::exceptions::{PyFileNotFoundError, PyOSError, PyTypeError};
+use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyMapping, PyString, PyTuple};
 use pyo3::IntoPyObjectExt;
 
-use crate::to_py_err;
+use crate::errors::{detached, raise, to_py_err};
 
 pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyBundle>()?;
     m.add_class::<PyAcceptedStudy>()
 }
 
-pub(crate) fn raise(error: BundleError) -> PyErr {
-    match error {
-        BundleError::NotAStudy(_) => PyFileNotFoundError::new_err(error.to_string()),
-        // Python has a class of its own for each common problem with a file.
-        BundleError::Io { error: ref io, .. } => {
-            io::Error::new(io.kind(), error.to_string()).into()
-        }
-        BundleError::OldFileLeft { .. } => PyOSError::new_err(error.to_string()),
-        other => to_py_err(other),
-    }
-}
-
-/// Works on files while other Python threads go on.
-fn detached<T: Send>(
+/// Works on the files of a study while other Python threads go on. A signal can end the wait for
+/// another program that is changing the study.
+fn on_files<T: Send>(
     py: Python<'_>,
     work: impl Fn() -> halbrand_bundle::Result<T> + Sync,
 ) -> PyResult<T> {
     loop {
-        match py.detach(&work) {
+        match detached(py, || Ok(work()))? {
             // Python decides whether the signal ends the program, as Ctrl-C does.
             Err(BundleError::Interrupted) => py.check_signals()?,
             done => return done.map_err(raise),
@@ -64,7 +52,7 @@ impl PyBundle {
         py: Python<'_>,
         work: impl Fn(&Bundle) -> halbrand_bundle::Result<T> + Sync,
     ) -> PyResult<T> {
-        detached(py, || work(&self.0))
+        on_files(py, || work(&self.0))
     }
 
     /// Stores an iterable of dicts, and returns how many there were.
@@ -96,8 +84,8 @@ impl PyBundle {
     }
 
     #[staticmethod]
-    fn check_is_free(path: PathBuf) -> PyResult<()> {
-        Bundle::check_is_free(&path).map_err(raise)
+    fn check_is_free(py: Python<'_>, path: PathBuf) -> PyResult<()> {
+        detached(py, || Bundle::check_is_free(&path).map_err(raise))
     }
 
     #[staticmethod]
@@ -114,7 +102,7 @@ impl PyBundle {
             owner,
             scope,
         };
-        detached(py, || Bundle::create(&root, study_toml, new)).map(Self)
+        on_files(py, || Bundle::create(&root, study_toml, new)).map(Self)
     }
 
     fn manifest_json(&self, py: Python<'_>) -> PyResult<String> {

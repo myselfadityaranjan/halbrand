@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import json
+import re
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -306,21 +306,13 @@ def test_retention_period_is_checked(tmp_path: Path) -> None:
 def test_every_setting_is_read_somewhere() -> None:
     """A new study.toml field must be used, not only parsed."""
     cfg = hb.parse_study_toml(study_toml())
-    # The [audit] settings go to Rust as they are.
-    bindings = Path(__file__).parents[1] / "crates/halbrand-py/src/solver.rs"
-    unread = {f for f in cfg.pop("audit") if f": settings.{f}" not in bindings.read_text()}
-    assert unread <= {"solver_time_limit_s"}, json.dumps(sorted(unread))
     fields = set(cfg) | {k for table in cfg.values() if isinstance(table, dict) for k in table}
-    package = Path(hb.__file__).parent
-    source = "\n".join(
-        p.read_text() for p in package.rglob("*.py") if p.name not in ("cohorts.py",)
-    )
-    # Checked completely by the Rust parser: these have only one accepted value.
-    fixed = {"version", "allow_network_features", "forbid_raw_content", "continuity"}
-    # Used by the Rust code that creates a study and accepts its study.toml.
-    in_rust = {"recipe", "privacy"}
-    models = Path(__file__).parents[1] / "crates" / "halbrand-hollin" / "src"
-    source += "\n".join(p.read_text() for p in models.glob("*.rs"))
-    known = fixed | in_rust
-    unused = {f for f in fields - known if f'"{f}"' not in source and f"gate.{f}" not in source}
-    assert unused == set(), json.dumps(sorted(unused))
+    # These have only one accepted value.
+    fields -= {"version", "allow_network_features", "forbid_raw_content", "continuity"}
+    # Another way to write cutoffs_ms, which both `cutoffs` and `in_steps` look at.
+    fields -= {"cutoffs_steps"}
+    crates = Path(__file__).parents[1] / "crates"
+    used_in = [p for p in crates.glob("*/src/**/*.rs") if "halbrand-anor" not in p.parts]
+    source = "\n".join(p.read_text(encoding="utf-8") for p in used_in)
+    unused = {field for field in fields if not re.search(rf"\.{field}\b", source)}
+    assert unused == set()

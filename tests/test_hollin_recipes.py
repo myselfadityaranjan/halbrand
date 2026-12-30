@@ -17,10 +17,10 @@ from sklearn.tree import DecisionTreeClassifier
 import halbrand as hb
 from halbrand.cli import main
 from halbrand.hollin import (
+    EstimatorName,
     estimators_for_input,
     score_model,
 )
-from halbrand.hollin.models import fit_models
 from halbrand.storage.bundle import RunBundle
 from study_factory import make_study, trial
 
@@ -31,94 +31,78 @@ FAR = ("wait", "wait", "wait", "wait")
 # --- Against scikit-learn ----------------------------------------------------------------
 
 
-def view(name: str, values: np.ndarray, mask: np.ndarray) -> dict[str, Any]:
-    return {
-        "trial_id": name,
-        "cutoff_ms": 800,
-        "view_name": "counts_v1",
-        "view_revision": "r1",
-        "feature_names": [f"f{i}" for i in range(len(values))],
-        "units": ["count"] * len(values),
-        "values": values.tolist(),
-        "validity_mask": mask.tolist(),
-        "coverage": 1.0,
-        "state": "issued",
-        "exact_key": str(values.tolist()),
-        "available_at_ms": 800,
-    }
+KINDS = ("read", "open", "run", "wait", "edit", "test")
 
 
-def random_problem(seed: int) -> tuple[np.ndarray, np.ndarray, list[str]]:
-    """Features on different scales, some of them unmeasured, for two to five agents."""
+def random_study(root: Path, seed: int) -> tuple[hb.Study, np.ndarray, np.ndarray, list[str]]:
+    """Two to five agents, each with its own habits, and what a model sees of the runs to fit.
+
+    Some runs have one action only, so nobody knows what their second action was.
+    """
     rng = np.random.default_rng(seed)
-    agents, columns = int(rng.integers(2, 6)), int(rng.integers(2, 8))
-    rows = int(rng.integers(12, 25)) * agents
-    truth = np.arange(rows) % agents
-    centres = rng.normal(0, 1.5, (agents, columns))
-    values = (centres[truth] + rng.normal(size=(rows, columns))) * rng.choice([0.1, 1, 50], columns)
-    mask = rng.random((rows, columns)) > 0.1
-    return values, mask, [f"agent {t}" for t in truth]
+    agents = [f"agent-{i}" for i in range(int(rng.integers(2, 6)))]
+    kinds = KINDS[: int(rng.integers(2, len(KINDS) + 1))]
+    habits = rng.choice([1, 4, 12], (len(agents), len(kinds)))
 
+    def run(agent: int) -> list[str]:
+        counts = rng.poisson(habits[agent])
+        actions = [kind for kind, n in zip(kinds, counts, strict=True) for _ in range(n)]
+        few = len(actions) < 2 or rng.random() < 0.1
+        return ["read"] if few else [str(a) for a in rng.permutation(actions)]
 
-@pytest.fixture(scope="module")
-def planned(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
-    """The plan of a study whose design limits nothing."""
-    trials = [
-        trial(f"{split}-{i}", agent, runner, kinds, split=split)
-        for split, count in SPLITS.items()
+    splits = {**SPLITS, "fit": int(rng.integers(6, 13))}
+    rows = [
+        trial(f"{split}-{i}", agent, runner, run(a), split=split)
+        for split, count in splits.items()
         for i in range(count)
-        for agent, kinds in KNOWN.items()
+        for a, agent in enumerate(agents)
         for runner in ("X", "Y")
     ]
-    plan = make_study(tmp_path_factory.mktemp("planned") / "s.hb", trials).plan()
-    assert (plan["status"], plan["design_problems"]) == ("crossed", [])
-    return plan
+    rows[0]["kinds"] = ["read"]
+    vocabulary = f"[extract]\nvocabulary = {json.dumps(kinds)}"
+    views, cutoffs = ["counts_bit_v1"], [100_000]
+    study = make_study(
+        root, rows, candidates=agents, views=views, cutoffs=cutoffs, extra=vocabulary
+    )
+    to_fit = [r for r in rows if r["split"] == "fit"]
+    events: dict[str, list[dict[str, Any]]] = {r["trial_id"]: [] for r in to_fit}
+    for row in study.bundle.read_observations():
+        events.get(row["trial_id"], []).append(row)
+    (table,) = hb.extract_features(
+        [{"trial_id": t, "observations": o} for t, o in events.items()],
+        views,
+        cutoffs,
+        options={"vocabulary": list(kinds)},
+    )
+    values = np.array([row["values"] for row in table["rows"]])
+    mask = np.array([row["validity_mask"] for row in table["rows"]])
+    assert 0 < (~mask).sum() < len(mask)
+    return study, values, mask, [r["agent"] for r in to_fit]
 
 
-def fit(
-    name: str,
-    values: np.ndarray,
-    mask: np.ndarray,
-    labels: list[str],
-    planned: dict[str, Any],
-) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    views = [view(f"t{i}", *row) for i, row in enumerate(zip(values, mask, strict=True))]
-    request = {
-        "estimator": name,
-        "challenger": None,
-        "settings": {
-            "candidates": sorted(set(labels)),
-            "extract": {},
-            "gate": {"max_outsider_naming_rate": 0.1},
-            "group_by": [],
-            "outside_candidate_test": False,
-            "primary": "counts_v1@800",
-            "seed": 111,
-        },
-        "view": "counts_v1",
-        "cutoff_ms": 800,
-        "cutoff_unit": "ms",
-        "plan": planned,
-        "allow_negative_control": False,
-        "trials": [
-            {
-                "record": {
-                    "trial_id": v["trial_id"],
-                    "block_id": v["trial_id"],
-                    "group_id": v["trial_id"],
-                    "role": "fit",
-                    "label": label,
-                    "terminal_status": "completed",
-                    "dropped_events": 0,
-                    "context": {"runner": "X"},
-                    "recording_sha256": "",
-                },
-                "view": v,
-            }
-            for v, label in zip(views, labels, strict=True)
-        ],
-    }
-    return fit_models(request)["models"][name], views
+def fitted(study: hb.Study, name: EstimatorName) -> dict[str, Any]:
+    report = study.train(estimator=name, challenger=None)
+    assert report["negative_control"] is False
+    model: dict[str, Any] = json.loads((study.root / f"model/{name}.json").read_text())
+    return model
+
+
+def as_views(values: np.ndarray, mask: np.ndarray, model: dict[str, Any]) -> list[dict[str, Any]]:
+    expected = model["estimator"]["state"]["preprocessor"]["expected_spec"]
+    return [
+        {
+            **{k: expected[k] for k in ("view_name", "view_revision", "feature_names", "units")},
+            "trial_id": f"t{i}",
+            "cutoff_ms": expected["cutoff_ms"],
+            "values": row.tolist(),
+            "validity_mask": known.tolist(),
+            "coverage": 1.0,
+            "state": "issued",
+            "exact_key": str(i),
+            "available_at_ms": 0,
+        }
+        for i, (row, known) in enumerate(zip(values, mask, strict=True))
+    ]
 
 
 def standardized(model: dict[str, Any], values: np.ndarray, mask: np.ndarray) -> np.ndarray:
@@ -134,35 +118,51 @@ def standardized(model: dict[str, Any], values: np.ndarray, mask: np.ndarray) ->
 
 @pytest.mark.parametrize("seed", range(25))
 def test_logistic_regression_agrees_with_scikit_learn_at_its_optimum(
-    seed: int, planned: dict[str, Any]
+    seed: int, tmp_path: Path
 ) -> None:
-    values, mask, labels = random_problem(seed)
-    model, views = fit("logistic", values, mask, labels, planned)
+    study, values, mask, labels = random_study(tmp_path / "s.hb", seed)
+    model = fitted(study, "logistic")
     x = standardized(model, values, mask)
     oracle = LogisticRegression(tol=1e-10, max_iter=20_000).fit(x, labels)
-    agents, scores = score_model(model, views)
+    agents, scores = score_model(model, as_views(values, mask, model))
     assert agents == list(oracle.classes_)
     np.testing.assert_allclose(scores, oracle.predict_proba(x), atol=1e-5)
 
 
 @pytest.mark.parametrize("seed", range(25))
-def test_the_tree_is_the_one_that_scikit_learn_grows(seed: int, planned: dict[str, Any]) -> None:
-    values, mask, labels = random_problem(seed)
-    model, views = fit("white_tree", values, mask, labels, planned)
-    x = standardized(model, values, mask)
-    oracle = DecisionTreeClassifier(max_depth=5, min_samples_leaf=3, random_state=111)
-    oracle.fit(x, labels)
-    found = model["estimator"]["state"]["tree"]
-    inner = [i for i, child in enumerate(found["left"]) if child >= 0]
-    assert found["left"] == oracle.tree_.children_left.tolist()
-    assert found["right"] == oracle.tree_.children_right.tolist()
-    assert [found["feature"][i] for i in inner] == oracle.tree_.feature[inner].tolist()
-    np.testing.assert_allclose(
-        [found["threshold"][i] for i in inner], oracle.tree_.threshold[inner], rtol=1e-12
-    )
-    np.testing.assert_allclose(
-        score_model(model, views)[1], oracle.predict_proba(x), rtol=0, atol=1e-12
-    )
+def test_every_split_of_the_tree_is_as_good_as_the_one_of_scikit_learn(
+    seed: int, tmp_path: Path
+) -> None:
+    study, values, mask, labels = random_study(tmp_path / "s.hb", seed)
+    model = fitted(study, "white_tree")
+    # Like scikit-learn, the tree compares numbers in single precision.
+    x, y = standardized(model, values, mask).astype(np.float32), np.array(labels)
+    tree = model["estimator"]["state"]["tree"]
+    agents, scores = score_model(model, as_views(values, mask, model))
+
+    def disorder(rows: np.ndarray) -> float:
+        shares = np.array([np.mean(y[rows] == agent) for agent in agents])
+        return float(len(rows) * (1 - np.sum(shares**2)))
+
+    def check(node: int, rows: np.ndarray, depth: int) -> None:
+        best = DecisionTreeClassifier(max_depth=1, min_samples_leaf=3).fit(x[rows], y[rows]).tree_
+        if tree["left"][node] < 0:
+            assert depth == 5 or best.node_count == 1
+            shares = [np.mean(y[rows] == agent) for agent in agents]
+            np.testing.assert_allclose([scores[r] for r in rows], [shares] * len(rows), atol=1e-12)
+            return
+        column = x[rows, tree["feature"][node]]
+        goes_left = column <= tree["threshold"][node]
+        left, right = rows[goes_left], rows[~goes_left]
+        assert min(len(left), len(right)) >= 3
+        middle = (float(column[goes_left].max()) + float(column[~goes_left].min())) / 2
+        assert tree["threshold"][node] == pytest.approx(middle, rel=1e-9, abs=1e-9)
+        by_best = best.n_node_samples[1:] @ best.impurity[1:]
+        assert disorder(left) + disorder(right) == pytest.approx(by_best, rel=1e-9, abs=1e-9)
+        check(tree["left"][node], left, depth + 1)
+        check(tree["right"][node], right, depth + 1)
+
+    check(0, np.arange(len(y)), 0)
 
 
 def test_estimators_by_input() -> None:
@@ -429,10 +429,10 @@ def test_a_study_that_lost_its_grouping_field_can_still_be_reported(tmp_path: Pa
 
 def test_a_missing_or_revoked_report_says_which_step_to_run(tmp_path: Path) -> None:
     study = study_at(tmp_path / "s.hb")
-    with pytest.raises(ValueError, match=r"has no report/fit\.json yet; run fit first"):
+    with pytest.raises(ValueError, match=r"report/fit\.json has not been written yet"):
         study.evaluate()
     study.train()
-    with pytest.raises(ValueError, match=r"no report/evaluation\.json yet; run test first"):
+    with pytest.raises(ValueError, match=r"report/evaluation\.json has not been written yet"):
         hb.compare_runs(tmp_path / "s.hb", tmp_path / "s.hb")
     study.evaluate()
     study.withdraw("selection-0/A/X", "consent withdrawn")

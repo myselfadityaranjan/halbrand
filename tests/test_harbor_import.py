@@ -43,6 +43,7 @@ def trial(
     result = {"trial_name": folder.name, "task_name": task, "agent_info": info}
     (folder / "result.json").write_text(json.dumps(result | {"exception_info": error}))
     if trace is not None:
+        trace["session_id"] = folder.name
         (folder / "agent").mkdir()
         (folder / "agent" / "trajectory.json").write_text(json.dumps(trace))
     return folder
@@ -196,7 +197,7 @@ def test_models_that_share_a_short_name_stay_apart(jobs: Path, tmp_path: Path) -
 
 
 def test_repeated_runs_of_a_task_are_all_kept(jobs: Path, tmp_path: Path) -> None:
-    again = log("mini-swe-agent", *shell("bash", "ls"))
+    again = log("mini-swe-agent", *shell("bash", "ls"), *shell("bash", "ls"))
     trial(jobs / "again", "mini-swe-agent", "alpha", "org/t1", again)
     report = import_traces(jobs, tmp_path / "s.hb", layout="harbor")
     assert report["runs"][0]["traces"] == 3

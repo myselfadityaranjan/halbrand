@@ -2,11 +2,12 @@
 
 use halbrand_estel::{
     brier_calibration, clopper_pearson_ci, grouped_bootstrap_ci, grouped_interval,
-    zero_error_upper_bound,
+    zero_error_upper_bound, EstelResult,
 };
 use pyo3::prelude::*;
+use serde::Serialize;
 
-use crate::to_py_err;
+use crate::errors::{detached, to_py_err};
 
 pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(zero_error_upper_bound_py, m)?)?;
@@ -18,20 +19,32 @@ pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 #[pyfunction]
-fn zero_error_upper_bound_py(n: usize, alpha: f64) -> PyResult<f64> {
-    zero_error_upper_bound(n, alpha).map_err(to_py_err)
+fn zero_error_upper_bound_py(py: Python<'_>, n: usize, alpha: f64) -> PyResult<f64> {
+    detached(py, || zero_error_upper_bound(n, alpha).map_err(to_py_err))
+}
+
+/// Does the work, and gives its result as JSON.
+fn as_json<T: Serialize>(
+    py: Python<'_>,
+    work: impl FnOnce() -> EstelResult<T> + Send,
+) -> PyResult<String> {
+    detached(py, || {
+        serde_json::to_string(&work().map_err(to_py_err)?).map_err(to_py_err)
+    })
 }
 
 #[pyfunction]
-fn clopper_pearson_ci_json(k: usize, n: usize, alpha: f64) -> PyResult<String> {
-    let ci = clopper_pearson_ci(k, n, alpha).map_err(to_py_err)?;
-    serde_json::to_string(&ci).map_err(to_py_err)
+fn clopper_pearson_ci_json(py: Python<'_>, k: usize, n: usize, alpha: f64) -> PyResult<String> {
+    as_json(py, || clopper_pearson_ci(k, n, alpha))
 }
 
 #[pyfunction]
-fn grouped_interval_json(groups: Vec<(usize, usize)>, alpha: f64) -> PyResult<String> {
-    let ci = grouped_interval(&groups, alpha).map_err(to_py_err)?;
-    serde_json::to_string(&ci).map_err(to_py_err)
+fn grouped_interval_json(
+    py: Python<'_>,
+    groups: Vec<(usize, usize)>,
+    alpha: f64,
+) -> PyResult<String> {
+    as_json(py, || grouped_interval(&groups, alpha))
 }
 
 #[pyfunction]
@@ -43,19 +56,18 @@ fn grouped_bootstrap_ci_json(
     alpha: f64,
     seed: u64,
 ) -> PyResult<String> {
-    let ci = py
-        .detach(|| grouped_bootstrap_ci(&clusters, n_resamples, alpha, seed))
-        .map_err(to_py_err)?;
-    serde_json::to_string(&ci).map_err(to_py_err)
+    as_json(py, || {
+        grouped_bootstrap_ci(&clusters, n_resamples, alpha, seed)
+    })
 }
 
 #[pyfunction]
 #[pyo3(signature = (probs, outcomes, num_bins=10))]
 fn brier_calibration_json(
+    py: Python<'_>,
     probs: Vec<f64>,
     outcomes: Vec<bool>,
     num_bins: usize,
 ) -> PyResult<String> {
-    let cal = brier_calibration(&probs, &outcomes, num_bins).map_err(to_py_err)?;
-    serde_json::to_string(&cal).map_err(to_py_err)
+    as_json(py, || brier_calibration(&probs, &outcomes, num_bins))
 }
