@@ -28,16 +28,17 @@ For each comparison, `halbrand check` gives its answer from 40 development tasks
 | Question | Rule | What changes |
 | --- | --- | --- |
 | 1. Is the harness effect real? | The harness matters in at least half of the comparisons | The finding stands, without the version caveat |
-| | In at most one in six | The docs say the first result did not repeat with pinned versions |
-| | In between | Reported as mixed, by pair of harnesses |
-| 2. Can the check be trusted? | At most 1 answer contradicts the sealed result | The check stays the headline |
-| | 2 or more | It loses the headline until it is fixed and tested again |
+| | In at most one in six, with no large effect in at least half | The docs say the first result did not repeat with pinned versions |
+| | Anything else | Reported as mixed, by pair of harnesses |
+| 2. Can the check be trusted? | At most 1 answer contradicts the sealed result, and at least half of the comparisons are settled | The check stays the headline |
+| | 2 or more contradict it | It loses the headline until it is fixed and tested again |
+| | Anything else | The docs say it is still unconfirmed on new agents |
 | 3. Does training on two harnesses carry over to a third? | It closes at least half of the gap left by training on one, and the interval excludes zero | The docs recommend collecting a second harness for this purpose |
 | | Otherwise | The docs say a second harness is not enough |
 
-In question 2, YES contradicts "no large effect", and NO contradicts "harness matters". CAN'T TELL and open results contradict nothing, but they are counted and reported.
+In question 2, YES contradicts "no large effect", and NO contradicts "harness matters". A comparison is settled if the check says YES or NO and the sealed result is not open. So a check that only ever says CAN'T TELL cannot pass.
 
-Question 3 uses only comparisons where the harness matters. [Say Shibboleth](https://arxiv.org/abs/2611.12386v2) found that training on two harnesses did carry over to a third, using names and writing. This asks the same of action types and order alone.
+Question 3 takes each pair of models and each harness in turn as the one left out. It keeps the cases where the harness matters between the one left out and at least one of the other two, and averages over them. The gap is how much accuracy is lost by training in one other harness instead of the one left out. The interval is over tasks. With no such case, the question stays unanswered. [Say Shibboleth](https://arxiv.org/abs/2611.12386v2) found that training on two harnesses did carry over to a third, using names and writing. This asks the same of action types and order alone.
 
 **What I expect:** the harness will still matter in most comparisons, but by less than the 16 to 44 points seen before, because part of that was probably the version.
 
@@ -54,11 +55,13 @@ Question 3 uses only comparisons where the harness matters. [Say Shibboleth](htt
 
 Prices are per million tokens, read from OpenRouter on the date above. They can move quickly, so they are read again before each payment.
 
-**Harnesses.** mini-swe-agent 3.1.0, OpenHands SDK 1.73.1, and OpenCode, with its version pinned at the pilot. All three run through [Harbor](https://github.com/harbor-framework/harbor) 0.32.0, which writes one log format for all of them.
+**Harnesses.** mini-swe-agent 3.1.0, OpenHands SDK 1.73.1, and OpenCode 2, with its version pinned at the pilot. All three run through [Harbor](https://github.com/harbor-framework/harbor) 0.32.0, which writes one log format for all of them.
 
 **Tasks.** The `2026_03` part of the [SWE-rebench leaderboard set](https://huggingface.co/datasets/nebius/SWE-rebench-leaderboard) (CC BY 4.0): 110 tasks from 79 projects, dated March to May 2026. Two come from projects in the first study and are left out. Projects are put in order by the SHA-256 of `sealed-test:<project>`, and fill the pilot (6 tasks), development (40) and sealed (40) groups in turn. A project is never in two groups. The rest are spares.
 
-**Runs.** One run per model, harness and task, in shuffled order. Each run stops after 45 replies, since the check reads only the first 40 steps. Reasoning effort is set to the same level in all three harnesses. A run stopped by the limit counts as completed.
+**Runs.** One run per model, harness and task. The 12 runs of a task are made together, and tasks are taken in shuffled order. Each run stops after 45 replies, since the check reads only the first 40 steps. A run stopped by the limit counts as completed. Reasoning effort is set to medium in all three harnesses. OpenCode's web tools are off, because the other two have none.
+
+mini-swe-agent and OpenHands never tell the agent about a limit. OpenCode does, in the request for its last allowed reply. That is reply 45, which comes after the 40 steps that are read.
 
 **Why 40 and 40.** I simulated this design on the first study's traces, with 72 tries per setting:
 
@@ -103,13 +106,13 @@ Each API key gets a hard limit equal to its credit, with automatic top-up off. A
    - at least 90% of runs give a readable log, in every model and harness combination;
    - under 10% of actions are `other` in each combination, after which the mapping is frozen;
    - at least 70% of input tokens are billed as cached in each combination;
-   - no agent is told about the step limit, and the reasoning setting reaches every model;
+   - no agent is told about the step limit before reply 45, and the reasoning setting reaches every model;
    - the forecast fits, as below.
 3. **Main test, at most $84.40.** Development and sealed runs are made together, so that no model changes in between.
 4. **Development results.** Run `halbrand check` on the 40 development tasks and commit its answers.
 5. **Open the sealed half once.** Score it, apply the rules above and write the report, whatever it says.
 
-**Forecast rule.** The forecast is the pilot's mean cost per run, times 960, plus 25%. If it is over $80, GPT-5.6 Luna is dropped, which leaves 720 runs and 9 comparisons. If it is still over $80, the test stops there.
+**Forecast rule.** The forecast is what OpenRouter billed for the pilot, divided by its 72 runs, times 960, plus 25%. The logs' own cost figures are not used, because they can be missing for new models. If it is over $80, GPT-5.6 Luna is dropped, which leaves 720 runs and 9 comparisons. If it is still over $80, the test stops there.
 
 **Keeping it sealed.** Sealed logs go to their own folder. Until step 5, only the number of runs, their cost and whether they finished are read. SHA-256 sums of the logs are committed before step 4.
 
@@ -137,4 +140,10 @@ Only action types, order, step counts and costs will be published, not the agent
 
 ## Changes after the first commit
 
-None yet.
+All before any run, on 29 December 2026:
+
+- Questions 1 and 2 now need at least half of the comparisons to be settled. Before, a check that never answered would have passed.
+- Question 3 says how cases are chosen and averaged.
+- OpenCode's note on the last reply is described, and its web tools are off.
+- Reasoning effort is medium. The runs of one task are made together.
+- The forecast uses the bill instead of the logs.
