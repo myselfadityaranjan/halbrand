@@ -13,6 +13,7 @@ from halbrand._bridge import (
     ensure_record_permitted,
     extract_features,
     grouped_bootstrap_ci,
+    grouped_interval,
     parse_study_toml,
     profile_threshold_gap,
     replay_and_extract_batch,
@@ -26,7 +27,6 @@ from halbrand._bridge import (
     zero_budget_intersection,
     zero_error_upper_bound,
 )
-from halbrand._solver import solve_frontier
 from halbrand.storage import RunBundle
 from halbrand.study import Study, compare_runs
 
@@ -49,12 +49,12 @@ __all__ = [
     "ensure_record_permitted",
     "extract_features",
     "grouped_bootstrap_ci",
+    "grouped_interval",
     "parse_study_toml",
     "profile_threshold_gap",
     "replay_and_extract_batch",
     "replay_bounded_queue",
     "sha256_hex",
-    "solve_frontier",
     "to_server_clock",
     "validate_assignments",
     "validate_labels",

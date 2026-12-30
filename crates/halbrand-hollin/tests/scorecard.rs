@@ -3,9 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use halbrand_anor::AssessmentState::{self, Abstain, Degraded, Insufficient, Issued, Unsupported};
-use halbrand_hollin::{
-    share_interval, IntervalMethod, Outcome, Scorecard, ScoredTrial, WithdrawnTrial,
-};
+use halbrand_hollin::{Outcome, Scorecard, ScoredTrial, WithdrawnTrial};
 use proptest::prelude::*;
 
 /// A trial of `truth` in `block` that got the name `named`, or none.
@@ -25,7 +23,7 @@ fn row(block: &str, truth: &str, named: Option<&str>) -> ScoredTrial {
 }
 
 fn count(known: &[ScoredTrial], outsiders: &[ScoredTrial]) -> Scorecard {
-    Scorecard::count(known, outsiders, &[], 111)
+    Scorecard::count(known, outsiders, &[])
 }
 
 #[test]
@@ -70,7 +68,7 @@ fn a_block_passes_only_if_every_planned_trial_in_it_does() {
         outsider,
     };
     let withdrawn = [gone("3", false), gone("4", false), gone("1", true)];
-    let found = Scorecard::count(&rows, &[], &withdrawn, 111);
+    let found = Scorecard::count(&rows, &[], &withdrawn);
     assert_eq!(found.joint_task_success.blocks, ["1"]);
     assert_eq!(found.joint_task_success.scheduled_blocks, 4);
     assert_eq!((found.known.withdrawn, found.outsider.withdrawn), (2, 1));
@@ -146,7 +144,7 @@ fn outsiders_are_counted_by_agent() {
     assert_eq!(one.uncertainty.outsider_naming, None);
     let two = count(&[], &rows);
     let interval = two.uncertainty.outsider_naming.unwrap();
-    assert_eq!((interval.groups, interval.trials), (2, 3));
+    assert_eq!((interval.n_groups, interval.n_trials), (2, 3));
     assert!((interval.estimate - 1.0 / 3.0).abs() < 1e-12);
 
     rows[2].true_label = None;
@@ -183,12 +181,16 @@ fn calibration_covers_silent_trials_and_leaves_empty_bins_empty() {
 
 #[test]
 fn an_interval_needs_two_groups() {
-    assert_eq!(share_interval(&[(3, 4)], 1), None);
-    let found = share_interval(&[(4, 4), (0, 4), (2, 4)], 1).unwrap();
-    assert_eq!((found.estimate, found.groups, found.trials), (0.5, 3, 12));
-    assert!(found.lower <= 0.5 && 0.5 <= found.upper);
-    assert_eq!(found.method, IntervalMethod::GroupedBootstrap);
-    assert!(found.is_rough());
+    let one = [row("1", "A", Some("A")), row("1", "B", Some("A"))];
+    assert_eq!(count(&one, &[]).uncertainty.accuracy, None);
+    let two = [row("1", "A", Some("A")), row("2", "A", Some("A"))];
+    let found = count(&two, &[]).uncertainty.accuracy.unwrap();
+    assert_eq!(
+        (found.estimate, found.n_groups, found.n_trials),
+        (1.0, 2, 2)
+    );
+    // Two right answers in a row are not certainty: 0.025 to the power 1/2.
+    assert!((found.lower - 0.025_f64.sqrt()).abs() < 1e-9);
 }
 
 #[test]
@@ -200,8 +202,8 @@ fn intervals_ignore_trials_that_nobody_can_judge() {
     ];
     rows[2].true_label = None;
     let card = count(&rows, &rows);
-    assert_eq!(card.uncertainty.accuracy.unwrap().trials, 2);
-    assert_eq!(card.uncertainty.selective_error.unwrap().trials, 2);
+    assert_eq!(card.uncertainty.accuracy.unwrap().n_trials, 2);
+    assert_eq!(card.uncertainty.selective_error.unwrap().n_trials, 2);
     // Two of the three outsider trials have a name, and both are of one agent.
     assert_eq!(card.uncertainty.outsider_naming, None);
 }
@@ -225,27 +227,6 @@ fn one_trial_in_twenty_must_be_named() {
         count(&rows, &[]).known.passes_coverage_gate
     };
     assert!(passes(19) && !passes(20));
-}
-
-#[test]
-fn an_interval_from_twenty_groups_is_not_rough() {
-    let groups = |count: usize| -> Vec<_> { (0..count).map(|i| (i % 2, 2)).collect() };
-    assert!(share_interval(&groups(19), 1).unwrap().is_rough());
-    assert!(!share_interval(&groups(20), 1).unwrap().is_rough());
-}
-
-#[test]
-fn a_perfect_test_still_has_an_interval_with_width() {
-    let perfect = share_interval(&[(5, 5); 4], 1).unwrap();
-    assert_eq!((perfect.estimate, perfect.upper), (1.0, 1.0));
-    // Four perfect groups are as surprising as four perfect trials: 0.025 to the power 1/4.
-    assert!((perfect.lower - 0.025_f64.powf(0.25)).abs() < 1e-9);
-    assert_eq!(perfect.method, IntervalMethod::ExactOnGroups);
-
-    let hopeless = share_interval(&[(0, 5); 4], 1).unwrap();
-    assert!((hopeless.upper - (1.0 - 0.025_f64.powf(0.25))).abs() < 1e-9);
-    let alike = share_interval(&[(1, 3); 4], 1).unwrap();
-    assert!(alike.lower < 0.1 && alike.upper > 0.9);
 }
 
 fn any_row() -> impl Strategy<Value = ScoredTrial> {

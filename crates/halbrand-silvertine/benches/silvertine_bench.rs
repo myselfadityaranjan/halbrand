@@ -1,8 +1,8 @@
 use criterion::{black_box, criterion_group, criterion_main, Criterion, Throughput};
-use halbrand_estel::{compute_frontier, SolverConfig};
+use halbrand_estel::{compute_frontier, Limits, SolverConfig};
 use halbrand_gil::{extract_view, ExtractOptions, ViewKind};
 use halbrand_ithil::{replay_trial, ReplayConfig};
-use halbrand_silvertine::{synthetic_event_stream, synthetic_frontier_panel};
+use halbrand_silvertine::{synthetic_event_stream, synthetic_frontier_table};
 
 fn bench_ithil_replay_and_gil_extract(c: &mut Criterion) {
     let stream_10k = synthetic_event_stream("bench-10k", 10_000);
@@ -32,21 +32,21 @@ fn bench_ithil_replay_and_gil_extract(c: &mut Criterion) {
 }
 
 fn bench_estel_frontier(c: &mut Criterion) {
-    let (g12, o12) = synthetic_frontier_panel(12);
-    let (g18, o18) = synthetic_frontier_panel(18);
     let mut group = c.benchmark_group("silvertine_estel_frontier");
-
-    group.bench_function("exact_enumeration_width_12", |b| {
-        b.iter(|| {
-            compute_frontier(black_box(&g12), black_box(&o12), SolverConfig::lab_strict()).unwrap()
-        })
-    });
-
-    group.bench_function("exact_branch_and_bound_width_18", |b| {
-        b.iter(|| {
-            compute_frontier(black_box(&g18), black_box(&o18), SolverConfig::default()).unwrap()
-        })
-    });
+    group.sample_size(10);
+    for groups in [12, 50, 175, 500] {
+        let table = synthetic_frontier_table(groups, 2);
+        group.bench_function(format!("whole_curve_{groups}_groups"), |b| {
+            b.iter(|| {
+                compute_frontier(
+                    black_box(&table),
+                    &SolverConfig::default(),
+                    Limits::default(),
+                )
+                .unwrap()
+            })
+        });
+    }
     group.finish();
 }
 

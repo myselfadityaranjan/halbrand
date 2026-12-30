@@ -60,7 +60,7 @@ logistic
   Named right: 100% of all trials (95% interval: 73.5% to 100%, from 12 independent groups)
   Wrong when it gave a name: 0% (95% interval: 0% to 26.5%, from 12 independent groups)
   Weakest agent: A, named right in 6 of 6 trials
-  Outsiders named: 25% of trials by 2 outsider agents (95% interval: 0% to 100%, but rough with only 2 independent agents)
+  Outsiders named: 25% of trials by 2 outsider agents (95% interval: 0% to 99.4%, from 2 independent agents)
 
 majority (for comparison only)
   It stays silent, because no limits give names that are right often enough. Its best limits named 0 right and 0 wrong of 16 trials, and 0 of 10 outsider trials by 1 agent.

@@ -1,8 +1,9 @@
-//! `silvertine` — Performance benchmark harness for Halbrand's Rust computational core.
+//! `silvertine`: made-up inputs for the benchmarks of Halbrand's Rust core.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use halbrand_anor::{ClockDomain, InputMode, ObservationRecord, PhysicalUnit};
+use halbrand_estel::FrontierTable;
 
 /// Generates a deterministic stream of `n_events` content-free behavioral observations.
 pub fn synthetic_event_stream(trial_id: &str, n_events: usize) -> Vec<ObservationRecord> {
@@ -36,58 +37,55 @@ pub fn synthetic_event_stream(trial_id: &str, n_events: usize) -> Vec<Observatio
         .collect()
 }
 
-/// The `(key, label)` rows of each block, and the key of each outsider.
-pub type FrontierPanel = (
-    BTreeMap<String, Vec<(String, String)>>,
-    BTreeMap<String, String>,
-);
-
-/// Generates a solvable Minimum p-Union panel whose width is `n_groups`.
+/// A frontier table with `n_groups` groups, each with a key of its own and `shared` others.
 ///
-/// Neighbouring blocks share a key, and each key has one label, so no block is blocked and the
-/// solver has to weigh overlapping outsider costs.
-pub fn synthetic_frontier_panel(n_groups: usize) -> FrontierPanel {
-    let row = |i: usize| {
-        (
-            format!("k{i:02}"),
-            if i % 2 == 0 { "A" } else { "B" }.to_string(),
-        )
+/// The keys overlap at random, each has one label, and half of them belong to an outsider. So no
+/// group is impossible or free of charge by design, and the solver has to weigh overlapping costs.
+pub fn synthetic_frontier_table(n_groups: usize, shared: usize) -> FrontierTable {
+    // A linear congruential generator, so that every run measures the same table.
+    let mut state = 111u64;
+    let mut draw = |bound: usize| {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((state >> 33) % bound as u64) as usize
     };
-    let mut groups = BTreeMap::new();
-    let mut outsiders = BTreeMap::new();
-    for i in 0..n_groups {
-        groups.insert(format!("blk-{i:02}"), vec![row(i), row((i + 1) % n_groups)]);
-        for copy in 0..(i * 7) % 4 {
-            outsiders.insert(format!("out-{i:02}-{copy}"), row(i).0);
-        }
-    }
-    (groups, outsiders)
+    let keys = n_groups * 2;
+    let row = |k: usize| (format!("k{k:04}"), ["A", "B"][k % 2].to_string());
+    let groups = (0..n_groups)
+        .map(|g| {
+            let others: Vec<_> = (0..shared).map(|_| row(draw(keys))).collect();
+            (format!("g{g:04}"), [vec![row(g)], others].concat())
+        })
+        .collect();
+    let outsiders = (0..keys)
+        .step_by(2)
+        .map(|k| (format!("o{k:04}"), Some(row(k).0)))
+        .collect();
+    FrontierTable::new(groups, BTreeSet::new(), outsiders).expect("every group has rows")
 }
 
 #[cfg(test)]
 mod tests {
-    use halbrand_estel::{compute_frontier, FrontierStatus, SolverConfig};
+    use halbrand_estel::{compute_frontier, FrontierMethod, FrontierStatus, Limits, SolverConfig};
 
-    use super::synthetic_frontier_panel;
+    use super::synthetic_frontier_table;
 
-    /// A benchmark on an impossible or trivial panel would only time an early exit.
+    /// A benchmark on an impossible or trivial table would only time an early exit.
     #[test]
     fn frontier_benchmarks_measure_real_problems() {
-        for (n, method, config) in [
-            (12, "key_subsets", SolverConfig::lab_strict()),
-            (18, "exact_branch_and_bound", SolverConfig::default()),
+        for (n, method) in [
+            (12, FrontierMethod::GroupUnions),
+            (50, FrontierMethod::ExactBranchAndBound),
+            (175, FrontierMethod::ExactBranchAndBound),
         ] {
-            let (groups, outsiders) = synthetic_frontier_panel(n);
-            let report = compute_frontier(&groups, &outsiders, config).unwrap();
+            let table = synthetic_frontier_table(n, 2);
+            let report =
+                compute_frontier(&table, &SolverConfig::default(), Limits::default()).unwrap();
             assert_eq!(report.status, FrontierStatus::Exact);
-            assert_eq!((report.method.as_str(), report.width), (method, n));
+            assert_eq!((report.method, report.groups), (method, n));
             assert!(report.blocked_groups.is_empty());
-            assert!(
-                report.subsets_examined >= 4096,
-                "{}",
-                report.subsets_examined
-            );
-            assert_eq!(report.curve[n].minimum, Some(outsiders.len()));
+            assert!(report.curve[1].minimum < report.curve[n].minimum);
         }
     }
 }

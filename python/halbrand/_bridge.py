@@ -225,28 +225,39 @@ def verify_disjoint_splits(rows: list[dict[str, Any]]) -> bool:
 
 
 def compute_frontier(
-    groups: dict[str, list[tuple[str, str]]],
+    groups: Mapping[str, list[tuple[str, str]]],
     outsiders: Mapping[str, str | None],
     *,
     incomplete_groups: Iterable[str] = (),
+    max_known_errors: int = 0,
+    first_target: int | None = None,
     enum_width_limit: int = 16,
     allow_branch_and_bound: bool = True,
-    bnb_width_limit: int = 64,
-    bnb_node_budget: int = 500_000,
+    work_limit: int = 2_000_000_000,
+    time_limit_s: float | None = 60.0,
 ) -> dict[str, Any]:
-    """Fewest outsiders that must be named to complete each number of groups.
+    """Fewest outsiders any rule must name to complete each number of groups.
 
+    A rule maps each key to one label or to silence. It completes a group by labelling every row
+    correctly, and may give at most `max_known_errors` known rows a wrong label.
     `incomplete_groups` count toward the total but can never be completed. An outsider whose key
     is None can never be named.
+
+    The answer is exact. If `work_limit` steps are not enough, the points left over are
+    `unresolved` and carry the range that was proved (`at_least`, `at_most`). `first_target` is
+    solved first. The same call gives the same answer on every machine, unless `time_limit_s` stops
+    it before that; `reason` then says `time_limit`.
     """
     raw = _core.compute_frontier_json(
-        json.dumps(groups),
-        json.dumps(outsiders),
-        int(enum_width_limit),
-        bool(allow_branch_and_bound),
-        int(bnb_width_limit),
-        int(bnb_node_budget),
+        json.dumps(dict(groups)),
+        json.dumps(dict(outsiders)),
         list(incomplete_groups),
+        max_known_errors,
+        first_target,
+        enum_width_limit,
+        allow_branch_and_bound,
+        work_limit,
+        time_limit_s,
     )
     return _object(raw)
 
@@ -275,22 +286,35 @@ def profile_threshold_gap(
     assigned_nonmates: int,
     targets: list[int],
 ) -> dict[str, Any]:
+    """Compares the best distance threshold with the best rule of any kind (`best_lookup`).
+
+    `best_lookup` is None where it was not proved; `best_lookup_at_least` and `best_lookup_at_most`
+    are then the proved range.
+    """
     raw = _core.profile_threshold_gap_json(
-        json.dumps(genuine),
-        json.dumps(nonmates),
-        int(assigned_pairs),
-        int(assigned_nonmates),
-        [int(t) for t in targets],
+        json.dumps(genuine), json.dumps(nonmates), assigned_pairs, assigned_nonmates, targets
     )
     return _object(raw)
 
 
 def zero_error_upper_bound(n: int, alpha: float = 0.05) -> float:
+    """The highest error rate that still gives no error in `n` unrelated trials 1 time in 20."""
     return float(_core.zero_error_upper_bound_py(int(n), float(alpha)))
 
 
 def clopper_pearson_ci(k: int, n: int, alpha: float = 0.05) -> dict[str, Any]:
+    """The exact interval for `k` successes in `n` unrelated trials."""
     return _object(_core.clopper_pearson_ci_json(int(k), int(n), float(alpha)))
+
+
+def grouped_interval(groups: list[tuple[int, int]], alpha: float = 0.05) -> dict[str, Any]:
+    """An interval for a share, from the (successes, trials) of each group of related trials.
+
+    It holds the truth as often as it says, with 4 groups as well as with 40, and it has width even
+    when every trial is a success. `effective_trials` is the number of unrelated trials that would
+    say as much.
+    """
+    return _object(_core.grouped_interval_json(groups, float(alpha)))
 
 
 def grouped_bootstrap_ci(
@@ -300,6 +324,10 @@ def grouped_bootstrap_ci(
     alpha: float = 0.05,
     seed: int = 111,
 ) -> dict[str, Any]:
+    """The percentile bootstrap of a ratio, from the (numerator, denominator) of each group.
+
+    It is too narrow with few groups. For a share, use `grouped_interval`.
+    """
     return _object(
         _core.grouped_bootstrap_ci_json(
             [(float(a), float(b)) for a, b in clusters],

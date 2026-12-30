@@ -95,7 +95,7 @@ No test trial is dropped without a count:
 - **Conditions.** `slices` holds the same counts for every recording condition.
 - **Scores.** `calibration` says whether a score of 0.8 is right in 80% of cases, for all scored trials and for the named ones alone.
 
-Intervals treat related trials as one piece of evidence: known trials by `group_by`, outsiders by agent. There is no interval with fewer than two groups. With fewer than 20 the text calls it rough, because it is then narrower than it should be. If all groups agree, each group counts as one trial, so that a perfect small test does not look certain.
+Intervals treat related trials as one piece of evidence: known trials by `group_by`, outsiders by agent. They use the method of Korn and Graubard, which stays honest with a handful of groups. If all groups agree, each group counts as one trial, so that a perfect small test does not look certain. There is no interval with fewer than two groups.
 
 ### 7. Compare two runs on the trials they share
 

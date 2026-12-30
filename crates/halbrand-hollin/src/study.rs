@@ -547,12 +547,11 @@ impl ModelResult {
             predictions.iter().map(|p| p.scored.clone()).collect()
         };
         let (known, outsiders) = (scored(&known_predictions), scored(&outsider_predictions));
-        let seed = request.settings.seed;
         let trained = request.fit.models.get(&model.name());
         Ok(Self {
             sha256: trained.and_then(|m| m.sha256.clone()),
             gate: model.gate(),
-            scorecard: Scorecard::count(&known, &outsiders, &request.withdrawn, seed),
+            scorecard: Scorecard::count(&known, &outsiders, &request.withdrawn),
             conditions: conditions.slice(&known, &outsiders),
             known_predictions,
             outsider_predictions,
