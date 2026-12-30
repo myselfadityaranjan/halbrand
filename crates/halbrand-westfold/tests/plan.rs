@@ -1253,6 +1253,21 @@ fn a_field_that_knows_one_of_three_agents_is_a_shortcut() {
     assert_eq!(found.fields[0].field, "platform");
 }
 
+/// B did not run in Y, and C has three runs of six on each task.
+#[test]
+fn chance_is_the_share_of_the_most_common_agent() {
+    let mut tables = study();
+    tables.settings.candidates.push("C".into());
+    for task in 0..10 {
+        for (agent, runner) in ["AX", "AY", "BX", "CX", "CY", "CZ"].map(|run| run.split_at(1)) {
+            add(&mut tables, &format!("t{task:02}"), agent, runner);
+        }
+    }
+    let found = shortcut(&tables);
+    assert_eq!(found.chance, Some(0.5));
+    assert_eq!((found.clear, found.fields), (false, vec![]));
+}
+
 #[test]
 fn a_single_agent_cannot_be_given_away() {
     let mut tables = crossed(8);
