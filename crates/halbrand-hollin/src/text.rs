@@ -1,5 +1,6 @@
 //! The reports as text for a reader, one screen each.
 
+use std::collections::BTreeSet;
 use std::fmt::{self, Write};
 
 use halbrand_estel::GroupedInterval;
@@ -8,13 +9,11 @@ use serde_json::json;
 use crate::compare::{Change, Comparison, PairedTest, TrainingData};
 use crate::estimator::EstimatorName;
 use crate::scorecard::Scorecard;
-use crate::slices::{shown_value, Slice};
+use crate::slices::{described, Slice};
 use crate::study::{EvaluationReport, FitReport, ModelResult, SelectedBecause};
 
 /// With fewer independent groups than this, no paired test can reach 5%.
 const FEWEST_GROUPS: usize = 6;
-/// How many unfamiliar conditions are written out. The rest is in the JSON report.
-const MOST_CONDITIONS: usize = 8;
 
 /// A share as a percentage with at most one decimal.
 pub fn percent(share: f64) -> String {
@@ -79,8 +78,8 @@ fn why_selected(because: Option<SelectedBecause>) -> &'static str {
         }
         Some(SelectedBecause::OnlyModel) => "is the only model that was trained",
         Some(SelectedBecause::NoSelectionTrials) => {
-            "was asked for first. It was not chosen on evidence, because the study has no \
-             selection trials"
+            "was asked for first. It was not chosen on evidence, because there are no usable \
+             selection trials of known agents"
         }
         Some(SelectedBecause::ChosenForTest) => "was asked for when the test was started",
         None => "was selected in training by an earlier version of Halbrand",
@@ -183,7 +182,7 @@ impl fmt::Display for EvaluationReport {
                 " (for comparison only)"
             };
             write!(f, "\n\n{name}{role}")?;
-            for line in result.explain(&self.settings.group_by) {
+            for line in result.explain() {
                 write!(f, "\n  {line}")?;
             }
         }
@@ -237,7 +236,7 @@ pub fn markdown_lines(report: &EvaluationReport) -> Vec<String> {
             known.silent(),
             counted(known.labelled(), "trial")
         ));
-        let explained = result.explain(&report.settings.group_by).into_iter();
+        let explained = result.explain().into_iter();
         lines.extend(explained.map(|line| format!("    - {line}")));
     }
     lines
@@ -245,7 +244,7 @@ pub fn markdown_lines(report: &EvaluationReport) -> Vec<String> {
 
 impl ModelResult {
     /// What the result means, one short line for each point.
-    fn explain(&self, group_by: &[String]) -> Vec<String> {
+    fn explain(&self) -> Vec<String> {
         let Scorecard {
             known, outsider, ..
         } = &self.scorecard;
@@ -269,7 +268,7 @@ impl ModelResult {
                 lines.push(format!("Not counted: {}, {what}", counted(count, "trial")));
             }
         }
-        lines.extend(self.unfamiliar(group_by));
+        lines.extend(self.unfamiliar());
         lines
     }
 
@@ -324,52 +323,36 @@ impl ModelResult {
         lines
     }
 
-    /// Results under conditions that the model never met in training.
-    fn unfamiliar(&self, group_by: &[String]) -> Vec<String> {
-        let by_value = self.conditions.slices.iter().flat_map(|(field, values)| {
-            let label = move |value: &str| format!("{field} = {}", shown(shown_value(value)));
-            values
-                .iter()
-                .map(move |(value, slice)| (field, label(value), slice))
+    /// Results under conditions that the model never met in training, one line for each field.
+    fn unfamiliar(&self) -> Vec<String> {
+        let listed = self.conditions.slices.iter().map(|(field, values)| {
+            let new = values.iter().filter(|(_, slice)| !slice.seen_in_fit);
+            let (names, slices): (BTreeSet<&str>, Vec<&Slice>) =
+                new.map(|(value, slice)| (value.as_str(), slice)).unzip();
+            (described(field, &names), slices)
         });
-        let summed = self.conditions.wide_fields.iter();
-        let summed = summed.filter_map(|(field, wide)| {
-            Some((
-                field,
-                format!("new values of {field}"),
-                wide.not_seen_in_fit.as_ref()?,
-            ))
+        let summed = self.conditions.wide_fields.iter().map(|(field, wide)| {
+            let new = wide.not_seen_in_fit.iter().collect();
+            (format!("new values of {field}"), new)
         });
-        let is_new = |(field, _, slice): &(&String, String, &Slice)| {
-            !slice.seen_in_fit && !group_by.contains(field)
-        };
-        let new: Vec<_> = by_value.chain(summed).filter(is_new).collect();
-        let more = new.len().saturating_sub(MOST_CONDITIONS);
-        let mut lines: Vec<String> = new
-            .into_iter()
-            .take(MOST_CONDITIONS)
-            .map(|(_, label, slice)| {
-                let mut line = format!(
-                    "On {label}, unlike every trial it learned from: {} right, {} wrong, {} silent",
-                    slice.known.correct, slice.known.wrong, slice.known.silent
-                );
-                if slice.outsiders.assigned > 0 {
-                    let _ = write!(
-                        line,
-                        ", {} of {} outsiders named",
-                        slice.outsiders.named, slice.outsiders.assigned
-                    );
-                }
-                line
-            })
-            .collect();
-        if more > 0 {
-            lines.push(format!(
-                "And {} more, listed in the JSON report",
-                counted(more, "condition")
-            ));
-        }
-        lines
+        let new = listed.chain(summed).filter(|(_, new)| !new.is_empty());
+        new.map(|(conditions, new)| {
+            let sum = |count: fn(&Slice) -> usize| new.iter().map(|s| count(s)).sum::<usize>();
+            let mut line = format!(
+                "On {}, unlike every trial it learned from: {} right, {} wrong, {} silent",
+                shown(&conditions),
+                sum(|s| s.known.correct),
+                sum(|s| s.known.wrong),
+                sum(|s| s.known.silent)
+            );
+            let outsiders = sum(|s| s.outsiders.assigned);
+            if outsiders > 0 {
+                let named = sum(|s| s.outsiders.named);
+                let _ = write!(line, ", {named} of {outsiders} outsiders named");
+            }
+            line
+        })
+        .collect()
     }
 }
 

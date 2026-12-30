@@ -12,7 +12,7 @@ use crate::trial::TrialRecord;
 const NOT_CONDITIONS: [&str; 3] = ["trial_id", "task_lineage", "source_granularity"];
 /// A field with more values than this is summed up instead of listed.
 const MOST_VALUES: usize = 20;
-const MOST_VALUES_IN_A_WARNING: usize = 3;
+const MOST_VALUES_SHOWN: usize = 3;
 
 /// Results for test trials that share a recording condition.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,20 +74,13 @@ impl<'a> Conditions<'a> {
     /// `used` holds the trials that the models learned from or were calibrated on.
     pub fn collect(used: &[&'a TrialRecord], test: &[&'a TrialRecord]) -> Self {
         let role = |wanted: SplitRole| used.iter().copied().filter(move |r| r.role == wanted);
-        // A field with another value for every trial, such as a session ID, only names the trial.
-        let is_name = |field: &str| {
-            let mut seen = BTreeSet::new();
-            let mut values = used.iter().chain(test).filter_map(|r| r.condition(field));
-            let in_fit = role(SplitRole::Fit).filter(|r| r.condition(field).is_some());
-            values.all(|value| seen.insert(value)) && in_fit.count() >= 2
-        };
-        let fields: BTreeSet<&str> = test
+        let mut fields: BTreeSet<&str> = test
             .iter()
             .flat_map(|r| r.context.keys())
             .map(String::as_str)
             .filter(|field| !NOT_CONDITIONS.contains(field))
             .collect();
-        let fields: BTreeSet<&str> = fields.into_iter().filter(|f| !is_name(f)).collect();
+        fields.retain(|field| !is_name(field, used, test));
         let values = |records: &mut dyn Iterator<Item = &'a TrialRecord>| -> Values<'a> {
             let of_one = |r: &'a TrialRecord| fields.iter().map(move |f| (*f, value(r, f)));
             records.flat_map(of_one).collect()
@@ -171,45 +164,64 @@ impl<'a> Conditions<'a> {
     }
 
     /// One warning for each field in which some test trials differ from every fit trial.
-    /// Fields in `expected` differ by design, because the study splits by them.
-    pub fn warnings(&self, expected: &[String]) -> Vec<String> {
-        let fields = self
-            .varying
-            .iter()
-            .filter(|f| !expected.iter().any(|e| e == **f));
-        let warnings = fields.filter_map(|field| {
+    pub fn warnings(&self) -> Vec<String> {
+        let warnings = self.varying.iter().filter_map(|field| {
             let values = self.test.values().map(|r| value(r, field));
             let new: Vec<&str> = values
                 .filter(|v| !self.fit.contains(&(*field, v)))
                 .collect();
             let distinct: BTreeSet<&str> = new.iter().copied().collect();
-            let what = match distinct.len() {
-                0 => return None,
-                1..=MOST_VALUES_IN_A_WARNING => {
-                    let shown: Vec<&str> = distinct.into_iter().map(shown_value).collect();
-                    format!("{field} = {}", shown.join(" or "))
-                }
-                many => format!("{many} values of {field}"),
-            };
-            Some(format!(
-                "{} of {} test trials ran on {what}, unlike every trial the model learned from",
-                new.len(),
-                self.test.len()
-            ))
+            (!new.is_empty()).then(|| {
+                format!(
+                    "{} of {} test trials ran on {}, unlike every trial the model learned from",
+                    new.len(),
+                    self.test.len(),
+                    described(field, &distinct)
+                )
+            })
         });
         warnings.collect()
     }
 }
 
-fn value<'a>(record: &'a TrialRecord, field: &str) -> &'a str {
-    record.condition(field).unwrap_or_default()
+/// Whether a field names trials or tasks, as a session ID or a start time does. Then most trials
+/// have a value that no other group has, so a new value in the test is no change of conditions.
+fn is_name(field: &str, used: &[&TrialRecord], test: &[&TrialRecord]) -> bool {
+    let all = used.iter().chain(test);
+    let recorded: Vec<(&TrialRecord, &str)> = all
+        .filter_map(|r| Some((*r, r.condition(field)?)))
+        .collect();
+    let mut groups: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for (record, value) in &recorded {
+        groups.entry(value).or_default().insert(&record.group_id);
+    }
+    let fit = recorded.iter().filter(|(r, _)| r.role == SplitRole::Fit);
+    let fit: Vec<_> = fit.collect();
+    // One fit group alone cannot show whether values return, so then all trials are asked.
+    let one_group = fit
+        .windows(2)
+        .all(|pair| pair[0].0.group_id == pair[1].0.group_id);
+    let asked = if one_group {
+        recorded.iter().collect()
+    } else {
+        fit
+    };
+    let alone = asked.iter().filter(|(_, value)| groups[value].len() == 1);
+    2 * alone.count() > asked.len()
 }
 
-/// A condition as text for a reader.
-pub fn shown_value(value: &str) -> &str {
-    if value.is_empty() {
-        "(not recorded)"
-    } else {
-        value
+/// Some values of a field, for a reader: all of them if they are few.
+pub fn described(field: &str, values: &BTreeSet<&str>) -> String {
+    if values.len() > MOST_VALUES_SHOWN {
+        return format!("{} values of {field}", values.len());
     }
+    let shown = values.iter().map(|value| match *value {
+        "" => "(not recorded)",
+        value => value,
+    });
+    format!("{field} = {}", shown.collect::<Vec<_>>().join(" or "))
+}
+
+fn value<'a>(record: &'a TrialRecord, field: &str) -> &'a str {
+    record.condition(field).unwrap_or_default()
 }

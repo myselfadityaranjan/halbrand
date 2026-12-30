@@ -505,12 +505,12 @@ Keep every planned trial in `assignments.parquet`, whatever happened to it. Set 
 
 ### Results by condition
 
-`evaluate()` breaks results down by every context field that differs among the fit and test trials, under `slices`. A field with another value for every trial, such as a session ID, is a name and not a condition, so it is left out. A drop on a new platform or runner is then not hidden by the average. Each value has the counts of right, wrong, silent and unlabelled trials, the outsiders named, and two flags:
+`evaluate()` breaks results down by every context field that differs among the fit and test trials, under `slices`. A drop on a new platform or runner is then not hidden by the average. A field that names trials or tasks, such as a session ID, a start time or an issue number, is no condition and is left out. Halbrand recognises one by its values: most fit trials have a value that no other group of related trials has. The same is true of a field that is the only one in `group_by`. Each value has the counts of right, wrong, silent and unlabelled trials, the outsiders named, and two flags:
 
 - `seen_in_fit`: the model learned from trials with this value.
 - `seen_in_calibration`: its limits were chosen on trials with this value.
 
-A field with more than 20 values among the test trials is summed up under `wide_fields`, once for the values seen in the fit trials and once for all others. The report warns about test trials whose value no fit trial had, except for the fields in `group_by`, which differ by design.
+A field with more than 20 values among the test trials is summed up under `wide_fields`, once for the values seen in the fit trials and once for all others. The report warns once for each field in which some test trials have a value that no fit trial had.
 
 ### Design settings
 

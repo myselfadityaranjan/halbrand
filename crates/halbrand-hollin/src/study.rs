@@ -281,10 +281,15 @@ pub fn fit_models(
     let (selected_model, selected_because) = select(estimator, &selection);
     let mut warnings = Vec::new();
     if design.missing_trials > 0 && design.confounded.is_none() {
+        let are = if design.missing_trials == 1 {
+            "is"
+        } else {
+            "are"
+        };
         warnings.push(format!(
-            "{} planned trials are missing from the development tasks, so agents are not compared \
-             under exactly the same conditions",
-            design.missing_trials
+            "{} {are} missing from the development tasks, so agents are not compared under exactly \
+             the same conditions",
+            counted(design.missing_trials, "planned trial")
         ));
     }
     let limit = rules.max_outsider_naming_rate;
@@ -354,10 +359,11 @@ fn select(
     let Some(other) = results.keys().find(|name| **name != requested) else {
         return (requested, SelectedBecause::OnlyModel);
     };
+    if results[other].known_trials == 0 {
+        // On outsiders alone, a model that is always silent would win.
+        return (requested, SelectedBecause::NoSelectionTrials);
+    }
     match worth(other).cmp(&worth(&requested)) {
-        std::cmp::Ordering::Equal if results[other].known_trials == 0 => {
-            (requested, SelectedBecause::NoSelectionTrials)
-        }
         std::cmp::Ordering::Equal => (requested, SelectedBecause::Tied),
         std::cmp::Ordering::Less => (requested, SelectedBecause::BestOnSelection),
         std::cmp::Ordering::Greater => (*other, SelectedBecause::BestOnSelection),
@@ -368,15 +374,16 @@ fn too_few_outsiders(outsiders: usize, limit: f64) -> Option<String> {
     if outsiders == 0 || outsiders as f64 * limit >= 1.0 {
         return None;
     }
+    let outsiders = counted(outsiders, "calibration outsider");
     Some(if limit > 0.0 {
         format!(
-            "{outsiders} calibration outsiders cannot check a limit of {}: naming even one would \
+            "{outsiders} cannot check a limit of {}: naming even one would \
              exceed it, so use at least {}",
             percent(limit),
             (1.0 / limit).ceil()
         )
     } else {
-        format!("a limit of 0% was only checked on {outsiders} calibration outsiders")
+        format!("a limit of 0% was only checked on {outsiders}")
     })
 }
 
@@ -525,7 +532,7 @@ impl SealedTest {
             .collect();
         let conditions = Conditions::collect(&used, &test);
 
-        let mut warnings = conditions.warnings(&fit.settings.group_by);
+        let mut warnings = conditions.warnings();
         warnings.extend(test_set.warning());
         warnings.extend(fit.design_problems.iter().map(|p| p.text.clone()));
         if fit.training_records_sha256.is_none() {

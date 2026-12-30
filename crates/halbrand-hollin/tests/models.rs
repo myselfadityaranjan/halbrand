@@ -298,6 +298,44 @@ fn a_feature_that_never_varies_is_harmless() {
 }
 
 #[test]
+fn rounding_in_a_feature_does_not_make_a_trial_unusual() {
+    // The second feature is 0.3 for A and 0.1 + 0.2 for B, which differ in the last digit only.
+    let mut study = trials(5, Fit, "A", &[3.0, 0.3]);
+    study.extend(trials(5, Fit, "B", &[0.0, 0.1 + 0.2]));
+    study.extend(trials(5, Calibration, "A", &[3.0, 0.3]));
+    let model = learn(EstimatorName::Logistic, &study);
+    let probe = trial("probe", Test, "A", &[3.0, 0.3001]);
+    let distance = model.score(vec![&probe.view]).unwrap()[0].distance;
+    assert!(distance < 1.0, "{distance}");
+}
+
+#[test]
+fn a_value_that_is_no_number_is_a_gap() {
+    let study = |value: f64, valid: bool| {
+        let mut study = easy_study();
+        study[0].view.values[0] = value;
+        study[0].view.validity_mask[0] = valid;
+        study
+    };
+    let gap = learn(EstimatorName::Logistic, &study(0.0, false));
+    for value in [f64::NAN, f64::INFINITY] {
+        let odd = learn(EstimatorName::Logistic, &study(value, true));
+        assert_eq!(odd.to_json(), gap.to_json());
+        let probe = |value, valid| study(value, valid).remove(0);
+        assert_eq!(
+            scores(&gap, &probe(value, true)),
+            scores(&gap, &probe(0.0, false))
+        );
+    }
+}
+
+#[test]
+fn the_first_of_equally_good_features_is_used() {
+    let model = learn(EstimatorName::SingleFeature, &easy_study()).to_json();
+    assert_eq!(model["estimator"]["state"]["feature"], "f0");
+}
+
+#[test]
 fn columns_in_another_order_are_refused() {
     let model = learn(EstimatorName::WhiteTree, &easy_study());
     let mut swapped = trial("swapped", Test, "A", &A);
@@ -430,10 +468,17 @@ fn a_cell_purity_file_from_before_its_gate_existed_still_names() {
     let mut file = learn(EstimatorName::CellPurity, &study).to_json();
     file["gate"] = json!({
         "status": "not_calibrated", "min_top_score": 0.55, "min_margin_gap": 0.1,
-        "max_ood_z_distance": 4.5, "calibration": {}, "reference": null,
+        "max_ood_z_distance": 4.5, "reference": null, "calibration": {
+            "known_trials": 16, "outsider_trials": 0, "correct": 0, "wrong": 0, "outsiders_named": 0,
+        },
     });
     let model = Model::from_json(file).unwrap();
     assert_eq!(model.gate().status, GateStatus::NotUsed);
+    // It never applied the limits that these results come from.
+    assert_eq!(
+        model.gate().explain(),
+        "names agents without having been checked on outsiders, so train it again"
+    );
     assert_eq!(
         model.decide(&[&probe]).unwrap()[0].pred_label.as_deref(),
         Some("A")

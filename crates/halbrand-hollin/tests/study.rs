@@ -9,7 +9,7 @@ use common::{
 };
 use halbrand_hollin::{
     fit_models, recording_digest, EstimatorName, FitRequest, HollinError, OutsiderAgent,
-    SealedTest, SelectedBecause, TestRequest, TestSet, Trial, WithdrawnTrial,
+    SealedTest, SelectedBecause, Slices, TestRequest, TestSet, Trial, WithdrawnTrial,
 };
 use halbrand_westfold::{
     SplitRole::{
@@ -75,6 +75,30 @@ fn the_reason_for_a_selection_is_stated() {
         .collect();
     let without = two_models(&blind, Logistic, WhiteTree);
     assert_eq!(because(without), Some(SelectedBecause::NoSelectionTrials));
+}
+
+#[test]
+fn outsiders_alone_do_not_select_a_model() {
+    let mut study = easy_study();
+    study.retain(|t| t.record.role != Selection);
+    study.extend(trials(5, OutsiderDev, "O", &A));
+    // Silence beats naming outsiders, but nobody saw whether either model names known agents.
+    for (first, second) in [(Logistic, Majority), (Majority, Logistic)] {
+        let (report, _) = fit_models(two_models(&study, first, second)).unwrap();
+        assert_eq!(report.selected_model, first);
+        let because = report.selected_because;
+        assert_eq!(because, Some(SelectedBecause::NoSelectionTrials));
+    }
+}
+
+#[test]
+fn selection_trials_on_which_no_model_is_right_are_still_evidence() {
+    let mut study = easy_study();
+    let selection = study.iter_mut().filter(|t| t.record.role == Selection);
+    selection.for_each(|t| t.view.values = BETWEEN.to_vec());
+    let (report, _) = fit_models(two_models(&study, Logistic, Majority)).unwrap();
+    assert_eq!(report.selection[&Logistic].correct, 0);
+    assert_eq!(report.selected_because, Some(SelectedBecause::Tied));
 }
 
 #[test]
@@ -178,27 +202,40 @@ fn too_few_outsiders_to_check_the_limit_are_warned_about() {
         warnings(3, 0.0),
         ["a limit of 0% was only checked on 3 calibration outsiders"]
     );
+    assert_eq!(
+        warnings(1, 0.0),
+        ["a limit of 0% was only checked on 1 calibration outsider"]
+    );
+    // One of three is just above this limit.
+    assert_eq!(
+        warnings(3, 0.33333),
+        [
+            "3 calibration outsiders cannot check a limit of 33.3%: naming even one would exceed \
+             it, so use at least 4"
+        ]
+    );
     assert!(warnings(10, 0.10).is_empty());
     assert!(warnings(0, 0.10).is_empty());
 }
 
 #[test]
 fn missing_trials_are_warned_about_unless_the_study_is_a_negative_control() {
-    let warnings = |negative_control: bool| {
+    let warnings = |missing, negative_control: bool| {
         let mut request = fit_request(&easy_study(), Logistic);
-        request.design.missing_trials = 2;
+        request.design.missing_trials = missing;
         request.design.confounded = negative_control.then(|| "no runner is shared".to_owned());
         request.allow_negative_control = true;
         fit_models(request).unwrap().0.warnings
     };
-    assert_eq!(
-        warnings(false),
-        [
-            "2 planned trials are missing from the development tasks, so agents are not compared \
-          under exactly the same conditions"
-        ]
-    );
-    assert!(warnings(true).is_empty());
+    let missing = |what| {
+        format!(
+            "{what} missing from the development tasks, so agents are not compared under exactly \
+             the same conditions"
+        )
+    };
+    assert_eq!(warnings(1, false), [missing("1 planned trial is")]);
+    assert_eq!(warnings(2, false), [missing("2 planned trials are")]);
+    assert!(warnings(0, false).is_empty() && warnings(2, true).is_empty());
 }
 
 /// Two agents under runner X, of which only `shared` fit trials of B ran there.
@@ -303,10 +340,12 @@ fn trials_without_evidence_or_label_do_not_train() {
     failed.record.dropped_events = 1;
     let mut nameless = trial("nameless", Fit, "?", &A);
     nameless.record.label = None;
-    study.extend([failed, nameless]);
+    let mut keyless = trial("keyless", Fit, "B", &A);
+    keyless.view.exact_key = None;
+    study.extend([failed, nameless, keyless]);
     let (report, models) = fit_models(fit_request(&study, Logistic)).unwrap();
     let trained = &report.models[&Logistic];
-    assert_eq!((trained.fit_trials, trained.fit_trials_unusable), (20, 1));
+    assert_eq!((trained.fit_trials, trained.fit_trials_unusable), (20, 2));
     assert_eq!(models[&Logistic].agents(), ["A", "B"]);
 }
 
@@ -527,20 +566,15 @@ fn conditions_that_training_never_met_are_warned_about() {
         t.record
             .context
             .insert("task_lineage".to_string(), t.record.trial_id.clone());
-        t.record
-            .context
-            .insert("site".to_string(), format!("site of {on}"));
     }
-    let mut request = fit_request(&study, Logistic);
-    request.settings.group_by = vec!["site".to_string()];
-    let (_, report) = run(&study, request).unwrap();
+    let (_, report) = run(&study, fit_request(&study, Logistic)).unwrap();
     assert_eq!(
         report.warnings,
         ["12 of 12 test trials ran on platform = tablet, unlike every trial the model learned from"]
     );
     let slices = &report.models[&Logistic].conditions.slices;
     // Every test trial has the same platform, and it still shows, because training had another.
-    assert_eq!(slices.keys().collect::<Vec<_>>(), ["platform", "site"]);
+    assert_eq!(slices.keys().collect::<Vec<_>>(), ["platform"]);
     let tablet = &slices["platform"]["tablet"];
     assert!(!tablet.seen_in_fit && !tablet.seen_in_calibration);
     assert_eq!((tablet.known.correct, tablet.groups), (12, 12));
@@ -566,10 +600,11 @@ fn a_trial_that_was_too_poor_to_learn_from_does_not_make_a_condition_familiar() 
 #[test]
 fn how_evidence_was_stored_is_not_a_condition() {
     let mut study = easy_study();
-    for (i, t) in study.iter_mut().enumerate() {
+    for t in &mut study {
+        let new = t.record.role == Test;
         let context = &mut t.record.context;
         for field in ["trial_id", "task_lineage", "source_granularity"] {
-            context.insert(field.to_string(), format!("{i}"));
+            context.insert(field.to_string(), format!("new: {new}"));
         }
     }
     let (_, report) = run(&study, fit_request(&study, Logistic)).unwrap();
@@ -609,8 +644,8 @@ fn a_warning_lists_a_few_new_values_and_counts_many() {
             .1
             .warnings
     };
-    assert!(warning(2)[0].contains("ran on site = s0 or s1, unlike"));
-    assert!(warning(5)[0].contains("ran on 5 values of site, unlike"));
+    assert!(warning(3)[0].contains("ran on site = s0 or s1 or s2, unlike"));
+    assert!(warning(4)[0].contains("ran on 4 values of site, unlike"));
 }
 
 #[test]
@@ -632,78 +667,105 @@ fn a_condition_that_only_calibration_met_is_not_called_seen_in_fit() {
     assert_eq!(report.warnings.len(), 1);
 }
 
-#[test]
-fn a_name_that_every_trial_has_for_itself_is_not_a_condition() {
-    let conditions = |session: fn(usize, &Trial) -> Option<String>| {
-        let mut study = easy_study();
-        for (i, t) in study.iter_mut().enumerate() {
-            if let Some(session) = session(i, t) {
-                t.record.context.insert("session".to_string(), session);
-            }
-        }
-        let (_, report) = run(&study, fit_request(&study, Logistic)).unwrap();
-        let found = &report.models[&Logistic].conditions;
-        let fields = found.slices.len() + found.wide_fields.len();
-        (fields, report.warnings.len())
-    };
-    assert_eq!(conditions(|i, _| Some(format!("s{i}"))), (0, 0));
-    // Two trials share a value, so it says something about more than one trial.
-    assert_eq!(conditions(|i, _| Some(format!("s{}", i / 2))), (1, 1));
-    // The fit trials say nothing about this field, so it may be a condition.
-    let late = |i, t: &Trial| (t.record.role == Test).then(|| format!("s{i}"));
-    assert_eq!(conditions(late), (1, 1));
-    // One fit trial with a value does not show that the field names trials.
-    let one = |i, t: &Trial| (i == 0 || t.record.role == Test).then(|| format!("s{i}"));
-    assert_eq!(conditions(one), (1, 1));
-}
-
-#[test]
-fn twenty_values_are_still_listed() {
-    let fields = |values: usize| {
-        let mut study = easy_study();
-        study.extend(trials(12, Test, "A", &[3.0, 1.0]));
-        for (i, t) in study
-            .iter_mut()
-            .filter(|t| t.record.role == Test)
-            .enumerate()
-        {
-            let customer = format!("c{}", i % values);
-            t.record.context.insert("customer".to_string(), customer);
-        }
-        let (_, report) = run(&study, fit_request(&study, Logistic)).unwrap();
-        let found = report.models[&Logistic].conditions.clone();
-        (found.slices.len(), found.wide_fields.len())
-    };
-    assert_eq!(fields(20), (1, 0));
-    assert_eq!(fields(21), (0, 1));
-}
-
-#[test]
-fn a_field_with_many_values_is_summed_up() {
+/// How many conditions and warnings a study gets from one more field, whose value is chosen from
+/// the position of a trial. Four trials in a row share a task, and no stage shares one.
+fn found_in(field: fn(usize, &Trial) -> Option<String>) -> (usize, usize) {
     let mut study = easy_study();
+    study.extend(trials(48, Test, "A", &A));
     for (i, t) in study.iter_mut().enumerate() {
-        t.record
-            .context
-            .insert("customer".to_string(), format!("c{}", i % 30));
+        t.record.group_id = format!("task {} of {:?}", i / 4, t.record.role);
+        if let Some(value) = field(i, t) {
+            t.record.context.insert("field".to_string(), value);
+        }
     }
-    study.extend((0..20).map(|i| {
-        let mut t = trial(&format!("extra {i}"), Test, "A", &A);
-        t.record
-            .context
-            .insert("customer".to_string(), format!("new {i}"));
+    let (_, report) = run(&study, fit_request(&study, Logistic)).unwrap();
+    let found = &report.models[&Logistic].conditions;
+    let fields = found.slices.len() + found.wide_fields.len();
+    (fields, report.warnings.len())
+}
+
+#[test]
+fn a_field_that_names_trials_or_tasks_is_not_a_condition() {
+    let names: [fn(usize, &Trial) -> Option<String>; 6] = [
+        |i, _| Some(format!("session {i}")),
+        // One value came twice, in two tasks.
+        |i, _| Some(format!("session {}", if i == 4 { 0 } else { i })),
+        // Pairs that started together.
+        |i, _| Some(format!("10:{}", i / 2)),
+        |_, t| Some(format!("issue of {}", t.record.group_id)),
+        |i, _| (i % 3 > 0).then(|| format!("session {i}")),
+        |i, t| (t.record.role == Test).then(|| format!("session {i}")),
+    ];
+    for (i, name) in names.into_iter().enumerate() {
+        assert_eq!(found_in(name), (0, 0), "field {i}");
+    }
+}
+
+#[test]
+fn a_field_whose_values_return_in_other_tasks_is_a_condition() {
+    let conditions: [fn(usize, &Trial) -> Option<String>; 5] = [
+        |_, t| Some(if t.record.role == Test { "new" } else { "old" }.to_string()),
+        // Nobody wrote it down in training.
+        |_, t| (t.record.role == Test).then(|| "new".to_string()),
+        // Three values in turn, so each comes back in every other task.
+        |i, t| Some(format!("{} {}", t.record.role == Test, i % 3)),
+        // Learned at one site, tested at sixty others.
+        |i, t| {
+            Some(format!(
+                "site {}",
+                if t.record.role == Test { i } else { 0 }
+            ))
+        },
+        // Every other trial comes from the same site, so half of the trials share theirs.
+        |i, _| Some(format!("site {}", if i % 2 == 1 { i } else { 0 })),
+    ];
+    for (i, condition) in conditions.into_iter().enumerate() {
+        assert_eq!(found_in(condition), (1, 1), "field {i}");
+    }
+}
+
+/// The results by customer if the test has `customers` of them, each in two trials, and training
+/// had the first ten of them.
+fn by_customer(customers: usize) -> Slices {
+    let mut study = easy_study();
+    study.retain(|t| t.record.role != Test);
+    for (i, t) in study.iter_mut().enumerate() {
+        let customer = format!("c{}", i % 10);
+        t.record.context.insert("customer".to_string(), customer);
+    }
+    // One more customer was met in calibration only.
+    let mut calibration = trial("late", Calibration, "A", &A);
+    let context = &mut calibration.record.context;
+    context.insert("customer".to_string(), "c10".to_string());
+    study.push(calibration);
+    study.extend((0..2 * customers).map(|i| {
+        let mut t = trial(&format!("sealed {i}"), Test, "A", &A);
+        let customer = format!("c{}", i % customers);
+        t.record.context.insert("customer".to_string(), customer);
         t
     }));
-    let (_, report) = run(&study, fit_request(&study, Logistic)).unwrap();
-    let conditions = &report.models[&Logistic].conditions;
-    assert!(!conditions.slices.contains_key("customer"));
-    let wide = &conditions.wide_fields["customer"];
+    let (_, mut report) = run(&study, fit_request(&study, Logistic)).unwrap();
+    report.models.remove(&Logistic).unwrap().conditions
+}
+
+#[test]
+fn a_field_with_more_than_twenty_values_is_summed_up() {
+    let listed = by_customer(20);
+    assert_eq!(listed.slices["customer"].len(), 20);
+    assert!(listed.wide_fields.is_empty());
+
+    let summed = by_customer(21);
+    assert!(summed.slices.is_empty());
+    let wide = &summed.wide_fields["customer"];
     let (seen, new) = (
         wide.seen_in_fit.as_ref().unwrap(),
         wide.not_seen_in_fit.as_ref().unwrap(),
     );
+    assert_eq!(wide.test_values, 21);
     assert!(seen.seen_in_fit && !new.seen_in_fit);
-    assert_eq!(seen.known.assigned + new.known.assigned, 32);
-    assert!(new.known.assigned >= 20);
+    assert_eq!((seen.known.assigned, new.known.assigned), (20, 22));
+    // Calibration met one of the new customers, which is not all of them.
+    assert!(seen.seen_in_calibration && !new.seen_in_calibration);
 }
 
 #[test]

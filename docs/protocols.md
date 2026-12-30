@@ -69,7 +69,7 @@ Both models are applied to the `selection` and `outsider_dev` trials, with their
 | --- | --- |
 | `best_on_selection` | It did better than the other model. |
 | `tied` | Both did equally well, so the one you asked for first is kept. |
-| `no_selection_trials` | There were no trials of known agents to choose on, so the one you asked for first is kept. |
+| `no_selection_trials` | There were no usable `selection` trials of known agents, so the one you asked for first is kept. Outsiders alone do not select a model. |
 | `only_model` | Only one model was trained. |
 | `chosen_for_test` | You named it yourself with `--model` when you started the test. |
 
