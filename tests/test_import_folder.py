@@ -461,9 +461,15 @@ def test_the_arguments_of_a_step_are_not_kept(tmp_path: Path) -> None:
     write(tmp_path, "traces/runs.jsonl", "\n".join(lines * 60))
     code = """if True:
         import resource, sys
+        from pathlib import Path
         from halbrand.adapters import import_traces
         import_traces(sys.argv[1], sys.argv[2])
-        print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+        if sys.platform == "linux":
+            # Here ru_maxrss also covers the program that started this one.
+            lines = Path("/proc/self/status").read_text().splitlines()
+            print(next(line.split()[1] for line in lines if line.startswith("VmHWM:")))
+        else:
+            print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
     """
     command = [sys.executable, "-c", code, str(tmp_path / "traces"), str(tmp_path / "s.hb")]
     used = int(subprocess.run(command, check=True, capture_output=True, text=True).stdout)
