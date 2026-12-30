@@ -586,7 +586,8 @@ def test_an_error_cannot_change_what_the_terminal_shows(
 ) -> None:
     assert main(["plan", str(tmp_path / "\x1b[2J\u202es.hb")]) == 2
     said = capsys.readouterr().err
-    assert "\\u{1b}[2J\\u{202e}s.hb is not a Halbrand study" in said
+    # Windows does not even allow such a name, so the rest of the message differs there.
+    assert "\\u{1b}[2J\\u{202e}s.hb" in said
     assert said.count("\n") == 1
 
 

@@ -262,7 +262,7 @@ def test_reports_are_what_their_types_say(tmp_path: Path, traces: Path) -> None:
 
 def test_the_page_about_python_is_true(traces: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Runs its examples one after the other, and compares its tables with the package."""
-    page = (ROOT / "docs/python.md").read_text()
+    page = (ROOT / "docs/python.md").read_text("utf-8")
     names: dict[str, Any] = {}
     for example in re.findall(r"^```python\n(.*?)^```$", page, re.M | re.S):
         exec(compile(example, "docs/python.md", "exec"), names)
@@ -321,7 +321,9 @@ def test_the_types_list_every_word_of_the_core(words: Any, crate: str, enum: str
     sources = (ROOT / f"crates/halbrand-{crate}/src").rglob("*.rs")
     # A diff has words of its own under the same names, and Python does not offer it.
     sources = (s for s in sources if "diff" not in s.parts)
-    found = [re.search(rf"pub enum {enum} {{\n(.*?)\n}}", s.read_text(), re.S) for s in sources]
+    found = [
+        re.search(rf"pub enum {enum} {{\n(.*?)\n}}", s.read_text("utf-8"), re.S) for s in sources
+    ]
     [body] = [match[1] for match in found if match]
     variants = re.findall(r"^    ([A-Z]\w*)", body, re.M)
     assert sorted(get_args(words)) == sorted(
