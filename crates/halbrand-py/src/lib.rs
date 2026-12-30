@@ -2,6 +2,7 @@
 //! workflows to the native Rust core with Rayon multi-threaded batch execution.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 use halbrand_anor::{
     parse_study_toml, sha256_hex, validate_assignments, validate_label_trust,
@@ -17,7 +18,7 @@ use halbrand_gil::{descriptor_for_view, extract_view, ExtractOptions, ViewKind};
 use halbrand_ithil::{
     replay_trial, BoundedIngestionQueue, QuarantinePolicy, ReplayConfig, ReplaySummary,
 };
-use halbrand_traces::{parse_json, read_trace, shell_action};
+use halbrand_traces::{parse_json, plan_study, read_folder, read_trace, shell_action, Layout};
 use halbrand_westfold::{
     analyze_coverage, assign_grouped_splits, verify_disjoint_splits, ObservedSlot, SplitFraction,
     TrialSplitRow,
@@ -397,6 +398,30 @@ fn read_trace_json(py: Python<'_>, trace_json: &str) -> PyResult<Option<String>>
     serde_json::to_string(&actions).map(Some).map_err(to_py_err)
 }
 
+/// Reads a folder of traces and plans a study of them. Nothing is written.
+#[pyfunction]
+fn plan_import_json(
+    py: Python<'_>,
+    folder: PathBuf,
+    layout: &str,
+    outsiders: BTreeSet<String>,
+    cutoffs: Vec<i64>,
+) -> PyResult<String> {
+    let planned = py.detach(|| {
+        let layout: Layout = layout.parse()?;
+        plan_study(&read_folder(&folder, &layout)?, &outsiders, &cutoffs)
+    });
+    let planned = planned.map_err(to_py_err)?;
+    let text = planned.report.to_string();
+    let out = serde_json::json!({
+        "study_toml": planned.study_toml,
+        "trials": planned.trials,
+        "report": planned.report,
+        "text": text,
+    });
+    Ok(out.to_string())
+}
+
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(core_version, m)?)?;
@@ -424,5 +449,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ensure_record_permitted_json, m)?)?;
     m.add_function(wrap_pyfunction!(shell_action_py, m)?)?;
     m.add_function(wrap_pyfunction!(read_trace_json, m)?)?;
+    m.add_function(wrap_pyfunction!(plan_import_json, m)?)?;
     Ok(())
 }

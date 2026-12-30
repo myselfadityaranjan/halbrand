@@ -169,14 +169,8 @@ pub fn analyze_coverage(
         if !slot.completed {
             continue;
         }
-        if !entry.insert(key) {
-            return Err(WestfoldError::DuplicateSlot {
-                block_id: slot.block_id.clone(),
-                candidate: slot.candidate.clone(),
-                runner: slot.runner.clone(),
-                condition: slot.condition.clone(),
-            });
-        }
+        // A repeated run fills the same slot.
+        entry.insert(key);
         *runner_counts.entry(slot.runner.clone()).or_insert(0) += 1;
         candidate_runners
             .entry(slot.candidate.clone())

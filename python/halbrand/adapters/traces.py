@@ -19,11 +19,13 @@ class Actions:
     `tools` uses the harness's own tool names. `shared` uses `SHARED_ACTIONS`, and leaves out steps
     that touch neither the code nor the machine, so its step numbers can skip. `requests` counts
     everything the agent asked for in the harness's format, including what the harness refused.
+    `harness_version` is there if the trace says it.
     """
 
     tools: list[tuple[int, str]]
     shared: list[tuple[int, str]]
     requests: int
+    harness_version: str | None = None
 
 
 def read_trace(text: str) -> Actions | None:
@@ -40,6 +42,7 @@ def read_trace(text: str) -> Actions | None:
         tools=[(step, name) for step, name in actions["tools"]],
         shared=[(step, name) for step, name in actions["shared"]],
         requests=actions["requests"],
+        harness_version=actions["harness_version"],
     )
 
 

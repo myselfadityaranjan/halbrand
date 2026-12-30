@@ -83,10 +83,14 @@ halbrand import traces/ --out study.hb
 ```
 
 - Runs made with [Harbor](https://github.com/harbor-framework/harbor) need `--layout harbor`, as described below.
-- By default, files are expected at `harness/model/task.json`. For anything else, say where the names are, for example `--layout "{agent}_on_{runner}/{task}.traj.json"`. The harness is called `runner` here.
-- Every agent is expected on every task, under each harness it was used with. A missing or unreadable trace stays in the study as a failed run, and the command lists how many there are.
+- By default, files are expected at `harness/agent/task.json`. For anything else, say where the names are, for example `--layout "{agent}_on_{harness}/{task}.traj.json"`. `*` stands for any text within one name.
+- If agents ran a task more than once, `{run}` in the layout says what tells the runs apart, for example `--layout "{harness}/{agent}/run-{run}/{task}.json"`. All of them are kept.
+- Every agent is expected on every task, under each harness it was used with. A missing or unreadable trace stays in the study as a failed run, and the command names examples.
+- The version of the harness is stored for each run if the trace or a `{version}` in the layout says it. The command warns if a harness did not run in one version for all agents.
+- Links are followed and hidden files are skipped. A folder that cannot be opened stops the import, because its runs would be missing without a trace.
 - `--outsider NAME` keeps an agent for testing unknown agents only.
-- Files that are not traces are ignored and listed.
+- Files that are not traces are ignored, and the command names some of them.
+- The study is written in one go: if the command is stopped, nothing is left behind. It never writes into a folder that holds files.
 
 #### Runs made with Harbor
 
@@ -99,8 +103,8 @@ halbrand import jobs/ --layout harbor --out study.hb
 - mini-swe-agent, OpenHands SDK, OpenCode and OpenCode 2 can be read. Each has its own tool names, so other harnesses are refused by name instead of being guessed at.
 - The harness, model and task come from each trial's `result.json`.
 - A run counts as failed if the container, the API or Harbor itself cut it short. A run that hit a limit or timed out is kept, because that was the agent's doing.
-- If a harness ran in more than one version, the command says so.
-- Only one run of each task per model and harness is accepted.
+- Repeated runs of a task are numbered in the order of their folders, and all of them are kept.
+- A trial without a usable `result.json` cannot be placed in the study, so the command counts these and names one.
 - The logs must be ATIF version 1, which Harbor writes by default until April 2027. After that, run it with `--atif-version 1`.
 - What a subagent did is not in the log, only that it was started.
 

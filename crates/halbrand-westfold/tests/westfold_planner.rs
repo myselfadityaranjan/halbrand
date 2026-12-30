@@ -133,3 +133,29 @@ fn lineage_splits_are_deterministic_and_catch_leakage() {
     let err = verify_disjoint_splits(&leaked).unwrap_err();
     assert!(matches!(err, WestfoldError::SplitLeakage { .. }));
 }
+
+#[test]
+fn repeated_runs_fill_their_slot_once() {
+    let slot = |candidate: &str, completed| ObservedSlot {
+        block_id: "t1".into(),
+        candidate: candidate.into(),
+        runner: "x".into(),
+        condition: "default".into(),
+        completed,
+    };
+    let once = [slot("a", true), slot("b", true)];
+    let repeated = [
+        slot("a", true),
+        slot("a", true),
+        slot("a", false),
+        slot("b", true),
+    ];
+    let plan = |observed: &[ObservedSlot]| {
+        let names = ["a".to_string(), "b".to_string()];
+        analyze_coverage(observed, &names, &["x".into()], &["default".into()], 1.0).unwrap()
+    };
+    let (once, repeated) = (plan(&once), plan(&repeated));
+    assert_eq!(once.status, repeated.status);
+    assert_eq!(repeated.complete_blocks, 1);
+    assert!(repeated.missing_slots.is_empty());
+}

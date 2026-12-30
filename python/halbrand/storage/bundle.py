@@ -235,6 +235,14 @@ class RunBundle:
     def report_dir(self) -> Path:
         return self.root / "report"
 
+    @staticmethod
+    def check_is_free(path: Path) -> None:
+        """Refuses a place that holds anything, so that a new study never replaces a file."""
+        if (path / "manifest.json").exists():
+            raise ValueError(f"{path} already holds a study; choose another path")
+        if path.exists() and (not path.is_dir() or any(path.iterdir())):
+            raise ValueError(f"{path} already exists and is not an empty folder")
+
     @classmethod
     def init(
         cls,
@@ -248,8 +256,7 @@ class RunBundle:
         """Creates a new `.hb` directory after validating `study.toml` through Rust `anor`."""
         cfg = _check_supported(parse_study_toml(study_toml_text))
         bundle = cls(path)
-        if bundle.manifest_path.exists():
-            raise ValueError(f"{path} already holds a study; choose another path")
+        cls.check_is_free(bundle.root)
         bundle.root.mkdir(parents=True, exist_ok=True)
         bundle.model_dir.mkdir(exist_ok=True)
         bundle.report_dir.mkdir(exist_ok=True)
