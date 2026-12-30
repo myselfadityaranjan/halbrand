@@ -67,6 +67,7 @@ impl<'a> Recorder<'a> {
             calls.arguments.extend(names.cloned());
         }
         calls.incomplete += usize::from(meaning == Meaning::Missing);
+        calls.typed += usize::from(meaning == Meaning::Typed);
         self.record(tool, meaning, at);
     }
 
@@ -95,7 +96,7 @@ impl<'a> Recorder<'a> {
                 self.count_programs(&script);
                 Some(script.action)
             }
-            Meaning::Missing => Some(Action::Other),
+            Meaning::Missing | Meaning::Typed => Some(Action::Other),
             Meaning::Ignore | Meaning::Unknown => None,
         };
         let step = self.actions.tools.last().map_or(1, |(last, _)| last + 1);

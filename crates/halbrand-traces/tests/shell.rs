@@ -169,6 +169,24 @@ fn test_runners_of_other_languages_are_known() {
             "ng test --watch=false",
             "react-scripts test",
             "npx cypress run",
+            "pytest-3 -q",
+            "/usr/bin/pytest-3.11 a.py",
+            "py.test-3",
+            "nosetests-3.4 a",
+            "$(which pytest) -q",
+            "R CMD check pkg_1.0.tar.gz",
+            "R -q -e 'devtools::test()'",
+            "Rscript -e 'testthat::test_dir(\"tests\")'",
+            "Rscript tests/testthat.R",
+            "julia --project=. -e 'using Pkg; Pkg.test()'",
+            "julia --eval='import Pkg; Pkg.test(\"A\")'",
+            "julia --project test/runtests.jl",
+            "ruby -Itest test/a_test.rb",
+            "ruby -I lib:test test/unit/test_a.rb -n b",
+            "ruby spec/a_spec.rb",
+            "perl t/a.t",
+            "perl -Ilib -w t/a.t",
+            "perl -MCarp -I lib t/a.t",
             "nx run-many -t test",
             "nx run-many --targets=lint,test",
             "nx affected --target test",
@@ -247,6 +265,17 @@ fn test_runners_of_other_languages_are_known() {
             "cmake -B build",
             "apt-get install -y jq",
             "docker build .",
+            "R CMD build .",
+            "R CMD INSTALL check",
+            "Rscript -e 'print(1)' 'devtools::test()'",
+            "Rscript a.R",
+            "julia a.jl",
+            "ruby test/a.rb",
+            // Agents also give such names to their own trials.
+            "ruby test_a.rb",
+            "ruby -e 'p ARGV' test/a_test.rb",
+            "perl -ne 'print' t/a.t",
+            "perl a.pl t/a.t",
             "node a.js --test",
             "node test",
             "deno task build",
@@ -635,6 +664,219 @@ fn wrappers_and_settings_are_looked_through() {
     );
 }
 
+/// The last of several letters behind one `-` can take the next word.
+#[test]
+fn short_options_can_be_written_together() {
+    check(
+        Action::Test,
+        &[
+            "sudo -Eu me pytest",
+            "sudo -nEu me pytest",
+            "timeout -vk 5 60 pytest",
+        ],
+    );
+    check(
+        Action::Search,
+        &[
+            "ls | xargs -0I {} grep x {}",
+            "ls | xargs -0n1 grep x",
+            "nice -n5 grep x a",
+        ],
+    );
+}
+
+#[test]
+fn commands_in_containers_and_on_other_machines_are_read() {
+    check(
+        Action::Test,
+        &[
+            "docker exec box pytest -q",
+            "docker exec -it -w /app -e A=1 --user me box pytest",
+            "docker exec -itu root box bash -lc 'cd /app && pytest'",
+            "docker -H tcp://x:1 exec box pytest",
+            "docker --context x container exec box pytest",
+            "docker exec -i box bash <<'EOF'\ncd a\npytest\nEOF",
+            "echo a | docker exec -i box sh -c 'pytest'",
+            "docker run --rm -v \"$PWD:/app\" -w /app python:3.12 pytest",
+            "docker run --rm --entrypoint bash img -c 'pytest -q'",
+            "docker run --entrypoint=pytest img -q",
+            "docker compose -f a.yml exec -T web pytest",
+            "docker compose run --rm web python manage.py test",
+            "docker-compose exec web npm test",
+            "sudo podman exec box pytest",
+            "kubectl exec -it pod -n space -c main -- pytest",
+            "kubectl -n space exec pod -- sh -c 'pytest'",
+            "kubectl exec pod pytest",
+            "singularity exec --bind /a img.sif pytest",
+            "chroot /mnt pytest",
+            "nsenter -t 1 -m -u -- pytest",
+            "ssh me@host 'cd app && pytest'",
+            "ssh -i key -o A=b -p 22 host pytest -q",
+            "ssh host -p 22 pytest",
+            "ssh host <<'EOF'\ncd a\npytest\nEOF",
+            "ssh host 'bash -s' <<'EOF'\npytest\nEOF",
+            "sshpass -p x ssh host pytest",
+            "ssh host \"docker exec box bash -lc 'pytest'\"",
+            "vagrant ssh -c 'cd /vagrant && pytest'",
+            "su -c 'pytest -q' me",
+            "su - me -c 'pytest -q'",
+            "su -lc pytest me",
+            "su me -s /bin/bash --command='pytest -q'",
+            "su --command 'pytest' me",
+            "su me <<'EOF'\npytest\nEOF",
+            "runuser -u me -- pytest",
+            "runuser me -c pytest",
+            "gosu me pytest",
+        ],
+    );
+    check(
+        Action::Read,
+        &[
+            "docker exec box cat a.py",
+            "docker run --rm img cat a.py",
+            "ssh host cat a.py",
+            "su -c 'cat a.py' me",
+            "docker exec -i box cat <<'EOF'\nrm a; pytest\nEOF",
+        ],
+    );
+    check(
+        Action::Edit,
+        &[
+            "ssh host 'cat > a.py' < a.py",
+            "docker exec box sed -i s/a/b/ x",
+        ],
+    );
+    check(Action::Other, &["docker exec box true", "ssh host 'cd a'"]);
+    // Nothing says what runs there, or the container itself is what was asked for.
+    check(
+        Action::Run,
+        &[
+            "docker exec -it box",
+            "docker run -d --name box img",
+            "docker run -d img sleep infinity",
+            "docker run img --version",
+            "docker compose run web",
+            "docker compose up -d",
+            "docker ps",
+            "kubectl get pods",
+            "kubectl exec pod",
+            "ssh host",
+            "ssh -N -L 1:a:2 host",
+            "su - me",
+            "vagrant ssh",
+        ],
+    );
+}
+
+#[test]
+fn commands_typed_into_a_terminal_are_read() {
+    check(
+        Action::Test,
+        &[
+            "tmux send-keys -t main 'pytest -q' Enter",
+            "tmux send-keys -t main:0.1 'cd /app && pytest' C-m",
+            "tmux -L sock send -t main pytest Space -q Enter",
+            "tmux send-keys -t main py test Enter",
+            "tmux send-keys -t main 'cat a.py' Enter 'pytest' Enter",
+            "tmux send-keys -t main C-c Enter 'pytest' Enter",
+            "tmux send-keys -t main -l 'pytest'",
+            "tmux new-session -d -s main 'pytest -q'",
+            "tmux new-session -d -s main -x 200 bash -c 'cd /app && pytest'",
+            "tmux new -d -s main \\; send-keys 'pytest' Enter",
+            "tmux split-window -h -t main 'pytest'",
+            "screen -dmS main bash -c 'pytest'",
+            "screen -S main -X stuff 'pytest\\n'",
+            "screen -S main -p 0 -X stuff $'cat a\\npytest\\n'",
+            "screen -S main -X stuff 'cat a^Mpytest^M'",
+            "script -qc 'pytest -q' /dev/null",
+            "script -q /dev/null pytest",
+        ],
+    );
+    check(
+        Action::Search,
+        &["tmux send-keys -t main 'grep -rn \"x; pytest\" .' Enter"],
+    );
+    check(
+        Action::Read,
+        &[
+            "tmux capture-pane -p -t main",
+            "tmux ls",
+            "tmux -L a list-sessions",
+        ],
+    );
+    check(
+        Action::Other,
+        &["tmux send-keys -t main C-c", "tmux send-keys -t main Enter"],
+    );
+    check(
+        Action::Run,
+        &[
+            "tmux new-session -d -s main",
+            "tmux kill-session -t main",
+            "screen -S main -X quit",
+            "screen -r main",
+        ],
+    );
+}
+
+#[test]
+fn programs_that_repeat_or_watch_others_are_looked_through() {
+    check(
+        Action::Test,
+        &[
+            "parallel -j 4 pytest ::: a.py b.py",
+            "parallel 'cd {} && pytest' ::: a b",
+            "parallel ::: 'cat a' pytest",
+            "watch -n 1 'pytest -q'",
+            "strace -f -e trace=file -o out pytest",
+            "valgrind --leak-check=full ctest",
+            "flock -w 5 lock pytest",
+            "flock lock -c 'pytest -q'",
+            "taskset 0x3 pytest",
+            "systemd-run --user pytest",
+            "nix-shell -p a b --run 'pytest -q'",
+        ],
+    );
+    check(
+        Action::Read,
+        &[
+            "watch cat a.py",
+            "strace cat a.py",
+            "parallel cat {} ::: a b",
+        ],
+    );
+    check(
+        Action::Run,
+        &[
+            "flock lock python -c '1'",
+            "valgrind ./a",
+            "parallel < jobs",
+            "strace -p 1",
+        ],
+    );
+    check(Action::Other, &["flock -n 9"]);
+}
+
+/// A program in another place is named as unknown, like one that starts here.
+#[test]
+fn unknown_programs_in_other_places_are_named() {
+    for script in [
+        "docker exec box frob a",
+        "docker run --rm img frob a",
+        "kubectl exec pod -- frob",
+        "ssh host 'cd a; frob'",
+        "su -c 'frob a' me",
+        "tmux send-keys -t main 'frob a' Enter",
+        "screen -dmS main frob",
+        "parallel frob ::: a b",
+        "timeout 5 docker exec box sudo frob",
+    ] {
+        let read = read_script(script);
+        assert_eq!(read.unknown, ["frob".to_owned()].into(), "{script}");
+        assert_eq!(read.action, Action::Other, "{script}");
+    }
+}
+
 #[test]
 fn scripts_inside_scripts_are_read() {
     check(
@@ -647,6 +889,8 @@ fn scripts_inside_scripts_are_read() {
             "bash -c \"py\\\ntest\"",
             "sh -c \"cd a && bash -c 'pytest'\"",
             "eval \"pytest -q\"",
+            "bash -c 'cd a; bash -s' <<'EOF'\nls\nEOF\npytest",
+            "bash -c 'python -' <<'EOF'\nimport pytest\npytest.main()\nEOF",
             "bash <<'EOF'\ncd a\npytest\nEOF",
             "(cd a && pytest)",
             "out=$(pytest 2>&1); echo \"$out\"",
@@ -884,6 +1128,17 @@ fn long_scripts_are_read_quickly() {
         "eval ".repeat(n),
         "sudo ".repeat(n),
         "find -exec ".repeat(n),
+        "docker exec a ".repeat(n),
+        "docker run --entrypoint docker a ".repeat(n),
+        "kubectl exec ".repeat(n),
+        "ssh a ".repeat(n),
+        "su -c ".repeat(n),
+        "tmux send-keys ".repeat(n),
+        "tmux new ".repeat(n),
+        format!("tmux send-keys a{}", " ';' new b".repeat(n)),
+        "screen -X stuff ".repeat(n),
+        "parallel ".repeat(n),
+        "parallel ::: ".repeat(n),
         "${".repeat(n),
         "a() ".repeat(n),
         format!("python -c \"{}\"", "open(".repeat(n)),
@@ -952,10 +1207,80 @@ fn strongest(a: Option<Action>, b: Option<Action>) -> Option<Action> {
 
 fn script() -> impl Strategy<Value = String> {
     let word = prop::sample::select(vec![
-        "cat", "grep", "sed", "-i", "rm", "python", "-m", "pytest", "timeout", "5", "A=b", "a.py",
-        "<<EOF", "EOF", "'", "\"", "\\", "#", ";", "|", ">", "\n", "é", "\u{a0}", "`", "$(", "$((",
-        ")", "(", "${", "}", "$'", "[[", "]]", "case", "in", "esac", "&", "2>", "<", "=(", "-c",
-        "bash", "eval", "find", "-exec", "uv", "run", "coverage", "git", "make",
+        "cat",
+        "grep",
+        "sed",
+        "-i",
+        "rm",
+        "python",
+        "-m",
+        "pytest",
+        "timeout",
+        "5",
+        "A=b",
+        "a.py",
+        "<<EOF",
+        "EOF",
+        "'",
+        "\"",
+        "\\",
+        "#",
+        ";",
+        "|",
+        ">",
+        "\n",
+        "é",
+        "\u{a0}",
+        "`",
+        "$(",
+        "$((",
+        ")",
+        "(",
+        "${",
+        "}",
+        "$'",
+        "[[",
+        "]]",
+        "case",
+        "in",
+        "esac",
+        "&",
+        "2>",
+        "<",
+        "=(",
+        "-c",
+        "bash",
+        "eval",
+        "find",
+        "-exec",
+        "uv",
+        "run",
+        "coverage",
+        "git",
+        "make",
+        "docker",
+        "exec",
+        "--entrypoint",
+        "kubectl",
+        "--",
+        "ssh",
+        "su",
+        "tmux",
+        "send-keys",
+        "new",
+        "Enter",
+        "screen",
+        "-X",
+        "stuff",
+        "parallel",
+        ":::",
+        "script",
+        "flock",
+        "watch",
+        "perl",
+        "ruby",
+        "Rscript",
+        "-e",
     ]);
     let glue = prop::sample::select(vec![" ", "", "\n"]);
     prop::collection::vec((word, glue), 0..16)
@@ -974,8 +1299,22 @@ proptest! {
         let expected = action.unwrap_or(Action::Other);
         prop_assert_eq!(shell_action(&script), expected, "{}", script);
         if !script.contains('\'') {
-            let quoted = format!("bash -c '{script}'");
-            prop_assert_eq!(shell_action(&quoted), expected, "{}", quoted);
+            for start in [
+                "bash -c",
+                "docker exec -i box bash -lc",
+                "docker compose exec web sh -c",
+                "ssh -p 22 host",
+                "su me -c",
+                "tmux new -d -s main",
+                "tmux send-keys -t main",
+                "screen -dmS main sh -c",
+                "sudo -Eu me script -qc",
+                "nohup kubectl exec pod -- bash -c",
+            ] {
+                let quoted = format!("{start} '{script}'");
+                prop_assert_eq!(shell_action(&quoted), expected, "{}", quoted);
+                prop_assert!(read_script(&quoted).unknown.is_empty(), "{}", quoted);
+            }
         }
         prop_assert!(read_script(&script).unknown.is_empty());
     }

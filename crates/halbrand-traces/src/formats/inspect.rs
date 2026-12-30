@@ -1,11 +1,13 @@
-//! Inspect logs that were written as JSON, or turned into it.
+//! Logs of Inspect, packed as it writes them by default, or as JSON.
 
 use serde_json::{Map, Value};
 
 use super::calls::uses_in;
 use super::Traces;
 use crate::action::Actions;
+use crate::archive::Archive;
 use crate::fields::{field, list, object, optional, optional_list, text, text_at};
+use crate::json::parse_json;
 use crate::recorder::Recorder;
 use crate::trace::{status_name, Context, Origin, Outcome, Trace, TraceError};
 
@@ -19,47 +21,137 @@ pub(super) fn is_log(data: &Value) -> bool {
 
 /// Reads the samples of one evaluation. Each of them is one run.
 pub(super) fn read(data: &Value, context: Context) -> Traces {
+    let log = Log::of(data)?;
     let samples = optional_list(data, "samples")?;
     if samples.is_empty() {
-        return Err(TraceError::NoReplies {
-            status: text_at(data, "/status").as_deref().and_then(status_name),
+        return Err(log.without_samples());
+    }
+    let context = log.context(context);
+    samples.iter().map(|s| log.trace(s, context)).collect()
+}
+
+/// Reads a log as Inspect writes it by default: a ZIP file with a part for each sample.
+pub(crate) fn from_archive(archive: &mut Archive, context: Context) -> Traces {
+    // The first one is written at the end of the evaluation, and the other one at its start.
+    let about = ["header.json", "_journal/start.json"];
+    let about = about.into_iter().find(|name| archive.has(name));
+    let Some(about) = about else {
+        return Err(TraceError::Unsupported {
+            what: "A ZIP file that is not a log of Inspect",
+            instead: "Unpack it first",
+        });
+    };
+    let log = part(archive, about)?;
+    if !is_log(&log) {
+        return Err(TraceError::Part {
+            part: about.to_owned(),
+            problem: "it does not name the task and the model".to_owned(),
         });
     }
-    let task = text(field(data, "eval")?, "task")?;
-    let version = text_at(data, "/eval/packages/inspect_ai");
-    let model = text_at(data, "/eval/model");
-    let solver = text_at(data, "/eval/solver");
-    // The report names the solver as the harness, so the rules of the user can do so too.
-    let context = Context {
-        harness: context.harness.or(solver.as_deref()),
-        ..context
-    };
-    let traces = samples.iter().map(|sample| {
+    let log = Log::of(&log)?;
+    let names = archive.names("samples/");
+    if names.is_empty() {
+        return Err(log.without_samples());
+    }
+    let context = log.context(context);
+    let traces = names.into_iter().map(|name| {
+        let sample = part(archive, &name);
+        sample
+            .and_then(|sample| log.trace(&sample, context))
+            .or_else(|problem| log.lost(&name, problem))
+    });
+    traces.collect()
+}
+
+fn part(archive: &mut Archive, name: &str) -> Result<Value, TraceError> {
+    let data = archive.read(name, parse_json);
+    let data = data.and_then(|data| data.ok_or_else(|| "it is not valid JSON".to_owned()));
+    data.map_err(|problem| TraceError::Part {
+        part: name.to_owned(),
+        problem,
+    })
+}
+
+/// What a log says about all of its samples.
+struct Log {
+    task: String,
+    model: Option<String>,
+    solver: Option<String>,
+    version: Option<String>,
+    status: Option<String>,
+}
+
+impl Log {
+    fn of(data: &Value) -> Result<Self, TraceError> {
+        Ok(Self {
+            task: text(field(data, "eval")?, "task")?.to_owned(),
+            model: text_at(data, "/eval/model"),
+            solver: text_at(data, "/eval/solver"),
+            version: text_at(data, "/eval/packages/inspect_ai"),
+            status: text_at(data, "/status").as_deref().and_then(status_name),
+        })
+    }
+
+    fn without_samples(self) -> TraceError {
+        TraceError::NoReplies {
+            status: self.status,
+        }
+    }
+
+    /// The report names the solver as the harness, so the rules of the user can do so too.
+    fn context<'a>(&'a self, context: Context<'a>) -> Context<'a> {
+        Context {
+            harness: context.harness.or(self.solver.as_deref()),
+            ..context
+        }
+    }
+
+    fn trace(&self, sample: &Value, context: Context) -> Result<Trace, TraceError> {
         let id = match field(sample, "id")? {
             Value::String(id) => id.clone(),
             other => other.to_string(),
         };
         let epoch = sample.get("epoch").and_then(Value::as_u64);
         let actions = read_sample(sample, context.recorder(HARNESS)).map(|actions| Actions {
-            harness_version: version.clone(),
+            harness_version: self.version.clone(),
             ..actions
         });
         Ok(Trace {
-            origin: Origin {
-                harness: solver.clone().or_else(|| Some(HARNESS.to_owned())),
-                harness_version: version.clone(),
-                agent: model.clone(),
-                model: model.clone(),
-                task: Some(format!("{task}/{id}")),
-                repeat: epoch.filter(|n| *n > 1).map(|n| n.to_string()),
-                complete: false,
-                says_end: true,
-            },
+            origin: self.origin(&id, epoch),
             actions,
             outcome: outcome(sample),
         })
-    });
-    traces.collect()
+    }
+
+    /// The run of a sample that cannot be read. The name of its part says which one it was, as
+    /// `samples/3_epoch_1.json` does.
+    fn lost(&self, part: &str, problem: TraceError) -> Result<Trace, TraceError> {
+        let name = part.strip_prefix("samples/");
+        let name = name.and_then(|name| name.strip_suffix(".json")?.rsplit_once("_epoch_"));
+        let Some((id, Ok(epoch))) = name.map(|(id, epoch)| (id, epoch.parse())) else {
+            return Err(problem);
+        };
+        Ok(Trace {
+            origin: self.origin(id, Some(epoch)),
+            actions: Err(problem),
+            outcome: Outcome::default(),
+        })
+    }
+
+    fn origin(&self, id: &str, epoch: Option<u64>) -> Origin {
+        let harness = self.solver.as_deref().unwrap_or(HARNESS);
+        Origin {
+            harness: Some(harness.to_owned()),
+            harness_version: self.version.clone(),
+            agent: self.model.clone(),
+            model: self.model.clone(),
+            task: Some(format!("{}/{id}", self.task)),
+            group: None,
+            repeat: epoch.filter(|n| *n > 1).map(|n| n.to_string()),
+            complete: false,
+            says_end: true,
+        }
+    }
 }
 
 fn read_sample(sample: &Value, mut recorder: Recorder) -> Result<Actions, TraceError> {

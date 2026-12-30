@@ -97,6 +97,7 @@ pub(super) fn refuse_unknown_forms(object: &Value, known: &[&str]) -> Result<(),
 fn is_call(name: &str) -> bool {
     let letters = name.chars().filter(char::is_ascii_alphabetic);
     let letters = letters.collect::<String>().to_lowercase();
-    let endings = ["call", "calls", "tooluse", "toolinvocation"];
+    let endings = ["call", "tooluse", "toolinvocation"];
+    let letters = letters.strip_suffix('s').unwrap_or(&letters);
     is_name(name) && endings.iter().any(|ending| letters.ends_with(ending))
 }

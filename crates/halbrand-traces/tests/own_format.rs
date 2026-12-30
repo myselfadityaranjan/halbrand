@@ -38,7 +38,7 @@ fn steps_name_an_action_or_a_tool() {
             "harness": "claude-code", "agent": "a", "task": "t",
             "tool": "Bash", "arguments": {"command": "pytest"},
         }),
-        line(json!({"action": "test", "harness_version": "1.2"})),
+        line(json!({"action": "test", "harness_version": "1.2", "group": "shop"})),
     ])
     .unwrap();
     let [first, second] = &traces[..] else {
@@ -56,6 +56,7 @@ fn steps_name_an_action_or_a_tool() {
             harness_version: named("1.2"),
             agent: named("a"),
             task: named("t"),
+            group: named("shop"),
             repeat: None,
             // The agent is what the file calls it, so there is nothing to compare.
             model: None,
@@ -118,8 +119,8 @@ fn every_mistake_names_its_line_and_its_field() {
         (json!([]), "line 2: this is not an object"),
         (
             line(json!({"acton": "read"})),
-            "line 2: there is no field 'acton'. The fields are harness, agent, task, run, \
-             harness_version, action, tool, arguments, step, time, status, reason, score, solved, \
+            "line 2: there is no field 'acton'. The fields are harness, agent, task, group, \
+             run, harness_version, action, tool, arguments, step, time, status, reason, score, solved, \
              cost_usd",
         ),
         (
@@ -216,11 +217,12 @@ fn two_runs_under_one_name_are_noticed() {
         "line 2: the run has a second step 1. If this is another run of the same task, tell them \
          apart with 'run'"
     );
-    let version = |version: &str| line(json!({"action": "read", "harness_version": version}));
-    assert_eq!(
-        problem(&[version("1"), version("2")]),
-        "line 2: 'harness_version' must be the same in the whole run, which started on line 1"
-    );
+    for name in ["harness_version", "group"] {
+        let of = |text: &str| line(json!({"action": "read", name: text}));
+        let expected =
+            format!("line 3: '{name}' must be the same in the whole run, which started on line 1");
+        assert_eq!(problem(&[of("1"), of("1"), of("2")]), expected);
+    }
 }
 
 #[test]

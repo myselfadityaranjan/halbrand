@@ -40,7 +40,10 @@ pub struct Trial {
     pub harness: String,
     pub harness_version: Option<String>,
     pub agent: String,
+    /// The name of the task, which starts with its group if it has one.
     pub task: String,
+    /// The tasks that this one belongs to, such as those of one repository.
+    pub group: Option<String>,
     /// Why the run has no usable trace.
     pub failed: Option<Failure>,
     /// What the agent did, as (step number, action) pairs.
@@ -108,7 +111,8 @@ type CellKey<'a> = (&'a str, &'a str);
 
 /// Plans a study in which each agent is expected on every task, under each harness it was used
 /// with. A run without a usable trace stays in the study as failed. The first runs of a task by all
-/// agents form a block, the second ones another, and so on.
+/// agents form a block, the second ones another, and so on. Usable runs come first, so that a good
+/// run takes the place of an attempt that failed before it.
 ///
 /// Agents in `outsiders` are used only to test for unknown agents.
 pub fn plan_study(
@@ -126,6 +130,10 @@ pub fn plan_study(
     let harnesses: BTreeSet<&str> = cells.iter().map(|(harness, _)| *harness).collect();
     refuse_almost_the_same("harnesses", &harnesses)?;
     refuse_almost_the_same("agents", &agents)?;
+    let groups = found.runs.iter().filter_map(|run| run.group.as_deref());
+    let groups: BTreeSet<&str> = groups.collect();
+    refuse_almost_the_same("groups", &groups)?;
+    refuse_missing_groups(&found.runs)?;
     let missing: Vec<&str> = outsiders
         .iter()
         .map(String::as_str)
@@ -148,9 +156,9 @@ pub fn plan_study(
         });
     }
 
-    let mut by_task: BTreeMap<&str, BTreeMap<CellKey, Vec<&Run>>> = BTreeMap::new();
+    let mut by_task = ByTask::new();
     for run in &found.runs {
-        let of_task = by_task.entry(&run.task).or_default();
+        let of_task = by_task.entry(TaskKey::of(run)).or_default();
         of_task.entry(cell_of(run)).or_default().push(run);
     }
     if cells.len() * by_task.len() > SPARSEST * found.runs.len() {
@@ -162,17 +170,21 @@ pub fn plan_study(
     }
     let mut slots = Vec::new();
     for (task, of_task) in &by_task {
+        let repeats = of_task.values().map(|runs| usable(runs)).max().unwrap_or(0);
         for cell in &cells {
-            let runs: Vec<Option<&Run>> = match of_task.get(cell) {
-                Some(runs) => runs.iter().copied().map(Some).collect(),
-                None => vec![None],
-            };
-            slots.extend((1..).zip(runs).map(|(number, run)| Slot {
-                task,
+            let slot = |number, run| Slot {
+                task: *task,
                 cell: *cell,
                 number,
                 run,
-            }));
+            };
+            match of_task.get(cell) {
+                Some(runs) => {
+                    let numbers = numbers(runs, repeats).into_iter().zip(runs);
+                    slots.extend(numbers.map(|(number, run)| slot(number, Some(*run))));
+                }
+                None => slots.push(slot(1, None)),
+            }
         }
     }
     let trial_names: Vec<_> = slots.iter().map(Slot::trial_name).collect();
@@ -187,11 +199,11 @@ pub fn plan_study(
     let mut warnings = warnings(found, &cells, &by_task);
     warnings.extend(runs.iter().flat_map(unclear));
     Ok(Import {
-        study_toml: study_toml(&candidates, cutoffs, !outsiders.is_empty())?,
+        study_toml: study_toml(&candidates, cutoffs, outsiders, &groups)?,
         trials,
         report: Report {
             tasks: by_task.len(),
-            notes: notes(found, &runs, &tools),
+            notes: notes(found, &by_task, &runs, &tools),
             runs,
             unreadable: unreadable(&found.runs),
             tools,
@@ -221,30 +233,66 @@ fn refuse_almost_the_same(what: &'static str, names: &BTreeSet<&str>) -> Result<
     Ok(())
 }
 
+/// If one harness names groups and another one does not, the same task would be two tasks.
+fn refuse_missing_groups(runs: &[Run]) -> Result<(), ImportError> {
+    let file = |has_group| runs.iter().find(|run| run.group.is_some() == has_group);
+    match (file(true), file(false)) {
+        (Some(with), Some(without)) => Err(ImportError::NoGroup {
+            with: with.file.clone(),
+            without: without.file.clone(),
+        }),
+        _ => Ok(()),
+    }
+}
+
+fn usable(runs: &[&Run]) -> usize {
+    runs.iter().filter(|run| run.trace.is_ok()).count()
+}
+
+/// Which repeat of its task each of these runs is, counted from 1. No agent has more usable runs of
+/// the task than `repeats`.
+///
+/// Usable runs come first. A failed one is a repeat of its own only if another agent has a usable
+/// run to set against it. Otherwise it was tried again, or has to be, and it stays with the first.
+fn numbers(runs: &[&Run], repeats: usize) -> Vec<usize> {
+    let (mut good, mut failed) = (0, usable(runs));
+    let numbers = runs.iter().map(|run| {
+        let next = if run.trace.is_ok() {
+            &mut good
+        } else {
+            &mut failed
+        };
+        *next += 1;
+        if *next > repeats {
+            1
+        } else {
+            *next
+        }
+    });
+    numbers.collect()
+}
+
 /// One planned run of an agent on a task.
 struct Slot<'a> {
-    task: &'a str,
+    task: TaskKey<'a>,
     cell: CellKey<'a>,
-    /// Which run of the task it is for this agent in this harness, counted from 1.
+    /// Which repeat of the task it belongs to, counted from 1.
     number: usize,
     run: Option<&'a Run>,
 }
 
 impl Slot<'_> {
     fn trial_name(&self) -> Vec<String> {
-        let repeat = self.run.and_then(|run| run.repeat.as_deref());
-        let parts = [
-            Some(self.task),
-            Some(self.cell.0),
-            Some(self.cell.1),
-            repeat,
-        ];
-        parts.into_iter().flatten().map(str::to_owned).collect()
+        let mut parts = self.task.parts();
+        parts.extend([self.cell.0, self.cell.1]);
+        parts.extend(self.run.and_then(|run| run.repeat.as_deref()));
+        parts.into_iter().map(str::to_owned).collect()
     }
 
     fn block_name(&self) -> Vec<String> {
         let number = (self.number > 1).then(|| self.number.to_string());
-        [self.task.to_owned()].into_iter().chain(number).collect()
+        let task = self.task.parts().into_iter().map(str::to_owned);
+        task.chain(number).collect()
     }
 
     fn trial(&self, trial_id: String, block_id: String, outsiders: &BTreeSet<String>) -> Trial {
@@ -256,7 +304,8 @@ impl Slot<'_> {
             harness: self.cell.0.to_owned(),
             harness_version: self.run.and_then(|run| run.harness_version.clone()),
             agent: self.cell.1.to_owned(),
-            task: self.task.to_owned(),
+            task: self.task.to_string(),
+            group: self.task.group.map(str::to_owned),
             failed: match actions {
                 None => Some(Failure::NoTrace),
                 Some(Err(_)) => Some(Failure::UnreadableTrace),
@@ -312,7 +361,8 @@ fn is_plain(c: char) -> bool {
 fn study_toml(
     candidates: &[&str],
     cutoffs: &[i64],
-    has_outsiders: bool,
+    outsiders: &BTreeSet<String>,
+    groups: &BTreeSet<&str>,
 ) -> Result<String, ImportError> {
     #[derive(Serialize)]
     struct Study<'a> {
@@ -321,6 +371,8 @@ fn study_toml(
         claim: &'a str,
         candidates: &'a [&'a str],
         vary: [&'a str; 1],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        group_by: Option<[&'a str; 1]>,
         views: [&'a str; 3],
         cutoffs_steps: Vec<i64>,
         primary: String,
@@ -343,10 +395,11 @@ fn study_toml(
         claim: "model_family",
         candidates,
         vary: ["runner"],
+        group_by: (!groups.is_empty()).then_some(["group"]),
         views: ["counts_v1", "counts_bit_v1", "order_v1"],
         primary: format!("order_v1@{}", sorted[sorted.len() / 2]),
         cutoffs_steps: sorted,
-        outside_candidate_test: has_outsiders,
+        outside_candidate_test: !outsiders.is_empty(),
         extract: Extract {
             vocabulary: Action::ALL,
             bit_target_kind: Action::Read.as_str(),
@@ -357,7 +410,33 @@ fn study_toml(
     Ok(text)
 }
 
-type ByTask<'a> = BTreeMap<&'a str, BTreeMap<CellKey<'a>, Vec<&'a Run>>>;
+/// A task, whose name only has to be unique in its group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct TaskKey<'a> {
+    group: Option<&'a str>,
+    name: &'a str,
+}
+
+impl<'a> TaskKey<'a> {
+    fn of(run: &'a Run) -> Self {
+        Self {
+            group: run.group.as_deref(),
+            name: &run.task,
+        }
+    }
+
+    fn parts(self) -> Vec<&'a str> {
+        self.group.into_iter().chain([self.name]).collect()
+    }
+}
+
+impl fmt::Display for TaskKey<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.parts().join("/"))
+    }
+}
+
+type ByTask<'a> = BTreeMap<TaskKey<'a>, BTreeMap<CellKey<'a>, Vec<&'a Run>>>;
 
 fn summary(cell: CellKey, by_task: &ByTask) -> Cell {
     let runs = || {
@@ -427,6 +506,8 @@ fn warnings(found: &Found, cells: &BTreeSet<CellKey>, by_task: &ByTask) -> Vec<S
             found.nameless.len()
         ));
     }
+    warnings.extend(outside(found));
+    warnings.extend(ambiguous(found));
     if !found.unused_sections.is_empty() {
         warnings.push(format!(
             "The tools file has rules for {}, but no harness in these traces has such a name, so \
@@ -441,6 +522,7 @@ fn warnings(found: &Found, cells: &BTreeSet<CellKey>, by_task: &ByTask) -> Vec<S
             .filter_map(|harness| mixed_versions(harness, &found.runs)),
     );
     warnings.extend(copies(&found.runs));
+    warnings.extend(same_model(cells));
     warnings.extend(nothing_in_common(&harnesses, by_task));
     warnings.extend(
         cells
@@ -452,7 +534,7 @@ fn warnings(found: &Found, cells: &BTreeSet<CellKey>, by_task: &ByTask) -> Vec<S
             by_task
                 .values()
                 .filter_map(|of_task| of_task.get(cell))
-                .map(Vec::len)
+                .map(|runs| usable(runs).max(1))
         };
         let (fewest, most) = (counts().min().unwrap_or(0), counts().max().unwrap_or(0));
         if fewest != most {
@@ -466,7 +548,7 @@ fn warnings(found: &Found, cells: &BTreeSet<CellKey>, by_task: &ByTask) -> Vec<S
     warnings
 }
 
-fn notes(found: &Found, runs: &[Cell], tools: &[ToolUse]) -> Vec<String> {
+fn notes(found: &Found, by_task: &ByTask, runs: &[Cell], tools: &[ToolUse]) -> Vec<String> {
     let mut notes = Vec::new();
     if found.agents_from_files {
         notes.push(
@@ -482,6 +564,8 @@ fn notes(found: &Found, runs: &[Cell], tools: &[ToolUse]) -> Vec<String> {
             found.linked.len()
         ));
     }
+    notes.extend(replaced(by_task));
+    notes.extend(groups(by_task));
     let from_user = tools.iter().filter_map(|tool| match &tool.known {
         Known::FromUser(rule) => Some(format!("{}: {} = {rule}", tool.harness, tool.tool)),
         _ => None,
@@ -521,6 +605,41 @@ fn notes(found: &Found, runs: &[Cell], tools: &[ToolUse]) -> Vec<String> {
         ));
     }
     notes
+}
+
+/// Counts the failed runs beside which the same agent has a usable run of the task.
+fn replaced(by_task: &ByTask) -> Option<String> {
+    let of_cells = by_task.values().flat_map(BTreeMap::values);
+    let replaced = of_cells.filter(|runs| usable(runs) > 0).flatten();
+    let replaced: Vec<&&Run> = replaced.filter(|run| run.trace.is_err()).collect();
+    let example = &replaced.first()?.file;
+    let failed = match replaced.len() {
+        1 => "1 failed run has".to_owned(),
+        count => format!("{count} failed runs have"),
+    };
+    Some(format!(
+        "{failed} a usable run of the same agent and task to count instead, for example {example}."
+    ))
+}
+
+/// Says how many groups of tasks there are, and whether a name stands for several tasks.
+fn groups(by_task: &ByTask) -> Option<String> {
+    let mut of_name: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for task in by_task.keys() {
+        of_name.entry(task.name).or_default().push(task.group?);
+    }
+    let count = of_name.values().flatten().collect::<BTreeSet<_>>().len();
+    let several = of_name.iter().find_map(|(name, groups)| match groups[..] {
+        [one, other, ..] => Some(format!(
+            " Tasks of two groups are different ones even if they have the same name, such as \
+             {name} in {one} and in {other}."
+        )),
+        _ => None,
+    });
+    Some(format!(
+        "Groups of related tasks: {count}. The tasks of one group count as related.{}",
+        several.unwrap_or_default()
+    ))
 }
 
 /// Warns if much of what an agent did could not be told.
@@ -568,6 +687,69 @@ fn most_common(programs: &BTreeMap<&str, usize>) -> String {
     } else {
         format!(", such as {}", names.join(", "))
     }
+}
+
+/// Points out traces that the layout says nothing about.
+fn outside(found: &Found) -> Option<String> {
+    let outside = &found.outside;
+    let example = outside.traces.first()?;
+    let traces = match outside.traces.len() {
+        1 => "1 trace does".to_owned(),
+        count => format!("{count} traces do"),
+    };
+    let advice = match &outside.wider {
+        Some(wider) => format!("The layout {wider} fits them too."),
+        None => "Say with --layout where their path names the harness, the agent and the task, or \
+                 move them out of the folder."
+            .to_owned(),
+    };
+    Some(format!(
+        "{traces} not fit the layout {}, so they are not in the study, for example {example}. \
+         {advice}",
+        outside.layout
+    ))
+}
+
+/// Points out paths that the layout can split in several ways, and how one of them was read.
+fn ambiguous(found: &Found) -> Option<String> {
+    let count = found.ambiguous.len();
+    let run = found
+        .runs
+        .iter()
+        .find(|run| found.ambiguous.contains(&run.file))?;
+    let paths = if count == 1 { "path" } else { "paths" };
+    Some(format!(
+        "The layout can split {count} {paths} into names in more than one way. For example, {} was \
+         read as the harness '{}', the agent '{}' and the task '{}'. If that is wrong, write the \
+         text that is the same in all paths into the layout, or rename the folders.",
+        run.file,
+        run.harness,
+        run.agent,
+        TaskKey::of(run)
+    ))
+}
+
+/// Points out agents that differ only in who serves the model, which the part before the last
+/// slash says.
+fn same_model(cells: &BTreeSet<CellKey>) -> Vec<String> {
+    let mut models: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+    for (_, agent) in cells {
+        let model = agent.rsplit('/').next().unwrap_or(agent);
+        models
+            .entry(model.to_lowercase())
+            .or_default()
+            .insert(agent);
+    }
+    let same = models.into_values().filter(|agents| agents.len() > 1);
+    let warnings = same.map(|agents| {
+        format!(
+            "The agents {} seem to be the same model from different services, but they count as \
+             different agents. If they are the same, give them one name with {{agent}} in the \
+             layout.",
+            Vec::from_iter(agents).join(" and ")
+        )
+    });
+    warnings.collect()
 }
 
 /// Points out files that hold the same as another one. The second one is no evidence.

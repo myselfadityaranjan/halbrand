@@ -18,3 +18,4 @@ Each file follows the source code or the documentation of the harness that write
 | `claude_code.jsonl` | a session of Claude Code 2 |
 | `codex.jsonl` | a rollout of Codex |
 | `inspect.json` | a log of Inspect, written with `--log-format json` |
+| `inspect_zstd.eval` | the same log as Inspect packs it, with a part for each sample |

@@ -1,31 +1,30 @@
 //! Finds the runs in a folder of traces.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::{self, BufRead as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use halbrand_anor::sha256_hex;
 use rayon::prelude::*;
+use serde_json::Value;
 use thiserror::Error;
 use unicode_normalization::UnicodeNormalization;
 use walkdir::WalkDir;
 
 use crate::action::Actions;
-use crate::formats::is_own_line;
+use crate::formats::{is_own, LOOKED_AT};
 use crate::jobs;
-use crate::json::{decode, parse_json};
+use crate::json::parse_json;
 use crate::layout::{Layout, Name, Names, Pattern};
+use crate::read::{first_lines, read_event_files, read_file, said, Content, File};
 use crate::tools::{tools_used, ToolList, ToolMap, UnknownTools};
-use crate::trace::{read_events, read_traces, Origin, Outcome, Trace};
+use crate::trace::{Context, Origin, Outcome, Trace};
 
-/// How many lines, or files, are looked at to find out what something is.
-const LOOKED_AT: usize = 10;
-
+/// The endings that files with traces have.
+const ENDINGS: [&str; 5] = ["json", "jsonl", "ndjson", "traj", "eval"];
 /// Why no study can be made from a folder.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ImportError {
-    #[error("the layout uses {named}; it can use {{harness}}, {{agent}}, {{task}}, {{run}}, {{version}} and *")]
+    #[error("the layout uses {named}; it can use {{harness}}, {{agent}}, {{task}}, {{group}}, {{run}}, {{version}} and *")]
     UnknownName { named: String },
     #[error(
         "the layout must say where {missing} is in the path, because {file} does not say it{hint}"
@@ -113,6 +112,11 @@ pub enum ImportError {
         one: String,
         other: String,
     },
+    #[error(
+        "{with} says which group its task belongs to, but {without} does not. Name the group of \
+         every run or of none. A task that is related to no other one is a group of its own"
+    )]
+    NoGroup { with: String, without: String },
     #[error("no traces of outsider {missing}; found {found}")]
     NoOutsider { missing: String, found: String },
     #[error(
@@ -146,6 +150,8 @@ pub struct Run {
     /// The model that the trace names, which should fit the name of the agent.
     pub model: Option<String>,
     pub task: String,
+    /// The tasks that this one belongs to. Tasks of two groups differ, even if their names do not.
+    pub group: Option<String>,
     /// What tells repeated runs of the same task apart.
     pub repeat: Option<String>,
     /// The file that describes the run, relative to the folder.
@@ -165,6 +171,10 @@ pub struct Found {
     pub runs: Vec<Run>,
     /// Files that are not traces.
     pub ignored: Vec<String>,
+    /// Traces that the layout says nothing about.
+    pub outside: Outside,
+    /// Files whose path the layout can split into names in more than one way.
+    pub ambiguous: Vec<String>,
     /// Links to files that were read under another name, which is not a second run.
     pub linked: Vec<String>,
     /// Harbor trials without a usable `result.json`, so that nothing says which runs they were.
@@ -173,6 +183,16 @@ pub struct Found {
     pub agents_from_files: bool,
     /// Sections of the tool map that fit no harness here.
     pub unused_sections: Vec<String>,
+}
+
+/// Traces whose path does not fit the layout, so that they are not in the study.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Outside {
+    pub traces: Vec<String>,
+    /// The layout that they do not fit.
+    pub layout: String,
+    /// A layout that fits them too, if a small change is enough.
+    pub wider: Option<String>,
 }
 
 impl Found {
@@ -188,8 +208,6 @@ impl Found {
     }
 }
 
-/// A file, or why it cannot be opened.
-pub(crate) type File = Result<PathBuf, String>;
 /// The files of a folder by their name in it.
 pub(crate) type Files = BTreeMap<String, File>;
 
@@ -320,30 +338,6 @@ fn name_in(folder: &Path, path: &Path) -> String {
     parts.join("/")
 }
 
-/// An error of the operating system without its number.
-fn said(problem: &io::Error) -> String {
-    let text = problem.to_string();
-    let end = text.find(" (os error").unwrap_or(text.len());
-    text[..end].to_owned()
-}
-
-/// The text of a file, or why there is none.
-pub(crate) fn text_of(file: &File) -> Result<String, String> {
-    let bytes = match file {
-        Ok(path) => std::fs::read(path).map_err(|problem| said(&problem)),
-        Err(reason) => Err(reason.clone()),
-    };
-    let bytes = bytes.map_err(|reason| format!("the file could not be opened ({reason})"))?;
-    if bytes.starts_with(b"PK\x03\x04") {
-        return Err(
-            "it is a ZIP file. If it is a log of Inspect, turn it into JSON with 'inspect log \
-             convert --to json'"
-                .to_owned(),
-        );
-    }
-    decode(bytes).ok_or_else(|| "it is not text in UTF-8 or UTF-16".to_owned())
-}
-
 /// One or more files that together hold one trace or several.
 enum Source {
     File(File),
@@ -351,10 +345,23 @@ enum Source {
     Events(Vec<(usize, File)>),
 }
 
-/// What one or more files say, with the checksum of their text.
-struct Content {
-    traces: Vec<Trace>,
-    sha256: String,
+/// What an import does with a file.
+enum Use {
+    Runs(Result<Content, String>),
+    /// It is a trace, but nothing says of which run.
+    Outside,
+    Ignored,
+}
+
+impl Use {
+    /// Whether the path counts, because not every run in the file says everything about itself.
+    fn needs_names(&self) -> bool {
+        match self {
+            Self::Runs(Ok(content)) => content.traces.iter().any(|trace| !trace.origin.complete),
+            Self::Runs(Err(_)) => true,
+            Self::Outside | Self::Ignored => false,
+        }
+    }
 }
 
 impl Source {
@@ -367,35 +374,10 @@ impl Source {
     }
 
     fn read(&self, tools: &ToolMap, harness: Option<&str>) -> Result<Content, String> {
+        let context = Context { tools, harness };
         match self {
-            Self::File(file) => {
-                let text = text_of(file)?;
-                let traces = read_traces(&text, tools, harness);
-                Ok(Content {
-                    traces: traces.map_err(|problem| problem.to_string())?,
-                    sha256: sha256_hex(text.as_bytes()),
-                })
-            }
-            Self::Events(files) => {
-                let mut texts = String::new();
-                let events = files.iter().enumerate().map(|(expected, (number, file))| {
-                    if *number > expected {
-                        return Err(format!("its event {expected} is missing"));
-                    }
-                    if *number < expected {
-                        return Err(format!("two of its files hold the event {number}"));
-                    }
-                    let text = text_of(file)?;
-                    texts.push_str(&text);
-                    let event = parse_json(&text);
-                    event.ok_or_else(|| format!("its event {number} is not valid JSON"))
-                });
-                let events: Vec<_> = events.collect::<Result<_, _>>()?;
-                Ok(Content {
-                    traces: vec![read_events(&events, tools, harness)],
-                    sha256: sha256_hex(texts.as_bytes()),
-                })
-            }
+            Self::File(file) => read_file(file, context),
+            Self::Events(files) => read_event_files(files, context),
         }
     }
 
@@ -406,7 +388,28 @@ impl Source {
         };
         // Any other file can be one long line, which would be read twice.
         let is_lines = path.extension().is_some_and(|ending| ending == "jsonl");
-        is_lines && first_value(path).is_some_and(|line| is_own_line(&line, 2))
+        is_lines
+            && first_lines(path).is_ok_and(|lines| {
+                let values = lines.iter().filter_map(|line| parse_json(line));
+                let values: Vec<Value> = values.collect();
+                values
+                    .split_first()
+                    .is_some_and(|(first, others)| is_own(first, others, 2))
+            })
+    }
+
+    /// Whether the file shows what an agent did.
+    fn is_trace(&self, tools: &ToolMap) -> bool {
+        let can_be = match self {
+            Self::File(Ok(path)) => {
+                let ending = path.extension().and_then(|ending| ending.to_str());
+                ending.is_some_and(|ending| ENDINGS.contains(&ending))
+            }
+            Self::File(Err(_)) => false,
+            Self::Events(_) => true,
+        };
+        let content = can_be.then(|| self.read(tools, None).ok()).flatten();
+        content.is_some_and(|content| content.traces.iter().any(|trace| trace.actions.is_ok()))
     }
 
     /// Whether the file says everything that a layout could say about its runs.
@@ -423,17 +426,6 @@ impl Source {
             harness.is_some() && agent.is_some() && task.is_some()
         })
     }
-}
-
-/// The first line that is JSON. The lines before it can have mistakes.
-fn first_value(path: &Path) -> Option<serde_json::Value> {
-    let lines = io::BufReader::new(std::fs::File::open(path).ok()?).lines();
-    let lines = lines
-        .map_while(Result::ok)
-        .filter(|line| !line.trim().is_empty());
-    lines
-        .take(LOOKED_AT)
-        .find_map(|line| parse_json(line.trim_start_matches('\u{feff}')))
 }
 
 /// Puts the files that hold one event each together, under the name of their folder.
@@ -495,8 +487,14 @@ fn read_paths(
         .map(|(name, source, names, has_runs)| {
             let harness = names.as_ref().and_then(|names| names.get(Name::Harness));
             let harness = harness.map(composed);
-            let content = has_runs.then(|| source.read(tools, harness.as_deref()));
-            (name, names, content)
+            let used = if has_runs {
+                Use::Runs(source.read(tools, harness.as_deref()))
+            } else if source.is_trace(tools) {
+                Use::Outside
+            } else {
+                Use::Ignored
+            };
+            (name, names, used)
         })
         .collect();
     refuse_if_stopped(stop)?;
@@ -507,20 +505,28 @@ fn read_paths(
     };
     found.linked.sort();
     let mut matching = Vec::new();
+    let mut outside = Vec::new();
     let mut seen = HashSet::new();
-    for (file, names, content) in read {
-        if names.is_some() {
+    for (file, names, used) in read {
+        if let Some(names) = &names {
             matching.push(file);
+            if used.needs_names() && pattern.is_ambiguous(file, names) {
+                found.ambiguous.push(file.clone());
+            }
         }
         let names = names.unwrap_or_default();
         let mut advice = match names.get(Name::Run) {
             None => "say with {run} in the layout where the path numbers them",
             Some(_) => "number them differently, because {run} is the same in both paths",
         };
-        let runs = match content {
-            None => Vec::new(),
-            Some(Err(reason)) => vec![broken(file, &names, reason)?],
-            Some(Ok(Content { traces, sha256 })) => traces
+        let runs = match used {
+            Use::Ignored => Vec::new(),
+            Use::Outside => {
+                outside.push(file);
+                continue;
+            }
+            Use::Runs(Err(reason)) => vec![broken(file, &names, reason)?],
+            Use::Runs(Ok(Content { traces, sha256 })) => traces
                 .into_iter()
                 .map(|trace| {
                     let is_named = trace.origin.complete || names.get(Name::Agent).is_some();
@@ -539,6 +545,7 @@ fn read_paths(
             let key = (
                 run.harness.clone(),
                 run.agent.clone(),
+                run.group.clone(),
                 run.task.clone(),
                 run.repeat.clone(),
             );
@@ -554,6 +561,7 @@ fn read_paths(
             found.runs.push(run);
         }
     }
+    found.outside = outside_of(pattern, &sources, outside, &matching);
     if !found.runs.is_empty() {
         return Ok(found);
     }
@@ -563,6 +571,8 @@ fn read_paths(
     };
     let hint = if has_results {
         ". This looks like a jobs folder of Harbor, which needs --layout harbor".to_owned()
+    } else if let (Some(file), Some(wider)) = (found.outside.traces.first(), &found.outside.wider) {
+        format!(". {file} is a trace, and --layout '{wider}' fits it")
     } else if let Some((file, _)) = named() {
         let folders = "*/".repeat(file.matches('/').count());
         let ending = Path::new(file).extension().unwrap_or_default();
@@ -583,10 +593,38 @@ fn read_paths(
         None => ImportError::NoMatch {
             folder,
             layout,
-            example: found.ignored[0].clone(),
+            example: sources.keys().next().cloned().unwrap_or_default(),
             hint,
         },
     })
+}
+
+/// The traces that the layout does not fit, besides links to files that it fits.
+fn outside_of(
+    pattern: &Pattern,
+    sources: &BTreeMap<String, Source>,
+    traces: Vec<&String>,
+    matching: &[&String],
+) -> Outside {
+    let place = |name: &String| match sources.get(name)?.file()? {
+        Ok(path) => path.canonicalize().ok(),
+        Err(_) => None,
+    };
+    let mut seen: HashSet<PathBuf> = match traces.first() {
+        Some(_) => matching.iter().filter_map(|name| place(name)).collect(),
+        None => HashSet::new(),
+    };
+    let own = traces
+        .into_iter()
+        .filter(|name| place(name).is_none_or(|place| seen.insert(place)));
+    let traces: Vec<String> = own.cloned().collect();
+    let wider = pattern.with_open_end();
+    let fits = !traces.is_empty() && traces.iter().all(|name| wider.names(name).is_some());
+    Outside {
+        traces,
+        layout: pattern.to_string(),
+        wider: fits.then(|| wider.to_string()),
+    }
 }
 
 /// Names a run by its path, and by its file where the path says nothing.
@@ -596,8 +634,9 @@ fn run(file: &str, names: &Names, trace: Trace, sha256: &str) -> Result<Run, Imp
     let names = if origin.complete { &empty } else { names };
     let in_path = |name| names.get(name).map(composed);
     let in_file = |name: &Option<String>| name.as_deref().map(composed);
+    let group = in_path(Name::Group).or_else(|| in_file(&origin.group));
     if let (Some(in_path), Some(in_file)) = (in_path(Name::Task), in_file(&origin.task)) {
-        if in_path != in_file {
+        if in_path != in_file && !joins(&in_file, group.as_deref(), &in_path) {
             return Err(ImportError::OtherTask {
                 file: file.to_owned(),
                 in_path,
@@ -632,6 +671,7 @@ fn run(file: &str, names: &Names, trace: Trace, sha256: &str) -> Result<Run, Imp
         agent,
         model: origin.model,
         task,
+        group,
         // The path can number the files, and each file its own runs.
         repeat: match (in_path(Name::Run), origin.repeat) {
             (Some(of_file), Some(in_file)) => Some(format!("{of_file}/{in_file}")),
@@ -643,6 +683,14 @@ fn run(file: &str, names: &Names, trace: Trace, sha256: &str) -> Result<Run, Imp
         outcome: trace.outcome,
         content_sha256: Some(sha256.to_owned()),
     })
+}
+
+/// Whether a name is that of a task with its group in front, such as `django__django-11099` for
+/// the task `django-11099` of the group `django`.
+fn joins(name: &str, group: Option<&str>, task: &str) -> bool {
+    let rest = group.and_then(|group| name.strip_prefix(group));
+    let between = rest.and_then(|rest| rest.strip_suffix(task));
+    between.is_some_and(|text| !text.contains(char::is_alphanumeric))
 }
 
 /// A file that cannot be read is one failed run, if its path says which one.
@@ -660,6 +708,7 @@ fn broken(file: &str, names: &Names, reason: String) -> Result<Run, ImportError>
         agent,
         model: None,
         task,
+        group: name(Name::Group),
         repeat: name(Name::Run),
         file: file.to_owned(),
         trace: Err(reason),

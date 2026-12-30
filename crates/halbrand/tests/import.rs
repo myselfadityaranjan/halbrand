@@ -8,7 +8,7 @@ use std::path::Path;
 
 use common::files;
 use halbrand::records::LabelSource::SelfDeclared;
-use halbrand::records::{OutcomeRecord, TerminalStatus};
+use halbrand::records::{Factor, OutcomeRecord, TerminalStatus};
 use halbrand::{Error, ImportOptions, Study};
 use halbrand_bundle::BundleError;
 use halbrand_traces::ImportError;
@@ -206,6 +206,90 @@ fn the_rewards_of_harbor_reach_the_check() {
 }
 
 #[test]
+fn tasks_of_one_group_count_as_related() {
+    let folder = tempdir().unwrap();
+    for task in 0..60 {
+        for (agent, command) in [("alpha", "cat a.py"), ("beta", "pytest")] {
+            for harness in ["one", "two"] {
+                let name = format!("traces/{harness}/{agent}/repo{}/{task}.json", task % 20);
+                let info = json!({ "exit_status": "LimitsExceeded" });
+                let text = trace(&name, &[command, "ls"], info).to_string();
+                write(folder.path(), &name, &text);
+            }
+        }
+    }
+    fs::remove_file(folder.path().join("traces/two/beta/repo3/3.json")).unwrap();
+    let options = ImportOptions {
+        layout: "{harness}/{agent}/{group}/{task}.json".parse().unwrap(),
+        ..ImportOptions::default()
+    };
+    let study = import(&folder, &options).unwrap();
+    let tables = study.bundle().tables().unwrap();
+    assert_eq!(tables.context.len(), 240);
+    for record in &tables.context {
+        let (group, _) = record.trial_id.split_once('/').unwrap();
+        let expected = [("group".to_owned(), Some(Factor::Text(group.to_owned())))];
+        assert_eq!(record.factors, expected.into());
+        assert!(record.task_lineage.starts_with(&format!("{group}/")));
+    }
+
+    let pairs = &study.check().unwrap().found.comparisons;
+    assert!(
+        !pairs.is_empty() && pairs.iter().all(|pair| pair.tasks == 20),
+        "{pairs:?}"
+    );
+    study.plan().unwrap();
+    let mut roles: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for row in &study.bundle().tables().unwrap().splits {
+        let (group, _) = row.trial_id.split_once('/').unwrap();
+        let of_group = roles.entry(group.to_owned()).or_default();
+        of_group.insert(format!("{:?}", row.role));
+    }
+    assert_eq!(roles.len(), 20);
+    assert!(roles.values().all(|roles| roles.len() == 1), "{roles:?}");
+}
+
+#[test]
+fn names_that_no_record_can_hold_are_shortened() {
+    let folder = tempdir().unwrap();
+    let long = "x".repeat(300);
+    for agent in ["a", "b"] {
+        for (task, group) in [
+            (format!("{long}1"), format!("{long}1")),
+            (format!("{long}2"), format!("{long}2")),
+            ("two\nlines".to_owned(), "two\nlines".to_owned()),
+        ] {
+            let run = json!({
+                "harness": "h", "agent": agent, "task": task, "group": group,
+                "harness_version": long, "action": "read",
+            });
+            let file = format!(
+                "traces/{agent}{}.jsonl",
+                task.len() + usize::from(task.ends_with('2'))
+            );
+            write(folder.path(), &file, &run.to_string());
+        }
+    }
+    let study = import(&folder, &ImportOptions::default()).unwrap();
+    let context = study.bundle().tables().unwrap().context;
+    let mut groups = BTreeSet::new();
+    for record in &context {
+        let Some(Some(Factor::Text(group))) = record.factors.get("group") else {
+            panic!("{record:?}")
+        };
+        let Some(Some(Factor::Text(version))) = record.factors.get("harness_version") else {
+            panic!("{record:?}")
+        };
+        assert_eq!(version.len(), 128);
+        assert!(version.starts_with(&"x".repeat(115)));
+        groups.insert((group.clone(), record.task_lineage.clone()));
+    }
+    let lengths: Vec<_> = groups.iter().map(|(a, b)| (a.len(), b.len())).collect();
+    assert_eq!(lengths, [(22, 32), (128, 256), (128, 256)]);
+    assert!(groups.first().unwrap().0.starts_with("two lines-"));
+}
+
+#[test]
 fn a_check_repeats_what_the_import_warned_about() {
     let folder = traces(3);
     let from = folder.path().join("traces/one/alpha/t0.json");
@@ -326,6 +410,51 @@ fn an_import_never_writes_over_anything() {
         names(&folder.path().join("s.hb")),
         ["notes.txt".into()].into()
     );
+}
+
+/// Imports into a path that names a folder in a way of its own.
+fn import_to(folder: &TempDir, out: &Path) -> Result<Study, Error> {
+    let traces = folder.path().join("traces");
+    Study::import(traces, out, &ImportOptions::default()).map(|(study, _)| study)
+}
+
+#[test]
+fn an_import_fills_an_empty_folder() {
+    let folder = traces(3);
+    let (new, empty) = (folder.path().join("new"), folder.path().join("empty"));
+    fs::create_dir(&empty).unwrap();
+    import_to(&folder, &new).unwrap();
+    import_to(&folder, &empty).unwrap();
+    let (made, filled) = (files(&new), files(&empty));
+    assert!(made.keys().eq(filled.keys()) && made.contains_key("report/import.json"));
+    let expected = ["empty", "new", "traces"].map(String::from);
+    assert_eq!(names(folder.path()), expected.into());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_import_fills_the_folder_that_a_link_points_to() {
+    use std::os::unix::fs::{symlink, MetadataExt};
+
+    let folder = traces(3);
+    let (real, link) = (folder.path().join("far/real"), folder.path().join("link"));
+    symlink(&real, &link).unwrap();
+    let error = import_to(&folder, &link).unwrap_err().to_string();
+    assert!(
+        error.ends_with(
+            "link is a link to a folder that does not exist; create that folder, or choose \
+             another path"
+        ),
+        "{error}"
+    );
+
+    fs::create_dir_all(&real).unwrap();
+    let before = fs::metadata(&real).unwrap().ino();
+    import_to(&folder, &link).unwrap().plan().unwrap();
+    assert!(link.is_symlink() && real.join("manifest.json").exists());
+    // A shell that is in the folder must not lose it.
+    assert_eq!(fs::metadata(&real).unwrap().ino(), before);
+    assert_eq!(names(&folder.path().join("far")), ["real".into()].into());
 }
 
 #[test]

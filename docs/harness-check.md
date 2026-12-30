@@ -64,7 +64,7 @@ The command exits with 0 if every answer is NO, with 3 if any is YES, and with 4
 2. For each pair of agents, only tasks that both ran in both harnesses are used. Failed runs and runs without usable actions are left out, and the output says how many of the latter there are. If agents ran a task several times, their first runs of it are compared with each other, then their second runs, and so on. The output says how many repeats had no counterpart.
 3. A classifier sees one run of each agent on the same task in the same harness, and says which is whose. It learns from the difference between the two runs. So whatever a harness does to both agents alike cancels out, and so does whatever a task does.
 4. It learns from other tasks in the same harness ("within") or in the other one ("across"), from the first 5, 10, 20 and 40 steps.
-5. For the uncertainty, the check draws the tasks anew 200 times and learns again each time. Repeated runs of a task count once, and so do tasks that the study records as related. `halbrand import` cannot tell which tasks are related, so it takes each one for unrelated to the others.
+5. For the uncertainty, the check draws the tasks anew 200 times and learns again each time. Repeated runs of a task count once, and so do tasks that the study records as related. `halbrand import` takes each task for unrelated to the others, unless you name [groups of tasks](data-contract.md#importing-agent-traces).
 6. One YES among many comparisons could be chance. The limit is set so that a study in which no harness matters gets any YES at most 1 time in 40.
 
 All of this runs in Rust, in the crate `halbrand-check`. The same study always gets the same answer, on every system.

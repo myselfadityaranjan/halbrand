@@ -16,13 +16,21 @@ const RUN: [&str; 3] = ["harness", "agent", "task"];
 const STEP: [&str; 5] = ["action", "tool", "arguments", "step", "time"];
 const END: [&str; 5] = ["status", "reason", "score", "solved", "cost_usd"];
 
-/// Whether a line was meant for this format, even if something in it is wrong. It must have all
-/// names of a run, or some of them and say what happened.
-pub(crate) fn is_line(data: &Value, some: usize) -> bool {
-    let has = |name: &&&str| data.get(**name).is_some();
-    let names = RUN.iter().filter(has).count();
-    let says = ["action", "tool", "status"].iter().any(|name| has(&name));
-    names == 3 || (names >= some && says && data.get("history").is_none())
+/// Whether a file was meant for this format, even if something in its first line is wrong. That
+/// line must have all names of a run, or `some` of them and say what happened. If it does not, one
+/// of the `others` must have all names.
+pub(crate) fn is_own<'a>(
+    first: &Value,
+    others: impl IntoIterator<Item = &'a Value>,
+    some: usize,
+) -> bool {
+    let has = |data: &Value, name: &str| data.get(name).is_some();
+    let names = |data: &Value| RUN.iter().filter(|name| has(data, name)).count();
+    let says = ["action", "tool", "status"]
+        .iter()
+        .any(|name| has(first, name));
+    let is_step = names(first) >= some && says && !has(first, "history");
+    is_step || names(first) == 3 || others.into_iter().any(|line| names(line) == 3)
 }
 
 /// Names one run: harness, agent, task and the number or name of the repeat.
@@ -31,6 +39,7 @@ type Key = (String, String, String, Option<String>);
 #[derive(Default)]
 struct Run {
     first_line: usize,
+    group: Option<String>,
     version: Option<String>,
     steps: Vec<Step>,
     end: Option<End>,
@@ -55,15 +64,19 @@ struct End {
     outcome: Outcome,
 }
 
-pub(super) fn read(lines: &[Line], context: Context) -> Traces {
+pub(super) fn read(
+    lines: impl Iterator<Item = Result<Line, TraceError>>,
+    context: Context,
+) -> Traces {
     let mut runs: Vec<(Key, Run)> = Vec::new();
     let mut places: BTreeMap<Key, usize> = BTreeMap::new();
-    for (line, data) in lines {
-        let fields = Fields::new(*line, data)?;
+    for line in lines {
+        let (line, data) = line?;
+        let fields = Fields::new(line, &data)?;
         let key = fields.run()?;
         let place = *places.entry(key.clone()).or_insert_with(|| {
             let run = Run {
-                first_line: *line,
+                first_line: line,
                 ..Run::default()
             };
             runs.push((key, run));
@@ -105,6 +118,7 @@ fn trace(key: Key, mut run: Run, context: Context) -> Result<Trace, TraceError> 
             harness_version: run.version,
             agent: Some(agent),
             task: Some(task),
+            group: run.group,
             repeat,
             model: None,
             complete: true,
@@ -169,7 +183,7 @@ impl<'a> Fields<'a> {
         };
         let known = || {
             RUN.iter()
-                .chain(&["run", "harness_version"])
+                .chain(&["group", "run", "harness_version"])
                 .chain(&STEP)
                 .chain(&END)
         };
@@ -236,16 +250,19 @@ impl<'a> Fields<'a> {
                 ),
             ));
         }
-        if let Some(version) = self.text("harness_version")? {
-            let known = run.version.get_or_insert_with(|| version.to_owned());
-            if known != version {
-                return Err(self.wrong(
-                    "harness_version",
-                    &format!(
-                        "the same in the whole run, which started on line {}",
-                        run.first_line
-                    ),
-                ));
+        for (name, known) in [
+            ("group", &mut run.group),
+            ("harness_version", &mut run.version),
+        ] {
+            let Some(text) = self.text(name)? else {
+                continue;
+            };
+            if known.get_or_insert_with(|| text.to_owned()) != text {
+                let should = format!(
+                    "the same in the whole run, which started on line {}",
+                    run.first_line
+                );
+                return Err(self.wrong(name, &should));
             }
         }
         let is_step = self.get("action").is_some() || self.get("tool").is_some();
