@@ -3,7 +3,7 @@
 mod common;
 
 use common::{easy_study, trial, trials, A, B};
-use halbrand_anor::{AssessmentState, TerminalStatus};
+use halbrand_anor::{AssessmentState, FeatureView, TerminalStatus};
 use halbrand_hollin::{EstimatorName, FitTrials, GateRules, GateStatus, HollinError, Model, Trial};
 use halbrand_westfold::SplitRole::{Calibration, Fit, Test};
 use proptest::prelude::*;
@@ -344,6 +344,27 @@ fn columns_in_another_order_are_refused() {
     for trials in [vec![&swapped], vec![&good, &swapped]] {
         let error = model.decide(&trials).unwrap_err().to_string();
         assert!(error.contains("column order mismatch"), "{error}");
+    }
+}
+
+/// Such a trial used to be scored if one that fits came before it.
+#[test]
+fn a_trial_that_was_measured_in_another_way_is_refused_wherever_it_stands() {
+    let model = learn(EstimatorName::WhiteTree, &easy_study());
+    let good = trial("good", Test, "A", &A);
+    type Change = fn(&mut FeatureView);
+    let changes: [(&str, Change); 3] = [
+        ("view_name", |v| v.view_name = "other".into()),
+        ("view_revision", |v| v.view_revision = "other".into()),
+        ("cutoff_ms", |v| v.cutoff_ms += 1),
+    ];
+    for (field, change) in changes {
+        let mut other = trial("other", Test, "A", &A);
+        change(&mut other.view);
+        for trials in [vec![&other], vec![&good, &other]] {
+            let error = model.decide(&trials).unwrap_err().to_string();
+            assert!(error.contains(field), "{error}");
+        }
     }
 }
 

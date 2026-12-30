@@ -17,14 +17,19 @@ pub struct Evidence<'a> {
 }
 
 impl<'a> Evidence<'a> {
-    /// Collects views that must all have the same columns. `None` if there are no views.
+    /// Collects views that must all measure the same columns in the same way. `None` if there are no views.
     pub fn collect(views: Vec<&'a FeatureView>) -> HollinResult<Option<Self>> {
         let Some(first) = views.first() else {
             return Ok(None);
         };
         let spec = describe(first);
         for view in &views {
-            if view.feature_names != spec.feature_names || view.units != spec.units {
+            let same = view.feature_names == spec.feature_names
+                && view.units == spec.units
+                && view.view_name == spec.view_name
+                && view.view_revision == spec.view_revision
+                && view.cutoff_ms == spec.cutoff_ms;
+            if !same {
                 verify_bundle_compatibility(&spec, &describe(view))?;
             }
             for found in [view.values.len(), view.validity_mask.len()] {
