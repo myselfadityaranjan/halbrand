@@ -485,7 +485,7 @@ impl fmt::Display for Report {
                 let rows: Vec<&ScoreComparison> = rows.collect();
                 if !rows.is_empty() {
                     heading(f, verdict.answer(), verdict.finding())?;
-                    scores(f, &rows)?;
+                    scores(f, self.column_of_tasks(), &rows)?;
                 }
             }
         }
@@ -506,10 +506,7 @@ impl Report {
             let advice = open().next().unwrap_or(&rows[0]).advice();
             return advice.map(String::from);
         };
-        let what = match self.tasks_in_groups {
-            Some(_) => "groups of related tasks",
-            None => "tasks",
-        };
+        let what = self.counted_as(2);
         let kept = match self.tasks_held_back {
             0 => "",
             _ => ", of which a part is again kept for later tests",
@@ -517,6 +514,24 @@ impl Report {
         Some(format!(
             "Collect more {what}. About {needed} should settle it{kept}."
         ))
+    }
+
+    /// What a task counts as in this report.
+    fn counted_as(&self, how_many: usize) -> &'static str {
+        match (self.tasks_in_groups, how_many) {
+            (None, 1) => "task",
+            (None, _) => "tasks",
+            (Some(_), 1) => "group of related tasks",
+            (Some(_), _) => "groups of related tasks",
+        }
+    }
+
+    /// The same, above a column.
+    fn column_of_tasks(&self) -> &'static str {
+        match self.tasks_in_groups {
+            Some(_) => "Groups",
+            None => "Tasks",
+        }
     }
 
     /// Where the differences between agents are lost, and what could be behind it.
@@ -590,12 +605,8 @@ impl Report {
         let steps = &rows[0].steps;
         let shown = steps.len().saturating_sub(MOST_CUTOFFS);
         let mut table = vec![vec!["Agents".to_string(), "Harness".into()]];
-        let tasks = match self.tasks_in_groups {
-            Some(_) => "Groups",
-            None => "Tasks",
-        };
         if rows[0].harnesses.len() > 1 {
-            table[0].push(tasks.into());
+            table[0].push(self.column_of_tasks().into());
         }
         if !steps.is_empty() {
             table[0].push(String::new());
@@ -665,11 +676,14 @@ impl Report {
         }
         let versions = self.versions.iter();
         notes.extend(versions.filter_map(|(harness, agents)| versions_note(harness, agents)));
-        match self.tasks_held_back {
+        let (kept, what) = (self.tasks_held_back, self.counted_as(self.tasks_held_back));
+        match kept {
             0 => {}
-            1 => notes.push("1 more task is kept for later tests and was not looked at.".into()),
-            n => notes.push(format!(
-                "{n} more tasks are kept for later tests and were not looked at."
+            1 => notes.push(format!(
+                "1 more {what} is kept for later tests and was not looked at."
+            )),
+            _ => notes.push(format!(
+                "{kept} more {what} are kept for later tests and were not looked at."
             )),
         }
         match self.without_actions {
@@ -734,15 +748,8 @@ fn place(row: &Comparison) -> String {
     places.collect::<Vec<_>>().join("; ")
 }
 
-fn scores(f: &mut fmt::Formatter<'_>, rows: &[&ScoreComparison]) -> fmt::Result {
-    let head = [
-        "Agents",
-        "Harness",
-        "Tasks",
-        "Scores",
-        "Gap",
-        "Change (95%)",
-    ];
+fn scores(f: &mut fmt::Formatter<'_>, tasks: &str, rows: &[&ScoreComparison]) -> fmt::Result {
+    let head = ["Agents", "Harness", tasks, "Scores", "Gap", "Change (95%)"];
     let mut table = vec![head.map(String::from).to_vec()];
     for row in rows.iter().take(MOST_ROWS) {
         let score = |h: usize| {
@@ -1279,6 +1286,7 @@ The version of Y is not recorded.
         let found = judged(vec![at(clear, (0.0, 0.2), false)], |_| ());
         let text = Report {
             tasks_in_groups: Some(500),
+            tasks_held_back: 7,
             ..report(vec![found])
         }
         .to_string();
@@ -1287,11 +1295,12 @@ The version of Y is not recorded.
             "{text}"
         );
         assert!(text
-            .contains("  -> Collect more groups of related tasks. About 790 should settle it.\n"));
+            .contains("  -> Collect more groups of related tasks. About 790 should settle it, of which a"));
         assert!(text.contains(
             "\nThe 500 tasks belong to 100 groups of related tasks. Each group counts once.\n"
         ));
         assert!(!text.contains("unrelated"), "{text}");
+        assert!(text.contains("\n7 more groups of related tasks are kept for later tests and"));
     }
 
     #[test]
