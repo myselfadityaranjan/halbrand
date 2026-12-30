@@ -169,11 +169,13 @@ impl Table {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicBool;
+
     use proptest::prelude::*;
 
     use super::*;
     use crate::rng::Rng;
-    use crate::watch::unwatched;
+    use crate::watch::{unwatched, Watch};
 
     fn likely(tasks: &[[Vec<Row>; 2]], each: usize, seed: u64) -> Chances {
         unwatched(|watch| chances(tasks, each, seed, &Work::new(watch, PARTS)))
@@ -222,6 +224,20 @@ mod tests {
         let run: (&[f64], &[f64]) = (&[0.1 + 0.2], &[0.3]);
         assert_eq!(likely(&tasks(&[run; 12]), 1, 0), certain(1));
         assert_eq!(likely(&[], 0, 0), certain(0));
+    }
+
+    #[test]
+    fn no_runs_are_dealt_out_after_a_stop() {
+        let run: (&[f64], &[f64]) = (&[0.1], &[0.1]);
+        let same = tasks(&[run; 8]);
+        // Each time that runs are dealt out here, the change is as large as the real one.
+        assert_eq!(likely(&same, 1, 0).each, [1.0]);
+        let watch = Watch {
+            stop: &AtomicBool::new(true),
+            progress: &|_| (),
+        };
+        let stopped = chances(&same, 1, 0, &Work::new(watch, PARTS));
+        assert_eq!(stopped.each, [1.0 / 5000.0]);
     }
 
     #[test]
