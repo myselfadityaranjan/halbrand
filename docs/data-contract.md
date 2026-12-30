@@ -518,7 +518,7 @@ A field with more than 20 values among the test trials is summed up under `wide_
 
 - **`claim`** is stated on every prediction and report. `runner` is not supported yet, and `enrolled_continuity` studies cannot run through `Study`.
 - **`vary`** lists what you changed on purpose. `plan()` checks that every agent ran under every value, and warns if a factor was never recorded, never changed, or moved together with the agent.
-- **`group_by`** defines related trials, `task_lineage` by default. Trials that agree on every listed field stay in one split, and uncertainty is measured across groups. Splits that you supply are checked against it too.
+- **`group_by`** defines related trials, `task_lineage` by default. A trial without a recorded lineage has the one of its block. Trials that agree on every listed field stay in one split, and uncertainty is measured across groups. Splits that you supply are checked against it too.
 - **`seed` and `group_by`** cannot change once `plan()` has made the splits. Make a new study instead. A plan that fails makes no splits.
 - **`[privacy] retention_days`** (90 by default) makes `plan()` warn once the study is older than that. Halbrand never deletes a study by itself.
 

@@ -9,11 +9,12 @@ halbrand plan study.hb
 ```text
 Does every agent have a run of every task in every harness (runner)?
 
-NOT YET. 8 runs missing, from 8 of 8 fit and selection tasks.
+NOT YET. 8 runs missing, from 8 of 8 fit and selection tasks. The calibration and test tasks
+lack 4 runs.
 
-What to collect for the fit and selection tasks:
+What to collect:
   Agent  Harness  Missing from
-  B      Y        8 tasks (t00, t01, t03, ...)
+  B      Y        12 tasks (t00, t01, t03, ...)
   -> Start with B in Y on t00.
 
 How the runs are used:
@@ -26,15 +27,15 @@ How the runs are used:
 The recording setup alone names the right agent in 67% of runs. Chance is 67%.
 ```
 
-Add `--json` for the full report, which is also stored as `report/plan.json`. The command exits with 0 if no run is missing, with 3 if any is, and with 2 if the study cannot be planned. A plan that fails stores nothing.
+Add `--json` for the full report, which is also stored as `report/plan.json`. The command exits with 0 if no run is missing in any part, with 3 if any is, and with 2 if the study cannot be planned. The report says the same in `complete`. If the study cannot be planned, nothing is stored.
 
 You need a plan only to train a model. `train()` and `audit()` make one themselves.
 
 ## Which runs count
 
-A run counts if it finished, lost no events, and has a label and a context record. The others stay in every total, and the plan says how many there are. If a task was run more than once in the same way, one usable run is enough.
+A run counts if it finished, lost no events, and has a label and a context record. The others are missing until they do. So you can register every trial at the start, and the plan shows what is left. If related tasks share a `task_lineage`, record it for at least one trial of each task before the first plan. Until then, Halbrand takes each block for a task of its own, and refuses to go on if a later record shows that it split related tasks. If a task was run more than once in the same way, one usable run is enough.
 
-The status says how far the study is:
+The status says how far the fit and selection tasks are, because a model is made from those:
 
 | Status | Meaning |
 | --- | --- |
@@ -42,7 +43,7 @@ The status says how far the study is:
 | `collect` | Runs are missing. You can train, with a warning. |
 | `confounded_no_overlap` | Some agents share no runner with the others, not even through a third agent. A difference between them could come from the runner, so `train()` refuses unless you ask for a negative control. |
 
-`train()` checks this again on the fit trials that it can really use. It also refuses if an agent has no such trial, because a model cannot name what it never saw.
+`train()` checks this again on the fit trials that it can really use. It also refuses if an agent has no such trial, because a model cannot name what it never saw. If an agent has no usable run in the calibration or test tasks, a warning says so in every report.
 
 ## Which tasks go where
 
@@ -59,7 +60,7 @@ Small studies get fewer parts:
 | 5 | 3 | 0 | 1 | 1 |
 | 6 | 3 | 1 | 1 | 1 |
 
-With one or two, `train()` refuses, because the model could not be calibrated or tested.
+With one or two, `train()` refuses, because the model could not be calibrated or tested. It also refuses if one of these parts has no task left, for example because its runs were withdrawn. The next new task of a listed agent then goes there.
 
 Outsiders are also split by the agent behind them, as described in [Protocols](protocols.md).
 
@@ -72,7 +73,7 @@ Write the larger tables and run `plan` again. No trial changes its part:
 - A new outsider agent goes to the part with the fewest outsider agents.
 - An outsider whose label was missing is placed once it has one.
 
-Until then, `check()` and `evaluate()` refuse to go on, so that no trial is ignored without a word. Once a model was scored on the test set, nothing can join, because the result would no longer be from an unseen test. Make a new study with all trials instead.
+Until then, `check()` and `evaluate()` refuse to go on, so that no trial is ignored without a word. A model does not know the trials that joined after it was trained. So `evaluate()` also refuses if the usable trials that it could learn from changed since, and asks you to train again before the test set is opened. Once a model was scored on the test set, nothing can join, because the result would no longer be from an unseen test. Make a new study with all trials instead.
 
 A plan also refuses to go on if a trial's group, or the label of an outsider, changed after it was placed.
 
@@ -86,4 +87,4 @@ If one agent always ran on a Mac and the other on Linux, a model can tell them a
 
 It warns if this classifier beats always naming the most common agent by at least 10 points, and is either right every time or better in so many tasks that luck would do that less than once in 20 times. The warning names the fields that give the agent away on their own.
 
-This warning, and those about agents that share no runner, never ran, or never ran under a value listed in `vary`, hold for every result of the study. So the audit, the fit, the evaluation and the report repeat them.
+This warning, and those about agents that share no runner, have no usable run in a part, or never ran under a value listed in `vary`, hold for every result of the study. So the audit, the fit, the evaluation and the report repeat them.
