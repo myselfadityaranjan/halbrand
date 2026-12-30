@@ -19,13 +19,13 @@ There was no 0.2 release. Its changes are included here.
 - Cutoffs can be counted in steps, for recordings without times.
 - `halbrand withdraw` removes a trial or participant, and blocks every model and report that used it.
 - `halbrand plan`, `audit`, `fit`, `test` and `compare` print one readable screen. `--json` gives the full report.
-- `halbrand plan` says which runs are missing and [how many tasks each part has](docs/plan.md). Its exit code covers all four parts. Trials that you add later join the study when `plan` runs again, until the test set was opened.
+- `halbrand plan` says which runs are missing and [how many tasks each part has](docs/plan.md). It expects every listed agent to run every task in each harness and condition that any trial used, and its exit code covers all four parts. Trials that you add later join the study when `plan` runs again, until the test set was opened.
 - A warning when the recording setup alone gives an agent away, when a part has no usable run of an agent, and when an outsider agent is named more often than the limit allows.
 - The audit shuffles the names of the agents. If shuffled names pass too, it says `bound_is_uninformative`.
 - `halbrand compare` shows wrong names, silence, outsiders and changed settings. It says whether both models learned from the same data and whether the difference could be chance.
 - An optional table `outcomes` for the score, success and cost of each trial.
 - [Every table and column](docs/data-contract.md) is documented, with a complete example that builds a study from your own records.
-- `halbrand.grouped_interval`, a confidence interval that holds with few groups of related trials.
+- `halbrand.grouped_interval`, a confidence interval that holds with few groups of related trials, if the groups have similar sizes.
 - Settings in `study.toml` for the action vocabulary, the naming gate and the grouping of related tasks.
 - The first [study on real traces](studies/swe_bench_harness/REPORT.md).
 - One wheel per system for Python 3.11 and later, including Windows and Python 3.14.

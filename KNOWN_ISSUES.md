@@ -31,6 +31,8 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | Issue | What happens | Basis |
 | --- | --- | --- |
 | A lineage can come too late | If a `task_lineage` that is recorded after the first plan shows that related tasks were already split, the study is refused. Record it for at least one trial of each task before the first plan. | Reproduced |
+| Intervals with very uneven groups | If a few tasks have most of the trials, a 95% interval is too narrow. In simulated studies it held the truth in 82 to 88 of 100. | Reproduced |
+| A grouping field can be needed early | If a `group_by` field differs between the runs of one task, record it for every trial before the plan. Otherwise nothing says which group a trial belongs to, and the study is refused. | Reproduced |
 | The setup warning can miss a giveaway in very small studies | With 4 to 7 tasks it missed 16 of 234 simulated ones. With one task there is nothing to measure. | Reproduced |
 | Drives without file locks | On some network drives, two programs that change a study at the same moment can still collide. Write from one program at a time there. | From reading |
 | Model names that differ in case only | On most Macs and Windows PCs, `M` and `m` share one file, and reading the first one gives a checksum error. | Reproduced |
@@ -67,7 +69,7 @@ These still affect the v0.1.0 release.
 - **A pass could mean nothing.** If nearly every trial is different, shuffled names pass the audit too. The audit now checks this and says so.
 - **Outsiders without evidence counted as a pass.** Such a view is now `outsiders_not_assessed`.
 - **A target of 0 was recommended.** Targets below 1 or above the number of blocks are now refused.
-- **Confidence intervals were too narrow with few groups.** Scorecards now use an interval that holds with 4 groups as well as with 40.
+- **Confidence intervals were too narrow with few groups.** Scorecards now use an interval that holds with 4 groups of similar size as well as with 40.
 - **`max_known_errors` had no effect.** The audit now honours it.
 - **Solver benchmarks measured nothing.** They now time solvable problems and check their size.
 - **Models were stored with `pickle`.** They are now JSON. The bundle format changed with this, so v0.1.0 bundles must be created again.
