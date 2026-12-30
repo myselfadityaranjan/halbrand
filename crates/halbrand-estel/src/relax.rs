@@ -3,8 +3,8 @@
 //! Take a rule that completes exactly `target` groups, and let every bundle it uses share its cost
 //! among those groups. If no bundle gives away more than it costs, the shares add up to at most
 //! the cost of the rule. So no rule is cheaper than the `target` groups with the smallest shares.
-//! A mistake costs something too. What a rule may spend on mistakes is known, so it can be added to
-//! the budget.
+//! A mistake costs something too, and so does a label for a key that has several. How many of these
+//! a rule may use is known, so what it can spend on them is added to the budget.
 //!
 //! The bound is strong when many groups need the same few keys, because a bundle only has to give
 //! to as many groups as it can serve within the budget. That number is found here as well: a
@@ -15,7 +15,7 @@
 
 use crate::limits::Meter;
 use crate::prices::{Part, Point, ROUNDS};
-use crate::reduce::Reduced;
+use crate::reduce::{Reduced, Step};
 
 /// What one outsider costs, in the smallest whole numbers. Enormous tables use less.
 const FINEST: i64 = 1 << 20;
@@ -61,7 +61,7 @@ impl Node {
         Self {
             picks: vec![Pick::Open; bundles],
             most,
-            point: Point::zero(blocks, bundles, table.links()),
+            point: Point::zero(blocks, bundles, table.links(), table.rival_sets),
         }
     }
 
@@ -110,12 +110,20 @@ pub(crate) struct Relaxation<'a> {
     table: &'a Reduced,
     /// What one outsider costs.
     unit: i64,
+    /// What all outsiders, all mistakes or all labels together may cost at most. Every group may
+    /// have to pay that much.
+    largest: i64,
 }
 
 impl<'a> Relaxation<'a> {
     pub fn new(table: &'a Reduced) -> Self {
-        let unit = (LARGEST_SUM / table.never).clamp(1, FINEST);
-        Self { table, unit }
+        let largest = LARGEST_SUM / (table.groups() as i64 + 1);
+        let unit = (largest / table.never).clamp(1, FINEST);
+        Self {
+            table,
+            unit,
+            largest,
+        }
     }
 
     /// Improves the prices of a node and returns what they prove. None if no rule below the node
@@ -124,85 +132,90 @@ impl<'a> Relaxation<'a> {
         let table = self.table;
         let left = node.follow(table, question.budget)?;
         let part = Part::new(table, node, &left, question.outsiders_count);
-        let outsider = if question.outsiders_count {
-            self.unit
-        } else {
-            0
-        };
+        let outsider = self.outsider(question);
         let point = &mut node.point;
         if !part.bundles.is_empty() && question.target > 0 {
-            let small = table.small.steps(outsider, self.error_cost(point.error));
+            let small = table.small.steps(outsider, self.mistake(point.error));
             part.improve(point, question.target, left.errors, &small, self.unit);
         }
         let fractions = part.fractions(point);
-        let error = self.price_errors(&part, point, &fractions, &left, question.target, outsider);
-        let bound = self.bound(part, &fractions, &left, outsider, error);
-        meter.spend(2 * table.links() + 3 * ROUNDS * bound.part.links.len());
-        meter.spend(10 * bound.groups.len());
+
+        // What a rule may spend, and what each bundle costs.
+        let mut limit = left.outsiders * outsider;
+        let bundles = || part.bundles.iter().map(|&n| &table.bundles[n]);
+        let mut own: Vec<i64> = bundles().map(|b| b.outsiders * outsider).collect();
+        for (set, open) in &part.rivals {
+            let label = self.whole(point.rivals[*set], table.bundles.len() as i64);
+            limit += label;
+            open.iter().for_each(|&j| own[j] += label);
+        }
+        let mistake = if point.error > 0.0 {
+            let groups = part.shares(&fractions, &own);
+            self.price_mistakes(point.error, &groups, left.errors, question)
+        } else {
+            0
+        };
+        limit += left.errors * mistake;
+        for (own, bundle) in own.iter_mut().zip(bundles()) {
+            *own += bundle.errors * mistake;
+        }
+
+        let small = table.small.steps(outsider, mistake);
+        let bound = Bound::new(part, &fractions, own, limit, &small);
+        meter.spend(5 * table.links() + 3 * ROUNDS * bound.part.links.len());
+        meter.spend(40 * bound.groups.len());
         let cheapest = *bound.sums.get(question.target)?;
         (cheapest <= bound.limit).then_some(bound)
     }
 
-    /// The price of a mistake as a whole number, small enough to be paid for all of them.
-    fn error_cost(&self, price: f64) -> i64 {
+    fn outsider(&self, question: &Question) -> i64 {
+        if question.outsiders_count {
+            self.unit
+        } else {
+            0
+        }
+    }
+
+    /// A price as a whole number, small enough to be paid `times` times.
+    fn whole(&self, price: f64, times: i64) -> i64 {
         // The conversion ends at the largest integer, so it cannot overflow.
-        ((price * self.unit as f64) as i64).min(LARGEST_SUM / (self.table.all_errors + 1))
+        ((price * self.unit as f64) as i64).min(self.largest / (times + 1))
+    }
+
+    fn mistake(&self, price: f64) -> i64 {
+        self.whole(price, self.table.all_errors)
     }
 
     /// The price of a mistake that gives the best bound, if all other prices stay. That is where
-    /// the cheapest groups make just as many mistakes as are left.
-    fn price_errors(
+    /// the cheapest groups make just as many mistakes as are left. Each group of the core comes
+    /// with its other costs and its mistakes.
+    fn price_mistakes(
         &self,
-        part: &Part,
-        point: &Point,
-        fractions: &[f64],
-        left: &Left,
-        target: usize,
-        outsider: i64,
-    ) -> f64 {
-        if point.error == 0.0 {
-            return 0.0;
-        }
-        // What one group of each block takes over, without and with the price of its mistakes.
-        let mut fixed = vec![0.0; part.blocks.len()];
-        let mut errors = vec![0.0; part.blocks.len()];
-        for i in 0..part.blocks.len() {
-            for k in part.links_of(i) {
-                let j = part.needs[k];
-                fixed[i] += fractions[k] * part.outsiders[j];
-                errors[i] += fractions[k] * part.errors[j];
+        price: f64,
+        groups: &[(f64, f64)],
+        left: i64,
+        question: &Question,
+    ) -> i64 {
+        let target = question.target;
+        let too_low = |price: f64| {
+            let mistake = self.mistake(price);
+            let small = (self.table.small).steps(self.outsider(question), mistake);
+            let small = small.iter().map(|step| (step.cost as f64, step.errors));
+            let core = groups.iter().map(|g| (g.0 + g.1 * mistake as f64, g.1));
+            let mut all: Vec<(f64, f64)> = small.chain(core).collect();
+            if (1..all.len()).contains(&target) {
+                all.select_nth_unstable_by(target - 1, |a, b| a.0.total_cmp(&b.0));
             }
-        }
-        let made = |price: f64| {
-            let small = self.table.small.steps(outsider, self.error_cost(price));
-            let small = small.iter().map(|s| (s.cost as f64, s.errors, 1.0));
-            let unit = self.unit as f64;
-            let core = (0..fixed.len()).map(|i| {
-                (
-                    unit * (fixed[i] + price * errors[i]),
-                    errors[i],
-                    part.weight[i],
-                )
-            });
-            let mut groups: Vec<(f64, f64, f64)> = small.chain(core).collect();
-            groups.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let mut missing = target as f64;
-            let mut made = 0.0;
-            for (_, errors, weight) in groups {
-                let taken = missing.min(weight);
-                made += taken * errors;
-                missing -= taken;
-            }
-            made
+            let made: f64 = all.iter().take(target).map(|group| group.1).sum();
+            made > left as f64
         };
-        let too_low = |price: f64| made(price) > left.errors as f64;
         let highest = self.table.never as f64;
-        let (mut low, mut high) = (0.0, point.error);
+        let (mut low, mut high) = (0.0, price);
         while high < highest && too_low(high) {
             low = high;
             high *= 2.0;
         }
-        for _ in 0..8 {
+        for _ in 0..4 {
             let middle = 0.5 * (low + high);
             if too_low(middle) {
                 low = middle;
@@ -210,50 +223,7 @@ impl<'a> Relaxation<'a> {
                 high = middle;
             }
         }
-        0.5 * (low + high)
-    }
-
-    /// Adds up what the cheapest groups cost at least.
-    fn bound(
-        &self,
-        part: Part,
-        fractions: &[f64],
-        left: &Left,
-        outsider: i64,
-        error: f64,
-    ) -> Bound {
-        let table = self.table;
-        let error = self.error_cost(error);
-        let limit = left.outsiders * outsider + left.errors * error;
-        let own: Vec<i64> = (part.bundles.iter().map(|&n| &table.bundles[n]))
-            .map(|bundle| bundle.outsiders * outsider + bundle.errors * error)
-            .collect();
-        let share: Vec<i64> = (part.needs.iter().zip(fractions))
-            .map(|(&j, fraction)| (own[j] as f64 * fraction * SAFE) as i64)
-            .collect();
-        let total: Vec<i64> = (0..part.blocks.len())
-            .map(|i| share[part.links_of(i)].iter().sum())
-            .collect();
-
-        let small = table.small.steps(outsider, error);
-        let mut groups: Vec<(i64, Option<usize>)> = small.iter().map(|s| (s.cost, None)).collect();
-        for (i, &total) in total.iter().enumerate() {
-            groups.extend((0..part.weight[i] as usize).map(|_| (total, Some(i))));
-        }
-        groups.sort_unstable();
-        let mut sums = vec![0];
-        for (at, group) in groups.iter().enumerate() {
-            sums.push(sums[at] + group.0);
-        }
-        Bound {
-            part,
-            own,
-            share,
-            total,
-            groups,
-            sums,
-            limit,
-        }
+        self.mistake(0.5 * (low + high))
     }
 
     /// The fewest outsiders for each number of groups, from a bound within `budget` in which no
@@ -292,6 +262,34 @@ pub(crate) struct Tried {
 }
 
 impl Bound {
+    /// Shares what each bundle costs among the groups, and adds up the cheapest ones.
+    fn new(part: Part, fractions: &[f64], own: Vec<i64>, limit: i64, small: &[Step]) -> Self {
+        let share: Vec<i64> = (part.needs.iter().zip(fractions))
+            .map(|(&j, fraction)| (own[j] as f64 * fraction * SAFE) as i64)
+            .collect();
+        let total: Vec<i64> = (0..part.blocks.len())
+            .map(|i| share[part.links_of(i)].iter().sum())
+            .collect();
+        let mut groups: Vec<(i64, Option<usize>)> = small.iter().map(|s| (s.cost, None)).collect();
+        for (i, &total) in total.iter().enumerate() {
+            groups.extend((0..part.weight[i] as usize).map(|_| (total, Some(i))));
+        }
+        groups.sort_unstable();
+        let mut sums = vec![0];
+        for (at, group) in groups.iter().enumerate() {
+            sums.push(sums[at] + group.0);
+        }
+        Self {
+            part,
+            own,
+            share,
+            total,
+            groups,
+            sums,
+            limit,
+        }
+    }
+
     /// How far the bound is from closing the node.
     pub fn gap(&self, target: usize) -> i64 {
         self.limit - self.sums[target]

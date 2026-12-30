@@ -43,11 +43,11 @@ fn compute_frontier_json(
     groups_json: &str,
     outsiders_json: &str,
     incomplete_groups: Vec<String>,
-    max_known_errors: i64,
-    first_target: Option<i64>,
-    enum_width_limit: i64,
+    max_known_errors: &Bound<'_, PyAny>,
+    first_target: Option<&Bound<'_, PyAny>>,
+    enum_width_limit: &Bound<'_, PyAny>,
     allow_branch_and_bound: bool,
-    work_limit: i64,
+    work_limit: &Bound<'_, PyAny>,
     time_limit_s: Option<f64>,
 ) -> PyResult<String> {
     let table = FrontierTable::new(
@@ -105,16 +105,16 @@ fn profile_threshold_gap_json(
     py: Python<'_>,
     genuine_json: &str,
     nonmates_json: &str,
-    assigned_pairs: i64,
-    assigned_nonmates: i64,
-    targets: Vec<i64>,
+    assigned_pairs: &Bound<'_, PyAny>,
+    assigned_nonmates: &Bound<'_, PyAny>,
+    targets: Vec<Bound<'_, PyAny>>,
 ) -> PyResult<String> {
     let genuine: BTreeMap<String, Vec<i64>> = read("genuine", genuine_json)?;
     let nonmates: BTreeMap<String, i64> = read("nonmates", nonmates_json)?;
     let assigned_pairs = count("assigned_pairs", assigned_pairs)?;
     let assigned_nonmates = count("assigned_nonmates", assigned_nonmates)?;
     let targets = targets
-        .into_iter()
+        .iter()
         .map(|t| count("a target", t))
         .collect::<PyResult<Vec<usize>>>()?;
     solved(py, |cancel| {

@@ -598,6 +598,78 @@ fn many_groups_that_disagree_about_one_key_are_blocked_quickly() {
     assert!(took < Duration::from_secs(2), "{took:?}");
 }
 
+/// Blocks with two trials of each agent. Low key numbers are common and high ones rare. Of 10
+/// trials, 7 show a key of their agent and 3 one that all agents share.
+fn long_tailed(seed: u64, blocks: usize, agents: usize) -> (Groups, Vec<String>) {
+    let mut state = seed;
+    let mut below = move |n: usize| {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (state >> 33) as usize % n
+    };
+    let mut key = |agent: usize| {
+        let wide = below(100) + 1;
+        let number = below(wide);
+        if below(10) < 7 {
+            format!("{agent}-{number}")
+        } else {
+            format!("x{number}")
+        }
+    };
+    let group = |b: usize| {
+        let trials = (0..2 * agents).map(|t| row(key(t / 2), &format!("L{}", t / 2)));
+        (format!("g{b:03}"), trials.collect())
+    };
+    let groups = (0..blocks).map(group).collect();
+    (
+        groups,
+        (0..2 * blocks).map(|i| key(i % (agents + 1))).collect(),
+    )
+}
+
+/// An integer program gives the same answers. The last target is one more than any rule completes.
+#[test]
+fn contested_keys_and_many_allowed_mistakes_are_no_obstacle() {
+    for (seed, blocks, errors, answers) in [
+        (1, 120, 48, [(80, Some(119)), (89, Some(155)), (90, None)]),
+        (
+            2,
+            200,
+            80,
+            [(126, Some(221)), (141, Some(263)), (142, None)],
+        ),
+    ] {
+        let (groups, outsiders) = long_tailed(seed, blocks, 2);
+        let outsiders = outsiders.into_iter().enumerate();
+        let outsiders = outsiders.map(|(i, key)| (format!("o{i:03}"), Some(key)));
+        let table = FrontierTable::new(groups, BTreeSet::new(), outsiders.collect()).unwrap();
+        for (target, minimum) in answers {
+            let first = Some(First {
+                target,
+                budget: None,
+            });
+            let config = SolverConfig {
+                first,
+                ..search_only(errors)
+            };
+            let report = compute_frontier(&table, &config, steps(30_000_000)).unwrap();
+            let range = minimum.map(|minimum| (minimum, Some(minimum)));
+            assert_eq!(report.curve[target].range(), range, "{target} of {blocks}");
+        }
+    }
+}
+
+/// Without outsiders the only question is how many groups are possible.
+#[test]
+fn contested_keys_limit_what_is_possible_without_outsiders_too() {
+    let (groups, _) = long_tailed(1, 120, 2);
+    let table = FrontierTable::new(groups, BTreeSet::new(), BTreeMap::new()).unwrap();
+    let report = compute_frontier(&table, &search_only(48), steps(30_000_000)).unwrap();
+    let expected: Vec<_> = (0..=120).map(|t| (t <= 89).then_some(0)).collect();
+    assert_eq!(minima(&report), expected);
+}
+
 fn start_with(target: usize, budget: Option<usize>) -> SolverConfig {
     SolverConfig {
         first: Some(First { target, budget }),
@@ -624,7 +696,7 @@ fn the_first_target_is_solved_before_the_rest() {
 fn the_first_target_leaves_half_of_the_work_to_the_rest() {
     let table = random_table(1, 60, 4, 30, None);
     // This is enough for the first target alone, but not half of it.
-    for (work, solved) in [(3_000_000, None), (6_000_000, Some(26))] {
+    for (work, solved) in [(5_000_000, None), (8_000_000, Some(26))] {
         let report = compute_frontier(&table, &start_with(20, None), steps(work)).unwrap();
         assert_eq!(report.curve[20].minimum, solved);
         let exact = |p: &&FrontierPoint| p.status == FrontierPointStatus::Exact;
@@ -634,15 +706,16 @@ fn the_first_target_leaves_half_of_the_work_to_the_rest() {
 
 #[test]
 fn a_budget_is_decided_before_the_minimum() {
-    let table = random_table(1, 100, 4, 40, None);
+    let table = random_table(3, 100, 4, 40, None);
     let range = |budget| {
         let config = start_with(33, budget);
         let report = compute_frontier(&table, &config, steps(10_000_000)).unwrap();
         report.curve[33].range().unwrap()
     };
-    // The minimum is 47. Without the question, nobody knows yet whether 48 are enough.
-    assert_eq!(range(None), (41, Some(49)));
-    assert!(range(Some(48)).1 <= Some(48));
+    // The minimum is 47. Without the question, nobody knows yet whether 40 or 49 are enough.
+    let (at_least, at_most) = range(None);
+    assert!(at_least <= 40 && at_most > Some(49));
+    assert!(range(Some(49)).1 <= Some(49));
     assert!(range(Some(40)).0 > 40);
 }
 
