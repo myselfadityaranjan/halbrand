@@ -140,6 +140,46 @@ fn shared_runners_in_the_selection_part_do_not_hide_a_confounded_fit() {
 }
 
 #[test]
+fn a_run_in_an_unplanned_setting_fills_no_gap() {
+    let mut tables = crossed(12);
+    plan_and_store(&mut tables).unwrap();
+    let test = tables.splits.iter().find(|s| s.role == SplitRole::Test);
+    let task = test.unwrap().group_id.clone();
+    let before = report(&tables).parts[&SplitRole::Test].clone();
+    add(&mut tables, &task, "A", "Z");
+    plan_and_store(&mut tables).unwrap();
+    let after = &report(&tables).parts[&SplitRole::Test];
+    assert_eq!(before.missing_trials, Some(0));
+    assert_eq!(after.missing_trials, Some(0));
+    assert_eq!(after.usable_trials, before.usable_trials + 1);
+}
+
+#[test]
+fn a_known_run_without_a_label_is_not_usable() {
+    let mut tables = crossed(12);
+    plan_and_store(&mut tables).unwrap();
+    let test = tables.splits.iter().find(|s| s.role == SplitRole::Test);
+    let trial = test.unwrap().trial_id.clone();
+    tables.labels.retain(|l| l.trial_id != trial);
+    let part = &report(&tables).parts[&SplitRole::Test];
+    assert_eq!(part.usable_trials, part.trials - 1);
+    assert_eq!(part.missing_trials, Some(1));
+}
+
+#[test]
+fn supplied_splits_may_leave_out_the_selection_part() {
+    let mut tables = crossed(12);
+    plan_and_store(&mut tables).unwrap();
+    tables.splits_made_with = None;
+    for row in &mut tables.splits {
+        if row.role == SplitRole::Selection {
+            row.role = SplitRole::Fit;
+        }
+    }
+    assert_eq!(report(&tables).warnings, Vec::<String>::new());
+}
+
+#[test]
 fn an_agent_without_a_usable_run_is_named() {
     let mut tables = crossed(30);
     tables.settings.candidates.push("C".into());
@@ -228,6 +268,66 @@ fn a_setup_that_says_little_is_not_a_problem() {
 }
 
 /// Expected hits come from version 0.2, with scikit-learn 1.10 fitting to a tolerance of 1e-10.
+/// Marks agent B under runner Y in tasks for which `marked` holds, so that nothing else says more.
+fn mark(tables: &mut StudyTables, marked: impl Fn(usize) -> bool) {
+    record(tables, "platform", |agent, runner, i| {
+        let named = (agent, runner) == ("B", "Y") && marked(i / 4);
+        Some(if named { "special" } else { "common" }.into())
+    });
+}
+
+fn shortcut_fields(tables: &StudyTables) -> Vec<String> {
+    let trials = tables.join().unwrap();
+    let shortcut = setup_shortcut(&trials.iter().collect::<Vec<_>>());
+    shortcut.fields.into_iter().map(|f| f.field).collect()
+}
+
+#[test]
+fn a_certain_but_small_advantage_is_not_a_problem() {
+    let mut tables = crossed(60);
+    mark(&mut tables, |task| task % 3 == 0);
+    let small = report(&tables);
+    let accuracy = small.context_shortcut_accuracy.unwrap();
+    assert!((0.55..0.60).contains(&accuracy), "{accuracy}");
+    assert_eq!(small.warnings, Vec::<String>::new());
+
+    mark(&mut tables, |_| true);
+    let large = report(&tables);
+    assert_eq!(large.context_shortcut_accuracy, Some(0.75));
+    assert_eq!(large.context_shortcut_fields, ["platform"]);
+}
+
+/// The runner varies too, so two fields are tested and luck gets two chances: 2 / 2^5 is more than
+/// 0.05, and 2 / 2^6 is less.
+#[test]
+fn luck_is_counted_for_every_field_that_varies() {
+    for (tasks, fields) in [(5, &[][..]), (6, &["platform"][..])] {
+        let mut tables = crossed(8);
+        mark(&mut tables, |task| task < tasks);
+        assert_eq!(shortcut_fields(&tables), fields, "{tasks} tasks");
+    }
+}
+
+#[test]
+fn a_setup_that_is_always_right_needs_no_statistics() {
+    let mut tables = crossed(3);
+    record(&mut tables, "platform", |agent, _, _| Some(agent.into()));
+    assert_eq!(shortcut_fields(&tables), ["platform"]);
+}
+
+#[test]
+fn names_of_tasks_are_not_part_of_the_setup() {
+    let mut tables = crossed(12);
+    tables.settings.group_by = vec!["application_family".into()];
+    record(&mut tables, "application_family", |_, _, i| {
+        Some(format!("f{}", i / 4))
+    });
+    record(&mut tables, "task_lineage", |agent, _, _| {
+        Some(agent.into())
+    });
+    assert_eq!(shortcut_fields(&tables), Vec::<String>::new());
+}
+
 #[test]
 fn the_shortcut_is_what_scikit_learn_measures() {
     for (agents, hits, chance) in [(2, 49.0 / 80.0, 0.5), (3, 64.0 / 120.0, 1.0 / 3.0)] {
@@ -424,6 +524,21 @@ fn related_trials_in_two_parts_are_refused() {
     );
 }
 
+#[test]
+fn an_outsider_run_of_a_task_belongs_to_the_same_stage() {
+    let mut tables = crossed(3);
+    add(&mut tables, "t00", "O", "X");
+    all_in(&mut tables, SplitRole::Fit);
+    plan(&tables).unwrap();
+    tables.splits.last_mut().unwrap().role = SplitRole::OutsiderTest;
+    let error = plan(&tables).unwrap_err();
+    let expected = WestfoldError::SplitLeakage {
+        group_id: "t00".into(),
+        partitions: "development and test".into(),
+    };
+    assert_eq!(error, expected);
+}
+
 // --- Too little to train on --------------------------------------------------------------------
 
 #[test]
@@ -520,6 +635,25 @@ fn missing_outsiders_are_explained() {
 }
 
 /// This study looked complete, although no outsider could ever be used.
+#[test]
+fn outsiders_that_nobody_expected_are_not_missed() {
+    let mut tables = with_outsiders(&["O1", "O2", "O3"]);
+    all_in(&mut tables, SplitRole::Fit);
+    for (row, label) in tables.splits.iter_mut().zip(&tables.labels) {
+        if label.target.starts_with('O') {
+            row.role = SplitRole::OutsiderDev;
+        }
+    }
+    let missed = |tables: &StudyTables| {
+        let warnings = report(tables).warnings;
+        let missed = warnings.iter().filter(|w| w.starts_with("no outsider"));
+        missed.count()
+    };
+    assert_eq!(missed(&tables), 2);
+    tables.settings.outside_candidate_test = false;
+    assert_eq!(missed(&tables), 0);
+}
+
 #[test]
 fn outsiders_that_nothing_can_use_are_reported() {
     let mut tables = with_outsiders(&["O1", "O2", "O3"]);

@@ -139,6 +139,15 @@ def test_supplied_splits_must_cover_every_trial(tmp_path: Path) -> None:
             step()
 
 
+def test_supplied_splits_may_put_outsiders_among_the_fit_trials(tmp_path: Path) -> None:
+    parts = ["fit", "fit", "selection", "calibration", "test"]
+    rows = [r for i in range(10) for r in crossed([i], split=parts[i % 5])]
+    rows += [{**r, "split": "fit"} for r in outsiders([0, 1, 5, 6], ["O1"])]
+    planned = make_study(tmp_path / "s.hb", rows).plan()
+    assert planned["parts"]["fit"]["trials"] == 20
+    assert {part["missing_trials"] for part in planned["parts"].values()} == {0}
+
+
 def test_splits_from_the_last_version_stay_valid(tmp_path: Path) -> None:
     rows = crossed(range(30)) + outsiders(range(30), ["O1", "O2", "O3"])
     study = unsplit(tmp_path / "s.hb", rows, extra="")

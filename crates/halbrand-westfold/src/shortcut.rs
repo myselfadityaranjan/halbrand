@@ -236,3 +236,49 @@ fn folds(runs: &[(&Trial, &str)]) -> Option<Vec<usize>> {
             .collect(),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use halbrand_anor::PlannedRole;
+
+    use super::*;
+
+    /// Expected folds come from `GroupKFold(5)` of scikit-learn 1.10.
+    #[test]
+    fn tasks_are_held_out_as_scikit_learn_does() {
+        for (sizes, expected) in [
+            ([1, 4, 2, 2, 3, 1, 2], [3, 0, 4, 3, 1, 2, 2]),
+            ([1, 1, 1, 1, 1, 1, 1], [1, 0, 4, 3, 2, 1, 0]),
+        ] {
+            let run = |group: usize| Trial {
+                id: "",
+                block: "",
+                planned: PlannedRole::Known,
+                usable: true,
+                agent: None,
+                context: None,
+                group: format!("g{group}"),
+            };
+            let groups = (0..7).flat_map(|group| std::iter::repeat_n(group, sizes[group]));
+            let runs: Vec<Trial> = groups.clone().map(run).collect();
+            let runs: Vec<(&Trial, &str)> = runs.iter().map(|run| (run, "")).collect();
+            let expected: Vec<usize> = groups.map(|group| expected[group]).collect();
+            assert_eq!(folds(&runs), Some(expected));
+        }
+    }
+
+    #[test]
+    fn luck_is_counted_with_coin_tosses() {
+        for (k, n, expected) in [
+            (0, 0, 1.0),
+            (0, 3, 1.0),
+            (5, 5, 1.0 / 32.0),
+            (4, 5, 6.0 / 32.0),
+            (6, 10, 386.0 / 1024.0),
+        ] {
+            let found = chance_of_at_least(k, n);
+            assert!((found - expected).abs() < 1e-12, "{k} of {n}: {found}");
+        }
+        assert!((chance_of_at_least(5000, 9999) - 0.5).abs() < 1e-9);
+    }
+}

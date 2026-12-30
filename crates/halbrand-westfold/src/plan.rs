@@ -308,6 +308,7 @@ fn parts(
             .filter(|t| t.usable && (t.recorded() || !t.known()));
         let filled: BTreeSet<_> = usable
             .clone()
+            .filter(|t| t.known())
             .filter_map(|t| Some((t.block, t.agent?, (t.runner()?, t.condition()))))
             .filter(|(_, _, setting)| settings.contains(setting))
             .collect();

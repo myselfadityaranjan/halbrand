@@ -232,4 +232,21 @@ mod tests {
         let model = Model::fit(&even, 2, 2);
         assert_eq!((model.predict(&[0]), model.predict(&[1])), (0, 0));
     }
+    /// Features 0 and 1 speak equally loudly for one of the first two classes each. The fit is not
+    /// exact, so the second class scores up to 2e-9 more here.
+    #[test]
+    fn ties_go_to_the_first_class() {
+        for (a, b) in [(10.0, 3.0), (9.0, 2.0), (7.0, 3.0)] {
+            let even = rows(&[
+                (&[0], &[a, b, 1.0]),
+                (&[1], &[b, a, 1.0]),
+                (&[0, 2], &[0.0, 0.0, 1.0]),
+                (&[1, 3], &[0.0, 0.0, 1.0]),
+            ]);
+            let model = Model::fit(&even, 4, 3);
+            let scores = scores(&model.weights, 5, 3, &[0, 1]);
+            assert!((scores[1] - scores[0]).abs() < 1e-8, "{scores:?}");
+            assert_eq!(model.predict(&[0, 1]), 0);
+        }
+    }
 }
