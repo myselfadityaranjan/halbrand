@@ -67,14 +67,12 @@ def score_model(
 def compute_agent_scorecard(
     known: Sequence[Mapping[str, Any]],
     outsiders: Sequence[Mapping[str, Any]] = (),
-    *,
-    seed: int = 111,
 ) -> dict[str, Any]:
     """Counts right, wrong and silent answers without dropping any trial.
 
     Every row needs `trial_id`, `block_id`, `true_label`, `state` and `pred_label`.
     """
-    raw = _core.scorecard_json(json.dumps(list(known)), json.dumps(list(outsiders)), seed)
+    raw = _core.scorecard_json(json.dumps(list(known)), json.dumps(list(outsiders)))
     scorecard: dict[str, Any] = json.loads(raw)
     return scorecard
 

@@ -9,7 +9,6 @@ mod error;
 mod estimator;
 mod features;
 mod gate;
-mod interval;
 mod linear;
 mod model;
 mod numeric;
@@ -25,7 +24,6 @@ pub use compare::{compare_runs, Change, Comparison, Counts, LeftOut, PairedTest,
 pub use error::{HollinError, HollinResult};
 pub use estimator::{EstimatorName, ModelInput};
 pub use gate::{Calibration, GateRules, GateStatus, LimitCheck, Named, ScoreLimits, Scored};
-pub use interval::{share_interval, Interval, IntervalMethod};
 pub use model::{Decision, FitTrials, GateReport, Model, Reason, RuleReport, MODEL_FORMAT};
 pub use scorecard::{
     AgentScore, JointSuccess, KnownScore, Outcome, OutsiderScore, PairedSensitivity, Reliability,

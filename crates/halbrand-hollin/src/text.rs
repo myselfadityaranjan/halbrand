@@ -2,9 +2,10 @@
 
 use std::fmt::{self, Write};
 
+use halbrand_estel::GroupedInterval;
+
 use crate::compare::{Change, Comparison, PairedTest};
 use crate::estimator::EstimatorName;
-use crate::interval::Interval;
 use crate::scorecard::Scorecard;
 use crate::slices::{shown_value, Slice};
 use crate::study::{EvaluationReport, FitReport, ModelResult, SelectedBecause};
@@ -360,21 +361,16 @@ impl ModelResult {
     }
 }
 
-fn interval(found: Option<&Interval>, unit: &str) -> String {
+fn interval(found: Option<&GroupedInterval>, unit: &str) -> String {
     let Some(found) = found else {
         return format!(" (no interval: that takes at least two independent {unit}s)");
     };
-    let from = if found.is_rough() {
-        "but rough with only"
-    } else {
-        "from"
-    };
     format!(
-        " ({}% interval: {} to {}, {from} {})",
-        (found.confidence * 100.0).round(),
+        " ({}% interval: {} to {}, from {})",
+        ((1.0 - found.alpha) * 100.0).round(),
         percent(found.lower),
         percent(found.upper),
-        counted(found.groups, &format!("independent {unit}"))
+        counted(found.n_groups, &format!("independent {unit}"))
     )
 }
 

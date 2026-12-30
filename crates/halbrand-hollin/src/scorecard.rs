@@ -3,15 +3,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use halbrand_anor::AssessmentState;
-use halbrand_estel::{brier_calibration, zero_error_upper_bound};
+use halbrand_estel::{
+    brier_calibration, grouped_interval, zero_error_upper_bound, GroupedInterval,
+};
 use serde::{Deserialize, Serialize};
 
-use crate::interval::{share_interval, Interval};
 use crate::trial::{count_by_agent, OutsiderAgent};
 
 /// A model that names fewer trials than this is not useful, however rarely it is wrong.
 const LEAST_COVERAGE: f64 = 0.05;
 const CALIBRATION_BINS: usize = 5;
+/// Intervals hold the truth 19 times in 20.
+const ALPHA: f64 = 0.05;
 
 /// What a model said about one trial, next to the truth.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -178,11 +181,11 @@ pub struct Uncertainty {
     pub independent_groups: usize,
     pub groups_with_answers: usize,
     /// Share of labelled trials that were named right.
-    pub accuracy: Option<Interval>,
+    pub accuracy: Option<GroupedInterval>,
     /// Share of names that were wrong.
-    pub selective_error: Option<Interval>,
+    pub selective_error: Option<GroupedInterval>,
     /// Share of outsider trials that were named, grouped by the agent behind them.
-    pub outsider_naming: Option<Interval>,
+    pub outsider_naming: Option<GroupedInterval>,
     /// With no wrong name, the largest error rate that is still plausible.
     pub zero_error_95_upper_limit: Option<f64>,
 }
@@ -219,7 +222,6 @@ impl Scorecard {
         known: &[ScoredTrial],
         outsiders: &[ScoredTrial],
         withdrawn: &[WithdrawnTrial],
-        seed: u64,
     ) -> Self {
         let withdrawn_outsiders = withdrawn.iter().filter(|w| w.outsider).count();
         let withdrawn_known: Vec<&str> = withdrawn
@@ -232,7 +234,7 @@ impl Scorecard {
             joint_task_success: joint_success(known, &withdrawn_known),
             outsider: outsider_score(outsiders, withdrawn_outsiders),
             paired_sensitivity: paired_sensitivity(known),
-            uncertainty: uncertainty(known, outsiders, seed),
+            uncertainty: uncertainty(known, outsiders),
             calibration: calibration(known),
         }
     }
@@ -377,7 +379,14 @@ fn paired_sensitivity(known: &[ScoredTrial]) -> PairedSensitivity {
     found
 }
 
-fn uncertainty(known: &[ScoredTrial], outsiders: &[ScoredTrial], seed: u64) -> Uncertainty {
+/// `None` with fewer than two groups, because one group cannot show how much groups differ.
+fn interval(groups: &[(usize, usize)]) -> Option<GroupedInterval> {
+    (groups.len() > 1)
+        .then(|| grouped_interval(groups, ALPHA).ok())
+        .flatten()
+}
+
+fn uncertainty(known: &[ScoredTrial], outsiders: &[ScoredTrial]) -> Uncertainty {
     let mut groups: BTreeMap<&str, (usize, usize, usize)> = BTreeMap::new();
     for trial in known {
         let (labelled, correct, wrong) = groups.entry(trial.group()).or_default();
@@ -417,11 +426,11 @@ fn uncertainty(known: &[ScoredTrial], outsiders: &[ScoredTrial], seed: u64) -> U
         blocks_with_answers: blocks(&mut known.iter().filter(is_answer)),
         independent_groups: groups.len(),
         groups_with_answers: errors.len(),
-        accuracy: share_interval(&accuracy, seed),
-        selective_error: share_interval(&errors, seed),
-        outsider_naming: share_interval(&naming, seed),
+        accuracy: interval(&accuracy),
+        selective_error: interval(&errors),
+        outsider_naming: interval(&naming),
         zero_error_95_upper_limit: no_errors
-            .then(|| zero_error_upper_bound(errors.len(), 0.05).ok())
+            .then(|| zero_error_upper_bound(errors.len(), ALPHA).ok())
             .flatten(),
     }
 }

@@ -131,12 +131,11 @@ fn score_model_json(py: Python<'_>, model_json: &str, views_json: &str) -> PyRes
 
 /// Counts what a model did to known trials and to outsiders.
 #[pyfunction]
-fn scorecard_json(known_json: &str, outsiders_json: &str, seed: u64) -> PyResult<String> {
+fn scorecard_json(known_json: &str, outsiders_json: &str) -> PyResult<String> {
     let card = Scorecard::count(
         &read::<Vec<_>>(known_json)?,
         &read::<Vec<_>>(outsiders_json)?,
         &[],
-        seed,
     );
     serde_json::to_string(&card).map_err(to_py_err)
 }
