@@ -50,6 +50,14 @@ MODELS: dict[str, tuple[str, list[str], tuple[float, float, float]]] = {
 DROPPED_IF_TOO_DEAR = "openai/gpt-5.6-luna"
 HARNESSES = {"mini-swe-agent": "3.1.0", "openhands-sdk": "1.73.1", "opencode-v2": "2.6.7"}
 
+# The images start with conda's own Python first, which lacks the packages of the project. A login
+# shell repairs that, but not every harness opens one, so the project's Python goes first for all.
+PROJECT_BIN = "/opt/conda/envs/testbed/bin"
+IMAGE_PATH = (
+    f"/opt/conda/bin:{PROJECT_BIN}:/opt/conda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:"
+    "/usr/bin:/sbin:/bin:/lib/jvm/java-17-openjdk-amd64/bin"
+)
+
 # The gates of the pilot.
 MIN_READABLE, MAX_OTHER, MIN_CACHED = 0.90, 0.10, 0.70
 RESERVE, MOST_CREDIT = 1.25, 80.0
@@ -155,6 +163,9 @@ timeout_sec = {AGENT_SECONDS}
 [environment]
 docker_image = "{task["image"]}"
 workdir = "/testbed"
+
+[environment.env]
+PATH = "{":".join(dict.fromkeys([PROJECT_BIN, *IMAGE_PATH.split(":")]))}"
 """
         )
 
@@ -166,8 +177,9 @@ def prepare(data: Path) -> None:
     name = f"{source['split']}-00000-of-00001.parquet"
     url = f"https://huggingface.co/datasets/{source['dataset']}/resolve/{source['revision']}/data/"
     data.mkdir(parents=True, exist_ok=True)
-    with urllib.request.urlopen(url + name, timeout=120) as answer:
-        (data / name).write_bytes(answer.read())
+    if not (data / name).exists():
+        with urllib.request.urlopen(url + name, timeout=120) as answer:
+            (data / name).write_bytes(answer.read())
     table = pq.read_table(data / name, columns=["instance_id", "problem_statement"])
     write_tasks(data, {r["instance_id"]: r["problem_statement"] for r in table.to_pylist()})
     for model in MODELS:
@@ -193,7 +205,9 @@ def start(data: Path, groups: list[str], models: list[str], go: bool) -> None:
         print("Nothing was started. Add --go to start, which spends money.")
         return
     _ready(data)
+    images = {t["task"]: t["image"] for found in task_list()["groups"].values() for t in found}
     for task, group in todo:
+        check_image(images[task])
         folder = data / "runs" / group / task
         if folder.exists():
             command = ["harbor", "job", "resume", "--job-path", str(folder)]
@@ -217,6 +231,17 @@ def start(data: Path, groups: list[str], models: list[str], go: bool) -> None:
                 f"To try the task again, move {folder} away. If its container cannot start at all, "
                 "PLAN.md allows a spare task instead."
             )
+
+
+def check_image(image: str) -> None:
+    """Downloads an image if it is missing, and makes sure that it starts as the others do."""
+    show = ["docker", "image", "inspect", "--format", "{{json .Config.Env}}", image]
+    found = subprocess.run(show, capture_output=True, text=True)
+    if found.returncode:
+        subprocess.run(["docker", "pull", "--platform", "linux/amd64", image], check=True)
+        found = subprocess.run(show, capture_output=True, text=True, check=True)
+    if f"PATH={IMAGE_PATH}" not in json.loads(found.stdout):
+        raise SystemExit(f"{image} has another PATH than the images this test was set up for")
 
 
 def _finished(folder: Path) -> bool:
