@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from run import HARNESSES, HERE, checksums
+from run import HARNESSES, HERE, checksums, refuse_second_runs
 from sklearn.linear_model import LogisticRegression
 
 import halbrand as hb
@@ -273,6 +273,7 @@ def _require(out: Path, names: list[str], rehearsal: bool) -> None:
 
 def develop(data: Path, out: Path, *, rehearsal: bool = False) -> list[dict[str, Any]]:
     _require(out, ["sealed_sums.json"], rehearsal)
+    refuse_second_runs(data / "runs" / "development")
     with tempfile.TemporaryDirectory() as scratch:
         report = study(data / "runs" / "development", Path(scratch) / "d.hb").check()
     rows = planned(report["comparisons"], json.loads((out / "pilot.json").read_text())["models"])

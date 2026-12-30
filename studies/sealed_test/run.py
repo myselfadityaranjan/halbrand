@@ -364,6 +364,17 @@ def results(folder: Path) -> Iterator[dict[str, Any]]:
             yield result
 
 
+def refuse_second_runs(folder: Path) -> None:
+    """Stops if a run is there twice, for example because its folder was only renamed."""
+    made = Counter((r["task_name"], *_who(r)) for r in results(folder))
+    if twice := sorted(run for run, n in made.items() if n > 1):
+        task, harness, model = twice[0]
+        raise SystemExit(
+            f"there is more than one run of {task} by {model} in {harness}. Move the folder that "
+            f"does not count out of {folder}."
+        )
+
+
 def _error(result: dict[str, Any]) -> str | None:
     found = result.get("exception_info") or {}
     if OUT_OF_CREDIT.search(found.get("exception_message") or ""):
@@ -459,6 +470,7 @@ def gates(data: Path, billed: float, settings_seen: bool) -> None:
     from halbrand.storage import RunBundle
 
     folder = data / "runs" / "pilot"
+    refuse_second_runs(folder)
     rows = summary(folder)
     with tempfile.TemporaryDirectory() as scratch:
         study = Path(scratch) / "pilot.hb"
@@ -491,6 +503,8 @@ def seal(data: Path) -> None:
     folders = [data / "runs" / group / t["task"] for group in MAIN for t in groups[group]]
     if left := sum(not _finished(folder) for folder in folders):
         raise SystemExit(f"{left} of {len(folders)} tasks are not finished yet")
+    for group in MAIN:
+        refuse_second_runs(data / "runs" / group)
     sums = checksums(data / "runs" / "sealed")
     (HERE / "sealed_sums.json").write_text(json.dumps(sums, indent=1) + "\n")
     print(f"Wrote the checksums of {len(sums)} files. Commit sealed_sums.json now.")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -178,6 +179,7 @@ def finish(data: Path, group: str, task: str, errors: list[str | None]) -> None:
         kind, _, message = (error or "").partition(": ")
         result = {
             "trial_name": str(n),
+            "task_name": task,
             "agent_info": {
                 "name": list(run.HARNESSES)[n * 3 // len(errors)],
                 "model_info": {"name": list(run.MODELS)[n % 4]},
@@ -389,6 +391,31 @@ def test_a_half_finished_test_cannot_be_sealed(
     finish(tmp_path, *tasks_of[-1], [None])
     run.seal(tmp_path)
     assert len(json.loads((tmp_path / "sealed_sums.json").read_text())) == 80
+
+
+@pytest.mark.parametrize("step", ["gates", "seal", "develop"])
+def test_a_folder_that_was_only_renamed_stops_every_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    """The gates counted it as another task, and a sealed half with it could never be opened."""
+    monkeypatch.setattr(run, "HERE", tmp_path)
+    (tmp_path / "tasks.json").write_text(json.dumps({"groups": GROUPS}))
+    for group in ("pilot", *run.MAIN):
+        for task in GROUPS[group]:
+            finish(tmp_path, group, task["task"], [None])
+    group = {"gates": "pilot", "seal": "sealed", "develop": "development"}[step]
+    first = GROUPS[group][0]["task"]
+    runs = tmp_path / "runs" / group
+    shutil.copytree(runs / first, runs / f"{first}-old")
+    with pytest.raises(SystemExit, match=f"more than one run of {first} by .* Move the folder"):
+        if step == "gates":
+            run.gates(tmp_path, 1.0, True)
+        elif step == "seal":
+            run.seal(tmp_path)
+        else:
+            (tmp_path / "sealed_sums.json").write_text("{}")
+            analyse.develop(tmp_path, tmp_path, rehearsal=True)
+    assert step == "develop" or not (tmp_path / "sealed_sums.json").exists()
 
 
 def test_the_check_answers_only_after_the_seal(tmp_path: Path) -> None:
