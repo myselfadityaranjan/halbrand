@@ -526,9 +526,8 @@ fn read_paths(
     let has_results = files.keys().any(|name| name.ends_with("/result.json"));
     let sources = sources(files);
     let mut found = read_sources(folder, &sources, Some(pattern), tools, stop)?;
-    let matching = sources.iter().filter(|(name, _)| {
-        pattern.names(name).is_some() && found.linked.binary_search(name).is_err()
-    });
+    let matching = sources.iter();
+    let matching = matching.filter(|(name, _)| pattern.names(name).is_some());
     let matching: Vec<_> = matching.collect();
     let used = matching.iter().filter_map(|(_, source)| source.file());
     let outside = &mut found.outside;

@@ -2013,6 +2013,20 @@ fn a_link_to_the_log_of_a_trial_is_no_other_trace() {
     let found = read_folder(root.path(), &Layout::Harbor, &ToolMap::default()).unwrap();
     assert_eq!(found.runs.len(), 1);
     assert!(found.outside.traces.is_empty(), "{:?}", found.outside);
+    assert_eq!(found.ignored, [""; 0]);
+}
+
+#[test]
+fn a_trial_of_harbor_can_be_imported_by_itself() {
+    let root = TempDir::new().unwrap();
+    harbor_trial(root.path(), "1", "a", json!({}));
+    let trial = root.path().join("job/1");
+    let log = include_str!("fixtures/atif_v1.json");
+    write(&trial, "agent/trajectory.json", log);
+    write(&trial, "agent/sessions/x.jsonl", session("1"));
+    let found = read_folder(&trial, &Layout::Harbor, &ToolMap::default()).unwrap();
+    assert_eq!(found.runs.len(), 1);
+    assert_eq!(found.outside.traces, [""; 0]);
 }
 
 #[test]
