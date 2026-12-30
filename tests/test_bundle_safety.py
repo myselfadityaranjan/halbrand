@@ -207,6 +207,8 @@ def test_deleting_withdrawn_records_removes_them_from_disk(tmp_path: Path) -> No
     deleted = study.delete_withdrawn()
     assert deleted["trials"] == 4
     assert "model/logistic" in deleted["artifacts"]
+    files = ["assignments.parquet", "splits.parquet", "withdrawal_ledger.json"]
+    assert [kept.split()[0] for kept in deleted["kept"]] == files
     assert not (study.bundle.model_dir / "logistic.json").exists()
 
     bundle = hb.Study(study.root).bundle
@@ -281,6 +283,7 @@ def test_withdraw_from_the_command_line(tmp_path: Path, capsys: pytest.CaptureFi
     out = json.loads(capsys.readouterr().out)
     assert out["impact"]["requires_retraining"] is True
     assert out["deleted"]["trials"] == 4
+    assert "each of the 4 deleted trials" in out["deleted"]["kept"][0]
     assert main(["test", str(study.root)]) == 2
 
 

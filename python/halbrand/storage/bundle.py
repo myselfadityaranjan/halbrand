@@ -174,14 +174,16 @@ class RunBundle:
     def delete_withdrawn(self) -> Deletion:
         """Deletes withdrawn trials' data, and the models and reports made from them.
 
-        The assignment and split tables keep a row per trial, so its block still counts as
-        incomplete, but nothing says whose trial it was. This cannot be undone.
+        The assignment and split tables keep a row for each trial, so that its block still counts
+        as incomplete, and the ledger keeps every withdrawn ID, so that nobody adds the data again.
+        Nothing says any more whose trial it was, unless only one person withdrew. `kept` in the
+        result says the same for this study. This cannot be undone.
 
         Fails if a file cannot be deleted or replaced, for example because another program uses it.
         Data can still be on the disk then. Close that program and call this again.
         """
-        trials, artifacts = self._core.delete_withdrawn()
-        return {"trials": trials, "artifacts": artifacts}
+        trials, artifacts, kept = self._core.delete_withdrawn()
+        return {"trials": trials, "artifacts": artifacts, "kept": kept}
 
     def write_model(self, name: str, payload: Record, *, sources: Iterable[str]) -> str:
         """Stores a model as JSON with the trials it was made from.

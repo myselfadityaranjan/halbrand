@@ -1,6 +1,7 @@
 use thiserror::Error;
 
 use crate::schema::QualityFlag;
+use crate::text::printable;
 
 /// Canonical result alias for `halbrand-anor`.
 pub type AnorResult<T> = Result<T, AnorError>;
@@ -70,8 +71,12 @@ pub enum AnorError {
         found: String,
     },
 
-    #[error("record '{record_id}' has been revoked and cannot be used (reason: {reason})")]
-    WithdrawnRecord { record_id: String, reason: String },
+    /// It does not repeat the reason, which can be private.
+    #[error(
+        "'{}' has been revoked and cannot be used: it was withdrawn, or made from something that was",
+        printable(.record_id)
+    )]
+    WithdrawnRecord { record_id: String },
 
     #[error("TOML parse error: {0}")]
     TomlParse(String),

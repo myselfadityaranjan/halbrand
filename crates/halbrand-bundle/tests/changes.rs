@@ -11,9 +11,7 @@ use common::{
     assignment, empty_study, files, label, lay_out, names, new_study, observation, record_checksum,
     small_study, states_during, STUDY,
 };
-use halbrand_anor::{
-    AssignmentRecord, LabelRecord, ObservationRecord, RunManifest, TerminalStatus, WithdrawalLedger,
-};
+use halbrand_anor::{LabelRecord, ObservationRecord, RunManifest, WithdrawalLedger};
 use halbrand_bundle::{Bundle, BundleError, NewStudy, Trust};
 use halbrand_westfold::SplitRole;
 use serde_json::{json, Value};
@@ -745,27 +743,6 @@ fn a_study_cannot_switch_between_steps_and_times() {
 }
 
 #[test]
-fn a_withdrawal_blocks_what_was_made_from_it() {
-    let (_folder, bundle) = empty_study();
-    small_study(&bundle);
-    bundle.revoke("person-1", "asked").unwrap();
-    assert!(bundle
-        .read_model("m")
-        .unwrap_err()
-        .to_string()
-        .contains("revoked"));
-    assert_eq!(bundle.read_report("r.json").unwrap(), "{}\n");
-    let impact = bundle.revoke("t2", "asked").unwrap();
-    assert_eq!(impact.tainted_artifacts, ["report/r.json"]);
-    assert!(bundle
-        .read_report("r.json")
-        .unwrap_err()
-        .to_string()
-        .contains("revoked"));
-    assert!(bundle.has_report("r.json").unwrap());
-}
-
-#[test]
 fn splits_keep_the_settings_that_made_them() {
     let (_folder, bundle) = empty_study();
     let rows = [common::split("t1", "g", SplitRole::Fit)];
@@ -802,44 +779,6 @@ fn a_study_that_cannot_run_is_refused_with_a_reason() {
         };
         let error = Bundle::create(folder.path(), &study, new).unwrap_err();
         assert!(error.to_string().contains(reason), "{error}");
-    }
-}
-
-#[test]
-fn deleting_withdrawn_trials_leaves_no_trace_of_the_person() {
-    let (_folder, bundle) = empty_study();
-    small_study(&bundle);
-    let outcome = |trial: &str| halbrand_anor::OutcomeRecord {
-        trial_id: trial.into(),
-        score: Some(0.5),
-        solved: None,
-        cost_usd: None,
-    };
-    bundle
-        .write_outcomes(&[outcome("t1"), outcome("t2")])
-        .unwrap();
-    bundle.revoke("person-1", "asked").unwrap();
-    assert_eq!(bundle.withdrawn_trials().unwrap(), names(&["t1"]));
-    bundle.delete_withdrawn().unwrap();
-
-    let tables = bundle.tables().unwrap();
-    let gone = AssignmentRecord {
-        terminal_status: TerminalStatus::Interrupted,
-        reason: Some("withdrawn".into()),
-        ..assignment("t1", None)
-    };
-    assert_eq!(
-        tables.assignments,
-        [gone, assignment("t2", Some("person-2"))]
-    );
-    assert_eq!(tables.observations.trials().collect::<Vec<_>>(), ["t2"]);
-    assert_eq!(tables.context, [common::context("t2")]);
-    assert_eq!(tables.labels, [label("t2", "B")]);
-    assert_eq!(tables.outcomes, [outcome("t2")]);
-    for (name, bytes) in files(bundle.root()) {
-        let mentions = bytes.windows(8).any(|w| w == b"person-1");
-        // The ledger still says who withdrew, so that nobody adds the data again.
-        assert_eq!(mentions, name == "withdrawal_ledger.json", "{name}");
     }
 }
 

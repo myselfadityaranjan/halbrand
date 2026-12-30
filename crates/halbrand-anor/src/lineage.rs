@@ -60,6 +60,9 @@ impl ArtifactLineageGraph {
             for p in &old.parents {
                 if let Some(children) = self.children.get_mut(p) {
                     children.remove(&id);
+                    if children.is_empty() {
+                        self.children.remove(p);
+                    }
                 }
             }
         }
@@ -148,9 +151,33 @@ pub struct WithdrawalLedger {
     pub audit_log: Vec<WithdrawalAuditEntry>,
 }
 
+/// All that stays of the reasons once the data is deleted. They can hold a name or an address.
+const WITHDRAWN: &str = "withdrawn";
+
 impl WithdrawalLedger {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Forgets whose trials these were and why anyone withdrew, because their data is deleted.
+    /// All that was withdrawn stays withdrawn, so that nobody adds the data again.
+    pub fn forget(&mut self, trials: &BTreeSet<String>) {
+        for trial in trials {
+            self.graph.register(trial, "trial", Vec::new());
+            // Nothing else says from now on that the trial was withdrawn.
+            self.revoked_reasons
+                .insert(trial.clone(), WITHDRAWN.to_owned());
+            self.graph.mark_revoked(trial);
+        }
+        for reason in self.revoked_reasons.values_mut() {
+            WITHDRAWN.clone_into(reason);
+        }
+        for entry in &mut self.audit_log {
+            if self.revoked_reasons.contains_key(&entry.record_id) {
+                WITHDRAWN.clone_into(&mut entry.reason);
+            }
+            entry.affected_artifacts.retain(|id| !trials.contains(id));
+        }
     }
 
     /// Registers an artifact, which starts out revoked if it or any parent already is.
@@ -243,17 +270,9 @@ impl WithdrawalLedger {
 
     /// Guard checked prior to scoring, enrollment, or training ingestion.
     pub fn ensure_permitted(&self, record_or_artifact_id: &str) -> AnorResult<()> {
-        if let Some(reason) = self.revoked_reasons.get(record_or_artifact_id) {
-            return Err(AnorError::WithdrawnRecord {
-                record_id: record_or_artifact_id.to_string(),
-                reason: reason.clone(),
-            });
-        }
-        if self.graph.is_revoked(record_or_artifact_id) {
-            return Err(AnorError::WithdrawnRecord {
-                record_id: record_or_artifact_id.to_string(),
-                reason: "derived from a revoked source record".to_string(),
-            });
+        if self.is_withdrawn(record_or_artifact_id) {
+            let record_id = record_or_artifact_id.to_owned();
+            return Err(AnorError::WithdrawnRecord { record_id });
         }
         Ok(())
     }

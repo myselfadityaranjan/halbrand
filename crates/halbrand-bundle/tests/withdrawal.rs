@@ -1,0 +1,388 @@
+//! What a withdrawal reaches, and what a deletion leaves.
+
+mod common;
+
+use common::{
+    assignment, context, empty_study, files, label, names, observation, small_study, split,
+};
+use halbrand_anor::{AssignmentRecord, OutcomeRecord, TerminalStatus};
+use halbrand_bundle::{Bundle, BundleError, Trust};
+use halbrand_westfold::{SplitRole, TrialSplitRow};
+use proptest::prelude::*;
+
+fn outcome(trial: &str) -> OutcomeRecord {
+    OutcomeRecord {
+        trial_id: trial.into(),
+        score: Some(0.5),
+        solved: None,
+        cost_usd: None,
+    }
+}
+
+/// Every trial that the file of a table still names.
+fn trials_on_disk(bundle: &Bundle) -> Vec<(&'static str, Vec<String>)> {
+    fn trials<R: halbrand_bundle::Record>(bundle: &Bundle) -> (&'static str, Vec<String>) {
+        let table = bundle.table::<R>().unwrap();
+        let mut trials: Vec<String> = table
+            .texts("trial_id")
+            .unwrap()
+            .iter()
+            .map(|id| id.unwrap().to_owned())
+            .collect();
+        trials.dedup();
+        (R::FILE, trials)
+    }
+    vec![
+        trials::<AssignmentRecord>(bundle),
+        trials::<halbrand_anor::ObservationRecord>(bundle),
+        trials::<halbrand_anor::ContextRecord>(bundle),
+        trials::<halbrand_anor::LabelRecord>(bundle),
+        trials::<TrialSplitRow>(bundle),
+        trials::<OutcomeRecord>(bundle),
+    ]
+}
+
+/// The small study with splits and outcomes.
+fn full_study(bundle: &Bundle) {
+    small_study(bundle);
+    let outcomes = [outcome("t1"), outcome("t2")];
+    bundle.write_outcomes(&outcomes).unwrap();
+    let splits = [
+        split("t1", "g", SplitRole::Fit),
+        split("t2", "g", SplitRole::Fit),
+    ];
+    bundle.write_splits(&splits, None).unwrap();
+}
+
+#[test]
+fn a_withdrawal_blocks_what_was_made_from_it() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    bundle.revoke("person-1", "asked").unwrap();
+    assert!(bundle
+        .read_model("m")
+        .unwrap_err()
+        .to_string()
+        .contains("revoked"));
+    assert_eq!(bundle.read_report("r.json").unwrap(), "{}\n");
+    let impact = bundle.revoke("t2", "asked").unwrap();
+    assert_eq!(impact.tainted_artifacts, ["report/r.json"]);
+    assert!(bundle
+        .read_report("r.json")
+        .unwrap_err()
+        .to_string()
+        .contains("revoked"));
+    assert!(bundle.has_report("r.json").unwrap());
+}
+
+#[test]
+fn deleting_withdrawn_trials_leaves_no_trace_of_the_person() {
+    let (_folder, bundle) = empty_study();
+    full_study(&bundle);
+    let mut trials = [
+        assignment("t1", Some("person-1")),
+        assignment("t2", Some("person-2")),
+    ];
+    (trials[0].started_ms, trials[0].dropped_events) = (1_700_000_000_000, 3);
+    bundle.write_assignments(&trials).unwrap();
+    bundle.revoke("person-1", "asked").unwrap();
+    assert_eq!(bundle.withdrawn_trials().unwrap(), names(&["t1"]));
+    bundle.delete_withdrawn().unwrap();
+
+    let tables = bundle.tables().unwrap();
+    let gone = AssignmentRecord {
+        terminal_status: TerminalStatus::Interrupted,
+        reason: Some("withdrawn".into()),
+        ..assignment("t1", None)
+    };
+    assert_eq!(
+        tables.assignments,
+        [gone, assignment("t2", Some("person-2"))]
+    );
+    assert_eq!(tables.observations.trials().collect::<Vec<_>>(), ["t2"]);
+    assert_eq!(tables.context, [context("t2")]);
+    assert_eq!(tables.labels, [label("t2", "B")]);
+    assert_eq!(tables.outcomes, [outcome("t2")]);
+    for (name, bytes) in files(bundle.root()) {
+        let mentions = bytes.windows(8).any(|w| w == b"person-1");
+        // The ledger still says who withdrew, so that nobody adds the data again.
+        assert_eq!(mentions, name == "withdrawal_ledger.json", "{name}");
+    }
+}
+
+/// A trial whose row was dropped from the assignments still has data in other tables.
+#[test]
+fn a_withdrawal_reaches_trials_that_are_not_assigned_any_more() {
+    let drop_t1 = |bundle: &Bundle| {
+        let only_t2 = [assignment("t2", Some("person-2"))];
+        bundle.write_assignments(&only_t2).unwrap();
+    };
+    let withdraw = |bundle: &Bundle, id: &str| _ = bundle.revoke(id, "asked").unwrap();
+    // Who withdraws, and whether that is before the row is dropped.
+    for (id, first) in [("t1", true), ("t1", false), ("person-1", false)] {
+        let case = format!("{id}, {first}");
+        let (_folder, bundle) = empty_study();
+        full_study(&bundle);
+        if first {
+            withdraw(&bundle, id);
+        }
+        drop_t1(&bundle);
+        if !first {
+            withdraw(&bundle, id);
+        }
+        assert_eq!(bundle.withdrawn_trials().unwrap(), names(&["t1"]), "{case}");
+        assert!(bundle.read_model("m").is_err(), "{case}");
+        let deleted = bundle.delete_withdrawn().unwrap();
+        assert_eq!((deleted.trials, deleted.artifacts.len()), (1, 1), "{case}");
+        for (file, trials) in trials_on_disk(&bundle) {
+            assert_eq!(trials, ["t2"], "{case}: {file}");
+        }
+        assert_eq!(deleted.kept.len(), 1, "{:?}", deleted.kept);
+        assert!(deleted.kept[0].starts_with("withdrawal_ledger.json keeps every withdrawn ID"));
+    }
+}
+
+#[test]
+fn a_trial_that_was_never_assigned_can_be_withdrawn() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    bundle.write_outcomes(&[outcome("o")]).unwrap();
+    bundle
+        .write_splits(&[split("s", "g", SplitRole::Fit)], None)
+        .unwrap();
+    bundle.write_observations(&[observation("e", 0)]).unwrap();
+    bundle.write_context(&[context("c")]).unwrap();
+    bundle
+        .write_labels(&[label("l", "A")], Trust::default())
+        .unwrap();
+    for trial in ["o", "s", "e", "c", "l"] {
+        bundle.revoke(trial, "asked").unwrap();
+    }
+    assert_eq!(
+        bundle.withdrawn_trials().unwrap(),
+        names(&["o", "s", "e", "c", "l"])
+    );
+    assert_eq!(bundle.delete_withdrawn().unwrap().trials, 5);
+    for (file, trials) in &trials_on_disk(&bundle)[1..] {
+        assert!(trials.is_empty(), "{file}: {trials:?}");
+    }
+    let error = bundle.revoke("nobody", "asked").unwrap_err();
+    assert!(matches!(error, BundleError::NothingToWithdraw(id) if id == "nobody"));
+}
+
+#[test]
+fn a_trial_that_is_added_after_its_person_withdrew_is_withdrawn() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    bundle.revoke("person-1", "asked").unwrap();
+    let trials = [
+        assignment("t1", Some("person-1")),
+        assignment("t2", Some("person-2")),
+        assignment("late", Some("person-1")),
+    ];
+    bundle.write_assignments(&trials).unwrap();
+    assert_eq!(bundle.withdrawn_trials().unwrap(), names(&["late", "t1"]));
+}
+
+#[test]
+fn trials_stay_withdrawn_when_a_second_person_withdraws() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    bundle.revoke("person-1", "asked").unwrap();
+    bundle.delete_withdrawn().unwrap();
+    bundle.revoke("person-2", "asked").unwrap();
+    assert_eq!(bundle.withdrawn_trials().unwrap(), names(&["t1", "t2"]));
+}
+
+/// Nothing links a deleted trial to its person any more, so it has to stand for itself.
+#[test]
+fn a_deleted_trial_cannot_come_back() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    bundle.revoke("person-1", "asked").unwrap();
+    bundle.delete_withdrawn().unwrap();
+    bundle
+        .register("t1", "trial", &names(&["person-3"]))
+        .unwrap();
+    let trials = [
+        assignment("t1", Some("person-3")),
+        assignment("t2", Some("person-2")),
+    ];
+    bundle.write_assignments(&trials).unwrap();
+    assert_eq!(bundle.withdrawn_trials().unwrap(), names(&["t1"]));
+    bundle.revoke("person-1", "asked again").unwrap();
+    bundle.revoke("t1", "asked again").unwrap();
+    assert_eq!(bundle.withdrawn_trials().unwrap(), names(&["t1"]));
+}
+
+#[test]
+fn a_withdrawal_goes_by_the_person_that_the_assignments_name_now() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    bundle.revoke("person-2", "asked").unwrap();
+    let trials = [
+        assignment("t1", Some("jane")),
+        assignment("t2", Some("person-2")),
+    ];
+    bundle.write_assignments(&trials).unwrap();
+    assert!(bundle.read_model("m").is_ok());
+    let impact = bundle.revoke("jane", "asked").unwrap();
+    assert_eq!(impact.tainted_artifacts, ["model/m", "t1"]);
+    assert!(bundle.read_model("m").is_err());
+    let error = bundle.revoke("person-1", "asked").unwrap_err();
+    assert!(matches!(error, BundleError::NothingToWithdraw(_)));
+}
+
+/// The reason can hold a name or an address, and so can that of an excluded trial.
+#[test]
+fn a_deletion_keeps_no_reason_and_no_link_to_the_person() {
+    let (_folder, bundle) = empty_study();
+    full_study(&bundle);
+    let why = "jane@example.org moved to 5 Hill Rd";
+    let mut splits = bundle.records::<TrialSplitRow>().unwrap();
+    for (split, trial) in splits.iter_mut().zip(["t1", "t2"]) {
+        split.excluded_reason = Some(format!("{trial} {why}"));
+    }
+    bundle.write_splits(&splits, None).unwrap();
+    bundle.revoke("t1", why).unwrap();
+    let error = bundle.read_model("m").unwrap_err().to_string();
+    assert_eq!(
+        error,
+        "'model/m' has been revoked and cannot be used: it was withdrawn, or made from something \
+         that was"
+    );
+    let deleted = bundle.delete_withdrawn().unwrap();
+
+    let contains =
+        |bytes: &[u8], text: &str| bytes.windows(text.len()).any(|w| w == text.as_bytes());
+    for (name, bytes) in files(bundle.root()) {
+        assert!(!contains(&bytes, "t1 jane"), "{name}");
+        assert!(!contains(&bytes, "person-1"), "{name}");
+        assert_eq!(contains(&bytes, "jane"), name == "splits.parquet", "{name}");
+    }
+    splits[0].excluded_reason = Some("withdrawn".into());
+    assert_eq!(bundle.records::<TrialSplitRow>().unwrap(), splits);
+    let ledger = bundle.ledger().unwrap();
+    assert!(ledger.is_withdrawn("t1") && !ledger.is_withdrawn("t2"));
+    assert_eq!(ledger.graph.get("t1").unwrap().parents, [""; 0]);
+    assert_eq!(ledger.audit_log[0].affected_artifacts, ["model/m"]);
+    assert_eq!(ledger.audit_log[1].reason, "delete_withdrawn");
+    assert_eq!(
+        deleted.kept,
+        [
+            "assignments.parquet keeps the ID, block, role and source revision of the deleted \
+             trial, so that the block still counts as incomplete",
+            "splits.parquet keeps the group and the role of the deleted trial",
+            "withdrawal_ledger.json keeps every withdrawn ID, but no reason and not whose trial \
+             it was, so that nobody adds the data again",
+        ]
+    );
+}
+
+#[test]
+fn a_deletion_without_a_withdrawal_keeps_everything() {
+    let (_folder, bundle) = empty_study();
+    full_study(&bundle);
+    let tables = || {
+        let mut files = files(bundle.root());
+        files.retain(|name, _| name.ends_with(".parquet"));
+        files
+    };
+    let before = tables();
+    let deleted = bundle.delete_withdrawn().unwrap();
+    assert_eq!((deleted.trials, deleted.artifacts.len()), (0, 0));
+    assert_eq!(deleted.kept, [""; 0]);
+    assert!(before.len() == 6 && tables() == before);
+}
+
+/// Otherwise nobody could repair the study.
+#[test]
+fn a_damaged_table_of_assignments_can_be_written_again() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    std::fs::write(bundle.root().join("assignments.parquet"), "x").unwrap();
+    let trials = [assignment("t1", None), assignment("t2", None)];
+    bundle.write_assignments(&trials).unwrap();
+    assert_eq!(bundle.records::<AssignmentRecord>().unwrap(), trials);
+}
+
+#[derive(Debug, Clone)]
+enum Step {
+    Assign(Vec<Option<(usize, bool)>>),
+    Withdraw(usize),
+    WithdrawPerson(usize),
+    Delete,
+}
+
+fn steps() -> impl Strategy<Value = Vec<Step>> {
+    // For each of four trials: its person, if it is assigned, and whether the row says so.
+    let person = prop::option::weighted(0.7, (0..3_usize, prop::bool::weighted(0.9)));
+    let step = prop_oneof![
+        2 => prop::collection::vec(person, 4).prop_map(Step::Assign),
+        1 => (0..4_usize).prop_map(Step::Withdraw),
+        2 => (0..3_usize).prop_map(Step::WithdrawPerson),
+        1 => Just(Step::Delete),
+    ];
+    prop::collection::vec(step, 1..8)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+
+    /// Compares the ledger with a simple list of who had which trial, and who withdrew.
+    #[test]
+    fn whatever_happens_no_withdrawn_trial_is_used(steps in steps()) {
+        let (_folder, bundle) = empty_study();
+        let trial = |i: usize| format!("t{i}");
+        let person = |i: usize| format!("p{i}");
+        let events: Vec<_> = (0..4).map(|i| observation(&trial(i), 0)).collect();
+        bundle.write_observations(&events).unwrap();
+
+        // Who made each trial according to its last row, and what was withdrawn or deleted.
+        let (mut last, mut assigned) = ([None; 4], [false; 4]);
+        let (mut trials, mut people, mut deleted) = ([false; 4], [false; 3], [false; 4]);
+        for step in steps {
+            match step {
+                Step::Assign(rows) => {
+                    let mut records = vec![];
+                    for (i, row) in rows.iter().enumerate() {
+                        let Some((who, named)) = row else { continue };
+                        last[i] = named.then_some(*who);
+                        records.push(assignment(&trial(i), last[i].map(person).as_deref()));
+                    }
+                    if bundle.write_assignments(&records).is_ok() {
+                        assigned = std::array::from_fn(|i| rows[i].is_some());
+                    } else {
+                        prop_assert!(records.is_empty());
+                    }
+                }
+                Step::Withdraw(i) => {
+                    bundle.revoke(&trial(i), "asked").unwrap();
+                    trials[i] = true;
+                }
+                Step::WithdrawPerson(i) => {
+                    let is_known = bundle.revoke(&person(i), "asked").is_ok();
+                    let has_trial = (0..4).any(|t| last[t] == Some(i) && !trials[t]);
+                    prop_assert!(is_known || !has_trial);
+                    people[i] |= is_known;
+                }
+                Step::Delete => {
+                    bundle.delete_withdrawn().unwrap();
+                    deleted = trials;
+                }
+            }
+            for i in 0..4 {
+                trials[i] |= last[i].is_some_and(|who: usize| people[who]);
+                last[i] = last[i].filter(|_| !deleted[i]);
+            }
+            let of = |marks: [bool; 4]| -> Vec<String> {
+                (0..4).filter(|i| marks[*i]).map(trial).collect()
+            };
+            // A deleted trial that is not assigned has no row left in any table.
+            let named = std::array::from_fn(|i| trials[i] && (assigned[i] || !deleted[i]));
+            let withdrawn = Vec::from_iter(bundle.withdrawn_trials().unwrap());
+            prop_assert_eq!(withdrawn, of(named));
+            prop_assert_eq!(&trials_on_disk(&bundle)[1].1, &of(deleted.map(|gone| !gone)));
+        }
+    }
+}

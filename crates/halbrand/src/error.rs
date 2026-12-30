@@ -123,13 +123,13 @@ impl From<BundleError> for Error {
                 Some(step) => Self::StepFirst { file, step },
                 None => Self::Study(BundleError::NotWritten(file)),
             },
-            BundleError::Rule(AnorError::WithdrawnRecord { record_id, reason }) => {
+            BundleError::Rule(AnorError::WithdrawnRecord { record_id }) => {
                 match writer_of(&record_id) {
                     Some(step) => Self::Revoked {
                         file: record_id,
                         step,
                     },
-                    None => Self::Study(AnorError::WithdrawnRecord { record_id, reason }.into()),
+                    None => Self::Study(AnorError::WithdrawnRecord { record_id }.into()),
                 }
             }
             other => Self::Study(other),

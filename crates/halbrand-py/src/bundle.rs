@@ -158,9 +158,9 @@ impl PyBundle {
         self.run(py, Bundle::withdrawn_trials)
     }
 
-    fn delete_withdrawn(&self, py: Python<'_>) -> PyResult<(usize, Vec<String>)> {
+    fn delete_withdrawn(&self, py: Python<'_>) -> PyResult<(usize, Vec<String>, Vec<String>)> {
         let deleted = self.run(py, Bundle::delete_withdrawn)?;
-        Ok((deleted.trials, deleted.artifacts))
+        Ok((deleted.trials, deleted.artifacts, deleted.kept))
     }
 
     fn write_model(

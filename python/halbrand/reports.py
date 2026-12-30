@@ -1001,10 +1001,13 @@ class Withdrawal(TypedDict):
 
 
 class Deletion(TypedDict):
-    """What `Study.delete_withdrawn` deleted: how many trials, and which models and reports."""
+    """What `Study.delete_withdrawn` deleted: how many trials, and which models and reports.
+
+    `kept` says in sentences what the study still holds about these trials."""
 
     trials: int
     artifacts: list[str]
+    kept: list[str]
 
 
 # --- Single calculations -------------------------------------------------------------------------

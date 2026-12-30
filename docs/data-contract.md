@@ -26,6 +26,7 @@ Every file is a table, TOML or JSON, so opening a bundle does not run code from 
 ### Checks on every read
 
 - **Checksums.** `manifest.json` records a SHA-256 for every file, and each file is checked when it is read. This catches damage, hand edits and mixed-up files. It does not stop someone who also edits the manifest.
+- **Links.** Halbrand never changes a file through a link, because a study that someone sends you could then change your own files. If a file or folder of the study is a link, a change stops and names it. Reading a file through a link works.
 - **`study.toml`.** You can edit it, but the change counts only after you run `plan` again. If the change affects a trained model, train again too. Until then, `report()` leaves out the old evaluation and names the setting that changed.
 - **Models.** `fit.json` holds a checksum of each model file and of the training data. `evaluate()` refuses to test anything else, and `report()` leaves out an evaluation that belongs to another training.
 - **Test set.** Every `evaluate()` is logged under `test_set_openings`. Reports say how often the test set was opened, and warn if it was already used to score a different model.
@@ -50,7 +51,15 @@ This takes effect at once:
 - Models, gates and reports that used the records are blocked. That includes calibration and selection trials, not only the ones a model was fitted on.
 - Later steps leave the withdrawn trials out, so training again gives a usable model. Their blocks stay in the audit as incomplete, unless the same agent has another usable run there. A test counts them as `withdrawn`, leaves them out of every share, and does not let their blocks pass.
 
-The data stays on disk until you add `--delete`, which permanently removes the withdrawn observations, context, labels and outcomes, and every model and report made from them. If another program has one of these files open, the command can fail and name the file. Close that program and run the command again, because data can still be on the disk until then. The design tables keep a row per trial, with no participant ID. Copies you made elsewhere are not affected.
+A withdrawal reaches every trial that a table names, also one that was dropped from the assignments since. A trial that was withdrawn once stays withdrawn, and so does every trial that you add later for someone who withdrew.
+
+The data stays on disk until you add `--delete`, which permanently removes the withdrawn observations, context, labels and outcomes, and every model and report made from them. If another program has one of these files open, the command can fail and name the file. Close that program and run the command again, because data can still be on the disk until then. Copies you made elsewhere are not affected.
+
+These things stay after `--delete`, and the command lists them:
+
+- `assignments.parquet` keeps the ID, block, role and source revision of each trial, so that its block still counts as incomplete. The participant, the start time and the reason are gone.
+- `splits.parquet` keeps the group and the role of each trial.
+- `withdrawal_ledger.json` keeps every withdrawn ID, so that nobody adds the data again. It drops the reasons, because they can hold a name or an address, and the links between trials and participants. If only one person withdrew, the withdrawn trials are plainly theirs. Use participant IDs that say nothing about the person.
 
 ## Build a study from your own records
 

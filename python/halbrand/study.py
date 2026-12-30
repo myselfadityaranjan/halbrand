@@ -188,7 +188,10 @@ class Study:
         return self.bundle.revoke_record(record_id, reason)
 
     def delete_withdrawn(self) -> Deletion:
-        """Permanently deletes withdrawn trials' data and everything made from it."""
+        """Permanently deletes withdrawn trials' data and everything made from it.
+
+        `kept` in the result says what the study still holds about these trials.
+        """
         return self.bundle.delete_withdrawn()
 
 
