@@ -319,7 +319,7 @@ fn a_table_that_nobody_could_read_is_not_stored() {
     let before = common::files(bundle.root());
     let labels = vec![label("t1", "A"); 1_000_001];
     let labels = labels.into_iter().enumerate();
-    let labels: Vec<_> = labels
+    let mut labels: Vec<_> = labels
         .map(|(i, label)| LabelRecord {
             segment_id: Some(u32::try_from(i).unwrap()),
             ..label
@@ -345,6 +345,10 @@ fn a_table_that_nobody_could_read_is_not_stored() {
          most that Halbrand reads"
     );
     assert_eq!(common::files(bundle.root()), before);
+
+    labels.pop();
+    bundle.write_labels(&labels, Trust::default()).unwrap();
+    assert_eq!(bundle.table::<LabelRecord>().unwrap().len(), 1_000_000);
 }
 
 /// A damaged text must not turn into a missing one.
