@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use halbrand_anor::ClaimLevel;
-use halbrand_westfold::{check_fit, CoverageStatus, PlanReport, SplitRole, Warning, WarningCode};
+use halbrand_westfold::{
+    check_fit, CoverageStatus, PlanReport, SplitRole, Step, Warning, WarningCode,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -14,7 +16,7 @@ use crate::gate::{GateRules, GateStatus};
 use crate::model::{FitTrials, GateReport, Model};
 use crate::scorecard::{Scorecard, ScoredTrial, WithdrawnTrial};
 use crate::slices::{Conditions, Slices};
-use crate::text::percent;
+use crate::text::{counted, percent};
 use crate::trial::{count_by_agent, records_digest, OutsiderAgent, Trial, TrialRecord};
 
 /// The settings that shape a model. Changing one after training means training again.
@@ -80,7 +82,7 @@ pub struct Design {
     pub refused: Option<String>,
     /// Planned development trials that were never completed.
     pub missing_trials: usize,
-    /// What limits every result of this study.
+    /// What limits the results of this study.
     pub problems: Vec<Warning>,
 }
 
@@ -119,9 +121,13 @@ pub struct FitReport {
     /// Fingerprint of the trials behind the models. Earlier versions did not record it.
     #[serde(default)]
     pub training_records_sha256: Option<String>,
-    /// What limits every result of this study. Earlier versions did not record it.
+    /// What only training found out about the design. The rest is in the plan. Earlier versions did
+    /// not record it.
     #[serde(default)]
     pub design_problems: Vec<Warning>,
+    /// Trials of known agents that nobody labelled, so they were not used.
+    #[serde(default)]
+    pub unlabelled_trials: BTreeMap<SplitRole, usize>,
     pub warnings: Vec<String>,
 }
 
@@ -190,7 +196,7 @@ pub fn fit_models(
         challenger,
         settings,
         cutoff,
-        mut design,
+        design,
         allow_negative_control,
         ..
     } = request;
@@ -202,18 +208,22 @@ pub fn fit_models(
     if let Some(why) = design.refused {
         return Err(HollinError::UnfitDesign { why });
     }
-    let labelled = |t: &&Trial| t.record.is_outsider() || t.record.label.is_some();
-    let trials: Vec<&Trial> = request.trials.iter().filter(labelled).collect();
     let usable = |role| -> Vec<&Trial> {
-        let trials = trials.iter().copied();
+        let trials = request.trials.iter();
         trials
             .filter(|t| t.record.role == role && t.is_usable())
             .collect()
     };
-    let assigned = trials
-        .iter()
-        .filter(|t| t.record.role == SplitRole::Fit)
-        .count();
+    let (mut assigned, mut unlabelled_trials) = (0, BTreeMap::new());
+    for TrialRecord { role, label, .. } in request.trials.iter().map(|t| &t.record) {
+        match (role, label) {
+            (SplitRole::Fit, Some(_)) => assigned += 1,
+            (SplitRole::Fit | SplitRole::Selection | SplitRole::Calibration, None) => {
+                *unlabelled_trials.entry(*role).or_default() += 1;
+            }
+            _ => {}
+        }
+    }
     if assigned == 0 {
         return Err(HollinError::NoFitTrials);
     }
@@ -237,9 +247,12 @@ pub fn fit_models(
     refuse_unless_allowed(found.confounded.as_ref())?;
     let negative_control = design.confounded.is_some() || found.confounded.is_some();
     let code = WarningCode::NoSharedRunner;
-    if let Some(text) = found.confounded.filter(|_| !design.names(code)) {
-        design.problems.insert(0, Warning { code, text });
-    }
+    let new_problem = found.confounded.filter(|_| !design.names(code));
+    let new_problems = Vec::from_iter(new_problem.map(|text| Warning {
+        code,
+        text,
+        limits: vec![Step::Fit, Step::Evaluation],
+    }));
     let fit = FitTrials::collect(&fit)?;
     let calibration = usable(SplitRole::Calibration);
     let outsiders = usable(SplitRole::OutsiderCalibration);
@@ -274,28 +287,28 @@ pub fn fit_models(
     let (selected_model, selected_because) = select(estimator, &selection);
     let mut warnings = Vec::new();
     if design.missing_trials > 0 && design.confounded.is_none() {
+        let are = if design.missing_trials == 1 {
+            "is"
+        } else {
+            "are"
+        };
         warnings.push(format!(
-            "{} planned trials are missing from the development tasks, so agents are not compared \
-             under exactly the same conditions",
-            design.missing_trials
+            "{} {are} missing from the development tasks, so agents are not compared under exactly \
+             the same conditions",
+            counted(design.missing_trials, "planned trial")
         ));
     }
-    warnings.extend(too_few_outsiders(
-        outsiders.len(),
-        rules.max_outsider_naming_rate,
-    ));
-    warnings.extend(selection.iter().filter_map(|(name, result)| {
-        let whom = "development outsiders, which its gate had not seen";
-        over_limit(
-            *name,
-            result.outsiders_named,
-            result.outsider_trials,
-            whom,
-            rules,
-        )
-    }));
+    let limit = rules.max_outsider_naming_rate;
+    warnings.extend(too_few_outsiders(outsiders.len(), limit));
+    for (name, model) in &models {
+        let found = outsiders_named(model, &outsiders)?;
+        warnings.extend(over_limit(*name, "calibration outsiders", &found, limit));
+        let found = &selection[name].outsider_agents;
+        let whom = "development outsiders, which its gate had not seen,";
+        warnings.extend(over_limit(*name, whom, found, limit));
+    }
     warnings.extend(found.weak);
-    warnings.extend(design.problems.iter().map(|p| p.text.clone()));
+    warnings.extend(that_limit(Step::Fit, [&new_problems, &design.problems]));
     let report = FitReport {
         scope: "research_only".to_string(),
         negative_control,
@@ -308,10 +321,18 @@ pub fn fit_models(
         settings,
         models: fitted,
         training_records_sha256: Some(records_digest(request.trials.iter().map(|t| &t.record))),
-        design_problems: design.problems,
+        design_problems: new_problems,
+        unlabelled_trials,
         warnings,
     };
     Ok((report, models))
+}
+
+/// The design problems that the result of a step depends on.
+fn that_limit(step: Step, problems: [&Vec<Warning>; 2]) -> impl Iterator<Item = String> + '_ {
+    let problems = problems.into_iter().flatten();
+    let limiting = problems.filter(move |p| p.limits.contains(&step));
+    limiting.map(|p| p.text.clone())
 }
 
 /// Applies the frozen model to the trials that choose between models.
@@ -332,11 +353,15 @@ fn compare_on(
             Some(_) => found.wrong += 1,
         }
     }
-    let named = model.decide(outsiders)?.into_iter().map(|d| d.is_named());
-    let agents = outsiders.iter().map(|t| t.record.label.as_deref());
-    found.outsider_agents = count_by_agent(agents.zip(named));
+    found.outsider_agents = outsiders_named(model, outsiders)?;
     found.outsiders_named = found.outsider_agents.iter().map(|a| a.named).sum();
     Ok(found)
+}
+
+fn outsiders_named(model: &Model, outsiders: &[&Trial]) -> HollinResult<Vec<OutsiderAgent>> {
+    let named = model.decide(outsiders)?.into_iter().map(|d| d.is_named());
+    let agents = outsiders.iter().map(|t| t.record.label.as_deref());
+    Ok(count_by_agent(agents.zip(named)))
 }
 
 fn select(
@@ -347,10 +372,11 @@ fn select(
     let Some(other) = results.keys().find(|name| **name != requested) else {
         return (requested, SelectedBecause::OnlyModel);
     };
+    if results[other].known_trials == 0 {
+        // On outsiders alone, a model that is always silent would win.
+        return (requested, SelectedBecause::NoSelectionTrials);
+    }
     match worth(other).cmp(&worth(&requested)) {
-        std::cmp::Ordering::Equal if results[other].known_trials == 0 => {
-            (requested, SelectedBecause::NoSelectionTrials)
-        }
         std::cmp::Ordering::Equal => (requested, SelectedBecause::Tied),
         std::cmp::Ordering::Less => (requested, SelectedBecause::BestOnSelection),
         std::cmp::Ordering::Greater => (*other, SelectedBecause::BestOnSelection),
@@ -361,31 +387,38 @@ fn too_few_outsiders(outsiders: usize, limit: f64) -> Option<String> {
     if outsiders == 0 || outsiders as f64 * limit >= 1.0 {
         return None;
     }
+    let outsiders = counted(outsiders, "calibration outsider");
     Some(if limit > 0.0 {
         format!(
-            "{outsiders} calibration outsiders cannot check a limit of {}: naming even one would \
+            "{outsiders} cannot check a limit of {}: naming even one would \
              exceed it, so use at least {}",
             percent(limit),
             (1.0 / limit).ceil()
         )
     } else {
-        format!("a limit of 0% was only checked on {outsiders} calibration outsiders")
+        format!("a limit of 0% was only checked on {outsiders}")
     })
 }
 
+/// Warns if any one outsider agent got a name more often than the limit allows. The share of all
+/// trials together could hide an agent that is always named behind one with more trials.
 fn over_limit(
     model: EstimatorName,
-    named: usize,
-    trials: usize,
     whom: &str,
-    rules: GateRules,
+    outsiders: &[OutsiderAgent],
+    limit: f64,
 ) -> Option<String> {
-    let limit = rules.max_outsider_naming_rate;
-    (named as f64 > limit * trials as f64).then(|| {
+    let over = outsiders.iter();
+    let over = over.filter(|o| o.named as f64 > limit * o.trials as f64);
+    let over = over.map(|o| {
+        let agent = o.agent.as_deref().unwrap_or("agents without a label");
+        format!("{agent} in {} of {}", o.named, counted(o.trials, "trial"))
+    });
+    let over = over.collect::<Vec<_>>().join(", ");
+    (!over.is_empty()).then(|| {
         format!(
-            "{model} gave a known agent's name to {named} of {trials} {whom}: that is {}, above \
-             the limit of {}",
-            percent(named as f64 / trials as f64),
+            "{model} gave a known agent's name to {whom} more often than the limit of {} allows: \
+             {over}",
             percent(limit)
         )
     })
@@ -411,11 +444,16 @@ pub struct TestRequest {
     pub fit: FitReport,
     /// The settings of the study as they are now.
     pub settings: Settings,
+    /// The plan of the study as it is now.
+    #[serde(rename = "plan")]
+    pub design: Design,
     /// The models to score.
     pub models: BTreeMap<EstimatorName, StoredModel>,
     /// The model the user asked for, if not the one that was selected in training.
     pub chosen: Option<EstimatorName>,
     pub claim: ClaimLevel,
+    /// The context fields that the study changes on purpose.
+    pub vary: Vec<String>,
     /// The sealed trials, in the order in which they were planned.
     pub trials: Vec<Trial>,
     pub withdrawn: Vec<WithdrawnTrial>,
@@ -429,7 +467,8 @@ pub struct TestRequest {
 /// from has changed since.
 pub struct SealedTest {
     request: TestRequest,
-    models: BTreeMap<EstimatorName, Model>,
+    /// Each model with the checksum of its file.
+    models: BTreeMap<EstimatorName, (Model, String)>,
     selected_model: EstimatorName,
 }
 
@@ -476,10 +515,15 @@ impl SealedTest {
             return Err(HollinError::TrainingDataChanged);
         }
         if !request.trials.iter().any(|t| !t.record.is_outsider()) {
-            return Err(HollinError::NoTestTrials);
+            let withdrawn = request.withdrawn.iter().filter(|w| !w.outsider).count();
+            return Err(match withdrawn {
+                0 => HollinError::NoTestTrials,
+                _ => HollinError::AllTestTrialsWithdrawn { withdrawn },
+            });
         }
         let models = std::mem::take(&mut request.models).into_iter();
-        let models = models.map(|(name, stored)| Ok((name, Model::from_json(stored.file)?)));
+        let models = models
+            .map(|(name, stored)| Ok((name, (Model::from_json(stored.file)?, stored.sha256))));
         Ok(Self {
             models: models.collect::<HollinResult<_>>()?,
             selected_model,
@@ -504,29 +548,28 @@ impl SealedTest {
             .collect();
         let conditions = Conditions::collect(&used, &test);
 
-        let mut warnings = conditions.warnings(&fit.settings.group_by);
+        let mut warnings = conditions.warnings();
         warnings.extend(test_set.warning());
-        warnings.extend(fit.design_problems.iter().map(|p| p.text.clone()));
+        let problems = [&fit.design_problems, &request.design.problems];
+        warnings.extend(that_limit(Step::Evaluation, problems));
         if fit.training_records_sha256.is_none() {
             warnings.push(TRAINED_BY_AN_EARLIER_VERSION.to_string());
         }
         let mut results = BTreeMap::new();
-        for (&name, model) in models {
-            let result = ModelResult::score(model, &known, &outsiders, request, &conditions)?;
+        for (&name, (model, sha256)) in models {
+            let result =
+                ModelResult::score(model, sha256, &known, &outsiders, request, &conditions)?;
             if result.gate.status == GateStatus::NotUsed {
                 warnings.push(format!(
                     "{name} was trained by an earlier version of Halbrand, which never checked \
                      how many outsiders it names; train again to apply the limit"
                 ));
             }
-            let (score, rules) = (&result.scorecard.outsider, fit.settings.gate_rules());
-            let whom = "test outsiders";
             warnings.extend(over_limit(
                 name,
-                score.named_wrongly,
-                score.assigned,
-                whom,
-                rules,
+                "test outsiders",
+                &result.scorecard.outsider.by_agent,
+                fit.settings.gate.max_outsider_naming_rate,
             ));
             results.insert(name, result);
         }
@@ -537,6 +580,8 @@ impl SealedTest {
             cutoff: fit.cutoff.clone(),
             candidates: fit.settings.candidates.clone(),
             settings: fit.settings.clone(),
+            training_records_sha256: fit.training_records_sha256.clone(),
+            test_records_sha256: records_digest(test),
             selected_model: *selected_model,
             selected_because: match request.chosen {
                 Some(_) => Some(SelectedBecause::ChosenForTest),
@@ -576,6 +621,10 @@ pub struct EvaluationReport {
     pub cutoff: Cutoff,
     pub candidates: Vec<String>,
     pub settings: Settings,
+    /// Fingerprint of the trials behind the models. `None` if an earlier version trained them.
+    pub training_records_sha256: Option<String>,
+    /// Fingerprint of the sealed trials that were scored.
+    pub test_records_sha256: String,
     pub selected_model: EstimatorName,
     pub selected_because: Option<SelectedBecause>,
     pub models: BTreeMap<EstimatorName, ModelResult>,
@@ -586,7 +635,7 @@ pub struct EvaluationReport {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelResult {
     /// Checksum of the model file that was scored.
-    pub sha256: Option<String>,
+    pub sha256: String,
     pub gate: GateReport,
     pub scorecard: Scorecard,
     #[serde(flatten)]
@@ -608,20 +657,20 @@ pub struct Prediction {
 impl ModelResult {
     fn score(
         model: &Model,
+        sha256: &str,
         known: &[&Trial],
         outsiders: &[&Trial],
         request: &TestRequest,
         conditions: &Conditions,
     ) -> HollinResult<Self> {
-        let known_predictions = predict(model, known, request.claim)?;
-        let outsider_predictions = predict(model, outsiders, request.claim)?;
+        let known_predictions = predict(model, known, request)?;
+        let outsider_predictions = predict(model, outsiders, request)?;
         let scored = |predictions: &[Prediction]| -> Vec<ScoredTrial> {
             predictions.iter().map(|p| p.scored.clone()).collect()
         };
         let (known, outsiders) = (scored(&known_predictions), scored(&outsider_predictions));
-        let trained = request.fit.models.get(&model.name());
         Ok(Self {
-            sha256: trained.and_then(|m| m.sha256.clone()),
+            sha256: sha256.to_string(),
             gate: model.gate(),
             scorecard: Scorecard::count(&known, &outsiders, &request.withdrawn),
             conditions: conditions.slice(&known, &outsiders),
@@ -635,7 +684,19 @@ fn names<'a>(names: impl Iterator<Item = &'a EstimatorName>) -> String {
     names.map(|n| n.as_str()).collect::<Vec<_>>().join(", ")
 }
 
-fn predict(model: &Model, trials: &[&Trial], claim: ClaimLevel) -> HollinResult<Vec<Prediction>> {
+fn predict(
+    model: &Model,
+    trials: &[&Trial],
+    request: &TestRequest,
+) -> HollinResult<Vec<Prediction>> {
+    let factors = |record: &TrialRecord| -> BTreeMap<String, String> {
+        // These two have fields of their own.
+        let others = request.vary.iter();
+        let others = others.filter(|f| !["runner", "condition"].contains(&f.as_str()));
+        others
+            .filter_map(|f| Some((f.clone(), record.condition(f)?.to_string())))
+            .collect()
+    };
     let decisions = model.decide(trials)?.into_iter();
     let predictions = trials.iter().zip(decisions).map(|(trial, decision)| {
         let record = &trial.record;
@@ -647,35 +708,16 @@ fn predict(model: &Model, trials: &[&Trial], claim: ClaimLevel) -> HollinResult<
                 true_label: record.label.clone(),
                 runner: record.condition("runner").map(str::to_string),
                 condition: record.condition("condition").map(str::to_string),
+                factors: factors(record),
                 state: decision.state,
                 pred_label: decision.pred_label,
                 best_guess: decision.best_guess,
                 raw_score: Some(decision.raw_score),
             },
-            claim,
+            claim: request.claim,
             reason: decision.reason.to_string(),
             recording_sha256: record.recording_sha256.clone(),
         }
     });
     Ok(predictions.collect())
-}
-
-/// Why `evaluation.json` does not describe the models in `fit.json`, if it does not.
-/// Both are read loosely, because earlier versions wrote less into them.
-pub fn why_evaluation_is_stale(fit: &Value, evaluation: &Value) -> Option<&'static str> {
-    let tested = evaluation["models"].as_object()?;
-    let checksum = |model: &Value| model["sha256"].as_str().map(str::to_string);
-    if evaluation.get("settings").is_none() || tested.values().any(|m| checksum(m).is_none()) {
-        return Some(
-            "report/evaluation.json was made by an earlier version of Halbrand, which did not \
-             record which models it tested; run test again",
-        );
-    }
-    let is_other = |(name, model): (&String, &Value)| {
-        checksum(model) != checksum(&fit["models"][name.as_str()])
-    };
-    tested.iter().any(is_other).then_some(
-        "report/evaluation.json tested other models than the ones in report/fit.json; run test \
-         again",
-    )
 }

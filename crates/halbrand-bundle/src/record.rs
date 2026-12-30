@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use halbrand_anor::{validate_identifier, AnorError, AnorResult};
+use halbrand_anor::{shown_field, validate_identifier, AnorError, AnorResult};
 
 use crate::error::{BundleError, Result};
 use crate::names::Named;
@@ -114,7 +114,11 @@ impl<'a> Row<'a> {
         match self.take(name) {
             Value::Missing => Ok(None),
             Value::Number(number) if number.is_finite() => Ok(Some(number)),
-            Value::Whole(whole) => Ok(Some(whole as f64)),
+            Value::Whole(whole) if fits_a_float(whole) => Ok(Some(whole as f64)),
+            Value::Whole(_) => {
+                let advice = "has more digits than a number can keep; round it first";
+                Err(problem(name, advice))
+            }
             _ => Err(problem(name, "must be a finite number")),
         }
     }
@@ -150,6 +154,12 @@ impl<'a> Row<'a> {
             problem(name, format!("must be a list of {}", names.join(", ")))
         })
     }
+}
+
+/// Whether a float can hold a whole number without rounding it.
+fn fits_a_float(whole: i128) -> bool {
+    let size = whole.unsigned_abs();
+    size.leading_zeros() + size.trailing_zeros() + f64::MANTISSA_DIGITS >= u128::BITS
 }
 
 /// Fails if a field that has no default was left out.
@@ -211,21 +221,11 @@ pub fn record<R: Record>(number: usize, mut row: Row) -> Result<R> {
     })
 }
 
-/// The name of a field as an error may show it. Names of columns are not private, but a row that
-/// was put together wrongly can have any text as a name.
-pub(crate) fn shown(name: &str) -> &str {
-    if validate_identifier("name", name, 64).is_ok() {
-        name
-    } else {
-        "a field with an odd name"
-    }
-}
-
 fn no_unknown_fields<R: Record>(row: &Row) -> AnorResult<()> {
     if row.fields.is_empty() {
         return Ok(());
     }
-    let mut unknown: Vec<&str> = row.fields.iter().map(|(name, _)| shown(name)).collect();
+    let mut unknown: Vec<&str> = row.fields.iter().map(|(n, _)| shown_field(n)).collect();
     unknown.sort_unstable();
     unknown.dedup();
     let columns = columns_of::<R>();

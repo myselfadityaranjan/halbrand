@@ -58,8 +58,17 @@ pub enum HollinError {
     #[error("the logistic model did not settle; check the features for extreme values")]
     NotSettled,
 
-    #[error("there are no sealed test trials to score; run plan first")]
+    #[error(
+        "the plan has no test trials of known agents, so there is nothing to score; make a new \
+         study with more tasks"
+    )]
     NoTestTrials,
+
+    #[error(
+        "all {withdrawn} test trials of known agents were withdrawn, so there is nothing to \
+         score; make a new study with new test trials"
+    )]
+    AllTestTrialsWithdrawn { withdrawn: usize },
 
     #[error("{name} in study.toml changed since training, from {from} to {to}; train again")]
     SettingChanged {
@@ -82,12 +91,6 @@ pub enum HollinError {
 
     #[error("no model called '{name}' was trained; run fit first, or choose one of: {trained}")]
     NotTrained { name: String, trained: String },
-
-    #[error(
-        "{run} was tested by an earlier version of Halbrand, which did not record what each \
-         trial looked like; run test again before comparing it"
-    )]
-    OldEvaluation { run: String },
 
     #[error("cannot read the evaluation of {run}: {detail}; run test again")]
     MalformedEvaluation { run: String, detail: String },

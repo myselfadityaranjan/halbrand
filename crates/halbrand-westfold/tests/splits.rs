@@ -29,23 +29,47 @@ fn sizes(parts: impl IntoIterator<Item = SplitRole>) -> [usize; 4] {
     sizes
 }
 
+fn letters(parts: impl IntoIterator<Item = SplitRole>) -> String {
+    let letter = |part| match part {
+        SplitRole::Fit => 'F',
+        SplitRole::Selection => 'S',
+        SplitRole::Calibration => 'C',
+        _ => 'T',
+    };
+    parts.into_iter().map(letter).collect()
+}
+
 /// Recorded with version 0.2, whose splits must stay the same for the same seed.
 #[test]
 fn earlier_splits_are_reproduced() {
-    let letters = |groups, seed| -> String {
-        let parts = split(groups, seed).into_iter();
-        parts
-            .map(|part| match part {
-                SplitRole::Fit => 'F',
-                SplitRole::Selection => 'S',
-                SplitRole::Calibration => 'C',
-                _ => 'T',
-            })
-            .collect()
-    };
-    assert_eq!(letters(12, 7), "SFCFSFCFTTFF");
-    assert_eq!(letters(30, 111), "FTSFFFTTFTSSCCFCFFFTFFFFTFSFFC");
-    assert_eq!(letters(6, u64::MAX), "SFFTCF");
+    assert_eq!(letters(split(12, 7)), "SFCFSFCFTTFF");
+    assert_eq!(letters(split(30, 111)), "FTSFFFTTFTSSCCFCFFFTFFFFTFSFFC");
+    assert_eq!(letters(split(6, u64::MAX)), "SFFTCF");
+}
+
+/// The second rule must not change either. A separate program that follows its description gave the
+/// same letters.
+#[test]
+fn small_splits_and_added_tasks_stay_the_same() {
+    for (seed, small, grown) in [
+        (1, ["TCF", "TFFC", "TFFCF"], "FTFFSCSFFTCFFTFCFFFS"),
+        (7, ["CFT", "TFCF", "TFCFF"], "FFSTFCFSFFTCFFSFCTFF"),
+        (111, ["FTC", "FCTF", "FCTFF"], "CFTSFFCTFSFFFFTFCSFF"),
+    ] {
+        assert_eq!([3, 4, 5].map(|n| letters(split(n, seed))), small, "{seed}");
+
+        let mut tables = study();
+        tables.settings.seed = seed;
+        let mut tasks = 0..;
+        for n in [6, 12, 20] {
+            for task in tasks.by_ref().take_while(|task| task + 1 < n) {
+                add_task(&mut tables, task);
+            }
+            add_task(&mut tables, n - 1);
+            plan_and_store(&mut tables).unwrap();
+            assert_eq!(letters(parts(&tables).into_values()), grown[..n], "{seed}");
+        }
+    }
 }
 
 #[test]
@@ -106,6 +130,44 @@ fn needed_parts_get_tasks_that_listed_agents_ran() {
     }
 }
 
+/// All tasks of listed agents start in the fit part here. The test gets the last of them, and then
+/// the calibration the next, if one is left. The letters come from the separate program as well.
+#[test]
+fn the_test_part_is_filled_before_calibration() {
+    for (tasks, seed, expected) in [
+        (2, 0, "TF"),
+        (2, 3, "FT"),
+        (4, 4, "FCFT"),
+        (4, 5, "TFCF"),
+        (5, 30, "FTFFC"),
+        (5, 49, "FTFFC"),
+    ] {
+        let mut tables = crossed(tasks);
+        for task in 10..38 {
+            add(&mut tables, &format!("t{task}"), "O", "X");
+        }
+        tables.settings.seed = seed;
+        plan_and_store(&mut tables).unwrap();
+        let found = parts(&tables).into_values();
+        assert_eq!(letters(found), expected, "{tasks} tasks, seed {seed}");
+    }
+}
+
+/// A new task that only outsiders ran cannot fill a part that needs a listed agent.
+#[test]
+fn a_new_task_of_outsiders_takes_no_needed_part() {
+    for seed in 0..50 {
+        let mut tables = crossed(1);
+        tables.settings.seed = seed;
+        plan_and_store(&mut tables).unwrap();
+        add(&mut tables, "t50", "O", "X");
+        add_task(&mut tables, 1);
+        add_task(&mut tables, 2);
+        plan_and_store(&mut tables).unwrap();
+        assert_eq!(sizes(parts(&tables).into_values()), [1, 0, 1, 1], "{seed}");
+    }
+}
+
 #[test]
 fn needed_parts_without_a_listed_agent_get_the_next_tasks() {
     for seed in 0..50 {
@@ -146,7 +208,7 @@ fn a_group_cannot_be_in_two_splits() {
     for (i, role) in [SplitRole::Fit, SplitRole::Test].into_iter().enumerate() {
         rows.push(TrialSplitRow {
             trial_id: format!("t{i}"),
-            group_id: "g".into(),
+            group_id: "private words".into(),
             role,
             excluded_reason: None,
         });
@@ -154,7 +216,9 @@ fn a_group_cannot_be_in_two_splits() {
     let error = verify_disjoint_splits(&rows).unwrap_err().to_string();
     assert_eq!(
         error,
-        "split leakage detected: related trials of group 'g' are in fit and test"
+        "split leakage detected: trials 't0' (fit) and 't1' (test) belong to one group, so they \
+         need the same part of the study; correct the splits if you made them yourself, or make a \
+         new study"
     );
     rows[1].excluded_reason = Some("left out".into());
     verify_disjoint_splits(&rows).unwrap();
@@ -252,6 +316,50 @@ fn outsiders_labelled_after_the_plan_are_placed_then() {
     assert_eq!(late.splits, in_order.splits);
     assert_eq!(second.outsiders.excluded_trials, 24);
     assert_eq!(second.splits.added_trials, 0);
+}
+
+/// One or two outsider agents serve twice, but their first runs may show only one of these roles,
+/// or none.
+#[test]
+fn agents_from_older_splits_get_all_their_roles_back() {
+    for agents in [&["O1"][..], &["O1", "O2"], &["O1", "O2", "O3", "O4"]] {
+        for seed in 0..20 {
+            for first in 0..12 {
+                let mut tables = with_outsiders(12, agents, seed);
+                let other_task = format!("t{first:02}/O");
+                let id = |t: &str| t.contains("/O") && !t.starts_with(&other_task);
+                let later: Vec<_> = tables.trials.extract_if(.., |t| id(&t.trial_id)).collect();
+                plan_and_store(&mut tables).unwrap();
+                let mut old = tables.clone();
+                old.splits_made_with.as_mut().unwrap().outsider_agents = None;
+                for study in [&mut tables, &mut old] {
+                    study.trials.extend(later.clone());
+                    plan_and_store(study).unwrap();
+                }
+                assert_eq!(old.splits, tables.splits);
+                assert_eq!(agent_roles(&old), agent_roles(&tables));
+            }
+        }
+    }
+}
+
+/// Without the withdrawn agent, the others would get other roles.
+#[test]
+fn an_agent_from_older_splits_never_gets_a_role_that_its_runs_contradict() {
+    for seed in 0..20 {
+        let mut tables = with_outsiders(12, &["O1", "O2", "O3", "O4"], seed);
+        plan_and_store(&mut tables).unwrap();
+        let before = agent_roles(&tables);
+        let gone = tables.trials.iter().filter(|t| t.trial_id.contains("/O1"));
+        tables.withdrawn = gone.map(|t| t.trial_id.clone()).collect();
+        tables.splits_made_with.as_mut().unwrap().outsider_agents = None;
+        add(&mut tables, "t12", "O2", "X");
+        plan_and_store(&mut tables).unwrap();
+        let after = agent_roles(&tables);
+        for agent in ["O2", "O3", "O4"] {
+            assert_eq!(after[agent], before[agent], "seed {seed}");
+        }
+    }
 }
 
 #[test]
@@ -354,9 +462,15 @@ fn nothing_joins_after_the_test_set_was_opened() {
     plan_and_store(&mut tables).unwrap();
     tables.test_opened = true;
     assert!(!plan(&tables).unwrap().splits.changed);
+    check_tables(&tables).unwrap();
+    // Planning again would not help, so no step may ask for it.
+    add(&mut tables, "t00", "A", "X");
+    assert!(refused(&tables)
+        .starts_with("1 trial (t00/A/X/84) were added after the test set was opened, so they can"));
     add_task(&mut tables, 12);
-    let error = plan(&tables).unwrap_err().to_string();
-    assert!(error.starts_with("4 trials (t12/A/X/84, t12/A/Y/85, t12/B/X/86, ...) were added after the test set was opened"), "{error}");
+    assert!(refused(&tables).starts_with(
+        "5 trials (t00/A/X/84, t12/A/X/85, t12/A/Y/86, ...) were added after the test set was opened"
+    ));
 }
 
 #[test]
@@ -399,9 +513,118 @@ fn refused(tables: &StudyTables) -> String {
     error.to_string()
 }
 
+/// Records a lineage for every task that differs from the name of its block.
+fn name_lineages(tables: &mut StudyTables, name: impl Fn(&str) -> String) {
+    for trial in &tables.trials {
+        if let Some(context) = tables.context.get_mut(&trial.trial_id) {
+            context.insert("task_lineage".into(), Some(name(&trial.block_id)));
+        }
+    }
+}
+
+/// Two tasks each belong to one repository. A run without a context record does not say which, but
+/// the other runs of its task do. It used to become a task of its own, often in another part.
+#[test]
+fn a_run_without_a_record_stays_with_its_task() {
+    for seed in 0..50 {
+        let mut tables = with_outsiders(20, &["O1", "O2", "O3"], seed);
+        name_lineages(&mut tables, |task| {
+            format!("repo-{}", task[1..].parse::<usize>().unwrap() / 2)
+        });
+        let complete = tables.clone();
+        let mut i = seed as usize;
+        tables.context.retain(|_, _| {
+            i += 1;
+            !i.is_multiple_of(4)
+        });
+        let report = plan_and_store(&mut tables).unwrap().report;
+
+        let mut found: BTreeMap<&str, BTreeSet<SplitRole>> = BTreeMap::new();
+        let known = |row: &&TrialSplitRow| !row.group_id.ends_with("::outsider");
+        for row in tables.splits.iter().filter(known) {
+            let task = &row.trial_id[..3];
+            found.entry(task).or_default().insert(row.role);
+        }
+        assert!(found.values().all(|parts| parts.len() == 1), "{found:?}");
+        let missing = |parts: [SplitRole; 2]| -> usize {
+            let parts = parts.iter().map(|part| report.parts[part].missing_trials);
+            parts.map(Option::unwrap).sum()
+        };
+        assert_eq!(
+            report.coverage.missing_count,
+            missing([SplitRole::Fit, SplitRole::Selection])
+        );
+        assert_eq!(
+            report.sealed_missing_slots.len(),
+            missing([SplitRole::Calibration, SplitRole::Test])
+        );
+
+        // The other records arrive later, and nothing moves.
+        let before = tables.splits.clone();
+        tables.context = complete.context;
+        assert!(plan_and_store(&mut tables).unwrap().report.complete);
+        assert_eq!(tables.splits, before);
+    }
+}
+
+/// If no run of a task has a record yet, its block stands for it.
+#[test]
+fn a_lineage_can_be_recorded_after_the_first_plan() {
+    let mut tables = crossed(12);
+    let late = |id: &str| id.starts_with("t00") || id.starts_with("t01");
+    let records = tables.context.clone();
+    tables.context.retain(|id, _| !late(id));
+    plan_and_store(&mut tables).unwrap();
+    let parts = parts(&tables);
+    tables.context = records;
+
+    let mut one_each = tables.clone();
+    name_lineages(&mut one_each, |task| format!("repo-{task}"));
+    check_tables(&one_each).unwrap();
+    // A new task of the same repository joins it.
+    add_task(&mut one_each, 12);
+    name_lineages(&mut one_each, |task| match task {
+        "t12" => "repo-t00".into(),
+        _ => format!("repo-{task}"),
+    });
+    plan_and_store(&mut one_each).unwrap();
+    let part = |task: &str| {
+        let mut rows = one_each.splits.iter();
+        rows.find(|row| row.trial_id.starts_with(task))
+            .unwrap()
+            .role
+    };
+    assert_eq!((part("t00"), part("t12")), (parts["t00"], parts["t00"]));
+
+    // Even if the records of its first task are lost by then.
+    for seed in 0..20 {
+        let mut lost = crossed(12);
+        lost.settings.seed = seed;
+        name_lineages(&mut lost, |task| format!("repo-{task}"));
+        plan_and_store(&mut lost).unwrap();
+        lost.context.retain(|id, _| !id.starts_with("t00"));
+        let id = add(&mut lost, "t12", "A", "X");
+        let context = lost.context.get_mut(&id).unwrap();
+        context.insert("task_lineage".into(), Some("repo-t00".into()));
+        plan_and_store(&mut lost).unwrap();
+        let joined = lost.splits.iter().find(|row| row.trial_id == id);
+        assert_eq!(joined.unwrap().role, lost.splits[0].role, "{seed}");
+    }
+
+    // The records can also show that related tasks were split already.
+    let other = parts.iter().find(|(_, part)| **part != parts["t00"]);
+    let other = other.unwrap().0.as_str();
+    name_lineages(&mut tables, |task| match task {
+        task if task == other => "repo-t00".into(),
+        _ => format!("repo-{task}"),
+    });
+    assert!(refused(&tables).starts_with("split leakage detected: trials 't"));
+}
+
 #[test]
 fn changed_tables_are_noticed() {
     let mut tables = with_outsiders(12, &["O1", "O2", "O3"], 111);
+    name_lineages(&mut tables, |task| format!("repo-{task}"));
     plan_and_store(&mut tables).unwrap();
     let known = tables.trials[0].trial_id.clone();
     let row = |t: &StudyTables, reason: Option<&str>| {
@@ -414,7 +637,9 @@ fn changed_tables_are_noticed() {
     let mut moved = tables.clone();
     let context = moved.context.get_mut(&known).unwrap();
     context.insert("task_lineage".into(), Some("other".into()));
-    assert!(refused(&moved).contains("was split with the group 't00' and now belongs to 'other'"));
+    assert!(
+        refused(&moved).contains("was split with the group 'repo-t00' and now belongs to 'other'")
+    );
 
     let mut relabelled = tables.clone();
     let label = relabelled.labels.iter_mut().find(|l| l.trial_id == used);
@@ -495,7 +720,15 @@ fn a_study_without_splits_must_be_planned_first() {
     let error = StudySplits::in_force(&tables, &tables.join().unwrap()).unwrap_err();
     assert_eq!(error, WestfoldError::NotSplit);
     check_tables(&tables).unwrap();
-    assert_eq!(plan(&study()).unwrap_err(), WestfoldError::NoTrials);
+}
+
+#[test]
+fn a_study_without_runs_is_not_one_whose_runs_were_withdrawn() {
+    let mut tables = study();
+    assert_eq!(plan(&tables).unwrap_err(), WestfoldError::NoTrials);
+    let id = add(&mut tables, "t00", "A", "X");
+    tables.withdrawn = [id].into();
+    assert_eq!(plan(&tables).unwrap_err(), WestfoldError::AllWithdrawn);
 }
 
 // --- Random studies ----------------------------------------------------------------------------

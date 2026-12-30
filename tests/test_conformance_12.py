@@ -71,7 +71,7 @@ def test_fault_01_runner_shortcut(tmp_path: Path) -> None:
 
 
 def test_fault_02_related_splits() -> None:
-    """02 Related splits: clone/sibling crossing partition boundaries fails and names group."""
+    """02 Related splits: clone/sibling crossing partition boundaries fails and names both."""
     valid = [
         {"trial_id": "t1", "group_id": "lineage-alpha", "role": "fit", "excluded_reason": None},
         {"trial_id": "t2", "group_id": "lineage-alpha", "role": "fit", "excluded_reason": None},
@@ -82,7 +82,7 @@ def test_fault_02_related_splits() -> None:
     leaked = list(valid) + [
         {"trial_id": "t4", "group_id": "lineage-alpha", "role": "test", "excluded_reason": None}
     ]
-    with pytest.raises(ValueError, match="lineage-alpha"):
+    with pytest.raises(ValueError, match=r"'t1' \(fit\) and 't4' \(test\) belong to one group"):
         hb.verify_disjoint_splits(leaked)
 
 

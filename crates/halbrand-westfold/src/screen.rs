@@ -46,40 +46,64 @@ impl fmt::Display for PlanReport {
 }
 
 impl PlanReport {
+    /// It starts with YES only if the plan is complete.
     fn answer(&self) -> String {
         let coverage = &self.coverage;
         let tasks = count(coverage.blocks, "fit and selection task");
-        let missing = || {
-            format!(
-                "{} missing, from {} of {tasks}",
-                count(coverage.missing_count, "run"),
-                coverage.blocks - coverage.complete_blocks
-            )
+        let confounded = self.status == CoverageStatus::ConfoundedNoOverlap;
+        let only = match &self.runners[..] {
+            [only] => Some(only),
+            _ => None,
         };
-        match (self.status, &self.runners[..]) {
-            (CoverageStatus::Crossed, [only]) => format!(
-                "YES, in {tasks}. There is only one harness, {only}, so nothing shows whether the \
-                 agents differ in another one."
-            ),
-            (CoverageStatus::Crossed, harnesses) => {
-                format!("YES, in {tasks} and {} harnesses.", harnesses.len())
-            }
-            (CoverageStatus::Collect, _) => format!("NOT YET. {}.", missing()),
-            (CoverageStatus::ConfoundedNoOverlap, _) => {
-                let why = coverage.warning.as_deref().unwrap_or_default();
-                format!("NO: {why}. {}.", missing())
-            }
+        let mut answer = vec![match &coverage.warning {
+            _ if self.complete && only.is_some() => format!("YES, in {tasks}."),
+            _ if self.complete => format!("YES, in {tasks} and {} harnesses.", self.runners.len()),
+            Some(why) if confounded => format!("NO: {why}."),
+            _ => "NOT YET.".to_owned(),
+        }];
+        if !self.complete {
+            answer.push(match coverage.missing_count {
+                0 if confounded => {
+                    "No run is missing, but the runs that link these agents are in other parts."
+                        .to_owned()
+                }
+                0 => format!("No run is missing from the {tasks}."),
+                n => format!(
+                    "{} missing, from {} of {tasks}.",
+                    count(n, "run"),
+                    coverage.blocks - coverage.complete_blocks
+                ),
+            });
         }
+        if !self.sealed_missing_slots.is_empty() {
+            let runs = count(self.sealed_missing_slots.len(), "run");
+            answer.push(format!("The calibration and test tasks lack {runs}."));
+        }
+        if self.unrecorded_trials > 0 {
+            let runs = count(self.unrecorded_trials, "planned run");
+            answer.push(format!("Records are missing for {runs}."));
+        }
+        if let Some(only) = only {
+            answer.push(format!(
+                "There is only one harness, {only}, so nothing shows whether the agents differ in \
+                 another one."
+            ));
+        }
+        answer.join(" ")
     }
 
     /// Which runs to collect, by agent and harness.
     fn missing_runs(&self) -> Option<String> {
         let mut kinds: BTreeMap<(&str, &str, &str), Vec<&str>> = BTreeMap::new();
-        for slot in &self.coverage.missing_slots {
+        let development = &self.coverage.missing_slots;
+        for slot in development.iter().chain(&self.sealed_missing_slots) {
             let kind = (&*slot.candidate, &*slot.runner, &*slot.condition);
             kinds.entry(kind).or_default().push(&slot.block_id);
         }
-        let first = self.coverage.recommendations.first()?;
+        let start = match self.coverage.recommendations.first() {
+            Some(best) => &best.slots[..],
+            None => self.sealed_missing_slots.get(..1)?,
+        };
 
         let conditions = self.conditions.len() > 1;
         let row = |agent: &str, harness: &str, condition: &str, tasks: &str| {
@@ -98,15 +122,12 @@ impl PlanReport {
                     row(agent, harness, condition, &tasks)
                 }),
         );
-        let mut text = format!(
-            "What to collect for the fit and selection tasks:\n{}",
-            table(&rows)
-        );
+        let mut text = format!("What to collect:\n{}", table(&rows));
         if kinds.len() > MOST_ROWS {
             let more = kinds.len() - MOST_ROWS;
             let _ = write!(text, "\n  ... and {more} more, listed with --json");
         }
-        let runs: Vec<String> = first.slots.iter().map(one_run).collect();
+        let runs: Vec<String> = start.iter().map(one_run).collect();
         let _ = write!(text, "\n  -> Start with {}.", runs.join(" and "));
         Some(text)
     }
@@ -168,13 +189,11 @@ impl PlanReport {
                 percent(chance)
             ));
         }
-        let outsiders = &self.outsiders;
-        if outsiders.excluded_trials > 0 {
+        let outsiders = count(self.outsiders.trials, "outsider run");
+        for (why, trials) in &self.outsiders.excluded {
+            let why = why.because();
             notes.push(format!(
-                "{} of {} are left out, because their agent is unknown or belongs to another part \
-                 than their task.",
-                outsiders.excluded_trials,
-                count(outsiders.trials, "outsider run")
+                "{trials} of {outsiders} are left out, because {why}."
             ));
         }
         if self.splits.added_trials > 0 {

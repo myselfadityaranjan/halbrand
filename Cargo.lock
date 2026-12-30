@@ -413,6 +413,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "halbrand"
+version = "0.3.0"
+dependencies = [
+ "halbrand-anor",
+ "halbrand-bundle",
+ "halbrand-check",
+ "halbrand-estel",
+ "halbrand-gil",
+ "halbrand-hollin",
+ "halbrand-ithil",
+ "halbrand-traces",
+ "halbrand-westfold",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "halbrand-anor"
 version = "0.3.0"
 dependencies = [
@@ -431,6 +450,7 @@ dependencies = [
  "halbrand-anor",
  "halbrand-gil",
  "halbrand-westfold",
+ "libc",
  "parquet",
  "proptest",
  "serde",

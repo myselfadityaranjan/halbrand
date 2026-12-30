@@ -48,12 +48,20 @@ pub struct Trial {
 }
 
 impl Trial {
-    /// Whether a model may learn from this trial or be judged by its scores.
+    /// Whether a model may learn from this trial or be judged by its scores. Outsiders need no
+    /// label, because any name for them is wrong.
     pub fn is_usable(&self) -> bool {
         self.record.terminal_status == TerminalStatus::Completed
             && self.record.dropped_events == 0
             && self.view.state == AssessmentState::Issued
             && self.view.exact_key.is_some()
+            && (self.record.label.is_some() || self.record.is_outsider())
+    }
+
+    /// Whether models are made from this trial: they learn from it or are calibrated on it.
+    pub fn shapes_models(&self) -> bool {
+        use SplitRole::{Calibration, Fit, OutsiderCalibration};
+        matches!(self.record.role, Fit | Calibration | OutsiderCalibration) && self.is_usable()
     }
 }
 

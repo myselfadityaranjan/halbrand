@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import textwrap
+import threading
+import time
 from collections import OrderedDict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -141,11 +146,13 @@ def test_each_row_that_was_read_can_be_changed_alone(bundle: RunBundle) -> None:
         ({"available_ms": None}, "available_ms is missing"),
         ({"seq": -1}, "seq cannot be negative"),
         ({"value": float("nan")}, "value must be a finite number"),
+        ({"value": 2**53 + 1}, "value has more digits than a number can keep"),
         ({"revision": 0}, "revision must be at least 1"),
         ({"clock_domain": "utc"}, "clock_domain must be one of"),
         ({"input_mode": "voice"}, "input_mode must be one of"),
         ({"event_kind": "rm -rf"}, "event_kind"),
         ({"event_kind": "cat/home/secret.txt"}, "event_kind"),
+        ({"stream_id": "/home/someone/secret.txt"}, "stream_id"),
         ({"event_kind": f"{SECRET} on https://bank.example/login"}, "event_kind"),
         ({"quality_flags": [f"typed: {SECRET}"]}, "quality_flags"),
         ({"quality_flags": ["privacy-boundary"]}, "quality_flags"),
@@ -347,6 +354,49 @@ def test_studies_without_the_newer_columns_still_work(tmp_path: Path) -> None:
     assert "Model `logistic`" in study.report(as_markdown=True)
 
 
+def replace_table(study: hb.Study, file: str, data: bytes) -> None:
+    """Puts a table where another program could have put it, with a checksum that fits."""
+    (study.root / file).write_bytes(data)
+    manifest = json.loads(study.bundle.manifest_path.read_text(encoding="utf-8"))
+    manifest["artifact_checksums"][file] = hashlib.sha256(data).hexdigest()
+    study.bundle.manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("file", "message"),
+    [
+        ("labels.parquet", "target differs between the labels of one trial"),
+        ("context.parquet", "there must be one row for each trial"),
+        ("splits.parquet", "there must be one row for each trial"),
+        ("outcomes.parquet", "there must be one row for each trial"),
+    ],
+)
+def test_contradictions_from_earlier_versions_stop_every_step(
+    tmp_path: Path, file: str, message: str
+) -> None:
+    study = old_study(tmp_path)
+    study.train(challenger=None)
+    replace_table(study, file, (OLD_BUNDLES / "contradictory-tables" / file).read_bytes())
+    for step in (study.plan, study.check, study.audit, study.train, study.evaluate):
+        with pytest.raises(ValueError, match=f"^{file}: .*{message}"):
+            step()
+
+
+def test_a_damaged_table_is_an_error_and_not_a_crash(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The library that reads Parquet panics on this one."""
+    study = old_study(tmp_path)
+    data = bytearray((OLD_BUNDLES / "written-by-pyarrow" / "splits.parquet").read_bytes())
+    assert data[12] == 6
+    data[12] = 8
+    replace_table(study, "splits.parquet", bytes(data))
+    with pytest.raises(ValueError, match="^splits.parquet cannot be read: it is damaged$"):
+        study.bundle.read_splits()
+    assert main(["plan", str(study.root)]) == 2
+    assert "halbrand error: splits.parquet cannot be read" in capsys.readouterr().err
+
+
 def test_studies_need_no_pyarrow(tmp_path: Path) -> None:
     shutil.copytree(OLD_BUNDLES / "before-newer-columns", tmp_path / "old.hb")
     program = """
@@ -379,6 +429,9 @@ def test_an_old_manifest_cannot_undo_a_later_change(tmp_path: Path) -> None:
     without = {name: value for name, value in now.items() if name != "test_set_openings"}
     with pytest.raises(ValueError, match="test_set_openings"):
         study.bundle.write_manifest(without)
+    for checksums in ({}, {**now["artifact_checksums"], "../x": "0"}):
+        with pytest.raises(ValueError, match="other artifact_checksums"):
+            study.bundle.write_manifest({**now, "artifact_checksums": checksums})
 
     study.bundle.write_manifest({**now, "a_field_of_mine": {"x": [1, None]}})
     study.evaluate()
@@ -389,13 +442,65 @@ def test_an_old_manifest_cannot_undo_a_later_change(tmp_path: Path) -> None:
     assert after["splits_made_with"] == old["splits_made_with"]
 
 
-def test_an_old_ledger_cannot_undo_a_withdrawal(tmp_path: Path) -> None:
-    study = crossed(tmp_path / "s.hb")
-    old = study.bundle.read_ledger()
+def test_an_old_ledger_cannot_undo_what_came_later(tmp_path: Path) -> None:
+    """A model or a withdrawal can be recorded while someone else holds the ledger."""
+    study = crossed(tmp_path / "s.hb", extra="outside_candidate_test = false")
+    before_model = study.bundle.read_ledger()
+    study.train(challenger=None)
+    before_withdrawal = study.bundle.read_ledger()
     study.withdraw("b0/A/X", "asked")
-    with pytest.raises(ValueError, match="withdrawal_ledger.json has changed since you read it"):
-        study.bundle.write_ledger(old)
+    for old in (before_model, before_withdrawal):
+        with pytest.raises(ValueError, match="lacks or changes entries of the stored one"):
+            study.bundle.write_ledger(old)
     assert study.bundle.withdrawn_trials() == {"b0/A/X"}
+    with pytest.raises(ValueError, match="revoked"):
+        study.bundle.read_model("logistic")
+
+
+@contextmanager
+def interrupted_while_waiting(study: hb.Study, handler: Any, times: int) -> Iterator[None]:
+    """Another program holds the lock, and this one gets Ctrl-C a few times before it can go on."""
+    fcntl = pytest.importorskip("fcntl")
+    this_thread = threading.get_ident()
+
+    def interrupt() -> None:
+        for _ in range(times):
+            time.sleep(0.1)
+            signal.pthread_kill(this_thread, signal.SIGINT)
+        time.sleep(0.1)
+        fcntl.flock(lock, fcntl.LOCK_UN)
+
+    before = signal.signal(signal.SIGINT, handler)
+    with (study.root / ".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        other = threading.Thread(target=interrupt)
+        other.start()
+        try:
+            yield
+        finally:
+            other.join()
+            signal.signal(signal.SIGINT, before)
+
+
+def test_a_signal_does_not_stop_a_program_that_waits(tmp_path: Path) -> None:
+    study = crossed(tmp_path / "s.hb")
+    seen: list[int] = []
+    with interrupted_while_waiting(study, lambda number, _: seen.append(number), times=2):
+        study.bundle.write_model("m", {"a": 1})
+    assert seen == [signal.SIGINT] * 2
+    assert study.bundle.read_model("m") == {"a": 1}
+
+
+def test_ctrl_c_stops_a_program_that_waits(tmp_path: Path) -> None:
+    study = crossed(tmp_path / "s.hb")
+    with (
+        interrupted_while_waiting(study, signal.default_int_handler, times=1),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        study.bundle.write_model("m", {"a": 1})
+    assert not (study.bundle.model_dir / "m.json").exists()
+    study.bundle.write_model("m", {"a": 2})
+    assert study.bundle.read_model("m") == {"a": 2}
 
 
 def test_a_killed_writer_leaves_a_study_that_works(tmp_path: Path) -> None:
@@ -453,15 +558,14 @@ def test_the_example_in_the_documentation_works(
 
     monkeypatch.chdir(tmp_path)
     exec(compile(python, str(page), "exec"), {})
+    study = hb.Study(shutil.copytree("my-study.hb", "copy.hb"))
     program, *arguments = shell.split()
     assert program == "halbrand"
     capsys.readouterr()
     assert main(arguments) == 3  # The harness does explain the difference.
     assert capsys.readouterr().out == output
 
-    study = hb.Study("my-study.hb")
-    [warning] = study.plan()["warnings"]
-    assert "`check` ran before the tasks were split" in warning
+    assert study.plan()["warnings"] == []
     assert len(study.bundle.read_observations()) == 60 * (4 + 4 + 3 + 3)
     assert {row["harness_version"] for row in study.bundle.read_context()} == {"1.4"}
     assert len(study.bundle.read_outcomes()) == 240

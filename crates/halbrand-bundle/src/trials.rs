@@ -81,9 +81,8 @@ fn warning(trials: &[String], problem: &str, advice: &str) -> Option<String> {
 
 /// The trials that have events, and those with a stream whose first event is missing.
 fn streams(events: &Table) -> (HashSet<&str>, HashSet<&str>) {
-    let columns = ["trial_id", "stream_id", "seq"].map(|name| events.column(name));
-    let [Some(Column::Text(trials)), Some(Column::Text(names)), Some(Column::UInt64(numbers))] =
-        columns
+    let ids = (events.texts("trial_id"), events.texts("stream_id"));
+    let ((Some(trials), Some(names)), Some(Column::UInt64(numbers))) = (ids, events.column("seq"))
     else {
         return Default::default();
     };

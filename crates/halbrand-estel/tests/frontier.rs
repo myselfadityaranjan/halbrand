@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use halbrand_estel::{
     compute_frontier, within_budget, zero_budget_intersection, FrontierMethod, FrontierPointStatus,
@@ -524,6 +524,24 @@ fn time_and_the_caller_can_stop_a_solve() {
             assert_eq!(within_budget(&table, 0, 6, 3, limits), None);
         }
     }
+}
+
+/// Every group needs another label for the same key. Counting the errors of each group anew took
+/// time that grew with the square of the number of groups, and nothing could stop it.
+#[test]
+fn many_groups_that_disagree_about_one_key_are_blocked_quickly() {
+    let count = 40_000;
+    let groups = (0..count).map(|g| {
+        let row = ("k".to_string(), format!("label {g}"));
+        (format!("g{g}"), vec![row])
+    });
+    let table = table(groups.collect(), &[]);
+    let started = Instant::now();
+    let report = compute_frontier(&table, &search_only(0), Limits::default()).unwrap();
+    assert_eq!(report.status, FrontierStatus::Exact);
+    assert_eq!(report.blocked_groups.len(), count);
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(2), "{took:?}");
 }
 
 #[test]

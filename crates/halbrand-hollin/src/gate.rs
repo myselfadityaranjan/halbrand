@@ -57,7 +57,9 @@ impl GateStatus {
             Self::NoThresholdBeatsSilence => {
                 "stays silent, because no limits give names that are right often enough"
             }
-            Self::NotUsed => "names agents without having been checked on outsiders",
+            Self::NotUsed => {
+                "names agents without having been checked on outsiders, so train it again"
+            }
         }
     }
 }

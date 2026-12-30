@@ -15,6 +15,7 @@ from study_factory import make_study, trial
 
 PATHS = {"A": ("read", "open"), "B": ("open", "read"), "O": ("wait", "wait")}
 NO_OUTSIDERS = "outside_candidate_test = false"
+SEALED = ("calibration", "test")
 Row = dict[str, Any]
 
 
@@ -71,7 +72,12 @@ def test_a_failed_plan_leaves_nothing_behind(tmp_path: Path) -> None:
     toml = study.bundle.study_toml_path
     toml.write_text(f"seed = 5\n{toml.read_text()}")
     planned = study.plan()
-    assert planned["outsiders"] == {"trials": 36, "agents": 3, "excluded_trials": 24}
+    assert planned["outsiders"] == {
+        "trials": 36,
+        "agents": 3,
+        "excluded_trials": 24,
+        "excluded": {"agent_in_other_part": 24},
+    }
     assert planned["warnings"] == []
 
     in_order = unsplit(tmp_path / "in_order.hb", rows, extra="seed = 5")
@@ -125,9 +131,107 @@ def test_every_step_uses_added_trials_or_says_no(tmp_path: Path) -> None:
     assert known["assigned"] == 24
 
     store(study, crossed(range(31)), tmp_path / "late.hb")
-    for step in (study.plan, study.audit, study.train):
+    for step in (study.plan, study.audit, study.train, study.check, study.evaluate):
         with pytest.raises(ValueError, match="added after the test set was opened.*new study"):
             step()
+
+
+def test_a_model_that_missed_trials_does_not_open_the_test_set(tmp_path: Path) -> None:
+    study = unsplit(tmp_path / "s.hb", crossed(range(20)))
+    study.train()
+    store(study, crossed(range(60)), tmp_path / "more.hb")
+    study.plan()
+    with pytest.raises(ValueError, match="the training data changed since training.*train again"):
+        study.evaluate()
+    assert study.bundle.read_manifest()["test_set_openings"] == []
+    study.train()
+    assert study.evaluate()["warnings"] == []
+
+
+def test_a_planned_run_that_finished_after_training_is_not_ignored(tmp_path: Path) -> None:
+    """Every trial can be registered at the start, and then its row only changes its status."""
+    rows = crossed(range(20))
+    study = unsplit(tmp_path / "s.hb", rows)
+    finished = study.bundle.read_assignments()
+    study.plan()
+    fit = next(trial_id for trial_id, (role, _) in roles(study).items() if role == "fit")
+    study.bundle.write_assignments(
+        [{**a, "terminal_status": "interrupted"} if a["trial_id"] == fit else a for a in finished]
+    )
+    study.train()
+    study.bundle.write_assignments(finished)
+    with pytest.raises(ValueError, match="the training data changed since training.*train again"):
+        study.evaluate()
+
+
+def test_the_evaluation_warns_about_the_test_runs_as_they_are_now(tmp_path: Path) -> None:
+    study = unsplit(tmp_path / "s.hb", crossed(range(20)))
+    finished = study.bundle.read_assignments()
+    study.plan()
+    part = {trial_id: role for trial_id, (role, _) in roles(study).items()}
+    lost = [
+        {**a, "terminal_status": "interrupted"}
+        if part[a["trial_id"]] == "test" and "/B/" in a["trial_id"]
+        else a
+        for a in finished
+    ]
+    warning = "no usable run of B in the test tasks, so the test says nothing about B"
+
+    def evaluate(now: list[Row]) -> list[str]:
+        study.bundle.write_assignments(now)
+        warnings: list[str] = study.evaluate()["warnings"]
+        assert (warning in str(study.report(as_markdown=True))) == bool(warnings)
+        return warnings
+
+    study.bundle.write_assignments(lost)
+    assert study.plan()["warnings"] == [warning]
+    assert study.train()["warnings"] == []
+    assert evaluate(finished) == []
+    assert evaluate(lost) == [warning]
+
+
+@pytest.mark.parametrize("fields", ["", '"task_lineage"', '"application_family", "task_lineage"'])
+def test_every_run_can_be_registered_before_it_happens(tmp_path: Path, fields: str) -> None:
+    rows = [
+        {**r, "context": {**r["context"], "application_family": f"f{i % 7}"}}
+        for i in range(20)
+        for r in crossed([i])
+    ]
+    study = unsplit(tmp_path / "s.hb", rows, extra=f"group_by = [{fields}]\n{NO_OUTSIDERS}")
+    finished = study.bundle.read_assignments()
+    context, labels = study.bundle.read_context(), study.bundle.read_labels()
+    study.bundle.write_assignments(
+        [{**a, "terminal_status": "interrupted"} if "/Y" in a["trial_id"] else a for a in finished]
+    )
+    study.bundle.write_context([c for c in context if "/Y" not in c["trial_id"]])
+    study.bundle.write_labels([row for row in labels if "/Y" not in row["trial_id"]])
+    planned = study.plan()
+    assert (planned["complete"], planned["unrecorded_trials"]) == (False, 40)
+    before = roles(study)
+    study.train()
+    study.evaluate()
+
+    study = unsplit(tmp_path / "all.hb", rows, extra=f"group_by = [{fields}]\n{NO_OUTSIDERS}")
+    assert study.plan()["complete"]
+    assert roles(study) == before
+
+
+def test_a_test_run_takes_its_group_from_any_run_of_its_task(tmp_path: Path) -> None:
+    """The only context record of this test task is from an outsider that nothing uses."""
+    rows = crossed(range(20)) + outsiders(range(20), ["O1"])
+    study = unsplit(tmp_path / "s.hb", rows, extra='group_by = ["application_family"]')
+    context = [{**c, "application_family": c["trial_id"][:3]} for c in study.bundle.read_context()]
+    study.bundle.write_context(context)
+    study.plan()
+    task = next(t[:3] for t, (role, _) in roles(study).items() if role == "test")
+    unused = f"{task}/O1/X"
+    assert roles(study)[unused][1] is not None
+    study.bundle.write_context(
+        [c for c in context if c["trial_id"][:3] != task or c["trial_id"] == unused]
+    )
+    study.train()
+    known = study.evaluate()["models"]["logistic"]["scorecard"]["known"]
+    assert known["assigned"] == 12
 
 
 def test_supplied_splits_must_cover_every_trial(tmp_path: Path) -> None:
@@ -183,7 +287,10 @@ def test_only_usable_trials_link_agents(tmp_path: Path) -> None:
     assert study.plan()["status"] == "confounded_no_overlap"
     with pytest.raises(ValueError, match="A and B share no runner"):
         study.train()
-    assert study.train(allow_negative_control=True)["negative_control"]
+    fit = study.train(allow_negative_control=True)
+    assert fit["negative_control"]
+    for report in (fit, study.evaluate()):
+        assert sum("share no runner" in warning for warning in report["warnings"]) == 1
 
 
 def test_runs_without_actions_do_not_link_agents(tmp_path: Path) -> None:
@@ -338,16 +445,63 @@ def test_the_command_prints_one_screen(tmp_path: Path, capsys: pytest.CaptureFix
 def test_the_command_says_which_runs_are_missing(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    study = unsplit(tmp_path / "s.hb", crossed(range(12))[:-1])
-    study.plan()
-    missing = study.plan()["parts"]
-    assert sum(part["missing_trials"] for part in missing.values()) == 1
     fewer = [r for r in crossed(range(12)) if (r["agent"], r["runner"]) != ("B", "Y")]
     study = unsplit(tmp_path / "fewer.hb", fewer)
     assert main(["plan", str(study.root)]) == 3
     out = capsys.readouterr().out
-    assert "NOT YET. 8 runs missing, from 8 of 8 fit and selection tasks." in out
-    assert "  B      Y        8 tasks (" in out
+    assert (
+        "NOT YET. 8 runs missing, from 8 of 8 fit and selection tasks. The calibration and test "
+        "tasks\nlack 4 runs." in out
+    )
+    assert "  B      Y        12 tasks (" in out
+
+
+def test_the_exit_code_covers_every_part(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rows = crossed(range(24))
+    study = unsplit(tmp_path / "s.hb", rows)
+    assert main(["plan", str(study.root)]) == 0
+    parts = {trial_id: role for trial_id, (role, _) in roles(study).items()}
+    tested = [r for r in rows if parts[r["trial_id"]] != "test" or r["agent"] == "A"]
+    study = unsplit(tmp_path / "untested.hb", tested)
+    capsys.readouterr()
+    assert main(["plan", str(study.root)]) == 3
+    out = capsys.readouterr().out
+    assert (
+        "NOT YET. No run is missing from the 16 fit and selection tasks. The calibration and test "
+        "tasks\nlack 10 runs." in out
+    )
+    planned = study.plan()
+    assert (planned["status"], planned["complete"]) == ("crossed", False)
+    # Only the evaluation depends on the test runs.
+    warning = ["no usable run of B in the test tasks, so the test says nothing about B"]
+    reports = [planned, study.audit(), study.train(), study.evaluate()]
+    assert [r["warnings"] for r in reports] == [warning, [], [], warning]
+
+
+def test_a_harness_that_only_a_sealed_task_has_is_missing_elsewhere(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    study = unsplit(tmp_path / "s.hb", crossed(range(12)))
+    study.plan()
+    sealed = {int(t[1:3]) for t, (role, _) in roles(study).items() if role in SEALED}
+    store(study, crossed(range(12)) + crossed(sealed, runners="Z"), tmp_path / "more.hb")
+    assert main(["plan", str(study.root)]) == 3
+    out = capsys.readouterr().out
+    assert "NOT YET. 16 runs missing, from 8 of 8 fit and selection tasks." in out
+    assert "  A      Z        8 tasks (" in out
+
+
+def test_runs_without_records_are_missing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rows = [{**r, "labelled": r["block"] > "t11"} for r in crossed(range(24))]
+    study = unsplit(tmp_path / "s.hb", rows)
+    assert main(["plan", str(study.root)]) == 3
+    assert "NOT YET. 36 runs missing, from 9 of 16 fit and selection tasks." in (
+        capsys.readouterr().out
+    )
 
 
 def test_the_command_creates_an_empty_study(
@@ -361,3 +515,8 @@ def test_the_command_creates_an_empty_study(
     assert f"halbrand check '{out}'" in printed
     assert main(["plan", str(out)]) == 2
     assert "the study has no runs yet" in capsys.readouterr().err
+
+    for row in crossed(range(3)):
+        source.withdraw(row["trial_id"], "asked")
+    assert main(["plan", str(source.root)]) == 2
+    assert "every run of this study was withdrawn" in capsys.readouterr().err

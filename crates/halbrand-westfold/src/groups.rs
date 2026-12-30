@@ -5,39 +5,53 @@ use std::fmt::Write as _;
 
 use crate::error::{WestfoldError, WestfoldResult};
 use crate::splits::{SplitRole, TrialSplitRow};
-use crate::tables::{recorded, ContextFields, Trial};
+use crate::tables::{recorded, Context, Trial};
 
-/// The name of a trial's group: its task lineage, or the values of the `group_by` fields.
+const LINEAGE: &str = "task_lineage";
+
+/// Names the group of each (trial, block): the values of the `group_by` fields, or its task
+/// lineage if there are none.
 ///
-/// Without a recorded lineage, the block stands for the task.
-pub fn group_of(
-    trial_id: &str,
-    block_id: &str,
-    context: Option<&ContextFields>,
+/// A trial that does not record a value has the one of its block. If no trial of the block records
+/// a lineage, the block stands for the task.
+pub fn name_groups(
+    trials: &[(&str, &str)],
+    context: &Context,
     group_by: &[String],
-) -> WestfoldResult<String> {
-    if group_by.is_empty() {
-        let lineage = context.and_then(|c| c.get("task_lineage")?.as_deref());
-        return Ok(lineage.unwrap_or(block_id).to_owned());
+) -> WestfoldResult<Vec<String>> {
+    let fields = match group_by {
+        [] => vec![LINEAGE],
+        fields => fields.iter().map(String::as_str).collect(),
+    };
+    let own = |trial: &str, field| recorded(context.get(trial)?, field);
+    let mut of_block: BTreeMap<(&str, &str), BTreeSet<&str>> = BTreeMap::new();
+    for (trial, block) in trials {
+        for field in &fields {
+            let values = of_block.entry((block, field)).or_default();
+            values.extend(own(trial, field));
+        }
     }
-    let value = |field: &'_ String| context.and_then(|c| recorded(c, field));
-    let missing: Vec<&str> = group_by
-        .iter()
-        .filter(|field| value(field).is_none())
-        .map(String::as_str)
-        .collect();
-    if !missing.is_empty() {
-        return Err(WestfoldError::GroupNotRecorded {
-            fields: missing.join(", "),
-            trial_id: trial_id.to_owned(),
-        });
-    }
-    let values: Vec<&str> = group_by.iter().filter_map(value).collect();
-    Ok(match values[..] {
-        [one] => one.to_owned(),
-        // A plain separator could also occur inside a value and merge two groups.
-        _ => json_list(&values),
-    })
+    let name = |(trial, block): &(&str, &str)| {
+        let mut values = Vec::with_capacity(fields.len());
+        for field in &fields {
+            let others = &of_block[&(*block, *field)];
+            let value = own(trial, field).or_else(|| match *field {
+                LINEAGE => Some(others.last().copied().unwrap_or(block)),
+                _ => others.first().copied().filter(|_| others.len() == 1),
+            });
+            values.push(value.ok_or_else(|| WestfoldError::GroupNotRecorded {
+                field: (*field).to_owned(),
+                trial_id: (*trial).to_owned(),
+                block_id: (*block).to_owned(),
+            })?);
+        }
+        Ok(match values[..] {
+            [one] => one.to_owned(),
+            // A plain separator could also occur inside a value and merge two groups.
+            _ => json_list(&values),
+        })
+    };
+    trials.iter().map(name).collect()
 }
 
 /// A list of texts exactly as Python's `json.dumps` writes it, because stored splits hold such
@@ -78,39 +92,48 @@ fn stage(role: SplitRole) -> &'static str {
     }
 }
 
+/// A trial and its role, by the group that they belong to.
+type FirstOfGroup<'a> = BTreeMap<&'a str, (&'a str, SplitRole)>;
+
+/// Refuses a trial that `clashes` with the first one of its group.
+fn check_with_first<'a>(
+    first: &mut FirstOfGroup<'a>,
+    group: &'a str,
+    trial: (&'a str, SplitRole),
+    clashes: impl Fn(SplitRole, SplitRole) -> bool,
+) -> WestfoldResult<()> {
+    let first = *first.entry(group).or_insert(trial);
+    if clashes(first.1, trial.1) {
+        return Err(WestfoldError::SplitLeakage {
+            trials: [first, trial].map(|(id, _)| id.to_owned()),
+            roles: [first, trial].map(|(_, role)| role),
+        });
+    }
+    Ok(())
+}
+
 /// Catches related trials on both sides of a split, whatever the split table calls them.
 pub fn check_groups_are_not_split(
     trials: &[Trial],
     roles: &BTreeMap<&str, SplitRole>,
 ) -> WestfoldResult<()> {
-    let mut known: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    let mut stages: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let (mut known, mut all) = (BTreeMap::new(), BTreeMap::new());
     for trial in trials {
-        if let Some(role) = roles.get(trial.id) {
-            let group = trial.group.as_str();
-            stages.entry(group).or_default().insert(stage(*role));
-            if trial.known() {
-                known.entry(group).or_default().insert(role.as_str());
-            }
+        let Some(&role) = roles.get(trial.id) else {
+            continue;
+        };
+        let placed = (trial.id, role);
+        if trial.known() {
+            check_with_first(&mut known, &trial.group, placed, |a, b| a != b)?;
         }
-    }
-    for (group, stages) in stages {
-        let crossed = known.remove(group).filter(|k| k.len() > 1);
-        let crossed = crossed.unwrap_or(stages);
-        if crossed.len() > 1 {
-            return Err(WestfoldError::SplitLeakage {
-                group_id: group.to_owned(),
-                partitions: Vec::from_iter(crossed).join(" and "),
-            });
-        }
+        check_with_first(&mut all, &trial.group, placed, |a, b| stage(a) != stage(b))?;
     }
     Ok(())
 }
 
 /// Checks a split table on its own: one row per trial, and one role per group.
 pub fn verify_disjoint_splits(rows: &[TrialSplitRow]) -> WestfoldResult<()> {
-    let mut seen = BTreeSet::new();
-    let mut group_roles: BTreeMap<&str, BTreeSet<SplitRole>> = BTreeMap::new();
+    let (mut seen, mut first) = (BTreeSet::new(), BTreeMap::new());
     for row in rows {
         if !seen.insert(row.trial_id.as_str()) {
             return Err(WestfoldError::TwoSplits {
@@ -118,19 +141,11 @@ pub fn verify_disjoint_splits(rows: &[TrialSplitRow]) -> WestfoldResult<()> {
             });
         }
         if row.excluded_reason.is_none() {
-            group_roles
-                .entry(&row.group_id)
-                .or_default()
-                .insert(row.role);
+            let placed = (row.trial_id.as_str(), row.role);
+            check_with_first(&mut first, &row.group_id, placed, |a, b| a != b)?;
         }
     }
-    match group_roles.into_iter().find(|(_, roles)| roles.len() > 1) {
-        None => Ok(()),
-        Some((group, roles)) => Err(WestfoldError::SplitLeakage {
-            group_id: group.to_owned(),
-            partitions: Vec::from_iter(roles.into_iter().map(SplitRole::as_str)).join(" and "),
-        }),
-    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -139,11 +154,9 @@ mod tests {
 
     #[test]
     fn lists_are_written_as_python_writes_them() {
-        // Copied from Python: json.dumps(['a "b"', 'c\\d', 'é\n\t\x7f\x01', '😀, /'])
-        let python = r#"["a \"b\"", "c\\d", "\u00e9\n\t\u007f\u0001", "\ud83d\ude00, /"]"#;
-        assert_eq!(
-            json_list(&["a \"b\"", "c\\d", "é\n\t\u{7f}\u{1}", "😀, /"]),
-            python
-        );
+        // Copied from Python: json.dumps(['a "b"', 'c\\d', 'é\n\r\t\b\f\x7f\x01', '😀, /'])
+        let python = r#"["a \"b\"", "c\\d", "\u00e9\n\r\t\b\f\u007f\u0001", "\ud83d\ude00, /"]"#;
+        let values = ["a \"b\"", "c\\d", "é\n\r\t\u{8}\u{c}\u{7f}\u{1}", "😀, /"];
+        assert_eq!(json_list(&values), python);
     }
 }

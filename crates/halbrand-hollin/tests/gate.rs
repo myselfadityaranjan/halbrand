@@ -80,6 +80,9 @@ fn a_name_needs_a_clear_lead() {
     };
     assert_eq!(check([0.25, 0.625, 0.125]), LimitCheck::Passed { best: 1 });
     assert_eq!(check([0.5, 0.25, 0.25]), LimitCheck::TooClose);
+    // The lead is 0.10 here, and 0.09 there.
+    assert_eq!(check([0.55, 0.45, 0.0]), LimitCheck::Passed { best: 0 });
+    assert_eq!(check([0.56, 0.47, 0.0]), LimitCheck::TooClose);
     let close = ScoreLimits {
         min_top_score: 0.4,
         ..limits
@@ -89,6 +92,16 @@ fn a_name_needs_a_clear_lead() {
         distance: 1.0,
     };
     assert_eq!(close.check(&duel), LimitCheck::TooClose);
+    let exact = Scored {
+        scores: vec![0.5, 0.25, 0.25],
+        distance: 1.0,
+    };
+    let gap = |min_margin_gap| ScoreLimits {
+        min_margin_gap,
+        ..close
+    };
+    assert_eq!(gap(0.25).check(&exact), LimitCheck::Passed { best: 0 });
+    assert_eq!(gap(0.26).check(&exact), LimitCheck::TooClose);
     let far = Scored {
         scores: vec![1.0, 0.0],
         distance: 4.6,
@@ -195,6 +208,23 @@ fn the_outsider_limit_holds_for_cell_purity_too() {
     };
     assert_eq!(open.calibration.result, Some(found));
     assert_eq!(open.calibration.outsider_agents, Some(1));
+}
+
+#[test]
+fn cell_purity_is_held_to_a_share_of_the_outsiders() {
+    // There are 16 known calibration trials, and 20 or 21 outsiders of whom some look like A.
+    let status = |like_a: usize, unlike: usize| {
+        let mut study = easy_study();
+        study.extend(trials(like_a, OutsiderCalibration, "O", &A));
+        study.extend(trials(unlike, OutsiderCalibration, "O", &BETWEEN));
+        let request = fit_request(&study, EstimatorName::CellPurity);
+        let (report, _) = fit_models(request).unwrap();
+        report.models[&EstimatorName::CellPurity].gate.status
+    };
+    assert_eq!(status(2, 18), GateStatus::Open);
+    assert_eq!(status(3, 18), GateStatus::NoThresholdMetOutsiderLimit);
+    // One of five is too many, although it is one of 16 known trials or fewer.
+    assert_eq!(status(1, 4), GateStatus::NoThresholdMetOutsiderLimit);
 }
 
 #[test]

@@ -3,8 +3,9 @@
 use std::collections::BTreeMap;
 
 use halbrand_westfold::{
-    analyze_coverage, assign_grouped_splits, check_tables, group_of, plan, verify_disjoint_splits,
-    Context, ObservedSlot, PlanReport, SplitFraction, StudyTables, TrialSplitRow,
+    analyze_coverage, assign_grouped_splits, check_splits, check_tables, name_groups, plan,
+    verify_disjoint_splits, Context, ObservedSlot, PlanReport, SplitFraction, StudyTables,
+    TrialSplitRow,
 };
 use pyo3::prelude::*;
 use serde_json::json;
@@ -17,6 +18,7 @@ pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(verify_disjoint_splits_json, m)?)?;
     m.add_function(wrap_pyfunction!(plan_study_json, m)?)?;
     m.add_function(wrap_pyfunction!(plan_text, m)?)?;
+    m.add_function(wrap_pyfunction!(check_splits_json, m)?)?;
     m.add_function(wrap_pyfunction!(check_tables_json, m)?)?;
     m.add_function(wrap_pyfunction!(group_trials_json, m)?)?;
     Ok(())
@@ -86,6 +88,16 @@ fn plan_text(report_json: &str) -> PyResult<String> {
     Ok(report.to_string())
 }
 
+/// Plans the study again without changing its splits. Fails unless every trial has a part and the
+/// splits fit the tables.
+#[pyfunction]
+fn check_splits_json(tables_json: &str) -> PyResult<String> {
+    let tables: StudyTables = serde_json::from_str(tables_json).map_err(to_py_err)?;
+    let plan = check_splits(&tables).map_err(to_py_err)?;
+    let answer = json!({ "report": plan.report, "trials": plan.trials });
+    Ok(answer.to_string())
+}
+
 /// Fails if labels contradict the candidates, or if the stored splits do not fit the tables.
 #[pyfunction]
 fn check_tables_json(tables_json: &str) -> PyResult<()> {
@@ -101,11 +113,7 @@ fn group_trials_json(
     group_by: Vec<String>,
 ) -> PyResult<BTreeMap<String, String>> {
     let context: Context = serde_json::from_str(context_json).map_err(to_py_err)?;
-    trials
-        .into_iter()
-        .map(|(trial, block)| {
-            let group = group_of(&trial, &block, context.get(&trial), &group_by);
-            group.map(|group| (trial, group)).map_err(to_py_err)
-        })
-        .collect()
+    let ids: Vec<(&str, &str)> = trials.iter().map(|(t, b)| (&**t, &**b)).collect();
+    let groups = name_groups(&ids, &context, &group_by).map_err(to_py_err)?;
+    Ok(trials.into_iter().map(|(t, _)| t).zip(groups).collect())
 }

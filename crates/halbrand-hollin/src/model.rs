@@ -17,6 +17,7 @@ use crate::gate::{
 };
 use crate::linear::LinearModel;
 use crate::numeric::largest;
+use crate::text::counted;
 use crate::tree::Tree;
 use crate::trial::Trial;
 
@@ -496,13 +497,27 @@ impl GateReport {
     /// What the model does and why, as the end of a sentence that starts with its name.
     pub fn explain(&self) -> String {
         let meaning = self.status.meaning();
-        let Some(found) = self.calibration.result else {
+        let Calibration {
+            known_trials,
+            outsider_trials,
+            outsider_agents,
+            result,
+        } = self.calibration;
+        // The results of an old model come from limits that it never applied.
+        let Some(found) = result.filter(|_| self.status != GateStatus::NotUsed) else {
             return meaning.to_string();
         };
-        let agents = match self.calibration.outsider_agents {
-            Some(1) => " by 1 agent".to_string(),
-            Some(agents) => format!(" by {agents} agents"),
-            None => String::new(),
+        let outsiders = match outsider_trials {
+            0 => ". There were no outsider trials".to_string(),
+            trials => {
+                let agents = outsider_agents.map(|n| format!(" by {}", counted(n, "agent")));
+                format!(
+                    ", and {} of {}{}",
+                    found.outsiders_named,
+                    counted(trials, "outsider trial"),
+                    agents.unwrap_or_default()
+                )
+            }
         };
         let tried = if self.status == GateStatus::Open {
             "In calibration it named"
@@ -510,13 +525,10 @@ impl GateReport {
             "Its best limits named"
         };
         format!(
-            "{meaning}. {tried} {} right and {} wrong of {} trials, and {} of {} outsider \
-             trials{agents}",
+            "{meaning}. {tried} {} right and {} wrong of {}{outsiders}",
             found.correct,
             found.wrong,
-            self.calibration.known_trials,
-            found.outsiders_named,
-            self.calibration.outsider_trials
+            counted(known_trials, "trial")
         )
     }
 }

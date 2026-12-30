@@ -14,12 +14,15 @@ mod model;
 mod numeric;
 mod scorecard;
 mod slices;
+mod stale;
 mod study;
 mod text;
 mod tree;
 mod trial;
 
-pub use compare::{compare_runs, Change, Comparison, Counts, LeftOut, PairedTest, Run};
+pub use compare::{
+    compare_runs, Change, Comparison, Counts, LeftOut, PairedTest, Run, TrainingData,
+};
 pub use error::{HollinError, HollinResult};
 pub use estimator::{EstimatorName, ModelInput};
 pub use gate::{Calibration, GateRules, GateStatus, LimitCheck, Named, ScoreLimits, Scored};
@@ -29,10 +32,11 @@ pub use scorecard::{
     ReliabilityBin, ScoreCalibration, Scorecard, ScoredTrial, Uncertainty, WithdrawnTrial,
 };
 pub use slices::{KnownCounts, OutsiderCounts, Slice, Slices, WideField};
+pub use stale::{Stale, StoredEvaluation};
 pub use study::{
-    fit_models, why_evaluation_is_stale, Cutoff, Design, EvaluationReport, FitReport, FitRequest,
-    FittedModel, GateSettings, ModelResult, Prediction, SealedTest, SelectedBecause,
-    SelectionResult, Settings, StoredModel, TestRequest, TestSet,
+    fit_models, Cutoff, Design, EvaluationReport, FitReport, FitRequest, FittedModel, GateSettings,
+    ModelResult, Prediction, SealedTest, SelectedBecause, SelectionResult, Settings, StoredModel,
+    TestRequest, TestSet,
 };
 pub use text::markdown_lines;
 pub use trial::{

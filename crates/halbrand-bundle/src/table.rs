@@ -1,6 +1,7 @@
 //! A table as typed columns, and its Parquet form.
 
 use std::collections::HashMap;
+use std::panic::catch_unwind;
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -252,6 +253,15 @@ impl Table {
             .find_map(|(column, values)| (column == name).then_some(values))
     }
 
+    /// A column of text, or nothing if the table has no such column.
+    #[must_use]
+    pub fn texts(&self, name: &str) -> Option<&Texts> {
+        match self.column(name) {
+            Some(Column::Text(texts)) => Some(texts),
+            _ => None,
+        }
+    }
+
     pub(crate) fn column_mut(&mut self, name: &str) -> Option<&mut Column> {
         self.columns
             .iter_mut()
@@ -299,6 +309,17 @@ impl Table {
     /// versions stored fewer. `wanted` limits which columns are read; the others stay missing. The
     /// trials are always read, because a file can claim any number of rows without having them.
     pub(crate) fn from_parquet(
+        file: &str,
+        bytes: Vec<u8>,
+        specs: &[ColumnSpec],
+        wanted: Option<&[&str]>,
+    ) -> Result<Self> {
+        // The parquet crate panics on some damaged files.
+        catch_unwind(|| Self::read(file, bytes, specs, wanted))
+            .unwrap_or_else(|_| Err(BundleError::unreadable(file, "it is damaged")))
+    }
+
+    fn read(
         file: &str,
         bytes: Vec<u8>,
         specs: &[ColumnSpec],

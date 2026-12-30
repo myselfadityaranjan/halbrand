@@ -35,7 +35,8 @@ class RunBundle:
     catches accidents and stale files. It does not stop someone who also edits the manifest.
 
     A method that writes does all of its work or none of it, even if the program stops halfway.
-    Programs that write at the same time wait for each other.
+    Programs that write at the same time wait for each other. If another program keeps an old file
+    from being replaced, the change is stored, and an `OSError` names the file.
     """
 
     def __init__(self, path: str | Path) -> None:
@@ -125,7 +126,8 @@ class RunBundle:
     def write_manifest(self, manifest: Record) -> None:
         """Stores a manifest that was read before and then changed.
 
-        Fails if the study was changed in the meantime, or if looks at the test set are missing.
+        Fails if the study was changed in the meantime, if looks at the test set are missing, or if
+        `artifact_checksums` is not the stored one.
         """
         self._core.write_manifest_json(json.dumps(manifest))
 
@@ -133,7 +135,11 @@ class RunBundle:
         return _object("withdrawal_ledger.json", self._core.ledger_json())
 
     def write_ledger(self, ledger: Record) -> None:
-        """Stores a ledger that was read before and then changed. Withdrawals cannot be undone."""
+        """Stores a ledger that was read before and then got more entries.
+
+        Fails if a stored entry is missing or different. To replace an entry, call
+        `register_lineage`. Withdrawals cannot be undone.
+        """
         self._core.write_ledger_json(json.dumps(ledger))
 
     def register_lineage(
@@ -159,6 +165,9 @@ class RunBundle:
 
         The assignment and split tables keep a row per trial, so its block still counts as
         incomplete, but nothing says whose trial it was. This cannot be undone.
+
+        Fails if a file cannot be deleted or replaced, for example because another program uses it.
+        Data can still be on the disk then. Close that program and call this again.
         """
         trials, artifacts = self._core.delete_withdrawn()
         return {"trials": trials, "artifacts": artifacts}

@@ -1,9 +1,11 @@
 //! Which runs are missing, which come first, and which agents can be compared at all.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use halbrand_westfold::{
-    analyze_coverage, check_fit, link_agents, CollectionPlan, CoverageStatus, ObservedSlot,
+    analyze_coverage, check_fit, link_agents, CollectionPlan, CoverageStatus, MissingSlot,
+    ObservedSlot, RepairRecommendation,
 };
 use proptest::prelude::*;
 
@@ -53,6 +55,85 @@ fn the_missing_corner_is_the_run_to_collect() {
     );
     assert_eq!(first.newly_completed_agent_contrasts, 1);
     assert_eq!(first.newly_completed_runner_contrasts, 1);
+}
+
+/// The first run to collect lets agents meet in a new runner. Among equals, the runner with the
+/// fewest runs comes first.
+#[test]
+fn what_to_collect_first_has_a_fixed_order() {
+    let runs = [
+        ("b1", "A", "X"),
+        ("b1", "A", "Y"),
+        ("b1", "B", "Y"),
+        ("b2", "A", "X"),
+        ("b2", "B", "X"),
+        ("b2", "B", "Y"),
+        ("b3", "A", "X"),
+        ("b3", "B", "X"),
+        ("b3", "B", "Y"),
+    ];
+    let order = |runs: &[(&str, &str, &str)]| -> Vec<(String, String, bool)> {
+        let observed: Vec<ObservedSlot> = runs.iter().map(|(b, a, r)| slot(b, a, r)).collect();
+        let found = analyze(&observed).recommendations.into_iter();
+        let first = found.map(|r| (r.slots[0].clone(), r.completes_missing_factor_overlap));
+        first
+            .map(|(s, new)| (s.block_id, s.candidate + &s.runner, new))
+            .collect()
+    };
+    let expected = |rows: &[(&str, &str, bool)]| -> Vec<(String, String, bool)> {
+        let rows = rows.iter();
+        rows.map(|(b, cell, new)| ((*b).into(), (*cell).into(), *new))
+            .collect()
+    };
+    // X has five runs and Y has four, so Y comes first, although b1 lacks a run in X.
+    let all = [
+        ("b2", "AY", false),
+        ("b3", "AY", false),
+        ("b1", "BX", false),
+    ];
+    assert_eq!(order(&runs), expected(&all));
+    // Without b1, agent A was never seen in Y.
+    let new = [("b2", "AY", true), ("b3", "AY", true)];
+    assert_eq!(order(&runs[3..]), expected(&new));
+}
+
+/// No single run completes a comparison in a block that has none, but two runs do.
+#[test]
+fn a_block_without_runs_needs_two() {
+    let failed = ObservedSlot {
+        completed: false,
+        ..slot("b1", "A", "X")
+    };
+    let plan = analyze(&[failed]);
+    assert_eq!(plan.missing_count, 4);
+    let best = &plan.recommendations[0];
+    assert_eq!((best.slots.len(), best.total_new_contrasts), (2, 1));
+    assert!(best.completes_missing_factor_overlap);
+}
+
+/// Looking at every pair of many missing runs would take too long.
+#[test]
+fn pairs_are_only_ranked_in_tasks_that_lack_few_runs() {
+    let runners: Vec<String> = (0..7).map(|i| format!("R{i}")).collect();
+    let failed = ObservedSlot {
+        completed: false,
+        ..slot("b1", "A", "R0")
+    };
+    let ranked = |runners: &[String]| {
+        let failed = std::slice::from_ref(&failed);
+        let found = analyze_coverage(
+            failed,
+            &names(&["A", "B"]),
+            runners,
+            &names(&["default"]),
+            1.0,
+        );
+        let found = found.unwrap().recommendations.into_iter();
+        found.filter(|r| r.slots.len() == 2).count()
+    };
+    // Two agents in each of 6 runners, and 15 pairs of runners for each of 2 agents.
+    assert_eq!(ranked(&runners[..6]), 6 + 2 * 15);
+    assert_eq!(ranked(&runners), 0);
 }
 
 #[test]
@@ -120,6 +201,9 @@ fn a_fit_needs_every_agent_and_shared_runners() {
         .unwrap()
         .contains("by only 1 usable fit trial under"));
 
+    let few = judge(&[("A", "X", 4), ("B", "X", 9), ("C", "X", 9)]);
+    assert!(few.weak.unwrap().ends_with("collect at least 5"));
+
     let enough = judge(&[("A", "X", 5), ("B", "X", 9), ("B", "Y", 5), ("C", "Y", 9)]);
     assert_eq!(
         (enough.absent, enough.confounded, enough.weak),
@@ -166,7 +250,13 @@ proptest! {
     #[test]
     fn coverage_agrees_with_counting_by_hand(
         runs in prop::collection::vec((0..3usize, 0..4usize, 0..3usize, 0..2usize, prop::bool::weighted(0.8)), 1..40),
+        (agents, runners, conditions) in (2..5usize, 1..4usize, 1..3usize),
     ) {
+        let levels = [&AGENTS[..agents], &RUNNERS[..runners], &CONDITIONS[..conditions]];
+        let runs: Vec<_> = runs
+            .into_iter()
+            .map(|(b, a, r, c, completed)| (b, a % agents, r % runners, c % conditions, completed))
+            .collect();
         let observed: Vec<ObservedSlot> = runs.iter().map(|(b, a, r, c, completed)| ObservedSlot {
             block_id: format!("b{b}"),
             candidate: AGENTS[*a].into(),
@@ -175,7 +265,7 @@ proptest! {
             completed: *completed,
         }).collect();
         let plan = analyze_coverage(
-            &observed, &names(&AGENTS), &names(&RUNNERS), &names(&CONDITIONS), 1.0,
+            &observed, &names(levels[0]), &names(levels[1]), &names(levels[2]), 1.0,
         ).unwrap();
 
         let mut blocks: BTreeMap<String, BTreeSet<(usize, usize, usize)>> = BTreeMap::new();
@@ -186,14 +276,14 @@ proptest! {
             }
         }
         prop_assert_eq!(plan.blocks, blocks.len());
-        let complete = blocks.values().filter(|done| done.len() == 24).count();
+        let complete = blocks.values().filter(|done| done.len() == agents * runners * conditions).count();
         prop_assert_eq!(plan.complete_blocks, complete);
 
         let mut missing = Vec::new();
         for (block, done) in &blocks {
-            for (a, agent) in AGENTS.iter().enumerate() {
-                for (r, runner) in RUNNERS.iter().enumerate() {
-                    for (c, condition) in CONDITIONS.iter().enumerate() {
+            for (a, agent) in levels[0].iter().enumerate() {
+                for (r, runner) in levels[1].iter().enumerate() {
+                    for (c, condition) in levels[2].iter().enumerate() {
                         if !done.contains(&(a, r, c)) {
                             missing.push([&**block, agent, runner, condition].map(str::to_owned));
                         }
@@ -223,10 +313,17 @@ proptest! {
             let gained = (r.newly_completed_agent_contrasts, r.newly_completed_runner_contrasts);
             prop_assert_eq!(gained, (c - a, d - b));
         }
-        let rank = |r: &halbrand_westfold::RepairRecommendation| {
-            (r.completes_missing_factor_overlap, r.contrasts_per_unit_cost)
+        // New meetings first, then the most comparisons per run, then the rarest runner.
+        let runs_in = |slot: &MissingSlot| {
+            let cells = blocks.values().flatten();
+            cells.filter(|(_, r, _)| RUNNERS[*r] == slot.runner).count()
         };
-        prop_assert!(plan.recommendations.windows(2).all(|w| rank(&w[0]) >= rank(&w[1])));
+        let rank = |r: &RepairRecommendation| {
+            let gained = r.total_new_contrasts * 2 / r.slots.len();
+            let rarest = r.slots.iter().map(runs_in).min();
+            (!r.completes_missing_factor_overlap, Reverse(gained), rarest, r.slots.clone())
+        };
+        prop_assert!(plan.recommendations.iter().map(rank).is_sorted());
     }
 
     #[test]

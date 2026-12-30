@@ -3,12 +3,14 @@
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
-use common::{add, add_task, crossed, plan_and_store, record, study};
+use common::{add, add_task, crossed, parts, plan_and_store, record, study};
 use halbrand_anor::{LabelSource, TerminalStatus};
 use halbrand_westfold::{
-    check_factor, plan, setup_shortcut, CoverageStatus, FactorStatus, PlanReport, SplitRole,
-    StudyTables, TrialSplitRow, WarningCode, WestfoldError,
+    check_factor, check_splits, check_tables, name_groups, plan, setup_shortcut, CoverageStatus,
+    FactorStatus, LeftOut, MissingSlot, PlanReport, SplitRole, Step, StudyTables, TrialSplitRow,
+    WarningCode, WestfoldError,
 };
 use proptest::prelude::*;
 
@@ -44,6 +46,7 @@ fn lose_events(tables: &mut StudyTables, lost: impl Fn(&str) -> bool) {
 fn a_crossed_study_has_nothing_to_warn_about() {
     let report = report(&crossed(30));
     assert_eq!(report.status, CoverageStatus::Crossed);
+    assert!(report.complete);
     assert_eq!(report.warnings, Vec::<String>::new());
     assert_eq!(report.training_refused, None);
     assert_eq!(report.context_shortcut_accuracy, Some(0.5));
@@ -79,6 +82,17 @@ fn runs_without_all_their_events_do_not_link_agents() {
         problems(&report),
         [WarningCode::NoSharedRunner, WarningCode::SetupNamesAgent]
     );
+}
+
+/// Old tables do not say how many events were lost.
+#[test]
+fn runs_that_do_not_mention_lost_events_count() {
+    let mut tables = crossed(12);
+    let expected = report(&tables);
+    for trial in &mut tables.trials {
+        trial.dropped_events = None;
+    }
+    assert_eq!(report(&tables), expected);
 }
 
 #[test]
@@ -139,19 +153,299 @@ fn shared_runners_in_the_selection_part_do_not_hide_a_confounded_fit() {
         .starts_with("in the fit tasks alone, A and B share no runner, so"));
 }
 
+/// Every agent is expected in every harness, whichever part shows the harness first.
 #[test]
-fn a_run_in_an_unplanned_setting_fills_no_gap() {
+fn a_harness_or_condition_of_one_sealed_task_is_missing_everywhere_else() {
     let mut tables = crossed(12);
     plan_and_store(&mut tables).unwrap();
-    let test = tables.splits.iter().find(|s| s.role == SplitRole::Test);
-    let task = test.unwrap().group_id.clone();
-    let before = report(&tables).parts[&SplitRole::Test].clone();
-    add(&mut tables, &task, "A", "Z");
-    plan_and_store(&mut tables).unwrap();
-    let after = &report(&tables).parts[&SplitRole::Test];
-    assert_eq!(before.missing_trials, Some(0));
-    assert_eq!(after.missing_trials, Some(0));
-    assert_eq!(after.usable_trials, before.usable_trials + 1);
+    for part in [SplitRole::Calibration, SplitRole::Test] {
+        for (runner, condition) in [("Z", "default"), ("X", "hard")] {
+            let mut tables = tables.clone();
+            let mut tasks = parts(&tables).into_iter();
+            let (task, _) = tasks.find(|(_, role)| *role == part).unwrap();
+            for agent in ["A", "B"] {
+                let id = add(&mut tables, &task, agent, runner);
+                let context = tables.context.get_mut(&id).unwrap();
+                context.insert("condition".into(), Some(condition.into()));
+            }
+            let report = plan_and_store(&mut tables).unwrap().report;
+            assert_eq!(report.runners.len() * report.conditions.len(), {
+                if runner == "Z" {
+                    3
+                } else {
+                    4
+                }
+            });
+            // In a new condition, harness Y is missing too, also from the task itself.
+            let [per_task, in_task] = if runner == "Z" { [2, 0] } else { [4, 2] };
+            assert_eq!(report.status, CoverageStatus::Collect);
+            assert!(!report.complete);
+            assert_eq!(report.coverage.missing_count, 8 * per_task);
+            assert_eq!(report.sealed_missing_slots.len(), 3 * per_task + in_task);
+            let screen = report.to_string();
+            let answer = format!("NOT YET. {} runs missing, from 8 of 8 fit", 8 * per_task);
+            assert!(screen.contains(&answer), "{screen}");
+        }
+    }
+}
+
+/// `group_by` can put the runs of one task into several parts. No part has them all.
+#[test]
+fn runs_of_a_task_may_be_spread_over_the_parts() {
+    let mut tables = study();
+    for task in 0..6 {
+        for agent in ["A", "B"] {
+            for runner in ["X", "Y", "Z"] {
+                add(&mut tables, &format!("t{task}"), agent, runner);
+            }
+        }
+    }
+    tables.settings.group_by = vec!["runner".into()];
+    let whole = plan_and_store(&mut tables).unwrap().report;
+    let tasks = |part| whole.parts[&part].tasks;
+    assert_eq!(SplitRole::PARTS.map(tasks), [6, 0, 6, 6]);
+    assert!(whole.complete);
+
+    // A missing run belongs to the part that has the other runs of its harness.
+    for (runner, part) in ["X", "Y", "Z"].map(|r| (r, parts(&tables)[r])) {
+        let mut tables = tables.clone();
+        lose_events(&mut tables, |id| id.starts_with(&format!("t3/A/{runner}")));
+        let report = report(&tables);
+        assert!(!report.complete);
+        let missing = |role| report.parts[&role].missing_trials;
+        let expected = SplitRole::PARTS.map(|role| Some(usize::from(role == part)));
+        assert_eq!(SplitRole::PARTS.map(missing), expected);
+    }
+}
+
+type RandomRun = (usize, usize, usize, usize, usize, usize);
+
+fn random_study(runs: &[RandomRun], group_by: usize) -> StudyTables {
+    let mut tables = study();
+    let fields = [
+        &[][..],
+        &["day"],
+        &["runner"],
+        &["task_lineage", "runner"],
+        &["day", "runner"],
+    ];
+    tables.settings.group_by = fields[group_by].iter().map(|f| (*f).to_owned()).collect();
+    for (task, agent, runner, condition, day, state) in runs {
+        let (agent, runner) = (["A", "B", "O"][*agent], ["X", "Y", "Z"][*runner]);
+        let id = add(&mut tables, &format!("t{task}"), agent, runner);
+        let context = tables.context.get_mut(&id).unwrap();
+        context.insert("condition".into(), Some(["c", "d"][*condition].into()));
+        context.insert("day".into(), Some(format!("day{day}")));
+        match state {
+            0 => tables.trials.last_mut().unwrap().terminal_status = TerminalStatus::Failed,
+            1 => tables.trials.last_mut().unwrap().dropped_events = Some(1),
+            2 => drop(tables.labels.pop()),
+            3 => drop(context.insert("runner".into(), None)),
+            _ => {}
+        }
+    }
+    tables
+}
+
+/// Gives every group of known trials a random part, or none, as splits from elsewhere.
+fn supply_splits(tables: &mut StudyTables, chosen: &[usize]) {
+    let groups: Vec<String> = parts(tables).into_keys().collect();
+    for row in &mut tables.splits {
+        let group = groups.iter().position(|g| *g == row.group_id);
+        let part = group.map(|i| chosen[i % chosen.len()]);
+        match part.and_then(|part| SplitRole::PARTS.get(part)) {
+            Some(role) => row.role = *role,
+            None => row.excluded_reason = Some("not used".into()),
+        }
+    }
+    tables.splits_made_with = None;
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(600))]
+
+    /// Looks for every run of the design in the whole study, one after the other.
+    #[test]
+    fn missing_runs_agree_with_looking_for_each_one(
+        runs in prop::collection::vec((0..6usize, 0..3usize, 0..3usize, 0..2usize, 0..4usize, 0..12usize), 1..60),
+        group_by in 0..5usize,
+        supplied in prop::option::of(prop::collection::vec(0..5usize, 1..12)),
+    ) {
+        let mut tables = random_study(&runs, group_by);
+        if plan_and_store(&mut tables).is_err() {
+            return Ok(()); // Nothing to compare, or nothing to group by.
+        }
+        if let Some(chosen) = supplied {
+            supply_splits(&mut tables, &chosen);
+        }
+
+        let role_of = |id: &str| {
+            let row = tables.splits.iter().find(|row| row.trial_id == id).unwrap();
+            row.excluded_reason.is_none().then_some(row.role)
+        };
+        let label_of = |id: &str| tables.labels.iter().find(|l| l.trial_id == id);
+        let value = |id: &str, field: &str| tables.context[id].get(field).cloned().flatten();
+        // Part, task, agent, runner, condition, and whether the run can be used.
+        let known: Vec<_> = tables
+            .trials
+            .iter()
+            .filter(|t| t.trial_id.as_bytes()[3] != b'O')
+            .filter_map(|t| Some((
+                role_of(&t.trial_id)?,
+                t.block_id.clone(),
+                label_of(&t.trial_id).map(|l| l.target.clone()),
+                value(&t.trial_id, "runner"),
+                value(&t.trial_id, "condition").unwrap(),
+                t.terminal_status == TerminalStatus::Completed && t.dropped_events == Some(0),
+            )))
+            .collect();
+        let dev = |part: SplitRole| part <= SplitRole::Selection;
+        let recorded = |r: &&(SplitRole, String, Option<String>, Option<String>, String, bool)| {
+            r.2.is_some() && r.3.is_some()
+        };
+        let planned = plan(&tables);
+        if !known.iter().filter(recorded).any(|r| dev(r.0)) {
+            let expected = match known.iter().any(|r| dev(r.0)) {
+                true => WestfoldError::NothingToCompare,
+                false => WestfoldError::NoKnownTrials,
+            };
+            prop_assert_eq!(planned.unwrap_err(), expected);
+            return Ok(());
+        }
+        let report = planned.unwrap().report;
+
+        let tasks: BTreeSet<&String> = known.iter().map(|r| &r.1).collect();
+        let runners: BTreeSet<&String> = known.iter().filter_map(|r| r.3.as_ref()).collect();
+        let named = known.iter().filter(|r| r.3.is_some());
+        let conditions: BTreeSet<&String> = named.map(|r| &r.4).collect();
+        let mut missing: BTreeMap<SplitRole, Vec<[&str; 4]>> = BTreeMap::new();
+        for task in &tasks {
+            for agent in ["A", "B"] {
+                for runner in &runners {
+                    for condition in &conditions {
+                        let of_task = known.iter().filter(|r| r.1 == **task);
+                        let like_it = of_task.clone().filter(|r| {
+                            r.3.as_ref() == Some(*runner) && r.4 == **condition
+                        });
+                        if like_it.clone().any(|r| r.2.as_deref() == Some(agent) && r.5) {
+                            continue;
+                        }
+                        let part = like_it.map(|r| r.0).min();
+                        let part = part.or(of_task.map(|r| r.0).min()).unwrap();
+                        missing.entry(part).or_default().push([task, agent, runner, condition]);
+                    }
+                }
+            }
+        }
+        let expected = |parts: &[SplitRole]| {
+            let runs = parts.iter().filter_map(|part| missing.get(part)).flatten();
+            runs.copied().collect::<BTreeSet<_>>()
+        };
+        let slots = |slots: &[MissingSlot]| -> Vec<[String; 4]> {
+            let texts = |s: &MissingSlot| {
+                [&s.block_id, &s.candidate, &s.runner, &s.condition].map(String::clone)
+            };
+            slots.iter().map(texts).collect()
+        };
+        prop_assert_eq!(&report.runners.iter().collect::<BTreeSet<_>>(), &runners);
+        prop_assert_eq!(&report.conditions.iter().collect::<BTreeSet<_>>(), &conditions);
+        prop_assert_eq!(
+            slots(&report.coverage.missing_slots),
+            Vec::from_iter(expected(&SplitRole::PARTS[..2]))
+        );
+        prop_assert_eq!(
+            slots(&report.sealed_missing_slots),
+            Vec::from_iter(expected(&SplitRole::PARTS[2..]))
+        );
+        for part in SplitRole::PARTS {
+            let lacks = missing.get(&part).map_or(0, Vec::len);
+            prop_assert_eq!(report.parts[&part].missing_trials, Some(lacks));
+        }
+        let dev_tasks: BTreeSet<&String> =
+            known.iter().filter(|r| dev(r.0)).map(|r| &r.1).collect();
+        prop_assert_eq!(report.coverage.blocks, dev_tasks.len());
+
+        let runners_of = |agent: &str| -> BTreeSet<&String> {
+            let runs = known.iter().filter(|r| dev(r.0) && r.5 && r.2.as_deref() == Some(agent));
+            runs.filter_map(|r| r.3.as_ref()).collect()
+        };
+        let [a, b] = ["A", "B"].map(runners_of);
+        // An agent that never ran is missing. It is not confounded.
+        let status = if !a.is_empty() && !b.is_empty() && a.is_disjoint(&b) {
+            CoverageStatus::ConfoundedNoOverlap
+        } else if expected(&SplitRole::PARTS[..2]).is_empty() {
+            CoverageStatus::Crossed
+        } else {
+            CoverageStatus::Collect
+        };
+        prop_assert_eq!(report.status, status);
+        let unrecorded = known.iter().filter(|r| !recorded(r)).count();
+        prop_assert_eq!(report.unrecorded_trials, unrecorded);
+        let complete = status == CoverageStatus::Crossed && missing.is_empty() && unrecorded == 0;
+        prop_assert_eq!(report.complete, complete);
+        prop_assert_eq!(report.to_string().contains("\n\nYES, in "), complete);
+        prop_assert_eq!(check_splits(&tables).unwrap().report, report);
+    }
+}
+
+/// Tasks can be done, while nothing says what some other runs were.
+#[test]
+fn a_run_without_records_keeps_the_plan_incomplete() {
+    for (label, context) in [(true, false), (false, true)] {
+        let mut tables = crossed(12);
+        let again = add(&mut tables, "t00", "A", "X");
+        assert!(report(&tables).complete);
+        forget(&mut tables, label, context, |id| id == again);
+        let unfinished = report(&tables);
+        assert_eq!(unfinished.status, CoverageStatus::Crossed);
+        assert_eq!(unfinished.unrecorded_trials, 1);
+        assert!(!unfinished.complete);
+        let screen = unfinished.to_string();
+        let answer = "\n\nNOT YET. No run is missing from the 8 fit and selection tasks. Records \
+                      are missing for 1 planned\nrun.\n\n";
+        assert!(screen.contains(answer), "{screen}");
+
+        tables.withdrawn.insert(again);
+        assert!(report(&tables).complete);
+    }
+}
+
+#[test]
+fn a_condition_that_describes_the_task_is_noticed() {
+    let warned = |tasks: usize, condition: &dyn Fn(usize) -> String| {
+        let mut tables = crossed(tasks);
+        record(&mut tables, "condition", |_, _, i| Some(condition(i / 4)));
+        let warnings = report(&tables).warnings.into_iter();
+        let about = warnings.filter(|w| w.contains("condition"));
+        about.collect::<Vec<_>>()
+    };
+    let expected = |once, all| {
+        format!(
+            "{once} of {all} conditions were used in one task only, but every agent is expected \
+             to run every task under each of them; if `condition` describes the task or a single \
+             run, record it in another context field"
+        )
+    };
+    assert_eq!(warned(6, &|task| format!("{task}")), [expected(6, 6)]);
+    // Tasks 0 to 3 share a condition.
+    let shared = |task: usize| format!("{}", task.max(3));
+    assert_eq!(warned(6, &shared), [expected(2, 3)]);
+    assert_eq!(warned(5, &shared), Vec::<String>::new());
+    assert_eq!(warned(1, &|task| format!("{task}")), Vec::<String>::new());
+}
+
+/// Two harnesses and a condition per run would ask for 2,880,000 runs.
+#[test]
+fn a_design_that_nobody_can_collect_is_refused() {
+    let mut tables = crossed(300);
+    record(&mut tables, "condition", |_, _, i| Some(format!("run {i}")));
+    assert_eq!(
+        plan(&tables).unwrap_err().to_string(),
+        "this study lacks 1438800 runs, because every agent is expected to run its 300 tasks \
+         under 2 runners and 1200 conditions; if the runner or the condition differs from run to \
+         run, record that in another context field; otherwise study fewer agents, runners or \
+         tasks at once"
+    );
 }
 
 #[test]
@@ -185,8 +479,151 @@ fn an_agent_without_a_usable_run_is_named() {
     tables.settings.candidates.push("C".into());
     let report = report(&tables);
     assert_eq!(report.status, CoverageStatus::Collect);
-    assert_eq!(problems(&report), [WarningCode::AgentNeverRan]);
-    assert!(report.warnings[0].starts_with("no usable run of C in the fit and selection tasks"));
+    assert_eq!(problems(&report), [WarningCode::AgentNeverRan; 3]);
+    assert_eq!(
+        report.warnings,
+        [
+            "no usable run of C in the fit and selection tasks, so a model learns nothing about C",
+            "no usable run of C in the calibration tasks, so the calibration says nothing about C",
+            "no usable run of C in the test tasks, so the test says nothing about C",
+        ]
+    );
+}
+
+/// Each step has its own warning, and a run without a context record cannot be compared.
+#[test]
+fn the_step_that_lacks_an_agent_is_named() {
+    let mut tables = crossed(24);
+    plan_and_store(&mut tables).unwrap();
+    for (part, warning, limits) in [
+        (
+            SplitRole::Calibration,
+            "no usable run of B in the calibration tasks, so the calibration says nothing about B",
+            &[Step::Fit, Step::Evaluation][..],
+        ),
+        (
+            SplitRole::Test,
+            "no usable run of B in the test tasks, so the test says nothing about B",
+            &[Step::Evaluation],
+        ),
+    ] {
+        let mut tables = tables.clone();
+        let parts = parts(&tables);
+        forget(&mut tables, false, true, |id| {
+            id.contains("/B/") && parts[&id[..3]] == part
+        });
+        let report = report(&tables);
+        assert_eq!(report.warnings.len(), 2, "{:?}", report.warnings);
+        assert_eq!(report.warnings[0], warning);
+        assert!(report.warnings[1].contains("without a context record"));
+        assert_eq!(report.design_problems.len(), 1);
+        assert_eq!(report.design_problems[0].limits, limits);
+    }
+}
+
+/// A model is chosen with the selection tasks, so it has seen their agents.
+#[test]
+fn an_agent_that_only_ran_selection_tasks_is_not_absent() {
+    let mut tables = crossed(24);
+    plan_and_store(&mut tables).unwrap();
+    let parts = parts(&tables);
+    lose_events(&mut tables, |id| {
+        id.contains("/B/") && parts[&id[..3]] == SplitRole::Fit
+    });
+    let report = report(&tables);
+    assert_eq!(report.warnings, Vec::<String>::new());
+    assert_eq!(report.status, CoverageStatus::Collect);
+}
+
+/// The runs of a study may still be going on when a model is trained. Four tasks leave none for
+/// the selection, which is no reason to refuse either.
+#[test]
+fn a_test_part_without_a_usable_run_can_still_get_one() {
+    let mut tables = crossed(4);
+    plan_and_store(&mut tables).unwrap();
+    let parts = parts(&tables);
+    lose_events(&mut tables, |id| parts[&id[..3]] == SplitRole::Test);
+    let report = report(&tables);
+    assert_eq!(report.parts[&SplitRole::Test].usable_trials, 0);
+    assert_eq!(report.training_refused, None);
+    let warnings = &report.warnings;
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert_eq!(
+        warnings[0],
+        "no usable run of A and B in the test tasks, so the test says nothing about A and B"
+    );
+    assert!(warnings[1].starts_with("no task is left for selection"));
+}
+
+/// Forgets the label, the context record or both of every run for which `lost` is true.
+fn forget(tables: &mut StudyTables, label: bool, context: bool, lost: impl Fn(&str) -> bool) {
+    if label {
+        tables.labels.retain(|l| !lost(&l.trial_id));
+    }
+    if context {
+        tables.context.retain(|id, _| !lost(id));
+    }
+}
+
+/// Runs that are planned but did not happen yet have no records. Their tasks used to drop out of
+/// the count, so the plan called the study complete.
+#[test]
+fn tasks_without_any_record_are_missing() {
+    for (label, context) in [(true, true), (true, false), (false, true)] {
+        let mut tables = crossed(24);
+        plan_and_store(&mut tables).unwrap();
+        let expected = |part: &[SplitRole]| {
+            let parts = parts(&tables).into_iter();
+            4 * parts
+                .filter(|(task, role)| task.as_str() < "t12" && part.contains(role))
+                .count()
+        };
+        let [fit, selection, calibration, test] = SplitRole::PARTS.map(|part| expected(&[part]));
+        forget(&mut tables, label, context, |id| id < "t12");
+        let report = report(&tables);
+        assert_eq!(report.status, CoverageStatus::Collect);
+        assert!(!report.complete);
+        assert_eq!(report.coverage.blocks, 16);
+        assert_eq!(report.coverage.missing_count, fit + selection);
+        assert_eq!(report.sealed_missing_slots.len(), calibration + test);
+        let missing = |part| report.parts[&part].missing_trials.unwrap();
+        assert_eq!(
+            SplitRole::PARTS.map(missing),
+            [fit, selection, calibration, test]
+        );
+    }
+}
+
+/// The fit and selection tasks are complete, but nothing tests agent B.
+#[test]
+fn runs_that_only_the_sealed_parts_lack_are_missing_too() {
+    let mut tables = crossed(24);
+    plan_and_store(&mut tables).unwrap();
+    let parts = parts(&tables);
+    let sealed = |id: &str| matches!(parts[&id[..3]], SplitRole::Calibration | SplitRole::Test);
+    lose_events(&mut tables, |id| id.contains("/B/") && sealed(id));
+    let report = report(&tables);
+    assert_eq!(report.status, CoverageStatus::Crossed);
+    assert!(!report.complete);
+    assert_eq!(report.sealed_missing_slots.len(), 16);
+    assert!(report
+        .sealed_missing_slots
+        .iter()
+        .all(|slot| slot.candidate == "B"));
+    assert_eq!(problems(&report), [WarningCode::AgentNeverRan; 2]);
+    let screen = report.to_string();
+    assert!(
+        screen.contains(
+            "NOT YET. No run is missing from the 16 fit and selection tasks. The calibration and \
+             test tasks\nlack 16 runs."
+        ),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("\n  B      X        8 tasks (t"),
+        "{screen}"
+    );
+    assert!(screen.contains("\n  -> Start with B in X on t"), "{screen}");
 }
 
 #[test]
@@ -202,12 +639,12 @@ fn runs_without_a_label_or_context_are_counted() {
         report.warnings,
         [
             format!(
-                "1 known trial ({}) without a label: this plan leaves them out",
+                "1 known trial ({}) without a label: this plan cannot count them",
                 ids[0]
             ),
             format!(
                 "5 known trials ({}, {}, {}, ...) without a context record that names the runner: \
-                 this plan leaves them out",
+                 this plan cannot count them",
                 ids[1], ids[2], ids[3]
             ),
         ]
@@ -267,7 +704,6 @@ fn a_setup_that_says_little_is_not_a_problem() {
     assert_eq!(report.warnings, Vec::<String>::new());
 }
 
-/// Expected hits come from version 0.2, with scikit-learn 1.10 fitting to a tolerance of 1e-10.
 /// Marks agent B under runner Y in tasks for which `marked` holds, so that nothing else says more.
 fn mark(tables: &mut StudyTables, marked: impl Fn(usize) -> bool) {
     record(tables, "platform", |agent, runner, i| {
@@ -297,15 +733,61 @@ fn a_certain_but_small_advantage_is_not_a_problem() {
     assert_eq!(large.context_shortcut_fields, ["platform"]);
 }
 
+/// Naming B in 24 of 60 tasks is right in 60% of runs, which is 10 points above chance.
+#[test]
+fn ten_points_above_chance_are_worth_a_warning() {
+    for (tasks, fields) in [(23, &[][..]), (24, &["platform"][..])] {
+        let mut tables = crossed(60);
+        mark(&mut tables, |task| task < tasks);
+        assert_eq!(shortcut_fields(&tables), fields, "{tasks} tasks");
+    }
+}
+
 /// The runner varies too, so two fields are tested and luck gets two chances: 2 / 2^5 is more than
-/// 0.05, and 2 / 2^6 is less.
+/// 0.05, and 2 / 2^6 is less. Fields that never change are not tested.
 #[test]
 fn luck_is_counted_for_every_field_that_varies() {
     for (tasks, fields) in [(5, &[][..]), (6, &["platform"][..])] {
         let mut tables = crossed(8);
+        for constant in ["network", "region"] {
+            record(&mut tables, constant, |_, _, _| Some("same".into()));
+        }
         mark(&mut tables, |task| task < tasks);
         assert_eq!(shortcut_fields(&tables), fields, "{tasks} tasks");
     }
+}
+
+/// One field knows agent B under runner X, and the other one under Y. Together they know it always.
+#[test]
+fn the_warning_quotes_what_works_best() {
+    let quoted = |tables: &StudyTables| {
+        let report = report(tables);
+        let text = report.warnings[0].clone();
+        let percent = text.split("agent in ").nth(1).unwrap().split(' ').next();
+        (
+            report.context_shortcut_accuracy.unwrap(),
+            percent.unwrap().to_owned(),
+        )
+    };
+    let mut tables = crossed(30);
+    for (field, at) in [("platform", "X"), ("network", "Y")] {
+        record(&mut tables, field, |agent, runner, _| {
+            Some(format!("{}", (agent, runner) == ("B", at)))
+        });
+    }
+    assert_eq!(quoted(&tables), (1.0, "100%".to_owned()));
+
+    // Fields that say nothing can also mislead the classifier that sees them all.
+    let mut tables = crossed(30);
+    mark(&mut tables, |_| true);
+    for noise in 2..9 {
+        record(&mut tables, &format!("noise{noise}"), |_, _, i| {
+            Some(format!("{}", i * i * noise % 23))
+        });
+    }
+    let (together, percent) = quoted(&tables);
+    assert!(together < 0.70, "{together}");
+    assert_eq!(percent, "75%");
 }
 
 #[test]
@@ -328,6 +810,7 @@ fn names_of_tasks_are_not_part_of_the_setup() {
     assert_eq!(shortcut_fields(&tables), Vec::<String>::new());
 }
 
+/// Expected hits come from version 0.2, with scikit-learn 1.10 fitting to a tolerance of 1e-10.
 #[test]
 fn the_shortcut_is_what_scikit_learn_measures() {
     for (agents, hits, chance) in [(2, 49.0 / 80.0, 0.5), (3, 64.0 / 120.0, 1.0 / 3.0)] {
@@ -369,6 +852,18 @@ fn the_shortcut_is_what_scikit_learn_measures() {
         assert_eq!(shortcut.accuracy, Some(hits));
         assert_eq!(shortcut.chance, Some(chance));
     }
+}
+
+#[test]
+fn a_start_time_for_every_trial_does_not_slow_planning_down() {
+    let mut tables = crossed(1500);
+    for (trial, context) in &mut tables.context {
+        context.insert("started".to_owned(), Some(trial.clone()));
+    }
+    let start = Instant::now();
+    assert_eq!(report(&tables).context_shortcut_accuracy, Some(0.5));
+    // It takes a fraction of a second, but minutes if every trial holds a row of zeros.
+    assert!(start.elapsed() < Duration::from_secs(20));
 }
 
 #[test]
@@ -467,17 +962,69 @@ fn groups_can_be_made_from_several_fields() {
     assert_eq!(tables.splits[0].group_id, r#"["a0", "b0"]"#);
     let groups: BTreeSet<&str> = tables.splits.iter().map(|s| &*s.group_id).collect();
     assert_eq!(groups.len(), 12);
+}
 
-    let first = tables.trials[0].trial_id.clone();
-    tables
+/// A run that was registered before it happened has no context record yet.
+#[test]
+fn a_run_takes_the_group_of_the_other_runs_of_its_task() {
+    let mut tables = crossed(12);
+    tables.settings.group_by = vec!["team".into(), "task_lineage".into()];
+    record(&mut tables, "team", |_, _, i| {
+        Some(format!("team {}", i / 16))
+    });
+    let mut unfinished = tables.clone();
+    unfinished
         .context
-        .get_mut(&first)
-        .unwrap()
-        .insert("team".into(), Some(String::new()));
-    let error = plan(&tables).unwrap_err().to_string();
-    let expected =
-        format!("group_by uses team, but trial {first} has no such value in its context record");
+        .retain(|id, _| !id.contains("/B/") && !id.starts_with("t11"));
+    let error = plan(&unfinished).unwrap_err().to_string();
+    let expected = "group_by uses team, but trial t11/A/X/44 does not record it, and the other \
+                    runs of task t11 record no value or several; record it for this trial, then \
+                    plan again";
     assert_eq!(error, expected);
+
+    for id in ["t11/A/X/44", "t11/A/Y/45"] {
+        let of_trial = tables.context[id].clone();
+        unfinished.context.insert(id.into(), of_trial);
+    }
+    plan_and_store(&mut unfinished).unwrap();
+    plan_and_store(&mut tables).unwrap();
+    assert_eq!(unfinished.splits, tables.splits);
+
+    // With two teams in one task, nothing says which one a third run is from.
+    let run = tables.context.get_mut("t11/A/X/44").unwrap();
+    run.insert("team".into(), Some("another".into()));
+    let run = tables.context.get_mut("t11/B/X/46").unwrap();
+    run.insert("team".into(), Some(String::new()));
+    let error = plan(&tables).unwrap_err().to_string();
+    assert_eq!(error, expected.replace("t11/A/X/44", "t11/B/X/46"));
+}
+
+proptest! {
+    #[test]
+    fn grouping_by_the_task_lineage_is_the_default(
+        runs in prop::collection::vec((0..4usize, prop::option::of(0..3usize)), 1..12),
+    ) {
+        let mut tables = study();
+        for (task, _) in &runs {
+            add(&mut tables, &format!("t{task}"), "A", "X");
+        }
+        record(&mut tables, "task_lineage", |_, _, i| runs[i].1.map(|v| format!("family {v}")));
+        let groups = |group_by: &[String]| {
+            let trials = tables.trials.iter();
+            let trials: Vec<_> = trials.map(|t| (&*t.trial_id, &*t.block_id)).collect();
+            name_groups(&trials, &tables.context, group_by).unwrap()
+        };
+        let by_default = groups(&[]);
+        prop_assert_eq!(&groups(&["task_lineage".into()]), &by_default);
+        for ((task, lineage), group) in runs.iter().zip(by_default) {
+            let of_task = runs.iter().filter(|run| run.0 == *task);
+            let expected = match lineage.or(of_task.filter_map(|run| run.1).max()) {
+                Some(family) => format!("family {family}"),
+                None => format!("t{task}"),
+            };
+            prop_assert_eq!(group, expected);
+        }
+    }
 }
 
 /// Related tasks count as one piece of evidence, however many there are.
@@ -522,6 +1069,18 @@ fn related_trials_in_two_parts_are_refused() {
         matches!(error, WestfoldError::SplitLeakage { .. }),
         "{error}"
     );
+    assert_eq!(check_tables(&tables).unwrap_err(), error);
+}
+
+#[test]
+fn listed_agents_are_not_expected_on_a_task_that_only_outsiders_ran() {
+    let mut tables = crossed(3);
+    add(&mut tables, "t50", "O", "X");
+    all_in(&mut tables, SplitRole::Fit);
+    let report = report(&tables);
+    let fit = &report.parts[&SplitRole::Fit];
+    assert_eq!((fit.tasks, fit.missing_trials), (4, Some(0)));
+    assert!(report.complete);
 }
 
 #[test]
@@ -532,11 +1091,11 @@ fn an_outsider_run_of_a_task_belongs_to_the_same_stage() {
     plan(&tables).unwrap();
     tables.splits.last_mut().unwrap().role = SplitRole::OutsiderTest;
     let error = plan(&tables).unwrap_err();
-    let expected = WestfoldError::SplitLeakage {
-        group_id: "t00".into(),
-        partitions: "development and test".into(),
+    let WestfoldError::SplitLeakage { trials, roles } = error else {
+        panic!("{error}");
     };
-    assert_eq!(error, expected);
+    assert_eq!(roles, [SplitRole::Fit, SplitRole::OutsiderTest]);
+    assert!(trials.iter().all(|t| t.starts_with("t00/")), "{trials:?}");
 }
 
 // --- Too little to train on --------------------------------------------------------------------
@@ -551,10 +1110,18 @@ fn two_tasks_are_too_few_to_train() {
          independent tasks. Fit, calibration and test need 3, and all four parts need 6"
     );
     assert_eq!(report(&crossed(3)).training_refused, None);
+
+    // Tasks that only outsiders ran do not help.
+    let mut tables = crossed(2);
+    for task in ["t50", "t51"] {
+        add(&mut tables, task, "O", "X");
+    }
+    assert_eq!(report(&tables).training_refused.unwrap(), refused);
 }
 
+/// The first rule left 4 tasks without a test part. The next task goes there.
 #[test]
-fn old_splits_without_a_test_part_ask_for_a_new_study() {
+fn a_part_that_an_old_rule_left_empty_gets_the_next_task() {
     let mut tables = crossed(4);
     plan_and_store(&mut tables).unwrap();
     for row in &mut tables.splits {
@@ -563,14 +1130,66 @@ fn old_splits_without_a_test_part_ask_for_a_new_study() {
         }
     }
     tables.splits_made_with.as_mut().unwrap().rule = 1;
-    let refused = report(&tables).training_refused.unwrap();
-    assert!(
-        refused.contains("An older version of Halbrand made these splits"),
-        "{refused}"
+    assert_eq!(
+        report(&tables).training_refused.unwrap(),
+        "no task is left for test, so a trained model cannot be tested. This study has 4 \
+         independent tasks, but they keep the parts they already have. Let a listed agent run a \
+         new task, which becomes a test task, or make a new study"
     );
+    let supplied = StudyTables {
+        splits_made_with: None,
+        ..tables.clone()
+    };
     // Whoever supplies splits may test somewhere else.
-    tables.splits_made_with = None;
-    assert_eq!(report(&tables).training_refused, None);
+    assert_eq!(report(&supplied).training_refused, None);
+
+    add_task(&mut tables, 4);
+    assert_eq!(
+        plan_and_store(&mut tables).unwrap().report.training_refused,
+        None
+    );
+    assert_eq!(parts(&tables)["t04"], SplitRole::Test);
+}
+
+/// Three tasks are enough, but the only calibration task was withdrawn.
+#[test]
+fn a_part_that_was_withdrawn_is_not_blamed_on_the_number_of_tasks() {
+    let withdraw = |tables: &mut StudyTables, part| {
+        let rows = tables.splits.iter().filter(|row| row.role == part);
+        tables.withdrawn = rows.map(|row| row.trial_id.clone()).collect();
+    };
+    let mut tables = crossed(4);
+    plan_and_store(&mut tables).unwrap();
+    withdraw(&mut tables, SplitRole::Calibration);
+    let refused = |tables: &StudyTables| report(tables).training_refused.unwrap();
+    // The empty part has one warning, and none for each agent that did not run there.
+    assert_eq!(report(&tables).warnings.len(), 1);
+    let advice = "This study has 3 independent tasks, but they keep the parts they already have. ";
+    let new_task = "Let a listed agent run a new task, which becomes a calibration task, or make";
+    assert!(refused(&tables).contains(&format!("{advice}{new_task}")));
+    // Nothing can join any more.
+    tables.test_opened = true;
+    assert!(refused(&tables).ends_with(&format!("{advice}Make a new study")));
+
+    let mut tables = crossed(6);
+    plan_and_store(&mut tables).unwrap();
+    withdraw(&mut tables, SplitRole::Fit);
+    let nothing = "no task is left for fit, so there is nothing to learn from. This study has 3 \
+                   independent tasks, but";
+    assert!(refused(&tables).starts_with(nothing));
+
+    let mut tables = crossed(8);
+    plan_and_store(&mut tables).unwrap();
+    withdraw(&mut tables, SplitRole::Selection);
+    let report = report(&tables);
+    assert_eq!(report.training_refused, None);
+    let advice = "This study has 7 independent tasks, but they keep the parts they already have. \
+                  Add more tasks, or make a new study";
+    assert!(
+        report.warnings[0].ends_with(advice),
+        "{:?}",
+        report.warnings
+    );
 }
 
 // --- Labels, outsiders and age -----------------------------------------------------------------
@@ -662,9 +1281,65 @@ fn outsiders_that_nothing_can_use_are_reported() {
     assert_eq!(report.outsiders.excluded_trials, 36);
     assert_eq!(report.warnings.len(), 3);
     assert!(report.warnings[0].starts_with("36 outsider trials have no label"));
-    assert!(report.warnings[1].starts_with("no outsider trial is left for calibration"));
-    assert!(report.warnings[1].contains("36 of 36 are left out"));
-    assert!(report.warnings[2].starts_with("no outsider trial is left for the test"));
+    let calibration = report.warnings[1].as_str();
+    assert!(
+        calibration.starts_with(
+            "no outsider trial can be used for calibration, so a trained model may never name an \
+             agent. Left out: 6 trials (t"
+        ),
+        "{calibration}"
+    );
+    assert!(calibration.ends_with(", ...), because no label names their agent"));
+    let screen = report.to_string();
+    let note = "\n36 of 36 outsider runs are left out, because no label names their agent.\n";
+    assert!(screen.contains(note), "{screen}");
+    assert!(report.warnings[2].starts_with("no outsider trial can be used for test, so nothing"));
+}
+
+/// Until the test set is opened, a label can still give an outsider its part.
+#[test]
+fn an_outsider_that_was_labelled_too_late_is_told_so() {
+    let mut tables = with_outsiders(&["O1", "O2", "O3"]);
+    let labels = tables.labels.clone();
+    tables.labels.retain(|l| !l.target.starts_with('O'));
+    plan_and_store(&mut tables).unwrap();
+    tables.labels = labels;
+    let left_out = |tables: &StudyTables| report(tables).outsiders.excluded;
+    let in_time = BTreeMap::from([(LeftOut::AgentInOtherPart, 24)]);
+    assert_eq!(left_out(&tables), in_time);
+
+    tables.test_opened = true;
+    let late = report(&tables);
+    assert_eq!(
+        late.outsiders.excluded,
+        BTreeMap::from([(LeftOut::LabelledAfterTest, 36)])
+    );
+    let why = "because their label came after the test set was opened";
+    assert!(late.warnings[0].ends_with(why), "{:?}", late.warnings);
+    let note = format!("\n36 of 36 outsider runs are left out, {why}.");
+    assert!(late.to_string().contains(&note));
+}
+
+/// Three outsider agents, but only on fit tasks: nothing was left out.
+#[test]
+fn outsiders_that_never_ran_a_part_are_not_called_left_out() {
+    let mut tables = crossed(12);
+    tables.settings.outside_candidate_test = true;
+    plan_and_store(&mut tables).unwrap();
+    let parts = parts(&tables);
+    let fit = parts.iter().filter(|(_, part)| **part == SplitRole::Fit);
+    for (task, _) in fit {
+        for agent in ["O1", "O2", "O3"] {
+            add(&mut tables, task, agent, "X");
+        }
+    }
+    assert_eq!(
+        report(&tables).warnings,
+        [
+            "no outsider ran a calibration task, so a trained model may never name an agent",
+            "no outsider ran a test task, so nothing shows what happens with a new agent",
+        ]
+    );
 }
 
 #[test]
@@ -677,6 +1352,12 @@ fn test_outsiders_seen_before_are_named() {
     }
     let expected = "test outsiders are not new: O1, O2, O3 also used before the test";
     assert_eq!(report(&tables).warnings, [expected]);
+
+    tables.splits.last_mut().unwrap().excluded_reason = Some("broken".into());
+    assert_eq!(
+        report(&tables).outsiders.excluded,
+        BTreeMap::from([(LeftOut::BySplitTable, 1)])
+    );
 }
 
 #[test]
@@ -778,4 +1459,82 @@ fn the_plan_repeats_what_is_known_about_the_recordings_and_earlier_checks() {
     assert!(new[1].contains("already used the test tasks"), "{}", new[1]);
     // They are about the data and the test, and do not limit every result.
     assert!(report.design_problems.is_empty());
+}
+
+#[test]
+fn one_harness_shows_nothing_about_others() {
+    let mut tables = crossed(6);
+    tables.trials.retain(|t| t.trial_id.contains("/X/"));
+    let answer = "\n\nYES, in 4 fit and selection tasks. There is only one harness, X, so nothing \
+                  shows whether the\nagents differ in another one.\n\n";
+    let screen = report(&tables).to_string();
+    assert!(screen.contains(answer), "{screen}");
+}
+
+/// Agents that met in no harness, although every planned run happened.
+#[test]
+fn a_study_can_lack_links_without_lacking_runs() {
+    let mut tables = study();
+    for task in ["t0", "t1", "t2", "t3"] {
+        add(&mut tables, task, "A", "X");
+        add(&mut tables, task, "B", "Y");
+        add(&mut tables, task, "A", "Y");
+        add(&mut tables, task, "B", "X");
+    }
+    tables.settings.group_by = vec!["part".into()];
+    record(&mut tables, "part", |_, _, i| {
+        Some(if i % 4 < 2 { "apart" } else { "together" }.into())
+    });
+    plan_and_store(&mut tables).unwrap();
+    supply_splits(&mut tables, &[0, 3]);
+    let report = report(&tables);
+    assert_eq!(report.status, CoverageStatus::ConfoundedNoOverlap);
+    assert_eq!(report.coverage.missing_count, 0);
+    let screen = report.to_string();
+    let answer =
+        "\n\nNO: A and B share no runner, so a difference between them could come from the \
+                  runner. No run is\nmissing, but the runs that link these agents are in other \
+                  parts.\n\n";
+    assert!(screen.contains(answer), "{screen}");
+}
+
+/// Names come from the study, so they could try to change what the terminal shows.
+#[test]
+fn a_name_cannot_hide_or_move_text() {
+    let shown = |name: &str| {
+        let mut tables = crossed(6);
+        for agent in ["A", "B"] {
+            add(&mut tables, "t00", agent, name);
+        }
+        report(&tables).to_string()
+    };
+    for hidden in [
+        '\u{7}',
+        '\n',
+        '\t',
+        '\u{7f}',
+        '\u{9b}',
+        '\u{ad}',
+        '\u{61c}',
+        '\u{180e}',
+        '\u{200b}',
+        '\u{200f}',
+        '\u{2028}',
+        '\u{202a}',
+        '\u{202e}',
+        '\u{2060}',
+        '\u{2066}',
+        '\u{2069}',
+        '\u{feff}',
+        '\u{fff9}',
+        '\u{e0041}',
+    ] {
+        let screen = shown(&format!("a{hidden}b"));
+        let escaped = format!("  A      a{}b", hidden.escape_default());
+        assert!(screen.contains(&escaped), "{hidden:?}: {screen}");
+        assert!(!screen.contains(&format!("a{hidden}b")), "{hidden:?}");
+    }
+    for visible in ["é", "模型", "a b", "😀", "x\u{301}"] {
+        assert!(shown(visible).contains(&format!("  A      {visible}  ")));
+    }
 }

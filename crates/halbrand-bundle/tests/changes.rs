@@ -13,7 +13,7 @@ use common::{
     STUDY,
 };
 use halbrand_anor::{
-    AssignmentRecord, LabelRecord, ObservationRecord, TerminalStatus, WithdrawalLedger,
+    AssignmentRecord, LabelRecord, ObservationRecord, RunManifest, TerminalStatus, WithdrawalLedger,
 };
 use halbrand_bundle::{Bundle, BundleError, NewStudy, Trust};
 use halbrand_westfold::SplitRole;
@@ -217,6 +217,42 @@ fn a_write_that_the_disk_refuses_changes_nothing() {
     refuse("model", &|| bundle.delete_withdrawn().err());
 }
 
+/// Another program can keep an old file where it is. The change counts, but whoever made it must
+/// know that the old file is still there.
+#[cfg(unix)]
+#[test]
+fn a_change_names_the_old_file_that_it_could_not_replace() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    let folder = bundle.root().join("report");
+    let allow = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o500);
+    if fs::write(folder.join("probe"), "").is_ok() {
+        return; // The administrator may write everywhere.
+    }
+    let write = || bundle.write_report("r.json", "[1]\n", &names(&["t1"]));
+    let error = write().unwrap_err().to_string();
+    assert!(error.starts_with("this change is stored, but"), "{error}");
+    assert!(error.contains("report/r.json"), "{error}");
+    assert_eq!(fs::read(folder.join("r.json")).unwrap(), b"{}\n");
+    assert_eq!(bundle.read_report("r.json").unwrap(), "[1]\n");
+    // Everything else is in its place.
+    let waiting = files(&bundle.root().join(".pending"));
+    assert_eq!(waiting.keys().collect::<Vec<_>>(), ["report/r.json"]);
+
+    let error = bundle.write_model("later", "{}\n").unwrap_err();
+    assert!(matches!(error, BundleError::OldFileLeft { .. }));
+    let error = error.to_string();
+    assert!(error.starts_with("an earlier change is stored"), "{error}");
+    assert!(bundle.read_model("later").is_err());
+
+    allow(0o700);
+    write().unwrap();
+    assert_eq!(fs::read(folder.join("r.json")).unwrap(), b"[1]\n");
+    assert!(!bundle.root().join(".pending").exists());
+}
+
 #[test]
 fn programs_that_write_at_the_same_time_wait_for_each_other() {
     const WRITERS: usize = 6;
@@ -305,23 +341,102 @@ fn an_old_copy_of_the_manifest_cannot_undo_a_change() {
 }
 
 #[test]
-fn an_old_copy_of_the_ledger_cannot_undo_a_withdrawal() {
+fn a_manifest_that_nobody_could_open_is_refused() {
     let (_folder, bundle) = empty_study();
     small_study(&bundle);
-    let mut old = bundle.ledger().unwrap();
-    bundle.revoke("person-1", "asked").unwrap();
-    old.register("model/x", "model", vec!["t2".into()]);
-    for forgetful in [old, WithdrawalLedger::new()] {
-        let error = bundle.write_ledger(&forgetful).unwrap_err();
-        assert!(matches!(
-            error,
-            BundleError::Conflict("withdrawal_ledger.json")
-        ));
+    let before = files(bundle.root());
+    let edits: [fn(&mut RunManifest); 4] = [
+        |m| m.artifact_checksums.clear(),
+        |m| _ = m.artifact_checksums.insert("../x".into(), "0".into()),
+        |m| _ = m.artifact_checksums.remove("labels.parquet"),
+        |m| m.schema_version = 9,
+    ];
+    for edit in edits {
+        let mut manifest = bundle.manifest().unwrap();
+        edit(&mut manifest);
+        let error = bundle.write_manifest(manifest).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                BundleError::OtherChecksums | BundleError::OtherFormat { .. }
+            ),
+            "{error}"
+        );
+        assert_eq!(files(bundle.root()), before);
     }
-    let mut now = bundle.ledger().unwrap();
-    now.register("model/x", "model", vec!["t1".into()]);
-    bundle.write_ledger(&now).unwrap();
+}
+
+fn edited(ledger: &WithdrawalLedger, edit: impl Fn(&mut Value)) -> WithdrawalLedger {
+    let mut json = serde_json::to_value(ledger).unwrap();
+    edit(&mut json);
+    serde_json::from_value(json).unwrap()
+}
+
+#[test]
+fn nothing_gets_lost_from_a_ledger() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    let before_withdrawal = bundle.ledger().unwrap();
+    bundle.revoke("person-1", "asked").unwrap();
+    let before_report = bundle.ledger().unwrap();
+    bundle
+        .write_report("new.json", "{}\n", &names(&["t2"]))
+        .unwrap();
+
+    let now = bundle.ledger().unwrap();
+    let edits: [fn(&mut Value); 8] = [
+        |l| _ = l["graph"]["nodes"].as_object_mut().unwrap().remove("t1"),
+        |l| l["graph"]["nodes"]["report/new.json"]["parents"] = json!([]),
+        |l| l["graph"]["nodes"]["report/new.json"]["kind"] = json!("trial"),
+        |l| l["graph"]["nodes"]["report/new.json"]["artifact_id"] = json!("x"),
+        |l| l["graph"]["nodes"]["model/m"]["revoked"] = json!(false),
+        |l| l["revoked_reasons"] = json!({}),
+        |l| l["revoked_reasons"]["person-1"] = json!("changed my mind"),
+        |l| l["audit_log"] = json!([]),
+    ];
+    let stored = files(bundle.root());
+    let edited = edits.map(|edit| edited(&now, edit));
+    let old = [before_withdrawal, before_report, WithdrawalLedger::new()];
+    for forgetful in old.into_iter().chain(edited) {
+        let error = bundle.write_ledger(&forgetful).unwrap_err();
+        assert!(matches!(error, BundleError::LostEntries), "{error}");
+        assert_eq!(files(bundle.root()), stored);
+    }
+
+    let mut more = now;
+    more.register("model/x", "model", vec!["t1".into()]);
+    more.revoke("report/new.json", "a mistake");
+    bundle.write_ledger(&more).unwrap();
+    assert_eq!(bundle.ledger().unwrap(), more);
     assert!(bundle.ensure_permitted("model/x").is_err());
+    assert!(bundle.read_report("new.json").is_err());
+}
+
+/// Someone who writes an entry by hand can forget the links and marks that go with it.
+#[test]
+fn a_withdrawal_reaches_entries_that_were_written_by_hand() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    bundle.revoke("person-1", "asked").unwrap();
+    let node = |parent: &str| json!({"artifact_id": "a typo", "kind": "model", "parents": [parent], "revoked": false});
+    for name in ["late", "n"] {
+        bundle.write_model(name, "{}\n").unwrap();
+    }
+    let by_hand = edited(&bundle.ledger().unwrap(), |ledger| {
+        ledger["graph"]["children"] = json!({});
+        ledger["graph"]["nodes"]["model/late"] = node("t1");
+        ledger["graph"]["nodes"]["model/n"] = node("t2");
+    });
+    bundle.write_ledger(&by_hand).unwrap();
+    assert!(bundle.ensure_permitted("model/late").is_err());
+    bundle.ensure_permitted("model/n").unwrap();
+    let impact = bundle.revoke("person-2", "asked").unwrap();
+    assert_eq!(impact.tainted_artifacts, ["model/n", "report/r.json", "t2"]);
+    let deleted = bundle.delete_withdrawn().unwrap().artifacts;
+    assert_eq!(
+        deleted,
+        ["model/late", "model/m", "model/n", "report/r.json"]
+    );
 }
 
 #[test]
@@ -418,7 +533,15 @@ fn a_study_cannot_name_files_outside_its_folder() {
     small_study(&bundle);
     let outside = folder.path().join("precious.json");
     fs::write(&outside, "{}").unwrap();
-    for name in ["../precious", "/etc/hosts", "", "a\\..\\b"] {
+    for name in [
+        "../precious",
+        "/etc/hosts",
+        "",
+        "a\\..\\b",
+        "a//b",
+        "a/./b",
+        "a/",
+    ] {
         let error = bundle.write_model(name, "{}").unwrap_err();
         assert!(matches!(error, BundleError::BadName(_)), "{name}: {error}");
     }

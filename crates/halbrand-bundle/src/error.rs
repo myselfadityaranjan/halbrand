@@ -46,11 +46,38 @@ pub enum BundleError {
     #[error("'{0}' cannot be the name of a file in a study")]
     BadName(String),
 
-    #[error("{0} has changed since you read it; read it again and repeat your change")]
-    Conflict(&'static str),
+    #[error("manifest.json has changed since you read it; read it again and repeat your change")]
+    Conflict,
 
     #[error("the new manifest.json leaves out looks at the test set; that log can only grow")]
     LostOpenings,
+
+    #[error(
+        "the new manifest.json has other artifact_checksums; leave them as they are, because they \
+         change by themselves when Halbrand writes a file"
+    )]
+    OtherChecksums,
+
+    #[error(
+        "the new withdrawal_ledger.json lacks or changes entries of the stored one; read it again \
+         and only add to it"
+    )]
+    LostEntries,
+
+    /// Another program keeps a file from being replaced or deleted. Reading gives the new one.
+    #[error(
+        "{change} change is stored, but an old file is still on the disk ({error}); close the \
+         program that uses it and do this again"
+    )]
+    OldFileLeft {
+        /// Which change it is: `this` or `an earlier`.
+        change: &'static str,
+        error: Box<BundleError>,
+    },
+
+    /// A signal came while the bundle waited. Whoever called decides whether to go on.
+    #[error("interrupted while another program changed the study; nothing was done, so try again")]
+    Interrupted,
 
     #[error("study.toml has changed since the last plan; run plan again to use it")]
     StudyChanged,
@@ -97,6 +124,13 @@ fn counted(trials: usize) -> String {
 }
 
 impl BundleError {
+    pub(crate) fn old_file_left(change: &'static str) -> impl FnOnce(Self) -> Self {
+        move |error| Self::OldFileLeft {
+            change,
+            error: Box::new(error),
+        }
+    }
+
     pub(crate) fn unreadable(file: &str, problem: impl ToString) -> Self {
         Self::Unreadable {
             file: file.to_owned(),

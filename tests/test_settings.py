@@ -177,7 +177,7 @@ def test_supplied_splits_must_respect_group_by(tmp_path: Path, grouped: bool) ->
             t["context"]["task_lineage"] = "checkout-task"
     extra = 'group_by = ["application_family", "task_lineage"]' if grouped else ""
     study = make_study(tmp_path / "s.hb", rows, extra=extra)
-    with pytest.raises(ValueError, match="checkout-task.*fit.*test"):
+    with pytest.raises(ValueError, match=r"'b0/A/X' \(fit\) and 'clone/A/X' \(test\)"):
         study.plan()
 
 

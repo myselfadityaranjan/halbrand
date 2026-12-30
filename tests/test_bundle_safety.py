@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import pickle
+import stat
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -214,6 +219,60 @@ def test_deleting_withdrawn_records_removes_them_from_disk(tmp_path: Path) -> No
     assert list(audit["views"]["order_v1@800"]["evidence"]["incomplete_blocks"]) == ["b00"]
 
 
+@contextmanager
+def in_use(path: Path) -> Iterator[None]:
+    """Keeps a file where it is, as a program that has it open does on Windows."""
+    if sys.platform == "win32":
+        with path.open("rb"):
+            yield
+    elif hasattr(os, "chflags"):
+        os.chflags(path, stat.UF_IMMUTABLE)
+        try:
+            yield
+        finally:
+            os.chflags(path, 0)
+    else:
+        pytest.skip("only an administrator can protect one file here")
+
+
+@pytest.mark.parametrize(
+    ("name", "message", "stored"),
+    [
+        # What replaces the old table is there already.
+        (
+            "observations.parquet",
+            "change is stored, but .*observations.parquet.* do this again",
+            True,
+        ),
+        # A file that has to go is moved away first, so nothing has happened yet.
+        ("model/logistic.json", "logistic.json: ", False),
+    ],
+)
+def test_deleting_reports_a_file_that_is_still_there(
+    tmp_path: Path, name: str, message: str, stored: bool
+) -> None:
+    study = crossed_study(tmp_path / "s.hb")
+    study.train()
+    study.withdraw("person-00", "consent withdrawn")
+    old = (study.root / name).read_bytes()
+
+    def rows_of_the_person() -> int:
+        return sum(row["trial_id"].startswith("b00/A") for row in study.bundle.read_observations())
+
+    rows = rows_of_the_person()
+    assert rows
+    with in_use(study.root / name):
+        with pytest.raises(OSError, match=message):
+            study.delete_withdrawn()
+        assert (study.root / name).read_bytes() == old
+        assert rows_of_the_person() == (0 if stored else rows)
+        command = ["withdraw", str(study.root), "person-00", "--reason", "asked", "--delete"]
+        assert main(command) == 2
+    study.delete_withdrawn()
+    assert rows_of_the_person() == 0
+    assert old not in [path.read_bytes() for path in study.root.rglob("*") if path.is_file()]
+
+
 def test_withdraw_from_the_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     study = crossed_study(tmp_path / "s.hb")
     study.train()
@@ -231,11 +290,12 @@ def test_withdraw_from_the_command_line(tmp_path: Path, capsys: pytest.CaptureFi
 def test_trials_used_in_training_cannot_be_test_trials(tmp_path: Path) -> None:
     study = crossed_study(tmp_path / "s.hb")
     study.train()
+    sealed = {"b00": "test", "b00::outsider": "outsider_test"}
     moved = [
-        {**s, "role": "test"} if s["group_id"] == "b00" else s for s in study.bundle.read_splits()
+        {**s, "role": sealed.get(s["group_id"], s["role"])} for s in study.bundle.read_splits()
     ]
     study.bundle.write_splits(moved)
-    with pytest.raises(ValueError, match="4 test trials were used to train"):
+    with pytest.raises(ValueError, match="test trials were used to train"):
         study.evaluate()
 
 

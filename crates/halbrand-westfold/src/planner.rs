@@ -7,6 +7,11 @@ use serde::{Deserialize, Serialize};
 use crate::error::{WestfoldError, WestfoldResult};
 use crate::links::link_agents;
 
+/// Pairs of runs are only looked at in tasks that lack at most this many.
+const MOST_PAIRED: usize = 12;
+/// A list of more missing runs would fill the memory and help nobody.
+const MOST_MISSING: usize = 500_000;
+
 /// An observed known-candidate experimental slot in a matched task block.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObservedSlot {
@@ -72,39 +77,16 @@ pub struct CollectionPlan {
     pub warning: Option<String>,
 }
 
-fn count_contrasts(
-    block_slots: &BTreeSet<(String, String, String)>,
-    candidates: &[String],
-    runners: &[String],
-    conditions: &[String],
-) -> (usize, usize) {
-    let mut agent_contrasts = 0usize;
-    let mut runner_contrasts = 0usize;
-
-    for cond in conditions {
-        // Agent contrasts: hold runner & condition fixed, vary candidate pairs
-        for r in runners {
-            let present = candidates
-                .iter()
-                .filter(|c| block_slots.contains(&((*c).clone(), r.clone(), cond.clone())))
-                .count();
-            if present >= 2 {
-                agent_contrasts += present * (present - 1) / 2;
-            }
-        }
-        // Runner contrasts: hold candidate & condition fixed, vary runner pairs
-        for c in candidates {
-            let present = runners
-                .iter()
-                .filter(|r| block_slots.contains(&(c.clone(), (*r).clone(), cond.clone())))
-                .count();
-            if present >= 2 {
-                runner_contrasts += present * (present - 1) / 2;
-            }
-        }
-    }
-    (agent_contrasts, runner_contrasts)
+/// What every agent should do: run each task under every runner and condition.
+#[derive(Clone, Copy)]
+pub(crate) struct Design<'a> {
+    pub agents: &'a [String],
+    pub runners: &'a [String],
+    pub conditions: &'a [String],
 }
+
+/// A run, as (task, agent, runner, condition).
+pub(crate) type Cell<'a> = (&'a str, &'a str, &'a str, &'a str);
 
 /// Compares the completed runs of each block with every combination of candidate, runner and
 /// condition, and ranks the missing runs by how many comparisons they complete for their cost.
@@ -122,207 +104,181 @@ pub fn analyze_coverage(
             detail: "observed slot list cannot be empty".to_string(),
         });
     }
-    if candidates.len() < 2 || runners.is_empty() || conditions.is_empty() {
+    let design = Design {
+        agents: candidates,
+        runners,
+        conditions,
+    };
+    design.check()?;
+    let unknown = observed.iter().find(|slot| {
+        !candidates.contains(&slot.candidate)
+            || !runners.contains(&slot.runner)
+            || !conditions.contains(&slot.condition)
+    });
+    if let Some(slot) = unknown {
         return Err(WestfoldError::InvalidConfig {
-            detail: "require >=2 candidates, >=1 runner, and >=1 condition".to_string(),
+            detail: format!(
+                "undeclared factor level in slot ({}, {}, {}, {})",
+                slot.block_id, slot.candidate, slot.runner, slot.condition
+            ),
         });
     }
-    let cost = if unit_cost > 0.0 { unit_cost } else { 1.0 };
+    let tasks = observed.iter().map(|slot| &*slot.block_id).collect();
+    let completed = observed.iter().filter(|slot| slot.completed);
+    let done: BTreeSet<Cell> = completed
+        .map(|s| (&*s.block_id, &*s.candidate, &*s.runner, &*s.condition))
+        .collect();
+    let missing = design.missing(&tasks, &done)?;
+    Ok(design.what_to_collect(tasks.len(), &done, missing, unit_cost))
+}
 
-    let cand_set: BTreeSet<&str> = candidates.iter().map(String::as_str).collect();
-    let runner_set: BTreeSet<&str> = runners.iter().map(String::as_str).collect();
-    let cond_set: BTreeSet<&str> = conditions.iter().map(String::as_str).collect();
-
-    let mut by_block: BTreeMap<String, BTreeSet<(String, String, String)>> = BTreeMap::new();
-    let mut runner_counts: BTreeMap<String, usize> =
-        runners.iter().map(|r| (r.clone(), 0)).collect();
-    let mut candidate_runners: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-
-    for slot in observed {
-        if !cand_set.contains(slot.candidate.as_str())
-            || !runner_set.contains(slot.runner.as_str())
-            || !cond_set.contains(slot.condition.as_str())
-        {
+impl Design<'_> {
+    pub fn check(&self) -> WestfoldResult<()> {
+        if self.agents.len() < 2 || self.runners.is_empty() || self.conditions.is_empty() {
             return Err(WestfoldError::InvalidConfig {
-                detail: format!(
-                    "undeclared factor level in slot ({}, {}, {}, {})",
-                    slot.block_id, slot.candidate, slot.runner, slot.condition
-                ),
+                detail: "require >=2 candidates, >=1 runner, and >=1 condition".to_string(),
             });
         }
-        let key = (
-            slot.candidate.clone(),
-            slot.runner.clone(),
-            slot.condition.clone(),
-        );
-        let entry = by_block.entry(slot.block_id.clone()).or_default();
-        if !slot.completed || !entry.insert(key) {
-            continue;
-        }
-        *runner_counts.entry(slot.runner.clone()).or_insert(0) += 1;
-        candidate_runners
-            .entry(&slot.candidate)
-            .or_default()
-            .insert(&slot.runner);
+        Ok(())
     }
 
-    let runs = observed.iter().filter(|slot| slot.completed);
-    let runs = runs.map(|slot| (slot.candidate.as_str(), slot.runner.as_str()));
-    let gap = link_agents(candidates, runs).gap();
-
-    let mut missing_slots = Vec::new();
-    let mut complete_blocks = 0usize;
-    let mut recommendations = Vec::new();
-
-    for (block_id, present) in &by_block {
-        let mut block_missing = Vec::new();
-        for c in candidates {
-            for r in runners {
-                for cond in conditions {
-                    let key = (c.clone(), r.clone(), cond.clone());
-                    if !present.contains(&key) {
-                        block_missing.push(MissingSlot {
-                            block_id: block_id.clone(),
-                            candidate: c.clone(),
-                            runner: r.clone(),
-                            condition: cond.clone(),
-                        });
+    /// The runs of `tasks` that are not `done`, in the order of the tasks.
+    pub fn missing(
+        &self,
+        tasks: &BTreeSet<&str>,
+        done: &BTreeSet<Cell>,
+    ) -> WestfoldResult<Vec<MissingSlot>> {
+        let factors = [self.agents, self.runners, self.conditions].map(<[String]>::len);
+        let expected = factors.into_iter().fold(tasks.len(), usize::saturating_mul);
+        if expected.saturating_sub(done.len()) > MOST_MISSING {
+            return Err(WestfoldError::TooManyMissing {
+                missing: expected.saturating_sub(done.len()),
+                tasks: tasks.len(),
+                runners: self.runners.len(),
+                conditions: self.conditions.len(),
+            });
+        }
+        let mut missing = Vec::new();
+        for task in tasks {
+            for agent in self.agents {
+                for runner in self.runners {
+                    for condition in self.conditions {
+                        if !done.contains(&(task, agent, runner, condition)) {
+                            missing.push(MissingSlot {
+                                block_id: (*task).to_owned(),
+                                candidate: agent.clone(),
+                                runner: runner.clone(),
+                                condition: condition.clone(),
+                            });
+                        }
                     }
                 }
             }
         }
-        if block_missing.is_empty() {
-            complete_blocks += 1;
-            continue;
+        Ok(missing)
+    }
+
+    /// Ranks the `missing` runs of some tasks, which are in the order of the tasks.
+    pub fn what_to_collect(
+        &self,
+        tasks: usize,
+        done: &BTreeSet<Cell>,
+        missing: Vec<MissingSlot>,
+        unit_cost: f64,
+    ) -> CollectionPlan {
+        let cost = if unit_cost > 0.0 { unit_cost } else { 1.0 };
+        let mut runs_in: BTreeMap<&str, usize> = BTreeMap::new();
+        for (_, _, runner, _) in done {
+            *runs_in.entry(runner).or_default() += 1;
         }
+        let met: BTreeSet<(&str, &str)> = done.iter().map(|(_, a, r, _)| (*a, *r)).collect();
+        let recommend = |slots: &[&MissingSlot], agents: usize, runners: usize| {
+            let estimated_cost = cost * slots.len() as f64;
+            RepairRecommendation {
+                slots: slots.iter().map(|slot| (*slot).clone()).collect(),
+                newly_completed_agent_contrasts: agents,
+                newly_completed_runner_contrasts: runners,
+                total_new_contrasts: agents + runners,
+                estimated_cost,
+                contrasts_per_unit_cost: (agents + runners) as f64 / estimated_cost,
+                completes_missing_factor_overlap: slots.len() > 1
+                    || slots
+                        .iter()
+                        .any(|s| !met.contains(&(&*s.candidate, &*s.runner))),
+            }
+        };
 
-        let (base_ac, base_rc) = count_contrasts(present, candidates, runners, conditions);
-
-        let mut max_single = 0;
-        for ms in &block_missing {
-            let mut next = present.clone();
-            next.insert((
-                ms.candidate.clone(),
-                ms.runner.clone(),
-                ms.condition.clone(),
-            ));
-            let (new_ac, new_rc) = count_contrasts(&next, candidates, runners, conditions);
-            let dac = new_ac - base_ac;
-            let drc = new_rc - base_rc;
-            let total = dac + drc;
-            let fixes_overlap = !candidate_runners
-                .get(ms.candidate.as_str())
-                .is_some_and(|rs| rs.contains(ms.runner.as_str()));
-            max_single = max_single.max(total);
-
-            recommendations.push(RepairRecommendation {
-                slots: vec![ms.clone()],
-                newly_completed_agent_contrasts: dac,
-                newly_completed_runner_contrasts: drc,
-                total_new_contrasts: total,
-                estimated_cost: cost,
-                contrasts_per_unit_cost: total as f64 / cost,
-                completes_missing_factor_overlap: fixes_overlap,
-            });
-        }
-
-        // Two runs may complete a comparison where no single run does.
-        if max_single == 0 && block_missing.len() >= 2 && block_missing.len() <= 12 {
-            for i in 0..block_missing.len() {
-                for j in (i + 1)..block_missing.len() {
-                    let mut next = present.clone();
-                    next.insert((
-                        block_missing[i].candidate.clone(),
-                        block_missing[i].runner.clone(),
-                        block_missing[i].condition.clone(),
-                    ));
-                    next.insert((
-                        block_missing[j].candidate.clone(),
-                        block_missing[j].runner.clone(),
-                        block_missing[j].condition.clone(),
-                    ));
-                    let (new_ac, new_rc) = count_contrasts(&next, candidates, runners, conditions);
-                    let dac = new_ac - base_ac;
-                    let drc = new_rc - base_rc;
-                    let total = dac + drc;
-                    if total > 0 {
-                        let bundle_cost = 2.0 * cost;
-                        recommendations.push(RepairRecommendation {
-                            slots: vec![block_missing[i].clone(), block_missing[j].clone()],
-                            newly_completed_agent_contrasts: dac,
-                            newly_completed_runner_contrasts: drc,
-                            total_new_contrasts: total,
-                            estimated_cost: bundle_cost,
-                            contrasts_per_unit_cost: total as f64 / bundle_cost,
-                            completes_missing_factor_overlap: true,
-                        });
+        let mut recommendations = Vec::new();
+        let mut incomplete = 0;
+        for lacks in missing.chunk_by(|a, b| a.block_id == b.block_id) {
+            incomplete += 1;
+            let mut any = false;
+            for slot in lacks {
+                let (agents, runners) = self.comparisons_with(slot, done);
+                any |= agents + runners > 0;
+                recommendations.push(recommend(&[slot], agents, runners));
+            }
+            // Two runs may complete a comparison where no single run does.
+            if any || lacks.len() > MOST_PAIRED {
+                continue;
+            }
+            for (i, a) in lacks.iter().enumerate() {
+                for b in &lacks[i + 1..] {
+                    let agents = (&a.runner, &a.condition) == (&b.runner, &b.condition);
+                    let runners = (&a.candidate, &a.condition) == (&b.candidate, &b.condition);
+                    if agents || runners {
+                        recommendations.push(recommend(&[a, b], agents.into(), runners.into()));
                     }
                 }
             }
         }
+        // First the runs that let an agent meet the others in a new runner, then those that
+        // complete the most comparisons for their cost, then those in the rarest runner.
+        let rarest = |r: &RepairRecommendation| {
+            let runs = r.slots.iter().map(|s| runs_in.get(&*s.runner));
+            runs.map(|n| n.copied().unwrap_or(0)).min()
+        };
+        recommendations.sort_by(|a, b| {
+            b.completes_missing_factor_overlap
+                .cmp(&a.completes_missing_factor_overlap)
+                .then_with(|| {
+                    b.contrasts_per_unit_cost
+                        .total_cmp(&a.contrasts_per_unit_cost)
+                })
+                .then_with(|| rarest(a).cmp(&rarest(b)))
+                .then_with(|| a.slots.cmp(&b.slots))
+        });
 
-        missing_slots.extend(block_missing);
+        let gap = link_agents(self.agents, met).gap();
+        let status = match (&gap, missing.is_empty()) {
+            (Some(_), _) => CoverageStatus::ConfoundedNoOverlap,
+            (None, true) => CoverageStatus::Crossed,
+            (None, false) => CoverageStatus::Collect,
+        };
+        let first_task = missing.chunk_by(|a, b| a.block_id == b.block_id).next();
+        CollectionPlan {
+            status,
+            blocks: tasks,
+            complete_blocks: tasks - incomplete,
+            missing_count: missing.len(),
+            has_cross_runner_overlap: gap.is_none(),
+            next_block_missing: first_task.unwrap_or_default().to_vec(),
+            missing_slots: missing,
+            recommendations,
+            warning: gap.map(|gap| {
+                format!("{gap}, so a difference between them could come from the runner")
+            }),
+        }
     }
 
-    // What to collect first:
-    // 1. Required missing factor overlap
-    // 2. Contrasts completed per unit cost (descending)
-    // 3. Least-represented runner environment (ascending count)
-    // 4. Stable block ID & slot order
-    recommendations.sort_by(|a, b| {
-        b.completes_missing_factor_overlap
-            .cmp(&a.completes_missing_factor_overlap)
-            .then_with(|| {
-                b.contrasts_per_unit_cost
-                    .total_cmp(&a.contrasts_per_unit_cost)
-            })
-            .then_with(|| {
-                let min_a = a
-                    .slots
-                    .iter()
-                    .map(|s| *runner_counts.get(&s.runner).unwrap_or(&0))
-                    .min()
-                    .unwrap_or(0);
-                let min_b = b
-                    .slots
-                    .iter()
-                    .map(|s| *runner_counts.get(&s.runner).unwrap_or(&0))
-                    .min()
-                    .unwrap_or(0);
-                min_a.cmp(&min_b)
-            })
-            .then_with(|| a.slots.cmp(&b.slots))
-    });
-
-    let next_block_missing = if let Some(first_missing) = missing_slots.first() {
-        let first_block = &first_missing.block_id;
-        missing_slots
-            .iter()
-            .filter(|m| &m.block_id == first_block)
-            .cloned()
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    let (status, warning) = if missing_slots.is_empty() {
-        (CoverageStatus::Crossed, None)
-    } else if let Some(gap) = &gap {
-        let text = format!("{gap}, so a difference between them could come from the runner");
-        (CoverageStatus::ConfoundedNoOverlap, Some(text))
-    } else {
-        (CoverageStatus::Collect, None)
-    };
-
-    Ok(CollectionPlan {
-        status,
-        blocks: by_block.len(),
-        complete_blocks,
-        missing_count: missing_slots.len(),
-        has_cross_runner_overlap: gap.is_none(),
-        missing_slots,
-        next_block_missing,
-        recommendations,
-        warning,
-    })
+    /// How many runs of its task a missing run could be compared with: runs of other agents under
+    /// the same runner, and runs of the same agent under other runners.
+    fn comparisons_with(&self, slot: &MissingSlot, done: &BTreeSet<Cell>) -> (usize, usize) {
+        let (task, condition) = (&*slot.block_id, &*slot.condition);
+        let agents = self.agents.iter();
+        let agents = agents.filter(|a| done.contains(&(task, a, &slot.runner, condition)));
+        let runners = self.runners.iter();
+        let runners = runners.filter(|r| done.contains(&(task, &slot.candidate, r, condition)));
+        (agents.count(), runners.count())
+    }
 }

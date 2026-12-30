@@ -44,7 +44,7 @@ def test_agents_that_differ_are_worth_a_test(tmp_path: Path) -> None:
         "status": "test_on_fresh_data",
         "view": "order_v1@800",
         "input": "feature_vector",
-        "estimators": ["single_feature", "logistic", "white_tree"],
+        "estimators": ["logistic", "single_feature", "white_tree"],
         "minimum": 0,
         "at_most": 0,
         "outsiders_usable": 1,

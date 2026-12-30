@@ -2,12 +2,14 @@
 
 mod common;
 
-use common::{easy_study, fit_request, run, test_request, trials, B, BETWEEN, FIRST_LOOK};
+use common::{easy_study, fit_request, run, test_request, trials, A, B, BETWEEN, FIRST_LOOK};
 use halbrand_hollin::{
     compare_runs, fit_models, markdown_lines, EstimatorName, FitRequest, Run, SealedTest, Trial,
     WithdrawnTrial,
 };
-use halbrand_westfold::SplitRole::{OutsiderCalibration, OutsiderDev, OutsiderTest, Test};
+use halbrand_westfold::SplitRole::{
+    Calibration, Fit, OutsiderCalibration, OutsiderDev, OutsiderTest, Test,
+};
 use EstimatorName::{Logistic, Majority};
 
 /// Two easy agents plus outsiders that no model names, except for one in the test.
@@ -45,6 +47,48 @@ logistic may name agents. In calibration it named 16 right and 0 wrong of 16 tri
 }
 
 #[test]
+fn fit_counts_the_trials_that_nobody_labelled() {
+    let mut study = study();
+    let known = study.iter_mut().filter(|t| t.record.role == Fit);
+    known.take(3).for_each(|t| t.record.label = None);
+    let calibration = study.iter_mut().find(|t| t.record.role == Calibration);
+    calibration.unwrap().record.label = None;
+    let text = fit_models(request(&study)).unwrap().0.to_string();
+    let expected = "\n\nTrials without a label, which were not used: 1 calibration, 3 fit.\n\n";
+    assert!(text.contains(expected));
+}
+
+#[test]
+fn what_else_changed_between_two_runs_is_said_in_words() {
+    let study = study();
+    let first = run(&study, fit_request(&study, Logistic)).unwrap().1;
+    let mut second = first.clone();
+    let mut lines = |training: Option<&str>| {
+        second.training_records_sha256 = training.map(str::to_string);
+        let run = |name, report| Run { name, report };
+        let found = compare_runs(&run("a", &first), &run("b", &second)).unwrap();
+        let text = found.to_string();
+        let lines = text.lines().skip(2).take_while(|line| !line.is_empty());
+        lines.map(str::to_string).collect::<Vec<_>>()
+    };
+    let same = first.training_records_sha256.as_deref();
+    let settings = "Both runs have the same settings.";
+    assert_eq!(
+        lines(same),
+        [settings, "Both models were trained on the same data."]
+    );
+    assert_eq!(
+        lines(Some("others")),
+        [
+            settings,
+            "The models were trained on different data: their trials, labels, conditions, groups \
+             or splits are not the same."
+        ]
+    );
+    assert!(lines(None)[1].starts_with("Nobody can tell whether"));
+}
+
+#[test]
 fn test_shows_the_selected_model_first() {
     let study = study();
     let (_, report) = run(&study, request(&study)).unwrap();
@@ -68,7 +112,7 @@ majority (for comparison only)
 
 The test set was opened once.
 
-Warning: logistic gave a known agent's name to 1 of 4 test outsiders: that is 25%, above the limit of 10%";
+Warning: logistic gave a known agent's name to test outsiders more often than the limit of 10% allows: O3 in 1 of 1 trial";
     assert_eq!(report.to_string(), expected);
 
     let lines = markdown_lines(&report);
@@ -93,6 +137,7 @@ fn compare_says_what_changed_and_whether_it_matters() {
 A: one.hb with logistic
 B: two.hb with majority
 Changed: model, from logistic to majority
+Both models were trained on the same data.
 
 12 trials compared, in 12 independent groups.
 
@@ -161,21 +206,57 @@ fn an_agent_that_is_never_named_is_mentioned() {
 }
 
 #[test]
-fn unfamiliar_conditions_are_listed_up_to_a_point() {
+fn unfamiliar_conditions_take_one_line_for_each_field() {
+    let line = |values: usize| {
+        let mut study = study();
+        study.extend(trials(48, Test, "A", &A));
+        for (i, t) in study.iter_mut().enumerate() {
+            // Agent B is tested where training took place, and all others somewhere else.
+            let is_new = match t.record.role {
+                Test => t.record.label.as_deref() == Some("A"),
+                role => role == OutsiderTest,
+            };
+            let site = if is_new { "new" } else { "old" };
+            let site = format!("{site} {}", i % values);
+            t.record.context.insert("site".to_string(), site);
+        }
+        let text = run(&study, fit_request(&study, Logistic)).unwrap().1;
+        let text = text.to_string();
+        let mut lines = text.lines().filter(|l| l.contains("it learned from"));
+        let line = lines.next().unwrap().trim().to_string();
+        assert_eq!(lines.next(), None);
+        line
+    };
+    let results = "unlike every trial it learned from: 54 right, 0 wrong, 0 silent, 1 of 4 \
+                   outsiders named";
+    assert_eq!(line(1), format!("On site = new 0, {results}"));
+    assert_eq!(
+        line(3),
+        format!("On site = new 0 or new 1 or new 2, {results}")
+    );
+    assert_eq!(line(4), format!("On 4 values of site, {results}"));
+    assert_eq!(line(21), format!("On new values of site, {results}"));
+}
+
+#[test]
+fn a_model_that_named_only_outsiders_did_give_names() {
     let mut study = study();
     let sealed = study.iter_mut().filter(|t| t.record.role == Test);
-    for (i, t) in sealed.enumerate() {
-        let context = &mut t.record.context;
-        context.insert("site".to_string(), format!("s{}", i % 10));
-        context.insert("task".to_string(), format!("t{}", i % 2));
-    }
-    let mut request = fit_request(&study, Logistic);
-    request.settings.group_by = vec!["task".to_string()];
-    let text = run(&study, request).unwrap().1.to_string();
-    let line = |i| format!("On site = s{i}, unlike every trial it learned from: ");
-    assert!((0..8).all(|i| text.contains(&line(i))));
-    assert!(!text.contains(&line(8)) && !text.contains("On task"));
-    assert!(text.contains("And 2 conditions more, listed in the JSON report"));
+    sealed.for_each(|t| t.view.values = BETWEEN.to_vec());
+    let report = run(&study, fit_request(&study, Logistic)).unwrap().1;
+    let text = report.to_string();
+    assert!(text.contains("It never gave a known agent a name."));
+    assert!(text.contains("Outsiders named: 25% of trials"));
+    assert!(!text.contains("It never gave a name."));
+}
+
+#[test]
+fn a_calibration_without_outsiders_is_said_in_words() {
+    let study = easy_study();
+    let text = fit_models(fit_request(&study, Logistic)).unwrap().0;
+    assert!(text.to_string().contains(
+        "In calibration it named 16 right and 0 wrong of 16 trials. There were no outsider trials."
+    ));
 }
 
 #[test]

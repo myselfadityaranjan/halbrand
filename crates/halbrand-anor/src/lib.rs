@@ -20,13 +20,13 @@ pub use manifest::{
     BUNDLE_FORMAT,
 };
 pub use schema::{
-    validate_assignment, validate_assignments, validate_context, validate_identifier,
+    shown_field, validate_assignment, validate_assignments, validate_context, validate_identifier,
     validate_label_targets, validate_label_trust, validate_new_observation, validate_observation,
-    validate_one_row_per_trial, validate_outcome, validate_text, AssessmentState, AssignmentRecord,
-    ClaimLevel, ClockDomain, ContextRecord, Factor, FeatureView, InputMode, LabelRecord,
-    LabelSource, ObservationRecord, OutcomeRecord, PhysicalUnit, PlannedRole, QualityFlag,
-    RecipeKind, SourceGranularity, TerminalStatus, ViewDescriptor, LONGEST_FACTOR, LONGEST_TEXT,
-    MAX_EXACT_INTEGER,
+    validate_one_row_per_trial, validate_one_target_per_trial, validate_outcome, validate_text,
+    AssessmentState, AssignmentRecord, ClaimLevel, ClockDomain, ContextRecord, Factor, FeatureView,
+    InputMode, LabelRecord, LabelSource, ObservationRecord, OutcomeRecord, PhysicalUnit,
+    PlannedRole, QualityFlag, RecipeKind, SourceGranularity, TerminalStatus, ViewDescriptor,
+    LONGEST_FACTOR, LONGEST_TEXT, MAX_EXACT_INTEGER,
 };
 pub use study::{
     parse_study_toml, AuditConfig, ContinuityConfig, ExtractConfig, PrivacyConfig, StudyConfig,

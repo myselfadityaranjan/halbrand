@@ -1,5 +1,7 @@
 use thiserror::Error;
 
+use crate::splits::SplitRole;
+
 pub type WestfoldResult<T> = Result<T, WestfoldError>;
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -9,6 +11,9 @@ pub enum WestfoldError {
 
     #[error("the study has no runs yet; write the assignments first, then plan again")]
     NoTrials,
+
+    #[error("every run of this study was withdrawn, so nothing is left to plan")]
+    AllWithdrawn,
 
     #[error(
         "no run of a known agent is in the fit or selection part, so there is nothing to compare; \
@@ -32,17 +37,41 @@ pub enum WestfoldError {
     OutsiderIsCandidate { trial_id: String, label: String },
 
     #[error(
-        "group_by uses {fields}, but trial {trial_id} has no such value in its context record"
+        "group_by uses {field}, but trial {trial_id} does not record it, and the other runs of \
+         task {block_id} record no value or several; record it for this trial, then plan again"
     )]
-    GroupNotRecorded { fields: String, trial_id: String },
+    GroupNotRecorded {
+        field: String,
+        trial_id: String,
+        block_id: String,
+    },
+
+    #[error(
+        "this study lacks {missing} runs, because every agent is expected to run its {tasks} tasks \
+         under {runners} runners and {conditions} conditions; if the runner or the condition \
+         differs from run to run, record that in another context field; otherwise study fewer \
+         agents, runners or tasks at once"
+    )]
+    TooManyMissing {
+        missing: usize,
+        tasks: usize,
+        runners: usize,
+        conditions: usize,
+    },
 
     #[error("trial {trial_id} has more than one row in the split table")]
     TwoSplits { trial_id: String },
 
-    #[error("split leakage detected: related trials of group '{group_id}' are in {partitions}")]
+    /// The group is left out, because its name can be any text.
+    #[error(
+        "split leakage detected: trials '{}' ({}) and '{}' ({}) belong to one group, so they need \
+         the same part of the study; correct the splits if you made them yourself, or make a new \
+         study",
+        .trials[0], .roles[0].as_str(), .trials[1], .roles[1].as_str()
+    )]
     SplitLeakage {
-        group_id: String,
-        partitions: String,
+        trials: [String; 2],
+        roles: [SplitRole; 2],
     },
 
     #[error(

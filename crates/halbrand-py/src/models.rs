@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 
 use halbrand_anor::{FeatureView, ObservationRecord};
 use halbrand_hollin::{
-    compare_runs, fit_models, markdown_lines, recording_digest,
-    why_evaluation_is_stale as why_stale, EstimatorName, EvaluationReport, FitReport, FitRequest,
-    Model, Run, Scorecard, SealedTest, TestRequest, TestSet,
+    compare_runs, fit_models, markdown_lines, recording_digest, EstimatorName, EvaluationReport,
+    FitReport, FitRequest, Model, Run, Scorecard, SealedTest, StoredEvaluation, TestRequest,
+    TestSet,
 };
 use pyo3::prelude::*;
 use serde::de::DeserializeOwned;
@@ -41,13 +41,16 @@ fn estimator_inputs() -> Vec<(&'static str, &'static str)> {
         .to_vec()
 }
 
-/// Trains models and selects one. Returns the report and the model files.
+/// Trains models and selects one. Returns the report, the model files and the IDs of the trials
+/// that the models were made from.
 #[pyfunction]
 fn fit_models_json(py: Python<'_>, request_json: &str) -> PyResult<String> {
     let request: FitRequest = read(request_json)?;
+    let shaping = request.trials.iter().filter(|t| t.shapes_models());
+    let made_from: Vec<String> = shaping.map(|t| t.record.trial_id.clone()).collect();
     let (report, models) = py.detach(|| fit_models(request)).map_err(to_py_err)?;
     let models: BTreeMap<_, _> = models.iter().map(|(name, m)| (name, m.to_json())).collect();
-    Ok(json!({ "report": report, "models": models }).to_string())
+    Ok(json!({ "report": report, "models": models, "made_from": made_from }).to_string())
 }
 
 /// A test of trained models. Creating one checks that nothing changed since training.
@@ -90,13 +93,11 @@ fn evaluation_markdown(report_json: &str) -> PyResult<Vec<String>> {
     Ok(markdown_lines(&read(report_json)?))
 }
 
-/// Why `evaluation.json` does not describe the models in `fit.json`, if it does not.
+/// Why a stored evaluation no longer describes its study, if it does not.
 #[pyfunction]
-fn why_evaluation_is_stale(
-    fit_json: &str,
-    evaluation_json: &str,
-) -> PyResult<Option<&'static str>> {
-    Ok(why_stale(&read(fit_json)?, &read(evaluation_json)?))
+fn why_evaluation_is_stale(stored_json: &str) -> PyResult<Option<String>> {
+    let stored: StoredEvaluation = read(stored_json)?;
+    Ok(stored.why_stale().map(|why| why.to_string()))
 }
 
 /// Compares two evaluations. Returns the report and its text.

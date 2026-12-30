@@ -51,24 +51,38 @@ pub fn give_roles(roles: &mut AgentRoles, agents: &BTreeSet<&str>, seed: u64) {
     }
 }
 
-/// The roles that agents had, read back from a split table that does not store them.
-pub fn roles_in_use(rows: &[TrialSplitRow], agents: &BTreeMap<&str, &str>) -> AgentRoles {
+/// The roles that agents had in splits from a version that did not store them.
+///
+/// They follow from the agents and the seed. If the rows say otherwise, for example because all
+/// runs of an agent were withdrawn since, an agent keeps only the roles that its runs show.
+pub fn roles_in_use(
+    rows: &[TrialSplitRow],
+    agents: &BTreeMap<&str, &str>,
+    seed: u64,
+) -> AgentRoles {
+    let of_outsiders = rows.iter().filter(|row| {
+        row.role == row.role.for_outsiders()
+            && row.excluded_reason.as_deref() != Some(AGENT_UNKNOWN)
+    });
+    let placed: Vec<(&TrialSplitRow, &str)> = of_outsiders
+        .filter_map(|row| Some((row, *agents.get(row.trial_id.as_str())?)))
+        .collect();
+
     let mut roles = AgentRoles::new();
-    for row in rows {
-        let agent = agents.get(row.trial_id.as_str());
-        if row.role != row.role.for_outsiders()
-            || row.excluded_reason.as_deref() == Some(AGENT_UNKNOWN)
-        {
-            continue;
-        }
-        if let Some(agent) = agent {
-            let used = roles.entry((*agent).to_owned()).or_default();
-            if row.excluded_reason.is_none() {
-                used.insert(row.role);
-            }
-        }
+    give_roles(&mut roles, &placed.iter().map(|p| p.1).collect(), seed);
+    let used = |row: &TrialSplitRow| row.excluded_reason.is_none();
+    if placed
+        .iter()
+        .all(|(row, agent)| roles[*agent].contains(&row.role) == used(row))
+    {
+        return roles;
     }
-    roles
+    let mut seen = AgentRoles::new();
+    for (row, agent) in placed {
+        let of_agent = seen.entry(agent.to_owned()).or_default();
+        of_agent.extend(used(row).then_some(row.role));
+    }
+    seen
 }
 
 /// Why an outsider trial in `role` cannot be used, if that is so.

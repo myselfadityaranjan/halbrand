@@ -12,7 +12,7 @@ use halbrand_bundle::{
     Value,
 };
 use halbrand_westfold::TrialSplitRow;
-use pyo3::exceptions::{PyFileNotFoundError, PyTypeError};
+use pyo3::exceptions::{PyFileNotFoundError, PyOSError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyMapping, PyString, PyTuple};
 use pyo3::IntoPyObjectExt;
@@ -31,7 +31,22 @@ fn raise(error: BundleError) -> PyErr {
         BundleError::Io { error: ref io, .. } => {
             io::Error::new(io.kind(), error.to_string()).into()
         }
+        BundleError::OldFileLeft { .. } => PyOSError::new_err(error.to_string()),
         other => to_py_err(other),
+    }
+}
+
+/// Works on files while other Python threads go on.
+fn detached<T: Send>(
+    py: Python<'_>,
+    work: impl Fn() -> halbrand_bundle::Result<T> + Sync,
+) -> PyResult<T> {
+    loop {
+        match py.detach(&work) {
+            // Python decides whether the signal ends the program, as Ctrl-C does.
+            Err(BundleError::Interrupted) => py.check_signals()?,
+            done => return done.map_err(raise),
+        }
     }
 }
 
@@ -44,13 +59,12 @@ struct PyBundle(Bundle);
 struct PyAcceptedStudy(AcceptedStudy);
 
 impl PyBundle {
-    /// Works on files while other Python threads go on.
     fn run<T: Send>(
         &self,
         py: Python<'_>,
-        work: impl FnOnce(&Bundle) -> halbrand_bundle::Result<T> + Send,
+        work: impl Fn(&Bundle) -> halbrand_bundle::Result<T> + Sync,
     ) -> PyResult<T> {
-        py.detach(|| work(&self.0)).map_err(raise)
+        detached(py, || work(&self.0))
     }
 
     /// Stores an iterable of dicts, and returns how many there were.
@@ -58,7 +72,7 @@ impl PyBundle {
         &self,
         records: &Bound<'_, PyAny>,
         clock: Option<&'static str>,
-        write: impl FnOnce(&Bundle, &[R]) -> halbrand_bundle::Result<()> + Send,
+        write: impl Fn(&Bundle, &[R]) -> halbrand_bundle::Result<()> + Sync,
     ) -> PyResult<usize> {
         let py = records.py();
         let mut checked: Vec<R> = Vec::new();
@@ -100,8 +114,7 @@ impl PyBundle {
             owner,
             scope,
         };
-        let created = py.detach(|| Bundle::create(root, study_toml, new));
-        created.map(Self).map_err(raise)
+        detached(py, || Bundle::create(&root, study_toml, new)).map(Self)
     }
 
     fn manifest_json(&self, py: Python<'_>) -> PyResult<String> {
@@ -110,7 +123,7 @@ impl PyBundle {
 
     fn write_manifest_json(&self, py: Python<'_>, manifest: &str) -> PyResult<()> {
         let manifest = RunManifest::from_json(manifest).map_err(to_py_err)?;
-        self.run(py, |bundle| bundle.write_manifest(manifest))
+        self.run(py, |bundle| bundle.write_manifest(manifest.clone()))
     }
 
     fn study_json(&self, py: Python<'_>) -> PyResult<String> {
@@ -248,7 +261,7 @@ impl PyBundle {
         let made_with = made_with_json.map(serde_json::from_str).transpose();
         let made_with = made_with.map_err(to_py_err)?;
         self.write::<TrialSplitRow>(records, None, |bundle, splits| {
-            bundle.write_splits(splits, made_with)
+            bundle.write_splits(splits, made_with.clone())
         })
     }
 

@@ -366,6 +366,17 @@ pub fn validate_identifier(field: &str, value: &str, max_len: usize) -> AnorResu
     Ok(())
 }
 
+/// The name of a field as an error may show it. Names of columns are not private, but a row that
+/// was put together wrongly can have any text as a name.
+#[must_use]
+pub fn shown_field(name: &str) -> &str {
+    if validate_identifier("name", name, 64).is_ok() {
+        name
+    } else {
+        "a field with an odd name"
+    }
+}
+
 /// A name or a short note: one line, so that nobody stores a document or a log in it.
 pub fn validate_text(field: &str, value: &str, longest: usize, trial_id: &str) -> AnorResult<()> {
     if value.chars().count() > longest || value.chars().any(char::is_control) {
@@ -433,14 +444,19 @@ pub fn validate_assignment(record: &AssignmentRecord) -> AnorResult<()> {
     Ok(())
 }
 
-/// Checks an event that is about to be stored. An action has a name without a slash, because paths
-/// and addresses are private.
+/// Checks an event that is about to be stored. Its names have no slash, because paths and addresses
+/// are private.
 pub fn validate_new_observation(obs: &ObservationRecord) -> AnorResult<()> {
     validate_observation(obs)?;
     let trial = Some(obs.trial_id.as_str());
-    if obs.event_kind.contains('/') {
-        let problem = "must be the name of an action, so it cannot contain '/'";
-        return Err(invalid("event_kind", problem, trial));
+    for (field, name) in [
+        ("stream_id", &obs.stream_id),
+        ("event_kind", &obs.event_kind),
+    ] {
+        if name.contains('/') {
+            let problem = "must be a plain name, so it cannot contain '/'";
+            return Err(invalid(field, problem, trial));
+        }
     }
     Ok(())
 }
@@ -530,6 +546,7 @@ pub fn validate_context(record: &ContextRecord) -> AnorResult<()> {
     }
     for (name, value) in &record.factors {
         validate_name("the name of a field", name, trial)?;
+        let name = shown_field(name);
         match value {
             Some(Factor::Text(text)) => {
                 if validate_text(name, text, LONGEST_FACTOR, trial).is_err() {
@@ -578,17 +595,28 @@ pub fn validate_label_trust(
     }
 }
 
-/// Fails if the labels of one trial disagree, or if one of them is there twice. A trial may have
-/// several labels, one for each part of it.
-pub fn validate_label_targets(labels: &[LabelRecord]) -> AnorResult<()> {
+/// Fails if two labels of one trial name different agents. Takes pairs of trial and target.
+pub fn validate_one_target_per_trial<'a>(
+    labels: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> AnorResult<()> {
     let mut targets = HashMap::new();
-    let mut parts = HashSet::new();
-    for label in labels {
-        let trial_id = label.trial_id.as_str();
-        if *targets.entry(trial_id).or_insert(&label.target) != &label.target {
+    for (trial_id, target) in labels {
+        if *targets.entry(trial_id).or_insert(target) != target {
             let problem = "differs between the labels of one trial";
             return Err(invalid("target", problem, Some(trial_id)));
         }
+    }
+    Ok(())
+}
+
+/// Fails if the labels of one trial disagree, or if one of them is there twice. A trial may have
+/// several labels, one for each part of it.
+pub fn validate_label_targets(labels: &[LabelRecord]) -> AnorResult<()> {
+    let pairs = labels.iter().map(|l| (&*l.trial_id, &*l.target));
+    validate_one_target_per_trial(pairs)?;
+    let mut parts = HashSet::new();
+    for label in labels {
+        let trial_id = label.trial_id.as_str();
         let part = (label.interval_start_ms, label.interval_end_ms);
         if !parts.insert((trial_id, part, label.segment_id)) {
             let problem = "has two labels for the same interval and segment";

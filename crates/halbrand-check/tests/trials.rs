@@ -98,11 +98,14 @@ fn trials_without_usable_actions_do_not_count_as_runs() {
     failed.score = Some(0.0);
     let idle = trial("i", "A", "X", "2", &[]);
     let good = trial("g", "A", "X", "3", &["read"]);
-    let measured = study(&["counts_v1"], vec![failed, idle, good])
+    // Nobody can say which of two versions of an event is right.
+    let mut torn = trial("c", "A", "X", "4", &["read", "edit"]);
+    torn.observations[1].seq = 0;
+    let measured = study(&["counts_v1"], vec![failed, idle, good, torn])
         .measure()
         .unwrap();
     let acted: Vec<bool> = measured.runs.iter().map(|r| r.acted()).collect();
-    assert_eq!(acted, [false, false, true]);
+    assert_eq!(acted, [false, false, true, false]);
     assert_eq!(measured.runs[0].score, Some(0.0));
 }
 
@@ -148,6 +151,13 @@ fn a_study_that_would_see_nothing_is_refused() {
         "the action vocabulary (read, edit) matches none of the recorded events (click, type); \
          list the actions to count under [extract] vocabulary in study.toml"
     );
+    // The most common actions are listed, because they are the ones to add.
+    let mut kinds: Vec<String> = (10..22).map(|i| format!("k{i}")).collect();
+    kinds.extend(kinds.clone());
+    kinds.push("a-rare-one".into());
+    let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
+    let many = error(&["counts_v1"], vec![trial("t", "A", "X", "1", &kinds)]);
+    assert!(many.contains("(k10, k11, "), "{many}");
     // Timing does not read the vocabulary.
     assert!(study(&["timing_v1"], one()).measure().is_ok());
     assert!(error(&["nonsense"], one()).contains("nonsense"));

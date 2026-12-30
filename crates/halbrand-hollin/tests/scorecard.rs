@@ -15,6 +15,7 @@ fn row(block: &str, truth: &str, named: Option<&str>) -> ScoredTrial {
         true_label: Some(truth.to_string()),
         runner: Some("X".to_string()),
         condition: None,
+        factors: BTreeMap::new(),
         state: if named.is_some() { Issued } else { Abstain },
         pred_label: named.map(str::to_string),
         best_guess: named.map(str::to_string),
@@ -123,6 +124,37 @@ fn a_pair_differs_in_one_factor_only() {
 }
 
 #[test]
+fn trials_that_also_differ_in_another_factor_are_not_pairs() {
+    let on = |row: ScoredTrial, platform: &str| ScoredTrial {
+        factors: BTreeMap::from([("platform".to_string(), platform.to_string())]),
+        ..row
+    };
+    let rows = crossed(|agent, _, _| Some(if agent == "A" { "A" } else { "B" }));
+    let pairs = |platform: fn(&ScoredTrial) -> &'static str| {
+        let rows = rows.iter().cloned();
+        let rows: Vec<_> = rows
+            .map(|r| {
+                let platform = platform(&r);
+                on(r, platform)
+            })
+            .collect();
+        let found = count(&rows, &[]).paired_sensitivity;
+        (found.runner_pairs, found.agent_pairs)
+    };
+    assert_eq!(pairs(|_| "mac"), (4, 4));
+    let by_runner = |r: &ScoredTrial| match r.runner.as_deref() {
+        Some("X") => "mac",
+        _ => "linux",
+    };
+    assert_eq!(pairs(by_runner), (0, 4));
+    let by_agent = |r: &ScoredTrial| match r.true_label.as_deref() {
+        Some("A") => "mac",
+        _ => "linux",
+    };
+    assert_eq!(pairs(by_agent), (4, 0));
+}
+
+#[test]
 fn repeats_of_a_trial_are_not_pairs() {
     let mut rows = crossed(|_, _, _| Some("A"));
     rows.retain(|r| r.runner.as_deref() == Some("X") && r.true_label.as_deref() == Some("A"));
@@ -180,6 +212,24 @@ fn calibration_covers_silent_trials_and_leaves_empty_bins_empty() {
 }
 
 #[test]
+fn a_score_that_is_no_probability_is_left_out_and_counted() {
+    let scored = |score| ScoredTrial {
+        raw_score: Some(score),
+        ..row("1", "A", Some("A"))
+    };
+    let calibration = |scores: &[f64]| {
+        let rows: Vec<_> = scores.iter().map(|s| scored(*s)).collect();
+        count(&rows, &[]).calibration
+    };
+    let found = calibration(&[0.0, 1.0, 1.5, -0.1]).unwrap();
+    assert_eq!((found.all_scored.trials, found.invalid_scores), (2, 2));
+    // (1 - 0)^2 and (1 - 1)^2, on average.
+    assert_eq!(found.all_scored.brier_loss, 0.5);
+    assert_eq!(calibration(&[0.5]).unwrap().invalid_scores, 0);
+    assert_eq!(calibration(&[2.0]), None);
+}
+
+#[test]
 fn an_interval_needs_two_groups() {
     let one = [row("1", "A", Some("A")), row("1", "B", Some("A"))];
     assert_eq!(count(&one, &[]).uncertainty.accuracy, None);
@@ -227,6 +277,40 @@ fn one_trial_in_twenty_must_be_named() {
         count(&rows, &[]).known.passes_coverage_gate
     };
     assert!(passes(19) && !passes(20));
+}
+
+/// Numbers between 0 and 1 that look random, the same ones every time.
+fn draws() -> impl FnMut() -> f64 {
+    let mut state = 111_u64;
+    move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 11) as f64 / (1_u64 << 53) as f64
+    }
+}
+
+#[test]
+fn an_accuracy_from_a_few_tasks_has_an_interval_that_holds_the_truth() {
+    let mut draw = draws();
+    for tasks in [3, 6] {
+        let studies = 500;
+        let holds = (0..studies).filter(|_| {
+            let mut rows = Vec::new();
+            for task in 0..tasks {
+                // The eighth of nine sorted draws: tasks differ, and 80% is right on average.
+                let mut sorted: Vec<f64> = (0..9).map(|_| draw()).collect();
+                sorted.sort_by(f64::total_cmp);
+                let named = |right| if right { "A" } else { "B" };
+                let trials = (0..18).map(|_| named(draw() < sorted[7]));
+                rows.extend(trials.map(|name| row(&task.to_string(), "A", Some(name))));
+            }
+            let found = count(&rows, &[]).uncertainty.accuracy.unwrap();
+            found.lower <= 0.8 && 0.8 <= found.upper
+        });
+        let share = holds.count() as f64 / f64::from(studies);
+        assert!(share > 0.94, "{share} with {tasks} tasks");
+    }
 }
 
 fn any_row() -> impl Strategy<Value = ScoredTrial> {

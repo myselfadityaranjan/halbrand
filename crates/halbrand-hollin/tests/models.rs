@@ -3,7 +3,7 @@
 mod common;
 
 use common::{easy_study, trial, trials, A, B};
-use halbrand_anor::{AssessmentState, TerminalStatus};
+use halbrand_anor::{AssessmentState, FeatureView, TerminalStatus};
 use halbrand_hollin::{EstimatorName, FitTrials, GateRules, GateStatus, HollinError, Model, Trial};
 use halbrand_westfold::SplitRole::{Calibration, Fit, Test};
 use proptest::prelude::*;
@@ -298,6 +298,44 @@ fn a_feature_that_never_varies_is_harmless() {
 }
 
 #[test]
+fn rounding_in_a_feature_does_not_make_a_trial_unusual() {
+    // The second feature is 0.3 for A and 0.1 + 0.2 for B, which differ in the last digit only.
+    let mut study = trials(5, Fit, "A", &[3.0, 0.3]);
+    study.extend(trials(5, Fit, "B", &[0.0, 0.1 + 0.2]));
+    study.extend(trials(5, Calibration, "A", &[3.0, 0.3]));
+    let model = learn(EstimatorName::Logistic, &study);
+    let probe = trial("probe", Test, "A", &[3.0, 0.3001]);
+    let distance = model.score(vec![&probe.view]).unwrap()[0].distance;
+    assert!(distance < 1.0, "{distance}");
+}
+
+#[test]
+fn a_value_that_is_no_number_is_a_gap() {
+    let study = |value: f64, valid: bool| {
+        let mut study = easy_study();
+        study[0].view.values[0] = value;
+        study[0].view.validity_mask[0] = valid;
+        study
+    };
+    let gap = learn(EstimatorName::Logistic, &study(0.0, false));
+    for value in [f64::NAN, f64::INFINITY] {
+        let odd = learn(EstimatorName::Logistic, &study(value, true));
+        assert_eq!(odd.to_json(), gap.to_json());
+        let probe = |value, valid| study(value, valid).remove(0);
+        assert_eq!(
+            scores(&gap, &probe(value, true)),
+            scores(&gap, &probe(0.0, false))
+        );
+    }
+}
+
+#[test]
+fn the_first_of_equally_good_features_is_used() {
+    let model = learn(EstimatorName::SingleFeature, &easy_study()).to_json();
+    assert_eq!(model["estimator"]["state"]["feature"], "f0");
+}
+
+#[test]
 fn columns_in_another_order_are_refused() {
     let model = learn(EstimatorName::WhiteTree, &easy_study());
     let mut swapped = trial("swapped", Test, "A", &A);
@@ -306,6 +344,27 @@ fn columns_in_another_order_are_refused() {
     for trials in [vec![&swapped], vec![&good, &swapped]] {
         let error = model.decide(&trials).unwrap_err().to_string();
         assert!(error.contains("column order mismatch"), "{error}");
+    }
+}
+
+/// Such a trial used to be scored if one that fits came before it.
+#[test]
+fn a_trial_that_was_measured_in_another_way_is_refused_wherever_it_stands() {
+    let model = learn(EstimatorName::WhiteTree, &easy_study());
+    let good = trial("good", Test, "A", &A);
+    type Change = fn(&mut FeatureView);
+    let changes: [(&str, Change); 3] = [
+        ("view_name", |v| v.view_name = "other".into()),
+        ("view_revision", |v| v.view_revision = "other".into()),
+        ("cutoff_ms", |v| v.cutoff_ms += 1),
+    ];
+    for (field, change) in changes {
+        let mut other = trial("other", Test, "A", &A);
+        change(&mut other.view);
+        for trials in [vec![&other], vec![&good, &other]] {
+            let error = model.decide(&trials).unwrap_err().to_string();
+            assert!(error.contains(field), "{error}");
+        }
     }
 }
 
@@ -430,10 +489,17 @@ fn a_cell_purity_file_from_before_its_gate_existed_still_names() {
     let mut file = learn(EstimatorName::CellPurity, &study).to_json();
     file["gate"] = json!({
         "status": "not_calibrated", "min_top_score": 0.55, "min_margin_gap": 0.1,
-        "max_ood_z_distance": 4.5, "calibration": {}, "reference": null,
+        "max_ood_z_distance": 4.5, "reference": null, "calibration": {
+            "known_trials": 16, "outsider_trials": 0, "correct": 0, "wrong": 0, "outsiders_named": 0,
+        },
     });
     let model = Model::from_json(file).unwrap();
     assert_eq!(model.gate().status, GateStatus::NotUsed);
+    // It never applied the limits that these results come from.
+    assert_eq!(
+        model.gate().explain(),
+        "names agents without having been checked on outsiders, so train it again"
+    );
     assert_eq!(
         model.decide(&[&probe]).unwrap()[0].pred_label.as_deref(),
         Some("A")

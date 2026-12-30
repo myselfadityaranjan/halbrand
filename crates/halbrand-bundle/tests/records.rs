@@ -9,8 +9,8 @@ use std::fs;
 use std::path::Path;
 
 use common::{
-    assignment, context, empty_study, label, names, observation, record_checksum, small_study,
-    split,
+    assignment, context, empty_study, files, label, lay_out, names, observation, record_checksum,
+    small_study, split,
 };
 use halbrand_anor::{
     AssignmentRecord, ContextRecord, Factor, LabelRecord, LabelSource, ObservationRecord,
@@ -29,6 +29,11 @@ use proptest::sample::select;
 
 fn id() -> impl Strategy<Value = String> {
     "[A-Za-z0-9_/.-]{1,64}"
+}
+
+/// An id that cannot be a path.
+fn plain_name() -> impl Strategy<Value = String> {
+    "[A-Za-z0-9_.-]{1,48}"
 }
 
 /// One line of any text, in any script.
@@ -87,9 +92,9 @@ prop_compose! {
 prop_compose! {
     fn any_observation()(
         trial_id in id(),
-        stream_id in id(),
+        stream_id in plain_name(),
         seq in 0..=MAX_EXACT_INTEGER as u64,
-        event_kind in "[A-Za-z0-9_.-]{1,48}",
+        event_kind in plain_name(),
         times in (0..=MAX_EXACT_INTEGER, 0..=MAX_EXACT_INTEGER),
         mapped in any::<bool>(),
         device_ms in option::of(0..=MAX_EXACT_INTEGER),
@@ -257,24 +262,6 @@ fn events_can_be_read_trial_by_trial() {
     }
 }
 
-/// Someone else's study can hold any bytes, with a checksum that fits them.
-#[test]
-fn damaged_tables_are_an_error_and_never_a_crash() {
-    let (_folder, bundle) = empty_study();
-    small_study(&bundle);
-    let path = bundle.root().join("observations.parquet");
-    let good = fs::read(&path).unwrap();
-    let mut refused = 0;
-    for at in 0..good.len() {
-        let mut bytes = good.clone();
-        bytes[at] ^= [0x01, 0x80, 0xff][at % 3];
-        fs::write(&path, &bytes).unwrap();
-        record_checksum(&bundle, "observations.parquet", &bytes);
-        refused += usize::from(bundle.records::<ObservationRecord>().is_err());
-    }
-    assert!(refused > good.len() / 2, "{refused}");
-}
-
 // --- Loose rows --------------------------------------------------------------------------------
 
 fn text(text: &str) -> Value<'_> {
@@ -406,6 +393,17 @@ fn numbers_are_never_rounded_or_guessed() {
         225
     );
     assert_eq!(with("dx", Value::Whole(-3)).unwrap().dx, Some(-3.0));
+    for whole in [0, 1 << 53, -(1 << 53), (1 << 53) + 2, 3 << 70, i128::MIN] {
+        let stored = with("value", Value::Whole(whole)).unwrap().value.unwrap();
+        assert_eq!(stored as i128, whole);
+    }
+    for whole in [(1 << 53) + 1, -(1 << 53) - 1, i64::MAX.into(), i128::MAX] {
+        let error = with("value", Value::Whole(whole)).unwrap_err();
+        assert!(
+            error.contains("value has more digits than a number can keep"),
+            "{error}"
+        );
+    }
     for (field, value, problem) in [
         (
             "occurred_ms",
@@ -464,7 +462,7 @@ fn records_that_make_no_sense_are_refused() {
     );
 
     type Edit = fn(&mut ObservationRecord);
-    let edits: [(Edit, &str); 7] = [
+    let edits: [(Edit, &str); 8] = [
         (
             |e| e.clock_domain = halbrand_anor::ClockDomain::DeviceMonotonic,
             "device_monotonic times cannot be compared with a server cutoff",
@@ -487,7 +485,11 @@ fn records_that_make_no_sense_are_refused() {
         ),
         (
             |e| e.event_kind = "src/main.rs".into(),
-            "so it cannot contain '/' (trial 't1')",
+            "observation 2: event_kind must be a plain name, so it cannot contain '/' (trial 't1')",
+        ),
+        (
+            |e| e.stream_id = "home/someone".into(),
+            "observation 2: stream_id must be a plain name, so it cannot contain '/' (trial 't1')",
         ),
         (
             |e| e.clock_domain = halbrand_anor::ClockDomain::StepOrder,
@@ -605,8 +607,19 @@ fn records_that_make_no_sense_are_refused() {
     ];
     check(
         bundle.write_splits(&leak, None),
-        "splits.parquet: split leakage",
+        "splits.parquet: split leakage detected: trials 't1' (fit) and 't2' (test) belong to one \
+         group, so they need the same part of the study",
     );
+    let left_out = TrialSplitRow {
+        excluded_reason: Some("broken".into()),
+        ..split("t2", "a", SplitRole::Test)
+    };
+    let apart = [
+        split("t1", "a", SplitRole::Fit),
+        left_out,
+        split("t3", "a", SplitRole::Fit),
+    ];
+    bundle.write_splits(&apart, None).unwrap();
     check(
         bundle.write_splits(&[split("t1", "", SplitRole::Fit)], None),
         "group_id",
@@ -675,6 +688,11 @@ fn errors_never_repeat_private_text() {
         edit(&mut event);
         bundle.write_observations(&[event])
     };
+    let with_factor = |value| {
+        let mut record = context("t1");
+        record.factors.insert(SECRET.into(), Some(value));
+        record
+    };
     for error in [
         event(|e| e.event_kind = SECRET.into()),
         event(|e| e.stream_id = SECRET.into()),
@@ -685,6 +703,27 @@ fn errors_never_repeat_private_text() {
             condition: format!("{SECRET}\n"),
             ..context("t1")
         }]),
+        bundle.write_context(&[with_factor(Factor::Text("a\nb".into()))]),
+        bundle.write_context(&[with_factor(Factor::Number(f64::NAN))]),
+        bundle.write_labels(&[label("t1", SECRET), label("t1", "A")], Trust::default()),
+        bundle.write_labels(
+            &[label("t1", SECRET), label("t1", SECRET)],
+            Trust::default(),
+        ),
+        bundle.write_splits(
+            &[
+                split("t1", SECRET, SplitRole::Fit),
+                split("t2", SECRET, SplitRole::Test),
+            ],
+            None,
+        ),
+        bundle.write_splits(
+            &[
+                split("t1", SECRET, SplitRole::Fit),
+                split("t1", "b", SplitRole::Fit),
+            ],
+            None,
+        ),
     ] {
         let error = error.unwrap_err().to_string();
         assert!(!error.contains("hunter2"), "{error}");
@@ -771,43 +810,97 @@ fn a_study_written_with_pyarrow_has_the_same_records() {
 
 // --- Tables together ---------------------------------------------------------------------------
 
-#[test]
-fn rows_of_unknown_trials_are_an_error_where_tables_meet() {
-    let (_folder, bundle) = empty_study();
-    small_study(&bundle);
-    let without_events = || bundle.check_trials().unwrap().without_events;
-    assert_eq!(without_events(), Vec::<String>::new());
+/// Both ways to read the tables together must fail, and with the same error.
+fn refused_together(bundle: &Bundle) -> String {
+    let error = bundle.check_trials().unwrap_err().to_string();
+    assert_eq!(bundle.tables().unwrap_err().to_string(), error);
+    error
+}
 
-    let events = [observation("t1", 0), observation("T2", 0)];
-    bundle.write_observations(&events).unwrap();
-    for error in [
-        bundle.check_trials().unwrap_err(),
-        bundle.tables().unwrap_err(),
-    ] {
-        assert_eq!(
-            error.to_string(),
-            "observations.parquet has rows of 1 trial not in assignments.parquet, such as 'T2'; \
-             write the assignments of all trials, or leave these rows out"
-        );
-    }
-
-    bundle.write_observations(&[observation("t1", 0)]).unwrap();
-    assert_eq!(without_events(), ["t2"]);
-    bundle.revoke("person-2", "asked").unwrap();
-    assert_eq!(without_events(), Vec::<String>::new());
-
-    let outcomes = ["t1", "x1", "x2"].map(|trial| OutcomeRecord {
+fn outcome(trial: &str) -> OutcomeRecord {
+    OutcomeRecord {
         trial_id: trial.into(),
         score: Some(1.0),
         solved: None,
         cost_usd: None,
-    });
-    bundle.write_outcomes(&outcomes).unwrap();
-    let error = bundle.check_trials().unwrap_err().to_string();
-    assert!(
-        error.starts_with("outcomes.parquet has rows of 2 trials not in"),
-        "{error}"
+    }
+}
+
+#[test]
+fn rows_of_unknown_trials_are_an_error_where_tables_meet() {
+    fn check<R: Record>(
+        write: impl Fn(&Bundle, &[R]) -> halbrand_bundle::Result<()>,
+        of: fn(&str) -> R,
+    ) {
+        let (_folder, bundle) = empty_study();
+        small_study(&bundle);
+        write(&bundle, &[of("t1"), of("t2")]).unwrap();
+        bundle.check_trials().unwrap();
+        bundle.tables().unwrap();
+        write(&bundle, &[of("t1"), of("T2")]).unwrap();
+        let expected = format!(
+            "{} has rows of 1 trial not in assignments.parquet, such as 'T2'; write the \
+             assignments of all trials, or leave these rows out",
+            R::FILE
+        );
+        assert_eq!(refused_together(&bundle), expected);
+        write(&bundle, &[of("x1"), of("t1"), of("x2")]).unwrap();
+        let expected = format!("{} has rows of 2 trials not in", R::FILE);
+        assert!(refused_together(&bundle).starts_with(&expected));
+    }
+    check(Bundle::write_observations, |trial| observation(trial, 0));
+    check(Bundle::write_context, context);
+    check(
+        |bundle, labels| bundle.write_labels(labels, Trust::default()),
+        |trial| label(trial, "A"),
     );
+    check(
+        |bundle, splits| bundle.write_splits(splits, None),
+        |trial| split(trial, "g", SplitRole::Fit),
+    );
+    check(Bundle::write_outcomes, outcome);
+}
+
+/// Earlier versions stored such rows, and answered with whichever came last.
+#[test]
+fn rows_that_contradict_each_other_are_an_error_where_tables_meet() {
+    let folder = tempfile::tempdir().unwrap();
+    let bundle = Bundle::at(folder.path().join("s.hb"));
+    let twice = "duplicate trial_id 'fit-00000/A/X': there must be one row for each trial";
+    for (file, problem) in [
+        (
+            "context.parquet",
+            "duplicate trial_id 'fit-00000/A/Y': there must be one row for each trial",
+        ),
+        (
+            "labels.parquet",
+            "target differs between the labels of one trial (trial 'fit-00000/A/X')",
+        ),
+        ("outcomes.parquet", twice),
+        ("splits.parquet", twice),
+    ] {
+        lay_out(
+            bundle.root(),
+            &files(old_study("before-newer-columns").root()),
+        );
+        bundle.check_trials().unwrap();
+        let bytes = fs::read(old_study("contradictory-tables").root().join(file)).unwrap();
+        fs::write(bundle.root().join(file), &bytes).unwrap();
+        record_checksum(&bundle, file, &bytes);
+        assert_eq!(refused_together(&bundle), format!("{file}: {problem}"));
+    }
+}
+
+#[test]
+fn withdrawn_trials_need_no_events() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    let without_events = || bundle.check_trials().unwrap().without_events;
+    assert_eq!(without_events(), Vec::<String>::new());
+    bundle.write_observations(&[observation("t1", 0)]).unwrap();
+    assert_eq!(without_events(), ["t2"]);
+    bundle.revoke("person-2", "asked").unwrap();
+    assert_eq!(without_events(), Vec::<String>::new());
 }
 
 #[test]
