@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 import halbrand as hb
-from halbrand.adapters import mini_swe_agent, openhands, shell_action, to_observations
+from halbrand.adapters import SHARED_ACTIONS, Actions, read_trace, shell_action, to_observations
 from halbrand.storage import RunBundle
 from study_factory import event, study_toml
 
@@ -108,49 +108,16 @@ def test_a_step_cutoff_hides_later_steps(tmp_path: Path) -> None:
     assert curves == {"order_v1@2": [0, None, None, None], "order_v1@3": [0, 0, 0, 0]}
 
 
-@pytest.mark.parametrize(
-    ("command", "action"),
-    [
-        ("grep -rn 'def f' src | head -20", "search"),
-        ("cd /repo && find . -name '*.py' | xargs grep -l 'x; rm y'", "search"),
-        ("cat a.py", "read"),
-        ("nl -ba a.py | sed -n '1,80p'", "read"),
-        ("ls -la && git diff", "read"),
-        ("git grep -n foo", "search"),
-        ("git stash", "edit"),
-        ("sed -i 's/a/b/' a.py", "edit"),
-        ("sed -i.bak -e 's/a/b/' a.py", "edit"),
-        ("sed -n '1,5p' a.py", "read"),
-        ("cat > a.py <<'EOF'\nimport pytest\ngrep it's\nEOF", "edit"),
-        ("cat <<'EOF' > a.py\nx\nEOF\npython a.py", "edit"),
-        ("echo hi > note.txt", "edit"),
-        ("applypatch <<'PATCH'\n*** Begin\nPATCH", "edit"),
-        ("rm -f a.py", "edit"),
-        ("python reproduce.py 2>/dev/null | grep Error", "run"),
-        ("python - <<'PY'\nprint('pytest')\nPY", "run"),
-        ("pip show numpy", "run"),
-        ("./manage.py check", "run"),
-        ("python -m pytest -q tests/test_a.py", "test"),
-        ("cd /repo && PYTHONPATH=. timeout 60 python tests/runtests.py admin", "test"),
-        ("bin/test sympy/core", "test"),
-        ("python manage.py test app", "test"),
-        ("# look first\npytest -k x", "test"),
-        ("for f in a b; do cat $f; done", "read"),
-        ("C-c", "other"),
-        ("", "other"),
-        ("cd /repo", "other"),
-        ('python -c "unbalanced', "run"),
-        ("cat a.py  # then we could run; pytest", "read"),
-        ("cat a.py # it's fine; rm b.py", "read"),
-        ("ls;# rm b.py", "read"),
-        ("grep '# TODO; rm x' a.py && cat b.py", "search"),
-        ("echo a\\ #b; pytest", "test"),
-        ("cat a#b.py; pytest", "test"),
-        ('python -c "\n# comment\nimport pytest" && rm a.py', "edit"),
-    ],
-)
-def test_shell_commands_map_to_shared_actions(command: str, action: str) -> None:
-    assert shell_action(command) == action
+def test_shell_commands_map_to_shared_actions() -> None:
+    """The rules and their tests are in crates/halbrand-traces."""
+    commands = ("cat a", "grep -r x .", "rm a", "python a.py", "pytest", "cd /repo")
+    assert tuple(map(shell_action, commands)) == SHARED_ACTIONS
+
+
+def read(trace: Any) -> Actions:
+    actions = read_trace(json.dumps(trace))
+    assert actions is not None
+    return actions
 
 
 def call(name: str, **arguments: Any) -> dict[str, Any]:
@@ -176,7 +143,7 @@ def test_openhands_traces() -> None:
         call("execute_bash", command="C-c", is_input="true"),
         call("finish", message="done"),
     ]
-    actions = openhands(trace)
+    actions = read(trace)
     assert actions.tools == [
         (1, "think"),
         (2, "str_replace_editor"),
@@ -210,8 +177,8 @@ def test_openhands_event_logs_match_message_lists() -> None:
             {"source": "agent", "action": "x", "tool_call_metadata": made},
             {"source": "agent", "observation": "x", "tool_call_metadata": made},
         ]
-    from_log = openhands(log)
-    assert from_log == openhands([{"role": "assistant", "tool_calls": calls}])
+    from_log = read(log)
+    assert from_log == read([{"role": "assistant", "tool_calls": calls}])
     assert from_log.shared == [(1, "read"), (2, "test")]
 
 
@@ -222,7 +189,7 @@ def test_openhands_traces_without_commands_are_refused() -> None:
         {"role": "assistant", "content": "[terminal] [{'text': 'output'}]"},
     ]
     with pytest.raises(ValueError, match="does not say what the agent did"):
-        openhands(trace)
+        read(trace)
 
 
 def test_mini_swe_agent_traces() -> None:
@@ -237,7 +204,7 @@ def test_mini_swe_agent_traces() -> None:
             bash("echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && git add -A"),
         ],
     }
-    actions = mini_swe_agent(trace)
+    actions = read(trace)
     assert actions.tools == [(1, "bash"), (2, "bash")]
     assert actions.shared == [(1, "read"), (2, "test")]
 
@@ -257,7 +224,6 @@ def test_labels_nobody_verified_need_an_opt_in_and_a_warning(tmp_path: Path) -> 
 
 
 def test_other_files_are_not_mistaken_for_traces() -> None:
-    with pytest.raises(ValueError, match="not a mini-swe-agent trace"):
-        mini_swe_agent({"astropy__astropy-1": {"model_patch": "x"}})
-    with pytest.raises(ValueError, match="not an OpenHands trace"):
-        openhands({"messages": []})
+    assert read_trace('{"astropy__astropy-1": {"model_patch": "x"}}') is None
+    with pytest.raises(ValueError, match="not valid JSON"):
+        read_trace("{")

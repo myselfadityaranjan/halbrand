@@ -108,13 +108,13 @@ The mapping follows the source code of Harbor 0.32.0 and of each harness. It has
 
 #### In Python
 
-To build a study yourself, use the importers directly:
+To build a study yourself, read each trace directly:
 
 ```python
-import json
-from halbrand.adapters import openhands, to_observations
+from pathlib import Path
+from halbrand.adapters import read_trace, to_observations
 
-actions = openhands(json.load(open("trace.json")))
+actions = read_trace(Path("trace.json").read_text())
 events = to_observations("task-1/openhands", actions.shared)
 ```
 

@@ -17,6 +17,7 @@ use halbrand_gil::{descriptor_for_view, extract_view, ExtractOptions, ViewKind};
 use halbrand_ithil::{
     replay_trial, BoundedIngestionQueue, QuarantinePolicy, ReplayConfig, ReplaySummary,
 };
+use halbrand_traces::{parse_json, read_trace, shell_action};
 use halbrand_westfold::{
     analyze_coverage, assign_grouped_splits, verify_disjoint_splits, ObservedSlot, SplitFraction,
     TrialSplitRow,
@@ -377,6 +378,25 @@ fn ensure_record_permitted_json(ledger_json: &str, record_id: &str) -> PyResult<
     Ok(true)
 }
 
+/// The shared action that a shell command counts as.
+#[pyfunction(name = "shell_action")]
+fn shell_action_py(command: &str) -> &'static str {
+    shell_action(command).as_str()
+}
+
+/// Reads one trace in any supported format. `None` means that it is something else.
+#[pyfunction]
+fn read_trace_json(py: Python<'_>, trace_json: &str) -> PyResult<Option<String>> {
+    let actions = py.detach(|| {
+        let data = parse_json(trace_json).ok_or("not valid JSON")?;
+        read_trace(&data).map_err(|e| e.to_string())
+    });
+    let Some(actions) = actions.map_err(PyValueError::new_err)? else {
+        return Ok(None);
+    };
+    serde_json::to_string(&actions).map(Some).map_err(to_py_err)
+}
+
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(core_version, m)?)?;
@@ -402,5 +422,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(register_artifacts_json, m)?)?;
     m.add_function(wrap_pyfunction!(apply_withdrawal_json, m)?)?;
     m.add_function(wrap_pyfunction!(ensure_record_permitted_json, m)?)?;
+    m.add_function(wrap_pyfunction!(shell_action_py, m)?)?;
+    m.add_function(wrap_pyfunction!(read_trace_json, m)?)?;
     Ok(())
 }

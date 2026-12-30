@@ -144,6 +144,7 @@ flowchart TD
 | `crates/halbrand-anor` | `study.toml` v1 parser, typed schemas, `.hb` manifests, positional compatibility guards, withdrawal lineage DAG |
 | `crates/halbrand-ithil` | Two-clock replay engine, revision isolation, duplicate quarantine, gap segmentation, bounded ingestion queue |
 | `crates/halbrand-gil` | Content-free behavioral feature extractors (`counts_v1`, `counts_bit_v1`, `order_v1`, `timing_v1`, `pointer_v1`, `scroll_v1`, `typing_v1`) |
+| `crates/halbrand-traces` | Reads the traces of each harness and sorts what the agent did into shared actions |
 | `crates/halbrand-westfold` | Deterministic lineage-disjoint splits and generalized `N × M` crossed-factor collection planner |
 | `crates/halbrand-estel` | Exact enumeration & branch-and-bound Minimum *p*-Union solver, CORELS ceiling, 1-to-1 threshold gap, grouped bootstrap & Brier calibration |
 | `crates/halbrand-py` | PyO3 native extension (`halbrand._core`) with GIL-free Rayon batch execution |

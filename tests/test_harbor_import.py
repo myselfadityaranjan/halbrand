@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 import halbrand as hb
-from halbrand.adapters import harbor, import_traces, read_trace
+from halbrand.adapters import Actions, import_traces, read_trace
 from halbrand.cli import main
 
 AGENT_FAULT = {"exception_type": "AgentTimeoutError", "policy": {"has_valid_reward": True}}
@@ -60,6 +60,12 @@ def jobs(tmp_path: Path) -> Path:
     return root
 
 
+def read(trace: Any) -> Actions:
+    actions = read_trace(json.dumps(trace))
+    assert actions is not None
+    return actions
+
+
 def rows(study: Path) -> dict[str, tuple[str, str | None]]:
     found = hb.Study(study).bundle.read_assignments()
     return {a["trial_id"]: (a["terminal_status"], a["reason"]) for a in found}
@@ -68,7 +74,7 @@ def rows(study: Path) -> dict[str, tuple[str, str | None]]:
 def test_mini_swe_agent_runs_shell_commands() -> None:
     submit = "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && git diff"
     steps = shell("bash", "grep -r x .", "sed -i s/a/b/ f", submit)
-    actions = harbor(log("mini-swe-agent", *steps))
+    actions = read(log("mini-swe-agent", *steps))
     assert actions.shared == [(1, "search"), (2, "edit")]
     assert actions.requests == 3
 
@@ -84,7 +90,7 @@ def test_openhands_has_a_terminal_and_an_editor() -> None:
         step(("invoke_skill", {"name": "x"})),
         step(("finish", {"message": "private"})),
     ]
-    actions = harbor(log("openhands-sdk", *steps))
+    actions = read(log("openhands-sdk", *steps))
     assert actions.shared == [(1, "test"), (2, "other"), (3, "read"), (4, "edit"), (7, "other")]
     assert [name for _, name in actions.tools][4:] == ["think", "task_tracker", "invoke_skill"]
 
@@ -93,7 +99,7 @@ def test_openhands_has_a_terminal_and_an_editor() -> None:
 def test_opencode_has_a_tool_for_each_action(harness: str) -> None:
     used = ("read", "grep", "glob", "edit", "write", "patch", "todowrite", "subagent", "webfetch")
     calls = [(name, {"path": "private.py"}) for name in used]
-    actions = harbor(log(harness, step(*calls), *shell("shell", "python x.py")))
+    actions = read(log(harness, step(*calls), *shell("shell", "python x.py")))
     kinds = ["read", "search", "search", "edit", "edit", "edit", "other", "other", "run"]
     assert [kind for _, kind in actions.shared] == kinds
     assert [n for n, _ in actions.shared] == [1, 2, 3, 4, 5, 6, 8, 9, 10]
@@ -101,20 +107,19 @@ def test_opencode_has_a_tool_for_each_action(harness: str) -> None:
 
 def test_steps_repeated_from_an_earlier_log_are_not_counted_twice() -> None:
     old = step(("bash", {"command": "ls"}), is_copied_context=True)
-    assert len(harbor(log("mini-swe-agent", old, *shell("bash", "ls"))).tools) == 1
+    assert len(read(log("mini-swe-agent", old, *shell("bash", "ls"))).tools) == 1
 
 
 def test_an_agent_that_only_talked_was_idle_but_one_that_never_replied_is_not_a_run() -> None:
     talked = {"step_id": 2, "source": "agent", "message": "I cannot do this."}
-    idle = read_trace(log("opencode-v2", talked))
-    assert idle is not None and idle.tools == []
+    assert read(log("opencode-v2", talked)).tools == []
     with pytest.raises(ValueError, match="no action"):
-        read_trace(log("opencode-v2"))
+        read(log("opencode-v2"))
 
 
 def test_other_harnesses_are_refused_by_name() -> None:
     with pytest.raises(ValueError, match="goose is not supported.*opencode"):
-        read_trace(log("goose", *shell("shell", "ls")))
+        read(log("goose", *shell("shell", "ls")))
 
 
 def test_a_harbor_job_becomes_a_study(jobs: Path, tmp_path: Path) -> None:

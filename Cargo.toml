@@ -9,6 +9,7 @@ members = [
     "crates/halbrand-py",
     "crates/halbrand-wasm",
     "crates/halbrand-silvertine",
+    "crates/halbrand-traces",
 ]
 
 [workspace.package]
@@ -29,6 +30,8 @@ halbrand-ithil = { path = "crates/halbrand-ithil" }
 halbrand-gil = { path = "crates/halbrand-gil" }
 halbrand-westfold = { path = "crates/halbrand-westfold" }
 halbrand-estel = { path = "crates/halbrand-estel" }
+halbrand-traces = { path = "crates/halbrand-traces" }
+proptest = "1.6"
 pyo3 = "0.30"
 rayon = "1.10"
 serde = { version = "1.0", features = ["derive"] }
