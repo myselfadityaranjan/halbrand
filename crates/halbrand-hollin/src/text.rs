@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 use std::fmt::{self, Write};
 
 use halbrand_anor::text::{
-    as_code, count, list_some, percent_in_tenths, printable, shortened, wrap, wrap_after, Table,
+    as_code, count, list_some, listed, percent_in_tenths, printable, shortened, wrap, wrap_after,
+    Table,
 };
 use halbrand_estel::GroupedInterval;
 use serde_json::json;
@@ -370,14 +371,10 @@ impl fmt::Display for Comparison {
             line("Both runs have the same settings.")?;
         }
         for (name, Change { a, b }) in &self.changed_settings {
-            let short = |value: &serde_json::Value| match value.as_str() {
-                Some(text) => shortened(text, LONGEST_SETTING),
-                None => shortened(&value.to_string(), LONGEST_SETTING),
-            };
             line(&format!(
                 "Changed: {name}, from {} to {}",
-                short(a),
-                short(b)
+                words(a),
+                words(b)
             ))?;
         }
         line(match self.training_data {
@@ -454,6 +451,19 @@ impl fmt::Display for Comparison {
         let wrong = tested("Wrong names", a.wrong, b.wrong, self.wrong_names);
         write!(f, "\n{}\n{}", wrap(&right), wrap(&wrong))
     }
+}
+
+/// The value of a setting in words, so that a long list can go on in the next line.
+fn words(value: &serde_json::Value) -> String {
+    let word = |value: &serde_json::Value| match value.as_str() {
+        Some(text) => text.to_owned(),
+        None => value.to_string(),
+    };
+    let text = match value.as_array() {
+        Some(list) if !list.is_empty() => listed(&list.iter().map(word).collect::<Vec<_>>()),
+        _ => word(value),
+    };
+    shortened(&text, LONGEST_SETTING)
 }
 
 fn tested(what: &str, a: usize, b: usize, test: PairedTest) -> String {

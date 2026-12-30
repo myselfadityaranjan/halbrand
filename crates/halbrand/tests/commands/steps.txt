@@ -235,16 +235,16 @@ The test set was opened once.
 $ halbrand compare small.hb nine.hb
 A: small.hb with majority
 B: nine.hb with white_tree
-Changed: candidates, from ["alpha","beta"] to
-["agent-01","agent-02","agent-03","agent-04","agent-05","agent-06","agent-07","agent-08","agent-09"]
+Changed: candidates, from alpha and beta to agent-01, agent-02, agent-03, agent-04, agent-05,
+agent-06, agent-07, agent-08 and agent-09
 Changed: cutoff_ms, from 20 to 800
 Changed: cutoff_unit, from steps to ms
 Changed: extract.bit_target_kind, from read to null
-Changed: extract.vocabulary, from ["read","search","edit","run","test","other"] to null
-Changed: group_by, from [] to ["application_family","task_lineage"]
+Changed: extract.vocabulary, from read, search, edit, run, test and other to null
+Changed: group_by, from [] to application_family and task_lineage
 Changed: model, from majority to white_tree
 Changed: outside_candidate_test, from false to true
-Changed: vary, from ["runner"] to ["runner","application_family"]
+Changed: vary, from runner to runner and application_family
 Changed: view, from order_v1 to path_v1
 The models were trained on different data: their trials, labels, conditions, groups or splits
 are not the same.

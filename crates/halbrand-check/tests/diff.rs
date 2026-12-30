@@ -1190,18 +1190,48 @@ fn wrong_input_is_refused_with_the_reason() {
         text.starts_with("run 10 of 10 in the old version (task \\u{1b}[2J\\u{202e}t) "),
         "{text}"
     );
-    for scores in [
-        [1.0, 1.0],
-        [1.0, 0.0],
-        [0.0, f64::NAN],
-        [0.0, f64::INFINITY],
-    ] {
+    for scores in [[1.0, 1.0], [1.0, 0.0], [0.0, f64::NAN]] {
         let text = refused(&|v| v.scores = Some(scores));
         assert_eq!(
             text,
             "the lowest score must be smaller than the highest one"
         );
     }
+    for (scores, end) in [
+        ([0.0, 1.1e15], "1.1e15"),
+        ([-1e308, 1e308], "-1e308"),
+        ([0.0, f64::INFINITY], "inf"),
+    ] {
+        let expected =
+            format!("one end of the range of scores is {end}, which is too large to compare");
+        assert_eq!(refused(&|v| v.scores = Some(scores)), expected);
+    }
+}
+
+#[test]
+fn large_numbers_are_short_enough_for_a_line() {
+    let mut large = versions(40, |_| true, |_| true);
+    for (i, (old, new)) in large.old.iter_mut().zip(&mut large.new).enumerate() {
+        let i = i as f64;
+        (old.score, old.cost_usd) = (Some(912_345_678_912_345.6 - i * 1.23e11), Some(9e14 + i));
+        (new.score, new.cost_usd) = (Some(i * 4.56e10 - 7e14), Some(1.0 + i));
+    }
+    large.scores = Some([-1e15, 1e15]);
+    let text = report(large.clone()).to_string();
+    let widest = text.lines().map(|line| line.chars().count()).max();
+    assert!(widest.unwrap() <= 100, "{text}");
+    for shown in [
+        "  9.099e14  -6.991e14 ",
+        " -1.609e15 (-1.795e15 to -1.423e15)\n",
+        "  $9.000e14     $20.50  -$9.000e14 (",
+    ] {
+        assert!(text.contains(shown), "{text}");
+    }
+    // Two tasks are too few to say anything about a loss of a twentieth of the range.
+    large.old.truncate(2);
+    large.new.truncate(2);
+    let text = self::text(large);
+    assert!(text.contains("could be worse by 1e14 or more"), "{text}");
 }
 
 #[test]
