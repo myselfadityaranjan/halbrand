@@ -1,6 +1,6 @@
 """A whole study in five lines: can a model name nine agents by the order of what they do?
 
-The agents are made up, and so are the three strangers that no model may name. The steps are the
+The agents are made up, and so are three unknown agents that no model should name. The steps are the
 same for a study of your own.
 """
 

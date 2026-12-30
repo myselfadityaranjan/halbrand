@@ -1,29 +1,31 @@
-# Made-Up Studies to Try
+# Made-up studies to try
 
-You can try every step of Halbrand without traces of your own. Three made-up studies come with it, and because they are made up, the right answers are known.
+You can try every command without traces of your own. Three made-up studies come with Halbrand. Their agents are made up, so the right answers are known.
 
-| Study | What is in it | What it shows |
+| Preset | What is in it | What to try with it |
 | --- | --- | --- |
-| `harness` | Four coding agents on 60 tasks in two harnesses | [`halbrand check`](harness-check.md), with a YES and a NO |
-| `companion` | Two agents that do the same things in another order, and three strangers | Counting cannot tell them apart, and the order can in 80% of the runs |
-| `nine_agents` | Nine agents and three strangers on 30 tasks in three runners | A whole study up to the sealed test |
+| `harness` | Four coding agents on 60 tasks in two harnesses | [`check`](harness-check.md) and [`diff`](compare-versions.md) |
+| `companion` | Two agents that do the same things in another order, and three unknown agents | A model that should stay silent |
+| `nine-agents` | Nine agents and three unknown agents on 30 tasks in three harnesses | [A recognition study](recognise.md) from the plan to the test |
+
+Each one is a normal study, so every other command works on it.
+
+## Coding agents in two harnesses
 
 <!-- run -->
 ```sh
 halbrand demo --preset harness --out demo.hb
 ```
 
-This writes a study into `demo.hb` and prints what `halbrand check demo.hb` says about it. `harness` is the preset that you get if you name none. It is a normal study that every other command works on. In Python, use `hb.Study.synthetic("demo.hb", preset="harness")`.
+This is the study that you get without `--preset`. The command writes it into `demo.hb` and prints what `halbrand check demo.hb` says about it.
 
-## Coding agents in two harnesses
+The four agents look at files, edit them and run tests:
 
-The four agents look at files, edit, and run tests:
+- **`careful`** looks at many files before its first edit, and runs the tests after almost every edit. It does so in both harnesses.
+- **`quick`** edits early and rarely runs the tests, also in both harnesses.
+- **`twin-a`** and **`twin-b`** have the same habits. But the `terminal` harness makes `twin-a` run the program first, and the `editor` harness makes `twin-b` do that.
 
-- **`careful`** looks at many files before its first edit and runs the tests after almost every one. It does so in both harnesses.
-- **`quick`** edits at once and rarely runs the tests, also in both harnesses.
-- **`twin-a`** and **`twin-b`** have the same habits. But the `terminal` harness makes `twin-a` reproduce the problem first, and the `editor` harness makes `twin-b` do that.
-
-Everything else is chance. So the difference between `careful` and `quick` is about the agents, and the difference between the twins is about the harness:
+So the difference between `careful` and `quick` is about the agents, and the difference between the twins is about the harness:
 
 <!-- printed -->
 ```text
@@ -41,45 +43,90 @@ holds in both harnesses.
 ...
 ```
 
-These two answers were the same for each of 520 seeds that we tried. For the other four pairs, the answer depends on the seed, and is often that these tasks cannot tell. The same goes for the scores of the agents, which the report compares after that.
+These two answers do not depend on luck. The other four pairs, and the scores, change with [the seed](#other-studies-of-the-same-kind) and often end with CAN'T TELL. [Your first ten minutes](start.md) explains the whole screen.
 
-To start from traces, as with agents of your own, write the same runs as a folder of files and import it:
+To start from traces, as you do with agents of your own, write the same runs into a folder:
 
 <!-- run -->
 ```sh
 halbrand demo --traces traces
-halbrand import traces --out study.hb
-halbrand check study.hb
+halbrand check traces
+halbrand diff traces traces --agents careful,quick
 ```
 
-In Python, `write_harness_traces("traces")` from `halbrand.niniel` writes the same files.
+[`examples/is_it_the_harness.py`](https://github.com/myselfadityaranjan/halbrand/blob/main/examples/is_it_the_harness.py) does this in Python.
 
-[`examples/is_it_the_harness.py`](https://github.com/myselfadityaranjan/halbrand/blob/main/examples/is_it_the_harness.py) does all of this in Python.
+## Nine agents to recognise
 
-## Seeds
+<!-- run -->
+```sh
+halbrand demo --preset nine-agents --out nine.hb
+```
 
-`harness` and `nine_agents` have chance in them. The same seed gives the same study on every system, and another one gives another study:
+<!-- printed -->
+```text
+What is known about nine.hb
+
+  plan   Did every agent run every task? YES, in 20 fit and selection tasks and 3 harnesses.
+  check  Could the harness explain the differences? Not run yet.
+  audit  Could any model name the agents? No view with evidence passes: no model that reads them
+         could do what was asked.
+  fit    Which model? logistic was chosen on the selection trials, before the test.
+  test   How good is it? logistic named 125 of 162 trials right and 3 wrong, and was silent on
+         34. It named 0 of 18 outsider trials.
+...
+```
+
+Each agent has its own order of three actions, and swaps the first two in 8% of its runs. The report calls a run a trial, and an unknown agent an outsider.
+
+The lines for `audit` and `test` do not contradict each other. The audit asks for a rule that gets one whole task right and never gives a wrong name. There is no such rule here, because a swapped run of `agent-05` looks exactly like a normal run of `agent-06`. A model can still name most runs right, and this one gave 3 wrong names.
+
+## The same actions in another order
+
+<!-- run -->
+```sh
+halbrand demo --preset companion --out companion.hb
+```
+
+<!-- printed -->
+```text
+What is known about companion.hb
+
+  plan   Did every agent run every task? YES, in 40 fit and selection tasks and 2 harnesses.
+  check  Could the harness explain the differences? Not run yet.
+  audit  Could any model name the agents? No view with evidence passes: no model that reads them
+         could do what was asked.
+  fit    Which model? logistic was asked for first. It was not chosen on evidence, because there
+         are no usable selection trials of known agents.
+  test   How good is it? logistic named 0 of 80 trials right and 0 wrong, and was silent on 80.
+         It named 0 of 40 outsider trials.
+...
+```
+
+Both agents do each action equally often, so counting cannot tell them apart. The order of the actions could: a rule that reads it is right in 80% of the runs. The model stays silent all the same. In calibration, an unknown agent does in half of its runs exactly what a known one does. A model may name at most 10% of such runs, so here it may name nobody. [Models and the sealed test](protocols.md) explains this rule.
+
+## Other studies of the same kind
+
+`harness` and `nine-agents` have chance in them. The same seed gives the same study on every system, and another seed gives another study:
 
 <!-- run -->
 ```sh
 halbrand demo --preset harness --seed 7 --out seven.hb
 ```
 
-A seed is a whole number from 0 to 9223372036854775807, and 111 unless you say otherwise. Nothing in `companion` is random, so it refuses a seed.
-
-In `nine_agents`, each of the nine agents has an order of three actions of its own, and swaps the first two in 8% of its runs. The seed chooses these runs. They are drawn with SplitMix64 since version 0.3. Before that they came from NumPy, so the same seed gives other swaps now.
+A seed is a whole number from 0 to 9223372036854775807. Without `--seed` it is 111. Nothing in `companion` is random, so it refuses a seed.
 
 ## From Python and Rust
 
-`halbrand.niniel` returns the same studies as tables, ready to be changed and written with `RunBundle`:
+`hb.Study.synthetic("demo.hb", preset="harness")` writes a study in Python. In Python, the third preset is called `nine_agents`. The functions in `halbrand.niniel` return the same studies as tables, so that you can change them and write them with `hb.RunBundle`:
 
-| Function | Study |
+| Function | What it returns |
 | --- | --- |
-| `harness_study(seed=...)` | The four coding agents |
-| `companion_agent_cohort(fit_blocks=..., test_blocks=..., calibration_blocks=...)` | The two companions, with as many tasks as you like |
-| `nine_agent_benchmark(blocks=..., runners=..., seed=...)` | The nine agents, on as many tasks and runners as you like |
-| `grey_havens_archive(seed=...)` | The nine agents on 7 tasks, with participants who can withdraw and a run that timed out |
-| `east_west_panel()` | The 12 runs of the [worked example of the audit](feasibility.md#worked-example-eastwest-one-bit-resolution) |
-| `companion_continuity_cohort(...)` | Distances between people for [Protocol B](protocols.md#protocol-b-is-it-still-the-same-person) |
+| `harness_study` | The four coding agents |
+| `companion_agent_cohort` | The two agents of `companion`, with as many tasks as you like |
+| `nine_agent_benchmark` | The nine agents, with as many tasks and harnesses as you like |
+| `grey_havens_archive` | The nine agents on 7 tasks, with participants who can withdraw and a run that timed out |
+| `east_west_panel` | The 12 runs of the example in [the audit](feasibility.md) |
+| `companion_continuity_cohort` | Distances between people, for [continuity of a user](continuity.md) |
 
-In Rust, they are in `halbrand::demo`.
+`write_harness_traces` writes the folder of traces. `help(halbrand.niniel)` lists the arguments. In Rust, the same studies are in `halbrand::demo`.
