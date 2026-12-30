@@ -73,7 +73,7 @@ A list cannot hold the same entry twice or an empty name.
 
 | Setting | Type | Default | Allowed values | What it does |
 | --- | --- | --- | --- | --- |
-| `vocabulary` | list of texts | `["read","open","point","scroll","wait"]` | at least 1 name | The action names that the counts, order and path views give a column. |
+| `vocabulary` | list of texts | `["read","open","point","scroll","wait"]` | at least 1 name | The action names that the counts, order and path views give a column. No name can hold a `/`. |
 | `bit_target_kind` | text | `"read"` | a name | The action that `counts_bit_v1` looks for in second place. |
 | `min_timing_pairs` | whole number | `2` | at least 1 | Fewest times between events that `timing_v1` and `typing_v1` need. |
 | `min_path_actions` | whole number | `2` | at least 1 | Fewest actions, not counting `point`, that `path_v1` needs. |

@@ -48,7 +48,7 @@ The counts, and whether the second event was a certain action. Use it to see whe
 | `total_observed_events` | count | How many events there are, including those outside the vocabulary. | 12 |
 | `second_is_read` | boolean_flag | 1 if the second event is 'read', and 0 if it is another one. | 0 |
 
-The setting `bit_target_kind` names the action. The last value is missing if there is no second event yet, if events before it were lost, if recording was interrupted between the first two events, or if the run has more than one stream, because then nothing says which event came second.
+The setting `bit_target_kind` names the action. The last value is missing if there is no second event yet, if events before it were lost, or if recording was interrupted between the first two events. It is also missing if the run has more than one stream, because then nothing says which event came second.
 
 ## `order_v1`
 

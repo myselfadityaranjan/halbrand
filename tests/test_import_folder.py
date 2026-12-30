@@ -58,6 +58,12 @@ def folder(tmp_path: Path) -> Path:
     return root
 
 
+def test_an_error_about_one_agent_mentions_outsiders_only_if_there_are_any(tmp_path: Path) -> None:
+    write(tmp_path, "traces/mini/alpha/t1.json", mini_trace("ls"))
+    with pytest.raises(ValueError, match="but only alpha was found$"):
+        import_traces(tmp_path / "traces", tmp_path / "s.hb")
+
+
 def test_every_planned_run_is_in_the_study(folder: Path, tmp_path: Path) -> None:
     report = import_traces(folder, tmp_path / "s.hb")
     assert report["tasks"] == 3
@@ -334,7 +340,8 @@ def test_layout_says_where_the_names_are(folder: Path, tmp_path: Path) -> None:
         ({"layout": "{runner}/{agent}/{task}.traj"}, "for example mini/alpha/t1.json"),
         ({"cutoffs": [5, 5]}, "different whole numbers"),
         ({"outsiders": ["gamma"]}, "no traces of outsider gamma; found alpha, beta"),
-        ({"outsiders": ["beta"]}, "at least two agents, but only alpha"),
+        ({"outsiders": ["beta"]}, "only alpha was found besides the outsiders$"),
+        ({"outsiders": ["alpha", "beta"]}, "every agent that was found is an outsider$"),
     ],
 )
 def test_unusable_requests_say_what_to_change(

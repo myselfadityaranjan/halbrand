@@ -224,11 +224,9 @@ NO. What sets these agents apart holds in both harnesses.
 
 ### After YES
 
-Name the harness in what you say about these agents. Do not write "`twin-a` starts by running the program". Write "in the `terminal` harness, `twin-a` starts by running the program". The first sentence of the answer says which case you have:
+Name the harness in what you say about these agents. Do not write "`twin-a` starts by running the program". Write "in the `terminal` harness, `twin-a` starts by running the program". The first sentence of the answer says what depends on the harness:
 
 - **"What sets these agents apart in one harness does not fully carry over to the other."** Compare the agents within one harness.
-- **"These agents have no completed runs in the same harness"**: you cannot compare them yet. Run both in the same harness.
-- **"These agents share one harness but ran most tasks in different versions of it"**: run both in the same version.
 - **"The gap between the scores of these agents changes with the harness."** Name the harness with every score.
 
 A YES does not mean that your traces are wrong. It also does not say which agent is better.
@@ -241,14 +239,12 @@ If the answer is **"These agents act too much alike to tell apart"**, there is n
 
 ### After CAN'T TELL
 
-This is not a weak YES or a weak NO. The first sentence says what is missing:
+This is not a weak YES or a weak NO. The first sentence says what is missing, for example:
 
-- **"These agents have completed runs in only one shared harness"**: name this harness in what you say, or run both agents on the same tasks in a second one.
 - **"Too few independent tasks were run by both agents in both harnesses."** It takes at least 10. Plan for 100 or more.
 - **"The harness may matter, but these tasks do not settle it."** Collect about as many tasks as the last line says. If that is too many for you, report the question as open.
-- **"At least one of these agents has no completed run with a usable record of actions."** The text below the table of the import says why.
 
-[Is it the agent or the harness?](harness-check.md) lists every answer.
+A YES or a CAN'T TELL can also have another reason, such as two agents that never ran in the same harness. [Is it the agent or the harness?](harness-check.md#what-to-do-after-each-answer) lists every answer and what to do.
 
 ## 5. Compare two versions of one agent
 

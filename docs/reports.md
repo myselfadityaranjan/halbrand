@@ -144,7 +144,7 @@ A number and how sure it is.
 | `value` | number | The number. |
 | `error` | number | Its standard error. |
 | `low` | number | The lower end of its 95% interval. |
-| `high` | number | The upper end. |
+| `high` | number | The upper end. The ends are not cut off, so the interval of a share can go below 0 or above 1. |
 
 ### `ScoreComparison`
 
@@ -733,7 +733,7 @@ The fewest outsiders that a rule must name, for each number of complete blocks.
 
 ### `FrontierPoint`
 
-The last three fields are only there for the number of blocks that you asked for. They show one rule as an example.
+The last three fields are only there for the number of blocks that you asked for. They show one rule as an example, and are empty if none is known.
 
 | Field | Type | Meaning |
 | --- | --- | --- |

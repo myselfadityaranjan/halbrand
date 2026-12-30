@@ -83,7 +83,9 @@ Some changes need one more step:
 
 ## Rules for the documentation
 
-Write short sentences in plain English. Many readers are not native speakers.
+- Write short sentences in plain English. Many readers are not native speakers.
+- Put each fact on one page, and link to it from the others. `tests/test_docs_links.py` follows every link.
+- Use the words of the [concepts](docs/concepts.md) for the things that they name.
 
 ## Code on the pages of the documentation
 
