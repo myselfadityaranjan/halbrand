@@ -329,7 +329,7 @@ fn tests(name: &str, arguments: &[String]) -> bool {
         return arguments
             .iter()
             .filter(|word| is_option(word))
-            .any(|word| word.split(':').skip(1).any(is_test_target));
+            .any(|word| word.split(':').any(is_test_target));
     }
     if let Some(more) = words_of(&BUILD_PROGRAMS, name) {
         let mut words = arguments;
@@ -345,7 +345,7 @@ fn tests(name: &str, arguments: &[String]) -> bool {
         let mut words = without_options(arguments, COMMAND_VALUES);
         if let Some((first, after)) = words.split_first() {
             let skipped = match first.as_str() {
-                "run" | "run-script" | "task" => 0,
+                "run" | "run-script" => 0,
                 "workspace" => 1,
                 _ => after.len() + 1,
             };

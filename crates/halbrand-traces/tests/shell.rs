@@ -444,6 +444,7 @@ fn git_is_judged_by_its_command_and_not_by_its_options() {
             "git config --get user.name",
             "git config user.name",
             "git config --global --list",
+            "git config --get-all remote.origin.fetch main",
             "git config --file a.cfg user.name",
             "git config get user.name",
             "git apply --stat a.patch",
