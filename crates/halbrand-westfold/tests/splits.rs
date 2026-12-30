@@ -1015,7 +1015,7 @@ proptest! {
             }
             let before = tables.splits.clone();
             let planned = match plan_and_store(&mut tables) {
-                Err(WestfoldError::NoKnownTrials | WestfoldError::NothingToCompare | WestfoldError::AllWithdrawn) => continue,
+                Err(WestfoldError::NothingToCompare | WestfoldError::AllWithdrawn) => continue,
                 planned => planned.unwrap().report,
             };
             for (old, new) in before.iter().zip(&tables.splits) {

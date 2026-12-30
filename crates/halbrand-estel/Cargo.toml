@@ -12,6 +12,7 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
+halbrand-anor.workspace = true
 rayon.workspace = true
 serde.workspace = true
 thiserror.workspace = true

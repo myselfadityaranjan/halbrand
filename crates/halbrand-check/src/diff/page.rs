@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use halbrand_anor::is_invisible;
+
 use crate::report::{entry, paragraph};
 
 /// The longest name that is shown in full.
@@ -99,9 +101,7 @@ fn plain(text: &str) -> String {
 pub fn name(name: &str) -> String {
     let safe = |c: char| match c {
         '`' => '\'',
-        // Invisible characters can change what a terminal shows, or in which order.
-        c if c.is_control() || "\u{2028}\u{2029}\u{feff}".contains(c) => '?',
-        '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' => '?',
+        c if is_invisible(c) => '?',
         c => c,
     };
     let mut shown: String = name.chars().take(LONGEST).map(safe).collect();

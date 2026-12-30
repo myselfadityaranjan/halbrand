@@ -2,11 +2,11 @@
 
 use std::fmt;
 
-use halbrand_anor::RunManifest;
+use halbrand_anor::{printable, RunManifest};
 use halbrand_bundle::{Contents, Reports, StoredReport};
 use halbrand_estel::AuditReport;
 use halbrand_hollin::{
-    markdown_lines, printable, EvaluationReport, FitReport, Stale, StoredEvaluation, TrialRecord,
+    markdown_lines, EvaluationReport, FitReport, Stale, StoredEvaluation, TrialRecord,
 };
 use halbrand_westfold::PlanReport;
 use serde::de::DeserializeOwned;

@@ -40,6 +40,6 @@ pub(crate) fn store(update: &mut Update, plan: &Plan) -> halbrand_bundle::Result
         let made_with = splits.made_with.as_ref().map(as_json);
         update.splits(splits.rows.clone(), made_with)?;
     }
-    let trials = plan.trials.iter().cloned().collect();
+    let trials = plan.groups.keys().cloned().collect();
     update.report("plan.json", &plan.report, &trials)
 }

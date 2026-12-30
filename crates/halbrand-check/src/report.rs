@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use halbrand_anor::printable;
 use serde::ser::{SerializeStruct, Serializer};
 use serde::{Deserialize, Serialize};
 
@@ -549,13 +550,15 @@ fn percent(rates: &[Estimate; 2]) -> String {
 
 /// Columns side by side: the first two and any with words to the left, numbers to the right.
 fn write_table(f: &mut fmt::Formatter<'_>, table: &[Vec<String>]) -> fmt::Result {
+    let safe = |line: &Vec<String>| line.iter().map(|cell| printable(cell)).collect();
+    let table: Vec<Vec<String>> = table.iter().map(safe).collect();
     let columns = table.iter().map(Vec::len).max().unwrap_or(0);
     let width = |i: usize| {
         let cells = table.iter().filter_map(|line| line.get(i));
         cells.map(|c| c.chars().count()).max().unwrap_or(0)
     };
     let widths: Vec<usize> = (0..columns).map(width).collect();
-    for line in table {
+    for line in &table {
         let mut text = String::from(" ");
         for (i, (cell, width)) in line.iter().zip(&widths).enumerate() {
             text.push_str(&match i < 2 || cell == "within" {
@@ -584,7 +587,7 @@ pub(crate) fn entry(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
 
 fn lines(text: &str, width: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
-    for word in text.split_whitespace() {
+    for word in text.split_whitespace().map(printable) {
         let line = &lines[lines.len() - 1];
         if !line.is_empty() && line.chars().count() + word.chars().count() >= width {
             lines.push(String::new());
@@ -593,7 +596,7 @@ fn lines(text: &str, width: usize) -> Vec<String> {
         if !lines[last].is_empty() {
             lines[last].push(' ');
         }
-        lines[last].push_str(word);
+        lines[last].push_str(&word);
     }
     lines
 }

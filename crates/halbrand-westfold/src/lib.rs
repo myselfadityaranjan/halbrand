@@ -18,7 +18,7 @@ mod text;
 
 pub use error::{WestfoldError, WestfoldResult};
 pub use factors::{check_factor, FactorStatus, FactorUse};
-pub use groups::{name_groups, verify_disjoint_splits};
+pub use groups::verify_disjoint_splits;
 pub use links::{check_fit, link_agents, AgentLinks, FitProblems};
 pub use outsiders::{AgentRoles, AGENT_RESERVED, AGENT_UNKNOWN};
 pub use plan::{
@@ -35,4 +35,3 @@ pub use study_splits::StudySplits;
 pub use tables::{
     Context, ContextFields, Label, MadeWith, PlannedTrial, Retention, Settings, StudyTables, Trial,
 };
-pub use text::shown;

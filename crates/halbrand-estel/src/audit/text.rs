@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use halbrand_anor::printable;
+
 use super::{
     Answer, AuditReport, BlocksInReach, Choice, Decision, EvidenceReport, InputKind, KeyReport,
     ViewReport,
@@ -256,7 +258,7 @@ impl fmt::Display for AuditReport {
         )?;
         self.warnings
             .iter()
-            .try_for_each(|warning| write!(f, "\n\nWarning: {warning}"))
+            .try_for_each(|warning| write!(f, "\n\nWarning: {}", printable(warning)))
     }
 }
 

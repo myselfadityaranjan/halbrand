@@ -1,7 +1,7 @@
 //! The design of a study: which runs are missing, and which trials are for what.
 
 use halbrand_westfold::{
-    analyze_coverage, assign_grouped_splits, shown, verify_disjoint_splits, ObservedSlot, SplitFraction,
+    analyze_coverage, assign_grouped_splits, verify_disjoint_splits, ObservedSlot, SplitFraction,
     TrialSplitRow,
 };
 use pyo3::prelude::*;
@@ -13,7 +13,7 @@ pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(analyze_coverage_json, m)?)?;
     m.add_function(wrap_pyfunction!(assign_grouped_splits_json, m)?)?;
     m.add_function(wrap_pyfunction!(verify_disjoint_splits_json, m)?)?;
-    m.add_function(wrap_pyfunction!(shown_text, m)?)?;
+    m.add_function(wrap_pyfunction!(printable_lines, m)?)?;
     Ok(())
 }
 
@@ -66,8 +66,8 @@ fn verify_disjoint_splits_json(py: Python<'_>, rows_json: &str) -> PyResult<bool
     })
 }
 
-/// Text with names from a study in it, made safe to print in a terminal.
+/// A message that may hold names from a study, made safe to print in a terminal.
 #[pyfunction]
-fn shown_text(text: &str) -> String {
-    shown(text)
+fn printable_lines(text: &str) -> String {
+    halbrand_anor::printable_lines(text)
 }

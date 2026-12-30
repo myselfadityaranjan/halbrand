@@ -11,6 +11,8 @@ use crate::links::link_agents;
 const MOST_PAIRED: usize = 12;
 /// A list of more missing runs would fill the memory and help nobody.
 const MOST_MISSING: usize = 500_000;
+/// Nobody collects more runs than this before planning again.
+const MOST_RECOMMENDED: usize = 100;
 
 /// An observed known-candidate experimental slot in a matched task block.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +75,7 @@ pub struct CollectionPlan {
     pub has_cross_runner_overlap: bool,
     pub missing_slots: Vec<MissingSlot>,
     pub next_block_missing: Vec<MissingSlot>,
+    /// The best ones first, and no more than 100.
     pub recommendations: Vec<RepairRecommendation>,
     pub warning: Option<String>,
 }
@@ -213,8 +216,11 @@ impl Design<'_> {
         for lacks in missing.chunk_by(|a, b| a.block_id == b.block_id) {
             incomplete += 1;
             let mut any = false;
+            let task = &*lacks[0].block_id;
+            let of_task = done.range((task, "", "", "")..);
+            let of_task: Vec<&Cell> = of_task.take_while(|run| run.0 == task).collect();
             for slot in lacks {
-                let (agents, runners) = self.comparisons_with(slot, done);
+                let (agents, runners) = comparisons_with(slot, &of_task);
                 any |= agents + runners > 0;
                 recommendations.push(recommend(&[slot], agents, runners));
             }
@@ -248,12 +254,13 @@ impl Design<'_> {
                 .then_with(|| rarest(a).cmp(&rarest(b)))
                 .then_with(|| a.slots.cmp(&b.slots))
         });
+        recommendations.truncate(MOST_RECOMMENDED);
 
         let gap = link_agents(self.agents, met).gap();
         let status = match (&gap, missing.is_empty()) {
             (Some(_), _) => CoverageStatus::ConfoundedNoOverlap,
-            (None, true) => CoverageStatus::Crossed,
-            (None, false) => CoverageStatus::Collect,
+            (None, true) if tasks > 0 => CoverageStatus::Crossed,
+            (None, _) => CoverageStatus::Collect,
         };
         let first_task = missing.chunk_by(|a, b| a.block_id == b.block_id).next();
         CollectionPlan {
@@ -270,15 +277,13 @@ impl Design<'_> {
             }),
         }
     }
+}
 
-    /// How many runs of its task a missing run could be compared with: runs of other agents under
-    /// the same runner, and runs of the same agent under other runners.
-    fn comparisons_with(&self, slot: &MissingSlot, done: &BTreeSet<Cell>) -> (usize, usize) {
-        let (task, condition) = (&*slot.block_id, &*slot.condition);
-        let agents = self.agents.iter();
-        let agents = agents.filter(|a| done.contains(&(task, a, &slot.runner, condition)));
-        let runners = self.runners.iter();
-        let runners = runners.filter(|r| done.contains(&(task, &slot.candidate, r, condition)));
-        (agents.count(), runners.count())
-    }
+/// How many of the runs of its task a missing run could be compared with: runs of other agents
+/// under the same runner, and runs of the same agent under other runners.
+fn comparisons_with(missing: &MissingSlot, of_task: &[&Cell]) -> (usize, usize) {
+    let alike = of_task.iter().filter(|run| run.3 == missing.condition);
+    let agents = alike.clone().filter(|run| run.2 == missing.runner);
+    let runners = alike.clone().filter(|run| run.1 == missing.candidate);
+    (agents.count(), runners.count())
 }

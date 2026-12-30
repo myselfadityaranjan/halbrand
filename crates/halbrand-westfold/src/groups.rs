@@ -16,18 +16,9 @@ pub(crate) type EarlierGroups<'a> = BTreeMap<&'a str, BTreeSet<&'a str>>;
 /// lineage if there are none.
 ///
 /// A trial that does not record a value has the one of its block. If no trial of the block records
-/// a lineage, the block stands for the task.
-pub fn name_groups(
-    trials: &[(&str, &str)],
-    context: &Context,
-    group_by: &[String],
-) -> WestfoldResult<Vec<String>> {
-    name_groups_again(trials, context, group_by, &EarlierGroups::new())
-}
-
-/// The same for a study that was split. A block keeps the values it was split with if none of its
-/// trials records them any more, for example because they were withdrawn.
-pub(crate) fn name_groups_again(
+/// it, for example because they were withdrawn, the block keeps the value it was split with. If
+/// there is no such value for a lineage, the block stands for the task.
+pub(crate) fn name_groups(
     trials: &[(&str, &str)],
     context: &Context,
     group_by: &[String],
@@ -203,7 +194,7 @@ pub fn verify_disjoint_splits(rows: &[TrialSplitRow]) -> WestfoldResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{json_list, name_groups_again};
+    use super::{json_list, name_groups};
     use crate::tables::Context;
 
     #[test]
@@ -224,7 +215,7 @@ mod tests {
             let context: Context = records.iter().map(record).collect();
             let earlier = [("t0", earlier.iter().copied().collect())].into();
             let trials = [("a", "t0"), ("b", "t0")];
-            name_groups_again(&trials, &context, &[field.to_owned()], &earlier).unwrap()
+            name_groups(&trials, &context, &[field.to_owned()], &earlier).unwrap()
         };
         // Its first trials were split before the lineage was known.
         assert_eq!(

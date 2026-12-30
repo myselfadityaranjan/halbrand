@@ -481,6 +481,7 @@ dependencies = [
 name = "halbrand-estel"
 version = "0.3.0"
 dependencies = [
+ "halbrand-anor",
  "proptest",
  "rayon",
  "serde",

@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
-from halbrand._core import shown_text
+from halbrand._core import printable_lines
 from halbrand.adapters.folder import LAYOUT, import_traces, list_tools
 from halbrand.hollin.models import ESTIMATORS
 from halbrand.study import Study, compare_runs, report_text
@@ -272,7 +272,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         _say(_as_json(done.report) if ns.json else done.text)
         return done.code
     except (OSError, ValueError, RuntimeError) as exc:
-        print(f"halbrand error: {shown_text(str(exc))}", file=sys.stderr)
+        print(f"halbrand error: {printable_lines(str(exc))}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         print("halbrand stopped", file=sys.stderr)

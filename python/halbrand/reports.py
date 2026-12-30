@@ -42,7 +42,7 @@ WarningCode = Literal[
     "agent_never_ran",
     "empty_part",
     "record_missing",
-    "condition_of_one_task",
+    "setting_of_one_task",
     "factor_unused",
     "outsiders",
     "events_missing",

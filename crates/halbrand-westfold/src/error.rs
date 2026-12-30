@@ -16,14 +16,15 @@ pub enum WestfoldError {
     AllWithdrawn,
 
     #[error(
-        "no run of a known agent is in the fit or selection part, so there is nothing to compare; \
-         plan runs of the agents under candidates as 'known', then plan again"
+        "no run of a known agent is in this study, so there is nothing to compare; plan runs of \
+         the agents under candidates as 'known', then plan again"
     )]
     NoKnownTrials,
 
     #[error(
-        "no run in the fit or selection part has both a label and a context record, so there is \
-         nothing to compare; write the labels and the context, then plan again"
+        "no run of a listed agent has both a label and a context record yet, so nothing says which \
+         harnesses to compare; write both for at least one run, even if it has not happened yet, \
+         then plan again"
     )]
     NothingToCompare,
 

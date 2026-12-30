@@ -6,7 +6,7 @@ use halbrand_anor::{LabelSource, PlannedRole, TerminalStatus};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{WestfoldError, WestfoldResult};
-use crate::groups::{name_groups_again, EarlierGroups};
+use crate::groups::{name_groups, EarlierGroups};
 use crate::outsiders::AgentRoles;
 use crate::splits::TrialSplitRow;
 
@@ -192,10 +192,8 @@ impl StudyTables {
                 _ => {}
             }
         }
-        let ids: Vec<(&str, &str)> = planned().map(|t| (&*t.trial_id, &*t.block_id)).collect();
-        let group_by = &self.settings.group_by;
-        let groups = name_groups_again(&ids, &self.context, group_by, &self.earlier_groups())?;
-        let joined = planned().zip(groups).map(|(t, group)| Trial {
+        let groups = self.groups()?;
+        let joined = planned().map(|t| Trial {
             id: &t.trial_id,
             block: &t.block_id,
             planned: t.planned_role,
@@ -203,9 +201,20 @@ impl StudyTables {
                 && t.dropped_events.unwrap_or(0) == 0,
             agent: agents.get(t.trial_id.as_str()).copied(),
             context: self.context.get(&t.trial_id),
-            group,
+            group: groups[&*t.trial_id].clone(),
         });
         Ok(joined.collect())
+    }
+
+    /// The group of related trials that each trial belongs to, unless it was withdrawn.
+    pub fn groups(&self) -> WestfoldResult<BTreeMap<&str, String>> {
+        let ids = self.trials.iter().map(|t| (&*t.trial_id, &*t.block_id));
+        let ids: Vec<(&str, &str)> = ids
+            .filter(|(id, _)| !self.withdrawn.contains(*id))
+            .collect();
+        let group_by = &self.settings.group_by;
+        let names = name_groups(&ids, &self.context, group_by, &self.earlier_groups())?;
+        Ok(ids.into_iter().map(|(id, _)| id).zip(names).collect())
     }
 
     /// Groups in splits from elsewhere may have any name, so they say nothing here.

@@ -3,10 +3,12 @@
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 
+use halbrand_anor::printable;
+
 use crate::plan::{PlanReport, WarningCode};
 use crate::planner::{CoverageStatus, MissingSlot};
 use crate::splits::SplitRole;
-use crate::text::{count, percent, shown, some_of};
+use crate::text::{count, percent, some_of};
 
 const WIDTH: usize = 96;
 /// How many kinds of missing runs are listed before the rest is only counted.
@@ -67,6 +69,7 @@ impl PlanReport {
                     "No run is missing, but the runs that link these agents are in other parts."
                         .to_owned()
                 }
+                0 if coverage.blocks == 0 => "No fit or selection task is left.".to_owned(),
                 0 => format!("No run is missing from the {tasks}."),
                 n => format!(
                     "{} missing, from {} of {tasks}.",
@@ -215,7 +218,7 @@ fn one_run(slot: &MissingSlot) -> String {
         "default" => String::new(),
         condition => format!(" with condition {condition}"),
     };
-    shown(&format!(
+    printable(&format!(
         "{} in {} on {}{condition}",
         slot.candidate, slot.runner, slot.block_id
     ))
@@ -232,8 +235,8 @@ fn table(rows: &[Vec<Cell>]) -> String {
         .iter()
         .map(|row| {
             let cells = row.iter().map(|cell| match cell {
-                Cell::Text(text) => (shown(text), false),
-                Cell::Number(text) => (shown(text), true),
+                Cell::Text(text) => (printable(text), false),
+                Cell::Number(text) => (printable(text), true),
             });
             cells.collect()
         })
@@ -267,7 +270,7 @@ fn table(rows: &[Vec<Cell>]) -> String {
 /// Breaks a paragraph into lines that fit on a screen.
 fn wrap(text: &str) -> String {
     let mut lines = vec![String::new()];
-    for word in shown(text).split_whitespace() {
+    for word in printable(text).split_whitespace() {
         let fits = |line: &&mut String| {
             line.is_empty() || line.chars().count() + 1 + word.chars().count() <= WIDTH
         };

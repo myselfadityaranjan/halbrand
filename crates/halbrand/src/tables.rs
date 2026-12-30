@@ -7,8 +7,7 @@ use halbrand_anor::{
 };
 use halbrand_bundle::{context_as_text, BundleError, Contents};
 use halbrand_westfold::{
-    name_groups, Context, ContextFields, Label, PlannedTrial, Retention, Settings, SplitRole,
-    StudyTables,
+    Context, ContextFields, Label, PlannedTrial, Retention, Settings, SplitRole, StudyTables,
 };
 
 use crate::error::Result;
@@ -90,7 +89,8 @@ fn or_default(value: Option<&str>) -> &str {
 /// Every planned trial, in the order of the plan.
 pub(crate) fn join(contents: &Contents) -> Result<Vec<Trial<'_>>> {
     let tables = &contents.tables;
-    let mut groups = groups(contents)?;
+    let design = of_design(contents)?;
+    let mut groups = design.groups()?;
     let labels: BTreeMap<&str, &str> = tables
         .labels
         .iter()
@@ -118,18 +118,6 @@ pub(crate) fn join(contents: &Contents) -> Result<Vec<Trial<'_>>> {
         }
     });
     Ok(trials.collect())
-}
-
-/// The group of every trial that was not withdrawn. A trial that does not record its task can get
-/// it from the other ones, so all of them are named together.
-fn groups(contents: &Contents) -> Result<BTreeMap<&str, String>> {
-    let planned = contents.tables.assignments.iter();
-    let planned: Vec<(&str, &str)> = planned
-        .map(|plan| (&*plan.trial_id, &*plan.block_id))
-        .filter(|(id, _)| !contents.withdrawn.contains(*id))
-        .collect();
-    let names = name_groups(&planned, &context(contents), &contents.study.group_by)?;
-    Ok(planned.into_iter().map(|(id, _)| id).zip(names).collect())
 }
 
 /// What the study says about the conditions of each trial, as text.

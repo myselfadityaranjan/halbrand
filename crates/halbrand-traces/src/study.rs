@@ -1,9 +1,9 @@
 //! Turns the runs in a folder into the trials of a study.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::{self, Write as _};
+use std::fmt;
 
-use halbrand_anor::{parse_study_toml, sha256_hex};
+use halbrand_anor::{parse_study_toml, printable, sha256_hex};
 use serde::{Deserialize, Serialize};
 
 use crate::action::{Action, Known};
@@ -699,8 +699,8 @@ impl fmt::Display for Report {
             let [traces, unreadable, missing] =
                 [cell.traces, cell.unreadable, cell.missing].map(|n| n.to_string());
             [
-                shown(&cell.harness),
-                shown(&cell.agent),
+                printable(&cell.harness),
+                printable(&cell.agent),
                 traces,
                 unreadable,
                 missing,
@@ -718,8 +718,13 @@ impl fmt::Display for Report {
             f.write_str("\n\nThese traces cannot be read. They stay in the study as failed runs:")?;
         }
         for found in &self.unreadable {
-            let cell = shown(&format!("{}/{}", found.harness, found.agent));
-            write!(f, "\n  {} x {cell}: {}", found.traces, shown(&found.reason))?;
+            let cell = printable(&format!("{}/{}", found.harness, found.agent));
+            write!(
+                f,
+                "\n  {} x {cell}: {}",
+                found.traces,
+                printable(&found.reason)
+            )?;
             write!(f, "\n      {}", examples(&found.examples, found.traces))?;
         }
         if self.ignored_files > 0 {
@@ -731,10 +736,10 @@ impl fmt::Display for Report {
             )?;
         }
         for note in &self.notes {
-            write!(f, "\n\n{}", shown(note))?;
+            write!(f, "\n\n{}", printable(note))?;
         }
         for warning in &self.warnings {
-            write!(f, "\n\nWarning: {}", shown(warning))?;
+            write!(f, "\n\nWarning: {}", printable(warning))?;
         }
         Ok(())
     }
@@ -742,21 +747,8 @@ impl fmt::Display for Report {
 
 fn examples(names: &[String], of: usize) -> String {
     let more = if of > names.len() { ", ..." } else { "" };
-    let names: Vec<String> = names.iter().map(|name| shown(name)).collect();
+    let names: Vec<String> = names.iter().map(|name| printable(name)).collect();
     names.join(", ") + more
-}
-
-/// A name from someone else's file, without characters that could change what a terminal shows.
-fn shown(name: &str) -> String {
-    let mut safe = String::with_capacity(name.len());
-    for c in name.chars() {
-        if c.is_control() {
-            let _ = write!(safe, "{}", c.escape_default());
-        } else {
-            safe.push(c);
-        }
-    }
-    safe
 }
 
 #[cfg(test)]
