@@ -31,10 +31,12 @@ def vocabulary_coverage(
     """Counts recorded events inside and outside the vocabulary; an empty overlap is an error."""
     names = descriptor_for_view("counts_v1", options)["feature_names"]
     vocabulary = [n.removeprefix("count_") for n in names if n.startswith("count_")]
-    kinds = Counter(o["event_kind"] for o in observations)
+    # A resent or corrected event is still one event.
+    events = {(o["trial_id"], o["stream_id"], o["seq"], o["event_kind"]) for o in observations}
+    kinds = Counter(kind for *_, kind in events)
     unlisted = Counter({k: n for k, n in kinds.items() if k not in vocabulary})
     if kinds and len(unlisted) == len(kinds):
-        seen = ", ".join(k for k, _ in kinds.most_common(12))
+        seen = ", ".join(k for k in _by_count(kinds)[:12])
         raise ValueError(
             f"the action vocabulary ({', '.join(vocabulary)}) matches none of the recorded "
             f"events ({seen}); list the actions to count under [extract] vocabulary in study.toml"
@@ -42,8 +44,13 @@ def vocabulary_coverage(
     return {
         "listed_events": kinds.total() - unlisted.total(),
         "unlisted_events": unlisted.total(),
-        "unlisted_kinds": [k for k, _ in unlisted.most_common(20)],
+        "unlisted_kinds": _by_count(unlisted)[:20],
     }
+
+
+
+def _by_count(kinds: Counter[str]) -> list[str]:
+    return sorted(kinds, key=lambda k: (-kinds[k], k))
 
 
 class DevelopmentTable:

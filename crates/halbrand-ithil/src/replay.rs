@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use halbrand_anor::{
     validate_observation, AnorError, AssessmentState, ObservationRecord, SourceGranularity,
@@ -133,13 +133,13 @@ impl ReplaySummary {
     }
 }
 
-fn events_identical(a: &ObservationRecord, b: &ObservationRecord) -> bool {
+/// Whether two records describe the same event, regardless of when each copy arrived.
+fn same_event(a: &ObservationRecord, b: &ObservationRecord) -> bool {
     a.trial_id == b.trial_id
         && a.stream_id == b.stream_id
         && a.seq == b.seq
         && a.event_kind == b.event_kind
         && a.occurred_ms == b.occurred_ms
-        && a.available_ms == b.available_ms
         && a.clock_domain == b.clock_domain
         && a.unit == b.unit
         && a.value == b.value
@@ -161,12 +161,15 @@ fn is_boundary_flag(flag: &str) -> bool {
 /// Deterministically replays a trial's observations as of `config.cutoff_ms`.
 ///
 /// Enforces the Blueprint two-clock contract (p. 16):
-/// 1. Validates every record's timestamp causality (`0 <= occurred_ms <= available_ms`).
-/// 2. Excludes observations whose `available_ms > cutoff_ms` (even if `occurred_ms <= cutoff_ms`).
-/// 3. Resolves late revisions by selecting the highest revision available at or before `cutoff_ms`.
-/// 4. Deduplicates identical repeats and quarantines (or rejects) conflicting duplicates.
+/// 1. Excludes observations whose `available_ms > cutoff_ms` (even if `occurred_ms <= cutoff_ms`).
+/// 2. Validates every remaining record (`0 <= occurred_ms <= available_ms`).
+/// 3. Selects the highest revision available at or before `cutoff_ms`.
+/// 4. Keeps the first arrival of an event sent more than once, and quarantines (or rejects) a slot
+///    whose newest revision has conflicting versions.
 /// 5. Splits streams into contiguous segments whenever a sequence gap, missing predecessor,
 ///    or privacy boundary occurs so continuity features never bridge unobservable intervals.
+///
+/// The result depends only on which records arrived by the cutoff, never on their input order.
 pub fn replay_trial(
     trial_id: &str,
     observations: &[ObservationRecord],
@@ -179,70 +182,61 @@ pub fn replay_trial(
     }
 
     let mut late_excluded_events = 0usize;
-    let mut duplicates_deduplicated = 0usize;
-    let mut superseded_revisions = 0usize;
-    let mut quarantined = Vec::new();
-    let mut max_available_ms = 0i64;
-
-    // Group visible records by (stream_id -> seq -> ObservationRecord), tracking conflicts per (stream_id, seq).
-    let mut by_stream: BTreeMap<String, BTreeMap<u64, ObservationRecord>> = BTreeMap::new();
-    let mut conflicted_slots: HashMap<(String, u64), u32> = HashMap::new();
-
-    for obs in observations {
-        if obs.trial_id != trial_id {
-            continue;
-        }
-        validate_observation(obs)?;
-
+    let mut visible: Vec<&ObservationRecord> = Vec::new();
+    for obs in observations.iter().filter(|o| o.trial_id == trial_id) {
+        // A record that has not arrived yet must not affect this cutoff, even if it is malformed.
         if obs.available_ms > config.cutoff_ms {
             late_excluded_events += 1;
             continue;
         }
+        validate_observation(obs)?;
+        visible.push(obs);
+    }
+    // Input order carries no meaning: put the newest revision and its first arrival first.
+    visible.sort_by(|a, b| {
+        (&a.stream_id, a.seq, b.revision, a.available_ms)
+            .cmp(&(&b.stream_id, b.seq, a.revision, b.available_ms))
+    });
 
-        let slot_key = (obs.stream_id.clone(), obs.seq);
-        if let Some(&conflict_rev) = conflicted_slots.get(&slot_key) {
-            if obs.revision <= conflict_rev {
-                continue;
-            }
-            // A strictly newer revision available by cutoff resolves an older conflicted revision.
-            conflicted_slots.remove(&slot_key);
-        }
+    let mut duplicates_deduplicated = 0usize;
+    let mut superseded_revisions = 0usize;
+    let mut quarantined = Vec::new();
+    let mut max_available_ms = 0i64;
+    let mut by_stream: BTreeMap<String, BTreeMap<u64, ObservationRecord>> = BTreeMap::new();
 
-        let seq_map = by_stream.entry(obs.stream_id.clone()).or_default();
-        if let Some(existing) = seq_map.get(&obs.seq) {
-            if obs.revision > existing.revision {
-                superseded_revisions += 1;
-                seq_map.insert(obs.seq, obs.clone());
-            } else if obs.revision < existing.revision {
-                superseded_revisions += 1;
-            } else if events_identical(existing, obs) {
+    for slot in visible.chunk_by(|a, b| a.stream_id == b.stream_id && a.seq == b.seq) {
+        let mut distinct: Vec<&ObservationRecord> = Vec::with_capacity(1);
+        for obs in slot {
+            if distinct.iter().any(|seen| same_event(seen, obs)) {
                 duplicates_deduplicated += 1;
             } else {
-                match config.quarantine_policy {
-                    QuarantinePolicy::FailFast => {
-                        return Err(IthilError::ConflictingDuplicate {
-                            trial_id: obs.trial_id.clone(),
-                            stream_id: obs.stream_id.clone(),
-                            seq: obs.seq,
-                            revision: obs.revision,
-                        });
-                    }
-                    QuarantinePolicy::Quarantine => {
-                        seq_map.remove(&obs.seq);
-                        conflicted_slots.insert(slot_key, obs.revision);
-                        quarantined.push(QuarantinedEvent {
-                            trial_id: obs.trial_id.clone(),
-                            stream_id: obs.stream_id.clone(),
-                            seq: obs.seq,
-                            revision: obs.revision,
-                            reason: "conflicting_duplicate_same_revision".to_string(),
-                        });
-                    }
-                }
+                distinct.push(obs);
             }
-        } else {
-            seq_map.insert(obs.seq, obs.clone());
         }
+        let newest = distinct[0];
+        let versions = distinct.iter().filter(|o| o.revision == newest.revision).count();
+        superseded_revisions += distinct.len() - versions;
+
+        let seq_map = by_stream.entry(newest.stream_id.clone()).or_default();
+        if versions == 1 {
+            seq_map.insert(newest.seq, newest.clone());
+            continue;
+        }
+        if config.quarantine_policy == QuarantinePolicy::FailFast {
+            return Err(IthilError::ConflictingDuplicate {
+                trial_id: newest.trial_id.clone(),
+                stream_id: newest.stream_id.clone(),
+                seq: newest.seq,
+                revision: newest.revision,
+            });
+        }
+        quarantined.push(QuarantinedEvent {
+            trial_id: newest.trial_id.clone(),
+            stream_id: newest.stream_id.clone(),
+            seq: newest.seq,
+            revision: newest.revision,
+            reason: "conflicting_duplicate_same_revision".to_string(),
+        });
     }
 
     let mut streams = BTreeMap::new();
