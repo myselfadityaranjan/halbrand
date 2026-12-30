@@ -96,3 +96,37 @@ pub(crate) fn ids<'a>(trials: impl IntoIterator<Item = &'a str>) -> BTreeSet<Str
 pub(crate) fn as_json(value: &impl Serialize) -> serde_json::Value {
     serde_json::to_value(value).unwrap_or_default()
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Error as IoError, ErrorKind};
+
+    use halbrand_bundle::BundleError;
+
+    use super::Study;
+    use crate::NewStudy;
+
+    #[test]
+    fn a_report_that_is_not_stored_is_a_warning_only_if_nobody_could_store_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let toml = "version = 1\nrecipe = \"agent\"\nclaim = \"model_family\"\n\
+                    candidates = [\"A\", \"B\"]\nviews = [\"path_v1\"]\n\
+                    cutoffs_ms = [800]\nprimary = \"path_v1@800\"";
+        let study = Study::create(folder.path(), toml, NewStudy::default()).unwrap();
+        let store = |kind: ErrorKind| {
+            let mut contents = study.bundle().load().unwrap();
+            study.store_if_possible(&mut contents, |_| {
+                let error = IoError::from(kind);
+                Err(BundleError::Io {
+                    path: folder.path().to_owned(),
+                    error,
+                })
+            })
+        };
+        for kind in [ErrorKind::PermissionDenied, ErrorKind::ReadOnlyFilesystem] {
+            let warning = store(kind).unwrap().unwrap();
+            assert!(warning.ends_with("is read-only."), "{warning}");
+        }
+        assert!(store(ErrorKind::StorageFull).is_err());
+    }
+}

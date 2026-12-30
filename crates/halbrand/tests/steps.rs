@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::fs;
 use std::thread;
@@ -16,7 +16,7 @@ use halbrand::{
     compare, AuditOptions, AuditReport, CheckScope, Error, EstimatorName, FitOptions, NewStudy,
     Study, TestOptions, Verdict,
 };
-use halbrand_anor::sha256_hex;
+use halbrand_anor::{sha256_hex, Factor};
 use halbrand_bundle::BundleError;
 use halbrand_estel::audit::{Decision, EvidenceReport, ViewReport};
 use serde::de::DeserializeOwned;
@@ -395,6 +395,34 @@ fn a_check_compares_the_scores_in_the_outcomes_table() {
     });
     assert_eq!(means(&both), [[[0.9, 0.6], [0.6, 0.6]]]);
     assert_eq!(means(&scored(|_, _| {})), [] as [[[f64; 2]; 2]; 0]);
+}
+
+#[test]
+fn a_check_names_the_versions_of_each_harness() {
+    let runs = easy(30);
+    let folder = tempdir().unwrap();
+    let study = study(&folder.path().join("s.hb"), STUDY, &runs);
+    let contexts = runs.iter().map(|run| {
+        let mut context = context(run);
+        if run.harness == "X" {
+            let version = Factor::Text("1.2".to_owned());
+            let versions = [("harness_version".to_owned(), Some(version))];
+            context.factors = versions.into_iter().collect();
+        }
+        context
+    });
+    let contexts: Vec<_> = contexts.collect();
+    study.bundle().write_context(&contexts).unwrap();
+    let versions = study.check().unwrap().found.versions;
+    let of = |version: Option<&str>| {
+        let agents = ["A", "B"].map(|agent| (agent.to_owned(), vec![version.map(str::to_owned)]));
+        BTreeMap::from(agents)
+    };
+    let expected = [
+        ("X".to_owned(), of(Some("1.2"))),
+        ("Y".to_owned(), of(None)),
+    ];
+    assert_eq!(versions, BTreeMap::from(expected));
 }
 
 /// This character shows the text after it from right to left.

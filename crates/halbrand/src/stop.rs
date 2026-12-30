@@ -28,3 +28,22 @@ impl StopSignal {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::Ordering;
+
+    use super::StopSignal;
+
+    #[test]
+    fn every_copy_of_a_signal_stops_together() {
+        let signal = StopSignal::default();
+        let copy = signal.clone();
+        assert!(copy.check().is_ok());
+        assert!(!copy.flag().load(Ordering::Relaxed));
+        signal.stop();
+        assert!(copy.check().is_err());
+        // The parts that search for a long time look at the flag.
+        assert!(copy.flag().load(Ordering::Relaxed));
+    }
+}
