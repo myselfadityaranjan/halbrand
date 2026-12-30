@@ -62,11 +62,17 @@ fn size_of(file: &File) -> u64 {
     file.as_ref().ok().and_then(size).unwrap_or(0)
 }
 
+/// A list that takes so many bytes without growing. A growing one needs twice the memory.
+fn with_room_for(size: u64) -> Vec<u8> {
+    Vec::with_capacity(usize::try_from(size).unwrap_or_default())
+}
+
 /// The text of a file, or why there is none.
 pub(crate) fn text_of(file: &File) -> Result<String, String> {
-    let mut bytes = Vec::new();
     // A file that is larger than this is refused afterwards.
-    let read = open(file)?.take(ROOM.largest + 1).read_to_end(&mut bytes);
+    let most = ROOM.largest + 1;
+    let mut bytes = with_room_for(size_of(file).min(most));
+    let read = open(file)?.take(most).read_to_end(&mut bytes);
     read.map_err(|problem| not_read(&problem))?;
     if is_archive(&bytes) {
         return Err("it is a ZIP file".to_owned());
@@ -204,7 +210,7 @@ impl<'a, R: BufRead + Seek> Lines<'a, R> {
             return Ok(None);
         }
         let mut read = || {
-            let mut bytes = Vec::new();
+            let mut bytes = with_room_for(size);
             self.from.seek_relative(-size.cast_signed())?;
             self.from.by_ref().take(size).read_to_end(&mut bytes)?;
             Ok(bytes)

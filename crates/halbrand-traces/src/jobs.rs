@@ -347,3 +347,47 @@ fn read_parts(parts: &[Part], context: Context) -> Result<Vec<Trace>, String> {
 fn steps_of(log: &mut Value) -> Option<&mut Vec<Value>> {
     log.get_mut("steps")?.as_array_mut()
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::sync::atomic::AtomicBool;
+
+    use serde_json::json;
+    use tempfile::TempDir;
+
+    use super::read_jobs;
+    use crate::folder::Files;
+    use crate::room::{waits, FREE};
+    use crate::tools::ToolMap;
+
+    #[test]
+    fn every_file_of_a_trial_waits_for_room() {
+        let blank = " ".repeat(usize::try_from(FREE).unwrap());
+        let result = json!({"trial_name": "1", "task_name": "t", "agent_info": {"name": "h"}});
+        let last = include_str!("../tests/fixtures/atif_v1.json");
+        let first = last.replacen('{', r#"{"continued_trajectory_ref": "2.json","#, 1);
+        let texts = [
+            ("result.json", result.to_string()),
+            ("agent/trajectory.json", first),
+            ("agent/2.json", last.to_owned()),
+        ];
+        for (large, _) in &texts {
+            let folder = TempDir::new().unwrap();
+            fs::create_dir(folder.path().join("agent")).unwrap();
+            let files = texts.iter().map(|(name, text)| {
+                let path = folder.path().join(name);
+                let blank = if name == large { &blank } else { "" };
+                fs::write(&path, format!("{text}{blank}")).unwrap();
+                ((*name).to_owned(), Ok(path))
+            });
+            let files: Files = files.collect();
+            let (tools, stop) = (ToolMap::default(), AtomicBool::new(false));
+            let read = || {
+                let (found, _) = read_jobs(folder.path(), &files, &tools, &stop).unwrap();
+                found.runs[0].trace.is_ok()
+            };
+            assert_eq!(waits(read), (true, true), "{large}");
+        }
+    }
+}

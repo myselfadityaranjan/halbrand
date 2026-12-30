@@ -15,6 +15,7 @@ categories.workspace = true
 [dependencies]
 flate2.workspace = true
 halbrand-anor.workspace = true
+memchr.workspace = true
 rawzip.workspace = true
 rayon.workspace = true
 regex.workspace = true

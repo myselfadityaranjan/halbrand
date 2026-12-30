@@ -3,10 +3,16 @@
 use std::borrow::Borrow;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
+use memchr::memchr2;
+
 /// How many times more memory than its size a text and its values need, at most in most files.
 const USUAL: u64 = 8;
 /// How many times a text can be in memory: as bytes, as text, corrected, and in its values.
 const COPIES: u64 = 4;
+/// What an empty object needs.
+const OBJECT: u64 = 640;
+/// What one byte of a text can need.
+const MOST: u64 = OBJECT + COPIES;
 /// A text of this size needs no room. Its values need little, even if there are very many.
 pub(crate) const FREE: u64 = 1 << 16;
 
@@ -56,8 +62,9 @@ impl Room {
     }
 
     /// Reads texts of about `size` bytes together once there is room for them and their values. If
-    /// the values need more room than others, the texts are dropped and read again later, because
-    /// a thread that waits must not hold anything. So it must not have other texts either.
+    /// the values need more room than others and it is not free, the texts are dropped and read
+    /// again later, because a thread that waits must not hold anything. So it must not have other
+    /// texts either.
     pub(crate) fn read<T: AsRef<[String]>>(
         &self,
         size: u64,
@@ -66,29 +73,29 @@ impl Room {
         if size > self.largest {
             return Err(too_large());
         }
+        let all = self.largest * USUAL;
         let mut bytes = if size > FREE { size * USUAL } else { 0 };
         loop {
-            let room = self.take(bytes);
+            let mut room = self.take(bytes);
             let value = read()?;
-            let needed = self.needed(value.as_ref())?;
-            if needed <= bytes {
+            let texts = value.as_ref();
+            let size: u64 = texts.iter().map(|text| text.len() as u64).sum();
+            if size > self.largest {
+                return Err(too_large());
+            }
+            // To look at every byte takes time, so small texts get the most that they can need.
+            let most = size * MOST;
+            if size <= FREE || most <= all / 4 && room.grows_to(most) {
                 return Ok(Held { value, room });
             }
-            bytes = needed;
+            bytes = texts.iter().map(|text| memory_of(text.as_bytes())).sum();
+            if bytes > all {
+                return Err(too_large());
+            }
+            if room.grows_to(bytes) {
+                return Ok(Held { value, room });
+            }
         }
-    }
-
-    /// How much room these texts need, unless it is more than there is.
-    fn needed(&self, texts: &[String]) -> Result<u64, String> {
-        let size: u64 = texts.iter().map(|text| text.len() as u64).sum();
-        if size <= FREE.min(self.largest) {
-            return Ok(0);
-        }
-        let needed = texts.iter().map(|text| memory_of(text.as_bytes())).sum();
-        if size > self.largest || needed > self.largest * USUAL {
-            return Err(too_large());
-        }
-        Ok(needed)
     }
 
     fn free(&self) -> MutexGuard<'_, u64> {
@@ -108,6 +115,20 @@ impl Room {
 struct Taken<'a> {
     room: &'a Room,
     bytes: u64,
+}
+
+impl Taken<'_> {
+    /// Takes more room if it is free now.
+    fn grows_to(&mut self, bytes: u64) -> bool {
+        let more = bytes.saturating_sub(self.bytes);
+        let mut free = self.room.free();
+        let is_free = more <= *free;
+        if is_free {
+            *free -= more;
+            self.bytes += more;
+        }
+        is_free
+    }
 }
 
 impl Drop for Taken<'_> {
@@ -131,26 +152,31 @@ pub(crate) fn too_large() -> String {
 /// About how much memory a text of one or more JSON values needs with them, at most.
 pub(crate) fn memory_of(text: &[u8]) -> u64 {
     let mut memory = text.len() as u64 * COPIES;
-    let mut bytes = text.iter();
-    while let Some(byte) = bytes.next() {
+    let mut rest = text;
+    while let Some((byte, after)) = rest.split_first() {
+        rest = after;
         memory += match byte {
-            b'{' => 640,
+            b'{' => OBJECT,
             b'[' | b',' | b'\n' => 128,
             b':' => 80,
             b'"' => {
-                while let Some(byte) = bytes.next() {
-                    match byte {
-                        b'"' => break,
-                        b'\\' => _ = bytes.next(),
-                        _ => {}
-                    }
-                }
+                rest = after_string(rest);
                 0
             }
             _ => 0,
         };
     }
     memory
+}
+
+fn after_string(mut text: &[u8]) -> &[u8] {
+    while let Some(at) = memchr2(b'"', b'\\', text) {
+        if text[at] == b'"' {
+            return &text[at + 1..];
+        }
+        text = text.get(at + 2..).unwrap_or_default();
+    }
+    &[]
 }
 
 /// What `read` returns, and whether it waited for the room that all threads share.
@@ -171,6 +197,8 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::thread;
 
+    use proptest::prelude::*;
+
     use super::{memory_of, too_large, Room, FREE};
 
     #[test]
@@ -182,6 +210,26 @@ mod tests {
         );
         assert_eq!(memory_of(b"\"never closed {{{{"), 4 * 18);
         assert_eq!(memory_of(b"\"\\"), 8);
+    }
+
+    proptest! {
+        #[test]
+        fn what_strings_hold_needs_no_more_memory(text in r#"[\{\[,:\n"\\a]{0,30}"#) {
+            let mut bytes = text.bytes();
+            let mut expected = 4 * text.len() as u64;
+            let mut is_in_string = false;
+            while let Some(byte) = bytes.next() {
+                match byte {
+                    b'"' => is_in_string = !is_in_string,
+                    b'\\' if is_in_string => _ = bytes.next(),
+                    b'{' if !is_in_string => expected += 640,
+                    b'[' | b',' | b'\n' if !is_in_string => expected += 128,
+                    b':' if !is_in_string => expected += 80,
+                    _ => {}
+                }
+            }
+            prop_assert_eq!(memory_of(text.as_bytes()), expected);
+        }
     }
 
     /// Reads texts and says how often, and how much room they got.
@@ -208,10 +256,16 @@ mod tests {
             read(&room, free + 1, &[text(free + 1)]),
             Ok((1, 8 * (FREE + 1)))
         );
-        // The second time there is enough room for all of them.
+        // Small texts get the most that they can need, if there is far more.
+        let roomy = Room::new(1 << 25);
+        let most = 644 * (FREE + 1);
+        assert_eq!(read(&roomy, free + 1, &[text(free + 1)]), Ok((1, most)));
+        let texts = [text(2 * free)];
+        assert_eq!(read(&roomy, 2 * free, &texts), Ok((1, 16 * FREE)));
+        // Nobody else has the room, so nothing is read again.
         let several = [braces(100), text(free), text(1)];
         let needed = 4 * (FREE + 101) + 640 * 100;
-        assert_eq!(read(&room, 1, &several), Ok((2, needed)));
+        assert_eq!(read(&room, 1, &several), Ok((1, needed)));
         assert_eq!(*room.free(), 8 << 20);
     }
 
