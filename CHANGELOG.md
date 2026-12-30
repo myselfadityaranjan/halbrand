@@ -110,6 +110,8 @@ There was no 0.2 release. Its changes are included here.
 - A report about many agents with long names fits on one screen, and names show invisible characters as codes.
 - SIGTERM stops a command like Ctrl-C does, and leaves no unfinished study behind.
 - The score of a run that something other than the agent ended, such as a lost connection, no longer counts. It could turn the answer of `halbrand check` into YES.
+- An audit of thousands of blocks needs about a tenth of the memory, and keeps its time limit on much larger studies. `halbrand.compute_frontier` stops writing example rules after about a million names.
+- A target of the audit starts at 1, and `halbrand audit --target 0` says so.
 - One run with a score no longer hides whether all others solved their task. `halbrand check` and `halbrand diff` use the kind of result that more runs have, and warn if that leaves something out.
 - A count that is negative or too large for the computer, such as `--target` with 20 digits, is refused by name with the allowed range, instead of ending in a traceback.
 - A failed attempt no longer takes the place of a good run of the same agent and task, and its score no longer counts beside that of the good run.
