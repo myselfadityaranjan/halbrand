@@ -12,18 +12,13 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | --- | --- | --- |
 | A complete block is a strict test | A block counts only if every known trial in it is named correctly. With many agents per block, a few odd trials rule out most blocks even when a model gets most names right. | Reproduced |
 
-## Bundles and settings
-
-| Issue | What happens | Basis |
-| --- | --- | --- |
-| Some settings have no effect | `study.toml` fields such as `vary` and `group_by` are accepted and then ignored. | From reading |
-
 ## Tests, benchmarks and packaging
 
 | Issue | What happens | Basis |
 | --- | --- | --- |
 | Conformance tests mostly bypass `Study` | See [the conformance matrix](docs/conformance.md) for what each test actually exercises. | From reading |
 | Not on PyPI, npm or crates.io | Install from source, as shown in the README. | Reproduced |
+| Protocol B does not run through `Study` | Enrolled-continuity comparisons are available as functions only. | From reading |
 | `@halbrand/browser` is a prototype | It does not ship its WebAssembly file, and it labels device time as server time. | From reading |
 
 ## Fixed on `main`
@@ -53,3 +48,7 @@ These still affect the v0.1.0 release.
 - **Withdrawal was incomplete.** Withdrawing any trial or participant now blocks every model and report that used it, and later steps leave the records out. `halbrand withdraw --delete` also removes them.
 - **One missing trial blocked training.** Training is now refused only when agents share no runner. Missing trials give a warning, and a forced run is labelled a negative control in its reports.
 - **Looks at the test set were not counted.** Every evaluation is logged, with a warning once a different model has been scored on the same test set.
+- **Some settings had no effect.** `vary`, `group_by`, `claim` and `retention_days` now do what the docs say. Unknown settings, and settings that cannot work, are errors.
+- **Related trials could cross a split unnoticed.** Splits you supply are now checked against the recorded task lineage or `group_by`, not only against their own group names.
+- **Unexpected fields were dropped without warning.** Tables now reject them, and known trials must be labelled with a listed candidate.
+- **Device time could be used as server time in a study.** Events marked `device_monotonic` are now refused until they are converted.

@@ -31,6 +31,14 @@ from halbrand._bridge import (
     descriptor_for_view,
     replay_and_extract_batch,
 )
+from halbrand._design import (
+    check_factors,
+    check_groups_are_not_split,
+    check_labels_match_candidates,
+    factor_warnings,
+    group_trials,
+    retention_warnings,
+)
 from halbrand._splits import outsider_warnings, split_by_task_and_outsider
 from halbrand.hollin import (
     CellPurityBaseline,
@@ -82,7 +90,15 @@ def _extract_feature_map(
 
 
 # Changing any of these after training would score a model under settings it was not made for.
-_MODEL_SETTINGS = ("candidates", "extract", "gate", "outside_candidate_test", "primary", "seed")
+_MODEL_SETTINGS = (
+    "candidates",
+    "extract",
+    "gate",
+    "group_by",
+    "outside_candidate_test",
+    "primary",
+    "seed",
+)
 _REPORTS = ("plan", "audit", "fit", "evaluation")
 
 
@@ -229,8 +245,8 @@ class Study:
 
         This is also the step that accepts changes to study.toml.
         """
-        self.bundle.record_study_toml()
-        return self._plan()
+        with self.bundle.accepting_study_toml():
+            return self._plan()
 
     def _plan(self) -> dict[str, Any]:
         cfg = self.bundle.read_study_config()
@@ -239,17 +255,25 @@ class Study:
         context = {c["trial_id"]: c for c in self.bundle.read_context()}
         labels = {lbl["trial_id"]: lbl["target"] for lbl in self.bundle.read_labels()}
 
-        def lineage(a: dict[str, Any]) -> str:
-            return context.get(a["trial_id"], {}).get("task_lineage", a["block_id"])
+        check_labels_match_candidates(assignments, labels, cfg["candidates"])
 
+        groups = group_trials(assignments, context, cfg["group_by"])
+        split_settings = {"seed": cfg["seed"], "group_by": cfg["group_by"]}
         if not self.bundle.read_splits() and assignments:
             self.bundle.write_splits(
                 split_by_task_and_outsider(
-                    [(a, lineage(a)) for a in assignments], labels, seed=cfg["seed"]
-                )
+                    [(a, groups[a["trial_id"]]) for a in assignments], labels, seed=cfg["seed"]
+                ),
+                made_with=split_settings,
             )
-        splits = self.bundle.read_splits()
-        roles = _active_roles(splits)
+        made_with = self.bundle.read_manifest()["splits_made_with"]
+        if made_with not in (None, split_settings):
+            raise ValueError(
+                f"the splits were made with {made_with}, but study.toml now says "
+                f"{split_settings}; make a new study to split the trials differently"
+            )
+        roles = _active_roles(self.bundle.read_splits())
+        check_groups_are_not_split(assignments, roles, groups)
 
         # Never inspect sealed test partitions when auditing training/development coverage.
         dev = [
@@ -282,10 +306,18 @@ class Study:
         shortcut = ContextShortcutDiagnostic.held_out_accuracy(
             [context[a["trial_id"]] for a in dev],
             dev_labels,
-            [lineage(a) for a in dev],
+            [groups[a["trial_id"]] for a in dev],
             seed=cfg["seed"],
         )
 
+        factors = check_factors(
+            cfg["vary"],
+            [
+                {**context[a["trial_id"]], "candidate": labels[a["trial_id"]]}
+                for a in dev
+                if a["terminal_status"] == "completed"
+            ],
+        )
         outsiders = [a for a in assignments if a["planned_role"] == "outsider"]
         outsider_agents = {labels[a["trial_id"]] for a in outsiders if a["trial_id"] in labels}
         report = {
@@ -301,9 +333,14 @@ class Study:
                 "agents": len(outsider_agents),
                 "excluded_trials": sum(a["trial_id"] not in roles for a in outsiders),
             },
-            "warnings": outsider_warnings(
-                outsiders, labels, roles, expected=cfg["outside_candidate_test"]
-            ),
+            "factors": factors,
+            "warnings": [
+                *factor_warnings(factors),
+                *outsider_warnings(
+                    outsiders, labels, roles, expected=cfg["outside_candidate_test"]
+                ),
+                *retention_warnings(self.bundle.read_manifest()),
+            ],
             "splits_materialized": True,
         }
         self.bundle.write_report("plan.json", report, sources=[a["trial_id"] for a in assignments])
@@ -620,6 +657,7 @@ class Study:
             else []
         )
         rows = test_known + test_outsiders
+        groups = group_trials(rows, context, cfg["group_by"])
         features = _extract_feature_map(
             [a["trial_id"] for a in rows],
             obs_by_trial,
@@ -634,7 +672,9 @@ class Study:
             scored = [
                 {
                     **decision,
+                    "claim": cfg["claim"],
                     "block_id": a["block_id"],
+                    "group_id": groups[a["trial_id"]],
                     "true_label": labels.get(a["trial_id"], "OUTSIDER"),
                     "runner": context.get(a["trial_id"], {}).get("runner", "unknown"),
                 }
@@ -663,6 +703,7 @@ class Study:
 
         eval_report = {
             "scope": "sealed_evaluation_research_only",
+            "claim": cfg["claim"],
             "negative_control": fit_report["negative_control"],
             "view": view_name,
             "cutoff_ms": cutoff_ms,
@@ -724,6 +765,7 @@ class Study:
                 f"- Test set opened: {summary['evaluation']['test_set']['times_opened']} time(s)"
             )
             lines += [f"- Warning: {w}" for w in summary["evaluation"]["warnings"]]
+            lines.append(f"- Claim tested: `{summary['evaluation']['claim']}`")
             for m_name, m_data in summary["evaluation"]["models"].items():
                 k = m_data["scorecard"]["known"]
                 o = m_data["scorecard"]["outsider"]

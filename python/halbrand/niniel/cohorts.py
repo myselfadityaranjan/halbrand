@@ -30,7 +30,7 @@ def experiment_preset(
 recipe = "agent"
 claim = "model_family"
 candidates = [{cand_toml}]
-vary = ["runner", "task_family", "action_limit"]
+vary = ["runner", "application_family"]
 group_by = ["application_family", "task_lineage"]
 views = ["counts_v1", "counts_bit_v1", "path_v1", "order_v1"]
 cutoffs_ms = [450, 800]

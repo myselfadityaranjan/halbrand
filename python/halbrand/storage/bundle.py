@@ -17,7 +17,8 @@ Implements the Blueprint pp. 13-14 layout:
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -82,6 +83,7 @@ CONTEXT_SCHEMA = pa.schema(
         ("platform", pa.string()),
         ("protocol", pa.string()),
         ("source_granularity", pa.string()),
+        ("factors_json", pa.string()),
     ]
 )
 
@@ -105,6 +107,47 @@ SPLITS_SCHEMA = pa.schema(
         ("excluded_reason", pa.string()),
     ]
 )
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _check_supported(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Refuses studies that parse but that no step of Halbrand could run."""
+    if cfg["recipe"] != "agent":
+        raise ValueError(
+            f"recipe = '{cfg['recipe']}' cannot run as a study yet; compare enrolled profiles "
+            "directly with halbrand.hollin.RobustContinuityComparator"
+        )
+    if cfg["claim"] == "runner":
+        raise ValueError(
+            "claim = 'runner' is not supported: coverage and training assume that every listed "
+            "candidate runs on several runners"
+        )
+    for view in cfg["views"]:
+        descriptor_for_view(view)
+    return cfg
+
+
+def _reject_unknown_fields(what: str, records: list[dict[str, Any]], known: set[str]) -> None:
+    for r in records:
+        if unknown := sorted(set(r) - known):
+            raise ValueError(
+                f"{what} for trial {r.get('trial_id')} has unknown fields: {', '.join(unknown)}"
+            )
+
+
+def _factors(record: dict[str, Any]) -> str:
+    """Context fields beyond the standard ones, limited to short plain values."""
+    extra = {k: v for k, v in record.items() if k not in CONTEXT_SCHEMA.names}
+    for name, value in extra.items():
+        if not isinstance(value, str | int | float | bool | None) or len(str(value)) > 128:
+            raise ValueError(
+                f"context field {name} must be a short text, number or true/false, not free-form "
+                "content"
+            )
+    return json.dumps(extra, sort_keys=True)
 
 
 def _empty_ledger() -> dict[str, Any]:
@@ -187,7 +230,7 @@ class RunBundle:
         scope: str = "research_only",
     ) -> RunBundle:
         """Creates a new `.hb` directory after validating `study.toml` through Rust `anor`."""
-        cfg = parse_study_toml(study_toml_text)
+        cfg = _check_supported(parse_study_toml(study_toml_text))
         bundle = cls(path)
         if bundle.manifest_path.exists():
             raise ValueError(f"{path} already holds a study; choose another path")
@@ -208,10 +251,12 @@ class RunBundle:
             "seed": cfg["seed"],
             "scope": scope,
             "owner": owner,
+            "created_at": _now(),
             "retention_days": cfg["privacy"]["retention_days"],
             "allowed_outputs": ["plan", "audit", "model", "report"],
             "view_descriptors": {},
             "artifact_checksums": {},
+            "splits_made_with": None,
             "test_set_openings": [],
         }
         bundle.write_manifest(manifest)
@@ -224,16 +269,24 @@ class RunBundle:
             raise ValueError("study.toml has changed since the last plan; run plan again to use it")
         return parse_study_toml(text)
 
-    def record_study_toml(self) -> dict[str, Any]:
-        """Accepts the current study.toml, so later steps can tell if it changes again."""
+    @contextmanager
+    def accepting_study_toml(self) -> Iterator[None]:
+        """Accepts the current study.toml for later steps, unless the work inside fails."""
         text = self.study_toml_path.read_text(encoding="utf-8")
-        cfg = parse_study_toml(text)
+        cfg = _check_supported(parse_study_toml(text))
         manifest = self.read_manifest()
-        manifest["study_sha256"] = sha256_hex(text.encode("utf-8"))
-        manifest["seed"] = cfg["seed"]
-        manifest["retention_days"] = cfg["privacy"]["retention_days"]
-        self.write_manifest(manifest)
-        return cfg
+        accepted = {
+            "study_sha256": sha256_hex(text.encode("utf-8")),
+            "seed": cfg["seed"],
+            "retention_days": cfg["privacy"]["retention_days"],
+        }
+        earlier = {field: manifest[field] for field in accepted}
+        self.write_manifest({**manifest, **accepted})
+        try:
+            yield
+        except BaseException:
+            self.write_manifest({**self.read_manifest(), **earlier})
+            raise
 
     def _read(self, name: str) -> bytes | None:
         """Returns a file's bytes after checking them, or None if it was never written."""
@@ -281,7 +334,11 @@ class RunBundle:
 
     def _read_table(self, name: str) -> list[dict[str, Any]]:
         data = self._read(name)
-        return [] if data is None else pq.read_table(pa.BufferReader(data)).to_pylist()
+        if data is None:
+            return []
+        # Columns added since the file was written read as empty.
+        empty = dict.fromkeys(_TABLES[name].names)
+        return [{**empty, **row} for row in pq.read_table(pa.BufferReader(data)).to_pylist()]
 
     def _write_json(self, name: str, payload: Any) -> Path:
         text = json.dumps(payload, indent=2, sort_keys=True) + "\n"
@@ -300,7 +357,7 @@ class RunBundle:
                 f"{self.root} uses bundle format {manifest['schema_version']}, but this version "
                 f"of Halbrand reads format {_FORMAT}; create the study again from your own records"
             )
-        return manifest
+        return {"created_at": None, "splits_made_with": None, **manifest}
 
     def write_manifest(self, manifest: dict[str, Any]) -> None:
         self.manifest_path.write_text(
@@ -405,8 +462,7 @@ class RunBundle:
         models = {name: checksums[f"model/{name}.json"] for name in model_names}
         earlier = manifest["test_set_openings"]
         others = {sha for opening in earlier for sha in opening["models"].values()}
-        opened_at = datetime.now(UTC).isoformat(timespec="seconds")
-        manifest["test_set_openings"] = [*earlier, {"opened_at": opened_at, "models": models}]
+        manifest["test_set_openings"] = [*earlier, {"opened_at": _now(), "models": models}]
         self.write_manifest(manifest)
         return {
             "times_opened": len(earlier) + 1,
@@ -414,6 +470,7 @@ class RunBundle:
         }
 
     def write_assignments(self, records: list[dict[str, Any]]) -> None:
+        _reject_unknown_fields("assignment", records, set(ASSIGNMENTS_SCHEMA.names))
         rows = [
             {
                 "trial_id": r["trial_id"],
@@ -434,6 +491,13 @@ class RunBundle:
         return self._read_table("assignments.parquet")
 
     def write_observations(self, records: list[dict[str, Any]]) -> None:
+        known = {*OBSERVATIONS_SCHEMA.names, "quality_flags"} - {"quality_flags_json"}
+        _reject_unknown_fields("observation", records, known)
+        if any(r.get("clock_domain") == "device_monotonic" for r in records):
+            raise ValueError(
+                "device_monotonic times cannot be compared with a server cutoff; convert "
+                "available_ms to server time first, then use clock_domain = 'mapped_cross_clock'"
+            )
         rows = [
             {
                 "trial_id": r["trial_id"],
@@ -477,17 +541,20 @@ class RunBundle:
                 "platform": r.get("platform", ""),
                 "protocol": r.get("protocol", ""),
                 "source_granularity": r.get("source_granularity", "event_stream"),
+                "factors_json": _factors(r),
             }
             for r in records
         ]
         self._write_table("context.parquet", rows)
 
     def read_context(self) -> list[dict[str, Any]]:
-        return self._read_table("context.parquet")
+        rows = self._read_table("context.parquet")
+        return [{**r, **json.loads(r.pop("factors_json") or "{}")} for r in rows]
 
     def write_labels(
         self, records: list[dict[str, Any]], *, allow_inferred: bool = False
     ) -> None:
+        _reject_unknown_fields("label", records, set(LABELS_SCHEMA.names))
         normalized = [
             {
                 "trial_id": r["trial_id"],
@@ -506,7 +573,10 @@ class RunBundle:
     def read_labels(self) -> list[dict[str, Any]]:
         return self._read_table("labels.parquet")
 
-    def write_splits(self, records: list[dict[str, Any]]) -> None:
+    def write_splits(
+        self, records: list[dict[str, Any]], *, made_with: dict[str, Any] | None = None
+    ) -> None:
+        """Stores the splits. `made_with` holds the settings that produced them, if any did."""
         verify_disjoint_splits(records)
         rows = [
             {
@@ -518,6 +588,7 @@ class RunBundle:
             for r in records
         ]
         self._write_table("splits.parquet", rows)
+        self.write_manifest({**self.read_manifest(), "splits_made_with": made_with})
 
     def read_splits(self) -> list[dict[str, Any]]:
         return self._read_table("splits.parquet")

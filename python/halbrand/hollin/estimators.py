@@ -317,6 +317,11 @@ class WhiteTreeChallenger:
         self.model_ = TreeScorer.from_state(state["tree"], n_features, len(self.classes_))
 
 
+def _context_tokens(row: dict[str, Any]) -> list[str]:
+    """Everything recorded about the setup, except names that are unique to a trial or task."""
+    return [f"{k}={v}" for k, v in row.items() if k not in ("trial_id", "task_lineage")]
+
+
 class ContextShortcutDiagnostic:
     """Fits a control model from environment metadata alone (Blueprint p. 25).
 
@@ -334,8 +339,7 @@ class ContextShortcutDiagnostic:
         x = np.zeros((len(context_rows), len(self.vocab_)), dtype=np.float64)
         idx = {tok: i for i, tok in enumerate(self.vocab_)}
         for r_i, row in enumerate(context_rows):
-            for field in ("runner", "application_family", "condition", "platform", "input_mode"):
-                tok = f"{field}={row.get(field, '')}"
+            for tok in _context_tokens(row):
                 if tok in idx:
                     x[r_i, idx[tok]] = 1.0
         return x
@@ -345,8 +349,7 @@ class ContextShortcutDiagnostic:
     ) -> ContextShortcutDiagnostic:
         vocab: set[str] = set()
         for row in context_rows:
-            for field in ("runner", "application_family", "condition", "platform", "input_mode"):
-                vocab.add(f"{field}={row.get(field, '')}")
+            vocab.update(_context_tokens(row))
         self.vocab_ = sorted(vocab)
         x = self._encode(context_rows)
         clf = LogisticRegression(max_iter=500, random_state=seed)
