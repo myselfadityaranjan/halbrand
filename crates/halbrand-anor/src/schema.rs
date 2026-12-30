@@ -142,6 +142,10 @@ pub struct ObservationRecord {
     pub event_kind: String,
     pub occurred_ms: i64,
     pub available_ms: i64,
+    /// When the recording device says it happened. Only for `mapped_cross_clock` events, whose
+    /// `occurred_ms` is an estimate that can differ each time the same event is sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_ms: Option<i64>,
     pub clock_domain: ClockDomain,
     pub unit: PhysicalUnit,
     #[serde(default)]
@@ -308,6 +312,10 @@ pub fn validate_assignments(records: &[AssignmentRecord]) -> AnorResult<()> {
     Ok(())
 }
 
+/// The largest whole number that JavaScript and `f64` hold exactly. Times and sequence numbers stay
+/// below it, so that every host reads the same record.
+pub const MAX_EXACT_INTEGER: i64 = (1 << 53) - 1;
+
 /// Validates a single behavioral observation record against two-clock and content-free contracts.
 pub fn validate_observation(obs: &ObservationRecord) -> AnorResult<()> {
     validate_identifier("trial_id", &obs.trial_id, 64)?;
@@ -328,6 +336,32 @@ pub fn validate_observation(obs: &ObservationRecord) -> AnorResult<()> {
             occurred_ms: obs.occurred_ms,
             available_ms: obs.available_ms,
         });
+    }
+    if obs.available_ms > MAX_EXACT_INTEGER || obs.seq > MAX_EXACT_INTEGER as u64 {
+        return Err(AnorError::InvalidSchemaCombination {
+            detail: format!(
+                "available_ms ({}) and seq ({}) must be at most {MAX_EXACT_INTEGER} (trial '{}')",
+                obs.available_ms, obs.seq, obs.trial_id
+            ),
+        });
+    }
+    if let Some(device_ms) = obs.device_ms {
+        if obs.clock_domain != ClockDomain::MappedCrossClock {
+            return Err(AnorError::InvalidSchemaCombination {
+                detail: format!(
+                    "device_ms goes with clock_domain 'mapped_cross_clock' only (trial '{}' seq {})",
+                    obs.trial_id, obs.seq
+                ),
+            });
+        }
+        if !(0..=MAX_EXACT_INTEGER).contains(&device_ms) {
+            return Err(AnorError::InvalidSchemaCombination {
+                detail: format!(
+                    "device_ms ({device_ms}) must be from 0 to {MAX_EXACT_INTEGER} (trial '{}' seq {})",
+                    obs.trial_id, obs.seq
+                ),
+            });
+        }
     }
     for v in [obs.value, obs.dx, obs.dy].into_iter().flatten() {
         if !v.is_finite() {

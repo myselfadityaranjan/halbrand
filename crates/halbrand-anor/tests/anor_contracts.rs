@@ -110,6 +110,7 @@ fn observation_validation_enforces_two_clock_causality() {
         event_kind: "read".into(),
         occurred_ms: 900,
         available_ms: 500,
+        device_ms: None,
         clock_domain: ClockDomain::ServiceAvailability,
         unit: PhysicalUnit::Count,
         value: None,

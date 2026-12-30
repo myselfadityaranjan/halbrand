@@ -3,7 +3,8 @@
 use halbrand_anor::{FeatureView, ObservationRecord, SourceGranularity};
 use halbrand_gil::{descriptor_for_view, extract_view, ExtractOptions, ViewKind};
 use halbrand_ithil::{
-    replay_trial, BoundedIngestionQueue, QuarantinePolicy, ReplayConfig, ReplaySummary,
+    replay_trial, to_server_clock, BatchClock, BoundedIngestionQueue, QuarantinePolicy,
+    ReplayConfig, ReplaySummary,
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -16,6 +17,7 @@ pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(descriptor_for_view_json, m)?)?;
     m.add_function(wrap_pyfunction!(replay_and_extract_batch_json, m)?)?;
     m.add_function(wrap_pyfunction!(replay_bounded_queue_json, m)?)?;
+    m.add_function(wrap_pyfunction!(to_server_clock_json, m)?)?;
     Ok(())
 }
 
@@ -109,6 +111,15 @@ fn replay_and_extract_batch_json(
 
     let items = results.map_err(PyValueError::new_err)?;
     serde_json::to_string(&items).map_err(to_py_err)
+}
+
+/// Converts one received batch of device events to the server's clock.
+#[pyfunction]
+fn to_server_clock_json(records_json: &str, clock_json: &str) -> PyResult<String> {
+    let records: Vec<ObservationRecord> = serde_json::from_str(records_json).map_err(to_py_err)?;
+    let clock: BatchClock = serde_json::from_str(clock_json).map_err(to_py_err)?;
+    let converted = to_server_clock(records, clock).map_err(to_py_err)?;
+    serde_json::to_string(&converted).map_err(to_py_err)
 }
 
 #[pyfunction]

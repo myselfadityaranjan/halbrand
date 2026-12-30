@@ -10,6 +10,7 @@ __all__ = [
     "descriptor_for_view_json",
     "replay_and_extract_batch_json",
     "replay_bounded_queue_json",
+    "to_server_clock_json",
     "analyze_coverage_json",
     "assign_grouped_splits_json",
     "verify_disjoint_splits_json",
@@ -53,6 +54,7 @@ def replay_and_extract_batch_json(
 def replay_bounded_queue_json(
     trial_id: str, observations_json: str, capacity: int, cutoff_ms: int
 ) -> str: ...
+def to_server_clock_json(records_json: str, clock_json: str) -> str: ...
 def analyze_coverage_json(
     observed_json: str,
     candidates: list[str],

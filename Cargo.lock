@@ -420,6 +420,7 @@ name = "halbrand-ithil"
 version = "0.3.0"
 dependencies = [
  "halbrand-anor",
+ "proptest",
  "serde",
  "thiserror",
 ]

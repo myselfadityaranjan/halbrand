@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use halbrand_anor::{
@@ -8,7 +9,7 @@ use thiserror::Error;
 
 pub type IthilResult<T> = Result<T, IthilError>;
 
-/// Errors raised during deterministic two-clock event replay.
+/// Why a trial could not be replayed, or a batch of device events not converted.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum IthilError {
     #[error(transparent)]
@@ -24,15 +25,32 @@ pub enum IthilError {
 
     #[error("negative replay cutoff_ms: {cutoff_ms}")]
     NegativeCutoff { cutoff_ms: i64 },
+
+    #[error("trial '{trial_id}' stream '{stream_id}' seq {seq} does not have clock_domain 'device_monotonic'; convert each event once, from the device's own times")]
+    NotDeviceTime {
+        trial_id: String,
+        stream_id: String,
+        seq: u64,
+    },
+
+    #[error("trial '{trial_id}' stream '{stream_id}' seq {seq} lies before the start of the trial: device time {device_ms} plus offset {device_offset_ms} is negative")]
+    BeforeTrialStart {
+        trial_id: String,
+        stream_id: String,
+        seq: u64,
+        device_ms: i64,
+        device_offset_ms: i64,
+    },
 }
 
 /// How the replay engine handles conflicting duplicates sharing `(stream_id, seq, revision)`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum QuarantinePolicy {
-    /// Quarantine conflicting observations and exclude that sequence slot from continuity segments.
+    /// Leave out the conflicting event, report it, and treat its place in the sequence as a gap.
+    #[default]
     Quarantine,
-    /// Abort replay immediately with `IthilError::ConflictingDuplicate` (strict parity with halbrand-lab).
+    /// Stop at the first conflict with `IthilError::ConflictingDuplicate`.
     FailFast,
 }
 
@@ -67,7 +85,7 @@ pub struct QuarantinedEvent {
     pub reason: String,
 }
 
-/// Recorded discontinuity where expected monotonic sequence numbers were absent or interrupted.
+/// A place in a stream where events are missing or recording was interrupted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SequenceGap {
     pub stream_id: String,
@@ -127,19 +145,26 @@ impl ReplaySummary {
         out
     }
 
-    /// True if any stream experienced a missing predecessor or privacy interruption gap.
+    /// True if any stream has missing events or an interruption in recording.
     pub fn has_discontinuity(&self) -> bool {
         !self.gaps.is_empty()
     }
 }
 
-/// Whether two records describe the same event, regardless of when each copy arrived.
+/// Whether two records are copies of one event, whenever each copy arrived.
 fn same_event(a: &ObservationRecord, b: &ObservationRecord) -> bool {
-    a.trial_id == b.trial_id
+    // A converted time is an estimate that may change when an event is sent again. The device's
+    // own time does not.
+    let same_time = match (a.device_ms, b.device_ms) {
+        (Some(on_device), Some(again)) => on_device == again,
+        (None, None) => a.occurred_ms == b.occurred_ms,
+        _ => false,
+    };
+    same_time
+        && a.trial_id == b.trial_id
         && a.stream_id == b.stream_id
         && a.seq == b.seq
         && a.event_kind == b.event_kind
-        && a.occurred_ms == b.occurred_ms
         && a.clock_domain == b.clock_domain
         && a.unit == b.unit
         && a.value == b.value
@@ -151,6 +176,19 @@ fn same_event(a: &ObservationRecord, b: &ObservationRecord) -> bool {
         && a.revision == b.revision
 }
 
+/// Sequence order, with the newest revision and its first arrival in front.
+///
+/// The last two steps only settle ties between copies, so that input order never matters.
+fn replay_order(a: &ObservationRecord, b: &ObservationRecord) -> Ordering {
+    let bits = |o: &ObservationRecord| [o.value, o.dx, o.dy].map(|v| v.map(f64::to_bits));
+    (&a.stream_id, a.seq)
+        .cmp(&(&b.stream_id, b.seq))
+        .then(b.revision.cmp(&a.revision))
+        .then(a.available_ms.cmp(&b.available_ms))
+        .then(a.occurred_ms.cmp(&b.occurred_ms))
+        .then_with(|| bits(a).cmp(&bits(b)))
+}
+
 fn is_boundary_flag(flag: &str) -> bool {
     matches!(
         flag,
@@ -158,16 +196,15 @@ fn is_boundary_flag(flag: &str) -> bool {
     )
 }
 
-/// Deterministically replays a trial's observations as of `config.cutoff_ms`.
+/// Replays a trial as of `config.cutoff_ms`.
 ///
-/// Enforces the Blueprint two-clock contract (p. 16):
-/// 1. Excludes observations whose `available_ms > cutoff_ms` (even if `occurred_ms <= cutoff_ms`).
-/// 2. Validates every remaining record (`0 <= occurred_ms <= available_ms`).
-/// 3. Selects the highest revision available at or before `cutoff_ms`.
-/// 4. Keeps the first arrival of an event sent more than once, and quarantines (or rejects) a slot
-///    whose newest revision has conflicting versions.
-/// 5. Splits streams into contiguous segments whenever a sequence gap, missing predecessor,
-///    or privacy boundary occurs so continuity features never bridge unobservable intervals.
+/// 1. Leaves out every record with `available_ms > cutoff_ms`, even if the event happened earlier.
+/// 2. Checks the remaining records (`0 <= occurred_ms <= available_ms`, and so on).
+/// 3. Uses the highest revision of each event that had arrived.
+/// 4. Keeps the first arrival of an event sent more than once, and quarantines (or rejects) an
+///    event whose newest revision has conflicting versions.
+/// 5. Splits a stream wherever events are missing or recording was interrupted, so that nothing is
+///    measured across the gap.
 ///
 /// The result depends only on which records arrived by the cutoff, never on their input order.
 pub fn replay_trial(
@@ -180,35 +217,21 @@ pub fn replay_trial(
             cutoff_ms: config.cutoff_ms,
         });
     }
-
-    let mut late_excluded_events = 0usize;
-    let mut visible: Vec<&ObservationRecord> = Vec::new();
-    for obs in observations.iter().filter(|o| o.trial_id == trial_id) {
-        // A record that has not arrived yet must not affect this cutoff, even if it is malformed.
-        if obs.available_ms > config.cutoff_ms {
-            late_excluded_events += 1;
-            continue;
-        }
+    // A record that has not arrived yet must not affect this cutoff, even if it is malformed.
+    let (mut arrived, late): (Vec<_>, Vec<_>) = observations
+        .iter()
+        .filter(|o| o.trial_id == trial_id)
+        .partition(|o| o.available_ms <= config.cutoff_ms);
+    arrived.sort_by(|a, b| replay_order(a, b));
+    for obs in &arrived {
         validate_observation(obs)?;
-        visible.push(obs);
     }
-    // Input order carries no meaning: put the newest revision and its first arrival first.
-    visible.sort_by(|a, b| {
-        (&a.stream_id, a.seq, b.revision, a.available_ms).cmp(&(
-            &b.stream_id,
-            b.seq,
-            a.revision,
-            b.available_ms,
-        ))
-    });
 
-    let mut duplicates_deduplicated = 0usize;
-    let mut superseded_revisions = 0usize;
+    let mut duplicates_deduplicated = 0;
+    let mut superseded_revisions = 0;
     let mut quarantined = Vec::new();
-    let mut max_available_ms = 0i64;
-    let mut by_stream: BTreeMap<String, BTreeMap<u64, ObservationRecord>> = BTreeMap::new();
-
-    for slot in visible.chunk_by(|a, b| a.stream_id == b.stream_id && a.seq == b.seq) {
+    let mut kept: BTreeMap<&str, Vec<&ObservationRecord>> = BTreeMap::new();
+    for slot in arrived.chunk_by(|a, b| a.stream_id == b.stream_id && a.seq == b.seq) {
         let mut distinct: Vec<&ObservationRecord> = Vec::with_capacity(1);
         for obs in slot {
             if distinct.iter().any(|seen| same_event(seen, obs)) {
@@ -224,9 +247,9 @@ pub fn replay_trial(
             .count();
         superseded_revisions += distinct.len() - versions;
 
-        let seq_map = by_stream.entry(newest.stream_id.clone()).or_default();
+        let events = kept.entry(&newest.stream_id).or_default();
         if versions == 1 {
-            seq_map.insert(newest.seq, newest.clone());
+            events.push(newest);
             continue;
         }
         if config.quarantine_policy == QuarantinePolicy::FailFast {
@@ -246,127 +269,100 @@ pub fn replay_trial(
         });
     }
 
-    let mut streams = BTreeMap::new();
-    let mut all_gaps = Vec::new();
-    let mut total_visible_events = 0usize;
+    let max_available_ms = kept.values().flatten().map(|e| e.available_ms).max();
+    let total_visible_events = kept.values().map(Vec::len).sum();
+    let streams: BTreeMap<String, ReplayedStream> = kept
+        .into_iter()
+        .map(|(id, events)| {
+            let stream = split_stream(id, &events, config.require_zero_origin);
+            (id.to_string(), stream)
+        })
+        .collect();
 
-    for (stream_id, seq_map) in by_stream {
-        let mut segments: Vec<ReplaySegment> = Vec::new();
-        let mut stream_gaps: Vec<SequenceGap> = Vec::new();
-        let mut current_events: Vec<ObservationRecord> = Vec::new();
-        let mut expected_seq: Option<u64> = if config.require_zero_origin {
-            Some(0)
-        } else {
-            None
-        };
-        let mut prev_segment_id: Option<u32> = None;
-
-        for (seq, ev) in seq_map {
-            max_available_ms = max_available_ms.max(ev.available_ms);
-            total_visible_events += 1;
-
-            let has_gap = match expected_seq {
-                Some(exp) if seq > exp => {
-                    let gap = SequenceGap {
-                        stream_id: stream_id.clone(),
-                        expected_seq: exp,
-                        observed_seq: seq,
-                        reason: if exp == 0 && current_events.is_empty() {
-                            "missing_initial_predecessor".to_string()
-                        } else {
-                            "missing_sequence_gap".to_string()
-                        },
-                    };
-                    stream_gaps.push(gap.clone());
-                    all_gaps.push(gap);
-                    true
-                }
-                _ => false,
-            };
-
-            let segment_changed = prev_segment_id.is_some_and(|prev| prev != ev.segment_id);
-            let privacy_cut = ev.quality_flags.iter().any(|f| is_boundary_flag(f));
-
-            if (has_gap || segment_changed || privacy_cut) && !current_events.is_empty() {
-                let seg_idx = segments.len();
-                segments.push(ReplaySegment {
-                    stream_id: stream_id.clone(),
-                    segment_index: seg_idx,
-                    events: std::mem::take(&mut current_events),
-                });
-            }
-
-            if privacy_cut {
-                let gap = SequenceGap {
-                    stream_id: stream_id.clone(),
-                    expected_seq: seq,
-                    observed_seq: seq,
-                    reason: "privacy_or_collection_boundary".to_string(),
-                };
-                stream_gaps.push(gap.clone());
-                all_gaps.push(gap);
-            }
-
-            current_events.push(ev.clone());
-            expected_seq = Some(seq + 1);
-            prev_segment_id = Some(ev.segment_id);
-        }
-
-        if !current_events.is_empty() {
-            let seg_idx = segments.len();
-            segments.push(ReplaySegment {
-                stream_id: stream_id.clone(),
-                segment_index: seg_idx,
-                events: current_events,
-            });
-        }
-
-        let stream_visible = segments.iter().map(|s| s.events.len()).sum();
-        streams.insert(
-            stream_id.clone(),
-            ReplayedStream {
-                stream_id,
-                segments,
-                gaps: stream_gaps,
-                total_visible_events: stream_visible,
-            },
-        );
-    }
-
-    let state = if total_visible_events == 0 {
-        AssessmentState::Insufficient
-    } else if !quarantined.is_empty() {
+    // Conflicts come first: a trial whose every event conflicts did not merely stay silent.
+    let state = if !quarantined.is_empty() {
         AssessmentState::Degraded
+    } else if total_visible_events == 0 {
+        AssessmentState::Insufficient
     } else {
         AssessmentState::Issued
-    };
-
-    let degraded_reason = if !quarantined.is_empty() {
-        Some(format!(
-            "quarantined_{}_conflicting_duplicates",
-            quarantined.len()
-        ))
-    } else {
-        None
     };
 
     Ok(ReplaySummary {
         trial_id: trial_id.to_string(),
         cutoff_ms: config.cutoff_ms,
         source_granularity: config.source_granularity,
+        gaps: streams.values().flat_map(|s| s.gaps.clone()).collect(),
         streams,
-        total_input_events: observations
-            .iter()
-            .filter(|o| o.trial_id == trial_id)
-            .count(),
+        total_input_events: arrived.len() + late.len(),
         total_visible_events,
-        late_excluded_events,
+        late_excluded_events: late.len(),
         duplicates_deduplicated,
         superseded_revisions,
+        degraded_reason: (!quarantined.is_empty())
+            .then(|| format!("quarantined_{}_conflicting_duplicates", quarantined.len())),
         quarantined,
-        gaps: all_gaps,
         state,
-        degraded_reason,
-        max_available_ms,
+        max_available_ms: max_available_ms.unwrap_or(0),
     })
+}
+
+/// Splits one stream, already in sequence order, at every gap and interruption.
+fn split_stream(
+    stream_id: &str,
+    events: &[&ObservationRecord],
+    require_zero_origin: bool,
+) -> ReplayedStream {
+    let mut gaps: Vec<SequenceGap> = Vec::new();
+    let mut runs: Vec<Vec<ObservationRecord>> = Vec::new();
+    let mut previous: Option<&ObservationRecord> = None;
+
+    for &event in events {
+        let gaps_before = gaps.len();
+        let mut add_gap = |expected_seq: u64, reason: &str| {
+            gaps.push(SequenceGap {
+                stream_id: stream_id.to_string(),
+                expected_seq,
+                observed_seq: event.seq,
+                reason: reason.to_string(),
+            });
+        };
+
+        match previous {
+            Some(earlier) if event.seq > earlier.seq + 1 => {
+                add_gap(earlier.seq + 1, "missing_sequence_gap");
+            }
+            None if require_zero_origin && event.seq > 0 => {
+                add_gap(0, "missing_initial_predecessor");
+            }
+            _ => {}
+        }
+        // A recorder marks an interruption with a flag or by starting a new segment.
+        if event.quality_flags.iter().any(|f| is_boundary_flag(f)) {
+            add_gap(event.seq, "privacy_or_collection_boundary");
+        } else if previous.is_some_and(|earlier| earlier.segment_id != event.segment_id) {
+            add_gap(event.seq, "segment_changed");
+        }
+
+        match runs.last_mut() {
+            Some(run) if gaps.len() == gaps_before => run.push(event.clone()),
+            _ => runs.push(vec![event.clone()]),
+        }
+        previous = Some(event);
+    }
+
+    ReplayedStream {
+        stream_id: stream_id.to_string(),
+        segments: runs
+            .into_iter()
+            .enumerate()
+            .map(|(segment_index, events)| ReplaySegment {
+                stream_id: stream_id.to_string(),
+                segment_index,
+                events,
+            })
+            .collect(),
+        gaps,
+        total_visible_events: events.len(),
+    }
 }

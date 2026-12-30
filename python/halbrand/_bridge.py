@@ -76,6 +76,18 @@ def replay_and_extract_batch(
     return _rows(raw)
 
 
+def to_server_clock(
+    records: list[dict[str, Any]], *, device_offset_ms: int, received_ms: int
+) -> list[dict[str, Any]]:
+    """Converts one received batch of `device_monotonic` events to the server's clock.
+
+    `received_ms` is when the batch arrived, and `device_offset_ms` is what to add to a device time
+    to get the server's. Both count from the start of the trial.
+    """
+    clock = {"device_offset_ms": device_offset_ms, "received_ms": received_ms}
+    return _rows(_core.to_server_clock_json(json.dumps(records), json.dumps(clock)))
+
+
 def replay_bounded_queue(
     trial_id: str,
     observations: list[dict[str, Any]],

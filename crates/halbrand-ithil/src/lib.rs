@@ -1,13 +1,15 @@
-//! `ithil` — Temporal analysis and deterministic two-clock replay engine.
+//! `ithil`: replays a recorded trial as the scoring service saw it at a given moment.
 //!
-//! Guarantees that offline historical feature reconstruction sees *only* observations
-//! whose service availability timestamp satisfies `available_ms <= cutoff_ms`, enforces
-//! sequence ordering and gap segmentation, quarantines conflicting duplicates, and surfaces
-//! bounded-queue overload as an explicit `Degraded` state.
+//! Replay sees only the records that had arrived by the cutoff (`available_ms <= cutoff_ms`). It
+//! puts them in sequence order, keeps the first copy of an event that was sent twice, sets
+//! conflicting versions aside, and splits each stream wherever something is missing. Losses are
+//! reported, never hidden.
 
+pub mod clock;
 pub mod overload;
 pub mod replay;
 
+pub use clock::{to_server_clock, BatchClock};
 pub use overload::{BoundedIngestionQueue, IngestionReport};
 pub use replay::{
     replay_trial, IthilError, IthilResult, QuarantinePolicy, QuarantinedEvent, ReplayConfig,

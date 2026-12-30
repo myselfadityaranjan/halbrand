@@ -17,6 +17,7 @@ pub fn synthetic_event_stream(trial_id: &str, n_events: usize) -> Vec<Observatio
                 event_kind: kinds[i % kinds.len()].to_string(),
                 occurred_ms: t,
                 available_ms: t + 10,
+                device_ms: None,
                 clock_domain: ClockDomain::ServiceAvailability,
                 unit: PhysicalUnit::Count,
                 value: if kinds[i % kinds.len()] == "scroll" {

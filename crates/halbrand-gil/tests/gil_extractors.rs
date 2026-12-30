@@ -12,6 +12,7 @@ fn action(seq: u64, kind: &str, t: i64) -> ObservationRecord {
         event_kind: kind.into(),
         occurred_ms: t,
         available_ms: t + 10,
+        device_ms: None,
         clock_domain: ClockDomain::ServiceAvailability,
         unit: PhysicalUnit::Count,
         value: None,

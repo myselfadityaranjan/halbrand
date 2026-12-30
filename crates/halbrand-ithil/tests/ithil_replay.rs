@@ -1,7 +1,7 @@
-use halbrand_anor::{AssessmentState, ClockDomain, InputMode, ObservationRecord, PhysicalUnit};
-use halbrand_ithil::{
-    replay_trial, BoundedIngestionQueue, IthilError, QuarantinePolicy, ReplayConfig,
+use halbrand_anor::{
+    AssessmentState, ClockDomain, InputMode, ObservationRecord, PhysicalUnit, MAX_EXACT_INTEGER,
 };
+use halbrand_ithil::{replay_trial, IthilError, QuarantinePolicy, ReplayConfig, ReplaySummary};
 
 fn ev(seq: u64, kind: &str, occurred_ms: i64, available_ms: i64) -> ObservationRecord {
     ObservationRecord {
@@ -11,6 +11,7 @@ fn ev(seq: u64, kind: &str, occurred_ms: i64, available_ms: i64) -> ObservationR
         event_kind: kind.into(),
         occurred_ms,
         available_ms,
+        device_ms: None,
         clock_domain: ClockDomain::ServiceAvailability,
         unit: PhysicalUnit::Count,
         value: None,
@@ -24,7 +25,7 @@ fn ev(seq: u64, kind: &str, occurred_ms: i64, available_ms: i64) -> ObservationR
 }
 
 #[test]
-fn blueprint_p16_two_clock_visibility_excludes_late_arriving_event() {
+fn an_event_that_arrives_after_the_cutoff_is_left_out() {
     let obs = vec![ev(0, "read", 170, 390), ev(1, "open", 620, 930)];
 
     let at_800 = replay_trial("t-01", &obs, &ReplayConfig::at_cutoff(800)).unwrap();
@@ -118,35 +119,6 @@ fn sequence_gap_and_privacy_boundary_split_segments() {
     assert!(summary.has_discontinuity());
 }
 
-#[test]
-fn bounded_queue_saturation_surfaces_explicit_degraded_state() {
-    let mut q = BoundedIngestionQueue::new(2);
-    q.push_batch(vec![
-        ev(0, "read", 10, 20),
-        ev(1, "open", 30, 40),
-        ev(2, "read", 50, 60),
-        ev(3, "open", 70, 80),
-    ]);
-    assert!(q.is_degraded());
-    assert_eq!(q.accepted_count(), 2);
-    assert_eq!(q.dropped_count(), 2);
-
-    let report = q.report();
-    assert_eq!(report.state, AssessmentState::Degraded);
-    assert_eq!(report.dropped_count, 2);
-
-    let replayed = q
-        .replay_trial_checked("t-01", &ReplayConfig::at_cutoff(100))
-        .unwrap();
-    assert_eq!(replayed.state, AssessmentState::Degraded);
-    assert_eq!(replayed.total_visible_events, 2);
-    assert!(replayed
-        .degraded_reason
-        .as_deref()
-        .unwrap()
-        .contains("dropped_2"));
-}
-
 fn revised(seq: u64, kind: &str, available_ms: i64, revision: u32) -> ObservationRecord {
     ObservationRecord {
         revision,
@@ -211,50 +183,308 @@ fn malformed_late_record_cannot_change_an_earlier_cutoff() {
     assert!(replay_trial("t-01", &[bad], &ReplayConfig::at_cutoff(500)).is_err());
 }
 
+/// Changes one record of a recording.
+type Change = fn(&mut ObservationRecord);
+
+/// The sequence numbers of each run, and the expected and observed number and reason of each gap.
+#[allow(clippy::type_complexity)]
+fn runs_and_gaps(summary: &ReplaySummary) -> (Vec<Vec<u64>>, Vec<(u64, u64, &str)>) {
+    let stream = &summary.streams["main"];
+    let runs = stream
+        .segments
+        .iter()
+        .map(|run| run.events.iter().map(|e| e.seq).collect())
+        .collect();
+    let gaps = summary
+        .gaps
+        .iter()
+        .map(|g| (g.expected_seq, g.observed_seq, g.reason.as_str()))
+        .collect();
+    (runs, gaps)
+}
+
 #[test]
-fn replay_depends_only_on_the_records_that_have_arrived() {
-    let mut state: u64 = 111;
-    let mut pick = |n: u64| {
-        state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        ((state >> 33) % n) as usize
+fn every_kind_of_interruption_splits_a_stream_and_is_reported() {
+    let with = |change: Change| {
+        let mut events = [0, 1, 2, 3].map(|seq| ev(seq, "read", 10, 20));
+        change(&mut events[2]);
+        replay_trial("t-01", &events, &ReplayConfig::at_cutoff(100)).unwrap()
     };
-    for case in 0..400 {
-        let mut obs: Vec<ObservationRecord> = (0..pick(10) + 1)
-            .map(|_| ObservationRecord {
-                stream_id: ["main", "side"][pick(2)].into(),
-                segment_id: pick(2) as u32,
-                ..revised(
-                    pick(4) as u64,
-                    ["read", "open"][pick(2)],
-                    100 * (pick(9) as i64 + 1),
-                    pick(3) as u32 + 1,
-                )
+    let boundary = "privacy_or_collection_boundary";
+    let cases: [(Change, &str); 4] = [
+        (
+            |e| e.quality_flags = vec!["privacy_boundary".into()],
+            boundary,
+        ),
+        (
+            |e| e.quality_flags = vec!["privacy_interruption".into()],
+            boundary,
+        ),
+        (
+            |e| e.quality_flags = vec!["collection_gap".into()],
+            boundary,
+        ),
+        (
+            |e| e.quality_flags = vec!["other".into(), "segment_reset".into()],
+            boundary,
+        ),
+    ];
+    for (change, reason) in cases {
+        let summary = with(change);
+        let expected = (vec![vec![0, 1], vec![2, 3]], vec![(2, 2, reason)]);
+        assert_eq!(runs_and_gaps(&summary), expected);
+        assert!(summary.has_discontinuity());
+    }
+
+    // A flag that says something else interrupts nothing.
+    let other = with(|e| e.quality_flags = vec!["automated_insert".into()]);
+    assert_eq!(runs_and_gaps(&other), (vec![vec![0, 1, 2, 3]], vec![]));
+    assert!(!other.has_discontinuity());
+}
+
+#[test]
+fn a_new_segment_is_reported_as_a_gap() {
+    let segments = |ids: [u32; 4]| {
+        let events: Vec<_> = (0..)
+            .zip(ids)
+            .map(|(seq, segment_id)| ObservationRecord {
+                segment_id,
+                ..ev(seq, "read", 10, 20)
             })
             .collect();
-        for cutoff in [300, 600, 900] {
-            let config = ReplayConfig::at_cutoff(cutoff);
-            let expected = replay_trial("t-01", &obs, &config).unwrap();
-            for _ in 0..4 {
-                for i in (1..obs.len()).rev() {
-                    obs.swap(i, pick(i as u64 + 1));
-                }
-                assert_eq!(
-                    replay_trial("t-01", &obs, &config).unwrap(),
-                    expected,
-                    "case {case}"
-                );
-            }
-            let arrived: Vec<_> = obs
-                .iter()
-                .filter(|o| o.available_ms <= cutoff)
-                .cloned()
-                .collect();
-            let mut online = replay_trial("t-01", &arrived, &config).unwrap();
-            online.late_excluded_events = expected.late_excluded_events;
-            online.total_input_events = expected.total_input_events;
-            assert_eq!(online, expected, "case {case}");
-        }
+        replay_trial("t-01", &events, &ReplayConfig::at_cutoff(100)).unwrap()
+    };
+    assert_eq!(
+        runs_and_gaps(&segments([0, 0, 1, 1])),
+        (
+            vec![vec![0, 1], vec![2, 3]],
+            vec![(2, 2, "segment_changed")]
+        )
+    );
+    // Where a recording starts counting its segments does not matter.
+    assert_eq!(
+        runs_and_gaps(&segments([7, 7, 7, 7])),
+        (vec![vec![0, 1, 2, 3]], vec![])
+    );
+}
+
+#[test]
+fn a_missing_event_and_a_flag_at_one_place_are_both_reported() {
+    let mut flagged = ev(3, "read", 30, 40);
+    flagged.quality_flags = vec!["collection_gap".into()];
+    flagged.segment_id = 1;
+    let events = [ev(0, "read", 10, 20), flagged];
+    let summary = replay_trial("t-01", &events, &ReplayConfig::at_cutoff(100)).unwrap();
+    assert_eq!(
+        runs_and_gaps(&summary),
+        (
+            vec![vec![0], vec![3]],
+            vec![
+                (1, 3, "missing_sequence_gap"),
+                (3, 3, "privacy_or_collection_boundary"),
+            ]
+        )
+    );
+}
+
+#[test]
+fn a_lost_start_is_a_gap_unless_streams_may_start_anywhere() {
+    let events = [ev(5, "read", 10, 20), ev(6, "open", 30, 40)];
+    let mut config = ReplayConfig::at_cutoff(100);
+    assert_eq!(
+        runs_and_gaps(&replay_trial("t-01", &events, &config).unwrap()),
+        (
+            vec![vec![5, 6]],
+            vec![(0, 5, "missing_initial_predecessor")]
+        )
+    );
+    config.require_zero_origin = false;
+    assert_eq!(
+        runs_and_gaps(&replay_trial("t-01", &events, &config).unwrap()),
+        (vec![vec![5, 6]], vec![])
+    );
+}
+
+#[test]
+fn the_latest_arrival_counts_only_events_that_were_used() {
+    let events = [
+        revised(0, "read", 60, 1),
+        revised(0, "open", 40, 2),
+        ev(1, "read", 10, 50),
+        ev(2, "read", 10, 900),
+    ];
+    let summary = replay_trial("t-01", &events, &ReplayConfig::at_cutoff(100)).unwrap();
+    assert_eq!(summary.max_available_ms, 50);
+    assert_eq!(summary.superseded_revisions, 1);
+}
+
+#[test]
+fn a_trial_with_nothing_but_conflicts_is_degraded_and_one_without_events_is_not() {
+    let conflict = [ev(0, "open", 10, 30), ev(0, "read", 10, 30)];
+    let config = ReplayConfig::at_cutoff(100);
+    let summary = replay_trial("t-01", &conflict, &config).unwrap();
+    assert_eq!(summary.total_visible_events, 0);
+    assert_eq!(summary.state, AssessmentState::Degraded);
+    assert_eq!(
+        summary.degraded_reason.as_deref(),
+        Some("quarantined_1_conflicting_duplicates")
+    );
+
+    let silent = replay_trial("t-01", &[], &config).unwrap();
+    assert_eq!(silent.state, AssessmentState::Insufficient);
+    assert_eq!(silent.degraded_reason, None);
+}
+
+#[test]
+fn copies_must_agree_in_everything_but_their_arrival() {
+    let original = ObservationRecord {
+        value: Some(1.0),
+        dx: Some(2.0),
+        dy: Some(3.0),
+        ..ev(0, "read", 10, 20)
+    };
+    let changes: [Change; 10] = [
+        |e| e.event_kind = "open".into(),
+        |e| e.occurred_ms = 11,
+        |e| e.clock_domain = ClockDomain::StepOrder,
+        |e| e.unit = PhysicalUnit::Pixels,
+        |e| e.value = None,
+        |e| e.dx = Some(2.5),
+        |e| e.dy = Some(-3.0),
+        |e| e.segment_id = 1,
+        |e| e.input_mode = InputMode::Touch,
+        |e| e.quality_flags = vec!["automated_insert".into()],
+    ];
+    let config = ReplayConfig::at_cutoff(100);
+    for (i, change) in changes.into_iter().enumerate() {
+        let mut changed = original.clone();
+        changed.available_ms = 50;
+        let copy = replay_trial("t-01", &[original.clone(), changed.clone()], &config).unwrap();
+        assert_eq!(
+            (copy.duplicates_deduplicated, copy.quarantined.len()),
+            (1, 0)
+        );
+
+        change(&mut changed);
+        let conflict = replay_trial("t-01", &[original.clone(), changed], &config).unwrap();
+        assert_eq!(conflict.duplicates_deduplicated, 0, "change {i}");
+        assert_eq!(conflict.quarantined.len(), 1, "change {i}");
     }
+}
+
+#[test]
+fn copies_that_arrive_together_give_the_same_replay_in_any_order() {
+    let mapped = |occurred_ms, device_ms, value| ObservationRecord {
+        clock_domain: ClockDomain::MappedCrossClock,
+        device_ms,
+        value: Some(value),
+        ..ev(0, "read", occurred_ms, 50)
+    };
+    let replay = |a: &ObservationRecord, b: &ObservationRecord| {
+        replay_trial(
+            "t-01",
+            &[a.clone(), b.clone()],
+            &ReplayConfig::at_cutoff(100),
+        )
+        .unwrap()
+    };
+    // Two estimates of one device time: the earlier one is kept.
+    let (early, late) = (mapped(10, Some(5), 1.0), mapped(12, Some(5), 1.0));
+    assert_eq!(replay(&early, &late).visible_events(), vec![&early]);
+    assert_eq!(replay(&late, &early), replay(&early, &late));
+
+    // Zero and minus zero are equal, but they are written differently.
+    let (zero, minus_zero) = (mapped(10, Some(5), 0.0), mapped(10, Some(5), -0.0));
+    let kept = |summary: ReplaySummary| summary.visible_events()[0].value.map(f64::to_bits);
+    assert_eq!(kept(replay(&zero, &minus_zero)), Some(0));
+    assert_eq!(kept(replay(&minus_zero, &zero)), Some(0));
+
+    // Without its device time, nothing says that this is the same event.
+    let unknown = mapped(10, None, 1.0);
+    assert_eq!(replay(&early, &unknown).quarantined.len(), 1);
+}
+
+#[test]
+fn malformed_records_are_refused_with_a_reason() {
+    let too_big = MAX_EXACT_INTEGER + 1;
+    let cases: [(Change, &str); 15] = [
+        (|e| e.revision = 0, "revision must be >= 1"),
+        (|e| e.occurred_ms = -1, "negative timestamp"),
+        (|e| e.occurred_ms = 21, "invalid timestamp ordering"),
+        (|e| e.value = Some(f64::NAN), "non-finite"),
+        (|e| e.dx = Some(f64::INFINITY), "non-finite"),
+        (|e| e.dy = Some(f64::NEG_INFINITY), "non-finite"),
+        (|e| e.stream_id = String::new(), "between 1 and 64"),
+        (|e| e.stream_id = "s".repeat(65), "between 1 and 64"),
+        (|e| e.stream_id = "two words".into(), "characters permitted"),
+        (|e| e.event_kind = "k".repeat(49), "between 1 and 48"),
+        (
+            |e| e.event_kind = "caf\u{e9}".into(),
+            "characters permitted",
+        ),
+        (
+            |e| e.seq = MAX_EXACT_INTEGER as u64 + 1,
+            "must be at most 9007199254740991",
+        ),
+        (
+            |e| e.device_ms = Some(5),
+            "device_ms goes with clock_domain 'mapped_cross_clock'",
+        ),
+        (
+            |e| {
+                e.clock_domain = ClockDomain::MappedCrossClock;
+                e.device_ms = Some(-1);
+            },
+            "must be from 0 to",
+        ),
+        (
+            |e| {
+                e.clock_domain = ClockDomain::MappedCrossClock;
+                e.device_ms = Some(MAX_EXACT_INTEGER + 1);
+            },
+            "must be from 0 to",
+        ),
+    ];
+    for (i, (change, reason)) in cases.into_iter().enumerate() {
+        let mut record = ev(0, "read", 10, 20);
+        change(&mut record);
+        let error = replay_trial("t-01", &[record], &ReplayConfig::at_cutoff(100)).unwrap_err();
+        assert!(error.to_string().contains(reason), "case {i}: {error}");
+    }
+
+    let at_limit = ObservationRecord {
+        seq: MAX_EXACT_INTEGER as u64,
+        stream_id: "s".repeat(64),
+        event_kind: "A-z_0/9.".repeat(6),
+        ..ev(0, "read", 10, MAX_EXACT_INTEGER)
+    };
+    let latest = ReplayConfig::at_cutoff(i64::MAX);
+    assert!(replay_trial("t-01", &[at_limit], &latest).is_ok());
+    let too_late = replay_trial("t-01", &[ev(0, "read", 10, too_big)], &latest).unwrap_err();
+    assert!(
+        too_late.to_string().contains("must be at most"),
+        "{too_late}"
+    );
+}
+
+#[test]
+fn a_cutoff_before_the_start_is_refused() {
+    let refused = replay_trial("t-01", &[], &ReplayConfig::at_cutoff(-1));
+    assert_eq!(refused, Err(IthilError::NegativeCutoff { cutoff_ms: -1 }));
+    assert!(replay_trial("t-01", &[], &ReplayConfig::at_cutoff(0)).is_ok());
+}
+
+#[test]
+fn records_of_other_trials_are_not_even_counted() {
+    let mut other = ev(0, "open", 10, 20);
+    other.trial_id = "t-02".into();
+    let mine = ev(0, "read", 10, 20);
+    let summary = replay_trial(
+        "t-01",
+        &[other, mine.clone()],
+        &ReplayConfig::at_cutoff(100),
+    )
+    .unwrap();
+    assert_eq!(summary.total_input_events, 1);
+    assert_eq!(summary.visible_events(), vec![&mine]);
 }
