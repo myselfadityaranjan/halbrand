@@ -279,6 +279,40 @@ fn one_trial_in_twenty_must_be_named() {
     assert!(passes(19) && !passes(20));
 }
 
+/// Numbers between 0 and 1 that look random, the same ones every time.
+fn draws() -> impl FnMut() -> f64 {
+    let mut state = 111_u64;
+    move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 11) as f64 / (1_u64 << 53) as f64
+    }
+}
+
+#[test]
+fn an_accuracy_from_a_few_tasks_has_an_interval_that_holds_the_truth() {
+    let mut draw = draws();
+    for tasks in [3, 6] {
+        let studies = 500;
+        let holds = (0..studies).filter(|_| {
+            let mut rows = Vec::new();
+            for task in 0..tasks {
+                // The eighth of nine sorted draws: tasks differ, and 80% is right on average.
+                let mut sorted: Vec<f64> = (0..9).map(|_| draw()).collect();
+                sorted.sort_by(f64::total_cmp);
+                let named = |right| if right { "A" } else { "B" };
+                let trials = (0..18).map(|_| named(draw() < sorted[7]));
+                rows.extend(trials.map(|name| row(&task.to_string(), "A", Some(name))));
+            }
+            let found = count(&rows, &[]).uncertainty.accuracy.unwrap();
+            found.lower <= 0.8 && 0.8 <= found.upper
+        });
+        let share = holds.count() as f64 / f64::from(studies);
+        assert!(share > 0.94, "{share} with {tasks} tasks");
+    }
+}
+
 fn any_row() -> impl Strategy<Value = ScoredTrial> {
     let state = prop::sample::select(vec![Issued, Abstain, Insufficient, Unsupported, Degraded]);
     let agent = || prop::sample::select(vec!["A", "B", "C"]);
