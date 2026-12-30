@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
-use super::{Line, Traces};
+use super::Traces;
 use crate::action::Action;
 use crate::recorder::{Recorder, Step};
 use crate::time::millis;
@@ -17,17 +17,13 @@ const RUN: [&str; 3] = ["harness", "agent", "task"];
 const STEP: [&str; 5] = ["action", "tool", "arguments", "step", "time"];
 const END: [&str; 5] = ["status", "reason", "score", "solved", "cost_usd"];
 
-/// Whether a file was meant for this format, judged by its first lines, even if something in them
-/// is wrong. One line must have all names of a run, or the first one `some` of them and say what
-/// happened.
-pub(crate) fn is_own<V: Borrow<Value>>(lines: impl IntoIterator<Item = V>, some: usize) -> bool {
-    let mut is_first = true;
-    lines.into_iter().any(|line| {
-        let has = |name: &&str| line.borrow().get(name).is_some();
-        let names = RUN.iter().filter(|name| has(name)).count();
-        let says = std::mem::take(&mut is_first) && ["action", "tool", "status"].iter().any(has);
-        names == 3 || names >= some && says && !has(&"history")
-    })
+/// Whether a line was meant for this format, even if something in it is wrong. It must have all
+/// names of a run. In the first line, `some` of them are enough if it says what happened.
+pub(super) fn is_line(line: &Value, is_first: bool, some: usize) -> bool {
+    let has = |name: &&str| line.get(name).is_some();
+    let names = RUN.iter().filter(|name| has(name)).count();
+    let says = is_first && ["action", "tool", "status"].iter().any(has);
+    names == RUN.len() || names >= some && says
 }
 
 /// What the lines of one run have in common.
@@ -66,15 +62,15 @@ struct End {
     outcome: Outcome,
 }
 
-pub(super) fn read(
-    lines: impl Iterator<Item = Result<Line, TraceError>>,
+pub(super) fn read<V: Borrow<Value>>(
+    lines: impl Iterator<Item = Result<(usize, V), TraceError>>,
     context: Context,
 ) -> Traces {
     let mut runs: Vec<(Key, Run)> = Vec::new();
     let mut places: BTreeMap<Key, usize> = BTreeMap::new();
     for line in lines {
         let (line, data) = line?;
-        let fields = Fields::new(line, &data)?;
+        let fields = Fields::new(line, data.borrow())?;
         let key = fields.run()?;
         let place = *places.entry(key.clone()).or_insert_with(|| {
             let run = Run {

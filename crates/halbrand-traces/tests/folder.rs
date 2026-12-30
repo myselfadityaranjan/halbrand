@@ -1566,7 +1566,7 @@ fn a_packed_file_has_to_be_unpacked_first() {
     let [unreadable] = &import.report.unreadable[..] else {
         panic!("one reason")
     };
-    assert_eq!(unreadable.reason, "it is packed with gzip. Unpack it first");
+    assert_eq!(unreadable.reason, "it is packed. Unpack it first");
 }
 
 #[cfg(unix)]

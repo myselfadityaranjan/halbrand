@@ -438,10 +438,11 @@ impl Source {
 
     fn read(&self, tools: &ToolMap, harness: Option<&str>) -> Result<Content, String> {
         let context = Context { tools, harness };
-        match self {
+        let content = match self {
             Self::File(file) => read_file(file, context),
             Self::Events(files) => read_event_files(files, context),
-        }
+        };
+        content.map_err(|problem| problem.to_string())
     }
 
     /// Whether the file was written for Halbrand, and so says everything about its runs.

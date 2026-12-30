@@ -41,34 +41,38 @@ pub(crate) fn from_archive(archive: &mut Archive, context: Context) -> Traces {
             instead: "Unpack it first",
         });
     };
-    let log = part(archive, about)?;
-    if !is_log(&log) {
-        return Err(TraceError::Part {
+    let log = part(archive, about, |log| match is_log(log) {
+        true => Log::of(log),
+        false => Err(TraceError::Part {
             part: about.to_owned(),
             problem: "it does not name the task and the model".to_owned(),
-        });
-    }
-    let log = Log::of(&log)?;
+        }),
+    })?;
     let names = archive.names("samples/");
     if names.is_empty() {
         return Err(log.without_samples());
     }
     let context = log.context(context);
     let traces = names.into_iter().map(|name| {
-        let sample = part(archive, &name);
-        sample
-            .and_then(|sample| log.trace(&sample, context))
-            .or_else(|problem| log.lost(&name, problem))
+        let trace = part(archive, &name, |sample| log.trace(sample, context));
+        trace.or_else(|problem| log.lost(&name, problem))
     });
     traces.collect()
 }
 
-fn part(archive: &mut Archive, name: &str) -> Result<Value, TraceError> {
-    let data = archive.read(name, parse_json);
+/// Hands the values of one part to `read`, which must not keep them.
+fn part<T>(
+    archive: &mut Archive,
+    name: &str,
+    read: impl FnOnce(&Value) -> Result<T, TraceError>,
+) -> Result<T, TraceError> {
+    let data = archive.read(name, |text| parse_json(text).map(|data| read(&data)));
     let data = data.and_then(|data| data.ok_or_else(|| "it is not valid JSON".to_owned()));
-    data.map_err(|problem| TraceError::Part {
-        part: name.to_owned(),
-        problem,
+    data.unwrap_or_else(|problem| {
+        Err(TraceError::Part {
+            part: name.to_owned(),
+            problem,
+        })
     })
 }
 
