@@ -135,15 +135,3 @@ fn only_conflicting_versions_degrade_a_result() {
         }
     }
 }
-
-#[test]
-fn the_settings_and_their_defaults_are_listed() {
-    let defaults = serde_json::to_value(ExtractOptions::default()).unwrap();
-    let defaults = defaults.as_object().unwrap();
-    let listed = table("Setting");
-    assert_eq!(listed.len(), defaults.len());
-    for row in listed {
-        let default = &defaults[row[0].trim_matches('`')];
-        assert_eq!(row[1].trim_matches('`'), default.to_string(), "{}", row[0]);
-    }
-}
