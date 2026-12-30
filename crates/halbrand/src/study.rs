@@ -14,8 +14,7 @@ use crate::stop::StopSignal;
 /// A study in a `.hb` folder, with every step that can be taken with it.
 ///
 /// Each step reads the study at one moment, stores its report in the folder and returns it. If the
-/// step fails or is stopped, the folder keeps the report that was there before. The plan that an
-/// audit or a fit begins with stays, and a test that had begun counts as one.
+/// step fails or is stopped, the folder stays as it was.
 #[derive(Debug, Clone)]
 pub struct Study {
     pub(crate) bundle: Bundle,

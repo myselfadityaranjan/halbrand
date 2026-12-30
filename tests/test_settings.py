@@ -62,6 +62,7 @@ def test_claim_must_match_the_recipe() -> None:
     ("old", "new", "message"),
     [
         ('claim = "model_family"', 'claim = "runner"', "claim = 'runner'"),
+        ('claim = "model_family"', 'claim = "operator_mode"', "claim = 'operator_mode'"),
         (
             'recipe = "agent"\nclaim = "model_family"',
             'recipe = "enrolled_continuity"\nclaim = "enrolled_continuity"',

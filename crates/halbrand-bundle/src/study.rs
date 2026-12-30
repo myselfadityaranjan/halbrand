@@ -31,6 +31,13 @@ pub(crate) fn parse_supported(text: &str) -> Result<StudyConfig> {
              directly with halbrand.hollin.RobustContinuityComparator",
         ));
     }
+    if study.claim == ClaimLevel::OperatorMode {
+        return Err(unsupported(
+            "claim = 'operator_mode' is not supported: no model of Halbrand tells people from \
+             automation. If the study compares agents, the claim is 'model_family' or \
+             'model_release'",
+        ));
+    }
     if study.claim == ClaimLevel::Runner {
         return Err(unsupported(
             "claim = 'runner' is not supported: coverage and training assume that every listed \

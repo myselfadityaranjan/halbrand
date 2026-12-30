@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AnorError, AnorResult};
-use crate::schema::{validate_identifier, ClaimLevel, InputMode, RecipeKind};
+use crate::schema::{is_name, validate_identifier, ClaimLevel, InputMode, RecipeKind};
 
 /// Default demonstration random seed across Halbrand synthetic studies.
 pub const DEFAULT_SEED: u64 = 111;
@@ -381,6 +381,19 @@ impl StudyConfig {
             return Err(AnorError::MalformedStudy {
                 detail: "[continuity] applies only to recipe = 'enrolled_continuity'".to_string(),
             });
+        }
+        for (setting, names) in [
+            ("candidates", &self.candidates),
+            ("vary", &self.vary),
+            ("group_by", &self.group_by),
+        ] {
+            if !names.iter().all(|name| is_name(name)) {
+                return Err(AnorError::MalformedStudy {
+                    detail: format!(
+                        "each name in {setting} must be one line of 1 to 256 characters"
+                    ),
+                });
+            }
         }
         for (name, fields) in [("vary", &self.vary), ("group_by", &self.group_by)] {
             let mut seen = HashSet::new();

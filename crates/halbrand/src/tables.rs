@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use halbrand_anor::{
-    AssignmentRecord, ContextRecord, PlannedRole, SourceGranularity, TerminalStatus,
+    stored_json_problem, AssignmentRecord, ContextRecord, PlannedRole, SourceGranularity,
+    TerminalStatus,
 };
 use halbrand_bundle::{context_as_text, BundleError, Contents};
 use halbrand_westfold::{
@@ -163,7 +164,7 @@ pub(crate) fn of_design(contents: &Contents) -> Result<StudyTables> {
         splits: tables.splits.clone(),
         splits_made_with: made_with.map_err(|error| BundleError::Unreadable {
             file: "manifest.json".to_owned(),
-            problem: format!("splits_made_with: {error}"),
+            problem: format!("splits_made_with: {}", stored_json_problem(&error)),
         })?,
         test_opened: !manifest.test_set_openings.is_empty(),
         checked_before_split: manifest.checked_before_split,

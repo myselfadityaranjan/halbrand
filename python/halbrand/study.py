@@ -29,8 +29,8 @@ Step = Literal["import", "plan", "check", "audit", "fit", "test", "compare"]
 class Study:
     """The recorded runs of some agents on shared tasks, in a `.hb` folder.
 
-    Each step stores its report in the folder and returns it. Ctrl-C stops a step, and the report
-    that was there before then stays. So does the plan that `audit` and `train` begin with.
+    Each step stores its report in the folder and returns it. Ctrl-C stops a step, and the study
+    then stays as it was.
 
     >>> import halbrand as hb
     >>> study = hb.Study.synthetic("demo.hb")
@@ -161,8 +161,7 @@ class Study:
     def evaluate(self, *, model_name: EstimatorName | None = None) -> EvaluationReport:
         """Scores the trained models, or one of them, on the sealed test trials.
 
-        The study counts how often this was done, because every look makes the result weaker. A test
-        that is stopped after it began counts as well.
+        The study counts how often this was done, because every look makes the result weaker.
         """
         report: EvaluationReport = json.loads(self._core.test(model_name))
         return report
@@ -189,7 +188,10 @@ class Study:
         return self.bundle.revoke_record(record_id, reason)
 
     def delete_withdrawn(self) -> Deletion:
-        """Permanently deletes withdrawn trials' data and everything made from it."""
+        """Permanently deletes withdrawn trials' data and everything made from it.
+
+        `kept` in the result says what the study still holds about these trials.
+        """
         return self.bundle.delete_withdrawn()
 
 

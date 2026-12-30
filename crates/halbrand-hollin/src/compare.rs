@@ -1,7 +1,9 @@
 //! Compares two tested runs on the trials that they share.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
+use halbrand_anor::{shortened, stored_json_problem};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -56,10 +58,20 @@ pub enum TrainingData {
     Unknown,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Change {
     pub a: Value,
     pub b: Value,
+}
+
+/// The most characters of a setting that a message shows.
+pub(crate) const LONGEST_SETTING: usize = 1000;
+
+impl fmt::Display for Change {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let [a, b] = [&self.a, &self.b].map(|v| shortened(&v.to_string(), LONGEST_SETTING));
+        write!(f, "from {a} to {b}")
+    }
 }
 
 /// Trials that share an ID in both runs, but cannot be compared.
@@ -107,7 +119,7 @@ impl<'a> Run<'a> {
     pub fn read(name: &str, evaluation: Value) -> HollinResult<EvaluationReport> {
         serde_json::from_value(evaluation).map_err(|e| HollinError::MalformedEvaluation {
             run: name.to_string(),
-            detail: e.to_string(),
+            detail: stored_json_problem(&e),
         })
     }
 

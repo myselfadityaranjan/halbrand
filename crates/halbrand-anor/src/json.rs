@@ -3,6 +3,7 @@
 use serde::de::DeserializeOwned;
 
 use crate::error::{AnorError, AnorResult};
+use crate::text::shortened;
 
 /// Reads one argument. An error names the part of it that is wrong, such as
 /// `trials[3].observations[0]`.
@@ -22,6 +23,41 @@ pub fn read_json<T: DeserializeOwned>(argument: &str, json: &str) -> AnorResult<
     json.end()
         .map_err(|error| bad_argument(argument.to_owned(), &error))?;
     Ok(value)
+}
+
+/// Reads a file that someone else may have written. The error says where it is wrong, but never
+/// repeats what is there, which can be private.
+pub fn read_stored_json<T: DeserializeOwned>(json: &str) -> AnorResult<T> {
+    let mut json = serde_json::Deserializer::from_str(json);
+    let value = serde_path_to_error::deserialize(&mut json).map_err(|error| {
+        let place = shortened(&error.path().to_string(), LONGEST_PLACE);
+        let (line, problem) = (error.inner().line(), stored_json_problem(error.inner()));
+        AnorError::Json(match place.as_str() {
+            "" | "." | "?" => format!("line {line}: {problem}"),
+            place => format!("line {line}, at {place}: {problem}"),
+        })
+    })?;
+    json.end().map_err(|error| {
+        let line = error.line();
+        AnorError::Json(format!("line {line}: there is text after the end"))
+    })?;
+    Ok(value)
+}
+
+/// The most characters of a place in a file that an error shows.
+const LONGEST_PLACE: usize = 120;
+
+/// What is wrong with a value in a stored file, without repeating it.
+#[must_use]
+pub fn stored_json_problem(error: &serde_json::Error) -> String {
+    let text = error.to_string();
+    // The names of missing fields come from Halbrand, not from the file.
+    let missing = text.strip_prefix("missing field `");
+    match missing.and_then(|rest| rest.split_once('`')) {
+        Some((field, _)) => format!("the field '{field}' is missing"),
+        None if error.is_data() => "this is not what Halbrand stores there".to_owned(),
+        None => "this is not valid JSON".to_owned(),
+    }
 }
 
 fn bad_argument(place: String, error: &serde_json::Error) -> AnorError {
@@ -47,6 +83,40 @@ mod tests {
     }
 
     #[test]
+    fn an_error_about_a_stored_file_never_repeats_what_is_there() {
+        #[derive(Debug, serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Stored {
+            #[allow(dead_code)]
+            names: std::collections::BTreeMap<String, Vec<u8>>,
+        }
+        let problem = |json: &str| read_stored_json::<Stored>(json).unwrap_err().to_string();
+        let wrong = "this is not what Halbrand stores there";
+        assert_eq!(
+            problem("{\"names\": {\n\"a\": [1, \"secret\"]}}"),
+            format!("line 2, at names.a[1]: {wrong}")
+        );
+        assert_eq!(problem("[\"secret\"]"), format!("line 1, at [0]: {wrong}"));
+        assert_eq!(problem("{}"), "line 1: the field 'names' is missing");
+        assert_eq!(
+            problem("{\"names\": {\"secret"),
+            "line 1, at names.?: this is not valid JSON"
+        );
+        assert_eq!(
+            problem("{\"names\": {}} secret"),
+            "line 1: there is text after the end"
+        );
+        let hostile = format!("{{\"names\": {{\"\\u001b[2J{}\": 1}}}}", "x".repeat(999));
+        let problem = problem(&hostile);
+        assert!(
+            problem.starts_with("line 1, at names.\\u{1b}[2Jxxx"),
+            "{problem}"
+        );
+        assert!(problem.len() < 200, "{problem}");
+        assert!(read_stored_json::<Stored>("{\"names\": {\"a\": [1]}}\n").is_ok());
+    }
+
+    #[test]
     fn an_error_names_the_part_that_is_wrong() {
         let wrong_number = "invalid value: integer `300`, expected u8";
         assert_eq!(
@@ -58,6 +128,12 @@ mod tests {
             "trials: invalid type: integer `5`, expected a sequence"
         );
         assert_eq!(problem("[{"), "trials[0]: EOF while parsing an object");
+        let error =
+            read_json::<std::collections::BTreeMap<String, u8>>("limits", "{\"most\": 300}");
+        assert_eq!(
+            error.unwrap_err().to_string(),
+            format!("limits.most: {wrong_number}")
+        );
     }
 
     #[test]

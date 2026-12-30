@@ -197,6 +197,8 @@ def reports_of_steps(folder: Path, traces: Path) -> Iterator[tuple[Any, Any]]:
     tested = hb.Study.synthetic(folder / "tested.hb")
     tested.train()
     tested.evaluate()
+    yield reports.EvaluationReport, smaller_test(folder)
+    yield reports.TestUse, tested.bundle.record_test_opening(["logistic"])
     yield reports.AuditReport, stopped_audit(folder)
     studies = [
         hb.Study.synthetic(folder / "companion.hb"),
@@ -220,6 +222,19 @@ def reports_of_steps(folder: Path, traces: Path) -> Iterator[tuple[Any, Any]]:
         yield reports.Withdrawal, study.withdraw(study.bundle.read_labels()[0]["trial_id"], "asked")
         yield reports.StudyReport, study.report()
         yield reports.Deletion, study.delete_withdrawn()
+
+
+def smaller_test(folder: Path) -> reports.EvaluationReport:
+    """A test that leaves out a trial of the one before."""
+    study = hb.Study.synthetic(folder / "smaller.hb")
+    study.train()
+    study.evaluate()
+    splits = study.bundle.read_splits()
+    next(row for row in splits if row["role"] == "test")["excluded_reason"] = "looked odd"
+    study.bundle.write_splits(splits)
+    report = study.evaluate()
+    assert len(report["test_set"]["left_out"]) == 1
+    return report
 
 
 def stopped_audit(folder: Path) -> reports.AuditReport:

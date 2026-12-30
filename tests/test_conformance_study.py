@@ -241,9 +241,10 @@ def test_fault_10_model_mismatch(tmp_path: Path) -> None:
     same_order = counting("same.hb", '"read", "open"').bundle.read_model("logistic")
     other_order = counting("other.hb", '"open", "read"').bundle.read_model("logistic")
 
-    study.bundle.write_model("logistic", same_order)
+    sources = study.bundle.read_ledger()["graph"]["nodes"]["model/logistic"]["parents"]
+    study.bundle.write_model("logistic", same_order, sources=sources)
     assert study.evaluate()["models"]["logistic"]["scorecard"]["known"]["correct"] == 16
-    study.bundle.write_model("logistic", other_order)
+    study.bundle.write_model("logistic", other_order, sources=sources)
     with pytest.raises(ValueError, match="not the model that report/fit.json describes"):
         study.evaluate()
 

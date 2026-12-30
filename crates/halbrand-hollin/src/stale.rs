@@ -42,11 +42,11 @@ impl fmt::Display for Stale {
                 "report/evaluation.json belongs to a training whose report is missing or \
                  withheld; run fit and test again"
             }
-            Self::ModelSettingChanged(name, Change { a, b }) => {
+            Self::ModelSettingChanged(name, change) => {
                 return write!(
                     f,
                     "report/evaluation.json is out of date: {name} in study.toml changed since \
-                     training, from {a} to {b}; run fit and test again"
+                     training, {change}; run fit and test again"
                 )
             }
             Self::TrainingDataChanged => {
@@ -69,11 +69,11 @@ impl fmt::Display for Stale {
                 "report/evaluation.json belongs to an earlier training, which selected its model \
                  in another way; run test again"
             }
-            Self::TestSettingChanged(name, Change { a, b }) => {
+            Self::TestSettingChanged(name, change) => {
                 return write!(
                     f,
                     "report/evaluation.json is out of date: {name} in study.toml changed since \
-                     the test, from {a} to {b}; run test again"
+                     the test, {change}; run test again"
                 )
             }
             Self::TestDataChanged => {

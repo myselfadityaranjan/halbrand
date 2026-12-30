@@ -290,7 +290,10 @@ fn context(trial: &Trial) -> ContextRecord {
         ("group", &trial.group),
     ];
     let factors = factors.into_iter().filter_map(|(name, text)| {
-        let text = text.as_ref().filter(|text| !text.is_empty())?;
+        let text = text
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())?;
         let text = one_line(text, LONGEST_FACTOR);
         Some((name.to_owned(), Some(Factor::Text(text))))
     });

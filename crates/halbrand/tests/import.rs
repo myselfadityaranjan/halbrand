@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use common::files;
+use common::{files, trace, traces, write};
 use halbrand::records::LabelSource::SelfDeclared;
 use halbrand::records::{Factor, OutcomeRecord, TerminalStatus};
 use halbrand::{Error, ImportOptions, Study};
@@ -14,42 +14,6 @@ use halbrand_bundle::BundleError;
 use halbrand_traces::ImportError;
 use serde_json::{json, Value};
 use tempfile::{tempdir, TempDir};
-
-/// A trace of mini-swe-agent. Its comment makes it differ from the other ones.
-fn trace(name: &str, commands: &[&str], info: Value) -> Value {
-    let replies = commands.iter().map(|command| {
-        json!({
-            "role": "assistant",
-            "content": format!("THOUGHT: {name}\n\n```bash\n{command}\n```"),
-        })
-    });
-    json!({ "messages": replies.collect::<Vec<_>>(), "info": info })
-}
-
-fn write(root: &Path, name: &str, text: &str) {
-    let path = root.join(name);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
-}
-
-/// Two agents in two harnesses on some tasks.
-fn traces(tasks: usize) -> TempDir {
-    let folder = tempdir().unwrap();
-    for task in 0..tasks {
-        for (agent, command) in [("alpha", "cat a.py"), ("beta", "pytest")] {
-            for harness in ["one", "two"] {
-                let name = format!("traces/{harness}/{agent}/t{task}.json");
-                let trace = trace(
-                    &name,
-                    &[command, "ls"],
-                    json!({ "exit_status": "LimitsExceeded" }),
-                );
-                write(folder.path(), &name, &trace.to_string());
-            }
-        }
-    }
-    folder
-}
 
 fn import(folder: &TempDir, options: &ImportOptions) -> Result<Study, Error> {
     let traces = folder.path().join("traces");
@@ -394,6 +358,40 @@ fn an_import_waits_for_nobody_and_removes_what_a_killed_one_left() {
         ["s.hb".into(), "traces".into()].into()
     );
     study.plan().unwrap();
+}
+
+/// The version is only extra information, so an odd one must not stop the import.
+#[test]
+fn an_odd_harness_version_does_not_stop_an_import() {
+    let folder = traces(2);
+    for (name, version) in [
+        ("one/alpha/t0", " 1.4.0\nbuilt today\n".to_owned()),
+        ("one/beta/t0", "\n".to_owned()),
+        ("one/alpha/t1", "v".repeat(300)),
+        ("one/beta/t1", "1\u{1b}[2J".to_owned()),
+    ] {
+        let name = format!("traces/{name}.json");
+        let info = json!({ "exit_status": "Submitted", "mini_version": version });
+        let trace = trace(&name, &["cat a.py", "ls"], info);
+        write(folder.path(), &name, &trace.to_string());
+    }
+    let study = import(&folder, &ImportOptions::default()).unwrap();
+    let context = study.bundle().tables().unwrap().context;
+    let versions: Vec<Option<Factor>> = context
+        .into_iter()
+        .filter(|record| record.runner == "one")
+        .map(|mut record| record.factors.remove("harness_version").flatten())
+        .collect();
+    let text = |text: &str| Some(Factor::Text(text.to_owned()));
+    assert_eq!(
+        versions,
+        [
+            text("1.4.0 built today-486daccbc339"),
+            None,
+            text(&format!("{}-f394ee6ce702", "v".repeat(115))),
+            text("1 [2J-0ea024dfcbb5"),
+        ]
+    );
 }
 
 #[test]

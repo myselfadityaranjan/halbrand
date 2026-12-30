@@ -4,7 +4,7 @@ mod common;
 
 use std::fs;
 
-use common::{easy, fill, replace, study, STUDY};
+use common::{easy, fill, replace, study, Run, STUDY};
 use halbrand::records::{SplitRole, TerminalStatus};
 use halbrand::{
     compare, AuditOptions, Error, EstimatorName, FitOptions, PlanReport, Study, TestOptions,
@@ -70,6 +70,11 @@ fn a_test_is_withheld_while_study_toml_says_something_else() {
             "changed since training, from",
         ),
         (
+            "[extract]",
+            "[gate]\nmax_outsider_naming_rate = 0.0\n\n[extract]",
+            "max_outsider_naming_rate in study.toml changed since training, from",
+        ),
+        (
             r#"claim = "model_family""#,
             r#"claim = "model_release""#,
             "claim in study.toml changed",
@@ -86,21 +91,29 @@ fn a_test_is_withheld_while_study_toml_says_something_else() {
 
 #[test]
 fn a_test_is_withheld_while_its_trials_say_something_else() {
+    type Change = (&'static str, fn(&mut Run));
+    let changes: [Change; 4] = [
+        ("other actions", |run| run.actions = vec!["wait"]),
+        ("no recording", |run| run.actions = Vec::new()),
+        ("another label", |run| run.label = Some("B")),
+        ("another harness", |run| run.harness_in_context = Some("Z")),
+    ];
     for (role, why) in [
         (SplitRole::Fit, "the training data changed"),
         (SplitRole::Test, "the test data changed"),
     ] {
         let (_folder, study) = tested_study();
         let task = &tasks_of(&study, role)[0];
-        let mut runs = easy(30);
-        let changed = runs
-            .iter_mut()
-            .find(|run| run.task == *task && run.agent == "A");
-        changed.unwrap().actions = vec!["wait"];
-        fill(&study, &runs);
-        assert_withheld(&study, why);
-        fill(&study, &easy(30));
-        assert_shown(&study);
+        for (what, change) in changes {
+            let mut runs = easy(30);
+            let mut of_task = runs.iter_mut();
+            change(of_task.find(|r| r.task == *task && r.agent == "A").unwrap());
+            fill(&study, &runs);
+            assert_withheld(&study, why);
+            fill(&study, &easy(30));
+            assert_shown(&study);
+            println!("{what}: noticed");
+        }
     }
 }
 

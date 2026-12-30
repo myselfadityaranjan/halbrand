@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import shutil
 import signal
@@ -400,6 +401,31 @@ def test_a_damaged_table_is_an_error_and_not_a_crash(
     assert "halbrand error: splits.parquet cannot be read" in capsys.readouterr().err
 
 
+def test_settings_of_splits_that_are_not_json_are_refused_by_name(tmp_path: Path) -> None:
+    bundle = old_study(tmp_path).bundle
+    expected = "^made_with must hold plain JSON values: no NaN, no infinity and nothing"
+    for value in (math.nan, math.inf):
+        with pytest.raises(hb.HalbrandError, match=expected):
+            bundle.write_splits([], made_with={"a": value})
+    with pytest.raises(hb.HalbrandError, match="^manifest must hold plain JSON values"):
+        bundle.write_manifest({**bundle.read_manifest(), "mine": math.nan})
+
+
+def test_a_field_of_ones_own_can_be_dropped(tmp_path: Path) -> None:
+    study = hb.Study.synthetic(tmp_path / "s.hb")
+    first, *others = study.bundle.read_context()
+    study.bundle.write_context([{**first, "limit": 5, "note": "n"}, *others])
+    # Rows that an earlier version returned hold the fields a second time.
+    row = {**study.bundle.read_context()[0], "factors_json": '{"limit": 5, "note": "n"}'}
+    del row["limit"]
+    with pytest.raises(ValueError, match="or leave factors_json out to drop it"):
+        study.bundle.write_context([row, *others])
+    del row["factors_json"]
+    study.bundle.write_context([row, *others])
+    [found, *_] = study.bundle.read_context()
+    assert "limit" not in found and found["note"] == "n"
+
+
 def test_studies_need_no_pyarrow(tmp_path: Path) -> None:
     shutil.copytree(OLD_BUNDLES / "before-newer-columns", tmp_path / "old.hb")
     program = """
@@ -489,7 +515,7 @@ def test_a_signal_does_not_stop_a_program_that_waits(tmp_path: Path) -> None:
     study = crossed(tmp_path / "s.hb")
     seen: list[int] = []
     with interrupted_while_waiting(study, lambda number, _: seen.append(number), times=2):
-        study.bundle.write_model("m", {"a": 1})
+        study.bundle.write_model("m", {"a": 1}, sources=["b0/A/X"])
     assert seen == [signal.SIGINT] * 2
     assert study.bundle.read_model("m") == {"a": 1}
 
@@ -500,9 +526,9 @@ def test_ctrl_c_stops_a_program_that_waits(tmp_path: Path) -> None:
         interrupted_while_waiting(study, signal.default_int_handler, times=1),
         pytest.raises(KeyboardInterrupt),
     ):
-        study.bundle.write_model("m", {"a": 1})
+        study.bundle.write_model("m", {"a": 1}, sources=["b0/A/X"])
     assert not (study.bundle.model_dir / "m.json").exists()
-    study.bundle.write_model("m", {"a": 2})
+    study.bundle.write_model("m", {"a": 2}, sources=["b0/A/X"])
     assert study.bundle.read_model("m") == {"a": 2}
 
 

@@ -365,37 +365,38 @@ fn a_check_that_is_stopped_halfway_leaves_no_trace() {
 }
 
 #[test]
-fn a_test_that_is_stopped_after_it_began_counts_but_keeps_the_earlier_report() {
+fn a_test_that_is_stopped_changes_nothing() {
     let folder = tempdir().unwrap();
     let root = folder.path().join("s.hb");
     let study = study(&root, STUDY, &easy(200));
     study.fit(&TREE).unwrap();
     study.test(&TestOptions::default()).unwrap();
-    let openings = |study: &Study| study.bundle().manifest().unwrap().test_set_openings.len();
-    let report = |study: &Study| study.bundle().read_report("evaluation.json").unwrap();
+    let state = |study: &Study| {
+        let openings = study.bundle().manifest().unwrap().test_set_openings.len();
+        let report = study.bundle().read_report("evaluation.json").unwrap();
+        (openings, report)
+    };
 
-    // The signal can come too late, so one try may not be enough.
-    let stopped = (0..50).any(|_| {
-        let (opened, before) = (openings(&study), report(&study));
+    let mut stopped = 0;
+    for wait in 0..40 {
+        let before = state(&study);
         let next = Study::open(&root);
-        let (watched, signal) = (next.clone(), next.stop_signal());
+        let signal = next.stop_signal();
         let watcher = thread::spawn(move || {
-            while openings(&watched) == opened {}
+            thread::sleep(Duration::from_micros(500 * wait));
             signal.stop();
         });
-        let result = next.test(&TestOptions::default());
-        watcher.join().unwrap();
-        assert_eq!(openings(&study), opened + 1);
-        match result {
+        match next.test(&TestOptions::default()) {
             Err(Error::Stopped) => {
-                assert_eq!(report(&study), before);
-                true
+                assert_eq!(state(&study), before);
+                stopped += 1;
             }
             Err(other) => panic!("{other}"),
-            Ok(_) => false,
+            Ok(_) => assert_eq!(state(&study).0, before.0 + 1),
         }
-    });
-    assert!(stopped);
+        watcher.join().unwrap();
+    }
+    assert!(stopped > 0);
 }
 
 #[test]
@@ -637,9 +638,8 @@ fn a_model_that_was_made_from_a_withdrawn_trial_is_never_used() {
         .clone();
     study.withdraw(&parents[0], "asked").unwrap();
     // Someone puts the model back and says again what it was made from.
-    bundle.write_model("white_tree", &model).ok();
     let parents: BTreeSet<String> = parents.into_iter().collect();
-    bundle.register("model/white_tree", "model", &parents).ok();
+    bundle.write_model("white_tree", &model, &parents).unwrap();
     let error = study.test(&TestOptions::default()).unwrap_err().to_string();
     assert!(error.contains("was withdrawn; run fit again"), "{error}");
     assert_eq!(bundle.manifest().unwrap().test_set_openings, []);
@@ -655,12 +655,20 @@ fn a_model_without_an_origin_is_not_tested() {
     nodes.remove("model/white_tree").unwrap();
     // Halbrand refuses to do this, but someone can edit the files.
     replace(bundle.root(), "withdrawal_ledger.json", &ledger.to_string());
-    let error = study.test(&TestOptions::default()).unwrap_err();
-    assert!(
-        matches!(&error, Error::UnknownOrigin(name) if name == "white_tree"),
-        "{error}"
-    );
-    assert_eq!(bundle.manifest().unwrap().test_set_openings, []);
+    let refused = || {
+        let error = study.test(&TestOptions::default()).unwrap_err();
+        assert!(
+            matches!(&error, Error::UnknownOrigin(name) if name == "white_tree"),
+            "{error}"
+        );
+        assert_eq!(bundle.manifest().unwrap().test_set_openings, []);
+    };
+    refused();
+    let model = bundle.read_model("white_tree").unwrap();
+    bundle
+        .write_model("white_tree", &model, &BTreeSet::new())
+        .unwrap();
+    refused();
 }
 
 #[test]

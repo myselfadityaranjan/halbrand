@@ -94,6 +94,13 @@ pub enum Error {
     )]
     UnknownOrigin(String),
 
+    /// Trials of the first test have no row any more, so nothing says which block is incomplete.
+    #[error(
+        "assignments.parquet has no row any more for {0} of the first test; put the rows back, \
+         and use excluded_reason in splits.parquet to leave a trial out"
+    )]
+    TestTrialsGone(String),
+
     /// A report that this version cannot read.
     #[error("{0}")]
     Outdated(String),
@@ -123,13 +130,13 @@ impl From<BundleError> for Error {
                 Some(step) => Self::StepFirst { file, step },
                 None => Self::Study(BundleError::NotWritten(file)),
             },
-            BundleError::Rule(AnorError::WithdrawnRecord { record_id, reason }) => {
+            BundleError::Rule(AnorError::WithdrawnRecord { record_id }) => {
                 match writer_of(&record_id) {
                     Some(step) => Self::Revoked {
                         file: record_id,
                         step,
                     },
-                    None => Self::Study(AnorError::WithdrawnRecord { record_id, reason }.into()),
+                    None => Self::Study(AnorError::WithdrawnRecord { record_id }.into()),
                 }
             }
             other => Self::Study(other),

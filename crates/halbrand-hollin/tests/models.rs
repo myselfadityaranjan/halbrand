@@ -417,7 +417,7 @@ fn malformed_model_files_are_refused() {
             Logistic,
             "/estimator/name".to_string(),
             json!("os.system"),
-            "unknown variant",
+            "name: this is not what Halbrand stores there",
         ),
         (
             Logistic,
@@ -472,7 +472,7 @@ fn malformed_model_files_are_refused() {
             SingleFeature,
             format!("{state}/feature"),
             json!("f9"),
-            "no feature 'f9'",
+            "feature is not one of the names of the preprocessor",
         ),
         (
             SingleFeature,

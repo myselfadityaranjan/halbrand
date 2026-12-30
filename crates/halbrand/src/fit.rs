@@ -11,6 +11,7 @@ use rayon::prelude::*;
 
 use crate::error::Result;
 use crate::features::{self, as_views, Measures};
+use crate::plan;
 use crate::study::{as_json, ids, Study};
 use crate::tables::{self, Trial};
 
@@ -40,7 +41,7 @@ impl Study {
     /// Trains, calibrates and selects models without looking at any test trial.
     pub fn fit(&self, options: &FitOptions) -> Result<FitReport> {
         let mut contents = self.bundle.load()?;
-        let plan = self.plan_first(&mut contents)?;
+        let plan = plan::before_a_step(&mut contents)?;
         let study = &contents.study;
         let (view, cutoff_ms) = study.primary_target().map_err(BundleError::from)?;
         let cutoff = Cutoff {
@@ -58,7 +59,7 @@ impl Study {
             estimator: options.estimator,
             challenger: options.challenger,
             settings: settings(study).model,
-            design: Design::from(plan),
+            design: Design::from(plan.report.clone()),
             allow_negative_control: options.allow_negative_control,
             trials: self.with_features(&contents, &usable, &cutoff, true)?,
             cutoff,
@@ -70,6 +71,7 @@ impl Study {
 
         let used = ids(usable.iter().map(|t| t.id()));
         self.bundle.store(&mut contents, |update| {
+            plan::store(update, &plan)?;
             for (name, model) in &models {
                 let sha256 = update.model(name.as_str(), &model.to_json(), &made_from)?;
                 if let Some(fitted) = report.models.get_mut(name) {

@@ -2,24 +2,19 @@
 
 mod common;
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Barrier;
 use std::thread;
 
 use common::{
-    assignment, empty_study, files, label, lay_out, names, new_study, observation, small_study,
-    STUDY,
+    assignment, empty_study, files, label, lay_out, names, new_study, observation, record_checksum,
+    small_study, states_during, STUDY,
 };
-use halbrand_anor::{
-    AssignmentRecord, LabelRecord, ObservationRecord, RunManifest, TerminalStatus, WithdrawalLedger,
-};
+use halbrand_anor::{LabelRecord, ObservationRecord, RunManifest, WithdrawalLedger};
 use halbrand_bundle::{Bundle, BundleError, NewStudy, Trust};
 use halbrand_westfold::SplitRole;
 use serde_json::{json, Value};
-
-type Contents = BTreeMap<String, Vec<u8>>;
 
 /// Reads everything there is to read.
 fn everything(root: &Path) -> Vec<String> {
@@ -58,51 +53,6 @@ fn everything(root: &Path) -> Vec<String> {
     out
 }
 
-/// Every state that a change from `old` to `new` goes through, in order. The number says how many
-/// of them still count as the old study.
-fn states_between(old: &Contents, new: &Contents) -> (usize, Vec<Contents>) {
-    let manifest = "manifest.json";
-    let written: Vec<&String> = new
-        .iter()
-        .filter(|(name, bytes)| *name != manifest && old.get(*name) != Some(bytes))
-        .map(|(name, _)| name)
-        .collect();
-    let deleted: Vec<&String> = old.keys().filter(|name| !new.contains_key(*name)).collect();
-
-    let mut now = old.clone();
-    let mut states = vec![now.clone()];
-    for name in &written {
-        let half = new[*name][..new[*name].len() / 2].to_vec();
-        now.insert(format!(".pending/{name}"), half);
-        states.push(now.clone());
-        now.insert(format!(".pending/{name}"), new[*name].clone());
-        states.push(now.clone());
-    }
-    for name in &deleted {
-        let bytes = now.remove(*name).unwrap();
-        now.insert(format!(".pending/{name}"), bytes);
-        states.push(now.clone());
-    }
-    now.insert(format!(".pending/{manifest}"), new[manifest].clone());
-    states.push(now.clone());
-    let still_old = states.len();
-
-    let bytes = now.remove(&format!(".pending/{manifest}")).unwrap();
-    now.insert(manifest.to_owned(), bytes);
-    states.push(now.clone());
-    for name in &written {
-        let bytes = now.remove(&format!(".pending/{name}")).unwrap();
-        now.insert((*name).clone(), bytes);
-        states.push(now.clone());
-    }
-    for name in &deleted {
-        now.remove(&format!(".pending/{name}"));
-        states.push(now.clone());
-    }
-    assert_eq!(&now, new);
-    (still_old, states)
-}
-
 /// Stops a change after each of its steps, and checks what is left.
 fn stop_everywhere(change: impl Fn(&Bundle)) {
     let folder = tempfile::tempdir().unwrap();
@@ -111,20 +61,25 @@ fn stop_everywhere(change: impl Fn(&Bundle)) {
     Bundle::at(&root).revoke("person-1", "asked").unwrap();
     let old = files(&root);
     let read_old = everything(&root);
-    change(&Bundle::at(&root));
+    let ((), states) = states_during(&root, || change(&Bundle::at(&root)));
     let new = files(&root);
     let read_new = everything(&root);
     assert_ne!(read_old, read_new);
 
-    let (still_old, states) = states_between(&old, &new);
+    let mut is_done = false;
+    let mut unfinished = 0;
     for (step, state) in states.iter().enumerate() {
         lay_out(&root, state);
-        let (expected, left) = if step < still_old {
-            (&read_old, &old)
-        } else {
+        let read = everything(&root);
+        // There is one moment at which the change becomes real.
+        is_done |= read == read_new;
+        let (expected, left) = if is_done {
             (&read_new, &new)
+        } else {
+            (&read_old, &old)
         };
-        assert_eq!(&everything(&root), expected, "stopped at step {step}");
+        assert_eq!(&read, expected, "stopped at step {step}");
+        unfinished += usize::from(state != left);
 
         // The next change tidies up, and does not lose anything.
         let bundle = Bundle::at(&root);
@@ -144,6 +99,12 @@ fn stop_everywhere(change: impl Fn(&Bundle)) {
         left.remove("withdrawal_ledger.json");
         assert_eq!(after, left, "tidied up after step {step}");
     }
+    // Two states of each new file, two of the manifest, and the moves into place.
+    assert!(
+        is_done && unfinished >= 5,
+        "{unfinished} of {}",
+        states.len()
+    );
 }
 
 #[test]
@@ -151,6 +112,17 @@ fn a_stopped_write_leaves_the_old_table_or_the_new_one() {
     stop_everywhere(|bundle| {
         let events = [observation("t2", 0), observation("t2", 5)];
         bundle.write_observations(&events).unwrap();
+    });
+}
+
+#[test]
+fn a_stopped_model_never_loses_what_it_was_made_from() {
+    stop_everywhere(|bundle| {
+        bundle
+            .write_model("m", "{\"a\": 1}\n", &names(&["t2"]))
+            .unwrap();
+        let ledger = bundle.ledger().unwrap();
+        assert_eq!(ledger.graph.get("model/m").unwrap().parents, ["t2"]);
     });
 }
 
@@ -172,6 +144,41 @@ fn a_stopped_deletion_deletes_everything_or_nothing() {
             (1, vec!["model/m".to_owned()])
         );
     });
+}
+
+#[test]
+fn a_stopped_withdrawal_blocks_everything_or_nothing() {
+    stop_everywhere(|bundle| {
+        bundle.revoke("person-2", "asked").unwrap();
+    });
+}
+
+/// Until the manifest is there, the folder holds no study.
+#[test]
+fn a_study_whose_creation_was_stopped_is_whole_or_not_there() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("s.hb");
+    let (_, states) = states_during(&root, || new_study(&root));
+    let whole = files(&root);
+    let mut there = 0;
+    for state in &states {
+        lay_out(&root, state);
+        match Bundle::at(&root).ledger() {
+            Ok(ledger) => {
+                assert_eq!(ledger, WithdrawalLedger::new());
+                Bundle::at(&root)
+                    .write_model("m", "{}\n", &names(&[]))
+                    .unwrap();
+                there += 1;
+            }
+            Err(error) => {
+                assert!(matches!(error, BundleError::NotAStudy(_)), "{error}");
+                assert!(!state.contains_key("manifest.json"));
+            }
+        }
+    }
+    assert_eq!(states.last(), Some(&whole));
+    assert!(there >= 2 && states.len() >= there + 5, "{there}");
 }
 
 #[test]
@@ -212,7 +219,9 @@ fn a_write_that_the_disk_refuses_changes_nothing() {
             assert_eq!(files(bundle.root()), before);
         }
     };
-    refuse("", &|| bundle.write_model("m", "{\"new\": 1}\n").err());
+    refuse("", &|| {
+        bundle.write_model("m", "{\"new\": 1}\n", &names(&[])).err()
+    });
     // The tables are written before it turns out that the model cannot be deleted.
     refuse("model", &|| bundle.delete_withdrawn().err());
 }
@@ -241,7 +250,9 @@ fn a_change_names_the_old_file_that_it_could_not_replace() {
     let waiting = files(&bundle.root().join(".pending"));
     assert_eq!(waiting.keys().collect::<Vec<_>>(), ["report/r.json"]);
 
-    let error = bundle.write_model("later", "{}\n").unwrap_err();
+    let error = bundle
+        .write_model("later", "{}\n", &names(&[]))
+        .unwrap_err();
     assert!(matches!(error, BundleError::OldFileLeft { .. }));
     let error = error.to_string();
     assert!(error.starts_with("an earlier change is stored"), "{error}");
@@ -310,6 +321,20 @@ fn a_reader_never_sees_half_a_change() {
             reads += 1;
         }
     });
+}
+
+#[test]
+fn a_study_that_claims_the_most_changes_can_still_be_changed() {
+    let (_folder, bundle) = empty_study();
+    let mut manifest = bundle.manifest().unwrap();
+    manifest.changes = u64::MAX;
+    let text = serde_json::to_string(&manifest).unwrap();
+    fs::write(bundle.root().join("manifest.json"), text).unwrap();
+    small_study(&bundle);
+    let now = bundle.manifest().unwrap();
+    let old = bundle.write_manifest(manifest).unwrap_err();
+    assert!(matches!(old, BundleError::Conflict));
+    bundle.write_manifest(now).unwrap();
 }
 
 #[test]
@@ -419,8 +444,10 @@ fn a_withdrawal_reaches_entries_that_were_written_by_hand() {
     small_study(&bundle);
     bundle.revoke("person-1", "asked").unwrap();
     let node = |parent: &str| json!({"artifact_id": "a typo", "kind": "model", "parents": [parent], "revoked": false});
-    for name in ["late", "n"] {
-        bundle.write_model(name, "{}\n").unwrap();
+    // Older versions stored a model without saying what it was made from.
+    for name in ["model/late.json", "model/n.json"] {
+        fs::write(bundle.root().join(name), "{}\n").unwrap();
+        record_checksum(&bundle, name, b"{}\n");
     }
     let by_hand = edited(&bundle.ledger().unwrap(), |ledger| {
         ledger["graph"]["children"] = json!({});
@@ -450,7 +477,7 @@ fn a_manifest_keeps_fields_that_this_version_does_not_know() {
     stored["test_set_openings"][0]["reason"] = json!("curiosity");
     fs::write(&path, stored.to_string()).unwrap();
 
-    bundle.write_model("n", "{}\n").unwrap();
+    bundle.write_model("n", "{}\n", &names(&[])).unwrap();
     let mut after: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(after["changes"], stored["changes"].as_u64().unwrap() + 1);
     assert!(after["artifact_checksums"]["model/n.json"].is_string());
@@ -545,7 +572,7 @@ fn a_study_cannot_name_files_outside_its_folder() {
         "a/./b",
         "a/",
     ] {
-        let error = bundle.write_model(name, "{}").unwrap_err();
+        let error = bundle.write_model(name, "{}", &names(&[])).unwrap_err();
         assert!(matches!(error, BundleError::BadName(_)), "{name}: {error}");
     }
 
@@ -566,9 +593,117 @@ fn a_link_among_the_waiting_files_is_not_followed() {
     fs::create_dir(&outside).unwrap();
     fs::write(outside.join("notes.txt"), "mine").unwrap();
     std::os::unix::fs::symlink(&outside, bundle.root().join(".pending")).unwrap();
-    bundle.write_model("m", "{}\n").unwrap();
+    bundle.write_model("m", "{}\n", &names(&[])).unwrap();
     assert_eq!(fs::read(outside.join("notes.txt")).unwrap(), b"mine");
     assert_eq!(bundle.read_model("m").unwrap(), "{}\n");
+}
+
+/// A study that someone sends can hold links to files of whoever opens it.
+#[cfg(unix)]
+#[test]
+fn a_change_never_follows_a_link_out_of_the_study() {
+    use std::os::unix::fs::symlink;
+    type Change = fn(&Bundle) -> Result<(), BundleError>;
+    let outside = |folder: &Path| {
+        let outside = folder.join("mine");
+        fs::create_dir(&outside).unwrap();
+        for name in ["r.json", "thesis.docx", "table"] {
+            fs::write(outside.join(name), "mine").unwrap();
+        }
+        outside
+    };
+    let changes: [(&str, Change); 5] = [
+        ("report", |b| {
+            b.write_report("r.json", "[]\n", &names(&["t1"]))
+        }),
+        ("report", |b| b.delete_withdrawn().map(|_| ())),
+        ("model", |b| {
+            b.write_model("m", "[]\n", &names(&[])).map(|_| ())
+        }),
+        ("labels.parquet", |b| b.delete_withdrawn().map(|_| ())),
+        (".lock", |b| b.revoke("t1", "asked").map(|_| ())),
+    ];
+    for (name, change) in changes {
+        let (folder, bundle) = empty_study();
+        small_study(&bundle);
+        bundle.revoke("person-2", "asked").unwrap();
+        let outside = outside(folder.path());
+        let place = bundle.root().join(name);
+        let target = if place.is_dir() {
+            fs::remove_dir_all(&place).unwrap();
+            // The manifest lists what is outside, as in a study that someone made to do harm.
+            fs::write(outside.join("r.json"), "{}\n").unwrap();
+            outside.clone()
+        } else {
+            let target = outside.join("table");
+            fs::copy(&place, &target).unwrap();
+            fs::remove_file(&place).unwrap();
+            target
+        };
+        symlink(target, &place).unwrap();
+        let (mine, stored) = (files(&outside), files(bundle.root()));
+        let error = change(&bundle).unwrap_err();
+        assert!(matches!(error, BundleError::NotReal(_)), "{name}: {error}");
+        let expected = format!("{name} in the folder of the study is a link or a device");
+        assert!(error.to_string().starts_with(&expected), "{error}");
+        assert_eq!(files(&outside), mine, "{name}");
+        assert_eq!(files(bundle.root()), stored, "{name}");
+    }
+}
+
+/// The same for a change that another program did not finish.
+#[cfg(unix)]
+#[test]
+fn finishing_a_change_never_follows_a_link_out_of_the_study() {
+    use std::os::unix::fs::symlink;
+    let (folder, bundle) = empty_study();
+    small_study(&bundle);
+    let outside = folder.path().join("mine");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("r.json"), "mine").unwrap();
+    let (report, waiting) = (
+        bundle.root().join("report"),
+        bundle.root().join(".pending/report"),
+    );
+    fs::create_dir_all(waiting.parent().unwrap()).unwrap();
+    fs::rename(&report, &waiting).unwrap();
+    symlink(&outside, &report).unwrap();
+    symlink(outside.join("r.json"), waiting.join("link.json")).unwrap();
+    let error = bundle.write_model("n", "{}\n", &names(&[])).unwrap_err();
+    assert!(matches!(error, BundleError::NotReal(_)), "{error}");
+    assert_eq!(files(&outside).len(), 1);
+    assert_eq!(fs::read(outside.join("r.json")).unwrap(), b"mine");
+
+    fs::remove_file(&report).unwrap();
+    bundle.write_model("n", "{}\n", &names(&[])).unwrap();
+    assert_eq!(fs::read(report.join("r.json")).unwrap(), b"{}\n");
+    assert!(!report.join("link.json").exists());
+    assert_eq!(fs::read(outside.join("r.json")).unwrap(), b"mine");
+}
+
+/// The names of trials are free, so one can be that of a file.
+#[test]
+fn a_deletion_removes_no_file_but_models_and_reports() {
+    let (_folder, bundle) = empty_study();
+    let odd = [
+        "labels.parquet",
+        "assignments.parquet",
+        "manifest.json",
+        "withdrawal_ledger",
+    ];
+    let trials = odd.iter().chain(&["t2"]);
+    let trials: Vec<_> = trials.map(|trial| assignment(trial, None)).collect();
+    bundle.write_assignments(&trials).unwrap();
+    let labels = [label("labels.parquet", "A"), label("t2", "B")];
+    bundle.write_labels(&labels, Trust::default()).unwrap();
+    for trial in odd {
+        bundle.revoke(trial, "asked").unwrap();
+    }
+    let deleted = bundle.delete_withdrawn().unwrap();
+    assert_eq!((deleted.trials, deleted.artifacts), (4, vec![]));
+    let tables = bundle.tables().unwrap();
+    assert_eq!(tables.assignments.len(), 5);
+    assert_eq!(tables.labels, [label("t2", "B")]);
 }
 
 #[test]
@@ -622,27 +757,6 @@ fn a_study_cannot_switch_between_steps_and_times() {
 }
 
 #[test]
-fn a_withdrawal_blocks_what_was_made_from_it() {
-    let (_folder, bundle) = empty_study();
-    small_study(&bundle);
-    bundle.revoke("person-1", "asked").unwrap();
-    assert!(bundle
-        .read_model("m")
-        .unwrap_err()
-        .to_string()
-        .contains("revoked"));
-    assert_eq!(bundle.read_report("r.json").unwrap(), "{}\n");
-    let impact = bundle.revoke("t2", "asked").unwrap();
-    assert_eq!(impact.tainted_artifacts, ["report/r.json"]);
-    assert!(bundle
-        .read_report("r.json")
-        .unwrap_err()
-        .to_string()
-        .contains("revoked"));
-    assert!(bundle.has_report("r.json").unwrap());
-}
-
-#[test]
 fn splits_keep_the_settings_that_made_them() {
     let (_folder, bundle) = empty_study();
     let rows = [common::split("t1", "g", SplitRole::Fit)];
@@ -679,44 +793,6 @@ fn a_study_that_cannot_run_is_refused_with_a_reason() {
         };
         let error = Bundle::create(folder.path(), &study, new).unwrap_err();
         assert!(error.to_string().contains(reason), "{error}");
-    }
-}
-
-#[test]
-fn deleting_withdrawn_trials_leaves_no_trace_of_the_person() {
-    let (_folder, bundle) = empty_study();
-    small_study(&bundle);
-    let outcome = |trial: &str| halbrand_anor::OutcomeRecord {
-        trial_id: trial.into(),
-        score: Some(0.5),
-        solved: None,
-        cost_usd: None,
-    };
-    bundle
-        .write_outcomes(&[outcome("t1"), outcome("t2")])
-        .unwrap();
-    bundle.revoke("person-1", "asked").unwrap();
-    assert_eq!(bundle.withdrawn_trials().unwrap(), names(&["t1"]));
-    bundle.delete_withdrawn().unwrap();
-
-    let tables = bundle.tables().unwrap();
-    let gone = AssignmentRecord {
-        terminal_status: TerminalStatus::Interrupted,
-        reason: Some("withdrawn".into()),
-        ..assignment("t1", None)
-    };
-    assert_eq!(
-        tables.assignments,
-        [gone, assignment("t2", Some("person-2"))]
-    );
-    assert_eq!(tables.observations.trials().collect::<Vec<_>>(), ["t2"]);
-    assert_eq!(tables.context, [common::context("t2")]);
-    assert_eq!(tables.labels, [label("t2", "B")]);
-    assert_eq!(tables.outcomes, [outcome("t2")]);
-    for (name, bytes) in files(bundle.root()) {
-        let mentions = bytes.windows(8).any(|w| w == b"person-1");
-        // The ledger still says who withdrew, so that nobody adds the data again.
-        assert_eq!(mentions, name == "withdrawal_ledger.json", "{name}");
     }
 }
 

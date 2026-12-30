@@ -54,7 +54,7 @@ fn everything_that_is_stored_together_counts_as_one_change() {
         update.splits(rows.clone(), Some(json!({"seed": 7})))?;
         let sha256 = update.model("new", &json!({"b": 1, "a": 2.0}), &names(&["t1"]))?;
         update.report("new.json", &json!({}), &names(&["t2", "model/new"]))?;
-        Ok(sha256)
+        Ok::<_, BundleError>(sha256)
     });
 
     let manifest = bundle.manifest().unwrap();
@@ -85,6 +85,37 @@ fn a_step_that_fails_while_it_stores_leaves_the_study_as_it_was() {
         update.report("../new.json", &json!({}), &names(&["t1"]))
     });
     assert!(matches!(failed, Err(BundleError::BadName(_))));
+    assert_eq!(files(bundle.root()), before);
+}
+
+/// A step can fail for reasons that the bundle knows nothing about.
+#[test]
+fn a_step_that_fails_with_its_own_error_stores_nothing_either() {
+    #[derive(Debug, PartialEq)]
+    enum Failed {
+        Itself,
+        Stored,
+    }
+    impl From<BundleError> for Failed {
+        fn from(_: BundleError) -> Self {
+            Self::Stored
+        }
+    }
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    let mut contents = bundle.load().unwrap();
+    let before = files(bundle.root());
+    let mut fail = |in_storage: bool| {
+        bundle.store(&mut contents, |update| {
+            update.open_test(&names(&["m"]), names(&["t2"]))?;
+            if in_storage {
+                update.report("../new.json", &json!({}), &names(&[]))?;
+            }
+            Err::<(), _>(Failed::Itself)
+        })
+    };
+    assert_eq!(fail(false), Err(Failed::Itself));
+    assert_eq!(fail(true), Err(Failed::Stored));
     assert_eq!(files(bundle.root()), before);
 }
 

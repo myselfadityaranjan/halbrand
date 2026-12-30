@@ -158,13 +158,19 @@ impl PyBundle {
         self.run(py, Bundle::withdrawn_trials)
     }
 
-    fn delete_withdrawn(&self, py: Python<'_>) -> PyResult<(usize, Vec<String>)> {
+    fn delete_withdrawn(&self, py: Python<'_>) -> PyResult<(usize, Vec<String>, Vec<String>)> {
         let deleted = self.run(py, Bundle::delete_withdrawn)?;
-        Ok((deleted.trials, deleted.artifacts))
+        Ok((deleted.trials, deleted.artifacts, deleted.kept))
     }
 
-    fn write_model(&self, py: Python<'_>, name: &str, model_json: &str) -> PyResult<String> {
-        self.run(py, |bundle| bundle.write_model(name, model_json))
+    fn write_model(
+        &self,
+        py: Python<'_>,
+        name: &str,
+        model_json: &str,
+        sources: BTreeSet<String>,
+    ) -> PyResult<String> {
+        self.run(py, |bundle| bundle.write_model(name, model_json, &sources))
     }
 
     fn read_model(&self, py: Python<'_>, name: &str) -> PyResult<String> {
@@ -195,9 +201,14 @@ impl PyBundle {
         &self,
         py: Python<'_>,
         model_names: BTreeSet<String>,
-    ) -> PyResult<(usize, usize)> {
+    ) -> PyResult<(usize, usize, Vec<String>, Vec<String>)> {
         let found = self.run(py, |bundle| bundle.record_test_opening(&model_names))?;
-        Ok((found.times_opened, found.other_models_tested_before))
+        Ok((
+            found.times_opened,
+            found.other_models_tested_before,
+            found.left_out,
+            found.added,
+        ))
     }
 
     #[pyo3(signature = (among))]

@@ -1,10 +1,10 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use halbrand_anor::{AnorError, BUNDLE_FORMAT};
+use halbrand_anor::{printable, AnorError, BUNDLE_FORMAT};
 use thiserror::Error;
 
-pub type Result<T> = std::result::Result<T, BundleError>;
+pub type Result<T, E = BundleError> = std::result::Result<T, E>;
 
 /// Why a bundle could not be created, read or changed. Private content of records is never repeated.
 #[derive(Debug, Error)]
@@ -29,26 +29,38 @@ pub enum BundleError {
     )]
     OtherFormat { root: PathBuf, found: u32 },
 
-    #[error("{0} is not recorded in manifest.json; write it with Halbrand")]
+    #[error("{} is not recorded in manifest.json; write it with Halbrand", printable(.0))]
     NotRecorded(String),
 
-    #[error("{0} is recorded in manifest.json but the file is missing")]
+    #[error("{} is recorded in manifest.json but the file is missing", printable(.0))]
     Missing(String),
 
     #[error(
-        "{0} does not match its checksum in manifest.json: it was changed or damaged after \
-         Halbrand wrote it"
+        "{} does not match its checksum in manifest.json: it was changed or damaged after \
+         Halbrand wrote it",
+        printable(.0)
     )]
     Changed(String),
 
-    #[error("{0} has not been written yet")]
+    #[error("{} has not been written yet", printable(.0))]
     NotWritten(String),
 
-    #[error("{file} cannot be read: {problem}")]
+    #[error("{} cannot be read: {problem}", printable(.file))]
     Unreadable { file: String, problem: String },
 
-    #[error("'{0}' cannot be the name of a file in a study")]
+    #[error("'{}' cannot be the name of a file in a study", printable(.0))]
     BadName(String),
+
+    /// Changing it would change something outside the study, or leave a copy there.
+    #[error(
+        "{} in the folder of the study is a link or a device, so nothing was changed; put the \
+         real file or folder in its place",
+        printable(.0)
+    )]
+    NotReal(String),
+
+    #[error("{file} cannot be stored: {problem}")]
+    TooLarge { file: String, problem: String },
 
     #[error("manifest.json has changed since you read it; read it again and repeat your change")]
     Conflict,
@@ -103,6 +115,15 @@ pub enum BundleError {
         problem: AnorError,
     },
 
+    /// A stored row that nobody can use. The value is not repeated, because it can be private.
+    #[error("{file}, row {row}: {problem}")]
+    Row {
+        file: &'static str,
+        /// Which one it is, counted from 1.
+        row: usize,
+        problem: AnorError,
+    },
+
     #[error("{file}: {problem}")]
     Records { file: &'static str, problem: String },
 
@@ -134,9 +155,12 @@ fn counted(trials: usize) -> String {
 
 impl BundleError {
     pub(crate) fn old_file_left(change: &'static str) -> impl FnOnce(Self) -> Self {
-        move |error| Self::OldFileLeft {
-            change,
-            error: Box::new(error),
+        move |error| match error {
+            Self::Io { .. } => Self::OldFileLeft {
+                change,
+                error: Box::new(error),
+            },
+            other => other,
         }
     }
 

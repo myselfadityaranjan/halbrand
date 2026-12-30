@@ -29,8 +29,9 @@ pub use estimator::{EstimatorName, ModelInput};
 pub use gate::{Calibration, GateRules, GateStatus, LimitCheck, Named, ScoreLimits, Scored};
 pub use model::{Decision, FitTrials, GateReport, Model, Reason, RuleReport, MODEL_FORMAT};
 pub use scorecard::{
-    AgentScore, JointSuccess, KnownScore, Outcome, OutsiderScore, PairedSensitivity, Reliability,
-    ReliabilityBin, ScoreCalibration, Scorecard, ScoredTrial, Uncertainty, WithdrawnTrial,
+    AgentScore, JointSuccess, KnownScore, LeftOutTrial, Outcome, OutsiderScore, PairedSensitivity,
+    Reliability, ReliabilityBin, ScoreCalibration, Scorecard, ScoredTrial, Uncertainty,
+    WithdrawnTrial,
 };
 pub use slices::{KnownCounts, OutsiderCounts, Slice, Slices, WideField};
 pub use stale::{Stale, StoredEvaluation};

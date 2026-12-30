@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use halbrand_anor::ClaimLevel;
 use halbrand_westfold::{
-    check_fit, CoverageStatus, PlanReport, SplitRole, Step, Warning, WarningCode,
+    check_fit, some_of, CoverageStatus, PlanReport, SplitRole, Step, Warning, WarningCode,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -14,7 +14,7 @@ use crate::error::{HollinError, HollinResult};
 use crate::estimator::EstimatorName;
 use crate::gate::{GateRules, GateStatus};
 use crate::model::{FitTrials, GateReport, Model};
-use crate::scorecard::{Scorecard, ScoredTrial, WithdrawnTrial};
+use crate::scorecard::{LeftOutTrial, Scorecard, ScoredTrial, WithdrawnTrial};
 use crate::slices::{Conditions, Slices};
 use crate::text::{counted, percent};
 use crate::trial::{count_by_agent, records_digest, OutsiderAgent, Trial, TrialRecord};
@@ -458,11 +458,21 @@ fn over_limit(
     ))
 }
 
-/// How often the test set was opened, this time included.
+/// How the test set was used before, and whether it is still the same.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TestSet {
+    /// How often it was opened, this time included.
     pub times_opened: usize,
     pub other_models_tested_before: usize,
+    /// How many trials the user keeps out of the test, whether since the first one or before.
+    #[serde(default)]
+    pub excluded: usize,
+    /// Trials of the first test that this one leaves out. Their blocks cannot pass.
+    #[serde(default)]
+    pub left_out: Vec<LeftOutTrial>,
+    /// Trials that joined after the first test, by ID.
+    #[serde(default)]
+    pub added: Vec<String>,
 }
 
 /// A model file as it is on disk now.
@@ -518,11 +528,7 @@ impl SealedTest {
         }
         let changed = changes(&json!(fit.settings), &json!(request.settings.model));
         if let Some((name, change)) = changed.into_iter().next() {
-            return Err(HollinError::SettingChanged {
-                name,
-                from: change.a.to_string(),
-                to: change.b.to_string(),
-            });
+            return Err(HollinError::SettingChanged { name, change });
         }
         for (name, stored) in &request.models {
             let recorded = fit.models.get(name).and_then(|m| m.sha256.as_ref());
@@ -580,7 +586,7 @@ impl SealedTest {
         let conditions = Conditions::collect(&used, &test);
 
         let mut warnings = conditions.warnings();
-        warnings.extend(test_set.warning());
+        warnings.extend(test_set.warnings());
         let problems = [&fit.design_problems, &request.design.problems];
         warnings.extend(that_limit(Step::Evaluation, problems));
         if fit.training_records_sha256.is_none() {
@@ -588,8 +594,13 @@ impl SealedTest {
         }
         let mut results = BTreeMap::new();
         for (&name, (model, sha256)) in models {
-            let result =
-                ModelResult::score(model, sha256, &known, &outsiders, request, &conditions)?;
+            let result = ModelResult::score(
+                (model, sha256),
+                [&known, &outsiders],
+                request,
+                &test_set,
+                &conditions,
+            )?;
             if result.gate.status == GateStatus::NotUsed {
                 warnings.push(format!(
                     "{name} was trained by an earlier version of Halbrand, which never checked \
@@ -631,15 +642,36 @@ const TRAINED_BY_AN_EARLIER_VERSION: &str =
      were trained on; train again to be sure that nothing changed since";
 
 impl TestSet {
-    fn warning(&self) -> Option<String> {
+    fn warnings(&self) -> impl Iterator<Item = String> {
         let others = self.other_models_tested_before;
-        (others > 0).then(|| {
+        let used = (others > 0).then(|| {
             format!(
                 "the test set was already used to score {others} other model{}, so it is no \
                  longer unseen; confirm on new trials",
                 if others == 1 { "" } else { "s" }
             )
-        })
+        });
+        let left_out = (!self.left_out.is_empty()).then(|| {
+            let trials = self.left_out.iter().map(|trial| &*trial.trial_id);
+            format!(
+                "{} of the first test {} left out of this one, so the result can look better \
+                 than it is; confirm on new trials",
+                some_of(trials, "trial"),
+                if self.left_out.len() == 1 {
+                    "is"
+                } else {
+                    "are"
+                }
+            )
+        });
+        let added = (!self.added.is_empty()).then(|| {
+            format!(
+                "{} joined after the first test, so this is not the test that was planned; \
+                 confirm on new trials",
+                some_of(self.added.iter().map(String::as_str), "trial"),
+            )
+        });
+        [used, left_out, added].into_iter().flatten()
     }
 }
 
@@ -690,11 +722,10 @@ pub struct Prediction {
 
 impl ModelResult {
     fn score(
-        model: &Model,
-        sha256: &str,
-        known: &[&Trial],
-        outsiders: &[&Trial],
+        (model, sha256): (&Model, &str),
+        [known, outsiders]: [&[&Trial]; 2],
         request: &TestRequest,
+        test_set: &TestSet,
         conditions: &Conditions,
     ) -> HollinResult<Self> {
         let known_predictions = predict(model, known, request)?;
@@ -706,7 +737,7 @@ impl ModelResult {
         Ok(Self {
             sha256: sha256.to_string(),
             gate: model.gate(),
-            scorecard: Scorecard::count(&known, &outsiders, &request.withdrawn),
+            scorecard: Scorecard::count(&known, &outsiders, &request.withdrawn, &test_set.left_out),
             conditions: conditions.slice(&known, &outsiders),
             known_predictions,
             outsider_predictions,

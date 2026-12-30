@@ -12,7 +12,8 @@ use halbrand::records::{
 };
 use halbrand::{NewStudy, Study};
 use halbrand_anor::sha256_hex;
-use serde_json::Value;
+use serde_json::{json, Value};
+use tempfile::{tempdir, TempDir};
 
 pub const STUDY: &str = r#"
 version = 1
@@ -38,6 +39,10 @@ pub struct Run {
     pub status: TerminalStatus,
     pub score: Option<f64>,
     pub solved: Option<bool>,
+    /// What the label says, if not the agent.
+    pub label: Option<&'static str>,
+    /// What the context says, if not the harness.
+    pub harness_in_context: Option<&'static str>,
 }
 
 impl Run {
@@ -61,6 +66,8 @@ pub fn run(
         status: TerminalStatus::Completed,
         score: None,
         solved: None,
+        label: None,
+        harness_in_context: None,
     }
 }
 
@@ -129,7 +136,7 @@ pub fn context(run: &Run) -> ContextRecord {
         trial_id: run.id(),
         task_lineage: run.task.clone(),
         application_family: "default".to_owned(),
-        runner: run.harness.to_owned(),
+        runner: run.harness_in_context.unwrap_or(run.harness).to_owned(),
         input_mode: InputMode::Programmatic,
         condition: "default".to_owned(),
         platform: String::new(),
@@ -144,7 +151,7 @@ pub fn label(run: &Run) -> LabelRecord {
         trial_id: run.id(),
         interval_start_ms: 0,
         interval_end_ms: 0,
-        target: run.agent.to_owned(),
+        target: run.label.unwrap_or(run.agent).to_owned(),
         source: LabelSource::VerifiedLab,
         confidence: 1.0,
         segment_id: None,
@@ -185,8 +192,11 @@ pub fn fill(study: &Study, runs: &[Run]) {
     }
 }
 
+/// Files by their path in a folder.
+pub type Files = BTreeMap<String, Vec<u8>>;
+
 /// Every file of a study with its content, except for the lock.
-pub fn files(folder: &Path) -> BTreeMap<String, Vec<u8>> {
+pub fn files(folder: &Path) -> Files {
     let mut found = BTreeMap::new();
     let mut open = vec![folder.to_owned()];
     while let Some(next) = open.pop() {
@@ -210,4 +220,40 @@ pub fn replace(folder: &Path, name: &str, text: &str) {
     manifest["artifact_checksums"][name] = sha256_hex(text.as_bytes()).into();
     fs::write(folder.join(name), text).unwrap();
     fs::write(path, manifest.to_string()).unwrap();
+}
+
+/// A trace of mini-swe-agent. Its comment makes it differ from the other ones.
+pub fn trace(name: &str, commands: &[&str], info: Value) -> Value {
+    let replies = commands.iter().map(|command| {
+        json!({
+            "role": "assistant",
+            "content": format!("THOUGHT: {name}\n\n```bash\n{command}\n```"),
+        })
+    });
+    json!({ "messages": replies.collect::<Vec<_>>(), "info": info })
+}
+
+pub fn write(root: &Path, name: &str, text: &str) {
+    let path = root.join(name);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+/// Two agents in two harnesses on some tasks.
+pub fn traces(tasks: usize) -> TempDir {
+    let folder = tempdir().unwrap();
+    for task in 0..tasks {
+        for (agent, command) in [("alpha", "cat a.py"), ("beta", "pytest")] {
+            for harness in ["one", "two"] {
+                let name = format!("traces/{harness}/{agent}/t{task}.json");
+                let trace = trace(
+                    &name,
+                    &[command, "ls"],
+                    json!({ "exit_status": "LimitsExceeded" }),
+                );
+                write(folder.path(), &name, &trace.to_string());
+            }
+        }
+    }
+    folder
 }

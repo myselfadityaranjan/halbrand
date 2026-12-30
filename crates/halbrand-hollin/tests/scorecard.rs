@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use halbrand_anor::AssessmentState::{self, Abstain, Degraded, Insufficient, Issued, Unsupported};
-use halbrand_hollin::{Outcome, Scorecard, ScoredTrial, WithdrawnTrial};
+use halbrand_hollin::{LeftOutTrial, Outcome, Scorecard, ScoredTrial, WithdrawnTrial};
 use proptest::prelude::*;
 
 /// A trial of `truth` in `block` that got the name `named`, or none.
@@ -24,7 +24,7 @@ fn row(block: &str, truth: &str, named: Option<&str>) -> ScoredTrial {
 }
 
 fn count(known: &[ScoredTrial], outsiders: &[ScoredTrial]) -> Scorecard {
-    Scorecard::count(known, outsiders, &[])
+    Scorecard::count(known, outsiders, &[], &[])
 }
 
 #[test]
@@ -69,10 +69,29 @@ fn a_block_passes_only_if_every_planned_trial_in_it_does() {
         outsider,
     };
     let withdrawn = [gone("3", false), gone("4", false), gone("1", true)];
-    let found = Scorecard::count(&rows, &[], &withdrawn);
+    let found = Scorecard::count(&rows, &[], &withdrawn, &[]);
     assert_eq!(found.joint_task_success.blocks, ["1"]);
     assert_eq!(found.joint_task_success.scheduled_blocks, 4);
     assert_eq!((found.known.withdrawn, found.outsider.withdrawn), (2, 1));
+}
+
+#[test]
+fn a_block_whose_trial_was_left_out_after_the_first_test_cannot_pass() {
+    let rows = [
+        row("1", "A", Some("A")),
+        row("2", "A", Some("A")),
+        row("3", "A", Some("A")),
+    ];
+    let gone = |block: &str, outsider| LeftOutTrial {
+        trial_id: format!("gone from {block}"),
+        block_id: block.to_string(),
+        outsider,
+    };
+    let left_out = [gone("2", false), gone("3", true), gone("4", false)];
+    let found = Scorecard::count(&rows, &[], &[], &left_out);
+    assert_eq!(found.joint_task_success.blocks, ["1", "3"]);
+    assert_eq!(found.joint_task_success.scheduled_blocks, 4);
+    assert_eq!(found.known.assigned, 3);
 }
 
 /// The same agent and the same runner twice, under two conditions.
