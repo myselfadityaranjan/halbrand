@@ -215,6 +215,21 @@ fn a_link_to_a_harbor_job_is_not_a_second_run() {
 }
 
 #[test]
+fn runs_that_failed_in_the_same_way_are_no_copies() {
+    let root = folder();
+    let cut_short = numbered("same").replace("LimitsExceeded", "RateLimitError");
+    for run in ["h1/a/t1", "h1/b/t1"] {
+        write(root.path(), &format!("{run}.json"), &cut_short);
+    }
+    let found = read(&root).unwrap();
+    let failed: Vec<_> = found.runs.iter().filter(|run| run.trace.is_err()).collect();
+    assert_eq!(failed.len(), 2);
+    assert_eq!(failed[0].content_sha256, failed[1].content_sha256);
+    let warnings = plan_default(&root).report.warnings.join("\n");
+    assert!(!warnings.contains("exactly the same"), "{warnings}");
+}
+
+#[test]
 fn copies_of_a_trace_are_pointed_out() {
     let root = folder();
     assert!(plan_default(&root).report.warnings.is_empty());

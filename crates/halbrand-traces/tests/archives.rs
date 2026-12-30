@@ -228,6 +228,21 @@ fn a_damaged_sample_is_one_failed_run() {
 }
 
 #[test]
+fn the_name_of_a_damaged_sample_can_look_like_an_epoch() {
+    let mut log = log();
+    log["samples"][0]["id"] = json!("a_epoch_3");
+    log["samples"][0]["epoch"] = json!(2);
+    let mut parts = parts(&log, DEFLATED);
+    let name = "samples/a_epoch_3_epoch_2.json";
+    let damaged = parts.iter_mut().find(|part| part.name == name).unwrap();
+    damaged.checksum ^= 1;
+    let found = from_zip(&parts);
+    let problems = problems(&found);
+    let is_named = |(task, repeat, _): &_| (*task, *repeat) == ("shop/a_epoch_3", Some("2"));
+    assert!(problems.iter().any(is_named), "{problems:?}");
+}
+
+#[test]
 fn a_file_that_does_not_say_which_runs_it_holds_is_refused() {
     let refused = |parts: &[Part]| read("a.eval", &zip(parts)).unwrap_err().to_string();
     let good = parts(&log(), DEFLATED);
