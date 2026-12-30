@@ -326,17 +326,17 @@ fn the_reward_of_a_run_that_failed_for_outside_reasons_does_not_count() {
         panic!("{:?}", check.found.scores)
     };
     assert_eq!(scores.harnesses, ["claude-code", "mini-swe-agent"]);
-    // Tasks 0 to 15 and 17 have no result that could be compared.
-    assert_eq!(scores.tasks, 23);
+    // Tasks 0 to 15 have no result that could be compared.
+    assert_eq!(scores.tasks, 24);
     assert_eq!(scores.gaps[0].value, 0.0);
-    assert!((scores.gaps[1].value - 0.5 / 23.0).abs() < 1e-12);
+    assert!((scores.gaps[1].value - 0.5 / 24.0).abs() < 1e-12);
     assert_ne!(check.found.answer(), Answer::Yes);
 }
 
-/// The log of an attempt can be broken although its result says a reward. If the agent was tried
-/// again, a folder of such runs must be compared like the study that is made of it.
+/// The log of a run can be broken although its result says a reward. The agent earned that reward,
+/// even if it has a better run of the same task.
 #[test]
-fn the_reward_of_a_replaced_attempt_counts_neither_in_a_folder_nor_in_its_study() {
+fn a_graded_run_without_a_log_counts_in_a_folder_and_in_its_study() {
     let folder = tempdir().unwrap();
     let at = |name: &str| folder.path().join(name);
     let trial = |agent: &str, task: usize, reward: f64| {
@@ -353,8 +353,8 @@ fn the_reward_of_a_replaced_attempt_counts_neither_in_a_folder_nor_in_its_study(
     fs::create_dir_all(at("traces/first")).unwrap();
     for task in 0..40 {
         trial("v1", task, 1.0);
-        if task < 10 {
-            let attempt = trial("v2", task, 1.0);
+        if task < 20 {
+            let attempt = trial("v2", task, 0.0);
             fs::write(attempt.join("agent/trajectory.json"), "{}").unwrap();
             fs::rename(attempt, at(&format!("traces/first/{task}"))).unwrap();
         }
@@ -368,8 +368,48 @@ fn the_reward_of_a_replaced_attempt_counts_neither_in_a_folder_nor_in_its_study(
     };
     let compare = |path| diff(at(path), at(path), &options, &|_| ()).unwrap().found;
     let found = compare("traces");
-    assert_eq!((found.new.runs, found.new.crashed), (50, 10));
+    assert_eq!((found.new.runs, found.new.crashed), (60, 0));
     assert_eq!(found, compare("s.hb"));
+    let results = &found.comparison.as_ref().unwrap().results;
+    assert_eq!((results.old, results.new), (1.0, 0.75));
+}
+
+/// An agent that often runs out of time in one harness is not as good there, even if the harness
+/// never wrote a log of such runs.
+#[test]
+fn runs_that_ran_out_of_time_count_with_their_reward() {
+    let folder = tempdir().unwrap();
+    for (task, run) in (0..200).map(|i| (i / 5, i % 5)) {
+        for (harness, agent) in [
+            ("claude-code", "alpha"),
+            ("claude-code", "beta"),
+            ("opencode", "alpha"),
+            ("opencode", "beta"),
+        ] {
+            let is_late = (harness, agent) == ("opencode", "beta") && run > 0;
+            let error = json!({
+                "exception_type": "AgentTimeoutError",
+                "policy": { "has_valid_reward": true },
+            });
+            let error = if is_late { error } else { Value::Null };
+            let reward = f64::from(u8::from(!is_late));
+            harbor(folder.path(), harness, agent, task, reward, error);
+            let trial = folder
+                .path()
+                .join(format!("traces/job/{harness}-{agent}-{task}"));
+            if is_late {
+                fs::remove_dir_all(trial.join("agent")).unwrap();
+            }
+            fs::rename(&trial, trial.with_extension(run.to_string())).unwrap();
+        }
+    }
+    let study = import(&folder, &from_harbor()).unwrap();
+    let scores = study.check().unwrap().found.scores;
+    let means: Vec<f64> = scores[0].means.iter().flatten().map(|m| m.value).collect();
+    let expected = [1.0, 1.0, 1.0, 0.2];
+    let is_near = |(mean, expected): (&f64, f64)| (mean - expected).abs() < 1e-9;
+    assert!(means.iter().zip(expected).all(is_near), "{means:?}");
+    assert_eq!(scores[0].verdict.answer(), Answer::Yes);
 }
 
 #[test]

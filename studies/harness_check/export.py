@@ -21,8 +21,7 @@ def trials_of(bundle: hb.RunBundle) -> dict[str, Any]:
     contexts = {row["trial_id"]: row for row in bundle.read_context()}
     agents = {row["trial_id"]: row["target"] for row in bundle.read_labels()}
     planned = bundle.read_assignments()
-    ended = {row["trial_id"] for row in planned if row["terminal_status"] == "completed"}
-    outcomes = {row["trial_id"]: row for row in bundle.read_outcomes() if row["trial_id"] in ended}
+    outcomes = {row["trial_id"]: row for row in bundle.read_outcomes()}
     # The check compares what more runs have, and the scores if both are as common.
     known = {
         kind: sum(row[kind] is not None for row in outcomes.values())

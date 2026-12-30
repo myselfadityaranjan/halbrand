@@ -708,13 +708,23 @@ fn a_check_says_which_results_it_left_out() {
     );
 }
 
+/// An agent that often ran out of time did worse. A run that says nothing about its agent has no
+/// score.
 #[test]
-fn the_score_of_a_run_that_did_not_end_normally_does_not_count() {
+fn a_score_counts_however_its_run_ended() {
     let mut runs = scored(|run, _| run.score = Some(1.0));
     let of_b_in_y = |run: &&mut Run| (run.agent, run.harness) == ("B", "Y");
-    for run in runs.iter_mut().filter(of_b_in_y).step_by(2) {
-        run.status = TerminalStatus::Failed;
-        run.score = Some(0.0);
+    for (i, run) in runs.iter_mut().filter(of_b_in_y).enumerate() {
+        (run.status, run.score) = match i % 4 {
+            0 => (TerminalStatus::TimedOut, Some(0.0)),
+            1 => (TerminalStatus::Failed, Some(0.0)),
+            _ => (TerminalStatus::Completed, Some(1.0)),
+        };
+    }
+    assert_eq!(compared(&runs), (vec![[[1.0, 1.0], [1.0, 0.5]]], vec![]));
+    for run in &mut runs {
+        let has_ended = run.status == TerminalStatus::Completed;
+        run.score = run.score.filter(|_| has_ended);
     }
     assert_eq!(compared(&runs), (vec![[[1.0, 1.0], [1.0, 1.0]]], vec![]));
 }

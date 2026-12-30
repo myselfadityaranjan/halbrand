@@ -893,7 +893,7 @@ fn a_failed_attempt_does_not_take_the_place_of_a_good_one() {
         report.notes,
         [
             "1 failed run has a usable run of the same agent and task to count instead, for example \
-             h/a/0/t.json. The scores of such failed runs are left out."
+             h/a/0/t.json."
         ]
     );
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
@@ -948,6 +948,67 @@ fn the_score_of_a_failed_attempt_does_not_count() {
             ("d", true, None),
         ]
     );
+}
+
+/// Harbor grades a run even if its agent ran out of time, and a lost log changes nothing about the
+/// grade.
+#[test]
+fn a_graded_run_keeps_its_score_whatever_happened_to_its_log() {
+    let log = include_str!("fixtures/atif_v1.json");
+    let error = |name: &str, policy| json!({"exception_type": name, "policy": policy});
+    let late = || error("AgentTimeoutError", json!({"has_valid_reward": true}));
+    let limited = error("ApiRateLimitError", json!({"has_valid_reward": false}));
+    let none = || json!(null);
+    let cases = [
+        ("late", late(), Some(log), true),
+        ("late, no log", late(), None, true),
+        ("late, cut log", late(), Some(&log[..99]), true),
+        ("no log", none(), None, true),
+        ("unknown log", none(), Some("{\"a\": 1}"), true),
+        ("old Harbor", error("AgentTimeoutError", none()), None, true),
+        (
+            "no container",
+            error("EnvironmentStartTimeoutError", none()),
+            None,
+            false,
+        ),
+        ("no model", limited, Some(log), false),
+    ];
+    for (case, exception, of_run, counts) in cases {
+        let root = TempDir::new().unwrap();
+        let trials = [
+            ("1", "a", 1.0, none(), Some(log)),
+            ("2", "a", 0.0, exception, of_run),
+            ("3", "b", 1.0, none(), Some(log)),
+        ];
+        for (name, agent, reward, exception, log) in trials {
+            let more = json!({
+                "verifier_result": {"rewards": {"reward": reward}},
+                "exception_info": exception,
+            });
+            harbor_trial(root.path(), name, agent, more);
+            if let Some(log) = log {
+                write(
+                    root.path(),
+                    &format!("job/{name}/agent/trajectory.json"),
+                    log,
+                );
+            }
+        }
+        let import = plan(&root, "harbor").unwrap();
+        let mut scores = Vec::from_iter(
+            import
+                .trials
+                .iter()
+                .map(|t| t.outcome.and_then(|o| o.score)),
+        );
+        scores.sort_by(|a, b| b.partial_cmp(a).unwrap());
+        assert_eq!(
+            scores,
+            [Some(1.0), Some(1.0), counts.then_some(0.0)],
+            "{case}"
+        );
+    }
 }
 
 /// A newer mini-swe-agent trace, which names its task and its model.

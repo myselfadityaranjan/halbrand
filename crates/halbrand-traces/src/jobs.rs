@@ -72,9 +72,13 @@ struct Policy {
 }
 
 impl Exception {
-    /// Harbor keeps the reward of a run whose error was the agent's own, such as a timeout.
+    /// Harbor keeps the reward of a run whose error was the agent's own, such as a timeout. Older
+    /// versions do not say so.
     fn left_a_valid_reward(&self) -> bool {
-        self.policy.as_ref().is_some_and(|p| p.has_valid_reward)
+        match &self.policy {
+            Some(policy) => policy.has_valid_reward,
+            None => self.exception_type == "AgentTimeoutError",
+        }
     }
 
     /// Whether it ended the run, and was neither the agent's own doing nor came after its work.

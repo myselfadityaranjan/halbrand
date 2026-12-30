@@ -113,7 +113,7 @@ There was no 0.2 release. Its changes are included here.
 - Traces of mini-swe-agent 2 and 3 without some of their notes are no longer read as runs without actions.
 - In our own trace format, two tasks with the same name in different groups are different tasks.
 - `halbrand import` refuses an agent whose name no label could have before it writes anything.
-- `halbrand diff` leaves out the score of a failed attempt that was tried again in a folder of traces too, as it does in the study made of it.
+- `halbrand diff` counts the same scores in a folder of traces as in the study made of it.
 - `halbrand diff` refuses two studies whose `[extract]` settings differ, because their numbers would stand for different actions.
 - In a sealed test, a failed attempt no longer fails its block if a repeat of the same run is named right. The audit has the same rule.
 - `halbrand report --format md` shows names and warnings as code. Names in someone else's study could be links, images or mentions on a page that you post.
@@ -124,7 +124,7 @@ There was no 0.2 release. Its changes are included here.
 - A target of the audit starts at 1, and `halbrand audit --target 0` says so.
 - One run with a score no longer hides whether all others solved their task. `halbrand check` and `halbrand diff` use the kind of result that more runs have, and warn if that leaves something out.
 - A count that is negative or too large for the computer, such as `--target` with 20 digits, is refused by name with the allowed range, instead of ending in a traceback.
-- A failed attempt no longer takes the place of a good run of the same agent and task, and its score no longer counts beside that of the good run.
+- A failed attempt no longer takes the place of a good run of the same agent and task. The score of a run that an outage or something else besides the agent cut short no longer counts, and that of every other run does, even if its log is lost.
 - A chat log of an unknown harness is refused, instead of being read from the commands that its text quotes.
 - `halbrand import` asks about a tool if most of its calls lack the argument that the built-in rule looks at.
 - `halbrand import` reads our own format in UTF-16, names the mistake if the first line is wrong, and reads traces with huge numbers and very deep values.
