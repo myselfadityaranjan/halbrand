@@ -65,6 +65,127 @@ primary = "path_v1@800"
     ));
 }
 
+/// A study that is right. Each case below replaces one line, or adds a section.
+const STUDY: &str = r#"
+version = 1
+recipe = "agent"
+claim = "model_family"
+candidates = ["A", "B"]
+views = ["counts_v1"]
+cutoffs_ms = [500, 800]
+primary = "counts_v1@800"
+"#;
+
+#[test]
+fn every_mistake_in_a_study_file_is_named() {
+    parse_study_toml(STUDY).unwrap();
+    let continuity = r#"recipe = "enrolled_continuity""#;
+    let cases = [
+        (r#"candidates = ["A"]"#, "at least two declared candidates"),
+        (r#"candidates = ["A", "B", "A"]"#, "duplicate entries"),
+        ("views = []", "at least one permitted observation view"),
+        (
+            "cutoffs_ms = []",
+            "needs either cutoffs_ms or cutoffs_steps",
+        ),
+        (
+            "cutoffs_steps = [5]",
+            "needs either cutoffs_ms or cutoffs_steps",
+        ),
+        (
+            "cutoffs_ms = [0, 800]",
+            "all cutoffs_ms must be strictly positive",
+        ),
+        (
+            "cutoffs_ms = [-5, 800]",
+            "all cutoffs_ms must be strictly positive",
+        ),
+        (
+            "cutoffs_ms = [800, 500, 800]",
+            "cutoffs_ms lists a cutoff twice",
+        ),
+        (
+            r#"primary = "path_v1@800""#,
+            "'path_v1' is not listed in views",
+        ),
+        (
+            r#"primary = "counts_v1@801""#,
+            "primary cutoff 801 is not listed in cutoffs_ms",
+        ),
+        (r#"primary = "counts_v1@soon""#, "invalid cutoff integer"),
+        (continuity, "go together"),
+        (r#"claim = "enrolled_continuity""#, "go together"),
+        ("[continuity]", "[continuity] applies only to"),
+        (
+            r#"vary = ["runner", "runner"]"#,
+            "vary lists 'runner' twice",
+        ),
+        (r#"group_by = ["x", "y", "x"]"#, "group_by lists 'x' twice"),
+        (
+            "[gate]\nmax_outsider_naming_rate = 1.01",
+            "must be from 0 to 1 (got 1.01)",
+        ),
+        (
+            "[gate]\nmax_outsider_naming_rate = nan",
+            "must be from 0 to 1 (got NaN)",
+        ),
+        (
+            "[privacy]\nforbid_raw_content = false",
+            "forbid_raw_content cannot be disabled",
+        ),
+        (
+            "[privacy]\nallow_network_features = true",
+            "cannot be enabled",
+        ),
+        (
+            "[extract]\nvocabulary = []",
+            "extract.vocabulary cannot be empty",
+        ),
+        (
+            r#"extract.vocabulary = ["read", "read"]"#,
+            "extract.vocabulary lists 'read' more than once",
+        ),
+        ("[extract]\nmin_path_actions = 0", "must be at least 1"),
+        (
+            "[extract]\nscroll_burst_pause_ms = -1",
+            "cannot be negative (got -1)",
+        ),
+        (
+            "[extract]\nallowed_typing_modes = []",
+            "needs at least one input mode",
+        ),
+        (
+            "[extract]\nallowed_pointer_modes = []",
+            "needs at least one input mode",
+        ),
+    ];
+    for (line, message) in cases {
+        let error = parse_study_toml(&with(STUDY, line)).expect_err(line);
+        assert!(error.to_string().contains(message), "{line}: {error}");
+    }
+
+    let least = "[extract]\nscroll_burst_pause_ms = 0\nvocabulary = [\"read\", \"open\"]";
+    parse_study_toml(&with(STUDY, least)).unwrap();
+
+    let continuity = with(&with(STUDY, continuity), r#"claim = "enrolled_continuity""#);
+    parse_study_toml(&continuity).unwrap();
+    for limit in ["-0.1", "1.1", "nan"] {
+        let line = format!("[continuity]\ndev_false_match_limit = {limit}");
+        let error = parse_study_toml(&with(&continuity, &line)).expect_err(limit);
+        assert!(
+            error.to_string().contains("must be in [0.0, 1.0]"),
+            "{error}"
+        );
+    }
+}
+
+/// The study with `line` in place of the line that sets the same thing, or at its end.
+fn with(study: &str, line: &str) -> String {
+    let setting = |l: &str| l.split(" = ").next().unwrap().to_string();
+    let kept = study.lines().filter(|l| setting(l) != setting(line));
+    kept.chain([line]).collect::<Vec<_>>().join("\n")
+}
+
 #[test]
 fn assignment_register_preserves_timed_out_trials_and_rejects_duplicates() {
     let valid = vec![
@@ -164,6 +285,45 @@ fn west_gate_bundle_compatibility_rejects_reordered_columns() {
             ref found
         } if expected == "count_read" && found == "count_open"
     ));
+}
+
+#[test]
+fn a_model_is_refused_if_anything_about_its_input_differs() {
+    let model = BundleCompatibilitySpec {
+        model_id: "logistic".into(),
+        view_name: "counts_v1".into(),
+        view_revision: "gil-1".into(),
+        cutoff_ms: 800,
+        candidate_set_version: "one".into(),
+        feature_names: vec!["count_read".into(), "count_open".into()],
+        units: vec![PhysicalUnit::Count, PhysicalUnit::Count],
+        supported_profiles: vec![],
+    };
+    type Change = fn(&mut BundleCompatibilitySpec);
+    let changes: [(&str, Change); 6] = [
+        ("view_name", |s| s.view_name = "path_v1".into()),
+        ("view_revision", |s| s.view_revision = "gil-2".into()),
+        ("cutoff_ms", |s| s.cutoff_ms = 801),
+        ("candidate_set_version", |s| {
+            s.candidate_set_version = "two".into()
+        }),
+        ("feature_names.len", |s| s.feature_names.truncate(1)),
+        ("units", |s| s.units[1] = PhysicalUnit::Pixels),
+    ];
+    for (changed, change) in changes {
+        let mut other = model.clone();
+        change(&mut other);
+        match verify_bundle_compatibility(&model, &other) {
+            Err(AnorError::IncompatibleBundle { field, .. }) => assert_eq!(field, changed),
+            other => panic!("{changed}: {other:?}"),
+        }
+    }
+    // The name of the model says nothing about its input.
+    let renamed = BundleCompatibilitySpec {
+        model_id: "tree".into(),
+        ..model.clone()
+    };
+    verify_bundle_compatibility(&model, &renamed).unwrap();
 }
 
 #[test]
