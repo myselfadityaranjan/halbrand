@@ -2,7 +2,7 @@ use halbrand_anor::{
     parse_study_toml, sha256_hex, validate_assignments, validate_label_trust, validate_observation,
     verify_bundle_compatibility, AnorError, AssignmentRecord, BundleCompatibilitySpec, ClaimLevel,
     ClockDomain, InputMode, LabelRecord, LabelSource, ObservationRecord, PhysicalUnit, PlannedRole,
-    RecipeKind, RunManifest, TerminalStatus, WithdrawalLedger, DEFAULT_SEED,
+    RecipeKind, RunManifest, TerminalStatus, ViewDescriptor, WithdrawalLedger, DEFAULT_SEED,
 };
 use std::collections::BTreeMap;
 
@@ -110,6 +110,7 @@ fn observation_validation_enforces_two_clock_causality() {
         event_kind: "read".into(),
         occurred_ms: 900,
         available_ms: 500,
+        device_ms: None,
         clock_domain: ClockDomain::ServiceAvailability,
         unit: PhysicalUnit::Count,
         value: None,
@@ -223,4 +224,14 @@ fn manifest_roundtrip_and_sha256_determinism() {
     let parsed = RunManifest::from_json(&json).unwrap();
     assert_eq!(manifest, parsed);
     assert_eq!(manifest.study_sha256.len(), 64);
+}
+
+#[test]
+fn a_view_that_was_described_by_an_earlier_version_can_be_read() {
+    let old = r#"{"name": "counts_v1", "revision": "gil-1.1.0", "feature_names": ["count_read"],
+        "units": ["count"], "requires_adjacency": false,
+        "supported_input_modes": ["mouse_keyboard"]}"#;
+    let view: ViewDescriptor = serde_json::from_str(old).unwrap();
+    assert_eq!(view.feature_names, ["count_read"]);
+    assert!(view.feature_meanings.is_empty());
 }

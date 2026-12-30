@@ -31,7 +31,7 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | --- | --- | --- |
 | Not on PyPI, npm or crates.io | Install from source, as shown in the README. | Reproduced |
 | Protocol B does not run through `Study` | Enrolled-continuity comparisons are available as functions only. | From reading |
-| `@halbrand/browser` is experimental | It has been tried by hand in one browser, and its automatic tests run in Node.js. It is not on npm. | Reproduced |
+| `@halbrand/browser` is experimental | It has been tried by hand in one browser (Chrome), without a bundler and with Vite and esbuild. Its automatic tests run in Node.js. It is not on npm. | Reproduced |
 
 ## Fixed on `main`
 
@@ -65,6 +65,11 @@ These still affect the v0.1.0 release.
 - **Unexpected fields were dropped without warning.** Tables now reject them, and known trials must be labelled with a listed candidate.
 - **Device time could be used as server time in a study.** Events marked `device_monotonic` are now refused until they are converted.
 - **The browser package could not be used as published.** It had no way to load its own WebAssembly, labelled device time as server time, and could record neither scrolling nor action names such as `click`.
+- **Sending a browser recording twice degraded the trial.** Events keep the time of the device, and copies are recognised by it.
+- **Python and the browser could differ in the last digit.** `pointer_v1` now uses only arithmetic that every platform rounds the same way.
+- **Some features measured across places where something was missing.** Scrolls after a clock ran backwards, pointer paths across other input modes, and the second action of a trial with several streams are no longer counted. A new `segment_id` is reported as a gap.
+- **Settings of 0 turned empty trials into evidence.** `min_timing_pairs` and `min_path_actions` must be at least 1.
+- **Losing events of one trial degraded others.** The bounded queue now counts losses for each trial.
 - **Conformance tests mostly bypassed `Study`.** All 12 faults are now injected into complete studies.
 - **`Study` could not be told about lost events.** Set `dropped_events` on a trial. It is then degraded and never named.
 - **Results on unfamiliar conditions were averaged away.** Test results are now also reported per runner, platform and other recorded condition.

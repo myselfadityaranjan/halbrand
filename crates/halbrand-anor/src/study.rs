@@ -89,7 +89,8 @@ pub struct ExtractConfig {
 }
 
 impl ExtractConfig {
-    fn validate(&self) -> AnorResult<()> {
+    /// Refuses settings under which no view could work. The extractors use the same rules.
+    pub fn validate(&self) -> AnorResult<()> {
         if let Some(vocabulary) = &self.vocabulary {
             if vocabulary.is_empty() {
                 return Err(AnorError::MalformedStudy {
@@ -108,6 +109,34 @@ impl ExtractConfig {
         }
         if let Some(kind) = &self.bit_target_kind {
             validate_identifier("extract.bit_target_kind", kind, 48)?;
+        }
+        for (name, minimum) in [
+            ("min_timing_pairs", self.min_timing_pairs),
+            ("min_path_actions", self.min_path_actions),
+        ] {
+            if minimum == Some(0) {
+                return Err(AnorError::MalformedStudy {
+                    detail: format!(
+                        "extract.{name} must be at least 1, or a trial without events would count \
+                         as evidence"
+                    ),
+                });
+            }
+        }
+        if let Some(pause) = self.scroll_burst_pause_ms.filter(|&pause| pause < 0) {
+            return Err(AnorError::MalformedStudy {
+                detail: format!("extract.scroll_burst_pause_ms cannot be negative (got {pause})"),
+            });
+        }
+        for (name, modes) in [
+            ("allowed_typing_modes", &self.allowed_typing_modes),
+            ("allowed_pointer_modes", &self.allowed_pointer_modes),
+        ] {
+            if modes.as_ref().is_some_and(Vec::is_empty) {
+                return Err(AnorError::MalformedStudy {
+                    detail: format!("extract.{name} needs at least one input mode"),
+                });
+            }
         }
         Ok(())
     }

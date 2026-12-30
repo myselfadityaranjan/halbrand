@@ -61,6 +61,7 @@ OBSERVATIONS_SCHEMA = pa.schema(
         ("event_kind", pa.string()),
         ("occurred_ms", pa.int64()),
         ("available_ms", pa.int64()),
+        ("device_ms", pa.int64()),
         ("clock_domain", pa.string()),
         ("unit", pa.string()),
         ("value", pa.float64()),
@@ -527,8 +528,8 @@ class RunBundle:
         _reject_unknown_fields("observation", records, known)
         if any(r.get("clock_domain") == "device_monotonic" for r in records):
             raise ValueError(
-                "device_monotonic times cannot be compared with a server cutoff; convert "
-                "available_ms to server time first, then use clock_domain = 'mapped_cross_clock'"
+                "device_monotonic times cannot be compared with a server cutoff; convert each "
+                "batch with halbrand.to_server_clock, which marks it as 'mapped_cross_clock'"
             )
         cfg = self.read_study_config()
         default_clock = "step_order" if cfg["cutoffs_steps"] else "service_availability"
@@ -541,6 +542,7 @@ class RunBundle:
                 "event_kind": r["event_kind"],
                 "occurred_ms": int(r["occurred_ms"]),
                 "available_ms": int(r["available_ms"]),
+                "device_ms": r.get("device_ms"),
                 "clock_domain": r.get("clock_domain", default_clock),
                 "unit": r.get("unit", "count"),
                 "value": r.get("value"),

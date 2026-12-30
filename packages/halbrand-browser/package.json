@@ -4,6 +4,11 @@
   "private": true,
   "description": "Experimental browser recorder and WebAssembly feature extractor for Halbrand.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/myselfadityaranjan/halbrand.git",
+    "directory": "packages/halbrand-browser"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -11,14 +16,20 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    }
+    },
+    "./halbrand_wasm_bg.wasm": {
+      "types": "./types/wasm-file.d.ts",
+      "default": "./pkg/halbrand_wasm_bg.wasm"
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",
-    "pkg"
+    "pkg",
+    "types"
   ],
   "scripts": {
-    "build:wasm": "cargo build --manifest-path ../../Cargo.toml -p halbrand-wasm --target wasm32-unknown-unknown --release --target-dir ../../target && wasm-bindgen ../../target/wasm32-unknown-unknown/release/halbrand_wasm.wasm --target nodejs --out-dir ./pkg-node && node -e \"require('node:fs').writeFileSync('./pkg-node/package.json', JSON.stringify({type:'commonjs'}))\" && wasm-bindgen ../../target/wasm32-unknown-unknown/release/halbrand_wasm.wasm --target web --out-dir ./pkg",
+    "build:wasm": "node scripts/build-wasm.mjs",
     "build:ts": "tsc -p tsconfig.json",
     "build": "npm run build:wasm && npm run build:ts",
     "test": "node --test test/*.test.mjs",

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping
-from typing import Any
+import math
+from collections.abc import Iterable, Mapping, Sequence
+from operator import index
+from typing import Any, TypedDict
 
 from halbrand import _core
 
@@ -53,6 +55,54 @@ def descriptor_for_view(view: str, options: dict[str, Any] | None = None) -> dic
     return _object(_core.descriptor_for_view_json(view, opts_json))
 
 
+class FeatureRow(TypedDict):
+    """What one view measured in one trial, in the order of the table's `feature_names`."""
+
+    trial_id: str
+    values: list[float]
+    validity_mask: list[bool]
+    coverage: float
+    state: str
+    reason: str | None
+    exact_key: str | None
+    input_key: str | None
+    available_at_ms: int
+
+
+class FeatureTable(TypedDict):
+    """One view at one cutoff, with a row per trial."""
+
+    view_name: str
+    view_revision: str
+    cutoff_ms: int
+    feature_names: list[str]
+    units: list[str]
+    rows: list[FeatureRow]
+
+
+def extract_features(
+    trials: list[dict[str, Any]],
+    views: Sequence[str],
+    cutoffs_ms: Sequence[int],
+    *,
+    options: dict[str, Any] | None = None,
+    source_granularity: str = "event_stream",
+    quarantine_policy: str = "quarantine",
+    require_zero_origin: bool = True,
+) -> list[FeatureTable]:
+    """Extracts every view at every cutoff in one call, one table for each pair, view by view.
+
+    The events are sent once and do not come back. Use `replay_and_extract_batch` to see them.
+    """
+    request = _extract_request(
+        views, cutoffs_ms, options, source_granularity, quarantine_policy, require_zero_origin
+    )
+    tables: list[FeatureTable] = json.loads(
+        _core.extract_features_json(_trials_json(trials), json.dumps(request))
+    )
+    return tables
+
+
 def replay_and_extract_batch(
     trials: list[dict[str, Any]],
     cutoff_ms: int,
@@ -63,17 +113,63 @@ def replay_and_extract_batch(
     quarantine_policy: str = "quarantine",
     require_zero_origin: bool = True,
 ) -> list[dict[str, Any]]:
-    opts_json = json.dumps(options) if options is not None else None
-    raw = _core.replay_and_extract_batch_json(
-        json.dumps(trials),
-        int(cutoff_ms),
-        view,
-        opts_json,
+    """Extracts one view at one cutoff, and returns it with the replay and all events in it."""
+    request = _extract_request(
+        [view],
+        [int(cutoff_ms)],
+        options,
         source_granularity,
         quarantine_policy,
         require_zero_origin,
     )
-    return _rows(raw)
+    return _rows(_core.replay_and_extract_json(_trials_json(trials), json.dumps(request)))
+
+
+def _events_json(payload: list[dict[str, Any]], events: Iterable[dict[str, Any]]) -> str:
+    """The payload as JSON, which has no way to write NaN or an infinite number."""
+    try:
+        return json.dumps(payload, allow_nan=False)
+    except ValueError:
+        for event in events:
+            for field, value in event.items():
+                if isinstance(value, float) and not math.isfinite(value):
+                    where = f"trial '{event.get('trial_id')}' seq {event.get('seq')}"
+                    raise ValueError(f"{field} must be a finite number ({where})") from None
+        raise
+
+
+def _trials_json(trials: list[dict[str, Any]]) -> str:
+    return _events_json(trials, (e for trial in trials for e in trial["observations"]))
+
+
+def _extract_request(
+    views: Sequence[str],
+    cutoffs_ms: Sequence[int],
+    options: dict[str, Any] | None,
+    source_granularity: str,
+    quarantine_policy: str,
+    require_zero_origin: bool,
+) -> dict[str, Any]:
+    return {
+        "views": list(views),
+        "cutoffs_ms": [index(cutoff) for cutoff in cutoffs_ms],
+        "options": options or {},
+        "source_granularity": source_granularity,
+        "quarantine_policy": quarantine_policy,
+        "require_zero_origin": require_zero_origin,
+    }
+
+
+def to_server_clock(
+    records: list[dict[str, Any]], *, device_offset_ms: int, received_ms: int
+) -> list[dict[str, Any]]:
+    """Converts one received batch of `device_monotonic` events to the server's clock.
+
+    `received_ms` is when the batch arrived, and `device_offset_ms` is what to add to a device time
+    to get the server's. Both count from the start of the trial.
+    """
+    clock = {"device_offset_ms": device_offset_ms, "received_ms": received_ms}
+    return _rows(_core.to_server_clock_json(_events_json(records, records), json.dumps(clock)))
 
 
 def replay_bounded_queue(

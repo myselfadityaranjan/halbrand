@@ -30,7 +30,7 @@ from halbrand._bridge import (
     analyze_coverage,
     check_trials,
     descriptor_for_view,
-    replay_and_extract_batch,
+    extract_features,
 )
 from halbrand._design import (
     check_factors,
@@ -76,20 +76,45 @@ def _extract_feature_map(
     options: dict[str, Any],
     context: dict[str, dict[str, Any]],
 ) -> dict[str, dict[str, Any]]:
+    """One view of every trial at one cutoff, keyed by trial."""
+    maps = _extract_feature_maps(
+        trial_ids, obs_by_trial, [cutoff_ms], [view_name], options, context
+    )
+    return maps[view_name, cutoff_ms]
+
+
+def _extract_feature_maps(
+    trial_ids: list[str],
+    obs_by_trial: dict[str, list[dict[str, Any]]],
+    cutoffs: list[int],
+    view_names: list[str],
+    options: dict[str, Any],
+    context: dict[str, dict[str, Any]],
+) -> dict[tuple[str, int], dict[str, dict[str, Any]]]:
+    """Every view of every trial at every cutoff, keyed by view and cutoff, then by trial.
+
+    Sends the events of each trial to the Rust core once.
+    """
     by_source: dict[str, list[str]] = defaultdict(list)
     for tid in trial_ids:
         by_source[_granularity(context, tid)].append(tid)
-    features: dict[str, dict[str, Any]] = {}
+    wanted = [(view, cutoff) for view in view_names for cutoff in cutoffs]
+    maps: dict[tuple[str, int], dict[str, dict[str, Any]]] = {key: {} for key in wanted}
     for granularity, ids in by_source.items():
-        extracted = replay_and_extract_batch(
+        tables = extract_features(
             [{"trial_id": tid, "observations": obs_by_trial.get(tid, [])} for tid in ids],
-            cutoff_ms,
-            view_name,
+            view_names,
+            cutoffs,
             options=options,
             source_granularity=granularity,
         )
-        features.update((item["trial_id"], item) for item in extracted)
-    return features
+        for key, table in zip(wanted, tables, strict=True):
+            shared = {field: value for field, value in table.items() if field != "rows"}
+            maps[key].update(
+                (row["trial_id"], {"trial_id": row["trial_id"], "view": {**shared, **row}})
+                for row in table["rows"]
+            )
+    return maps
 
 
 # Changing any of these after training would score a model under settings it was not made for.
@@ -513,21 +538,23 @@ class Study:
                 (o for tid in dev_ids for o in obs_by_trial.get(tid, [])), options
             )
 
+        cutoffs = cfg["cutoffs_ms"] or cfg["cutoffs_steps"]
+        needs_order = {
+            view: descriptor_for_view(view, options)["requires_adjacency"] for view in cfg["views"]
+        }
+        possible = [v for v in cfg["views"] if not (needs_order[v] and summary_only)]
+        maps = _extract_feature_maps(dev_ids, obs_by_trial, cutoffs, possible, options, context)
         views: dict[str, Any] = {}
         for view_name in cfg["views"]:
-            needs_order = descriptor_for_view(view_name, options)["requires_adjacency"]
-            for cutoff in cfg["cutoffs_ms"] or cfg["cutoffs_steps"]:
-                if needs_order and summary_only:
+            for cutoff in cutoffs:
+                if view_name not in possible:
                     views[f"{view_name}@{cutoff}"] = {
                         "status": "unsupported",
                         "reason": f"{len(summary_only)} trials are summary_only (no event order)",
                     }
                     continue
-                features = _extract_feature_map(
-                    dev_ids, obs_by_trial, cutoff, view_name, options, context
-                )
                 result = table.assess(
-                    features,
+                    maps[view_name, cutoff],
                     target=request["target"],
                     max_known_errors=request["max_known_errors"],
                     width_cap=audit_cfg["solver_width_cap"],

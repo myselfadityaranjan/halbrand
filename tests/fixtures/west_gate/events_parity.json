@@ -1,6 +1,6 @@
 {
   "fixture_name": "west_gate_events_parity",
-  "description": "Shared cross-host behavioral stream verifying bit-for-bit parity between Rust/Python and TypeScript/WASM hosts (Blueprint p. 32).",
+  "description": "A small recording on which Python and the browser package must agree.",
   "trial_id": "west-gate-01",
   "cutoffs_ms": [450, 800],
   "views": ["counts_v1", "counts_bit_v1", "order_v1", "timing_v1"],

@@ -1,26 +1,32 @@
+use std::collections::BTreeMap;
+
 use halbrand_anor::{AssessmentState, ObservationRecord};
 use serde::{Deserialize, Serialize};
 
 use crate::replay::{replay_trial, IthilResult, ReplayConfig, ReplaySummary};
 
-/// Audit report from a bounded runtime ingestion queue (Blueprint p. 32 & Fault 11).
+/// What a bounded queue took in and what it lost.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IngestionReport {
     pub capacity: usize,
-    pub accepted_count: usize,
-    pub dropped_count: usize,
+    pub accepted_count: u64,
+    pub dropped_count: u64,
+    /// Lost events of each trial that lost any. Put the number in that trial's `dropped_events`.
+    pub dropped_by_trial: BTreeMap<String, u64>,
     pub state: AssessmentState,
     pub reason: Option<String>,
 }
 
-/// Bounded ingestion buffer enforcing explicit overload degradation instead of
-/// silently dropping telemetry or reusing stale cached evidence.
+/// A queue with room for a fixed number of events, which counts what it had to refuse.
+///
+/// `drain` makes room again. A trial that lost events stays degraded, because nothing says which
+/// events are missing.
 #[derive(Debug, Clone)]
 pub struct BoundedIngestionQueue {
     capacity: usize,
     buffer: Vec<ObservationRecord>,
-    accepted_count: usize,
-    dropped_count: usize,
+    accepted_count: u64,
+    dropped_by_trial: BTreeMap<String, u64>,
 }
 
 impl BoundedIngestionQueue {
@@ -29,14 +35,14 @@ impl BoundedIngestionQueue {
             capacity,
             buffer: Vec::with_capacity(capacity.min(1024)),
             accepted_count: 0,
-            dropped_count: 0,
+            dropped_by_trial: BTreeMap::new(),
         }
     }
 
-    /// Attempts to enqueue an observation. Returns `true` if accepted or `false` if dropped due to saturation.
+    /// Takes in an event, or counts it as lost if the queue is full. Returns whether it was taken.
     pub fn push(&mut self, obs: ObservationRecord) -> bool {
         if self.buffer.len() >= self.capacity {
-            self.dropped_count += 1;
+            *self.dropped_by_trial.entry(obs.trial_id).or_default() += 1;
             return false;
         }
         self.buffer.push(obs);
@@ -44,63 +50,65 @@ impl BoundedIngestionQueue {
         true
     }
 
-    /// Ingests a batch of observations, counting any overflow without panicking or overwriting.
     pub fn push_batch<I: IntoIterator<Item = ObservationRecord>>(&mut self, batch: I) {
         for obs in batch {
             self.push(obs);
         }
     }
 
+    /// Hands over the queued events and makes room for new ones. The counts stay.
+    pub fn drain(&mut self) -> Vec<ObservationRecord> {
+        std::mem::take(&mut self.buffer)
+    }
+
     pub fn is_degraded(&self) -> bool {
-        self.dropped_count > 0
+        !self.dropped_by_trial.is_empty()
     }
 
-    pub fn dropped_count(&self) -> usize {
-        self.dropped_count
-    }
-
-    pub fn accepted_count(&self) -> usize {
+    pub fn accepted_count(&self) -> u64 {
         self.accepted_count
     }
 
+    pub fn dropped_count(&self) -> u64 {
+        self.dropped_by_trial.values().sum()
+    }
+
+    /// How many events of one trial were lost.
+    pub fn dropped_events(&self, trial_id: &str) -> u64 {
+        self.dropped_by_trial.get(trial_id).copied().unwrap_or(0)
+    }
+
     pub fn report(&self) -> IngestionReport {
-        if self.dropped_count > 0 {
-            IngestionReport {
-                capacity: self.capacity,
-                accepted_count: self.accepted_count,
-                dropped_count: self.dropped_count,
-                state: AssessmentState::Degraded,
-                reason: Some(format!(
-                    "ingestion_queue_saturated_dropped_{}",
-                    self.dropped_count
-                )),
-            }
-        } else {
-            IngestionReport {
-                capacity: self.capacity,
-                accepted_count: self.accepted_count,
-                dropped_count: 0,
-                state: AssessmentState::Issued,
-                reason: None,
-            }
+        let dropped_count = self.dropped_count();
+        let reason = saturation_reason(dropped_count);
+        IngestionReport {
+            capacity: self.capacity,
+            accepted_count: self.accepted_count,
+            dropped_count,
+            dropped_by_trial: self.dropped_by_trial.clone(),
+            state: match reason {
+                Some(_) => AssessmentState::Degraded,
+                None => AssessmentState::Issued,
+            },
+            reason,
         }
     }
 
-    /// Replays buffered observations for `trial_id`, propagating queue saturation into
-    /// an explicit `AssessmentState::Degraded` outcome rather than silently serving stale scores.
+    /// Replays the queued events of one trial, which is degraded if any of its events were lost.
     pub fn replay_trial_checked(
         &self,
         trial_id: &str,
         config: &ReplayConfig,
     ) -> IthilResult<ReplaySummary> {
         let mut summary = replay_trial(trial_id, &self.buffer, config)?;
-        if self.dropped_count > 0 {
+        if let Some(reason) = saturation_reason(self.dropped_events(trial_id)) {
             summary.state = AssessmentState::Degraded;
-            summary.degraded_reason = Some(format!(
-                "ingestion_queue_saturated_dropped_{}",
-                self.dropped_count
-            ));
+            summary.degraded_reason = Some(reason);
         }
         Ok(summary)
     }
+}
+
+fn saturation_reason(dropped: u64) -> Option<String> {
+    (dropped > 0).then(|| format!("ingestion_queue_saturated_dropped_{dropped}"))
 }

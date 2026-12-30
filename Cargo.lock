@@ -411,7 +411,9 @@ version = "0.3.0"
 dependencies = [
  "halbrand-anor",
  "halbrand-ithil",
+ "proptest",
  "serde",
+ "serde_json",
  "thiserror",
 ]
 
@@ -420,6 +422,7 @@ name = "halbrand-ithil"
 version = "0.3.0"
 dependencies = [
  "halbrand-anor",
+ "proptest",
  "serde",
  "thiserror",
 ]

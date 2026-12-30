@@ -20,8 +20,9 @@ pub use schema::{
     validate_assignments, validate_identifier, validate_label_trust, validate_observation,
     AssessmentState, AssignmentRecord, ClaimLevel, ClockDomain, ContextRecord, FeatureView,
     InputMode, LabelRecord, LabelSource, ObservationRecord, PhysicalUnit, PlannedRole, RecipeKind,
-    ScopedAssessment, SourceGranularity, TerminalStatus, ViewDescriptor,
+    ScopedAssessment, SourceGranularity, TerminalStatus, ViewDescriptor, MAX_EXACT_INTEGER,
 };
 pub use study::{
-    parse_study_toml, AuditConfig, ContinuityConfig, PrivacyConfig, StudyConfig, DEFAULT_SEED,
+    parse_study_toml, AuditConfig, ContinuityConfig, ExtractConfig, PrivacyConfig, StudyConfig,
+    DEFAULT_SEED,
 };

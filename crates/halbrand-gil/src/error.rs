@@ -1,0 +1,33 @@
+use halbrand_anor::AnorError;
+use halbrand_ithil::IthilError;
+use thiserror::Error;
+
+pub type GilResult<T> = Result<T, GilError>;
+
+/// Why features could not be extracted.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum GilError {
+    #[error(
+        "view '{view}' needs the order of events, but the source is summary_only and has none"
+    )]
+    SummaryOnlyForbidsAdjacency { view: String },
+
+    #[error("unrecognized view name: '{view}' (the views are {known})")]
+    UnknownView { view: String, known: String },
+
+    #[error("invalid extractor configuration: {detail}")]
+    InvalidConfig { detail: String },
+
+    #[error(transparent)]
+    Replay(#[from] IthilError),
+}
+
+impl From<AnorError> for GilError {
+    fn from(error: AnorError) -> Self {
+        let detail = match error {
+            AnorError::MalformedStudy { detail } => detail,
+            other => other.to_string(),
+        };
+        Self::InvalidConfig { detail }
+    }
+}
