@@ -1,0 +1,64 @@
+# Feeds random input to everything that reads files of other people. See README.md.
+
+[package]
+name = "halbrand-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Not part of the workspace of Halbrand, because it needs a compiler flag that only fuzzing sets.
+[workspace]
+
+[dependencies]
+halbrand = { path = "../crates/halbrand" }
+halbrand-anor = { path = "../crates/halbrand-anor" }
+halbrand-bundle = { path = "../crates/halbrand-bundle" }
+halbrand-gil = { path = "../crates/halbrand-gil" }
+halbrand-hollin = { path = "../crates/halbrand-hollin" }
+halbrand-traces = { path = "../crates/halbrand-traces" }
+libfuzzer-sys = "0.4"
+serde_json = "1"
+tempfile = "3"
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "trace"
+path = "targets/trace.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "command"
+path = "targets/command.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "events"
+path = "targets/events.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "settings"
+path = "targets/settings.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "model"
+path = "targets/model.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "study"
+path = "targets/study.rs"
+test = false
+doc = false

@@ -46,8 +46,8 @@ jobs:
           source .venv/bin/activate
           python -m pip install maturin==1.17.3
           maturin develop --locked --extras dev
-          ruff format --check python tests examples studies
-          ruff check python tests examples studies
+          ruff format --check python tests examples studies fuzz
+          ruff check python tests examples studies fuzz
           mypy
           python -m mypy.stubtest halbrand._core
 

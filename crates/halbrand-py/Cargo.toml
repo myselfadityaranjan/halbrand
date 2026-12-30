@@ -31,3 +31,7 @@ pyo3.workspace = true
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+# The macros of the bindings write unsafe code, and allow it for themselves.
+[lints.rust]
+unsafe_code = "deny"

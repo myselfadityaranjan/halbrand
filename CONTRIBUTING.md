@@ -20,13 +20,14 @@ Thank you for your interest in contributing to Halbrand.
    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
    cargo check -p halbrand-anor -p halbrand-ithil -p halbrand-gil -p halbrand-traces -p halbrand-wasm --target wasm32-unknown-unknown
    (cd packages/halbrand-browser && npm ci && npm run build && npm test)
-   ruff format --check python tests examples studies
-   ruff check python tests examples studies
+   ruff format --check python tests examples studies fuzz
+   ruff check python tests examples studies fuzz
    mypy
    python -m mypy.stubtest halbrand._core
    pytest -v
    mkdocs build --strict
    ```
+4. If you changed how Halbrand reads a file, let [the fuzzer](fuzz/README.md) try to break it for a minute.
 
 ## Releasing
 
