@@ -200,7 +200,7 @@ Make an empty study from a study.toml
 Usage: halbrand new [OPTIONS] <STUDY.TOML>
 
 Arguments:
-  <STUDY.TOML>  The description of the study, as docs/data-contract.md explains it
+  <STUDY.TOML>  The description of the study, as docs/settings.md explains it
 
 Options:
       --out <STUDY>  The new study [default: the name of the file, with .hb]

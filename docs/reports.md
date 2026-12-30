@@ -934,7 +934,7 @@ What one model did with the test runs.
 | `sha256` | text | The checksum of the file of the model. |
 | `gate` | [`GateReport`](#gatereport) | When the model gives a name. |
 | `scorecard` | [`Scorecard`](#scorecard) | How good it is. |
-| `slices` | object of objects of [`Slice`](#slice) | The results under each recording condition: first by context field, such as `runner`, then by value. Only fields with 2 to 20 values are here. |
+| `slices` | object of objects of [`Slice`](#slice) | The results under each recording condition: first by context field, such as `runner`, then by value. Only fields with 2 to 20 values are here. A field that names single runs or tasks, such as a session id, is left out. |
 | `wide_fields` | object of [`WideField`](#widefield) | The results for context fields with more values, by field. |
 | `known_predictions` | list of [`Prediction`](#prediction) | What it said about each known run. |
 | `outsider_predictions` | list of [`Prediction`](#prediction) | What it said about each run of an outsider. |
