@@ -198,16 +198,7 @@ impl Unfinished {
             return fs::rename(made, study).map_err(at(study));
         }
         // An empty folder stays the same one, because somebody can be in it.
-        let entries = fs::read_dir(&made).map_err(at(&made))?;
-        let names: io::Result<Vec<_>> = entries.map(|entry| Ok(entry?.file_name())).collect();
-        let mut names = names.map_err(at(&made))?;
-        // Nothing takes it for a study before it has its manifest.
-        names.sort_by_key(|name| name == "manifest.json");
-        for name in names {
-            let to = study.join(&name);
-            fs::rename(made.join(&name), &to).map_err(at(&to))?;
-        }
-        Ok(())
+        move_all(&made, study)
     }
 }
 
@@ -216,6 +207,20 @@ impl Drop for Unfinished {
         // If this fails, the next import tries again.
         let _ = fs::remove_dir_all(&self.folder);
     }
+}
+
+/// Moves the files of a study into another folder.
+fn move_all(made: &Path, study: &Path) -> Result<()> {
+    let entries = fs::read_dir(made).map_err(at(made))?;
+    let names: io::Result<Vec<_>> = entries.map(|entry| Ok(entry?.file_name())).collect();
+    let mut names = names.map_err(at(made))?;
+    // Nothing takes it for a study before it has its manifest.
+    names.sort_by_key(|name| name == "manifest.json");
+    for name in names {
+        let to = study.join(&name);
+        fs::rename(made.join(&name), &to).map_err(at(&to))?;
+    }
+    Ok(())
 }
 
 /// Where a study goes that is named by a link, or by a path without a name such as `.`.
@@ -409,4 +414,26 @@ fn outcome(trial: &Trial) -> Option<OutcomeRecord> {
 /// A negative cost stands for one that the harness does not know.
 pub(crate) fn known_cost(cost_usd: Option<f64>) -> Option<f64> {
     cost_usd.filter(|cost| *cost >= 0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn half_of_a_study_has_no_manifest() {
+        let folder = tempfile::tempdir().unwrap();
+        let (made, study) = (folder.path().join("made"), folder.path().join("study"));
+        for name in ["context", "manifest.json", "report", "study.toml"] {
+            fs::create_dir_all(made.join(name)).unwrap();
+        }
+        // This one is in the way of the report.
+        fs::create_dir_all(study.join("report/mine")).unwrap();
+        move_all(&made, &study).unwrap_err();
+        assert!(!study.join("manifest.json").exists());
+
+        fs::remove_dir_all(study.join("report")).unwrap();
+        move_all(&made, &study).unwrap();
+        assert!(study.join("manifest.json").exists() && study.join("report").exists());
+    }
 }
