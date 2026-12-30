@@ -86,8 +86,8 @@ jobs:
           uv venv
           uv pip install --resolution lowest-direct . "pytest>=8.3"
           uv pip list
-          # This test needs the browser build, and runs in the main Python job.
-          .venv/bin/python -m pytest --deselect tests/test_west_gate_parity.py::test_west_gate_python_and_wasm_hosts_are_bit_identical
+          # These tests need the browser build, and run in the main Python job.
+          .venv/bin/python -m pytest --ignore tests/test_west_gate_parity.py
 
   rust-core:
     name: Rust Core & WASM Check

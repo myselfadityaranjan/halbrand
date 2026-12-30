@@ -214,7 +214,8 @@ pub struct ViewDescriptor {
     pub revision: String,
     pub feature_names: Vec<String>,
     pub units: Vec<PhysicalUnit>,
-    /// What each feature measures, in one sentence each.
+    /// What each feature measures, in one sentence each. Descriptions stored before 0.3 lack it.
+    #[serde(default)]
     pub feature_meanings: Vec<String>,
     pub requires_adjacency: bool,
     pub supported_input_modes: Vec<InputMode>,
