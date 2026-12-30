@@ -359,19 +359,20 @@ halbrand import traces/ --out study.hb
 | Harbor, ATIF 1 and 2 | agent | source code, and the text of the standard |
 | Claude Code, session files | agent | documentation, and Harbor's source code that reads them |
 | Codex, session files | agent | source code |
-| Inspect, JSON logs | agent, task | source code |
+| Inspect, `.eval` files and JSON logs | agent, task | source code |
 | [Halbrand's own format](#a-format-you-can-write-yourself) | all | its tests |
 
 "Source code" and "documentation" mean that the reader was written after them and tested with small files made by hand. It has not met files from real runs yet. If one of yours is refused or read wrongly, please report it.
 
 - The harness is named after the format if the path does not name it. The agent is then the model that the file records.
 - Two files can name the same model in two ways, such as `openai/gpt-5` and `azure/gpt-5`. These count as two agents, and the command warns about them.
-- An `output.jsonl` of OpenHands and a log of Inspect name all of their runs, so the layout needs no names: `halbrand import output.jsonl --layout "*.jsonl" --out study.hb`, or `--layout "*.json"` for a folder of logs.
+- An `output.jsonl` of OpenHands and a log of Inspect name all of their runs, so the layout needs no names: `halbrand import output.jsonl --layout "*.jsonl" --out study.hb`, or `--layout "*.eval"` for a folder of logs.
 - A list of messages can stand alone or in a field `messages`. It is read if the messages of the agent record its tool calls in the form of OpenAI (`tool_calls`, `function_call`) or of Anthropic (`tool_use`, `server_tool_use`, `mcp_tool_use`). With calls in another form, or with none, it is refused, because commands that the text only quotes may never have run.
 - mini-swe-agent 1 is the exception, because it takes its commands from the text. Its files are known by `trajectory_format`, or by `exit_status` in `info`. A file with only the latter is refused if a reply holds a call in another form, such as `<function=...>`, or if most replies hold no command.
 - For a folder of OpenHands events, the layout ends in the folder: `--layout "{harness}/{agent}/{task}/events"`. The run counts as failed if one of the numbered events is missing or there twice.
 - Inspect names the solver as the harness, such as `react`. Rules for tools can stand under that name.
-- Inspect writes compressed `.eval` files by default. Turn them into text first with `inspect log convert --to json --output-dir logs-json logs/`.
+- In an `.eval` file of Inspect, each sample is read by itself. One that is damaged is a failed run, and the others count. A log of an evaluation that was stopped has the samples that were done until then.
+- A file can have any size if each of its lines is a run or a step, as in an `output.jsonl` of OpenHands or in Halbrand's own format. Any other file, each line and each sample can have up to 512 MB.
 - What a subagent did is not read, only that it was started.
 - Halbrand reads the order of the actions. Many formats also record the time of each action, but a study does not use it.
 - Scores and costs that a trace records are stored in the [outcomes](#outcomesparquet) of the study. `check` compares the scores.

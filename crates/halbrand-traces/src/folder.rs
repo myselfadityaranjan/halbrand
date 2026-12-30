@@ -1,11 +1,9 @@
 //! Finds the runs in a folder of traces.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use halbrand_anor::sha256_hex;
 use rayon::prelude::*;
 use serde_json::Value;
 use thiserror::Error;
@@ -13,20 +11,16 @@ use unicode_normalization::UnicodeNormalization;
 use walkdir::WalkDir;
 
 use crate::action::Actions;
-use crate::formats::is_own;
+use crate::formats::{is_own, LOOKED_AT};
 use crate::jobs;
-use crate::json::{decode, decode_start, parse_json};
+use crate::json::parse_json;
 use crate::layout::{Layout, Name, Names, Pattern};
+use crate::read::{first_lines, read_event_files, read_file, said, Content, File};
 use crate::tools::{tools_used, ToolList, ToolMap, UnknownTools};
-use crate::trace::{read_events, read_traces, Origin, Outcome, Trace};
+use crate::trace::{Context, Origin, Outcome, Trace};
 
-/// How many lines, or files, are looked at to find out what something is.
-pub(crate) const LOOKED_AT: usize = 10;
 /// The endings that files with traces have.
 const ENDINGS: [&str; 5] = ["json", "jsonl", "ndjson", "traj", "eval"];
-/// How many bytes of a file are read at first to find these lines.
-const START: u64 = 1 << 16;
-
 /// Why no study can be made from a folder.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ImportError {
@@ -207,8 +201,6 @@ impl Found {
     }
 }
 
-/// A file, or why it cannot be opened.
-pub(crate) type File = Result<PathBuf, String>;
 /// The files of a folder by their name in it.
 pub(crate) type Files = BTreeMap<String, File>;
 
@@ -339,30 +331,6 @@ fn name_in(folder: &Path, path: &Path) -> String {
     parts.join("/")
 }
 
-/// An error of the operating system without its number.
-fn said(problem: &io::Error) -> String {
-    let text = problem.to_string();
-    let end = text.find(" (os error").unwrap_or(text.len());
-    text[..end].to_owned()
-}
-
-/// The text of a file, or why there is none.
-pub(crate) fn text_of(file: &File) -> Result<String, String> {
-    let bytes = match file {
-        Ok(path) => std::fs::read(path).map_err(|problem| said(&problem)),
-        Err(reason) => Err(reason.clone()),
-    };
-    let bytes = bytes.map_err(|reason| format!("the file could not be opened ({reason})"))?;
-    if bytes.starts_with(b"PK\x03\x04") {
-        return Err(
-            "it is a ZIP file. If it is a log of Inspect, turn it into JSON with 'inspect log \
-             convert --to json'"
-                .to_owned(),
-        );
-    }
-    decode(bytes).ok_or_else(|| "it is not text in UTF-8 or UTF-16".to_owned())
-}
-
 /// One or more files that together hold one trace or several.
 enum Source {
     File(File),
@@ -389,12 +357,6 @@ impl Use {
     }
 }
 
-/// What one or more files say, with the checksum of their text.
-struct Content {
-    traces: Vec<Trace>,
-    sha256: String,
-}
-
 impl Source {
     /// The file, or the first of several.
     fn file(&self) -> Option<&File> {
@@ -405,35 +367,10 @@ impl Source {
     }
 
     fn read(&self, tools: &ToolMap, harness: Option<&str>) -> Result<Content, String> {
+        let context = Context { tools, harness };
         match self {
-            Self::File(file) => {
-                let text = text_of(file)?;
-                let traces = read_traces(&text, tools, harness);
-                Ok(Content {
-                    traces: traces.map_err(|problem| problem.to_string())?,
-                    sha256: sha256_hex(text.as_bytes()),
-                })
-            }
-            Self::Events(files) => {
-                let mut texts = String::new();
-                let events = files.iter().enumerate().map(|(expected, (number, file))| {
-                    if *number > expected {
-                        return Err(format!("its event {expected} is missing"));
-                    }
-                    if *number < expected {
-                        return Err(format!("two of its files hold the event {number}"));
-                    }
-                    let text = text_of(file)?;
-                    texts.push_str(&text);
-                    let event = parse_json(&text);
-                    event.ok_or_else(|| format!("its event {number} is not valid JSON"))
-                });
-                let events: Vec<_> = events.collect::<Result<_, _>>()?;
-                Ok(Content {
-                    traces: vec![read_events(&events, tools, harness)],
-                    sha256: sha256_hex(texts.as_bytes()),
-                })
-            }
+            Self::File(file) => read_file(file, context),
+            Self::Events(files) => read_event_files(files, context),
         }
     }
 
@@ -481,30 +418,6 @@ impl Source {
             } = &trace.origin;
             harness.is_some() && agent.is_some() && task.is_some()
         })
-    }
-}
-
-/// The first lines of a file that hold something.
-fn first_lines(path: &Path) -> io::Result<Vec<String>> {
-    let mut file = std::fs::File::open(path)?;
-    let mut bytes = Vec::new();
-    let mut more = START;
-    loop {
-        let read = file.by_ref().take(more).read_to_end(&mut bytes)?;
-        let is_whole = (read as u64) < more;
-        let text = decode_start(&bytes);
-        // The last line can go on in what was not read.
-        let end = if is_whole {
-            text.len()
-        } else {
-            text.rfind('\n').unwrap_or(0)
-        };
-        let lines = text[..end].lines().filter(|line| !line.trim().is_empty());
-        let lines: Vec<String> = lines.take(LOOKED_AT).map(str::to_owned).collect();
-        if is_whole || lines.len() == LOOKED_AT {
-            return Ok(lines);
-        }
-        more = 4 * bytes.len() as u64;
     }
 }
 

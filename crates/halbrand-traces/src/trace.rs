@@ -6,7 +6,6 @@ use thiserror::Error;
 
 use crate::action::Actions;
 use crate::formats;
-use crate::json::{parse_json, parse_lines};
 use crate::recorder::Recorder;
 use crate::tools::{is_name, ToolMap};
 
@@ -97,6 +96,8 @@ pub enum TraceError {
          {problem}"
     )]
     Pattern { problem: String },
+    #[error("its part {part} cannot be read: {problem}")]
+    Part { part: String, problem: String },
     /// A mistake in the format of Halbrand itself.
     #[error("line {line}: {problem}")]
     Line { line: usize, problem: String },
@@ -144,20 +145,11 @@ pub fn read_traces(
     tools: &ToolMap,
     harness: Option<&str>,
 ) -> Result<Vec<Trace>, TraceError> {
-    let context = Context { tools, harness };
-    match parse_json(text) {
-        Some(data) => read_value(data, tools, harness),
-        None => formats::from_lines(parse_lines(text), context),
-    }
+    formats::read(text, Context { tools, harness })
 }
 
 /// Reads a file whose text is one JSON value.
-pub(crate) fn read_value(
-    data: Value,
-    tools: &ToolMap,
-    harness: Option<&str>,
-) -> Result<Vec<Trace>, TraceError> {
-    let context = Context { tools, harness };
+pub(crate) fn read_value(data: Value, context: Context) -> Result<Vec<Trace>, TraceError> {
     match data {
         Value::Array(entries) => formats::from_list(&entries, context),
         Value::Object(_) => formats::from_object(data, context),
@@ -166,6 +158,6 @@ pub(crate) fn read_value(
 }
 
 /// Reads the events of one conversation of `OpenHands`.
-pub(crate) fn read_events(events: &[Value], tools: &ToolMap, harness: Option<&str>) -> Trace {
-    formats::from_events(events, Context { tools, harness })
+pub(crate) fn read_events(events: &[Value], context: Context) -> Trace {
+    formats::from_events(events, context)
 }

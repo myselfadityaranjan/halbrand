@@ -1539,11 +1539,16 @@ fn a_missing_or_doubled_event_makes_an_openhands_run_unreadable() {
 }
 
 #[test]
-fn compressed_logs_say_how_to_turn_them_into_text() {
-    let root = folder();
-    write(root.path(), "h1/a/t1.json", b"PK\x03\x04\x14\x00");
-    let reason = &plan_default(&root).report.unreadable[0].reason;
-    assert!(reason.contains("inspect log convert --to json"), "{reason}");
+fn a_folder_of_packed_logs_needs_a_layout_without_names() {
+    let root = TempDir::new().unwrap();
+    // A ZIP file without parts.
+    let empty = [&b"PK\x05\x06"[..], &[0; 18]].concat();
+    write(root.path(), "logs/a.eval", &empty);
+    let result = plan(&root, "logs/*.eval");
+    let expected = "logs/a.eval cannot be read, and nothing else says which runs it holds: A ZIP \
+                    file that is not a log of Inspect cannot be read. Unpack it first. ";
+    let problem = problem(result);
+    assert!(problem.starts_with(expected), "{problem}");
 }
 
 fn harbor_trial(root: &Path, name: &str, model: &str, more: serde_json::Value) {

@@ -5,13 +5,16 @@
 //! command is kept.
 
 mod action;
+mod archive;
 mod fields;
 mod folder;
 mod formats;
 mod jobs;
 mod json;
 mod layout;
+mod read;
 mod recorder;
+mod room;
 mod shell;
 mod study;
 mod time;

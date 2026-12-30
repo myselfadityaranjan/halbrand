@@ -9,11 +9,13 @@ use rayon::prelude::*;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::folder::{composed, linked, refuse_if_stopped, text_of, Files, Found, ImportError, Run};
-use crate::formats::CONTINUED;
+use crate::folder::{composed, linked, refuse_if_stopped, Files, Found, ImportError, Run};
+use crate::formats::{read, CONTINUED};
 use crate::json::parse_json;
+use crate::read::{size_of, text_of, text_within};
+use crate::room::{make_room, LARGEST};
 use crate::tools::ToolMap;
-use crate::trace::{read_traces, read_value, Outcome, Trace};
+use crate::trace::{read_value, Context, Outcome, Trace};
 
 /// The logs of a trial in the order in which they are tried. Harbor can write both.
 const LOGS: [&str; 2] = ["agent/trajectory.json", "agent/trajectory.atif.jsonl"];
@@ -203,11 +205,17 @@ fn read_log(
             LOGS[0]
         ));
     };
-    let text = text_of(log)?;
+    let _room = make_room(size_of(log));
+    let mut left = LARGEST;
+    let text = text_within(log, &mut left)?;
     let sha256 = sha256_hex(text.as_bytes());
-    let mut traces = match whole_log(files, folder, text)? {
-        Log::Whole(log) => read_value(log, tools, Some(harness)),
-        Log::Lines(text) => read_traces(&text, tools, Some(harness)),
+    let context = Context {
+        tools,
+        harness: Some(harness),
+    };
+    let mut traces = match whole_log(files, folder, text, left)? {
+        Log::Whole(log) => read_value(log, context),
+        Log::Lines(text) => read(&text, context),
     }
     .map_err(|problem| problem.to_string())?;
     match (traces.pop(), traces.len()) {
@@ -223,8 +231,9 @@ enum Log {
 }
 
 /// Reads a log. With one of its settings, Terminus 2 starts another file each time that it sums up
-/// its context. Each file names the next one, and the last one has the costs of all.
-fn whole_log(files: &Files, folder: &str, text: String) -> Result<Log, String> {
+/// its context. Each file names the next one, and the last one has the costs of all. The other files
+/// can have `left` bytes together.
+fn whole_log(files: &Files, folder: &str, text: String, mut left: u64) -> Result<Log, String> {
     let Some(mut log) = parse_json(&text) else {
         return Ok(Log::Lines(text));
     };
@@ -237,7 +246,7 @@ fn whole_log(files: &Files, folder: &str, text: String) -> Result<Log, String> {
         }
         // Only listed files are found, so no name leads out of the folder of the trial.
         let file = files.get(&format!("{folder}agent/{next}"));
-        let text = text_of(file.ok_or_else(|| problem("is missing"))?)?;
+        let text = text_within(file.ok_or_else(|| problem("is missing"))?, &mut left)?;
         let mut part = parse_json(&text).ok_or_else(|| problem("is not valid JSON"))?;
         let (Some(steps), Some(more)) = (steps_of(&mut log), steps_of(&mut part)) else {
             return Err(problem(

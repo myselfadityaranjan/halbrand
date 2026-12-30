@@ -26,17 +26,20 @@ pub fn parse_json(text: &str) -> Option<Value> {
     serde_json::from_str(&shallow(&text)).ok()
 }
 
-/// Parses JSON lines, with their numbers. Empty lines are skipped.
+/// Parses one line of a file. The number of the line is only for the error.
+pub(crate) fn parse_line(line: usize, text: &str) -> Result<(usize, Value), TraceError> {
+    let value = parse_json(text).ok_or(TraceError::LineNotJson { line })?;
+    Ok((line, value))
+}
+
+/// Parses JSON lines, with their numbers from `first` on. Empty lines are skipped.
 pub(crate) fn parse_lines(
     text: &str,
+    first: usize,
 ) -> impl Iterator<Item = Result<(usize, Value), TraceError>> + '_ {
-    let lines = text.lines().enumerate().map(|(at, line)| (at + 1, line));
-    lines
-        .filter(|(_, line)| !line.trim().is_empty())
-        .map(|(line, text)| {
-            let value = parse_json(text).ok_or(TraceError::LineNotJson { line })?;
-            Ok((line, value))
-        })
+    let lines = text.lines().enumerate();
+    let lines = lines.filter(|(_, line)| !line.trim().is_empty());
+    lines.map(move |(at, line)| parse_line(first + at, line))
 }
 
 /// How the text in a file is written, as a mark at its start says. Without one it is UTF-8.
@@ -55,6 +58,11 @@ impl Encoding {
             text => (Self::Utf8, text),
         }
     }
+}
+
+/// Whether a file that starts with these bytes is text in UTF-16.
+pub(crate) fn is_utf16(start: &[u8]) -> bool {
+    matches!(Encoding::of(start).0, Encoding::Utf16(_))
 }
 
 /// The text in a file, or `None` if it is something else.

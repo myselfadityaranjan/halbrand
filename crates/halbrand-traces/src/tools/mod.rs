@@ -12,7 +12,8 @@ use thiserror::Error;
 use toml::Table;
 
 use crate::action::Action;
-use crate::folder::{composed, text_of};
+use crate::folder::composed;
+use crate::read::text_of;
 use crate::shell::{python_action, read_script, read_words, Script};
 
 pub(crate) use used::tools_used;

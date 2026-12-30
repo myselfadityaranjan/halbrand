@@ -63,15 +63,19 @@ struct End {
     outcome: Outcome,
 }
 
-pub(super) fn read(lines: &[Line], context: Context) -> Traces {
+pub(super) fn read(
+    lines: impl Iterator<Item = Result<Line, TraceError>>,
+    context: Context,
+) -> Traces {
     let mut runs: Vec<(Key, Run)> = Vec::new();
     let mut places: BTreeMap<Key, usize> = BTreeMap::new();
-    for (line, data) in lines {
-        let fields = Fields::new(*line, data)?;
+    for line in lines {
+        let (line, data) = line?;
+        let fields = Fields::new(line, &data)?;
         let key = fields.run()?;
         let place = *places.entry(key.clone()).or_insert_with(|| {
             let run = Run {
-                first_line: *line,
+                first_line: line,
                 ..Run::default()
             };
             runs.push((key, run));
