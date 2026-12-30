@@ -1,0 +1,405 @@
+//! Decision trees, grown exactly as scikit-learn grows them for the same seed.
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{HollinError, HollinResult};
+use crate::features::check_finite;
+use crate::numeric::Matrix;
+
+const DEEPEST: usize = 5;
+const SMALLEST_LEAF: usize = 3;
+/// Values closer than this are not told apart.
+const SAME: f32 = 1e-7;
+
+/// A tree whose first node is the root. Children always come after their parent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "TreeFile", into = "TreeFile")]
+pub struct Tree {
+    nodes: Vec<Node>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Node {
+    /// How common each class is among the training rows that reach this node.
+    shares: Vec<f64>,
+    split: Option<Split>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Split {
+    column: usize,
+    threshold: f64,
+    left: usize,
+    right: usize,
+}
+
+impl Tree {
+    /// `labels` are class numbers below `classes`. The seed decides between equally good splits.
+    pub fn grow(x: &Matrix, labels: &[usize], classes: usize, seed: u64) -> Self {
+        let mut grower = Grower {
+            columns: (0..x.columns())
+                .map(|c| x.column(c).map(|v| v as f32).collect())
+                .collect(),
+            labels,
+            classes,
+            draw: ColumnDraw::new(x.columns(), seed),
+            nodes: Vec::new(),
+        };
+        let everyone: Vec<usize> = (0..labels.len()).collect();
+        grower.grow(everyone, 0, 0);
+        Self {
+            nodes: grower.nodes,
+        }
+    }
+
+    /// The class shares of the leaf that these features lead to.
+    pub fn probabilities(&self, features: &[f64]) -> Vec<f64> {
+        let mut node = &self.nodes[0];
+        while let Some(split) = node.split {
+            // Thresholds were chosen between values in single precision.
+            let goes_left = f64::from(features[split.column] as f32) <= split.threshold;
+            node = &self.nodes[if goes_left { split.left } else { split.right }];
+        }
+        node.shares.clone()
+    }
+
+    /// Checks a tree that was read from a file.
+    pub(crate) fn check(&self, columns: usize, classes: usize) -> HollinResult<()> {
+        for node in &self.nodes {
+            check_finite("leaf_shares", &node.shares, classes)?;
+            if node.split.is_some_and(|split| split.column >= columns) {
+                return Err(malformed("the tree splits on an unknown feature"));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn malformed(detail: &str) -> HollinError {
+    HollinError::MalformedModel {
+        detail: detail.to_string(),
+    }
+}
+
+struct Grower<'a> {
+    columns: Vec<Vec<f32>>,
+    labels: &'a [usize],
+    classes: usize,
+    draw: ColumnDraw,
+    nodes: Vec<Node>,
+}
+
+/// The best split of a node, before its children exist.
+struct Candidate {
+    column: usize,
+    threshold: f64,
+    left: Vec<f64>,
+    right: Vec<f64>,
+}
+
+impl Grower<'_> {
+    /// Adds a node for these rows and everything below it, and returns its position.
+    /// `constant` columns at the front of the draw are known to be the same in all rows.
+    fn grow(&mut self, rows: Vec<usize>, depth: usize, constant: usize) -> usize {
+        let mut counts = vec![0.0; self.classes];
+        for &row in &rows {
+            counts[self.labels[row]] += 1.0;
+        }
+        let position = self.nodes.len();
+        self.nodes.push(Node {
+            shares: counts.iter().map(|c| c / rows.len() as f64).collect(),
+            split: None,
+        });
+        if depth == DEEPEST || rows.len() < 2 * SMALLEST_LEAF || gini(&counts) <= f64::EPSILON {
+            return position;
+        }
+        let (best, constant) = self.best_split(&rows, &counts, constant);
+        let Some(best) = best.filter(|b| self.helps(b, &counts)) else {
+            return position;
+        };
+        let column = &self.columns[best.column];
+        let (left, right) = rows
+            .into_iter()
+            .partition(|&row| f64::from(column[row]) <= best.threshold);
+        let left = self.grow(left, depth + 1, constant);
+        let right = self.grow(right, depth + 1, constant);
+        self.nodes[position].split = Some(Split {
+            column: best.column,
+            threshold: best.threshold,
+            left,
+            right,
+        });
+        position
+    }
+
+    /// The split with the purest children, and the number of columns now known to be constant.
+    fn best_split(
+        &mut self,
+        rows: &[usize],
+        counts: &[f64],
+        constant: usize,
+    ) -> (Option<Candidate>, usize) {
+        let mut best: Option<Candidate> = None;
+        let mut best_value = f64::NEG_INFINITY;
+        let mut round = self.draw.start(constant);
+        while let Some(column) = round.next_column() {
+            let values = &self.columns[column];
+            let mut sorted: Vec<(f32, usize)> =
+                rows.iter().map(|&r| (values[r], self.labels[r])).collect();
+            sorted.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+            if sorted[sorted.len() - 1].0 <= sorted[0].0 + SAME {
+                round.was_constant();
+                continue;
+            }
+            round.was_useful();
+            let mut left = vec![0.0; counts.len()];
+            for (at, pair) in sorted.windows(2).enumerate() {
+                left[pair[0].1] += 1.0;
+                let (on_left, on_right) = (at + 1, sorted.len() - at - 1);
+                if pair[1].0 <= pair[0].0 + SAME || on_left.min(on_right) < SMALLEST_LEAF {
+                    continue;
+                }
+                let right: Vec<f64> = counts.iter().zip(&left).map(|(all, l)| all - l).collect();
+                let value = -(on_right as f64) * gini(&right) - on_left as f64 * gini(&left);
+                if value > best_value {
+                    best_value = value;
+                    best = Some(Candidate {
+                        column,
+                        threshold: f64::from(pair[0].0) / 2.0 + f64::from(pair[1].0) / 2.0,
+                        left: left.clone(),
+                        right,
+                    });
+                }
+            }
+        }
+        let constant = round.finish();
+        (best, constant)
+    }
+
+    /// A split must not leave the children less pure than their parent.
+    fn helps(&self, split: &Candidate, counts: &[f64]) -> bool {
+        let size = |counts: &[f64]| counts.iter().sum::<f64>();
+        let here = size(counts);
+        let gain = gini(counts)
+            - size(&split.right) / here * gini(&split.right)
+            - size(&split.left) / here * gini(&split.left);
+        here / self.labels.len() as f64 * gain + f64::EPSILON >= 0.0
+    }
+}
+
+/// How mixed the classes are: 0 when there is only one.
+fn gini(counts: &[f64]) -> f64 {
+    let total: f64 = counts.iter().sum();
+    let squares: f64 = counts.iter().map(|c| c * c).sum();
+    1.0 - squares / (total * total)
+}
+
+/// Draws the columns of each node in a random order that depends only on the seed.
+///
+/// Two columns can split the rows equally well. The first one drawn is then used, so this must
+/// follow scikit-learn's own order for a study to keep getting the tree it always got.
+struct ColumnDraw {
+    order: Vec<usize>,
+    constants: Vec<usize>,
+    random: u32,
+}
+
+impl ColumnDraw {
+    fn new(columns: usize, seed: u64) -> Self {
+        Self {
+            order: (0..columns).collect(),
+            constants: (0..columns).collect(),
+            random: first_numpy_draw((seed ^ (seed >> 32)) as u32),
+        }
+    }
+
+    fn start(&mut self, known_constant: usize) -> Round<'_> {
+        Round {
+            undrawn_end: self.order.len(),
+            draw: self,
+            known_constant,
+            skipped: 0,
+            found_constant: 0,
+            current: 0,
+        }
+    }
+
+    fn below(&mut self, bound: usize) -> usize {
+        self.random = self.random.max(1);
+        self.random ^= self.random << 13;
+        self.random ^= self.random >> 17;
+        self.random ^= self.random << 5;
+        (self.random % (1 << 31)) as usize % bound
+    }
+}
+
+/// The draw of one node. `order` holds, one after the other: known constant columns already
+/// skipped, those not drawn yet, constant columns found here, undrawn columns, useful columns.
+struct Round<'a> {
+    draw: &'a mut ColumnDraw,
+    undrawn_end: usize,
+    known_constant: usize,
+    skipped: usize,
+    found_constant: usize,
+    current: usize,
+}
+
+impl Round<'_> {
+    fn next_column(&mut self) -> Option<usize> {
+        while self.undrawn_end > self.known_constant + self.found_constant {
+            let choices = self.undrawn_end - self.found_constant - self.skipped;
+            let drawn = self.skipped + self.draw.below(choices);
+            if drawn < self.known_constant {
+                self.draw.order.swap(self.skipped, drawn);
+                self.skipped += 1;
+            } else {
+                self.current = drawn + self.found_constant;
+                return Some(self.draw.order[self.current]);
+            }
+        }
+        None
+    }
+
+    fn was_constant(&mut self) {
+        let constant = self.known_constant + self.found_constant;
+        self.draw.order.swap(self.current, constant);
+        self.found_constant += 1;
+    }
+
+    fn was_useful(&mut self) {
+        self.undrawn_end -= 1;
+        self.draw.order.swap(self.undrawn_end, self.current);
+    }
+
+    /// Restores the order of the known constant columns, which sibling nodes rely on.
+    fn finish(self) -> usize {
+        let ColumnDraw {
+            order, constants, ..
+        } = self.draw;
+        let known = self.known_constant;
+        let constant = known + self.found_constant;
+        order[..known].copy_from_slice(&constants[..known]);
+        constants[known..constant].copy_from_slice(&order[known..constant]);
+        constant
+    }
+}
+
+/// `numpy.random.RandomState(seed).randint(0, 2**31 - 1)`, which seeds scikit-learn's trees.
+fn first_numpy_draw(seed: u32) -> u32 {
+    const SIZE: usize = 624;
+    const SHIFT: usize = 397;
+    let mut state = [seed; SIZE];
+    for i in 1..SIZE {
+        let last = state[i - 1];
+        state[i] = (last ^ (last >> 30))
+            .wrapping_mul(1_812_433_253)
+            .wrapping_add(i as u32);
+    }
+    (0..SIZE - SHIFT)
+        .map(|i| {
+            let mixed = (state[i] & (1 << 31)) | (state[i + 1] & !(1 << 31));
+            let mut word = state[i + SHIFT] ^ (mixed >> 1) ^ ((mixed & 1) * 0x9908_b0df);
+            word ^= word >> 11;
+            word ^= (word << 7) & 0x9d2c_5680;
+            word ^= (word << 15) & 0xefc6_0000;
+            (word ^ (word >> 18)) & !(1 << 31)
+        })
+        .find(|word| *word < (1 << 31) - 1)
+        .unwrap_or(0)
+}
+
+/// The tree as parallel lists, one entry per node. A leaf has the children -1.
+#[derive(Clone, Serialize, Deserialize)]
+struct TreeFile {
+    left: Vec<i64>,
+    right: Vec<i64>,
+    feature: Vec<i64>,
+    threshold: Vec<f64>,
+    leaf_shares: Vec<Vec<f64>>,
+}
+
+const NO_CHILD: i64 = -1;
+const NO_COLUMN: i64 = -2;
+
+impl From<Tree> for TreeFile {
+    fn from(tree: Tree) -> Self {
+        let list = |field: fn(Split) -> usize, none: i64| {
+            let nodes = tree.nodes.iter();
+            nodes
+                .map(|n| n.split.map_or(none, |s| field(s) as i64))
+                .collect()
+        };
+        Self {
+            left: list(|s| s.left, NO_CHILD),
+            right: list(|s| s.right, NO_CHILD),
+            feature: list(|s| s.column, NO_COLUMN),
+            threshold: tree
+                .nodes
+                .iter()
+                .map(|n| n.split.map_or(NO_COLUMN as f64, |s| s.threshold))
+                .collect(),
+            leaf_shares: tree.nodes.into_iter().map(|n| n.shares).collect(),
+        }
+    }
+}
+
+impl TryFrom<TreeFile> for Tree {
+    type Error = HollinError;
+
+    fn try_from(file: TreeFile) -> HollinResult<Self> {
+        let n = file.left.len();
+        let lists = [file.right.len(), file.feature.len(), file.threshold.len()];
+        if n == 0 || lists.iter().any(|len| *len != n) || file.leaf_shares.len() != n {
+            return Err(malformed("the tree is empty or its lists differ in length"));
+        }
+        check_finite("threshold", &file.threshold, n)?;
+        let nodes = file.leaf_shares.into_iter().enumerate();
+        let nodes = nodes.map(|(at, shares)| {
+            let (left, right) = (file.left[at], file.right[at]);
+            if left == NO_CHILD && right == NO_CHILD {
+                return Ok(Node {
+                    shares,
+                    split: None,
+                });
+            }
+            // Children always come later, so every walk down the tree ends.
+            let child = |c: i64| usize::try_from(c).ok().filter(|c| (at + 1..n).contains(c));
+            let column = usize::try_from(file.feature[at]).ok();
+            let (Some(left), Some(right), Some(column)) = (child(left), child(right), column)
+            else {
+                return Err(malformed("tree children are out of order"));
+            };
+            let threshold = file.threshold[at];
+            Ok(Node {
+                shares,
+                split: Some(Split {
+                    column,
+                    threshold,
+                    left,
+                    right,
+                }),
+            })
+        });
+        Ok(Self {
+            nodes: nodes.collect::<HollinResult<_>>()?,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_draw_matches_numpy() {
+        let expected = [
+            (0, 209_652_396),
+            (1, 1_791_095_845),
+            (111, 481_767_252),
+            (u32::MAX, 419_326_371),
+        ];
+        for (seed, drawn) in expected {
+            assert_eq!(first_numpy_draw(seed), drawn);
+        }
+    }
+}

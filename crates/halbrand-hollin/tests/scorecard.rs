@@ -1,0 +1,297 @@
+//! Counting right, wrong and silent answers without losing a trial.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use halbrand_anor::AssessmentState::{self, Abstain, Degraded, Insufficient, Issued, Unsupported};
+use halbrand_hollin::{
+    share_interval, IntervalMethod, Outcome, Scorecard, ScoredTrial, WithdrawnTrial,
+};
+use proptest::prelude::*;
+
+/// A trial of `truth` in `block` that got the name `named`, or none.
+fn row(block: &str, truth: &str, named: Option<&str>) -> ScoredTrial {
+    ScoredTrial {
+        trial_id: format!("{block}/{truth}"),
+        block_id: block.to_string(),
+        group_id: None,
+        true_label: Some(truth.to_string()),
+        runner: Some("X".to_string()),
+        condition: None,
+        state: if named.is_some() { Issued } else { Abstain },
+        pred_label: named.map(str::to_string),
+        best_guess: named.map(str::to_string),
+        raw_score: Some(0.9),
+    }
+}
+
+fn count(known: &[ScoredTrial], outsiders: &[ScoredTrial]) -> Scorecard {
+    Scorecard::count(known, outsiders, &[], 111)
+}
+
+#[test]
+fn a_silent_model_has_no_error_rate() {
+    let card = count(&[row("1", "A", None), row("1", "B", None)], &[]);
+    assert_eq!(card.known.selective_error, None);
+    assert_eq!((card.known.coverage, card.known.abstain), (0.0, 2));
+    assert!(!card.known.passes_coverage_gate);
+    assert_eq!(card.uncertainty.selective_error, None);
+    assert_eq!(card.uncertainty.zero_error_95_upper_limit, None);
+}
+
+#[test]
+fn names_are_counted_for_the_agent_that_got_them() {
+    let rows = [
+        row("1", "A", Some("A")),
+        row("1", "B", Some("A")),
+        row("2", "A", Some("A")),
+        row("2", "B", None),
+    ];
+    let card = count(&rows, &[]);
+    let agent = |name: &str| {
+        let a = &card.known.per_candidate[name];
+        (a.assigned, a.correct, a.wrong, a.times_named, a.recall)
+    };
+    assert_eq!(agent("A"), (2, 2, 0, 3, 1.0));
+    assert_eq!(agent("B"), (2, 0, 1, 0, 0.0));
+    assert_eq!(card.known.selective_error, Some(1.0 / 3.0));
+}
+
+#[test]
+fn a_block_passes_only_if_every_planned_trial_in_it_does() {
+    let rows = [
+        row("1", "A", Some("A")),
+        row("1", "B", Some("B")),
+        row("2", "A", Some("A")),
+        row("2", "B", None),
+        row("3", "A", Some("A")),
+    ];
+    let gone = |block: &str, outsider| WithdrawnTrial {
+        block_id: block.to_string(),
+        outsider,
+    };
+    let withdrawn = [gone("3", false), gone("4", false), gone("1", true)];
+    let found = Scorecard::count(&rows, &[], &withdrawn, 111);
+    assert_eq!(found.joint_task_success.blocks, ["1"]);
+    assert_eq!(found.joint_task_success.scheduled_blocks, 4);
+    assert_eq!((found.known.withdrawn, found.outsider.withdrawn), (2, 1));
+}
+
+/// The same agent and the same runner twice, under two conditions.
+fn crossed(name: impl Fn(&str, &str, &str) -> Option<&'static str>) -> Vec<ScoredTrial> {
+    let mut rows = Vec::new();
+    for condition in ["low", "high"] {
+        for runner in ["X", "Y"] {
+            for agent in ["A", "B"] {
+                rows.push(ScoredTrial {
+                    trial_id: format!("{agent}/{runner}/{condition}"),
+                    runner: Some(runner.to_string()),
+                    condition: Some(condition.to_string()),
+                    ..row("1", agent, name(agent, runner, condition))
+                });
+            }
+        }
+    }
+    rows
+}
+
+#[test]
+fn a_pair_differs_in_one_factor_only() {
+    // The name depends on the condition alone, so neither runner nor agent changes it.
+    let by_condition = crossed(|_, _, c| Some(if c == "low" { "A" } else { "B" }));
+    let found = count(&by_condition, &[]).paired_sensitivity;
+    assert_eq!((found.runner_pairs, found.change_runner_all_state), (4, 0));
+    assert_eq!((found.agent_pairs, found.change_agent_all_state), (4, 0));
+
+    let by_runner = crossed(|_, r, _| Some(if r == "X" { "A" } else { "B" }));
+    let found = count(&by_runner, &[]).paired_sensitivity;
+    assert_eq!(
+        (
+            found.change_runner_all_state,
+            found.change_runner_both_issued
+        ),
+        (4, 4)
+    );
+    assert_eq!(found.change_agent_all_state, 0);
+
+    let silent_on_y = crossed(|_, r, _| (r == "X").then_some("A"));
+    let found = count(&silent_on_y, &[]).paired_sensitivity;
+    assert_eq!(
+        (
+            found.change_runner_all_state,
+            found.change_runner_both_issued
+        ),
+        (4, 0)
+    );
+}
+
+#[test]
+fn repeats_of_a_trial_are_not_pairs() {
+    let mut rows = crossed(|_, _, _| Some("A"));
+    rows.retain(|r| r.runner.as_deref() == Some("X") && r.true_label.as_deref() == Some("A"));
+    let repeats: Vec<_> = rows.iter().cloned().chain(rows.clone()).collect();
+    let found = count(&repeats, &[]).paired_sensitivity;
+    assert_eq!((found.runner_pairs, found.agent_pairs), (0, 0));
+}
+
+#[test]
+fn outsiders_are_counted_by_agent() {
+    let mut rows = vec![
+        row("1", "O1", Some("A")),
+        row("2", "O1", None),
+        row("3", "O2", None),
+    ];
+    let one = count(&[], &rows[..2]);
+    assert_eq!((one.outsider.agents, one.outsider.named_wrongly), (1, 1));
+    // One agent cannot show how much agents differ.
+    assert_eq!(one.uncertainty.outsider_naming, None);
+    let two = count(&[], &rows);
+    let interval = two.uncertainty.outsider_naming.unwrap();
+    assert_eq!((interval.groups, interval.trials), (2, 3));
+    assert!((interval.estimate - 1.0 / 3.0).abs() < 1e-12);
+
+    rows[2].true_label = None;
+    let nameless = count(&[], &rows).outsider;
+    assert_eq!((nameless.agents, nameless.by_agent.len()), (1, 2));
+}
+
+#[test]
+fn calibration_covers_silent_trials_and_leaves_empty_bins_empty() {
+    let mut silent = row("1", "A", None);
+    silent.best_guess = Some("B".to_string());
+    silent.raw_score = Some(0.5);
+    let mut lost = row("2", "A", None);
+    lost.state = Insufficient;
+    let card = count(&[row("3", "A", Some("A")), silent, lost], &[]);
+    let found = card.calibration.unwrap();
+    assert_eq!(
+        (
+            found.all_scored.trials,
+            found.named_only.as_ref().unwrap().trials
+        ),
+        (2, 1)
+    );
+    // (1 - 0.9)^2 and (0 - 0.5)^2, on average.
+    assert!((found.all_scored.brier_loss - 0.13).abs() < 1e-12);
+    let empty = &found.all_scored.bins[0];
+    assert_eq!(
+        (empty.trials, empty.mean_predicted, empty.observed_frequency),
+        (0, None, None)
+    );
+    let full = &found.all_scored.bins[4];
+    assert_eq!((full.trials, full.observed_frequency), (1, Some(1.0)));
+}
+
+#[test]
+fn an_interval_needs_two_groups() {
+    assert_eq!(share_interval(&[(3, 4)], 1), None);
+    let found = share_interval(&[(4, 4), (0, 4), (2, 4)], 1).unwrap();
+    assert_eq!((found.estimate, found.groups, found.trials), (0.5, 3, 12));
+    assert!(found.lower <= 0.5 && 0.5 <= found.upper);
+    assert_eq!(found.method, IntervalMethod::GroupedBootstrap);
+    assert!(found.is_rough());
+}
+
+#[test]
+fn a_perfect_test_still_has_an_interval_with_width() {
+    let perfect = share_interval(&[(5, 5); 4], 1).unwrap();
+    assert_eq!((perfect.estimate, perfect.upper), (1.0, 1.0));
+    // Four perfect groups are as surprising as four perfect trials: 0.025 to the power 1/4.
+    assert!((perfect.lower - 0.025_f64.powf(0.25)).abs() < 1e-9);
+    assert_eq!(perfect.method, IntervalMethod::ExactOnGroups);
+
+    let hopeless = share_interval(&[(0, 5); 4], 1).unwrap();
+    assert!((hopeless.upper - (1.0 - 0.025_f64.powf(0.25))).abs() < 1e-9);
+    let alike = share_interval(&[(1, 3); 4], 1).unwrap();
+    assert!(alike.lower < 0.1 && alike.upper > 0.9);
+}
+
+fn any_row() -> impl Strategy<Value = ScoredTrial> {
+    let state = prop::sample::select(vec![Issued, Abstain, Insufficient, Unsupported, Degraded]);
+    let agent = || prop::sample::select(vec!["A", "B", "C"]);
+    (
+        0..5_u8,
+        prop::option::weighted(0.9, agent()),
+        state,
+        agent(),
+    )
+        .prop_map(|(block, truth, state, guess)| ScoredTrial {
+            true_label: truth.map(str::to_string),
+            state,
+            pred_label: (state == Issued).then(|| guess.to_string()),
+            ..row(&block.to_string(), "?", None)
+        })
+}
+
+proptest! {
+    #[test]
+    fn no_trial_is_lost(known in prop::collection::vec(any_row(), 0..40), outsiders in prop::collection::vec(any_row(), 0..40)) {
+        let card = count(&known, &outsiders);
+        let k = &card.known;
+        prop_assert_eq!(k.assigned, known.len());
+        prop_assert_eq!(k.correct + k.wrong + k.silent() + k.unlabelled, k.assigned);
+        prop_assert_eq!(k.correct + k.wrong, k.issued);
+        let per_agent = |f: fn(&halbrand_hollin::AgentScore) -> usize| k.per_candidate.values().map(f).sum::<usize>();
+        prop_assert_eq!(per_agent(|a| a.assigned), k.labelled());
+        prop_assert_eq!(per_agent(|a| a.correct), k.correct);
+        prop_assert_eq!(per_agent(|a| a.wrong), k.wrong);
+
+        // The same counts, written out by hand.
+        let right = |r: &&ScoredTrial| r.true_label.is_some() && r.pred_label == r.true_label;
+        prop_assert_eq!(k.correct, known.iter().filter(right).count());
+        prop_assert_eq!(k.unlabelled, known.iter().filter(|r| r.true_label.is_none()).count());
+        prop_assert_eq!(known.iter().filter(|r| r.outcome() == Outcome::Correct).count(), k.correct);
+        let mut blocks: BTreeMap<&str, Vec<&ScoredTrial>> = BTreeMap::new();
+        for r in &known {
+            blocks.entry(&r.block_id).or_default().push(r);
+        }
+        let passed: BTreeSet<&str> = blocks.iter().filter(|(_, rows)| rows.iter().all(&right)).map(|(b, _)| *b).collect();
+        prop_assert_eq!(card.joint_task_success.blocks.iter().map(String::as_str).collect::<BTreeSet<_>>(), passed);
+
+        let o = &card.outsider;
+        prop_assert_eq!(o.named_wrongly + o.abstain, o.eligible);
+        prop_assert_eq!(o.eligible + o.insufficient + o.unsupported + o.degraded, o.assigned);
+        prop_assert_eq!(o.by_agent.iter().map(|a| a.trials).sum::<usize>(), outsiders.len());
+        prop_assert_eq!(o.by_agent.iter().map(|a| a.named).sum::<usize>(), o.named_wrongly);
+    }
+
+    /// Pairs counted by comparing every two trials of a block, both ways round.
+    #[test]
+    fn pairs_match_a_plain_count(rows in prop::collection::vec((any_row(), 0..2_u8, 0..2_u8), 0..25)) {
+        let rows: Vec<ScoredTrial> = rows.into_iter().map(|(r, runner, condition)| ScoredTrial {
+            runner: Some(runner.to_string()),
+            condition: Some(condition.to_string()),
+            ..r
+        }).collect();
+        let found = count(&rows, &[]).paired_sensitivity;
+        let answer = |r: &ScoredTrial| (r.state, r.pred_label.clone());
+        let (mut runner, mut agent) = ((0, 0), (0, 0));
+        for (i, a) in rows.iter().enumerate() {
+            for (j, b) in rows.iter().enumerate() {
+                let labelled = a.true_label.is_some() && b.true_label.is_some();
+                if i == j || !labelled || a.block_id != b.block_id || a.condition != b.condition {
+                    continue;
+                }
+                let changed = usize::from(answer(a) != answer(b));
+                if a.true_label == b.true_label && a.runner != b.runner {
+                    runner = (runner.0 + 1, runner.1 + changed);
+                }
+                if a.true_label != b.true_label && a.runner == b.runner {
+                    agent = (agent.0 + 1, agent.1 + changed);
+                }
+            }
+        }
+        prop_assert_eq!((2 * found.runner_pairs, 2 * found.change_runner_all_state), runner);
+        prop_assert_eq!((2 * found.agent_pairs, 2 * found.change_agent_all_state), agent);
+    }
+}
+
+#[test]
+fn rows_from_outside_need_only_the_essentials() {
+    let row: ScoredTrial = serde_json::from_value(serde_json::json!({
+        "trial_id": "t", "block_id": "b", "true_label": "A", "state": "issued", "pred_label": "A",
+    }))
+    .unwrap();
+    assert_eq!(row.outcome(), Outcome::Correct);
+    assert_eq!(row.state, AssessmentState::Issued);
+    assert_eq!(count(&[row], &[]).known.correct, 1);
+}

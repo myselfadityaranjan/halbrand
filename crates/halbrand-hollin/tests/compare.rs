@@ -1,0 +1,217 @@
+//! Two runs are compared only on trials that are the same in both.
+
+mod common;
+
+use common::{easy_study, fit_request, run, trial, trials, A, BETWEEN};
+use halbrand_hollin::{
+    compare_runs, Change, Comparison, EstimatorName, EvaluationReport, HollinError, LeftOut, Run,
+    Trial,
+};
+use halbrand_westfold::SplitRole::{Calibration, OutsiderTest, Test};
+use serde_json::json;
+use EstimatorName::{Logistic, Majority};
+
+fn evaluate(study: &[Trial], estimator: EstimatorName) -> EvaluationReport {
+    run(study, fit_request(study, estimator)).unwrap().1
+}
+
+fn compare(a: &EvaluationReport, b: &EvaluationReport) -> Comparison {
+    let run = |name, report| Run { name, report };
+    compare_runs(&run("a.hb", a), &run("b.hb", b)).unwrap()
+}
+
+/// An easy study whose test trials pair up in groups, plus test outsiders.
+fn study() -> Vec<Trial> {
+    let mut study = easy_study();
+    for (i, t) in study
+        .iter_mut()
+        .filter(|t| t.record.role == Test)
+        .enumerate()
+    {
+        t.record.group_id = format!("task {}", i % 6);
+    }
+    study.extend(trials(3, OutsiderTest, "O", &A));
+    study
+}
+
+#[test]
+fn a_run_compared_with_itself_shows_no_difference() {
+    let report = evaluate(&study(), Logistic);
+    let found = compare(&report, &report);
+    assert_eq!(
+        (found.common_assigned_trials, found.compared_trials),
+        (12, 12)
+    );
+    assert_eq!((found.both_correct, found.disagreement_count), (12, 0));
+    assert_eq!(found.left_out, LeftOut::default());
+    assert!(found.changed_settings.is_empty());
+    assert_eq!(found.right_names.p_value, 1.0);
+}
+
+#[test]
+fn right_wrong_silent_and_outsiders_are_shown_for_both_runs() {
+    let study = study();
+    let (named, silent) = (evaluate(&study, Logistic), evaluate(&study, Majority));
+    let found = compare(&named, &silent);
+    assert_eq!((found.counts_a.correct, found.counts_a.silent), (12, 0));
+    assert_eq!((found.counts_b.correct, found.counts_b.silent), (0, 12));
+    assert_eq!((found.only_a_correct, found.only_b_correct), (12, 0));
+    let outsiders = found.outsiders;
+    assert_eq!((outsiders.compared_trials, outsiders.agents), (3, 1));
+    assert_eq!((outsiders.named_a, outsiders.named_b), (3, 0));
+    // All six groups favour the first run: 2 of 64 ways to swap them are as extreme.
+    assert_eq!(
+        (
+            found.independent_groups,
+            found.right_names.groups_that_differ
+        ),
+        (6, 6)
+    );
+    assert_eq!(found.right_names.p_value, 2.0 / 64.0);
+    let model = Change {
+        a: json!("logistic"),
+        b: json!("majority"),
+    };
+    assert_eq!(
+        found.changed_settings.into_iter().collect::<Vec<_>>(),
+        [("model".to_string(), model)]
+    );
+}
+
+#[test]
+fn trials_that_only_share_an_id_are_left_out() {
+    let first = study();
+    let mut second = study();
+    let mut test = second.iter_mut().filter(|t| t.record.role == Test);
+    test.next().unwrap().record.recording_sha256 = "another recording".to_string();
+    test.next().unwrap().record.label = Some("B".to_string());
+    test.next().unwrap().record.role = OutsiderTest;
+    test.next().unwrap().record.trial_id = "renamed".to_string();
+    let found = compare(&evaluate(&first, Logistic), &evaluate(&second, Logistic));
+    let expected = LeftOut {
+        different_recordings: 1,
+        different_labels: 1,
+        unlabelled: 0,
+        known_in_one_run_only: 1,
+    };
+    assert_eq!(found.left_out, expected);
+    assert_eq!(
+        (found.common_assigned_trials, found.compared_trials),
+        (10, 8)
+    );
+    assert_eq!((found.only_in_a, found.only_in_b), (1, 1));
+}
+
+#[test]
+fn unlabelled_trials_are_left_out() {
+    let mut study = study();
+    study
+        .iter_mut()
+        .find(|t| t.record.role == Test)
+        .unwrap()
+        .record
+        .label = None;
+    let report = evaluate(&study, Logistic);
+    let found = compare(&report, &report);
+    assert_eq!((found.left_out.unlabelled, found.compared_trials), (1, 11));
+}
+
+#[test]
+fn every_kind_of_silence_is_alike() {
+    let first = study();
+    let mut second = study();
+    // One trial is silent in both runs, for different reasons.
+    let set = |study: &mut Vec<Trial>, dropped| {
+        let mut unsure = trial("unsure", Test, "A", &BETWEEN);
+        unsure.record.dropped_events = dropped;
+        study.push(unsure);
+    };
+    let mut first = first;
+    set(&mut first, 0);
+    set(&mut second, 1);
+    let (a, b) = (evaluate(&first, Logistic), evaluate(&second, Logistic));
+    let states: Vec<_> = [&a, &b]
+        .iter()
+        .map(|r| {
+            r.models[&Logistic]
+                .known_predictions
+                .last()
+                .unwrap()
+                .scored
+                .state
+        })
+        .collect();
+    assert_ne!(states[0], states[1]);
+    let found = compare(&a, &b);
+    assert_eq!((found.compared_trials, found.disagreement_count), (13, 0));
+}
+
+#[test]
+fn trials_related_in_either_run_form_one_group() {
+    let regroup = |by: fn(usize) -> usize| {
+        let mut study = study();
+        let test = study.iter_mut().filter(|t| t.record.role == Test);
+        test.enumerate()
+            .for_each(|(i, t)| t.record.group_id = format!("g{}", by(i)));
+        evaluate(&study, Logistic)
+    };
+    // Pairs in one run and other pairs in the other run: 0-1, 1-2, 2-3 and so on.
+    let chained = compare(&regroup(|i| i / 2), &regroup(|i| i.div_ceil(2)));
+    assert_eq!(chained.independent_groups, 1);
+    let separate = compare(&regroup(|i| i / 2), &regroup(|i| i / 4));
+    assert_eq!(separate.independent_groups, 3);
+}
+
+#[test]
+fn changed_settings_are_listed_with_both_values() {
+    let study = study();
+    let first = evaluate(&study, Logistic);
+    let mut request = fit_request(&study, Logistic);
+    request.settings.seed = 5;
+    request.settings.gate.max_outsider_naming_rate = 0.2;
+    request.settings.group_by = vec!["site".to_string()];
+    let (_, second) = run(&study, request).unwrap();
+    let changed = compare(&first, &second).changed_settings;
+    let names: Vec<&str> = changed.keys().map(String::as_str).collect();
+    assert_eq!(names, ["gate.max_outsider_naming_rate", "group_by", "seed"]);
+    assert_eq!(
+        changed["seed"],
+        Change {
+            a: json!(111),
+            b: json!(5)
+        }
+    );
+}
+
+#[test]
+fn an_evaluation_without_fingerprints_is_refused() {
+    let mut old = json!(evaluate(&easy_study(), Logistic));
+    old.as_object_mut().unwrap().remove("settings");
+    let error = Run::read("old.hb", old).unwrap_err();
+    assert_eq!(
+        error,
+        HollinError::OldEvaluation {
+            run: "old.hb".to_string()
+        }
+    );
+    let error = Run::read("odd.hb", json!({ "settings": 1 })).unwrap_err();
+    assert!(error
+        .to_string()
+        .starts_with("cannot read the evaluation of odd.hb"));
+}
+
+#[test]
+fn runs_without_common_trials_are_reported_as_such() {
+    let mut other = study();
+    for t in other.iter_mut().filter(|t| t.record.role != Calibration) {
+        t.record.trial_id = format!("other {}", t.record.trial_id);
+    }
+    let found = compare(&evaluate(&study(), Logistic), &evaluate(&other, Logistic));
+    assert_eq!(
+        (found.compared_trials, found.only_in_a, found.only_in_b),
+        (0, 12, 12)
+    );
+    assert!(found
+        .to_string()
+        .contains("The runs have nothing in common"));
+}

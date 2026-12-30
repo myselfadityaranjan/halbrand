@@ -1,0 +1,202 @@
+//! A model may name an agent only within limits that calibration trials support.
+
+mod common;
+
+use common::{easy_study, fit_request, trials, A, BETWEEN};
+use halbrand_hollin::{
+    fit_models, EstimatorName, GateRules, GateStatus, Named, ScoreLimits, Scored,
+};
+use halbrand_westfold::SplitRole::{Calibration, OutsiderCalibration};
+use proptest::prelude::*;
+
+fn scored(top: f64, distance: f64) -> Scored {
+    Scored {
+        scores: vec![top, 1.0 - top],
+        distance,
+    }
+}
+
+const RULES: GateRules = GateRules {
+    max_outsider_naming_rate: 0.10,
+    require_outsiders: false,
+};
+
+#[test]
+fn a_tie_takes_the_strictest_top_score() {
+    // Every limit up to 0.8 names both known trials and no outsider.
+    let known = [(scored(0.82, 1.0), Some(0)), (scored(0.95, 1.0), Some(0))];
+    let outsiders = [scored(0.45, 1.0)];
+    let (limits, (status, found)) = ScoreLimits::calibrate(&known, &outsiders, RULES);
+    assert_eq!(status, GateStatus::Open);
+    assert_eq!(limits.min_top_score, 0.8);
+    assert_eq!(
+        found,
+        Some(Named {
+            correct: 2,
+            wrong: 0,
+            outsiders_named: 0
+        })
+    );
+}
+
+#[test]
+fn a_missing_kind_of_evidence_keeps_the_gate_closed() {
+    let known = [(scored(0.9, 1.0), Some(0))];
+    let strict = GateRules {
+        require_outsiders: true,
+        ..RULES
+    };
+    let status = |known: &[(Scored, Option<usize>)], outsiders: &[Scored], rules| {
+        ScoreLimits::calibrate(known, outsiders, rules).1 .0
+    };
+    assert_eq!(status(&[], &[], RULES), GateStatus::NoCalibrationTrials);
+    assert_eq!(
+        status(&known, &[], strict),
+        GateStatus::NoCalibrationOutsiders
+    );
+    assert_eq!(status(&known, &[], RULES), GateStatus::Open);
+    let same = [scored(0.95, 1.0)];
+    assert_eq!(
+        status(&known, &same, RULES),
+        GateStatus::NoThresholdMetOutsiderLimit
+    );
+    let wrong = [(scored(0.95, 1.0), Some(1))];
+    assert_eq!(
+        status(&wrong, &[], RULES),
+        GateStatus::NoThresholdBeatsSilence
+    );
+}
+
+#[test]
+fn an_agent_the_model_never_learned_counts_as_a_wrong_name() {
+    let known = [(scored(0.9, 1.0), Some(0)), (scored(0.9, 1.0), None)];
+    let (_, (status, found)) = ScoreLimits::calibrate(&known, &[], RULES);
+    assert_eq!(status, GateStatus::NoThresholdBeatsSilence);
+    assert_eq!(found.map(|f| (f.correct, f.wrong)), Some((1, 1)));
+}
+
+/// Tries every pair of limits in plain loops.
+fn best_by_hand(
+    known: &[(Scored, Option<usize>)],
+    outsiders: &[Scored],
+    distances: &[f64],
+) -> Option<(f64, f64, i64)> {
+    let mut best: Option<(i64, i64, i64, f64, f64)> = None;
+    for top in [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9] {
+        for &far in distances {
+            let named = |t: &Scored| {
+                let high = t.scores[0].max(t.scores[1]);
+                let low = t.scores[0].min(t.scores[1]);
+                t.distance <= far && high >= top && high - low >= 0.10
+            };
+            let outside = outsiders.iter().filter(|t| named(t)).count() as i64;
+            if outside as f64 > 0.10 * outsiders.len() as f64 {
+                continue;
+            }
+            let (mut right, mut wrong) = (0, 0);
+            for (trial, truth) in known.iter().filter(|(t, _)| named(t)) {
+                let guess = usize::from(trial.scores[1] > trial.scores[0]);
+                if Some(guess) == *truth {
+                    right += 1;
+                } else {
+                    wrong += 1;
+                }
+            }
+            let value = (right - 2 * wrong, -outside, right, top, -far);
+            if best.is_none_or(|old| value > old) {
+                best = Some(value);
+            }
+        }
+    }
+    best.map(|(worth, _, _, top, far)| (top, -far, worth))
+}
+
+proptest! {
+    #[test]
+    fn calibration_finds_the_best_limits(
+        known in prop::collection::vec((0.0..1.0_f64, 0.0..6.0_f64, prop::option::of(0..2_usize)), 1..12),
+        outsiders in prop::collection::vec((0.0..1.0_f64, 0.0..6.0_f64), 0..12),
+    ) {
+        let known: Vec<_> = known.into_iter().map(|(p, d, truth)| (scored(p, d), truth)).collect();
+        let outsiders: Vec<_> = outsiders.into_iter().map(|(p, d)| scored(p, d)).collect();
+        let mut sorted: Vec<f64> = known.iter().map(|(t, _)| t.distance).collect();
+        sorted.sort_by(f64::total_cmp);
+        let at = |share: f64| {
+            let place = share * (sorted.len() - 1) as f64;
+            let (low, high) = (sorted[place.floor() as usize], sorted[place.ceil() as usize]);
+            low + (high - low) * place.fract()
+        };
+        let distances = [at(0.90), at(0.95), at(0.99), at(1.0), 4.5];
+
+        let (limits, (status, found)) = ScoreLimits::calibrate(&known, &outsiders, RULES);
+        match best_by_hand(&known, &outsiders, &distances) {
+            None => prop_assert_eq!(status, GateStatus::NoThresholdMetOutsiderLimit),
+            Some((top, far, worth)) => {
+                prop_assert_eq!(limits.min_top_score, top);
+                prop_assert!((limits.max_ood_z_distance - far).abs() < 1e-9);
+                let found = found.expect("limits were chosen");
+                prop_assert_eq!(found.correct as i64 - 2 * found.wrong as i64, worth);
+                let opens = if worth > 0 { GateStatus::Open } else { GateStatus::NoThresholdBeatsSilence };
+                prop_assert_eq!(status, opens);
+                prop_assert!(found.outsiders_named as f64 <= 0.10 * outsiders.len() as f64);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_outsider_limit_holds_for_cell_purity_too() {
+    let mut study = easy_study();
+    // Half of the outsiders leave exactly the evidence of agent A.
+    study.extend(trials(2, OutsiderCalibration, "O", &A));
+    study.extend(trials(2, OutsiderCalibration, "O", &BETWEEN));
+    let gate = |limit: f64| {
+        let mut request = fit_request(&study, EstimatorName::CellPurity);
+        request.settings.gate.max_outsider_naming_rate = limit;
+        let (report, _) = fit_models(request).unwrap();
+        report.models[&EstimatorName::CellPurity].gate.clone()
+    };
+    assert_eq!(gate(0.10).status, GateStatus::NoThresholdMetOutsiderLimit);
+    let open = gate(0.50);
+    assert_eq!(open.status, GateStatus::Open);
+    let found = Named {
+        correct: 16,
+        wrong: 0,
+        outsiders_named: 2,
+    };
+    assert_eq!(open.calibration.result, Some(found));
+    assert_eq!(open.calibration.outsider_agents, Some(1));
+}
+
+#[test]
+fn a_closed_gate_never_names_and_an_open_one_does() {
+    use common::run;
+    let study = easy_study();
+    let (_, open) = run(&study, fit_request(&study, EstimatorName::Logistic)).unwrap();
+    assert_eq!(
+        open.models[&EstimatorName::Logistic]
+            .scorecard
+            .known
+            .correct,
+        12
+    );
+
+    let without: Vec<_> = study
+        .into_iter()
+        .filter(|t| t.record.role != Calibration)
+        .collect();
+    let (_, closed) = run(&without, fit_request(&without, EstimatorName::Logistic)).unwrap();
+    let result = &closed.models[&EstimatorName::Logistic];
+    assert_eq!(result.gate.status, GateStatus::NoCalibrationTrials);
+    assert_eq!(
+        (
+            result.scorecard.known.issued,
+            result.scorecard.known.abstain
+        ),
+        (0, 12)
+    );
+    assert_eq!(
+        result.known_predictions[0].reason,
+        "gate_closed:no_calibration_trials"
+    );
+}

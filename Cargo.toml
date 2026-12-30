@@ -11,6 +11,7 @@ members = [
     "crates/halbrand-silvertine",
     "crates/halbrand-traces",
     "crates/halbrand-check",
+    "crates/halbrand-hollin",
 ]
 
 [workspace.package]
@@ -34,6 +35,7 @@ halbrand-estel = { path = "crates/halbrand-estel", version = "0.3.0" }
 halbrand-traces = { path = "crates/halbrand-traces", version = "0.3.0" }
 halbrand-check = { path = "crates/halbrand-check", version = "0.3.0" }
 libm = "0.2"
+halbrand-hollin = { path = "crates/halbrand-hollin", version = "0.3.0" }
 proptest = "1.6"
 pyo3 = "0.30"
 rayon = "1.10"
