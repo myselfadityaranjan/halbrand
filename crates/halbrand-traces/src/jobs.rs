@@ -1,12 +1,15 @@
 //! The jobs folder of Harbor, where each trial has a folder of its own.
 
 use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use halbrand_anor::sha256_hex;
 use rayon::prelude::*;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::folder::{composed, text_of, File, Files, Found, Run};
+use crate::folder::{composed, linked, refuse_if_stopped, text_of, Files, Found, ImportError, Run};
 use crate::formats::CONTINUED;
 use crate::json::parse_json;
 use crate::tools::ToolMap;
@@ -73,9 +76,19 @@ enum Entry {
     Job,
 }
 
-pub(crate) fn read_jobs(files: &Files, tools: &ToolMap) -> Found {
+pub(crate) fn read_jobs(
+    folder: &Path,
+    files: &Files,
+    tools: &ToolMap,
+    stop: &AtomicBool,
+) -> Result<Found, ImportError> {
+    let describes_trial =
+        |name: &str| name.ends_with("result.json") || name.ends_with("config.json");
+    let trials = files.iter().filter(|(name, _)| describes_trial(name));
+    let linked = linked(folder, trials);
     let read: Vec<(&String, Entry)> = files
         .par_iter()
+        .filter(|(name, _)| !linked.contains(name) && !stop.load(Ordering::Relaxed))
         .filter_map(|(name, file)| {
             let folder = name.strip_suffix("result.json");
             if let Some(folder) = folder.filter(|f| f.is_empty() || f.ends_with('/')) {
@@ -88,8 +101,13 @@ pub(crate) fn read_jobs(files: &Files, tools: &ToolMap) -> Found {
             (!finished && is_trial()).then_some((name, Entry::Nameless))
         })
         .collect();
+    refuse_if_stopped(stop)?;
 
-    let mut found = Found::default();
+    let mut found = Found {
+        linked: linked.into_iter().cloned().collect(),
+        ..Found::default()
+    };
+    found.linked.sort();
     let mut repeats: HashMap<(String, String, String), usize> = HashMap::new();
     for (name, entry) in read {
         match entry {
@@ -104,7 +122,7 @@ pub(crate) fn read_jobs(files: &Files, tools: &ToolMap) -> Found {
             }
         }
     }
-    found
+    Ok(found)
 }
 
 fn is_trial(data: &Option<Value>) -> bool {
@@ -135,7 +153,11 @@ fn read_trial(
     );
     let model = trial.agent_info.model_info.and_then(|model| model.name);
     let cost = trial.agent_result.get("cost_usd").and_then(Value::as_f64);
-    let cost_of_log = log.as_ref().ok().and_then(|log| log.outcome.cost_usd);
+    let (trace, content_sha256) = match log {
+        Ok((trace, sha256)) => (Ok(trace), Some(sha256)),
+        Err(reason) => (Err(reason), None),
+    };
+    let cost_of_log = trace.as_ref().ok().and_then(|t| t.outcome.cost_usd);
     Entry::Run(Box::new(Run {
         harness_version: trial.agent_info.version.filter(|v| !v.is_empty()),
         agent: model
@@ -154,18 +176,20 @@ fn read_trial(
             solved: None,
             cost_usd: cost.or(cost_of_log),
         },
-        trace: log.and_then(|log| log.actions.map_err(|problem| problem.to_string())),
+        trace: trace.and_then(|t| t.actions.map_err(|problem| problem.to_string())),
+        content_sha256,
         harness,
     }))
 }
 
+/// Reads the log of a trial, and gives the checksum of its first file.
 fn read_log(
     files: &Files,
     folder: &str,
     error: Option<&Exception>,
     tools: &ToolMap,
     harness: &str,
-) -> Result<Trace, String> {
+) -> Result<(Trace, String), String> {
     if let Some(error) = error.filter(|error| cut_the_run_short(error)) {
         return Err(format!("the run was cut short by {}", error.exception_type));
     }
@@ -178,13 +202,15 @@ fn read_log(
             LOGS[0]
         ));
     };
-    let mut traces = match whole_log(files, folder, log)? {
+    let text = text_of(log)?;
+    let sha256 = sha256_hex(text.as_bytes());
+    let mut traces = match whole_log(files, folder, text)? {
         Log::Whole(log) => read_value(log, tools, Some(harness)),
         Log::Lines(text) => read_traces(&text, tools, Some(harness)),
     }
     .map_err(|problem| problem.to_string())?;
     match (traces.pop(), traces.len()) {
-        (Some(trace), 0) => Ok(trace),
+        (Some(trace), 0) => Ok((trace, sha256)),
         (Some(_), others) => Err(format!("its {name} holds {} runs", others + 1)),
         (None, _) => Err(format!("its {name} is not a log of Harbor")),
     }
@@ -197,8 +223,7 @@ enum Log {
 
 /// Reads a log. With one of its settings, Terminus 2 starts another file each time that it sums up
 /// its context. Each file names the next one, and the last one has the costs of all.
-fn whole_log(files: &Files, folder: &str, first: &File) -> Result<Log, String> {
-    let text = text_of(first)?;
+fn whole_log(files: &Files, folder: &str, text: String) -> Result<Log, String> {
     let Some(mut log) = parse_json(&text) else {
         return Ok(Log::Lines(text));
     };

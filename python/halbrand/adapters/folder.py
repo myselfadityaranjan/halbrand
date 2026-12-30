@@ -5,12 +5,9 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Sequence
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from typing import Any
 
 from halbrand import _core
-from halbrand.adapters.traces import to_observations
-from halbrand.storage import RunBundle
+from halbrand.reports import ImportReport
 
 LAYOUT = "{harness}/{agent}/{task}.json"
 CUTOFFS = (5, 10, 20, 40)
@@ -24,7 +21,7 @@ def import_traces(
     outsiders: Iterable[str] = (),
     cutoffs: Sequence[int] = CUTOFFS,
     tools: str | Path | None = None,
-) -> dict[str, Any]:
+) -> ImportReport:
     """Creates a study from every trace in `folder` and says what was found.
 
     `layout` tells where a file's path names the harness, the agent and the task, and optionally the
@@ -36,73 +33,30 @@ def import_traces(
 
     `tools` is the path of a file that says what tools do. Without it, a tool that Halbrand does not
     know stops the import; `list_tools` writes such a file for you to fill in.
+
+    >>> import halbrand as hb
+    >>> found = hb.import_traces("traces", "study.hb")
+    >>> found["tasks"], found["warnings"]
+    (40, [])
+    >>> hb.Study("study.hb").check()["answer"]
+    'yes'
     """
-    return import_with_text(folder, out, layout, outsiders, cutoffs, tools)[0]
+    text = _core.import_study(folder, out, layout, set(outsiders), list(cutoffs), tools)
+    report: ImportReport = json.loads(text)
+    return {**report, "bundle": str(out)}
 
 
 def list_tools(folder: str | Path, *, layout: str = LAYOUT, tools: str | Path | None = None) -> str:
     """Lists the tools in a folder of traces, and what each counts as, as a file for `tools`.
 
     Tools that Halbrand does not know have a question mark.
+
+    >>> import halbrand as hb
+    >>> print(hb.list_tools("traces"))
+    [harness-1]
+    bash = { shell = "command" }  # 80 calls in 80 runs
+    <BLANKLINE>
+    [harness-2]
+    bash = { shell = "command" }  # 80 calls in 80 runs
     """
     return _core.list_tools(folder, layout, tools)
-
-
-def import_with_text(
-    folder: str | Path,
-    out: str | Path,
-    layout: str = LAYOUT,
-    outsiders: Iterable[str] = (),
-    cutoffs: Sequence[int] = CUTOFFS,
-    tools: str | Path | None = None,
-) -> tuple[dict[str, Any], str]:
-    """Does the work of `import_traces`, and also returns its report as text."""
-    out = Path(out)
-    RunBundle.check_is_free(out)
-    planned = _core.plan_import_json(folder, layout, set(outsiders), list(cutoffs), tools)
-    found = json.loads(planned)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    # The study appears under its name only when it is complete.
-    with TemporaryDirectory(dir=out.parent, prefix=f".{out.name}.") as unfinished:
-        bundle = RunBundle.init(Path(unfinished) / "study", found["study_toml"])
-        _write(bundle, found["trials"])
-        if out.exists():
-            out.rmdir()
-        bundle.root.rename(out)
-    return {"bundle": str(out), **found["report"]}, found["text"]
-
-
-def _write(bundle: RunBundle, trials: list[dict[str, Any]]) -> None:
-    bundle.write_assignments(
-        [
-            {
-                "trial_id": t["trial_id"],
-                "block_id": t["block_id"],
-                "planned_role": "outsider" if t["outsider"] else "known",
-                "terminal_status": "failed" if t["failed"] else "completed",
-                "reason": t["failed"],
-            }
-            for t in trials
-        ]
-    )
-    bundle.write_observations(
-        [event for t in trials for event in to_observations(t["trial_id"], t["actions"])]
-    )
-    bundle.write_context(
-        [
-            {
-                "trial_id": t["trial_id"],
-                "task_lineage": t["task"],
-                "runner": t["harness"],
-                **({"harness_version": v} if (v := t["harness_version"]) else {}),
-            }
-            for t in trials
-        ]
-    )
-    bundle.write_labels(
-        [
-            {"trial_id": t["trial_id"], "target": t["agent"], "source": "self_declared"}
-            for t in trials
-        ],
-        allow_self_declared=True,
-    )

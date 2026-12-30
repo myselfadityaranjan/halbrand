@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 
-import halbrand as hb
 from halbrand.cli import main
+from halbrand.study import report_text
 from study_factory import make_study, trial
 
 KINDS = ("read", "open", "point", "scroll", "wait")
@@ -171,5 +171,5 @@ def test_the_study_report_says_the_answer_in_words(tmp_path: Path) -> None:
 
 
 def test_a_report_from_another_version_is_refused() -> None:
-    with pytest.raises(ValueError, match="run the audit again"):
-        hb._core.audit_text('{"scope": "development_table_only"}')
+    with pytest.raises(ValueError, match="run audit again"):
+        report_text("audit", {"scope": "development_table_only"})

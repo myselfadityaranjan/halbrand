@@ -153,6 +153,9 @@ pub struct EvidenceReport {
     pub blocks: usize,
     /// Blocks that no rule can complete, and why.
     pub incomplete_blocks: BTreeMap<String, Vec<String>>,
+    /// Trials that could not be used and are not missed, because a repeat of the same run could.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed_repeats: Vec<String>,
     pub known_assigned: usize,
     pub known_usable: usize,
     pub outsiders_assigned: usize,
@@ -250,6 +253,7 @@ fn assess<'a>(
         evidence: EvidenceReport {
             blocks: evidence.design.blocks.len(),
             incomplete_blocks: evidence.incomplete.clone(),
+            failed_repeats: evidence.failed_repeats.values().cloned().collect(),
             known_assigned: evidence.design.known.len(),
             known_usable: evidence.known_usable(),
             outsiders_assigned: evidence.outsiders_assigned(),

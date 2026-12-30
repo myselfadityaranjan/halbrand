@@ -147,6 +147,20 @@ impl ToolMap {
         })
     }
 
+    /// The rules that the user gave, with the same content as the file that held them.
+    #[must_use]
+    pub fn own_rules(&self) -> BTreeMap<String, Value> {
+        let tools = self.own.tools.iter().map(|(harness, rules)| {
+            let rules = rules
+                .iter()
+                .map(|(tool, rule)| (tool.clone(), rule.to_json()));
+            (harness.clone(), Value::Object(rules.collect()))
+        });
+        let same = self.own.same.iter();
+        let same = same.map(|(harness, other)| (harness.clone(), other.clone().into()));
+        tools.chain(same).collect()
+    }
+
     /// The tools of one run. `harness` is its name in the study, and `table` the name that the
     /// trace itself stands for.
     pub(crate) fn of(&self, harness: Option<&str>, table: &str) -> Tools<'_> {
@@ -465,6 +479,11 @@ impl fmt::Display for Rule {
 }
 
 impl Rule {
+    /// Rules hold only texts, lists and tables, which are the same in JSON.
+    fn to_json(&self) -> Value {
+        serde_json::to_value(self.to_toml()).unwrap_or_default()
+    }
+
     fn to_toml(&self) -> toml::Value {
         let text = |text: &String| toml::Value::String(text.clone());
         let table = |pairs: Vec<(&str, toml::Value)>| {

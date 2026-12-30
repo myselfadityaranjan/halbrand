@@ -440,6 +440,7 @@ fn warnings(found: &Found, cells: &BTreeSet<CellKey>, by_task: &ByTask) -> Vec<S
             .iter()
             .filter_map(|harness| mixed_versions(harness, &found.runs)),
     );
+    warnings.extend(copies(&found.runs));
     warnings.extend(nothing_in_common(&harnesses, by_task));
     warnings.extend(
         cells
@@ -472,6 +473,13 @@ fn notes(found: &Found, runs: &[Cell], tools: &[ToolUse]) -> Vec<String> {
              where {agent} is in the path."
                 .to_owned(),
         );
+    }
+    if let Some(example) = found.linked.first() {
+        notes.push(format!(
+            "{} of the files are links to other files that were read, so they are not runs of \
+             their own, for example {example}.",
+            found.linked.len()
+        ));
     }
     let from_user = tools.iter().filter_map(|tool| match &tool.known {
         Known::FromUser(rule) => Some(format!("{}: {} = {rule}", tool.harness, tool.tool)),
@@ -559,6 +567,28 @@ fn most_common(programs: &BTreeMap<&str, usize>) -> String {
     } else {
         format!(", such as {}", names.join(", "))
     }
+}
+
+/// Points out files that hold the same as another one. The second one is no evidence.
+fn copies(runs: &[Run]) -> Option<String> {
+    let mut files: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for run in runs.iter().filter(|run| run.trace.is_ok()) {
+        if let Some(sha256) = &run.content_sha256 {
+            files.entry(sha256).or_default().insert(&run.file);
+        }
+    }
+    let copied = || files.values().filter(|same| same.len() > 1);
+    let example: Vec<&str> = copied().next()?.iter().take(2).copied().collect();
+    let count: usize = copied().map(|same| same.len() - 1).sum();
+    let copies = match count {
+        1 => "1 trace holds".to_owned(),
+        _ => format!("{count} traces hold"),
+    };
+    Some(format!(
+        "{copies} exactly the same as another one, for example {}. A copy is not a run \
+         of its own, so make sure that every file is in the right place.",
+        example.join(" and ")
+    ))
 }
 
 /// Points out traces that name another model than their agent.

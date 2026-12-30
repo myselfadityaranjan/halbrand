@@ -1,0 +1,121 @@
+//! Scores the trained models on the trials that were kept for it.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use halbrand_anor::sha256_hex;
+use halbrand_bundle::Contents;
+use halbrand_hollin::{
+    Design, EstimatorName, EvaluationReport, FitReport, SealedTest, StoredModel, TestRequest,
+    TestSet, WithdrawnTrial,
+};
+use halbrand_westfold::check_splits;
+use serde::de::DeserializeOwned;
+
+use crate::error::{Error, Result};
+use crate::features;
+use crate::fit::{records, settings};
+use crate::plan;
+use crate::study::{ids, Study};
+use crate::tables::{self, Trial};
+
+/// Which model to test.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TestOptions {
+    /// The only model to score. Without a name, all trained models are scored, and the one that was
+    /// selected in training counts.
+    pub model: Option<EstimatorName>,
+}
+
+impl Study {
+    /// Scores the trained models on the sealed test trials.
+    ///
+    /// The study keeps a record of every such look at the test set, and the report says how many
+    /// there were.
+    pub fn test(&self, options: &TestOptions) -> Result<EvaluationReport> {
+        let mut contents = self.bundle.load()?;
+        let fit: FitReport = parsed("fit.json", &self.bundle.read_report("fit.json")?)?;
+        // Runs may have finished, or been lost, since the last plan.
+        let plan = check_splits(&tables::of_design(&contents)?)?;
+        let names = fit.models.keys().copied();
+        let names: Vec<EstimatorName> = names
+            .filter(|name| options.model.is_none_or(|chosen| chosen == *name))
+            .collect();
+        let (models, made_from) = self.stored_models(&contents, &names)?;
+
+        let study = &contents.study;
+        let joined = tables::join(&contents)?;
+        let sealed: Vec<&Trial> = joined.iter().filter(|t| t.is_sealed()).collect();
+        let (withdrawn, tested): (Vec<&Trial>, Vec<&Trial>) =
+            sealed.into_iter().partition(|t| t.withdrawn);
+        let development = joined
+            .iter()
+            .filter(|t| !t.withdrawn && t.is_for_training());
+        let development: Vec<&Trial> = development.collect();
+        let trained_on = features::events(&contents, &development, &self.stop)?;
+        let sealed_test = SealedTest::new(TestRequest {
+            settings: settings(study),
+            design: Design::from(plan.report.clone()),
+            models,
+            chosen: options.model,
+            trials: self.with_features(&contents, &tested, &fit.cutoff, false)?,
+            withdrawn: withdrawn
+                .into_iter()
+                .map(|trial| WithdrawnTrial {
+                    block_id: trial.plan.block_id.clone(),
+                    outsider: trial.is_outsider(),
+                })
+                .collect(),
+            development: records(&development, &trained_on),
+            made_from,
+            fit,
+        })?;
+        let mut sources = ids(tested.iter().map(|t| t.id()));
+        sources.extend(names.iter().map(|name| format!("model/{name}")));
+        self.stop.check()?;
+        self.bundle
+            .store(&mut contents, |update| plan::store(update, &plan))?;
+
+        let opened = names.iter().map(ToString::to_string).collect();
+        let opened = self.bundle.record_test_opening(&opened)?;
+        let report = sealed_test.run(TestSet {
+            times_opened: opened.times_opened,
+            other_models_tested_before: opened.other_models_tested_before,
+        })?;
+        self.bundle.store(&mut contents, |update| {
+            update.report("evaluation.json", &report, &sources)
+        })?;
+        Ok(report)
+    }
+
+    /// The files of some models, and the trials that they were made from.
+    fn stored_models(
+        &self,
+        contents: &Contents,
+        names: &[EstimatorName],
+    ) -> Result<(BTreeMap<EstimatorName, StoredModel>, BTreeSet<String>)> {
+        let mut models = BTreeMap::new();
+        let mut made_from = BTreeSet::new();
+        for &name in names {
+            let text = self.bundle.read_model(name.as_str())?;
+            let origin = contents.ledger.graph.get(&format!("model/{name}"));
+            let origin = origin.ok_or_else(|| Error::UnknownOrigin(name.to_string()))?;
+            made_from.extend(origin.parents.iter().cloned());
+            let model = StoredModel {
+                file: parsed(&format!("model/{name}.json"), &text)?,
+                sha256: sha256_hex(text.as_bytes()),
+            };
+            models.insert(name, model);
+        }
+        Ok((models, made_from))
+    }
+}
+
+/// Reads a file of an earlier step.
+fn parsed<T: DeserializeOwned>(file: &str, text: &str) -> Result<T> {
+    serde_json::from_str(text).map_err(|problem| {
+        Error::Outdated(format!(
+            "{file} is from another version of Halbrand, or was not written by it; run fit again \
+             ({problem})"
+        ))
+    })
+}

@@ -775,8 +775,18 @@ fn outsider_notes(texts: Vec<String>) -> Vec<Warning> {
     texts.into_iter().map(note).collect()
 }
 
-/// Says how many labels rest on someone's word or a guess.
+/// Says how many labels rest on someone's word or a guess, or may be wrong.
 fn label_warnings(labels: &[Label]) -> Vec<Warning> {
+    let unsure = labels.iter().filter(|l| !l.is_sure).count();
+    let unsure = (unsure > 0).then(|| {
+        warn(
+            WarningCode::LabelsNotVerified,
+            format!(
+                "{unsure} of {} labels have a confidence below 1, and count as much as the others",
+                labels.len()
+            ),
+        )
+    });
     let sources = [
         (LabelSource::Inferred, "inferred"),
         (LabelSource::SelfDeclared, "self_declared"),
@@ -795,6 +805,7 @@ fn label_warnings(labels: &[Label]) -> Vec<Warning> {
                 ),
             )
         })
+        .chain(unsure)
         .collect()
 }
 

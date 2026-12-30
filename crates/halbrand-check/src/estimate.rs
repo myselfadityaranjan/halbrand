@@ -1,6 +1,6 @@
 //! Numbers with their uncertainty, and the rules for reading many of them at once.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// 95% intervals, for one number at a time.
 const Z: f64 = 1.959_963_984_540_054;
@@ -8,7 +8,7 @@ const Z: f64 = 1.959_963_984_540_054;
 const ALPHA: f64 = 0.025;
 
 /// A number, and how far it would typically move in a study of the same size with other tasks.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct Estimate {
     pub value: f64,
     pub error: f64,

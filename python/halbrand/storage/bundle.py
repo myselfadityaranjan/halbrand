@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any
 
 from halbrand import _core
+from halbrand.errors import UnreadableStudyError
+from halbrand.reports import Deletion, Withdrawal
 
 # One row of a table: the values by the name of their column.
 Record = Mapping[str, Any]
@@ -24,7 +26,7 @@ def _json(value: Any) -> str:
 def _object(name: str, text: str) -> dict[str, Any]:
     value = json.loads(text)
     if not isinstance(value, dict):
-        raise ValueError(f"{name} does not hold a JSON object")
+        raise UnreadableStudyError(f"{name} does not hold a JSON object")
     return value
 
 
@@ -37,6 +39,14 @@ class RunBundle:
     A method that writes does all of its work or none of it, even if the program stops halfway.
     Programs that write at the same time wait for each other. If another program keeps an old file
     from being replaced, the change is stored, and an `OSError` names the file.
+
+    >>> import halbrand as hb
+    >>> bundle = hb.Study.synthetic("demo.hb").bundle
+    >>> labels = bundle.read_labels()
+    >>> labels[0]["trial_id"], labels[0]["target"]
+    ('fit-00000/A/X', 'A')
+    >>> bundle.write_labels(labels)
+    440
     """
 
     def __init__(self, path: str | Path) -> None:
@@ -148,9 +158,10 @@ class RunBundle:
         """Records what an artifact was made from, replacing any earlier record of it."""
         self._core.register(artifact_id, kind, set(parents or ()))
 
-    def revoke_record(self, record_id: str, reason: str) -> dict[str, Any]:
+    def revoke_record(self, record_id: str, reason: str) -> Withdrawal:
         """Withdraws a trial or participant, along with everything made from it."""
-        return _object("the impact", self._core.revoke_json(record_id, reason))
+        impact: Withdrawal = json.loads(self._core.revoke_json(record_id, reason))
+        return impact
 
     def ensure_permitted(self, record_or_artifact_id: str) -> bool:
         self._core.ensure_permitted(record_or_artifact_id)
@@ -160,7 +171,7 @@ class RunBundle:
         """Trials that were withdrawn themselves or belong to a withdrawn participant."""
         return self._core.withdrawn_trials()
 
-    def delete_withdrawn(self) -> dict[str, Any]:
+    def delete_withdrawn(self) -> Deletion:
         """Deletes withdrawn trials' data, and the models and reports made from them.
 
         The assignment and split tables keep a row per trial, so its block still counts as

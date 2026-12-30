@@ -7,7 +7,7 @@ use halbrand_anor::{
 use std::collections::BTreeMap;
 
 #[test]
-fn parses_blueprint_study_toml_v1_with_default_seed_111() {
+fn parses_a_study_toml_with_the_default_seed() {
     let raw = r#"
 version = 1
 recipe = "agent"
@@ -25,7 +25,7 @@ min_complete_blocks = 1
 max_known_errors = 0
 max_outside_names = 0
 "#;
-    let cfg = parse_study_toml(raw).expect("blueprint study.toml must parse");
+    let cfg = parse_study_toml(raw).expect("the study must parse");
     assert_eq!(cfg.version, 1);
     assert_eq!(cfg.recipe, RecipeKind::Agent);
     assert_eq!(cfg.claim, ClaimLevel::ModelFamily);
@@ -379,9 +379,12 @@ fn manifest_roundtrip_and_sha256_determinism() {
         allowed_outputs: vec!["report".into()],
         view_descriptors: BTreeMap::new(),
         artifact_checksums: BTreeMap::new(),
+        written_by: BTreeMap::new(),
         created_at: None,
         splits_made_with: None,
         test_set_openings: vec![],
+        checked_before_split: false,
+        imported_with: None,
         changes: 0,
         other: BTreeMap::new(),
     };
@@ -456,4 +459,59 @@ primary = "counts_v1@800"
         2_000_000_000,
         "the default is a count of steps, which is the same on every machine"
     );
+}
+
+#[test]
+fn privacy_rules_cannot_be_switched_off() {
+    let study = |privacy: &str| {
+        let toml = r#"
+version = 1
+recipe = "agent"
+claim = "model_family"
+candidates = ["A", "B"]
+views = ["counts_v1"]
+cutoffs_ms = [800]
+primary = "counts_v1@800"
+"#;
+        parse_study_toml(&format!("{toml}[privacy]\n{privacy}\n"))
+    };
+    assert!(study("forbid_raw_content = true\nallow_network_features = false").is_ok());
+    for setting in [
+        "forbid_raw_content = false",
+        "allow_network_features = true",
+    ] {
+        let error = study(setting).unwrap_err().to_string();
+        let name = setting.split(' ').next().unwrap();
+        assert!(
+            error.contains(&format!("privacy.{name} cannot be")),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn a_model_is_blocked_exactly_as_long_as_it_rests_on_a_withdrawn_trial() {
+    let mut ledger = WithdrawalLedger::new();
+    let made_from = |trials: &[&str]| trials.iter().map(|t| (*t).to_string()).collect();
+    ledger.register("t1", "source", vec![]);
+    ledger.register("t2", "source", vec![]);
+    ledger.register("model/early", "model", made_from(&["t1", "t2"]));
+    ledger.register("report/early", "report", made_from(&["t2"]));
+
+    let impact = ledger.revoke("t1", "asked");
+    assert_eq!(impact.tainted_artifacts, ["model/early"]);
+    assert!(impact.requires_retraining);
+    assert!(ledger.ensure_permitted("report/early").is_ok());
+
+    // One that is made later from the same trial is blocked from the start.
+    ledger.register("model/late", "model", made_from(&["t1"]));
+    assert!(ledger.ensure_permitted("model/late").is_err());
+    // Trained again without that trial, both may be used, and no longer depend on it.
+    for model in ["model/early", "model/late"] {
+        ledger.register(model, "model", made_from(&["t2"]));
+        assert!(ledger.ensure_permitted(model).is_ok(), "{model}");
+    }
+    let again = ledger.revoke("t1", "asked again");
+    assert_eq!(again.tainted_artifacts, [] as [&str; 0]);
+    assert!(!again.requires_retraining);
 }

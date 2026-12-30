@@ -6,8 +6,8 @@ use std::path::Path;
 
 use halbrand_anor::parse_study_toml;
 use halbrand_traces::{
-    plan_study, read_folder, Action, Failure, Found, Import, ImportError, Known, Layout, ToolMap,
-    CUTOFFS,
+    plan_study, read_folder, read_folder_until, Action, Failure, Found, Import, ImportError, Known,
+    Layout, ToolMap, CUTOFFS,
 };
 use proptest::prelude::*;
 use serde_json::json;
@@ -26,6 +26,11 @@ fn trace() -> String {
     trace_of(&["ls"])
 }
 
+/// The same action in a file that is no copy of another one.
+fn numbered(run: &str) -> String {
+    trace().replacen('{', &format!("{{\"run\": \"{run}\", "), 1)
+}
+
 fn write(root: &Path, name: &str, content: impl AsRef<[u8]>) {
     let path = root.join(name);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -38,11 +43,8 @@ fn folder() -> TempDir {
     for harness in ["h1", "h2"] {
         for agent in ["a", "b"] {
             for task in ["t1", "t2"] {
-                write(
-                    root.path(),
-                    &format!("{harness}/{agent}/{task}.json"),
-                    trace(),
-                );
+                let run = format!("{harness}/{agent}/{task}");
+                write(root.path(), &format!("{run}.json"), numbered(&run));
             }
         }
     }
@@ -154,6 +156,91 @@ fn links_are_followed_and_broken_ones_count_as_failed_runs() {
         reason.starts_with("the file could not be opened"),
         "{reason}"
     );
+}
+
+#[test]
+#[cfg(unix)]
+fn a_link_to_another_run_is_not_a_second_run() {
+    use std::os::unix::fs::symlink;
+
+    let root = folder();
+    symlink("h1", root.path().join("a-newer-name-of-h1")).unwrap();
+    let found = read(&root).unwrap();
+    assert_eq!(found.runs.len(), 8);
+    assert!(found.runs.iter().all(|run| run.harness.starts_with('h')));
+    let report = plan_default(&root).report;
+    let [note] = &report.notes[..] else {
+        panic!("one note: {:?}", report.notes)
+    };
+    assert!(
+        note.contains("4 of the files are links") && note.contains("a-newer-name-of-h1/a/t1.json"),
+        "{note}"
+    );
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+
+    // A link counts if it is the only one that says which run it is.
+    let named = TempDir::new().unwrap();
+    for agent in ["a", "b"] {
+        let raw = format!("raw/{agent}.txt");
+        write(named.path(), &raw, numbered(agent));
+        fs::create_dir_all(named.path().join("h").join(agent)).unwrap();
+        let link = named.path().join("h").join(agent).join("t.json");
+        symlink(named.path().join(raw), link).unwrap();
+    }
+    let found = read(&named).unwrap();
+    assert_eq!((found.runs.len(), found.linked.len()), (2, 0));
+}
+
+#[test]
+#[cfg(unix)]
+fn a_link_to_a_harbor_job_is_not_a_second_run() {
+    use std::os::unix::fs::symlink;
+
+    let root = TempDir::new().unwrap();
+    let log = include_str!("fixtures/atif_v1.json");
+    for (name, model) in [("1", "a"), ("2", "b")] {
+        harbor_trial(root.path(), name, model, json!({}));
+        let path = format!("job/{name}/agent/trajectory.json");
+        write(
+            root.path(),
+            &path,
+            format!("{log}{}", "\n".repeat(name.len())),
+        );
+    }
+    symlink("job", root.path().join("latest")).unwrap();
+    let import = plan(&root, "harbor").unwrap();
+    assert_eq!(import.trials.len(), 2);
+    let notes = import.report.notes.join("\n");
+    assert!(notes.contains("2 of the files are links"), "{notes}");
+}
+
+#[test]
+fn copies_of_a_trace_are_pointed_out() {
+    let root = folder();
+    assert!(plan_default(&root).report.warnings.is_empty());
+    for run in ["h1/a/t1", "h1/b/t1", "h2/a/t2"] {
+        write(root.path(), &format!("{run}.json"), numbered("same"));
+    }
+    let warnings = plan_default(&root).report.warnings;
+    let [warning] = &warnings[..] else {
+        panic!("one warning: {warnings:?}")
+    };
+    assert!(
+        warning.starts_with("2 traces hold exactly the same as another one, for example")
+            && warning.contains("h1/a/t1.json and h1/b/t1.json"),
+        "{warning}"
+    );
+}
+
+#[test]
+fn a_reader_that_nobody_waits_for_stops() {
+    let root = folder();
+    let stop = std::sync::atomic::AtomicBool::new(true);
+    for layout in ["{harness}/{agent}/{task}.json", "harbor"] {
+        let layout = layout.parse().unwrap();
+        let found = read_folder_until(root.path(), &layout, &ToolMap::default(), &stop);
+        assert_eq!(found, Err(ImportError::Stopped));
+    }
 }
 
 #[test]
@@ -286,8 +373,9 @@ fn nothing_usable_says_what_was_found_instead() {
 fn harnesses_that_share_no_task_are_pointed_out() {
     let root = TempDir::new().unwrap();
     for agent in ["a", "b"] {
-        write(root.path(), &format!("h1/{agent}/t1.traj.json"), trace());
-        write(root.path(), &format!("h2/{agent}/t1.json"), trace());
+        let runs = ["h1", "h2"].map(|harness| numbered(&format!("{harness}/{agent}")));
+        write(root.path(), &format!("h1/{agent}/t1.traj.json"), &runs[0]);
+        write(root.path(), &format!("h2/{agent}/t1.json"), &runs[1]);
     }
     let [warning] = &plan_default(&root).report.warnings[..] else {
         panic!("one warning")
@@ -299,7 +387,7 @@ fn harnesses_that_share_no_task_are_pointed_out() {
 fn different_numbers_of_repeats_are_pointed_out() {
     let root = TempDir::new().unwrap();
     for run in ["a/1/t1", "a/2/t1", "a/1/t2", "b/1/t1", "b/2/t1", "c/1/t1"] {
-        write(root.path(), &format!("h/{run}.json"), trace());
+        write(root.path(), &format!("h/{run}.json"), numbered(run));
     }
     let import = plan(&root, "{harness}/{agent}/{run}/{task}.json").unwrap();
     // Tasks without a run are in the table already.
@@ -312,9 +400,11 @@ fn different_numbers_of_repeats_are_pointed_out() {
 #[test]
 fn versions_come_from_the_trace_or_the_path() {
     let root = folder();
-    let newer = trace().replacen("exit_status", r#"mini_version": "1.7.0", "exit_status"#, 1);
-    write(root.path(), "h1/a/t1.json", &newer);
-    write(root.path(), "h1/a/t2.json", &newer);
+    let version = r#""mini_version": "1.7.0", "exit_status""#;
+    let newer = |run: &str| numbered(run).replacen(r#""exit_status""#, version, 1);
+    for task in ["t1", "t2"] {
+        write(root.path(), &format!("h1/a/{task}.json"), newer(task));
+    }
     let report = plan_default(&root).report;
     assert_eq!(report.runs[0].versions.get("1.7.0"), Some(&2));
     let [warning] = &report.warnings[..] else {
@@ -323,7 +413,7 @@ fn versions_come_from_the_trace_or_the_path() {
     assert!(warning.contains("1.7.0 (a); not recorded (b)"), "{warning}");
     // A run that left nothing says no version either, and that is no reason to warn.
     for task in ["t1", "t2"] {
-        write(root.path(), &format!("h1/b/{task}.json"), &newer);
+        write(root.path(), &format!("h1/b/{task}.json"), newer(task));
     }
     write(root.path(), "h1/b/t2.json", "broken");
     let warnings = plan_default(&root).report.warnings.join("\n");
@@ -331,7 +421,7 @@ fn versions_come_from_the_trace_or_the_path() {
     // The path knows better, because someone wrote it there on purpose.
     let root = TempDir::new().unwrap();
     for agent in ["a", "b"] {
-        write(root.path(), &format!("h-2.0/{agent}/t1.json"), &newer);
+        write(root.path(), &format!("h-2.0/{agent}/t1.json"), newer(agent));
     }
     let trials = plan(&root, "{harness}-{version}/{agent}/{task}.json")
         .unwrap()
@@ -1149,7 +1239,11 @@ fn harbor_trials_keep_their_reward_and_cost_and_can_have_the_newer_log() {
     // Every trial has its settings beside its result, and only one that was cut off has no result.
     write(root.path(), "job/1/config.json", r#"{"trial_name": "1"}"#);
     // If both are there, the older one counts.
-    write(root.path(), "job/3/agent/trajectory.json", old);
+    write(
+        root.path(),
+        "job/3/agent/trajectory.json",
+        format!("{old}\n"),
+    );
     write(root.path(), "job/3/agent/trajectory.atif.jsonl", "broken");
     let import = plan(&root, "harbor").unwrap();
     let warnings = import.report.warnings.join("\n");

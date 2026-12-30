@@ -4,13 +4,13 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::ser::{SerializeStruct, Serializer};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::check::{MIN_TASKS, NOTABLE};
 use crate::estimate::Estimate;
 
 /// Could the harness explain the difference?
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
     Yes,
@@ -19,7 +19,7 @@ pub enum Answer {
 }
 
 /// From the most to the least serious.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
     Confounded,
@@ -107,7 +107,7 @@ impl Verdict {
 }
 
 /// Two agents in two harnesses, after a certain number of steps.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AtCutoff {
     pub cutoff: i64,
     pub views: Vec<String>,
@@ -115,8 +115,9 @@ pub struct AtCutoff {
     /// It learned from other tasks in the same harness, or in the other one.
     pub within: [Estimate; 2],
     pub across: [Estimate; 2],
+    /// Only used to reach the verdict. It is not written down, so a report that was read has none.
     #[serde(skip)]
-    pub within_mean: Estimate,
+    pub within_mean: Option<Estimate>,
     /// How much lower `across` is than `within`, on average.
     pub drop: Estimate,
     pub p: f64,
@@ -124,7 +125,9 @@ pub struct AtCutoff {
     pub real: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+/// What was found out about two agents in two harnesses. What follows from `verdict` is written
+/// along with it, and ignored when it is read back.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Comparison {
     pub agents: [String; 2],
     /// The harnesses that both agents used, two at a time.
@@ -145,7 +148,8 @@ impl Comparison {
         let steps = &self.steps;
         let apart = |s: &AtCutoff| s.within.iter().all(|w| w.low > 0.5);
         let alike = |s: &AtCutoff| {
-            s.within_mean.high < 0.5 + NOTABLE && s.within.iter().all(|w| w.value < 0.5 + NOTABLE)
+            s.within_mean.is_some_and(|mean| mean.high < 0.5 + NOTABLE)
+                && s.within.iter().all(|w| w.value < 0.5 + NOTABLE)
         };
         self.verdict = if self.ran_in.iter().any(Vec::is_empty) {
             Verdict::NoRuns
@@ -203,7 +207,7 @@ impl Serialize for Comparison {
 }
 
 /// How often one agent's runs of the same task in two harnesses can be told apart.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HarnessEffect {
     pub agent: String,
     pub harnesses: [String; 2],
@@ -212,7 +216,7 @@ pub struct HarnessEffect {
     pub told_apart: Vec<Estimate>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScoreVerdict {
     ChangesWithHarness,
@@ -245,7 +249,7 @@ impl ScoreVerdict {
 }
 
 /// The scores of two agents on the same tasks in two harnesses.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScoreComparison {
     pub agents: [String; 2],
     pub harnesses: [String; 2],
@@ -275,7 +279,8 @@ impl ScoreComparison {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+/// Everything that a check found. Its text form is what `halbrand check` prints.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Report {
     pub comparisons: Vec<Comparison>,
     pub scores: Vec<ScoreComparison>,
@@ -287,6 +292,7 @@ pub struct Report {
     /// Completed runs that were left out because they have no recorded actions.
     pub without_actions: usize,
     /// What the cutoffs count, such as "steps".
+    #[serde(rename = "cutoff_unit")]
     pub unit: String,
     /// Tasks that are kept for a later test and were not looked at.
     pub tasks_held_back: usize,
@@ -610,7 +616,7 @@ mod tests {
             views: vec!["counts_v1".into()],
             within: within.map(estimate),
             across: within.map(|(w, half)| estimate((w - drop.0, half))),
-            within_mean: estimate(((a.0 + b.0) / 2.0, a.1.max(b.1))),
+            within_mean: Some(estimate(((a.0 + b.0) / 2.0, a.1.max(b.1)))),
             drop: estimate(drop),
             p: 0.5,
             real,
@@ -698,7 +704,7 @@ mod tests {
         assert_eq!(verdict(step), Verdict::Unclear);
         // The mean could be 60%, or one harness is.
         let mean = at([(0.5, 0.1), (0.5, 0.1)], (0.0, 0.2), false);
-        assert_eq!(mean.within_mean.high, 0.6);
+        assert_eq!(mean.within_mean.unwrap().high, 0.6);
         assert_eq!(verdict(mean), Verdict::Unclear);
         let one = [(0.6, 0.01), (0.5, 0.01)];
         assert_eq!(verdict(at(one, (0.0, 0.2), false)), Verdict::Unclear);

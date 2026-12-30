@@ -1,14 +1,21 @@
-"""Protocol A: models that name agents. Everything here is computed by the Rust core."""
+"""Models that name agents. Everything here is computed by the Rust core."""
 
 from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from typing import Any, Literal
+from typing import Any
 
 from halbrand import _core
+from halbrand.reports import EstimatorName, Scorecard
 
-EstimatorName = Literal["majority", "single_feature", "cell_purity", "logistic", "white_tree"]
+__all__ = [
+    "ESTIMATORS",
+    "EstimatorName",
+    "compute_agent_scorecard",
+    "estimators_for_input",
+    "score_model",
+]
 
 ESTIMATORS: tuple[str, ...] = tuple(name for name, _ in _core.estimator_inputs())
 
@@ -17,48 +24,6 @@ def estimators_for_input(audit_input: str) -> list[str]:
     """Estimators whose scores depend on nothing but `exact_key` or `feature_vector`."""
     inputs = _core.estimator_inputs()
     return sorted(name for name, model_input in inputs if model_input == audit_input)
-
-
-def check_estimator(name: str) -> None:
-    """Refuses a name that is not an estimator, and lists the ones that are."""
-    if name not in ESTIMATORS:
-        raise ValueError(f"unknown estimator '{name}'; expected one of: {', '.join(ESTIMATORS)}")
-
-
-def fit_models(request: Mapping[str, Any]) -> dict[str, Any]:
-    """Trains and calibrates models.
-
-    Returns the fit `report`, the `models` as a file for each name, and under `made_from` the IDs
-    of the trials that they learned from or were calibrated on.
-    """
-    found: dict[str, Any] = json.loads(_core.fit_models_json(json.dumps(request)))
-    return found
-
-
-class SealedTest:
-    """A test of trained models that is ready to run.
-
-    Creating one looks at no result. It fails if the models, the settings or the training data
-    are not the ones that `fit.json` describes.
-    """
-
-    def __init__(self, request: Mapping[str, Any]) -> None:
-        self._test = _core.SealedTest(json.dumps(request))
-
-    def run(self, test_set: Mapping[str, int]) -> dict[str, Any]:
-        """Scores the models. `test_set` says how often the test set was opened."""
-        report: dict[str, Any] = json.loads(self._test.run_json(json.dumps(test_set)))
-        return report
-
-
-def fit_text(report: Mapping[str, Any]) -> str:
-    """The fit report on one screen."""
-    return _core.fit_report_text(json.dumps(report))
-
-
-def evaluation_text(report: Mapping[str, Any]) -> str:
-    """The evaluation on one screen."""
-    return _core.evaluation_text(json.dumps(report))
 
 
 def score_model(
@@ -72,22 +37,11 @@ def score_model(
 def compute_agent_scorecard(
     known: Sequence[Mapping[str, Any]],
     outsiders: Sequence[Mapping[str, Any]] = (),
-) -> dict[str, Any]:
+) -> Scorecard:
     """Counts right, wrong and silent answers without dropping any trial.
 
     Every row needs `trial_id`, `block_id`, `true_label`, `state` and `pred_label`.
     """
     raw = _core.scorecard_json(json.dumps(list(known)), json.dumps(list(outsiders)))
-    scorecard: dict[str, Any] = json.loads(raw)
+    scorecard: Scorecard = json.loads(raw)
     return scorecard
-
-
-def as_conditions(context: Mapping[str, Any]) -> dict[str, str]:
-    """A context record as text. A value that was not recorded is empty."""
-    return {field: "" if value is None else str(value) for field, value in context.items()}
-
-
-def recording_digests(trials: Mapping[str, Sequence[Mapping[str, Any]]]) -> dict[str, str]:
-    """A fingerprint of each trial's observations, to notice when a recording changed."""
-    digests: dict[str, str] = json.loads(_core.recording_digests_json(json.dumps(trials)))
-    return digests

@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{self, BufRead as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use halbrand_anor::sha256_hex;
 use rayon::prelude::*;
 use thiserror::Error;
 use unicode_normalization::UnicodeNormalization;
@@ -130,6 +132,8 @@ pub enum ImportError {
     },
     #[error("cutoffs must be different whole numbers above zero")]
     Cutoffs,
+    #[error("the import was stopped before it was done")]
+    Stopped,
 }
 
 /// One run of an agent on a task.
@@ -149,6 +153,8 @@ pub struct Run {
     /// What the agent did, or why its trace does not say so.
     pub trace: Result<Actions, String>,
     pub outcome: Outcome,
+    /// The checksum of what the file holds, to find copies.
+    pub content_sha256: Option<String>,
 }
 
 /// Everything in a folder.
@@ -157,6 +163,8 @@ pub struct Found {
     pub runs: Vec<Run>,
     /// Files that are not traces.
     pub ignored: Vec<String>,
+    /// Links to files that were read under another name, which is not a second run.
+    pub linked: Vec<String>,
     /// Harbor trials without a usable `result.json`, so that nothing says which runs they were.
     pub nameless: Vec<String>,
     /// Whether the agents are named after the models in the files, because no path names them.
@@ -183,17 +191,27 @@ pub(crate) type File = Result<PathBuf, String>;
 /// The files of a folder by their name in it.
 pub(crate) type Files = BTreeMap<String, File>;
 
-/// Reads every run in `folder`, which can also be a single file. Links are followed, and hidden
-/// files are skipped.
+/// Reads every run in `folder`, which can also be a single file. Links are followed, but a file
+/// counts once, and hidden files are skipped.
 pub fn read_folder(folder: &Path, layout: &Layout, tools: &ToolMap) -> Result<Found, ImportError> {
+    read_folder_until(folder, layout, tools, &AtomicBool::new(false))
+}
+
+/// Like [`read_folder`], but fails with [`ImportError::Stopped`] soon after `stop` becomes true.
+pub fn read_folder_until(
+    folder: &Path,
+    layout: &Layout,
+    tools: &ToolMap,
+    stop: &AtomicBool,
+) -> Result<Found, ImportError> {
     let files = list_files(folder)?;
     let shown = folder.display().to_string();
     if files.is_empty() {
         return Err(ImportError::NoFiles { folder: shown });
     }
     let mut found = match layout {
-        Layout::Paths(pattern) => read_paths(&shown, files, pattern, tools)?,
-        Layout::Harbor => jobs::read_jobs(&files, tools),
+        Layout::Paths(pattern) => read_paths(folder, files, pattern, tools, stop)?,
+        Layout::Harbor => jobs::read_jobs(folder, &files, tools, stop)?,
     };
     if found.runs.is_empty() {
         return Err(ImportError::NoTrials { folder: shown });
@@ -215,6 +233,14 @@ pub fn read_folder(folder: &Path, layout: &Layout, tools: &ToolMap) -> Result<Fo
 /// A name with its accented letters written in one way, because the two ways look alike.
 pub(crate) fn composed(name: &str) -> String {
     name.nfc().collect()
+}
+
+/// Readers skip what is left once they should stop, so what they found is not complete then.
+pub(crate) fn refuse_if_stopped(stop: &AtomicBool) -> Result<(), ImportError> {
+    match stop.load(Ordering::Relaxed) {
+        true => Err(ImportError::Stopped),
+        false => Ok(()),
+    }
 }
 
 fn list_files(folder: &Path) -> Result<Files, ImportError> {
@@ -265,6 +291,26 @@ fn list_files(folder: &Path) -> Result<Files, ImportError> {
     Ok(files)
 }
 
+/// The files that lead to the same place as another one. One without a link in its path counts, or
+/// else the first one.
+pub(crate) fn linked<'a>(
+    folder: &Path,
+    files: impl Iterator<Item = (&'a String, &'a File)>,
+) -> HashSet<&'a String> {
+    let folder = folder.canonicalize().unwrap_or_default();
+    let places = files.filter_map(|(name, file)| {
+        let place = file.as_ref().ok()?.canonicalize().ok()?;
+        Some((place != folder.join(name), name, place))
+    });
+    let mut places: Vec<(bool, &String, PathBuf)> = places.collect();
+    places.sort();
+    let mut seen = HashSet::new();
+    let again = places
+        .into_iter()
+        .filter(|(_, _, place)| !seen.insert(place.clone()));
+    again.map(|(_, name, _)| name).collect()
+}
+
 /// The path of a file inside `folder`, with `/` on every system.
 fn name_in(folder: &Path, path: &Path) -> String {
     let inside = path.strip_prefix(folder).unwrap_or(path);
@@ -303,14 +349,33 @@ enum Source {
     Events(Vec<(usize, File)>),
 }
 
+/// What one or more files say, with the checksum of their text.
+struct Content {
+    traces: Vec<Trace>,
+    sha256: String,
+}
+
 impl Source {
-    fn read(&self, tools: &ToolMap, harness: Option<&str>) -> Result<Vec<Trace>, String> {
+    /// The file, or the first of several.
+    fn file(&self) -> Option<&File> {
+        match self {
+            Self::File(file) => Some(file),
+            Self::Events(files) => files.first().map(|(_, file)| file),
+        }
+    }
+
+    fn read(&self, tools: &ToolMap, harness: Option<&str>) -> Result<Content, String> {
         match self {
             Self::File(file) => {
-                let traces = read_traces(&text_of(file)?, tools, harness);
-                traces.map_err(|problem| problem.to_string())
+                let text = text_of(file)?;
+                let traces = read_traces(&text, tools, harness);
+                Ok(Content {
+                    traces: traces.map_err(|problem| problem.to_string())?,
+                    sha256: sha256_hex(text.as_bytes()),
+                })
             }
             Self::Events(files) => {
+                let mut texts = String::new();
                 let events = files.iter().enumerate().map(|(expected, (number, file))| {
                     if *number > expected {
                         return Err(format!("its event {expected} is missing"));
@@ -318,11 +383,16 @@ impl Source {
                     if *number < expected {
                         return Err(format!("two of its files hold the event {number}"));
                     }
-                    let event = parse_json(&text_of(file)?);
+                    let text = text_of(file)?;
+                    texts.push_str(&text);
+                    let event = parse_json(&text);
                     event.ok_or_else(|| format!("its event {number} is not valid JSON"))
                 });
                 let events: Vec<_> = events.collect::<Result<_, _>>()?;
-                Ok(vec![read_events(&events, tools, harness)])
+                Ok(Content {
+                    traces: vec![read_events(&events, tools, harness)],
+                    sha256: sha256_hex(texts.as_bytes()),
+                })
             }
         }
     }
@@ -339,8 +409,9 @@ impl Source {
 
     /// Whether the file says everything that a layout could say about its runs.
     fn names_runs(&self, tools: &ToolMap) -> bool {
-        let traces = self.read(tools, None).unwrap_or_default();
-        traces.first().is_some_and(|trace| {
+        let content = self.read(tools, None).ok();
+        let first = content.and_then(|content| content.traces.into_iter().next());
+        first.is_some_and(|trace| {
             let Origin {
                 harness,
                 agent,
@@ -395,32 +466,47 @@ fn event_number(path: &str) -> Option<(&str, usize)> {
 }
 
 fn read_paths(
-    folder: &str,
+    folder: &Path,
     files: Files,
     pattern: &Pattern,
     tools: &ToolMap,
+    stop: &AtomicBool,
 ) -> Result<Found, ImportError> {
     let has_results = files.keys().any(|name| name.ends_with("/result.json"));
     let sources = sources(files);
     let named: Vec<_> = sources
-        .iter()
-        .map(|(name, source)| (name, source, pattern.names(name)))
-        .collect();
-    let read: Vec<_> = named
-        .into_par_iter()
-        .map(|(name, source, names)| {
-            let harness = names.as_ref().and_then(|names| names.get(Name::Harness));
-            let harness = harness.map(composed);
-            let is_ours = names.is_some() || source.is_own();
-            let traces = is_ours.then(|| source.read(tools, harness.as_deref()));
-            (name, names, traces)
+        .par_iter()
+        .map(|(name, source)| {
+            let names = pattern.names(name);
+            let has_runs = names.is_some() || source.is_own();
+            (name, source, names, has_runs)
         })
         .collect();
+    let with_runs = named.iter().filter(|(.., has_runs)| *has_runs);
+    let linked = linked(
+        folder,
+        with_runs.filter_map(|(name, source, ..)| Some((*name, source.file()?))),
+    );
+    let read: Vec<_> = named
+        .into_par_iter()
+        .filter(|(name, ..)| !linked.contains(name) && !stop.load(Ordering::Relaxed))
+        .map(|(name, source, names, has_runs)| {
+            let harness = names.as_ref().and_then(|names| names.get(Name::Harness));
+            let harness = harness.map(composed);
+            let content = has_runs.then(|| source.read(tools, harness.as_deref()));
+            (name, names, content)
+        })
+        .collect();
+    refuse_if_stopped(stop)?;
 
-    let mut found = Found::default();
+    let mut found = Found {
+        linked: linked.into_iter().cloned().collect(),
+        ..Found::default()
+    };
+    found.linked.sort();
     let mut matching = Vec::new();
     let mut seen = HashSet::new();
-    for (file, names, traces) in read {
+    for (file, names, content) in read {
         if names.is_some() {
             matching.push(file);
         }
@@ -429,12 +515,10 @@ fn read_paths(
             None => "say with {run} in the layout where the path numbers them",
             Some(_) => "number them differently, because {run} is the same in both paths",
         };
-        let runs = match traces.unwrap_or_else(|| Ok(Vec::new())) {
-            Ok(traces) if traces.is_empty() => {
-                found.ignored.push(file.clone());
-                continue;
-            }
-            Ok(traces) => traces
+        let runs = match content {
+            None => Vec::new(),
+            Some(Err(reason)) => vec![broken(file, &names, reason)?],
+            Some(Ok(Content { traces, sha256 })) => traces
                 .into_iter()
                 .map(|trace| {
                     let is_named = trace.origin.complete || names.get(Name::Agent).is_some();
@@ -442,11 +526,13 @@ fn read_paths(
                     if trace.origin.complete {
                         advice = "tell them apart with 'run' in their lines";
                     }
-                    run(file, &names, trace)
+                    run(file, &names, trace, &sha256)
                 })
                 .collect::<Result<Vec<_>, _>>()?,
-            Err(reason) => vec![broken(file, &names, reason)?],
         };
+        if runs.is_empty() {
+            found.ignored.push(file.clone());
+        }
         for run in runs {
             let key = (
                 run.harness.clone(),
@@ -483,7 +569,7 @@ fn read_paths(
     } else {
         String::new()
     };
-    let (folder, layout) = (folder.to_owned(), pattern.to_string());
+    let (folder, layout) = (folder.display().to_string(), pattern.to_string());
     Err(match matching.first() {
         Some(example) => ImportError::NoTraces {
             folder,
@@ -502,7 +588,7 @@ fn read_paths(
 }
 
 /// Names a run by its path, and by its file where the path says nothing.
-fn run(file: &str, names: &Names, trace: Trace) -> Result<Run, ImportError> {
+fn run(file: &str, names: &Names, trace: Trace, sha256: &str) -> Result<Run, ImportError> {
     let origin = trace.origin;
     let empty = Names::default();
     let names = if origin.complete { &empty } else { names };
@@ -552,6 +638,7 @@ fn run(file: &str, names: &Names, trace: Trace) -> Result<Run, ImportError> {
         file: file.to_owned(),
         trace: trace.actions.map_err(|problem| problem.to_string()),
         outcome: trace.outcome,
+        content_sha256: Some(sha256.to_owned()),
     })
 }
 
@@ -574,6 +661,7 @@ fn broken(file: &str, names: &Names, reason: String) -> Result<Run, ImportError>
         file: file.to_owned(),
         trace: Err(reason),
         outcome: Outcome::default(),
+        content_sha256: None,
     })
 }
 

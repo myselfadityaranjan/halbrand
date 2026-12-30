@@ -1,6 +1,7 @@
 //! Compares every two agents in every two harnesses, and says what follows from it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rayon::prelude::*;
 use serde::Deserialize;
@@ -56,10 +57,23 @@ struct Settings<'a> {
     measures: &'a [Measure],
     seed: u64,
     effort: Effort,
+    /// Set from another thread when nobody waits for the result any more.
+    stop: &'a AtomicBool,
+}
+
+impl Settings<'_> {
+    fn resample<const N: usize>(&self, sides: &[Side; N], groups: usize) -> Resampled<N> {
+        Resampled::new(sides, groups, self.seed, self.effort, self.stop)
+    }
 }
 
 /// Asks for every two agents whether a difference between them could be about their harness.
 pub fn check(study: Study, effort: Effort) -> Result<Report, CheckError> {
+    check_until(study, effort, &AtomicBool::new(false))
+}
+
+/// Like [`check`], but gives up soon after another thread sets `stop`.
+pub fn check_until(study: Study, effort: Effort, stop: &AtomicBool) -> Result<Report, CheckError> {
     let Study {
         agents,
         measures,
@@ -73,6 +87,7 @@ pub fn check(study: Study, effort: Effort) -> Result<Report, CheckError> {
         measures,
         seed,
         effort,
+        stop,
     };
     if agents.len() < 2 {
         return Err(CheckError::OneAgent);
@@ -117,8 +132,12 @@ pub fn check(study: Study, effort: Effort) -> Result<Report, CheckError> {
             .filter_map(effect)
             .collect::<Vec<_>>()
     });
+    let harness_effects = effects.collect();
+    if stop.load(Ordering::Relaxed) {
+        return Err(CheckError::Stopped);
+    }
     Ok(Report {
-        harness_effects: effects.collect(),
+        harness_effects,
         versions: versions(agents, &acted),
         tests: comparisons.iter().map(|c| c.steps.len()).sum::<usize>() + scores.len(),
         comparisons,
@@ -207,7 +226,7 @@ fn compare(runs: &Runs, agents: [&str; 2], harnesses: &[&str], settings: Setting
     }
     let used = shared.measures(&pairs, settings.measures);
     let sides = pairs.map(|pair| shared.side(pair, &used));
-    let rates = Resampled::new(&sides, shared.groups, settings.seed, settings.effort);
+    let rates = settings.resample(&sides, shared.groups);
     for (i, group) in used.iter().enumerate() {
         let drop = rates.estimate(i, |r| (r[0][0] + r[1][1] - r[1][0] - r[0][1]) / 2.0);
         result.steps.push(AtCutoff {
@@ -218,7 +237,7 @@ fn compare(runs: &Runs, agents: [&str; 2], harnesses: &[&str], settings: Setting
                 .collect(),
             within: [0, 1].map(|h| rates.estimate(i, |r| r[h][h])),
             across: [0, 1].map(|h| rates.estimate(i, |r| r[1 - h][h])),
-            within_mean: rates.estimate(i, |r| (r[0][0] + r[1][1]) / 2.0),
+            within_mean: Some(rates.estimate(i, |r| (r[0][0] + r[1][1]) / 2.0)),
             p: drop.p_above_zero(),
             drop,
             real: false,
@@ -241,7 +260,7 @@ fn harness_effect(
     }
     let used = shared.measures(&[pair], settings.measures);
     let sides = [shared.side(pair, &used)];
-    let rates = Resampled::new(&sides, shared.groups, settings.seed, settings.effort);
+    let rates = settings.resample(&sides, shared.groups);
     Some(HarnessEffect {
         agent: agent.into(),
         harnesses: harnesses.map(String::from),
@@ -264,10 +283,16 @@ pub(crate) struct Resampled<const N: usize> {
 }
 
 impl<const N: usize> Resampled<N> {
-    pub(crate) fn new(sides: &[Side; N], groups: usize, seed: u64, effort: Effort) -> Self {
+    pub(crate) fn new(
+        sides: &[Side; N],
+        groups: usize,
+        seed: u64,
+        effort: Effort,
+        stop: &AtomicBool,
+    ) -> Self {
         Self {
-            divided: divided(sides, groups, effort.divisions, seed),
-            resampled: resampled(sides, groups, effort.resamples, seed),
+            divided: divided(sides, groups, effort.divisions, seed, stop),
+            resampled: resampled(sides, groups, effort.resamples, seed, stop),
             groups,
         }
     }

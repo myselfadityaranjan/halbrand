@@ -149,7 +149,7 @@ def test_withdrawing_any_training_record_blocks_the_model(tmp_path: Path, record
     study.train()
     impact = study.withdraw(record, "consent withdrawn")
     assert {"model/logistic", "model/white_tree"} <= set(impact["tainted_artifacts"])
-    with pytest.raises(ValueError, match="revoked"):
+    with pytest.raises(ValueError, match="was withdrawn; run fit again"):
         hb.Study(study.root).evaluate()
 
 

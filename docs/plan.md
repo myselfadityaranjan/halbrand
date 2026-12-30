@@ -92,7 +92,7 @@ A plan also refuses to go on if a trial's group, or the label of an outsider, ch
 
 ## Your own splits
 
-`RunBundle.write_splits` stores splits that you made yourself. Halbrand checks that related trials are in one part and that every trial has a row. It never adds to them. To leave a trial out, give its row an `excluded_reason`.
+`RunBundle.write_splits` stores splits that you made yourself. Halbrand checks that related trials are in one part and that every trial has a row. It never adds to them. To leave a trial out, give its row an `excluded_reason`. [Train in one harness and test in another](python.md#train-in-one-harness-and-test-in-another) is an example.
 
 ## When the setup gives the agent away
 

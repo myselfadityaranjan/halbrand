@@ -37,7 +37,7 @@ pub(crate) fn parse_supported(text: &str) -> Result<StudyConfig> {
              candidate runs on several runners",
         ));
     }
-    if in_steps(&study) {
+    if study.in_steps() {
         for view in &study.views {
             if ViewKind::parse(view).is_ok_and(ViewKind::measures_time) {
                 return Err(unsupported(format!(
@@ -49,13 +49,9 @@ pub(crate) fn parse_supported(text: &str) -> Result<StudyConfig> {
     Ok(study)
 }
 
-fn in_steps(study: &StudyConfig) -> bool {
-    !study.cutoffs_steps.is_empty()
-}
-
 /// The clock of events that do not name one.
 pub(crate) fn usual_clock(study: &StudyConfig) -> ClockDomain {
-    if in_steps(study) {
+    if study.in_steps() {
         ClockDomain::StepOrder
     } else {
         ClockDomain::ServiceAvailability
@@ -67,7 +63,7 @@ pub(crate) fn check_clocks<'a>(
     clocks: impl IntoIterator<Item = Option<&'a str>>,
     study: &StudyConfig,
 ) -> Result<()> {
-    let in_steps = in_steps(study);
+    let in_steps = study.in_steps();
     let is_step = |clock: Option<&str>| clock == Some(ClockDomain::StepOrder.name());
     if clocks.into_iter().any(|clock| is_step(clock) != in_steps) {
         return Err(unsupported(

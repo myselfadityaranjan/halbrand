@@ -9,9 +9,8 @@ from typing import Any
 import pytest
 
 import halbrand as hb
-import halbrand.study
 from halbrand import _core
-from study_factory import event, make_study, trial
+from study_factory import event
 
 VIEWS = ["counts_v1", "counts_bit_v1", "order_v1", "path_v1", "timing_v1", "pointer_v1"]
 
@@ -92,29 +91,6 @@ def test_the_first_bad_trial_is_the_one_named() -> None:
     for _ in range(5):
         with pytest.raises(ValueError, match="'t300'"):
             hb.extract_features(trials, ["counts_v1"], [400])
-
-
-def test_an_audit_sends_every_event_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    paths = {"A": ["read", "open", "read"], "B": ["read", "read", "open"]}
-    rows = [
-        trial(block, agent, runner, paths[agent])
-        for block in ("b0", "b1", "b2")
-        for runner in ("X", "Y")
-        for agent in paths
-    ]
-    views = ["counts_v1", "order_v1", "path_v1"]
-    study = make_study(tmp_path / "s.hb", rows, views=views, cutoffs=[200, 400, 800])
-
-    sent: list[str] = []
-
-    def spy(trials: list[dict[str, Any]], *args: Any, **kwargs: Any) -> Any:
-        sent.extend(t["trial_id"] for t in trials)
-        return hb.extract_features(trials, *args, **kwargs)
-
-    monkeypatch.setattr(halbrand.study, "extract_features", spy)
-    study.plan()
-    study.audit()
-    assert len(sent) == len(set(sent)) > 0
 
 
 def test_the_example_in_the_docs_prints_what_it_says(capsys: pytest.CaptureFixture[str]) -> None:

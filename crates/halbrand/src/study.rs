@@ -1,13 +1,24 @@
-//! A study on disk, and every step that can be taken with it.
+//! A study on disk.
 
+use std::collections::BTreeSet;
+use std::io::ErrorKind;
 use std::path::PathBuf;
 
-use halbrand_bundle::Bundle;
+use halbrand_anor::WithdrawalImpact;
+use halbrand_bundle::{Bundle, BundleError, Contents, Deleted, NewStudy};
+use serde::Serialize;
 
-/// A study in a `.hb` folder.
-#[derive(Debug)]
+use crate::error::Result;
+use crate::stop::StopSignal;
+
+/// A study in a `.hb` folder, with every step that can be taken with it.
+///
+/// Each step reads the study at one moment, stores its report in the folder and returns it. If the
+/// step fails or is stopped, the folder keeps the report that was there before.
+#[derive(Debug, Clone)]
 pub struct Study {
-    bundle: Bundle,
+    pub(crate) bundle: Bundle,
+    pub(crate) stop: StopSignal,
 }
 
 impl Study {
@@ -15,11 +26,73 @@ impl Study {
     pub fn open(folder: impl Into<PathBuf>) -> Self {
         Self {
             bundle: Bundle::at(folder),
+            stop: StopSignal::default(),
         }
+    }
+
+    /// Creates a study without records from the text of a `study.toml`. The folder must be empty
+    /// or not exist. Write the records with the methods of [`bundle`](Self::bundle).
+    pub fn create(folder: impl Into<PathBuf>, study_toml: &str, new: NewStudy) -> Result<Self> {
+        Ok(Self {
+            bundle: Bundle::create(folder, study_toml, new)?,
+            stop: StopSignal::default(),
+        })
     }
 
     /// The files of the study.
     pub fn bundle(&self) -> &Bundle {
         &self.bundle
     }
+
+    /// Stops the steps of this study from another thread.
+    pub fn stop_signal(&self) -> StopSignal {
+        self.stop.clone()
+    }
+
+    /// Stops any use of a trial or participant, and of the models and reports made from it. The
+    /// data stays on disk until [`delete_withdrawn`](Self::delete_withdrawn).
+    pub fn withdraw(&self, record_id: &str, reason: &str) -> Result<WithdrawalImpact> {
+        Ok(self.bundle.revoke(record_id, reason)?)
+    }
+
+    /// Permanently deletes the data of withdrawn trials and everything that was made from it.
+    pub fn delete_withdrawn(&self) -> Result<Deleted> {
+        Ok(self.bundle.delete_withdrawn()?)
+    }
+
+    /// Stores the report of a step that only looks at the study. Nobody can store one in a folder
+    /// that is read-only, such as an archive, so this returns a warning then.
+    pub(crate) fn store_if_possible(
+        &self,
+        contents: &mut Contents,
+        work: impl FnOnce(&mut halbrand_bundle::Update) -> halbrand_bundle::Result<()>,
+    ) -> Result<Option<String>> {
+        self.stop.check()?;
+        match self.bundle.store(contents, work) {
+            Ok(()) => Ok(None),
+            Err(BundleError::Io { error, .. })
+                if matches!(
+                    error.kind(),
+                    ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
+                ) =>
+            {
+                Ok(Some(format!(
+                    "This report was not stored, because the study cannot be changed: {} is \
+                     read-only.",
+                    self.bundle.root().display()
+                )))
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
+/// The ids of some trials.
+pub(crate) fn ids<'a>(trials: impl IntoIterator<Item = &'a str>) -> BTreeSet<String> {
+    trials.into_iter().map(str::to_owned).collect()
+}
+
+/// A value of a setting as `study.toml` and the reports write it.
+pub(crate) fn as_json(value: &impl Serialize) -> serde_json::Value {
+    serde_json::to_value(value).unwrap_or_default()
 }

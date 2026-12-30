@@ -22,7 +22,7 @@ use crate::table::{Column, Table, Texts};
 use crate::time::now;
 use crate::trials::IncompleteTrials;
 
-const LEDGER: &str = "withdrawal_ledger.json";
+pub(crate) const LEDGER: &str = "withdrawal_ledger.json";
 
 /// A study in its folder, usually called something like `run-01.hb`.
 ///
@@ -31,7 +31,7 @@ const LEDGER: &str = "withdrawal_ledger.json";
 /// Each method that writes does all of its work or none of it, one program at a time.
 #[derive(Debug, Clone)]
 pub struct Bundle {
-    files: Files,
+    pub(crate) files: Files,
 }
 
 /// What `manifest.json` says about a new study.
@@ -40,6 +40,16 @@ pub struct NewStudy<'a> {
     pub revision: &'a str,
     pub owner: &'a str,
     pub scope: &'a str,
+}
+
+impl Default for NewStudy<'_> {
+    fn default() -> Self {
+        Self {
+            revision: "rev-01",
+            owner: "local-researcher",
+            scope: "research_only",
+        }
+    }
 }
 
 /// Which labels a study accepts besides those that a lab verified.
@@ -101,7 +111,7 @@ pub struct Observations {
 }
 
 impl Observations {
-    fn new(table: Table) -> Self {
+    pub(crate) fn new(table: Table) -> Self {
         let mut rows: BTreeMap<String, Vec<u32>> = BTreeMap::new();
         if let Some(trials) = table.texts("trial_id") {
             let mut by_place = vec![Vec::new(); trials.distinct().len()];
@@ -113,6 +123,10 @@ impl Observations {
             rows.extend(trials.distinct().iter().cloned().zip(by_place));
         }
         Self { table, rows }
+    }
+
+    pub(crate) const fn table(&self) -> &Table {
+        &self.table
     }
 
     /// How many events there are.
@@ -197,8 +211,11 @@ impl Bundle {
                 .into(),
             view_descriptors: BTreeMap::new(),
             artifact_checksums: BTreeMap::new(),
+            written_by: BTreeMap::new(),
             splits_made_with: None,
             test_set_openings: Vec::new(),
+            checked_before_split: false,
+            imported_with: None,
             changes: 0,
             other: BTreeMap::new(),
         };
@@ -246,17 +263,10 @@ impl Bundle {
     /// Accepts the current `study.toml` for later steps.
     pub fn accept_study(&self) -> Result<AcceptedStudy> {
         self.files.change(|change| {
-            let text = change.before().study_toml()?;
-            let study = study::parse_supported(&text)?;
-            let stored = read_columns::<ObservationRecord>(change.before(), &["clock_domain"])?;
-            study::check_clocks(texts_in(&stored, "clock_domain"), &study)?;
-            let after = Accepted {
-                study_sha256: study::checksum(&text),
-                seed: study.seed,
-                retention_days: study.privacy.retention_days,
-            };
+            let (study, study_sha256) = newest_study(change.before())?;
             let before = Accepted::of(&change.manifest);
-            after.clone().put_into(&mut change.manifest);
+            accept(change, &study, study_sha256);
+            let after = Accepted::of(&change.manifest);
             Ok(AcceptedStudy { before, after })
         })
     }
@@ -320,8 +330,8 @@ impl Bundle {
     /// Trials that were withdrawn themselves or belong to a withdrawn participant.
     pub fn withdrawn_trials(&self) -> Result<BTreeSet<String>> {
         self.files.read(|snapshot| {
-            let assignments = read_table::<AssignmentRecord>(snapshot)?;
-            withdrawn_trials(&ledger(snapshot)?, &assignments)
+            let assignments = read_records(snapshot)?;
+            Ok(withdrawn_trials(&ledger(snapshot)?, &assignments))
         })
     }
 
@@ -333,7 +343,7 @@ impl Bundle {
         self.files.change(|change| {
             let mut ledger = ledger(change.before())?;
             let mut assignments = read_table::<AssignmentRecord>(change.before())?;
-            let gone = withdrawn_trials(&ledger, &assignments)?;
+            let gone = withdrawn_trials(&ledger, &records_of(&assignments)?);
 
             if change.before().records(AssignmentRecord::FILE) {
                 redact(&mut assignments, &gone);
@@ -500,17 +510,7 @@ impl Bundle {
 
     /// Reads all tables at one moment, and checks that they are about the same trials.
     pub fn tables(&self) -> Result<Tables> {
-        self.files.read(|snapshot| {
-            check_trials(snapshot)?;
-            Ok(Tables {
-                assignments: read_records(snapshot)?,
-                observations: Observations::new(read_table::<ObservationRecord>(snapshot)?),
-                context: read_records(snapshot)?,
-                labels: read_records(snapshot)?,
-                splits: read_records(snapshot)?,
-                outcomes: read_records(snapshot)?,
-            })
-        })
+        self.files.read(read_tables)
     }
 
     /// Fails if a table has rows of trials that nobody assigned. Returns the completed trials whose
@@ -518,9 +518,8 @@ impl Bundle {
     pub fn check_trials(&self) -> Result<IncompleteTrials> {
         self.files.read(|snapshot| {
             let events = check_trials(snapshot)?;
-            let table = read_table::<AssignmentRecord>(snapshot)?;
-            let withdrawn = withdrawn_trials(&ledger(snapshot)?, &table)?;
-            let assignments = records_of(&table)?;
+            let assignments = read_records(snapshot)?;
+            let withdrawn = withdrawn_trials(&ledger(snapshot)?, &assignments);
             Ok(IncompleteTrials::find(&assignments, &events, &withdrawn))
         })
     }
@@ -542,7 +541,28 @@ impl Accepted {
     }
 }
 
-fn accepted_study(snapshot: &Snapshot) -> Result<StudyConfig> {
+/// The current `study.toml` with its checksum, whether or not a plan accepted it.
+pub(crate) fn newest_study(snapshot: &Snapshot) -> Result<(StudyConfig, String)> {
+    let text = snapshot.study_toml()?;
+    let study = study::parse_supported(&text)?;
+    let stored = read_columns::<ObservationRecord>(snapshot, &["clock_domain"])?;
+    if let Some(Column::Text(clocks)) = stored.column("clock_domain") {
+        study::check_clocks(clocks.iter(), &study)?;
+    }
+    Ok((study, study::checksum(&text)))
+}
+
+/// Makes later steps go by this `study.toml`.
+pub(crate) fn accept(change: &mut Change, study: &StudyConfig, study_sha256: String) {
+    let accepted = Accepted {
+        study_sha256,
+        seed: study.seed,
+        retention_days: study.privacy.retention_days,
+    };
+    accepted.put_into(&mut change.manifest);
+}
+
+pub(crate) fn accepted_study(snapshot: &Snapshot) -> Result<StudyConfig> {
     let text = snapshot.study_toml()?;
     if study::checksum(&text) != snapshot.manifest.study_sha256 {
         return Err(BundleError::StudyChanged);
@@ -550,7 +570,7 @@ fn accepted_study(snapshot: &Snapshot) -> Result<StudyConfig> {
     study::parse_study(&text)
 }
 
-fn ledger(snapshot: &Snapshot) -> Result<WithdrawalLedger> {
+pub(crate) fn ledger(snapshot: &Snapshot) -> Result<WithdrawalLedger> {
     let text = snapshot.text(LEDGER)?;
     serde_json::from_str(&text).map_err(|e| BundleError::unreadable(LEDGER, e))
 }
@@ -561,14 +581,25 @@ fn write_ledger(change: &mut Change, ledger: &WithdrawalLedger) -> Result<()> {
     Ok(())
 }
 
-fn register(change: &mut Change, id: &str, kind: &str, parents: &BTreeSet<String>) -> Result<()> {
-    let mut ledger = ledger(change.before())?;
+pub(crate) fn register(
+    change: &mut Change,
+    id: &str,
+    kind: &str,
+    parents: &BTreeSet<String>,
+) -> Result<()> {
+    // One change can register several artifacts.
+    let mut ledger = match change.written(LEDGER) {
+        Some(bytes) => {
+            serde_json::from_slice(bytes).map_err(|e| BundleError::unreadable(LEDGER, e))?
+        }
+        None => ledger(change.before())?,
+    };
     ledger.register(id, kind, parents.iter().cloned().collect());
     write_ledger(change, &ledger)
 }
 
 /// The path of a model or report inside the bundle.
-fn artifact_file(folder: &str, name: &str, ending: &str) -> Result<String> {
+pub(crate) fn artifact_file(folder: &str, name: &str, ending: &str) -> Result<String> {
     let doubtful = |part: &str| part.is_empty() || part == ".";
     if !is_inside(name) || name.contains('\\') || name.split('/').any(doubtful) {
         return Err(BundleError::BadName(name.to_owned()));
@@ -601,18 +632,20 @@ fn read_records<R: Record>(snapshot: &Snapshot) -> Result<Vec<R>> {
     records_of(&read_table::<R>(snapshot)?)
 }
 
-fn write_table<R: Record>(change: &mut Change, table: &Table) -> Result<()> {
+pub(crate) fn write_table<R: Record>(change: &mut Change, table: &Table) -> Result<()> {
     change.write(R::FILE, table.to_parquet(R::FILE)?);
     Ok(())
 }
 
-fn withdrawn_trials(ledger: &WithdrawalLedger, assignments: &Table) -> Result<BTreeSet<String>> {
-    let trials = records_of::<AssignmentRecord>(assignments)?.into_iter();
-    let gone = trials.filter(|t| {
+pub(crate) fn withdrawn_trials(
+    ledger: &WithdrawalLedger,
+    assignments: &[AssignmentRecord],
+) -> BTreeSet<String> {
+    let gone = assignments.iter().filter(|t| {
         let participant = t.participant_id.as_deref();
         ledger.is_withdrawn(&t.trial_id) || participant.is_some_and(|p| ledger.is_withdrawn(p))
     });
-    Ok(gone.map(|t| t.trial_id).collect())
+    gone.map(|t| t.trial_id.clone()).collect()
 }
 
 /// Which rows of a table are about one of these trials.
@@ -652,41 +685,60 @@ fn delete_rows<R: Record>(change: &mut Change, trials: &BTreeSet<String>) -> Res
     Ok(())
 }
 
-/// Fails if a table has rows of trials that nobody assigned, or rows of one trial that contradict
-/// each other, which older versions stored. Returns what identifies the events.
+/// Reads all tables, and checks that their rows fit together.
+pub(crate) fn read_tables(snapshot: &Snapshot) -> Result<Tables> {
+    let assignments = read_table::<AssignmentRecord>(snapshot)?;
+    let observations = read_table::<ObservationRecord>(snapshot)?;
+    let context = read_table::<ContextRecord>(snapshot)?;
+    let labels = read_table::<LabelRecord>(snapshot)?;
+    let splits = read_table::<TrialSplitRow>(snapshot)?;
+    let outcomes = read_table::<OutcomeRecord>(snapshot)?;
+
+    let assigned = trials_in(&assignments);
+    only_assigned::<ObservationRecord>(&observations, &assigned)?;
+    one_row_per_trial::<ContextRecord>(&context, &assigned)?;
+    one_target_per_trial(&labels, &assigned)?;
+    one_row_per_trial::<TrialSplitRow>(&splits, &assigned)?;
+    one_row_per_trial::<OutcomeRecord>(&outcomes, &assigned)?;
+    Ok(Tables {
+        assignments: records_of(&assignments)?,
+        observations: Observations::new(observations),
+        context: records_of(&context)?,
+        labels: records_of(&labels)?,
+        splits: records_of(&splits)?,
+        outcomes: records_of(&outcomes)?,
+    })
+}
+
+/// Checks the same as [`read_tables`], but reads only the columns that this takes. Returns what
+/// identifies the events.
 fn check_trials(snapshot: &Snapshot) -> Result<Table> {
-    let assigned = read_columns::<AssignmentRecord>(snapshot, &[])?;
-    let assigned: HashSet<&str> = texts_in(&assigned, "trial_id").flatten().collect();
-    one_row_per_trial::<ContextRecord>(snapshot, &assigned)?;
-    one_row_per_trial::<TrialSplitRow>(snapshot, &assigned)?;
-    one_row_per_trial::<OutcomeRecord>(snapshot, &assigned)?;
-
-    let labels = read_of_trials::<LabelRecord>(snapshot, &["target"], &assigned)?;
-    let targets = texts_in(&labels, "trial_id").zip(texts_in(&labels, "target"));
-    validate_one_target_per_trial(targets.filter_map(|(trial, target)| Some((trial?, target?))))
-        .map_err(in_table::<LabelRecord>)?;
-
-    read_of_trials::<ObservationRecord>(snapshot, &["stream_id", "seq"], &assigned)
+    let assignments = read_columns::<AssignmentRecord>(snapshot, &[])?;
+    let assigned = trials_in(&assignments);
+    one_row_per_trial::<ContextRecord>(&read_columns::<ContextRecord>(snapshot, &[])?, &assigned)?;
+    one_target_per_trial(
+        &read_columns::<LabelRecord>(snapshot, &["target"])?,
+        &assigned,
+    )?;
+    one_row_per_trial::<TrialSplitRow>(&read_columns::<TrialSplitRow>(snapshot, &[])?, &assigned)?;
+    one_row_per_trial::<OutcomeRecord>(&read_columns::<OutcomeRecord>(snapshot, &[])?, &assigned)?;
+    let events = read_columns::<ObservationRecord>(snapshot, &["stream_id", "seq"])?;
+    only_assigned::<ObservationRecord>(&events, &assigned)?;
+    Ok(events)
 }
 
-fn one_row_per_trial<R: Record>(snapshot: &Snapshot, assigned: &HashSet<&str>) -> Result<()> {
-    let table = read_of_trials::<R>(snapshot, &[], assigned)?;
-    validate_one_row_per_trial(texts_in(&table, "trial_id").flatten()).map_err(in_table::<R>)
+fn trials_in(table: &Table) -> HashSet<&str> {
+    texts_in(table, "trial_id").flatten().collect()
 }
 
-/// Reads some of the columns of a table, and fails if it has rows of trials that nobody assigned.
-fn read_of_trials<R: Record>(
-    snapshot: &Snapshot,
-    wanted: &[&str],
-    assigned: &HashSet<&str>,
-) -> Result<Table> {
-    let table = read_columns::<R>(snapshot, wanted)?;
+/// Fails if a table has rows of trials that nobody assigned.
+fn only_assigned<R: Record>(table: &Table, assigned: &HashSet<&str>) -> Result<()> {
     let trials = table.texts("trial_id").map(Texts::distinct);
     let trials = trials.unwrap_or_default();
     let unknown = trials.iter().filter(|id| !assigned.contains(id.as_str()));
     let unknown: Vec<&String> = unknown.collect();
     if unknown.is_empty() {
-        return Ok(table);
+        return Ok(());
     }
     let shown = |id: &&&String| validate_identifier("trial_id", id, 64).is_ok();
     Err(BundleError::UnknownTrials {
@@ -694,6 +746,20 @@ fn read_of_trials<R: Record>(
         trials: unknown.len(),
         example: unknown.iter().find(shown).map(|id| (*id).clone()),
     })
+}
+
+/// Older versions stored a second row of a trial.
+fn one_row_per_trial<R: Record>(table: &Table, assigned: &HashSet<&str>) -> Result<()> {
+    only_assigned::<R>(table, assigned)?;
+    validate_one_row_per_trial(texts_in(table, "trial_id").flatten()).map_err(in_table::<R>)
+}
+
+/// Older versions stored labels that contradict each other.
+fn one_target_per_trial(labels: &Table, assigned: &HashSet<&str>) -> Result<()> {
+    only_assigned::<LabelRecord>(labels, assigned)?;
+    let targets = texts_in(labels, "trial_id").zip(texts_in(labels, "target"));
+    validate_one_target_per_trial(targets.filter_map(|(trial, target)| Some((trial?, target?))))
+        .map_err(in_table::<LabelRecord>)
 }
 
 fn in_table<R: Record>(problem: AnorError) -> BundleError {

@@ -38,6 +38,7 @@ nav:
   - Is the New Version Worse?: compare-versions.md
   - Made-Up Studies to Try: demos.md
   - Planning a Study: plan.md
+  - Using Halbrand from Python: python.md
   - Concepts & Two-Clock Replay: concepts.md
   - What Each View Measures: features.md
   - Pre-Training Feasibility Audit: feasibility.md

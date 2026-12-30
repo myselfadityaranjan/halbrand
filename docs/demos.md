@@ -39,7 +39,7 @@ NO. What sets these agents apart holds in both harnesses.
                                              across     100%      100%      100%      100%
 ```
 
-These two answers were the same for each of 520 seeds that we tried. For the other four pairs, the answer depends on the seed, and is often that these tasks cannot tell.
+These two answers were the same for each of 520 seeds that we tried. For the other four pairs, the answer depends on the seed, and is often that these tasks cannot tell. The same goes for the scores of the agents, which the report compares after that.
 
 To start from traces, as with agents of your own, write the same runs as a folder of files and import it:
 

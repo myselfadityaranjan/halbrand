@@ -5,6 +5,9 @@ from __future__ import annotations
 import itertools
 import json
 import os
+import signal
+import threading
+from collections.abc import Iterator
 from pathlib import Path
 from random import Random
 from typing import Any
@@ -14,7 +17,6 @@ import pytest
 import halbrand as hb
 from halbrand.adapters import import_traces, list_tools, read_trace
 from halbrand.cli import main
-from halbrand.storage import RunBundle
 
 SECRET = "cat private_notes.py"
 
@@ -215,20 +217,40 @@ def test_a_study_with_repeated_runs_can_be_planned_and_checked(tmp_path: Path) -
     assert study.check()["comparisons"][0]["agents"] == ["alpha", "beta"]
 
 
-def test_a_stopped_import_removes_only_what_it_wrote(
-    folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    mine = tmp_path / f".s.hb.{os.getpid()}"
-    write(mine, "notes.txt", "mine")
+@pytest.fixture
+def ctrl_c_works() -> Iterator[None]:
+    """A shell that starts a program in the background makes it ignore Ctrl-C."""
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, before)
 
-    def stop(*_: Any, **__: Any) -> None:
-        raise KeyboardInterrupt
 
-    monkeypatch.setattr(RunBundle, "write_labels", stop)
-    with pytest.raises(KeyboardInterrupt):
-        import_traces(folder, tmp_path / "s.hb")
-    assert (mine / "notes.txt").read_text() == "mine"
-    assert {p.name for p in tmp_path.iterdir()} == {"traces", mine.name}
+@pytest.mark.usefixtures("ctrl_c_works")
+def test_an_import_can_be_interrupted_and_leaves_nothing_behind(tmp_path: Path) -> None:
+    write(tmp_path, "traces/mini/alpha/t0.json", mini_trace(*["ls"] * 100_000))
+    # The same file under many names takes long to read, but not to make.
+    for task in range(1, 300):
+        os.link(
+            tmp_path / "traces/mini/alpha/t0.json", tmp_path / f"traces/mini/alpha/t{task}.json"
+        )
+    write(tmp_path, ".s.hb.unfinished.txt", "mine")
+    # The timer can only go off during the import, which must let other threads work.
+    timer = threading.Timer(0.1, signal.raise_signal, [signal.SIGINT])
+    timer.start()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            import_traces(tmp_path / "traces", tmp_path / "s.hb")
+    finally:
+        timer.cancel()
+    assert {p.name for p in tmp_path.iterdir()} == {"traces", ".s.hb.unfinished.txt"}
+
+
+def test_what_a_killed_import_left_behind_goes_away(folder: Path, tmp_path: Path) -> None:
+    write(tmp_path, ".s.hb.unfinished/study/study.toml", "half")
+    write(tmp_path, ".s.hb.unfinished/lock", "")
+    import_traces(folder, tmp_path / "s.hb")
+    assert {p.name for p in tmp_path.iterdir()} == {"traces", "s.hb"}
+    assert hb.Study(tmp_path / "s.hb").check()["comparisons"]
 
 
 def test_a_place_that_holds_files_is_left_alone(folder: Path, tmp_path: Path) -> None:
@@ -242,18 +264,6 @@ def test_a_place_that_holds_files_is_left_alone(folder: Path, tmp_path: Path) ->
     import_traces(folder, notes.parent)
     with pytest.raises(ValueError, match="already holds a study"):
         import_traces(folder, notes.parent)
-
-
-def test_an_interrupted_import_leaves_nothing_behind(
-    folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def interrupt(*_: Any, **__: Any) -> None:
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(RunBundle, "write_labels", interrupt)
-    with pytest.raises(KeyboardInterrupt):
-        import_traces(folder, tmp_path / "s.hb")
-    assert [p.name for p in tmp_path.iterdir()] == ["traces"]
 
 
 def test_a_harness_an_agent_never_used_is_not_a_failure(folder: Path, tmp_path: Path) -> None:

@@ -8,8 +8,15 @@ There was no 0.2 release. Its changes are included here.
 
 ### Added
 
+- `halbrand demo --preset harness` makes a study of four coding agents in two harnesses and runs `halbrand check` on it, so you can see a YES and a NO without traces of your own. [There are other made-up studies to try](docs/demos.md), and `--seed` gives another one of the same kind.
 - `halbrand check` tells whether the harness could explain the differences between agents, on one screen or as JSON. It runs in Rust, in the new crate `halbrand-check`, and [its error rates are measured](docs/harness-check.md#how-often-it-is-wrong).
 - `halbrand import` turns a folder of traces into a study. It reads OpenHands, mini-swe-agent, SWE-agent, Claude Code, Codex, JSON logs of Inspect, and the runs of a [Harbor](https://github.com/harbor-framework/harbor) job with `--layout harbor`.
+- `halbrand import` keeps the score, result and cost of each run, and `halbrand check` compares the scores. `check` also repeats what the import warned about.
+- [Using Halbrand from Python](docs/python.md): `import_traces`, `Study.from_traces`, `report_text`, `python -m halbrand`, a type for every report in `halbrand.reports`, and exact exceptions such as `NotReadyError`. All of them are still a `ValueError`.
+- The Rust crate `halbrand` has every step of a study, from `Study::import` to `Study::test`, and the made-up studies.
+- `halbrand_check::diff` in Rust compares two versions of one agent on the same tasks: worse, better, no worse than a margin, or can't tell. It has no command yet. [Its error rates are measured](docs/compare-versions.md#how-often-it-is-wrong).
+- `manifest.json` says which version wrote each model and report.
+- `halbrand plan` warns about labels with a confidence below 1.
 - A [trace format of our own](docs/data-contract.md#a-format-you-can-write-yourself), with one JSON object per line, for harnesses that Halbrand does not know.
 - `halbrand import` stops if it meets a tool that it does not know. `--list-tools` prints the tools in a folder as a file, and `--tools FILE` reads the file that says what they do.
 - The report of an import says how many shell commands could not be told, and warns if too much of what an agent did is unclear.
@@ -33,7 +40,14 @@ There was no 0.2 release. Its changes are included here.
 
 ### Changed
 
-- Studies are planned, stored, audited, trained and tested in Rust, in the crates `halbrand-westfold`, `halbrand-bundle`, `halbrand-estel` and `halbrand-hollin`. pyarrow is no longer needed. A study of 5,000 trials needs about half the memory.
+- Every step of a study runs in Rust, and Python is a thin layer over it. A study of 5,000 trials needs about half the memory. Ctrl-C stops a step, and the study then stays as it was.
+- Halbrand needs no other Python package. pyarrow, numpy, scipy and scikit-learn are no longer installed with it.
+- In the audit, a run that failed no longer rules out its task if the same agent has another usable run there. `failed_repeats` lists such runs.
+- A trace that a link reaches a second time counts once, and the import warns about copied traces.
+- Messages about wrong arguments name the argument and the place in it, such as `trials[0].observations[2].seq`.
+- `companion` refuses a seed, because nothing in it is random. `nine_agents` uses another random generator, so the same seed gives a slightly different study.
+- Protocol B (experimental) runs in Rust. Features have names and units, `fit_population` needs the person of each sample, everybody has the same weight, and every feature has a scale that fits its unit.
+- `halbrand check` refuses a run with a number above 1e15 instead of computing with it.
 - Every record is checked when it is written. Errors name the trial and the field, and never repeat the value.
 - A write that fails or is stopped leaves the study as it was, and programs that write at the same time wait for each other.
 - Audits of any size are solved exactly, with the same answer on every machine. `solver_work_limit` replaces the time limit in most cases, `solver_width_cap` can be at most 20, and `compute_frontier` replaces `solve_frontier`.
@@ -55,7 +69,6 @@ There was no 0.2 release. Its changes are included here.
 - Python and the browser package give the same features to the last digit.
 - Some features are corrected, so the extractor revision is `gil-1.2.0` and models must be trained again.
 - Settings under which a trial without events would count as evidence are errors, and so is a pointer movement above 2^53 - 1.
-- scikit-learn 1.6 is the oldest supported version.
 - Building from source needs Rust 1.89 or newer.
 
 ### Fixed

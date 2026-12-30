@@ -21,6 +21,7 @@ halbrand-hollin = { workspace = true }
 halbrand-ithil = { workspace = true }
 halbrand-traces = { workspace = true }
 halbrand-westfold = { workspace = true }
+rayon = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

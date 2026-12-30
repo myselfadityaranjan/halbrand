@@ -21,10 +21,10 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | Most trace formats have not met real files | Only mini-swe-agent 1 and OpenHands (message lists and the first event log) were tried on published traces. The other readers follow source code and documentation, so a real file may be refused or misread. | From reading |
 | The published studies used older rules | [The first study](studies/swe_bench_harness/REPORT.md) and [the error rates on real traces](docs/harness-check.md#how-often-it-is-wrong) were computed before shell commands were read as they are now. | Reproduced |
 | The six actions are fixed for imported traces | `[extract]` in `study.toml` can name other actions, but `halbrand import` always writes `read`, `search`, `edit`, `run`, `test` and `other`. | From reading |
-| Rules from `--tools` are not stored in the study | The report shows them, but the bundle does not keep them. A wrong rule can look like a difference between harnesses, so keep the file next to the study. | Reproduced |
 | Compressed logs of Inspect cannot be read | A `.eval` file counts as an unreadable run. Turn it into JSON with `inspect log convert --to json`. | Reproduced |
 | What subagents did is not read | Only the call that started them counts. | From reading |
 | Some tests count as `run` | A script such as `./run_tests.sh` or `python test_foo.py`, and tests behind `docker run` or `ssh`. | Reproduced |
+| Imported tasks count as unrelated | `halbrand import` has no option to say which tasks belong together. If many come from the same project, intervals are too narrow. | Reproduced |
 
 ## Studies
 
@@ -36,13 +36,15 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | The setup warning can miss a giveaway in very small studies | With 4 to 7 tasks it missed 16 of 234 simulated ones. With one task there is nothing to measure. | Reproduced |
 | Drives without file locks | On some network drives, two programs that change a study at the same moment can still collide. Write from one program at a time there. | From reading |
 | Model names that differ in case only | On most Macs and Windows PCs, `M` and `m` share one file, and reading the first one gives a checksum error. | Reproduced |
+| A study from a newer version cannot be opened | If its tables have columns that this version does not know, every step asks for a newer version. So does `halbrand withdraw --delete`, so delete with the version that wrote the study. | Reproduced |
+| A comparison of two versions has no command | It is a function of the Rust crate `halbrand-check` for now. | From reading |
 
 ## Tests, benchmarks and packaging
 
 | Issue | What happens | Basis |
 | --- | --- | --- |
 | Not on PyPI, npm or crates.io | Install from source, as shown in the README. | Reproduced |
-| Protocol B does not run through `Study` | Enrolled-continuity comparisons are available as functions only. | From reading |
+| Protocol B is experimental | Comparing a person with their own earlier sessions is available as functions only, not through `Study` or the command line. It was only tried on made-up people. | From reading |
 | `@halbrand/browser` is experimental | It has been tried by hand in one browser (Chrome), without a bundler and with Vite and esbuild. Its automatic tests run in Node.js. It is not on npm. | Reproduced |
 
 ## Fixed on `main`
@@ -106,3 +108,7 @@ These still affect the v0.1.0 release.
 - **`Study` could not be told about lost events.** Set `dropped_events` on a trial. It is then degraded and never named.
 - **Results on unfamiliar conditions were averaged away.** Test results are now also reported per runner, platform and other recorded condition.
 - **Halbrand could not be installed on Python 3.14.** The Rust bindings stopped at 3.13. CI now installs the wheel on Linux, macOS and Windows with Python 3.11 and 3.14.
+- **One failed repeat ruled out a whole task.** The audit now completes a block if every agent has a usable run in every harness and condition, and lists the runs that failed.
+- **Protocol B refused many genuine people.** Every scale was at least 1, whatever the unit, so ratios barely counted. Each unit now has its own smallest scale, and one person with many samples no longer sets the scales for everybody.
+- **Protocol B compared what cannot be compared.** Swapped features, values that are not numbers and profiles made before the scales were learned got a distance. They are now refused or count as missing.
+- **A seed for the `companion` study was ignored.** It is now an error.

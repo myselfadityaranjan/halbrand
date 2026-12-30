@@ -1,0 +1,537 @@
+"""What other programs can rely on: the public names, their types, and the classes of errors."""
+
+from __future__ import annotations
+
+import doctest
+import json
+import re
+import subprocess
+import sys
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any, Literal, get_args, get_origin, get_type_hints, is_typeddict
+
+import pytest
+
+import halbrand as hb
+from halbrand import _core, cli, reports
+from study_factory import event, make_study, trial
+
+ROOT = Path(__file__).parent.parent
+
+PUBLIC = {
+    "__version__",
+    "Study",
+    "RunBundle",
+    "import_traces",
+    "list_tools",
+    "compare_runs",
+    "report_text",
+    "HalbrandError",
+    "InternalError",
+    "NotReadyError",
+    "StudyNotFoundError",
+    "TracesError",
+    "UnknownToolsError",
+    "UnreadableStudyError",
+    "WithdrawnError",
+    "analyze_coverage",
+    "apply_withdrawal",
+    "assign_grouped_splits",
+    "brier_calibration",
+    "clopper_pearson_ci",
+    "compute_frontier",
+    "core_version",
+    "descriptor_for_view",
+    "empirical_ceiling",
+    "ensure_record_permitted",
+    "extract_features",
+    "grouped_bootstrap_ci",
+    "grouped_interval",
+    "parse_study_toml",
+    "profile_threshold_gap",
+    "replay_and_extract_batch",
+    "replay_bounded_queue",
+    "sha256_hex",
+    "to_server_clock",
+    "validate_assignments",
+    "validate_labels",
+    "verify_bundle_compatibility",
+    "verify_disjoint_splits",
+    "zero_budget_intersection",
+    "zero_error_upper_bound",
+}
+
+
+def test_no_public_name_appears_or_goes_away_by_accident() -> None:
+    assert set(hb.__all__) == PUBLIC and len(hb.__all__) == len(PUBLIC)
+    assert all(hasattr(hb, name) for name in PUBLIC)
+
+
+def trace(*replies: str) -> str:
+    messages = [{"role": "assistant", "content": reply} for reply in replies]
+    # The ending is how the format is recognised.
+    return json.dumps({"messages": messages, "info": {"exit_status": "LimitsExceeded"}})
+
+
+def write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+@pytest.fixture
+def traces(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Two agents that behave differently in the first harness only."""
+    commands = {
+        "harness-1/agent-a": "grep -r main .",
+        "harness-1/agent-b": "pytest",
+        "harness-2/agent-a": "cat main.py",
+        "harness-2/agent-b": "cat main.py",
+    }
+    for runs, command in commands.items():
+        for task in range(40):
+            reply = f"{runs} on task {task}.\n```bash\n{command}\n```"
+            write(tmp_path / f"traces/{runs}/{task}.json", trace(reply))
+    call = {"function": {"name": "ask_the_boss", "arguments": '{"question": "why?"}'}}
+    unknown = json.dumps([{"role": "assistant", "content": "", "tool_calls": [call]}])
+    for agent in ("agent-a", "agent-b"):
+        write(tmp_path / f"traces-with-an-own-tool/harness-1/{agent}/1.json", unknown)
+    monkeypatch.chdir(tmp_path)
+    return tmp_path / "traces"
+
+
+@pytest.mark.usefixtures("traces")
+@pytest.mark.parametrize("name", ["halbrand", *sorted(PUBLIC - {"__version__"})])
+def test_every_public_name_has_an_example_that_works(name: str) -> None:
+    thing = hb if name == "halbrand" else getattr(hb, name)
+    [test] = doctest.DocTestFinder(recurse=False).find(thing, name)
+    # Nobody can cause a bug on purpose.
+    assert test.examples or name == "InternalError"
+    said: list[str] = []
+    result = doctest.DocTestRunner().run(test, out=said.append)
+    assert result.failed == 0, "".join(said)
+
+
+# The types that `flaws` has compared something with.
+COMPARED: set[str] = set()
+
+
+def flaws(value: Any, wanted: Any, place: str) -> Iterator[str]:
+    """Every place where a value is not of the type that the package promises."""
+    origin, arguments = get_origin(wanted), get_args(wanted)
+    if wanted is Any:
+        return
+    if is_typeddict(wanted):
+        fields = get_type_hints(wanted)
+        if not isinstance(value, dict):
+            yield f"{place} is not a dict"
+            return
+        COMPARED.add(wanted.__name__)
+        yield from (f"{place}.{key} has no type" for key in value.keys() - fields.keys())
+        yield from (f"{place}.{key} is missing" for key in wanted.__required_keys__ - value.keys())
+        for key in value.keys() & fields.keys():
+            yield from flaws(value[key], fields[key], f"{place}.{key}")
+    elif origin is Literal:
+        if value not in arguments:
+            yield f"{place} is {value!r}"
+    elif origin is dict:
+        if not isinstance(value, dict):
+            yield f"{place} is not a dict"
+            return
+        for key, inner in value.items():
+            yield from flaws(key, arguments[0], f"a key of {place}")
+            yield from flaws(inner, arguments[1], f"{place}[{key}]")
+    elif origin is list:
+        if not isinstance(value, list):
+            yield f"{place} is not a list"
+            return
+        for index, inner in enumerate(value):
+            yield from flaws(inner, arguments[0], f"{place}[{index}]")
+    elif arguments:  # One of several types.
+        if all(any(flaws(value, one, place)) for one in arguments):
+            yield f"{place} is {value!r} and not {wanted}"
+    elif type(value) is not wanted and not (wanted is float and type(value) is int):
+        yield f"{place} is {value!r} and not {wanted.__name__}"
+
+
+def test_the_search_for_flaws_finds_them() -> None:
+    good = {"at_least": 1, "at_most": 2}
+    assert not list(flaws(good, reports.BlocksInReach, "x"))
+    for bad in ({"at_least": 1}, {**good, "more": 1}, {**good, "at_most": "2"}, [], None):
+        assert list(flaws(bad, reports.BlocksInReach, "x"))
+    assert list(flaws("perhaps", reports.Answer, "x"))
+    assert list(flaws({"a": [1, "2"]}, dict[str, list[int]], "x"))
+    assert list(flaws("2", int | None, "x")) and not list(flaws(None, int | None, "x"))
+
+
+def study_with_a_factor(root: Path) -> hb.Study:
+    """Machines did two of the training tasks each, or one later task. One agent missed a task."""
+    trials = [
+        trial(f"t{task}", agent, runner, kinds, split=part, context={"machine": f"m{machine}"})
+        for task, part in enumerate(["fit"] * 6 + ["calibration"] * 3 + ["test"] * 21)
+        for machine in [task // 2 if part == "fit" else task]
+        for agent, kinds in (("A", ["read", "read"]), ("B", ["open", "wait"]))
+        for runner in ("x", "y")
+        if (task, agent, runner) != (0, "B", "y")
+    ]
+    return make_study(root, trials, extra='vary = ["runner", "machine"]')
+
+
+def confounded_study(root: Path) -> hb.Study:
+    """Each agent has a harness of its own."""
+    trials = [
+        trial(f"t{task}", agent, runner, [kind], split=part)
+        for task, part in enumerate(["fit"] * 4 + ["calibration"] * 4 + ["test"] * 4)
+        for agent, runner, kind in (("A", "x", "read"), ("B", "y", "open"))
+    ]
+    return make_study(root, trials)
+
+
+def reports_of_steps(folder: Path, traces: Path) -> Iterator[tuple[Any, Any]]:
+    """The type and the content of what the steps say about a few different studies."""
+    write(traces / "harness-1/agent-a/40.json", "{")
+    yield reports.ImportReport, hb.import_traces(traces, folder / "imported.hb")
+    imported = hb.Study(folder / "imported.hb")
+    runs = [row["trial_id"] for row in imported.bundle.read_assignments()]
+    imported.bundle.write_outcomes([{"trial_id": run, "score": len(run) % 3} for run in runs])
+    tested = hb.Study.synthetic(folder / "tested.hb")
+    tested.train()
+    tested.evaluate()
+    studies = [
+        hb.Study.synthetic(folder / "companion.hb"),
+        hb.Study.synthetic(folder / "nine.hb", preset="nine_agents"),
+        study_with_a_factor(folder / "factor.hb"),
+        confounded_study(folder / "confounded.hb"),
+        imported,
+    ]
+    for study in studies:
+        yield reports.StudyReport, study.report()
+        yield reports.CheckReport, study.check()
+        yield reports.PlanReport, study.plan()
+        yield reports.AuditReport, study.audit()
+        yield reports.AuditReport, study.audit(target=1, budget=100, max_known_errors=100)
+        yield reports.FitReport, study.train(allow_negative_control=True)
+        cells = study.train(challenger="cell_purity", allow_negative_control=True)
+        yield reports.FitReport, cells
+        yield reports.EvaluationReport, study.evaluate()
+        yield reports.ComparisonReport, hb.compare_runs(tested.root, study.root)
+        yield reports.StudyReport, study.report()
+        yield reports.Withdrawal, study.withdraw(study.bundle.read_labels()[0]["trial_id"], "asked")
+        yield reports.StudyReport, study.report()
+        yield reports.Deletion, study.delete_withdrawn()
+
+
+def single_calculations(study: hb.Study) -> Iterator[tuple[Any, Any]]:
+    events = study.bundle.read_observations()
+    trials = [{"trial_id": events[0]["trial_id"], "observations": events[:3]}]
+    yield list[reports.FeatureTable], hb.extract_features(trials, ["order_v1"], [800])
+    yield reports.ViewDescriptor, hb.descriptor_for_view("order_v1")
+    yield list[reports.SplitRow], hb.assign_grouped_splits([("run-1", "task-1")])
+    slot = {"block_id": "task-1", "candidate": "A", "runner": "x"}
+    yield reports.CollectionPlan, hb.analyze_coverage([slot], ["A", "B"], ["x"])
+    groups = {"task-1": [("key-1", "A")]}
+    yield reports.FrontierReport, hb.compute_frontier(groups, {"outsider-1": "key-1"})
+    yield reports.ZeroBudgetReport, hb.zero_budget_intersection(groups, {"outsider-1": "key-1"})
+    yield reports.CeilingReport, hb.empirical_ceiling([("key-1", "A")])
+    pairs = {"assigned_pairs": 1, "assigned_nonmates": 1, "targets": [1]}
+    yield reports.ProfileGapReport, hb.profile_threshold_gap({"a": [1]}, {"b": 2}, **pairs)
+    yield reports.ConfidenceInterval, hb.clopper_pearson_ci(1, 2)
+    yield reports.GroupedInterval, hb.grouped_interval([(1, 2), (2, 2)])
+    yield reports.BootstrapInterval, hb.grouped_bootstrap_ci([(1, 2), (2, 2)])
+    yield reports.CalibrationReport, hb.brier_calibration([0.5], [True])
+
+
+def test_reports_are_what_their_types_say(tmp_path: Path, traces: Path) -> None:
+    COMPARED.clear()
+    demo = hb.Study.synthetic(tmp_path / "demo.hb")
+    for wanted, report in [*reports_of_steps(tmp_path, traces), *single_calculations(demo)]:
+        assert not list(flaws(report, wanted, str(wanted)))[:5]
+    kinds = {name for name, kind in vars(reports).items() if is_typeddict(kind)}
+    assert not kinds - COMPARED
+
+
+def test_the_page_about_python_is_true(traces: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Runs its examples one after the other, and compares its tables with the package."""
+    page = (ROOT / "docs/python.md").read_text()
+    names: dict[str, Any] = {}
+    for example in re.findall(r"^```python\n(.*?)^```$", page, re.M | re.S):
+        exec(compile(example, "docs/python.md", "exec"), names)
+    said = capsys.readouterr().out
+    assert said.startswith("yes\nCould the harness explain")
+    assert "\n['agent-a vs agent-b']\n" in said
+    assert "On runner = harness-2, unlike every trial it learned from" in said
+    assert set(names["part"].values()) == {"fit", "selection", "calibration", "test"}
+    assert len(names["x"]) == len(names["y"]) == 2 * 21 and set(names["y"]) == {
+        "agent-a",
+        "agent-b",
+    }
+
+    steps = re.findall(
+        r"^\| `(hb|study)\.(\w+)\(.*?\| (?:`halbrand (\w+)`)? ?\| `(\w+)` \|", page, re.M
+    )
+    assert len(steps) == 9
+    for owner, name, command, wanted in steps:
+        step = getattr(hb if owner == "hb" else hb.Study, name)
+        assert wanted in str(step.__annotations__["return"]).split("|")[0]
+        assert is_typeddict(getattr(reports, wanted))
+        assert command in cli.COMMANDS or (name, command) == ("report", "")
+    listed = set(re.findall(r"^\| `(\w+Error)` \|", page, re.M))
+    errors = {name for name in hb.__all__ if name.endswith("Error")}
+    assert listed == errors - {"HalbrandError"}
+
+
+@pytest.mark.parametrize(
+    ("words", "crate", "enum"),
+    [
+        (reports.Answer, "check", "Answer"),
+        (reports.Verdict, "check", "Verdict"),
+        (reports.ScoreVerdict, "check", "ScoreVerdict"),
+        (reports.CoverageStatus, "westfold", "CoverageStatus"),
+        (reports.FactorStatus, "westfold", "FactorStatus"),
+        (reports.SplitRole, "westfold", "SplitRole"),
+        (reports.WarningCode, "westfold", "WarningCode"),
+        (reports.ReasonLeftOut, "westfold", "LeftOut"),
+        (reports.LimitedStep, "westfold", "Step"),
+        (reports.EstimatorName, "hollin", "EstimatorName"),
+        (reports.GateStatus, "hollin", "GateStatus"),
+        (reports.SelectedBecause, "hollin", "SelectedBecause"),
+        (reports.TrainingData, "hollin", "TrainingData"),
+        (reports.InputKind, "estel", "InputKind"),
+        (reports.FrontierStatus, "estel", "FrontierStatus"),
+        (reports.FrontierPointStatus, "estel", "FrontierPointStatus"),
+        (reports.FrontierMethod, "estel", "FrontierMethod"),
+        (reports.StopReason, "estel", "StopReason"),
+        (get_type_hints(reports.AuditAnswer)["status"], "estel", "Answer"),
+        (get_type_hints(reports.AuditRecommendation)["status"], "estel", "Decision"),
+        (reports.ClaimLevel, "anor", "ClaimLevel"),
+        (reports.AssessmentState, "anor", "AssessmentState"),
+    ],
+)
+def test_the_types_list_every_word_of_the_core(words: Any, crate: str, enum: str) -> None:
+    sources = (ROOT / f"crates/halbrand-{crate}/src").rglob("*.rs")
+    # A diff has words of its own under the same names, and Python does not offer it.
+    sources = (s for s in sources if "diff" not in s.parts)
+    found = [re.search(rf"pub enum {enum} {{\n(.*?)\n}}", s.read_text(), re.S) for s in sources]
+    [body] = [match[1] for match in found if match]
+    variants = re.findall(r"^    ([A-Z]\w*)", body, re.M)
+    assert sorted(get_args(words)) == sorted(
+        re.sub(r"(?<!^)(?=[A-Z])", "_", variant).lower() for variant in variants
+    )
+
+
+CONSUMER = """
+from pathlib import Path
+
+import halbrand as hb
+from halbrand.reports import CheckReport
+
+
+def answer(folder: Path) -> str:
+    try:
+        study = hb.Study.from_traces(folder, "study.hb", outsiders=["agent-c"])
+        report: CheckReport = study.check()
+    except (hb.TracesError, hb.NotReadyError) as error:
+        return str(error)
+    drops = [step["drop"]["value"] for found in report["comparisons"] for step in found["steps"]]
+    print(max(drops, default=0.0) + 1.0)
+    print(hb.report_text("check", report))
+    text: str = study.report(as_markdown=True)
+    plan = study.report()["plan"]
+    blocks: int = plan["coverage"]["blocks"] if plan else 0
+    lower: float = hb.grouped_interval([(3, 4), (4, 4)])["lower"]
+    found = hb.import_traces(folder, "again.hb")
+    print(text, blocks, lower, found["runs"][0]["agent"])
+    study.audti()  # type: ignore[attr-defined]
+    report["anwser"]  # type: ignore[typeddict-item]
+    study.train(estimator="forest")  # type: ignore[arg-type]
+    hb.report_text("chekc", report)  # type: ignore[arg-type]
+    if report["answer"] == "maybe":  # type: ignore[comparison-overlap]
+        print()
+    return report["answer"]
+"""
+
+
+def test_a_type_checker_knows_the_package(tmp_path: Path) -> None:
+    """Every line marked with `ignore` has a mistake, which must be found."""
+    (tmp_path / "consumer.py").write_text(CONSUMER)
+    command = [sys.executable, "-m", "mypy", "--strict", "--config-file=", "consumer.py"]
+    done = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_a_bug_in_the_core_is_an_ordinary_exception(capfd: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(hb.InternalError) as caught:
+        _core.panic_on_purpose("the sky fell")
+    assert isinstance(caught.value, Exception)
+    assert str(caught.value) == (
+        "Halbrand has a bug and could not go on: the sky fell. Please report it at "
+        "https://github.com/myselfadityaranjan/halbrand/issues"
+    )
+    # Where it happened is on the error output, for the report.
+    assert "panicked at" in capfd.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("call", "message"),
+    [
+        (lambda: hb.replay_bounded_queue("t", [], -1, 5), "capacity cannot be negative (got -1)"),
+        (lambda: hb.zero_error_upper_bound(-1), "n cannot be negative (got -1)"),
+        (lambda: hb.clopper_pearson_ci(-1, 5), "k cannot be negative (got -1)"),
+        (lambda: hb.grouped_interval([(-1, 5)]), "successes cannot be negative (got -1)"),
+        (lambda: hb.brier_calibration([], [], num_bins=-1), "num_bins cannot be negative (got -1)"),
+        (
+            lambda: hb.extract_features(
+                [{"trial_id": "t", "observations": [{**event("t", 0, "a", 10), "seq": "x"}]}],
+                ["order_v1"],
+                [800],
+            ),
+            'trials[0].observations[0].seq: invalid type: string "x", expected u64',
+        ),
+        (lambda: hb.validate_labels([{"trial_id": 5}]), "labels[0].trial_id: invalid type: "),
+        (lambda: hb.validate_assignments([{}]), "records[0]: missing field `trial_id`"),
+        (lambda: hb.compute_frontier({"g": 5}, {}), "groups.g: invalid type: integer `5`, "),
+        (lambda: hb.report_text("test", {}), "this is not a report of test, "),
+        (lambda: hb.report_text("tset", {}), "there is no step 'tset'; expected one of: import, "),
+        (lambda: hb.Study.synthetic("x.hb", preset="x"), "there is no made-up study called 'x'"),
+    ],
+)
+def test_an_error_names_the_argument(call: Callable[[], Any], message: str) -> None:
+    with pytest.raises(hb.HalbrandError) as caught:
+        call()
+    assert str(caught.value).startswith(message)
+
+
+def halbrand(*arguments: str, folder: Path) -> subprocess.Popen[str]:
+    command = [sys.executable, "-m", "halbrand", *arguments]
+    pipe = subprocess.PIPE
+    return subprocess.Popen(command, cwd=folder, stdout=pipe, stderr=pipe, text=True)
+
+
+LAYOUT = "{agent}/{harness}/{task}.json"
+
+
+@pytest.fixture
+def unusual_traces(tmp_path: Path) -> tuple[Path, Path]:
+    """Traces that only the right arguments can read, and the rules for their tool."""
+    call = {"function": {"name": "ask_the_boss", "arguments": '{"question": "why?"}'}}
+    for agent in ("alpha", "beta", "gamma"):
+        reply = {"role": "assistant", "content": agent, "tool_calls": [call]}
+        write(tmp_path / f"traces/{agent}/editor/1.json", json.dumps([reply]))
+    rules = tmp_path / "tools.toml"
+    rules.write_text('["*"]\nask_the_boss = "read"\n')
+    return tmp_path / "traces", rules
+
+
+def assert_read_as_told(study: hb.Study) -> None:
+    assert study.bundle.read_study_config()["candidates"] == ["alpha", "beta"]
+    assert {row["runner"] for row in study.bundle.read_context()} == {"editor"}
+    assert {row["event_kind"] for row in study.bundle.read_observations()} == {"read"}
+
+
+def test_every_argument_reaches_the_core(tmp_path: Path, unusual_traces: tuple[Path, Path]) -> None:
+    folder, rules = unusual_traces
+    imported = hb.Study.from_traces(
+        folder,
+        tmp_path / "imported.hb",
+        layout=LAYOUT,
+        outsiders=["gamma"],
+        cutoffs=[3, 7],
+        tools=rules,
+    )
+    assert_read_as_told(imported)
+    assert imported.bundle.read_study_config()["cutoffs_steps"] == [3, 7]
+
+    made = hb.Study.from_toml(
+        imported.bundle.study_toml_path,
+        tmp_path / "made.hb",
+        study_revision="second",
+        owner="someone",
+    )
+    manifest = made.bundle.read_manifest()
+    assert (manifest["study_revision"], manifest["owner"]) == ("second", "someone")
+
+    study = hb.Study.synthetic(tmp_path / "demo.hb")
+    fit = study.train(estimator="logistic", challenger="majority")
+    assert set(fit["models"]) == {"logistic", "majority"}
+    assert set(study.evaluate(model_name="majority")["models"]) == {"majority"}
+
+
+def test_every_option_reaches_the_study(
+    tmp_path: Path, unusual_traces: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder, rules = map(str, unusual_traces)
+    how = ["--layout", LAYOUT, "--tools", rules]
+    assert cli.main(["import", folder, "--list-tools", *how]) == 0
+    assert 'ask_the_boss = "read"' in capsys.readouterr().out
+    out = str(tmp_path / "imported.hb")
+    assert cli.main(["import", folder, "--out", out, "--outsider", "gamma", *how]) == 0
+    assert_read_as_told(hb.Study(out))
+
+    demo = str(hb.Study.synthetic(tmp_path / "demo.hb").root)
+    assert cli.main(["fit", demo, "--model", "logistic", "--challenger", "majority"]) == 0
+    capsys.readouterr()
+    assert cli.main(["test", demo, "--model", "majority", "--json"]) == 0
+    assert set(json.loads(capsys.readouterr().out)["models"]) == {"majority"}
+
+
+def test_the_usual_exceptions_of_python_catch_them_too(tmp_path: Path) -> None:
+    for usual in (ValueError, FileNotFoundError):
+        with pytest.raises(usual, match="is not a Halbrand study"):
+            hb.Study(tmp_path / "nowhere.hb").check()
+
+
+def test_a_model_that_does_not_fit_says_what_it_expected() -> None:
+    model = {
+        "model_id": "m",
+        "view_name": "counts_v1",
+        "view_revision": "1",
+        "cutoff_ms": 800,
+        "candidate_set_version": "A,B",
+        "feature_names": ["count_read"],
+        "units": ["count"],
+        "supported_profiles": ["event_stream"],
+    }
+    with pytest.raises(hb.HalbrandError, match="'cutoff_ms': expected '800', found '400'"):
+        hb.verify_bundle_compatibility(model, {**model, "cutoff_ms": 400})
+
+
+def test_each_kind_of_weak_label_needs_its_own_permission(tmp_path: Path) -> None:
+    [label, *_] = hb.Study.synthetic(tmp_path / "s.hb").bundle.read_labels()
+    inferred, declared = ([{**label, "source": s}] for s in ("inferred", "self_declared"))
+    assert hb.validate_labels(inferred, allow_inferred=True)
+    assert hb.validate_labels(declared, allow_self_declared=True)
+    with pytest.raises(hb.HalbrandError, match="Inferred"):
+        hb.validate_labels(inferred, allow_self_declared=True)
+    with pytest.raises(hb.HalbrandError, match="SelfDeclared"):
+        hb.validate_labels(declared, allow_inferred=True)
+
+
+def test_the_package_runs_as_a_program(traces: Path) -> None:
+    run = halbrand("import", str(traces), "--out", "study.hb", folder=traces.parent)
+    said, problem = run.communicate()
+    assert (run.returncode, problem) == (0, "")
+    assert said.startswith("Imported 40 tasks into study.hb\n")
+    run = halbrand("check", "study.hb", folder=traces.parent)
+    said, problem = run.communicate()
+    assert (run.returncode, problem) == (3, "")
+    assert "YES. What sets these agents apart" in said
+
+
+def test_a_reader_that_stops_early_is_no_error(traces: Path) -> None:
+    hb.import_traces(traces, traces.parent / "study.hb")
+    run = halbrand("check", "study.hb", folder=traces.parent)
+    assert run.stdout and run.stderr
+    run.stdout.close()
+    assert run.stderr.read() == ""
+    assert run.wait() == 3
+
+
+def test_ctrl_c_does_not_print_a_traceback(
+    traces: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def stopped(*_: Any, **__: Any) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "import_traces", stopped)
+    assert cli.main(["import", str(traces), "--out", "study.hb"]) == 130
+    assert capsys.readouterr() == ("", "halbrand stopped\n")

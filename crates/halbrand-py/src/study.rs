@@ -1,0 +1,180 @@
+//! The steps of a study. Reports go to Python as JSON text.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use halbrand::{
+    AuditOptions, AuditReport, CheckReport, Comparison, EstimatorName, EvaluationReport,
+    FitOptions, FitReport, ImportOptions, ImportReport, PlanReport, StopSignal, Study, TestOptions,
+};
+use pyo3::prelude::*;
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+
+use crate::convert::{self, to_json};
+use crate::errors::{detached, interruptible, raise, to_py_err};
+use crate::traces::tool_map;
+
+pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<PyStudy>()?;
+    m.add_function(wrap_pyfunction!(import_study, m)?)?;
+    m.add_function(wrap_pyfunction!(compare_studies, m)?)?;
+    m.add_function(wrap_pyfunction!(report_text, m)?)?;
+    Ok(())
+}
+
+/// The steps of the study in a folder.
+#[pyclass(name = "Study", module = "halbrand._core", frozen)]
+struct PyStudy(PathBuf);
+
+impl PyStudy {
+    fn step<T: Serialize>(
+        &self,
+        py: Python<'_>,
+        step: impl FnOnce(&Study) -> halbrand::Result<T> + Send,
+    ) -> PyResult<String> {
+        // A signal stops a study for good, so every step has its own.
+        let study = Study::open(&self.0);
+        let signal = study.stop_signal();
+        interruptible(
+            py,
+            move || signal.stop(),
+            || to_json(&step(&study).map_err(raise)?),
+        )
+    }
+}
+
+#[pymethods]
+impl PyStudy {
+    #[new]
+    fn new(folder: PathBuf) -> Self {
+        Self(folder)
+    }
+
+    fn plan(&self, py: Python<'_>) -> PyResult<String> {
+        self.step(py, Study::plan)
+    }
+
+    fn check(&self, py: Python<'_>) -> PyResult<String> {
+        self.step(py, Study::check)
+    }
+
+    #[pyo3(signature = (target, budget, max_known_errors))]
+    fn audit(
+        &self,
+        py: Python<'_>,
+        target: Option<i64>,
+        budget: Option<i64>,
+        max_known_errors: Option<i64>,
+    ) -> PyResult<String> {
+        let options = AuditOptions {
+            target: count("target", target)?,
+            budget: count("budget", budget)?,
+            max_known_errors: count("max_known_errors", max_known_errors)?,
+        };
+        self.step(py, |study| study.audit(&options))
+    }
+
+    #[pyo3(signature = (estimator, challenger, allow_negative_control))]
+    fn fit(
+        &self,
+        py: Python<'_>,
+        estimator: &str,
+        challenger: Option<&str>,
+        allow_negative_control: bool,
+    ) -> PyResult<String> {
+        let options = FitOptions {
+            estimator: named(estimator)?,
+            challenger: challenger.map(named).transpose()?,
+            allow_negative_control,
+        };
+        self.step(py, |study| study.fit(&options))
+    }
+
+    #[pyo3(signature = (model))]
+    fn test(&self, py: Python<'_>, model: Option<&str>) -> PyResult<String> {
+        let options = TestOptions {
+            model: model.map(named).transpose()?,
+        };
+        self.step(py, |study| study.test(&options))
+    }
+
+    fn report(&self, py: Python<'_>) -> PyResult<String> {
+        self.step(py, Study::report)
+    }
+
+    fn report_markdown(&self, py: Python<'_>) -> PyResult<String> {
+        detached(py, || {
+            let report = Study::open(&self.0).report().map_err(raise)?;
+            Ok(report.to_string())
+        })
+    }
+}
+
+/// Creates a study from a folder of traces. `tools` is the path of a tool map.
+#[pyfunction]
+fn import_study(
+    py: Python<'_>,
+    traces: PathBuf,
+    folder: PathBuf,
+    layout: &str,
+    outsiders: BTreeSet<String>,
+    cutoffs: Vec<i64>,
+    tools: Option<PathBuf>,
+) -> PyResult<String> {
+    let options = ImportOptions {
+        layout: layout.parse().map_err(raise)?,
+        outsiders,
+        cutoffs,
+        tools: tool_map(tools.as_deref())?,
+        stop: StopSignal::default(),
+    };
+    let import = || {
+        let (_, report) = Study::import(&traces, &folder, &options).map_err(raise)?;
+        to_json(&report)
+    };
+    interruptible(py, || options.stop.stop(), import)
+}
+
+/// Compares two tested studies.
+#[pyfunction]
+fn compare_studies(py: Python<'_>, a: PathBuf, b: PathBuf) -> PyResult<String> {
+    detached(py, || to_json(&halbrand::compare(&a, &b).map_err(raise)?))
+}
+
+/// The report of a step as text for a reader.
+#[pyfunction]
+fn report_text(py: Python<'_>, step: &str, report: &str) -> PyResult<String> {
+    detached(py, || match step {
+        "import" => text::<ImportReport>(step, report),
+        "plan" => text::<PlanReport>(step, report),
+        "check" => text::<CheckReport>(step, report),
+        "audit" => text::<AuditReport>(step, report),
+        "fit" => text::<FitReport>(step, report),
+        "test" => text::<EvaluationReport>(step, report),
+        "compare" => text::<Comparison>(step, report),
+        _ => Err(to_py_err(format!(
+            "there is no step '{step}'; expected one of: import, plan, check, audit, fit, test, \
+             compare"
+        ))),
+    })
+}
+
+fn text<R: DeserializeOwned + ToString>(step: &str, report: &str) -> PyResult<String> {
+    let report: R = serde_json::from_str(report).map_err(|problem| {
+        to_py_err(format!(
+            "this is not a report of {step}, or it is from another version of Halbrand; run \
+             {step} again ({problem})"
+        ))
+    })?;
+    Ok(report.to_string())
+}
+
+fn named(estimator: &str) -> PyResult<EstimatorName> {
+    estimator.parse().map_err(raise)
+}
+
+fn count(argument: &str, value: Option<i64>) -> PyResult<Option<usize>> {
+    let value = value.map(|value| convert::count(argument, value));
+    value.transpose()
+}

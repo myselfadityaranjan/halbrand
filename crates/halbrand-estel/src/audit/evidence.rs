@@ -32,6 +32,16 @@ pub struct TrialView {
     pub input_key: Option<String>,
 }
 
+/// A place in the design, which can hold several runs: block, agent, harness and condition.
+type Slot<'a> = (&'a str, &'a str, &'a str, &'a str);
+
+impl PlannedTrial {
+    fn slot(&self) -> Option<Slot<'_>> {
+        let label = self.label.as_deref()?;
+        Some((&self.block_id, label, &self.runner, &self.condition))
+    }
+}
+
 /// Why a trial can be neither named nor learned from, or None if it can.
 pub fn why_unusable(
     terminal_status: &str,
@@ -64,21 +74,9 @@ impl<'a> Design<'a> {
         if known.is_empty() {
             return Err(EstelError::NoKnownTrials);
         }
-        let labelled = || {
-            let slot = |t: &'a PlannedTrial| {
-                let label = t.label.as_deref()?;
-                Some((
-                    t.block_id.as_str(),
-                    label,
-                    t.runner.as_str(),
-                    t.condition.as_str(),
-                ))
-            };
-            known.iter().filter_map(slot)
-        };
-        let planned: BTreeSet<(&str, &str, &str, &str)> = labelled().collect();
-        let runners: BTreeSet<&str> = labelled().map(|slot| slot.2).collect();
-        let conditions: BTreeSet<&str> = labelled().map(|slot| slot.3).collect();
+        let planned: BTreeSet<Slot> = known.iter().filter_map(PlannedTrial::slot).collect();
+        let runners: BTreeSet<&str> = planned.iter().map(|slot| slot.2).collect();
+        let conditions: BTreeSet<&str> = planned.iter().map(|slot| slot.3).collect();
         let blocks: BTreeSet<&str> = known.iter().map(|t| t.block_id.as_str()).collect();
         let mut unplanned: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         for &block in &blocks {
@@ -140,6 +138,9 @@ pub(super) struct Evidence<'a> {
     outsiders: BTreeMap<&'a str, Option<Keys<'a>>>,
     /// Blocks that no rule can complete, and why.
     pub incomplete: BTreeMap<String, Vec<String>>,
+    /// Trials that cannot be used but are not missed, because another run of the same agent, task,
+    /// harness and condition can. With the reason for each.
+    pub failed_repeats: BTreeMap<&'a str, String>,
     pub vocabulary: Option<&'a VocabularyCoverage>,
 }
 
@@ -166,20 +167,32 @@ impl<'a> Evidence<'a> {
         let owned = |(block, why): (&&str, &Vec<String>)| ((*block).to_string(), why.clone());
         let mut incomplete: BTreeMap<String, Vec<String>> =
             design.unplanned.iter().map(owned).collect();
-        for (trial, keys) in design.known.iter().zip(&known) {
+        let trials = || design.known.iter().zip(&known);
+        let usable = trials().filter(|(_, keys)| keys.is_ok());
+        let met: BTreeSet<Slot> = usable.filter_map(|(trial, _)| trial.slot()).collect();
+        let mut failed_repeats = BTreeMap::new();
+        for (trial, keys) in trials() {
             let why = match (keys, &trial.label) {
                 (Err(why), _) => why,
                 (Ok(_), None) => "no_label",
                 (Ok(_), Some(_)) => continue,
             };
-            let reasons = incomplete.entry(trial.block_id.clone()).or_default();
-            reasons.push(format!("{why}:{}", trial.trial_id));
+            let why = format!("{why}:{}", trial.trial_id);
+            if trial.slot().is_some_and(|slot| met.contains(&slot)) {
+                failed_repeats.insert(trial.trial_id.as_str(), why);
+            } else {
+                incomplete
+                    .entry(trial.block_id.clone())
+                    .or_default()
+                    .push(why);
+            }
         }
         Ok(Self {
             design,
             known,
             outsiders,
             incomplete,
+            failed_repeats,
             vocabulary,
         })
     }
@@ -240,6 +253,9 @@ impl<'a> Evidence<'a> {
     ) -> BTreeMap<String, Vec<String>> {
         let mut found: BTreeMap<&str, BTreeMap<&str, bool>> = BTreeMap::new();
         for (trial, seen) in self.design.known.iter().zip(&self.known) {
+            if self.failed_repeats.contains_key(trial.trial_id.as_str()) {
+                continue;
+            }
             let safe = seen
                 .as_ref()
                 .is_ok_and(|seen| keys.contains(seen.get(kind)));

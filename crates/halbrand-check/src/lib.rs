@@ -11,7 +11,7 @@ mod rng;
 mod runs;
 mod trials;
 
-pub use check::{check, Effort, Study, MIN_TASKS, NOTABLE};
+pub use check::{check, check_until, Effort, Study, MIN_TASKS, NOTABLE};
 pub use estimate::Estimate;
 pub use report::{
     Answer, AtCutoff, Comparison, HarnessEffect, Report, ScoreComparison, ScoreVerdict, Verdict,

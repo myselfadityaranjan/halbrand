@@ -80,7 +80,11 @@ If the solver reaches a limit, the points that it did not prove are `unresolved`
 
 ## What `Study.audit()` Reports
 
-**Missing evidence.** A block stays in the total but can never be completed if any known trial failed, has no label, has too little evidence at the cutoff, or was never assigned. `evidence.incomplete_blocks` lists the reasons. Its other rows still count: giving their key the wrong name is still an error. An outsider without usable evidence can never be named, so it costs nothing and stays in the total.
+**Missing evidence.** A block needs at least one usable run of every agent in every harness and condition. A run is not usable if it failed, lost events or has too little evidence at the cutoff. A block without such a run, or with a run that has no label, stays in the total but can never be completed. `evidence.incomplete_blocks` lists the reasons. Its other rows still count: giving their key the wrong name is still an error.
+
+**Repeated runs.** If an agent ran a task several times, every usable run needs its right name, and the runs that are not usable are left out. `evidence.failed_repeats` lists them.
+
+**Outsiders.** An outsider without usable evidence can never be named, so it costs nothing and stays in the total.
 
 **What the model reads.** The bound only holds for models that see exactly what the key describes, so each view is solved twice:
 

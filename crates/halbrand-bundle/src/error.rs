@@ -19,9 +19,13 @@ pub enum BundleError {
     NotAStudy(PathBuf),
 
     #[error(
-        "{} uses bundle format {found}, but this version of Halbrand reads format {BUNDLE_FORMAT}; \
-         create the study again from your own records",
-        .root.display()
+        "{} uses bundle format {found}, but this version of Halbrand reads format {BUNDLE_FORMAT}; {}",
+        .root.display(),
+        if *.found > BUNDLE_FORMAT {
+            "install a newer version of Halbrand to open it"
+        } else {
+            "create the study again from your own records"
+        }
     )]
     OtherFormat { root: PathBuf, found: u32 },
 
@@ -48,6 +52,11 @@ pub enum BundleError {
 
     #[error("manifest.json has changed since you read it; read it again and repeat your change")]
     Conflict,
+
+    #[error(
+        "the study was changed while this step ran, so nothing was stored; run the step again"
+    )]
+    ChangedMeanwhile,
 
     #[error("the new manifest.json leaves out looks at the test set; that log can only grow")]
     LostOpenings,

@@ -1,20 +1,19 @@
 //! Traces of agents.
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use halbrand_traces::{
-    plan_study, read_folder, read_traces, shell_action, Layout, ToolMap, UnknownTools,
+    read_folder_until, read_traces, shell_action, ImportError, Layout, ToolMap, UnknownTools,
 };
-use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-use crate::to_py_err;
+use crate::convert::to_json;
+use crate::errors::{broken_trace as broken, detached, interruptible, raise};
 
 pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(shell_action_py, m)?)?;
     m.add_function(wrap_pyfunction!(read_trace_json, m)?)?;
-    m.add_function(wrap_pyfunction!(plan_import_json, m)?)?;
     m.add_function(wrap_pyfunction!(list_tools, m)?)?;
     Ok(())
 }
@@ -34,60 +33,29 @@ fn read_trace_json(
     trace: &str,
     tools: Option<PathBuf>,
 ) -> PyResult<Option<String>> {
-    let actions = py.detach(|| {
+    detached(py, || {
         let tools = tool_map(tools.as_deref())?;
-        let mut traces = read_traces(trace, &tools, None).map_err(|e| e.to_string())?;
+        let mut traces = read_traces(trace, &tools, None).map_err(broken)?;
         let count = traces.len();
         if count > 1 {
-            return Err(format!(
+            return Err(broken(format!(
                 "it holds {count} runs. Import the file to read all of them"
-            ));
+            )));
         }
         let Some(trace) = traces.pop() else {
             return Ok(None);
         };
-        let actions = trace.actions.map_err(|e| e.to_string())?;
-        match UnknownTools::in_trace(&trace.origin, &actions) {
-            Some(unknown) => Err(unknown.to_string()),
-            None => Ok(Some(actions)),
+        let actions = trace.actions.map_err(broken)?;
+        if let Some(unknown) = UnknownTools::in_trace(&trace.origin, &actions) {
+            return Err(raise(ImportError::UnknownTools(unknown)));
         }
-    });
-    let Some(actions) = actions.map_err(PyValueError::new_err)? else {
-        return Ok(None);
-    };
-    serde_json::to_string(&actions).map(Some).map_err(to_py_err)
+        to_json(&actions).map(Some)
+    })
 }
 
-fn tool_map(path: Option<&Path>) -> Result<ToolMap, String> {
-    let map = path.map_or_else(|| Ok(ToolMap::default()), ToolMap::from_file);
-    map.map_err(|problem| problem.to_string())
-}
-
-/// Reads a folder of traces and plans a study of them. Nothing is written.
-#[pyfunction]
-fn plan_import_json(
-    py: Python<'_>,
-    folder: PathBuf,
-    layout: &str,
-    outsiders: BTreeSet<String>,
-    cutoffs: Vec<i64>,
-    tools: Option<PathBuf>,
-) -> PyResult<String> {
-    let planned = py.detach(|| {
-        let layout: Layout = layout.parse().map_err(|e| format!("{e}"))?;
-        let found = read_folder(&folder, &layout, &tool_map(tools.as_deref())?);
-        let planned = found.and_then(|found| plan_study(&found, &outsiders, &cutoffs));
-        planned.map_err(|e| e.to_string())
-    });
-    let planned = planned.map_err(PyValueError::new_err)?;
-    let text = planned.report.to_string();
-    let out = serde_json::json!({
-        "study_toml": planned.study_toml,
-        "trials": planned.trials,
-        "report": planned.report,
-        "text": text,
-    });
-    Ok(out.to_string())
+pub(crate) fn tool_map(path: Option<&Path>) -> PyResult<ToolMap> {
+    let map = path.map(ToolMap::from_file).transpose().map_err(raise)?;
+    Ok(map.unwrap_or_default())
 }
 
 /// The tools that the traces in a folder use, as the text of a tool map.
@@ -98,11 +66,12 @@ fn list_tools(
     layout: &str,
     tools: Option<PathBuf>,
 ) -> PyResult<String> {
-    let listed = py.detach(|| {
-        let layout: Layout = layout.parse().map_err(|e| format!("{e}"))?;
-        let found = read_folder(&folder, &layout, &tool_map(tools.as_deref())?);
-        let found = found.map_err(|e| e.to_string())?;
+    let layout: Layout = layout.parse().map_err(raise)?;
+    let tools = tool_map(tools.as_deref())?;
+    let stop = AtomicBool::new(false);
+    let read = || {
+        let found = read_folder_until(&folder, &layout, &tools, &stop).map_err(raise)?;
         Ok(found.tools().to_string())
-    });
-    listed.map_err(PyValueError::new_err::<String>)
+    };
+    interruptible(py, || stop.store(true, Ordering::Relaxed), read)
 }

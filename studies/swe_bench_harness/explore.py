@@ -20,8 +20,8 @@ import analyse
 import numpy as np
 from build import CUTOFFS, VIEWS, build_study, read_traces
 
+import halbrand as hb
 from halbrand.hollin import score_model
-from halbrand.study import _extract_feature_map
 
 
 def outcome(named: np.ndarray, right: np.ndarray, known: np.ndarray) -> dict[str, Any]:
@@ -61,20 +61,18 @@ def run_cell(pair: tuple[str, str], view: str, cutoff: int) -> dict[str, Any]:
         observations: dict[str, list[dict[str, Any]]] = {t: [] for t in labels}
         for o in study.bundle.read_observations():
             observations[o["trial_id"]].append(o)
-        context = {c["trial_id"]: c for c in study.bundle.read_context()}
-        features = _extract_feature_map(
-            list(labels),
-            observations,
+        extracted = hb.replay_and_extract_batch(
+            [{"trial_id": t, "observations": o} for t, o in observations.items()],
             cutoff,
             view,
-            study.bundle.read_study_config()["extract"],
-            context,
+            options=study.bundle.read_study_config()["extract"],
         )
+        views = {item["trial_id"]: item["view"] for item in extracted}
         splits = [s for s in study.bundle.read_splits() if s["excluded_reason"] is None]
 
         def scored(model: dict[str, Any], roles: tuple[str, str]) -> tuple[np.ndarray, ...]:
             trials = [s["trial_id"] for s in splits if s["role"] in roles]
-            agents, scores = score_model(model, [features[t]["view"] for t in trials])
+            agents, scores = score_model(model, [views[t] for t in trials])
             guess = [agents[int(i)] for i in np.argmax(scores, axis=1)]
             right = np.array([g == labels[t] for g, t in zip(guess, trials, strict=True)])
             known = np.array([labels[t] in pair for t in trials])

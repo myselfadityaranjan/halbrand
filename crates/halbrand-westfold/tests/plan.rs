@@ -1374,6 +1374,19 @@ fn labels_that_nobody_verified_are_counted() {
 }
 
 #[test]
+fn labels_that_may_be_wrong_are_counted() {
+    let mut tables = crossed(12);
+    let all = tables.labels.len();
+    tables.labels[3].is_sure = false;
+    assert_eq!(
+        report(&tables).warnings,
+        [format!(
+            "1 of {all} labels have a confidence below 1, and count as much as the others"
+        )]
+    );
+}
+
+#[test]
 fn a_study_can_be_too_old_to_keep() {
     let mut tables = crossed(12);
     let mut warnings = |age_s| {

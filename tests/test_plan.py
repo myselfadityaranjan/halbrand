@@ -454,6 +454,10 @@ def test_the_command_says_which_runs_are_missing(
         "tasks\nlack 4 runs." in out
     )
     assert "  B      Y        12 tasks (" in out
+    apart = [r for r in crossed(range(12)) if (r["agent"], r["runner"]) in (("A", "X"), ("B", "Y"))]
+    study = unsplit(tmp_path / "apart.hb", apart)
+    assert main(["plan", str(study.root), "--json"]) == 3
+    assert json.loads(capsys.readouterr().out)["status"] == "confounded_no_overlap"
 
 
 def test_the_exit_code_covers_every_part(
