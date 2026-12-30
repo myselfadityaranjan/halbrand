@@ -11,17 +11,19 @@ any number of lines. If that is not possible, the page says `<!-- not run: why -
 
 from __future__ import annotations
 
+import inspect
 import re
 import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import takewhile
 from pathlib import Path
-from typing import Any
+from typing import Any, is_typeddict
 
 import pytest
 
-from halbrand import cli
+import halbrand as hb
+from halbrand import cli, reports
 
 ROOT = Path(__file__).parent.parent
 # These say nothing about their Python code yet.
@@ -58,7 +60,7 @@ def blocks(page: str) -> Iterator[Block]:
 
 def shows(page: str, printed: str) -> bool:
     """Whether a page shows this, apart from the lines that it leaves out."""
-    parts = [part.strip() for part in re.split(r"^\.\.\.$", page.strip(), flags=re.M)]
+    parts = [part.strip("\n") for part in re.split(r"^\.\.\.$", page.strip(), flags=re.M)]
     rest = f"\n{printed.strip()}\n"
     for number, part in enumerate(parts):
         if not part:
@@ -67,7 +69,8 @@ def shows(page: str, printed: str) -> bool:
         if at < 0 or (at > 0 and number == 0):
             return False
         rest = rest[at + len(part) + 1 :]
-    return not parts[-1] or rest == "\n"
+    left_out_the_end = len(parts) > 1 and not parts[-1]
+    return left_out_the_end or not rest.strip()
 
 
 def pages() -> list[str]:
@@ -147,6 +150,31 @@ def test_the_python_code_on_every_page_prints_what_it_shows(
             assert shows(block.text, printed), f"{code}prints this now:\n{printed}"
 
 
+def test_python_md_lists_every_step_and_error(capfd: pytest.CaptureFixture[str]) -> None:
+    page = (ROOT / "docs/python.md").read_text("utf-8")
+    call, report = r"`(hb|study)\.(\w+)\((.*?)\)`", r"\[`(\w+)`\]\(reports.md#(\w+)\)"
+    steps = re.findall(rf"^\| {call} \| `halbrand (.+?)` \| {report} \|$", page, re.M)
+    calls = {name for name, value in vars(hb.Study).items() if inspect.isfunction(value)}
+    listed = {name for owner, name, *_ in steps if owner == "study"}
+    assert listed == {name for name in calls if not name.startswith("_")}
+    assert {name for owner, name, *_ in steps if owner == "hb"} == {"import_traces", "compare_runs"}
+    for owner, name, arguments, command, wanted, place in steps:
+        step = getattr(hb if owner == "hb" else hb.Study, name)
+        assert str(step.__annotations__["return"]).split(" |")[0] == wanted
+        assert is_typeddict(getattr(reports, wanted)) and place == wanted.lower()
+        needed = [
+            one
+            for one in inspect.signature(step).parameters.values()
+            if one.default is one.empty and one.name != "self"
+        ]
+        assert len(needed) == len([one for one in arguments.split(", ") if one]), name
+        capfd.readouterr()
+        assert cli.main([command.split()[0], "--help"]) == 0
+        assert command.split()[-1] in capfd.readouterr().out
+    errors = set(re.findall(r"^\| `(\w+Error)` \|", page, re.M))
+    assert errors == {name for name in hb.__all__ if name.endswith("Error")} - {"HalbrandError"}
+
+
 def test_a_page_has_to_say_what_becomes_of_each_block() -> None:
     page = "text\n<!-- run -->\n```python\nx\n```\n\n```text\ny\n```\n"
     run, text = blocks(page)
@@ -158,8 +186,17 @@ def test_a_page_has_to_say_what_becomes_of_each_block() -> None:
 
 
 def test_a_page_may_only_leave_lines_out() -> None:
-    printed = "a\nb\n\nc\nd\n"
-    for page in ("a\nb\n\nc\nd", "a\n...\nd", "...\nc\nd", "a\nb\n...", "...\nb\n...\nd\n"):
+    printed = "a\nb\n\nc\n  d\n"
+    for page in ("a\nb\n\nc\n  d", "a\n...\n  d", "...\nc\n  d", "a\nb\n...", "...\nb\n...\n  d\n"):
         assert shows(page, printed), page
-    for page in ("a", "b\n\nc\nd", "a\nc\nd", "d\n...\na", "a\n...\nx\n...\nd", "...\nc"):
+    for page in (
+        "",
+        "a",
+        "b\n\nc\n  d",
+        "a\nc\n  d",
+        "d\n...\na",
+        "a\n...\nx\n...\n  d",
+        "...\nc",
+        "a\n...\nd",
+    ):
         assert not shows(page, printed), page

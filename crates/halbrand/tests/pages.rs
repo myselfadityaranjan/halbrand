@@ -87,10 +87,13 @@ impl Block<'_> {
 
 /// Whether a page shows this, apart from the lines that it leaves out.
 fn shows(page: &str, printed: &str) -> bool {
+    if page.trim().is_empty() {
+        return printed.trim().is_empty();
+    }
     let page: Vec<&str> = page.trim().lines().collect();
     let parts: Vec<String> = page
         .split(|line| *line == "...")
-        .map(|part| part.join("\n").trim().to_owned())
+        .map(|part| part.join("\n").trim_matches('\n').to_owned())
         .collect();
     let printed = format!("\n{}\n", printed.trim());
     let mut rest = &*printed;
@@ -314,23 +317,25 @@ fn a_page_has_to_say_what_becomes_of_each_block() {
 
 #[test]
 fn a_page_may_only_leave_lines_out() {
-    let printed = "a\nb\n\nc\nd\n";
+    let printed = "a\nb\n\nc\n  d\n";
     for page in [
-        "a\nb\n\nc\nd",
-        "a\n...\nd",
-        "...\nc\nd",
+        "a\nb\n\nc\n  d",
+        "a\n...\n  d",
+        "...\nc\n  d",
         "a\nb\n...",
-        "...\nb\n...\nd\n",
+        "...\nb\n...\n  d\n",
     ] {
         assert!(shows(page, printed), "{page}");
     }
     for page in [
+        "",
         "a",
-        "b\n\nc\nd",
-        "a\nc\nd",
+        "b\n\nc\n  d",
+        "a\nc\n  d",
         "d\n...\na",
-        "a\n...\nx\n...\nd",
+        "a\n...\nx\n...\n  d",
         "...\nc",
+        "a\n...\nd",
     ] {
         assert!(!shows(page, printed), "{page}");
     }
