@@ -89,6 +89,7 @@ pub enum AssessmentState {
 pub enum InputMode {
     MouseKeyboard,
     Touch,
+    Pen,
     Assisted,
     Programmatic,
     Unknown,

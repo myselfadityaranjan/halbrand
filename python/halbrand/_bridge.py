@@ -224,12 +224,13 @@ def _extract_request(
 
 
 def to_server_clock(
-    records: list[dict[str, Any]], *, device_offset_ms: int, received_ms: int
+    records: list[dict[str, Any]], *, device_offset_ms: float, received_ms: float
 ) -> list[dict[str, Any]]:
     """Converts one received batch of `device_monotonic` events to the server's clock.
 
     `received_ms` is when the batch arrived, and `device_offset_ms` is what to add to a device time
-    to get the server's. Both count from the start of the trial.
+    to get the server's. Both count from the start of the trial, and are rounded to the nearest
+    millisecond. If the page sent its own time along, the offset is `received_ms` minus that time.
 
     >>> import halbrand as hb
     >>> event = hb.Study.synthetic("demo.hb").bundle.read_observations()[0]
@@ -239,6 +240,9 @@ def to_server_clock(
     (120, 150, 'mapped_cross_clock')
     """
     clock = {"device_offset_ms": device_offset_ms, "received_ms": received_ms}
+    for name, number in clock.items():
+        if not math.isfinite(number):
+            raise HalbrandError(f"{name} must be a finite number")
     return _rows(_core.to_server_clock_json(_events_json(records, records), json.dumps(clock)))
 
 

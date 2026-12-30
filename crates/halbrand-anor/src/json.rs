@@ -1,24 +1,19 @@
 //! Reading the JSON in which Python and the browser hand over their arguments.
 
 use serde::de::DeserializeOwned;
+use serde_path_to_error::{Path, Segment};
 
 use crate::error::{AnorError, AnorResult};
+use crate::schema::shown_field;
 use crate::text::shortened;
 
 /// Reads one argument. An error names the part of it that is wrong, such as
-/// `trials[3].observations[0]`.
+/// `trials[3].observations[0]`. It does not repeat text that it found there, which could be
+/// private.
 pub fn read_json<T: DeserializeOwned>(argument: &str, json: &str) -> AnorResult<T> {
     let mut json = serde_json::Deserializer::from_str(json);
-    let value = serde_path_to_error::deserialize(&mut json).map_err(|error| {
-        // It writes a question mark where the text ends too early.
-        let inside = error.path().to_string();
-        let place = match inside.trim_end_matches(['?', '.']) {
-            "" => argument.to_owned(),
-            inside if inside.starts_with('[') => format!("{argument}{inside}"),
-            inside => format!("{argument}.{inside}"),
-        };
-        bad_argument(place, error.inner())
-    })?;
+    let value = serde_path_to_error::deserialize(&mut json)
+        .map_err(|error| bad_argument(place(argument, error.path()), error.inner()))?;
     // Without this, whatever follows the value would be ignored.
     json.end()
         .map_err(|error| bad_argument(argument.to_owned(), &error))?;
@@ -64,6 +59,17 @@ pub fn stored_json_problem(error: &serde_json::Error) -> String {
     }
 }
 
+fn place(argument: &str, path: &Path) -> String {
+    let inside = |place, segment: &Segment| match segment {
+        Segment::Seq { index } => format!("{place}[{index}]"),
+        Segment::Map { key: name } | Segment::Enum { variant: name } => {
+            format!("{place}.{}", shown_field(name))
+        }
+        Segment::Unknown => place,
+    };
+    path.iter().fold(argument.to_owned(), inside)
+}
+
 fn bad_argument(place: String, error: &serde_json::Error) -> AnorError {
     // The position in the JSON says nothing to someone who never saw it.
     let problem = error.to_string();
@@ -72,8 +78,29 @@ fn bad_argument(place: String, error: &serde_json::Error) -> AnorError {
         .map_or(problem.as_str(), |(problem, _)| problem);
     AnorError::BadArgument {
         place,
-        problem: problem.to_owned(),
+        problem: without_text(problem),
     }
+}
+
+/// Takes the text that was found out of a message, unless it is the name of a field.
+fn without_text(problem: &str) -> String {
+    for (kind, start, end) in [
+        ("invalid type: string", " \"", "\", expected "),
+        ("invalid value: string", " \"", "\", expected "),
+        ("unknown variant", " `", "`, expected "),
+        ("unknown field", " `", "`, expected "),
+    ] {
+        let quoted = problem.strip_prefix(kind);
+        let quoted = quoted.and_then(|rest| rest.strip_prefix(start));
+        let Some((found, expected)) = quoted.and_then(|rest| rest.rsplit_once(end)) else {
+            continue;
+        };
+        if kind == "unknown field" && shown_field(found) == found {
+            break;
+        }
+        return format!("{kind}, expected {expected}");
+    }
+    problem.to_owned()
 }
 
 #[cfg(test)]
@@ -137,6 +164,40 @@ mod tests {
         assert_eq!(
             error.unwrap_err().to_string(),
             format!("limits.most: {wrong_number}")
+        );
+    }
+
+    #[test]
+    fn an_error_does_not_repeat_the_text_that_was_found() {
+        #[derive(Debug, serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        #[allow(dead_code)]
+        struct Event {
+            seq: u64,
+            mode: crate::InputMode,
+        }
+        let problem = |json: &str| {
+            let error = read_json::<Vec<Event>>("records", json).unwrap_err();
+            error.to_string()
+        };
+        // The second one looks like the end of the message.
+        for text in ["my secret", "a\\\", expected `, expected z"] {
+            assert_eq!(
+                problem(&format!(r#"[{{"seq": "{text}"}}]"#)),
+                "records[0].seq: invalid type: string, expected u64"
+            );
+            let modes = problem(&format!(r#"[{{"mode": "{text}"}}]"#));
+            let expected = "records[0].mode: unknown variant, expected one of `mouse_keyboard`, ";
+            assert!(modes.starts_with(expected), "{modes}");
+            assert_eq!(
+                problem(&format!(r#"[{{"{text}": 1}}]"#)),
+                "records[0].a field with an odd name: unknown field, expected `seq` or `mode`"
+            );
+        }
+        // A misspelled name is worth showing.
+        assert_eq!(
+            problem(r#"[{"sec": 1}]"#),
+            "records[0].sec: unknown field `sec`, expected `seq` or `mode`"
         );
     }
 

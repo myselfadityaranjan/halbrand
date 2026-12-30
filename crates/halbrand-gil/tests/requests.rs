@@ -1,8 +1,8 @@
 //! Requests as they come in from Python and from the browser.
 
-use halbrand_anor::{ExtractConfig, SourceGranularity};
+use halbrand_anor::{ExtractConfig, SourceGranularity, MAX_EXACT_INTEGER};
 use halbrand_gil::{ExtractOptions, ExtractRequest, Extraction, GilError, TrialEvents, ViewKind};
-use halbrand_ithil::{IthilError, QuarantinePolicy};
+use halbrand_ithil::{BatchClock, IthilError, QuarantinePolicy};
 
 const NO_EVENTS: &str = r#"{"trial_id": "t", "observations": []}"#;
 
@@ -72,6 +72,41 @@ fn a_misspelled_or_missing_part_of_a_request_is_an_error() {
 }
 
 #[test]
+fn the_numbers_of_a_clock_are_rounded_to_the_nearest_millisecond() {
+    let clock = |device_offset_ms, received_ms| BatchClock {
+        device_offset_ms,
+        received_ms,
+    };
+    let read = |json: &str| serde_json::from_str::<BatchClock>(json).map_err(|e| e.to_string());
+    for (json, expected) in [
+        (
+            r#"{"device_offset_ms": 999.4, "received_ms": 1140.6}"#,
+            clock(999, 1141),
+        ),
+        (
+            r#"{"device_offset_ms": 999.6, "received_ms": 1140}"#,
+            clock(1000, 1140),
+        ),
+        (
+            r#"{"device_offset_ms": -2.5, "received_ms": 0.5}"#,
+            clock(-3, 1),
+        ),
+        (
+            r#"{"device_offset_ms": -9007199254740991, "received_ms": 9007199254740991}"#,
+            clock(-MAX_EXACT_INTEGER, MAX_EXACT_INTEGER),
+        ),
+    ] {
+        assert_eq!(read(json), Ok(expected), "{json}");
+    }
+    for bad in ["1e300", "-1e300", "9007199254740992"] {
+        let json = format!(r#"{{"device_offset_ms": {bad}, "received_ms": 5}}"#);
+        let expected = "must be from -9007199254740991 to 9007199254740991 at line 1";
+        assert!(read(&json).unwrap_err().starts_with(expected), "{bad}");
+    }
+    assert!(read(r#"{"device_offset_ms": "5", "received_ms": 5}"#).is_err());
+}
+
+#[test]
 fn settings_are_checked_even_if_there_is_no_trial() {
     let json = r#"{"views": ["timing_v1"], "cutoffs_ms": [5], "options": {"min_timing_pairs": 0}}"#;
     let error = Extraction::new(&request(json).unwrap()).unwrap_err();
@@ -133,6 +168,57 @@ fn a_request_decides_how_trials_are_replayed() {
         error,
         GilError::Replay(IthilError::ConflictingDuplicate { seq: 0, .. })
     ));
+}
+
+#[test]
+fn a_vocabulary_that_matches_nothing_is_an_error() {
+    let recording = |kinds: &[&str]| -> TrialEvents {
+        let event = |(seq, kind): (usize, &&str)| {
+            serde_json::json!({
+                "trial_id": "t", "stream_id": "s", "seq": seq, "event_kind": kind,
+                "occurred_ms": 1, "available_ms": 2, "clock_domain": "service_availability",
+                "unit": "count",
+            })
+        };
+        let events: Vec<_> = kinds.iter().enumerate().map(event).collect();
+        let trial = serde_json::json!({"trial_id": "t", "observations": events});
+        serde_json::from_value(trial).unwrap()
+    };
+    let check = |view: ViewKind, trials: &[&[&str]]| {
+        let mut asked = request(
+            r#"{"views": ["timing_v1"], "cutoffs_ms": [5], "options": {"vocabulary": ["a", "b"]}}"#,
+        )
+        .unwrap();
+        asked.views.push(view);
+        let trials: Vec<TrialEvents> = trials.iter().map(|kinds| recording(kinds)).collect();
+        Extraction::new(&asked).unwrap().check_vocabulary(&trials)
+    };
+    for view in ViewKind::ALL {
+        let nothing_matches = check(view, &[&["click"], &["scroll", "click"]]);
+        if view.uses_vocabulary() {
+            assert_eq!(
+                nothing_matches.unwrap_err().to_string(),
+                "the vocabulary (a, b) matches none of the recorded events (click, scroll), so \
+                 there is nothing to count; list the actions to count in the setting 'vocabulary'"
+            );
+        } else {
+            assert_eq!(nothing_matches, Ok(()));
+        }
+        if view.uses_vocabulary() {
+            let error = check(
+                view,
+                &[&["my secret", "c", "d", "e", "f", "g", "h", "i", "j"]],
+            );
+            let error = error.unwrap_err().to_string();
+            assert!(error.contains("(c, d, e, f, g, h, i, j)"), "{error}");
+            let error = check(view, &[&["my secret", "x"]]).unwrap_err().to_string();
+            assert!(error.contains("(an odd name, x)"), "{error}");
+        }
+        // One action in one trial is enough, and without events nothing is wrong.
+        assert_eq!(check(view, &[&["click"], &["scroll", "b"]]), Ok(()));
+        assert_eq!(check(view, &[&[]]), Ok(()));
+        assert_eq!(check(view, &[]), Ok(()));
+    }
 }
 
 #[test]

@@ -29,6 +29,22 @@ def test_device_times_become_server_times() -> None:
         hb.to_server_clock(page, device_offset_ms=-1101, received_ms=2000)
 
 
+def test_the_clocks_of_browsers_count_in_fractions() -> None:
+    page = on_device("t1", [100])
+    sent_ms, received_ms = 5000.4000000059605, 6000.0
+    converted = hb.to_server_clock(
+        page, device_offset_ms=received_ms - sent_ms, received_ms=received_ms
+    )
+    assert [(e["occurred_ms"], e["available_ms"]) for e in converted] == [(1100, 6000)]
+    (first,) = hb.to_server_clock(page, device_offset_ms=0, received_ms=-0.4)
+    assert first["available_ms"] == 0
+    for bad in (float("nan"), float("inf")):
+        with pytest.raises(hb.HalbrandError, match="^device_offset_ms must be a finite number$"):
+            hb.to_server_clock(page, device_offset_ms=bad, received_ms=5)
+        with pytest.raises(hb.HalbrandError, match="^received_ms must be a finite number$"):
+            hb.to_server_clock(page, device_offset_ms=5, received_ms=bad)
+
+
 def test_a_study_keeps_a_recording_that_was_sent_twice(tmp_path: Path) -> None:
     rows = [trial(b, a, "X", ["read"]) for b in ("b0", "b1") for a in ("A", "B")]
     bundle = make_study(tmp_path / "s.hb", rows).bundle

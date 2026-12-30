@@ -68,6 +68,18 @@ def test_a_wrong_request_is_an_error() -> None:
         hb.extract_features([], ["counts_v1"], [400.5])  # type: ignore[list-item]
 
 
+def test_a_vocabulary_that_matches_nothing_is_an_error() -> None:
+    trials = [recording("t1", ["click", "scroll"]), recording("t2", ["click"])]
+    message = r"\(jump, fly\) matches none of the recorded events \(click, scroll\)"
+    for view in ["counts_v1", "path_v1"]:
+        with pytest.raises(hb.HalbrandError, match=message):
+            hb.extract_features(trials, [view], [400], options={"vocabulary": ["jump", "fly"]})
+        with pytest.raises(hb.HalbrandError, match=message):
+            hb.replay_and_extract_batch(trials, 400, view, options={"vocabulary": ["jump", "fly"]})
+    (table,) = hb.extract_features(trials, ["timing_v1"], [400])
+    assert len(table["rows"]) == 2
+
+
 def test_a_movement_too_large_to_measure_is_an_error() -> None:
     too_far = recording("t1", ["pointer_move"], dx=1e160, dy=0.0)
     with pytest.raises(ValueError, match=r"dx \(1e160\) must be from -9007199254740991 to"):

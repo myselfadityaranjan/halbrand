@@ -432,7 +432,7 @@ def test_a_bug_in_the_core_is_an_ordinary_exception(capfd: pytest.CaptureFixture
                 ["order_v1"],
                 [800],
             ),
-            'trials[0].observations[0].seq: invalid type: string "x", expected u64',
+            "trials[0].observations[0].seq: invalid type: string, expected u64",
         ),
         (lambda: hb.validate_labels([{"trial_id": 5}]), "labels[0].trial_id: invalid type: "),
         (lambda: hb.validate_assignments([{}]), "records[0]: missing field `trial_id`"),
