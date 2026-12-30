@@ -1,0 +1,14 @@
+cff-version: 1.2.0
+message: If you use Halbrand in your work, please cite it and name the version you used.
+title: "Halbrand: checking whether a comparison between AI agents is about the agents or their harness"
+type: software
+authors:
+  - given-names: Aditya
+    family-names: Ranjan
+repository-code: https://github.com/myselfadityaranjan/halbrand
+license: Apache-2.0
+keywords:
+  - AI agents
+  - agent evaluation
+  - behavioral fingerprinting
+  - confounding

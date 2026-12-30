@@ -26,7 +26,7 @@ Thank you for your interest in contributing to Halbrand.
 
 The `Release` workflow builds one wheel each for Linux (x86_64 and arm64), macOS and Windows, plus the source package. It tests each of them before anything is published. The wheels work on Python 3.11 and every later version.
 
-1. Set the same new version in `pyproject.toml`, `Cargo.toml` and `packages/halbrand-browser/package.json`, and merge that to `main`.
+1. Set the same new version in `pyproject.toml`, `Cargo.toml` and `packages/halbrand-browser/package.json`, add the date in `CHANGELOG.md`, and merge that to `main`.
 2. Push a tag with that version, such as `v0.3.0`. The workflow puts the tested files on a draft GitHub release.
 3. Read the draft, add the notes and publish it.
 

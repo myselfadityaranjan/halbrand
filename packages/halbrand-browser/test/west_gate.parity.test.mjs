@@ -15,7 +15,6 @@ const fixturesDir = path.resolve(__dirname, "../../../tests/fixtures/west_gate")
 
 test("west_gate WASM engine verifies schema compatibility and rejects column swap", () => {
   const engine = new HalbrandBrowserEngine(wasm);
-  assert.equal(engine.version(), "0.1.0");
 
   const compat = JSON.parse(
     fs.readFileSync(path.join(fixturesDir, "schema_compat.json"), "utf8")
