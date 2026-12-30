@@ -92,13 +92,16 @@ def test_runs_under_different_conditions_are_not_mixed(tmp_path: Path) -> None:
     assert (row["verdict"], row["tasks"]) == ("too_few_tasks", 0)
 
 
-def test_versions_are_read_from_the_context(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("old", "new"), [("1.0", "2.0"), (1, 2), (1.5, 2.5)])
+def test_versions_are_read_from_the_context(
+    tmp_path: Path, old: str | float, new: str | float
+) -> None:
     rows = runs({("A", "X"): READER, ("B", "X"): EDITOR}, tasks=20)
     for t in rows:
-        t["context"]["harness_version"] = "1.0" if t["agent"] == "A" else "2.0"
+        t["context"]["harness_version"] = old if t["agent"] == "A" else new
     report = check(tmp_path, rows)
     assert report["comparisons"][0]["verdict"] == "confounded_by_version"
-    assert report["versions"] == {"X": {"A": ["1.0"], "B": ["2.0"]}}
+    assert report["versions"] == {"X": {"A": [str(old)], "B": [str(new)]}}
 
 
 def test_withdrawing_a_run_withholds_the_check(tmp_path: Path) -> None:
