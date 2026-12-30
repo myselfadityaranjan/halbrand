@@ -53,6 +53,9 @@ class Study:
         self.root = self.bundle.root
         self._core = _core.Study(self.root)
 
+    def __repr__(self) -> str:
+        return f"Study({str(self.root)!r})"
+
     @classmethod
     def from_traces(
         cls,

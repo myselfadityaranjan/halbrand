@@ -131,30 +131,30 @@ def test_a_misspelled_agent_is_an_error(tmp_path: Path) -> None:
         check(tmp_path, runs(SAME_IN_BOTH, tasks=2), candidates=("A", "b"))
 
 
-def test_check_from_the_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_check_from_the_command_line(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     study(tmp_path / "no.hb", runs(SAME_IN_BOTH))
     study(tmp_path / "yes.hb", runs({("A", "X"): READER, ("B", "Y"): EDITOR}))
     study(tmp_path / "open.hb", runs({("A", "X"): READER, ("B", "X"): EDITOR}))
     assert main(["check", str(tmp_path / "no.hb")]) == 0
-    shown = capsys.readouterr().out
+    shown = capfd.readouterr().out
     assert "NO. What sets these agents apart holds in both harnesses." in shown
     assert "A vs B  X, Y        60  within" in shown
     assert max(map(len, shown.splitlines())) <= 100
     assert main(["check", str(tmp_path / "yes.hb")]) == 3
-    shown = capsys.readouterr().out
+    shown = capfd.readouterr().out
     assert "YES. These agents have no completed runs in the same harness" in shown
     assert "A vs B  A: X; B: Y" in shown and "Within" not in shown
     assert main(["check", str(tmp_path / "yes.hb"), "--json"]) == 3
-    assert json.loads(capsys.readouterr().out)["comparisons"][0]["verdict"] == "confounded"
+    assert json.loads(capfd.readouterr().out)["comparisons"][0]["verdict"] == "confounded"
     assert main(["check", str(tmp_path / "open.hb")]) == 4
 
 
 def test_many_agents_still_fit_on_one_screen(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     agents = "ABCDEFGH"
     study(tmp_path / "s.hb", runs({(a, "X"): EVEN for a in agents}, tasks=1), candidates=agents)
     assert main(["check", str(tmp_path / "s.hb")]) == 4
-    shown = capsys.readouterr().out
+    shown = capfd.readouterr().out
     assert "... and 20 more, listed with --json" in shown
     assert len(shown.splitlines()) < 25

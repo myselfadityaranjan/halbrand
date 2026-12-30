@@ -2,6 +2,7 @@
 
 mod bundle;
 mod check;
+mod cli;
 mod continuity;
 mod convert;
 mod demo;
@@ -65,6 +66,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(panic_on_purpose, m)?)?;
     bundle::add_to(m)?;
     check::add_to(m)?;
+    cli::add_to(m)?;
     continuity::add_to(m)?;
     demo::add_to(m)?;
     design::add_to(m)?;

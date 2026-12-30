@@ -19,6 +19,7 @@ __all__ = [
     "import_study",
     "panic_on_purpose",
     "report_text",
+    "cli",
     "core_version",
     "sha256_hex_bytes",
     "parse_study_toml_json",
@@ -33,7 +34,6 @@ __all__ = [
     "analyze_coverage_json",
     "assign_grouped_splits_json",
     "verify_disjoint_splits_json",
-    "printable_lines",
     "compute_frontier_json",
     "zero_budget_intersection_json",
     "empirical_ceiling_json",
@@ -135,6 +135,7 @@ class Bundle:
     def read_outcomes(self) -> list[dict[str, Any]]: ...
 
 def core_version() -> str: ...
+def cli(argv: Sequence[str]) -> int: ...
 def panic_on_purpose(message: str) -> None: ...
 def import_study(
     traces: str | PathLike[str],
@@ -177,7 +178,6 @@ def assign_grouped_splits_json(
     seed: int = 111,
 ) -> str: ...
 def verify_disjoint_splits_json(rows_json: str) -> bool: ...
-def printable_lines(text: str) -> str: ...
 def compute_frontier_json(
     groups_json: str,
     outsiders_json: str,

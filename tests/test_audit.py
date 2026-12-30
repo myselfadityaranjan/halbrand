@@ -109,14 +109,16 @@ def test_allowed_mistakes_count_without_outsiders(tmp_path: Path) -> None:
     ],
 )
 def test_a_request_that_makes_no_sense_is_refused(
-    tmp_path: Path, request_: dict[str, int], message: str, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, request_: dict[str, int], message: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
     study = make_study(tmp_path / "s.hb", steady(6) + [stranger("wait", "wait")])
     with pytest.raises(ValueError, match=message):
         study.audit(**request_)
-    flags = [f"--{k.replace('_', '-')}={v}" for k, v in request_.items()]
-    assert main(["audit", str(study.root), *flags]) == 2
-    assert message in capsys.readouterr().err
+    [(name, value)] = request_.items()
+    assert main(["audit", str(study.root), f"--{name.replace('_', '-')}={value}"]) == 2
+    if value < 0:
+        message = "give a whole number from 0 to 1000000000"
+    assert message in capfd.readouterr().err
 
 
 @pytest.mark.parametrize("width", [21, 64, 70])
@@ -135,7 +137,7 @@ def test_a_width_that_enumeration_cannot_finish_is_refused(tmp_path: Path, width
     ],
 )
 def test_a_study_without_evidence_is_an_error(
-    tmp_path: Path, change: dict[str, Any], reason: str, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, change: dict[str, Any], reason: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
     rows = [{**row, **change} for row in steady(3)]
     rows.append(stranger("wait", "wait"))
@@ -144,7 +146,7 @@ def test_a_study_without_evidence_is_an_error(
         study.audit()
     assert reason in str(error.value)
     assert main(["audit", str(study.root)]) == 2
-    assert reason in capsys.readouterr().err
+    assert reason in capfd.readouterr().err
 
 
 def test_a_study_without_labels_is_an_error(tmp_path: Path) -> None:
@@ -159,18 +161,19 @@ def test_a_study_without_known_trials_is_an_error(tmp_path: Path) -> None:
         study.audit()
 
 
-def test_the_command_prints_one_screen(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_the_command_prints_one_screen(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     study = make_study(tmp_path / "s.hb", steady(6) + [stranger("wait", "wait")])
     assert main(["audit", str(study.root), "--target", "6"]) == 0
-    text = capsys.readouterr().out
+    text = capfd.readouterr().out
     lines = text.splitlines()
     assert len(lines) <= 30 and max(map(len, lines[:-1])) <= 100, text
     assert "\n\norder_v1@800 is worth a test on fresh data" in text
     assert "  order_v1@800  6 of 6" in text
-    assert lines[-1] == f"Full report: {study.root / 'report' / 'audit.json'}"
+    assert lines[-1] == f"Full report: {study.root}/report/audit.json"
 
     assert main(["audit", str(study.root), "--target", "6", "--json"]) == 0
-    full = json.loads(capsys.readouterr().out)
+    full = json.loads(capfd.readouterr().out)
+    assert (full.pop("format"), full.pop("command")) == (1, "audit")
     assert full == study.bundle.read_report("audit.json") == study.audit(target=6)
 
 

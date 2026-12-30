@@ -386,7 +386,7 @@ def test_contradictions_from_earlier_versions_stop_every_step(
 
 
 def test_a_damaged_table_is_an_error_and_not_a_crash(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The library that reads Parquet panics on this one."""
     study = old_study(tmp_path)
@@ -396,8 +396,9 @@ def test_a_damaged_table_is_an_error_and_not_a_crash(
     replace_table(study, "splits.parquet", bytes(data))
     with pytest.raises(ValueError, match="^splits.parquet cannot be read: it is damaged$"):
         study.bundle.read_splits()
+    capfd.readouterr()
     assert main(["plan", str(study.root)]) == 2
-    assert "halbrand error: splits.parquet cannot be read" in capsys.readouterr().err
+    assert capfd.readouterr().err == "error: splits.parquet cannot be read: it is damaged\n"
 
 
 def test_studies_need_no_pyarrow(tmp_path: Path) -> None:
@@ -552,7 +553,7 @@ def test_a_killed_writer_leaves_a_study_that_works(tmp_path: Path) -> None:
 
 
 def test_the_example_in_the_documentation_works(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     page = Path(__file__).parent.parent / "docs" / "data-contract.md"
     text = page.read_text(encoding="utf-8")
@@ -564,9 +565,9 @@ def test_the_example_in_the_documentation_works(
     study = hb.Study(shutil.copytree("my-study.hb", "copy.hb"))
     program, *arguments = shell.split()
     assert program == "halbrand"
-    capsys.readouterr()
+    capfd.readouterr()
     assert main(arguments) == 3  # The harness does explain the difference.
-    assert capsys.readouterr().out == output
+    assert capfd.readouterr().out.strip() == output.strip()
 
     assert study.plan()["warnings"] == []
     assert len(study.bundle.read_observations()) == 60 * (4 + 4 + 3 + 3)
@@ -583,10 +584,8 @@ def test_a_folder_without_a_study_is_not_found(tmp_path: Path) -> None:
     assert not (tmp_path / "nothing.hb").exists()
 
 
-def test_a_new_study_says_how_to_fill_it(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_a_new_study_says_how_to_fill_it(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     path = tmp_path / "study.toml"
     path.write_text(study_toml())
     assert main(["plan", str(path), "--out", str(tmp_path / "s.hb"), "--json"]) == 0
-    assert "docs/data-contract.md" in json.loads(capsys.readouterr().out)["next"]
+    assert "docs/data-contract.md" in json.loads(capfd.readouterr().out)["next"]

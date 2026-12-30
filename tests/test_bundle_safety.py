@@ -273,12 +273,12 @@ def test_deleting_reports_a_file_that_is_still_there(
     assert old not in [path.read_bytes() for path in study.root.rglob("*") if path.is_file()]
 
 
-def test_withdraw_from_the_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_withdraw_from_the_command_line(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     study = crossed_study(tmp_path / "s.hb")
     study.train()
     command = ["withdraw", str(study.root), "person-00", "--reason", "asked", "--delete", "--json"]
     assert main(command) == 0
-    out = json.loads(capsys.readouterr().out)
+    out = json.loads(capfd.readouterr().out)
     assert out["impact"]["requires_retraining"] is True
     assert out["deleted"]["trials"] == 4
     assert main(["test", str(study.root)]) == 2
