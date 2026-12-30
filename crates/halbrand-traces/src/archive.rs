@@ -9,11 +9,13 @@ use rawzip::{CompressionMethod, FileReader, ZipArchive, ZipArchiveEntryWayfinder
 use ruzstd::decoding::StreamingDecoder;
 use sha2::{Digest as _, Sha256};
 
-use crate::room::{make_room, LARGEST};
+use crate::room::{too_large, Share};
 
 /// How many times larger than the file its parts can be. Text of agents gets about 10 times
 /// smaller, or 100 times if it repeats itself.
 const MOST_PACKED: u64 = 1000;
+/// What the parts of any file can hold together.
+const LEAST_UNPACKED: u64 = 1 << 30;
 
 /// Whether a file that starts with these bytes is a ZIP file.
 pub(crate) fn is_archive(start: &[u8]) -> bool {
@@ -63,7 +65,7 @@ impl Archive {
         Ok(Self {
             file,
             parts,
-            left: LARGEST.saturating_add(size.saturating_mul(MOST_PACKED)),
+            left: LEAST_UNPACKED.saturating_add(size.saturating_mul(MOST_PACKED)),
             sha256: Sha256::new(),
         })
     }
@@ -90,15 +92,16 @@ impl Archive {
     ) -> Result<T, String> {
         let part = self.parts.get(name).ok_or("it is missing")?;
         let size = part.place.uncompressed_size_hint();
-        if size > LARGEST {
-            return Err(format!("it holds more than {} MB", LARGEST >> 20));
+        let mut share = Share::of(size);
+        if size > share.text() {
+            return Err(too_large());
         }
         self.left = self
             .left
             .checked_sub(size)
             .ok_or("the file holds far more than its size allows")?;
-        let _room = make_room(size);
         let bytes = self.unpack(part)?;
+        share.spend(&bytes)?;
         self.sha256.update(&bytes);
         let text = String::from_utf8(bytes).map_err(|_| "it is not text in UTF-8")?;
         Ok(read(&text))

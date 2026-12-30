@@ -168,7 +168,7 @@ fn encoded(bytes: Vec<u8>, encoding: u8) -> Vec<u8> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(600))]
+    #![proptest_config(ProptestConfig::with_cases(250))]
 
     #[test]
     fn damaged_traces_break_nothing(

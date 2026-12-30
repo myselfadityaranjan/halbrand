@@ -13,7 +13,7 @@ use crate::folder::{composed, linked, refuse_if_stopped, Files, Found, ImportErr
 use crate::formats::{read, CONTINUED};
 use crate::json::parse_json;
 use crate::read::{size_of, text_of, text_within};
-use crate::room::{make_room, LARGEST};
+use crate::room::Share;
 use crate::tools::ToolMap;
 use crate::trace::{read_value, Context, Outcome, Trace};
 
@@ -205,15 +205,14 @@ fn read_log(
             LOGS[0]
         ));
     };
-    let _room = make_room(size_of(log));
-    let mut left = LARGEST;
-    let text = text_within(log, &mut left)?;
+    let mut share = Share::of(size_of(log));
+    let text = text_within(log, &mut share)?;
     let sha256 = sha256_hex(text.as_bytes());
     let context = Context {
         tools,
         harness: Some(harness),
     };
-    let mut traces = match whole_log(files, folder, text, left)? {
+    let mut traces = match whole_log(files, folder, text, &mut share)? {
         Log::Whole(log) => read_value(log, context),
         Log::Lines(text) => read(&text, context),
     }
@@ -231,9 +230,8 @@ enum Log {
 }
 
 /// Reads a log. With one of its settings, Terminus 2 starts another file each time that it sums up
-/// its context. Each file names the next one, and the last one has the costs of all. The other files
-/// can have `left` bytes together.
-fn whole_log(files: &Files, folder: &str, text: String, mut left: u64) -> Result<Log, String> {
+/// its context. Each file names the next one, and the last one has the costs of all.
+fn whole_log(files: &Files, folder: &str, text: String, share: &mut Share) -> Result<Log, String> {
     let Some(mut log) = parse_json(&text) else {
         return Ok(Log::Lines(text));
     };
@@ -246,7 +244,7 @@ fn whole_log(files: &Files, folder: &str, text: String, mut left: u64) -> Result
         }
         // Only listed files are found, so no name leads out of the folder of the trial.
         let file = files.get(&format!("{folder}agent/{next}"));
-        let text = text_within(file.ok_or_else(|| problem("is missing"))?, &mut left)?;
+        let text = text_within(file.ok_or_else(|| problem("is missing"))?, share)?;
         let mut part = parse_json(&text).ok_or_else(|| problem("is not valid JSON"))?;
         let (Some(steps), Some(more)) = (steps_of(&mut log), steps_of(&mut part)) else {
             return Err(problem(

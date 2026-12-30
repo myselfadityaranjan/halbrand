@@ -196,7 +196,7 @@ fn a_damaged_sample_is_one_failed_run() {
         ("Invalid size", |part| part.size -= 1),
         ("it is encrypted", |part| part.flags = 1),
         ("a way that Halbrand does not know", |part| part.method = 12),
-        ("it holds more than 512 MB", |part| part.size = 600 << 20),
+        ("it holds more in one piece", |part| part.size = 600 << 20),
         ("it is not valid JSON", |sample| {
             *sample = part(&sample.name, "{\"id\": ", DEFLATED);
         }),

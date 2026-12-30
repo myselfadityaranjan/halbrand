@@ -9,11 +9,14 @@ use sha2::{Digest as _, Sha256};
 use crate::archive::{is_archive, Archive};
 use crate::formats::{self, Line, Start, LOOKED_AT};
 use crate::json::{decode, decode_start, is_utf16, parse_json, parse_line, parse_lines};
-use crate::room::{make_room, LARGEST};
+use crate::room::Share;
 use crate::trace::{read_events, read_value, Context, Trace, TraceError};
 
 /// How many bytes of a file are read at first to find out what it is.
 const START: usize = 1 << 16;
+
+/// The first lines of a file are not looked at if they are longer than this together.
+const MOST_LOOKED_AT: usize = 64 << 20;
 
 /// A file, or why it cannot be opened.
 pub(crate) type File = Result<PathBuf, String>;
@@ -39,14 +42,6 @@ fn not_text() -> String {
     "it is not text in UTF-8 or UTF-16".to_owned()
 }
 
-fn too_large() -> String {
-    format!(
-        "it holds more than {} MB in one piece, which is too much to read at once. Write one file \
-         for each run, or use the .eval file of a log of Inspect",
-        LARGEST >> 20
-    )
-}
-
 fn path_of(file: &File) -> Result<&Path, String> {
     match file {
         Ok(path) => Ok(path),
@@ -66,18 +61,18 @@ pub(crate) fn size_of(file: &File) -> u64 {
 
 /// The text of a file, or why there is none.
 pub(crate) fn text_of(file: &File) -> Result<String, String> {
-    text_within(file, &mut { LARGEST })
+    text_within(file, &mut Share::of(size_of(file)))
 }
 
-/// The text of a file that has at most `left` bytes, which are fewer afterwards.
-pub(crate) fn text_within(file: &File, left: &mut u64) -> Result<String, String> {
+/// The text of a file, which counts towards what it shares with others.
+pub(crate) fn text_within(file: &File, share: &mut Share) -> Result<String, String> {
     let mut bytes = Vec::new();
-    let read = open(file)?.take(*left + 1).read_to_end(&mut bytes);
+    let read = open(file)?.take(share.text() + 1).read_to_end(&mut bytes);
     read.map_err(|problem| not_opened(&said(&problem)))?;
-    *left = left.checked_sub(bytes.len() as u64).ok_or_else(too_large)?;
     if is_archive(&bytes) {
         return Err("it is a ZIP file".to_owned());
     }
+    share.spend(&bytes)?;
     decode(bytes).ok_or_else(not_text)
 }
 
@@ -92,16 +87,15 @@ pub(crate) fn read_file(file: &File, context: Context) -> Result<Content, String
         return read_archive(open(file)?, context);
     }
     if is_utf16(start) {
-        let _room = make_room(bytes);
-        let text = text_of(file)?;
+        let mut share = Share::of(bytes);
+        let text = text_within(file, &mut share)?;
         return Ok(Content {
             traces: formats::read(&text, context).map_err(|problem| problem.to_string())?,
             sha256: hex(Sha256::new_with_prefix(&text)),
         });
     }
-    let mut room = Some(make_room(bytes));
-    let mut lines = Lines::new(from, bytes, LARGEST);
-    let traces = lines.read(context, || room = None)?;
+    let mut lines = Lines::new(from, bytes, Share::of(bytes));
+    let traces = lines.read(context)?;
     Ok(Content {
         traces,
         sha256: hex(lines.sha256),
@@ -122,8 +116,7 @@ pub(crate) fn read_event_files(
     files: &[(usize, File)],
     context: Context,
 ) -> Result<Content, String> {
-    let _room = make_room(files.iter().map(|(_, file)| size_of(file)).sum());
-    let mut left = LARGEST;
+    let mut share = Share::of(files.iter().map(|(_, file)| size_of(file)).sum());
     let mut sha256 = Sha256::new();
     let events = files.iter().enumerate().map(|(expected, (number, file))| {
         if *number > expected {
@@ -132,7 +125,7 @@ pub(crate) fn read_event_files(
         if *number < expected {
             return Err(format!("two of its files hold the event {number}"));
         }
-        let text = text_within(file, &mut left)?;
+        let text = text_within(file, &mut share)?;
         sha256.update(&text);
         parse_json(&text).ok_or_else(|| format!("its event {number} is not valid JSON"))
     });
@@ -156,8 +149,10 @@ struct Lines<R> {
     number: usize,
     /// Lines that were read already and come next.
     ahead: VecDeque<Result<Line, TraceError>>,
-    /// How many bytes can still be read, or the most that a line can have if only one is kept.
-    left: u64,
+    /// The most bytes that the file can have, or a line if the lines stand for themselves.
+    most: u64,
+    /// The share of the file, or of the last line.
+    share: Share,
     one_at_a_time: bool,
     sha256: Sha256,
     /// Why nothing more could be read.
@@ -165,7 +160,7 @@ struct Lines<R> {
 }
 
 impl<R: BufRead> Lines<R> {
-    fn new(mut from: R, size: u64, left: u64) -> Self {
+    fn new(mut from: R, size: u64, share: Share) -> Self {
         const MARK: &[u8] = b"\xEF\xBB\xBF";
         if from.fill_buf().is_ok_and(|start| start.starts_with(MARK)) {
             from.consume(MARK.len());
@@ -175,27 +170,23 @@ impl<R: BufRead> Lines<R> {
             size,
             number: 0,
             ahead: VecDeque::new(),
-            left,
+            most: share.text(),
+            share,
             one_at_a_time: false,
             sha256: Sha256::new(),
             problem: None,
         }
     }
 
-    /// Reads everything. `by_line` is called if the lines need not be kept together.
-    fn read(&mut self, context: Context, by_line: impl FnOnce()) -> Result<Vec<Trace>, String> {
-        let traces = self.traces(context, by_line);
+    fn read(&mut self, context: Context) -> Result<Vec<Trace>, String> {
+        let traces = self.traces(context);
         match self.problem.take() {
             Some(problem) => Err(problem),
             None => traces.map_err(|problem| problem.to_string()),
         }
     }
 
-    fn traces(
-        &mut self,
-        context: Context,
-        by_line: impl FnOnce(),
-    ) -> Result<Vec<Trace>, TraceError> {
+    fn traces(&mut self, context: Context) -> Result<Vec<Trace>, TraceError> {
         let Some((number, text)) = self.line() else {
             return formats::from_lines(Start::default(), std::iter::empty(), context);
         };
@@ -215,18 +206,18 @@ impl<R: BufRead> Lines<R> {
         };
         self.ahead = VecDeque::from([Ok((number, value)), second]);
         let start = Start::of(self);
-        if start.stands_alone() {
-            self.one_at_a_time = true;
-            by_line();
-        }
+        self.one_at_a_time = start.stands_alone();
         formats::from_lines(start, self, context)
     }
 
     /// The next line that holds something, and its number.
     fn line(&mut self) -> Option<(usize, String)> {
         loop {
+            if self.one_at_a_time {
+                self.share = Share::with_most(self.most);
+            }
             let mut bytes = Vec::new();
-            let mut from = self.from.by_ref().take(self.left + 1);
+            let mut from = self.from.by_ref().take(self.share.text() + 1);
             let read = from.read_until(b'\n', &mut bytes);
             let text = self.text(read, bytes, 0)?;
             self.number += 1;
@@ -243,29 +234,23 @@ impl<R: BufRead> Lines<R> {
     fn rest(&mut self, first: String) -> Option<String> {
         let mut bytes = first.into_bytes();
         let start = bytes.len();
-        bytes.reserve_exact(self.size.min(self.left) as usize);
+        bytes.reserve_exact(self.size.min(self.share.text()) as usize);
         let read = self
             .from
             .by_ref()
-            .take(self.left + 1)
+            .take(self.share.text() + 1)
             .read_to_end(&mut bytes);
         self.text(read, bytes, start)
     }
 
     /// The text in `bytes`, of which those before `start` were counted before.
     fn text(&mut self, read: io::Result<usize>, bytes: Vec<u8>, start: usize) -> Option<String> {
-        let size = (bytes.len() - start) as u64;
-        let text = match read {
-            Err(problem) => Err(not_opened(&said(&problem))),
-            Ok(_) if size > self.left => Err(too_large()),
-            Ok(_) => {
-                self.sha256.update(&bytes[start..]);
-                String::from_utf8(bytes).map_err(|_| not_text())
-            }
-        };
-        if !self.one_at_a_time {
-            self.left = self.left.saturating_sub(size);
-        }
+        let read = read.map_err(|problem| not_opened(&said(&problem)));
+        let text = read.and_then(|_| {
+            self.share.spend(&bytes[start..])?;
+            self.sha256.update(&bytes[start..]);
+            String::from_utf8(bytes).map_err(|_| not_text())
+        });
         text.map_err(|problem| self.problem = Some(problem)).ok()
     }
 }
@@ -302,7 +287,7 @@ pub(crate) fn first_lines(path: &Path) -> io::Result<Vec<String>> {
         };
         let lines = text[..end].lines().filter(|line| !line.trim().is_empty());
         let lines: Vec<String> = lines.take(LOOKED_AT).map(str::to_owned).collect();
-        let is_enough = lines.len() == LOOKED_AT || bytes.len() as u64 > LARGEST;
+        let is_enough = lines.len() == LOOKED_AT || bytes.len() > MOST_LOOKED_AT;
         if is_whole || is_enough {
             return Ok(lines);
         }
@@ -315,8 +300,9 @@ mod tests {
     use halbrand_anor::sha256_hex;
     use proptest::prelude::*;
 
-    use super::{too_large, Lines};
+    use super::Lines;
     use crate::formats;
+    use crate::room::{too_large, Share};
     use crate::tools::ToolMap;
     use crate::trace::{Context, Trace};
 
@@ -331,10 +317,10 @@ mod tests {
             tools: &tools,
             harness: None,
         };
-        let mut lines = Lines::new(text, text.len() as u64, left);
-        let mut by_line = false;
-        let traces = lines.read(context, || by_line = true)?;
-        Ok((traces, super::hex(lines.sha256), by_line))
+        let size = text.len() as u64;
+        let mut lines = Lines::new(text, size, Share::with_most(left));
+        let traces = lines.read(context)?;
+        Ok((traces, super::hex(lines.sha256), lines.one_at_a_time))
     }
 
     fn problem(text: &str, left: usize) -> Option<String> {
