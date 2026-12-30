@@ -184,13 +184,11 @@ impl Files {
             .write(true)
             .open(&path)
             .at(&path)?;
-        match file.lock() {
-            // `prepare` still notices most other writers there.
-            Err(e) if has_no_locks(&e) => Ok(Lock { _file: None }),
-            // Only the caller knows whether the signal means that it should stop.
-            Err(e) if e.kind() == ErrorKind::Interrupted => Err(BundleError::Interrupted),
-            locked => locked.at(&path).map(|()| Lock { _file: Some(file) }),
-        }
+        // Without a lock, `prepare` still notices most other writers.
+        let is_locked = is_locked(file.lock(), &path)?;
+        Ok(Lock {
+            _file: is_locked.then_some(file),
+        })
     }
 
     /// Finishes a change whose manifest is in place, or removes the traces of one that stopped
@@ -409,6 +407,16 @@ impl Change<'_> {
     }
 }
 
+/// Whether the file is locked now. It is not if the drive has no locks.
+fn is_locked(tried: io::Result<()>, path: &Path) -> Result<bool> {
+    match tried {
+        Err(e) if has_no_locks(&e) => Ok(false),
+        // Only the caller knows whether the signal means that it should stop.
+        Err(e) if e.kind() == ErrorKind::Interrupted => Err(BundleError::Interrupted),
+        locked => locked.at(path).map(|()| true),
+    }
+}
+
 /// Whether an error says that the drive has no locks, as on some network drives.
 fn has_no_locks(error: &io::Error) -> bool {
     #[cfg(unix)]
@@ -585,17 +593,16 @@ mod tests {
     #[test]
     fn a_drive_without_locks_is_told_from_one_that_fails() {
         use std::io::Error;
-        for (code, none) in [
-            (libc::ENOLCK, true),
-            (libc::EOPNOTSUPP, true),
-            (libc::ENOSYS, true),
-            (libc::EIO, false),
-            (libc::EINTR, false),
-            (libc::EACCES, false),
-        ] {
-            let error = Error::from_raw_os_error(code);
-            assert_eq!(super::has_no_locks(&error), none, "{error}");
+        use std::path::Path;
+        let tried = |code| super::is_locked(Err(Error::from_raw_os_error(code)), Path::new("x"));
+        for code in [libc::ENOLCK, libc::EOPNOTSUPP, libc::ENOSYS] {
+            assert!(!tried(code).unwrap(), "{code}");
         }
+        for code in [libc::EIO, libc::EACCES] {
+            assert!(matches!(tried(code), Err(BundleError::Io { .. })), "{code}");
+        }
+        assert!(matches!(tried(libc::EINTR), Err(BundleError::Interrupted)));
+        assert!(super::is_locked(Ok(()), Path::new("x")).unwrap());
     }
 
     #[test]

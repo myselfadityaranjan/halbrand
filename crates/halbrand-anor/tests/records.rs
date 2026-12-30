@@ -75,13 +75,15 @@ fn label() -> LabelRecord {
     }
 }
 
-/// What a rule says about a record after each edit: nothing, or the text of an error.
-fn check<R>(record: fn() -> R, rule: impl Fn(&R) -> AnorResult<()>, edits: &[(fn(&mut R), &str)]) {
-    for (i, (edit, expected)) in edits.iter().enumerate() {
+/// An edit of a record, and what the rule says about it then: nothing, or the text of an error.
+type Case<'a, R> = (fn(&mut R), &'a str);
+
+fn check<R>(record: fn() -> R, rule: impl Fn(&R) -> AnorResult<()>, cases: &[Case<R>]) {
+    for (i, (edit, expected)) in cases.iter().enumerate() {
         let mut record = record();
         edit(&mut record);
         let found = rule(&record).err().map(|error| error.to_string());
-        assert_eq!(found.unwrap_or_default(), *expected, "edit {i}");
+        assert_eq!(found.unwrap_or_default(), *expected, "case {i}");
     }
 }
 
