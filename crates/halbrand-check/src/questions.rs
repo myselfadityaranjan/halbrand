@@ -284,12 +284,14 @@ fn between_harnesses<'a>(
     large
 }
 
-/// The runs on common tasks that none of these questions is about, by agents and harnesses. If two
-/// agents share only one harness, that is twice the same.
-pub fn not_compared<'q, 'a: 'q>(
+/// Runs of two agents in two harnesses. If they share only one harness, that is twice the same.
+pub type LeftOut<'a> = BTreeMap<[&'a str; 4], BTreeMap<*const Run, &'a Run>>;
+
+/// The runs on common tasks that none of these questions is about.
+pub fn left_out<'q, 'a: 'q>(
     runs: &Runs<'a>,
     questions: impl Iterator<Item = &'q Question<'a>>,
-) -> BTreeMap<[&'a str; 4], NotCompared> {
+) -> LeftOut<'a> {
     let mut compared: BTreeMap<_, BTreeSet<*const Run>> = BTreeMap::new();
     for question in questions {
         let ([a, b], places) = (question.agents, &question.places);
@@ -309,23 +311,33 @@ pub fn not_compared<'q, 'a: 'q>(
     let found = compared.into_iter().map(|(key, compared)| {
         let [a, b, x, y] = key;
         let harnesses = BTreeSet::from([x, y]);
-        let whole = Question::new([a, b], harnesses.iter().map(|harness| Place::all(harness)));
-        let mut left = BTreeMap::new();
-        for run in common_runs(&whole.runs(runs)) {
-            if !compared.contains(&ptr::from_ref(run)) {
-                let version = run.version().unwrap_or("(version not recorded)");
-                let place = format!("{} {version}", run.harness);
-                *left.entry(place).or_default() += 1;
-            }
+        let whole = Question::new([a, b], harnesses.into_iter().map(Place::all));
+        let all = common_runs(&whole.runs(runs)).into_iter();
+        let left = all.map(|run| (ptr::from_ref(run), run));
+        let left = left.filter(|(run, _)| !compared.contains(run));
+        (key, left.collect())
+    });
+    found.collect()
+}
+
+/// How many runs were left out, by their version.
+pub fn not_compared(left: LeftOut) -> Vec<NotCompared> {
+    let left = left.into_iter().filter(|(_, runs)| !runs.is_empty());
+    let counted = left.map(|([a, b, x, y], runs)| {
+        let mut counts = BTreeMap::new();
+        for run in runs.into_values() {
+            let version = run.version().unwrap_or("(version not recorded)");
+            let place = format!("{} {version}", run.harness);
+            *counts.entry(place).or_default() += 1;
         }
-        let left = NotCompared {
+        let harnesses = BTreeSet::from([x, y]);
+        NotCompared {
             agents: [a, b].map(String::from),
             harnesses: harnesses.into_iter().map(String::from).collect(),
-            runs: left,
-        };
-        (key, left)
+            runs: counts,
+        }
     });
-    found.filter(|(_, left)| !left.runs.is_empty()).collect()
+    counted.collect()
 }
 
 /// All runs on tasks that every agent ran in every place.
@@ -394,8 +406,8 @@ mod tests {
                 let runs = common_runs(&question.runs(&runs));
                 compared.extend(runs.into_iter().map(ptr::from_ref));
             }
-            let listed = not_compared(&runs, asked.iter().copied());
-            let listed = listed.values().flat_map(|found| found.runs.values());
+            let listed = not_compared(left_out(&runs, asked.iter().copied()));
+            let listed = listed.iter().flat_map(|found| found.runs.values());
             let on_common = versions.iter().enumerate();
             let on_common = on_common.filter(|(task, _)| common.contains(&task.to_string()));
             let all: usize = on_common.flat_map(|(_, runs)| runs).map(Vec::len).sum();

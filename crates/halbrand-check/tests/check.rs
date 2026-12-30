@@ -544,7 +544,7 @@ fn a_new_version_that_changes_nothing_does_not_hide_a_clear_answer() {
 
 /// The first 60 tasks ran in versions 1 and 2 of X, and the next `later` only in version 3, where
 /// the agents have swapped their habits.
-fn three_versions(later: usize, harnesses: &[&str]) -> Report {
+fn three_versions(later: usize, harnesses: &[&str]) -> Study {
     let habits = [ONLY_READS, ONLY_EDITS];
     let [cells, again] = [("X", "Y"), ("X again", "Y again")].map(|(x, y)| {
         let cells = two_by_two(habits, habits).into_iter();
@@ -572,13 +572,13 @@ fn three_versions(later: usize, harnesses: &[&str]) -> Report {
         run.harness = "X".into();
         run.harness_version = Some(version.into());
     }
-    ask(study)
+    study
 }
 
 #[test]
 fn a_version_that_has_other_tasks_than_the_rest_is_compared_as_well() {
     let row = |places: &str, tasks, answer| (places.to_string(), tasks, answer);
-    let report = three_versions(60, &["X", "Y"]);
+    let report = ask(three_versions(60, &["X", "Y"]));
     let expected = [
         row("X 1 and X 2", 60, Answer::No),
         row("X 1 and Y", 60, Answer::No),
@@ -587,7 +587,7 @@ fn a_version_that_has_other_tasks_than_the_rest_is_compared_as_well() {
     ];
     assert_eq!(rows(&report), expected);
     // If there is nothing to compare it with, that is no reason for a no.
-    let report = three_versions(60, &["X"]);
+    let report = ask(three_versions(60, &["X"]));
     let expected = [
         row("X 1 and X 2", 60, Answer::No),
         row("X 3", 0, Answer::CannotTell),
@@ -599,7 +599,7 @@ fn a_version_that_has_other_tasks_than_the_rest_is_compared_as_well() {
 
 #[test]
 fn runs_that_are_not_compared_are_listed() {
-    let listed = |later, harnesses: &[&str]| three_versions(later, harnesses).not_compared;
+    let listed = |later, harnesses: &[&str]| ask(three_versions(later, harnesses)).not_compared;
     let expected = |harnesses: &[&str], runs: &[(&str, usize)]| NotCompared {
         agents: ["A", "B"].map(String::from),
         harnesses: harnesses.iter().map(|x| x.to_string()).collect(),
@@ -615,6 +615,17 @@ fn runs_that_are_not_compared_are_listed() {
     // From a tenth on they have a row of their own.
     assert_eq!(listed(7, &["X", "Y"]), []);
     assert_eq!(listed(7, &["X"]), []);
+
+    // A run without actions has only a score to compare, which is left out as well.
+    let mut study = three_versions(6, &["X", "Y"]);
+    for run in &mut study.runs {
+        run.score = Some(1.0);
+        if (run.agent.as_str(), run.task.as_str()) == ("A", "t60") {
+            run.features.fill(None);
+        }
+    }
+    let report = ask(study);
+    assert_eq!(report.not_compared, [expected(&["X", "Y"], &runs)]);
 }
 
 #[test]
