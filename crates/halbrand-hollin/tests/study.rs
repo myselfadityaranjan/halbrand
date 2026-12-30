@@ -126,32 +126,34 @@ fn outsiders_named_in_development_are_counted_by_agent_and_warned_about() {
     assert_eq!(
         report.warnings,
         [
-            "logistic gave a known agent's name to development outsiders, which its gate had not \
-          seen, more often than the limit of 10% allows: like A in 6 of 6 trials"
+            "logistic gave a known agent's name in 6 of 10 trials by development outsiders, which \
+             its gate had not seen. That is above the limit of 10%: like A in 6 of 6 trials"
         ]
     );
 }
 
 #[test]
-fn an_outsider_that_is_always_named_is_not_hidden_by_another_one() {
+fn an_outsider_that_is_always_named_is_not_hidden_by_others() {
     let warnings = |role| {
         let mut study = easy_study();
         study.extend(trials(4, role, "like A", &A));
-        study.extend(trials(60, role, "unlike any", &BETWEEN));
+        for i in 0..15 {
+            study.extend(trials(4, role, &format!("unlike any {i}"), &BETWEEN));
+        }
         let (fit, test) = run(&study, fit_request(&study, Logistic)).unwrap();
         [fit.warnings, test.warnings].concat()
     };
     let expected = |whom: &str| {
         format!(
-            "logistic gave a known agent's name to {whom} more often than the limit of 10% \
-             allows: like A in 4 of 4 trials"
+            "logistic gave a known agent's name in 4 of 64 trials by {whom}. That is within the \
+             limit of 10%, but some agents alone are above it: like A in 4 of 4 trials"
         )
     };
     assert_eq!(
         warnings(OutsiderCalibration),
         [expected("calibration outsiders")]
     );
-    let unseen = "development outsiders, which its gate had not seen,";
+    let unseen = "development outsiders, which its gate had not seen";
     assert_eq!(warnings(OutsiderDev), [expected(unseen)]);
     assert_eq!(warnings(OutsiderTest), [expected("test outsiders")]);
 }
@@ -168,7 +170,62 @@ fn an_outsider_named_as_often_as_the_limit_allows_is_no_warning() {
             .warnings
     };
     assert!(warnings(1).is_empty());
-    assert!(warnings(2)[0].ends_with("allows: O in 2 of 10 trials"));
+    assert!(warnings(2)[0].ends_with("above the limit of 10%: O in 2 of 10 trials"));
+}
+
+/// The warnings about test outsiders, given how many trials of each agent look like A and how many
+/// look like nobody.
+fn warnings_about(outsiders: &[(usize, usize)]) -> Vec<String> {
+    let mut study = easy_study();
+    for (i, (like_a, unlike)) in outsiders.iter().enumerate() {
+        let agent = format!("O{i}");
+        study.extend(trials(*like_a, OutsiderTest, &agent, &A));
+        study.extend(trials(*unlike, OutsiderTest, &agent, &BETWEEN));
+    }
+    let (_, report) = run(&study, fit_request(&study, Logistic)).unwrap();
+    report.warnings
+}
+
+#[test]
+fn one_name_among_a_few_trials_of_an_outsider_is_no_warning() {
+    // 15 of 180 is within the limit, and three trials cannot show more about one agent.
+    let mut outsiders = [(1, 2); 15].to_vec();
+    outsiders.extend([(0, 3); 45]);
+    assert!(warnings_about(&outsiders).is_empty());
+    // Two names from the same agent are worth a look.
+    outsiders[4] = (2, 1);
+    assert_eq!(
+        warnings_about(&outsiders),
+        [
+            "logistic gave a known agent's name in 16 of 180 trials by test outsiders. That is \
+             within the limit of 10%, but some agents alone are above it: O4 in 2 of 3 trials"
+        ]
+    );
+}
+
+#[test]
+fn a_warning_lists_the_worst_outsiders_and_counts_the_others() {
+    let mut outsiders = [(1, 2); 6].to_vec();
+    outsiders[2] = (4, 1);
+    outsiders[4] = (3, 0);
+    outsiders[5] = (6, 0);
+    let expected = |others: &str| {
+        format!(
+            "logistic gave a known agent's name in {others}: O5 in 6 of 6 trials, O4 in 3 of 3 \
+             trials, O2 in 4 of 5 trials"
+        )
+    };
+    let start = "by test outsiders. That is above the limit of 10%";
+    assert_eq!(
+        warnings_about(&outsiders),
+        [expected(&format!("16 of 23 trials {start}")) + " and 3 more agents"]
+    );
+    outsiders.drain(..2);
+    let two_fewer = warnings_about(&outsiders).remove(0);
+    assert!(two_fewer.ends_with("O0 in 4 of 5 trials and 1 more agent"));
+    outsiders.remove(1);
+    let three = warnings_about(&outsiders).remove(0);
+    assert!(three.ends_with("O0 in 4 of 5 trials"));
 }
 
 #[test]
@@ -824,8 +881,8 @@ fn naming_too_many_test_outsiders_is_warned_about() {
     assert_eq!(
         report.warnings,
         [
-            "logistic gave a known agent's name to test outsiders more often than the limit of \
-          10% allows: O in 5 of 5 trials"
+            "logistic gave a known agent's name in 5 of 5 trials by test outsiders. That is above \
+             the limit of 10%: O in 5 of 5 trials"
         ]
     );
     assert_eq!(report.models[&Logistic].scorecard.outsider.agents, 1);
@@ -864,6 +921,48 @@ fn predictions_hold_every_factor_that_the_study_changes() {
     let first = &report.models[&Logistic].known_predictions[0].scored;
     let platform = BTreeMap::from([("platform".to_string(), "mac".to_string())]);
     assert_eq!(first.factors, platform);
+}
+
+#[test]
+fn groups_of_very_different_size_are_warned_about() {
+    /// Six tasks with one test trial each, and one with `largest`, which may lack their labels.
+    fn warnings(largest: usize, labelled: bool) -> Vec<String> {
+        let mut study = easy_study();
+        study.retain(|t| t.record.role != Test);
+        study.extend(trials(largest + 6, Test, "A", &A));
+        let sealed = study.iter_mut().filter(|t| t.record.role == Test);
+        for (i, t) in sealed.enumerate() {
+            t.record.group_id = format!("task {}", i.saturating_sub(largest - 1));
+            if i < largest && !labelled {
+                t.record.label = None;
+            }
+        }
+        let (_, report) = run(&study, fit_request(&study, Logistic)).unwrap();
+        report.warnings
+    }
+    assert_eq!(
+        warnings(30, true),
+        [
+            "the intervals for known agents can be far too narrow, because they assume \
+             independent groups of similar size: one of 7 independent groups has 30 of 36 test \
+             trials"
+        ]
+    );
+    // Trials without a label are not part of an interval.
+    assert!(warnings(30, false).is_empty());
+    assert!(warnings(7, true).is_empty() && !warnings(8, true).is_empty());
+}
+
+#[test]
+fn outsider_agents_with_very_different_numbers_of_trials_are_warned_about() {
+    assert_eq!(
+        warnings_about(&[(0, 40), (0, 2), (0, 2)]),
+        [
+            "the intervals for outsiders can be far too narrow, because they assume outsider \
+             agents of similar size: one of 3 outsider agents has 40 of 44 test trials"
+        ]
+    );
+    assert!(warnings_about(&[(0, 4), (0, 2), (0, 2)]).is_empty());
 }
 
 /// The group of the first test trial.

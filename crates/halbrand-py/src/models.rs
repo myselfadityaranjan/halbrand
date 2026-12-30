@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 
 use halbrand_anor::{FeatureView, ObservationRecord};
 use halbrand_hollin::{
-    compare_runs, fit_models, markdown_lines, recording_digest, EstimatorName, EvaluationReport,
-    FitReport, FitRequest, Model, Run, Scorecard, SealedTest, StoredEvaluation, TestRequest,
-    TestSet,
+    compare_runs, fit_models, markdown_lines, printable, recording_digest, EstimatorName,
+    EvaluationReport, FitReport, FitRequest, Model, Run, Scorecard, SealedTest, StoredEvaluation,
+    TestRequest, TestSet,
 };
 use pyo3::prelude::*;
 use serde::de::DeserializeOwned;
@@ -21,6 +21,7 @@ pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fit_report_text, m)?)?;
     m.add_function(wrap_pyfunction!(evaluation_text, m)?)?;
     m.add_function(wrap_pyfunction!(evaluation_markdown, m)?)?;
+    m.add_function(wrap_pyfunction!(printable_line, m)?)?;
     m.add_function(wrap_pyfunction!(why_evaluation_is_stale, m)?)?;
     m.add_function(wrap_pyfunction!(compare_runs_json, m)?)?;
     m.add_function(wrap_pyfunction!(score_model_json, m)?)?;
@@ -91,6 +92,12 @@ fn evaluation_text(report_json: &str) -> PyResult<String> {
 #[pyfunction]
 fn evaluation_markdown(report_json: &str) -> PyResult<Vec<String>> {
     Ok(markdown_lines(&read(report_json)?))
+}
+
+/// A line with names from someone else's file, without line breaks and other control characters.
+#[pyfunction]
+fn printable_line(text: &str) -> String {
+    printable(text)
 }
 
 /// Why a stored evaluation no longer describes its study, if it does not.

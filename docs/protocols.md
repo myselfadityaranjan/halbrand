@@ -73,7 +73,9 @@ Both models are applied to the `selection` and `outsider_dev` trials, with their
 | `only_model` | Only one model was trained. |
 | `chosen_for_test` | You named it yourself with `--model` when you started the test. |
 
-`selection` in `fit.json` counts right, wrong and silent answers, and shows for each outsider agent how many of its trials were named. The gate has not seen these outsiders. If a model names any one of them more often than the limit allows, the report warns you, because the gate does not hold for that agent. The calibration outsiders are checked in the same way, one agent at a time, since the gate itself only looks at all of them together.
+`selection` in `fit.json` counts right, wrong and silent answers, and shows for each outsider agent how many of its trials were named. The gate has not seen these outsiders, so it may not hold for them. The report warns you if a model names more of them than the limit allows, either all together or one agent alone. The calibration outsiders are checked in the same way, since the gate itself only looks at all of them together.
+
+The warning gives the total, lists the three worst agents and counts the others. As long as the total is within the limit, one name from an agent is no reason for a warning, because an agent with a few trials is over the limit after a single name.
 
 ### 6. Test once, on what was planned
 
@@ -91,13 +93,15 @@ No test trial is dropped without a count:
 - **Right, wrong, silent.** Shares are of all labelled trials. The error rate is of the names given, and it is empty if there are none.
 - **Unlabelled.** Nobody can say whether a name is right, so these trials are counted on their own.
 - **Withdrawn.** They are counted, take no part in any share, and their block cannot pass.
-- **Outsiders.** Named trials are counted in total and for each outsider agent, with a warning for each agent that is named more often than the limit allows.
+- **Outsiders.** Named trials are counted in total and for each outsider agent, with the same warning as in step 5.
 - **Blocks.** A block passes if every known trial that was planned for it got the right name.
 - **Pairs.** `paired_sensitivity` compares trials of one block that differ only in the runner, or only in the agent. Repeats are not pairs. Neither are trials with another `condition` or another value of a field in `vary`. Differences in other context fields are not checked, so list everything that you changed on purpose in `vary`.
 - **Conditions.** `slices` holds the same counts for every recording condition.
 - **Scores.** `calibration` says whether a score of 0.8 is right in 80% of cases, for all scored trials and for the named ones alone. A score that is not between 0 and 1 is left out and counted under `invalid_scores`.
 
 Intervals treat related trials as one piece of evidence: known trials by `group_by`, outsiders by agent. They use the method of Korn and Graubard, which stays honest with a handful of groups. If all groups agree, each group counts as one trial, so that a perfect small test does not look certain. There is no interval with fewer than two groups.
+
+The intervals assume that the groups are of similar size. If one group is much larger than the others, they can be far too narrow. In simulated tests with 3 to 10 groups, one of them ten times as large as each of the others, a 95% interval held the truth in only 78% to 87% of cases. With one group fifty times as large, it was 9% to 44%. The report warns you if the sizes are so uneven that the trials say no more than about a third as many equal groups would. The same is true of outsider agents with very different numbers of trials.
 
 ### 7. Compare two runs on the trials they share
 

@@ -578,7 +578,7 @@ class Study:
             warn(summary["evaluation"])
             lines.append(f"- Claim tested: `{summary['evaluation']['claim']}`")
             lines += _core.evaluation_markdown(json.dumps(summary["evaluation"]))
-        return "\n".join(lines)
+        return "\n".join(_core.printable_line(line) for line in lines)
 
     def withdraw(self, record_id: str, reason: str) -> dict[str, Any]:
         """Stops any use of a trial or participant, and of models and reports made from it.
