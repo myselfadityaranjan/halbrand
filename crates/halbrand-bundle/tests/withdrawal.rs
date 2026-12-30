@@ -318,6 +318,22 @@ fn a_deletion_says_if_the_first_test_still_names_the_trial() {
     assert_eq!((was_kept("t1"), was_kept("t2")), (true, false));
 }
 
+/// Someone can delete a model by hand first.
+#[test]
+fn a_deletion_goes_on_if_a_file_is_gone_already() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    bundle.revoke("t1", "asked").unwrap();
+    std::fs::remove_file(bundle.root().join("model/m.json")).unwrap();
+    let deleted = bundle.delete_withdrawn().unwrap();
+    assert_eq!(
+        (deleted.trials, deleted.artifacts),
+        (1, vec!["model/m".to_owned()])
+    );
+    let labels = bundle.tables().unwrap().labels;
+    assert_eq!(labels, [label("t2", "B")]);
+}
+
 #[test]
 fn a_deletion_without_a_withdrawal_keeps_everything() {
     let (_folder, bundle) = empty_study();
