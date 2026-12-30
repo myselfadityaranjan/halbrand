@@ -1296,7 +1296,8 @@ fn a_test_of_runs_whose_actions_nobody_listed_still_has_a_result() {
     let (_folder, study) = easy_study();
     study.fit(&TREE).unwrap();
     let splits = study.bundle().tables().unwrap().splits;
-    let tested = splits.iter().filter(|row| row.role == SplitRole::Test);
+    let of = |role: SplitRole| splits.iter().filter(move |row| row.role == role);
+    let tested = of(SplitRole::Test).chain(of(SplitRole::OutsiderTest));
     let tested: BTreeSet<&str> = tested.map(|row| row.trial_id.as_str()).collect();
     let mut runs = easy(30);
     for run in runs.iter_mut().filter(|run| tested.contains(&*run.id())) {
@@ -1306,7 +1307,7 @@ fn a_test_of_runs_whose_actions_nobody_listed_still_has_a_result() {
     study.bundle().write_observations(&events).unwrap();
     let test = study.test(&TestOptions::default()).unwrap();
     let known = &test.models[&EstimatorName::WhiteTree].scorecard.known;
-    assert_eq!(known.assigned, tested.len());
+    assert_eq!(known.assigned, of(SplitRole::Test).count());
 }
 
 #[test]

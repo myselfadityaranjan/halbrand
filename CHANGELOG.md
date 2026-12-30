@@ -10,13 +10,17 @@ There was no 0.2 release. Its changes are included here.
 
 - `halbrand demo --preset harness` makes a study of four coding agents in two harnesses and runs `halbrand check` on it, so you can see a YES and a NO without traces of your own. [There are other made-up studies to try](docs/demos.md), and `--seed` gives another one of the same kind.
 - `halbrand check` tells whether the harness could explain the differences between agents, on one screen or as JSON. It runs in Rust, in the new crate `halbrand-check`, and [its error rates are measured](docs/harness-check.md#how-often-it-is-wrong).
-- `halbrand import` turns a folder of traces into a study. It reads OpenHands, mini-swe-agent, SWE-agent, Claude Code, Codex, JSON logs of Inspect, and the runs of a [Harbor](https://github.com/harbor-framework/harbor) job with `--layout harbor`.
+- `halbrand import` turns a folder of traces into a study. It reads OpenHands, mini-swe-agent, SWE-agent, Claude Code, Codex, the logs of Inspect (`.eval` or JSON), and the runs of a [Harbor](https://github.com/harbor-framework/harbor) job with `--layout harbor`.
 - `halbrand import` keeps the score, result and cost of each run, and `halbrand check` compares the scores. `check` also repeats what the import warned about.
 - `halbrand import` warns if the traces do not say how their runs ended, because failed runs then count like finished ones.
+- `{group}` in `--layout`, and `group` in our own trace format, [name tasks that belong together](docs/data-contract.md#importing-agent-traces), such as those of one repository. `plan` keeps them in one part of the study, and `check` counts them as related.
+- `halbrand import` warns about traces that do not fit the layout, about paths that can be read in more than one way, and about one model under two provider names.
 - [Using Halbrand from Python](docs/python.md): `import_traces`, `Study.from_traces`, `report_text`, `python -m halbrand`, a type for every report in `halbrand.reports`, and exact exceptions such as `NotReadyError`. All of them are still a `ValueError`.
 - The Rust crate `halbrand` has every step of a study, from `Study::import` to `Study::test`, and the made-up studies.
 - `halbrand_check::diff` in Rust compares two versions of one agent on the same tasks: worse, better, no worse than a margin, or can't tell. It has no command yet. [Its error rates are measured](docs/compare-versions.md#how-often-it-is-wrong).
 - `manifest.json` says which version wrote each model and report.
+- `evaluation.json` lists the trials of the first test and names the ones that were left out or added since then. `test` warns about them, and a task that lost a trial this way cannot pass.
+- `halbrand withdraw --delete` says what the study still holds, such as the ID in the ledger.
 - `halbrand plan` warns about labels with a confidence below 1.
 - A [trace format of our own](docs/data-contract.md#a-format-you-can-write-yourself), with one JSON object per line, for harnesses that Halbrand does not know.
 - `halbrand import` stops if it meets a tool that it does not know. `--list-tools` prints the tools in a folder as a file, and `--tools FILE` reads the file that says what they do.
@@ -28,6 +32,8 @@ There was no 0.2 release. Its changes are included here.
 - `halbrand withdraw` removes a trial or participant, and blocks every model and report that used it.
 - `halbrand plan`, `audit`, `fit`, `test` and `compare` print one readable screen. `--json` gives the full report.
 - `halbrand plan` says which runs are missing and [how many tasks each part has](docs/plan.md). It expects every listed agent to run every task in each harness and condition that any trial used, and its exit code covers all four parts. Trials that you add later join the study when `plan` runs again, until the test set was opened.
+- `halbrand plan` also warns if two fields of the recording setup give the agent away together, such as the platform and the harness. `context_shortcut_pairs` lists them.
+- The Rust crate `halbrand-math`: one logistic regression, one random generator and the averages that several steps share.
 - A warning when the recording setup alone gives an agent away, when a part has no usable run of an agent, and when an outsider agent is named more often than the limit allows.
 - The audit shuffles the names of the agents. If shuffled names pass too, it says `bound_is_uninformative`.
 - The audit says `no_usable_evidence` for a view in which no known trial can be used, and an `unresolved` answer says which limit stopped it (`stopped_by`).
@@ -51,17 +57,23 @@ There was no 0.2 release. Its changes are included here.
 - Protocol B (experimental) runs in Rust. Features have names and units, `fit_population` needs the person of each sample, everybody has the same weight, and every feature has a scale that fits its unit.
 - `halbrand check` refuses a run with a number above 1e15 instead of computing with it.
 - Every record is checked when it is written. Errors name the trial and the field, and never repeat the value.
-- A write that fails or is stopped leaves the study as it was, and programs that write at the same time wait for each other.
+- `plan`, `audit`, `fit` and `test` store everything in one change or nothing, also if they are stopped or the drive is full. Programs that write at the same time wait for each other, and a step that waits says so after a second.
+- Ctrl-C also stops a training, and a step that waits for another program.
+- `RunBundle.write_model` needs `sources`, the trials that the model was made from.
+- Deleting withdrawn data also deletes the reason, the start time and the link between a person and a trial. The ledger keeps the withdrawn ID, so that the same data cannot come back.
+- Texts in tables with a line break or more than 256 characters are refused when they are written, and so are such names of agents and fields in `study.toml`. `claim = "operator_mode"` is refused, because no step can answer it.
 - Audits of any size are solved exactly, with the same answer on every machine. `solver_work_limit` replaces the time limit in most cases, `solver_width_cap` can be at most 20, and `compute_frontier` replaces `solve_frontier`.
 - The audit asks first whether your own limit can be kept, which is easier to prove than the exact minimum. Tables in which many blocks share a few keys are now proved too, also with many allowed mistakes, and `solver_work_limit` is 5,000,000,000 by default.
 - Studies with 3 to 5 groups of related tasks always get a fit, a calibration and a test part. Existing splits stay as they are.
 - If several limits of the naming gate are equally good in calibration, the strictest are used. The outsider limit also applies to `cell_purity`.
-- Logistic regression is solved to the optimum, so a newly trained model can differ slightly from one trained before.
+- All steps share one logistic regression, which is solved to the optimum. A newly trained model can differ slightly from one trained before.
+- The seed of `grouped_bootstrap_ci` and of the audit's shuffled names stands for other random numbers than before.
+- `halbrand plan` names a field that gives the agent away only if luck is unlikely for all fields together.
 - Scorecards use the new interval, as `uncertainty.accuracy`.
 - `halbrand.hollin` no longer exports the classes for estimators, the gate and preprocessing. Use `Study.train` and `score_model`.
 - Traces are read by Rust, in the new crate `halbrand-traces`. `halbrand.adapters.read_trace` takes the text of a trace and detects its format.
-- `halbrand import` keeps repeated runs of a task, stores the version of the harness for each run, follows links, and names the files it could not read. It reads the folder in Rust and uses all processor cores.
-- Shell commands are read as a shell reads them. Python code in a command that writes files is an `edit`, code that starts tests is a `test`, and test runners of other languages are known. About 2% of the commands in the public SWE-bench traces count as something else than before, so import older studies again.
+- `halbrand import` keeps repeated runs of a task, stores the version of the harness for each run, follows links, and names the files it could not read. It reads the folder in Rust, uses all processor cores, and reads large files with one run or step per line piece by piece.
+- Shell commands are read as a shell reads them. Python code in a command that writes files is an `edit`, code that starts tests is a `test`, and test runners of other languages are known. A command behind `docker exec`, `ssh`, `su -c`, `tmux send-keys` and similar counts as what it starts. About 2% of the commands in the public SWE-bench traces count as something else than before, so import older studies again.
 - A plan lists at most 100 recommended runs. `missing_count` still counts all that are missing.
 - Repeats of a task form blocks of their own, so agents can have different numbers of repeats.
 - Two different runs never share an id. Only names that would look the same when joined get a new one, such as the second run of `t` and the first run of `t/2`.
@@ -78,6 +90,21 @@ There was no 0.2 release. Its changes are included here.
 ### Fixed
 
 - A count that is negative or too large for the computer, such as `--target` with 20 digits, is refused by name with the allowed range, instead of ending in a traceback.
+- A failed attempt no longer takes the place of a good run of the same agent and task, and its score no longer counts beside that of the good run.
+- A chat log of an unknown harness is refused, instead of being read from the commands that its text quotes.
+- `halbrand import` asks about a tool if most of its calls lack the argument that the built-in rule looks at.
+- `halbrand import` reads our own format in UTF-16, names the mistake if the first line is wrong, and reads traces with huge numbers and very deep values.
+- `halbrand import --out .` works in an empty folder, and `--out` can be a link to one.
+- A model is stored together with the list of trials it was made from. Before, a withdrawal could miss a model if training was stopped at the wrong moment.
+- A withdrawal reaches trials that are only in the observations, context, labels, outcomes or splits, and `--delete` also works on a study with columns that a newer version added.
+- A change of a study never writes through a link to a file outside of it.
+- Small files that claim very many rows or very long texts are refused before they fill the memory. [The limits](docs/data-contract.md) are documented.
+- Errors about a table name the file, the row and the field, and never show the value or its control codes.
+- `halbrand check` counts a tied vote as half right. Rounding in the last digit used to decide some of them, so a close answer can change to CAN'T TELL.
+- `analyze_coverage` refuses costs that are not positive, and names that are empty or listed twice. It used to replace the cost by 1.
+- `profile_threshold_gap` refuses negative distances, profiles without a distance, and fewer planned comparisons than measured ones.
+- `study.toml` refuses empty names, a view that is listed twice, and minimums of 0 under `[continuity]`.
+- `brier_calibration` gives `None` as the averages of an empty bin, and not 0.
 - Several problems that could make an audit recommendation, a rejection rate or a withdrawal wrong. [KNOWN_ISSUES.md](KNOWN_ISSUES.md#fixed-on-main) lists each of them.
 
 ## 0.1.0 (2026-12-29)

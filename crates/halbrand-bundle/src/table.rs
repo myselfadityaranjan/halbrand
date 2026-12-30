@@ -697,6 +697,57 @@ mod tests {
         );
     }
 
+    /// The names of three trials, as another program could store them.
+    fn trials(kind: &str, definitions: Option<&[i16]>, repetitions: Option<&[i16]>) -> Vec<u8> {
+        let schema = format!("message schema {{ {kind} binary trial_id (UTF8); }}");
+        let schema = Arc::new(parse_message_type(&schema).unwrap());
+        let mut file = SerializedFileWriter::new(Vec::new(), schema, Arc::default()).unwrap();
+        let mut group = file.next_row_group().unwrap();
+        let mut column = group.next_column().unwrap().unwrap();
+        let ColumnWriter::ByteArrayColumnWriter(out) = column.untyped() else {
+            panic!("text is stored as bytes");
+        };
+        let names = ["a", "b", "c"].map(Into::into);
+        out.write_batch(&names, definitions, repetitions).unwrap();
+        column.close().unwrap();
+        group.close().unwrap();
+        file.into_inner().unwrap()
+    }
+
+    #[test]
+    fn a_column_whose_values_cannot_be_missing_is_read_and_one_of_lists_is_not() {
+        let spec = ColumnSpec {
+            name: "trial_id",
+            kind: Kind::Text,
+        };
+        let found = read(trials("required", None, None), &[spec]).unwrap();
+        let expected = texts([Some("a"), Some("b"), Some("c")]);
+        assert_eq!(found.column("trial_id"), Some(&expected));
+        let lists = trials("repeated", Some(&[1, 1, 1]), Some(&[0, 0, 0]));
+        assert_eq!(
+            read(lists, &[spec]).unwrap_err(),
+            "t.parquet cannot be read: column 'trial_id' does not hold Text"
+        );
+    }
+
+    #[test]
+    fn the_first_text_that_is_too_long_is_found() {
+        let found = |sizes: [usize; 3]| {
+            let rows = sizes.map(|size| Some("x".repeat(size)));
+            let column = column(
+                "trial_id",
+                Kind::Text,
+                Column::Text(rows.into_iter().collect()),
+            );
+            Table::new(3, vec![column]).long_text()
+        };
+        assert_eq!(found([1, LONGEST, 0]), None);
+        assert_eq!(
+            found([LONGEST, LONGEST + 1, LONGEST + 2]),
+            Some((1, "trial_id"))
+        );
+    }
+
     #[test]
     fn files_with_other_columns() {
         let table = table();

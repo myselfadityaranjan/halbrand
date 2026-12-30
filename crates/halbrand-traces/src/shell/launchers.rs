@@ -1,5 +1,7 @@
 //! Programs that start another one: here, in a project, in a container or on another machine.
 
+use std::borrow::Cow;
+
 use super::programs::Words;
 
 /// A program that starts another one, as `sudo` and `uv run` do.
@@ -200,11 +202,12 @@ pub fn is_option(word: &str) -> bool {
 }
 
 /// What a program starts in another place.
-pub enum Inside {
+pub enum Inside<'a> {
     /// A program with its arguments, which no shell reads.
-    Program(Vec<String>),
+    Program(Cow<'a, [String]>),
     /// Text for a shell.
     Script(String),
+    Several(Vec<Inside<'a>>),
 }
 
 /// Programs that start another one in a container, with the arguments of `docker`.
@@ -344,7 +347,7 @@ const PARALLEL_VALUES: Words = &[
 
 /// What this program starts in another place, or `None` if it starts nothing there, or if its
 /// arguments do not say what.
-pub fn inside(name: &str, arguments: &[String]) -> Option<Inside> {
+pub fn inside<'a>(name: &str, arguments: &'a [String]) -> Option<Inside<'a>> {
     let without = |values| without_options(arguments, values);
     match name {
         _ if CONTAINERS.contains(&name) => in_container(arguments),
@@ -400,12 +403,12 @@ pub fn starts_container(name: &str, arguments: &[String]) -> bool {
     CONTAINERS.contains(&name) && container_verb(arguments).is_some_and(|(verb, _)| verb == "run")
 }
 
-fn program(words: &[String]) -> Option<Inside> {
-    (!words.is_empty()).then(|| Inside::Program(words.to_vec()))
+fn program(words: &[String]) -> Option<Inside<'_>> {
+    (!words.is_empty()).then(|| Inside::Program(words.into()))
 }
 
 /// Words that the program joins and hands to a shell.
-fn script(words: &[String]) -> Option<Inside> {
+fn script(words: &[String]) -> Option<Inside<'static>> {
     (!words.is_empty()).then(|| Inside::Script(words.join(" ")))
 }
 
@@ -415,7 +418,7 @@ fn after_verb<'a>(words: &'a [String], verb: &str) -> Option<&'a [String]> {
 }
 
 /// A program behind `--`, or behind the name of the place where it runs.
-fn after_name(arguments: &[String], values: Words) -> Option<Inside> {
+fn after_name(arguments: &[String], values: Words) -> Option<Inside<'_>> {
     match arguments.iter().position(|word| word == "--") {
         Some(at) => program(&arguments[at + 1..]),
         None => program(without_options(arguments, values).get(1..)?),
@@ -425,7 +428,7 @@ fn after_name(arguments: &[String], values: Words) -> Option<Inside> {
 /// The script in one of these options or in `-c`, which can also be the last of several letters. One
 /// other word can stand before it, such as the name of a user. What follows a second one belongs to
 /// another program.
-fn option(arguments: &[String], names: Words, values: Words) -> Option<Inside> {
+fn option(arguments: &[String], names: Words, values: Words) -> Option<Inside<'static>> {
     let mut words = arguments;
     let mut others = 0;
     while let Some((word, rest)) = words.split_first() {
@@ -462,7 +465,7 @@ fn container_verb(arguments: &[String]) -> Option<(&str, &[String])> {
     first_of(words).filter(|(verb, _)| matches!(*verb, "exec" | "run"))
 }
 
-fn in_container(arguments: &[String]) -> Option<Inside> {
+fn in_container(arguments: &[String]) -> Option<Inside<'_>> {
     let (verb, rest) = container_verb(arguments)?;
     let place = without_options(rest, CONTAINER_VALUES);
     let command = place.get(1..)?;
@@ -490,7 +493,7 @@ fn first_of(words: &[String]) -> Option<(&str, &[String])> {
 }
 
 /// `parallel` puts the values behind `:::` into a command, or runs them if there is none.
-fn in_parallel(words: &[String]) -> Option<Inside> {
+fn in_parallel(words: &[String]) -> Option<Inside<'static>> {
     let end = words.iter().position(|word| word.starts_with(":::"));
     let (command, values) = words.split_at(end.unwrap_or(words.len()));
     script(command).or_else(|| {
@@ -500,11 +503,12 @@ fn in_parallel(words: &[String]) -> Option<Inside> {
 }
 
 /// `tmux` types text into a terminal, or starts a command in a new one. `;` separates its commands.
-fn in_tmux(arguments: &[String]) -> Option<Inside> {
+fn in_tmux(arguments: &[String]) -> Option<Inside<'_>> {
     const VALUES: Words = &[
         "-F", "-L", "-N", "-S", "-T", "-c", "-e", "-f", "-h", "-n", "-p", "-s", "-t", "-w", "-x",
         "-y",
     ];
+    let mut started = Vec::new();
     let mut text = String::new();
     for command in arguments.split(|word| word == ";") {
         let Some((verb, rest)) = first_of(without_options(command, VALUES)) else {
@@ -529,18 +533,17 @@ fn in_tmux(arguments: &[String]) -> Option<Inside> {
                 match words {
                     [] => continue,
                     [script] => text += script,
-                    _ => words.iter().for_each(|word| text += &(quoted(word) + " ")),
+                    _ => started.extend(program(words)),
                 }
             }
             _ => continue,
         }
         text.push('\n');
     }
-    (!text.is_empty()).then_some(Inside::Script(text))
-}
-
-fn quoted(word: &str) -> String {
-    format!("'{}'", word.replace('\'', r"'\''"))
+    if !text.is_empty() {
+        started.push(Inside::Script(text));
+    }
+    (!started.is_empty()).then_some(Inside::Several(started))
 }
 
 /// What `tmux send-keys` types for one word, which can be the name of a key.
@@ -555,7 +558,7 @@ fn typed(word: &str, is_plain: bool) -> String {
 }
 
 /// `screen` starts a program in a new terminal, or types text into one with `-X stuff`.
-fn in_screen(arguments: &[String]) -> Option<Inside> {
+fn in_screen(arguments: &[String]) -> Option<Inside<'_>> {
     if let Some(at) = arguments.iter().position(|word| word == "-X") {
         let [verb, text] = arguments.get(at + 1..at + 3)? else {
             return None;

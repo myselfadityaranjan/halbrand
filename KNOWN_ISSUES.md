@@ -12,19 +12,21 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | --- | --- | --- |
 | A complete block is a strict test | A block counts only if every known trial in it is named correctly. With many agents per block, a few odd trials rule out most blocks even when a model gets most names right. | Reproduced |
 | Tangled tables may stay open | If hundreds of blocks compete for few keys, above all with many allowed mistakes, the solver can reach its work limit. The points it did not prove are `unresolved`, with a proved range. | Reproduced |
+| The check with shuffled names is itself a matter of luck | On a study of 8 pairs of runs, 47 of 400 seeds said `bound_is_uninformative` and the others did not. Do not change the seed to get another answer. | Reproduced |
 | The naming gate searches coarsely | It tries nine score thresholds, none above 0.9. On real coding traces it stayed shut in 66 of 72 setups. A finer search opened more, but often named too many unseen outsiders. | Reproduced |
 
 ## Importing traces
 
 | Issue | What happens | Basis |
 | --- | --- | --- |
-| Most trace formats have not met real files | Only mini-swe-agent 1 and OpenHands (message lists and the first event log) were tried on published traces. The other readers follow source code and documentation, so a real file may be refused or misread. | From reading |
+| Most trace formats have not met real files | Only mini-swe-agent 1 and OpenHands (message lists and the first event log) were tried on published traces. The other readers follow source code and documentation, so a real file may be refused or misread. No `.eval` file written by Inspect itself was tried. | From reading |
 | The published studies used older rules | [The first study](studies/swe_bench_harness/REPORT.md) and [the error rates on real traces](docs/harness-check.md#how-often-it-is-wrong) were computed before shell commands were read as they are now. | Reproduced |
 | The six actions are fixed for imported traces | `[extract]` in `study.toml` can name other actions, but `halbrand import` always writes `read`, `search`, `edit`, `run`, `test` and `other`. | From reading |
-| Compressed logs of Inspect cannot be read | A `.eval` file counts as an unreadable run. Turn it into JSON with `inspect log convert --to json`. | Reproduced |
 | What subagents did is not read | Only the call that started them counts. | From reading |
-| Some tests count as `run` | A script such as `./run_tests.sh` or `python test_foo.py`, and tests behind `docker run` or `ssh`. | Reproduced |
-| Imported tasks count as unrelated | `halbrand import` has no option to say which tasks belong together. If many come from the same project, intervals are too narrow. | Reproduced |
+| Some tests count as `run` | A script such as `./run_tests.sh` or `python test_foo.py`. | Reproduced |
+| A file with very many small values needs much memory | Parsed values take more room than their text. One file of 95 MB in our own format, made for this purpose, took 10 GB. | Reproduced |
+| Very large single files are refused | This holds for a file, line or sample above 512 MB, or a smaller one with millions of tiny values. Write one file for each run. | Reproduced |
+| `--out` can need the drive of its parent folder | The study is made beside the target and then moved, so an empty mounted drive as the target itself may fail. | From reading |
 
 ## Studies
 
@@ -33,10 +35,13 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | A lineage can come too late | If a `task_lineage` that is recorded after the first plan shows that related tasks were already split, the study is refused. Record it for at least one trial of each task before the first plan. | Reproduced |
 | Intervals with a few hopeless groups | If a few tasks are always wrong and the others always right, a 95% interval holds the truth in about 9 of 10 simulated studies, and in 8 of 10 if the tasks also have very different numbers of trials. | Reproduced |
 | A grouping field can be needed early | If a `group_by` field differs between the runs of one task, record it for every trial before the plan. Otherwise nothing says which group a trial belongs to, and the study is refused. | Reproduced |
-| The setup warning can miss a giveaway in very small studies | With 4 to 7 tasks it missed 16 of 234 simulated ones. With one task there is nothing to measure. | Reproduced |
+| The setup warning needs a few tasks | With 4 tasks it only notices a setup that is always right. With 5 to 7 tasks it missed 116 of 2,400 simulated setups that give the agent away in 8 or 9 of 10 runs. It then often warns without naming the field. | Reproduced |
+| The setup warning can be wrong | If the setup has nothing to do with the agent, it still warns in up to 6% of simulated studies, and in 8% if the runs of an agent on one task share their values. | Reproduced |
 | Drives without file locks | On some network drives, two programs that change a study at the same moment can still collide. Write from one program at a time there. | From reading |
 | Model names that differ in case only | On most Macs and Windows PCs, `M` and `m` share one file, and reading the first one gives a checksum error. | Reproduced |
-| A study from a newer version cannot be opened | If its tables have columns that this version does not know, every step asks for a newer version. So does `halbrand withdraw --delete`, so delete with the version that wrote the study. | Reproduced |
+| A study from a newer version cannot be opened | If its tables have columns that this version does not know, every step asks for a newer version. Only `halbrand withdraw --delete` works, and it keeps those columns. | Reproduced |
+| Large numbers in unknown fields are rounded | This holds for whole numbers with more than 64 bits in fields of `manifest.json` that Halbrand does not know. Store them as text. | Reproduced |
+| Deleted data can remain on the drive | Halbrand removes the files, but it cannot clean free space, snapshots or backups. | From reading |
 | A comparison of two versions has no command | It is a function of the Rust crate `halbrand-check` for now. | From reading |
 
 ## Tests, benchmarks and packaging
