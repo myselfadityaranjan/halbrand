@@ -805,6 +805,63 @@ fn the_first_runs_of_a_task_form_one_block_and_the_second_ones_another() {
     );
 }
 
+/// Runs of one task by some agents, each as a row of usable (`+`) and failed (`-`) attempts.
+fn attempts(agents: &[&str]) -> TempDir {
+    let root = TempDir::new().unwrap();
+    for (agent, attempts) in ('a'..).zip(agents) {
+        for (at, attempt) in attempts.chars().enumerate() {
+            let run = format!("h/{agent}/{at}/t");
+            let content = if attempt == '+' {
+                numbered(&run)
+            } else {
+                "cut".into()
+            };
+            write(root.path(), &format!("{run}.json"), content);
+        }
+    }
+    root
+}
+
+/// For each attempt of each agent, the repeat of the task that it belongs to.
+fn places(import: &Import) -> Vec<String> {
+    let mut places: Vec<String> = Vec::new();
+    let mut last = "";
+    for trial in &import.trials {
+        if trial.agent != last {
+            places.push(String::new());
+            last = &trial.agent;
+        }
+        let number = trial.block_id.strip_prefix("t/").unwrap_or("1");
+        places.last_mut().unwrap().push_str(number);
+    }
+    places
+}
+
+#[test]
+fn a_failed_attempt_does_not_take_the_place_of_a_good_one() {
+    let place = |agents: &[&str]| {
+        let import = plan(&attempts(agents), "{harness}/{agent}/{run}/{task}.json").unwrap();
+        (places(&import), import.report)
+    };
+    // The first attempt failed and was made again, so all agents have a good first run.
+    let (places, report) = place(&["-+", "+", "+"]);
+    assert_eq!(places, ["11", "1", "1"]);
+    assert_eq!(
+        report.notes,
+        [
+            "1 failed run has a usable run of the same agent and task to count instead, for example \
+             h/a/0/t.json."
+        ]
+    );
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    // One of three planned repeats failed, and nothing took its place.
+    assert_eq!(place(&["+-+", "+++"]).0, ["132", "123"]);
+    // No attempt was good, so the agent still lacks its only run.
+    let (places, report) = place(&["--", "+"]);
+    assert_eq!(places, ["11", "1"]);
+    assert!(report.notes.is_empty(), "{:?}", report.notes);
+}
+
 /// A newer mini-swe-agent trace, which names its task and its model.
 fn named(task: &str, model: &str) -> String {
     json!({
@@ -1465,6 +1522,27 @@ fn harbor_logs_of_a_harness_without_rules_ask_for_them() {
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// A task has as many repeats as the agent with the most good runs, whatever failed.
+    #[test]
+    fn good_runs_fill_the_repeats_of_a_task_in_order(
+        agents in prop::collection::vec("[+-]{1,4}", 2..5)
+            .prop_filter("a good run", |agents| agents.concat().contains('+')),
+    ) {
+        let agents: Vec<&str> = agents.iter().map(String::as_str).collect();
+        let import = plan(&attempts(&agents), "{harness}/{agent}/{run}/{task}.json").unwrap();
+        let good = |attempts: &str| attempts.matches('+').count();
+        let repeats = agents.iter().map(|attempts| good(attempts)).max().unwrap();
+        for (attempts, places) in agents.iter().zip(places(&import)) {
+            let numbers = places.chars().map(|n| n.to_digit(10).unwrap() as usize);
+            let placed: Vec<(char, usize)> = attempts.chars().zip(numbers).collect();
+            let of_good = placed.iter().filter(|(attempt, _)| *attempt == '+');
+            let of_good: Vec<usize> = of_good.map(|(_, number)| *number).collect();
+            prop_assert_eq!(of_good, Vec::from_iter(1..=good(attempts)));
+            let filled: BTreeSet<usize> = placed.iter().map(|(_, number)| *number).collect();
+            prop_assert_eq!(filled, (1..=repeats.min(attempts.len())).collect());
+        }
+    }
 
     /// Whatever a trial's result holds, it is one run or one trial that nothing names.
     #[test]

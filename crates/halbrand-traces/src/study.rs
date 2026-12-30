@@ -108,7 +108,8 @@ type CellKey<'a> = (&'a str, &'a str);
 
 /// Plans a study in which each agent is expected on every task, under each harness it was used
 /// with. A run without a usable trace stays in the study as failed. The first runs of a task by all
-/// agents form a block, the second ones another, and so on.
+/// agents form a block, the second ones another, and so on. Usable runs come first, so that a good
+/// run takes the place of an attempt that failed before it.
 ///
 /// Agents in `outsiders` are used only to test for unknown agents.
 pub fn plan_study(
@@ -162,17 +163,21 @@ pub fn plan_study(
     }
     let mut slots = Vec::new();
     for (task, of_task) in &by_task {
+        let repeats = of_task.values().map(|runs| usable(runs)).max().unwrap_or(0);
         for cell in &cells {
-            let runs: Vec<Option<&Run>> = match of_task.get(cell) {
-                Some(runs) => runs.iter().copied().map(Some).collect(),
-                None => vec![None],
-            };
-            slots.extend((1..).zip(runs).map(|(number, run)| Slot {
+            let slot = |number, run| Slot {
                 task,
                 cell: *cell,
                 number,
                 run,
-            }));
+            };
+            match of_task.get(cell) {
+                Some(runs) => {
+                    let numbers = numbers(runs, repeats).into_iter().zip(runs);
+                    slots.extend(numbers.map(|(number, run)| slot(number, Some(*run))));
+                }
+                None => slots.push(slot(1, None)),
+            }
         }
     }
     let trial_names: Vec<_> = slots.iter().map(Slot::trial_name).collect();
@@ -191,7 +196,7 @@ pub fn plan_study(
         trials,
         report: Report {
             tasks: by_task.len(),
-            notes: notes(found, &runs, &tools),
+            notes: notes(found, &by_task, &runs, &tools),
             runs,
             unreadable: unreadable(&found.runs),
             tools,
@@ -221,11 +226,38 @@ fn refuse_almost_the_same(what: &'static str, names: &BTreeSet<&str>) -> Result<
     Ok(())
 }
 
+fn usable(runs: &[&Run]) -> usize {
+    runs.iter().filter(|run| run.trace.is_ok()).count()
+}
+
+/// Which repeat of its task each of these runs is, counted from 1. No agent has more usable runs of
+/// the task than `repeats`.
+///
+/// Usable runs come first. A failed one is a repeat of its own only if another agent has a usable
+/// run to set against it. Otherwise it was tried again, or has to be, and it stays with the first.
+fn numbers(runs: &[&Run], repeats: usize) -> Vec<usize> {
+    let (mut good, mut failed) = (0, usable(runs));
+    let numbers = runs.iter().map(|run| {
+        let next = if run.trace.is_ok() {
+            &mut good
+        } else {
+            &mut failed
+        };
+        *next += 1;
+        if *next > repeats {
+            1
+        } else {
+            *next
+        }
+    });
+    numbers.collect()
+}
+
 /// One planned run of an agent on a task.
 struct Slot<'a> {
     task: &'a str,
     cell: CellKey<'a>,
-    /// Which run of the task it is for this agent in this harness, counted from 1.
+    /// Which repeat of the task it belongs to, counted from 1.
     number: usize,
     run: Option<&'a Run>,
 }
@@ -452,7 +484,7 @@ fn warnings(found: &Found, cells: &BTreeSet<CellKey>, by_task: &ByTask) -> Vec<S
             by_task
                 .values()
                 .filter_map(|of_task| of_task.get(cell))
-                .map(Vec::len)
+                .map(|runs| usable(runs).max(1))
         };
         let (fewest, most) = (counts().min().unwrap_or(0), counts().max().unwrap_or(0));
         if fewest != most {
@@ -466,7 +498,7 @@ fn warnings(found: &Found, cells: &BTreeSet<CellKey>, by_task: &ByTask) -> Vec<S
     warnings
 }
 
-fn notes(found: &Found, runs: &[Cell], tools: &[ToolUse]) -> Vec<String> {
+fn notes(found: &Found, by_task: &ByTask, runs: &[Cell], tools: &[ToolUse]) -> Vec<String> {
     let mut notes = Vec::new();
     if found.agents_from_files {
         notes.push(
@@ -482,6 +514,7 @@ fn notes(found: &Found, runs: &[Cell], tools: &[ToolUse]) -> Vec<String> {
             found.linked.len()
         ));
     }
+    notes.extend(replaced(by_task));
     let from_user = tools.iter().filter_map(|tool| match &tool.known {
         Known::FromUser(rule) => Some(format!("{}: {} = {rule}", tool.harness, tool.tool)),
         _ => None,
@@ -521,6 +554,21 @@ fn notes(found: &Found, runs: &[Cell], tools: &[ToolUse]) -> Vec<String> {
         ));
     }
     notes
+}
+
+/// Counts the failed runs beside which the same agent has a usable run of the task.
+fn replaced(by_task: &ByTask) -> Option<String> {
+    let of_cells = by_task.values().flat_map(BTreeMap::values);
+    let replaced = of_cells.filter(|runs| usable(runs) > 0).flatten();
+    let replaced: Vec<&&Run> = replaced.filter(|run| run.trace.is_err()).collect();
+    let example = &replaced.first()?.file;
+    let failed = match replaced.len() {
+        1 => "1 failed run has".to_owned(),
+        count => format!("{count} failed runs have"),
+    };
+    Some(format!(
+        "{failed} a usable run of the same agent and task to count instead, for example {example}."
+    ))
 }
 
 /// Warns if much of what an agent did could not be told.
