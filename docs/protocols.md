@@ -43,7 +43,7 @@ A trial of a known agent without a label cannot be used. `plan()` warns about th
 
 A model may answer with silence, and it does so until calibration shows that its names can be trusted. This rule is the gate. It names a trial if the best score is high enough, is at least 0.10 above the second best, and the trial is not too far from the fit trials.
 
-Calibration tries fixed limits for the best score (0.50 to 0.90) and for the distance. It drops all limits that name more than `max_outsider_naming_rate` of the calibration outsiders. Among the rest it takes the limits that earn the most, where a wrong name costs twice what a right one earns. If several earn the same, it takes the ones with the fewest outsiders named, then the most right names, and then the strictest limits.
+Calibration tries nine limits for the best score, from 0.50 to 0.90 in steps of 0.05. For the distance it tries 4.5 standard deviations, and the distances within which 90%, 95%, 99% and all of the known calibration trials lie. It drops all limits that name more than `max_outsider_naming_rate` of the calibration outsiders. Among the rest it takes the limits that earn the most, where a wrong name costs twice what a right one earns. If several earn the same, it takes the ones with the fewest outsiders named, then the most right names, and then the strictest limits.
 
 `cell_purity` has nothing to choose. It names a trial if at least 5 fit trials had the same evidence and at least 75% of them were from one agent. The same check applies: if it names too many calibration outsiders, or if its names are not worth more than silence, it stays silent.
 

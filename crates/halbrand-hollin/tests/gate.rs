@@ -40,6 +40,42 @@ fn a_tie_takes_the_strictest_top_score() {
 }
 
 #[test]
+fn the_top_score_is_limited_in_steps_from_50_to_90_percent() {
+    let calibrate = |top: f64| {
+        let rest = (1.0 - top) / 2.0;
+        let trial = Scored {
+            scores: vec![top, rest, rest],
+            distance: 1.0,
+        };
+        let (limits, (status, _)) = ScoreLimits::calibrate(&[(trial, Some(0))], &[], RULES);
+        (status, limits.min_top_score)
+    };
+    for limit in [0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90] {
+        assert_eq!(calibrate(limit), (GateStatus::Open, limit));
+        assert_eq!(calibrate(limit + 0.049), (GateStatus::Open, limit));
+    }
+    assert_eq!(calibrate(1.0), (GateStatus::Open, 0.90));
+    assert_eq!(calibrate(0.499).0, GateStatus::NoThresholdBeatsSilence);
+}
+
+#[test]
+fn the_distance_is_limited_to_a_share_of_the_known_trials_or_to_4_5() {
+    // One trial at each distance from 0 to 100, named right up to one of them and wrong beyond.
+    let calibrate = |right_up_to: usize| {
+        let known = (0..=100).map(|distance| {
+            let truth = usize::from(distance > right_up_to);
+            (scored(1.0, distance as f64), Some(truth))
+        });
+        let known: Vec<_> = known.collect();
+        let (limits, _) = ScoreLimits::calibrate(&known, &[], RULES);
+        limits.max_ood_z_distance
+    };
+    for (right_up_to, limit) in [(4, 4.5), (90, 90.0), (95, 95.0), (99, 99.0), (100, 100.0)] {
+        assert!((calibrate(right_up_to) - limit).abs() < 1e-9);
+    }
+}
+
+#[test]
 fn a_missing_kind_of_evidence_keeps_the_gate_closed() {
     let known = [(scored(0.9, 1.0), Some(0))];
     let strict = GateRules {
@@ -56,6 +92,7 @@ fn a_missing_kind_of_evidence_keeps_the_gate_closed() {
     );
     assert_eq!(status(&known, &[], RULES), GateStatus::Open);
     let far = [scored(0.5, 9.0)];
+    assert_eq!(status(&[], &far, RULES), GateStatus::NoCalibrationTrials);
     assert_eq!(status(&known, &far, strict), GateStatus::Open);
     let same = [scored(0.95, 1.0)];
     assert_eq!(
@@ -107,6 +144,11 @@ fn a_name_needs_a_clear_lead() {
         distance: 4.6,
     };
     assert_eq!(limits.check(&far), LimitCheck::TooUnusual);
+    let alone = Scored {
+        scores: vec![1.0],
+        distance: 1.0,
+    };
+    assert_eq!(limits.check(&alone), LimitCheck::Passed { best: 0 });
 }
 
 #[test]

@@ -57,6 +57,8 @@ fn the_model_with_the_best_names_on_selection_trials_is_selected() {
         (8, 8, 0, 0)
     );
     assert_eq!(report.selection[&Majority].silent, 8);
+    let (_, tested) = run(&study, two_models(&study, Majority, WhiteTree)).unwrap();
+    assert_eq!(tested.selected_model, WhiteTree);
 }
 
 #[test]

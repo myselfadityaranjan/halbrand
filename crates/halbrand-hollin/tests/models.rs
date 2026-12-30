@@ -3,7 +3,7 @@
 mod common;
 
 use common::{easy_study, trial, trials, A, B};
-use halbrand_anor::{AssessmentState, FeatureView, TerminalStatus};
+use halbrand_anor::{AssessmentState, FeatureView, PhysicalUnit, TerminalStatus};
 use halbrand_hollin::{EstimatorName, FitTrials, GateRules, GateStatus, HollinError, Model, Trial};
 use halbrand_westfold::SplitRole::{Calibration, Fit, Test};
 use proptest::prelude::*;
@@ -298,6 +298,17 @@ fn a_feature_that_never_varies_is_harmless() {
 }
 
 #[test]
+fn a_feature_with_small_values_counts_as_much_as_any_other() {
+    let mut study = trials(5, Fit, "A", &[0.0002]);
+    study.extend(trials(5, Fit, "B", &[0.0]));
+    study.extend(trials(5, Calibration, "A", &[0.0002]));
+    let model = learn(EstimatorName::Logistic, &study);
+    let probe = trial("probe", Test, "A", &[0.0002]);
+    let found = model.score(vec![&probe.view]).unwrap().remove(0);
+    assert!(found.scores[0] > 0.8 && (found.distance - 1.0).abs() < 1e-9);
+}
+
+#[test]
 fn rounding_in_a_feature_does_not_make_a_trial_unusual() {
     // The second feature is 0.3 for A and 0.1 + 0.2 for B, which differ in the last digit only.
     let mut study = trials(5, Fit, "A", &[3.0, 0.3]);
@@ -353,10 +364,11 @@ fn a_trial_that_was_measured_in_another_way_is_refused_wherever_it_stands() {
     let model = learn(EstimatorName::WhiteTree, &easy_study());
     let good = trial("good", Test, "A", &A);
     type Change = fn(&mut FeatureView);
-    let changes: [(&str, Change); 3] = [
+    let changes: [(&str, Change); 4] = [
         ("view_name", |v| v.view_name = "other".into()),
         ("view_revision", |v| v.view_revision = "other".into()),
         ("cutoff_ms", |v| v.cutoff_ms += 1),
+        ("units", |v| v.units[1] = PhysicalUnit::Milliseconds),
     ];
     for (field, change) in changes {
         let mut other = trial("other", Test, "A", &A);
@@ -461,6 +473,12 @@ fn malformed_model_files_are_refused() {
             format!("{state}/feature"),
             json!("f9"),
             "no feature 'f9'",
+        ),
+        (
+            SingleFeature,
+            format!("{state}/linear/weights"),
+            json!([[1.0, 2.0]]),
+            "weights has 2 values",
         ),
         (WhiteTree, format!("{state}/tree/left/0"), json!(0), "tree"),
         (

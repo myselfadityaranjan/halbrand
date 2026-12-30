@@ -252,10 +252,25 @@ fn intervals_ignore_trials_that_nobody_can_judge() {
     ];
     rows[2].true_label = None;
     let card = count(&rows, &rows);
+    assert_eq!(card.known.per_candidate["A"].times_named, 2);
     assert_eq!(card.uncertainty.accuracy.unwrap().n_trials, 2);
     assert_eq!(card.uncertainty.selective_error.unwrap().n_trials, 2);
     // Two of the three outsider trials have a name, and both are of one agent.
     assert_eq!(card.uncertainty.outsider_naming, None);
+}
+
+#[test]
+fn trials_without_a_group_are_related_within_their_block() {
+    let rows = [
+        row("1", "A", Some("A")),
+        row("1", "B", None),
+        row("2", "A", None),
+    ];
+    let found = count(&rows, &[]).uncertainty;
+    assert_eq!(
+        (found.independent_groups, found.groups_with_answers),
+        (2, 1)
+    );
 }
 
 #[test]
@@ -358,6 +373,9 @@ proptest! {
         let o = &card.outsider;
         prop_assert_eq!(o.named_wrongly + o.abstain, o.eligible);
         prop_assert_eq!(o.eligible + o.insufficient + o.unsupported + o.degraded, o.assigned);
+        let share = |of: usize| (of > 0).then_some(o.named_wrongly as f64 / of as f64);
+        prop_assert_eq!(o.naming_rate_assigned, share(o.assigned));
+        prop_assert_eq!(o.naming_rate_eligible, share(o.eligible));
         prop_assert_eq!(o.by_agent.iter().map(|a| a.trials).sum::<usize>(), outsiders.len());
         prop_assert_eq!(o.by_agent.iter().map(|a| a.named).sum::<usize>(), o.named_wrongly);
     }
@@ -397,9 +415,13 @@ proptest! {
 fn rows_from_outside_need_only_the_essentials() {
     let row: ScoredTrial = serde_json::from_value(serde_json::json!({
         "trial_id": "t", "block_id": "b", "true_label": "A", "state": "issued", "pred_label": "A",
+        "raw_score": 0.5,
     }))
     .unwrap();
     assert_eq!(row.outcome(), Outcome::Correct);
     assert_eq!(row.state, AssessmentState::Issued);
-    assert_eq!(count(&[row], &[]).known.correct, 1);
+    let card = count(&[row], &[]);
+    assert_eq!(card.known.correct, 1);
+    // Without a best guess, the name itself is checked against its score.
+    assert_eq!(card.calibration.unwrap().all_scored.brier_loss, 0.25);
 }

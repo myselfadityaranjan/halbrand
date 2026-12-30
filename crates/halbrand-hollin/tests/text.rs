@@ -207,6 +207,17 @@ fn an_agent_that_is_never_named_is_mentioned() {
 }
 
 #[test]
+fn a_name_that_was_only_given_wrongly_was_still_given() {
+    let mut study = study();
+    let sealed = study.iter_mut().filter(|t| t.record.role == Test);
+    sealed.for_each(|t| t.view.values.reverse());
+    let report = run(&study, fit_request(&study, Logistic)).unwrap().1;
+    let text = report.to_string();
+    assert!(text.contains("Weakest agent: A, named right in 0 of 6 trials"));
+    assert!(!text.contains("It never gave"));
+}
+
+#[test]
 fn unfamiliar_conditions_take_one_line_for_each_field() {
     let line = |values: usize| {
         let mut study = study();
