@@ -6,7 +6,7 @@
 [![Rust Core](https://img.shields.io/badge/Core-Rust_PyO3_%2B_WASM-orange.svg)](#architecture)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](https://github.com/myselfadityaranjan/halbrand/blob/main/pyproject.toml)
 
-Halbrand reads the traces of AI agents and checks what they can and cannot show. On public traces of four coding models, the way two models act tells them apart up to 88% of the time in one harness, and about as well as a coin toss in another. [See the case](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/harness-check.md).
+Halbrand reads the traces of AI agents and checks what they can and cannot show. On public traces, the first 20 steps of GPT-5 and Qwen3-Coder tell them apart 98% of the time in one harness. In another harness, the same signs point to the wrong model two times out of three. [See the case](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/harness-check.md).
 
 It is also a research framework for recognising agents by their behaviour. Before you train a model, it finds missing comparisons, evidence that arrived too late, related tasks on both sides of a split, and unknown agents that any model would have to misname.
 
@@ -39,9 +39,10 @@ halbrand check study.hb
 ```text
 Could the harness explain the differences between these agents?
 
-YES. What sets these agents apart in one harness does not carry over to the other.
-  Agents                Harness          Tasks  Within  Across
-  gpt-5 vs qwen3-coder  mini, openhands    334     88%     45%
+YES. What sets these agents apart in one harness does not fully carry over to the other.
+  Agents                Harness          Tasks          5 steps  10 steps  20 steps  40 steps
+  gpt-5 vs qwen3-coder  mini, openhands    500  within      91%       96%       98%       99%
+                                                across      34%       20%       33%       86%
   -> Compare them within one harness at a time, and say which.
 ```
 
@@ -145,6 +146,7 @@ flowchart TD
 | `crates/halbrand-ithil` | Two-clock replay engine, revision isolation, duplicate quarantine, gap segmentation, bounded ingestion queue |
 | `crates/halbrand-gil` | Content-free behavioral feature extractors (`counts_v1`, `counts_bit_v1`, `order_v1`, `timing_v1`, `pointer_v1`, `scroll_v1`, `typing_v1`) |
 | `crates/halbrand-traces` | Reads the traces of each harness and sorts what the agent did into shared actions |
+| `crates/halbrand-check` | Compares agents across harnesses, and says how sure the answer is |
 | `crates/halbrand-westfold` | Deterministic lineage-disjoint splits and generalized `N × M` crossed-factor collection planner |
 | `crates/halbrand-estel` | Exact enumeration & branch-and-bound Minimum *p*-Union solver, CORELS ceiling, 1-to-1 threshold gap, grouped bootstrap & Brier calibration |
 | `crates/halbrand-py` | PyO3 native extension (`halbrand._core`) with GIL-free Rayon batch execution |
