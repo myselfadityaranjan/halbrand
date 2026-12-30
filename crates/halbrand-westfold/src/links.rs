@@ -2,9 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use halbrand_anor::text::{count, listed};
 use serde::{Deserialize, Serialize};
-
-use crate::text::{count, listed};
 
 /// How the runners link the agents of a study.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

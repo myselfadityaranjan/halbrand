@@ -32,7 +32,7 @@ mod classes {
 }
 
 /// How long Ctrl-C can take to be noticed.
-const PATIENCE: Duration = Duration::from_millis(50);
+const PATIENCE: Duration = Duration::from_millis(10);
 
 /// The text of an error, which can hold names from someone else's files.
 fn shown(error: &impl Display) -> String {

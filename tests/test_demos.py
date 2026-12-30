@@ -37,7 +37,7 @@ def test_a_preset_is_on_disk_what_its_function_returns(tmp_path: Path, preset, m
     assert written.study_toml_path.read_text() == study["study_toml"]
 
 
-def test_a_seed_is_used_or_refused(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_seed_is_used_or_refused(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     assert niniel.harness_study(seed=1) != niniel.harness_study(seed=2)
     assert niniel.nine_agent_benchmark(seed=1) != niniel.nine_agent_benchmark(seed=2)
     assert niniel.grey_havens_archive(seed=1) != niniel.grey_havens_archive(seed=2)
@@ -55,8 +55,9 @@ def test_a_seed_is_used_or_refused(tmp_path: Path, capsys: pytest.CaptureFixture
             niniel.harness_study(seed=seed)
     with pytest.raises(ValueError, match="no made-up study called 'other'"):
         hb.Study.synthetic(tmp_path / "refused.hb", preset="other")  # type: ignore[arg-type]
-    assert main(["demo", "--seed", "1", "--out", str(tmp_path / "refused.hb")]) == 2
-    assert "leave the seed out" in capsys.readouterr().err
+    command = ["demo", "--preset", "companion", "--seed", "1"]
+    assert main([*command, "--out", str(tmp_path / "refused.hb")]) == 2
+    assert "leave the seed out" in capfd.readouterr().err
     assert not (tmp_path / "refused.hb").exists()
 
 
@@ -87,11 +88,11 @@ def test_wrong_numbers_are_named() -> None:
 
 
 def test_the_harness_demo_has_both_answers(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     out = str(tmp_path / "demo.hb")
-    assert main(["demo", "--preset", "harness", "--seed", "3", "--out", out, "--json"]) == 0
-    report = json.loads(capsys.readouterr().out)
+    assert main(["demo", "--seed", "3", "--out", out, "--json"]) == 0
+    report = json.loads(capfd.readouterr().out)["check"]
     assert report["answer"] == "yes"
     assert report["scope"] == "development_tasks"
     verdicts = _verdicts(report)

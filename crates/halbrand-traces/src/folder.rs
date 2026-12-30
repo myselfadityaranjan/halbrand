@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use halbrand_anor::text::listed;
 use rayon::prelude::*;
 use serde_json::Value;
 use thiserror::Error;
@@ -16,6 +17,7 @@ use crate::jobs;
 use crate::json::parse_json;
 use crate::layout::{Layout, Name, Names, Pattern};
 use crate::read::{first_lines, read_event_files, read_file, said, Content, File};
+use crate::study::TaskKey;
 use crate::tools::{tools_used, ToolList, ToolMap, UnknownTools};
 use crate::trace::{Context, Origin, Outcome, Trace};
 
@@ -165,6 +167,13 @@ pub struct Run {
     pub content_sha256: Option<String>,
 }
 
+impl Run {
+    /// The name of the task, which starts with its group if it has one.
+    pub fn task_name(&self) -> String {
+        TaskKey::of(self).to_string()
+    }
+}
+
 /// Everything in a folder.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Found {
@@ -204,6 +213,15 @@ impl Found {
         ToolList {
             tools: tools_used(readable),
             unused_sections: self.unused_sections.clone(),
+        }
+    }
+
+    /// Like [`tools`](Self::tools), but fails if nothing says what one of them does.
+    pub fn known_tools(&self) -> Result<ToolList, ImportError> {
+        let tools = self.tools();
+        match UnknownTools::among(&tools) {
+            Some(unknown) => Err(ImportError::UnknownTools(unknown)),
+            None => Ok(tools),
         }
     }
 }
@@ -659,8 +677,9 @@ fn run(file: &str, names: &Names, trace: Trace, sha256: &str) -> Result<Run, Imp
     let required = required.map(|(name, value)| (name, in_path(name).or_else(|| in_file(value))));
     let [Some(harness), Some(agent), Some(task)] = required.clone().map(|(_, value)| value) else {
         let missing = required.iter().filter(|(_, value)| value.is_none());
+        let missing = missing.map(|(name, _)| format!("{{{}}}", name.text()));
         return Err(ImportError::MissingNames {
-            missing: listed(missing.map(|(name, _)| *name)),
+            missing: listed(&Vec::from_iter(missing)),
             file: file.to_owned(),
             hint,
         });
@@ -716,11 +735,6 @@ fn broken(file: &str, names: &Names, reason: String) -> Result<Run, ImportError>
         outcome: Outcome::default(),
         content_sha256: None,
     })
-}
-
-fn listed(names: impl Iterator<Item = Name>) -> String {
-    let names: Vec<String> = names.map(|name| format!("{{{}}}", name.text())).collect();
-    names.join(" and ")
 }
 
 fn none_readable(folder: String, runs: &[Run]) -> ImportError {

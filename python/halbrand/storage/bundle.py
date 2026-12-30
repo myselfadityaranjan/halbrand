@@ -60,6 +60,9 @@ class RunBundle:
         self.root = Path(path)
         self._core = _core.Bundle(self.root)
 
+    def __repr__(self) -> str:
+        return f"RunBundle({str(self.root)!r})"
+
     @property
     def manifest_path(self) -> Path:
         return self.root / "manifest.json"

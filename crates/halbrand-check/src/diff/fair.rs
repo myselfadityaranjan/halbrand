@@ -2,9 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use halbrand_anor::text::count;
 use serde::Serialize;
 
-use super::page::{count, listed, name};
+use super::page::{listed, name};
 use super::tasks::{by_content, Both, Tasks};
 use super::{HarnessRuns, Version};
 use crate::check::MIN_TASKS;

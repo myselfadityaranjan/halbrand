@@ -86,6 +86,16 @@ pub struct TestUse {
     pub added: Vec<String>,
 }
 
+/// The records of a new study.
+#[derive(Debug, Clone, Default)]
+pub struct Records {
+    pub assignments: Vec<AssignmentRecord>,
+    pub observations: Vec<ObservationRecord>,
+    pub context: Vec<ContextRecord>,
+    pub labels: Vec<LabelRecord>,
+    pub outcomes: Vec<OutcomeRecord>,
+}
+
 /// Every table of a study.
 #[derive(Debug, Clone)]
 pub struct Tables {
@@ -199,36 +209,7 @@ impl Bundle {
         let study = study::parse_supported(study_toml)?;
         let bundle = Self::at(root);
         Self::check_is_free(bundle.root())?;
-        let versions = [
-            ("halbrand_core", env!("CARGO_PKG_VERSION")),
-            ("gil", GIL_EXTRACTOR_REVISION),
-        ];
-        let manifest = RunManifest {
-            schema_version: BUNDLE_FORMAT,
-            study_revision: new.revision.to_owned(),
-            study_sha256: study::checksum(study_toml),
-            input_snapshot_sha256: String::new(),
-            extractor_versions: versions
-                .map(|(name, version)| (name.to_owned(), version.to_owned()))
-                .into(),
-            seed: study.seed,
-            scope: new.scope.to_owned(),
-            owner: new.owner.to_owned(),
-            created_at: Some(now()),
-            retention_days: study.privacy.retention_days,
-            allowed_outputs: ["plan", "audit", "model", "report"]
-                .map(str::to_owned)
-                .into(),
-            view_descriptors: BTreeMap::new(),
-            artifact_checksums: BTreeMap::new(),
-            written_by: BTreeMap::new(),
-            splits_made_with: None,
-            test_set_openings: Vec::new(),
-            checked_before_split: false,
-            imported_with: None,
-            changes: 0,
-            other: BTreeMap::new(),
-        };
+        let manifest = first_manifest(&study, study_toml, new);
         bundle.files.create(manifest, study_toml, |change| {
             write_ledger(change, &WithdrawalLedger::new())
         })?;
@@ -539,6 +520,40 @@ impl Bundle {
     }
 }
 
+/// The manifest of a study without records.
+pub(crate) fn first_manifest(study: &StudyConfig, study_toml: &str, new: NewStudy) -> RunManifest {
+    let versions = [
+        ("halbrand_core", env!("CARGO_PKG_VERSION")),
+        ("gil", GIL_EXTRACTOR_REVISION),
+    ];
+    RunManifest {
+        schema_version: BUNDLE_FORMAT,
+        study_revision: new.revision.to_owned(),
+        study_sha256: study::checksum(study_toml),
+        input_snapshot_sha256: String::new(),
+        extractor_versions: versions
+            .map(|(name, version)| (name.to_owned(), version.to_owned()))
+            .into(),
+        seed: study.seed,
+        scope: new.scope.to_owned(),
+        owner: new.owner.to_owned(),
+        created_at: Some(now()),
+        retention_days: study.privacy.retention_days,
+        allowed_outputs: ["plan", "audit", "model", "report"]
+            .map(str::to_owned)
+            .into(),
+        view_descriptors: BTreeMap::new(),
+        artifact_checksums: BTreeMap::new(),
+        written_by: BTreeMap::new(),
+        splits_made_with: None,
+        test_set_openings: Vec::new(),
+        checked_before_split: false,
+        imported_with: None,
+        changes: 0,
+        other: BTreeMap::new(),
+    }
+}
+
 /// The current `study.toml` with its checksum, whether or not a plan accepted it.
 pub(crate) fn newest_study(snapshot: &Snapshot) -> Result<(StudyConfig, String)> {
     let text = snapshot.study_toml()?;
@@ -830,27 +845,57 @@ fn edit_rows<R: Record>(
 
 /// Reads all tables, and checks that their rows fit together.
 pub(crate) fn read_tables(snapshot: &Snapshot) -> Result<Tables> {
-    let assignments = read_table::<AssignmentRecord>(snapshot)?;
-    let observations = read_table::<ObservationRecord>(snapshot)?;
-    let context = read_table::<ContextRecord>(snapshot)?;
-    let labels = read_table::<LabelRecord>(snapshot)?;
-    let splits = read_table::<TrialSplitRow>(snapshot)?;
-    let outcomes = read_table::<OutcomeRecord>(snapshot)?;
+    let packed = Packed {
+        assignments: read_table::<AssignmentRecord>(snapshot)?,
+        observations: read_table::<ObservationRecord>(snapshot)?,
+        context: read_table::<ContextRecord>(snapshot)?,
+        labels: read_table::<LabelRecord>(snapshot)?,
+        splits: read_table::<TrialSplitRow>(snapshot)?,
+        outcomes: read_table::<OutcomeRecord>(snapshot)?,
+    };
+    packed.checked()
+}
 
-    let assigned = trials_in(&assignments);
-    only_assigned::<ObservationRecord>(&observations, &assigned)?;
-    one_row_per_trial::<ContextRecord>(&context, &assigned)?;
-    one_target_per_trial(&labels, &assigned)?;
-    one_row_per_trial::<TrialSplitRow>(&splits, &assigned)?;
-    one_row_per_trial::<OutcomeRecord>(&outcomes, &assigned)?;
-    Ok(Tables {
-        assignments: checked_records_of(&assignments)?,
-        observations: Observations::new(observations),
-        context: checked_records_of(&context)?,
-        labels: checked_records_of(&labels)?,
-        splits: checked_records_of(&splits)?,
-        outcomes: checked_records_of(&outcomes)?,
-    })
+/// The tables as they are stored, before anyone looked at their rows.
+pub(crate) struct Packed {
+    assignments: Table,
+    observations: Table,
+    context: Table,
+    labels: Table,
+    splits: Table,
+    outcomes: Table,
+}
+
+impl Packed {
+    /// The tables that a new study with these records would store.
+    pub fn new(records: &Records) -> Result<Self> {
+        Ok(Self {
+            assignments: to_table(&records.assignments)?,
+            observations: to_table(&records.observations)?,
+            context: to_table(&records.context)?,
+            labels: to_table(&records.labels)?,
+            splits: to_table::<TrialSplitRow>(&[])?,
+            outcomes: to_table(&records.outcomes)?,
+        })
+    }
+
+    /// Checks that the rows of the tables fit together.
+    pub fn checked(self) -> Result<Tables> {
+        let assigned = trials_in(&self.assignments);
+        only_assigned::<ObservationRecord>(&self.observations, &assigned)?;
+        one_row_per_trial::<ContextRecord>(&self.context, &assigned)?;
+        one_target_per_trial(&self.labels, &assigned)?;
+        one_row_per_trial::<TrialSplitRow>(&self.splits, &assigned)?;
+        one_row_per_trial::<OutcomeRecord>(&self.outcomes, &assigned)?;
+        Ok(Tables {
+            assignments: checked_records_of(&self.assignments)?,
+            observations: Observations::new(self.observations),
+            context: checked_records_of(&self.context)?,
+            labels: checked_records_of(&self.labels)?,
+            splits: checked_records_of(&self.splits)?,
+            outcomes: checked_records_of(&self.outcomes)?,
+        })
+    }
 }
 
 /// Checks the same as [`read_tables`], but reads only the columns that this takes. Returns what

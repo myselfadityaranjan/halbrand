@@ -3,6 +3,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
+use halbrand_anor::text::{count, listed, percent, with_examples};
 use halbrand_anor::LabelSource;
 use serde::{Deserialize, Serialize};
 
@@ -15,7 +16,6 @@ use crate::shortcut::{setup_shortcut, SetupShortcut};
 use crate::splits::SplitRole;
 use crate::study_splits::StudySplits;
 use crate::tables::{Label, Retention, StudyTables, Trial};
-use crate::text::{count, listed, percent, some_of};
 
 /// How many independent tasks it takes to train, calibrate and test a model.
 const ENOUGH_GROUPS: usize = 3;
@@ -604,7 +604,7 @@ fn records_missing(placed: &[Placed]) -> Vec<Warning> {
         .collect();
     let warning = |ids: Vec<&str>, what: &str| {
         (!ids.is_empty()).then(|| {
-            let runs = some_of(ids, "known trial");
+            let runs = with_examples(&ids, "known trial");
             let text = format!("{runs} without {what}: this plan cannot count them");
             warn(WarningCode::RecordMissing, text)
         })
@@ -754,7 +754,13 @@ fn outsider_warnings(outsiders: &[&Trial], splits: &StudySplits, expected: bool)
         } else {
             let left_out = left_out(&ran, splits).into_iter();
             let reasons: Vec<String> = left_out
-                .map(|(why, ids)| format!("{}, because {}", some_of(ids, "trial"), why.because()))
+                .map(|(why, ids)| {
+                    format!(
+                        "{}, because {}",
+                        with_examples(&ids, "trial"),
+                        why.because()
+                    )
+                })
                 .collect();
             format!(
                 "no outsider trial can be used for {tasks}, so {effect}. Left out: {}",

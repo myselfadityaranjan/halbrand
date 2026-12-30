@@ -1,6 +1,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use halbrand_anor::text::count;
 use halbrand_anor::{printable, AnorError, BUNDLE_FORMAT};
 use thiserror::Error;
 
@@ -127,8 +128,9 @@ pub enum BundleError {
     Records { file: &'static str, problem: String },
 
     #[error(
-        "{file} has rows of {}{}; write the assignments of all trials, or leave these rows out",
-        counted(*.trials),
+        "{file} has rows of {} not in assignments.parquet{}; write the assignments of all trials, \
+         or leave these rows out",
+        count(*.trials, "trial"),
         .example.as_ref().map(|id| format!(", such as '{id}'")).unwrap_or_default()
     )]
     UnknownTrials {
@@ -145,11 +147,6 @@ pub enum BundleError {
 
     #[error("{}: {error}", .path.display())]
     Io { path: PathBuf, error: io::Error },
-}
-
-fn counted(trials: usize) -> String {
-    let noun = if trials == 1 { "trial" } else { "trials" };
-    format!("{trials} {noun} not in assignments.parquet")
 }
 
 impl BundleError {

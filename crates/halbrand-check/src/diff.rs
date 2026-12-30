@@ -46,7 +46,7 @@ pub use report::{Answer, Comparison, Report};
 pub use results::{ChangedTask, Outcome, Range, Results, Unknown, Verdict};
 
 use crate::check::{Effort, Study};
-use crate::runs::{printable, CheckError, Measure, Run, Shape};
+use crate::runs::{shown, CheckError, Measure, Run, Shape};
 use crate::watch::{unwatched, Watch, Work};
 use tasks::Tasks;
 
@@ -170,7 +170,7 @@ impl Version {
 /// The name of the agent whose runs these are.
 fn agent(which: &'static str, runs: &[Run]) -> Result<String, CheckError> {
     let agents: BTreeSet<&str> = runs.iter().map(|r| r.agent.as_str()).collect();
-    let names: Vec<String> = agents.iter().map(|agent| printable(agent)).collect();
+    let names: Vec<String> = agents.iter().map(|agent| shown(agent)).collect();
     let detail = match Vec::from_iter(agents)[..] {
         [one] => return Ok(one.into()),
         [] => "has no runs".into(),
@@ -234,7 +234,7 @@ pub fn compare_watched(
             if let Some(detail) = shape.problem(run).or_else(|| problem(run, scores)) {
                 let task = match run.task.as_str() {
                     "" => String::new(),
-                    task => format!(" (task {})", printable(task)),
+                    task => format!(" (task {})", shown(task)),
                 };
                 let run = format!("{} of {all} in the {which} version{task}", index + 1);
                 return Err(CheckError::Malformed { run, detail });

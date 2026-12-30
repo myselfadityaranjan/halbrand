@@ -2,13 +2,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use halbrand_anor::text::with_examples;
 use halbrand_anor::{read_stored_json, sha256_hex, shortened, LONGEST_TEXT};
 use halbrand_bundle::Contents;
 use halbrand_hollin::{
     Design, EstimatorName, EvaluationReport, FitReport, LeftOutTrial, SealedTest, StoredModel,
     TestRequest, TestSet, WithdrawnTrial,
 };
-use halbrand_westfold::{check_splits, some_of, SplitRole, AGENT_RESERVED, AGENT_UNKNOWN};
+use halbrand_westfold::{check_splits, SplitRole, AGENT_RESERVED, AGENT_UNKNOWN};
 use serde::de::DeserializeOwned;
 
 use crate::error::{Error, Result};
@@ -149,7 +150,7 @@ fn find(planned: Vec<LeftOutTrial>, wanted: Vec<String>) -> Result<Vec<LeftOutTr
         .iter()
         .map(|trial| shortened(trial, LONGEST_TEXT))
         .collect();
-    let gone = some_of(gone.iter().map(String::as_str), "trial");
+    let gone = with_examples(&gone, "trial");
     Err(Error::TestTrialsGone(gone))
 }
 

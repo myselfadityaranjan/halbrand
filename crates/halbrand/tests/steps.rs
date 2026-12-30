@@ -18,7 +18,7 @@ use halbrand::records::{
 };
 use halbrand::{
     compare, AuditOptions, AuditReport, CheckScope, Error, EstimatorName, FitOptions, NewStudy,
-    Study, TestOptions, Verdict,
+    Selection, Study, TestOptions, Verdict,
 };
 use halbrand_anor::sha256_hex;
 use halbrand_bundle::BundleError;
@@ -510,13 +510,15 @@ fn a_check_says_how_far_it_is_and_can_be_stopped_there() {
             signal.stop();
         }
     };
-    let error = stopped.check_with_progress(&halfway).unwrap_err();
+    let error = stopped
+        .check_some(&Selection::default(), &halfway)
+        .unwrap_err();
     assert!(matches!(error, Error::Stopped), "{error}");
     assert_eq!(files(&root), before);
 
     let last = AtomicU8::new(0);
     let heard = |percent| assert!(last.swap(percent, Ordering::Relaxed) < percent);
-    let report = study.check_with_progress(&heard).unwrap();
+    let report = study.check_some(&Selection::default(), &heard).unwrap();
     assert_eq!(last.into_inner(), 100);
     assert_stored(&study, "check.json", &report);
 }
@@ -733,7 +735,11 @@ fn a_name_cannot_change_what_a_screen_shows() {
     bundle.write_context(&contexts.collect::<Vec<_>>()).unwrap();
 
     let check = study.check().unwrap().to_string();
-    for name in [r"A\u{202e} vs B", r"X\u{202e}, Y", r"version of X\u{202e}"] {
+    for name in [
+        r"A\u{202e} vs B",
+        r"X\u{202e}, Y",
+        r"recorded for X\u{202e}",
+    ] {
         assert!(check.contains(name), "{name}: {check}");
     }
     let screens = [

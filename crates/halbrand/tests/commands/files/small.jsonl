@@ -1,0 +1,216 @@
+{"harness": "editor", "agent": "alpha", "task": "fix-01", "action": "search"}
+{"harness": "editor", "agent": "alpha", "task": "fix-01", "action": "read"}
+{"harness": "editor", "agent": "alpha", "task": "fix-01", "action": "edit"}
+{"harness": "editor", "agent": "alpha", "task": "fix-01", "action": "test"}
+{"harness": "editor", "agent": "alpha", "task": "fix-01", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.4}
+{"harness": "editor", "agent": "beta", "task": "fix-01", "action": "read"}
+{"harness": "editor", "agent": "beta", "task": "fix-01", "action": "edit"}
+{"harness": "editor", "agent": "beta", "task": "fix-01", "action": "run"}
+{"harness": "editor", "agent": "beta", "task": "fix-01", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.3}
+{"harness": "terminal", "agent": "alpha", "task": "fix-01", "action": "read"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-01", "action": "edit"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-01", "action": "test"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-01", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.3}
+{"harness": "terminal", "agent": "beta", "task": "fix-01", "action": "read"}
+{"harness": "terminal", "agent": "beta", "task": "fix-01", "action": "edit"}
+{"harness": "terminal", "agent": "beta", "task": "fix-01", "action": "test"}
+{"harness": "terminal", "agent": "beta", "task": "fix-01", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.3}
+{"harness": "editor", "agent": "alpha", "task": "fix-02", "action": "search"}
+{"harness": "editor", "agent": "alpha", "task": "fix-02", "action": "read"}
+{"harness": "editor", "agent": "alpha", "task": "fix-02", "action": "edit"}
+{"harness": "editor", "agent": "alpha", "task": "fix-02", "action": "test"}
+{"harness": "editor", "agent": "alpha", "task": "fix-02", "harness_version": "1.4", "status": "completed", "solved": false, "cost_usd": 0.4}
+{"harness": "editor", "agent": "beta", "task": "fix-02", "action": "read"}
+{"harness": "editor", "agent": "beta", "task": "fix-02", "action": "edit"}
+{"harness": "editor", "agent": "beta", "task": "fix-02", "action": "run"}
+{"harness": "editor", "agent": "beta", "task": "fix-02", "harness_version": "1.4", "status": "completed", "solved": false, "cost_usd": 0.3}
+{"harness": "terminal", "agent": "alpha", "task": "fix-02", "action": "read"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-02", "action": "edit"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-02", "action": "test"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-02", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.3}
+{"harness": "terminal", "agent": "beta", "task": "fix-02", "action": "read"}
+{"harness": "terminal", "agent": "beta", "task": "fix-02", "action": "edit"}
+{"harness": "terminal", "agent": "beta", "task": "fix-02", "action": "test"}
+{"harness": "terminal", "agent": "beta", "task": "fix-02", "harness_version": "1.4", "status": "completed", "solved": false, "cost_usd": 0.3}
+{"harness": "editor", "agent": "alpha", "task": "fix-03", "action": "search"}
+{"harness": "editor", "agent": "alpha", "task": "fix-03", "action": "read"}
+{"harness": "editor", "agent": "alpha", "task": "fix-03", "action": "edit"}
+{"harness": "editor", "agent": "alpha", "task": "fix-03", "action": "test"}
+{"harness": "editor", "agent": "alpha", "task": "fix-03", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.4}
+{"harness": "editor", "agent": "beta", "task": "fix-03", "action": "read"}
+{"harness": "editor", "agent": "beta", "task": "fix-03", "action": "edit"}
+{"harness": "editor", "agent": "beta", "task": "fix-03", "action": "run"}
+{"harness": "editor", "agent": "beta", "task": "fix-03", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.3}
+{"harness": "terminal", "agent": "alpha", "task": "fix-03", "action": "read"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-03", "action": "edit"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-03", "action": "test"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-03", "harness_version": "1.4", "status": "completed", "solved": false, "cost_usd": 0.3}
+{"harness": "terminal", "agent": "beta", "task": "fix-03", "action": "read"}
+{"harness": "terminal", "agent": "beta", "task": "fix-03", "action": "edit"}
+{"harness": "terminal", "agent": "beta", "task": "fix-03", "action": "test"}
+{"harness": "terminal", "agent": "beta", "task": "fix-03", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.3}
+{"harness": "editor", "agent": "alpha", "task": "fix-04", "action": "search"}
+{"harness": "editor", "agent": "alpha", "task": "fix-04", "action": "read"}
+{"harness": "editor", "agent": "alpha", "task": "fix-04", "action": "read"}
+{"harness": "editor", "agent": "alpha", "task": "fix-04", "action": "edit"}
+{"harness": "editor", "agent": "alpha", "task": "fix-04", "action": "test"}
+{"harness": "editor", "agent": "alpha", "task": "fix-04", "harness_version": "1.4", "status": "completed", "solved": false, "cost_usd": 0.5}
+{"harness": "editor", "agent": "beta", "task": "fix-04", "action": "read"}
+{"harness": "editor", "agent": "beta", "task": "fix-04", "action": "read"}
+{"harness": "editor", "agent": "beta", "task": "fix-04", "action": "edit"}
+{"harness": "editor", "agent": "beta", "task": "fix-04", "action": "run"}
+{"harness": "editor", "agent": "beta", "task": "fix-04", "harness_version": "1.4", "status": "completed", "solved": false, "cost_usd": 0.4}
+{"harness": "terminal", "agent": "alpha", "task": "fix-04", "action": "read"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-04", "action": "read"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-04", "action": "edit"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-04", "action": "test"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-04", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.4}
+{"harness": "terminal", "agent": "beta", "task": "fix-04", "action": "read"}
+{"harness": "terminal", "agent": "beta", "task": "fix-04", "action": "read"}
+{"harness": "terminal", "agent": "beta", "task": "fix-04", "action": "edit"}
+{"harness": "terminal", "agent": "beta", "task": "fix-04", "action": "test"}
+{"harness": "terminal", "agent": "beta", "task": "fix-04", "harness_version": "1.4", "status": "completed", "solved": false, "cost_usd": 0.4}
+{"harness": "editor", "agent": "alpha", "task": "fix-05", "action": "search"}
+{"harness": "editor", "agent": "alpha", "task": "fix-05", "action": "read"}
+{"harness": "editor", "agent": "alpha", "task": "fix-05", "action": "edit"}
+{"harness": "editor", "agent": "alpha", "task": "fix-05", "action": "test"}
+{"harness": "editor", "agent": "alpha", "task": "fix-05", "harness_version": "1.4", "status": "completed", "solved": false, "cost_usd": 0.4}
+{"harness": "editor", "agent": "beta", "task": "fix-05", "action": "read"}
+{"harness": "editor", "agent": "beta", "task": "fix-05", "action": "edit"}
+{"harness": "editor", "agent": "beta", "task": "fix-05", "action": "run"}
+{"harness": "editor", "agent": "beta", "task": "fix-05", "harness_version": "1.4", "status": "completed", "solved": false, "cost_usd": 0.3}
+{"harness": "terminal", "agent": "alpha", "task": "fix-05", "action": "read"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-05", "action": "edit"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-05", "action": "test"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-05", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.3}
+{"harness": "terminal", "agent": "beta", "task": "fix-05", "action": "read"}
+{"harness": "terminal", "agent": "beta", "task": "fix-05", "action": "edit"}
+{"harness": "terminal", "agent": "beta", "task": "fix-05", "action": "test"}
+{"harness": "terminal", "agent": "beta", "task": "fix-05", "harness_version": "1.4", "status": "completed", "solved": false, "cost_usd": 0.3}
+{"harness": "editor", "agent": "alpha", "task": "fix-06", "action": "search"}
+{"harness": "editor", "agent": "alpha", "task": "fix-06", "action": "read"}
+{"harness": "editor", "agent": "alpha", "task": "fix-06", "action": "edit"}
+{"harness": "editor", "agent": "alpha", "task": "fix-06", "action": "test"}
+{"harness": "editor", "agent": "alpha", "task": "fix-06", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.4}
+{"harness": "editor", "agent": "beta", "task": "fix-06", "action": "read"}
+{"harness": "editor", "agent": "beta", "task": "fix-06", "action": "edit"}
+{"harness": "editor", "agent": "beta", "task": "fix-06", "action": "run"}
+{"harness": "editor", "agent": "beta", "task": "fix-06", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.3}
+{"harness": "terminal", "agent": "alpha", "task": "fix-06", "action": "read"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-06", "action": "edit"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-06", "action": "test"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-06", "harness_version": "1.4", "status": "completed", "solved": false, "cost_usd": 0.3}
+{"harness": "terminal", "agent": "beta", "task": "fix-06", "action": "read"}
+{"harness": "terminal", "agent": "beta", "task": "fix-06", "action": "edit"}
+{"harness": "terminal", "agent": "beta", "task": "fix-06", "action": "test"}
+{"harness": "terminal", "agent": "beta", "task": "fix-06", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.3}
+{"harness": "editor", "agent": "alpha", "task": "fix-07", "action": "search"}
+{"harness": "editor", "agent": "alpha", "task": "fix-07", "action": "read"}
+{"harness": "editor", "agent": "alpha", "task": "fix-07", "action": "edit"}
+{"harness": "editor", "agent": "alpha", "task": "fix-07", "action": "test"}
+{"harness": "editor", "agent": "alpha", "task": "fix-07", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.4}
+{"harness": "editor", "agent": "beta", "task": "fix-07", "action": "read"}
+{"harness": "editor", "agent": "beta", "task": "fix-07", "action": "edit"}
+{"harness": "editor", "agent": "beta", "task": "fix-07", "action": "run"}
+{"harness": "editor", "agent": "beta", "task": "fix-07", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.3}
+{"harness": "terminal", "agent": "alpha", "task": "fix-07", "action": "read"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-07", "action": "edit"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-07", "action": "test"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-07", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.3}
+{"harness": "terminal", "agent": "beta", "task": "fix-07", "action": "read"}
+{"harness": "terminal", "agent": "beta", "task": "fix-07", "action": "edit"}
+{"harness": "terminal", "agent": "beta", "task": "fix-07", "action": "test"}
+{"harness": "terminal", "agent": "beta", "task": "fix-07", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.3}
+{"harness": "editor", "agent": "alpha", "task": "fix-08", "action": "search"}
+{"harness": "editor", "agent": "alpha", "task": "fix-08", "action": "read"}
+{"harness": "editor", "agent": "alpha", "task": "fix-08", "action": "read"}
+{"harness": "editor", "agent": "alpha", "task": "fix-08", "action": "edit"}
+{"harness": "editor", "agent": "alpha", "task": "fix-08", "action": "test"}
+{"harness": "editor", "agent": "alpha", "task": "fix-08", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.5}
+{"harness": "editor", "agent": "beta", "task": "fix-08", "action": "read"}
+{"harness": "editor", "agent": "beta", "task": "fix-08", "action": "read"}
+{"harness": "editor", "agent": "beta", "task": "fix-08", "action": "edit"}
+{"harness": "editor", "agent": "beta", "task": "fix-08", "action": "run"}
+{"harness": "editor", "agent": "beta", "task": "fix-08", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.4}
+{"harness": "terminal", "agent": "alpha", "task": "fix-08", "action": "read"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-08", "action": "read"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-08", "action": "edit"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-08", "action": "test"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-08", "harness_version": "1.4", "status": "completed", "solved": false, "cost_usd": 0.4}
+{"harness": "terminal", "agent": "beta", "task": "fix-08", "action": "read"}
+{"harness": "terminal", "agent": "beta", "task": "fix-08", "action": "read"}
+{"harness": "terminal", "agent": "beta", "task": "fix-08", "action": "edit"}
+{"harness": "terminal", "agent": "beta", "task": "fix-08", "action": "test"}
+{"harness": "terminal", "agent": "beta", "task": "fix-08", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.4}
+{"harness": "editor", "agent": "alpha", "task": "fix-09", "action": "search"}
+{"harness": "editor", "agent": "alpha", "task": "fix-09", "action": "read"}
+{"harness": "editor", "agent": "alpha", "task": "fix-09", "action": "edit"}
+{"harness": "editor", "agent": "alpha", "task": "fix-09", "action": "test"}
+{"harness": "editor", "agent": "alpha", "task": "fix-09", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.4}
+{"harness": "editor", "agent": "beta", "task": "fix-09", "action": "read"}
+{"harness": "editor", "agent": "beta", "task": "fix-09", "action": "edit"}
+{"harness": "editor", "agent": "beta", "task": "fix-09", "action": "run"}
+{"harness": "editor", "agent": "beta", "task": "fix-09", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.3}
+{"harness": "terminal", "agent": "alpha", "task": "fix-09", "action": "read"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-09", "action": "edit"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-09", "action": "test"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-09", "harness_version": "1.4", "status": "completed", "solved": false, "cost_usd": 0.3}
+{"harness": "terminal", "agent": "beta", "task": "fix-09", "action": "read"}
+{"harness": "terminal", "agent": "beta", "task": "fix-09", "action": "edit"}
+{"harness": "terminal", "agent": "beta", "task": "fix-09", "action": "test"}
+{"harness": "terminal", "agent": "beta", "task": "fix-09", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.3}
+{"harness": "editor", "agent": "alpha", "task": "fix-10", "action": "search"}
+{"harness": "editor", "agent": "alpha", "task": "fix-10", "action": "read"}
+{"harness": "editor", "agent": "alpha", "task": "fix-10", "action": "edit"}
+{"harness": "editor", "agent": "alpha", "task": "fix-10", "action": "test"}
+{"harness": "editor", "agent": "alpha", "task": "fix-10", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.4}
+{"harness": "editor", "agent": "beta", "task": "fix-10", "action": "read"}
+{"harness": "editor", "agent": "beta", "task": "fix-10", "action": "edit"}
+{"harness": "editor", "agent": "beta", "task": "fix-10", "action": "run"}
+{"harness": "editor", "agent": "beta", "task": "fix-10", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.3}
+{"harness": "terminal", "agent": "alpha", "task": "fix-10", "action": "read"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-10", "action": "edit"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-10", "action": "test"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-10", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.3}
+{"harness": "terminal", "agent": "beta", "task": "fix-10", "action": "read"}
+{"harness": "terminal", "agent": "beta", "task": "fix-10", "action": "edit"}
+{"harness": "terminal", "agent": "beta", "task": "fix-10", "action": "test"}
+{"harness": "terminal", "agent": "beta", "task": "fix-10", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.3}
+{"harness": "editor", "agent": "alpha", "task": "fix-11", "action": "search"}
+{"harness": "editor", "agent": "alpha", "task": "fix-11", "action": "read"}
+{"harness": "editor", "agent": "alpha", "task": "fix-11", "action": "edit"}
+{"harness": "editor", "agent": "alpha", "task": "fix-11", "action": "test"}
+{"harness": "editor", "agent": "alpha", "task": "fix-11", "harness_version": "1.4", "status": "completed", "solved": false, "cost_usd": 0.4}
+{"harness": "editor", "agent": "beta", "task": "fix-11", "action": "read"}
+{"harness": "editor", "agent": "beta", "task": "fix-11", "action": "edit"}
+{"harness": "editor", "agent": "beta", "task": "fix-11", "action": "run"}
+{"harness": "editor", "agent": "beta", "task": "fix-11", "harness_version": "1.4", "status": "completed", "solved": false, "cost_usd": 0.3}
+{"harness": "terminal", "agent": "alpha", "task": "fix-11", "action": "read"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-11", "action": "edit"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-11", "action": "test"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-11", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.3}
+{"harness": "terminal", "agent": "beta", "task": "fix-11", "action": "read"}
+{"harness": "terminal", "agent": "beta", "task": "fix-11", "action": "edit"}
+{"harness": "terminal", "agent": "beta", "task": "fix-11", "action": "test"}
+{"harness": "terminal", "agent": "beta", "task": "fix-11", "harness_version": "1.4", "status": "completed", "solved": false, "cost_usd": 0.3}
+{"harness": "editor", "agent": "alpha", "task": "fix-12", "action": "search"}
+{"harness": "editor", "agent": "alpha", "task": "fix-12", "action": "read"}
+{"harness": "editor", "agent": "alpha", "task": "fix-12", "action": "read"}
+{"harness": "editor", "agent": "alpha", "task": "fix-12", "action": "edit"}
+{"harness": "editor", "agent": "alpha", "task": "fix-12", "action": "test"}
+{"harness": "editor", "agent": "alpha", "task": "fix-12", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.5}
+{"harness": "editor", "agent": "beta", "task": "fix-12", "action": "read"}
+{"harness": "editor", "agent": "beta", "task": "fix-12", "action": "read"}
+{"harness": "editor", "agent": "beta", "task": "fix-12", "action": "edit"}
+{"harness": "editor", "agent": "beta", "task": "fix-12", "action": "run"}
+{"harness": "editor", "agent": "beta", "task": "fix-12", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.4}
+{"harness": "terminal", "agent": "alpha", "task": "fix-12", "action": "read"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-12", "action": "read"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-12", "action": "edit"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-12", "action": "test"}
+{"harness": "terminal", "agent": "alpha", "task": "fix-12", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.4}
+{"harness": "terminal", "agent": "beta", "task": "fix-12", "action": "read"}
+{"harness": "terminal", "agent": "beta", "task": "fix-12", "action": "read"}
+{"harness": "terminal", "agent": "beta", "task": "fix-12", "action": "edit"}
+{"harness": "terminal", "agent": "beta", "task": "fix-12", "action": "test"}
+{"harness": "terminal", "agent": "beta", "task": "fix-12", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.4}

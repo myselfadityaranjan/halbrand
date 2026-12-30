@@ -13,7 +13,6 @@ mod shortcut;
 mod splits;
 mod study_splits;
 mod tables;
-mod text;
 
 pub use error::{WestfoldError, WestfoldResult};
 pub use factors::{check_factor, FactorStatus, FactorUse};
@@ -34,4 +33,3 @@ pub use study_splits::StudySplits;
 pub use tables::{
     Context, ContextFields, Label, MadeWith, PlannedTrial, Retention, Settings, StudyTables, Trial,
 };
-pub use text::some_of;

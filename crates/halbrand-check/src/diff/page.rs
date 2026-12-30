@@ -2,8 +2,9 @@
 
 use std::fmt;
 
-use crate::report::{entry, paragraph};
-use crate::runs::printable;
+use halbrand_anor::text::{list_some, wrap, wrap_after, Table};
+
+use crate::runs::shown;
 
 /// Longer lists of names are cut, so that a report fits on one screen.
 const MOST_NAMES: usize = 5;
@@ -32,12 +33,17 @@ impl fmt::Display for Page {
                 writeln!(f)?;
             }
             match part {
-                Part::Question(text) | Part::Text(text) => paragraph(f, &plain(text))?,
-                Part::Answer(word, text) => paragraph(f, &format!("{word}. {}", plain(text)))?,
-                Part::Advice(text) => paragraph(f, &format!("-> {}", plain(text)))?,
-                Part::Table(rows) => table(f, rows)?,
+                Part::Question(text) | Part::Text(text) => writeln!(f, "{}", wrap(&plain(text)))?,
+                Part::Answer(word, text) => {
+                    writeln!(f, "{}", wrap(&format!("{word}. {}", plain(text))))?;
+                }
+                Part::Advice(text) => writeln!(f, "{}", wrap(&format!("-> {}", plain(text))))?,
+                Part::Table(rows) => writeln!(f, "{}", plain_table(rows))?,
                 Part::Notes(notes) => {
-                    notes.iter().try_for_each(|note| entry(f, &plain(note)))?;
+                    let entry = |note: &String| wrap_after("- ", "  ", &plain(note));
+                    notes
+                        .iter()
+                        .try_for_each(|note| writeln!(f, "{}", entry(note)))?;
                 }
             }
         }
@@ -45,23 +51,18 @@ impl fmt::Display for Page {
     }
 }
 
-fn table(f: &mut fmt::Formatter<'_>, rows: &[Vec<String>]) -> fmt::Result {
-    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
-    let length = |cell: &String| plain(cell).chars().count();
-    let width = |i: usize| rows.iter().filter_map(|row| row.get(i)).map(length).max();
-    let widths: Vec<usize> = (0..columns).filter_map(width).collect();
-    for row in rows {
-        let mut line = String::from("  ");
-        for (i, (cell, width)) in row.iter().zip(&widths).enumerate() {
-            let cell = plain(cell);
-            line.push_str(&match i {
-                0 => format!("{cell:<width$}"),
-                _ => format!("  {cell:>width$}"),
-            });
-        }
-        writeln!(f, "{}", line.trim_end())?;
+/// The cells as plain text, with words in the first column and numbers in the others.
+fn plain_table(rows: &[Vec<String>]) -> Table {
+    let mut rows = rows.iter();
+    let mut table = Table::new();
+    for (i, heading) in rows.next().into_iter().flatten().enumerate() {
+        table = match i {
+            0 => table.words(&plain(heading)),
+            _ => table.numbers(&plain(heading)),
+        };
     }
-    Ok(())
+    rows.for_each(|row| table.row(row.iter().map(|cell| plain(cell))));
+    table
 }
 
 impl Page {
@@ -98,27 +99,12 @@ fn plain(text: &str) -> String {
 
 /// A name from a study, marked so that Markdown shows it as it is and notifies nobody.
 pub fn name(name: &str) -> String {
-    format!("`{}`", printable(name).replace('`', "'"))
-}
-
-/// `1 task`, `2 tasks`.
-pub fn count(n: usize, one: &str) -> String {
-    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+    format!("`{}`", shown(name).replace('`', "'"))
 }
 
 /// `a`, `a and b`, or `a, b and c`. A long list ends with how many more there are.
-pub fn listed(items: &[String]) -> String {
-    match items {
-        [] => String::new(),
-        [one] => one.clone(),
-        [first @ .., last] if items.len() <= MOST_NAMES => {
-            format!("{} and {last}", first.join(", "))
-        }
-        _ => {
-            let (first, more) = items.split_at(MOST_NAMES);
-            format!("{} and {} more", first.join(", "), more.len())
-        }
-    }
+pub fn listed(names: &[String]) -> String {
+    list_some(names, MOST_NAMES)
 }
 
 #[cfg(test)]
@@ -128,8 +114,9 @@ mod tests {
     #[test]
     fn a_name_cannot_change_the_page_around_it() {
         assert_eq!(name("fix `a` | b"), "`fix 'a' | b`");
-        assert_eq!(name("a\n# b\u{1b}[2J\u{202e}c"), "`a?# b?[2J?c`");
-        assert_eq!(name("\u{200b}"), "`?`");
+        let shown = "`a\\n# b\\u{1b}[2J\\u{202e}c`";
+        assert_eq!(name("a\n# b\u{1b}[2J\u{202e}c"), shown);
+        assert_eq!(name("\u{200b}"), "`\\u{200b}`");
         assert_eq!(name(" "), "`(no name)`");
         assert_eq!(name(&"x".repeat(61)), format!("`{}...`", "x".repeat(60)));
         let table = Page(vec![Part::Table(vec![

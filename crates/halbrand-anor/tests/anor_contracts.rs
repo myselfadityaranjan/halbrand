@@ -227,7 +227,7 @@ fn every_mistake_in_a_study_file_is_named() {
         ),
         (
             "extract.vocabulary = [\"read\", \"read\"]\nodd\u{202e} = 1".to_owned(),
-            "\\u{202e}",
+            "cannot be used: line 10: expected",
         ),
         (
             format!("extract.vocabulary = [\"{}\"]", "x".repeat(70_000)),

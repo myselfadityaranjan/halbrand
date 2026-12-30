@@ -3,9 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::AtomicBool;
 
+use halbrand_anor::text::{count, percent_in_tenths, with_examples};
 use halbrand_anor::ClaimLevel;
 use halbrand_westfold::{
-    check_fit, some_of, CoverageStatus, PlanReport, SplitRole, Step, Warning, WarningCode,
+    check_fit, CoverageStatus, PlanReport, SplitRole, Step, Warning, WarningCode,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -17,7 +18,6 @@ use crate::gate::{GateRules, GateStatus};
 use crate::model::{FitTrials, GateReport, Model};
 use crate::scorecard::{LeftOutTrial, Scorecard, ScoredTrial, WithdrawnTrial};
 use crate::slices::{Conditions, Slices};
-use crate::text::{counted, percent};
 use crate::trial::{count_by_agent, records_digest, OutsiderAgent, Trial, TrialRecord};
 
 /// How many outsider agents a warning names.
@@ -318,7 +318,7 @@ pub fn fit_models_until(
         warnings.push(format!(
             "{} {are} missing from the development tasks, so agents are not compared under exactly \
              the same conditions",
-            counted(design.missing_trials, "planned trial")
+            count(design.missing_trials, "planned trial")
         ));
     }
     let limit = rules.max_outsider_naming_rate;
@@ -410,12 +410,12 @@ fn too_few_outsiders(outsiders: usize, limit: f64) -> Option<String> {
     if outsiders == 0 || outsiders as f64 * limit >= 1.0 {
         return None;
     }
-    let outsiders = counted(outsiders, "calibration outsider");
+    let outsiders = count(outsiders, "calibration outsider");
     Some(if limit > 0.0 {
         format!(
             "{outsiders} cannot check a limit of {}: naming even one would \
              exceed it, so use at least {}",
-            percent(limit),
+            percent_in_tenths(limit),
             (1.0 / limit).ceil()
         )
     } else {
@@ -447,14 +447,14 @@ fn over_limit(
     over.sort_by(|a, b| share(b).total_cmp(&share(a)).then(b.named.cmp(&a.named)));
     let worst = over.iter().take(MOST_AGENTS_SHOWN).map(|o| {
         let agent = o.agent.as_deref().unwrap_or("agents without a label");
-        format!("{agent} in {} of {}", o.named, counted(o.trials, "trial"))
+        format!("{agent} in {} of {}", o.named, count(o.trials, "trial"))
     });
     let worst = worst.collect::<Vec<_>>().join(", ");
     let others = match over.len().saturating_sub(MOST_AGENTS_SHOWN) {
         0 => String::new(),
-        others => format!(" and {}", counted(others, "more agent")),
+        others => format!(" and {}", count(others, "more agent")),
     };
-    let limit = percent(limit);
+    let limit = percent_in_tenths(limit);
     let verdict = if all_over {
         format!("above the limit of {limit}")
     } else {
@@ -463,7 +463,7 @@ fn over_limit(
     Some(format!(
         "{model} gave a known agent's name in {named} of {} by {whom}. That is {verdict}: \
          {worst}{others}",
-        counted(trials, "trial")
+        count(trials, "trial")
     ))
 }
 
@@ -655,17 +655,18 @@ impl TestSet {
         let others = self.other_models_tested_before;
         let used = (others > 0).then(|| {
             format!(
-                "the test set was already used to score {others} other model{}, so it is no \
-                 longer unseen; confirm on new trials",
-                if others == 1 { "" } else { "s" }
+                "the test set was already used to score {}, so it is no longer unseen; confirm on \
+                 new trials",
+                count(others, "other model")
             )
         });
         let left_out = (!self.left_out.is_empty()).then(|| {
             let trials = self.left_out.iter().map(|trial| &*trial.trial_id);
+            let trials: Vec<&str> = trials.collect();
             format!(
                 "{} of the first test {} left out of this one, so the result can look better \
                  than it is; confirm on new trials",
-                some_of(trials, "trial"),
+                with_examples(&trials, "trial"),
                 if self.left_out.len() == 1 {
                     "is"
                 } else {
@@ -677,7 +678,7 @@ impl TestSet {
             format!(
                 "{} joined after the first test, so this is not the test that was planned; \
                  confirm on new trials",
-                some_of(self.added.iter().map(String::as_str), "trial"),
+                with_examples(&self.added, "trial"),
             )
         });
         [used, left_out, added].into_iter().flatten()

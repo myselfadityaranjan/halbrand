@@ -83,8 +83,20 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Run Rust workspace tests
         run: cargo test --workspace --exclude halbrand-py --locked
+      - name: Check the library without the command line
+        run: cargo check --locked -p halbrand --no-default-features
       - name: Verify WebAssembly target compilation
         run: cargo check --locked -p halbrand-anor -p halbrand-ithil -p halbrand-gil -p halbrand-traces -p halbrand-wasm --target wasm32-unknown-unknown
+
+  program:
+    name: The program without Python
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo install --path crates/halbrand --locked
+      - run: .github/scripts/try_the_program.sh "$RUNNER_TEMP/files"
 
   python-and-wasm-parity:
     name: Python PyO3 + Conformance + WASM Parity

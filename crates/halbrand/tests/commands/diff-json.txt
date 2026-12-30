@@ -1,0 +1,316 @@
+$ halbrand diff old.jsonl new.jsonl --json
+{
+  "advice": null,
+  "answer": "worse",
+  "command": "diff",
+  "comparison": {
+    "behaviour": {
+      "actions": {
+        "edit": {
+          "change": {
+            "error": 0.0,
+            "high": 0.0,
+            "low": 0.0,
+            "value": 0.0
+          },
+          "new": 1.0,
+          "old": 1.0,
+          "p": 1.0,
+          "real": false,
+          "tasks": 40
+        },
+        "read": {
+          "change": {
+            "error": 0.0,
+            "high": 0.0,
+            "low": 0.0,
+            "value": 0.0
+          },
+          "new": 1.5,
+          "old": 1.5,
+          "p": 1.0,
+          "real": false,
+          "tasks": 40
+        },
+        "test": {
+          "change": {
+            "error": 0.0,
+            "high": -1.0,
+            "low": -1.0,
+            "value": -1.0
+          },
+          "new": 1.0,
+          "old": 2.0,
+          "p": 0.0002,
+          "real": true,
+          "tasks": 40
+        }
+      },
+      "groups": 40,
+      "length": {
+        "change": {
+          "error": 0.0,
+          "high": -1.0,
+          "low": -1.0,
+          "value": -1.0
+        },
+        "new": 3.5,
+        "old": 4.5,
+        "p": 0.0002,
+        "real": true,
+        "tasks": 40
+      },
+      "p": 0.0002,
+      "tasks": 40,
+      "told_apart": [
+        {
+          "cutoff": 5,
+          "rate": {
+            "error": 0.0375,
+            "high": 1.073499,
+            "low": 0.926501,
+            "value": 1.0
+          }
+        },
+        {
+          "cutoff": 10,
+          "rate": {
+            "error": 0.0375,
+            "high": 1.073499,
+            "low": 0.926501,
+            "value": 1.0
+          }
+        },
+        {
+          "cutoff": 20,
+          "rate": {
+            "error": 0.0375,
+            "high": 1.073499,
+            "low": 0.926501,
+            "value": 1.0
+          }
+        },
+        {
+          "cutoff": 40,
+          "rate": {
+            "error": 0.0375,
+            "high": 1.073499,
+            "low": 0.926501,
+            "value": 1.0
+          }
+        }
+      ],
+      "verdict": "different"
+    },
+    "cost": null,
+    "harness_changes": {},
+    "look_alike": false,
+    "other_harnesses": {},
+    "partial": false,
+    "results": {
+      "better": [
+        {
+          "new": 1.0,
+          "old": 0.0,
+          "task": "fix-10"
+        },
+        {
+          "new": 1.0,
+          "old": 0.0,
+          "task": "fix-20"
+        },
+        {
+          "new": 1.0,
+          "old": 0.0,
+          "task": "fix-30"
+        },
+        {
+          "new": 1.0,
+          "old": 0.0,
+          "task": "fix-40"
+        }
+      ],
+      "change": {
+        "error": 0.122474,
+        "high": -0.157443,
+        "low": -0.611552,
+        "value": -0.4
+      },
+      "groups": 40,
+      "margin": 0.05,
+      "new": 0.5,
+      "old": 0.9,
+      "outcome": "solved",
+      "range": {
+        "given": false,
+        "highest": 1.0,
+        "lowest": 0.0
+      },
+      "single_runs": true,
+      "tasks": 40,
+      "tasks_for_this_change": null,
+      "tasks_needed": null,
+      "verdict": "worse",
+      "without_crashes": null,
+      "worse": [
+        {
+          "new": 0.0,
+          "old": 1.0,
+          "task": "fix-01"
+        },
+        {
+          "new": 0.0,
+          "old": 1.0,
+          "task": "fix-03"
+        },
+        {
+          "new": 0.0,
+          "old": 1.0,
+          "task": "fix-05"
+        },
+        {
+          "new": 0.0,
+          "old": 1.0,
+          "task": "fix-07"
+        },
+        {
+          "new": 0.0,
+          "old": 1.0,
+          "task": "fix-09"
+        },
+        {
+          "new": 0.0,
+          "old": 1.0,
+          "task": "fix-11"
+        },
+        {
+          "new": 0.0,
+          "old": 1.0,
+          "task": "fix-13"
+        },
+        {
+          "new": 0.0,
+          "old": 1.0,
+          "task": "fix-15"
+        },
+        {
+          "new": 0.0,
+          "old": 1.0,
+          "task": "fix-17"
+        },
+        {
+          "new": 0.0,
+          "old": 1.0,
+          "task": "fix-19"
+        },
+        {
+          "new": 0.0,
+          "old": 1.0,
+          "task": "fix-21"
+        },
+        {
+          "new": 0.0,
+          "old": 1.0,
+          "task": "fix-23"
+        },
+        {
+          "new": 0.0,
+          "old": 1.0,
+          "task": "fix-25"
+        },
+        {
+          "new": 0.0,
+          "old": 1.0,
+          "task": "fix-27"
+        },
+        {
+          "new": 0.0,
+          "old": 1.0,
+          "task": "fix-29"
+        },
+        {
+          "new": 0.0,
+          "old": 1.0,
+          "task": "fix-31"
+        },
+        {
+          "new": 0.0,
+          "old": 1.0,
+          "task": "fix-33"
+        },
+        {
+          "new": 0.0,
+          "old": 1.0,
+          "task": "fix-35"
+        },
+        {
+          "new": 0.0,
+          "old": 1.0,
+          "task": "fix-37"
+        },
+        {
+          "new": 0.0,
+          "old": 1.0,
+          "task": "fix-39"
+        }
+      ]
+    },
+    "unit": "steps",
+    "unknown": [
+      {
+        "missing": 0,
+        "other_harness": 0,
+        "unscored": 0
+      },
+      {
+        "missing": 0,
+        "other_harness": 0,
+        "unscored": 0
+      }
+    ]
+  },
+  "finding": "The new version solves fewer tasks.",
+  "format": 1,
+  "new": {
+    "agent": "support-bot",
+    "crashed": 0,
+    "harnesses": {
+      "mini": [
+        {
+          "runs": 40,
+          "version": "1.7"
+        }
+      ]
+    },
+    "runs": 40,
+    "runs_per_task": [
+      1,
+      1
+    ],
+    "tasks": 40,
+    "without_actions": 0
+  },
+  "old": {
+    "agent": "support-bot",
+    "crashed": 0,
+    "harnesses": {
+      "mini": [
+        {
+          "runs": 40,
+          "version": "1.7"
+        }
+      ]
+    },
+    "runs": 40,
+    "runs_per_task": [
+      1,
+      1
+    ],
+    "tasks": 40,
+    "without_actions": 0
+  },
+  "unfair": null,
+  "warnings": []
+}
+[exit 3]
+

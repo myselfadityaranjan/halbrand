@@ -5,23 +5,50 @@
 
 The audit runs before any training. It asks whether some rule that sees only a view of a trial, up to the cutoff, could name the listed agents well enough without also naming strangers. If no rule can do that on the development trials, no model that reads the same view can either.
 
-```bash
+You can try it on [made-up agents](demos.md). Here, `quick` plays the stranger:
+
+<!-- run -->
+```sh
+halbrand demo --traces traces
+halbrand import traces --outsider quick --out study.hb
 halbrand audit study.hb --target 20 --budget 2
 ```
 
 This asks for 20 blocks in which every trial of a listed agent gets its right name, while at most 2 outsiders are given a name. It prints one screen, and writes the full report to `report/audit.json`. Add `--json` to print the full report instead.
 
+<!-- printed -->
 ```text
-Could any model name these agents? 24 development trials of known agents in 6 blocks, 1 of outsiders.
-Asked for 6 complete blocks, with at most 0 outsiders named and 0 known trials given a wrong name.
+Could any model name these agents? 240 development trials of known agents in 40 blocks, 80 of
+outsiders.
+Asked for 20 complete blocks, with at most 2 outsiders named and 0 known trials given a wrong
+name.
 
-order_v1@800 is worth a test on fresh data: some rule that reads its numbers does what was asked.
-  It completes 6 of 6 blocks and names 0 of 1 usable outsiders. Models to try: logistic, single_feature, white_tree.
+order_v1@10 is worth a test on fresh data: some rule that reads its numbers does what was asked.
+  It completes 20 of 40 blocks and names 0 of 80 usable outsiders. Models to try: logistic,
+  single_feature, white_tree.
   A pass only means that failure is not certain. It does not promise a good model.
-  None of 19 tables with shuffled names passes. Of the 2 keys that the rule names, 2 occur in more than one block.
+  None of 19 tables with shuffled names passes. Of the 119 keys that the rule names, 18 occur in
+  more than one block.
 
-View          Blocks in reach  Outsiders to name  Known used  Outsiders used  Answer
-order_v1@800  6 of 6           0                  24 of 24    1 of 1          test on fresh data
+  View              In reach  To name     Known used  Outsiders used  Answer
+  counts_v1@5       0 of 40   impossible  240 of 240  80 of 80        does not pass
+  counts_v1@10      1 of 40   impossible  240 of 240  80 of 80        does not pass
+  counts_v1@20      28 of 40  0           240 of 240  80 of 80        4 of 19 shuffles pass too
+  counts_v1@40      28 of 40  0           240 of 240  80 of 80        19 of 19 shuffles pass too
+  counts_bit_v1@5   0 of 40   impossible  240 of 240  80 of 80        does not pass
+  counts_bit_v1@10  4 of 40   impossible  240 of 240  80 of 80        does not pass
+  counts_bit_v1@20  34 of 40  0           240 of 240  80 of 80        19 of 19 shuffles pass too
+  counts_bit_v1@40  34 of 40  0           240 of 240  80 of 80        19 of 19 shuffles pass too
+  order_v1@5        0 of 40   impossible  240 of 240  80 of 80        does not pass
+  order_v1@10       22 of 40  0           240 of 240  80 of 80        test on fresh data
+    its exact key   38 of 40  0           240 of 240  80 of 80        19 of 19 shuffles pass too
+  order_v1@20       40 of 40  0           240 of 240  80 of 80        19 of 19 shuffles pass too
+  order_v1@40       40 of 40  0           240 of 240  80 of 80        19 of 19 shuffles pass too
+
+In reach: blocks where some rule names all trials correctly within these limits.
+To name: the fewest outsiders that such a rule names for 20 complete blocks.
+
+Full report: study.hb/report/audit.json
 ```
 
 ## What a Pass Means

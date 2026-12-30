@@ -12,7 +12,7 @@ use crate::splits::{
     share_out, share_out_new, SplitFraction, SplitRole, TrialSplitRow, SPLIT_RULE,
 };
 use crate::tables::{MadeWith, Settings, StudyTables, Trial};
-use crate::text::some_of;
+use halbrand_anor::text::with_examples;
 
 /// The splits of a study after a plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,7 +50,7 @@ impl StudySplits {
         match changed[..] {
             [] => stored.checked(trials),
             _ => Err(WestfoldError::NotPlaced {
-                trials: some_of(changed, "trial"),
+                trials: with_examples(&changed, "trial"),
             }),
         }
     }
@@ -133,7 +133,8 @@ impl StudySplits {
             if added.is_empty() {
                 return Ok(self);
             }
-            let trials = some_of(added.iter().map(|t| t.id), "trial");
+            let added: Vec<&str> = added.iter().map(|t| t.id).collect();
+            let trials = with_examples(&added, "trial");
             return Err(match self.made_with {
                 None => WestfoldError::NoSuppliedSplit { trials },
                 Some(_) => WestfoldError::AddedAfterTest { trials },

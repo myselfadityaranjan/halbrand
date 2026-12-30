@@ -551,10 +551,10 @@ def test_extra_context_is_read_once(tmp_path: Path) -> None:
 # --- The command -------------------------------------------------------------------------------
 
 
-def test_the_command_prints_one_screen(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_the_command_prints_one_screen(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     study = unsplit(tmp_path / "s.hb", crossed(range(30)))
     assert main(["plan", str(study.root)]) == 0
-    assert capsys.readouterr().out == (
+    assert capfd.readouterr().out == (
         "Does every agent have a run of every task in every harness (runner)?\n"
         "\n"
         "YES, in 20 fit and selection tasks and 2 harnesses.\n"
@@ -569,11 +569,12 @@ def test_the_command_prints_one_screen(tmp_path: Path, capsys: pytest.CaptureFix
         "The recording setup alone names the right agent in 50% of runs. Chance is 50%.\n"
     )
     assert main(["plan", str(study.root), "--json"]) == 0
-    assert json.loads(capsys.readouterr().out) == study.plan()
+    printed = {"format": 1, "command": "plan", **study.plan()}
+    assert json.loads(capfd.readouterr().out) == printed
 
 
 def test_the_first_finished_task_can_be_a_sealed_one(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     study = unsplit(tmp_path / "s.hb", crossed(range(12)))
     study.plan()
@@ -587,7 +588,7 @@ def test_the_first_finished_task_can_be_a_sealed_one(
     study.bundle.write_context([c for c in context if c["trial_id"][:3] == first])
     study.bundle.write_labels([row for row in labels if row["trial_id"][:3] == first])
     assert main(["plan", str(study.root)]) == 3
-    answer = capsys.readouterr().out.split("\n\n")[1].replace("\n", " ")
+    answer = capfd.readouterr().out.split("\n\n")[1].replace("\n", " ")
     assert answer == (
         "NOT YET. 32 runs missing, from 8 of 8 fit and selection tasks. The calibration and test "
         "tasks lack 12 runs. Records are missing for 44 planned runs."
@@ -595,45 +596,45 @@ def test_the_first_finished_task_can_be_a_sealed_one(
 
 
 def test_an_error_cannot_change_what_the_terminal_shows(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     assert main(["plan", str(tmp_path / "\x1b[2J\u202es.hb")]) == 2
-    said = capsys.readouterr().err
+    said = capfd.readouterr().err
     # Windows does not even allow such a name, so the rest of the message differs there.
     assert "\\u{1b}[2J\\u{202e}s.hb" in said
     assert said.count("\n") == 1
 
 
 def test_the_command_says_which_runs_are_missing(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     fewer = [r for r in crossed(range(12)) if (r["agent"], r["runner"]) != ("B", "Y")]
     study = unsplit(tmp_path / "fewer.hb", fewer)
     assert main(["plan", str(study.root)]) == 3
-    out = capsys.readouterr().out
+    out = capfd.readouterr().out
     assert (
         "NOT YET. 8 runs missing, from 8 of 8 fit and selection tasks. The calibration and test "
         "tasks\nlack 4 runs." in out
     )
     assert "  B      Y        12 tasks (" in out
+    page = Path(__file__).parent.parent / "docs" / "plan.md"
+    assert out in page.read_text(encoding="utf-8")
     apart = [r for r in crossed(range(12)) if (r["agent"], r["runner"]) in (("A", "X"), ("B", "Y"))]
     study = unsplit(tmp_path / "apart.hb", apart)
     assert main(["plan", str(study.root), "--json"]) == 3
-    assert json.loads(capsys.readouterr().out)["status"] == "confounded_no_overlap"
+    assert json.loads(capfd.readouterr().out)["status"] == "confounded_no_overlap"
 
 
-def test_the_exit_code_covers_every_part(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_the_exit_code_covers_every_part(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     rows = crossed(range(24))
     study = unsplit(tmp_path / "s.hb", rows)
     assert main(["plan", str(study.root)]) == 0
     parts = {trial_id: role for trial_id, (role, _) in roles(study).items()}
     tested = [r for r in rows if parts[r["trial_id"]] != "test" or r["agent"] == "A"]
     study = unsplit(tmp_path / "untested.hb", tested)
-    capsys.readouterr()
+    capfd.readouterr()
     assert main(["plan", str(study.root)]) == 3
-    out = capsys.readouterr().out
+    out = capfd.readouterr().out
     assert (
         "NOT YET. No run is missing from the 16 fit and selection tasks. The calibration and test "
         "tasks\nlack 10 runs." in out
@@ -647,42 +648,42 @@ def test_the_exit_code_covers_every_part(
 
 
 def test_a_harness_that_only_a_sealed_task_has_is_missing_elsewhere(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     study = unsplit(tmp_path / "s.hb", crossed(range(12)))
     study.plan()
     sealed = {int(t[1:3]) for t, (role, _) in roles(study).items() if role in SEALED}
     store(study, crossed(range(12)) + crossed(sealed, runners="Z"), tmp_path / "more.hb")
     assert main(["plan", str(study.root)]) == 3
-    out = capsys.readouterr().out
+    out = capfd.readouterr().out
     assert "NOT YET. 16 runs missing, from 8 of 8 fit and selection tasks." in out
     assert "  A      Z        8 tasks (" in out
 
 
 def test_runs_without_records_are_missing(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     rows = [{**r, "labelled": r["block"] > "t11"} for r in crossed(range(24))]
     study = unsplit(tmp_path / "s.hb", rows)
     assert main(["plan", str(study.root)]) == 3
     assert "NOT YET. 36 runs missing, from 9 of 16 fit and selection tasks." in (
-        capsys.readouterr().out
+        capfd.readouterr().out
     )
 
 
 def test_the_command_creates_an_empty_study(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     source = unsplit(tmp_path / "source.hb", crossed(range(3)))
     toml, out = source.bundle.study_toml_path, tmp_path / "new study.hb"
     assert main(["plan", str(toml), "--out", str(out)]) == 0
-    printed = capsys.readouterr().out
+    printed = capfd.readouterr().out
     assert "Created an empty study in" in printed
     assert f"halbrand check '{out}'" in printed
     assert main(["plan", str(out)]) == 2
-    assert "the study has no runs yet" in capsys.readouterr().err
+    assert "the study has no runs yet" in capfd.readouterr().err
 
     for row in crossed(range(3)):
         source.withdraw(row["trial_id"], "asked")
     assert main(["plan", str(source.root)]) == 2
-    assert "every run of this study was withdrawn" in capsys.readouterr().err
+    assert "every run of this study was withdrawn" in capfd.readouterr().err

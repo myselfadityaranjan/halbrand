@@ -1,0 +1,4 @@
+{"harness": "editor", "agent": "beta", "task": "fix-01", "action": "read"}
+{"harness": "editor", "agent": "beta", "task": "fix-01", "action": "edit"}
+{"harness": "editor", "agent": "beta", "task": "fix-01", "action": "run"}
+{"harness": "editor", "agent": "beta", "task": "fix-01", "harness_version": "1.4", "status": "completed", "solved": true, "cost_usd": 0.3}

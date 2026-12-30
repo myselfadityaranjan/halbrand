@@ -520,7 +520,10 @@ fn errors_about_json_files_do_not_repeat_them() {
 fn a_nested_study_toml_does_not_end_the_program() {
     let deep = format!("a = {}1{}", "[".repeat(100_000), "]".repeat(100_000));
     let error = halbrand_bundle::parse_study(&deep).unwrap_err().to_string();
-    assert!(error.starts_with("TOML parse error"), "{error}");
+    assert!(
+        error.contains("cannot be used: line 1: recursion limit"),
+        "{error}"
+    );
     assert!(error.len() < 1000, "{} bytes", error.len());
     let (_folder, bundle) = empty_study();
     bundle.write_observations(&[observation("t1", 0)]).unwrap();

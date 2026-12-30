@@ -12,7 +12,6 @@ import sys
 from pathlib import Path
 
 import halbrand
-from halbrand.niniel import write_harness_traces
 
 HALBRAND = shutil.which("halbrand", path=Path(sys.executable).parent)
 
@@ -33,20 +32,28 @@ def main() -> None:
 
     folder = Path(sys.argv[1])
     traces, imported, made = (str(folder / name) for name in ("traces", "traces.hb", "demo.hb"))
-    write_harness_traces(traces)
+    run("--help")
+    run("--version")
+    run("demo", "--traces", traces)
+    run("check", traces, expect=3)
+    run("diff", traces, traces, "--agents", "careful,quick", expect=3)
     run("import", traces, "--list-tools")
     run("import", traces, "--out", imported)
     run("plan", imported)
-    run("demo", "--preset", "harness", "--out", made)
+    run("demo", "--out", made)
     for study in (imported, made):
         run("check", study, expect=3)
         run("audit", study)
         run("fit", study)
         run("test", study)
+        run("report", study)
     run("compare", imported, made)
     run("withdraw", imported, "task-01/editor/quick", "--reason", "asked to", "--delete")
-    for preset in ("companion", "nine_agents"):
+    for preset in ("companion", "nine-agents"):
         run("demo", "--preset", preset, "--out", str(folder / preset))
+    settings = folder / "study.toml"
+    shutil.copy(Path(imported, "study.toml"), settings)
+    run("new", str(settings), "--out", str(folder / "empty.hb"))
 
 
 if __name__ == "__main__":

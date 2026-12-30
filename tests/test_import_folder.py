@@ -334,28 +334,28 @@ def mail_trace(*tools: str) -> list[dict[str, Any]]:
 
 
 def test_unknown_tools_stop_the_import_until_a_file_says_what_they_do(
-    folder: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    folder: Path, tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     write(folder, "openhands/alpha/t1.json", mail_trace("read_mail", "send_mail", "send_mail"))
     out = tmp_path / "s.hb"
     assert main(["import", str(folder), "--out", str(out)]) == 2
-    asked = capsys.readouterr().err
+    asked = capfd.readouterr().err
     assert '[openhands]\nread_mail = "?"  # 1 call in 1 run, with to\n' in asked
     assert "--tools tools.toml" in asked and "private" not in asked
     assert not out.exists()
 
     assert main(["import", str(folder), "--list-tools"]) == 0
-    listed = capsys.readouterr().out
+    listed = capfd.readouterr().out
     assert 'send_mail = "?"  # 2 calls in 1 run, with to' in listed
     tools = tmp_path / "tools.toml"
     tools.write_text(listed)
     assert main(["import", str(folder), "--out", str(out), "--tools", str(tools)]) == 2
-    said = capsys.readouterr().err
+    said = capfd.readouterr().err
     assert f"the tools file {tools} cannot be used" in said and "Replace the question mark" in said
 
     tools.write_text(TOOLS, encoding="utf-16")
     assert main(["import", str(folder), "--out", str(out), "--tools", str(tools)]) == 0
-    assert 'openhands: read_mail = "read"' in capsys.readouterr().out
+    assert 'openhands: read_mail = "read"' in capfd.readouterr().out
     events = hb.Study(out).bundle.read_observations()
     kinds = [e["event_kind"] for e in events if e["trial_id"] == "t1/openhands/alpha"]
     assert kinds == ["read", "other", "other"]
@@ -367,11 +367,10 @@ def test_unknown_tools_stop_the_import_until_a_file_says_what_they_do(
 
 
 def test_an_import_needs_a_place_or_only_lists_the_tools(
-    folder: Path, capsys: pytest.CaptureFixture[str]
+    folder: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    with pytest.raises(SystemExit):
-        main(["import", str(folder)])
-    assert "--out --list-tools" in capsys.readouterr().err
+    assert main(["import", str(folder)]) == 2
+    assert "not provided: --out <STUDY>" in capfd.readouterr().err
     assert list_tools(folder).startswith("[mini]\nbash = ")
 
 
@@ -418,16 +417,16 @@ def test_outsiders_are_kept_apart(folder: Path, tmp_path: Path) -> None:
 
 
 def test_import_from_the_command_line(
-    folder: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    folder: Path, tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     out = str(tmp_path / "s.hb")
     assert main(["import", str(folder), "--out", out]) == 0
-    shown = capsys.readouterr().out
+    shown = capfd.readouterr().out
     assert "Imported 3 tasks" in shown and "Missing" in shown
     assert main(["import", str(folder), "--out", out]) == 2
-    assert "already holds a study" in capsys.readouterr().err
+    assert "already holds a study" in capfd.readouterr().err
     assert main(["plan", out, "--json"]) == 3  # one run is missing
-    assert json.loads(capsys.readouterr().out)["warnings"]
+    assert json.loads(capfd.readouterr().out)["warnings"]
     assert main(["audit", out, "--json"]) == 0
 
 

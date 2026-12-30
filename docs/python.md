@@ -23,7 +23,7 @@ print(hb.report_text("check", report))
 | `study.audit()` | `halbrand audit` | `AuditReport` | `audit.json` |
 | `study.train()` | `halbrand fit` | `FitReport` | `fit.json` |
 | `study.evaluate()` | `halbrand test` | `EvaluationReport` | `evaluation.json` |
-| `study.report()` | | `StudyReport` | |
+| `study.report()` | `halbrand report` | `StudyReport` | |
 | `study.withdraw(record, reason)` | `halbrand withdraw` | `Withdrawal` | |
 | `hb.compare_runs(a, b)` | `halbrand compare` | `ComparisonReport` | |
 
