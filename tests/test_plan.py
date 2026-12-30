@@ -121,7 +121,7 @@ def test_every_step_uses_added_trials_or_says_no(tmp_path: Path) -> None:
     study.train()
     store(study, crossed(range(30)), tmp_path / "more.hb")
     for step in (study.check, study.evaluate):
-        with pytest.raises(ValueError, match=r"^40 trials .* were added after.*run plan again"):
+        with pytest.raises(ValueError, match=r"^no plan has placed 40 trials .* run plan again$"):
             step()
     assert study.bundle.read_manifest()["test_set_openings"] == []
 

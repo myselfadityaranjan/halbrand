@@ -4,11 +4,12 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use common::{add, add_task, crossed, parts, plan_and_store, study};
+use common::{add, add_task, crossed, parts, plan_and_store, record, study};
+use halbrand_anor::LabelSource;
 use halbrand_westfold::{
-    assign_grouped_splits, check_tables, plan, verify_disjoint_splits, MadeWith, SplitFraction,
-    SplitRole, StudySplits, StudyTables, TrialSplitRow, WestfoldError, AGENT_RESERVED,
-    AGENT_UNKNOWN,
+    assign_grouped_splits, check_splits, check_tables, plan, verify_disjoint_splits, Label,
+    MadeWith, SplitFraction, SplitRole, StudySplits, StudyTables, TrialSplitRow, WestfoldError,
+    AGENT_RESERVED, AGENT_UNKNOWN,
 };
 use proptest::prelude::*;
 
@@ -309,11 +310,20 @@ fn outsiders_labelled_after_the_plan_are_placed_then() {
     // Version 0.2 did not store the roles of the agents.
     let mut old = late.clone();
     old.splits_made_with.as_mut().unwrap().outsider_agents = None;
+    // The test must not start without them.
+    for tables in [&late, &old] {
+        assert_eq!(
+            check_splits(tables).unwrap_err().to_string(),
+            "no plan has placed 36 trials (t00/O1/X/48, t00/O2/X/49, t00/O3/X/50, ...) yet, \
+             because they were added or labelled after the last one; run plan again"
+        );
+    }
     plan_and_store(&mut old).unwrap();
     let second = plan_and_store(&mut late).unwrap().report;
     assert_eq!(old.splits, late.splits);
     plan_and_store(&mut in_order).unwrap();
     assert_eq!(late.splits, in_order.splits);
+    check_splits(&late).unwrap();
     assert_eq!(second.outsiders.excluded_trials, 24);
     assert_eq!(second.splits.added_trials, 0);
 }
@@ -360,6 +370,43 @@ fn an_agent_from_older_splits_never_gets_a_role_that_its_runs_contradict() {
             assert_eq!(after[agent], before[agent], "seed {seed}");
         }
     }
+}
+
+/// Nothing has used an outsider that was left out, so its label can still be corrected. The next
+/// plan used to refuse some of these labels, after the first one had taken them.
+#[test]
+fn an_outsider_that_was_left_out_can_get_another_label() {
+    let mut tables = with_outsiders(12, &["O1", "O2", "O3"], 111);
+    plan_and_store(&mut tables).unwrap();
+    let excluded = |t: &StudyTables| -> Vec<usize> {
+        let rows = t.splits.iter().enumerate();
+        let left_out = rows.filter(|(_, row)| row.excluded_reason.is_some());
+        left_out.map(|(i, _)| i).collect()
+    };
+    let before = excluded(&tables);
+    let mut placed = 0;
+    for i in &before {
+        for agent in ["O1", "O2", "O3", "O4"] {
+            let mut tables = tables.clone();
+            tables.labels[*i].target = agent.into();
+            let role = tables.splits[*i].role;
+            plan_and_store(&mut tables).unwrap();
+            assert!(!plan(&tables).unwrap().splits.changed);
+            check_splits(&tables).unwrap();
+            let used = !excluded(&tables).contains(i);
+            if agent != "O4" {
+                assert_eq!(used, agent_roles(&tables)[agent].contains(&role));
+            }
+            placed += usize::from(used);
+        }
+    }
+    assert!(placed >= before.len(), "{placed}");
+
+    // The test is over, so it stays where it is.
+    tables.test_opened = true;
+    tables.labels[before[0]].target = "O4".into();
+    assert!(!plan(&tables).unwrap().splits.changed);
+    check_splits(&tables).unwrap();
 }
 
 #[test]
@@ -412,7 +459,7 @@ fn added_tasks_join_the_study() {
     }
     let error = check_tables(&tables).unwrap_err().to_string();
     assert!(
-        error.starts_with("720 trials (t20/A/X/80, "),
+        error.starts_with("no plan has placed 720 trials (t20/A/X/80, "),
         "{error} should count them"
     );
 
@@ -647,6 +694,26 @@ fn changed_tables_are_noticed() {
     label.target = if label.target == "O1" { "O2" } else { "O1" }.into();
     assert!(refused(&relabelled).contains(&format!("the label of outsider trial {used} is not")));
 
+    // A block only ever stands for a lineage. In other fields its name is a value like any other.
+    let mut family = crossed(6);
+    family.settings.group_by = vec!["family".into()];
+    record(&mut family, "family", |_, _, i| {
+        Some(format!("t{:02}", i / 4))
+    });
+    plan_and_store(&mut family).unwrap();
+    record(&mut family, "family", |_, _, i| Some(format!("f{}", i / 4)));
+    assert!(refused(&family).contains("the group 't00' and now belongs to 'f0'"));
+
+    let mut unlisted = tables.clone();
+    unlisted.trials[0].planned_role = halbrand_anor::PlannedRole::Outsider;
+    unlisted.labels[0].target = "O1".into();
+    assert!(refused(&unlisted).contains("was split as a known trial and is now planned as an out"));
+
+    // This names the same groups, but the next task could get another one.
+    let mut regrouped = tables.clone();
+    regrouped.settings.group_by = vec!["task_lineage".into()];
+    assert!(refused(&regrouped).contains("group_by = [], but study.toml now says seed = 111 and"));
+
     let mut replanned = tables.clone();
     replanned.settings.candidates.push("O1".into());
     for trial in &mut replanned.trials {
@@ -663,6 +730,83 @@ fn changed_tables_are_noticed() {
         "the splits were made with seed = 111 and group_by = [], but study.toml now says seed = 5 \
          and group_by = []; make a new study to split the trials differently"
     );
+}
+
+/// The lineage may be one of several fields. The others may not change.
+#[test]
+fn a_lineage_can_come_late_among_other_fields() {
+    let mut tables = crossed(12);
+    tables.settings.group_by = vec!["family".into(), "task_lineage".into()];
+    let family = |_: &str, _: &str, i: usize| Some(format!("f{}", i / 8));
+    record(&mut tables, "family", family);
+    let recorded = tables.context.clone();
+    for context in tables.context.values_mut() {
+        context.remove("task_lineage");
+    }
+    plan_and_store(&mut tables).unwrap();
+    assert_eq!(tables.splits[0].group_id, r#"["f0", "t00"]"#);
+
+    tables.context = recorded;
+    name_lineages(&mut tables, |task| format!("repo-{task}"));
+    check_splits(&tables).unwrap();
+    assert!(!plan(&tables).unwrap().splits.changed);
+    // New runs find their task under its new name.
+    let mut grown = tables.clone();
+    for i in 0..12 {
+        let id = add(&mut grown, &format!("t{i:02}"), "A", "X");
+        let context = grown.context[&tables.trials[i * 4].trial_id].clone();
+        grown.context.insert(id, context);
+    }
+    plan_and_store(&mut grown).unwrap();
+    for (i, joined) in grown.splits[48..].iter().enumerate() {
+        let first = &grown.splits[i * 4];
+        assert_eq!(
+            (joined.role, &joined.group_id),
+            (first.role, &first.group_id)
+        );
+    }
+
+    record(&mut tables, "family", |_, _, i| {
+        Some(format!("f{}", i / 8 + 1))
+    });
+    assert!(refused(&tables).contains(
+        r#"was split with the group '["f0", "t00"]' and now belongs to '["f1", "repo-t00"]'"#
+    ));
+}
+
+/// Whoever withdraws takes their records along. The task keeps the group that it was split with.
+#[test]
+fn a_task_keeps_its_group_without_its_only_record() {
+    for fields in [&[][..], &["task_lineage"], &["family", "task_lineage"]] {
+        for seed in 0..30 {
+            let mut tables = crossed(20);
+            tables.settings.seed = seed;
+            tables.settings.group_by = fields.iter().map(|f| (*f).to_owned()).collect();
+            record(&mut tables, "family", |_, _, i| Some(format!("f{}", i / 4)));
+            name_lineages(&mut tables, |task| format!("repo-{task}"));
+            let only = tables.trials[0].trial_id.clone();
+            let record = tables.context[&only].clone();
+            tables
+                .context
+                .retain(|id, _| !id.starts_with("t00") || *id == only);
+            plan_and_store(&mut tables).unwrap();
+            let before = tables.splits.clone();
+
+            tables.withdrawn = [only.clone()].into();
+            tables.context.remove(&only);
+            let again = add(&mut tables, "t00", "A", "X");
+            tables.context.remove(&again);
+            plan_and_store(&mut tables).unwrap();
+            check_splits(&tables).unwrap();
+            assert_eq!(tables.splits[..before.len()], before[..]);
+            let joined = tables.splits.last().unwrap();
+            assert_eq!(joined.role, before[0].role, "{seed} {fields:?}");
+            assert_eq!(joined.group_id, before[0].group_id);
+
+            tables.context.insert(again, record);
+            assert!(!plan(&tables).unwrap().splits.changed);
+        }
+    }
 }
 
 /// Studies made before agents' roles were stored can still be used and extended.
@@ -786,8 +930,114 @@ fn check_rules(tables: &StudyTables) {
     }
 }
 
+/// Something that happens to a study between two plans.
+#[derive(Debug, Clone)]
+enum Event {
+    /// A run of this task and agent, with or without a context record.
+    Run(usize, usize, bool),
+    /// The records of a planned run are lost.
+    Lose(prop::sample::Index),
+    /// Somebody withdraws a planned run.
+    Withdraw(prop::sample::Index),
+    /// A left-out outsider gets the label of this agent, or loses its label.
+    Relabel(prop::sample::Index, Option<usize>),
+}
+
+fn event() -> impl Strategy<Value = Event> {
+    let run = || any::<prop::sample::Index>();
+    prop_oneof![
+        6 => (0..12usize, 0..5usize, any::<bool>()).prop_map(|(t, a, r)| Event::Run(t, a, r)),
+        1 => run().prop_map(Event::Lose),
+        1 => run().prop_map(Event::Withdraw),
+        2 => (run(), prop::option::of(0..6usize)).prop_map(|(i, a)| Event::Relabel(i, a)),
+    ]
+}
+
+fn happen(tables: &mut StudyTables, event: &Event) {
+    let planned = |i: &prop::sample::Index| {
+        let rows = &tables.splits;
+        (!rows.is_empty()).then(|| i.get(rows).clone())
+    };
+    match event {
+        Event::Run(task, agent, recorded) => {
+            let block = format!("t{task:02}");
+            // Only the first run of a task has to say what the task is.
+            let first = tables.trials.iter().all(|t| t.block_id != block);
+            let id = add(tables, &block, ["A", "B", "O1", "O2", "O3"][*agent], "X");
+            match *recorded || first {
+                true => {
+                    let context = tables.context.get_mut(&id).unwrap();
+                    context.insert("task_lineage".into(), Some(format!("repo-{}", task / 2)));
+                    context.insert("family".into(), Some(format!("f{}", task / 4)));
+                }
+                false => drop(tables.context.remove(&id)),
+            }
+        }
+        Event::Lose(i) => {
+            planned(i).map(|row| tables.context.remove(&row.trial_id));
+        }
+        Event::Withdraw(i) => {
+            planned(i).map(|row| tables.withdrawn.insert(row.trial_id));
+        }
+        Event::Relabel(i, agent) => {
+            if let Some(row) = planned(i).filter(|row| row.excluded_reason.is_some()) {
+                tables.labels.retain(|l| l.trial_id != row.trial_id);
+                tables.labels.extend(agent.map(|agent| Label {
+                    trial_id: row.trial_id,
+                    target: format!("O{agent}"),
+                    source: LabelSource::VerifiedLab,
+                    is_sure: true,
+                }));
+            }
+        }
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(300))]
+
+    /// None of these events is a reason to refuse a plan, and a plan never takes what the next
+    /// one refuses.
+    #[test]
+    fn a_plan_survives_whatever_happens_to_a_study(
+        seed: u64,
+        group_by in 0..4usize,
+        steps in prop::collection::vec(prop::collection::vec(event(), 1..12), 1..6),
+    ) {
+        let mut tables = study();
+        tables.settings.seed = seed;
+        let fields = [&[][..], &["task_lineage"], &["family"], &["family", "task_lineage"]];
+        tables.settings.group_by = fields[group_by].iter().map(|f| (*f).to_owned()).collect();
+        for step in &steps {
+            happen(&mut tables, &Event::Run(0, 0, true));
+            for event in step {
+                happen(&mut tables, event);
+            }
+            let before = tables.splits.clone();
+            let planned = match plan_and_store(&mut tables) {
+                Err(WestfoldError::NoKnownTrials | WestfoldError::NothingToCompare | WestfoldError::AllWithdrawn) => continue,
+                planned => planned.unwrap().report,
+            };
+            for (old, new) in before.iter().zip(&tables.splits) {
+                prop_assert_eq!((&old.trial_id, &old.group_id), (&new.trial_id, &new.group_id));
+                prop_assert_eq!(old.role, new.role);
+                prop_assert!(old.excluded_reason.is_some() || new.excluded_reason.is_none());
+            }
+            // Two tasks each belong to one repository, and four to one family.
+            let related = if group_by == 2 { 4 } else { 2 };
+            let mut found: BTreeMap<usize, BTreeSet<SplitRole>> = BTreeMap::new();
+            for row in tables.splits.iter().filter(|r| !r.group_id.ends_with("::outsider")) {
+                let task: usize = row.trial_id[1..3].parse().unwrap();
+                found.entry(task / related).or_default().insert(row.role);
+            }
+            prop_assert!(found.values().all(|parts| parts.len() == 1), "{found:?}");
+
+            let again = plan(&tables).unwrap();
+            prop_assert!(!again.splits.changed);
+            prop_assert_eq!(&again.report, &planned);
+            prop_assert_eq!(check_splits(&tables).unwrap().report, planned);
+        }
+    }
 
     #[test]
     fn a_study_can_grow_without_moving_a_trial(

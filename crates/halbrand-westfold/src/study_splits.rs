@@ -6,8 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::{WestfoldError, WestfoldResult};
-use crate::groups::{check_groups_are_not_split, verify_disjoint_splits};
-use crate::outsiders::{give_roles, roles_in_use, why_excluded, AgentRoles, AGENT_UNKNOWN};
+use crate::groups::{check_groups_are_not_split, same_group, verify_disjoint_splits};
+use crate::outsiders::{give_roles, roles_in_use, why_excluded, AgentRoles};
 use crate::splits::{
     share_out, share_out_new, SplitFraction, SplitRole, TrialSplitRow, SPLIT_RULE,
 };
@@ -35,36 +35,23 @@ impl StudySplits {
         settled.checked(trials)
     }
 
-    /// The stored splits, if every trial has a part and they still fit the tables.
+    /// The stored splits, if they still fit the tables and another plan would not change them.
     pub fn in_force(tables: &StudyTables, trials: &[Trial]) -> WestfoldResult<Self> {
         if tables.splits.is_empty() {
             return Err(WestfoldError::NotSplit);
         }
         let stored = Self::stored(tables, trials)?;
-        match stored.not_placed(tables, trials)?[..] {
+        let planned = stored.clone().with_the_rest(tables, trials)?;
+        let rows = planned.rows.iter().enumerate();
+        let changed: Vec<&str> = rows
+            .filter(|(i, row)| stored.rows.get(*i) != Some(row))
+            .map(|(_, row)| row.trial_id.as_str())
+            .collect();
+        match changed[..] {
             [] => stored.checked(trials),
-            ref added => Err(WestfoldError::NotPlaced {
-                trials: names(added),
+            _ => Err(WestfoldError::NotPlaced {
+                trials: some_of(changed, "trial"),
             }),
-        }
-    }
-
-    /// The trials that have no part yet, unless they can never get one in these splits.
-    fn not_placed<'t, 'a>(
-        &self,
-        tables: &StudyTables,
-        trials: &'t [Trial<'a>],
-    ) -> WestfoldResult<Vec<&'t Trial<'a>>> {
-        let placed: BTreeSet<&str> = self.rows.iter().map(|r| r.trial_id.as_str()).collect();
-        let added: Vec<_> = trials.iter().filter(|t| !placed.contains(t.id)).collect();
-        if added.is_empty() {
-            return Ok(added);
-        }
-        let trials = names(&added);
-        match self.made_with {
-            None => Err(WestfoldError::NoSuppliedSplit { trials }),
-            Some(_) if tables.test_opened => Err(WestfoldError::AddedAfterTest { trials }),
-            Some(_) => Ok(added),
         }
     }
 
@@ -119,12 +106,10 @@ impl StudySplits {
             let Some(trial) = by_trial.get(row.trial_id.as_str()) else {
                 continue;
             };
-            if let Some(what) = contradiction(row, trial, &agents) {
+            if let Some(what) = contradiction(row, trial, &agents, &now.group_by) {
                 return Err(WestfoldError::TablesChanged { what });
             }
-            if task_of(row) == trial.block {
-                row.group_id = group_id(trial);
-            }
+            row.group_id = TrialSplitRow::name(&trial.group, trial.outsider());
         }
         Ok(splits)
     }
@@ -139,11 +124,20 @@ impl StudySplits {
         })
     }
 
-    /// Finds a part for trials that were added, and for outsiders whose agent is now known.
+    /// Finds a part for trials that were added, and looks again at the outsiders that were left
+    /// out. Nothing has used those, so their labels may still change.
     fn with_the_rest(mut self, tables: &StudyTables, trials: &[Trial]) -> WestfoldResult<Self> {
-        let added = self.not_placed(tables, trials)?;
+        let placed: BTreeSet<&str> = self.rows.iter().map(|r| r.trial_id.as_str()).collect();
+        let added: Vec<&Trial> = trials.iter().filter(|t| !placed.contains(t.id)).collect();
         if self.made_with.is_none() || tables.test_opened {
-            return Ok(self);
+            if added.is_empty() {
+                return Ok(self);
+            }
+            let trials = some_of(added.iter().map(|t| t.id), "trial");
+            return Err(match self.made_with {
+                None => WestfoldError::NoSuppliedSplit { trials },
+                Some(_) => WestfoldError::AddedAfterTest { trials },
+            });
         }
 
         let seed = tables.settings.seed;
@@ -155,14 +149,11 @@ impl StudySplits {
         let added_trials = added.len();
         let new_rows: Vec<TrialSplitRow> = added.iter().map(|t| row(t, &parts, &agents)).collect();
         let by_trial: BTreeMap<&str, &Trial> = trials.iter().map(|t| (t.id, t)).collect();
-        for row in &mut self.rows {
-            if row.excluded_reason.as_deref() != Some(AGENT_UNKNOWN) {
-                continue;
-            }
-            let agent = by_trial.get(row.trial_id.as_str()).and_then(|t| t.agent);
-            if agent.is_some() {
-                row.excluded_reason = why_excluded(agent, row.role, &agents).map(str::to_owned);
-                self.changed = true;
+        for row in self.rows.iter_mut().filter(|r| r.excluded_reason.is_some()) {
+            if let Some(trial) = by_trial.get(row.trial_id.as_str()) {
+                let reason = why_excluded(trial.agent, row.role, &agents).map(str::to_owned);
+                self.changed |= row.excluded_reason != reason;
+                row.excluded_reason = reason;
             }
         }
         self.changed |= added_trials > 0;
@@ -178,16 +169,13 @@ impl StudySplits {
     fn parts(&self) -> BTreeMap<String, SplitRole> {
         let mut parts = BTreeMap::new();
         // A listed agent's trial says more about its task than an outsider's: fit or selection.
-        let (outsiders, known): (Vec<_>, Vec<_>) = self
-            .rows
-            .iter()
-            .partition(|r| r.role == r.role.for_outsiders());
+        let (outsiders, known): (Vec<_>, Vec<_>) = self.rows.iter().partition(|r| r.outsider());
         for row in known {
             parts.insert(row.group_id.clone(), row.role);
         }
         for row in outsiders {
-            let task = task_of(row).to_owned();
-            parts.entry(task).or_insert(row.role.part());
+            let group = row.group().to_owned();
+            parts.entry(group).or_insert(row.role.part());
         }
         parts
     }
@@ -198,54 +186,33 @@ impl StudySplits {
     }
 }
 
-fn names(trials: &[&Trial]) -> String {
-    some_of(trials.iter().map(|t| t.id), "trial")
-}
-
-/// Added to the group of outsider trials, because they have other roles than the known ones.
-const OUTSIDER_GROUP: &str = "::outsider";
-
-fn group_id(trial: &Trial) -> String {
-    match trial.outsider() {
-        true => format!("{}{OUTSIDER_GROUP}", trial.group),
-        false => trial.group.clone(),
-    }
-}
-
-/// The group that a row was split with, as `Trial::group` names it.
-fn task_of(row: &TrialSplitRow) -> &str {
-    let group = row.group_id.as_str();
-    match row.role == row.role.for_outsiders() {
-        true => group.strip_suffix(OUTSIDER_GROUP).unwrap_or(group),
-        false => group,
-    }
-}
-
 fn row(trial: &Trial, parts: &BTreeMap<String, SplitRole>, agents: &AgentRoles) -> TrialSplitRow {
     let part = parts[&trial.group];
-    if !trial.outsider() {
-        return TrialSplitRow {
-            trial_id: trial.id.to_owned(),
-            group_id: group_id(trial),
-            role: part,
-            excluded_reason: None,
-        };
-    }
-    let role = part.for_outsiders();
+    let (role, excluded) = match trial.outsider() {
+        true => {
+            let role = part.for_outsiders();
+            (role, why_excluded(trial.agent, role, agents))
+        }
+        false => (part, None),
+    };
     TrialSplitRow {
         trial_id: trial.id.to_owned(),
-        group_id: group_id(trial),
+        group_id: TrialSplitRow::name(&trial.group, trial.outsider()),
         role,
-        excluded_reason: why_excluded(trial.agent, role, agents).map(str::to_owned),
+        excluded_reason: excluded.map(str::to_owned),
     }
 }
 
 /// What changed about a trial since Halbrand split it, if that matters for the split.
-fn contradiction(row: &TrialSplitRow, trial: &Trial, agents: &AgentRoles) -> Option<String> {
+fn contradiction(
+    row: &TrialSplitRow,
+    trial: &Trial,
+    agents: &AgentRoles,
+    group_by: &[String],
+) -> Option<String> {
     let id = trial.id;
-    let split_as_outsider = row.role == row.role.for_outsiders();
-    if split_as_outsider != trial.outsider() {
-        let [was, now] = match split_as_outsider {
+    if row.outsider() != trial.outsider() {
+        let [was, now] = match row.outsider() {
             true => ["an outsider", "a known trial"],
             false => ["a known trial", "an outsider"],
         };
@@ -253,24 +220,16 @@ fn contradiction(row: &TrialSplitRow, trial: &Trial, agents: &AgentRoles) -> Opt
             "trial {id} was split as {was} and is now planned as {now}"
         ));
     }
-    let group = task_of(row);
-    // The block stands for the task until its lineage is recorded.
-    if group != trial.group && ![group, trial.group.as_str()].contains(&trial.block) {
+    let group = row.group();
+    if !same_group(group, &trial.group, trial.block, group_by) {
         return Some(format!(
             "trial {id} was split with the group '{group}' and now belongs to '{}'",
             trial.group
         ));
     }
-    let stored = row.excluded_reason.as_deref();
-    if split_as_outsider
-        && stored != Some(AGENT_UNKNOWN)
-        && stored != why_excluded(trial.agent, row.role, agents)
-    {
-        return Some(format!(
-            "the label of outsider trial {id} is not the one it was split with"
-        ));
-    }
-    None
+    let used = trial.outsider() && row.excluded_reason.is_none();
+    (used && why_excluded(trial.agent, row.role, agents).is_some())
+        .then(|| format!("the label of outsider trial {id} is not the one it was split with"))
 }
 
 /// Every group, and whether it holds a trial of a listed agent.

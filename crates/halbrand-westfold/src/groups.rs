@@ -9,6 +9,9 @@ use crate::tables::{recorded, Context, Trial};
 
 const LINEAGE: &str = "task_lineage";
 
+/// The groups that the trials of each block were split with.
+pub(crate) type EarlierGroups<'a> = BTreeMap<&'a str, BTreeSet<&'a str>>;
+
 /// Names the group of each (trial, block): the values of the `group_by` fields, or its task
 /// lineage if there are none.
 ///
@@ -19,16 +22,41 @@ pub fn name_groups(
     context: &Context,
     group_by: &[String],
 ) -> WestfoldResult<Vec<String>> {
-    let fields = match group_by {
-        [] => vec![LINEAGE],
-        fields => fields.iter().map(String::as_str).collect(),
-    };
+    name_groups_again(trials, context, group_by, &EarlierGroups::new())
+}
+
+/// The same for a study that was split. A block keeps the values it was split with if none of its
+/// trials records them any more, for example because they were withdrawn.
+pub(crate) fn name_groups_again(
+    trials: &[(&str, &str)],
+    context: &Context,
+    group_by: &[String],
+    earlier: &EarlierGroups,
+) -> WestfoldResult<Vec<String>> {
+    let fields = fields_of(group_by);
+    let earlier: Vec<(&str, Vec<Vec<String>>)> = earlier
+        .iter()
+        .map(|(block, groups)| {
+            let groups = groups.iter().map(|group| values_of(group, &fields));
+            (*block, groups.collect())
+        })
+        .collect();
     let own = |trial: &str, field| recorded(context.get(trial)?, field);
     let mut of_block: BTreeMap<(&str, &str), BTreeSet<&str>> = BTreeMap::new();
     for (trial, block) in trials {
         for field in &fields {
             let values = of_block.entry((block, field)).or_default();
             values.extend(own(trial, field));
+        }
+    }
+    for (block, groups) in &earlier {
+        for (i, field) in fields.iter().enumerate() {
+            let values = of_block.entry((block, field)).or_default();
+            if values.is_empty() {
+                let before = groups.iter().filter_map(|values| values.get(i));
+                let before = before.map(String::as_str);
+                values.extend(before.filter(|value| *field != LINEAGE || value != block));
+            }
         }
     }
     let name = |(trial, block): &(&str, &str)| {
@@ -52,6 +80,31 @@ pub fn name_groups(
         })
     };
     trials.iter().map(name).collect()
+}
+
+fn fields_of(group_by: &[String]) -> Vec<&str> {
+    match group_by {
+        [] => vec![LINEAGE],
+        fields => fields.iter().map(String::as_str).collect(),
+    }
+}
+
+/// The values that a group was named after.
+fn values_of(group: &str, fields: &[&str]) -> Vec<String> {
+    let list = (fields.len() > 1).then(|| serde_json::from_str(group).ok());
+    list.flatten().unwrap_or_else(|| vec![group.to_owned()])
+}
+
+/// Whether two names mean the same group. The block stands for a lineage until one is recorded.
+pub(crate) fn same_group(a: &str, b: &str, block: &str, group_by: &[String]) -> bool {
+    let fields = fields_of(group_by);
+    let (of_a, of_b) = (values_of(a, &fields), values_of(b, &fields));
+    let mut pairs = fields.iter().zip(of_a.iter().zip(&of_b));
+    a == b
+        || of_a.len() == of_b.len()
+            && pairs.all(|(field, (a, b))| {
+                a == b || *field == LINEAGE && [a, b].into_iter().any(|value| value == block)
+            })
 }
 
 /// A list of texts exactly as Python's `json.dumps` writes it, because stored splits hold such
@@ -150,7 +203,8 @@ pub fn verify_disjoint_splits(rows: &[TrialSplitRow]) -> WestfoldResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::json_list;
+    use super::{json_list, name_groups_again};
+    use crate::tables::Context;
 
     #[test]
     fn lists_are_written_as_python_writes_them() {
@@ -158,5 +212,27 @@ mod tests {
         let python = r#"["a \"b\"", "c\\d", "\u00e9\n\r\t\b\f\u007f\u0001", "\ud83d\ude00, /"]"#;
         let values = ["a \"b\"", "c\\d", "é\n\r\t\u{8}\u{c}\u{7f}\u{1}", "😀, /"];
         assert_eq!(json_list(&values), python);
+    }
+
+    #[test]
+    fn a_block_keeps_the_values_that_nobody_records_any_more() {
+        let named = |field: &str, records: &[(&str, &str)], earlier: &[&str]| {
+            let record = |(trial, value): &(&str, &str)| {
+                let fields = [(field.to_owned(), Some((*value).to_owned()))];
+                ((*trial).to_owned(), fields.into())
+            };
+            let context: Context = records.iter().map(record).collect();
+            let earlier = [("t0", earlier.iter().copied().collect())].into();
+            let trials = [("a", "t0"), ("b", "t0")];
+            name_groups_again(&trials, &context, &[field.to_owned()], &earlier).unwrap()
+        };
+        // Its first trials were split before the lineage was known.
+        assert_eq!(
+            named("task_lineage", &[], &["repo", "t0"]),
+            ["repo", "repo"]
+        );
+        // Other fields never fall back to the block, so there its name is a value.
+        assert_eq!(named("family", &[], &["t0"]), ["t0", "t0"]);
+        assert_eq!(named("runner", &[("a", "X")], &["X", "Y"]), ["X", "X"]);
     }
 }

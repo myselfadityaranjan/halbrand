@@ -95,7 +95,10 @@ pub enum WestfoldError {
     #[error("this study has no splits yet; run plan first")]
     NotSplit,
 
-    #[error("{trials} were added after the splits were made; run plan again to place them")]
+    #[error(
+        "no plan has placed {trials} yet, because they were added or labelled after the last one; \
+         run plan again"
+    )]
     NotPlaced { trials: String },
 
     #[error(

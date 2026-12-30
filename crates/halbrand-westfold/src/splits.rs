@@ -75,6 +75,32 @@ pub struct TrialSplitRow {
     pub excluded_reason: Option<String>,
 }
 
+/// Added to the group of outsider trials, because they have other roles than the known ones.
+const OUTSIDER_GROUP: &str = "::outsider";
+
+impl TrialSplitRow {
+    /// The name that a row stores for a group.
+    pub(crate) fn name(group: &str, outsider: bool) -> String {
+        match outsider {
+            true => format!("{group}{OUTSIDER_GROUP}"),
+            false => group.to_owned(),
+        }
+    }
+
+    pub(crate) fn outsider(&self) -> bool {
+        self.role == self.role.for_outsiders()
+    }
+
+    /// The group that the trial was split with, as [`Trial::group`](crate::Trial) names it.
+    pub(crate) fn group(&self) -> &str {
+        let name = self.group_id.as_str();
+        match self.outsider() {
+            true => name.strip_suffix(OUTSIDER_GROUP).unwrap_or(name),
+            false => name,
+        }
+    }
+}
+
 /// The share of the groups that each part gets.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SplitFraction {

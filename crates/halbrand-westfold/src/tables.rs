@@ -6,7 +6,7 @@ use halbrand_anor::{LabelSource, PlannedRole, TerminalStatus};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{WestfoldError, WestfoldResult};
-use crate::groups::name_groups;
+use crate::groups::{name_groups_again, EarlierGroups};
 use crate::outsiders::AgentRoles;
 use crate::splits::TrialSplitRow;
 
@@ -193,7 +193,8 @@ impl StudyTables {
             }
         }
         let ids: Vec<(&str, &str)> = planned().map(|t| (&*t.trial_id, &*t.block_id)).collect();
-        let groups = name_groups(&ids, &self.context, &self.settings.group_by)?;
+        let group_by = &self.settings.group_by;
+        let groups = name_groups_again(&ids, &self.context, group_by, &self.earlier_groups())?;
         let joined = planned().zip(groups).map(|(t, group)| Trial {
             id: &t.trial_id,
             block: &t.block_id,
@@ -205,5 +206,21 @@ impl StudyTables {
             group,
         });
         Ok(joined.collect())
+    }
+
+    /// Groups in splits from elsewhere may have any name, so they say nothing here.
+    fn earlier_groups(&self) -> EarlierGroups<'_> {
+        let mut groups = EarlierGroups::new();
+        if self.splits_made_with.is_some() {
+            let trials = self.trials.iter();
+            let blocks: BTreeMap<&str, &str> =
+                trials.map(|t| (&*t.trial_id, &*t.block_id)).collect();
+            for row in &self.splits {
+                if let Some(block) = blocks.get(&*row.trial_id) {
+                    groups.entry(block).or_default().insert(row.group());
+                }
+            }
+        }
+        groups
     }
 }
