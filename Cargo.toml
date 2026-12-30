@@ -20,17 +20,17 @@ license = "Apache-2.0"
 authors = ["Aditya Ranjan <180805124+myselfadityaranjan@users.noreply.github.com>"]
 repository = "https://github.com/myselfadityaranjan/halbrand"
 homepage = "https://myselfadityaranjan.github.io/halbrand"
-keywords = ["behavioral-biometrics", "agent-fingerprinting", "feasibility", "open-set", "reproducibility"]
+keywords = ["ai-agents", "evaluation", "benchmark", "confounding", "reproducibility"]
 categories = ["science", "algorithms", "mathematics"]
 
 [workspace.dependencies]
 criterion = { version = "0.5", features = ["html_reports"] }
-halbrand-anor = { path = "crates/halbrand-anor" }
-halbrand-ithil = { path = "crates/halbrand-ithil" }
-halbrand-gil = { path = "crates/halbrand-gil" }
-halbrand-westfold = { path = "crates/halbrand-westfold" }
-halbrand-estel = { path = "crates/halbrand-estel" }
-halbrand-traces = { path = "crates/halbrand-traces" }
+halbrand-anor = { path = "crates/halbrand-anor", version = "0.3.0" }
+halbrand-ithil = { path = "crates/halbrand-ithil", version = "0.3.0" }
+halbrand-gil = { path = "crates/halbrand-gil", version = "0.3.0" }
+halbrand-westfold = { path = "crates/halbrand-westfold", version = "0.3.0" }
+halbrand-estel = { path = "crates/halbrand-estel", version = "0.3.0" }
+halbrand-traces = { path = "crates/halbrand-traces", version = "0.3.0" }
 proptest = "1.6"
 pyo3 = "0.30"
 rayon = "1.10"
