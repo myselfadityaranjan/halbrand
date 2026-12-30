@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::action::{Action, Known};
 use crate::folder::{Found, ImportError, Run};
+use crate::layout::Layout;
 use crate::tools::ToolUse;
 use crate::trace::Outcome;
 
@@ -712,24 +713,44 @@ fn most_common(programs: &BTreeMap<&str, usize>) -> String {
 }
 
 /// Points out traces that the layout says nothing about.
-fn outside(found: &Found) -> Option<String> {
+fn outside(found: &Found) -> Vec<String> {
     let outside = &found.outside;
-    let example = outside.traces.first()?;
-    let traces = match outside.traces.len() {
-        1 => "1 trace does".to_owned(),
-        count => format!("{count} traces do"),
-    };
-    let advice = match &outside.wider {
-        Some(wider) => format!("The layout {wider} fits them too."),
-        None => "Say with --layout where their path names the harness, the agent and the task, or \
-                 move them out of the folder."
-            .to_owned(),
-    };
-    Some(format!(
-        "{traces} not fit the layout {}, so they are not in the study, for example {example}. \
-         {advice}",
-        outside.layout
-    ))
+    let mut warnings = Vec::new();
+    if let Some(example) = outside.traces.first() {
+        let layout = &outside.layout;
+        let (files, are_they, them) = match outside.traces.len() {
+            1 => ("1 file with traces does".to_owned(), "it is", "it"),
+            count => (format!("{count} files with traces do"), "they are", "them"),
+        };
+        let advice = match &outside.wider {
+            Some(wider) => format!("The layout {wider} fits {them} too."),
+            None if *layout == Layout::Harbor.to_string() => {
+                "Harbor writes a result.json for each trial, which says what ran. Import a trace \
+                 without one by itself, with a layout that names the harness, the agent and the \
+                 task."
+                    .to_owned()
+            }
+            None => format!(
+                "Say with --layout where the path names the harness, the agent and the task, or \
+                 move {them} out of the folder."
+            ),
+        };
+        warnings.push(format!(
+            "{files} not fit the layout {layout}, so {are_they} not in the study, for example \
+             {example}. {advice}"
+        ));
+    }
+    if let Some(example) = outside.packed.first() {
+        let (files, them, traces) = match outside.packed.len() {
+            1 => ("1 file is".to_owned(), "it", "it is a trace"),
+            count => (format!("{count} files are"), "them", "they are traces"),
+        };
+        warnings.push(format!(
+            "{files} packed with gzip, which Halbrand does not unpack, for example {example}. \
+             Unpack {them} first if {traces}."
+        ));
+    }
+    warnings
 }
 
 /// Points out paths that the layout can split in several ways, and how one of them was read.

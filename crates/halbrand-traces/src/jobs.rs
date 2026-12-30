@@ -1,6 +1,6 @@
 //! The jobs folder of Harbor, where each trial has a folder of its own.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -90,12 +90,36 @@ enum Entry {
     Job,
 }
 
+/// The folders of the trials and of the jobs, each with a `/` at its end.
+#[derive(Default)]
+pub(crate) struct Places {
+    trials: HashSet<String>,
+    jobs: HashSet<String>,
+}
+
+impl Places {
+    pub(crate) fn is_in_trial(&self, name: &str) -> bool {
+        let mut ends = name.match_indices('/').map(|(at, _)| at + 1);
+        self.trials.contains("") || ends.any(|end| self.trials.contains(&name[..end]))
+    }
+
+    /// Whether a job has this file directly in its folder.
+    pub(crate) fn is_of_job(&self, name: &str) -> bool {
+        self.jobs.contains(folder_of(name))
+    }
+}
+
+fn folder_of(name: &str) -> &str {
+    &name[..name.rfind('/').map_or(0, |at| at + 1)]
+}
+
+/// Reads the trials, and says where they are.
 pub(crate) fn read_jobs(
     folder: &Path,
     files: &Files,
     tools: &ToolMap,
     stop: &AtomicBool,
-) -> Result<Found, ImportError> {
+) -> Result<(Found, Places), ImportError> {
     let describes_trial =
         |name: &str| name.ends_with("result.json") || name.ends_with("config.json");
     let trials = files.iter().filter(|(name, _)| describes_trial(name));
@@ -122,8 +146,16 @@ pub(crate) fn read_jobs(
         ..Found::default()
     };
     found.linked.sort();
+    let mut places = Places::default();
+    let of_links = found.linked.iter().map(|name| folder_of(name).to_owned());
+    places.trials.extend(of_links);
     let mut repeats: HashMap<(String, String, String), usize> = HashMap::new();
     for (name, entry) in read {
+        let folders = match entry {
+            Entry::Job => &mut places.jobs,
+            Entry::Nameless | Entry::Run(_) => &mut places.trials,
+        };
+        folders.insert(folder_of(name).to_owned());
         match entry {
             Entry::Job => {}
             Entry::Nameless => found.nameless.push(name.clone()),
@@ -136,7 +168,7 @@ pub(crate) fn read_jobs(
             }
         }
     }
-    Ok(found)
+    Ok((found, places))
 }
 
 fn is_trial(data: &Option<Value>) -> bool {
