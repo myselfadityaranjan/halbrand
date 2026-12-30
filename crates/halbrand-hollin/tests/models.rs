@@ -417,7 +417,7 @@ fn malformed_model_files_are_refused() {
             Logistic,
             "/estimator/name".to_string(),
             json!("os.system"),
-            "unknown variant",
+            "name: this is not what Halbrand stores there",
         ),
         (
             Logistic,

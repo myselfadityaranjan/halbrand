@@ -3,7 +3,9 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use halbrand_anor::{AssessmentState, FeatureView, TerminalStatus};
+use halbrand_anor::{
+    shown_field, stored_json_problem, AssessmentState, FeatureView, TerminalStatus,
+};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -386,10 +388,11 @@ impl Model {
         match file.get("format") {
             Some(Value::String(format)) if format == MODEL_FORMAT => {}
             found => {
+                let name = found.map(|name| name.as_str().unwrap_or_default());
                 return Err(HollinError::UnsupportedFormat {
-                    found: found.map_or_else(|| "without a name".to_string(), Value::to_string),
+                    found: name.map_or("without a name", shown_field).to_owned(),
                     expected: MODEL_FORMAT,
-                })
+                });
             }
         }
         let mut estimator: Value = take(&mut file, "estimator")?;
@@ -409,7 +412,8 @@ impl Model {
             if gate.limits.is_some() {
                 status = GateStatus::NotUsed;
             }
-            let table: CellTable = serde_json::from_value(state).map_err(malformed)?;
+            let table: CellTable =
+                serde_json::from_value(state).map_err(|e| malformed(stored_json_problem(&e)))?;
             table.check(agents.len())?;
             Rule::Cells(table)
         } else {
@@ -451,7 +455,9 @@ fn read_scorer(
             let feature: String = take(state, "feature")?;
             let column = features.iter().position(|name| *name == feature);
             Scorer::OneFeature {
-                column: column.ok_or_else(|| malformed(format!("no feature '{feature}'")))?,
+                column: column.ok_or_else(|| {
+                    malformed("feature is not one of the names of the preprocessor")
+                })?,
                 linear: take(state, "linear")?,
             }
         }
@@ -465,7 +471,8 @@ fn read_scorer(
 fn take<T: DeserializeOwned>(object: &mut Value, field: &str) -> HollinResult<T> {
     let value = object.get_mut(field).map(Value::take);
     let value = value.ok_or_else(|| malformed(format!("{field} is missing")))?;
-    serde_json::from_value(value).map_err(|e| malformed(format!("{field}: {e}")))
+    serde_json::from_value(value)
+        .map_err(|e| malformed(format!("{field}: {}", stored_json_problem(&e))))
 }
 
 fn malformed(detail: impl fmt::Display) -> HollinError {

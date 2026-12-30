@@ -11,7 +11,8 @@ use halbrand_anor::{
     sha256_hex, AssignmentRecord, ClockDomain, ContextRecord, InputMode, LabelRecord, LabelSource,
     ObservationRecord, PhysicalUnit, PlannedRole, SourceGranularity, TerminalStatus,
 };
-use halbrand_bundle::{before_each_change, Bundle, NewStudy, Trust};
+use halbrand_bundle::for_tests::before_each_change;
+use halbrand_bundle::{Bundle, NewStudy, Trust};
 use halbrand_westfold::{SplitRole, TrialSplitRow};
 use serde_json::Value;
 use tempfile::TempDir;

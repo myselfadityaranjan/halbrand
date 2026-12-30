@@ -641,6 +641,58 @@ fn records_that_make_no_sense_are_refused() {
     );
 }
 
+/// Every one of these checks guards a rule that nothing else would notice.
+#[test]
+fn records_that_would_mislead_later_steps_are_refused() {
+    let (_folder, bundle) = empty_study();
+    let check = |result: halbrand_bundle::Result<()>, expected: &str| {
+        assert_eq!(result.unwrap_err().to_string(), expected);
+    };
+    let excluded = TrialSplitRow {
+        excluded_reason: Some("two\nlines".into()),
+        ..split("t1", "g", SplitRole::Fit)
+    };
+    check(
+        bundle.write_splits(&[excluded], None),
+        "split 1: excluded_reason must be one line of at most 256 characters (trial 't1')",
+    );
+    let dropped = AssignmentRecord {
+        dropped_events: 1 << 63,
+        ..assignment("t1", None)
+    };
+    check(
+        bundle.write_assignments(&[dropped]),
+        "assignment 1: dropped_events is too large (trial 't1')",
+    );
+    let early = LabelRecord {
+        interval_start_ms: -1,
+        ..label("t1", "A")
+    };
+    check(
+        bundle.write_labels(&[early], Trust::default()),
+        "label 1: interval_start_ms cannot be negative (trial 't1')",
+    );
+    for score in [f64::NAN, f64::INFINITY] {
+        let odd = OutcomeRecord {
+            score: Some(score),
+            ..outcome("t1")
+        };
+        check(
+            bundle.write_outcomes(&[odd]),
+            "outcome 1: score must be a finite number (trial 't1')",
+        );
+    }
+    for (name, problem) in [
+        ("", "cannot be empty"),
+        ("two\nlines", "must be one line of at most 256 characters"),
+    ] {
+        let mut record = context("t1");
+        record.factors.insert(name.into(), None);
+        let expected = format!("context record 1: the name of a field {problem} (trial 't1')");
+        check(bundle.write_context(&[record]), &expected);
+    }
+}
+
 /// Whatever private text ends up in whatever field, no error repeats it.
 #[test]
 fn errors_never_repeat_private_text() {
@@ -804,7 +856,7 @@ fn a_study_written_with_pyarrow_has_the_same_records() {
         .to_string();
     assert_eq!(
         error,
-        "observation 6: dx must be a finite number (trial 't2')"
+        "observations.parquet, row 6: dx must be a finite number (trial 't2')"
     );
 }
 

@@ -27,6 +27,8 @@ Every file is a table, TOML or JSON, so opening a bundle does not run code from 
 
 - **Checksums.** `manifest.json` records a SHA-256 for every file, and each file is checked when it is read. This catches damage, hand edits and mixed-up files. It does not stop someone who also edits the manifest.
 - **Links.** Halbrand never changes a file through a link, because a study that someone sends you could then change your own files. If a file or folder of the study is a link, a change stops and names it. Reading a file through a link works.
+- **Rows.** Every step checks the values that it reads by the same rules as when you write them. An error names the file, the row and the field, and never repeats the value, because it can be private. `RunBundle` still returns such a row, so that you can correct it and write the table again.
+- **Sizes.** A small file can claim to hold any amount of data, so there are limits: 10 million observations, 1 million rows in any other table, 64 KiB for one text, 2 GiB for a table, 256 MiB for a JSON file and 1 MiB for `study.toml`. Halbrand does not write more than it reads.
 - **`study.toml`.** You can edit it, but the change counts only after you run `plan` again. If the change affects a trained model, train again too. Until then, `report()` leaves out the old evaluation and names the setting that changed.
 - **Models.** `fit.json` holds a checksum of each model file and of the training data. `evaluate()` refuses to test anything else, and `report()` leaves out an evaluation that belongs to another training.
 - **Test set.** Every `evaluate()` is logged under `test_set_openings`. Reports say how often the test set was opened, and warn if it was already used to score a different model.
@@ -37,7 +39,7 @@ Every file is a table, TOML or JSON, so opening a bundle does not run code from 
 - If a program is stopped while it writes, or the disk is full, the study is still the one from before the change. The next change cleans up what was left.
 - Programs that write at the same time wait for each other. On a file system without locks, such as some network drives, write from one program at a time.
 - If another program keeps an old file from being replaced, for example because it has the file open on Windows, you get an error that names the file. The change is stored, and Halbrand reads the new version. Close that program and do the same again to get rid of the old file.
-- If you read `manifest.json` with `RunBundle`, change it and write it back, Halbrand refuses it if the study has changed in between. It also refuses a manifest without the earlier `test_set_openings` or with other `artifact_checksums`. Fields that Halbrand does not know are kept.
+- If you read `manifest.json` with `RunBundle`, change it and write it back, Halbrand refuses it if the study has changed in between. It also refuses a manifest without the earlier `test_set_openings` or with other `artifact_checksums`. Fields that Halbrand does not know are kept, but it rounds whole numbers in them that do not fit into 64 bits, so store those as text.
 - If you do the same with the ledger, you can only add to it. Halbrand refuses a ledger that lacks a stored entry or changes one, so an old copy cannot hide what a report was made from. `register_lineage` replaces an entry.
 
 ### Withdrawing a trial or participant

@@ -7,7 +7,7 @@ use std::path::Path;
 
 /// Nothing, unless a test wants to look.
 fn about_to_change() {
-    #[cfg(feature = "watch-changes")]
+    #[cfg(feature = "for-tests")]
     watch::look();
 }
 
@@ -54,7 +54,7 @@ pub(crate) fn sync_folder(path: &Path) -> io::Result<()> {
 }
 
 /// For tests only: shows what a program would leave behind if it were killed.
-#[cfg(feature = "watch-changes")]
+#[cfg(feature = "for-tests")]
 pub(crate) mod watch {
     use std::cell::RefCell;
     use std::rc::Rc;

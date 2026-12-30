@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use halbrand_anor::sha256_hex;
+use halbrand_anor::{read_stored_json, sha256_hex};
 use halbrand_bundle::Contents;
 use halbrand_hollin::{
     Design, EstimatorName, EvaluationReport, FitReport, SealedTest, StoredModel, TestRequest,
@@ -113,7 +113,7 @@ impl Study {
 
 /// Reads a file of an earlier step.
 fn parsed<T: DeserializeOwned>(file: &str, text: &str) -> Result<T> {
-    serde_json::from_str(text).map_err(|problem| {
+    read_stored_json(text).map_err(|problem| {
         Error::Outdated(format!(
             "{file} is from another version of Halbrand, or was not written by it; run fit again \
              ({problem})"

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use halbrand_anor::{
-    validate_identifier, validate_label_trust, validate_one_row_per_trial,
+    read_stored_json, validate_identifier, validate_label_trust, validate_one_row_per_trial,
     validate_one_target_per_trial, AnorError, AssignmentRecord, ClockDomain, ContextRecord,
     LabelRecord, ObservationRecord, OutcomeRecord, RunManifest, StudyConfig, TestOpening,
     WithdrawalAuditEntry, WithdrawalImpact, WithdrawalLedger, BUNDLE_FORMAT,
@@ -18,7 +18,7 @@ use crate::files::{is_inside, Change, Files, Snapshot};
 use crate::json;
 use crate::record::{check_each, columns_of, from_table, to_table, Record};
 use crate::study;
-use crate::table::{Column, Table, Texts};
+use crate::table::{too_many_rows, Column, Table, Texts, TOO_LONG};
 use crate::time::now;
 use crate::trials::IncompleteTrials;
 
@@ -150,7 +150,7 @@ impl Observations {
     /// The events of one trial, in the order in which they were stored.
     pub fn of_trial(&self, trial_id: &str) -> Result<Vec<ObservationRecord>> {
         let rows = self.rows.get(trial_id).into_iter().flatten();
-        rows.map(|row| from_table(&self.table, *row as usize))
+        rows.map(|row| from_table(&self.table, *row as usize, Record::check_stored))
             .collect()
     }
 }
@@ -629,7 +629,7 @@ pub(crate) fn accepted_study(snapshot: &Snapshot) -> Result<StudyConfig> {
 
 pub(crate) fn ledger(snapshot: &Snapshot) -> Result<WithdrawalLedger> {
     let text = snapshot.text(LEDGER)?;
-    serde_json::from_str(&text).map_err(|e| BundleError::unreadable(LEDGER, e))
+    read_stored_json(&text).map_err(|e| BundleError::unreadable(LEDGER, e))
 }
 
 fn write_ledger(change: &mut Change, ledger: &WithdrawalLedger) -> Result<()> {
@@ -667,7 +667,7 @@ pub(crate) fn artifact_file(folder: &str, name: &str, ending: &str) -> Result<St
 fn read_some<R: Record>(snapshot: &Snapshot, wanted: Option<&[&str]>) -> Result<Table> {
     let columns = columns_of::<R>();
     match snapshot.read(R::FILE)? {
-        Some(bytes) => Table::from_parquet(R::FILE, bytes, &columns, wanted),
+        Some(bytes) => Table::from_parquet(R::FILE, bytes, &columns, wanted, R::MOST_ROWS),
         None => Ok(Table::new(0, R::columns(&[]))),
     }
 }
@@ -681,8 +681,16 @@ fn read_columns<R: Record>(snapshot: &Snapshot, wanted: &[&str]) -> Result<Table
     read_some::<R>(snapshot, Some(wanted))
 }
 
+/// The records of a table, without a check, so that someone can read them to correct them.
 fn records_of<R: Record>(table: &Table) -> Result<Vec<R>> {
-    (0..table.len()).map(|row| from_table(table, row)).collect()
+    let rows = 0..table.len();
+    rows.map(|row| from_table(table, row, |_| Ok(()))).collect()
+}
+
+fn checked_records_of<R: Record>(table: &Table) -> Result<Vec<R>> {
+    let rows = 0..table.len();
+    rows.map(|row| from_table(table, row, R::check_stored))
+        .collect()
 }
 
 fn read_records<R: Record>(snapshot: &Snapshot) -> Result<Vec<R>> {
@@ -690,6 +698,17 @@ fn read_records<R: Record>(snapshot: &Snapshot) -> Result<Vec<R>> {
 }
 
 pub(crate) fn write_table<R: Record>(change: &mut Change, table: &Table) -> Result<()> {
+    let too_large = |problem: String| BundleError::TooLarge {
+        file: R::FILE.to_owned(),
+        problem,
+    };
+    if table.len() > R::MOST_ROWS {
+        return Err(too_large(too_many_rows(R::MOST_ROWS)));
+    }
+    if let Some((row, name)) = table.long_text() {
+        let problem = format!("in row {}, {name} {TOO_LONG}", row + 1);
+        return Err(too_large(problem));
+    }
     change.write(R::FILE, table.to_parquet(R::FILE)?);
     Ok(())
 }
@@ -842,12 +861,12 @@ pub(crate) fn read_tables(snapshot: &Snapshot) -> Result<Tables> {
     one_row_per_trial::<TrialSplitRow>(&splits, &assigned)?;
     one_row_per_trial::<OutcomeRecord>(&outcomes, &assigned)?;
     Ok(Tables {
-        assignments: records_of(&assignments)?,
+        assignments: checked_records_of(&assignments)?,
         observations: Observations::new(observations),
-        context: records_of(&context)?,
-        labels: records_of(&labels)?,
-        splits: records_of(&splits)?,
-        outcomes: records_of(&outcomes)?,
+        context: checked_records_of(&context)?,
+        labels: checked_records_of(&labels)?,
+        splits: checked_records_of(&splits)?,
+        outcomes: checked_records_of(&outcomes)?,
     })
 }
 

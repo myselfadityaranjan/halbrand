@@ -3,11 +3,11 @@
 use std::collections::BTreeSet;
 use std::fmt::{self, Write};
 
-use halbrand_anor::printable;
+use halbrand_anor::{printable, shortened};
 use halbrand_estel::GroupedInterval;
 use serde_json::json;
 
-use crate::compare::{Change, Comparison, PairedTest, TrainingData};
+use crate::compare::{Change, Comparison, PairedTest, TrainingData, LONGEST_SETTING};
 use crate::estimator::EstimatorName;
 use crate::scorecard::Scorecard;
 use crate::slices::{described, Slice};
@@ -372,8 +372,8 @@ impl fmt::Display for Comparison {
         }
         for (name, Change { a, b }) in &self.changed_settings {
             let short = |value: &serde_json::Value| match value.as_str() {
-                Some(text) => printable(text),
-                None => printable(&value.to_string()),
+                Some(text) => shortened(text, LONGEST_SETTING),
+                None => shortened(&value.to_string(), LONGEST_SETTING),
             };
             write!(f, "\nChanged: {name}, from {} to {}", short(a), short(b))?;
         }

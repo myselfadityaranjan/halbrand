@@ -518,11 +518,7 @@ impl SealedTest {
         }
         let changed = changes(&json!(fit.settings), &json!(request.settings.model));
         if let Some((name, change)) = changed.into_iter().next() {
-            return Err(HollinError::SettingChanged {
-                name,
-                from: change.a.to_string(),
-                to: change.b.to_string(),
-            });
+            return Err(HollinError::SettingChanged { name, change });
         }
         for (name, stored) in &request.models {
             let recorded = fit.models.get(name).and_then(|m| m.sha256.as_ref());

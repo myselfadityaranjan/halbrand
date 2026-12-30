@@ -1,10 +1,19 @@
 use thiserror::Error;
 
 use crate::schema::QualityFlag;
-use crate::text::printable;
+use crate::text::{printable, shortened};
 
 /// Canonical result alias for `halbrand-anor`.
 pub type AnorResult<T> = Result<T, AnorError>;
+
+/// The message of the TOML parser repeats the line that is wrong, which can be of any length.
+fn short_lines(message: &str) -> String {
+    let lines: Vec<String> = message
+        .split('\n')
+        .map(|line| shortened(line, 160))
+        .collect();
+    lines.join("\n")
+}
 
 /// Structured failure modes for schema validation, study configuration,
 /// bundle compatibility checks, and record withdrawal enforcement.
@@ -78,10 +87,11 @@ pub enum AnorError {
     )]
     WithdrawnRecord { record_id: String },
 
-    #[error("TOML parse error: {0}")]
+    #[error("TOML parse error: {}", short_lines(.0))]
     TomlParse(String),
 
-    #[error("JSON serialization error: {0}")]
+    /// A stored file does not hold what it should.
+    #[error("{0}")]
     Json(String),
 
     #[error("{place}: {problem}")]

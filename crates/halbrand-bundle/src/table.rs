@@ -15,6 +15,8 @@ use parquet::file::reader::{FileReader, SerializedFileReader};
 use parquet::file::writer::SerializedFileWriter;
 use parquet::schema::parser::parse_message_type;
 
+use halbrand_anor::{shortened, shown_field};
+
 use crate::error::{BundleError, Result};
 use crate::record::Value;
 
@@ -24,6 +26,28 @@ const KEY: &str = "trial_id";
 const ROW_GROUP: usize = 1 << 20;
 /// Rows that are converted at a time.
 const BATCH: usize = 1 << 13;
+/// The most bytes that one text can have. No field comes near it, but a small file could hold many
+/// texts of any length.
+const LONGEST: usize = 1 << 16;
+pub(crate) const TOO_LONG: &str = "is longer than 65536 bytes, the most that Halbrand reads";
+/// The most characters of an error of the Parquet library that are worth showing.
+const LONGEST_ERROR: usize = 200;
+
+pub(crate) fn too_many_rows(most: usize) -> String {
+    format!("it has more than {most} rows, the most that Halbrand reads")
+}
+
+/// Why a column cannot be read.
+enum Trouble {
+    WithTheFile(ParquetError),
+    InRow { row: usize, problem: &'static str },
+}
+
+impl From<ParquetError> for Trouble {
+    fn from(error: ParquetError) -> Self {
+        Self::WithTheFile(error)
+    }
+}
 
 /// What a column holds. Every column can have missing values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -276,6 +300,17 @@ impl Table {
         self.rows = wanted.iter().filter(|wanted| **wanted).count();
     }
 
+    /// The row and the column of the first text that nobody could read again.
+    pub(crate) fn long_text(&self) -> Option<(usize, &'static str)> {
+        self.columns().find_map(|(name, column)| match column {
+            Column::Text(texts) if texts.distinct.iter().any(|t| t.len() > LONGEST) => {
+                let is_long = |text: Option<&str>| text.is_some_and(|text| text.len() > LONGEST);
+                texts.iter().position(is_long).map(|row| (row, name))
+            }
+            _ => None,
+        })
+    }
+
     /// The table as a Parquet file.
     pub(crate) fn to_parquet(&self, file: &str) -> Result<Vec<u8>> {
         self.write().map_err(|e| BundleError::unreadable(file, e))
@@ -309,23 +344,27 @@ impl Table {
     /// versions stored fewer. `wanted` limits which columns are read; the others stay missing. The
     /// trials are always read, because a file can claim any number of rows without having them.
     pub(crate) fn from_parquet(
-        file: &str,
+        file: &'static str,
         bytes: Vec<u8>,
         specs: &[ColumnSpec],
         wanted: Option<&[&str]>,
+        most_rows: usize,
     ) -> Result<Self> {
         // The parquet crate panics on some damaged files.
-        catch_unwind(|| Self::read(file, bytes, specs, wanted))
+        catch_unwind(|| Self::read(file, bytes, specs, wanted, most_rows))
             .unwrap_or_else(|_| Err(BundleError::unreadable(file, "it is damaged")))
     }
 
     fn read(
-        file: &str,
+        file: &'static str,
         bytes: Vec<u8>,
         specs: &[ColumnSpec],
         wanted: Option<&[&str]>,
+        most_rows: usize,
     ) -> Result<Self> {
-        let unreadable = |e: ParquetError| BundleError::unreadable(file, e);
+        let unreadable = |e: ParquetError| {
+            BundleError::unreadable(file, shortened(&e.to_string(), LONGEST_ERROR))
+        };
         let reader = SerializedFileReader::new(Bytes::from(bytes)).map_err(unreadable)?;
         let schema = reader.metadata().file_metadata().schema_descr();
         let mut places = Vec::new();
@@ -334,8 +373,9 @@ impl Table {
             let place = specs.iter().position(|spec| spec.name == name);
             let place = place.ok_or_else(|| {
                 let problem = format!(
-                    "this version of Halbrand does not know its column '{name}'; use the version \
-                     that wrote it"
+                    "this version of Halbrand does not know its column '{}'; use the version that \
+                     wrote it",
+                    shown_field(&name)
                 );
                 BundleError::unreadable(file, problem)
             })?;
@@ -353,10 +393,15 @@ impl Table {
             columns: specs.iter().map(|s| (*s, Column::empty(s.kind))).collect(),
             rows: 0,
         };
+        // The file says how many rows it has, so this takes no memory.
+        let groups = reader.metadata().row_groups().iter();
+        let claimed = groups.map(|group| u64::try_from(group.num_rows()).unwrap_or(u64::MAX));
+        if claimed.fold(0, u64::saturating_add) > most_rows as u64 {
+            return Err(BundleError::unreadable(file, too_many_rows(most_rows)));
+        }
         for group in 0..reader.num_row_groups() {
             let group = reader.get_row_group(group).map_err(unreadable)?;
-            let rows = usize::try_from(group.metadata().num_rows())
-                .map_err(|e| BundleError::unreadable(file, e))?;
+            let rows = usize::try_from(group.metadata().num_rows()).unwrap_or(usize::MAX);
             for (i, &place) in places.iter().enumerate() {
                 let (spec, column) = &mut table.columns[place];
                 let skip = |wanted: &[&str]| spec.name != KEY && !wanted.contains(&spec.name);
@@ -365,7 +410,14 @@ impl Table {
                 }
                 let optional = group.metadata().column(i).column_descr().max_def_level() > 0;
                 let source = group.get_column_reader(i).map_err(unreadable)?;
-                read_column(source, rows, optional, column).map_err(unreadable)?;
+                read_column(source, rows, optional, column).map_err(|trouble| match trouble {
+                    Trouble::WithTheFile(error) => unreadable(error),
+                    Trouble::InRow { row, problem } => BundleError::Row {
+                        file,
+                        row: row + 1,
+                        problem: crate::record::problem(spec.name, problem),
+                    },
+                })?;
             }
             table.rows += rows;
         }
@@ -434,11 +486,18 @@ fn read_column(
     rows: usize,
     optional: bool,
     column: &mut Column,
-) -> ParquetResult<()> {
+) -> std::result::Result<(), Trouble> {
     match (source, column) {
         (ColumnReader::ByteArrayColumnReader(source), Column::Text(texts)) => {
             read_values(source, rows, optional, |value| {
-                texts.push(value.map(ByteArray::as_utf8).transpose()?);
+                let row = texts.rows.len();
+                let trouble = |problem| Trouble::InRow { row, problem };
+                let text = value.map(ByteArray::as_utf8).transpose();
+                let text = text.map_err(|_| trouble("is not UTF-8 text"))?;
+                if text.is_some_and(|text| text.len() > LONGEST) {
+                    return Err(trouble(TOO_LONG));
+                }
+                texts.push(text);
                 Ok(())
             })
         }
@@ -457,7 +516,7 @@ fn read_column(
         (ColumnReader::BoolColumnReader(source), Column::Bool(values)) => {
             read_numbers(source, rows, optional, values, |v| v)
         }
-        _ => Err(other_kind()),
+        _ => Err(other_kind().into()),
     }
 }
 
@@ -467,7 +526,7 @@ fn read_numbers<T: DataType<T: Copy>, V>(
     optional: bool,
     out: &mut Vec<Option<V>>,
     convert: impl Fn(T::T) -> V,
-) -> ParquetResult<()> {
+) -> std::result::Result<(), Trouble> {
     read_values(source, rows, optional, |value| {
         out.push(value.copied().map(&convert));
         Ok(())
@@ -479,8 +538,8 @@ fn read_values<T: DataType>(
     mut source: ColumnReaderImpl<T>,
     rows: usize,
     optional: bool,
-    mut push: impl FnMut(Option<&T::T>) -> ParquetResult<()>,
-) -> ParquetResult<()> {
+    mut push: impl FnMut(Option<&T::T>) -> std::result::Result<(), Trouble>,
+) -> std::result::Result<(), Trouble> {
     let (mut values, mut levels) = (Vec::new(), Vec::new());
     let mut left = rows;
     while left > 0 {
@@ -490,7 +549,7 @@ fn read_values<T: DataType>(
         let (found, _, _) =
             source.read_records(wanted, optional.then_some(&mut levels), None, &mut values)?;
         if found == 0 {
-            return Err(ParquetError::EOF(format!("{left} rows are missing")));
+            return Err(ParquetError::EOF(format!("{left} rows are missing")).into());
         }
         left -= found;
         if optional {
@@ -554,7 +613,7 @@ mod tests {
     }
 
     fn read(bytes: Vec<u8>, specs: &[ColumnSpec]) -> Result<Table, String> {
-        Table::from_parquet("t.parquet", bytes, specs, None).map_err(|e| e.to_string())
+        Table::from_parquet("t.parquet", bytes, specs, None, 10_000_000).map_err(|e| e.to_string())
     }
 
     #[test]
@@ -563,7 +622,7 @@ mod tests {
         let bytes = table.to_parquet("t.parquet").unwrap();
         assert_eq!(read(bytes.clone(), &specs(&table)).unwrap(), table);
 
-        let some = Table::from_parquet("t.parquet", bytes, &specs(&table), Some(&["flag"]));
+        let some = Table::from_parquet("t.parquet", bytes, &specs(&table), Some(&["flag"]), 3);
         let some = some.unwrap();
         for name in ["trial_id", "flag"] {
             assert_eq!(some.column(name), table.column(name));

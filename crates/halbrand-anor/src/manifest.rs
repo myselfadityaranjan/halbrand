@@ -5,6 +5,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::error::{AnorError, AnorResult};
+use crate::json::read_stored_json;
 use crate::schema::{PhysicalUnit, ViewDescriptor};
 
 /// Computes a lowercase hexadecimal SHA-256 digest.
@@ -103,16 +104,15 @@ impl RunManifest {
         struct Format {
             schema_version: u32,
         }
-        let json = |e: serde_json::Error| AnorError::Json(e.to_string());
         // Other formats have other fields, so this has to be known before reading the rest.
-        let format: Format = serde_json::from_str(src).map_err(json)?;
+        let format: Format = read_stored_json(src)?;
         if format.schema_version != BUNDLE_FORMAT {
             return Err(AnorError::UnsupportedBundleFormat {
                 found: format.schema_version,
                 expected: BUNDLE_FORMAT,
             });
         }
-        serde_json::from_str(src).map_err(json)
+        read_stored_json(src)
     }
 }
 
