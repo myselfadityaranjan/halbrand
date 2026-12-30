@@ -170,9 +170,9 @@ def test_a_damaged_result_file_leaves_its_run_missing(jobs: Path, tmp_path: Path
 def test_models_that_share_a_short_name_stay_apart(jobs: Path, tmp_path: Path) -> None:
     folder = trial(jobs, "opencode-v2", "alpha", "t3", log("opencode-v2", *shell("shell", "ls")))
     result = (folder / "result.json").read_text()
-    (folder / "result.json").write_text(result.replace("maker/alpha", "other/alpha"))
+    (folder / "result.json").write_text(result.replace("maker/alpha", "other/alpha:free"))
     report = import_traces(jobs, tmp_path / "s.hb", layout="harbor")
-    assert {r["agent"] for r in report["runs"]} == {"maker/alpha", "maker/beta", "other/alpha"}
+    assert {r["agent"] for r in report["runs"]} == {"maker/alpha", "maker/beta", "other/alpha:free"}
 
 
 def test_two_runs_of_the_same_task_are_refused(jobs: Path, tmp_path: Path) -> None:
