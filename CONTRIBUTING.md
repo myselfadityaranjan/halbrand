@@ -29,6 +29,35 @@ Thank you for your interest in contributing to Halbrand.
    ```
 4. If you changed how Halbrand reads a file, let [the fuzzer](fuzz/README.md) try to break it for a minute.
 
+## Code on the pages of the documentation
+
+Tests run the code in `README.md` and `docs/`, and compare what it prints with the page. So each block needs a mark on the line above it. The mark is a comment that readers do not see:
+
+| Mark | Above | What the test does |
+| --- | --- | --- |
+| `<!-- run -->` | commands, Rust or Python | It runs the block. |
+| `<!-- not run: why -->` | commands, Rust or Python | It does nothing. Write the reason in place of `why`. |
+| `<!-- printed -->` | the text below such a block | It compares the text with what the block printed. |
+| `<!-- not printed: why -->` | the text below such a block | It does nothing. |
+
+- In a printed text, a line with only `...` stands for any lines that you left out.
+- The blocks of a page run from top to bottom in one new folder. The folder holds made-up traces in `traces`, two versions of an agent in `traces-old` and `traces-new`, and the study `study.hb`, which is an import of `traces`.
+- A JSON or TOML block with a title, such as ` ```toml title="tools.toml" `, is written into the folder under that name.
+- Python blocks share their variables. Each Rust block stands alone, and can go without `fn main()` if it is short. It can use the crates `halbrand` and `serde_json`.
+- Only `halbrand` can be run as a command, and it must not end with exit code 2.
+- No test runs JavaScript. Mark it as not run.
+
+Commands and Rust are run by `crates/halbrand/tests/pages.rs`, and Python by `tests/test_docs_python.py`:
+
+```sh
+cargo test -p halbrand --test pages
+pytest tests/test_docs_python.py
+```
+
+If the output of a command changes, the test fails and shows what is printed now. Correct the page then.
+
+Some tables repeat what the code says, such as those in `commands.md`, `settings.md`, `reports.md`, `features.md` and `data-contract.md`. Tests compare them with the code. If you add an option, a setting or a field, the test tells you which row is missing.
+
 ## Releasing
 
 The `Release` workflow builds one wheel each for Linux (x86_64 and arm64), macOS and Windows, plus the source package. It tests each of them before anything is published. The wheels work on Python 3.11 and every later version.
