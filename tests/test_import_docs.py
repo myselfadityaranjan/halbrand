@@ -28,12 +28,12 @@ def example(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def test_the_format_of_our_own_imports_as_printed(
-    example: Path, capsys: pytest.CaptureFixture[str]
+    example: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     command = "import runs.jsonl --tools tools.toml --out study.hb"
     assert f"halbrand {command}\n" in DOCS.read_text(encoding="utf-8")
     assert main(command.split()) == 0
-    assert "the machine stopped" in capsys.readouterr().out
+    assert "the machine stopped" in capfd.readouterr().out
     bundle = hb.Study(example / "study.hb").bundle
     actions: dict[str, list[str]] = {}
     for event in bundle.read_observations():

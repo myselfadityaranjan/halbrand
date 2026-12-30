@@ -1,0 +1,3228 @@
+$ halbrand new study.toml --json
+{
+  "bundle": "study.hb",
+  "command": "new",
+  "format": 1,
+  "next": "write its records with halbrand.RunBundle, as docs/data-contract.md shows, then run halbrand check",
+  "status": "initialized"
+}
+
+$ halbrand import tiny.jsonl --out tiny.hb
+Imported 5 tasks into tiny.hb
+
+  Harness   Agent  Traces  Unreadable  Missing
+  editor    alpha       5           0        0
+  editor    beta        5           0        0
+  terminal  alpha       5           0        0
+  terminal  beta        5           0        0
+
+Next: halbrand check tiny.hb
+
+$ halbrand plan tiny.hb --json
+{
+  "assigned_trials": 20,
+  "command": "plan",
+  "complete": true,
+  "conditions": [
+    "default"
+  ],
+  "context_shortcut_accuracy": 0.5,
+  "context_shortcut_chance": 0.5,
+  "context_shortcut_fields": [],
+  "context_shortcut_pairs": [],
+  "coverage": {
+    "blocks": 3,
+    "complete_blocks": 3,
+    "has_cross_runner_overlap": true,
+    "missing_count": 0,
+    "missing_slots": [],
+    "next_block_missing": [],
+    "recommendations": [],
+    "status": "crossed",
+    "warning": null
+  },
+  "design_problems": [],
+  "factors": {
+    "runner": {
+      "missing": {},
+      "status": "crossed",
+      "values": 2
+    }
+  },
+  "format": 1,
+  "outsiders": {
+    "agents": 0,
+    "excluded": {},
+    "excluded_trials": 0,
+    "trials": 0
+  },
+  "parts": {
+    "calibration": {
+      "agents": 2,
+      "groups": 1,
+      "missing_trials": 0,
+      "tasks": 1,
+      "trials": 4,
+      "usable_trials": 4
+    },
+    "fit": {
+      "agents": 2,
+      "groups": 3,
+      "missing_trials": 0,
+      "tasks": 3,
+      "trials": 12,
+      "usable_trials": 12
+    },
+    "selection": {
+      "agents": 0,
+      "groups": 0,
+      "missing_trials": 0,
+      "tasks": 0,
+      "trials": 0,
+      "usable_trials": 0
+    },
+    "test": {
+      "agents": 2,
+      "groups": 1,
+      "missing_trials": 0,
+      "tasks": 1,
+      "trials": 4,
+      "usable_trials": 4
+    }
+  },
+  "runners": [
+    "editor",
+    "terminal"
+  ],
+  "scope": "study_plan",
+  "sealed_missing_slots": [],
+  "splits": {
+    "added_trials": 0,
+    "made_by_halbrand": true,
+    "rule": 2
+  },
+  "splits_materialized": true,
+  "status": "crossed",
+  "training_refused": null,
+  "unrecorded_trials": 0,
+  "warnings": [
+    "no task is left for selection, so nothing shows which of several models is better. This study has 5 independent tasks. Fit, calibration and test need 3, and all four parts need 6",
+    "20 labels are self_declared, not verified: results are only as good as those labels"
+  ],
+  "withdrawn_trials": 0
+}
+
+$ halbrand audit tiny.hb --json
+{
+  "command": "audit",
+  "cutoff_unit": "steps",
+  "dev_blocks": 3,
+  "dev_known_trials": 12,
+  "dev_outsider_trials": 0,
+  "format": 1,
+  "primary": "order_v1@20",
+  "recommendation": {
+    "budget": 0,
+    "max_known_errors": 0,
+    "status": "no_listed_view_passes",
+    "target": 1,
+    "views_without_evidence": []
+  },
+  "request": {
+    "budget": 0,
+    "max_known_errors": 0,
+    "target": 1
+  },
+  "scope": "development_table_only",
+  "views": {
+    "counts_bit_v1@10": {
+      "answer": {
+        "status": "does_not_pass"
+      },
+      "blocks_in_reach": {
+        "at_least": 0,
+        "at_most": 0
+      },
+      "ceiling": {
+        "best_forced_correct": 9,
+        "conflicting_keys": [
+          "read=1,search=0,edit=1,run=0,test=1,other=0|0",
+          "read=2,search=0,edit=1,run=0,test=1,other=0|1"
+        ],
+        "distinct_keys": 6,
+        "n": 12,
+        "singleton_keys": 2,
+        "unavoidable_errors": 3
+      },
+      "evidence": {
+        "blocks": 3,
+        "incomplete_blocks": {},
+        "known_assigned": 12,
+        "known_usable": 12,
+        "outsiders_assigned": 0,
+        "outsiders_usable": 0,
+        "vocabulary": {
+          "listed_events": 43,
+          "unlisted_events": 0,
+          "unlisted_kinds": []
+        }
+      },
+      "feature_vector": {
+        "answer": {
+          "status": "does_not_pass"
+        },
+        "blocks_in_reach": {
+          "at_least": 0,
+          "at_most": 0
+        },
+        "ceiling": {
+          "best_forced_correct": 9,
+          "conflicting_keys": [
+            "1,0,1,0,1,0,3,0",
+            "2,0,1,0,1,0,4,1"
+          ],
+          "distinct_keys": 6,
+          "n": 12,
+          "singleton_keys": 2,
+          "unavoidable_errors": 3
+        },
+        "frontier": {
+          "blocked_groups": [
+            "fix-01",
+            "fix-02",
+            "fix-04"
+          ],
+          "conflicting_keys": [
+            "1,0,1,0,1,0,3,0",
+            "2,0,1,0,1,0,4,1"
+          ],
+          "curve": [
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": 0,
+              "minimum": 0,
+              "status": "exact",
+              "target": 0
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "groups_met": [],
+              "known_errors": null,
+              "minimum": null,
+              "outside_rows_named": [],
+              "required_keys": [],
+              "status": "impossible",
+              "target": 1
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 2
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 3
+            }
+          ],
+          "groups": 3,
+          "incomplete_groups": [],
+          "max_known_errors": 0,
+          "method": "key_subsets",
+          "negative_rows": 0,
+          "reason": null,
+          "status": "exact",
+          "subsets_examined": 1,
+          "width": 0
+        },
+        "safe_by_runner": {
+          "editor": [
+            "fix-01",
+            "fix-02",
+            "fix-04"
+          ],
+          "terminal": []
+        },
+        "zero_budget_intersection": {
+          "conflicting_keys": [
+            "1,0,1,0,1,0,3,0",
+            "2,0,1,0,1,0,4,1"
+          ],
+          "safe_groups": [],
+          "safe_keys": [
+            "1,0,1,1,0,0,3,0",
+            "1,1,1,0,1,0,4,1",
+            "2,0,1,1,0,0,4,1",
+            "2,1,1,0,1,0,5,1"
+          ],
+          "total_groups": 3
+        }
+      },
+      "frontier": {
+        "blocked_groups": [
+          "fix-01",
+          "fix-02",
+          "fix-04"
+        ],
+        "conflicting_keys": [
+          "read=1,search=0,edit=1,run=0,test=1,other=0|0",
+          "read=2,search=0,edit=1,run=0,test=1,other=0|1"
+        ],
+        "curve": [
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": 0,
+            "minimum": 0,
+            "status": "exact",
+            "target": 0
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "groups_met": [],
+            "known_errors": null,
+            "minimum": null,
+            "outside_rows_named": [],
+            "required_keys": [],
+            "status": "impossible",
+            "target": 1
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 2
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 3
+          }
+        ],
+        "groups": 3,
+        "incomplete_groups": [],
+        "max_known_errors": 0,
+        "method": "key_subsets",
+        "negative_rows": 0,
+        "reason": null,
+        "status": "exact",
+        "subsets_examined": 1,
+        "width": 0
+      },
+      "safe_by_runner": {
+        "editor": [
+          "fix-01",
+          "fix-02",
+          "fix-04"
+        ],
+        "terminal": []
+      },
+      "status": "assessed",
+      "zero_budget_intersection": {
+        "conflicting_keys": [
+          "read=1,search=0,edit=1,run=0,test=1,other=0|0",
+          "read=2,search=0,edit=1,run=0,test=1,other=0|1"
+        ],
+        "safe_groups": [],
+        "safe_keys": [
+          "read=1,search=0,edit=1,run=1,test=0,other=0|0",
+          "read=1,search=1,edit=1,run=0,test=1,other=0|1",
+          "read=2,search=0,edit=1,run=1,test=0,other=0|1",
+          "read=2,search=1,edit=1,run=0,test=1,other=0|1"
+        ],
+        "total_groups": 3
+      }
+    },
+    "counts_bit_v1@20": {
+      "answer": {
+        "status": "does_not_pass"
+      },
+      "blocks_in_reach": {
+        "at_least": 0,
+        "at_most": 0
+      },
+      "ceiling": {
+        "best_forced_correct": 9,
+        "conflicting_keys": [
+          "read=1,search=0,edit=1,run=0,test=1,other=0|0",
+          "read=2,search=0,edit=1,run=0,test=1,other=0|1"
+        ],
+        "distinct_keys": 6,
+        "n": 12,
+        "singleton_keys": 2,
+        "unavoidable_errors": 3
+      },
+      "evidence": {
+        "blocks": 3,
+        "incomplete_blocks": {},
+        "known_assigned": 12,
+        "known_usable": 12,
+        "outsiders_assigned": 0,
+        "outsiders_usable": 0,
+        "vocabulary": {
+          "listed_events": 43,
+          "unlisted_events": 0,
+          "unlisted_kinds": []
+        }
+      },
+      "feature_vector": {
+        "answer": {
+          "status": "does_not_pass"
+        },
+        "blocks_in_reach": {
+          "at_least": 0,
+          "at_most": 0
+        },
+        "ceiling": {
+          "best_forced_correct": 9,
+          "conflicting_keys": [
+            "1,0,1,0,1,0,3,0",
+            "2,0,1,0,1,0,4,1"
+          ],
+          "distinct_keys": 6,
+          "n": 12,
+          "singleton_keys": 2,
+          "unavoidable_errors": 3
+        },
+        "frontier": {
+          "blocked_groups": [
+            "fix-01",
+            "fix-02",
+            "fix-04"
+          ],
+          "conflicting_keys": [
+            "1,0,1,0,1,0,3,0",
+            "2,0,1,0,1,0,4,1"
+          ],
+          "curve": [
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": 0,
+              "minimum": 0,
+              "status": "exact",
+              "target": 0
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "groups_met": [],
+              "known_errors": null,
+              "minimum": null,
+              "outside_rows_named": [],
+              "required_keys": [],
+              "status": "impossible",
+              "target": 1
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 2
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 3
+            }
+          ],
+          "groups": 3,
+          "incomplete_groups": [],
+          "max_known_errors": 0,
+          "method": "key_subsets",
+          "negative_rows": 0,
+          "reason": null,
+          "status": "exact",
+          "subsets_examined": 1,
+          "width": 0
+        },
+        "safe_by_runner": {
+          "editor": [
+            "fix-01",
+            "fix-02",
+            "fix-04"
+          ],
+          "terminal": []
+        },
+        "zero_budget_intersection": {
+          "conflicting_keys": [
+            "1,0,1,0,1,0,3,0",
+            "2,0,1,0,1,0,4,1"
+          ],
+          "safe_groups": [],
+          "safe_keys": [
+            "1,0,1,1,0,0,3,0",
+            "1,1,1,0,1,0,4,1",
+            "2,0,1,1,0,0,4,1",
+            "2,1,1,0,1,0,5,1"
+          ],
+          "total_groups": 3
+        }
+      },
+      "frontier": {
+        "blocked_groups": [
+          "fix-01",
+          "fix-02",
+          "fix-04"
+        ],
+        "conflicting_keys": [
+          "read=1,search=0,edit=1,run=0,test=1,other=0|0",
+          "read=2,search=0,edit=1,run=0,test=1,other=0|1"
+        ],
+        "curve": [
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": 0,
+            "minimum": 0,
+            "status": "exact",
+            "target": 0
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "groups_met": [],
+            "known_errors": null,
+            "minimum": null,
+            "outside_rows_named": [],
+            "required_keys": [],
+            "status": "impossible",
+            "target": 1
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 2
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 3
+          }
+        ],
+        "groups": 3,
+        "incomplete_groups": [],
+        "max_known_errors": 0,
+        "method": "key_subsets",
+        "negative_rows": 0,
+        "reason": null,
+        "status": "exact",
+        "subsets_examined": 1,
+        "width": 0
+      },
+      "safe_by_runner": {
+        "editor": [
+          "fix-01",
+          "fix-02",
+          "fix-04"
+        ],
+        "terminal": []
+      },
+      "status": "assessed",
+      "zero_budget_intersection": {
+        "conflicting_keys": [
+          "read=1,search=0,edit=1,run=0,test=1,other=0|0",
+          "read=2,search=0,edit=1,run=0,test=1,other=0|1"
+        ],
+        "safe_groups": [],
+        "safe_keys": [
+          "read=1,search=0,edit=1,run=1,test=0,other=0|0",
+          "read=1,search=1,edit=1,run=0,test=1,other=0|1",
+          "read=2,search=0,edit=1,run=1,test=0,other=0|1",
+          "read=2,search=1,edit=1,run=0,test=1,other=0|1"
+        ],
+        "total_groups": 3
+      }
+    },
+    "counts_bit_v1@40": {
+      "answer": {
+        "status": "does_not_pass"
+      },
+      "blocks_in_reach": {
+        "at_least": 0,
+        "at_most": 0
+      },
+      "ceiling": {
+        "best_forced_correct": 9,
+        "conflicting_keys": [
+          "read=1,search=0,edit=1,run=0,test=1,other=0|0",
+          "read=2,search=0,edit=1,run=0,test=1,other=0|1"
+        ],
+        "distinct_keys": 6,
+        "n": 12,
+        "singleton_keys": 2,
+        "unavoidable_errors": 3
+      },
+      "evidence": {
+        "blocks": 3,
+        "incomplete_blocks": {},
+        "known_assigned": 12,
+        "known_usable": 12,
+        "outsiders_assigned": 0,
+        "outsiders_usable": 0,
+        "vocabulary": {
+          "listed_events": 43,
+          "unlisted_events": 0,
+          "unlisted_kinds": []
+        }
+      },
+      "feature_vector": {
+        "answer": {
+          "status": "does_not_pass"
+        },
+        "blocks_in_reach": {
+          "at_least": 0,
+          "at_most": 0
+        },
+        "ceiling": {
+          "best_forced_correct": 9,
+          "conflicting_keys": [
+            "1,0,1,0,1,0,3,0",
+            "2,0,1,0,1,0,4,1"
+          ],
+          "distinct_keys": 6,
+          "n": 12,
+          "singleton_keys": 2,
+          "unavoidable_errors": 3
+        },
+        "frontier": {
+          "blocked_groups": [
+            "fix-01",
+            "fix-02",
+            "fix-04"
+          ],
+          "conflicting_keys": [
+            "1,0,1,0,1,0,3,0",
+            "2,0,1,0,1,0,4,1"
+          ],
+          "curve": [
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": 0,
+              "minimum": 0,
+              "status": "exact",
+              "target": 0
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "groups_met": [],
+              "known_errors": null,
+              "minimum": null,
+              "outside_rows_named": [],
+              "required_keys": [],
+              "status": "impossible",
+              "target": 1
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 2
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 3
+            }
+          ],
+          "groups": 3,
+          "incomplete_groups": [],
+          "max_known_errors": 0,
+          "method": "key_subsets",
+          "negative_rows": 0,
+          "reason": null,
+          "status": "exact",
+          "subsets_examined": 1,
+          "width": 0
+        },
+        "safe_by_runner": {
+          "editor": [
+            "fix-01",
+            "fix-02",
+            "fix-04"
+          ],
+          "terminal": []
+        },
+        "zero_budget_intersection": {
+          "conflicting_keys": [
+            "1,0,1,0,1,0,3,0",
+            "2,0,1,0,1,0,4,1"
+          ],
+          "safe_groups": [],
+          "safe_keys": [
+            "1,0,1,1,0,0,3,0",
+            "1,1,1,0,1,0,4,1",
+            "2,0,1,1,0,0,4,1",
+            "2,1,1,0,1,0,5,1"
+          ],
+          "total_groups": 3
+        }
+      },
+      "frontier": {
+        "blocked_groups": [
+          "fix-01",
+          "fix-02",
+          "fix-04"
+        ],
+        "conflicting_keys": [
+          "read=1,search=0,edit=1,run=0,test=1,other=0|0",
+          "read=2,search=0,edit=1,run=0,test=1,other=0|1"
+        ],
+        "curve": [
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": 0,
+            "minimum": 0,
+            "status": "exact",
+            "target": 0
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "groups_met": [],
+            "known_errors": null,
+            "minimum": null,
+            "outside_rows_named": [],
+            "required_keys": [],
+            "status": "impossible",
+            "target": 1
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 2
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 3
+          }
+        ],
+        "groups": 3,
+        "incomplete_groups": [],
+        "max_known_errors": 0,
+        "method": "key_subsets",
+        "negative_rows": 0,
+        "reason": null,
+        "status": "exact",
+        "subsets_examined": 1,
+        "width": 0
+      },
+      "safe_by_runner": {
+        "editor": [
+          "fix-01",
+          "fix-02",
+          "fix-04"
+        ],
+        "terminal": []
+      },
+      "status": "assessed",
+      "zero_budget_intersection": {
+        "conflicting_keys": [
+          "read=1,search=0,edit=1,run=0,test=1,other=0|0",
+          "read=2,search=0,edit=1,run=0,test=1,other=0|1"
+        ],
+        "safe_groups": [],
+        "safe_keys": [
+          "read=1,search=0,edit=1,run=1,test=0,other=0|0",
+          "read=1,search=1,edit=1,run=0,test=1,other=0|1",
+          "read=2,search=0,edit=1,run=1,test=0,other=0|1",
+          "read=2,search=1,edit=1,run=0,test=1,other=0|1"
+        ],
+        "total_groups": 3
+      }
+    },
+    "counts_bit_v1@5": {
+      "answer": {
+        "status": "does_not_pass"
+      },
+      "blocks_in_reach": {
+        "at_least": 0,
+        "at_most": 0
+      },
+      "ceiling": {
+        "best_forced_correct": 9,
+        "conflicting_keys": [
+          "read=1,search=0,edit=1,run=0,test=1,other=0|0",
+          "read=2,search=0,edit=1,run=0,test=1,other=0|1"
+        ],
+        "distinct_keys": 6,
+        "n": 12,
+        "singleton_keys": 2,
+        "unavoidable_errors": 3
+      },
+      "evidence": {
+        "blocks": 3,
+        "incomplete_blocks": {},
+        "known_assigned": 12,
+        "known_usable": 12,
+        "outsiders_assigned": 0,
+        "outsiders_usable": 0,
+        "vocabulary": {
+          "listed_events": 43,
+          "unlisted_events": 0,
+          "unlisted_kinds": []
+        }
+      },
+      "feature_vector": {
+        "answer": {
+          "status": "does_not_pass"
+        },
+        "blocks_in_reach": {
+          "at_least": 0,
+          "at_most": 0
+        },
+        "ceiling": {
+          "best_forced_correct": 9,
+          "conflicting_keys": [
+            "1,0,1,0,1,0,3,0",
+            "2,0,1,0,1,0,4,1"
+          ],
+          "distinct_keys": 6,
+          "n": 12,
+          "singleton_keys": 2,
+          "unavoidable_errors": 3
+        },
+        "frontier": {
+          "blocked_groups": [
+            "fix-01",
+            "fix-02",
+            "fix-04"
+          ],
+          "conflicting_keys": [
+            "1,0,1,0,1,0,3,0",
+            "2,0,1,0,1,0,4,1"
+          ],
+          "curve": [
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": 0,
+              "minimum": 0,
+              "status": "exact",
+              "target": 0
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "groups_met": [],
+              "known_errors": null,
+              "minimum": null,
+              "outside_rows_named": [],
+              "required_keys": [],
+              "status": "impossible",
+              "target": 1
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 2
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 3
+            }
+          ],
+          "groups": 3,
+          "incomplete_groups": [],
+          "max_known_errors": 0,
+          "method": "key_subsets",
+          "negative_rows": 0,
+          "reason": null,
+          "status": "exact",
+          "subsets_examined": 1,
+          "width": 0
+        },
+        "safe_by_runner": {
+          "editor": [
+            "fix-01",
+            "fix-02",
+            "fix-04"
+          ],
+          "terminal": []
+        },
+        "zero_budget_intersection": {
+          "conflicting_keys": [
+            "1,0,1,0,1,0,3,0",
+            "2,0,1,0,1,0,4,1"
+          ],
+          "safe_groups": [],
+          "safe_keys": [
+            "1,0,1,1,0,0,3,0",
+            "1,1,1,0,1,0,4,1",
+            "2,0,1,1,0,0,4,1",
+            "2,1,1,0,1,0,5,1"
+          ],
+          "total_groups": 3
+        }
+      },
+      "frontier": {
+        "blocked_groups": [
+          "fix-01",
+          "fix-02",
+          "fix-04"
+        ],
+        "conflicting_keys": [
+          "read=1,search=0,edit=1,run=0,test=1,other=0|0",
+          "read=2,search=0,edit=1,run=0,test=1,other=0|1"
+        ],
+        "curve": [
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": 0,
+            "minimum": 0,
+            "status": "exact",
+            "target": 0
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "groups_met": [],
+            "known_errors": null,
+            "minimum": null,
+            "outside_rows_named": [],
+            "required_keys": [],
+            "status": "impossible",
+            "target": 1
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 2
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 3
+          }
+        ],
+        "groups": 3,
+        "incomplete_groups": [],
+        "max_known_errors": 0,
+        "method": "key_subsets",
+        "negative_rows": 0,
+        "reason": null,
+        "status": "exact",
+        "subsets_examined": 1,
+        "width": 0
+      },
+      "safe_by_runner": {
+        "editor": [
+          "fix-01",
+          "fix-02",
+          "fix-04"
+        ],
+        "terminal": []
+      },
+      "status": "assessed",
+      "zero_budget_intersection": {
+        "conflicting_keys": [
+          "read=1,search=0,edit=1,run=0,test=1,other=0|0",
+          "read=2,search=0,edit=1,run=0,test=1,other=0|1"
+        ],
+        "safe_groups": [],
+        "safe_keys": [
+          "read=1,search=0,edit=1,run=1,test=0,other=0|0",
+          "read=1,search=1,edit=1,run=0,test=1,other=0|1",
+          "read=2,search=0,edit=1,run=1,test=0,other=0|1",
+          "read=2,search=1,edit=1,run=0,test=1,other=0|1"
+        ],
+        "total_groups": 3
+      }
+    },
+    "counts_v1@10": {
+      "answer": {
+        "status": "does_not_pass"
+      },
+      "blocks_in_reach": {
+        "at_least": 0,
+        "at_most": 0
+      },
+      "ceiling": {
+        "best_forced_correct": 9,
+        "conflicting_keys": [
+          "read=1,search=0,edit=1,run=0,test=1,other=0",
+          "read=2,search=0,edit=1,run=0,test=1,other=0"
+        ],
+        "distinct_keys": 6,
+        "n": 12,
+        "singleton_keys": 2,
+        "unavoidable_errors": 3
+      },
+      "evidence": {
+        "blocks": 3,
+        "incomplete_blocks": {},
+        "known_assigned": 12,
+        "known_usable": 12,
+        "outsiders_assigned": 0,
+        "outsiders_usable": 0,
+        "vocabulary": {
+          "listed_events": 43,
+          "unlisted_events": 0,
+          "unlisted_kinds": []
+        }
+      },
+      "feature_vector": {
+        "answer": {
+          "status": "does_not_pass"
+        },
+        "blocks_in_reach": {
+          "at_least": 0,
+          "at_most": 0
+        },
+        "ceiling": {
+          "best_forced_correct": 9,
+          "conflicting_keys": [
+            "1,0,1,0,1,0,3",
+            "2,0,1,0,1,0,4"
+          ],
+          "distinct_keys": 6,
+          "n": 12,
+          "singleton_keys": 2,
+          "unavoidable_errors": 3
+        },
+        "frontier": {
+          "blocked_groups": [
+            "fix-01",
+            "fix-02",
+            "fix-04"
+          ],
+          "conflicting_keys": [
+            "1,0,1,0,1,0,3",
+            "2,0,1,0,1,0,4"
+          ],
+          "curve": [
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": 0,
+              "minimum": 0,
+              "status": "exact",
+              "target": 0
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "groups_met": [],
+              "known_errors": null,
+              "minimum": null,
+              "outside_rows_named": [],
+              "required_keys": [],
+              "status": "impossible",
+              "target": 1
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 2
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 3
+            }
+          ],
+          "groups": 3,
+          "incomplete_groups": [],
+          "max_known_errors": 0,
+          "method": "key_subsets",
+          "negative_rows": 0,
+          "reason": null,
+          "status": "exact",
+          "subsets_examined": 1,
+          "width": 0
+        },
+        "safe_by_runner": {
+          "editor": [
+            "fix-01",
+            "fix-02",
+            "fix-04"
+          ],
+          "terminal": []
+        },
+        "zero_budget_intersection": {
+          "conflicting_keys": [
+            "1,0,1,0,1,0,3",
+            "2,0,1,0,1,0,4"
+          ],
+          "safe_groups": [],
+          "safe_keys": [
+            "1,0,1,1,0,0,3",
+            "1,1,1,0,1,0,4",
+            "2,0,1,1,0,0,4",
+            "2,1,1,0,1,0,5"
+          ],
+          "total_groups": 3
+        }
+      },
+      "frontier": {
+        "blocked_groups": [
+          "fix-01",
+          "fix-02",
+          "fix-04"
+        ],
+        "conflicting_keys": [
+          "read=1,search=0,edit=1,run=0,test=1,other=0",
+          "read=2,search=0,edit=1,run=0,test=1,other=0"
+        ],
+        "curve": [
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": 0,
+            "minimum": 0,
+            "status": "exact",
+            "target": 0
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "groups_met": [],
+            "known_errors": null,
+            "minimum": null,
+            "outside_rows_named": [],
+            "required_keys": [],
+            "status": "impossible",
+            "target": 1
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 2
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 3
+          }
+        ],
+        "groups": 3,
+        "incomplete_groups": [],
+        "max_known_errors": 0,
+        "method": "key_subsets",
+        "negative_rows": 0,
+        "reason": null,
+        "status": "exact",
+        "subsets_examined": 1,
+        "width": 0
+      },
+      "safe_by_runner": {
+        "editor": [
+          "fix-01",
+          "fix-02",
+          "fix-04"
+        ],
+        "terminal": []
+      },
+      "status": "assessed",
+      "zero_budget_intersection": {
+        "conflicting_keys": [
+          "read=1,search=0,edit=1,run=0,test=1,other=0",
+          "read=2,search=0,edit=1,run=0,test=1,other=0"
+        ],
+        "safe_groups": [],
+        "safe_keys": [
+          "read=1,search=0,edit=1,run=1,test=0,other=0",
+          "read=1,search=1,edit=1,run=0,test=1,other=0",
+          "read=2,search=0,edit=1,run=1,test=0,other=0",
+          "read=2,search=1,edit=1,run=0,test=1,other=0"
+        ],
+        "total_groups": 3
+      }
+    },
+    "counts_v1@20": {
+      "answer": {
+        "status": "does_not_pass"
+      },
+      "blocks_in_reach": {
+        "at_least": 0,
+        "at_most": 0
+      },
+      "ceiling": {
+        "best_forced_correct": 9,
+        "conflicting_keys": [
+          "read=1,search=0,edit=1,run=0,test=1,other=0",
+          "read=2,search=0,edit=1,run=0,test=1,other=0"
+        ],
+        "distinct_keys": 6,
+        "n": 12,
+        "singleton_keys": 2,
+        "unavoidable_errors": 3
+      },
+      "evidence": {
+        "blocks": 3,
+        "incomplete_blocks": {},
+        "known_assigned": 12,
+        "known_usable": 12,
+        "outsiders_assigned": 0,
+        "outsiders_usable": 0,
+        "vocabulary": {
+          "listed_events": 43,
+          "unlisted_events": 0,
+          "unlisted_kinds": []
+        }
+      },
+      "feature_vector": {
+        "answer": {
+          "status": "does_not_pass"
+        },
+        "blocks_in_reach": {
+          "at_least": 0,
+          "at_most": 0
+        },
+        "ceiling": {
+          "best_forced_correct": 9,
+          "conflicting_keys": [
+            "1,0,1,0,1,0,3",
+            "2,0,1,0,1,0,4"
+          ],
+          "distinct_keys": 6,
+          "n": 12,
+          "singleton_keys": 2,
+          "unavoidable_errors": 3
+        },
+        "frontier": {
+          "blocked_groups": [
+            "fix-01",
+            "fix-02",
+            "fix-04"
+          ],
+          "conflicting_keys": [
+            "1,0,1,0,1,0,3",
+            "2,0,1,0,1,0,4"
+          ],
+          "curve": [
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": 0,
+              "minimum": 0,
+              "status": "exact",
+              "target": 0
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "groups_met": [],
+              "known_errors": null,
+              "minimum": null,
+              "outside_rows_named": [],
+              "required_keys": [],
+              "status": "impossible",
+              "target": 1
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 2
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 3
+            }
+          ],
+          "groups": 3,
+          "incomplete_groups": [],
+          "max_known_errors": 0,
+          "method": "key_subsets",
+          "negative_rows": 0,
+          "reason": null,
+          "status": "exact",
+          "subsets_examined": 1,
+          "width": 0
+        },
+        "safe_by_runner": {
+          "editor": [
+            "fix-01",
+            "fix-02",
+            "fix-04"
+          ],
+          "terminal": []
+        },
+        "zero_budget_intersection": {
+          "conflicting_keys": [
+            "1,0,1,0,1,0,3",
+            "2,0,1,0,1,0,4"
+          ],
+          "safe_groups": [],
+          "safe_keys": [
+            "1,0,1,1,0,0,3",
+            "1,1,1,0,1,0,4",
+            "2,0,1,1,0,0,4",
+            "2,1,1,0,1,0,5"
+          ],
+          "total_groups": 3
+        }
+      },
+      "frontier": {
+        "blocked_groups": [
+          "fix-01",
+          "fix-02",
+          "fix-04"
+        ],
+        "conflicting_keys": [
+          "read=1,search=0,edit=1,run=0,test=1,other=0",
+          "read=2,search=0,edit=1,run=0,test=1,other=0"
+        ],
+        "curve": [
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": 0,
+            "minimum": 0,
+            "status": "exact",
+            "target": 0
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "groups_met": [],
+            "known_errors": null,
+            "minimum": null,
+            "outside_rows_named": [],
+            "required_keys": [],
+            "status": "impossible",
+            "target": 1
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 2
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 3
+          }
+        ],
+        "groups": 3,
+        "incomplete_groups": [],
+        "max_known_errors": 0,
+        "method": "key_subsets",
+        "negative_rows": 0,
+        "reason": null,
+        "status": "exact",
+        "subsets_examined": 1,
+        "width": 0
+      },
+      "safe_by_runner": {
+        "editor": [
+          "fix-01",
+          "fix-02",
+          "fix-04"
+        ],
+        "terminal": []
+      },
+      "status": "assessed",
+      "zero_budget_intersection": {
+        "conflicting_keys": [
+          "read=1,search=0,edit=1,run=0,test=1,other=0",
+          "read=2,search=0,edit=1,run=0,test=1,other=0"
+        ],
+        "safe_groups": [],
+        "safe_keys": [
+          "read=1,search=0,edit=1,run=1,test=0,other=0",
+          "read=1,search=1,edit=1,run=0,test=1,other=0",
+          "read=2,search=0,edit=1,run=1,test=0,other=0",
+          "read=2,search=1,edit=1,run=0,test=1,other=0"
+        ],
+        "total_groups": 3
+      }
+    },
+    "counts_v1@40": {
+      "answer": {
+        "status": "does_not_pass"
+      },
+      "blocks_in_reach": {
+        "at_least": 0,
+        "at_most": 0
+      },
+      "ceiling": {
+        "best_forced_correct": 9,
+        "conflicting_keys": [
+          "read=1,search=0,edit=1,run=0,test=1,other=0",
+          "read=2,search=0,edit=1,run=0,test=1,other=0"
+        ],
+        "distinct_keys": 6,
+        "n": 12,
+        "singleton_keys": 2,
+        "unavoidable_errors": 3
+      },
+      "evidence": {
+        "blocks": 3,
+        "incomplete_blocks": {},
+        "known_assigned": 12,
+        "known_usable": 12,
+        "outsiders_assigned": 0,
+        "outsiders_usable": 0,
+        "vocabulary": {
+          "listed_events": 43,
+          "unlisted_events": 0,
+          "unlisted_kinds": []
+        }
+      },
+      "feature_vector": {
+        "answer": {
+          "status": "does_not_pass"
+        },
+        "blocks_in_reach": {
+          "at_least": 0,
+          "at_most": 0
+        },
+        "ceiling": {
+          "best_forced_correct": 9,
+          "conflicting_keys": [
+            "1,0,1,0,1,0,3",
+            "2,0,1,0,1,0,4"
+          ],
+          "distinct_keys": 6,
+          "n": 12,
+          "singleton_keys": 2,
+          "unavoidable_errors": 3
+        },
+        "frontier": {
+          "blocked_groups": [
+            "fix-01",
+            "fix-02",
+            "fix-04"
+          ],
+          "conflicting_keys": [
+            "1,0,1,0,1,0,3",
+            "2,0,1,0,1,0,4"
+          ],
+          "curve": [
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": 0,
+              "minimum": 0,
+              "status": "exact",
+              "target": 0
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "groups_met": [],
+              "known_errors": null,
+              "minimum": null,
+              "outside_rows_named": [],
+              "required_keys": [],
+              "status": "impossible",
+              "target": 1
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 2
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 3
+            }
+          ],
+          "groups": 3,
+          "incomplete_groups": [],
+          "max_known_errors": 0,
+          "method": "key_subsets",
+          "negative_rows": 0,
+          "reason": null,
+          "status": "exact",
+          "subsets_examined": 1,
+          "width": 0
+        },
+        "safe_by_runner": {
+          "editor": [
+            "fix-01",
+            "fix-02",
+            "fix-04"
+          ],
+          "terminal": []
+        },
+        "zero_budget_intersection": {
+          "conflicting_keys": [
+            "1,0,1,0,1,0,3",
+            "2,0,1,0,1,0,4"
+          ],
+          "safe_groups": [],
+          "safe_keys": [
+            "1,0,1,1,0,0,3",
+            "1,1,1,0,1,0,4",
+            "2,0,1,1,0,0,4",
+            "2,1,1,0,1,0,5"
+          ],
+          "total_groups": 3
+        }
+      },
+      "frontier": {
+        "blocked_groups": [
+          "fix-01",
+          "fix-02",
+          "fix-04"
+        ],
+        "conflicting_keys": [
+          "read=1,search=0,edit=1,run=0,test=1,other=0",
+          "read=2,search=0,edit=1,run=0,test=1,other=0"
+        ],
+        "curve": [
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": 0,
+            "minimum": 0,
+            "status": "exact",
+            "target": 0
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "groups_met": [],
+            "known_errors": null,
+            "minimum": null,
+            "outside_rows_named": [],
+            "required_keys": [],
+            "status": "impossible",
+            "target": 1
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 2
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 3
+          }
+        ],
+        "groups": 3,
+        "incomplete_groups": [],
+        "max_known_errors": 0,
+        "method": "key_subsets",
+        "negative_rows": 0,
+        "reason": null,
+        "status": "exact",
+        "subsets_examined": 1,
+        "width": 0
+      },
+      "safe_by_runner": {
+        "editor": [
+          "fix-01",
+          "fix-02",
+          "fix-04"
+        ],
+        "terminal": []
+      },
+      "status": "assessed",
+      "zero_budget_intersection": {
+        "conflicting_keys": [
+          "read=1,search=0,edit=1,run=0,test=1,other=0",
+          "read=2,search=0,edit=1,run=0,test=1,other=0"
+        ],
+        "safe_groups": [],
+        "safe_keys": [
+          "read=1,search=0,edit=1,run=1,test=0,other=0",
+          "read=1,search=1,edit=1,run=0,test=1,other=0",
+          "read=2,search=0,edit=1,run=1,test=0,other=0",
+          "read=2,search=1,edit=1,run=0,test=1,other=0"
+        ],
+        "total_groups": 3
+      }
+    },
+    "counts_v1@5": {
+      "answer": {
+        "status": "does_not_pass"
+      },
+      "blocks_in_reach": {
+        "at_least": 0,
+        "at_most": 0
+      },
+      "ceiling": {
+        "best_forced_correct": 9,
+        "conflicting_keys": [
+          "read=1,search=0,edit=1,run=0,test=1,other=0",
+          "read=2,search=0,edit=1,run=0,test=1,other=0"
+        ],
+        "distinct_keys": 6,
+        "n": 12,
+        "singleton_keys": 2,
+        "unavoidable_errors": 3
+      },
+      "evidence": {
+        "blocks": 3,
+        "incomplete_blocks": {},
+        "known_assigned": 12,
+        "known_usable": 12,
+        "outsiders_assigned": 0,
+        "outsiders_usable": 0,
+        "vocabulary": {
+          "listed_events": 43,
+          "unlisted_events": 0,
+          "unlisted_kinds": []
+        }
+      },
+      "feature_vector": {
+        "answer": {
+          "status": "does_not_pass"
+        },
+        "blocks_in_reach": {
+          "at_least": 0,
+          "at_most": 0
+        },
+        "ceiling": {
+          "best_forced_correct": 9,
+          "conflicting_keys": [
+            "1,0,1,0,1,0,3",
+            "2,0,1,0,1,0,4"
+          ],
+          "distinct_keys": 6,
+          "n": 12,
+          "singleton_keys": 2,
+          "unavoidable_errors": 3
+        },
+        "frontier": {
+          "blocked_groups": [
+            "fix-01",
+            "fix-02",
+            "fix-04"
+          ],
+          "conflicting_keys": [
+            "1,0,1,0,1,0,3",
+            "2,0,1,0,1,0,4"
+          ],
+          "curve": [
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": 0,
+              "minimum": 0,
+              "status": "exact",
+              "target": 0
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "groups_met": [],
+              "known_errors": null,
+              "minimum": null,
+              "outside_rows_named": [],
+              "required_keys": [],
+              "status": "impossible",
+              "target": 1
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 2
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 3
+            }
+          ],
+          "groups": 3,
+          "incomplete_groups": [],
+          "max_known_errors": 0,
+          "method": "key_subsets",
+          "negative_rows": 0,
+          "reason": null,
+          "status": "exact",
+          "subsets_examined": 1,
+          "width": 0
+        },
+        "safe_by_runner": {
+          "editor": [
+            "fix-01",
+            "fix-02",
+            "fix-04"
+          ],
+          "terminal": []
+        },
+        "zero_budget_intersection": {
+          "conflicting_keys": [
+            "1,0,1,0,1,0,3",
+            "2,0,1,0,1,0,4"
+          ],
+          "safe_groups": [],
+          "safe_keys": [
+            "1,0,1,1,0,0,3",
+            "1,1,1,0,1,0,4",
+            "2,0,1,1,0,0,4",
+            "2,1,1,0,1,0,5"
+          ],
+          "total_groups": 3
+        }
+      },
+      "frontier": {
+        "blocked_groups": [
+          "fix-01",
+          "fix-02",
+          "fix-04"
+        ],
+        "conflicting_keys": [
+          "read=1,search=0,edit=1,run=0,test=1,other=0",
+          "read=2,search=0,edit=1,run=0,test=1,other=0"
+        ],
+        "curve": [
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": 0,
+            "minimum": 0,
+            "status": "exact",
+            "target": 0
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "groups_met": [],
+            "known_errors": null,
+            "minimum": null,
+            "outside_rows_named": [],
+            "required_keys": [],
+            "status": "impossible",
+            "target": 1
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 2
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 3
+          }
+        ],
+        "groups": 3,
+        "incomplete_groups": [],
+        "max_known_errors": 0,
+        "method": "key_subsets",
+        "negative_rows": 0,
+        "reason": null,
+        "status": "exact",
+        "subsets_examined": 1,
+        "width": 0
+      },
+      "safe_by_runner": {
+        "editor": [
+          "fix-01",
+          "fix-02",
+          "fix-04"
+        ],
+        "terminal": []
+      },
+      "status": "assessed",
+      "zero_budget_intersection": {
+        "conflicting_keys": [
+          "read=1,search=0,edit=1,run=0,test=1,other=0",
+          "read=2,search=0,edit=1,run=0,test=1,other=0"
+        ],
+        "safe_groups": [],
+        "safe_keys": [
+          "read=1,search=0,edit=1,run=1,test=0,other=0",
+          "read=1,search=1,edit=1,run=0,test=1,other=0",
+          "read=2,search=0,edit=1,run=1,test=0,other=0",
+          "read=2,search=1,edit=1,run=0,test=1,other=0"
+        ],
+        "total_groups": 3
+      }
+    },
+    "order_v1@10": {
+      "answer": {
+        "status": "does_not_pass"
+      },
+      "blocks_in_reach": {
+        "at_least": 0,
+        "at_most": 0
+      },
+      "ceiling": {
+        "best_forced_correct": 9,
+        "conflicting_keys": [
+          "read>edit>test",
+          "read>read>edit>test"
+        ],
+        "distinct_keys": 6,
+        "n": 12,
+        "singleton_keys": 2,
+        "unavoidable_errors": 3
+      },
+      "evidence": {
+        "blocks": 3,
+        "incomplete_blocks": {},
+        "known_assigned": 12,
+        "known_usable": 12,
+        "outsiders_assigned": 0,
+        "outsiders_usable": 0,
+        "vocabulary": {
+          "listed_events": 43,
+          "unlisted_events": 0,
+          "unlisted_kinds": []
+        }
+      },
+      "feature_vector": {
+        "answer": {
+          "status": "does_not_pass"
+        },
+        "blocks_in_reach": {
+          "at_least": 0,
+          "at_most": 0
+        },
+        "ceiling": {
+          "best_forced_correct": 9,
+          "conflicting_keys": [
+            "0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2",
+            "1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3"
+          ],
+          "distinct_keys": 6,
+          "n": 12,
+          "singleton_keys": 2,
+          "unavoidable_errors": 3
+        },
+        "frontier": {
+          "blocked_groups": [
+            "fix-01",
+            "fix-02",
+            "fix-04"
+          ],
+          "conflicting_keys": [
+            "0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2",
+            "1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3"
+          ],
+          "curve": [
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": 0,
+              "minimum": 0,
+              "status": "exact",
+              "target": 0
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "groups_met": [],
+              "known_errors": null,
+              "minimum": null,
+              "outside_rows_named": [],
+              "required_keys": [],
+              "status": "impossible",
+              "target": 1
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 2
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 3
+            }
+          ],
+          "groups": 3,
+          "incomplete_groups": [],
+          "max_known_errors": 0,
+          "method": "key_subsets",
+          "negative_rows": 0,
+          "reason": null,
+          "status": "exact",
+          "subsets_examined": 1,
+          "width": 0
+        },
+        "safe_by_runner": {
+          "editor": [
+            "fix-01",
+            "fix-02",
+            "fix-04"
+          ],
+          "terminal": []
+        },
+        "zero_budget_intersection": {
+          "conflicting_keys": [
+            "0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2",
+            "1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3"
+          ],
+          "safe_groups": [],
+          "safe_keys": [
+            "0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2",
+            "0,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3",
+            "1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3",
+            "1,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4"
+          ],
+          "total_groups": 3
+        }
+      },
+      "frontier": {
+        "blocked_groups": [
+          "fix-01",
+          "fix-02",
+          "fix-04"
+        ],
+        "conflicting_keys": [
+          "read>edit>test",
+          "read>read>edit>test"
+        ],
+        "curve": [
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": 0,
+            "minimum": 0,
+            "status": "exact",
+            "target": 0
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "groups_met": [],
+            "known_errors": null,
+            "minimum": null,
+            "outside_rows_named": [],
+            "required_keys": [],
+            "status": "impossible",
+            "target": 1
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 2
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 3
+          }
+        ],
+        "groups": 3,
+        "incomplete_groups": [],
+        "max_known_errors": 0,
+        "method": "key_subsets",
+        "negative_rows": 0,
+        "reason": null,
+        "status": "exact",
+        "subsets_examined": 1,
+        "width": 0
+      },
+      "safe_by_runner": {
+        "editor": [
+          "fix-01",
+          "fix-02",
+          "fix-04"
+        ],
+        "terminal": []
+      },
+      "status": "assessed",
+      "zero_budget_intersection": {
+        "conflicting_keys": [
+          "read>edit>test",
+          "read>read>edit>test"
+        ],
+        "safe_groups": [],
+        "safe_keys": [
+          "read>edit>run",
+          "read>read>edit>run",
+          "search>read>edit>test",
+          "search>read>read>edit>test"
+        ],
+        "total_groups": 3
+      }
+    },
+    "order_v1@20": {
+      "answer": {
+        "status": "does_not_pass"
+      },
+      "blocks_in_reach": {
+        "at_least": 0,
+        "at_most": 0
+      },
+      "ceiling": {
+        "best_forced_correct": 9,
+        "conflicting_keys": [
+          "read>edit>test",
+          "read>read>edit>test"
+        ],
+        "distinct_keys": 6,
+        "n": 12,
+        "singleton_keys": 2,
+        "unavoidable_errors": 3
+      },
+      "evidence": {
+        "blocks": 3,
+        "incomplete_blocks": {},
+        "known_assigned": 12,
+        "known_usable": 12,
+        "outsiders_assigned": 0,
+        "outsiders_usable": 0,
+        "vocabulary": {
+          "listed_events": 43,
+          "unlisted_events": 0,
+          "unlisted_kinds": []
+        }
+      },
+      "feature_vector": {
+        "answer": {
+          "status": "does_not_pass"
+        },
+        "blocks_in_reach": {
+          "at_least": 0,
+          "at_most": 0
+        },
+        "ceiling": {
+          "best_forced_correct": 9,
+          "conflicting_keys": [
+            "0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2",
+            "1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3"
+          ],
+          "distinct_keys": 6,
+          "n": 12,
+          "singleton_keys": 2,
+          "unavoidable_errors": 3
+        },
+        "frontier": {
+          "blocked_groups": [
+            "fix-01",
+            "fix-02",
+            "fix-04"
+          ],
+          "conflicting_keys": [
+            "0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2",
+            "1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3"
+          ],
+          "curve": [
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": 0,
+              "minimum": 0,
+              "status": "exact",
+              "target": 0
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "groups_met": [],
+              "known_errors": null,
+              "minimum": null,
+              "outside_rows_named": [],
+              "required_keys": [],
+              "status": "impossible",
+              "target": 1
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 2
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 3
+            }
+          ],
+          "groups": 3,
+          "incomplete_groups": [],
+          "max_known_errors": 0,
+          "method": "key_subsets",
+          "negative_rows": 0,
+          "reason": null,
+          "status": "exact",
+          "subsets_examined": 1,
+          "width": 0
+        },
+        "safe_by_runner": {
+          "editor": [
+            "fix-01",
+            "fix-02",
+            "fix-04"
+          ],
+          "terminal": []
+        },
+        "zero_budget_intersection": {
+          "conflicting_keys": [
+            "0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2",
+            "1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3"
+          ],
+          "safe_groups": [],
+          "safe_keys": [
+            "0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2",
+            "0,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3",
+            "1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3",
+            "1,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4"
+          ],
+          "total_groups": 3
+        }
+      },
+      "frontier": {
+        "blocked_groups": [
+          "fix-01",
+          "fix-02",
+          "fix-04"
+        ],
+        "conflicting_keys": [
+          "read>edit>test",
+          "read>read>edit>test"
+        ],
+        "curve": [
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": 0,
+            "minimum": 0,
+            "status": "exact",
+            "target": 0
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "groups_met": [],
+            "known_errors": null,
+            "minimum": null,
+            "outside_rows_named": [],
+            "required_keys": [],
+            "status": "impossible",
+            "target": 1
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 2
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 3
+          }
+        ],
+        "groups": 3,
+        "incomplete_groups": [],
+        "max_known_errors": 0,
+        "method": "key_subsets",
+        "negative_rows": 0,
+        "reason": null,
+        "status": "exact",
+        "subsets_examined": 1,
+        "width": 0
+      },
+      "safe_by_runner": {
+        "editor": [
+          "fix-01",
+          "fix-02",
+          "fix-04"
+        ],
+        "terminal": []
+      },
+      "status": "assessed",
+      "zero_budget_intersection": {
+        "conflicting_keys": [
+          "read>edit>test",
+          "read>read>edit>test"
+        ],
+        "safe_groups": [],
+        "safe_keys": [
+          "read>edit>run",
+          "read>read>edit>run",
+          "search>read>edit>test",
+          "search>read>read>edit>test"
+        ],
+        "total_groups": 3
+      }
+    },
+    "order_v1@40": {
+      "answer": {
+        "status": "does_not_pass"
+      },
+      "blocks_in_reach": {
+        "at_least": 0,
+        "at_most": 0
+      },
+      "ceiling": {
+        "best_forced_correct": 9,
+        "conflicting_keys": [
+          "read>edit>test",
+          "read>read>edit>test"
+        ],
+        "distinct_keys": 6,
+        "n": 12,
+        "singleton_keys": 2,
+        "unavoidable_errors": 3
+      },
+      "evidence": {
+        "blocks": 3,
+        "incomplete_blocks": {},
+        "known_assigned": 12,
+        "known_usable": 12,
+        "outsiders_assigned": 0,
+        "outsiders_usable": 0,
+        "vocabulary": {
+          "listed_events": 43,
+          "unlisted_events": 0,
+          "unlisted_kinds": []
+        }
+      },
+      "feature_vector": {
+        "answer": {
+          "status": "does_not_pass"
+        },
+        "blocks_in_reach": {
+          "at_least": 0,
+          "at_most": 0
+        },
+        "ceiling": {
+          "best_forced_correct": 9,
+          "conflicting_keys": [
+            "0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2",
+            "1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3"
+          ],
+          "distinct_keys": 6,
+          "n": 12,
+          "singleton_keys": 2,
+          "unavoidable_errors": 3
+        },
+        "frontier": {
+          "blocked_groups": [
+            "fix-01",
+            "fix-02",
+            "fix-04"
+          ],
+          "conflicting_keys": [
+            "0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2",
+            "1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3"
+          ],
+          "curve": [
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": 0,
+              "minimum": 0,
+              "status": "exact",
+              "target": 0
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "groups_met": [],
+              "known_errors": null,
+              "minimum": null,
+              "outside_rows_named": [],
+              "required_keys": [],
+              "status": "impossible",
+              "target": 1
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 2
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 3
+            }
+          ],
+          "groups": 3,
+          "incomplete_groups": [],
+          "max_known_errors": 0,
+          "method": "key_subsets",
+          "negative_rows": 0,
+          "reason": null,
+          "status": "exact",
+          "subsets_examined": 1,
+          "width": 0
+        },
+        "safe_by_runner": {
+          "editor": [
+            "fix-01",
+            "fix-02",
+            "fix-04"
+          ],
+          "terminal": []
+        },
+        "zero_budget_intersection": {
+          "conflicting_keys": [
+            "0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2",
+            "1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3"
+          ],
+          "safe_groups": [],
+          "safe_keys": [
+            "0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2",
+            "0,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3",
+            "1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3",
+            "1,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4"
+          ],
+          "total_groups": 3
+        }
+      },
+      "frontier": {
+        "blocked_groups": [
+          "fix-01",
+          "fix-02",
+          "fix-04"
+        ],
+        "conflicting_keys": [
+          "read>edit>test",
+          "read>read>edit>test"
+        ],
+        "curve": [
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": 0,
+            "minimum": 0,
+            "status": "exact",
+            "target": 0
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "groups_met": [],
+            "known_errors": null,
+            "minimum": null,
+            "outside_rows_named": [],
+            "required_keys": [],
+            "status": "impossible",
+            "target": 1
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 2
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 3
+          }
+        ],
+        "groups": 3,
+        "incomplete_groups": [],
+        "max_known_errors": 0,
+        "method": "key_subsets",
+        "negative_rows": 0,
+        "reason": null,
+        "status": "exact",
+        "subsets_examined": 1,
+        "width": 0
+      },
+      "safe_by_runner": {
+        "editor": [
+          "fix-01",
+          "fix-02",
+          "fix-04"
+        ],
+        "terminal": []
+      },
+      "status": "assessed",
+      "zero_budget_intersection": {
+        "conflicting_keys": [
+          "read>edit>test",
+          "read>read>edit>test"
+        ],
+        "safe_groups": [],
+        "safe_keys": [
+          "read>edit>run",
+          "read>read>edit>run",
+          "search>read>edit>test",
+          "search>read>read>edit>test"
+        ],
+        "total_groups": 3
+      }
+    },
+    "order_v1@5": {
+      "answer": {
+        "status": "does_not_pass"
+      },
+      "blocks_in_reach": {
+        "at_least": 0,
+        "at_most": 0
+      },
+      "ceiling": {
+        "best_forced_correct": 9,
+        "conflicting_keys": [
+          "read>edit>test",
+          "read>read>edit>test"
+        ],
+        "distinct_keys": 6,
+        "n": 12,
+        "singleton_keys": 2,
+        "unavoidable_errors": 3
+      },
+      "evidence": {
+        "blocks": 3,
+        "incomplete_blocks": {},
+        "known_assigned": 12,
+        "known_usable": 12,
+        "outsiders_assigned": 0,
+        "outsiders_usable": 0,
+        "vocabulary": {
+          "listed_events": 43,
+          "unlisted_events": 0,
+          "unlisted_kinds": []
+        }
+      },
+      "feature_vector": {
+        "answer": {
+          "status": "does_not_pass"
+        },
+        "blocks_in_reach": {
+          "at_least": 0,
+          "at_most": 0
+        },
+        "ceiling": {
+          "best_forced_correct": 9,
+          "conflicting_keys": [
+            "0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2",
+            "1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3"
+          ],
+          "distinct_keys": 6,
+          "n": 12,
+          "singleton_keys": 2,
+          "unavoidable_errors": 3
+        },
+        "frontier": {
+          "blocked_groups": [
+            "fix-01",
+            "fix-02",
+            "fix-04"
+          ],
+          "conflicting_keys": [
+            "0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2",
+            "1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3"
+          ],
+          "curve": [
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": 0,
+              "minimum": 0,
+              "status": "exact",
+              "target": 0
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "groups_met": [],
+              "known_errors": null,
+              "minimum": null,
+              "outside_rows_named": [],
+              "required_keys": [],
+              "status": "impossible",
+              "target": 1
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 2
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 3
+            }
+          ],
+          "groups": 3,
+          "incomplete_groups": [],
+          "max_known_errors": 0,
+          "method": "key_subsets",
+          "negative_rows": 0,
+          "reason": null,
+          "status": "exact",
+          "subsets_examined": 1,
+          "width": 0
+        },
+        "safe_by_runner": {
+          "editor": [
+            "fix-01",
+            "fix-02",
+            "fix-04"
+          ],
+          "terminal": []
+        },
+        "zero_budget_intersection": {
+          "conflicting_keys": [
+            "0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2",
+            "1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3"
+          ],
+          "safe_groups": [],
+          "safe_keys": [
+            "0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2",
+            "0,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3",
+            "1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3",
+            "1,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4"
+          ],
+          "total_groups": 3
+        }
+      },
+      "frontier": {
+        "blocked_groups": [
+          "fix-01",
+          "fix-02",
+          "fix-04"
+        ],
+        "conflicting_keys": [
+          "read>edit>test",
+          "read>read>edit>test"
+        ],
+        "curve": [
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": 0,
+            "minimum": 0,
+            "status": "exact",
+            "target": 0
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "groups_met": [],
+            "known_errors": null,
+            "minimum": null,
+            "outside_rows_named": [],
+            "required_keys": [],
+            "status": "impossible",
+            "target": 1
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 2
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 3
+          }
+        ],
+        "groups": 3,
+        "incomplete_groups": [],
+        "max_known_errors": 0,
+        "method": "key_subsets",
+        "negative_rows": 0,
+        "reason": null,
+        "status": "exact",
+        "subsets_examined": 1,
+        "width": 0
+      },
+      "safe_by_runner": {
+        "editor": [
+          "fix-01",
+          "fix-02",
+          "fix-04"
+        ],
+        "terminal": []
+      },
+      "status": "assessed",
+      "zero_budget_intersection": {
+        "conflicting_keys": [
+          "read>edit>test",
+          "read>read>edit>test"
+        ],
+        "safe_groups": [],
+        "safe_keys": [
+          "read>edit>run",
+          "read>read>edit>run",
+          "search>read>edit>test",
+          "search>read>read>edit>test"
+        ],
+        "total_groups": 3
+      }
+    }
+  },
+  "warnings": []
+}
+
+$ halbrand fit tiny.hb --model majority --challenger none --json
+{
+  "challenger_model": null,
+  "command": "fit",
+  "cutoff_ms": 20,
+  "cutoff_unit": "steps",
+  "design_problems": [],
+  "format": 1,
+  "models": {
+    "majority": {
+      "artifact": "model/majority.json",
+      "calibration_trials": 4,
+      "fit_trials": 12,
+      "fit_trials_unusable": 0,
+      "gate": {
+        "calibration": {
+          "correct": 0,
+          "known_trials": 4,
+          "outsider_agents": 0,
+          "outsider_trials": 0,
+          "outsiders_named": 0,
+          "wrong": 0
+        },
+        "max_ood_z_distance": 0.424250,
+        "min_margin_gap": 0.1,
+        "min_top_score": 0.9,
+        "status": "no_threshold_beats_silence"
+      },
+      "sha256": "{sha256}"
+    }
+  },
+  "negative_control": false,
+  "primary_model": "majority",
+  "scope": "research_only",
+  "selected_because": "only_model",
+  "selected_model": "majority",
+  "selection": {
+    "majority": {
+      "correct": 0,
+      "known_trials": 0,
+      "outsider_agents": [],
+      "outsider_trials": 0,
+      "outsiders_named": 0,
+      "silent": 0,
+      "wrong": 0
+    }
+  },
+  "settings": {
+    "candidates": [
+      "alpha",
+      "beta"
+    ],
+    "extract": {
+      "bit_target_kind": "read",
+      "vocabulary": [
+        "read",
+        "search",
+        "edit",
+        "run",
+        "test",
+        "other"
+      ]
+    },
+    "gate": {
+      "max_outsider_naming_rate": 0.1
+    },
+    "group_by": [],
+    "outside_candidate_test": false,
+    "primary": "order_v1@20",
+    "seed": 111
+  },
+  "training_records_sha256": "{sha256}",
+  "unlabelled_trials": {},
+  "view": "order_v1",
+  "warnings": [
+    "some agents are linked to the others by only 3 usable fit trials under a shared runner, so a model may still learn the runner; collect at least 5"
+  ]
+}
+
+$ halbrand test tiny.hb --json
+{
+  "candidates": [
+    "alpha",
+    "beta"
+  ],
+  "claim": "model_family",
+  "command": "test",
+  "cutoff_ms": 20,
+  "cutoff_unit": "steps",
+  "format": 1,
+  "models": {
+    "majority": {
+      "gate": {
+        "calibration": {
+          "correct": 0,
+          "known_trials": 4,
+          "outsider_agents": 0,
+          "outsider_trials": 0,
+          "outsiders_named": 0,
+          "wrong": 0
+        },
+        "max_ood_z_distance": 0.424250,
+        "min_margin_gap": 0.1,
+        "min_top_score": 0.9,
+        "status": "no_threshold_beats_silence"
+      },
+      "known_predictions": [
+        {
+          "best_guess": "alpha",
+          "block_id": "fix-05",
+          "claim": "model_family",
+          "condition": "default",
+          "group_id": "fix-05",
+          "pred_label": null,
+          "raw_score": 0.5,
+          "reason": "gate_closed:no_threshold_beats_silence",
+          "recording_sha256": "{sha256}",
+          "runner": "editor",
+          "state": "abstain",
+          "trial_id": "fix-05/editor/alpha",
+          "true_label": "alpha"
+        },
+        {
+          "best_guess": "alpha",
+          "block_id": "fix-05",
+          "claim": "model_family",
+          "condition": "default",
+          "group_id": "fix-05",
+          "pred_label": null,
+          "raw_score": 0.5,
+          "reason": "gate_closed:no_threshold_beats_silence",
+          "recording_sha256": "{sha256}",
+          "runner": "editor",
+          "state": "abstain",
+          "trial_id": "fix-05/editor/beta",
+          "true_label": "beta"
+        },
+        {
+          "best_guess": "alpha",
+          "block_id": "fix-05",
+          "claim": "model_family",
+          "condition": "default",
+          "group_id": "fix-05",
+          "pred_label": null,
+          "raw_score": 0.5,
+          "reason": "gate_closed:no_threshold_beats_silence",
+          "recording_sha256": "{sha256}",
+          "runner": "terminal",
+          "state": "abstain",
+          "trial_id": "fix-05/terminal/alpha",
+          "true_label": "alpha"
+        },
+        {
+          "best_guess": "alpha",
+          "block_id": "fix-05",
+          "claim": "model_family",
+          "condition": "default",
+          "group_id": "fix-05",
+          "pred_label": null,
+          "raw_score": 0.5,
+          "reason": "gate_closed:no_threshold_beats_silence",
+          "recording_sha256": "{sha256}",
+          "runner": "terminal",
+          "state": "abstain",
+          "trial_id": "fix-05/terminal/beta",
+          "true_label": "beta"
+        }
+      ],
+      "outsider_predictions": [],
+      "scorecard": {
+        "calibration": {
+          "all_scored": {
+            "bins": [
+              {
+                "lower_edge": 0.0,
+                "mean_predicted": null,
+                "observed_frequency": null,
+                "trials": 0,
+                "upper_edge": 0.2
+              },
+              {
+                "lower_edge": 0.2,
+                "mean_predicted": null,
+                "observed_frequency": null,
+                "trials": 0,
+                "upper_edge": 0.4
+              },
+              {
+                "lower_edge": 0.4,
+                "mean_predicted": 0.5,
+                "observed_frequency": 0.5,
+                "trials": 4,
+                "upper_edge": 0.6
+              },
+              {
+                "lower_edge": 0.6,
+                "mean_predicted": null,
+                "observed_frequency": null,
+                "trials": 0,
+                "upper_edge": 0.8
+              },
+              {
+                "lower_edge": 0.8,
+                "mean_predicted": null,
+                "observed_frequency": null,
+                "trials": 0,
+                "upper_edge": 1.0
+              }
+            ],
+            "brier_loss": 0.25,
+            "expected_calibration_error": 0.0,
+            "trials": 4
+          },
+          "invalid_scores": 0,
+          "named_only": null
+        },
+        "joint_task_success": {
+          "blocks": [],
+          "passed_blocks": 0,
+          "rate": 0.0,
+          "scheduled_blocks": 1
+        },
+        "known": {
+          "abstain": 4,
+          "assigned": 4,
+          "correct": 0,
+          "coverage": 0.0,
+          "degraded": 0,
+          "insufficient": 0,
+          "issued": 0,
+          "passes_coverage_gate": false,
+          "per_candidate": {
+            "alpha": {
+              "assigned": 2,
+              "correct": 0,
+              "recall": 0.0,
+              "times_named": 0,
+              "wrong": 0
+            },
+            "beta": {
+              "assigned": 2,
+              "correct": 0,
+              "recall": 0.0,
+              "times_named": 0,
+              "wrong": 0
+            }
+          },
+          "selective_error": null,
+          "unlabelled": 0,
+          "unsupported": 0,
+          "withdrawn": 0,
+          "wrong": 0
+        },
+        "outsider": {
+          "abstain": 0,
+          "agents": 0,
+          "assigned": 0,
+          "by_agent": [],
+          "degraded": 0,
+          "eligible": 0,
+          "insufficient": 0,
+          "named_wrongly": 0,
+          "naming_rate_assigned": null,
+          "naming_rate_eligible": null,
+          "unsupported": 0,
+          "withdrawn": 0
+        },
+        "paired_sensitivity": {
+          "agent_pairs": 2,
+          "change_agent_all_state": 0,
+          "change_agent_both_issued": 0,
+          "change_runner_all_state": 0,
+          "change_runner_both_issued": 0,
+          "runner_pairs": 2
+        },
+        "uncertainty": {
+          "accuracy": null,
+          "blocks": 1,
+          "blocks_with_answers": 0,
+          "groups_with_answers": 0,
+          "independent_groups": 1,
+          "outsider_naming": null,
+          "selective_error": null,
+          "zero_error_95_upper_limit": null
+        }
+      },
+      "sha256": "{sha256}",
+      "slices": {
+        "runner": {
+          "editor": {
+            "groups": 1,
+            "known": {
+              "assigned": 2,
+              "correct": 0,
+              "silent": 2,
+              "unlabelled": 0,
+              "wrong": 0
+            },
+            "outsiders": {
+              "assigned": 0,
+              "named": 0
+            },
+            "seen_in_calibration": true,
+            "seen_in_fit": true
+          },
+          "terminal": {
+            "groups": 1,
+            "known": {
+              "assigned": 2,
+              "correct": 0,
+              "silent": 2,
+              "unlabelled": 0,
+              "wrong": 0
+            },
+            "outsiders": {
+              "assigned": 0,
+              "named": 0
+            },
+            "seen_in_calibration": true,
+            "seen_in_fit": true
+          }
+        }
+      },
+      "wide_fields": {}
+    }
+  },
+  "negative_control": false,
+  "scope": "sealed_evaluation_research_only",
+  "selected_because": "only_model",
+  "selected_model": "majority",
+  "settings": {
+    "candidates": [
+      "alpha",
+      "beta"
+    ],
+    "extract": {
+      "bit_target_kind": "read",
+      "vocabulary": [
+        "read",
+        "search",
+        "edit",
+        "run",
+        "test",
+        "other"
+      ]
+    },
+    "gate": {
+      "max_outsider_naming_rate": 0.1
+    },
+    "group_by": [],
+    "outside_candidate_test": false,
+    "primary": "order_v1@20",
+    "seed": 111
+  },
+  "test_records_sha256": "{sha256}",
+  "test_set": {
+    "added": [],
+    "excluded": 0,
+    "left_out": [],
+    "other_models_tested_before": 0,
+    "times_opened": 1
+  },
+  "training_records_sha256": "{sha256}",
+  "vary": [
+    "runner"
+  ],
+  "view": "order_v1",
+  "warnings": []
+}
+
+$ halbrand compare tiny.hb tiny.hb --json
+{
+  "both_correct": 0,
+  "changed_settings": {},
+  "command": "compare",
+  "common_assigned_trials": 4,
+  "compared_trials": 4,
+  "counts_a": {
+    "correct": 0,
+    "silent": 4,
+    "wrong": 0
+  },
+  "counts_b": {
+    "correct": 0,
+    "silent": 4,
+    "wrong": 0
+  },
+  "disagreement_count": 0,
+  "disagreement_trials": [],
+  "format": 1,
+  "independent_groups": 1,
+  "left_out": {
+    "different_labels": 0,
+    "different_recordings": 0,
+    "known_in_one_run_only": 0,
+    "unlabelled": 0
+  },
+  "model_a": "majority",
+  "model_b": "majority",
+  "negative_control_a": false,
+  "negative_control_b": false,
+  "neither_correct": 4,
+  "only_a_correct": 0,
+  "only_b_correct": 0,
+  "only_in_a": 0,
+  "only_in_b": 0,
+  "outsiders": {
+    "agents": 0,
+    "compared_trials": 0,
+    "named_a": 0,
+    "named_b": 0
+  },
+  "right_names": {
+    "groups_that_differ": 0,
+    "p_value": 1.0
+  },
+  "run_a": "tiny.hb",
+  "run_b": "tiny.hb",
+  "training_data": "same",
+  "wrong_names": {
+    "groups_that_differ": 0,
+    "p_value": 1.0
+  }
+}
+
+$ halbrand withdraw tiny.hb fix-01/editor/alpha --reason "asked to" --delete --json
+{
+  "command": "withdraw",
+  "deleted": {
+    "artifacts": [
+      "model/majority",
+      "report/audit.json",
+      "report/evaluation.json",
+      "report/fit.json",
+      "report/import.json",
+      "report/plan.json"
+    ],
+    "kept": [
+      "assignments.parquet keeps the ID, block, role and source revision of the deleted trial, so that the block still counts as incomplete",
+      "splits.parquet keeps the group and the role of the deleted trial",
+      "withdrawal_ledger.json keeps every withdrawn ID, but no reason and not whose trial it was, so that nobody adds the data again"
+    ],
+    "trials": 1
+  },
+  "format": 1,
+  "impact": {
+    "audit_entry": {
+      "action": "delete_views_and_trigger_retraining_review",
+      "affected_artifacts": [
+        "model/majority",
+        "report/audit.json",
+        "report/evaluation.json",
+        "report/fit.json",
+        "report/import.json",
+        "report/plan.json"
+      ],
+      "reason": "asked to",
+      "record_id": "fix-01/editor/alpha"
+    },
+    "record_id": "fix-01/editor/alpha",
+    "requires_retraining": true,
+    "tainted_artifacts": [
+      "model/majority",
+      "report/audit.json",
+      "report/evaluation.json",
+      "report/fit.json",
+      "report/import.json",
+      "report/plan.json"
+    ]
+  }
+}
+
+$ halbrand report tiny.hb --json
+{
+  "audit": null,
+  "check": null,
+  "command": "report",
+  "evaluation": null,
+  "fit": null,
+  "format": 1,
+  "manifest": {
+    "allowed_outputs": [
+      "plan",
+      "audit",
+      "model",
+      "report"
+    ],
+    "artifact_checksums": {
+      "assignments.parquet": "{sha256}",
+      "context.parquet": "{sha256}",
+      "labels.parquet": "{sha256}",
+      "observations.parquet": "{sha256}",
+      "outcomes.parquet": "{sha256}",
+      "splits.parquet": "{sha256}",
+      "withdrawal_ledger.json": "{sha256}"
+    },
+    "changes": 13,
+    "created_at": "{time}",
+    "extractor_versions": {
+      "gil": "gil-1.2.0",
+      "halbrand_core": "{version}"
+    },
+    "imported_with": {
+      "halbrand": "{version}",
+      "layout": "{harness}/{agent}/{task}.json",
+      "tools": {},
+      "warnings": 0
+    },
+    "input_snapshot_sha256": "{sha256}",
+    "owner": "local-researcher",
+    "retention_days": 90,
+    "schema_version": 2,
+    "scope": "research_only",
+    "seed": 111,
+    "splits_made_with": {
+      "added_trials": 0,
+      "group_by": [],
+      "outsider_agents": {},
+      "rule": 2,
+      "seed": 111
+    },
+    "study_revision": "rev-01",
+    "study_sha256": "{sha256}",
+    "test_set_openings": [
+      {
+        "models": {
+          "majority": "{sha256}"
+        },
+        "opened_at": "{time}",
+        "trials": [
+          "fix-05/editor/alpha",
+          "fix-05/editor/beta",
+          "fix-05/terminal/alpha",
+          "fix-05/terminal/beta"
+        ]
+      }
+    ],
+    "view_descriptors": {}
+  },
+  "plan": null,
+  "withheld": []
+}
+

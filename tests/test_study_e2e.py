@@ -50,29 +50,29 @@ def test_presets_grey_havens_and_compare_runs(tmp_path: Path) -> None:
     assert cmp_report["changed_settings"] == {"model": {"a": "logistic", "b": "white_tree"}}
 
 
-def test_cli_workflow_plan_audit_fit_test_compare_demo(tmp_path: Path, capsys) -> None:
+def test_cli_workflow_plan_audit_fit_test_compare_demo(tmp_path: Path, capfd) -> None:
     toml_path = tmp_path / "study.toml"
     toml_path.write_text(experiment_preset(3), encoding="utf-8")
     init_dir = tmp_path / "init.hb"
 
     assert cli_main(["plan", str(toml_path), "--out", str(init_dir), "--json"]) == 0
-    out = json.loads(capsys.readouterr().out)
+    out = json.loads(capfd.readouterr().out)
     assert out["status"] == "initialized"
 
     demo_a = tmp_path / "demo-a.hb"
     demo_b = tmp_path / "demo-b.hb"
     assert cli_main(["demo", "--preset", "companion", "--out", str(demo_a), "--json"]) == 0
-    capsys.readouterr()
+    capfd.readouterr()
 
     assert cli_main(["audit", str(demo_a), "--json"]) == 0
-    audit_out = json.loads(capsys.readouterr().out)
+    audit_out = json.loads(capfd.readouterr().out)
     assert audit_out["scope"] == "development_table_only"
 
     hb.Study.synthetic(demo_b, preset="companion")
     assert cli_main(["fit", str(demo_b), "--model", "white_tree", "--challenger", "none"]) == 0
-    capsys.readouterr()
+    capfd.readouterr()
     assert cli_main(["test", str(demo_b), "--json"]) == 0
-    capsys.readouterr()
+    capfd.readouterr()
     assert cli_main(["compare", str(demo_a), str(demo_b), "--json"]) == 0
-    cmp_out = json.loads(capsys.readouterr().out)
+    cmp_out = json.loads(capfd.readouterr().out)
     assert cmp_out["common_assigned_trials"] == 80

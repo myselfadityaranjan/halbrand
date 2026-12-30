@@ -9,7 +9,7 @@ pub mod lineage;
 pub mod manifest;
 pub mod schema;
 pub mod study;
-mod text;
+pub mod text;
 
 pub use error::{AnorError, AnorResult};
 pub use json::{read_json, read_stored_json, stored_json_problem};
@@ -30,7 +30,7 @@ pub use schema::{
     LONGEST_FACTOR, LONGEST_TEXT, MAX_EXACT_INTEGER,
 };
 pub use study::{
-    parse_study_toml, AuditConfig, ContinuityConfig, ExtractConfig, PrivacyConfig, StudyConfig,
-    DEFAULT_SEED, MAX_SOLVER_WIDTH_CAP,
+    parse_study_toml, toml_problem, AuditConfig, ContinuityConfig, ExtractConfig, PrivacyConfig,
+    StudyConfig, DEFAULT_SEED, MAX_SOLVER_WIDTH_CAP,
 };
 pub use text::{is_invisible, printable, printable_lines, shortened};

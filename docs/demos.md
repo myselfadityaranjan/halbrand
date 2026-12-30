@@ -8,11 +8,12 @@ You can try every step of Halbrand without traces of your own. Three made-up stu
 | `companion` | Two agents that do the same things in another order, and three strangers | Counting cannot tell them apart, and the order can in 80% of the runs |
 | `nine_agents` | Nine agents and three strangers on 30 tasks in three runners | A whole study up to the sealed test |
 
+<!-- run -->
 ```sh
 halbrand demo --preset harness --out demo.hb
 ```
 
-This writes a study into `demo.hb`, a normal study that every other command works on. In Python, use `hb.Study.synthetic("demo.hb", preset="harness")`.
+This writes a study into `demo.hb` and prints what `halbrand check demo.hb` says about it. `harness` is the preset that you get if you name none. It is a normal study that every other command works on. In Python, use `hb.Study.synthetic("demo.hb", preset="harness")`.
 
 ## Coding agents in two harnesses
 
@@ -24,7 +25,9 @@ The four agents look at files, edit, and run tests:
 
 Everything else is chance. So the difference between `careful` and `quick` is about the agents, and the difference between the twins is about the harness:
 
+<!-- printed -->
 ```text
+...
 YES. What sets these agents apart in one harness does not fully carry over to the other.
   Agents            Harness           Tasks          5 steps  10 steps  20 steps  40 steps
   twin-a vs twin-b  editor, terminal     40  within      88%       89%       89%       90%
@@ -33,26 +36,23 @@ YES. What sets these agents apart in one harness does not fully carry over to th
 
 ...
 
-NO. What sets these agents apart holds in both harnesses.
-  Agents            Harness           Tasks          5 steps  10 steps  20 steps  40 steps
-  careful vs quick  editor, terminal     40  within     100%      100%      100%      100%
-                                             across     100%      100%      100%      100%
+NO for 1 comparison (careful vs quick in editor and terminal). What sets these agents apart
+holds in both harnesses.
+...
 ```
 
 These two answers were the same for each of 520 seeds that we tried. For the other four pairs, the answer depends on the seed, and is often that these tasks cannot tell. The same goes for the scores of the agents, which the report compares after that.
 
 To start from traces, as with agents of your own, write the same runs as a folder of files and import it:
 
-```python
-from halbrand.niniel import write_harness_traces
-
-write_harness_traces("traces")
-```
-
+<!-- run -->
 ```sh
+halbrand demo --traces traces
 halbrand import traces --out study.hb
 halbrand check study.hb
 ```
+
+In Python, `write_harness_traces("traces")` from `halbrand.niniel` writes the same files.
 
 [`examples/is_it_the_harness.py`](https://github.com/myselfadityaranjan/halbrand/blob/main/examples/is_it_the_harness.py) does all of this in Python.
 
@@ -60,6 +60,7 @@ halbrand check study.hb
 
 `harness` and `nine_agents` have chance in them. The same seed gives the same study on every system, and another one gives another study:
 
+<!-- run -->
 ```sh
 halbrand demo --preset harness --seed 7 --out seven.hb
 ```

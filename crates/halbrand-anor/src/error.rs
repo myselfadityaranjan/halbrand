@@ -87,7 +87,7 @@ pub enum AnorError {
     )]
     WithdrawnRecord { record_id: String },
 
-    #[error("TOML parse error: {}", short_lines(.0, 160))]
+    #[error("the study.toml cannot be used: {}", short_lines(.0, 1000))]
     TomlParse(String),
 
     /// A stored file does not hold what it should.

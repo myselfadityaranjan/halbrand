@@ -3,7 +3,9 @@
 use std::collections::BTreeSet;
 use std::fmt::{self, Write};
 
-use halbrand_anor::{printable, shortened};
+use halbrand_anor::text::{
+    count, list_some, percent_in_tenths, printable, shortened, wrap, wrap_after, Table,
+};
 use halbrand_estel::GroupedInterval;
 use serde_json::json;
 
@@ -15,48 +17,27 @@ use crate::study::{EvaluationReport, FitReport, ModelResult, SelectedBecause};
 
 /// With fewer independent groups than this, no paired test can reach 5%.
 const FEWEST_GROUPS: usize = 6;
+/// Longer lists of agents end with how many more there are.
+const MOST_NAMES: usize = 5;
 
-/// A share as a percentage with at most one decimal.
-pub fn percent(share: f64) -> String {
-    format!("{}%", (share * 1000.0).round() / 10.0)
+/// An empty table of how models or runs did.
+fn results(first: &str) -> Table {
+    ["Right", "Wrong", "Silent", "Outsiders named"]
+        .into_iter()
+        .fold(Table::new().words(first), Table::numbers)
 }
 
-/// `1 trial`, `2 trials`.
-pub fn counted(count: usize, what: &str) -> String {
-    format!("{count} {what}{}", if count == 1 { "" } else { "s" })
-}
-
-/// Writes a table with the first column to the left and all others to the right.
-fn write_table(f: &mut fmt::Formatter<'_>, rows: &[Vec<String>]) -> fmt::Result {
-    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
-    let width = |i: usize| {
-        rows.iter()
-            .filter_map(|r| r.get(i))
-            .map(|c| c.chars().count())
-            .max()
-    };
-    let widths: Vec<usize> = (0..columns).map(|i| width(i).unwrap_or(0)).collect();
-    for row in rows {
-        f.write_str("\n ")?;
-        for (i, (cell, width)) in row.iter().zip(&widths).enumerate() {
-            if i == 0 {
-                write!(f, " {cell:<width$}")?;
-            } else {
-                write!(f, "  {cell:>width$}")?;
-            }
-        }
-    }
-    Ok(())
-}
-
-fn row(cells: [&dyn fmt::Display; 5]) -> Vec<String> {
-    cells.iter().map(|cell| cell.to_string()).collect()
+/// Adds how one of them did: the right, wrong and withheld names, and how many outsiders it named.
+fn add(table: &mut Table, name: &str, names: [usize; 3], [named, outsiders]: [usize; 2]) {
+    let [right, wrong, silent] = names.map(|n| n.to_string());
+    let named = format!("{named} of {outsiders}");
+    table.row([name, &right, &wrong, &silent, &named]);
 }
 
 fn write_warnings(f: &mut fmt::Formatter<'_>, warnings: &[String]) -> fmt::Result {
     warnings
         .iter()
-        .try_for_each(|w| write!(f, "\n\nWarning: {}", printable(w)))
+        .try_for_each(|w| write!(f, "\n\n{}", wrap(&format!("Warning: {w}"))))
 }
 
 /// Why this model is the one to report, as the end of a sentence that starts with its name.
@@ -78,6 +59,41 @@ fn why_selected(because: Option<SelectedBecause>) -> &'static str {
     }
 }
 
+impl FitReport {
+    /// Which model was chosen, and why.
+    pub fn finding(&self) -> String {
+        let why = why_selected(self.selected_because);
+        format!("{} {why}.", self.selected_model)
+    }
+}
+
+impl EvaluationReport {
+    /// What the selected model did to the test trials.
+    pub fn finding(&self) -> String {
+        let model = self.selected_model;
+        let Some(result) = self.models.get(&model) else {
+            return format!("{model} was selected, but it was not tested.");
+        };
+        let (known, outsiders) = (&result.scorecard.known, &result.scorecard.outsider);
+        let mut finding = format!(
+            "{model} named {} of {} right and {} wrong, and was silent on {}.",
+            known.correct,
+            count(known.labelled(), "trial"),
+            known.wrong,
+            known.silent()
+        );
+        if outsiders.assigned > 0 {
+            let _ = write!(
+                finding,
+                " It named {} of {}.",
+                outsiders.named_wrongly,
+                count(outsiders.assigned, "outsider trial")
+            );
+        }
+        finding
+    }
+}
+
 impl fmt::Display for FitReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let trials = self
@@ -86,20 +102,16 @@ impl fmt::Display for FitReport {
             .map(|m| m.fit_trials)
             .max()
             .unwrap_or(0);
-        write!(
-            f,
-            "Trained on {}, by {} after {} {}.",
-            counted(trials, "trial"),
+        let trained = format!(
+            "Trained on {}, by {} after {} {}. {} {}.",
+            count(trials, "trial"),
             self.cutoff.view,
             self.cutoff.cutoff_ms,
-            self.cutoff.cutoff_unit
-        )?;
-        write!(
-            f,
-            " {} {}.",
+            self.cutoff.cutoff_unit,
             self.selected_model,
             why_selected(self.selected_because)
-        )?;
+        );
+        f.write_str(&wrap(&trained))?;
         let unlabelled = json!(self.unlabelled_trials);
         if let Some(counts) = unlabelled.as_object().filter(|counts| !counts.is_empty()) {
             let counts = counts
@@ -113,69 +125,49 @@ impl fmt::Display for FitReport {
         }
 
         f.write_str("\n\nOn the trials for choosing a model:\n")?;
-        let mut rows = vec![row([
-            &"Model",
-            &"Right",
-            &"Wrong",
-            &"Silent",
-            &"Outsiders named",
-        ])];
-        rows.extend(self.selection.iter().map(|(name, found)| {
-            let outsiders = format!("{} of {}", found.outsiders_named, found.outsider_trials);
-            row([
-                name,
-                &found.correct,
-                &found.wrong,
-                &found.silent,
-                &outsiders,
-            ])
-        }));
-        write_table(f, &rows)?;
-
-        f.write_char('\n')?;
+        let mut table = results("Model");
+        for (name, found) in &self.selection {
+            let names = [found.correct, found.wrong, found.silent];
+            let outsiders = [found.outsiders_named, found.outsider_trials];
+            add(&mut table, name.as_str(), names, outsiders);
+        }
+        writeln!(f, "\n{table}")?;
         for (name, model) in &self.models {
-            write!(f, "\n{name} {}.", model.gate.explain())?;
+            let gate = format!("{name} {}.", model.gate.explain());
+            write!(f, "\n{}", wrap(&gate))?;
         }
         if self.negative_control {
-            f.write_str(NEGATIVE_CONTROL)?;
+            write!(f, "\n\n{}", wrap(NEGATIVE_CONTROL))?;
         }
         write_warnings(f, &self.warnings)
     }
 }
 
-const NEGATIVE_CONTROL: &str = "\n\nThis is a negative control: some agents share no runner with \
-     the others, so a good score may come from the runner alone.";
+const NEGATIVE_CONTROL: &str = "This is a negative control: some agents share no runner with the \
+     others, so a good score may come from the runner alone.";
 
 impl fmt::Display for EvaluationReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(
-            f,
-            "{} {}.",
-            self.selected_model,
-            why_selected(self.selected_because)
-        )?;
-        let mut rows = vec![row([
-            &"Model",
-            &"Right",
-            &"Wrong",
-            &"Silent",
-            &"Outsiders named",
-        ])];
-        rows.extend(self.in_order().map(|(name, result)| {
-            let (known, outsiders) = (&result.scorecard.known, &result.scorecard.outsider);
-            let named = format!("{} of {}", outsiders.named_wrongly, outsiders.assigned);
-            row([&name, &known.correct, &known.wrong, &known.silent(), &named])
-        }));
-        write_table(f, &rows)?;
+        let why = why_selected(self.selected_because);
+        writeln!(f, "{}", wrap(&format!("{} {why}.", self.selected_model)))?;
+        let mut table = results("Model");
         for (name, result) in self.in_order() {
-            let role = if name == self.selected_model {
-                ""
+            let (known, outsiders) = (&result.scorecard.known, &result.scorecard.outsider);
+            let names = [known.correct, known.wrong, known.silent()];
+            let outsiders = [outsiders.named_wrongly, outsiders.assigned];
+            add(&mut table, name.as_str(), names, outsiders);
+        }
+        write!(f, "\n{table}")?;
+        for (name, result) in self.in_order() {
+            if name == self.selected_model {
+                write!(f, "\n\n{name}")?;
+                for line in result.explain() {
+                    write!(f, "\n{}", wrap_after("  ", "    ", &line))?;
+                }
             } else {
-                " (for comparison only)"
-            };
-            write!(f, "\n\n{name}{role}")?;
-            for line in result.explain() {
-                write!(f, "\n  {line}")?;
+                let gate = result.gate.explain();
+                let other = format!("{name} is for comparison only. It {gate}.");
+                write!(f, "\n\n{}", wrap(&other))?;
             }
         }
         write!(
@@ -185,11 +177,11 @@ impl fmt::Display for EvaluationReport {
         )?;
         let excluded = self.test_set.excluded;
         if excluded > 0 {
-            let trials = counted(excluded, "trial");
+            let trials = count(excluded, "trial");
             write!(f, " The splits leave {trials} out of it.")?;
         }
         if self.negative_control {
-            f.write_str(NEGATIVE_CONTROL)?;
+            write!(f, "\n\n{}", wrap(NEGATIVE_CONTROL))?;
         }
         write_warnings(f, &self.warnings)
     }
@@ -215,7 +207,8 @@ impl EvaluationReport {
     }
 }
 
-/// The lines about models in the Markdown report of a study.
+/// The lines about models in the Markdown report of a study. Only the selected one is explained,
+/// because the others must not be picked by their test results.
 pub fn markdown_lines(report: &EvaluationReport) -> Vec<String> {
     let mut lines = Vec::new();
     for (name, result) in report.in_order() {
@@ -231,10 +224,12 @@ pub fn markdown_lines(report: &EvaluationReport) -> Vec<String> {
             known.correct,
             known.wrong,
             known.silent(),
-            counted(known.labelled(), "trial")
+            count(known.labelled(), "trial")
         ));
-        let explained = result.explain().into_iter();
-        lines.extend(explained.map(|line| format!("    - {line}")));
+        if name == report.selected_model {
+            let explained = result.explain().into_iter();
+            lines.extend(explained.map(|line| format!("    - {line}")));
+        }
     }
     lines
 }
@@ -251,7 +246,7 @@ impl ModelResult {
         } else {
             lines.extend(self.explain_names());
         }
-        for (count, what) in [
+        for (n, what) in [
             (
                 known.unlabelled,
                 "without a label, so nobody can say whether a name is right",
@@ -261,8 +256,8 @@ impl ModelResult {
                 "withdrawn after planning",
             ),
         ] {
-            if count > 0 {
-                lines.push(format!("Not counted: {}, {what}", counted(count, "trial")));
+            if n > 0 {
+                lines.push(format!("Not counted: {}, {what}", count(n, "trial")));
             }
         }
         lines.extend(self.unfamiliar());
@@ -280,14 +275,14 @@ impl ModelResult {
         let right = known.correct as f64 / known.labelled().max(1) as f64;
         lines.push(format!(
             "Named right: {} of all trials{}",
-            percent(right),
+            percent_in_tenths(right),
             interval(uncertainty.accuracy.as_ref(), "group")
         ));
         match known.selective_error {
             None => lines.push("It never gave a known agent a name.".to_string()),
             Some(error) => lines.push(format!(
                 "Wrong when it gave a name: {}{}",
-                percent(error),
+                percent_in_tenths(error),
                 interval(uncertainty.selective_error.as_ref(), "group")
             )),
         }
@@ -300,7 +295,7 @@ impl ModelResult {
                 "Weakest agent: {}, named right in {} of {}",
                 printable(name),
                 agent.correct,
-                counted(agent.assigned, "trial")
+                count(agent.assigned, "trial")
             ));
         }
         let agents = known.per_candidate.iter();
@@ -309,13 +304,14 @@ impl ModelResult {
             .map(|(name, _)| printable(name))
             .collect();
         if !never.is_empty() && known.issued > 0 {
-            lines.push(format!("It never gave these names: {}", never.join(", ")));
+            let never = list_some(&never, MOST_NAMES);
+            lines.push(format!("It never gave these names: {never}"));
         }
         if let Some(rate) = outsider.naming_rate_assigned {
             lines.push(format!(
                 "Outsiders named: {} of trials by {}{}",
-                percent(rate),
-                counted(outsider.agents, "outsider agent"),
+                percent_in_tenths(rate),
+                count(outsider.agents, "outsider agent"),
                 interval(uncertainty.outsider_naming.as_ref(), "agent")
             ));
         }
@@ -362,34 +358,39 @@ fn interval(found: Option<&GroupedInterval>, unit: &str) -> String {
     format!(
         " ({}% interval: {} to {}, from {})",
         ((1.0 - found.alpha) * 100.0).round(),
-        percent(found.lower),
-        percent(found.upper),
-        counted(found.n_groups, &format!("independent {unit}"))
+        percent_in_tenths(found.lower),
+        percent_in_tenths(found.upper),
+        count(found.n_groups, &format!("independent {unit}"))
     )
 }
 
 impl fmt::Display for Comparison {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "A: {} with {}", printable(&self.run_a), self.model_a)?;
-        write!(f, "\nB: {} with {}", printable(&self.run_b), self.model_b)?;
+        let mut line = |text: &str| writeln!(f, "{}", wrap(text));
+        line(&format!("A: {} with {}", self.run_a, self.model_a))?;
+        line(&format!("B: {} with {}", self.run_b, self.model_b))?;
         if self.changed_settings.is_empty() {
-            f.write_str("\nBoth runs have the same settings.")?;
+            line("Both runs have the same settings.")?;
         }
         for (name, Change { a, b }) in &self.changed_settings {
             let short = |value: &serde_json::Value| match value.as_str() {
                 Some(text) => shortened(text, LONGEST_SETTING),
                 None => shortened(&value.to_string(), LONGEST_SETTING),
             };
-            write!(f, "\nChanged: {name}, from {} to {}", short(a), short(b))?;
+            line(&format!(
+                "Changed: {name}, from {} to {}",
+                short(a),
+                short(b)
+            ))?;
         }
-        f.write_str(match self.training_data {
-            TrainingData::Same => "\nBoth models were trained on the same data.",
+        line(match self.training_data {
+            TrainingData::Same => "Both models were trained on the same data.",
             TrainingData::Different => {
-                "\nThe models were trained on different data: their trials, labels, conditions, \
+                "The models were trained on different data: their trials, labels, conditions, \
                  groups or splits are not the same."
             }
             TrainingData::Unknown => {
-                "\nNobody can tell whether the models were trained on the same data, because an \
+                "Nobody can tell whether the models were trained on the same data, because an \
                  earlier version of Halbrand did not record it."
             }
         })?;
@@ -400,21 +401,19 @@ impl fmt::Display for Comparison {
             (true, true) => Some("Both runs are negative controls"),
         };
         if let Some(control) = control {
-            write!(
-                f,
-                "\n{control}: some agents share no runner with the others, so a good score may \
-                 come from the runner alone."
-            )?;
+            line(&format!(
+                "{control}: some agents share no runner with the others, so a good score may come \
+                 from the runner alone."
+            ))?;
         }
 
-        write!(
-            f,
-            "\n\n{} compared, in {}.",
-            counted(self.compared_trials, "trial"),
-            counted(self.independent_groups, "independent group")
-        )?;
+        let mut compared = format!(
+            "{} compared, in {}.",
+            count(self.compared_trials, "trial"),
+            count(self.independent_groups, "independent group")
+        );
         let left_out = &self.left_out;
-        for (count, why) in [
+        for (n, why) in [
             (self.only_in_a, "tested in A alone"),
             (self.only_in_b, "tested in B alone"),
             (
@@ -428,77 +427,57 @@ impl fmt::Display for Comparison {
                 "of agents that only one run knows",
             ),
         ] {
-            if count > 0 {
-                write!(f, " Left out: {} {why}.", counted(count, "trial"))?;
+            if n > 0 {
+                let _ = write!(compared, " Left out: {} {why}.", count(n, "trial"));
             }
         }
         if self.compared_trials == 0 {
-            return f
-                .write_str(" The runs have nothing in common, so neither can be called better.");
+            compared.push_str(" The runs have nothing in common, so neither can be called better.");
+            return write!(f, "\n{}", wrap(&compared));
         }
+        write!(f, "\n{}", wrap(&compared))?;
 
-        let mut rows = vec![row([
-            &"Run",
-            &"Right",
-            &"Wrong",
-            &"Silent",
-            &"Outsiders named",
-        ])];
+        let mut table = results("Run");
         for (run, counts, named) in [
             ("A", &self.counts_a, self.outsiders.named_a),
             ("B", &self.counts_b, self.outsiders.named_b),
         ] {
-            let outsiders = format!("{named} of {}", self.outsiders.compared_trials);
-            rows.push(row([
-                &run,
-                &counts.correct,
-                &counts.wrong,
-                &counts.silent,
-                &outsiders,
-            ]));
+            let names = [counts.correct, counts.wrong, counts.silent];
+            let outsiders = [named, self.outsiders.compared_trials];
+            add(&mut table, run, names, outsiders);
         }
-        f.write_char('\n')?;
-        write_table(f, &rows)?;
-        write!(
-            f,
-            "\n\nNamed right by both: {}. Only by A: {}. Only by B: {}. By neither: {}.",
+        write!(f, "\n\n{table}")?;
+        let named = format!(
+            "Named right by both: {}. Only by A: {}. Only by B: {}. By neither: {}.",
             self.both_correct, self.only_a_correct, self.only_b_correct, self.neither_correct
-        )?;
+        );
+        write!(f, "\n\n{}", wrap(&named))?;
         let (a, b) = (self.counts_a, self.counts_b);
-        write_test(f, "Right names", a.correct, b.correct, self.right_names)?;
-        write_test(f, "Wrong names", a.wrong, b.wrong, self.wrong_names)
+        let right = tested("Right names", a.correct, b.correct, self.right_names);
+        let wrong = tested("Wrong names", a.wrong, b.wrong, self.wrong_names);
+        write!(f, "\n{}\n{}", wrap(&right), wrap(&wrong))
     }
 }
 
-fn write_test(
-    f: &mut fmt::Formatter<'_>,
-    what: &str,
-    a: usize,
-    b: usize,
-    test: PairedTest,
-) -> fmt::Result {
+fn tested(what: &str, a: usize, b: usize, test: PairedTest) -> String {
     if a == b {
-        return write!(f, "\n{what}: as many in both runs.");
+        return format!("{what}: as many in both runs.");
     }
     let more = if a > b { "A" } else { "B" };
-    write!(f, "\n{what}: {more} has {} more. ", a.abs_diff(b))?;
+    let more = format!("{what}: {more} has {} more.", a.abs_diff(b));
     if test.groups_that_differ < FEWEST_GROUPS {
         let groups = test.groups_that_differ;
         let differ = if groups == 1 { "differs" } else { "differ" };
-        write!(
-            f,
-            "Only {} {differ}, which is too few to tell this from chance.",
-            counted(groups, "independent group")
+        format!(
+            "{more} Only {} {differ}, which is too few to tell this from chance.",
+            count(groups, "independent group")
         )
     } else {
         let cases = if test.p_value < 0.001 {
             "less than 0.1%".to_string()
         } else {
-            percent(test.p_value)
+            percent_in_tenths(test.p_value)
         };
-        write!(
-            f,
-            "Two equally good runs would differ this much in {cases} of cases."
-        )
+        format!("{more} Two equally good runs would differ this much in {cases} of cases.")
     }
 }

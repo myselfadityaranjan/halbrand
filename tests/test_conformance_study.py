@@ -42,10 +42,10 @@ def curve(study: hb.Study, view: str = "order_v1@800", **request: int) -> list[i
     return [p["minimum"] for p in study.audit(**request)["views"][view]["frontier"]["curve"]]
 
 
-def test_fault_01_runner_shortcut(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_fault_01_runner_shortcut(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     confounded = make_study(tmp_path / "s.hb", design(runners={"A": "X", "B": "Y"}))
     assert main(["fit", str(confounded.root)]) == 2
-    assert "share no runner" in capsys.readouterr().err
+    assert "share no runner" in capfd.readouterr().err
     missing = confounded.plan()["coverage"]["missing_slots"]
     assert {(m["candidate"], m["runner"]) for m in missing} == {("A", "Y"), ("B", "X")}
     assert main(["fit", str(confounded.root), "--allow-negative-control"]) == 0
@@ -55,18 +55,18 @@ def test_fault_01_runner_shortcut(tmp_path: Path, capsys: pytest.CaptureFixture[
     assert crossed.train()["negative_control"] is False
 
 
-def test_fault_02_related_splits(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_fault_02_related_splits(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     rows = design()
     ok = make_study(tmp_path / "ok.hb", rows)
     assert main(["plan", str(ok.root)]) == 0
-    capsys.readouterr()
+    capfd.readouterr()
 
     for t in rows:
         if t["block"] in ("fit0", "test0"):  # one task, copied under a second name
             t["context"]["task_lineage"] = "checkout"
     cloned = make_study(tmp_path / "s.hb", rows)
     assert main(["plan", str(cloned.root)]) == 2
-    error = capsys.readouterr().err
+    error = capfd.readouterr().err
     assert "'fit0/A/X' (fit) and 'test0/A/X' (test) belong to one group" in error
 
 
@@ -276,7 +276,7 @@ def test_fault_11_runtime_overload(tmp_path: Path) -> None:
     assert roomy.audit()["views"]["counts_v1@800"]["evidence"]["incomplete_blocks"] == {}
 
 
-def test_fault_12_withdrawal(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_fault_12_withdrawal(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     rows = design(participant_id="person-1")
     for t in rows:
         if t["block"] == "fit3":
@@ -284,10 +284,11 @@ def test_fault_12_withdrawal(tmp_path: Path, capsys: pytest.CaptureFixture[str])
     study = make_study(tmp_path / "s.hb", rows, extra=CLOSED_SET)
     path = str(study.root)
     assert main(["fit", path]) == main(["test", path]) == 0
-    capsys.readouterr()
+    capfd.readouterr()
 
-    assert main(["withdraw", path, "person-2", "--reason", "asked", "--delete"]) == 0
-    assert '"model/logistic"' in capsys.readouterr().out
+    command = ["withdraw", path, "person-2", "--reason", "asked", "--delete", "--json"]
+    assert main(command) == 0
+    assert '"model/logistic"' in capfd.readouterr().out
     assert main(["test", path]) == 2
     assert not any(o["trial_id"].startswith("fit3") for o in study.bundle.read_observations())
 

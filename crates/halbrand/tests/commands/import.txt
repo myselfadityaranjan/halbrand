@@ -1,0 +1,252 @@
+$ halbrand import small.jsonl --out small.hb
+Imported 12 tasks into small.hb
+
+  Harness   Agent  Traces  Unreadable  Missing
+  editor    alpha      12           0        0
+  editor    beta       12           0        0
+  terminal  alpha      12           0        0
+  terminal  beta       12           0        0
+
+Next: halbrand check small.hb
+
+$ halbrand import small.jsonl --out json.hb --json
+{
+  "bundle": "json.hb",
+  "command": "import",
+  "format": 1,
+  "ignored_examples": [],
+  "ignored_files": 0,
+  "notes": [],
+  "runs": [
+    {
+      "agent": "alpha",
+      "commands": 0,
+      "harness": "editor",
+      "missing": 0,
+      "other_steps": 0,
+      "steps": 51,
+      "traces": 12,
+      "unclear_commands": 0,
+      "unknown_programs": {},
+      "unreadable": 0,
+      "versions": {
+        "1.4": 12
+      }
+    },
+    {
+      "agent": "beta",
+      "commands": 0,
+      "harness": "editor",
+      "missing": 0,
+      "other_steps": 0,
+      "steps": 39,
+      "traces": 12,
+      "unclear_commands": 0,
+      "unknown_programs": {},
+      "unreadable": 0,
+      "versions": {
+        "1.4": 12
+      }
+    },
+    {
+      "agent": "alpha",
+      "commands": 0,
+      "harness": "terminal",
+      "missing": 0,
+      "other_steps": 0,
+      "steps": 39,
+      "traces": 12,
+      "unclear_commands": 0,
+      "unknown_programs": {},
+      "unreadable": 0,
+      "versions": {
+        "1.4": 12
+      }
+    },
+    {
+      "agent": "beta",
+      "commands": 0,
+      "harness": "terminal",
+      "missing": 0,
+      "other_steps": 0,
+      "steps": 39,
+      "traces": 12,
+      "unclear_commands": 0,
+      "unknown_programs": {},
+      "unreadable": 0,
+      "versions": {
+        "1.4": 12
+      }
+    }
+  ],
+  "tasks": 12,
+  "tools": [
+    {
+      "arguments": [],
+      "calls": 24,
+      "harness": "editor",
+      "incomplete": 0,
+      "known": "from_trace",
+      "problem": null,
+      "runs": 24,
+      "tool": "edit"
+    },
+    {
+      "arguments": [],
+      "calls": 30,
+      "harness": "editor",
+      "incomplete": 0,
+      "known": "from_trace",
+      "problem": null,
+      "runs": 24,
+      "tool": "read"
+    },
+    {
+      "arguments": [],
+      "calls": 12,
+      "harness": "editor",
+      "incomplete": 0,
+      "known": "from_trace",
+      "problem": null,
+      "runs": 12,
+      "tool": "run"
+    },
+    {
+      "arguments": [],
+      "calls": 12,
+      "harness": "editor",
+      "incomplete": 0,
+      "known": "from_trace",
+      "problem": null,
+      "runs": 12,
+      "tool": "search"
+    },
+    {
+      "arguments": [],
+      "calls": 12,
+      "harness": "editor",
+      "incomplete": 0,
+      "known": "from_trace",
+      "problem": null,
+      "runs": 12,
+      "tool": "test"
+    },
+    {
+      "arguments": [],
+      "calls": 24,
+      "harness": "terminal",
+      "incomplete": 0,
+      "known": "from_trace",
+      "problem": null,
+      "runs": 24,
+      "tool": "edit"
+    },
+    {
+      "arguments": [],
+      "calls": 30,
+      "harness": "terminal",
+      "incomplete": 0,
+      "known": "from_trace",
+      "problem": null,
+      "runs": 24,
+      "tool": "read"
+    },
+    {
+      "arguments": [],
+      "calls": 24,
+      "harness": "terminal",
+      "incomplete": 0,
+      "known": "from_trace",
+      "problem": null,
+      "runs": 24,
+      "tool": "test"
+    }
+  ],
+  "unreadable": [],
+  "warnings": []
+}
+
+$ halbrand import small.jsonl --out small.hb
+! error: small.hb already holds a study; choose another path
+[exit 2]
+
+$ halbrand import unknown-tools.jsonl --list-tools
+[mini]
+patch = "?"  # 4 calls in 4 runs
+shell = "?"  # 4 calls in 4 runs, with command
+
+$ halbrand import unknown-tools.jsonl --out unknown.hb
+! error: Halbrand does not know what some tools in these traces do, so it cannot say how the agents worked. Put these lines into a file such as tools.toml, replace each question mark by what the tool does, and add --tools tools.toml:
+! 
+! [mini]
+! patch = "?"  # 4 calls in 4 runs
+! shell = "?"  # 4 calls in 4 runs, with command
+! 
+! A tool can be read, search, edit, run, test or other. Use ignore for planning, finish for the call that hands in the result, and { shell = "command" } for a tool that runs the shell command in its argument 'command'
+[exit 2]
+
+$ halbrand import unknown-tools.jsonl --tools tools.toml --out "with space.hb"
+Imported 2 tasks into with space.hb
+
+  Harness  Agent  Traces  Unreadable  Missing
+  mini     alpha       2           0        0
+  mini     beta        2           0        0
+
+Your own rules say what these tools do: mini: patch = "edit"; mini: shell = { shell = "command"
+}.
+
+Warning: Some traces do not say how their run ended, so all of these runs count as complete: 4
+in mini. Take out those that the machine or the model's service cut short.
+
+Next: halbrand check 'with space.hb'
+
+$ halbrand import unknown-tools.jsonl --tools tools.toml --list-tools
+[mini]
+patch = "edit"  # 4 calls in 4 runs
+shell = { shell = "command" }  # 4 calls in 4 runs
+
+$ halbrand import small.jsonl
+! error: the following required arguments were not provided: --out <STUDY>; see halbrand import --help
+[exit 2]
+
+$ halbrand import nothere --out x.hb
+! error: there is no folder nothere
+[exit 2]
+
+$ halbrand import small.jsonl --outsider gamma --out x.hb
+! error: no traces of outsider gamma; found alpha, beta
+[exit 2]
+
+$ halbrand import small.jsonl --tools study.toml --out x.hb
+! error: the tools file study.toml cannot be used: it says candidates = ["alpha", "beta"]. Write a section [candidates] with a line for each tool, or the name of another harness with the same tools in quotes
+[exit 2]
+
+$ halbrand import mixed --out mixed.hb
+Imported 2 tasks into mixed.hb
+
+  Harness  Agent  Traces  Unreadable  Missing
+  editor   alpha       2           0        0
+  editor   beta        1           1        0
+
+These traces cannot be read. They stay in the study as failed runs:
+  1 x editor/beta: not valid JSON
+      editor/beta/fix-02.json
+
+Ignored 1 file that is not a trace: notes.txt
+
+Next: halbrand check mixed.hb
+
+$ halbrand check mixed
+Could the harness explain the differences between these agents?
+
+CAN'T TELL. These agents have completed runs in only one shared harness, so nothing shows
+whether a difference holds elsewhere.
+  Agents         Harness
+  alpha vs beta  editor
+  -> Say which harness the comparison is about, or run both agents in a second one.
+
+1 trace cannot be read; --json says why. 1 file in mixed was ignored, because it is not a trace
+or does not fit the layout: notes.txt. Nothing was written. To keep these runs as a study, use
+halbrand import.
+[exit 4]
+

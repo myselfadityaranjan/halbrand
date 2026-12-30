@@ -2,17 +2,26 @@
 
 Two coding agents behave differently in your traces. Is that because the agents differ, or because of the harness they ran in, such as OpenHands or mini-swe-agent? `halbrand check` answers that before you publish the comparison.
 
+<!-- run -->
+```sh
+halbrand check traces/
+```
+
+This writes nothing. If you want to keep the runs, make a study of them first. It stores the report too:
+
+<!-- run -->
 ```sh
 halbrand import traces/ --out study.hb
 halbrand check study.hb
 ```
 
-`import` expects one file per run at `harness/model/task.json`. [Importing agent traces](data-contract.md#importing-agent-traces) covers other layouts and formats. Without traces of your own, `halbrand demo --preset harness` shows the check on [made-up agents](demos.md).
+Both expect one file per run at `harness/model/task.json`. [Importing agent traces](data-contract.md#importing-agent-traces) covers other layouts and formats. Without traces of your own, `halbrand demo` shows the check on [made-up agents](demos.md).
 
 ## A real case
 
 This is part of the check on public SWE-bench Verified traces of five coding models in two harnesses:
 
+<!-- not printed: the public traces are too large to run it here -->
 ```text
 Could the harness explain the differences between these agents?
 
@@ -34,6 +43,7 @@ YES. What sets these agents apart in one harness does not fully carry over to th
   qwen3-coder vs sonnet-4: lost at 10, 20 and 40 steps; holds at 5 steps.
   ...
   -> Compare them within one harness at a time, and say which.
+...
 ```
 
 Take two runs of the same task in the same harness, one by GPT-5 and one by Qwen3-Coder. After 10 steps, a classifier that learned from other tasks in that harness says correctly which is whose 96% of the time. One that learned in the other harness is right only 31% of the time, which is worse than a coin toss. So what looks typical of GPT-5 early in one harness is typical of Qwen3-Coder in the other.

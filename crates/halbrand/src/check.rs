@@ -2,17 +2,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::path::Path;
 
-use halbrand_anor::OutcomeRecord;
+use halbrand_anor::text::wrap;
+use halbrand_anor::{OutcomeRecord, StudyConfig};
 use halbrand_bundle::{json_line, BundleError, Contents};
-use halbrand_check::{check_watched, CheckError, Effort, Trials, Watch};
+use halbrand_check::{check_watched, CheckError, Effort, Trials, Watch, SCREEN};
 use halbrand_gil::ExtractOptions;
 use halbrand_westfold::{check_tables, SplitRole};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::features;
-use crate::import;
+use crate::import::{self, ImportOptions, ImportReport};
+use crate::select::Selection;
+use crate::stop::StopSignal;
 use crate::study::{ids, Study};
 use crate::tables::{self, Trial};
 
@@ -39,11 +43,27 @@ pub enum CheckScope {
     DevelopmentTasks,
 }
 
+/// A command can add this many lines without changing the report above them.
+const BELOW: usize = 3;
+
 impl fmt::Display for CheckReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.found.fmt(f)?;
-        let mut warnings = self.warnings.iter();
-        warnings.try_for_each(|warning| write!(f, "\nWarning: {warning}\n"))
+        f.write_str(&self.ending_with(None))
+    }
+}
+
+impl CheckReport {
+    /// The text of the report with something to say after it, all on one screen if it fits. Warnings
+    /// come on top, because the numbers must not make room for them.
+    pub(crate) fn ending_with(&self, last: Option<&str>) -> String {
+        let paragraph = |text: &str| format!("\n{}\n", wrap(text));
+        let warnings = self.warnings.iter();
+        let warnings: String = warnings
+            .map(|w| paragraph(&format!("Warning: {w}")))
+            .collect();
+        let last = last.map(paragraph).unwrap_or_default();
+        let most = SCREEN.saturating_sub(last.lines().count().max(BELOW));
+        self.found.in_lines(most) + &warnings + &last
     }
 }
 
@@ -57,124 +77,227 @@ impl Study {
     /// A study without splits is checked on all of its tasks. One that keeps tasks for a sealed
     /// test is checked on the others.
     pub fn check(&self) -> Result<CheckReport> {
-        self.check_with_progress(&|_| ())
+        self.check_some(&Selection::default(), &|_| ())
     }
 
-    /// Like [`Study::check`], for a check that takes long. `progress` hears how much of it is done,
-    /// in percent, each time that grows.
-    pub fn check_with_progress(&self, progress: &(dyn Fn(u8) + Sync)) -> Result<CheckReport> {
+    /// Checks some of the agents or harnesses, as [`check`](Self::check) does with all of them.
+    /// The report is not stored then, because it is not about the whole study. `progress` hears how
+    /// much of the check is done, in percent, each time that grows.
+    pub fn check_some(
+        &self,
+        only: &Selection,
+        progress: &(dyn Fn(u8) + Sync),
+    ) -> Result<CheckReport> {
         let mut contents = self.bundle.load()?;
-        check_tables(&tables::of_design(&contents)?)?;
-        let recorded: Vec<Trial> = tables::join(&contents)?
-            .into_iter()
-            .filter(|t| t.is_known() && !t.withdrawn && t.label.is_some() && t.context.is_some())
-            .collect();
-        let was_split = !contents.tables.splits.is_empty();
-        let may_be_seen = |t: &&Trial| {
-            !was_split || matches!(t.role, Some(SplitRole::Fit | SplitRole::Selection))
-        };
-        let used: Vec<&Trial> = recorded.iter().filter(may_be_seen).collect();
-        if used.is_empty() {
-            return Err(Error::NothingToCheck);
-        }
-        let used_ids = ids(used.iter().map(|t| t.id()));
-        let trials = self.recorded(&contents, &recorded, &used)?;
-        let study = trials.measure().map_err(Error::from)?;
-        self.stop.check()?;
-        let watch = Watch {
-            stop: self.stop.flag(),
-            progress,
-        };
-        let incomplete = contents.incomplete.clone().among(&used_ids).warnings();
-        let found =
-            check_watched(study, Effort::default(), watch).map_err(|error| match error {
-                CheckError::NoRuns if !incomplete.is_empty() => {
-                    Error::NothingUsable(incomplete.join("; "))
-                }
-                error => error.into(),
-            })?;
+        let checked = check_contents(&contents, only, &self.stop, progress)?;
         let mut report = CheckReport {
-            scope: if was_split {
-                CheckScope::DevelopmentTasks
-            } else {
-                CheckScope::AllTasks
-            },
-            found,
-            warnings: [import::warnings(&self.bundle)?, incomplete].concat(),
+            scope: checked.scope,
+            found: checked.found,
+            warnings: [import::warnings(&self.bundle)?, checked.incomplete].concat(),
         };
         let not_stored = self.store_if_possible(&mut contents, |update| {
-            if !was_split {
+            if checked.scope == CheckScope::AllTasks {
                 // The report can be replaced or withdrawn, but the tasks stay seen.
                 update.saw_all_tasks();
             }
-            update.report("check.json", &report, &used_ids)
+            match only.is_everything() {
+                true => update.report("check.json", &report, &checked.trials),
+                false => Ok(()),
+            }
         })?;
         report.warnings.extend(not_stored);
         Ok(report)
     }
+}
 
-    /// The trials with their events, in the form that the check reads.
-    fn recorded(&self, contents: &Contents, recorded: &[Trial], used: &[&Trial]) -> Result<Trials> {
-        let study = &contents.study;
-        let seen: BTreeSet<&String> = used.iter().filter_map(|t| t.group.as_ref()).collect();
-        let tasks = used.iter().filter_map(|t| Some(&t.context?.task_lineage));
-        let tasks = tasks.collect::<BTreeSet<_>>().len();
-        let split = recorded.iter().filter(|t| t.role.is_some());
-        let split: BTreeSet<&String> = split.filter_map(|t| t.group.as_ref()).collect();
-        let scores = scores(contents, used);
-        let costs = contents.tables.outcomes.iter();
-        let costs: BTreeMap<&str, f64> = costs
-            .filter_map(|outcome| Some((&*outcome.trial_id, outcome.cost_usd?)))
-            .collect();
-        let events = features::events(contents, used, &self.stop)?;
-        let trials = used.iter().zip(events).map(|(trial, events)| {
-            let task = [trial.plan.block_id.as_str(), trial.condition()];
-            Ok(halbrand_check::Trial {
-                trial_id: trial.id().to_owned(),
-                agent: trial.label.unwrap_or_default().to_owned(),
-                harness: trial.runner().to_owned(),
-                harness_version: trial.factor("harness_version"),
-                task: json_line(&task).map_err(|e| BundleError::Unreadable {
-                    file: "assignments.parquet".to_owned(),
-                    problem: e.to_string(),
-                })?,
-                group: trial.group.clone().unwrap_or_default(),
-                completed: trial.is_complete(),
-                score: scores.get(trial.id()).copied(),
-                cost_usd: costs.get(trial.id()).copied(),
-                source_granularity: trial.source_granularity(),
-                observations: events.observations,
-            })
-        });
-        Ok(Trials {
-            agents: study.candidates.clone(),
-            views: study.views.clone(),
-            cutoffs: study.cutoffs().to_vec(),
-            unit: study.cutoff_unit().to_owned(),
-            extract: ExtractOptions::from(&study.extract),
-            trials: trials.collect::<Result<_>>()?,
-            tasks_held_back: split.difference(&seen).count(),
-            tasks_in_groups: (seen.len() < tasks).then_some(tasks),
-            seed: study.seed,
+/// Imports a folder of traces in memory and checks it like a [`Study`]. Nothing is written.
+pub fn check_traces(
+    traces: impl AsRef<Path>,
+    options: &ImportOptions,
+    only: &Selection,
+    progress: &(dyn Fn(u8) + Sync),
+) -> Result<(CheckReport, ImportReport)> {
+    let import = import::read(traces.as_ref(), options, only)?;
+    let contents = Contents::in_memory(&import.study_toml, &import::records(&import.trials))?;
+    let checked = check_contents(&contents, &Selection::default(), &options.stop, progress)?;
+    let report = CheckReport {
+        scope: checked.scope,
+        found: checked.found,
+        warnings: [import.report.warnings.clone(), checked.incomplete].concat(),
+    };
+    Ok((report, import.report))
+}
+
+struct Checked {
+    scope: CheckScope,
+    found: halbrand_check::Report,
+    /// Those that the answers come from.
+    trials: BTreeSet<String>,
+    /// What is missing from them.
+    incomplete: Vec<String>,
+}
+
+fn check_contents(
+    contents: &Contents,
+    only: &Selection,
+    stop: &StopSignal,
+    progress: &(dyn Fn(u8) + Sync),
+) -> Result<Checked> {
+    check_tables(&tables::of_design(contents)?)?;
+    let recorded = recorded(contents)?;
+    only.check(recorded.iter().map(place))?;
+    let is_wanted = |t: &&Trial| only.has(place(t).0, place(t).1);
+    let used: Vec<&Trial> = recorded.iter().filter(is_wanted).collect();
+    let used: Vec<&Trial> = used
+        .into_iter()
+        .filter(|t| may_be_seen(contents, t))
+        .collect();
+    if used.is_empty() {
+        return Err(Error::NothingToCheck);
+    }
+    let candidates = contents.study.candidates.iter();
+    let trials = Trials {
+        agents: candidates
+            .filter(|agent| only.has_agent(agent))
+            .cloned()
+            .collect(),
+        tasks_held_back: held_back(&recorded, &used).len(),
+        ..as_trials(contents, &used, stop)?
+    };
+    let study = trials.measure().map_err(Error::from)?;
+    stop.check()?;
+    let used = ids(used.iter().map(|t| t.id()));
+    let incomplete = contents.incomplete.clone().among(&used).warnings();
+    let watch = Watch {
+        stop: stop.flag(),
+        progress,
+    };
+    let found = check_watched(study, Effort::default(), watch).map_err(|error| match error {
+        CheckError::NoRuns if !incomplete.is_empty() => Error::NothingUsable(incomplete.join("; ")),
+        error => error.into(),
+    })?;
+    Ok(Checked {
+        scope: match contents.tables.splits.is_empty() {
+            true => CheckScope::AllTasks,
+            false => CheckScope::DevelopmentTasks,
+        },
+        found,
+        trials: used,
+        incomplete,
+    })
+}
+
+/// The runs of listed agents, as far as the study says what they are and was not told to forget
+/// them.
+pub(crate) fn recorded(contents: &Contents) -> Result<Vec<Trial<'_>>> {
+    let trials = tables::join(contents)?.into_iter();
+    let is_recorded =
+        |t: &Trial| t.is_known() && !t.withdrawn && t.label.is_some() && t.context.is_some();
+    Ok(trials.filter(is_recorded).collect())
+}
+
+/// The agent and the harness of a run.
+pub(crate) fn place<'a>(trial: &Trial<'a>) -> (&'a str, &'a str) {
+    (trial.label.unwrap_or_default(), trial.runner())
+}
+
+/// Whether it is not kept for later. Before the tasks are split, none of them are.
+pub(crate) fn may_be_seen(contents: &Contents, trial: &Trial) -> bool {
+    contents.tables.splits.is_empty()
+        || matches!(trial.role, Some(SplitRole::Fit | SplitRole::Selection))
+}
+
+/// The groups of tasks that are kept for later.
+pub(crate) fn held_back<'t>(recorded: &'t [Trial], used: &[&Trial]) -> BTreeSet<&'t str> {
+    let group = |t: &'t Trial| t.group.as_deref();
+    let split = recorded.iter().filter(|t| t.role.is_some());
+    let mut kept: BTreeSet<&str> = split.filter_map(group).collect();
+    for seen in used.iter().filter_map(|t| t.group.as_deref()) {
+        kept.remove(seen);
+    }
+    kept
+}
+
+/// The trials with their events, in the form that the check reads.
+pub(crate) fn as_trials(contents: &Contents, used: &[&Trial], stop: &StopSignal) -> Result<Trials> {
+    let scores = scores(contents, used);
+    let costs = contents.tables.outcomes.iter();
+    let costs: BTreeMap<&str, f64> = costs
+        .filter_map(|outcome| Some((&*outcome.trial_id, outcome.cost_usd?)))
+        .collect();
+    let events = features::events(contents, used, stop)?;
+    let groups: BTreeSet<&String> = used.iter().filter_map(|t| t.group.as_ref()).collect();
+    let tasks = used.iter().filter_map(|t| Some(&t.context?.task_lineage));
+    let tasks = tasks.collect::<BTreeSet<_>>().len();
+    let trials = used.iter().zip(events).map(|(trial, events)| {
+        let task = [trial.plan.block_id.as_str(), trial.condition()];
+        Ok(halbrand_check::Trial {
+            trial_id: trial.id().to_owned(),
+            agent: trial.label.unwrap_or_default().to_owned(),
+            harness: trial.runner().to_owned(),
+            harness_version: trial.factor("harness_version"),
+            task: json_line(&task).map_err(|e| BundleError::Unreadable {
+                file: "assignments.parquet".to_owned(),
+                problem: e.to_string(),
+            })?,
+            group: trial.group.clone().unwrap_or_default(),
+            completed: trial.is_complete(),
+            score: scores.get(trial.id()).copied(),
+            cost_usd: costs.get(trial.id()).copied(),
+            source_granularity: trial.source_granularity(),
+            observations: events.observations,
         })
+    });
+    Ok(Trials {
+        trials: trials.collect::<Result<_>>()?,
+        tasks_in_groups: (groups.len() < tasks).then_some(tasks),
+        ..settings(&contents.study)
+    })
+}
+
+/// What a study asks about its trials, without the trials.
+pub(crate) fn settings(study: &StudyConfig) -> Trials {
+    Trials {
+        agents: study.candidates.clone(),
+        views: study.views.clone(),
+        cutoffs: study.cutoffs().to_vec(),
+        unit: study.cutoff_unit().to_owned(),
+        extract: ExtractOptions::from(&study.extract),
+        trials: Vec::new(),
+        tasks_held_back: 0,
+        tasks_in_groups: None,
+        seed: study.seed,
     }
 }
 
-/// How well each of these trials did. Whether a run solved its task counts as 1 or 0, but only if
-/// no run has a score, because the two cannot be compared with each other.
+/// How well each of these trials did.
 fn scores<'a>(contents: &'a Contents, used: &[&Trial]) -> BTreeMap<&'a str, f64> {
-    let used: BTreeSet<&str> = used.iter().map(|trial| trial.id()).collect();
-    let outcomes = contents.tables.outcomes.iter();
-    let outcomes: Vec<&OutcomeRecord> = outcomes
-        .filter(|outcome| used.contains(&*outcome.trial_id))
-        .collect();
-    let has_scores = outcomes.iter().any(|outcome| outcome.score.is_some());
-    let score = |outcome: &OutcomeRecord| match outcome.solved {
-        Some(solved) if !has_scores => Some(f64::from(u8::from(solved))),
-        _ => outcome.score,
-    };
-    let scores = outcomes.into_iter();
+    let by_score = has_scores(contents, used);
+    let scores = outcomes(contents, used);
     scores
-        .filter_map(|outcome| Some((outcome.trial_id.as_str(), score(outcome)?)))
+        .filter_map(|o| Some((&*o.trial_id, value(o.score, o.solved, by_score)?)))
         .collect()
+}
+
+/// Whether any of these trials has a score, and not only says whether it solved its task.
+pub(crate) fn has_scores(contents: &Contents, used: &[&Trial]) -> bool {
+    outcomes(contents, used).any(|outcome| outcome.score.is_some())
+}
+
+fn outcomes<'a>(
+    contents: &'a Contents,
+    used: &[&Trial],
+) -> impl Iterator<Item = &'a OutcomeRecord> {
+    let used = ids(used.iter().map(|trial| trial.id()));
+    let outcomes = contents.tables.outcomes.iter();
+    outcomes.filter(move |outcome| used.contains(&outcome.trial_id))
+}
+
+/// How well a run did. Whether it solved its task counts as 1 or 0, but only if no run has a score,
+/// because the two cannot be compared with each other.
+pub(crate) fn value(score: Option<f64>, solved: Option<bool>, by_score: bool) -> Option<f64> {
+    match solved {
+        Some(solved) if !by_score => Some(f64::from(u8::from(solved))),
+        _ => score,
+    }
 }

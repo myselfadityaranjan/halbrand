@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Literal, get_args, get_origin, get_type_hints, is_typeddict
@@ -277,13 +278,13 @@ def test_reports_are_what_their_types_say(tmp_path: Path, traces: Path) -> None:
     assert not kinds - COMPARED
 
 
-def test_the_page_about_python_is_true(traces: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_the_page_about_python_is_true(traces: Path, capfd: pytest.CaptureFixture[str]) -> None:
     """Runs its examples one after the other, and compares its tables with the package."""
     page = (ROOT / "docs/python.md").read_text("utf-8")
     names: dict[str, Any] = {}
     for example in re.findall(r"^```python\n(.*?)^```$", page, re.M | re.S):
         exec(compile(example, "docs/python.md", "exec"), names)
-    said = capsys.readouterr().out
+    said = capfd.readouterr().out
     assert said.startswith("yes\nCould the harness explain")
     assert "\n['agent-a vs agent-b']\n" in said
     assert "On runner = harness-2, unlike every trial it learned from" in said
@@ -297,11 +298,13 @@ def test_the_page_about_python_is_true(traces: Path, capsys: pytest.CaptureFixtu
         r"^\| `(hb|study)\.(\w+)\(.*?\| (?:`halbrand (\w+)`)? ?\| `(\w+)` \|", page, re.M
     )
     assert len(steps) == 9
+    assert cli.main(["--help"]) == 0
+    commands = re.findall(r"^  (\w+) {2,}\w", capfd.readouterr().out, re.M)
     for owner, name, command, wanted in steps:
         step = getattr(hb if owner == "hb" else hb.Study, name)
         assert wanted in str(step.__annotations__["return"]).split("|")[0]
         assert is_typeddict(getattr(reports, wanted))
-        assert command in cli.COMMANDS or (name, command) == ("report", "")
+        assert command in commands
     listed = set(re.findall(r"^\| `(\w+Error)` \|", page, re.M))
     errors = {name for name in hb.__all__ if name.endswith("Error")}
     assert listed == errors - {"HalbrandError"}
@@ -486,21 +489,28 @@ def test_every_argument_reaches_the_core(tmp_path: Path, unusual_traces: tuple[P
 
 
 def test_every_option_reaches_the_study(
-    tmp_path: Path, unusual_traces: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, unusual_traces: tuple[Path, Path], capfd: pytest.CaptureFixture[str]
 ) -> None:
     folder, rules = map(str, unusual_traces)
     how = ["--layout", LAYOUT, "--tools", rules]
     assert cli.main(["import", folder, "--list-tools", *how]) == 0
-    assert 'ask_the_boss = "read"' in capsys.readouterr().out
+    assert 'ask_the_boss = "read"' in capfd.readouterr().out
     out = str(tmp_path / "imported.hb")
     assert cli.main(["import", folder, "--out", out, "--outsider", "gamma", *how]) == 0
     assert_read_as_told(hb.Study(out))
 
     demo = str(hb.Study.synthetic(tmp_path / "demo.hb").root)
     assert cli.main(["fit", demo, "--model", "logistic", "--challenger", "majority"]) == 0
-    capsys.readouterr()
+    capfd.readouterr()
     assert cli.main(["test", demo, "--model", "majority", "--json"]) == 0
-    assert set(json.loads(capsys.readouterr().out)["models"]) == {"majority"}
+    assert set(json.loads(capfd.readouterr().out)["models"]) == {"majority"}
+
+
+def test_a_study_shows_where_it_is() -> None:
+    study = hb.Study("runs/it's.hb")
+    assert repr(study) == f"Study({str(study.root)!r})"
+    assert repr(study.bundle) == f"RunBundle({str(study.root)!r})"
+    assert "it's.hb" in repr(study)
 
 
 def test_the_usual_exceptions_of_python_catch_them_too(tmp_path: Path) -> None:
@@ -577,7 +587,7 @@ def test_a_command_says_that_it_waits_for_another_program_and_can_be_stopped(
                 waits = "another program is changing s.hb; waiting until it is done\n"
                 assert run.stderr.readline() == waits
                 run.send_signal(signal.SIGINT)
-                assert run.communicate() == ("", "halbrand stopped\n")
+                assert run.communicate() == ("", "stopped\n")
             finally:
                 too_long.cancel()
                 run.kill()
@@ -585,12 +595,35 @@ def test_a_command_says_that_it_waits_for_another_program_and_can_be_stopped(
     assert study.bundle.read_manifest() == before
 
 
-def test_ctrl_c_does_not_print_a_traceback(
-    traces: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has other signals")
+@pytest.mark.parametrize("which", [signal.SIGINT, signal.SIGTERM])
+def test_a_stopped_command_leaves_no_traceback_and_no_folder(
+    tmp_path: Path, which: signal.Signals
 ) -> None:
-    def stopped(*_: Any, **__: Any) -> None:
-        raise KeyboardInterrupt
+    # A shell script starts a command with `&` in this way.
+    before = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        run = halbrand("demo", "--preset", "nine-agents", "--out", "study.hb", folder=tmp_path)
+    finally:
+        signal.signal(signal.SIGINT, before)
+    while not (tmp_path / ".study.hb.unfinished" / "study").exists():
+        assert run.poll() is None
+        time.sleep(0.002)
+    run.send_signal(which)
+    assert run.communicate() == ("", "stopped\n")
+    assert run.returncode == 130
+    assert not list(tmp_path.iterdir())
 
-    monkeypatch.setattr(cli, "import_traces", stopped)
-    assert cli.main(["import", str(traces), "--out", "study.hb"]) == 130
-    assert capsys.readouterr() == ("", "halbrand stopped\n")
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has other signals")
+@pytest.mark.parametrize("which", [signal.SIGINT, signal.SIGTERM])
+def test_a_command_gives_the_signals_back(which: signal.Signals) -> None:
+    def mine(*_: Any) -> None:
+        raise AssertionError
+
+    before = signal.signal(which, mine)
+    try:
+        assert cli.main(["--version"]) == 0
+        assert signal.getsignal(which) is mine
+    finally:
+        signal.signal(which, before)

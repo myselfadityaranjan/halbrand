@@ -1,0 +1,8 @@
+{"harness": "mini", "agent": "alpha", "task": "fix-01", "tool": "patch"}
+{"harness": "mini", "agent": "alpha", "task": "fix-01", "tool": "shell", "arguments": {"command": "npm test"}}
+{"harness": "mini", "agent": "beta", "task": "fix-01", "tool": "patch"}
+{"harness": "mini", "agent": "beta", "task": "fix-01", "tool": "shell", "arguments": {"command": "npm test"}}
+{"harness": "mini", "agent": "alpha", "task": "fix-02", "tool": "patch"}
+{"harness": "mini", "agent": "alpha", "task": "fix-02", "tool": "shell", "arguments": {"command": "npm test"}}
+{"harness": "mini", "agent": "beta", "task": "fix-02", "tool": "patch"}
+{"harness": "mini", "agent": "beta", "task": "fix-02", "tool": "shell", "arguments": {"command": "npm test"}}

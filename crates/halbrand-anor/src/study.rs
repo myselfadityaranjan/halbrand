@@ -446,9 +446,19 @@ fn check_names(setting: &str, names: &[String]) -> AnorResult<()> {
     Ok(())
 }
 
+/// What is wrong with a TOML file, on one line.
+pub fn toml_problem(src: &str, error: &toml::de::Error) -> String {
+    let message = error.message().replace('\n', ", ");
+    match error.span().and_then(|span| src.get(..span.start)) {
+        Some(before) => format!("line {}: {message}", before.matches('\n').count() + 1),
+        None => message,
+    }
+}
+
 /// Parses and validates a `study.toml` v1 document.
 pub fn parse_study_toml(src: &str) -> AnorResult<StudyConfig> {
-    let cfg: StudyConfig = toml::from_str(src).map_err(|e| AnorError::TomlParse(e.to_string()))?;
+    let cfg: StudyConfig =
+        toml::from_str(src).map_err(|e| AnorError::TomlParse(toml_problem(src, &e)))?;
     cfg.validate()?;
     Ok(cfg)
 }

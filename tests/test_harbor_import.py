@@ -227,16 +227,16 @@ def test_a_folder_without_harbor_runs_says_so(tmp_path: Path) -> None:
 
 
 def test_mixed_harness_versions_are_pointed_out(
-    jobs: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    jobs: Path, tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     newer = log("mini-swe-agent", *shell("bash", "ls"))
     trial(jobs, "mini-swe-agent", "alpha", "t3", newer, version="2")
     args = ["import", str(jobs), "--layout", "harbor", "--out", str(tmp_path / "s.hb")]
     assert main([*args, "--json"]) == 0
-    runs = json.loads(capsys.readouterr().out)["runs"]
+    runs = json.loads(capfd.readouterr().out)["runs"]
     assert [r["versions"] for r in runs] == [{"1": 2, "2": 1}, {"1": 2}, {"1": 2}, {"1": 2}]
     assert main([*args[:-1], str(tmp_path / "again.hb")]) == 0
-    shown = capsys.readouterr().out
+    shown = " ".join(capfd.readouterr().out.split())
     assert "1 (maker/alpha, maker/beta); 2 (maker/alpha)" in shown
     context = hb.Study(tmp_path / "s.hb").bundle.read_context()
     assert {r.get("harness_version") for r in context} == {"1", "2", None}

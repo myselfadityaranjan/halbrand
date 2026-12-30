@@ -12,6 +12,12 @@ use halbrand_westfold::SplitRole::{
 };
 use EstimatorName::{Logistic, Majority};
 
+/// The text without the places where its lines end.
+fn sentences(report: &impl ToString) -> String {
+    let text = report.to_string();
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Two easy agents plus outsiders that no model names, except for one in the test.
 fn study() -> Vec<Trial> {
     let mut study = easy_study();
@@ -33,7 +39,8 @@ fn request(study: &[Trial]) -> FitRequest {
 fn fit_says_which_model_was_selected_and_why() {
     let (report, _) = fit_models(request(&study())).unwrap();
     let expected = "\
-Trained on 20 trials, by counts_v1 after 800 ms. logistic was chosen on the selection trials, before the test.
+Trained on 20 trials, by counts_v1 after 800 ms. logistic was chosen on the selection trials,
+before the test.
 
 On the trials for choosing a model:
 
@@ -41,8 +48,10 @@ On the trials for choosing a model:
   majority      0      0       8          0 of 10
   logistic      8      0       0          0 of 10
 
-majority stays silent, because no limits give names that are right often enough. Its best limits named 0 right and 0 wrong of 16 trials, and 0 of 10 outsider trials by 1 agent.
-logistic may name agents. In calibration it named 16 right and 0 wrong of 16 trials, and 0 of 10 outsider trials by 1 agent.";
+majority stays silent, because no limits give names that are right often enough. Its best limits
+named 0 right and 0 wrong of 16 trials, and 0 of 10 outsider trials by 1 agent.
+logistic may name agents. In calibration it named 16 right and 0 wrong of 16 trials, and 0 of 10
+outsider trials by 1 agent.";
     assert_eq!(report.to_string(), expected);
 }
 
@@ -63,29 +72,29 @@ fn what_else_changed_between_two_runs_is_said_in_words() {
     let study = study();
     let first = run(&study, fit_request(&study, Logistic)).unwrap().1;
     let mut second = first.clone();
-    let mut lines = |training: Option<&str>| {
+    let mut settings_and_data = |training: Option<&str>| {
         second.training_records_sha256 = training.map(str::to_string);
         let run = |name, report| Run { name, report };
         let found = compare_runs(&run("a", &first), &run("b", &second)).unwrap();
         let text = found.to_string();
         let lines = text.lines().skip(2).take_while(|line| !line.is_empty());
-        lines.map(str::to_string).collect::<Vec<_>>()
+        lines.collect::<Vec<_>>().join(" ")
     };
     let same = first.training_records_sha256.as_deref();
     let settings = "Both runs have the same settings.";
     assert_eq!(
-        lines(same),
-        [settings, "Both models were trained on the same data."]
+        settings_and_data(same),
+        format!("{settings} Both models were trained on the same data.")
     );
     assert_eq!(
-        lines(Some("others")),
-        [
-            settings,
-            "The models were trained on different data: their trials, labels, conditions, groups \
-             or splits are not the same."
-        ]
+        settings_and_data(Some("others")),
+        format!(
+            "{settings} The models were trained on different data: their trials, labels, \
+             conditions, groups or splits are not the same."
+        )
     );
-    assert!(lines(None)[1].starts_with("Nobody can tell whether"));
+    let unknown = settings_and_data(None);
+    assert!(unknown.starts_with(&format!("{settings} Nobody can tell whether")));
 }
 
 #[test]
@@ -100,18 +109,21 @@ logistic was chosen on the selection trials, before the test.
   majority      0      0      12           0 of 4
 
 logistic
-  It may name agents. In calibration it named 16 right and 0 wrong of 16 trials, and 0 of 10 outsider trials by 1 agent.
+  It may name agents. In calibration it named 16 right and 0 wrong of 16 trials, and 0 of 10
+    outsider trials by 1 agent.
   Named right: 100% of all trials (95% interval: 73.5% to 100%, from 12 independent groups)
   Wrong when it gave a name: 0% (95% interval: 0% to 26.5%, from 12 independent groups)
-  Outsiders named: 25% of trials by 2 outsider agents (95% interval: 0% to 99.4%, from 2 independent agents)
+  Outsiders named: 25% of trials by 2 outsider agents (95% interval: 0% to 99.4%, from 2
+    independent agents)
 
-majority (for comparison only)
-  It stays silent, because no limits give names that are right often enough. Its best limits named 0 right and 0 wrong of 16 trials, and 0 of 10 outsider trials by 1 agent.
-  It never gave a name.
+majority is for comparison only. It stays silent, because no limits give names that are right
+often enough. Its best limits named 0 right and 0 wrong of 16 trials, and 0 of 10 outsider
+trials by 1 agent.
 
 The test set was opened once.
 
-Warning: logistic gave a known agent's name in 1 of 4 trials by test outsiders. That is above the limit of 10%: O3 in 1 of 1 trial";
+Warning: logistic gave a known agent's name in 1 of 4 trials by test outsiders. That is above
+the limit of 10%: O3 in 1 of 1 trial";
     assert_eq!(report.to_string(), expected);
 
     let lines = markdown_lines(&report);
@@ -145,7 +157,8 @@ Both models were trained on the same data.
   B        0      0      12           0 of 4
 
 Named right by both: 0. Only by A: 12. Only by B: 0. By neither: 0.
-Right names: A has 12 more. Two equally good runs would differ this much in less than 0.1% of cases.
+Right names: A has 12 more. Two equally good runs would differ this much in less than 0.1% of
+cases.
 Wrong names: as many in both runs.";
     assert_eq!(found.to_string(), expected);
 }
@@ -168,8 +181,9 @@ fn compare_says_which_trials_it_left_out() {
     };
     let found = text(&first, &second);
     let expected = "10 trials compared, in 10 independent groups. Left out: 1 trial tested in A \
-                    alone. Left out: 1 trial with different labels.\n";
-    assert!(found.contains(expected), "{found}");
+                    alone. Left out: 1 trial with different labels. ";
+    let sentences = found.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(sentences.contains(expected), "{found}");
     assert!(!text(&first, &first).contains("Left out"));
 }
 
@@ -185,7 +199,7 @@ fn six_groups_are_enough_to_tell_two_runs_apart() {
         let silent = run(&study, fit_request(&study, Majority)).unwrap().1;
         let run = |name, report| Run { name, report };
         let found = compare_runs(&run("a", &silent), &run("b", &named)).unwrap();
-        found.to_string()
+        sentences(&found)
     };
     assert!(text(6).contains(
         "Right names: B has 12 more. Two equally good runs would differ this much in 3.1% of cases."
@@ -256,11 +270,11 @@ fn unfamiliar_conditions_take_one_line_for_each_field() {
             t.record.context.insert("site".to_string(), site);
         }
         let text = run(&study, fit_request(&study, Logistic)).unwrap().1;
-        let text = text.to_string();
-        let mut lines = text.lines().filter(|l| l.contains("it learned from"));
-        let line = lines.next().unwrap().trim().to_string();
-        assert_eq!(lines.next(), None);
-        line
+        let text = sentences(&text);
+        let lines: Vec<&str> = text.split(" On ").collect();
+        assert_eq!(lines.len(), 2, "{text}");
+        let end = lines[1].find(" The test set was opened").unwrap();
+        format!("On {}", &lines[1][..end])
     };
     let results = "unlike every trial it learned from: 54 right, 0 wrong, 0 silent, 1 of 4 \
                    outsiders named";
@@ -295,7 +309,7 @@ fn a_model_that_named_only_outsiders_did_give_names() {
 fn a_calibration_without_outsiders_is_said_in_words() {
     let study = easy_study();
     let text = fit_models(fit_request(&study, Logistic)).unwrap().0;
-    assert!(text.to_string().contains(
+    assert!(sentences(&text).contains(
         "In calibration it named 16 right and 0 wrong of 16 trials. There were no outsider trials."
     ));
 }

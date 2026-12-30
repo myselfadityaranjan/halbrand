@@ -221,11 +221,10 @@ def test_an_empty_name_is_no_estimator(tmp_path: Path) -> None:
 
 
 def test_the_command_line_offers_the_estimators_that_exist(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    with pytest.raises(SystemExit):
-        main(["fit", str(tmp_path), "--challenger", "forest"])
-    message = capsys.readouterr().err
+    assert main(["fit", str(tmp_path), "--challenger", "forest"]) == 2
+    message = capfd.readouterr().err
     assert all(name in message for name in ("majority", "cell_purity", "white_tree", "none"))
 
 
@@ -641,17 +640,17 @@ def test_a_run_trained_again_must_be_tested_again_before_comparing(tmp_path: Pat
 
 
 def test_fit_test_and_compare_print_one_screen_or_everything(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     study_at(tmp_path / "s.hb")
     path = str(tmp_path / "s.hb")
 
     def output(*args: str) -> str:
         assert main(list(args)) == 0
-        return capsys.readouterr().out
+        return capfd.readouterr().out
 
     text = output("fit", path)
-    assert "logistic was asked for first, and no other model did better" in text
+    assert "logistic was asked for first, and no other model did better" in " ".join(text.split())
     assert re.search(r"Model +Right +Wrong +Silent +Outsiders named", text)
     assert json.loads(output("fit", path, "--json"))["selected_because"] == "tied"
     text = output("test", path)

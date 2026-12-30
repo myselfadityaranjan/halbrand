@@ -8,11 +8,18 @@ There was no 0.2 release. Its changes are included here.
 
 ### Added
 
+- `halbrand` is a Rust program that needs no Python: `cargo install --path crates/halbrand`. The command of the Python package runs the same code.
+- `halbrand check TRACES` checks a folder of traces without writing anything, and `--agents` and `--harnesses` choose a part of the runs.
+- `halbrand diff OLD NEW` says whether the new version of an agent is worse, better or no worse than a margin, as text, as Markdown for a pull request, or as JSON. [Its error rates are measured](docs/compare-versions.md#how-often-it-is-wrong).
+- `halbrand report STUDY` shows what is known about a study so far.
+- `halbrand new STUDY.toml` makes an empty study. `halbrand plan STUDY.toml` still works.
+- `halbrand demo --traces FOLDER` writes made-up traces to try.
+- `halbrand --version`, and help for every option.
 - `halbrand demo --preset harness` makes a study of four coding agents in two harnesses and runs `halbrand check` on it, so you can see a YES and a NO without traces of your own. [There are other made-up studies to try](docs/demos.md), and `--seed` gives another one of the same kind.
 - `halbrand check` tells whether the harness could explain the differences between agents, on one screen or as JSON. It runs in Rust, in the new crate `halbrand-check`, and [its error rates are measured](docs/harness-check.md#how-often-it-is-wrong).
 - `halbrand check` says at which numbers of steps a difference between agents is lost and where it holds, and whether a shared opening or the number of actions alone explains it.
 - `halbrand check` counts [related tasks](docs/harness-check.md#related-tasks) once if the study names their groups. Otherwise it says that tasks count as unrelated.
-- In Rust, `Study::check_with_progress` reports how much of a check is done.
+- `check` and `diff` show how far they are if they run in a terminal for more than a second. In Rust, `Study::check_some`, `check_traces` and `diff` report the same.
 - `halbrand import` turns a folder of traces into a study. It reads OpenHands, mini-swe-agent, SWE-agent, Claude Code, Codex, the logs of Inspect (`.eval` or JSON), and the runs of a [Harbor](https://github.com/harbor-framework/harbor) job with `--layout harbor`.
 - `halbrand import` keeps the score, result and cost of each run, and `halbrand check` compares the scores. `check` also repeats what the import warned about.
 - `halbrand import` warns if the traces do not say how their runs ended, because failed runs then count like finished ones.
@@ -20,7 +27,6 @@ There was no 0.2 release. Its changes are included here.
 - `halbrand import` warns about traces that do not fit the layout, about paths that can be read in more than one way, and about one model under two provider names.
 - [Using Halbrand from Python](docs/python.md): `import_traces`, `Study.from_traces`, `report_text`, `python -m halbrand`, a type for every report in `halbrand.reports`, and exact exceptions such as `NotReadyError`. All of them are still a `ValueError`.
 - The Rust crate `halbrand` has every step of a study, from `Study::import` to `Study::test`, and the made-up studies.
-- `halbrand_check::diff` in Rust compares two versions of one agent on the same tasks: worse, better, no worse than a margin, or can't tell. It has no command yet. [Its error rates are measured](docs/compare-versions.md#how-often-it-is-wrong).
 - `manifest.json` says which version wrote each model and report.
 - `evaluation.json` lists the trials of the first test and names the ones that were left out or added since then. `test` warns about them, and a task that lost a trial this way cannot pass.
 - `halbrand withdraw --delete` says what the study still holds, such as the ID in the ledger.
@@ -52,6 +58,10 @@ There was no 0.2 release. Its changes are included here.
 ### Changed
 
 - Every step of a study runs in Rust, and Python is a thin layer over it. A study of 5,000 trials needs about half the memory. Ctrl-C stops a step, and the study then stays as it was.
+- `halbrand demo` shows the harness check if no preset is named, and prints the same screen as the command does.
+- Every `--json` starts with `"format": 1` and the name of the command. `demo --json` prints the report of the study for every preset.
+- `halbrand withdraw` says in two or three sentences what can no longer be used and what to run again.
+- Errors start with `error:`.
 - Halbrand needs no other Python package. pyarrow, numpy, scipy and scikit-learn are no longer installed with it.
 - In the audit, a run that failed no longer rules out its task if the same agent has another usable run there. `failed_repeats` lists such runs.
 - A trace that a link reaches a second time counts once, and the import warns about copied traces.
@@ -95,6 +105,9 @@ There was no 0.2 release. Its changes are included here.
 
 ### Fixed
 
+- `halbrand check` and `halbrand diff` say which files in a folder are not traces.
+- A report about many agents with long names fits on one screen, and names show invisible characters as codes.
+- SIGTERM stops a command like Ctrl-C does, and leaves no unfinished study behind.
 - A count that is negative or too large for the computer, such as `--target` with 20 digits, is refused by name with the allowed range, instead of ending in a traceback.
 - A failed attempt no longer takes the place of a good run of the same agent and task, and its score no longer counts beside that of the good run.
 - A chat log of an unknown harness is refused, instead of being read from the commands that its text quotes.
@@ -103,6 +116,7 @@ There was no 0.2 release. Its changes are included here.
 - `halbrand import --out .` works in an empty folder, and `--out` can be a link to one.
 - A model is stored together with the list of trials it was made from. Before, a withdrawal could miss a model if training was stopped at the wrong moment.
 - A withdrawal reaches trials that are only in the observations, context, labels, outcomes or splits, and `--delete` also works on a study with columns that a newer version added.
+- `withdraw --delete` also forgets whose a trial was if no table names that trial any more.
 - A change of a study never writes through a link to a file outside of it.
 - Small files that claim very many rows or very long texts are refused before they fill the memory. [The limits](docs/data-contract.md) are documented.
 - Errors about a table name the file, the row and the field, and never show the value or its control codes.

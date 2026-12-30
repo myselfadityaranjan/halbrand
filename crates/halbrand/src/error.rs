@@ -72,7 +72,7 @@ pub enum Error {
     Setting(String),
 
     /// Nothing is left to compare the agents on.
-    #[error("no development trial has both a label and a context record")]
+    #[error("no development trial has both a label and a context record; write the records of the runs first")]
     NothingToCheck,
 
     /// No run shows what its agent did.
@@ -150,7 +150,7 @@ impl From<BundleError> for Error {
 }
 
 /// The step that writes a file of a study.
-fn writer_of(file: &str) -> Option<&'static str> {
+pub(crate) fn writer_of(file: &str) -> Option<&'static str> {
     if let Some(model) = file.strip_prefix("model/") {
         let name = model.strip_suffix(".json").unwrap_or(model);
         let trained = EstimatorName::ALL

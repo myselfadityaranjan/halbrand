@@ -248,8 +248,9 @@ fn a_report_says_which_repeated_runs_had_no_counterpart() {
     assert_eq!((found.tasks, found.runs), (20, 80));
     assert_eq!(found.runs_left_out, [160, 0]);
     let text = report.to_string();
-    let note = "repeated or related\nruns were left out: 160 of A in A vs B (X, Y).\n";
-    assert!(text.ends_with(note), "{text}");
+    let note = "repeated or related runs were left out: 160 of A in A vs B (X, Y).";
+    let sentences = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(sentences.ends_with(note), "{text}");
 
     // B has a second run of one task, but only in one of the harnesses.
     let first = |r: &&Run| r.agent == "B" && r.harness == "X";
@@ -423,7 +424,7 @@ fn a_new_version_during_a_study_does_not_hide_a_clear_answer() {
         assert_eq!(report.answer(), Answer::No);
         let text = report.to_string();
         assert!(
-            text.contains("\nThe runs in X are not all from one version: 1.0 and 1.1.\n"),
+            text.contains("\n- The runs in X are not all from one version: 1.0 and 1.1.\n"),
             "{text}"
         );
     }
@@ -637,7 +638,7 @@ fn the_report_says_how_much_the_harness_itself_changes() {
     let text: Vec<&str> = text.split_whitespace().collect();
     assert!(text
         .join(" ")
-        .contains("How much the harness itself changes: two runs"));
+        .contains("The harness alone: runs of one agent in two harnesses are told"));
     let (a, _, _) = told_apart(NONE);
     assert!((0.35..0.65).contains(&a), "{a}");
 }
@@ -661,7 +662,7 @@ fn input_that_makes_no_sense_is_refused() {
     let mut hostile = good();
     hostile.runs[3].harness = "Y\u{1b}[2J".into();
     hostile.runs[3].features.pop();
-    assert!(error(hostile).starts_with("run 3 (B in Y?[2J) cannot be compared"));
+    assert!(error(hostile).starts_with("run 3 (B in Y\\u{1b}[2J) cannot be compared"));
     let mut unmeasured = good();
     unmeasured.runs[3].lengths.pop();
     assert!(error(unmeasured).ends_with("7 lengths instead of 8"));

@@ -1179,14 +1179,14 @@ fn wrong_input_is_refused_with_the_reason() {
     // A name cannot reach the terminal with control characters in an error either.
     assert_eq!(
         refused(&|v| v.new[3].agent = "x\u{1b}[31m".into()),
-        "the new version holds runs of several agents (v2 and x?[31m); choose one"
+        "the new version holds runs of several agents (v2 and x\\u{1b}[31m); choose one"
     );
     let text = refused(&|v| {
         v.old[9].task = "\u{1b}[2J\u{202e}t".into();
         v.old[9].cost_usd = Some(-1.0);
     });
     assert!(
-        text.starts_with("run 10 of 10 in the old version (task ?[2J?t) "),
+        text.starts_with("run 10 of 10 in the old version (task \\u{1b}[2J\\u{202e}t) "),
         "{text}"
     );
     for scores in [
@@ -1808,7 +1808,7 @@ fn names_from_a_study_cannot_change_the_report() {
     hostile.new[0].task = "a` @everyone\n# NO WORSE\u{1b}[2J | <img>".into();
     hostile.old[0].task = hostile.new[0].task.clone();
     let found = report(hostile);
-    let shown = "a' @everyone?# NO WORSE?[2J | <img>";
+    let shown = "a' @everyone\\n# NO WORSE\\u{1b}[2J | <img>";
     assert!(found.to_markdown().contains(&format!("`{shown}`")));
     let text = found.to_string();
     assert!(text.contains(shown) && !text.contains('\u{1b}'), "{text}");

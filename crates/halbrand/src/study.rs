@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use halbrand_anor::WithdrawalImpact;
 use halbrand_bundle::{Bundle, BundleError, Contents, Deleted, NewStudy};
@@ -10,6 +10,9 @@ use serde::Serialize;
 
 use crate::error::Result;
 use crate::stop::StopSignal;
+
+/// How the warning starts that a report is not in the study.
+pub(crate) const NOT_STORED: &str = "This report was not stored";
 
 /// A study in a `.hb` folder, with every step that can be taken with it.
 ///
@@ -30,6 +33,12 @@ impl Study {
     pub(crate) fn new(bundle: Bundle, stop: StopSignal) -> Self {
         let bundle = bundle.stopped_by(stop.flag().clone());
         Self { bundle, stop }
+    }
+
+    /// Like [`open`](Self::open), but a signal that is there already stops the steps.
+    #[cfg(feature = "cli")]
+    pub(crate) fn open_until(folder: &Path, stop: &StopSignal) -> Self {
+        Self::new(Bundle::at(folder), stop.clone())
     }
 
     /// Creates a study without records from the text of a `study.toml`. The folder must be empty
@@ -86,14 +95,20 @@ impl Study {
                 ) =>
             {
                 Ok(Some(format!(
-                    "This report was not stored, because the study cannot be changed: {} is \
-                     read-only.",
+                    "{NOT_STORED}, because the study cannot be changed: {} is read-only.",
                     self.bundle.root().display()
                 )))
             }
             Err(error) => Err(error.into()),
         }
     }
+}
+
+/// Whether a path is meant as a study and not as traces, by its name or by its files. Other
+/// programs write a `manifest.json` too.
+pub(crate) fn is_study(path: &Path) -> bool {
+    let has_files = ["manifest.json", "study.toml"].map(|file| path.join(file).exists());
+    path.extension().is_some_and(|name| name == "hb") || has_files == [true, true]
 }
 
 /// The ids of some trials.

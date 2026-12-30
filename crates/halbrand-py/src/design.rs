@@ -13,7 +13,6 @@ pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(analyze_coverage_json, m)?)?;
     m.add_function(wrap_pyfunction!(assign_grouped_splits_json, m)?)?;
     m.add_function(wrap_pyfunction!(verify_disjoint_splits_json, m)?)?;
-    m.add_function(wrap_pyfunction!(printable_lines, m)?)?;
     Ok(())
 }
 
@@ -64,10 +63,4 @@ fn verify_disjoint_splits_json(py: Python<'_>, rows_json: &str) -> PyResult<bool
         verify_disjoint_splits(&rows).map_err(raise)?;
         Ok(true)
     })
-}
-
-/// A message that may hold names from a study, made safe to print in a terminal.
-#[pyfunction]
-fn printable_lines(text: &str) -> String {
-    halbrand_anor::printable_lines(text)
 }

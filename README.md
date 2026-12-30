@@ -29,13 +29,37 @@ pip install .
 
 The `python3` that comes with macOS is 3.9, which is too old. If you see that version, install a newer Python and use its command instead, such as `python3.13`.
 
-Put the traces of your agents in a folder as `harness/model/task.json`, and ask:
+You only want the command, without Python? `cargo install --path crates/halbrand` installs it as one program.
 
+See an answer first, on made-up agents. `twin-a` and `twin-b` have the same habits, and only the harness makes them act differently:
+
+<!-- run -->
 ```sh
-halbrand import traces/ --out study.hb
-halbrand check study.hb
+halbrand demo --out demo.hb
 ```
 
+<!-- printed -->
+```text
+Could the harness explain the differences between these agents?
+
+YES. What sets these agents apart in one harness does not fully carry over to the other.
+  Agents            Harness           Tasks          5 steps  10 steps  20 steps  40 steps
+  twin-a vs twin-b  editor, terminal     40  within      88%       89%       89%       90%
+                                             across      15%       16%       13%       14%
+  -> Compare them within one harness at a time, and say which.
+...
+```
+
+Then put the traces of your own agents in a folder as `harness/model/task.json`, and ask the same about them. Nothing is written:
+
+<!-- run -->
+```sh
+halbrand check traces/
+```
+
+This is a part of the answer for five coding models on SWE-bench Verified:
+
+<!-- not printed: the public traces are too large to run it here -->
 ```text
 Could the harness explain the differences between these agents?
 
@@ -49,13 +73,43 @@ YES. What sets these agents apart in one harness does not fully carry over to th
   -> Compare them within one harness at a time, and say which.
 ```
 
-`import` reads the traces of OpenHands, mini-swe-agent, SWE-agent, Claude Code, Codex and Inspect, and the jobs folder of [Harbor](https://github.com/harbor-framework/harbor) with `--layout harbor`. For any other harness, write [one JSON object per line](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/data-contract.md#a-format-you-can-write-yourself).
+`check` reads the traces of OpenHands, mini-swe-agent, SWE-agent, Claude Code, Codex and Inspect, and the jobs folder of [Harbor](https://github.com/harbor-framework/harbor) with `--layout harbor`. For any other harness, write [one JSON object per line](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/data-contract.md#a-format-you-can-write-yourself).
 
 [Is it the agent or the harness?](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/harness-check.md) explains every answer, how it is measured and how often it is wrong.
 
-### Without traces of your own
+### Is the new version worse?
 
-Run a complete synthetic study in Python:
+You changed the prompt or the model of an agent, and ran both versions on the same tasks:
+
+<!-- run -->
+```sh
+halbrand diff traces-old/ traces-new/
+```
+
+The answer is WORSE, BETTER, NO WORSE or CAN'T TELL, with a 95% interval, and the exit code can stop a pipeline. [Is the new version worse?](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/compare-versions.md) explains it.
+
+### Train a model to name agents
+
+Nine made-up agents show a whole recognition study, up to the test on tasks that no model has seen:
+
+<!-- run -->
+```sh
+halbrand demo --preset nine-agents --out nine.hb
+halbrand report nine.hb
+```
+
+To run the steps one by one on a study of your own:
+
+<!-- run -->
+```sh
+halbrand import traces/ --out study.hb
+halbrand plan study.hb
+halbrand audit study.hb
+halbrand fit study.hb
+halbrand test study.hb
+```
+
+The same in Python:
 
 ```python
 import halbrand as hb
@@ -67,17 +121,7 @@ study.evaluate()
 print(study.report(as_markdown=True))
 ```
 
-Or from the command line:
-
-```sh
-halbrand demo --preset nine_agents --out demo.hb
-halbrand plan demo.hb
-halbrand audit demo.hb
-halbrand fit demo.hb --model logistic --challenger white_tree
-halbrand test demo.hb
-```
-
-For recordings that are not traces of actions, such as browser events, `halbrand plan study.toml --out run-01.hb` creates an empty bundle that you fill through `halbrand.RunBundle`.
+For recordings that are not traces of actions, such as browser events, `halbrand new study.toml --out run-01.hb` creates an empty study that you fill through `halbrand.RunBundle`. `halbrand --help` lists every command and exit code.
 
 Underneath those commands, a compiled Rust core (`PyO3` + `Rayon`) executes deterministic two-clock replay, content-free feature extraction, lineage-aware experimental design checks, and exact Minimum *p*-Union feasibility optimization. You never need to write Rust.
 
@@ -163,7 +207,8 @@ flowchart TD
 | `crates/halbrand-py` | PyO3 native extension (`halbrand._core`) with GIL-free Rayon batch execution |
 | `crates/halbrand-wasm` | `wasm-bindgen` WebAssembly target compiling `anor`, `ithil`, and `gil` |
 | `crates/halbrand-silvertine` | Criterion performance benchmark suite |
-| `python/halbrand` | Public `hb.Study` API, `halbrand` CLI, demo studies, and the experimental Protocol B |
+| `crates/halbrand` | Every step of a study as one Rust library, and the program `halbrand` |
+| `python/halbrand` | Public `hb.Study` API, the `halbrand` command of the package, which runs the same Rust code, and the experimental Protocol B |
 | `packages/halbrand-browser` | `@halbrand/browser` TypeScript SDK and allowlist-only browser collector (experimental) |
 | `tests/` | Companion-lab parity tests, 12 fault-injection tests ([what each one exercises](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/conformance.md)), `west_gate` cross-host parity, and E2E CLI/SDK tests |
 | `docs/` | MkDocs Material specification guides and annotated 36-source `PRIOR_ART.md` |
@@ -210,6 +255,7 @@ pytest -v
 
 ## Documentation & Prior Art
 
+  - [`examples/is_it_the_harness.py`](https://github.com/myselfadityaranjan/halbrand/blob/main/examples/is_it_the_harness.py)
 - Full documentation source lives in [`docs/`](https://github.com/myselfadityaranjan/halbrand/tree/main/docs/) (`mkdocs serve` to preview locally).
 - Research positioning and all 36 annotated public references are documented in [`docs/PRIOR_ART.md`](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/PRIOR_ART.md).
 - Runnable examples are available in [`examples/`](https://github.com/myselfadityaranjan/halbrand/tree/main/examples/):

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use halbrand_anor::is_invisible;
+use halbrand_anor::shortened;
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -31,17 +31,13 @@ pub enum CheckError {
 /// The longest name that is shown in full.
 const LONGEST_NAME: usize = 60;
 
-/// A name from a study, without anything that could change the text around it.
-pub(crate) fn printable(name: &str) -> String {
-    let safe = |c: char| if is_invisible(c) { '?' } else { c };
-    let mut shown: String = name.chars().take(LONGEST_NAME).map(safe).collect();
-    if name.chars().count() > LONGEST_NAME {
-        shown += "...";
+/// A name from a study, short and without anything that could change the text around it.
+pub(crate) fn shown(name: &str) -> String {
+    let shown = shortened(name, LONGEST_NAME);
+    match shown.trim().is_empty() {
+        true => "(no name)".into(),
+        false => shown,
     }
-    if shown.trim().is_empty() {
-        shown = "(no name)".into();
-    }
-    shown
 }
 
 /// One of the tables of features: what was looked at, and how much of each run was seen.
@@ -201,7 +197,7 @@ impl<'a> Runs<'a> {
         let mut found: BTreeMap<_, BTreeMap<_, Tasks>> = BTreeMap::new();
         for (index, run) in runs.into_iter().enumerate() {
             if let Some(detail) = shape.problem(run) {
-                let (agent, harness) = (printable(&run.agent), printable(&run.harness));
+                let (agent, harness) = (shown(&run.agent), shown(&run.harness));
                 let run = format!("{index} ({agent} in {harness})");
                 return Err(CheckError::Malformed { run, detail });
             }

@@ -1,0 +1,160 @@
+$ halbrand demo --traces traces
+Wrote the traces of 480 runs by made-up agents into traces
+
+Next: halbrand check traces
+
+$ halbrand check traces --agents twin-a,twin-b
+Could the harness explain the differences between these agents?
+
+YES. What sets these agents apart in one harness does not fully carry over to the other.
+  Agents            Harness           Tasks          5 steps  10 steps  20 steps  40 steps
+  twin-a vs twin-b  editor, terminal     60  within      87%       87%       87%       87%
+                                             across      14%       15%       14%       14%
+  -> Compare them within one harness at a time, and say which.
+
+And the differences between their scores?
+
+CAN'T TELL. The gap between their scores may change, but these tasks do not settle it.
+  Agents            Harness   Tasks          Scores     Gap      Change (95%)
+  twin-a vs twin-b  editor       60  0.533 vs 0.633  -0.100            -0.050
+                    terminal         0.583 vs 0.633  -0.050  [-0.299, +0.199]
+
+- Within and across: how often a classifier says correctly which of two runs of a task is whose,
+  if it learned from other tasks in the same harness (within) or in the other (across). 50% is a
+  coin toss, and less points the other way. It sees only the type, order and number of actions.
+  Each number is the mean of both harnesses, and `--json` has both.
+- If some tasks are related, such as tasks from one repository, the answers are too sure. Name
+  their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.
+- The harness alone: runs of one agent in two harnesses are told apart 83% to 89% of the time.
+- No version is recorded for editor and terminal.
+
+Nothing was written. To keep these runs as a study, use halbrand import.
+[exit 3]
+
+$ halbrand check traces --agents careful,quick --harnesses editor
+Could the harness explain the differences between these agents?
+
+CAN'T TELL. These agents have completed runs in only one shared harness, so nothing shows
+whether a difference holds elsewhere.
+  Agents            Harness
+  careful vs quick  editor
+  -> Say which harness the comparison is about, or run both agents in a second one.
+
+- No version is recorded for editor.
+
+Nothing was written. To keep these runs as a study, use halbrand import.
+[exit 4]
+
+$ halbrand check small.jsonl
+Could the harness explain the differences between these agents?
+
+CAN'T TELL. The harness may matter, but these tasks do not settle it.
+  Agents         Harness           Tasks          5 steps  10 steps  20 steps  40 steps
+  alpha vs beta  editor, terminal     12  within      75%       75%       75%       75%
+                                          across      50%       50%       50%       50%
+  -> Collect more tasks. About 150 should settle it.
+
+And the differences between their scores?
+
+CAN'T TELL. The gap between their scores may change, but these tasks do not settle it.
+  Agents         Harness   Tasks          Scores     Gap      Change (95%)
+  alpha vs beta  editor       12  0.667 vs 0.667  +0.000            +0.000
+                 terminal         0.667 vs 0.667  +0.000  [-0.542, +0.542]
+
+- Within and across: how often a classifier says correctly which of two runs of a task is whose,
+  if it learned from other tasks in the same harness (within) or in the other (across). 50% is a
+  coin toss, and less points the other way. It sees only the type, order and number of actions.
+  Each number is the mean of both harnesses, and `--json` has both.
+- If some tasks are related, such as tasks from one repository, the answers are too sure. Name
+  their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.
+- The harness alone: runs of one agent in two harnesses are told apart 100% of the time.
+
+Nothing was written. To keep these runs as a study, use halbrand import.
+[exit 4]
+
+$ halbrand import small.jsonl --out small.hb
+Imported 12 tasks into small.hb
+
+  Harness   Agent  Traces  Unreadable  Missing
+  editor    alpha      12           0        0
+  editor    beta       12           0        0
+  terminal  alpha      12           0        0
+  terminal  beta       12           0        0
+
+Next: halbrand check small.hb
+
+$ halbrand check small.hb
+Could the harness explain the differences between these agents?
+
+CAN'T TELL. The harness may matter, but these tasks do not settle it.
+  Agents         Harness           Tasks          5 steps  10 steps  20 steps  40 steps
+  alpha vs beta  editor, terminal     12  within      75%       75%       75%       75%
+                                          across      50%       50%       50%       50%
+  -> Collect more tasks. About 150 should settle it.
+
+And the differences between their scores?
+
+CAN'T TELL. The gap between their scores may change, but these tasks do not settle it.
+  Agents         Harness   Tasks          Scores     Gap      Change (95%)
+  alpha vs beta  editor       12  0.667 vs 0.667  +0.000            +0.000
+                 terminal         0.667 vs 0.667  +0.000  [-0.542, +0.542]
+
+- Within and across: how often a classifier says correctly which of two runs of a task is whose,
+  if it learned from other tasks in the same harness (within) or in the other (across). 50% is a
+  coin toss, and less points the other way. It sees only the type, order and number of actions.
+  Each number is the mean of both harnesses, and `--json` has both.
+- If some tasks are related, such as tasks from one repository, the answers are too sure. Name
+  their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.
+- The harness alone: runs of one agent in two harnesses are told apart 100% of the time.
+[exit 4]
+
+$ halbrand check small.hb --harnesses editor
+Could the harness explain the differences between these agents?
+
+CAN'T TELL. These agents have completed runs in only one shared harness, so nothing shows
+whether a difference holds elsewhere.
+  Agents         Harness
+  alpha vs beta  editor
+  -> Say which harness the comparison is about, or run both agents in a second one.
+
+This is about a part of the study, so the report was not stored in it.
+[exit 4]
+
+$ halbrand check unknown-tools.jsonl
+! error: Halbrand does not know what some tools in these traces do, so it cannot say how the agents worked. Put these lines into a file such as tools.toml, replace each question mark by what the tool does, and add --tools tools.toml:
+! 
+! [mini]
+! patch = "?"  # 4 calls in 4 runs
+! shell = "?"  # 4 calls in 4 runs, with command
+! 
+! A tool can be read, search, edit, run, test or other. Use ignore for planning, finish for the call that hands in the result, and { shell = "command" } for a tool that runs the shell command in its argument 'command'
+[exit 2]
+
+$ halbrand check small.jsonl --agents alpha,gamma
+! error: no run has the agent 'gamma'; choose among alpha and beta
+[exit 2]
+
+$ halbrand check small.hb --harnesses shell
+! error: no run has the harness 'shell'; choose among editor and terminal
+[exit 2]
+
+$ halbrand check small.hb --layout harbor
+! error: --layout and --tools say how to read a folder of traces, but small.hb is a study; leave them out
+[exit 2]
+
+$ halbrand check traces --layout "{agent}/{taks}.json"
+! error: invalid value '{agent}/{taks}.json' for '--layout <LAYOUT>': the layout uses {taks}; it can use {harness}, {agent}, {task}, {group}, {run}, {version} and *; see halbrand check --help
+[exit 2]
+
+$ halbrand check nothere
+! error: there is no folder nothere
+[exit 2]
+
+$ halbrand check nothere.hb
+! error: nothere.hb is not a Halbrand study: it has no manifest.json
+[exit 2]
+
+$ halbrand check apart.jsonl --agents alpha --harnesses terminal
+! error: these agents have no run in these harnesses; choose others
+[exit 2]
+

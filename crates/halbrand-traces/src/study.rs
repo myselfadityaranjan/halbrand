@@ -3,12 +3,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use halbrand_anor::text::{wrap, wrap_after, Table};
 use halbrand_anor::{printable, sha256_hex, StudyConfig};
 use serde::{Deserialize, Serialize};
 
 use crate::action::{Action, Known};
 use crate::folder::{Found, ImportError, Run};
-use crate::tools::{ToolUse, UnknownTools};
+use crate::tools::ToolUse;
 use crate::trace::Outcome;
 
 /// The numbers of steps after which a study looks at a run, unless others are asked for.
@@ -120,11 +121,7 @@ pub fn plan_study(
     outsiders: &BTreeSet<String>,
     cutoffs: &[i64],
 ) -> Result<Import, ImportError> {
-    let list = found.tools();
-    if let Some(unknown) = UnknownTools::among(&list) {
-        return Err(ImportError::UnknownTools(unknown));
-    }
-    let tools = list.tools;
+    let report = describe(found)?;
     let cells: BTreeSet<CellKey> = found.runs.iter().map(cell_of).collect();
     let agents: BTreeSet<&str> = cells.iter().map(|(_, agent)| *agent).collect();
     let harnesses: BTreeSet<&str> = cells.iter().map(|(harness, _)| *harness).collect();
@@ -156,11 +153,7 @@ pub fn plan_study(
         });
     }
 
-    let mut by_task = ByTask::new();
-    for run in &found.runs {
-        let of_task = by_task.entry(TaskKey::of(run)).or_default();
-        of_task.entry(cell_of(run)).or_default().push(run);
-    }
+    let by_task = by_task(&found.runs);
     if cells.len() * by_task.len() > SPARSEST * found.runs.len() {
         return Err(ImportError::TooSparse {
             runs: found.runs.len(),
@@ -197,23 +190,30 @@ pub fn plan_study(
         .zip(identifiers(&block_names));
     let trials = slots.iter().zip(ids);
     let trials = trials.map(|(slot, (trial, block))| slot.trial(trial, block, outsiders));
-    let trials: Vec<Trial> = trials.collect();
+    Ok(Import {
+        study_toml: study_toml(&candidates, cutoffs, outsiders, &groups)?,
+        trials: trials.collect(),
+        report,
+    })
+}
+
+/// Says what was found in a folder, even if it is too little for a study.
+pub fn describe(found: &Found) -> Result<Report, ImportError> {
+    let tools = found.known_tools()?.tools;
+    let cells: BTreeSet<CellKey> = found.runs.iter().map(cell_of).collect();
+    let by_task = by_task(&found.runs);
     let runs: Vec<Cell> = cells.iter().map(|cell| summary(*cell, &by_task)).collect();
     let mut warnings = warnings(found, &cells, &by_task);
     warnings.extend(runs.iter().flat_map(unclear));
-    Ok(Import {
-        study_toml: study_toml(&candidates, cutoffs, outsiders, &groups)?,
-        trials,
-        report: Report {
-            tasks: by_task.len(),
-            notes: notes(found, &by_task, &runs, &tools),
-            runs,
-            unreadable: unreadable(&found.runs),
-            tools,
-            ignored_files: found.ignored.len(),
-            ignored_examples: found.ignored.iter().take(EXAMPLES).cloned().collect(),
-            warnings,
-        },
+    Ok(Report {
+        tasks: by_task.len(),
+        notes: notes(found, &by_task, &runs, &tools),
+        runs,
+        unreadable: unreadable(&found.runs),
+        tools,
+        ignored_files: found.ignored.len(),
+        ignored_examples: found.ignored.iter().take(EXAMPLES).cloned().collect(),
+        warnings,
     })
 }
 
@@ -369,7 +369,8 @@ fn is_plain(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '-')
 }
 
-fn study_toml(
+/// The `study.toml` of an imported study with these agents.
+pub fn study_toml(
     candidates: &[&str],
     cutoffs: &[i64],
     outsiders: &BTreeSet<String>,
@@ -423,13 +424,13 @@ fn study_toml(
 
 /// A task, whose name only has to be unique in its group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct TaskKey<'a> {
+pub(crate) struct TaskKey<'a> {
     group: Option<&'a str>,
     name: &'a str,
 }
 
 impl<'a> TaskKey<'a> {
-    fn of(run: &'a Run) -> Self {
+    pub fn of(run: &'a Run) -> Self {
         Self {
             group: run.group.as_deref(),
             name: &run.task,
@@ -448,6 +449,15 @@ impl fmt::Display for TaskKey<'_> {
 }
 
 type ByTask<'a> = BTreeMap<TaskKey<'a>, BTreeMap<CellKey<'a>, Vec<&'a Run>>>;
+
+fn by_task(runs: &[Run]) -> ByTask<'_> {
+    let mut by_task = ByTask::new();
+    for run in runs {
+        let of_task = by_task.entry(TaskKey::of(run)).or_default();
+        of_task.entry(cell_of(run)).or_default().push(run);
+    }
+    by_task
+}
 
 fn summary(cell: CellKey, by_task: &ByTask) -> Cell {
     let runs = || {
@@ -887,53 +897,39 @@ fn nothing_in_common(harnesses: &BTreeSet<&str>, by_task: &ByTask) -> Option<Str
 
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut rows =
-            vec![["Harness", "Agent", "Traces", "Unreadable", "Missing"].map(str::to_owned)];
-        rows.extend(self.runs.iter().map(|cell| {
+        let mut table = Table::new().names("Harness").names("Agent");
+        for heading in ["Traces", "Unreadable", "Missing"] {
+            table = table.numbers(heading);
+        }
+        for cell in &self.runs {
             let [traces, unreadable, missing] =
                 [cell.traces, cell.unreadable, cell.missing].map(|n| n.to_string());
-            [
-                printable(&cell.harness),
-                printable(&cell.agent),
-                traces,
-                unreadable,
-                missing,
-            ]
-        }));
-        let width = |i: usize| rows.iter().map(|row| row[i].chars().count()).max();
-        let widths: Vec<usize> = (0..5).filter_map(width).collect();
-        for [harness, agent, counts @ ..] in &rows {
-            write!(f, "\n  {harness:<0$}  {agent:<1$}", widths[0], widths[1])?;
-            for (count, width) in counts.iter().zip(&widths[2..]) {
-                write!(f, "  {count:>width$}")?;
-            }
+            table.row([&cell.harness, &cell.agent, &traces, &unreadable, &missing]);
         }
+        write!(f, "\n{table}")?;
         if !self.unreadable.is_empty() {
             f.write_str("\n\nThese traces cannot be read. They stay in the study as failed runs:")?;
         }
         for found in &self.unreadable {
             let cell = printable(&format!("{}/{}", found.harness, found.agent));
-            write!(
-                f,
-                "\n  {} x {cell}: {}",
-                found.traces,
-                printable(&found.reason)
-            )?;
-            write!(f, "\n      {}", examples(&found.examples, found.traces))?;
+            let head = format!("  {} x {cell}: ", found.traces);
+            write!(f, "\n{}", wrap_after(&head, "      ", &found.reason))?;
+            let names = examples(&found.examples, found.traces);
+            write!(f, "\n{}", wrap_after("      ", "      ", &names))?;
         }
         if self.ignored_files > 0 {
             let files = examples(&self.ignored_examples, self.ignored_files);
-            write!(
-                f,
-                "\n\nIgnored {} files that are not traces: {files}",
-                self.ignored_files
-            )?;
+            let what = match self.ignored_files {
+                1 => "1 file that is not a trace".to_owned(),
+                n => format!("{n} files that are not traces"),
+            };
+            write!(f, "\n\n{}", wrap(&format!("Ignored {what}: {files}")))?;
         }
         for note in &self.notes {
-            write!(f, "\n\n{}", printable(note))?;
+            write!(f, "\n\n{}", wrap(note))?;
         }
         for warning in &self.warnings {
-            write!(f, "\n\nWarning: {}", printable(warning))?;
+            write!(f, "\n\n{}", wrap(&format!("Warning: {warning}")))?;
         }
         Ok(())
     }

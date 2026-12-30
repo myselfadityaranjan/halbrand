@@ -7,6 +7,7 @@ use std::fmt;
 use std::path::Path;
 use std::sync::OnceLock;
 
+use halbrand_anor::toml_problem;
 use serde_json::{Map, Value};
 use thiserror::Error;
 use toml::Table;
@@ -340,7 +341,7 @@ impl std::str::FromStr for Sections {
     fn from_str(text: &str) -> Result<Self, ToolMapError> {
         let file: Table = text
             .parse()
-            .map_err(|e: toml::de::Error| ToolMapError::NotToml(e.to_string().trim().to_owned()))?;
+            .map_err(|e| ToolMapError::NotToml(toml_problem(text, &e)))?;
         let mut sections = Self::default();
         for (harness, section) in file {
             // The study writes the names of harnesses in this way too.

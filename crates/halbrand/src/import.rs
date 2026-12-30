@@ -11,16 +11,20 @@ use halbrand_anor::{
     LabelRecord, LabelSource, ObservationRecord, OutcomeRecord, PhysicalUnit, PlannedRole,
     SourceGranularity, TerminalStatus, LONGEST_FACTOR, LONGEST_TEXT,
 };
-use halbrand_bundle::{Bundle, BundleError, NewStudy, StoredReport, Trust};
+use halbrand_bundle::{Bundle, BundleError, NewStudy, Records, StoredReport, Trust};
 use halbrand_traces::{
-    plan_study, read_folder_until, Failure, Import, ImportError, Layout, ToolMap, Trial, CUTOFFS,
+    plan_study, read_folder_until, Action, Failure, Found, Import, ImportError, Layout, ToolMap,
+    Trial, CUTOFFS,
 };
 
 use crate::error::{Error, Result};
+use crate::select::Selection;
 use crate::stop::StopSignal;
 use crate::study::Study;
 
 const REPORT: &str = "import.json";
+/// Why a planned run failed that nobody found a trace of.
+pub(crate) const NO_TRACE: &str = "no_trace";
 
 /// What an import found. Its text form is what `halbrand import` prints.
 pub type ImportReport = halbrand_traces::Report;
@@ -65,17 +69,7 @@ impl Study {
         let folder = folder.into();
         Bundle::check_is_free(&folder)?;
         let stop = &options.stop;
-        let found = read_folder_until(
-            traces.as_ref(),
-            &options.layout,
-            &options.tools,
-            stop.flag(),
-        );
-        let found = found.map_err(|problem| match problem {
-            ImportError::Stopped => Error::Stopped,
-            other => other.into(),
-        })?;
-        let planned = plan_study(&found, &options.outsiders, &options.cutoffs)?;
+        let planned = read(traces.as_ref(), options, &Selection::default())?;
         let unfinished = Unfinished::start(&folder)?;
         write(&unfinished.study(), &planned, options)?;
         stop.check()?;
@@ -83,6 +77,41 @@ impl Study {
         let study = Self::new(Bundle::at(folder), stop.clone());
         Ok((study, planned.report))
     }
+}
+
+/// The study that an import of some of these traces makes.
+pub(crate) fn read(traces: &Path, options: &ImportOptions, only: &Selection) -> Result<Import> {
+    let mut found = read_traces(traces, options)?;
+    found.known_tools()?;
+    only.check(found.runs.iter().map(|run| (&*run.agent, &*run.harness)))?;
+    found.runs.retain(|run| only.has(&run.agent, &run.harness));
+    Ok(plan_study(&found, &options.outsiders, &options.cutoffs)?)
+}
+
+/// Every run in a folder, whether or not it is known what the tools of the agents do.
+pub(crate) fn read_traces(traces: &Path, options: &ImportOptions) -> Result<Found> {
+    let stop = options.stop.flag();
+    let found = read_folder_until(traces, &options.layout, &options.tools, stop);
+    found.map_err(|problem| match problem {
+        ImportError::Stopped => Error::Stopped,
+        other => other.into(),
+    })
+}
+
+/// Says how many files of a folder were left out. Only an import lists them otherwise.
+pub(crate) fn ignored(folder: &Path, report: &ImportReport) -> Option<String> {
+    let example = report.ignored_examples.first()?;
+    let folder = folder.display();
+    Some(match report.ignored_files {
+        1 => format!(
+            "1 file in {folder} was ignored, because it is not a trace or does not fit the \
+             layout: {example}."
+        ),
+        n => format!(
+            "{n} files in {folder} were ignored, because they are not traces or do not fit the \
+             layout, for example {example}."
+        ),
+    })
 }
 
 /// What the import of a study warned about, which holds for every later result as well.
@@ -111,14 +140,14 @@ pub(crate) fn warnings(bundle: &Bundle) -> Result<Vec<String>> {
 
 /// A folder beside the study in which it is made. Only one import at a time can use it, and the
 /// next one removes what a program left there that was killed.
-struct Unfinished {
+pub(crate) struct Unfinished {
     folder: PathBuf,
     /// Held until the import is done or the program ends.
     _lock: File,
 }
 
 impl Unfinished {
-    fn start(study: &Path) -> Result<Self> {
+    pub fn start(study: &Path) -> Result<Self> {
         let place = real_path(study)?;
         let mut name = OsString::from(".");
         name.push(place.file_name().unwrap_or_default());
@@ -150,12 +179,13 @@ impl Unfinished {
         Ok(unfinished)
     }
 
-    fn study(&self) -> PathBuf {
+    /// Where the study is made.
+    pub fn study(&self) -> PathBuf {
         self.folder.join("study")
     }
 
     /// Puts the study where it belongs.
-    fn finish(self, study: &Path) -> Result<()> {
+    pub fn finish(self, study: &Path) -> Result<()> {
         Bundle::check_is_free(study)?;
         let made = self.study();
         if !study.exists() {
@@ -204,24 +234,20 @@ fn at(path: &Path) -> impl FnOnce(io::Error) -> Error {
 
 fn write(folder: &Path, planned: &Import, options: &ImportOptions) -> Result<()> {
     let bundle = Bundle::create(folder, &planned.study_toml, NewStudy::default())?;
-    let trials = &planned.trials;
-    let assignments: Vec<_> = trials.iter().map(assignment).collect();
-    bundle.write_assignments(&assignments)?;
-    let observations: Vec<_> = trials.iter().flat_map(observations).collect();
-    bundle.write_observations(&observations)?;
-    let context: Vec<_> = trials.iter().map(context).collect();
-    bundle.write_context(&context)?;
-    let labels: Vec<_> = trials.iter().map(label).collect();
+    let records = records(&planned.trials);
+    bundle.write_assignments(&records.assignments)?;
+    bundle.write_observations(&records.observations)?;
+    bundle.write_context(&records.context)?;
     let trust = Trust {
         self_declared: true,
         ..Trust::default()
     };
-    bundle.write_labels(&labels, trust)?;
-    let outcomes: Vec<_> = trials.iter().filter_map(outcome).collect();
-    if !outcomes.is_empty() {
-        bundle.write_outcomes(&outcomes)?;
+    bundle.write_labels(&records.labels, trust)?;
+    if !records.outcomes.is_empty() {
+        bundle.write_outcomes(&records.outcomes)?;
     }
-    let sources = trials.iter().map(|trial| trial.trial_id.clone()).collect();
+    let trials = planned.trials.iter();
+    let sources = trials.map(|trial| trial.trial_id.clone()).collect();
     bundle.store(&mut bundle.load()?, |update| {
         update.imported_with(ImportedWith {
             halbrand: env!("CARGO_PKG_VERSION").to_owned(),
@@ -232,6 +258,19 @@ fn write(folder: &Path, planned: &Import, options: &ImportOptions) -> Result<()>
         update.report(REPORT, &planned.report, &sources)
     })?;
     Ok(())
+}
+
+pub(crate) fn records(trials: &[Trial]) -> Records {
+    Records {
+        assignments: trials.iter().map(assignment).collect(),
+        observations: trials
+            .iter()
+            .flat_map(|trial| observations(&trial.trial_id, &trial.actions))
+            .collect(),
+        context: trials.iter().map(context).collect(),
+        labels: trials.iter().map(label).collect(),
+        outcomes: trials.iter().filter_map(outcome).collect(),
+    }
 }
 
 fn assignment(trial: &Trial) -> AssignmentRecord {
@@ -251,7 +290,7 @@ fn assignment(trial: &Trial) -> AssignmentRecord {
         },
         reason: trial.failed.map(|failure| {
             let reason = match failure {
-                Failure::NoTrace => "no_trace",
+                Failure::NoTrace => NO_TRACE,
                 Failure::UnreadableTrace => "unreadable_trace",
             };
             reason.to_owned()
@@ -262,11 +301,14 @@ fn assignment(trial: &Trial) -> AssignmentRecord {
 }
 
 /// The actions of a trial as events. The number of a step stands in for its time.
-fn observations(trial: &Trial) -> impl Iterator<Item = ObservationRecord> + '_ {
+pub(crate) fn observations<'a>(
+    trial_id: &'a str,
+    actions: &'a [(u32, Action)],
+) -> impl Iterator<Item = ObservationRecord> + 'a {
     (0..)
-        .zip(&trial.actions)
+        .zip(actions)
         .map(|(seq, (step, action))| ObservationRecord {
-            trial_id: trial.trial_id.clone(),
+            trial_id: trial_id.to_owned(),
             stream_id: "main".to_owned(),
             seq,
             event_kind: action.to_string(),
@@ -290,17 +332,12 @@ fn context(trial: &Trial) -> ContextRecord {
         ("harness_version", &trial.harness_version),
         ("group", &trial.group),
     ];
-    let factors = factors.into_iter().filter_map(|(name, text)| {
-        let text = text
-            .as_deref()
-            .map(str::trim)
-            .filter(|text| !text.is_empty())?;
-        let text = one_line(text, LONGEST_FACTOR);
-        Some((name.to_owned(), Some(Factor::Text(text))))
-    });
+    let factors = factors
+        .into_iter()
+        .filter_map(|(name, text)| Some((name.to_owned(), Some(Factor::Text(factor(text)?)))));
     ContextRecord {
         trial_id: trial.trial_id.clone(),
-        task_lineage: one_line(&trial.task, LONGEST_TEXT),
+        task_lineage: lineage(&trial.task),
         application_family: "default".to_owned(),
         runner: trial.harness.clone(),
         input_mode: InputMode::Programmatic,
@@ -310,6 +347,18 @@ fn context(trial: &Trial) -> ContextRecord {
         source_granularity: SourceGranularity::EventStream,
         factors: factors.collect(),
     }
+}
+
+/// The name of a task as a study has it.
+pub(crate) fn lineage(task: &str) -> String {
+    one_line(task, LONGEST_TEXT)
+}
+
+/// What else a trace says about its run, as a study has it.
+pub(crate) fn factor(text: &Option<String>) -> Option<String> {
+    let text = text.as_deref().map(str::trim);
+    let text = text.filter(|text| !text.is_empty())?;
+    Some(one_line(text, LONGEST_FACTOR))
 }
 
 /// A text as a record can hold it. If it does not fit, it gets a digest, so that two texts that
@@ -345,9 +394,13 @@ fn outcome(trial: &Trial) -> Option<OutcomeRecord> {
         trial_id: trial.trial_id.clone(),
         score: outcome.score,
         solved: outcome.solved,
-        // A negative cost stands for one that the harness does not know.
-        cost_usd: outcome.cost_usd.filter(|cost| *cost >= 0.0),
+        cost_usd: known_cost(outcome.cost_usd),
     };
     let is_known = record.score.is_some() || record.solved.is_some() || record.cost_usd.is_some();
     is_known.then_some(record)
+}
+
+/// A negative cost stands for one that the harness does not know.
+pub(crate) fn known_cost(cost_usd: Option<f64>) -> Option<f64> {
+    cost_usd.filter(|cost| *cost >= 0.0)
 }

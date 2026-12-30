@@ -1,0 +1,220 @@
+{"harness": "mini", "agent": "support-bot", "task": "fix-01", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-01", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-01", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-01", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-01", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-01", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-02", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-02", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-02", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-02", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-02", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-03", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-03", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-03", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-03", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-03", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-03", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-04", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-04", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-04", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-04", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-04", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-05", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-05", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-05", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-05", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-05", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-05", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-06", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-06", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-06", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-06", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-06", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-07", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-07", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-07", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-07", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-07", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-07", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-08", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-08", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-08", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-08", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-08", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-09", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-09", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-09", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-09", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-09", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-09", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-10", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-10", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-10", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-10", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-10", "harness_version": "1.7", "status": "completed", "solved": false}
+{"harness": "mini", "agent": "support-bot", "task": "fix-11", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-11", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-11", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-11", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-11", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-11", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-12", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-12", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-12", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-12", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-12", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-13", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-13", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-13", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-13", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-13", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-13", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-14", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-14", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-14", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-14", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-14", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-15", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-15", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-15", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-15", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-15", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-15", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-16", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-16", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-16", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-16", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-16", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-17", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-17", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-17", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-17", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-17", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-17", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-18", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-18", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-18", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-18", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-18", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-19", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-19", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-19", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-19", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-19", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-19", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-20", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-20", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-20", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-20", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-20", "harness_version": "1.7", "status": "completed", "solved": false}
+{"harness": "mini", "agent": "support-bot", "task": "fix-21", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-21", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-21", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-21", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-21", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-21", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-22", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-22", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-22", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-22", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-22", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-23", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-23", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-23", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-23", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-23", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-23", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-24", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-24", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-24", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-24", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-24", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-25", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-25", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-25", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-25", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-25", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-25", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-26", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-26", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-26", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-26", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-26", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-27", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-27", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-27", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-27", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-27", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-27", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-28", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-28", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-28", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-28", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-28", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-29", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-29", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-29", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-29", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-29", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-29", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-30", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-30", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-30", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-30", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-30", "harness_version": "1.7", "status": "completed", "solved": false}
+{"harness": "mini", "agent": "support-bot", "task": "fix-31", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-31", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-31", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-31", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-31", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-31", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-32", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-32", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-32", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-32", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-32", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-33", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-33", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-33", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-33", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-33", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-33", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-34", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-34", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-34", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-34", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-34", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-35", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-35", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-35", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-35", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-35", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-35", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-36", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-36", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-36", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-36", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-36", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-37", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-37", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-37", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-37", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-37", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-37", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-38", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-38", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-38", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-38", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-38", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-39", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-39", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-39", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-39", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-39", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-39", "harness_version": "1.7", "status": "completed", "solved": true}
+{"harness": "mini", "agent": "support-bot", "task": "fix-40", "action": "read"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-40", "action": "edit"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-40", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-40", "action": "test"}
+{"harness": "mini", "agent": "support-bot", "task": "fix-40", "harness_version": "1.7", "status": "completed", "solved": false}

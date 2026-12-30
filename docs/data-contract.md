@@ -44,6 +44,7 @@ Every file is a table, TOML or JSON, so opening a bundle does not run code from 
 
 ### Withdrawing a trial or participant
 
+<!-- not run: the names stand for your own -->
 ```bash
 halbrand withdraw run-01.hb PARTICIPANT_OR_TRIAL_ID --reason "consent withdrawn"
 ```
@@ -134,10 +135,12 @@ bundle.write_outcomes({"trial_id": run["id"], "solved": True, "cost_usd": 0.12} 
 
 Then ask whether the harness could explain the difference between the agents:
 
+<!-- not run: tests/test_bundle_records.py runs it after the Python code above -->
 ```sh
 halbrand check my-study.hb
 ```
 
+<!-- not printed: tests/test_bundle_records.py compares it -->
 ```text
 Could the harness explain the differences between these agents?
 
@@ -154,17 +157,13 @@ NO. The gap between their scores is about the same in both harnesses.
   agent-a vs agent-b  editor       60  1.000 vs 1.000  +0.000            +0.000
                       terminal         1.000 vs 1.000  +0.000  [-0.050, +0.050]
 
-Within and across: given one run of each agent on the same task, how often a classifier says
-correctly which is whose. It learned from other tasks, in the same harness (within) or in the
-other one (across). 50% is a coin toss, and less means that the difference points the other way.
-Each number is the mean of both harnesses, and `--json` has both. Only the type, order and
-number of actions count.
-Each task counts as unrelated to the others. If some are related, such as tasks from one
-repository, the answers are too sure. So name their groups, with `{group}` in the layout of an
-import or with `group_by` in study.toml.
-How much the harness itself changes: two runs of the same agent on the same task, one in each
-harness, are told apart 100% of the time.
-
+- Within and across: how often a classifier says correctly which of two runs of a task is whose,
+  if it learned from other tasks in the same harness (within) or in the other (across). 50% is a
+  coin toss, and less points the other way. It sees only the type, order and number of actions.
+  Each number is the mean of both harnesses, and `--json` has both.
+- If some tasks are related, such as tasks from one repository, the answers are too sure. Name
+  their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.
+- The harness alone: runs of one agent in two harnesses are told apart 100% of the time.
 ```
 
 - Each `write_` method replaces its whole table and returns the number of rows. It takes any iterable of dicts, so you can pass a generator and need not hold all events in memory as dicts.
@@ -342,6 +341,7 @@ Many public agent traces record the order of actions but not when they happened.
 
 `halbrand import` makes a study from a folder of agent traces. It finds out the format of each file by itself:
 
+<!-- run -->
 ```sh
 halbrand import traces/ --out study.hb
 ```
@@ -416,6 +416,7 @@ A run counts as failed if its trace says that the machine, the model's service o
 
 [Harbor](https://github.com/harbor-framework/harbor) runs many harnesses and writes one log format for all of them. Point the command at its jobs folder:
 
+<!-- not run: it needs a jobs folder of Harbor, as tests/test_harbor_import.py makes one -->
 ```sh
 halbrand import jobs/ --layout harbor --out study.hb
 ```
@@ -434,12 +435,14 @@ To compare harnesses, Halbrand sorts every tool call into one of six actions: `r
 
 `--list-tools` prints all tools that were found, ready to be used as a file:
 
+<!-- run -->
 ```sh
 halbrand import traces/ --list-tools > tools.toml
 ```
 
 Replace each `"?"` in it by what the tool does, and import with that file:
 
+<!-- run -->
 ```sh
 halbrand import traces/ --tools tools.toml --out study.hb
 ```
@@ -500,6 +503,7 @@ If your harness is not in the table, write one JSON object per line into a file 
 
 Its third line names a tool without saying what the tool does, so it needs the `tools.toml` from above:
 
+<!-- run -->
 ```sh
 halbrand import runs.jsonl --tools tools.toml --out study.hb
 ```

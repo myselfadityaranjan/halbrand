@@ -1,0 +1,72 @@
+$ halbrand chek small.jsonl
+! error: unrecognized subcommand 'chek'; a similar subcommand exists: 'check'; see halbrand --help
+[exit 2]
+
+$ halbrand check
+! error: the following required arguments were not provided: <TRACES|STUDY>; see halbrand check --help
+[exit 2]
+
+$ halbrand check small.jsonl --agent alpha
+! error: unexpected argument '--agent' found; a similar argument exists: '--agents'; see halbrand check --help
+[exit 2]
+
+$ halbrand check small.jsonl other.jsonl
+! error: unexpected argument 'other.jsonl' found; see halbrand check --help
+[exit 2]
+
+$ halbrand audit small.hb --target -1
+! error: invalid value '-1' for '--target <N>': give a whole number from 0 to 1000000000; see halbrand audit --help
+[exit 2]
+
+$ halbrand audit small.hb --target 1.5
+! error: invalid value '1.5' for '--target <N>': give a whole number from 0 to 1000000000; see halbrand audit --help
+[exit 2]
+
+$ halbrand audit small.hb --target 99999999999999999999999
+! error: invalid value '99999999999999999999999' for '--target <N>': give a whole number from 0 to 1000000000; see halbrand audit --help
+[exit 2]
+
+$ halbrand audit small.hb --budget 99999999999999999999999
+! error: invalid value '99999999999999999999999' for '--budget <N>': give a whole number from 0 to 1000000000; see halbrand audit --help
+[exit 2]
+
+$ halbrand audit small.hb --max-known-errors 18446744073709551615
+! error: invalid value '18446744073709551615' for '--max-known-errors <N>': give a whole number from 0 to 1000000000; see halbrand audit --help
+[exit 2]
+
+$ halbrand audit small.hb --target
+! error: a value is required for '--target <N>' but none was supplied; see halbrand audit --help
+[exit 2]
+
+$ halbrand fit small.hb --model logisitc
+! error: invalid value 'logisitc' for '--model <MODEL>' [possible values: majority, single_feature, cell_purity, logistic, white_tree]; a similar value exists: 'logistic'; see halbrand fit --help
+[exit 2]
+
+$ halbrand demo --seed 99999999999999999999
+! error: invalid value '99999999999999999999' for '--seed <N>': give a whole number from 0 to 9223372036854775807; see halbrand demo --help
+[exit 2]
+
+$ halbrand report small.hb --format pdf
+! error: invalid value 'pdf' for '--format <FORMAT>' [possible values: text, md, json]; see halbrand report --help
+[exit 2]
+
+$ halbrand report small.hb --format md --json
+! error: the argument '--format <FORMAT>' cannot be used with '--json'; see halbrand report --help
+[exit 2]
+
+$ halbrand withdraw small.hb fix-01
+! error: the following required arguments were not provided: --reason <REASON>; see halbrand withdraw --help
+[exit 2]
+
+$ halbrand diff old.jsonl new.jsonl --markdown --json
+! error: the argument '--markdown' cannot be used with '--json'; see halbrand diff --help
+[exit 2]
+
+$ halbrand plan small.hb --out x.hb
+! error: --out is for a new study; use it with halbrand new
+[exit 2]
+
+$ halbrand help
+! error: unrecognized subcommand 'help'; see halbrand --help
+[exit 2]
+

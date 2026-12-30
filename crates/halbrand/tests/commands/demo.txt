@@ -1,0 +1,167 @@
+$ halbrand demo
+Could the harness explain the differences between these agents?
+
+YES. What sets these agents apart in one harness does not fully carry over to the other.
+  Agents            Harness           Tasks          5 steps  10 steps  20 steps  40 steps
+  twin-a vs twin-b  editor, terminal     40  within      88%       89%       89%       90%
+                                             across      15%       16%       13%       14%
+  -> Compare them within one harness at a time, and say which.
+
+CAN'T TELL. The harness may matter, but these tasks do not settle it.
+  Agents             Harness           Tasks          5 steps  10 steps  20 steps  40 steps
+  careful vs twin-b  editor, terminal     40  within      72%       97%       99%       99%
+                                              across      42%       89%       94%       94%
+  ... and 3 more, listed with --json
+  -> Collect more tasks. About 660 should settle it, of which a part is again kept for later
+     tests.
+
+NO for 1 comparison (careful vs quick in editor and terminal). What sets these agents apart
+holds in both harnesses.
+
+And the differences between their scores?
+
+CAN'T TELL. The gap between their scores may change, but these tasks do not settle it.
+  Agents             Harness   Tasks          Scores     Gap      Change (95%)
+  careful vs twin-b  editor       40  0.750 vs 0.600  +0.150            +0.200
+                     terminal         0.650 vs 0.700  -0.050  [-0.141, +0.541]
+  ... and 5 more, listed with --json
+
+- Within and across: how often a classifier says correctly which of two runs of a task is whose,
+  if it learned from other tasks in the same harness (within) or in the other (across). 50% is a
+  coin toss, and less points the other way. It sees only the type, order and number of actions.
+  Each number is the mean of both harnesses, and `--json` has both.
+- If some tasks are related, such as tasks from one repository, the answers are too sure. Name
+  their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.
+- The harness alone: runs of one agent in two harnesses are told apart 40% to 92% of the time.
+- No version is recorded for editor and terminal.
+- 20 more tasks are kept for later tests and were not looked at.
+
+These agents are made up. The text above is what halbrand check demo.hb prints.
+Next, with traces of your own: halbrand check traces
+
+$ halbrand report demo.hb
+What is known about demo.hb
+
+  plan   Did every agent run every task? YES, in 40 fit and selection tasks and 2 harnesses.
+  check  Could the harness explain the differences? YES for 1, CAN'T TELL for 4 and NO for 1 of
+         6 comparisons. Scores: CAN'T TELL for 6 of 6 comparisons.
+  audit  Could any model name the agents? Not run yet.
+  fit    Which model? Not run yet.
+  test   How good is it? Not run yet.
+
+Run a step again to see more of it. All warnings: --format md. All numbers: --format json.
+
+$ halbrand demo --traces traces
+Wrote the traces of 480 runs by made-up agents into traces
+
+Next: halbrand check traces
+
+$ halbrand check traces
+Could the harness explain the differences between these agents?
+
+YES. What sets these agents apart in one harness does not fully carry over to the other.
+  Agents            Harness           Tasks          5 steps  10 steps  20 steps  40 steps
+  twin-a vs twin-b  editor, terminal     60  within      87%       87%       87%       87%
+                                             across      14%       15%       14%       14%
+  -> Compare them within one harness at a time, and say which.
+
+CAN'T TELL. The harness may matter, but these tasks do not settle it.
+  Agents             Harness           Tasks          5 steps  10 steps  20 steps  40 steps
+  careful vs twin-b  editor, terminal     60  within      72%       98%       99%       99%
+                                              across      53%       90%       94%       94%
+  careful vs twin-a  editor, terminal     60  within      75%       98%       98%       98%
+                                              across      63%       97%       98%       97%
+  -> Collect more tasks. About 690 should settle it.
+
+NO for 3 comparisons (quick vs twin-a in editor and terminal, quick vs twin-b in editor and
+terminal, careful vs quick in editor and terminal). What sets these agents apart holds in both
+harnesses.
+
+And the differences between their scores?
+
+CAN'T TELL. The gap between their scores may change, but these tasks do not settle it.
+  Agents           Harness   Tasks          Scores     Gap      Change (95%)
+  quick vs twin-a  editor       60  0.450 vs 0.533  -0.083            +0.167
+                   terminal         0.333 vs 0.583  -0.250  [-0.052, +0.385]
+  ... and 5 more, listed with --json
+
+- Within and across: how often a classifier says correctly which of two runs of a task is whose,
+  if it learned from other tasks in the same harness (within) or in the other (across). 50% is a
+  coin toss, and less points the other way. It sees only the type, order and number of actions.
+  Each number is the mean of both harnesses, and `--json` has both.
+- If some tasks are related, such as tasks from one repository, the answers are too sure. Name
+  their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.
+- The harness alone: runs of one agent in two harnesses are told apart 42% to 89% of the time.
+- No version is recorded for editor and terminal.
+
+Nothing was written. To keep these runs as a study, use halbrand import.
+[exit 3]
+
+$ halbrand demo --preset companion --out companion.hb
+What is known about companion.hb
+
+  plan   Did every agent run every task? YES, in 40 fit and selection tasks and 2 harnesses.
+  check  Could the harness explain the differences? Not run yet.
+  audit  Could any model name the agents? No view with evidence passes: no model that reads them
+         could do what was asked.
+  fit    Which model? logistic was asked for first. It was not chosen on evidence, because there
+         are no usable selection trials of known agents.
+  test   How good is it? logistic named 0 of 80 trials right and 0 wrong, and was silent on 80.
+         It named 0 of 40 outsider trials.
+
+Run a step again to see more of it. All warnings: --format md. All numbers: --format json.
+
+These agents are made up. The text above is what halbrand report companion.hb prints.
+Next, the same as a page: halbrand report companion.hb --format md
+
+$ halbrand demo --preset nine_agents --seed 7 --out nine.hb
+What is known about nine.hb
+
+  plan   Did every agent run every task? YES, in 20 fit and selection tasks and 3 harnesses.
+  check  Could the harness explain the differences? Not run yet.
+  audit  Could any model name the agents? No view with evidence passes: no model that reads them
+         could do what was asked.
+  fit    Which model? logistic was chosen on the selection trials, before the test.
+  test   How good is it? logistic named 124 of 162 trials right and 4 wrong, and was silent on
+         34. It named 0 of 18 outsider trials.
+
+Run a step again to see more of it. All warnings: --format md. All numbers: --format json.
+
+These agents are made up. The text above is what halbrand report nine.hb prints.
+Next, the same as a page: halbrand report nine.hb --format md
+
+$ halbrand report nine.hb --format md
+# Halbrand Study Report (`nine.hb`)
+- Scope: `research_only` | Seed: `7`
+- Input Snapshot SHA-256: `{sha256}...`
+- Coverage Status: `crossed` (missing slots: `0`)
+- Recording setup alone: names the right agent in 11% of trials (chance 11%)
+- Feasibility audit: No view with evidence passes: no model that reads them could do what was asked.
+- Test set opened: 1 time(s)
+- Claim tested: `model_family`
+- Model `logistic`: this model was chosen on the selection trials, before the test
+    - 124 right, 4 wrong, 34 silent, of 162 trials
+    - It may name agents. In calibration it named 80 right and 6 wrong of 108 trials, and 0 of 12 outsider trials by 1 agent.
+    - Named right: 76.5% of all trials (95% interval: 69.3% to 82.8%, from 6 independent groups)
+    - Wrong when it gave a name: 3.1% (95% interval: 0.1% to 15.6%, from 6 independent groups)
+    - Weakest agent: agent-01, named right in 1 of 18 trials
+    - Outsiders named: 0% of trials by 1 outsider agent (no interval: that takes at least two independent agents)
+- Model `white_tree`: for comparison only
+    - 88 right, 3 wrong, 71 silent, of 162 trials
+
+$ halbrand demo
+! error: demo.hb already holds a study; choose another path
+[exit 2]
+
+$ halbrand demo --preset companion --seed 3 --out other.hb
+! error: nothing in 'companion' is random, so a seed would change nothing; leave the seed out
+[exit 2]
+
+$ halbrand demo --preset twelve
+! error: invalid value 'twelve' for '--preset <PRESET>' [possible values: harness, companion, nine-agents]; see halbrand demo --help
+[exit 2]
+
+$ halbrand demo --traces traces
+! error: traces already exists and is not an empty folder
+[exit 2]
+

@@ -3,12 +3,13 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use halbrand_anor::text::{count, percent};
 use serde::ser::{SerializeStruct, Serializer};
 use serde::Serialize;
 
 use super::behaviour::{Behaviour, Change, Verdict as Acts};
 use super::fair::{in_versions, Unfair};
-use super::page::{count, listed, name, Page, Part};
+use super::page::{listed, name, Page, Part};
 use super::results::{ChangedTask, Outcome, Range, Results, Unknown, Verdict};
 use super::{HarnessRuns, Version};
 use crate::check::MIN_TASKS;
@@ -440,13 +441,13 @@ impl Comparison {
                 value, low, high, ..
             } = seen.rate;
             format!(
-                "After {} {}, a classifier tells which version a run is from {:.0}% of the time \
-                 ({:.0}% to {:.0}%). A guess is right 50% of the time.",
+                "After {} {}, a classifier tells which version a run is from {} of the time ({} to \
+                 {}). A guess is right 50% of the time.",
                 seen.cutoff,
                 self.unit,
-                100.0 * value,
-                100.0 * low.max(0.0),
-                100.0 * high.min(1.0)
+                percent(value),
+                percent(low.max(0.0)),
+                percent(high.min(1.0))
             )
         });
         let strength = strength.unwrap_or_else(|| match found.groups < MIN_TASKS {
