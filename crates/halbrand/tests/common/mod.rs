@@ -151,9 +151,15 @@ pub fn label(run: &Run) -> LabelRecord {
     }
 }
 
-/// A study with these runs. It has outcomes if any run has one.
+/// A study with these runs.
 pub fn study(folder: &Path, toml: &str, runs: &[Run]) -> Study {
     let study = Study::create(folder, toml, NewStudy::default()).unwrap();
+    fill(&study, runs);
+    study
+}
+
+/// Makes these the runs of a study. It has outcomes if any run has one.
+pub fn fill(study: &Study, runs: &[Run]) {
     let bundle = study.bundle();
     let assignments: Vec<_> = runs.iter().map(assignment).collect();
     bundle.write_assignments(&assignments).unwrap();
@@ -177,7 +183,6 @@ pub fn study(folder: &Path, toml: &str, runs: &[Run]) -> Study {
     if !outcomes.is_empty() {
         bundle.write_outcomes(&outcomes).unwrap();
     }
-    study
 }
 
 /// Every file of a study with its content, except for the lock.

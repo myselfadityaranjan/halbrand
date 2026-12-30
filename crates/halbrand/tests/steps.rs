@@ -8,7 +8,9 @@ use std::fs;
 use std::thread;
 use std::time::Duration;
 
-use common::{assignment, context, easy, events, files, label, replace, run, study, Run, STUDY};
+use common::{
+    assignment, context, easy, events, files, fill, label, replace, run, study, Run, STUDY,
+};
 use halbrand::records::{OutcomeRecord, SplitRole, TerminalStatus, Trust};
 use halbrand::{
     compare, AuditOptions, CheckScope, Error, EstimatorName, FitOptions, NewStudy, Study,
@@ -169,21 +171,63 @@ fn tasks_that_are_added_after_a_plan_count_too() {
     let tasks = |study: &Study| study.check().unwrap().found.comparisons[0].tasks;
     assert_eq!(tasks(&study), 20);
 
-    let runs = easy(90);
-    let bundle = study.bundle();
-    let assignments: Vec<_> = runs.iter().map(assignment).collect();
-    bundle.write_assignments(&assignments).unwrap();
-    let observations: Vec<_> = runs.iter().flat_map(events).collect();
-    bundle.write_observations(&observations).unwrap();
-    let contexts: Vec<_> = runs.iter().map(context).collect();
-    bundle.write_context(&contexts).unwrap();
-    let labels: Vec<_> = runs.iter().map(label).collect();
-    bundle.write_labels(&labels, Trust::default()).unwrap();
+    fill(&study, &easy(90));
     let error = study.check().unwrap_err().to_string();
     assert!(error.contains("600 trials"), "{error}");
     assert!(error.contains("plan"), "{error}");
     assert_eq!(study.plan().unwrap().coverage.blocks, 60);
     assert_eq!(tasks(&study), 60);
+}
+
+#[test]
+fn no_task_can_be_added_after_the_test() {
+    let (_folder, study) = easy_study();
+    study.fit(&TREE).unwrap();
+    fill(&study, &easy(31));
+    assert_eq!(study.plan().unwrap().coverage.blocks, 21);
+    study.fit(&TREE).unwrap();
+    study.test(&TestOptions::default()).unwrap();
+    fill(&study, &easy(32));
+    let error = study.plan().unwrap_err().to_string();
+    assert!(
+        error.contains("added after the test set was opened"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_run_without_events_is_pointed_out() {
+    let mut runs = easy(30);
+    let folder = tempdir().unwrap();
+    // One run of every task, so that some of them are in the part that an audit sees.
+    let silent = runs
+        .iter_mut()
+        .filter(|r| (r.agent, r.harness) == ("A", "X"));
+    silent.for_each(|run| run.actions.clear());
+    let study = study(&folder.path().join("s.hb"), STUDY, &runs);
+    let warns = |warnings: &[String], runs: usize| {
+        let start = format!("{runs} completed trials");
+        let about = |text: &&String| text.starts_with(&start) && text.contains("no events");
+        warnings.iter().filter(about).count() == 1
+    };
+    let plan = study.plan().unwrap();
+    assert!(warns(&plan.warnings, 30), "{:?}", plan.warnings);
+    let audit = study.audit(&AuditOptions::default()).unwrap();
+    // It does not look at the ten tasks that are kept for calibration and the test.
+    assert!(warns(&audit.warnings, 20), "{:?}", audit.warnings);
+}
+
+#[test]
+fn a_check_does_not_count_a_withdrawn_run() {
+    let mut runs = easy(30);
+    let folder = tempdir().unwrap();
+    let whole = study(&folder.path().join("whole.hb"), STUDY, &runs);
+    let gone = runs.remove(0);
+    let without = study(&folder.path().join("without.hb"), STUDY, &runs);
+    let expected = without.check().unwrap();
+    assert_ne!(whole.check().unwrap(), expected);
+    whole.withdraw(&gone.id(), "asked").unwrap();
+    assert_eq!(whole.check().unwrap(), expected);
 }
 
 #[test]
