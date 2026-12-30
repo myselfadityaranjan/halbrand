@@ -1004,6 +1004,11 @@ mod tests {
         assert!(!is_clear(at(clear, (0.2, 0.08), true), 1000));
         // The advice on more tasks needs the best error there is.
         assert!(!is_clear(at(clear, (0.0, 0.9), false), 1));
+        // The answer is a clear yes, but whether the second step holds is not clear.
+        let lost = || at(clear, (0.6, 0.05), true);
+        let both = |second| judged(vec![lost(), second], |_| ()).is_clear(1);
+        assert!(both(at(clear, (0.05, 0.03), false)));
+        assert!(!both(at(clear, (0.05, 0.04), false)));
     }
 
     #[test]
@@ -1206,6 +1211,12 @@ The version of Y is not recorded.
         );
         // In Y, both agents open every run in the same way.
         let same_in_y = at([(0.9, 0.05), (0.5, 0.05)], (0.2, 0.05), true);
+        // They may well be alike in X here, but nobody knows.
+        let unknown_in_x = at([(0.55, 0.2), (0.9, 0.05)], (0.2, 0.05), true);
+        assert_eq!(
+            steps(vec![unknown_in_x, holds()]),
+            format!("A vs B: lost at 5 steps; holds at 10 steps. {advice}")
+        );
         assert_eq!(
             steps(vec![same_in_y, lost(), holds()]),
             format!(
@@ -1315,6 +1326,9 @@ The version of Y is not recorded.
         assert!(advice(0.08, 100, 25)
             .1
             .starts_with("-> Collect more tasks. About 160"));
+        // Enough tasks for this are no reason to talk about a plan that nobody made.
+        let few = "-> Collect more tasks.";
+        assert_eq!(advice(0.05, 100, 0), (None, few.to_owned()));
         // Too few tasks were looked at, but 9 of 10 seen and 2 of 20 kept make 10.
         assert_eq!(advice(0.0, 9, 12), (None, enough.to_owned()));
         let more = "-> Run both agents on more of the same tasks in both harnesses.";
