@@ -518,7 +518,7 @@ fn a_study_knows_which_version_worked_out_each_result() {
     let (_folder, study) = easy_study();
     study.audit(&AuditOptions::default()).unwrap();
     study.fit(&TREE).unwrap();
-    let mut manifest = study.bundle().manifest().unwrap();
+    let manifest = study.bundle().manifest().unwrap();
     let files: Vec<&str> = manifest.written_by.keys().map(String::as_str).collect();
     let expected = [
         "model/white_tree.json",
@@ -532,11 +532,13 @@ fn a_study_knows_which_version_worked_out_each_result() {
     let page = |study: &Study| study.report().unwrap().to_string();
     assert!(!page(&study).contains("is from Halbrand"));
 
-    let old = "0.2.9".to_owned();
-    manifest
-        .written_by
-        .insert("report/audit.json".to_owned(), old);
-    study.bundle().write_manifest(manifest).unwrap();
+    let make_old = |file: &str| {
+        let mut manifest = study.bundle().manifest().unwrap();
+        let old = "0.2.9".to_owned();
+        manifest.written_by.insert(file.to_owned(), old);
+        study.bundle().write_manifest(manifest).unwrap();
+    };
+    make_old("report/audit.json");
     let line = format!(
         "\n- The result of audit is from Halbrand 0.2.9; run it again for that of {current}\n"
     );
@@ -544,16 +546,34 @@ fn a_study_knows_which_version_worked_out_each_result() {
     study.audit(&AuditOptions::default()).unwrap();
     assert!(!page(&study).contains("is from Halbrand"));
 
-    // Files that are deleted leave no version behind.
+    // A result that is not shown needs no version. Files that are deleted leave none behind.
+    make_old("report/fit.json");
     let splits = study.bundle().tables().unwrap().splits;
     let used = splits.iter().find(|row| row.role == SplitRole::Fit);
     study
         .bundle()
         .revoke(&used.unwrap().trial_id, "asked")
         .unwrap();
+    assert!(!page(&study).contains("is from Halbrand"));
     study.bundle().delete_withdrawn().unwrap();
     let manifest = study.bundle().manifest().unwrap();
     assert!(manifest.written_by.is_empty());
+}
+
+#[test]
+fn a_page_gives_a_warning_of_several_steps_once() {
+    let mut runs = easy(30);
+    runs.retain(|run| run.outsider || (run.agent == "A") == (run.harness == "X"));
+    let folder = tempdir().unwrap();
+    let study = study(&folder.path().join("s.hb"), STUDY, &runs);
+    let plan = study.plan().unwrap().warnings;
+    let audit = study.audit(&AuditOptions::default()).unwrap().warnings;
+    let shared: Vec<&String> = plan.iter().filter(|text| audit.contains(text)).collect();
+    assert!(!shared.is_empty(), "{plan:?} {audit:?}");
+    let page = study.report().unwrap().to_string();
+    for warning in shared {
+        assert_eq!(page.matches(warning.as_str()).count(), 1, "{page}");
+    }
 }
 
 #[test]

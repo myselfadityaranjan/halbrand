@@ -407,6 +407,41 @@ def halbrand(*arguments: str, folder: Path) -> subprocess.Popen[str]:
     return subprocess.Popen(command, cwd=folder, stdout=pipe, stderr=pipe, text=True)
 
 
+def test_every_argument_reaches_the_core(tmp_path: Path) -> None:
+    call = {"function": {"name": "ask_the_boss", "arguments": '{"question": "why?"}'}}
+    for agent in ("alpha", "beta", "gamma"):
+        reply = {"role": "assistant", "content": agent, "tool_calls": [call]}
+        write(tmp_path / f"traces/{agent}/editor/1.json", json.dumps([reply]))
+    rules = tmp_path / "tools.toml"
+    rules.write_text('["*"]\nask_the_boss = "read"\n')
+    imported = hb.Study.from_traces(
+        tmp_path / "traces",
+        tmp_path / "imported.hb",
+        layout="{agent}/{harness}/{task}.json",
+        outsiders=["gamma"],
+        cutoffs=[3, 7],
+        tools=rules,
+    )
+    config = imported.bundle.read_study_config()
+    assert (config["candidates"], config["cutoffs_steps"]) == (["alpha", "beta"], [3, 7])
+    assert {row["runner"] for row in imported.bundle.read_context()} == {"editor"}
+    assert {row["event_kind"] for row in imported.bundle.read_observations()} == {"read"}
+
+    made = hb.Study.from_toml(
+        imported.bundle.study_toml_path,
+        tmp_path / "made.hb",
+        study_revision="second",
+        owner="someone",
+    )
+    manifest = made.bundle.read_manifest()
+    assert (manifest["study_revision"], manifest["owner"]) == ("second", "someone")
+
+    study = hb.Study.synthetic(tmp_path / "demo.hb")
+    fit = study.train(estimator="logistic", challenger="majority")
+    assert set(fit["models"]) == {"logistic", "majority"}
+    assert set(study.evaluate(model_name="majority")["models"]) == {"majority"}
+
+
 def test_the_package_runs_as_a_program(traces: Path) -> None:
     run = halbrand("import", str(traces), "--out", "study.hb", folder=traces.parent)
     said, problem = run.communicate()

@@ -105,12 +105,19 @@ fn an_import_keeps_every_run_and_what_it_found() {
 #[test]
 fn an_import_stores_how_the_runs_ended() {
     let folder = traces(2);
-    let path = folder.path().join("traces/one/alpha/t0.json");
-    let info = json!({
-        "exit_status": "LimitsExceeded",
-        "model_stats": { "instance_cost": 0.25 },
-    });
-    fs::write(&path, trace("x", &["ls"], info).to_string()).unwrap();
+    // Some harnesses write -1 for a cost that they do not know.
+    for (task, cost) in [("t0", 0.25), ("t1", -1.0)] {
+        let info = json!({
+            "exit_status": "LimitsExceeded",
+            "model_stats": { "instance_cost": cost },
+        });
+        let text = trace(task, &["ls"], info).to_string();
+        write(
+            folder.path(),
+            &format!("traces/one/alpha/{task}.json"),
+            &text,
+        );
+    }
     let study = import(&folder, &ImportOptions::default()).unwrap();
     let expected = OutcomeRecord {
         trial_id: "t0/one/alpha".to_owned(),
