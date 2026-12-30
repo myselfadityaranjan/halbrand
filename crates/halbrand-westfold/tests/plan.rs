@@ -1497,3 +1497,44 @@ fn a_study_can_lack_links_without_lacking_runs() {
                   parts.\n\n";
     assert!(screen.contains(answer), "{screen}");
 }
+
+/// Names come from the study, so they could try to change what the terminal shows.
+#[test]
+fn a_name_cannot_hide_or_move_text() {
+    let shown = |name: &str| {
+        let mut tables = crossed(6);
+        for agent in ["A", "B"] {
+            add(&mut tables, "t00", agent, name);
+        }
+        report(&tables).to_string()
+    };
+    for hidden in [
+        '\u{7}',
+        '\n',
+        '\t',
+        '\u{7f}',
+        '\u{9b}',
+        '\u{ad}',
+        '\u{61c}',
+        '\u{180e}',
+        '\u{200b}',
+        '\u{200f}',
+        '\u{2028}',
+        '\u{202a}',
+        '\u{202e}',
+        '\u{2060}',
+        '\u{2066}',
+        '\u{2069}',
+        '\u{feff}',
+        '\u{fff9}',
+        '\u{e0041}',
+    ] {
+        let screen = shown(&format!("a{hidden}b"));
+        let escaped = format!("  A      a{}b", hidden.escape_default());
+        assert!(screen.contains(&escaped), "{hidden:?}: {screen}");
+        assert!(!screen.contains(&format!("a{hidden}b")), "{hidden:?}");
+    }
+    for visible in ["é", "模型", "a b", "😀", "x\u{301}"] {
+        assert!(shown(visible).contains(&format!("  A      {visible}  ")));
+    }
+}
