@@ -226,6 +226,25 @@ fn a_write_that_the_disk_refuses_changes_nothing() {
     refuse("model", &|| bundle.delete_withdrawn().err());
 }
 
+/// Whoever reads that a file is missing would make a new one.
+#[cfg(unix)]
+#[test]
+fn a_file_that_may_not_be_read_is_not_called_missing() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    let folder = bundle.root().join("model");
+    let allow = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o000);
+    let is_refused = fs::metadata(folder.join("m.json")).is_err();
+    let read = bundle.read_model("m");
+    allow(0o700);
+    // The administrator may read everything.
+    if is_refused {
+        assert!(matches!(read, Err(BundleError::Io { .. })), "{read:?}");
+    }
+}
+
 /// Another program can keep an old file where it is. The change counts, but whoever made it must
 /// know that the old file is still there.
 #[cfg(unix)]
