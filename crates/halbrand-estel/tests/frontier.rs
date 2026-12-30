@@ -349,6 +349,29 @@ fn width_never_changes_the_answer() {
 }
 
 #[test]
+fn a_table_is_enumerated_only_if_the_work_limit_allows_all_of_it() {
+    use FrontierMethod::{ExactBranchAndBound, GroupUnions, KeySubsets};
+    let method = |groups: usize, keys: usize, work: u64| {
+        let mut rows = Groups::new();
+        for key in 0..keys {
+            let group = rows.entry(format!("g{}", key % groups)).or_default();
+            group.push(row(format!("k{key}"), "A"));
+        }
+        let config = SolverConfig::default();
+        let table = table(rows, &[]);
+        compute_frontier(&table, &config, steps(work))
+            .unwrap()
+            .method
+    };
+    // There are 2^3 sets of groups. Each takes 3 + 3 steps for every 64 keys that there are.
+    assert_eq!(method(3, 70, 96), GroupUnions);
+    assert_eq!(method(3, 70, 95), ExactBranchAndBound);
+    // With as many keys as groups, it tries the keys.
+    assert_eq!(method(3, 4, 1000), GroupUnions);
+    assert_eq!(method(3, 3, 1000), KeySubsets);
+}
+
+#[test]
 fn groups_may_need_many_keys() {
     // Each group needs 30 keys, and each outsider looks like the last key of a group.
     let group = |g: usize| (g * 30..(g + 1) * 30).map(|k| row(format!("k{k:03}"), "A"));
