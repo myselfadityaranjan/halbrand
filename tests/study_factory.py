@@ -42,9 +42,12 @@ def trial(
     status: str = "completed",
     labelled: bool = True,
     granularity: str = "event_stream",
+    context: dict[str, Any] | None = None,
+    trial_id: str | None = None,
     **assignment: Any,
 ) -> dict[str, Any]:
     return {
+        "trial_id": trial_id or f"{block}/{agent}/{runner}",
         "block": block,
         "agent": agent,
         "runner": runner,
@@ -53,7 +56,7 @@ def trial(
         "outsider": outsider,
         "status": status,
         "labelled": labelled,
-        "granularity": granularity,
+        "context": {"source_granularity": granularity, **(context or {})},
         "assignment": assignment,
     }
 
@@ -86,7 +89,7 @@ def make_study(
     bundle = RunBundle.init(root, study_toml(**toml))
     assignments, observations, context, labels, splits = [], [], [], [], []
     for t in trials:
-        tid = f"{t['block']}/{t['agent']}/{t['runner']}"
+        tid = t["trial_id"]
         assignments.append(
             {
                 "trial_id": tid,
@@ -102,7 +105,7 @@ def make_study(
                 "task_lineage": t["block"],
                 "runner": t["runner"],
                 "condition": "default",
-                "source_granularity": t["granularity"],
+                **t["context"],
             }
         )
         if t["labelled"]:

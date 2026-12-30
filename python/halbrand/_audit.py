@@ -90,7 +90,7 @@ class DevelopmentTable:
         """Solves one view and cutoff for each kind of model input."""
         views = {tid: item["view"] for tid, item in features.items()}
         problems = {
-            a["trial_id"]: _why_unusable(a, views[a["trial_id"]])
+            a["trial_id"]: why_unusable(a, views[a["trial_id"]])
             for a in self.known + self.outsiders
         }
         incomplete: dict[str, list[str]] = {}
@@ -238,8 +238,8 @@ def _factor(context: dict[str, dict[str, Any]], assignment: dict[str, Any], name
     return context.get(assignment["trial_id"], {}).get(name) or "default"
 
 
-def _why_unusable(assignment: dict[str, Any], view: dict[str, Any]) -> str | None:
-    """Scoring never names such a trial, so the audit must not count on it either."""
+def why_unusable(assignment: dict[str, Any], view: dict[str, Any]) -> str | None:
+    """Why a trial can be neither named nor learned from, or None if it can."""
     if assignment["terminal_status"] != "completed":
         return str(assignment["terminal_status"])
     if view["state"] != "issued" or view["exact_key"] is None:

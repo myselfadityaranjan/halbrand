@@ -223,7 +223,10 @@ BROWSER = [
     trial("b1", "B", "X", ("navigate", "type", "type")),
     trial("b2", "A", "X", ("navigate", "click", "type"), split="test"),
     trial("b2", "B", "X", ("navigate", "type", "type"), split="test"),
+    trial("b3", "A", "X", ("navigate", "click", "type"), split="calibration"),
+    trial("b3", "B", "X", ("navigate", "type", "type"), split="calibration"),
     trial("b1", "C", "X", ("click", "click"), split="outsider_dev", outsider=True),
+    trial("b3", "D", "X", ("click", "click"), split="outsider_calibration", outsider=True),
 ]
 VOCAB = '[extract]\nvocabulary = ["navigate", "click", "type"]'
 
@@ -273,7 +276,7 @@ def test_bad_extract_settings_are_rejected(tmp_path: Path, extra: str) -> None:
 
 
 def test_summary_only_source_blocks_order_views_in_study(tmp_path: Path) -> None:
-    rows = [{**r, "granularity": "summary_only"} for r in panel() + outsiders()]
+    rows = [{**r, "context": {"source_granularity": "summary_only"}} for r in panel() + outsiders()]
     study = make_study(tmp_path / "s.hb", rows, views=("order_v1", "counts_v1"))
     audit = study.audit()
     assert audit["views"]["order_v1@800"]["status"] == "unsupported"

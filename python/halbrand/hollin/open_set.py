@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -11,14 +11,23 @@ import numpy as np
 from halbrand._bridge import brier_calibration, grouped_bootstrap_ci, zero_error_upper_bound
 from halbrand.hollin.contracts import AgentEstimator, Margins, ScoringBatch, TrainingBatch
 
+# States set before scoring; a trial in one of them is never named.
+SILENT_STATES = ("insufficient", "unsupported", "degraded")
+
 
 @dataclass
 class OpenSetGate:
-    """Calibrated open-set rejection rule combining top-score threshold and OOD distance ceiling."""
+    """Decides when a model may name a known agent.
+
+    The gate starts closed and abstains on every trial. `calibrate` opens it only if some
+    threshold keeps outsider naming within the limit and does better than saying nothing.
+    """
 
     min_top_score: float = 0.55
     min_margin_gap: float = 0.10
     max_ood_z_distance: float = 4.5
+    status: str = "not_calibrated"
+    calibration: dict[str, int] = field(default_factory=dict)
     known_centroid_: np.ndarray | None = None
     known_std_: np.ndarray | None = None
 
@@ -37,46 +46,66 @@ class OpenSetGate:
         outsider_margins: Margins | None = None,
         outsider_x: np.ndarray | None = None,
         max_outsider_naming_rate: float = 0.10,
+        require_outsiders: bool = False,
     ) -> OpenSetGate:
-        """Selects operating point on calibration data only (Blueprint p. 27)."""
-        cal_dists = self._ood_distances(cal_x)
-        top_scores = np.max(cal_margins.scores, axis=1)
-        candidates_t = sorted({0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9})
-        candidates_d = (
-            sorted({float(np.quantile(cal_dists, q)) for q in (0.90, 0.95, 0.99, 1.0)} | {4.5})
-            if cal_dists.size > 0
-            else [4.5]
-        )
+        """Chooses the thresholds on calibration data only (Blueprint p. 27)."""
+        n_known = len(cal_labels)
+        n_out = len(outsider_x) if outsider_x is not None and outsider_margins is not None else 0
+        self.calibration = {"known_trials": n_known, "outsider_trials": n_out}
+        if n_known == 0:
+            self.status = "no_calibration_trials"
+            return self
+        if n_out == 0 and require_outsiders:
+            self.status = "no_calibration_outsiders"
+            return self
 
-        best_tuple: tuple[float, float, float, float] | None = None
-        for t in candidates_t:
-            for d_max in candidates_d:
-                if outsider_margins is not None and outsider_x is not None and len(outsider_x) > 0:
-                    out_top = np.max(outsider_margins.scores, axis=1)
-                    out_dist = self._ood_distances(outsider_x)
-                    out_named = np.sum((out_top >= t) & (out_dist <= d_max))
-                    out_rate = float(out_named) / float(len(outsider_x))
-                    if out_rate > max_outsider_naming_rate:
+        distances = self._ood_distances(cal_x)
+        best_class = np.argmax(cal_margins.scores, axis=1)
+        right = np.array([cal_margins.classes[int(i)] for i in best_class]) == cal_labels
+        top_scores = (0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9)
+        limits = {float(np.quantile(distances, q)) for q in (0.90, 0.95, 0.99, 1.0)} | {4.5}
+
+        best: tuple[float, ...] | None = None
+        for top_score in top_scores:
+            for max_distance in sorted(limits):
+                outsiders_named = 0
+                if outsider_margins is not None and outsider_x is not None and n_out:
+                    out_distances = self._ood_distances(outsider_x)
+                    outsiders_named = int(
+                        self._passes(outsider_margins, out_distances, top_score, max_distance).sum()
+                    )
+                    if outsiders_named > max_outsider_naming_rate * n_out:
                         continue
-                # Maximize correct issued known predictions on calibration set
-                issued_mask = (top_scores >= t) & (cal_dists <= d_max)
-                preds = [cal_margins.classes[int(i)] for i in np.argmax(cal_margins.scores, axis=1)]
-                correct = sum(
-                    1
-                    for ok, pred, true in zip(issued_mask, preds, cal_labels, strict=True)
-                    if ok and pred == true
-                )
-                wrong = sum(
-                    1
-                    for ok, pred, true in zip(issued_mask, preds, cal_labels, strict=True)
-                    if ok and pred != true
-                )
-                score_obj = (float(correct - 2 * wrong), float(correct), -t, -d_max)
-                if best_tuple is None or score_obj > best_tuple:
-                    best_tuple = score_obj
-                    self.min_top_score = t
-                    self.max_ood_z_distance = d_max
+                named = self._passes(cal_margins, distances, top_score, max_distance)
+                correct = int((named & right).sum())
+                wrong = int((named & ~right).sum())
+                # A wrong name costs twice what a right one earns; ties name fewer outsiders.
+                value = (correct - 2 * wrong, -outsiders_named, correct, -top_score, -max_distance)
+                if best is None or value > best:
+                    best = value
+                    self.min_top_score = top_score
+                    self.max_ood_z_distance = max_distance
+                    self.calibration.update(
+                        correct=correct, wrong=wrong, outsiders_named=outsiders_named
+                    )
+        if best is None:
+            self.status = "no_threshold_met_outsider_limit"
+        elif best[0] <= 0:
+            self.status = "no_threshold_beats_silence"
+        else:
+            self.status = "open"
         return self
+
+    def _passes(
+        self, margins: Margins, distances: np.ndarray, top_score: float, max_distance: float
+    ) -> np.ndarray:
+        ordered = np.sort(margins.scores, axis=1)
+        runner_up = ordered[:, -2] if ordered.shape[1] > 1 else np.zeros(len(ordered))
+        return (
+            (ordered[:, -1] >= top_score)
+            & (ordered[:, -1] - runner_up >= self.min_margin_gap)
+            & (distances <= max_distance)
+        )
 
     def _ood_distances(self, x: np.ndarray) -> np.ndarray:
         if self.known_centroid_ is None or self.known_std_ is None or x.shape[0] == 0:
@@ -95,27 +124,28 @@ class OpenSetGate:
     ) -> list[dict[str, Any]]:
         """Emits Blueprint p. 32 scoped assessment objects with explicit silence states."""
         dists = self._ood_distances(transformed_x)
+        passes = self._passes(margins, dists, self.min_top_score, self.max_ood_z_distance)
         assessments: list[dict[str, Any]] = []
 
         for i in range(len(batch.states)):
             row_state = batch.states[i]
-            row_scores = margins.scores[i]
-            order = np.argsort(row_scores)[::-1]
-            top_idx = int(order[0])
-            top_score = float(row_scores[top_idx])
-            second_score = float(row_scores[int(order[1])]) if len(order) > 1 else 0.0
-            gap = top_score - second_score
+            top_idx = int(np.argmax(margins.scores[i]))
+            top_score = float(margins.scores[i, top_idx])
             ood_dist = float(dists[i])
 
-            if row_state in ("insufficient", "unsupported", "degraded"):
+            if row_state in SILENT_STATES:
                 state = row_state
                 reason = f"upstream_{row_state}_evidence"
+                label = None
+            elif self.status != "open":
+                state = "abstain"
+                reason = f"gate_closed:{self.status}"
                 label = None
             elif ood_dist > self.max_ood_z_distance:
                 state = "abstain"
                 reason = "out_of_distribution_distance"
                 label = None
-            elif top_score < self.min_top_score or gap < self.min_margin_gap:
+            elif not passes[i]:
                 state = "abstain"
                 reason = "candidate_ambiguity"
                 label = None
@@ -137,7 +167,7 @@ class OpenSetGate:
                     "label": label,
                     "raw_score": top_score,
                     "calibrated_score": (
-                        top_score if margins.score_kind.endswith("probability") else None
+                        top_score if margins.score_kind == "calibrated_probability" else None
                     ),
                     "ood_distance": ood_dist,
                 }
@@ -263,7 +293,7 @@ def compute_agent_scorecard(
     out_states = Counter(r["state"] for r in outsiders)
     n_out_assigned = len(outsiders)
     n_out_eligible = sum(
-        1 for r in outsiders if r["state"] not in ("insufficient", "unsupported", "degraded")
+        1 for r in outsiders if r["state"] not in SILENT_STATES
     )
     n_out_named = sum(1 for r in outsiders if r["state"] == "issued")
 
@@ -287,10 +317,10 @@ def compute_agent_scorecard(
         else None
     )
 
+    # A block without a single answer says nothing about how often answers are wrong.
+    answered_blocks = len({r["block_id"] for r in issued_rows})
     zero_err_bound = (
-        zero_error_upper_bound(len(by_block), 0.05)
-        if n_wrong == 0 and len(by_block) > 0
-        else None
+        zero_error_upper_bound(answered_blocks, 0.05) if n_wrong == 0 and answered_blocks else None
     )
 
     # Proper Brier calibration on issued rows with valid probability scores
@@ -334,12 +364,13 @@ def compute_agent_scorecard(
             "abstain": out_states["abstain"],
             "insufficient": out_states["insufficient"],
             "unsupported": out_states["unsupported"],
-            "naming_rate_assigned": (n_out_named / n_out_assigned) if n_out_assigned > 0 else 0.0,
-            "naming_rate_eligible": (n_out_named / n_out_eligible) if n_out_eligible > 0 else 0.0,
+            "naming_rate_assigned": (n_out_named / n_out_assigned) if n_out_assigned > 0 else None,
+            "naming_rate_eligible": (n_out_named / n_out_eligible) if n_out_eligible > 0 else None,
         },
         "paired_sensitivity": paired_factor_switches(known_rows),
         "uncertainty": {
             "independent_blocks": len(by_block),
+            "blocks_with_answers": answered_blocks,
             "bootstrap_block_accuracy": bootstrap_accuracy,
             "zero_error_95_upper_limit": zero_err_bound,
         },
@@ -354,6 +385,8 @@ def fit_and_calibrate_estimator(
     cal_labels: list[str] | None = None,
     *,
     outsider_cal_batch: ScoringBatch | None = None,
+    require_outsiders: bool = False,
+    max_outsider_naming_rate: float = 0.10,
     seed: int = 111,
 ) -> tuple[AgentEstimator, OpenSetGate]:
     """Fits an estimator strictly on `train`, then calibrates its open-set gate on `cal_batch`."""
@@ -361,10 +394,17 @@ def fit_and_calibrate_estimator(
     preproc = estimator.preprocessor  # type: ignore[attr-defined]
     train_x = preproc.transform_training(train)
     gate = OpenSetGate().fit_ood_reference(train_x)
-    if cal_batch is not None and cal_labels is not None and len(cal_labels) > 0:
-        cal_margins = estimator.score(cal_batch)
-        cal_x = preproc.transform(cal_batch)
-        out_m = estimator.score(outsider_cal_batch) if outsider_cal_batch is not None else None
-        out_x = preproc.transform(outsider_cal_batch) if outsider_cal_batch is not None else None
-        gate.calibrate(cal_margins, cal_x, cal_labels, outsider_margins=out_m, outsider_x=out_x)
+    if cal_batch is None or not cal_labels:
+        gate.status = "no_calibration_trials"
+        return estimator, gate
+    outside = outsider_cal_batch
+    gate.calibrate(
+        estimator.score(cal_batch),
+        preproc.transform(cal_batch),
+        cal_labels,
+        outsider_margins=estimator.score(outside) if outside is not None else None,
+        outsider_x=preproc.transform(outside) if outside is not None else None,
+        max_outsider_naming_rate=max_outsider_naming_rate,
+        require_outsiders=require_outsiders,
+    )
     return estimator, gate

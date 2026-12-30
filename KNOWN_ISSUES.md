@@ -10,7 +10,7 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 
 | Issue | What happens | Basis |
 | --- | --- | --- |
-| Failed trials count as collected | `plan()` reports `crossed` even when every trial failed. | Reproduced |
+| One odd trial can block every task | The audit allows no wrong names at all, so a single known trial that looks like another agent can make every block impossible, even when a model would get most names right. `max_known_errors` does not relax this yet. | Reproduced |
 | Large studies are not solved | On random panels the solver ran out of budget at 30 blocks and discarded the points it had already solved. | Reproduced |
 
 ## Evidence and replay
@@ -20,15 +20,6 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | Input order matters | The same records can give `issued` or `degraded` depending on the order they are supplied in. | Reproduced |
 | Resent events are discarded | An identical event that arrives twice is quarantined as a conflict, so the evidence disappears at later cutoffs. | Reproduced |
 
-## Models and scoring
-
-| Issue | What happens | Basis |
-| --- | --- | --- |
-| The rejection gate fails open | When no threshold meets the outsider limit, default thresholds are used. In one test with a 10% limit, 10 of 10 outsiders were named. | Reproduced |
-| Outsiders are not split by identity | The same outsider agent can appear in development, calibration and test, so the score does not describe unfamiliar agents. | Reproduced |
-| The `companion` demo is incomplete | It has no development outsiders and no calibration trials, so the frontier solver never runs. | Reproduced |
-| Error limit without answers | A model that never names anyone still gets a 95% upper error limit (about 1% for 600 trials). | Reproduced |
-
 ## Bundles and settings
 
 | Issue | What happens | Basis |
@@ -36,7 +27,7 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | Models are stored with `pickle` | Evaluating a bundle can run code hidden inside it. **Never evaluate a bundle from someone you do not trust.** | From reading |
 | Withdrawal is incomplete | Only the first 32 training trials are linked to a model. Withdrawing any other trial, or a participant ID, does not block evaluation. | Reproduced |
 | Checksums are not verified | `manifest.json` records hashes, but nothing checks them when a bundle is opened. | From reading |
-| Some settings have no effect | `study.toml` fields such as `vary`, `group_by`, `outside_candidate_test` and `max_known_errors` are accepted and then ignored. | From reading |
+| Some settings have no effect | `study.toml` fields such as `vary`, `group_by` and `max_known_errors` are accepted and then ignored. | From reading |
 
 ## Tests, benchmarks and packaging
 
@@ -56,3 +47,11 @@ These still affect the v0.1.0 release.
 - **An unfinished solve was reported as `no_listed_view_passes`.** It is now `unresolved`. A study without development outsiders is `outsiders_not_assessed`.
 - **The action vocabulary was fixed.** Set it under `[extract]` in `study.toml`. A vocabulary that matches no recorded event is an error.
 - **`Study` ignored `summary_only` sources.** Views that need event order are now `unsupported` in the audit and refused in training.
+- **The rejection gate failed open.** A gate without enough calibration evidence, or without an acceptable threshold, now abstains on every trial and says why. The outsider limit is set under `[gate]` in `study.toml`.
+- **Outsiders were not split by the agent behind them.** Test outsiders are now agents that were not used earlier, and `plan()` warns when there are too few.
+- **Selection trials were used for calibration.** They now only choose between models.
+- **Failed trials counted as collected, and were trained on.** Coverage counts completed trials only, and training skips trials without usable evidence.
+- **Runner overlap was misjudged.** Two agents with two runners each, but none in common, passed as overlapping. Coverage now looks for shared runners.
+- **Error limits ignored silence.** The upper error limit now counts only blocks with at least one answer.
+- **The context diagnostic scored its own training rows.** It is now measured on held-out tasks and reported next to chance.
+- **The `companion` demo skipped stages.** Both demos now include calibration trials and separate outsider agents for each split.

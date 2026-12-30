@@ -23,7 +23,7 @@ run-01.hb/
 
 ## Example `study.toml` v1
 
-v0.1.0 accepts `vary`, `group_by`, `outside_candidate_test` and `max_known_errors` but does not act on them.
+`vary`, `group_by` and `max_known_errors` are accepted but have no effect yet.
 
 ```toml
 version = 1
@@ -46,7 +46,12 @@ solver_width_cap = 16
 
 [extract]
 vocabulary = ["read", "open", "point", "scroll", "wait"]
+
+[gate]
+max_outsider_naming_rate = 0.10
 ```
+
+With `outside_candidate_test = true` (the default), a model may name agents only after calibration on outsiders. `max_outsider_naming_rate` is the largest share of calibration outsiders that may be given a known name.
 
 ### Extraction settings
 

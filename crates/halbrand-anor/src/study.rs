@@ -40,6 +40,22 @@ impl Default for AuditConfig {
     }
 }
 
+/// Limits a trained model must meet on calibration data before it may name an agent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct GateConfig {
+    /// Largest share of calibration outsiders that may be given a known name.
+    pub max_outsider_naming_rate: f64,
+}
+
+impl Default for GateConfig {
+    fn default() -> Self {
+        Self {
+            max_outsider_naming_rate: 0.10,
+        }
+    }
+}
+
 /// Feature extraction settings shared by audit, training and evaluation.
 ///
 /// Unset fields use the extractor defaults (`halbrand_gil::ExtractOptions`).
@@ -174,6 +190,8 @@ pub struct StudyConfig {
     #[serde(default)]
     pub extract: ExtractConfig,
     #[serde(default)]
+    pub gate: GateConfig,
+    #[serde(default)]
     pub continuity: Option<ContinuityConfig>,
     #[serde(default)]
     pub privacy: PrivacyConfig,
@@ -237,6 +255,12 @@ impl StudyConfig {
             });
         }
         self.extract.validate()?;
+        let limit = self.gate.max_outsider_naming_rate;
+        if !(0.0..=1.0).contains(&limit) {
+            return Err(AnorError::MalformedStudy {
+                detail: format!("gate.max_outsider_naming_rate must be from 0 to 1 (got {limit})"),
+            });
+        }
         let (primary_view, primary_cutoff) = self.primary_target()?;
         if !self.views.iter().any(|v| v == primary_view) {
             return Err(AnorError::MalformedStudy {

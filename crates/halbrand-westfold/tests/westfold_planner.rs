@@ -11,12 +11,14 @@ fn detects_diagonal_runner_confounding_and_recommends_missing_corners() {
             candidate: "A".into(),
             runner: "X".into(),
             condition: "default".into(),
+            completed: true,
         },
         ObservedSlot {
             block_id: "b-00".into(),
             candidate: "B".into(),
             runner: "Y".into(),
             condition: "default".into(),
+            completed: true,
         },
     ];
     let plan = analyze_coverage(
@@ -45,18 +47,21 @@ fn blueprint_p18_missing_corner_ranks_highest_leverage_slot() {
             candidate: "A".into(),
             runner: "X".into(),
             condition: "default".into(),
+            completed: true,
         },
         ObservedSlot {
             block_id: "b-01".into(),
             candidate: "A".into(),
             runner: "Y".into(),
             condition: "default".into(),
+            completed: true,
         },
         ObservedSlot {
             block_id: "b-01".into(),
             candidate: "B".into(),
             runner: "X".into(),
             condition: "default".into(),
+            completed: true,
         },
     ];
     let plan = analyze_coverage(
@@ -67,7 +72,7 @@ fn blueprint_p18_missing_corner_ranks_highest_leverage_slot() {
         1.0,
     )
     .unwrap();
-    assert_eq!(plan.status, CoverageStatus::ConfoundedNoOverlap);
+    assert_eq!(plan.status, CoverageStatus::Collect);
     assert_eq!(plan.recommendations[0].slots[0].candidate, "B");
     assert_eq!(plan.recommendations[0].slots[0].runner, "Y");
     assert_eq!(plan.recommendations[0].newly_completed_agent_contrasts, 1);
@@ -88,6 +93,7 @@ fn generalized_nine_agent_three_runner_crossed_design() {
                     candidate: c.clone(),
                     runner: r.clone(),
                     condition: "short".into(),
+                    completed: true,
                 });
             }
         }
