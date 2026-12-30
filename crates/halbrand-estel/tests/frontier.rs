@@ -493,6 +493,22 @@ fn the_cheapest_group_first_is_not_always_best() {
     }
 }
 
+#[test]
+fn a_key_is_safe_if_one_agent_and_no_outsider_has_it() {
+    let groups = Groups::from([
+        ("1".into(), vec![row("a", "A"), row("both", "B")]),
+        ("2".into(), vec![row("a", "A"), row("b", "B")]),
+        ("3".into(), vec![row("both", "A"), row("seen", "B")]),
+    ]);
+    let found = zero_budget_intersection(&table(groups, &[("o", "seen")]));
+    assert_eq!(found.safe_keys, ["a", "b"]);
+    assert_eq!(found.conflicting_keys, ["both"]);
+    assert_eq!(
+        (found.safe_groups, found.total_groups),
+        (vec!["2".into()], 3)
+    );
+}
+
 /// The East/West example: each harness alone can be named, but never both in one block.
 #[test]
 fn east_west_costs_one_outsider_for_each_block() {
