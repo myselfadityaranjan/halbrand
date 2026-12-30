@@ -1,7 +1,8 @@
 {
   "name": "@halbrand/browser",
   "version": "0.1.0",
-  "description": "Experimental TypeScript + WebAssembly browser behavioral feature extractor for Halbrand.",
+  "private": true,
+  "description": "Experimental browser recorder and WebAssembly feature extractor for Halbrand.",
   "license": "Apache-2.0",
   "type": "module",
   "main": "./dist/index.js",
@@ -12,11 +13,16 @@
       "import": "./dist/index.js"
     }
   },
+  "files": [
+    "dist",
+    "pkg"
+  ],
   "scripts": {
     "build:wasm": "cargo build --manifest-path ../../Cargo.toml -p halbrand-wasm --target wasm32-unknown-unknown --release && wasm-bindgen ../../target/wasm32-unknown-unknown/release/halbrand_wasm.wasm --target nodejs --out-dir ./pkg-node && node -e \"require('node:fs').writeFileSync('./pkg-node/package.json', JSON.stringify({type:'commonjs'}))\" && wasm-bindgen ../../target/wasm32-unknown-unknown/release/halbrand_wasm.wasm --target web --out-dir ./pkg",
     "build:ts": "tsc -p tsconfig.json",
     "build": "npm run build:wasm && npm run build:ts",
-    "test": "node --test test/west_gate.parity.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "prepack": "npm run build"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

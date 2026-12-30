@@ -134,8 +134,9 @@ Optional fields: `bit_target_kind`, `min_timing_pairs`, `min_path_actions`, `scr
 !!! warning "Experimental and unpublished"
     This package is not on npm. Build it from the repository to try it.
 
-`crates/halbrand-wasm` compiles `halbrand-anor`, `halbrand-ithil`, and `halbrand-gil` directly to WebAssembly via `wasm-bindgen`. `@halbrand/browser` wraps these bindings in a TypeScript SDK alongside `BrowserSessionCollector`:
+`crates/halbrand-wasm` compiles `halbrand-anor`, `halbrand-ithil`, and `halbrand-gil` directly to WebAssembly via `wasm-bindgen`. `@halbrand/browser` wraps these bindings in a TypeScript SDK. `HalbrandBrowserEngine.load()` loads them, and `BrowserSessionCollector` records events:
 
-- Allowlists relative pointer deltas (`dx`, `dy`), scroll deltas, approved action tokens, and privacy boundaries.
-- Never collects typed text, key codes, clipboard contents, form values, screenshots, or full URLs.
+- Records only the action names you list, relative pointer and scroll movement, privacy boundaries, and times.
+- Never collects typed text, keys, clipboard contents, form values, screenshots, or URLs.
+- Marks times as `device_monotonic`, because a device cannot know when its events reach a server. A study refuses them until the server converts them with `toServerClock`.
 - Checked for identical output against the Python/Rust PyO3 host on the `west_gate` fixture suite across `counts_v1`, `counts_bit_v1`, `order_v1`, and `timing_v1`.

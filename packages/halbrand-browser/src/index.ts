@@ -1,10 +1,9 @@
 /**
- * @halbrand/browser — Content-free browser telemetry collector and WebAssembly
- * feature extractor compiling the identical Rust `anor` + `ithil` + `gil` core.
+ * @halbrand/browser — records what happens in a browser without its content, and extracts features
+ * with the same Rust code as the Python package, compiled to WebAssembly.
  *
- * Strictly allowlists relative pointer deltas, scroll deltas, action tokens, and
- * inter-key timings. Never captures typed text, key identities, form contents,
- * clipboard data, screenshots, or full URLs (Blueprint p. 33).
+ * Records only listed action names, relative pointer and scroll movement, and times. Never typed
+ * text, keys, form contents, clipboard data, screenshots or URLs (Blueprint p. 33).
  */
 
 export type ClockDomain =
@@ -107,6 +106,16 @@ export class HalbrandBrowserEngine {
     this.wasm = wasm;
   }
 
+  /**
+   * Loads the WebAssembly file that comes with this package. Browsers and bundlers find it on their
+   * own. Elsewhere, such as in Node.js, pass its bytes or its URL.
+   */
+  static async load(source?: BufferSource | URL | string): Promise<HalbrandBrowserEngine> {
+    const wasm = await import("../pkg/halbrand_wasm.js");
+    await wasm.default(source === undefined ? undefined : { module_or_path: source });
+    return new HalbrandBrowserEngine(wasm);
+  }
+
   version(): string {
     return this.wasm.wasm_version();
   }
@@ -154,69 +163,56 @@ export class HalbrandBrowserEngine {
   }
 }
 
+/** The action names in Halbrand's default vocabulary. */
+export const DEFAULT_ACTIONS: readonly string[] = ["read", "open", "point", "scroll", "wait"];
+
 /**
- * Content-free in-browser event recorder (Blueprint p. 33 allowlist).
- * Records only relative deltas, approved action tokens, and privacy boundaries.
+ * Records events without their content (Blueprint p. 33).
+ *
+ * Times are the device's own, for example from `performance.now()`. A device cannot know when its
+ * events reach a server, so they are marked `device_monotonic`, which a Halbrand study refuses until
+ * the server has converted them with `toServerClock`.
  */
 export class BrowserSessionCollector {
   private readonly trialId: string;
   private readonly streamId: string;
+  private readonly actions: ReadonlySet<string>;
   private seq = 0;
   private segmentId = 0;
   private readonly events: ObservationRecord[] = [];
 
-  constructor(trialId: string, streamId = "browser-main") {
+  /** `actions` lists every name that `recordAction` accepts, so that no page content slips in. */
+  constructor(
+    trialId: string,
+    options: { streamId?: string; actions?: readonly string[] } = {}
+  ) {
     this.trialId = trialId;
-    this.streamId = streamId;
+    this.streamId = options.streamId ?? "browser-main";
+    this.actions = new Set(options.actions ?? DEFAULT_ACTIONS);
   }
 
-  recordAction(
-    kind: "read" | "open" | "point" | "scroll" | "wait",
-    occurredMs: number,
-    availableMs: number = occurredMs,
-    inputMode: InputMode = "mouse_keyboard"
-  ): void {
-    this.events.push({
-      trial_id: this.trialId,
-      stream_id: this.streamId,
-      seq: this.seq++,
-      event_kind: kind,
-      occurred_ms: Math.round(occurredMs),
-      available_ms: Math.round(availableMs),
-      clock_domain: "service_availability",
-      unit: "count",
-      segment_id: this.segmentId,
-      input_mode: inputMode,
-      quality_flags: [],
-      revision: 1,
-    });
+  recordAction(name: string, occurredMs: number, inputMode: InputMode = "mouse_keyboard"): void {
+    if (!this.actions.has(name)) {
+      throw new Error("this action name is not in the list given to BrowserSessionCollector");
+    }
+    this.push(name, occurredMs, inputMode, { unit: "count" });
   }
 
   recordPointerDelta(
     dx: number,
     dy: number,
     occurredMs: number,
-    availableMs: number = occurredMs,
     inputMode: InputMode = "mouse_keyboard"
   ): void {
-    this.events.push({
-      trial_id: this.trialId,
-      stream_id: this.streamId,
-      seq: this.seq++,
-      event_kind: "pointer_move",
-      occurred_ms: Math.round(occurredMs),
-      available_ms: Math.round(availableMs),
-      clock_domain: "service_availability",
-      unit: "pixels",
-      dx,
-      dy,
-      segment_id: this.segmentId,
-      input_mode: inputMode,
-      quality_flags: [],
-      revision: 1,
-    });
+    this.push("pointer_move", occurredMs, inputMode, { unit: "pixels", dx, dy });
   }
 
+  /** `delta` is positive in one direction and negative in the other. */
+  recordScroll(delta: number, occurredMs: number, inputMode: InputMode = "mouse_keyboard"): void {
+    this.push("scroll", occurredMs, inputMode, { unit: "scroll_delta", value: delta });
+  }
+
+  /** Call this after a pause in recording, so that nothing is measured across the gap. */
   recordPrivacyBoundary(): void {
     this.segmentId += 1;
   }
@@ -224,4 +220,53 @@ export class BrowserSessionCollector {
   snapshot(): ObservationRecord[] {
     return this.events.map((e) => ({ ...e, quality_flags: [...e.quality_flags] }));
   }
+
+  private push(
+    kind: string,
+    occurredMs: number,
+    inputMode: InputMode,
+    measured: Pick<ObservationRecord, "unit" | "value" | "dx" | "dy">
+  ): void {
+    const at = Math.round(occurredMs);
+    this.events.push({
+      trial_id: this.trialId,
+      stream_id: this.streamId,
+      seq: this.seq++,
+      event_kind: kind,
+      occurred_ms: at,
+      available_ms: at,
+      clock_domain: "device_monotonic",
+      ...measured,
+      segment_id: this.segmentId,
+      input_mode: inputMode,
+      quality_flags: [],
+      revision: 1,
+    });
+  }
+}
+
+/**
+ * Converts one received batch of device events to the server's clock. Call it on the server.
+ *
+ * `receivedMs` is when the batch arrived, and `deviceOffsetMs` is what to add to a device time to
+ * get the server's. Count both from the start of the trial. An event that would then lie after its
+ * own arrival, because the offset is only an estimate, is placed at its arrival.
+ */
+export function toServerClock(
+  records: readonly ObservationRecord[],
+  clock: { deviceOffsetMs: number; receivedMs: number }
+): ObservationRecord[] {
+  const received = Math.round(clock.receivedMs);
+  return records.map((record) => {
+    if (record.clock_domain !== "device_monotonic") {
+      throw new Error(`expected device_monotonic times, but found ${record.clock_domain}`);
+    }
+    return {
+      ...record,
+      quality_flags: [...record.quality_flags],
+      occurred_ms: Math.min(Math.round(record.occurred_ms + clock.deviceOffsetMs), received),
+      available_ms: received,
+      clock_domain: "mapped_cross_clock",
+    };
+  });
 }
