@@ -75,6 +75,10 @@ pub enum Error {
     #[error("no development trial has both a label and a context record")]
     NothingToCheck,
 
+    /// No run shows what its agent did.
+    #[error("there are no runs to check: {0}")]
+    NothingUsable(String),
+
     /// The study counts actions that nobody took.
     #[error(
         "the action vocabulary ({vocabulary}) matches none of the recorded events ({seen}); list \

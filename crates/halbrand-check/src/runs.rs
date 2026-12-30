@@ -77,6 +77,9 @@ pub struct Run {
     /// How often the whole run did each kind of action, or nothing if that is not known.
     #[serde(default)]
     pub actions: BTreeMap<String, u64>,
+    /// How many actions of the run each measure saw, or nothing if that is not known.
+    #[serde(default)]
+    pub lengths: Vec<u64>,
 }
 
 fn yes() -> bool {
@@ -97,6 +100,7 @@ impl Default for Run {
             score: None,
             cost_usd: None,
             actions: BTreeMap::new(),
+            lengths: Vec::new(),
         }
     }
 }
@@ -139,6 +143,10 @@ impl Shape {
         if run.features.len() != self.widths.len() {
             let (n, wanted) = (run.features.len(), self.widths.len());
             return Some(format!("{n} vectors instead of {wanted}"));
+        }
+        if !run.lengths.is_empty() && run.lengths.len() != self.widths.len() {
+            let (n, wanted) = (run.lengths.len(), self.widths.len());
+            return Some(format!("{n} lengths instead of {wanted}"));
         }
         for (features, width) in run.features.iter().zip(&mut self.widths) {
             let Some(features) = features else { continue };
@@ -362,6 +370,33 @@ impl<'a> Shared<'a> {
 
     /// Compares every run of the first kind with every run of the second kind of the same task.
     pub fn side(&self, pair: Pair<'a, '_>, measures: &[Vec<usize>]) -> Side {
+        let (compared, rows) = self.compared(pair);
+        Side::new(tables(&compared, measures), rows)
+    }
+
+    /// The same for both harnesses. If every run says how long it was, there is one more table for
+    /// each cutoff at the end, with nothing but the number of actions.
+    pub fn sides_with_length(
+        &self,
+        pairs: &[Pair<'a, '_>; 2],
+        measures: &[Vec<usize>],
+    ) -> [Side; 2] {
+        let sides = pairs.map(|pair| self.compared(pair));
+        let known = sides.iter().all(|(compared, _)| {
+            let mut runs = compared.iter().flatten();
+            runs.all(|run| !run.lengths.is_empty())
+        });
+        sides.map(|(compared, rows)| {
+            let mut cutoffs = tables(&compared, measures);
+            if known {
+                let length = |views: &Vec<usize>| vec![lengths(&compared, views[0])];
+                cutoffs.extend(measures.iter().map(length));
+            }
+            Side::new(cutoffs, rows)
+        })
+    }
+
+    fn compared(&self, pair: Pair<'a, '_>) -> (Compared<'a>, Vec<Row>) {
         let tasks_in = self.tasks_in();
         let (mut firsts, mut seconds, mut rows) = (Vec::new(), Vec::new(), Vec::new());
         for &(task, group) in &self.tasks {
@@ -379,16 +414,7 @@ impl<'a> Shared<'a> {
                 }
             }
         }
-        let table = |&m: &usize| {
-            let of = |runs: &[&'a Run]| -> Vec<&'a [f64]> {
-                runs.iter()
-                    .filter_map(|r| r.features[m].as_deref())
-                    .collect()
-            };
-            Table::differences(&of(&firsts), &of(&seconds))
-        };
-        let cutoffs = measures.iter().map(|c| c.iter().map(table).collect());
-        Side::new(cutoffs.collect(), rows)
+        ([firsts, seconds], rows)
     }
 
     /// One value for each group: the mean over its tasks.
@@ -400,6 +426,34 @@ impl<'a> Shared<'a> {
         }
         sums.into_iter().map(|(sum, n)| sum / n).collect()
     }
+}
+
+/// Runs that are compared one by one: the first of one kind with the first of the other, and so on.
+type Compared<'a> = [Vec<&'a Run>; 2];
+
+/// For each cutoff, one table for each view.
+fn tables<'a>(compared: &Compared<'a>, measures: &[Vec<usize>]) -> Vec<Vec<Table>> {
+    let table = |&m: &usize| {
+        let [first, second] = compared.each_ref().map(|runs| -> Vec<&'a [f64]> {
+            let features = runs.iter().map(|run| run.features[m].as_deref());
+            features.flatten().collect()
+        });
+        Table::differences(&first, &second)
+    };
+    let cutoffs = measures.iter().map(|views| views.iter().map(table));
+    cutoffs.map(Iterator::collect).collect()
+}
+
+/// A table with nothing but the number of actions.
+fn lengths(compared: &Compared, measure: usize) -> Table {
+    let lengths = compared.each_ref().map(|runs| -> Vec<[f64; 1]> {
+        let lengths = runs.iter().map(|run| [run.lengths[measure] as f64]);
+        lengths.collect()
+    });
+    let [first, second] = lengths
+        .each_ref()
+        .map(|lengths| -> Vec<&[f64]> { lengths.iter().map(|length| length.as_slice()).collect() });
+    Table::differences(&first, &second)
 }
 
 #[cfg(test)]

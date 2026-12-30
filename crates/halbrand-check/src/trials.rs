@@ -26,6 +26,9 @@ pub struct Trials {
     /// Tasks that are kept for a later test and are not among the trials.
     #[serde(default)]
     pub tasks_held_back: usize,
+    /// How many tasks the groups hold, if the study names groups of related tasks.
+    #[serde(default)]
+    pub tasks_in_groups: Option<usize>,
     pub seed: u64,
 }
 
@@ -79,7 +82,7 @@ impl Trials {
             .trials
             .into_par_iter()
             .map(|trial| {
-                let features = features(&trial, &views, &self.cutoffs)?;
+                let Seen { features, lengths } = seen(&trial, &views, &self.cutoffs)?;
                 let actions = match features.iter().any(Option::is_some) {
                     true => actions(&trial)?,
                     false => BTreeMap::new(),
@@ -95,6 +98,7 @@ impl Trials {
                     score: trial.score,
                     cost_usd: trial.cost_usd,
                     actions,
+                    lengths,
                 })
             })
             .collect();
@@ -105,20 +109,33 @@ impl Trials {
             measures,
             unit: self.unit,
             tasks_held_back: self.tasks_held_back,
+            tasks_in_groups: self.tasks_in_groups,
             seed: self.seed,
         })
     }
 }
 
-/// One vector for each view and cutoff, or none where the view needs an order that the trial does
-/// not have. All are none if no view found usable actions, because runs that did nothing look
-/// alike and must not count as agents that act alike. So they are if the record contradicts itself.
-fn features(
+/// What the measures see of a trial.
+#[derive(Clone)]
+struct Seen {
+    /// One vector for each view and cutoff, or none where the view needs an order that the trial does
+    /// not have.
+    features: Vec<Option<Vec<f64>>>,
+    /// The number of actions behind each vector.
+    lengths: Vec<u64>,
+}
+
+/// There is no vector if no view found usable actions, because runs that did nothing look alike and
+/// must not count as agents that act alike. Nor is there one if the record contradicts itself.
+fn seen(
     trial: &Trial,
     views: &[(ViewKind, Extractor)],
     cutoffs: &[i64],
-) -> Result<Vec<Option<Vec<f64>>>, CheckError> {
-    let nothing = vec![None; views.len() * cutoffs.len()];
+) -> Result<Seen, CheckError> {
+    let nothing = Seen {
+        features: vec![None; views.len() * cutoffs.len()],
+        lengths: Vec::new(),
+    };
     if !trial.completed {
         return Ok(nothing);
     }
@@ -128,6 +145,7 @@ fn features(
         if replay.state == AssessmentState::Degraded {
             return Ok(nothing);
         }
+        found.lengths.push(replay.visible_events().len() as u64);
         let ordered = replay.source_granularity == SourceGranularity::EventStream;
         for (v, (kind, extractor)) in views.iter().enumerate() {
             if kind.requires_adjacency() && !ordered {
@@ -139,9 +157,11 @@ fn features(
             acted |= view.state == AssessmentState::Issued;
             let known = view.values.iter().zip(&view.validity_mask);
             let values = known.map(|(value, known)| if *known { *value } else { 0.0 });
-            found[v * cutoffs.len() + c] = Some(values.collect());
+            found.features[v * cutoffs.len() + c] = Some(values.collect());
         }
     }
+    // The measures go through all cutoffs of one view, and then through those of the next one.
+    found.lengths = found.lengths.repeat(views.len());
     Ok(if acted { found } else { nothing })
 }
 

@@ -5,7 +5,7 @@ use std::fmt;
 
 use halbrand_anor::OutcomeRecord;
 use halbrand_bundle::{json_line, BundleError, Contents};
-use halbrand_check::{check_watched, Effort, Trials, Watch};
+use halbrand_check::{check_watched, CheckError, Effort, Trials, Watch};
 use halbrand_gil::ExtractOptions;
 use halbrand_westfold::{check_tables, SplitRole};
 use serde::{Deserialize, Serialize};
@@ -85,7 +85,14 @@ impl Study {
             stop: self.stop.flag(),
             progress,
         };
-        let found = check_watched(study, Effort::default(), watch)?;
+        let incomplete = contents.incomplete.clone().among(&used_ids).warnings();
+        let found =
+            check_watched(study, Effort::default(), watch).map_err(|error| match error {
+                CheckError::NoRuns if !incomplete.is_empty() => {
+                    Error::NothingUsable(incomplete.join("; "))
+                }
+                error => error.into(),
+            })?;
         let mut report = CheckReport {
             scope: if was_split {
                 CheckScope::DevelopmentTasks
@@ -93,7 +100,7 @@ impl Study {
                 CheckScope::AllTasks
             },
             found,
-            warnings: import::warnings(&self.bundle)?,
+            warnings: [import::warnings(&self.bundle)?, incomplete].concat(),
         };
         let not_stored = self.store_if_possible(&mut contents, |update| {
             if !was_split {
@@ -110,6 +117,8 @@ impl Study {
     fn recorded(&self, contents: &Contents, recorded: &[Trial], used: &[&Trial]) -> Result<Trials> {
         let study = &contents.study;
         let seen: BTreeSet<&String> = used.iter().filter_map(|t| t.group.as_ref()).collect();
+        let tasks = used.iter().filter_map(|t| Some(&t.context?.task_lineage));
+        let tasks = tasks.collect::<BTreeSet<_>>().len();
         let split = recorded.iter().filter(|t| t.role.is_some());
         let split: BTreeSet<&String> = split.filter_map(|t| t.group.as_ref()).collect();
         let scores = scores(contents, used);
@@ -145,6 +154,7 @@ impl Study {
             extract: ExtractOptions::from(&study.extract),
             trials: trials.collect::<Result<_>>()?,
             tasks_held_back: split.difference(&seen).count(),
+            tasks_in_groups: (seen.len() < tasks).then_some(tasks),
             seed: study.seed,
         })
     }

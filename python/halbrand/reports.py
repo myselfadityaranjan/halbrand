@@ -261,10 +261,20 @@ class Estimate(TypedDict):
     high: float
 
 
+class LengthAlone(TypedDict):
+    """The same numbers for a classifier that only sees how many actions each run had done."""
+
+    within: list[Estimate]
+    across: list[Estimate]
+    drop: Estimate
+
+
 class AtCutoff(TypedDict):
     """How often two agents were told apart, looking at the start of each run.
 
-    `within` and `across` have one number for each harness of the comparison.
+    `within` and `across` have one number for each harness of the comparison. `carries_over` says
+    whether what sets the agents apart here is the same in both harnesses, or None if the tasks do
+    not settle it. `length_alone` is None if some run does not say how long it was.
     """
 
     cutoff: int
@@ -274,13 +284,16 @@ class AtCutoff(TypedDict):
     drop: Estimate
     p: float
     real: bool
+    carries_over: bool | None
+    length_alone: LengthAlone | None
 
 
 class HarnessComparison(TypedDict):
     """Whether the harness could explain the difference between two agents.
 
     `versions_apart` says for each harness how much of the comparison is between runs in different
-    versions of it, from 0 to 1.
+    versions of it, from 0 to 1. `tasks_needed` counts all tasks of a study, with the ones that a
+    plan keeps for later tests. `enough_with_held_back` says that those would settle the answer.
     """
 
     agents: list[str]
@@ -293,6 +306,7 @@ class HarnessComparison(TypedDict):
     advice: str | None
     tasks: int
     tasks_needed: int | None
+    enough_with_held_back: bool
     runs: int
     steps: list[AtCutoff]
 
@@ -321,7 +335,11 @@ class HarnessEffect(TypedDict):
 
 
 class CheckReport(TypedDict):
-    """What `Study.check` returns."""
+    """What `Study.check` returns.
+
+    If the study names groups of related tasks, each group counts as one task in `tasks` and
+    everywhere else, and `tasks_in_groups` is the number of tasks in these groups.
+    """
 
     scope: Literal["all_tasks", "development_tasks"]
     answer: Answer
@@ -332,7 +350,9 @@ class CheckReport(TypedDict):
     tests: int
     without_actions: int
     cutoff_unit: str
+    tasks: int
     tasks_held_back: int
+    tasks_in_groups: int | None
     warnings: list[str]
 
 

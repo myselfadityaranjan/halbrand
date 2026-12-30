@@ -775,6 +775,7 @@ fn two_studies_must_have_been_measured_in_the_same_way() {
         unit: "steps".into(),
         runs: Vec::new(),
         tasks_held_back: 0,
+        tasks_in_groups: None,
         seed: 3,
     };
     let same = Versions::of(study(10), study(10)).unwrap();

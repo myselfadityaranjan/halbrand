@@ -112,7 +112,7 @@ bundle.write_context(
         "trial_id": run["id"],
         "task_lineage": run["task"],
         "runner": run["harness"],
-        "harness_version": "1.4",  # A field of your own.
+        "harness_version": "1.4",
     }
     for run in runs
 )
@@ -145,7 +145,10 @@ NO. The gap between their scores is about the same in both harnesses.
 Within and across: given one run of each agent on the same task, how often a classifier says
 correctly which is whose. It learned from other tasks, in the same harness (within) or in the
 other one (across). 50% is a coin toss, and less means that the difference points the other way.
-Only the type, order and number of actions count.
+Each number is the mean of both harnesses, and `--json` has both. Only the type, order and
+number of actions count.
+Each task counts as unrelated to the others. If some are related, such as tasks from one
+repository, name their groups with `group_by` in study.toml, or the answers are too sure.
 How much the harness itself changes: two runs of the same agent on the same task, one in each
 harness, are told apart 100% of the time.
 
@@ -224,7 +227,10 @@ At most one row for each trial: the conditions it ran under. Features never use 
 | `protocol` | text | no text | The procedure that was followed. |
 | `source_granularity` | one of `event_stream`, `summary_only` | `event_stream` | `summary_only` if the order of the events is not known. Views that need the order cannot use such a trial. |
 
-A row can have fields of your own as well, such as `harness_version`. Each holds a text of at most 128 characters, a whole number of at most 64 bits, a number, true/false or nothing. `vary` and `group_by` in `study.toml` can use them. They are stored together as JSON in the column `factors_json`.
+A row can have more fields, of any name, such as `action_limit`. Each holds a text of at most 128 characters, a whole number of at most 64 bits, a number, true/false or nothing. `vary` and `group_by` in `study.toml` can use them. They are stored together as JSON in the column `factors_json`. Halbrand gives two of them a meaning:
+
+- **`harness_version`**: the version of the harness. `check` compares it, so that a difference between two [versions of a harness](harness-check.md#versions-of-a-harness) is not taken for one between agents. Fill it in if you know it.
+- **`group`**: in a study that `import` made, the group of related tasks that the task belongs to, such as its repository. It is used like a field in `group_by`, unless `study.toml` has a `group_by` or the study was already split without it. In a study of your own, list the field in `group_by`.
 
 ### `labels.parquet`
 
@@ -551,7 +557,7 @@ A field with more than 20 values among the test trials is summed up under `wide_
 
 - **`claim`** is stated on every prediction and report. `runner` is not supported yet, and `enrolled_continuity` studies cannot run through `Study`.
 - **`vary`** lists what you changed on purpose. `plan()` checks that every agent ran under every value, and warns if a factor was never recorded, never changed, or moved together with the agent.
-- **`group_by`** defines related trials, `task_lineage` by default. A trial that does not record one of the fields has the value of the other trials of its block. Trials that agree on every listed field stay in one split, and uncertainty is measured across groups. Splits that you supply are checked against it too.
+- **`group_by`** defines related trials, `task_lineage` by default, or `group` if an import wrote that field. A trial that does not record one of the fields has the value of the other trials of its block. Trials that agree on every listed field stay in one split, and uncertainty is measured across groups. Splits that you supply are checked against it too.
 - **`seed` and `group_by`** cannot change once `plan()` has made the splits. Make a new study instead. A plan that fails makes no splits.
 - **`[privacy] retention_days`** (90 by default) makes `plan()` warn once the study is older than that. Halbrand never deletes a study by itself.
 

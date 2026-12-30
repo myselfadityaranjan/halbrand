@@ -6,9 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use common::files;
+use common::{files, replace};
 use halbrand::records::LabelSource::SelfDeclared;
-use halbrand::records::{OutcomeRecord, TerminalStatus};
+use halbrand::records::{Factor, OutcomeRecord, TerminalStatus};
 use halbrand::{Error, ImportOptions, Study};
 use halbrand_bundle::BundleError;
 use halbrand_traces::ImportError;
@@ -307,4 +307,74 @@ fn the_same_traces_always_make_the_same_study() {
         found
     };
     assert_eq!(study(&traces(5)), study(&traces(5)));
+}
+
+/// Writes down a group for some runs, by the number of the task and the harness.
+fn name_groups(study: &Study, group: impl Fn(usize, &str) -> Option<usize>) {
+    let mut context = study.bundle().tables().unwrap().context;
+    for record in &mut context {
+        let task = record.task_lineage[1..].parse().unwrap();
+        if let Some(group) = group(task, &record.runner) {
+            let group = Some(Factor::Text(format!("g{group}")));
+            record.factors.insert("group".to_owned(), group);
+        }
+    }
+    study.bundle().write_context(&context).unwrap();
+}
+
+#[test]
+fn tasks_that_an_import_puts_in_groups_count_together() {
+    let folder = traces(44);
+    let study = import(&folder, &ImportOptions::default()).unwrap();
+    let counted = |study: &Study| {
+        let found = study.check().unwrap().found;
+        (found.tasks, found.tasks_held_back, found.tasks_in_groups)
+    };
+    assert_eq!(counted(&study), (44, 0, None));
+
+    // Two tasks make a group. The last four are in none, and one harness does not say it for t0.
+    name_groups(&study, |task, harness| {
+        (task < 40 && (task, harness) != (0, "two")).then_some(task / 2)
+    });
+    assert_eq!(counted(&study), (24, 0, Some(44)));
+
+    study.plan().unwrap();
+    let tables = study.bundle().tables().unwrap();
+    let roles = tables.splits.iter().map(|row| (&*row.trial_id, row.role));
+    let roles: BTreeMap<_, _> = roles.collect();
+    for task in (0..40).step_by(2) {
+        let role = |task| roles[&*format!("t{task}/one/alpha")];
+        assert_eq!(role(task), role(task + 1), "t{task}");
+    }
+    let (seen, held_back, in_groups) = counted(&study);
+    assert_eq!(seen + held_back, 24);
+    assert!(in_groups.unwrap() > seen);
+}
+
+#[test]
+fn groups_of_an_import_do_not_replace_what_the_study_says() {
+    let counted = |change: &dyn Fn(&Study, &Path)| {
+        let folder = traces(30);
+        let study = import(&folder, &ImportOptions::default()).unwrap();
+        change(&study, &folder.path().join("s.hb"));
+        let found = study.check().unwrap().found;
+        (found.tasks + found.tasks_held_back, found.tasks_in_groups)
+    };
+    let in_pairs = |study: &Study| name_groups(study, |task, _| Some(task / 2));
+    assert_eq!(counted(&|study, _| in_pairs(study)), (15, Some(30)));
+    let by_task = |study: &Study, root: &Path| {
+        in_pairs(study);
+        let toml = fs::read_to_string(root.join("study.toml")).unwrap();
+        let toml = format!("group_by = [\"task_lineage\"]\n{toml}");
+        replace(root, "study.toml", &toml);
+        study.plan().unwrap();
+    };
+    assert_eq!(counted(&by_task), (30, None));
+    // The tasks were already split one by one, so they stay so.
+    let split_before = |study: &Study, _: &Path| {
+        study.plan().unwrap();
+        in_pairs(study);
+        study.plan().unwrap();
+    };
+    assert_eq!(counted(&split_before), (30, None));
 }

@@ -7,7 +7,8 @@ use halbrand_anor::{
 };
 use halbrand_bundle::{context_as_text, BundleError, Contents};
 use halbrand_westfold::{
-    Context, ContextFields, Label, PlannedTrial, Retention, Settings, SplitRole, StudyTables,
+    Context, ContextFields, Label, MadeWith, PlannedTrial, Retention, Settings, SplitRole,
+    StudyTables,
 };
 
 use crate::error::Result;
@@ -130,11 +131,53 @@ fn context(contents: &Contents) -> Context {
         .collect()
 }
 
+/// The context field in which an import writes the group of related tasks that a task belongs to.
+const GROUP: &str = "group";
+
+/// Whether the groups that an import wrote define the related trials. `group_by` in the study comes
+/// first, and a study that was split without the groups stays as it is.
+fn uses_imported_groups(contents: &Contents, made_with: Option<&MadeWith>) -> bool {
+    let mut context = contents.tables.context.iter();
+    contents.study.group_by.is_empty()
+        && contents.manifest.imported_with.is_some()
+        && context.any(|record| record.factors.contains_key(GROUP))
+        && !made_with.is_some_and(|made_with| made_with.group_by.is_empty())
+}
+
+/// A task that the import put in no group is a group of its own.
+fn complete_groups(context: &mut Context) {
+    let value = |fields: &ContextFields, name| fields.get(name).cloned().flatten();
+    let task = |fields: &ContextFields| value(fields, "task_lineage");
+    let known = context.values();
+    let known = known.filter_map(|fields| Some((task(fields)?, value(fields, GROUP)?)));
+    let known: BTreeMap<String, String> = known.collect();
+    for fields in context.values_mut() {
+        if value(fields, GROUP).is_none() {
+            let task = task(fields);
+            let group = task.as_ref().and_then(|task| known.get(task)).cloned();
+            fields.insert(GROUP.to_owned(), group.or(task));
+        }
+    }
+}
+
 /// The tables as far as the design of the study depends on them.
 pub(crate) fn of_design(contents: &Contents) -> Result<StudyTables> {
     let (study, manifest, tables) = (&contents.study, &contents.manifest, &contents.tables);
     let made_with = manifest.splits_made_with.clone();
-    let made_with = made_with.map(serde_json::from_value).transpose();
+    let made_with: Option<MadeWith> =
+        made_with
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|error| BundleError::Unreadable {
+                file: "manifest.json".to_owned(),
+                problem: format!("splits_made_with: {error}"),
+            })?;
+    let mut context = context(contents);
+    let mut group_by = study.group_by.clone();
+    if uses_imported_groups(contents, made_with.as_ref()) {
+        complete_groups(&mut context);
+        group_by.push(GROUP.to_owned());
+    }
     let trials = tables.assignments.iter().map(|plan| PlannedTrial {
         trial_id: plan.trial_id.clone(),
         block_id: plan.block_id.clone(),
@@ -152,19 +195,16 @@ pub(crate) fn of_design(contents: &Contents) -> Result<StudyTables> {
         settings: Settings {
             candidates: study.candidates.clone(),
             vary: study.vary.clone(),
-            group_by: study.group_by.clone(),
+            group_by,
             seed: study.seed,
             outside_candidate_test: study.outside_candidate_test,
         },
         trials: trials.collect(),
         withdrawn: contents.withdrawn.clone(),
-        context: context(contents),
+        context,
         labels: labels.collect(),
         splits: tables.splits.clone(),
-        splits_made_with: made_with.map_err(|error| BundleError::Unreadable {
-            file: "manifest.json".to_owned(),
-            problem: format!("splits_made_with: {error}"),
-        })?,
+        splits_made_with: made_with,
         test_opened: !manifest.test_set_openings.is_empty(),
         checked_before_split: manifest.checked_before_split,
         incomplete: contents.incomplete.warnings(),

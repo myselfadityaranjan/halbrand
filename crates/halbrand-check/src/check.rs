@@ -8,7 +8,8 @@ use serde::Deserialize;
 use crate::estimate::{real, Estimate};
 use crate::paired::{divided, resampled, Rates, Side};
 use crate::report::{
-    AtCutoff, Comparison, HarnessEffect, Report, ScoreComparison, ScoreVerdict, Verdict,
+    AtCutoff, Comparison, HarnessEffect, LengthAlone, Report, ScoreComparison, ScoreVerdict,
+    Verdict,
 };
 use crate::runs::{CheckError, Measure, Pair, Place, Run, Runs, Shared, Tasks};
 use crate::watch::{unwatched, Watch, Work};
@@ -31,6 +32,9 @@ pub struct Study {
     /// Tasks that are kept for a later test and are not among the runs.
     #[serde(default)]
     pub tasks_held_back: usize,
+    /// How many tasks the groups hold, if the study names groups of related tasks.
+    #[serde(default)]
+    pub tasks_in_groups: Option<usize>,
     pub seed: u64,
 }
 
@@ -97,6 +101,7 @@ pub fn check_watched(study: Study, effort: Effort, watch: Watch) -> Result<Repor
         unit,
         runs,
         tasks_held_back,
+        tasks_in_groups,
         seed,
     } = study;
     let (agents, measures) = (&agents[..], &measures[..]);
@@ -134,11 +139,14 @@ pub fn check_watched(study: Study, effort: Effort, watch: Watch) -> Result<Repor
     let tests = comparisons.iter().flat_map(|c| &c.steps);
     let p: Vec<f64> = tests.map(|s| s.p).collect();
     let mut found = real(&p).into_iter();
+    let tasks = runs.iter().map(|run| &run.group).collect::<BTreeSet<_>>();
+    let tasks = tasks.len();
     for comparison in &mut comparisons {
         for step in &mut comparison.steps {
             step.real = found.next().unwrap_or(false);
         }
         comparison.judge();
+        comparison.count_tasks_needed(tasks, tasks_held_back);
     }
 
     let mut scores: Vec<ScoreComparison> = questions(agents, &scored)
@@ -167,7 +175,9 @@ pub fn check_watched(study: Study, effort: Effort, watch: Watch) -> Result<Repor
         scores,
         without_actions,
         unit,
+        tasks,
         tasks_held_back,
+        tasks_in_groups,
     })
 }
 
@@ -212,6 +222,8 @@ fn compare(runs: &Runs, agents: [&str; 2], places: &[Place], settings: Settings)
         runs: 0,
         steps: Vec::new(),
         verdict: Verdict::Unclear,
+        tasks_needed: None,
+        enough_with_held_back: false,
     };
     let at = |place: &Place| agents.map(|agent| runs.of(agent, *place));
     if let [only] = places {
@@ -228,7 +240,7 @@ fn compare(runs: &Runs, agents: [&str; 2], places: &[Place], settings: Settings)
         return result;
     }
     let used = shared.measures(&pairs, settings.measures);
-    let sides = pairs.map(|pair| shared.side(pair, &used));
+    let sides = shared.sides_with_length(&pairs, &used);
     let effort = settings.effort;
     let mut rates = settings.learn(&sides, shared.groups, effort.if_clear);
     result.steps = steps(&rates, &used, settings.measures);
@@ -243,19 +255,29 @@ fn compare(runs: &Runs, agents: [&str; 2], places: &[Place], settings: Settings)
     result
 }
 
-/// What the rates say for each number of steps seen.
+/// What the rates say for each number of steps seen. After those of all measures come the rates for
+/// the number of actions alone, if it is known.
 fn steps(rates: &Resampled<2>, used: &[Vec<usize>], measures: &[Measure]) -> Vec<AtCutoff> {
+    let within = |i| [0, 1].map(|h| rates.estimate(i, |r| r[h][h]));
+    let across = |i| [0, 1].map(|h| rates.estimate(i, |r| r[1 - h][h]));
+    let drop = |i| rates.estimate(i, |r| (r[0][0] + r[1][1] - r[1][0] - r[0][1]) / 2.0);
     let step = |(i, views): (usize, &Vec<usize>)| {
-        let drop = rates.estimate(i, |r| (r[0][0] + r[1][1] - r[1][0] - r[0][1]) / 2.0);
+        let alone = used.len() + i;
         AtCutoff {
             cutoff: measures[views[0]].cutoff,
             views: views.iter().map(|&m| measures[m].view.clone()).collect(),
-            within: [0, 1].map(|h| rates.estimate(i, |r| r[h][h])),
-            across: [0, 1].map(|h| rates.estimate(i, |r| r[1 - h][h])),
+            within: within(i),
+            across: across(i),
             within_mean: Some(rates.estimate(i, |r| (r[0][0] + r[1][1]) / 2.0)),
-            p: drop.p_above_zero(),
-            drop,
+            p: drop(i).p_above_zero(),
+            drop: drop(i),
             real: false,
+            carries_over: None,
+            length_alone: (alone < rates.cutoffs()).then(|| LengthAlone {
+                within: within(alone),
+                across: across(alone),
+                drop: drop(alone),
+            }),
         }
     };
     used.iter().enumerate().map(step).collect()
@@ -341,6 +363,11 @@ impl<'a, const N: usize> Resampled<'a, N> {
         self.resampled.extend(more);
     }
 
+    /// How many results each round has.
+    fn cutoffs(&self) -> usize {
+        self.divided.first().map_or(0, Vec::len)
+    }
+
     pub(crate) fn estimate(&self, cutoff: usize, number: impl Fn(&Rates<N>) -> f64) -> Estimate {
         let of = |all: &[Vec<Rates<N>>]| all.iter().map(|r| number(&r[cutoff])).collect::<Vec<_>>();
         Estimate::from_resamples(&of(&self.divided), &of(&self.resampled), self.groups)
@@ -420,6 +447,7 @@ mod tests {
                 score: Some(*score),
                 cost_usd: None,
                 actions: BTreeMap::new(),
+                lengths: Vec::new(),
             };
             score_scale(&scores.iter().map(run).collect::<Vec<_>>())
         };
