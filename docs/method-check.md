@@ -1,1 +1,104 @@
 # How the harness check works
+
+This page says how `halbrand check` gets its answers and how often they are wrong. You do not need it to use the command. If you want to know what to run and what an answer means, read [Is it the agent or the harness?](harness-check.md)
+
+In short:
+
+- **If the harness does not matter, a false YES is rare.** The check aims for at most 1 study in 40, however many agents the study compares. In our tests, 2.1% of the studies with 10 tasks had one, and fewer than 1% of the larger ones.
+- **It never said NO when the harness mattered**, in 3,240 made-up studies. It can say NO if the harness only weakens a difference.
+- **It often cannot tell.** A NO takes hundreds of tasks.
+
+## The idea
+
+Take two runs of the same task in the same harness, one by each agent. A classifier has to say which run is whose. If the two agents work differently, it is right more often than a coin toss.
+
+The classifier learned what is typical of each agent from other tasks. It does this twice:
+
+- **within**: it learned in the same harness in which it is tested.
+- **across**: it learned in the other harness.
+
+If what sets the agents apart is about the agents, both work equally well. If it is about the harness, "across" is worse than "within". The **drop** is the difference between the two.
+
+## Step by step
+
+1. Each run becomes a list of [actions](import.md#tools-that-halbrand-does-not-know): `read`, `search`, `edit`, `run`, `test` or `other`. Text, code, paths and commands are not kept.
+2. For each two agents and each two harnesses, the check takes the tasks that both agents ran in both harnesses. Failed runs and runs without usable actions are left out. The report says how many runs had no usable actions.
+3. The classifier sees the first 5, 10, 20 and 40 steps of the two runs. Each of these numbers is a cutoff, and each cutoff gets a result of its own. You can set others in [`study.toml`](settings.md). [Views](features.md) describes what is counted.
+4. The classifier only sees the difference between the two runs. So whatever a harness does to both agents alike cancels out, and so does whatever a task does.
+5. The tasks are divided into five parts. The classifier learns from four of them and is tested on the fifth, until each part was tested once. The check does this for 20 ways to divide the tasks, and takes the mean.
+6. For the uncertainty, the check draws the tasks anew 50 times and learns again each time. If a somewhat larger or smaller uncertainty could change the answer, it goes on to 200 times.
+7. One YES among many comparisons could be chance. So the check sets a stricter limit if it makes more comparisons ([Holm's method](https://www.jstor.org/stable/4615733)). A study in which no harness matters should get any YES at most 1 time in 40, for each of the two questions.
+
+A drop counts if it is at least 10 points and chance does not explain it. We fixed these 10 points before the first study on real traces.
+
+The question about scores needs no classifier. For each task, the check takes the gap between the scores of the two agents in one harness and subtracts the gap in the other. The answer comes from the mean over all tasks and its 95% interval.
+
+The same study always gets the same answer, on every system.
+
+## Repeated runs
+
+If agents ran a task several times, their first runs of it are compared with each other, then their second runs, and so on. The report says how many repeats had no counterpart. All repeats of a task together count once.
+
+## Versions of a harness
+
+If two agents ran in different versions of a harness, the version could be what sets them apart. The check looks at the runs that it compares.
+
+Say that the agents were in different versions for 40% of the tasks. If only the version mattered, a classifier could be right for all of those and for half of the others. That is 70% of the time. The check only says that a difference holds if the classifier is right more often than that in at least one of the two harnesses. So a few runs in another version change little.
+
+If both agents ran at least half of their common tasks in two versions of a harness, the check compares the versions with each other like two harnesses. Runs in any other version are then left out. Otherwise the harness counts as one, for example if it was updated during the study.
+
+## Related tasks
+
+If an agent has a habit in one repository only, 50 tasks from there say little more than one. So if the study names the groups of its tasks, each group counts once, however many tasks it has. The classifier never learns from one task of a group and is tested on another.
+
+With few groups there is little to learn from. Fewer than 10 are never enough, and a NO takes far more.
+
+## Which tasks it uses
+
+A newly imported study is checked on all of its tasks. After `halbrand plan`, the check uses only the development tasks and says how many it left alone. If they are too few, it says how many tasks the whole study needs, or that the ones left alone would have been enough.
+
+If you check first, `plan`, `fit` and `test` warn that the test tasks have been seen.
+
+## How often it is wrong
+
+We asked the check about made-up agents whose differences are known. There were 200 studies of each kind and size, and 80 of those with 300 tasks:
+
+| Tasks | The harness does not matter: false YES | Right NO | The difference exists in only one harness: right YES | The difference is turned around: right YES |
+| ---: | ---: | ---: | ---: | ---: |
+| 10 | 2.1% | 0% | 14% | 71% |
+| 20 | 0.8% | 0.2% | 23% | 94% |
+| 30 | 0.6% | 0.2% | 28% | 99% |
+| 50 | 0.5% | 2.5% | 54% | 100% |
+| 100 | 0.1% | 20% | 80% | 100% |
+| 300 | 0.2% | 86% | 98% | 100% |
+
+All other answers were CAN'T TELL.
+
+- **NO when the harness mattered.** This never happened in the 3,240 studies behind the last two columns. NO means that the drop is below 10 points, not that it is zero. If the difference was half as large in the second harness, 76 of 80 studies with 300 tasks said NO.
+- **CAN'T TELL.** If the harness does not matter, 80% of the studies with 100 tasks still end with this answer. The report says about how many tasks should settle it.
+- **A false YES.** The worst kind and size had 7 in 200. We also made 80 studies with 84 comparisons each. One of them had a false YES.
+- **The 95% intervals** held the true drop at least 94% of the time. The exception is a difference that exists in only one harness. There, they are too narrow with many tasks: with 300 of them, they held the true drop 82.5% of the time.
+
+### With related tasks
+
+Here we put the tasks into groups, and gave each agent habits of its own in every group and harness. That is no difference between the agents, because the next group brings other habits. In the first three rows, each group has 5 tasks. In the last one, the groups are as uneven as the projects in SWE-bench Verified: the largest has 46 of 101 tasks. There were 200 studies of each kind and size.
+
+| Groups | Tasks | The harness does not matter: false YES if the groups are named | False YES if they are not | The difference exists in only one harness: right YES if the groups are named |
+| ---: | ---: | ---: | ---: | ---: |
+| 12 | 60 | 1 of 400 | 19 of 400 | 36 of 200 |
+| 30 | 150 | 0 of 400 | 4 of 400 | 120 of 200 |
+| 60 | 300 | 1 of 400 | 6 of 400 | 146 of 200 |
+| 12, uneven | 101 | 0 of 400 | 112 of 400 | 34 of 200 |
+
+So a false YES stays rare if the study names its groups. If it does not, a false YES can become common. The check never said NO when the harness mattered.
+
+### On real traces
+
+We also drew random samples of public SWE-bench Verified traces, from four models in two harnesses.
+
+- **As they are**, the check said YES for 60% of the samples with 10 tasks, for 91% with 50 and for all with 300. It never said NO.
+- **With shuffled names**, so that the harness cannot matter, 9 of 2,880 samples got a false YES.
+
+These samples overlap, and other data may behave differently.
+
+The [script and its output](https://github.com/myselfadityaranjan/halbrand/tree/main/studies/harness_check) are in the repository.
