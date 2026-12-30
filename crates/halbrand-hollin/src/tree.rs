@@ -460,6 +460,50 @@ mod tests {
     }
 
     #[test]
+    fn a_tree_file_must_be_complete() {
+        let stump = || TreeFile {
+            left: vec![1, -1, -1],
+            right: vec![2, -1, -1],
+            feature: vec![0, -2, -2],
+            threshold: vec![0.5, -2.0, -2.0],
+            leaf_shares: vec![vec![0.5, 0.5], vec![1.0, 0.0], vec![0.0, 1.0]],
+        };
+        assert!(Tree::try_from(stump()).is_ok());
+        let refusal = |change: fn(&mut TreeFile)| {
+            let mut file = stump();
+            change(&mut file);
+            let Err(error) = Tree::try_from(file) else {
+                panic!("the file was accepted");
+            };
+            error.to_string()
+        };
+        let shorter: [fn(&mut TreeFile); 5] = [
+            |t| t.right.truncate(2),
+            |t| t.feature.truncate(2),
+            |t| t.threshold.truncate(2),
+            |t| t.leaf_shares.truncate(2),
+            |t| {
+                *t = TreeFile {
+                    left: vec![],
+                    right: vec![],
+                    feature: vec![],
+                    threshold: vec![],
+                    leaf_shares: vec![],
+                }
+            },
+        ];
+        for change in shorter {
+            assert!(refusal(change).contains("empty or its lists differ"));
+        }
+        for one_child in [
+            |t: &mut TreeFile| t.left[0] = -1,
+            |t: &mut TreeFile| t.right[0] = -1,
+        ] {
+            assert!(refusal(one_child).contains("children are out of order"));
+        }
+    }
+
+    #[test]
     fn the_first_draw_matches_numpy() {
         let expected = [
             (0, 209_652_396),

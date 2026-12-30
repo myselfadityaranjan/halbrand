@@ -70,6 +70,7 @@ proptest! {
 #[test]
 fn exact_interval_matches_reference_values() {
     let ci = clopper_pearson_ci(8, 10, 0.05).unwrap();
+    assert_eq!((ci.estimate, ci.n_units, ci.alpha), (0.8, 10, 0.05));
     assert_close(ci.lower, 0.443_904_537_692_358_5);
     assert_close(ci.upper, 0.974_789_273_673_166_6);
     // Large samples answer at once.
