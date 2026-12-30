@@ -56,8 +56,10 @@ pub struct PlanReport {
     pub context_shortcut_chance: Option<f64>,
     /// The context fields that give the agent away on their own.
     pub context_shortcut_fields: Vec<String>,
-    /// The pairs of other context fields that give it away together.
+    /// The pairs of context fields that say clearly more together than on their own.
     pub context_shortcut_pairs: Vec<[String; 2]>,
+    /// How many fit and selection tasks it takes to judge such pairs, if there are fewer.
+    pub context_shortcut_pairs_need_tasks: Option<usize>,
     pub parts: BTreeMap<SplitRole, Part>,
     pub outsiders: Outsiders,
     pub factors: BTreeMap<String, FactorUse>,
@@ -322,6 +324,7 @@ fn plan_with(
         context_shortcut_chance: shortcut.chance,
         context_shortcut_fields: shortcut.fields.into_iter().map(|f| f.field).collect(),
         context_shortcut_pairs: shortcut.pairs.into_iter().map(|p| p.fields).collect(),
+        context_shortcut_pairs_need_tasks: shortcut.pairs_need_tasks,
         parts,
         outsiders: Outsiders {
             trials: outsiders.len(),

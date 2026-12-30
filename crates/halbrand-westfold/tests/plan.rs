@@ -890,6 +890,159 @@ fn two_fields_can_give_the_agent_away_that_say_nothing_alone() {
     );
 }
 
+/// Every one of `agents` on every task in runners X and Y.
+fn crossed_by(agents: &[&str], tasks: usize) -> StudyTables {
+    let mut tables = study();
+    tables.settings.candidates = agents.iter().map(|a| (*a).to_owned()).collect();
+    for task in 0..tasks {
+        for agent in agents {
+            for runner in ["X", "Y"] {
+                add(&mut tables, &format!("t{task:02}"), agent, runner);
+            }
+        }
+    }
+    tables
+}
+
+/// Adds fields that have nothing to do with the agent.
+fn add_noise(tables: &mut StudyTables, fields: usize, seed: u64) {
+    let mut rng = halbrand_math::Rng::new(seed, 0);
+    for field in 0..fields {
+        let values: Vec<usize> = (0..tables.trials.len())
+            .map(|_| rng.below(2 + field % 3))
+            .collect();
+        record(tables, &format!("noise{field}"), |_, _, i| {
+            Some(values[i].to_string())
+        });
+    }
+}
+
+/// Two of four agents always ran on a Mac and two on Linux. So the platform is right about half of
+/// the runs, and one in four would be chance. Both agents of a platform have it equally often.
+#[test]
+fn a_platform_that_agents_share_is_named_and_random_fields_are_not() {
+    let mac = |agent: &str| Some(if agent < "C" { "mac" } else { "linux" }.to_owned());
+    for (tasks, noise) in [(3, 0), (9, 15), (30, 0), (30, 6)] {
+        for seed in 0..10 {
+            let mut tables = crossed_by(&["A", "B", "C", "D"], tasks);
+            add_noise(&mut tables, noise, seed);
+            record(&mut tables, "platform", |agent, _, _| mac(agent));
+            let found = shortcut(&tables);
+            let case = format!("{tasks} tasks, {noise} random fields: {found:?}");
+            assert_eq!(found.chance, Some(0.25), "{case}");
+            assert_eq!(found.fields.len(), 1, "{case}");
+            assert_eq!(found.fields[0].field, "platform", "{case}");
+            assert_eq!(found.fields[0].accuracy, 0.5, "{case}");
+            assert_eq!(found.pairs, [], "{case}");
+        }
+    }
+
+    // One run elsewhere, and only the number of tasks can say that it is no luck.
+    for (tasks, named) in [(5, false), (7, true)] {
+        let mut tables = crossed_by(&["A", "B", "C", "D"], tasks);
+        record(&mut tables, "platform", |agent, _, i| {
+            mac(if i == 0 { "C" } else { agent })
+        });
+        assert_eq!(!shortcut_fields(&tables).is_empty(), named, "{tasks} tasks");
+    }
+}
+
+/// The image goes round with the agent and the runner, so that two of three agents share each one.
+/// It names half of the runs on its own, and all of them together with the runner.
+#[test]
+fn a_named_field_can_say_more_with_another_one() {
+    for (tasks, noise) in [(9, 0), (11, 6), (13, 15)] {
+        for seed in 0..5 {
+            let mut tables = crossed_by(&["A", "B", "C"], tasks);
+            add_noise(&mut tables, noise, seed);
+            record(&mut tables, "image", |agent, runner, _| {
+                let number = usize::from(agent.as_bytes()[0]) + usize::from(runner.as_bytes()[0]);
+                Some(format!("v{}", number % 3))
+            });
+            let found = shortcut(&tables);
+            let case = format!("{tasks} tasks, {noise} random fields: {found:?}");
+            assert_eq!(shortcut_fields(&tables), ["image"], "{case}");
+            assert_eq!(found.fields[0].accuracy, 0.5, "{case}");
+            assert_eq!(found.pairs.len(), 1, "{case}");
+            assert_eq!(found.pairs[0].fields, ["image", "runner"], "{case}");
+            assert_eq!(found.pairs[0].accuracy, 1.0, "{case}");
+        }
+    }
+}
+
+/// Fields that say "special" for agent B under X in the first `x` of 100 tasks, and under Y in the
+/// first `y`. Each such run is one of four in its task, so 40 of them add 10 points.
+fn special(fields: [(&str, usize, usize); 2]) -> SetupShortcut {
+    let mut tables = crossed(100);
+    for (field, x, y) in fields {
+        record(&mut tables, field, |agent, runner, i| {
+            let tasks = if runner == "X" { x } else { y };
+            let named = agent == "B" && i / 4 < tasks;
+            Some(if named { "special" } else { "common" }.into())
+        });
+    }
+    shortcut(&tables)
+}
+
+#[test]
+fn a_pair_has_to_add_ten_points_to_the_best_field_that_is_named() {
+    // The platform is right in 75% of the runs.
+    let found = special([("network", 39, 0), ("platform", 0, 100)]);
+    assert_eq!(found.fields.len(), 1, "{found:?}");
+    assert_eq!(found.pairs, []);
+    let found = special([("network", 40, 0), ("platform", 0, 100)]);
+    assert_eq!(found.pairs[0].fields, ["network", "platform"]);
+    assert_eq!(found.pairs[0].accuracy, 0.85);
+    // The network is right in 63%, and both together in 83%.
+    let found = special([("network", 30, 20), ("platform", 0, 100)]);
+    assert_eq!(found.fields.len(), 2, "{found:?}");
+    assert_eq!(found.pairs, []);
+}
+
+/// 59% and 58% are too little for a warning, and 67% together are not.
+#[test]
+fn two_fields_that_are_too_weak_alone_are_named_together() {
+    let found = special([("network", 30, 0), ("platform", 0, 36)]);
+    assert_eq!(found.fields, []);
+    assert_eq!(found.pairs[0].fields, ["network", "platform"]);
+    assert_eq!(found.pairs[0].accuracy, 0.665);
+}
+
+/// The warning names all fields, but only the first three pairs.
+#[test]
+fn what_gives_the_agent_away_is_listed_best_first() {
+    let mut tables = crossed(100);
+    // Each field is wrong about both agents in some tasks: `a` in 30, `b` in 10 and `c` in 20.
+    for (field, wrong) in [("a", 30), ("b", 10), ("c", 20)] {
+        record(&mut tables, field, |agent, _, i| {
+            let right = i / 4 % 100 >= wrong;
+            Some(((agent == "A") == right).to_string())
+        });
+    }
+    let found = shortcut(&tables);
+    let fields = found.fields.iter().map(|f| (&*f.field, f.accuracy));
+    let fields: Vec<(&str, f64)> = fields.collect();
+    assert_eq!(fields, [("b", 0.9), ("c", 0.8), ("a", 0.7)]);
+
+    let mut tables = crossed(100);
+    for (field, wrong) in [("a", 30), ("b", 10), ("c", 20), ("d", 0)] {
+        record(&mut tables, field, |agent, runner, i| {
+            let right = i / 4 % 100 >= wrong;
+            Some((((agent == "A") == (runner == "X")) == right).to_string())
+        });
+    }
+    let found = shortcut(&tables);
+    let pairs = found.pairs.iter().map(|p| (p.fields.join(" "), p.accuracy));
+    let expected = [("d", 1.0), ("b", 0.9), ("c", 0.8), ("a", 0.7)];
+    assert_eq!(
+        Vec::from_iter(pairs),
+        expected.map(|(field, accuracy)| (format!("{field} runner"), accuracy))
+    );
+    let warning = &report(&tables).warnings[0];
+    let named = "(d with runner, b with runner, c with runner, 1 more pair)";
+    assert!(warning.contains(named), "{warning}");
+}
+
 #[test]
 fn a_warning_names_three_pairs_and_counts_the_rest() {
     for (fields, expected) in [
@@ -934,12 +1087,38 @@ fn luck_is_counted_for_every_pair() {
                 Some((i * i % 7 % 2).to_string())
             });
         }
-        assert_eq!(
-            !shortcut(&tables).pairs.is_empty(),
-            clear,
-            "{noise} {tasks}"
-        );
+        let found = shortcut(&tables);
+        assert_eq!(!found.pairs.is_empty(), clear, "{noise} {tasks}");
+        let needed = if noise { 7 } else { 6 };
+        let expected = (!clear).then_some(needed);
+        assert_eq!(found.pairs_need_tasks, expected, "{noise} {tasks}");
     }
+}
+
+/// Eight fields that vary make 28 pairs, and 28 / 2^10 is the first that is less than 0.05.
+#[test]
+fn the_plan_says_if_it_has_too_few_tasks_to_judge_pairs() {
+    let says = |tasks: usize| {
+        let mut tables = crossed(tasks);
+        add_noise(&mut tables, 7, 1);
+        let report = report(&tables);
+        let independent = [SplitRole::Fit, SplitRole::Selection].map(|p| report.parts[&p].groups);
+        let text = report.to_string().replace('\n', " ");
+        let note = "It takes 11 independent fit and selection tasks to tell whether two fields of \
+                    the recording setup give the agent away together, and there are fewer.";
+        assert_eq!(
+            text.contains(note),
+            report.context_shortcut_pairs_need_tasks.is_some()
+        );
+        (
+            independent.iter().sum::<usize>(),
+            report.context_shortcut_pairs_need_tasks,
+        )
+    };
+    assert_eq!(says(15), (10, Some(11)));
+    assert_eq!(says(17), (11, None));
+    // The runner alone makes no pair.
+    assert_eq!(report(&crossed(2)).context_shortcut_pairs_need_tasks, None);
 }
 
 /// In 10 of 100 tasks, the pair names every agent. That is no luck, but it matters little.

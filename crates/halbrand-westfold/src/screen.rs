@@ -202,6 +202,12 @@ impl PlanReport {
                 percent(chance)
             ));
         }
+        if let Some(needed) = self.context_shortcut_pairs_need_tasks {
+            notes.push(format!(
+                "It takes {needed} independent fit and selection tasks to tell whether two fields \
+                 of the recording setup give the agent away together, and there are fewer."
+            ));
+        }
         let outsiders = count(self.outsiders.trials, "outsider run");
         for (why, trials) in &self.outsiders.excluded {
             let why = why.because();

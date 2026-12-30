@@ -240,6 +240,7 @@ class PlanReport(TypedDict):
     context_shortcut_chance: float | None
     context_shortcut_fields: list[str]
     context_shortcut_pairs: list[list[str]]
+    context_shortcut_pairs_need_tasks: int | None
     parts: dict[SplitRole, Part]
     outsiders: Outsiders
     factors: dict[str, FactorUse]

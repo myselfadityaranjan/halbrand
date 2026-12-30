@@ -31,8 +31,10 @@ pub struct SetupShortcut {
     pub clear: bool,
     /// The context fields that do so on their own, best first.
     pub fields: Vec<SetupField>,
-    /// The pairs of the remaining fields that do so together, best first.
+    /// The pairs of fields that say clearly more together than on their own, best first.
     pub pairs: Vec<SetupPair>,
+    /// How many tasks it takes to judge pairs of fields, if there are fewer.
+    pub pairs_need_tasks: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -41,7 +43,7 @@ pub struct SetupField {
     pub accuracy: f64,
 }
 
-/// Two context fields that name the agent together, though neither does on its own.
+/// Two context fields that name the agent together, clearly better than each of them alone.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SetupPair {
     pub fields: [String; 2],
@@ -87,45 +89,53 @@ pub fn setup_shortcut(runs: &[&Trial]) -> SetupShortcut {
             .filter_map(move |(name, c)| Some((name, c[run]?)));
         recorded.collect()
     };
+    let chance = share(&table.by_chance);
     let Some(hits) = table.held_out_hits(everything) else {
         return SetupShortcut {
-            chance: Some(table.chance),
+            chance: Some(chance),
             ..SetupShortcut::default()
         };
     };
 
     // A field that is only recorded for some runs can give the agent away as well.
     let varying = columns.iter().filter(|(_, c)| c.iter().any(|v| *v != c[0]));
-    let mut varying: Vec<Field> = varying
-        .filter_map(|(name, values)| {
-            let hits = table.held_out_hits(|run| values[run].into_iter().collect())?;
-            Some(Field { name, values, hits })
-        })
+    let varying = Vec::from_iter(varying);
+    let looked_at = varying.iter();
+    let fields: Vec<Field> = looked_at
+        .filter_map(|(name, values)| table.look_at(name, values, varying.len()))
         .collect();
-    let tests = varying.len();
-    let telling = varying.extract_if(.., |field| table.tells(field, tests));
-    let mut fields: Vec<SetupField> = telling
+    let mut telling: Vec<SetupField> = fields
+        .iter()
+        .filter(|field| field.tells)
         .map(|field| SetupField {
             field: field.name.to_owned(),
             accuracy: share(&field.hits),
         })
         .collect();
-    fields.sort_by(|a, b| b.accuracy.total_cmp(&a.accuracy));
+    telling.sort_by(|a, b| b.accuracy.total_cmp(&a.accuracy));
+    let pairs = fields.len() * fields.len().saturating_sub(1) / 2;
+    let tasks = BTreeSet::from_iter(&table.groups).len();
     SetupShortcut {
         accuracy: Some(share(&hits)),
-        chance: Some(table.chance),
-        clear: table.is_notable(&hits)
-            && (share(&hits) == 1.0 || table.chance_of_luck(&hits) < SIGNIFICANT),
-        fields,
-        pairs: table.telling_pairs(&varying),
+        chance: Some(chance),
+        clear: is_notable(&hits, &table.by_chance)
+            && (share(&hits) == 1.0 || table.chance_of_luck(&hits, &table.by_chance) < SIGNIFICANT),
+        fields: telling,
+        pairs: table.telling_pairs(&fields, pairs),
+        pairs_need_tasks: Some(tasks_to_judge(pairs)).filter(|needed| *needed > tasks),
     }
 }
 
-/// A context field that is not the same in all runs, and which runs it names correctly.
+/// A context field that is not the same in all runs.
 struct Field<'a> {
     name: &'a str,
     values: &'a Column<'a>,
+    /// Which runs it names correctly on tasks that are held out.
     hits: Vec<bool>,
+    /// The same if every task is judged by the ones before it.
+    in_order: Vec<bool>,
+    /// Whether it gives the agent away on its own.
+    tells: bool,
 }
 
 struct Table<'a> {
@@ -135,8 +145,8 @@ struct Table<'a> {
     classes: usize,
     /// The most common class.
     common: usize,
-    /// The share of runs that belong to it.
-    chance: f64,
+    /// Which runs belong to it, so that always naming it is right.
+    by_chance: Vec<bool>,
     /// The class of each run.
     agents: Vec<usize>,
 }
@@ -151,44 +161,59 @@ impl<'a> Table<'a> {
         for agent in &agents {
             counts[*agent] += 1;
         }
-        let most = counts.iter().max()?;
+        let common = most_frequent(&counts)?;
         Some(Self {
             folds: folds(runs),
             groups: runs.iter().map(|(run, _)| run.group.as_str()).collect(),
             classes: counts.len(),
-            common: counts.iter().position(|n| n == most)?,
-            chance: *most as f64 / runs.len() as f64,
+            common,
+            by_chance: agents.iter().map(|agent| *agent == common).collect(),
             agents,
         })
     }
 
-    fn is_notable(&self, hits: &[bool]) -> bool {
-        share(hits) >= self.chance + NOTABLE - 1e-9
-    }
-
-    /// Whether one of `tests` fields names the agent on its own.
-    fn tells(&self, field: &Field, tests: usize) -> bool {
-        let mut recorded = field.values.iter().zip(&field.hits);
-        let always = recorded.all(|(value, hit)| value.is_none() || *hit);
-        let luck = || self.chance_of_luck(&self.hits_in_order(|run| field.values[run]));
-        self.is_notable(&field.hits) && (always || luck() * (tests as f64) < SIGNIFICANT)
+    /// Asks whether one of `tests` fields gives the agent away on its own.
+    fn look_at<'f>(&self, name: &'f str, values: &'f Column, tests: usize) -> Option<Field<'f>> {
+        let hits = self.held_out_hits(|run| values[run].into_iter().collect())?;
+        let in_order = self.hits_in_order(|run| values[run]);
+        let mut recorded = values.iter().zip(&hits);
+        let always_right = recorded.all(|(value, hit)| value.is_none() || *hit);
+        // Such as a platform that two of four agents always ran on, and the others never.
+        let mut of_agent = vec![None; self.classes];
+        let mut runs = values.iter().zip(&self.agents);
+        let one_per_agent = runs.all(|(value, i)| *of_agent[*i].get_or_insert(value) == value);
+        let luck = self.chance_of_luck(&in_order, &self.by_chance) * tests as f64;
+        Some(Field {
+            tells: is_notable(&hits, &self.by_chance)
+                && (always_right || one_per_agent || luck < SIGNIFICANT),
+            name,
+            values,
+            hits,
+            in_order,
+        })
     }
 
     /// A classifier that adds fields up misses agents that swap sides: A on a Mac in one harness
     /// and on Linux in the other, and B the other way round. So each pair of values is a value of
-    /// its own here.
-    fn telling_pairs(&self, fields: &[Field]) -> Vec<SetupPair> {
-        let tests = fields.len() * fields.len().saturating_sub(1) / 2;
+    /// its own here. `tests` is the number of pairs.
+    fn telling_pairs(&self, fields: &[Field], tests: usize) -> Vec<SetupPair> {
         let telling = |a: &Field, b: &Field| {
             let values = |run: usize| (a.values[run], b.values[run]);
+            // If one of the two is named already, the pair has to add to that.
+            let named = [a, b].into_iter().filter(|field| field.tells);
+            let (known, known_in_order) = named
+                .max_by(|a, b| share(&a.hits).total_cmp(&share(&b.hits)))
+                .map_or((&self.by_chance, &self.by_chance), |f| {
+                    (&f.hits, &f.in_order)
+                });
             // In the few runs of a small study, one of many pairs is always right by luck.
-            let luck = self.chance_of_luck(&self.hits_in_order(values));
+            let luck = self.chance_of_luck(&self.hits_in_order(values), known_in_order);
             if luck * tests as f64 >= SIGNIFICANT {
                 return None;
             }
             let hits = self.held_out_hits(|run| vec![values(run)])?;
             let is_better = share(&hits) > share(&a.hits).max(share(&b.hits));
-            (is_better && self.is_notable(&hits)).then(|| SetupPair {
+            (is_better && is_notable(&hits, known)).then(|| SetupPair {
                 fields: [a.name.to_owned(), b.name.to_owned()],
                 accuracy: share(&hits),
             })
@@ -243,7 +268,8 @@ impl<'a> Table<'a> {
     }
 
     /// Which runs are named correctly if every task is judged by the tasks before it, where a value
-    /// stands for the agent that had it most often.
+    /// stands for the agent that had it most often. In a tie it is the first of them, because
+    /// agents that share a value have it equally often if each one ran every task.
     ///
     /// Held-out tasks have learned from each other, so that luck spreads from one to the next. Here
     /// each task is a new toss of the coin.
@@ -256,7 +282,9 @@ impl<'a> Table<'a> {
         let mut hits = vec![false; self.agents.len()];
         for runs in tasks.values() {
             for &run in runs {
-                let guess = seen.get(&value(run)).and_then(|counts| single_most(counts));
+                let guess = seen
+                    .get(&value(run))
+                    .and_then(|counts| most_frequent(counts));
                 hits[run] = guess.unwrap_or(self.common) == self.agents[run];
             }
             for &run in runs {
@@ -269,14 +297,12 @@ impl<'a> Table<'a> {
         hits
     }
 
-    /// A sign test across tasks: how likely is it that the classifier beats always naming the most
-    /// common agent in this many tasks by luck? Runs of one task are not independent, so each task
-    /// counts once.
-    fn chance_of_luck(&self, hits: &[bool]) -> f64 {
+    /// A sign test across tasks: how likely is it that `hits` beat what is `known` in this many
+    /// tasks by luck? Runs of one task are not independent, so each task counts once.
+    fn chance_of_luck(&self, hits: &[bool], known: &[bool]) -> f64 {
         let mut gain: BTreeMap<&str, i64> = BTreeMap::new();
-        for ((group, hit), agent) in self.groups.iter().zip(hits).zip(&self.agents) {
-            let by_chance = *agent == self.common;
-            *gain.entry(group).or_default() += i64::from(*hit) - i64::from(by_chance);
+        for ((group, hit), known) in self.groups.iter().zip(hits).zip(known) {
+            *gain.entry(group).or_default() += i64::from(*hit) - i64::from(*known);
         }
         let better = gain.values().filter(|g| **g > 0).count();
         let worse = gain.values().filter(|g| **g < 0).count();
@@ -313,12 +339,25 @@ fn most_likely(model: &Model, on: &[usize], columns: usize) -> usize {
     largest(&model.scores(&row, 0)).map_or(0, |(class, _)| class)
 }
 
-/// The position of the largest count, unless another one is as large.
-fn single_most(counts: &[usize]) -> Option<usize> {
+/// The position of the largest count, and the first of them in a tie.
+fn most_frequent(counts: &[usize]) -> Option<usize> {
     let most = counts.iter().max()?;
-    let mut largest = (0..counts.len()).filter(|&i| counts[i] == *most);
-    let first = largest.next();
-    first.filter(|_| largest.next().is_none())
+    counts.iter().position(|count| count == most)
+}
+
+/// Whether `hits` are enough above what is `known` to be worth a warning.
+fn is_notable(hits: &[bool], known: &[bool]) -> bool {
+    share(hits) >= share(known) + NOTABLE - 1e-9
+}
+
+/// How many tasks it takes before luck cannot explain the best of `tests` fields or pairs. The
+/// first task only shows what a value stands for.
+fn tasks_to_judge(tests: usize) -> usize {
+    let mut tasks = 1;
+    while chance_of_at_least(tasks - 1, tasks - 1) * tests as f64 >= SIGNIFICANT {
+        tasks += 1;
+    }
+    tasks
 }
 
 fn share(hits: &[bool]) -> f64 {
