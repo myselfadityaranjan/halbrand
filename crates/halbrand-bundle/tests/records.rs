@@ -353,6 +353,17 @@ fn an_error_names_the_row_the_trial_and_the_field() {
         refused::<LabelRecord>(&bad),
         "label 1: source must be one of verified_lab, self_declared, inferred (trial 't1')"
     );
+    // Only the name of the trial is shown.
+    let bad = [
+        ("target", text("SECRET")),
+        ("source", text("controller")),
+        ("trial_id", text("t1")),
+    ];
+    assert!(refused::<LabelRecord>(&bad).ends_with("inferred (trial 't1')"));
+    assert_eq!(
+        refused::<LabelRecord>(&bad[..2]),
+        "label 1: trial_id is missing"
+    );
     let bad = [("trial_id", text("t1")), ("solve", Value::Flag(true))];
     assert_eq!(
         refused::<OutcomeRecord>(&bad),
@@ -417,6 +428,12 @@ fn numbers_are_never_rounded_or_guessed() {
             "must be a whole number",
         ),
         ("occurred_ms", Value::Number(1e30), "must be a whole number"),
+        // The first one that does not fit.
+        (
+            "occurred_ms",
+            Value::Number(2f64.powi(63)),
+            "must be a whole number",
+        ),
         ("occurred_ms", text("225"), "must be a whole number"),
         ("occurred_ms", Value::Flag(true), "must be a whole number"),
         ("seq", Value::Whole(-1), "cannot be negative"),

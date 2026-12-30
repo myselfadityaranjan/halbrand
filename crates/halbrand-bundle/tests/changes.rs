@@ -240,9 +240,23 @@ fn a_file_that_may_not_be_read_is_not_called_missing() {
     let read = bundle.read_model("m");
     allow(0o700);
     // The administrator may read everything.
-    if is_refused {
-        assert!(matches!(read, Err(BundleError::Io { .. })), "{read:?}");
+    if !is_refused {
+        return;
     }
+    assert!(matches!(read, Err(BundleError::Io { .. })), "{read:?}");
+
+    // Files that wait there could be what a stopped deletion took away.
+    let pending = bundle.root().join(".pending");
+    fs::create_dir(&pending).unwrap();
+    let allow = |mode| fs::set_permissions(&pending, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o300);
+    let written = bundle.write_model("m", "[1]\n", &names(&[]));
+    allow(0o700);
+    assert!(
+        matches!(written, Err(BundleError::OldFileLeft { .. })),
+        "{written:?}"
+    );
+    assert_eq!(bundle.read_model("m").unwrap(), "{}\n");
 }
 
 /// Another program can keep an old file where it is. The change counts, but whoever made it must
@@ -822,6 +836,26 @@ fn a_study_that_cannot_run_is_refused_with_a_reason() {
         let error = Bundle::create(folder.path(), &study, new).unwrap_err();
         assert!(error.to_string().contains(reason), "{error}");
     }
+}
+
+#[test]
+fn a_study_toml_that_nobody_could_read_makes_no_study() {
+    let create = |size: usize| {
+        let folder = tempfile::tempdir().unwrap();
+        let study = STUDY.to_owned() + &"#".repeat(size - STUDY.len());
+        let new = NewStudy {
+            revision: "r",
+            owner: "o",
+            scope: "s",
+        };
+        Bundle::create(folder.path(), &study, new).map(|bundle| bundle.study().unwrap())
+    };
+    let most = 1 << 20;
+    create(most).unwrap();
+    assert_eq!(
+        create(most + 1).unwrap_err().to_string(),
+        "study.toml cannot be stored: it is larger than 1 MiB, the most that Halbrand reads"
+    );
 }
 
 #[test]

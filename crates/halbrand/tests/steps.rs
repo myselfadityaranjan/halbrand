@@ -11,14 +11,14 @@ use std::time::Duration;
 use common::{
     assignment, context, easy, events, files, fill, label, replace, run, study, Run, STUDY,
 };
-use halbrand::records::{OutcomeRecord, SplitRole, TerminalStatus, Trust};
+use halbrand::records::{OutcomeRecord, SourceGranularity, SplitRole, TerminalStatus, Trust};
 use halbrand::{
     compare, AuditOptions, AuditReport, CheckScope, Error, EstimatorName, FitOptions, NewStudy,
     Study, TestOptions, Verdict,
 };
 use halbrand_anor::sha256_hex;
 use halbrand_bundle::BundleError;
-use halbrand_estel::audit::{EvidenceReport, ViewReport};
+use halbrand_estel::audit::{Decision, EvidenceReport, ViewReport};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
@@ -83,6 +83,13 @@ fn a_study_goes_from_its_records_to_the_final_test() {
     let audit = study.audit(&options).unwrap();
     assert_stored(&study, "audit.json", &audit);
     assert!(audit.answer().contains("is worth a test on fresh data"));
+    let Decision::TestOnFreshData(best) = &audit.recommendation.decision else {
+        panic!("{:?}", audit.recommendation);
+    };
+    assert_eq!(
+        best.estimators,
+        ["logistic", "single_feature", "white_tree"]
+    );
 
     let fit = study.fit(&TREE).unwrap();
     assert_stored(&study, "fit.json", &fit);
@@ -810,6 +817,41 @@ fn a_withdrawn_trial_leaves_its_task_incomplete_in_an_audit() {
     assert_eq!(why, [&format!("withdrawn:{gone}")]);
     // The result was not made from it, so it can be used.
     assert_same(&study.report().unwrap().audit, &audit);
+}
+
+#[test]
+fn an_audit_of_summaries_answers_for_the_views_that_need_no_order() {
+    let toml = STUDY.replace(r#"["path_v1"]"#, r#"["counts_v1", "path_v1"]"#);
+    let runs = easy(30);
+    let folder = tempdir().unwrap();
+    let study = study(&folder.path().join("s.hb"), &toml, &runs);
+    let answered = |study: &Study| {
+        let views = study.audit(&AuditOptions::default()).unwrap().views;
+        let answers = views.into_iter().map(|(name, view)| match view {
+            ViewReport::Assessed(_) => (name, String::new()),
+            ViewReport::Unsupported { reason } => (name, reason),
+        });
+        answers.collect::<Vec<_>>()
+    };
+    let nothing = String::new();
+    let expected = |path: &str| {
+        let path = path.to_owned();
+        [
+            ("counts_v1@800".to_owned(), nothing.clone()),
+            ("path_v1@800".to_owned(), path),
+        ]
+    };
+    assert_eq!(answered(&study), expected(""));
+
+    let mut contexts: Vec<_> = runs.iter().map(context).collect();
+    for context in &mut contexts {
+        context.source_granularity = SourceGranularity::SummaryOnly;
+    }
+    study.bundle().write_context(&contexts).unwrap();
+    assert_eq!(
+        answered(&study),
+        expected("120 trials are summary_only (no event order)")
+    );
 }
 
 #[test]

@@ -138,6 +138,10 @@ mod tests {
             r#"{"B": true, "a": "\u00e9\n\"\\\u007f\ud83d\ude42", "b": [1, {"a": {}, "z": []}], "c": null}"#
         );
         assert_eq!(
+            line(&json!("\r\t\u{8}\u{c}\u{b}\0")).unwrap(),
+            r#""\r\t\b\f\u000b\u0000""#
+        );
+        assert_eq!(
             file(&json!({"b": [1, {"a": {}}], "a": []})).unwrap(),
             "{\n  \"a\": [],\n  \"b\": [\n    1,\n    {\n      \"a\": {}\n    }\n  ]\n}\n"
         );
