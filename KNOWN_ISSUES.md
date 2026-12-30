@@ -1,6 +1,6 @@
 # Known issues
 
-The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` move to [the last section](#fixed-on-main) until the next release. Every result Halbrand has produced so far comes from synthetic data.
+The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` move to [the last section](#fixed-on-main) until the next release. Apart from [one study of public coding-agent traces](studies/swe_bench_harness/REPORT.md), every result so far comes from synthetic data.
 
 **Do not rely on an audit recommendation, a rejection rate or a consent-withdrawal result from v0.1.0.** With v0.1.0, only open `.hb` bundles that you created yourself: evaluating one can run code hidden inside it.
 
@@ -11,6 +11,7 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | Issue | What happens | Basis |
 | --- | --- | --- |
 | A complete block is a strict test | A block counts only if every known trial in it is named correctly. With many agents per block, a few odd trials rule out most blocks even when a model gets most names right. | Reproduced |
+| The naming gate searches coarsely | It tries nine score thresholds, none above 0.9. On real coding traces it stayed shut in 66 of 72 setups. A finer search opened more, but often named too many unseen outsiders. | Reproduced |
 
 ## Tests, benchmarks and packaging
 

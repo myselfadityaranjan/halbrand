@@ -11,7 +11,7 @@ Halbrand tests whether a behavioral identity or continuity claim is mathematical
 ---
 
 > [!WARNING]
-> **Halbrand is alpha software and has only been run on synthetic data.** v0.1.0 has known bugs that can make an audit recommendation wrong. Read [KNOWN_ISSUES.md](KNOWN_ISSUES.md) before relying on any result.
+> **Halbrand is alpha software.** In its [first study on real traces](studies/swe_bench_harness/REPORT.md), it found a large harness shortcut in all six pairs of coding models, but no setup could name models reliably, and the exact audit did not prove better than simpler checks. v0.1.0 has known bugs that can make an audit recommendation wrong. Read [KNOWN_ISSUES.md](KNOWN_ISSUES.md) before relying on any result.
 
 ## Quickstart
 
