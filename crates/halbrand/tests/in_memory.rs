@@ -435,3 +435,30 @@ fn the_settings_reach_the_comparison() {
     let error = diff(at("old"), at("new"), &stopped, &|_| ()).unwrap_err();
     assert!(matches!(error, Error::Stopped), "{error}");
 }
+
+/// A run that crashed counts as failed, but one score must not hide the results of all others.
+#[test]
+fn a_comparison_of_versions_uses_the_kind_of_result_that_more_runs_have() {
+    let folder = tempdir().unwrap();
+    for (version, solved) in [("old", 1), ("new", 3)] {
+        let mut lines = String::new();
+        for task in 0..40 {
+            let mut run = json!({
+                "harness": "h", "agent": "a", "task": format!("t{task}"),
+                "status": "completed", "solved": task % solved == 0,
+            });
+            if (version, task) == ("new", 0) {
+                run["score"] = json!(1.0);
+            }
+            lines += &format!("{run}\n");
+        }
+        fs::write(folder.path().join(format!("{version}.jsonl")), lines).unwrap();
+    }
+    let file = |version: &str| folder.path().join(format!("{version}.jsonl"));
+    let report = diff(file("old"), file("new"), &DiffOptions::default(), &|_| ()).unwrap();
+    assert_eq!(report.found.answer(), DiffAnswer::Worse);
+    let warning = "Of 80 runs with a result, 1 recorded a score and 80 whether they solved their \
+                   task. The two cannot be compared with each other, so only the latter is \
+                   compared.";
+    assert_eq!(report.warnings, [warning]);
+}

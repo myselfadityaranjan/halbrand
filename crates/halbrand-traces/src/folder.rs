@@ -19,7 +19,7 @@ use crate::layout::{Layout, Name, Names, Pattern};
 use crate::read::{first_lines, read_event_files, read_file, said, Content, File};
 use crate::study::TaskKey;
 use crate::tools::{tools_used, ToolList, ToolMap, UnknownTools};
-use crate::trace::{Context, Origin, Outcome, Trace};
+use crate::trace::{Context, Origin, Outcome, Trace, TraceError};
 
 /// The endings that files with traces have.
 const ENDINGS: [&str; 5] = ["json", "jsonl", "ndjson", "traj", "eval"];
@@ -162,6 +162,7 @@ pub struct Run {
     pub trace: Result<Actions, String>,
     /// Whether something would say that an outage ended the run.
     pub says_end: bool,
+    /// How the run ended. One that was cut short has a cost, but no result.
     pub outcome: Outcome,
     /// The checksum of what the file holds, to find copies.
     pub content_sha256: Option<String>,
@@ -697,9 +698,12 @@ fn run(file: &str, names: &Names, trace: Trace, sha256: &str) -> Result<Run, Imp
             (of_file, in_file) => of_file.or(in_file),
         },
         file: file.to_owned(),
+        outcome: match trace.actions {
+            Err(TraceError::CutShort { .. }) => trace.outcome.without_result(),
+            _ => trace.outcome,
+        },
         trace: trace.actions.map_err(|problem| problem.to_string()),
         says_end: origin.says_end,
-        outcome: trace.outcome,
         content_sha256: Some(sha256.to_owned()),
     })
 }

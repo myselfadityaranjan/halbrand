@@ -65,7 +65,8 @@ pub struct Run {
     /// One vector for each measure, or none where the measure does not apply to this run. A run
     /// without any vector has no recorded actions.
     pub features: Vec<Option<Vec<f64>>>,
-    /// How well the run did, if that is known. More is better.
+    /// How well the run did, if that is known. More is better. It counts even if the run is not
+    /// `completed`, so leave it out if something other than the agent ended the run.
     #[serde(default)]
     pub score: Option<f64>,
     /// What the run cost in US dollars, if that is known.

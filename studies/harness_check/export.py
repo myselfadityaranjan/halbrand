@@ -20,16 +20,22 @@ def trials_of(bundle: hb.RunBundle) -> dict[str, Any]:
     study = bundle.read_study_config()
     contexts = {row["trial_id"]: row for row in bundle.read_context()}
     agents = {row["trial_id"]: row["target"] for row in bundle.read_labels()}
-    outcomes = {row["trial_id"]: row for row in bundle.read_outcomes()}
-    has_scores = any(row["score"] is not None for row in outcomes.values())
+    planned = bundle.read_assignments()
+    ended = {row["trial_id"] for row in planned if row["terminal_status"] == "completed"}
+    outcomes = {row["trial_id"]: row for row in bundle.read_outcomes() if row["trial_id"] in ended}
+    # The check compares what more runs have, and the scores if both are as common.
+    known = {
+        kind: sum(row[kind] is not None for row in outcomes.values())
+        for kind in ("score", "solved")
+    }
+    result = max(known, key=known.__getitem__)
     events = defaultdict(list)
     for event in bundle.read_observations():
         events[event["trial_id"]].append(event)
 
     def trial(plan: dict[str, Any]) -> dict[str, Any]:
         name = plan["trial_id"]
-        context, outcome = contexts[name], outcomes.get(name, {})
-        score = outcome.get("score" if has_scores else "solved")
+        context, score = contexts[name], outcomes.get(name, {}).get(result)
         return {
             "trial_id": name,
             "agent": agents[name],
@@ -44,7 +50,6 @@ def trials_of(bundle: hb.RunBundle) -> dict[str, Any]:
         }
 
     unit = "steps" if study["cutoffs_steps"] else "ms"
-    planned = bundle.read_assignments()
     return {
         "agents": study["candidates"],
         "views": study["views"],

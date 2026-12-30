@@ -71,6 +71,18 @@ struct Policy {
     has_valid_reward: bool,
 }
 
+impl Exception {
+    /// Harbor keeps the reward of a run whose error was the agent's own, such as a timeout.
+    fn left_a_valid_reward(&self) -> bool {
+        self.policy.as_ref().is_some_and(|p| p.has_valid_reward)
+    }
+
+    /// Whether it ended the run, and was neither the agent's own doing nor came after its work.
+    fn cut_the_run_short(&self) -> bool {
+        !self.left_a_valid_reward() && !GRADING_ERRORS.contains(&self.exception_type.as_str())
+    }
+}
+
 enum Entry {
     Run(Box<Run>),
     Nameless,
@@ -152,13 +164,10 @@ fn read_trial(files: &Files, name: &str, folder: &str, result: &File, tools: &To
         Err(entry) => return entry,
     };
     let harness = composed(&trial.agent_info.name);
-    let log = read_log(
-        files,
-        folder,
-        trial.exception_info.as_ref(),
-        tools,
-        &harness,
-    );
+    let error = trial.exception_info.as_ref();
+    let log = read_log(files, folder, error, tools, &harness);
+    let reward = trial.verifier_result.pointer("/rewards/reward");
+    let reward = reward.filter(|_| error.is_none_or(Exception::left_a_valid_reward));
     let model = trial.agent_info.model_info.and_then(|model| model.name);
     let cost = trial.agent_result.get("cost_usd").and_then(Value::as_f64);
     let (trace, content_sha256) = match log {
@@ -178,10 +187,7 @@ fn read_trial(files: &Files, name: &str, folder: &str, result: &File, tools: &To
         repeat: None,
         file: name.to_owned(),
         outcome: Outcome {
-            score: trial
-                .verifier_result
-                .pointer("/rewards/reward")
-                .and_then(Value::as_f64),
+            score: reward.and_then(Value::as_f64),
             solved: None,
             cost_usd: cost.or(cost_of_log),
         },
@@ -200,7 +206,7 @@ fn read_log(
     tools: &ToolMap,
     harness: &str,
 ) -> Result<(Trace, String), String> {
-    if let Some(error) = error.filter(|error| cut_the_run_short(error)) {
+    if let Some(error) = error.filter(|error| error.cut_the_run_short()) {
         return Err(format!("the run was cut short by {}", error.exception_type));
     }
     let log = LOGS
@@ -267,11 +273,4 @@ fn whole_log(files: &Files, folder: &str, text: String, share: &mut Share) -> Re
 
 fn steps_of(log: &mut Value) -> Option<&mut Vec<Value>> {
     log.get_mut("steps")?.as_array_mut()
-}
-
-/// Whether an error ended the run, and was neither the agent's own doing nor came after its work.
-fn cut_the_run_short(error: &Exception) -> bool {
-    // Harbor keeps the score of a run whose error was the agent's own, such as a timeout.
-    let agents_own = error.policy.as_ref().is_some_and(|p| p.has_valid_reward);
-    !agents_own && !GRADING_ERRORS.contains(&error.exception_type.as_str())
 }

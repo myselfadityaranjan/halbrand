@@ -5,7 +5,7 @@ use std::fmt;
 use std::path::Path;
 
 use halbrand_anor::text::wrap;
-use halbrand_anor::{OutcomeRecord, StudyConfig};
+use halbrand_anor::{StudyConfig, TerminalStatus};
 use halbrand_bundle::{json_line, BundleError, Contents};
 use halbrand_check::{check_watched, CheckError, Effort, Trials, Watch, SCREEN};
 use halbrand_gil::ExtractOptions;
@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Error, Result};
 use crate::features;
 use crate::import::{self, ImportOptions, ImportReport};
+use crate::results::{self, usual_kind};
 use crate::select::Selection;
 use crate::stop::StopSignal;
 use crate::study::{ids, Study};
@@ -93,7 +94,7 @@ impl Study {
         let mut report = CheckReport {
             scope: checked.scope,
             found: checked.found,
-            warnings: [import::warnings(&self.bundle)?, checked.incomplete].concat(),
+            warnings: [import::warnings(&self.bundle)?, checked.warnings].concat(),
         };
         let not_stored = self.store_if_possible(&mut contents, |update| {
             if checked.scope == CheckScope::AllTasks {
@@ -123,7 +124,7 @@ pub fn check_traces(
     let report = CheckReport {
         scope: checked.scope,
         found: checked.found,
-        warnings: [import.report.warnings.clone(), checked.incomplete].concat(),
+        warnings: [import.report.warnings.clone(), checked.warnings].concat(),
     };
     Ok((report, import.report))
 }
@@ -133,8 +134,8 @@ struct Checked {
     found: halbrand_check::Report,
     /// Those that the answers come from.
     trials: BTreeSet<String>,
-    /// What is missing from them.
-    incomplete: Vec<String>,
+    /// What is missing from them, or was not used.
+    warnings: Vec<String>,
 }
 
 fn check_contents(
@@ -156,7 +157,7 @@ fn check_contents(
         return Err(Error::NothingToCheck);
     }
     let candidates = contents.study.candidates.iter();
-    let trials = Trials {
+    let mut trials = Trials {
         agents: candidates
             .filter(|agent| only.has_agent(agent))
             .cloned()
@@ -164,6 +165,14 @@ fn check_contents(
         tasks_held_back: held_back(&recorded, &used).len(),
         ..as_trials(contents, &used, stop)?
     };
+    let ended = used.iter().copied();
+    let ended = ended.filter(|t| t.plan.terminal_status == TerminalStatus::Completed);
+    let results = results::known(contents, ended);
+    let (kind, unused_results) = usual_kind(results.values().copied());
+    for trial in &mut trials.trials {
+        let known = results.get(trial.trial_id.as_str());
+        trial.score = known.and_then(|known| known.number(kind));
+    }
     let study = trials.measure().map_err(Error::from)?;
     stop.check()?;
     let used = ids(used.iter().map(|t| t.id()));
@@ -183,7 +192,7 @@ fn check_contents(
         },
         found,
         trials: used,
-        incomplete,
+        warnings: incomplete.into_iter().chain(unused_results).collect(),
     })
 }
 
@@ -218,9 +227,8 @@ pub(crate) fn held_back<'t>(recorded: &'t [Trial], used: &[&Trial]) -> BTreeSet<
     kept
 }
 
-/// The trials with their events, in the form that the check reads.
+/// The trials with their events, in the form that the check reads. Their scores are still missing.
 pub(crate) fn as_trials(contents: &Contents, used: &[&Trial], stop: &StopSignal) -> Result<Trials> {
-    let scores = scores(contents, used);
     let costs = contents.tables.outcomes.iter();
     let costs: BTreeMap<&str, f64> = costs
         .filter_map(|outcome| Some((&*outcome.trial_id, outcome.cost_usd?)))
@@ -242,7 +250,7 @@ pub(crate) fn as_trials(contents: &Contents, used: &[&Trial], stop: &StopSignal)
             })?,
             group: trial.group.clone().unwrap_or_default(),
             completed: trial.is_complete(),
-            score: scores.get(trial.id()).copied(),
+            score: None,
             cost_usd: costs.get(trial.id()).copied(),
             source_granularity: trial.source_granularity(),
             observations: events.observations,
@@ -267,37 +275,5 @@ pub(crate) fn settings(study: &StudyConfig) -> Trials {
         tasks_held_back: 0,
         tasks_in_groups: None,
         seed: study.seed,
-    }
-}
-
-/// How well each of these trials did.
-fn scores<'a>(contents: &'a Contents, used: &[&Trial]) -> BTreeMap<&'a str, f64> {
-    let by_score = has_scores(contents, used);
-    let scores = outcomes(contents, used);
-    scores
-        .filter_map(|o| Some((&*o.trial_id, value(o.score, o.solved, by_score)?)))
-        .collect()
-}
-
-/// Whether any of these trials has a score, and not only says whether it solved its task.
-pub(crate) fn has_scores(contents: &Contents, used: &[&Trial]) -> bool {
-    outcomes(contents, used).any(|outcome| outcome.score.is_some())
-}
-
-fn outcomes<'a>(
-    contents: &'a Contents,
-    used: &[&Trial],
-) -> impl Iterator<Item = &'a OutcomeRecord> {
-    let used = ids(used.iter().map(|trial| trial.id()));
-    let outcomes = contents.tables.outcomes.iter();
-    outcomes.filter(move |outcome| used.contains(&outcome.trial_id))
-}
-
-/// How well a run did. Whether it solved its task counts as 1 or 0, but only if no run has a score,
-/// because the two cannot be compared with each other.
-pub(crate) fn value(score: Option<f64>, solved: Option<bool>, by_score: bool) -> Option<f64> {
-    match solved {
-        Some(solved) if !by_score => Some(f64::from(u8::from(solved))),
-        _ => score,
     }
 }

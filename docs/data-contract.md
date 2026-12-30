@@ -270,7 +270,7 @@ Which trials are for which step. `plan` writes this table. Write it yourself onl
 
 ### `outcomes.parquet`
 
-What each trial achieved and cost. This table is optional and has at most one row for each trial. `halbrand import` fills it with what the traces say. If it is there, `check` also asks whether the gap between two agents' scores depends on the harness. It takes `score`, or `solved` as 1 or 0 if no trial has a score. No other step uses the table. `read_outcomes()` returns an empty list for a study without it.
+What each trial achieved and cost. This table is optional and has at most one row for each trial. `halbrand import` fills it with what the traces say. If it is there, `check` also asks whether the gap between two agents' scores depends on the harness. It takes `score`, or `solved` as 1 or 0 if more trials have that. The two cannot be compared with each other, so it warns if some trials have only the other one. Trials that did not end as `completed` do not count. No other step uses the table. `read_outcomes()` returns an empty list for a study without it.
 
 | Column | Type | If left out | Meaning |
 | --- | --- | --- | --- |
@@ -392,7 +392,7 @@ halbrand import traces/ --out study.hb
 - A file can have any size if each of its lines is a run or a step, as in an `output.jsonl` of OpenHands or in Halbrand's own format. Any other file, each line and each sample can have up to 512 MB, or less if it holds very many small values, because these need far more memory than their text.
 - What a subagent did is not read, only that it was started.
 - Halbrand reads the order of the actions. Many formats also record the time of each action, but a study does not use it.
-- Scores and costs that a trace records are stored in the [outcomes](#outcomesparquet) of the study. `check` compares the scores.
+- Scores and costs that a trace records are stored in the [outcomes](#outcomesparquet) of the study. `check` compares the scores. A run that was cut short keeps its cost, but not its score.
 
 #### Runs that something else ended
 
@@ -422,7 +422,7 @@ halbrand import jobs/ --layout harbor --out study.hb
 ```
 
 - The tools of mini-swe-agent, OpenHands SDK, OpenCode, OpenCode 2, Terminus 2, Claude Code, Codex, Gemini CLI and SWE-agent are known. For other harnesses, the import asks what their tools do.
-- The harness, model and task come from each trial's `result.json`, and so do the reward and the cost.
+- The harness, model and task come from each trial's `result.json`, and so do the reward and the cost. A reward that Harbor calls invalid is left out.
 - A run counts as failed if the container, the API or Harbor itself cut it short. A run that hit a limit or timed out is kept, because that was the agent's doing.
 - Repeated runs of a task are numbered in the order of their folders, and all of them are kept. A failed trial that Harbor tried again does not count against the good one.
 - A trial without a usable `result.json` cannot be placed in the study, so the command counts these and names one.
@@ -533,7 +533,7 @@ The end of a run has these:
 |---|---|
 | `status` | `completed` if the agent stopped by itself or hit a limit, `failed` if something else cut the run short. Failed runs stay in the study but are not compared. |
 | `reason` | Why the run failed. |
-| `score`, `solved`, `cost_usd` | How good the result was, as a number and as true or false, and what the run cost. |
+| `score`, `solved`, `cost_usd` | How good the result was, as a number and as true or false, and what the run cost. The first two are not kept for a failed run. |
 
 - The end is optional, but write it: it is the only way to record an agent that did nothing, and a run that failed.
 - Lines of different runs can be mixed. One file can hold one run or all of them, and several files can form one study.

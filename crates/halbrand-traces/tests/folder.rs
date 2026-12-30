@@ -1886,6 +1886,31 @@ fn an_error_after_the_run_does_not_take_its_trace() {
     }
 }
 
+#[test]
+fn a_run_that_was_cut_short_has_a_cost_but_no_result() {
+    let root = TempDir::new().unwrap();
+    let line = |agent: &str, more: serde_json::Value| {
+        let mut line = json!({"harness": "h", "agent": agent, "task": "t"});
+        let fields = line.as_object_mut().unwrap();
+        fields.extend(more.as_object().unwrap().clone());
+        format!("{line}\n")
+    };
+    let end = |status| json!({"status": status, "score": 0, "solved": false, "cost_usd": 0.5});
+    let runs = [
+        line("a", end("completed")),
+        line("b", json!({"action": "read"})),
+        line("b", end("failed")),
+    ];
+    write(root.path(), "runs.jsonl", runs.concat());
+    let trials = plan_default(&root).trials;
+    let outcomes = trials.iter().map(|trial| {
+        let outcome = trial.outcome.unwrap();
+        (outcome.score, outcome.solved, outcome.cost_usd)
+    });
+    let expected = [(Some(0.0), Some(false), Some(0.5)), (None, None, Some(0.5))];
+    assert_eq!(outcomes.collect::<Vec<_>>(), expected);
+}
+
 /// One part of a log of Terminus 2. It repeats what the parts before it hold.
 fn part(copied: &[&str], own: &[&str], next: Option<&str>) -> String {
     let step = |command: &str, is_copied: bool| {

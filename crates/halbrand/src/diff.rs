@@ -1,6 +1,6 @@
 //! Compares two versions of one agent.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 
@@ -9,12 +9,14 @@ use halbrand_anor::{SourceGranularity, TerminalStatus};
 use halbrand_bundle::{parse_study, Bundle};
 use halbrand_check::diff::{self, Versions, USUAL_MARGIN};
 use halbrand_check::{Effort, Trials, Watch};
+use halbrand_traces::Outcome;
 use halbrand_westfold::check_tables;
 use serde::Serialize;
 
-use crate::check::{as_trials, has_scores, may_be_seen, place, recorded, settings, value};
+use crate::check::{as_trials, may_be_seen, place, recorded, settings};
 use crate::error::Result;
 use crate::import::{self, ImportOptions};
+use crate::results::{self, usual_kind, Kind, Known};
 use crate::select::known;
 use crate::study::is_study;
 use crate::tables::{self, Trial};
@@ -112,8 +114,12 @@ pub fn diff(
             count(sealed.len(), "task")
         ));
     }
-    let by_score = old.by_score || new.by_score;
-    let [old, new] = [old, new].map(|side| side.without(&sealed, by_score).measure());
+    old.leave_out(&sealed);
+    new.leave_out(&sealed);
+    let results = old.results.values().chain(new.results.values());
+    let (kind, unused_results) = usual_kind(results.copied());
+    warnings.extend(unused_results);
+    let [old, new] = [old, new].map(|side| side.judged_by(kind).measure());
     let versions = Versions {
         margin: options.margin,
         scores: options.scores,
@@ -134,8 +140,8 @@ pub fn diff(
 /// The runs of one version.
 struct Side {
     trials: Trials,
-    /// Whether its runs have scores, and not only say whether they solved their task.
-    by_score: bool,
+    /// How well its trials did.
+    results: BTreeMap<String, Known>,
     /// Tasks that are kept for a sealed test.
     sealed: BTreeSet<String>,
     warnings: Vec<String>,
@@ -162,6 +168,7 @@ impl Side {
         let (open, sealed): (Vec<&Trial>, Vec<&Trial>) =
             runs.partition(|t| may_be_seen(&contents, t));
 
+        let results = results::known(&contents, open.iter().copied());
         let is_imported = contents.manifest.imported_with.is_some();
         let mut trials = as_trials(&contents, &open, &how.stop)?;
         for (run, trial) in trials.trials.iter_mut().zip(&open) {
@@ -174,7 +181,10 @@ impl Side {
         }
         Ok(Self {
             trials,
-            by_score: has_scores(&contents, &open),
+            results: results
+                .into_iter()
+                .map(|(trial, known)| (trial.to_owned(), known))
+                .collect(),
             sealed: sealed.iter().map(|t| task_name(t, is_imported)).collect(),
             warnings: import::warnings(&bundle)?,
         })
@@ -193,7 +203,6 @@ impl Side {
         let runs: Vec<_> = runs
             .filter(|run| agent.is_none_or(|agent| *agent == run.agent))
             .collect();
-        let by_score = runs.iter().any(|run| run.outcome.score.is_some());
         let unreadable = runs.iter().filter(|run| run.trace.is_err()).count();
         let unreadable = (unreadable > 0).then(|| {
             format!(
@@ -203,6 +212,11 @@ impl Side {
             )
         });
         let ids = (1..).map(|n| format!("run-{n}"));
+        let results = ids.clone().zip(&runs).map(|(trial, run)| {
+            let Outcome { score, solved, .. } = run.outcome;
+            (trial, Known { score, solved })
+        });
+        let results = results.collect();
         let trials = ids.zip(runs).map(|(trial_id, run)| halbrand_check::Trial {
             agent: run.agent.clone(),
             harness: run.harness.clone(),
@@ -210,7 +224,7 @@ impl Side {
             task: import::lineage(&run.task_name()),
             group: import::factor(&run.group).unwrap_or_else(|| run.task_name()),
             completed: run.trace.is_ok(),
-            score: value(run.outcome.score, run.outcome.solved, by_score),
+            score: None,
             cost_usd: import::known_cost(run.outcome.cost_usd),
             source_granularity: SourceGranularity::EventStream,
             observations: match &run.trace {
@@ -234,19 +248,29 @@ impl Side {
                 trials,
                 ..settings(&parse_study(&toml)?)
             },
-            by_score,
+            results,
             sealed: BTreeSet::new(),
             warnings: warnings.chain(unreadable).chain(ignored).collect(),
         })
     }
 
-    /// The runs of the tasks that may be looked at. If only one side has scores, whether a run of
-    /// the other one solved its task cannot be compared with them.
-    fn without(mut self, sealed: &BTreeSet<String>, by_score: bool) -> Trials {
-        let trials = &mut self.trials.trials;
-        trials.retain(|trial| !sealed.contains(&trial.task));
-        if by_score && !self.by_score {
-            trials.iter_mut().for_each(|trial| trial.score = None);
+    /// Drops the runs of these tasks.
+    fn leave_out(&mut self, tasks: &BTreeSet<String>) {
+        let results = &mut self.results;
+        self.trials.trials.retain(|trial| {
+            let is_kept = !tasks.contains(&trial.task);
+            if !is_kept {
+                results.remove(&trial.trial_id);
+            }
+            is_kept
+        });
+    }
+
+    /// The runs, with this kind of result as their score.
+    fn judged_by(mut self, kind: Kind) -> Trials {
+        for trial in &mut self.trials.trials {
+            let known = self.results.get(&trial.trial_id);
+            trial.score = known.and_then(|known| known.number(kind));
         }
         self.trials
     }

@@ -47,6 +47,8 @@ pub struct Trial {
     pub group: String,
     /// Whether the run ended normally and all of its events were kept.
     pub completed: bool,
+    /// How well the run did, if that is known. It counts even if the run is not `completed`, so
+    /// leave it out if something other than the agent ended the run.
     #[serde(default)]
     pub score: Option<f64>,
     /// What the run cost in US dollars, if that is known.

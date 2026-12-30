@@ -9,7 +9,7 @@ use std::path::Path;
 use common::{files, trace, traces, write};
 use halbrand::records::LabelSource::SelfDeclared;
 use halbrand::records::{Factor, OutcomeRecord, TerminalStatus};
-use halbrand::{Error, ImportOptions, Study};
+use halbrand::{Answer, Error, ImportOptions, Study};
 use halbrand_bundle::BundleError;
 use halbrand_traces::ImportError;
 use serde_json::{json, Value};
@@ -97,14 +97,14 @@ fn an_import_stores_how_the_runs_ended() {
 }
 
 /// The result of a Harbor trial, which says the harness, the agent, the task and the reward.
-fn harbor(root: &Path, harness: &str, agent: &str, task: usize, reward: f64) {
+fn harbor(root: &Path, harness: &str, agent: &str, task: usize, reward: f64, error: Value) {
     let name = format!("{harness}-{agent}-{task}");
     let result = json!({
         "trial_name": name,
         "task_name": format!("t{task}"),
         "agent_info": { "name": harness, "version": "1", "model_info": { "name": agent } },
         "verifier_result": { "rewards": { "reward": reward } },
-        "exception_info": null,
+        "exception_info": error,
     });
     write(
         root,
@@ -126,6 +126,16 @@ fn harbor(root: &Path, harness: &str, agent: &str, task: usize, reward: f64) {
     );
 }
 
+fn from_harbor() -> ImportOptions {
+    ImportOptions {
+        layout: "harbor".parse().unwrap(),
+        tools: "[claude-code]\nbash = { shell = \"command\" }\n"
+            .parse()
+            .unwrap(),
+        ..ImportOptions::default()
+    }
+}
+
 #[test]
 fn the_rewards_of_harbor_reach_the_check() {
     let folder = tempdir().unwrap();
@@ -143,17 +153,11 @@ fn the_rewards_of_harbor_reach_the_check() {
                 agent,
                 task,
                 f64::from(u8::from(good)),
+                Value::Null,
             );
         }
     }
-    let options = ImportOptions {
-        layout: "harbor".parse().unwrap(),
-        tools: "[claude-code]\nbash = { shell = \"command\" }\n"
-            .parse()
-            .unwrap(),
-        ..ImportOptions::default()
-    };
-    let study = import(&folder, &options).unwrap();
+    let study = import(&folder, &from_harbor()).unwrap();
     let check = study.check().unwrap();
     let [scores] = &check.found.scores[..] else {
         panic!("{:?}", check.found.scores)
@@ -281,6 +285,52 @@ fn names_that_no_record_can_hold_are_shortened() {
     let lengths: Vec<_> = groups.iter().map(|(a, b)| (a.len(), b.len())).collect();
     assert_eq!(lengths, [(22, 32), (128, 256), (128, 256)]);
     assert!(groups.first().unwrap().0.starts_with("two lines-"));
+}
+
+#[test]
+fn the_reward_of_a_run_that_failed_for_outside_reasons_does_not_count() {
+    let folder = tempdir().unwrap();
+    let error = |name: &str, valid: bool| json!({ "exception_type": name, "policy": { "has_valid_reward": valid } });
+    for task in 0..40 {
+        for harness in ["mini-swe-agent", "claude-code"] {
+            harbor(folder.path(), harness, "alpha", task, 1.0, Value::Null);
+        }
+        harbor(folder.path(), "claude-code", "beta", task, 1.0, Value::Null);
+        let (reward, error) = match task {
+            0..15 => (0.0, error("ApiConnectionError", false)),
+            // The agent had finished, but nobody could say how well.
+            15 => (0.0, error("VerifierTimeoutError", false)),
+            16 => (0.5, error("AgentTimeoutError", true)),
+            _ => (1.0, Value::Null),
+        };
+        harbor(folder.path(), "mini-swe-agent", "beta", task, reward, error);
+    }
+    // This run has a result, but nobody can tell what its agent did.
+    let log = "traces/job/mini-swe-agent-beta-17/agent/trajectory.json";
+    write(folder.path(), log, "{}");
+
+    let study = import(&folder, &from_harbor()).unwrap();
+    let outcomes = study.bundle().tables().unwrap().outcomes;
+    let score = |task: usize| {
+        let id = format!("t{task}/mini-swe-agent/beta");
+        let mut outcomes = outcomes.iter();
+        outcomes.find(|o| o.trial_id == id).and_then(|o| o.score)
+    };
+    assert_eq!(
+        [0, 14, 15, 16, 17].map(score),
+        [None, None, None, Some(0.5), Some(1.0)]
+    );
+
+    let check = study.check().unwrap();
+    let [scores] = &check.found.scores[..] else {
+        panic!("{:?}", check.found.scores)
+    };
+    assert_eq!(scores.harnesses, ["claude-code", "mini-swe-agent"]);
+    // Tasks 0 to 15 and 17 have no result that could be compared.
+    assert_eq!(scores.tasks, 23);
+    assert_eq!(scores.gaps[0].value, 0.0);
+    assert!((scores.gaps[1].value - 0.5 / 23.0).abs() < 1e-12);
+    assert_ne!(check.found.answer(), Answer::Yes);
 }
 
 #[test]
