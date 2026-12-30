@@ -98,9 +98,14 @@ export async function startChrome() {
       return result.value;
     }
     async function until(expression) {
-      await run(`new Promise((done) => {
-        (function look() { (${expression}) ? done() : setTimeout(look, 10); })();
-      })`);
+      const late = JSON.stringify(`this did not come true: ${expression}`);
+      await run(`(async () => {
+        const end = Date.now() + ${PATIENCE_MS / 2};
+        while (!(${expression})) {
+          if (Date.now() > end) throw new Error(${late});
+          await new Promise((next) => setTimeout(next, 10));
+        }
+      })()`);
     }
     async function visit(address) {
       const loaded = next("Page.loadEventFired");

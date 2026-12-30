@@ -64,8 +64,8 @@ async function open(name, script = RECORD, doctype = undefined) {
     }
     await touchAt(start + 0.05, "touchEnd");
   };
-  const touchScreen = () =>
-    tab.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+  const touchScreen = (enabled = true) =>
+    tab.send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 5 });
   const pause = (ms) => tab.run(`new Promise((done) => setTimeout(done, ${ms}))`);
   /** Moves the clock that the recorder looks at, but not the times of events. */
   const advance = (ms) => tab.run(`{
@@ -76,7 +76,13 @@ async function open(name, script = RECORD, doctype = undefined) {
   const recorded = () =>
     tab.run(`collector.snapshot().map((e) =>
       [e.event_kind, e.input_mode, ...(e.unit === "count" ? [] : [e.value ?? [e.dx, e.dy]])])`);
-  return { ...tab, mouse, click, press, wheel, touch, fling, touchScreen, pause, advance, recorded };
+  /** Waits until this is true. If it never is, the error says what the page has seen last. */
+  const until = (expression) =>
+    tab.until(expression).catch(async ({ message }) => {
+      const last = (await recorded()).slice(-5);
+      throw new Error(`${message}\nThe last events: ${JSON.stringify(last)}`);
+    });
+  return { ...tab, until, mouse, click, press, wheel, touch, fling, touchScreen, pause, advance, recorded };
 }
 
 /** Scrolls of one mode only, which together went as far as the page did. */
@@ -729,8 +735,10 @@ test("a touch is a touch: tapping, dragging and scrolling", async () => {
   assert.deepEqual(new Set(moves), new Set(["pointer_move touch"]));
   assertScrolls(events.slice(first), "touch", await tab.run("scrollY"));
 
-  // Then someone uses the wheel of a mouse.
-  await tab.wheel(300, 600, 100);
+  // Then someone goes on at a computer with a mouse.
+  await tab.send("Emulation.clearDeviceMetricsOverride");
+  await tab.touchScreen(false);
+  await tab.wheel(100, 100, 100);
   await tab.until("collector.snapshot().at(-1).input_mode !== 'touch'");
   assert.deepEqual((await tab.recorded()).at(-1).slice(0, 2), ["scroll", "mouse_keyboard"]);
 });
