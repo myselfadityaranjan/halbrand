@@ -231,9 +231,17 @@ fn two_versions_that_both_agents_used_are_compared_like_two_harnesses() {
     for run in &mut upgrade.runs {
         run.harness = "H".into();
     }
+    // A version that only one agent used cannot be compared, so it does not count.
+    let mut one_shared = upgrade.clone();
+    for run in &mut one_shared.runs {
+        if run.agent == "B" {
+            run.harness_version = Some("1.0".into());
+        }
+    }
     let report = ask(upgrade);
     assert_eq!(report.comparisons[0].harnesses, ["H 1.0", "H 2.0"]);
     assert_eq!(report.comparisons[0].verdict, Verdict::DependsOnHarness);
+    assert_eq!(ask(one_shared).comparisons[0].harnesses, ["H"]);
 }
 
 /// Scores of 0 or 1 with a chance of success for each agent and harness: AX, BX, AY, BY.
@@ -281,6 +289,68 @@ fn a_run_that_failed_still_has_a_score() {
     assert_eq!((score.gaps[0].value, score.gaps[1].value), (0.0, 1.0));
     assert_eq!(score.verdict, ScoreVerdict::ChangesWithHarness);
     assert_eq!(report.answer(), Answer::Yes);
+}
+
+#[test]
+fn scores_are_compared_even_if_no_run_shows_what_was_done() {
+    let mut study = study(30, &two_by_two([NONE, NONE], [NONE, NONE]), 1);
+    for run in &mut study.runs {
+        run.score = Some(f64::from(u8::from(run.agent == "A" || run.harness == "X")));
+        run.features.fill(None);
+    }
+    let report = ask(study);
+    assert_eq!(report.comparisons[0].verdict, Verdict::NoRuns);
+    assert_eq!(report.scores[0].verdict, ScoreVerdict::ChangesWithHarness);
+    assert_eq!(report.answer(), Answer::Yes);
+}
+
+#[test]
+fn ten_tasks_are_enough_for_numbers_and_nine_are_not() {
+    let of = |tasks| {
+        let mut report = ask(study(tasks, &two_by_two([READS, EDITS], [READS, EDITS]), 1));
+        (report.comparisons.remove(0), report.harness_effects.len())
+    };
+    let (nine, effects) = of(9);
+    assert_eq!((nine.verdict, effects), (Verdict::TooFewTasks, 0));
+    assert!(nine.steps.is_empty());
+    let (ten, effects) = of(10);
+    assert_eq!((ten.steps.len(), effects), (4, 2));
+    for step in &ten.steps {
+        let [x, y] = step.within.map(|w| w.value);
+        assert!((step.within_mean.value - (x + y) / 2.0).abs() < 1e-12);
+        let [to_x, to_y] = step.across.map(|a| a.value);
+        let drop = (x + y - to_x - to_y) / 2.0;
+        assert!((step.drop.value - drop).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn the_report_says_how_much_the_harness_itself_changes() {
+    let told_apart = |shift| {
+        let report = ask(study(
+            100,
+            &two_by_two([READS, EDITS], [plus(READS, shift), EDITS]),
+            1,
+        ));
+        let of = |agent: &str| {
+            let effect = report
+                .harness_effects
+                .iter()
+                .find(|e| e.agent == agent)
+                .unwrap();
+            assert_eq!((effect.tasks, &effect.cutoffs[..]), (100, &CUTOFFS[..]));
+            effect.told_apart[3].value
+        };
+        (of("A"), of("B"), report.to_string())
+    };
+    let (a, b, text) = told_apart(SHIFT);
+    assert!(a > 0.9 && (0.35..0.65).contains(&b), "{a} {b}");
+    let text: Vec<&str> = text.split_whitespace().collect();
+    assert!(text
+        .join(" ")
+        .contains("How much the harness itself changes: two runs"));
+    let (a, _, _) = told_apart(NONE);
+    assert!((0.35..0.65).contains(&a), "{a}");
 }
 
 #[test]

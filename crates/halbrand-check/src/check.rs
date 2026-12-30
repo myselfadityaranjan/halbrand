@@ -81,7 +81,7 @@ pub fn check(study: Study, effort: Effort) -> Result<Report, CheckError> {
     name_versions(&mut runs);
     let scored = Runs::new(runs.iter().filter(|r| r.score.is_some()), measures)?;
     let acted = Runs::new(runs.iter().filter(|r| r.completed && r.acted()), measures)?;
-    if acted.is_empty() {
+    if acted.is_empty() && scored.is_empty() {
         return Err(CheckError::NoRuns);
     }
 
@@ -106,11 +106,7 @@ pub fn check(study: Study, effort: Effort) -> Result<Report, CheckError> {
     let p: Vec<f64> = scores.iter().map(|s| s.p).collect();
     let scale = score_scale(&runs);
     for (score, real) in scores.iter_mut().zip(real(&p)) {
-        score.verdict = match score.change {
-            _ if real => ScoreVerdict::ChangesWithHarness,
-            c if c.low > -NOTABLE * scale && c.high < NOTABLE * scale => ScoreVerdict::Holds,
-            _ => ScoreVerdict::Unclear,
-        };
+        score.judge(real, scale);
     }
 
     let effects = agents.par_iter().flat_map_iter(|agent| {

@@ -260,6 +260,21 @@ pub struct ScoreComparison {
     pub verdict: ScoreVerdict,
 }
 
+impl ScoreComparison {
+    /// `real` says whether chance does not explain the change, and `scale` how far apart two
+    /// scores can be.
+    pub(crate) fn judge(&mut self, real: bool, scale: f64) {
+        let limit = NOTABLE * scale;
+        self.verdict = if real {
+            ScoreVerdict::ChangesWithHarness
+        } else if -limit < self.change.low && self.change.high < limit {
+            ScoreVerdict::Holds
+        } else {
+            ScoreVerdict::Unclear
+        };
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Report {
     pub comparisons: Vec<Comparison>,
@@ -711,6 +726,35 @@ mod tests {
         assert_eq!(judged(steps(0.05), |_| ()).tasks_needed(), None);
         let close = vec![at(clear, (0.09, 0.05), false)];
         assert_eq!(judged(close, |_| ()).tasks_needed(), None);
+    }
+
+    #[test]
+    fn scores_hold_if_even_a_change_at_the_end_of_the_interval_is_small() {
+        let verdict = |low, high, real, scale| {
+            let some = Estimate::new(0.0, 0.1);
+            let mut found = ScoreComparison {
+                agents: ["A", "B"].map(String::from),
+                harnesses: ["X", "Y"].map(String::from),
+                tasks: 100,
+                means: [[some; 2]; 2],
+                gaps: [some; 2],
+                change: Estimate { low, high, ..some },
+                p: 0.5,
+                verdict: ScoreVerdict::Unclear,
+            };
+            found.judge(real, scale);
+            found.verdict
+        };
+        assert_eq!(verdict(-0.09, 0.09, false, 1.0), ScoreVerdict::Holds);
+        assert_eq!(verdict(-0.1, 0.05, false, 1.0), ScoreVerdict::Unclear);
+        assert_eq!(verdict(-0.05, 0.1, false, 1.0), ScoreVerdict::Unclear);
+        // On a scale from 0 to 100, a change of 9 points is small as well.
+        assert_eq!(verdict(-9.0, 9.0, false, 100.0), ScoreVerdict::Holds);
+        assert_eq!(verdict(-11.0, 9.0, false, 100.0), ScoreVerdict::Unclear);
+        assert_eq!(
+            verdict(0.01, 0.09, true, 1.0),
+            ScoreVerdict::ChangesWithHarness
+        );
     }
 
     #[test]
