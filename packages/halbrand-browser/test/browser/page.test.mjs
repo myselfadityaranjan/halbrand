@@ -269,6 +269,43 @@ test("after stopping nothing is recorded, and recording again leaves a gap", asy
   assert.deepEqual(events.map((e) => [e.event_kind, e.segment_id]), [["click", 0], ["key_press", 1]]);
 });
 
+test("a frame needs a collector of its own, because it has its own events and clock", async () => {
+  const inner = site.page("inner", RECORD, `<button ${at(0, 0, 100, 40)}">Inner</button>`);
+  const outer = `${RECORD}
+    const frame = document.createElement("iframe");
+    frame.src = ${JSON.stringify(inner)};
+    frame.style = "position: absolute; left: 0; top: 0; width: 300px; height: 100px; border: 0";
+    await new Promise((done) => setTimeout(done, 300));
+    document.body.append(frame);
+    await new Promise((done) => frame.addEventListener("load", done));`;
+  const tab = await open("outer", outer);
+  await tab.until("frames[0].ready");
+  await tab.click(10, 10);
+  assert.deepEqual(await tab.recorded(), []);
+  const [click] = await tab.run("frames[0].collector.snapshot()");
+  assert.equal(click.event_kind, "click");
+  const [here, there] = await tab.run("[performance.now(), frames[0].performance.now()]");
+  assert.ok(here - there >= 299 && click.occurred_ms <= there, `${here} ${there}`);
+});
+
+test("a worker can extract features while the page goes on", async () => {
+  const worker = `
+    import { HalbrandBrowserEngine } from "\${location.origin}/package/dist/index.js";
+    const engine = await HalbrandBrowserEngine.load();
+    onmessage = ({ data }) =>
+      postMessage(engine.replayAndExtract("t1", data, 1e6, "timing_v1").view.values);
+    postMessage("ready");`;
+  const tab = await open("worker", `${RECORD}
+    const code = new Blob([\`${worker}\`], { type: "text/javascript" });
+    const worker = new Worker(URL.createObjectURL(code), { type: "module" });
+    const answer = () => new Promise((done) => (worker.onmessage = (event) => done(event.data)));
+    await answer();
+    for (const at of [100, 220, 300]) collector.recordClick(at);
+    worker.postMessage(collector.snapshot());
+    window.values = await answer();`);
+  assert.deepEqual(await tab.run("values"), [100, 2]);
+});
+
 test("mistakes are errors that say what to do", async () => {
   const tab = await open("mistakes");
   const error = (call) => tab.run(`{ let text; try { ${call} } catch (error) { text = String(error); } text }`);

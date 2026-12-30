@@ -253,6 +253,10 @@ test("a model's columns must be in the order it was trained on", () => {
   const { expected, valid_actual, swapped_columns_actual } = westGate("schema_compat.json");
   assert.equal(engine.verifyBundleCompatibility(expected, valid_actual), true);
   assert.throws(
+    () => engine.verifyBundleCompatibility(expected, { ...valid_actual, view_revision: "9.9.9" }),
+    { message: "bundle compatibility mismatch on 'view_revision': expected '1.0.0', found '9.9.9'" }
+  );
+  assert.throws(
     () => engine.verifyBundleCompatibility(expected, swapped_columns_actual),
     /column order mismatch/
   );

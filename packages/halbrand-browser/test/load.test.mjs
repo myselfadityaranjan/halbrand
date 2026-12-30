@@ -67,6 +67,13 @@ for (const [name, source] of Object.entries({
   test(`load() takes ${name}`, async () => works(await load(source())));
 }
 
+test("load() fetches a web address that it was given", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => answer(file));
+  const web = "https://example.org/assets/engine-1a2b.wasm";
+  for (const source of [web, new URL(web), { href: web }]) works(await load(source));
+  assert.deepEqual(fetch.mock.calls.map((call) => call.arguments), [[web], [web], [web]]);
+});
+
 const something = /^Error: something else was loaded instead of halbrand_wasm_bg\.wasm; the README/;
 const takes = /^TypeError: load\(\) takes the bytes or the address of halbrand_wasm_bg\.wasm, the answer/;
 const unloadable = /^Error: halbrand_wasm_bg\.wasm could not be loaded; the README .* 'If load\(\) fails'$/;
