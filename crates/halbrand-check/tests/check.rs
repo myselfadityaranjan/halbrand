@@ -357,7 +357,7 @@ fn ten_tasks_are_enough_for_numbers_and_nine_are_not() {
     assert_eq!((ten.steps.len(), effects), (4, 2));
     for step in &ten.steps {
         let [x, y] = step.within.map(|w| w.value);
-        assert!((step.within_mean.value - (x + y) / 2.0).abs() < 1e-12);
+        assert!((step.within_mean.unwrap().value - (x + y) / 2.0).abs() < 1e-12);
         let [to_x, to_y] = step.across.map(|a| a.value);
         let drop = (x + y - to_x - to_y) / 2.0;
         assert!((step.drop.value - drop).abs() < 1e-12);

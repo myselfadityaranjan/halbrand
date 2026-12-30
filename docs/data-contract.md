@@ -135,6 +135,13 @@ YES. What sets these agents apart in one harness does not fully carry over to th
                                                across      50%      50%
   -> Compare them within one harness at a time, and say which.
 
+And the differences between their scores?
+
+NO. The gap between their scores is about the same in both harnesses.
+  Agents              Harness   Tasks          Scores     Gap      Change (95%)
+  agent-a vs agent-b  editor       60  1.000 vs 1.000  +0.000            +0.000
+                      terminal         1.000 vs 1.000  +0.000  [-0.050, +0.050]
+
 Within and across: given one run of each agent on the same task, how often a classifier says
 correctly which is whose. It learned from other tasks, in the same harness (within) or in the
 other one (across). 50% is a coin toss, and less means that the difference points the other way.
@@ -248,7 +255,7 @@ Which trials are for which step. `plan` writes this table. Write it yourself onl
 
 ### `outcomes.parquet`
 
-What each trial achieved and cost. This table is optional and has at most one row for each trial. No step uses it yet. It is kept with the study under the same checks, and `--delete` removes the rows of withdrawn trials. `read_outcomes()` returns an empty list for a study without it.
+What each trial achieved and cost. This table is optional and has at most one row for each trial. `halbrand import` fills it with what the traces say. If it is there, `check` also asks whether the gap between two agents' scores depends on the harness. It takes `score`, or `solved` as 1 or 0 if no trial has a score. No other step uses the table. `read_outcomes()` returns an empty list for a study without it.
 
 | Column | Type | If left out | Meaning |
 | --- | --- | --- | --- |
@@ -271,6 +278,8 @@ Halbrand writes this file. `RunBundle.read_manifest()` returns it.
 | `artifact_checksums` | The checksum of every other file |
 | `input_snapshot_sha256` | One checksum over those of all tables |
 | `splits_made_with` | The settings that made the splits, or nothing if you supplied them |
+| `checked_before_split` | Whether `check` ran before the tasks were split, and so has seen the test tasks |
+| `imported_with` | For an imported study: the version of Halbrand, the layout, and the rules from your file for `--tools` |
 | `test_set_openings` | Every look at the test set: when, and with which models |
 | `changes` | How often the study was changed |
 | `extractor_versions` | The versions of Halbrand and its feature extraction that created the study |
@@ -325,10 +334,13 @@ halbrand import traces/ --out study.hb
 - If agents ran a task more than once, `{run}` in the layout says what tells the runs apart, for example `--layout "{harness}/{agent}/run-{run}/{task}.json"`. All of them are kept. Repeats of a task are never counted as more tasks. If a file holds repeats itself, as logs of Inspect do, `{run}` can still number the files.
 - Every agent is expected on every task, under each harness it was used with. A missing or unreadable trace stays in the study as a failed run, and the command names examples. The import stops if there are more than 20 planned runs for each trace, because then the name of the agent or the task is most likely new in every run.
 - The version of the harness is stored for each run if the trace or a `{version}` in the layout says it. The command warns if a harness did not run in one version for all agents.
-- Links are followed and hidden files are skipped. A folder that cannot be opened stops the import, because its runs would be missing without a trace.
+- Links are followed and hidden files are skipped. A link to a file that was read already does not count as another run, and the command says how many there are.
+- The command warns about files that hold exactly the same. A copied trace is not a run of its own.
+- A folder that cannot be opened stops the import, because its runs would be missing without a trace.
 - `--outsider NAME` keeps an agent for testing unknown agents only.
 - Files that are not traces are ignored, and the command names some of them.
-- The study is written in one go: if the command is stopped, nothing is left behind. It never writes into a folder that holds files.
+- The study is written in one go: if you stop the command, nothing is left behind. If it is killed, a folder such as `.study.hb.unfinished` stays, which the next import removes. It never writes into a folder that holds files.
+- `report/import.json` in the study keeps what the command found. `halbrand check` repeats its warnings.
 
 #### Formats
 
@@ -358,7 +370,7 @@ halbrand import traces/ --out study.hb
 - Inspect writes compressed `.eval` files by default. Turn them into text first with `inspect log convert --to json --output-dir logs-json logs/`.
 - What a subagent did is not read, only that it was started.
 - Halbrand reads the order of the actions. Many formats also record the time of each action, but a study does not use it.
-- Scores and costs that a trace records are read too. They do not count in any comparison.
+- Scores and costs that a trace records are stored in the [outcomes](#outcomesparquet) of the study. `check` compares the scores.
 
 #### Runs that something else ended
 
@@ -435,7 +447,7 @@ shell = { shell = "command" }
 - Your rules count before those of Halbrand, a full name counts before one with `*`, and a section for a harness counts before `["*"]`.
 - If your harness has the same tools as another one, write `my-harness = "claude-code"` above the first section.
 - A section needs the name that the report or `--list-tools` shows for the harness. The import warns about a section whose name fits no harness in the traces.
-- The report of the import lists the rules that came from your file.
+- The report of the import lists the rules that came from your file, and `imported_with` in the study's manifest keeps them.
 - If no call has the argument that a rule looks at, the import asks about the tool. If only some lack it, these count as `other`, and the report says how many.
 
 The import warns if more than 10% of an agent's steps count as `other`, because then little is known about what it did.

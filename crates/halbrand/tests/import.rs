@@ -1,0 +1,298 @@
+//! Studies made from folders of traces.
+
+mod common;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+
+use common::files;
+use halbrand::{Error, ImportOptions, Study};
+use halbrand_anor::{OutcomeRecord, TerminalStatus};
+use halbrand_bundle::BundleError;
+use halbrand_traces::ImportError;
+use serde_json::{json, Value};
+use tempfile::{tempdir, TempDir};
+
+/// A trace of mini-swe-agent. Its comment makes it differ from the other ones.
+fn trace(name: &str, commands: &[&str], info: Value) -> Value {
+    let replies = commands.iter().map(|command| {
+        json!({
+            "role": "assistant",
+            "content": format!("THOUGHT: {name}\n\n```bash\n{command}\n```"),
+        })
+    });
+    json!({ "messages": replies.collect::<Vec<_>>(), "info": info })
+}
+
+fn write(root: &Path, name: &str, text: &str) {
+    let path = root.join(name);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+/// Two agents in two harnesses on some tasks.
+fn traces(tasks: usize) -> TempDir {
+    let folder = tempdir().unwrap();
+    for task in 0..tasks {
+        for (agent, command) in [("alpha", "cat a.py"), ("beta", "pytest")] {
+            for harness in ["one", "two"] {
+                let name = format!("traces/{harness}/{agent}/t{task}.json");
+                let trace = trace(
+                    &name,
+                    &[command, "ls"],
+                    json!({ "exit_status": "LimitsExceeded" }),
+                );
+                write(folder.path(), &name, &trace.to_string());
+            }
+        }
+    }
+    folder
+}
+
+fn import(folder: &TempDir, options: &ImportOptions) -> Result<Study, Error> {
+    let traces = folder.path().join("traces");
+    Study::import(traces, folder.path().join("s.hb"), options).map(|(study, _)| study)
+}
+
+fn names(folder: &Path) -> BTreeSet<String> {
+    let entries = fs::read_dir(folder).unwrap();
+    entries
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect()
+}
+
+#[test]
+fn an_import_keeps_every_run_and_what_it_found() {
+    let folder = traces(3);
+    fs::remove_file(folder.path().join("traces/two/beta/t2.json")).unwrap();
+    let path = folder.path().join("s.hb");
+    let from = folder.path().join("traces");
+    let (study, report) = Study::import(from, &path, &ImportOptions::default()).unwrap();
+    assert_eq!(
+        names(folder.path()),
+        ["s.hb".into(), "traces".into()].into()
+    );
+
+    let tables = study.bundle().tables().unwrap();
+    let failed: Vec<&str> = tables
+        .assignments
+        .iter()
+        .filter(|a| a.terminal_status == TerminalStatus::Failed)
+        .map(|a| a.trial_id.as_str())
+        .collect();
+    assert_eq!(
+        (tables.assignments.len(), failed),
+        (12, vec!["t2/two/beta"])
+    );
+    let events = tables.observations.of_trial("t0/one/beta").unwrap();
+    let kinds: Vec<(&str, i64)> = events
+        .iter()
+        .map(|e| (e.event_kind.as_str(), e.available_ms))
+        .collect();
+    assert_eq!(kinds, [("test", 1), ("read", 2)]);
+    assert_eq!(tables.outcomes, []);
+
+    let stored = study.bundle().read_report("import.json").unwrap();
+    let stored: Value = serde_json::from_str(&stored).unwrap();
+    assert_eq!(stored, serde_json::to_value(&report).unwrap());
+    let with = study.bundle().manifest().unwrap().imported_with.unwrap();
+    assert_eq!(with.halbrand, env!("CARGO_PKG_VERSION"));
+    assert_eq!(with.layout, "{harness}/{agent}/{task}.json");
+    assert_eq!(with.tools, BTreeMap::new());
+}
+
+#[test]
+fn an_import_stores_how_the_runs_ended() {
+    let folder = traces(2);
+    let path = folder.path().join("traces/one/alpha/t0.json");
+    let info = json!({
+        "exit_status": "LimitsExceeded",
+        "model_stats": { "instance_cost": 0.25 },
+    });
+    fs::write(&path, trace("x", &["ls"], info).to_string()).unwrap();
+    let study = import(&folder, &ImportOptions::default()).unwrap();
+    let expected = OutcomeRecord {
+        trial_id: "t0/one/alpha".to_owned(),
+        score: None,
+        solved: None,
+        cost_usd: Some(0.25),
+    };
+    assert_eq!(study.bundle().tables().unwrap().outcomes, [expected]);
+}
+
+/// The result of a Harbor trial, which says the harness, the agent, the task and the reward.
+fn harbor(root: &Path, harness: &str, agent: &str, task: usize, reward: f64) {
+    let name = format!("{harness}-{agent}-{task}");
+    let result = json!({
+        "trial_name": name,
+        "task_name": format!("t{task}"),
+        "agent_info": { "name": harness, "version": "1", "model_info": { "name": agent } },
+        "verifier_result": { "rewards": { "reward": reward } },
+        "exception_info": null,
+    });
+    write(
+        root,
+        &format!("traces/job/{name}/result.json"),
+        &result.to_string(),
+    );
+    let call =
+        json!([{ "tool_call_id": "1", "function_name": "bash", "arguments": { "command": "ls" } }]);
+    let log = json!({
+        "schema_version": "ATIF-v1.7",
+        "session_id": name,
+        "agent": { "name": harness, "version": "1" },
+        "steps": [{ "step_id": 1, "source": "agent", "message": "", "tool_calls": call }],
+    });
+    write(
+        root,
+        &format!("traces/job/{name}/agent/trajectory.json"),
+        &log.to_string(),
+    );
+}
+
+#[test]
+fn the_rewards_of_harbor_reach_the_check() {
+    let folder = tempdir().unwrap();
+    for task in 0..60 {
+        for (harness, agent) in [
+            ("mini-swe-agent", "alpha"),
+            ("mini-swe-agent", "beta"),
+            ("claude-code", "alpha"),
+            ("claude-code", "beta"),
+        ] {
+            let good = (harness, agent) == ("claude-code", "beta") || task % 3 == 0;
+            harbor(
+                folder.path(),
+                harness,
+                agent,
+                task,
+                f64::from(u8::from(good)),
+            );
+        }
+    }
+    let options = ImportOptions {
+        layout: "harbor".parse().unwrap(),
+        tools: "[claude-code]\nbash = { shell = \"command\" }\n"
+            .parse()
+            .unwrap(),
+        ..ImportOptions::default()
+    };
+    let study = import(&folder, &options).unwrap();
+    let check = study.check().unwrap();
+    let [scores] = &check.found.scores[..] else {
+        panic!("{:?}", check.found.scores)
+    };
+    assert_eq!(scores.harnesses, ["claude-code", "mini-swe-agent"]);
+    let mean = |harness: usize, agent: usize| scores.means[harness][agent].value;
+    assert_eq!((mean(0, 1), mean(1, 0)), (1.0, mean(1, 1)));
+    assert!((mean(0, 0) - 1.0 / 3.0).abs() < 1e-12);
+
+    let with = study.bundle().manifest().unwrap().imported_with.unwrap();
+    assert_eq!(with.layout, "harbor");
+    let rules = json!({ "claude-code": { "bash": { "shell": "command" } } });
+    assert_eq!(serde_json::to_value(with.tools).unwrap(), rules);
+}
+
+#[test]
+fn a_check_repeats_what_the_import_warned_about() {
+    let folder = traces(3);
+    let from = folder.path().join("traces/one/alpha/t0.json");
+    fs::copy(from, folder.path().join("traces/one/alpha/t1.json")).unwrap();
+    let study = import(&folder, &ImportOptions::default()).unwrap();
+    let check = study.check().unwrap();
+    let [warning] = &check.warnings[..] else {
+        panic!("{:?}", check.warnings)
+    };
+    assert!(
+        warning.starts_with("1 trace holds exactly the same as another one"),
+        "{warning}"
+    );
+    assert!(check
+        .to_string()
+        .ends_with(&format!("\n\nWarning: {warning}\n")));
+
+    study.withdraw("t2/one/beta", "asked").unwrap();
+    let check = study.check().unwrap();
+    let unknown = "What the import of the traces warned about is no longer known, because some of \
+                   the trials were withdrawn.";
+    assert_eq!(check.warnings, [unknown]);
+}
+
+#[test]
+fn a_stopped_import_leaves_nothing_behind() {
+    let folder = traces(3);
+    let options = ImportOptions::default();
+    options.stop.stop();
+    let error = import(&folder, &options).unwrap_err();
+    assert!(matches!(error, Error::Stopped), "{error}");
+    assert_eq!(names(folder.path()), ["traces".into()].into());
+}
+
+#[test]
+fn a_failed_import_leaves_nothing_behind() {
+    let folder = traces(1);
+    let bad = json!({ "messages": [{ "role": "assistant", "tool_calls": [
+        { "function": { "name": "fly", "arguments": "{}" } }
+    ] }] });
+    write(folder.path(), "traces/one/alpha/t0.json", &bad.to_string());
+    let error = import(&folder, &ImportOptions::default()).unwrap_err();
+    assert!(
+        matches!(&error, Error::Import(ImportError::UnknownTools(_))),
+        "{error}"
+    );
+    assert!(error.to_string().contains("fly"), "{error}");
+    assert_eq!(names(folder.path()), ["traces".into()].into());
+}
+
+#[test]
+fn an_import_waits_for_nobody_and_removes_what_a_killed_one_left() {
+    let folder = traces(3);
+    let left = folder.path().join(".s.hb.unfinished");
+    write(&left, "study/study.toml", "half");
+    let lock = fs::File::create(left.join("lock")).unwrap();
+    lock.lock().unwrap();
+    let error = import(&folder, &ImportOptions::default())
+        .unwrap_err()
+        .to_string();
+    assert!(error.starts_with("another import is writing"), "{error}");
+    assert!(
+        error.ends_with("s.hb; wait for it, or choose another path"),
+        "{error}"
+    );
+    assert!(left.join("study/study.toml").exists());
+
+    drop(lock);
+    let study = import(&folder, &ImportOptions::default()).unwrap();
+    assert_eq!(
+        names(folder.path()),
+        ["s.hb".into(), "traces".into()].into()
+    );
+    study.plan().unwrap();
+}
+
+#[test]
+fn an_import_never_writes_over_anything() {
+    let folder = traces(3);
+    write(folder.path(), "s.hb/notes.txt", "mine");
+    let error = import(&folder, &ImportOptions::default()).unwrap_err();
+    assert!(
+        matches!(&error, Error::Study(BundleError::NotEmpty(_))),
+        "{error:?}"
+    );
+    assert_eq!(
+        names(&folder.path().join("s.hb")),
+        ["notes.txt".into()].into()
+    );
+}
+
+#[test]
+fn the_same_traces_always_make_the_same_study() {
+    let study = |folder: &TempDir| {
+        let study = import(folder, &ImportOptions::default()).unwrap();
+        let mut found = files(study.bundle().root());
+        found.remove("manifest.json");
+        found
+    };
+    assert_eq!(study(&traces(5)), study(&traces(5)));
+}

@@ -1,9 +1,11 @@
 //! `docs/data-contract.md` must list the columns that exist, with the types they have.
 
+use std::collections::BTreeMap;
+
 use halbrand_anor::{
-    AssignmentRecord, ClockDomain, ContextRecord, InputMode, LabelRecord, LabelSource,
-    ObservationRecord, OutcomeRecord, PhysicalUnit, PlannedRole, QualityFlag, SourceGranularity,
-    TerminalStatus,
+    AssignmentRecord, ClockDomain, ContextRecord, ImportedWith, InputMode, LabelRecord,
+    LabelSource, ObservationRecord, OutcomeRecord, PhysicalUnit, PlannedRole, QualityFlag,
+    SourceGranularity, TerminalStatus,
 };
 use halbrand_bundle::{columns_of, Kind, Named, Record, Value, TABLE_FILES};
 use halbrand_westfold::{SplitRole, TrialSplitRow};
@@ -142,7 +144,15 @@ fn every_field_of_the_manifest_is_documented() {
                  primary = \"order_v1@800\"\n";
     let root = folder.path().join("s.hb");
     let bundle = halbrand_bundle::Bundle::create(root, study, new).unwrap();
-    let manifest = serde_json::to_value(bundle.manifest().unwrap()).unwrap();
+    let mut manifest = bundle.manifest().unwrap();
+    // These are only there once they say something.
+    manifest.checked_before_split = true;
+    manifest.imported_with = Some(ImportedWith {
+        halbrand: "1.0.0".to_owned(),
+        layout: "harbor".to_owned(),
+        tools: BTreeMap::new(),
+    });
+    let manifest = serde_json::to_value(manifest).unwrap();
     let mut expected: Vec<&str> = manifest
         .as_object()
         .unwrap()

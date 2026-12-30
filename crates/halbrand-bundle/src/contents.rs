@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use halbrand_anor::{RunManifest, StudyConfig, WithdrawalLedger};
+use halbrand_anor::{ImportedWith, RunManifest, StudyConfig, WithdrawalLedger};
 use halbrand_westfold::TrialSplitRow;
 use serde::Serialize;
 use serde_json::Value as Json;
@@ -77,6 +77,11 @@ impl Update<'_, '_> {
     /// Notes in the manifest that the agents were compared on all tasks.
     pub fn saw_all_tasks(&mut self) {
         self.change.manifest.checked_before_split = true;
+    }
+
+    /// Notes in the manifest how the traces were read.
+    pub fn imported_with(&mut self, settings: ImportedWith) {
+        self.change.manifest.imported_with = Some(settings);
     }
 
     /// Stores the splits, with the settings that produced them.
@@ -159,6 +164,16 @@ impl Bundle {
         })
     }
 
+    /// Reads a study as [`load_newest`](Self::load_newest) does, and some of its reports, all at
+    /// one moment.
+    pub fn load_newest_with_reports(&self, names: &[&str]) -> Result<(Contents, Reports)> {
+        self.files.read(|snapshot| {
+            let (study, study_sha256) = newest_study(snapshot)?;
+            let contents = Contents::read(snapshot, study, study_sha256)?;
+            Ok((contents, reports(snapshot, names)?))
+        })
+    }
+
     /// Stores what a step made of `contents`: everything, or nothing if it fails. It refuses to if
     /// the tables, the withdrawals or the settings have changed since they were read. Afterwards
     /// `contents` holds the new splits and the new manifest.
@@ -188,23 +203,25 @@ impl Bundle {
 
     /// Reads some reports at one moment.
     pub fn reports(&self, names: &[&str]) -> Result<Reports> {
-        self.files.read(|snapshot| {
-            let ledger = ledger(snapshot)?;
-            let read = |name: &&str| {
-                let file = artifact_file("report", name, "")?;
-                let report = if !snapshot.records(&file) {
-                    StoredReport::NotWritten
-                } else if ledger.is_withdrawn(&file) {
-                    StoredReport::Withdrawn
-                } else {
-                    StoredReport::Text(snapshot.text(&file)?)
-                };
-                Ok(((*name).to_owned(), report))
-            };
-            Ok(Reports {
-                manifest: snapshot.manifest.clone(),
-                reports: names.iter().map(read).collect::<Result<_>>()?,
-            })
-        })
+        self.files.read(|snapshot| reports(snapshot, names))
     }
+}
+
+fn reports(snapshot: &Snapshot, names: &[&str]) -> Result<Reports> {
+    let ledger = ledger(snapshot)?;
+    let read = |name: &&str| {
+        let file = artifact_file("report", name, "")?;
+        let report = if !snapshot.records(&file) {
+            StoredReport::NotWritten
+        } else if ledger.is_withdrawn(&file) {
+            StoredReport::Withdrawn
+        } else {
+            StoredReport::Text(snapshot.text(&file)?)
+        };
+        Ok(((*name).to_owned(), report))
+    };
+    Ok(Reports {
+        manifest: snapshot.manifest.clone(),
+        reports: names.iter().map(read).collect::<Result<_>>()?,
+    })
 }

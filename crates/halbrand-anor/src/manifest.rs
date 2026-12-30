@@ -73,6 +73,8 @@ fn is_false(flag: &bool) -> bool {
 /// The settings of an import, so that anyone can see later how the actions were counted.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ImportedWith {
+    /// The version of Halbrand, which decides what the tools do that no own rule names.
+    pub halbrand: String,
     /// Where the path of a file names the harness, the agent and the task.
     pub layout: String,
     /// The user's own rules for tools, with the same content as the file that held them.

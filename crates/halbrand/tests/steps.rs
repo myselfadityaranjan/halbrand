@@ -1,0 +1,519 @@
+//! The steps of a study, from its records to the final test.
+
+mod common;
+
+use std::collections::BTreeSet;
+use std::fmt::Display;
+use std::fs;
+use std::thread;
+use std::time::Duration;
+
+use common::{assignment, context, easy, events, files, label, replace, run, study, Run, STUDY};
+use halbrand::{
+    compare, AuditOptions, CheckScope, Error, EstimatorName, FitOptions, NewStudy, Study,
+    TestOptions,
+};
+use halbrand_anor::{OutcomeRecord, TerminalStatus};
+use halbrand_bundle::{BundleError, Trust};
+use halbrand_westfold::SplitRole;
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use serde_json::Value;
+use tempfile::{tempdir, TempDir};
+
+const TREE: FitOptions = FitOptions {
+    estimator: EstimatorName::WhiteTree,
+    challenger: None,
+    allow_negative_control: false,
+};
+
+fn easy_study() -> (TempDir, Study) {
+    let folder = tempdir().unwrap();
+    let study = study(&folder.path().join("s.hb"), STUDY, &easy(30));
+    (folder, study)
+}
+
+/// What a step stored must be what it returned, and say the same in words.
+fn assert_stored<T: Serialize + DeserializeOwned + Display>(study: &Study, name: &str, report: &T) {
+    let stored = study.bundle().read_report(name).unwrap();
+    let json: Value = serde_json::from_str(&stored).unwrap();
+    assert_eq!(json, serde_json::to_value(report).unwrap(), "{name}");
+    let read: T = serde_json::from_str(&stored).unwrap();
+    assert_same(&Some(read), report);
+}
+
+fn assert_same<T: Serialize + Display>(found: &Option<T>, expected: &T) {
+    let found = found.as_ref().unwrap();
+    assert_eq!(
+        serde_json::to_value(found).unwrap(),
+        serde_json::to_value(expected).unwrap()
+    );
+    assert_eq!(found.to_string(), expected.to_string());
+}
+
+#[test]
+fn a_study_goes_from_its_records_to_the_final_test() {
+    let (_folder, study) = easy_study();
+    let changes = || study.bundle().manifest().unwrap().changes;
+
+    let before = changes();
+    let plan = study.plan().unwrap();
+    assert_eq!(changes(), before + 1);
+    assert_stored(&study, "plan.json", &plan);
+    assert_eq!((plan.assigned_trials, plan.coverage.blocks), (300, 20));
+    assert_eq!(plan.coverage.missing_count, 0);
+
+    let check = study.check().unwrap();
+    assert_eq!(changes(), before + 2);
+    assert_stored(&study, "check.json", &check);
+    assert_eq!(check.scope, CheckScope::DevelopmentTasks);
+    let [pair] = &check.found.comparisons[..] else {
+        panic!("{:?}", check.found.comparisons);
+    };
+    assert_eq!(pair.agents, ["A", "B"]);
+    assert_eq!(check.warnings, Vec::<String>::new());
+
+    let options = AuditOptions {
+        target: Some(5),
+        ..AuditOptions::default()
+    };
+    let audit = study.audit(&options).unwrap();
+    assert_stored(&study, "audit.json", &audit);
+    assert!(audit.answer().contains("is worth a test on fresh data"));
+
+    let fit = study.fit(&TREE).unwrap();
+    assert_stored(&study, "fit.json", &fit);
+    assert_eq!(fit.models.len(), 1);
+    assert!(study.bundle().read_model("white_tree").is_ok());
+
+    let test = study.test(&TestOptions::default()).unwrap();
+    assert_stored(&study, "evaluation.json", &test);
+    assert_eq!(test.test_set.times_opened, 1);
+    let again = study.test(&TestOptions::default()).unwrap();
+    assert_eq!(again.test_set.times_opened, 2);
+
+    let report = study.report().unwrap();
+    assert_eq!(report.name, "s.hb");
+    assert_eq!(report.withheld, Vec::<String>::new());
+    assert_same(&report.plan, &study.plan().unwrap());
+    assert_same(&report.check, &check);
+    assert_same(&report.audit, &audit);
+    assert_same(&report.fit, &fit);
+    assert_same(&report.evaluation, &again);
+}
+
+#[test]
+fn a_step_that_needs_the_splits_plans_first() {
+    let (_folder, study) = easy_study();
+    study.audit(&AuditOptions::default()).unwrap();
+    let report = study.report().unwrap();
+    assert!(report.plan.is_some());
+    assert_eq!(study.bundle().tables().unwrap().splits.len(), 300);
+}
+
+#[test]
+fn every_step_stops_when_it_is_asked_to_and_stores_nothing() {
+    let (_folder, study) = easy_study();
+    study.plan().unwrap();
+    study.fit(&TREE).unwrap();
+    let root = study.bundle().root().to_owned();
+    let before = files(&root);
+    type Step = fn(&Study) -> Result<(), Error>;
+    let steps: [(&str, Step); 5] = [
+        ("plan", |s| s.plan().map(drop)),
+        ("check", |s| s.check().map(drop)),
+        ("audit", |s| s.audit(&AuditOptions::default()).map(drop)),
+        ("fit", |s| s.fit(&TREE).map(drop)),
+        ("test", |s| s.test(&TestOptions::default()).map(drop)),
+    ];
+    for (name, step) in steps {
+        let study = Study::open(&root);
+        study.stop_signal().stop();
+        let error = step(&study).unwrap_err();
+        assert!(matches!(error, Error::Stopped), "{name}: {error}");
+        assert_eq!(files(&root), before, "{name}");
+    }
+}
+
+#[test]
+fn a_check_that_is_stopped_halfway_leaves_no_trace() {
+    let folder = tempdir().unwrap();
+    let root = folder.path().join("s.hb");
+    let study = study(&root, STUDY, &easy(200));
+    let before = files(&root);
+    let mut stopped = 0;
+    for attempt in 0..20 {
+        let study = Study::open(study.bundle().root());
+        let signal = study.stop_signal();
+        let timer = thread::spawn(move || {
+            thread::sleep(Duration::from_micros(500 * attempt * attempt));
+            signal.stop();
+        });
+        match study.check() {
+            Err(Error::Stopped) => {
+                stopped += 1;
+                assert_eq!(files(&root), before);
+            }
+            Err(other) => panic!("{other}"),
+            Ok(_) => {
+                assert!(study.bundle().has_report("check.json").unwrap());
+                break;
+            }
+        }
+        timer.join().unwrap();
+    }
+    assert!(stopped > 0);
+}
+
+#[test]
+fn a_check_sees_the_test_tasks_only_before_the_split() {
+    let (_folder, study) = easy_study();
+    let all = study.check().unwrap();
+    assert_eq!(
+        (all.scope, all.found.tasks_held_back),
+        (CheckScope::AllTasks, 0)
+    );
+    let plan = study.plan().unwrap();
+    let warned = |warning: &String| warning.contains("`check` ran before the tasks were split");
+    assert!(plan.warnings.iter().any(warned));
+    let some = study.check().unwrap();
+    assert_eq!(some.scope, CheckScope::DevelopmentTasks);
+    assert_eq!(some.found.tasks_held_back, 10);
+}
+
+/// Four tasks in five are solved by A in X, and one in five by everyone else.
+fn scored(score: impl Fn(&mut Run, bool)) -> Vec<Run> {
+    let mut runs = Vec::new();
+    for task in 0..100 {
+        for (agent, harness) in [("A", "X"), ("A", "Y"), ("B", "X"), ("B", "Y")] {
+            let mut run = run(format!("t{task}"), agent, harness, &["read", "open"]);
+            let good = if (agent, harness) == ("A", "X") { 4 } else { 1 };
+            score(&mut run, task % 5 < good);
+            runs.push(run);
+        }
+    }
+    runs
+}
+
+#[test]
+fn a_check_compares_the_scores_in_the_outcomes_table() {
+    let means = |runs: &[Run]| {
+        let folder = tempdir().unwrap();
+        let check = study(&folder.path().join("s.hb"), STUDY, runs)
+            .check()
+            .unwrap();
+        let scores = check.found.scores.iter();
+        let means = scores.map(|s| s.means.each_ref().map(|m| m.each_ref().map(|e| e.value)));
+        means.collect::<Vec<_>>()
+    };
+    let solved = means(&scored(|run, solved| run.solved = Some(solved)));
+    assert_eq!(solved, [[[0.8, 0.2], [0.2, 0.2]]]);
+    // A score says more than whether the task was solved. The two are never mixed.
+    let both = scored(|run, solved| {
+        run.solved = Some(solved);
+        run.score = Some(if solved { 1.0 } else { 0.5 });
+    });
+    assert_eq!(means(&both), [[[0.9, 0.6], [0.6, 0.6]]]);
+    assert_eq!(means(&scored(|_, _| {})), [] as [[[f64; 2]; 2]; 0]);
+}
+
+#[test]
+fn the_page_about_a_study_says_what_the_check_found() {
+    let folder = tempdir().unwrap();
+    let runs = scored(|run, solved| run.solved = Some(solved));
+    let study = study(&folder.path().join("s.hb"), STUDY, &runs);
+    study.check().unwrap();
+    let page = study.report().unwrap().to_string();
+    let lines: Vec<&str> = page.lines().collect();
+    assert_eq!(lines[0], "# Halbrand Study Report (`s.hb`)");
+    assert_eq!(lines[1], "- Scope: `research_only` | Seed: `111`");
+    assert_eq!(
+        lines[3..],
+        [
+            "- Harness check, A vs B: These agents act too much alike to tell apart.",
+            "- Scores of A vs B in X and Y: The gap between the scores of these agents changes with the harness.",
+        ]
+    );
+}
+
+#[test]
+fn withdrawn_trials_are_left_out_of_every_step() {
+    let (_folder, study) = easy_study();
+    study.fit(&TREE).unwrap();
+    study.test(&TestOptions::default()).unwrap();
+    study.check().unwrap();
+    let splits = study.bundle().tables().unwrap().splits;
+    let fitted = splits
+        .iter()
+        .find(|s| s.role == SplitRole::Fit && s.trial_id.contains("/A/"));
+    let gone = &fitted.unwrap().trial_id;
+    let impact = study.withdraw(gone, "the participant asked").unwrap();
+    assert_eq!(impact.record_id, *gone);
+
+    let report = study.report().unwrap();
+    assert!(report.fit.is_none() && report.evaluation.is_none() && report.check.is_none());
+    assert!(report
+        .withheld
+        .contains(&"report/fit.json was made from withdrawn records; run that step again".into()));
+    let error = study.test(&TestOptions::default()).unwrap_err().to_string();
+    assert!(error.contains("revoked"), "{error}");
+
+    let plan = study.plan().unwrap();
+    assert_eq!(plan.withdrawn_trials, 1);
+    study.fit(&TREE).unwrap();
+    let shaping = [
+        SplitRole::Fit,
+        SplitRole::Calibration,
+        SplitRole::OutsiderCalibration,
+    ];
+    let splits = study.bundle().tables().unwrap().splits.into_iter();
+    let splits = splits.filter(|s| s.excluded_reason.is_none() && s.trial_id != *gone);
+    let shaping = splits.filter(|s| shaping.contains(&s.role));
+    let shaping: BTreeSet<String> = shaping.map(|s| s.trial_id).collect();
+    let ledger = study.bundle().ledger().unwrap();
+    let parents = &ledger.graph.get("model/white_tree").unwrap().parents;
+    assert_eq!(parents.iter().cloned().collect::<BTreeSet<_>>(), shaping);
+    study.test(&TestOptions::default()).unwrap();
+    study.check().unwrap();
+
+    let deleted = study.delete_withdrawn().unwrap();
+    assert_eq!(deleted.trials, 1);
+    let tables = study.bundle().tables().unwrap();
+    assert!(tables.observations.trials().all(|trial| trial != gone));
+}
+
+#[test]
+fn a_model_that_was_made_from_a_withdrawn_trial_is_never_used() {
+    let (_folder, study) = easy_study();
+    study.fit(&TREE).unwrap();
+    let bundle = study.bundle();
+    let model = bundle.read_model("white_tree").unwrap();
+    let ledger = bundle.ledger().unwrap();
+    let parents = ledger
+        .graph
+        .get("model/white_tree")
+        .unwrap()
+        .parents
+        .clone();
+    study.withdraw(&parents[0], "asked").unwrap();
+    // Someone puts the model back and says again what it was made from.
+    bundle.write_model("white_tree", &model).ok();
+    let parents: BTreeSet<String> = parents.into_iter().collect();
+    bundle.register("model/white_tree", "model", &parents).ok();
+    let error = study.test(&TestOptions::default()).unwrap_err().to_string();
+    assert!(error.contains("revoked"), "{error}");
+    assert_eq!(bundle.manifest().unwrap().test_set_openings, []);
+}
+
+#[test]
+fn a_model_without_an_origin_is_not_tested() {
+    let (_folder, study) = easy_study();
+    study.fit(&TREE).unwrap();
+    let bundle = study.bundle();
+    let mut ledger = serde_json::to_value(bundle.ledger().unwrap()).unwrap();
+    let nodes = ledger["graph"]["nodes"].as_object_mut().unwrap();
+    nodes.remove("model/white_tree").unwrap();
+    // Halbrand refuses to do this, but someone can edit the files.
+    replace(bundle.root(), "withdrawal_ledger.json", &ledger.to_string());
+    let error = study.test(&TestOptions::default()).unwrap_err();
+    assert!(
+        matches!(&error, Error::UnknownOrigin(name) if name == "white_tree"),
+        "{error}"
+    );
+    assert_eq!(bundle.manifest().unwrap().test_set_openings, []);
+}
+
+#[test]
+fn a_report_of_another_version_is_withheld_and_the_others_are_shown() {
+    let (_folder, study) = easy_study();
+    study.plan().unwrap();
+    study.fit(&TREE).unwrap();
+    let old = r#"{"scope": "older"}"#;
+    let bundle = study.bundle();
+    bundle
+        .write_report("fit.json", old, &BTreeSet::new())
+        .unwrap();
+    let report = study.report().unwrap();
+    assert!(report.plan.is_some() && report.fit.is_none());
+    let expected = "report/fit.json was made by another version of Halbrand; run fit again";
+    assert_eq!(report.withheld, [expected]);
+    assert!(report
+        .to_string()
+        .contains(&format!("- Withheld: {expected}")));
+    let error = study.test(&TestOptions::default()).unwrap_err();
+    assert!(
+        matches!(&error, Error::Outdated(text) if text.contains("run fit again")),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_run_compared_with_itself_does_not_differ() {
+    let (_folder, study) = easy_study();
+    let root = study.bundle().root();
+    let error = compare(root, root).unwrap_err().to_string();
+    assert!(error.contains("evaluation.json"), "{error}");
+    study.fit(&TREE).unwrap();
+    study.test(&TestOptions::default()).unwrap();
+    let same = compare(root, root).unwrap();
+    assert_eq!(
+        (same.disagreement_count, same.only_in_a, same.only_in_b),
+        (0, 0, 0)
+    );
+    assert_eq!(same.run_a, root.display().to_string());
+
+    study
+        .fit(&FitOptions {
+            estimator: EstimatorName::Majority,
+            ..TREE
+        })
+        .unwrap();
+    let error = compare(root, root).unwrap_err();
+    assert!(
+        matches!(&error, Error::Stale { run, .. } if *run == same.run_a),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_error_says_which_setting_or_file_is_meant() {
+    let (_folder, study) = easy_study();
+    let none = AuditOptions {
+        target: Some(0),
+        ..AuditOptions::default()
+    };
+    let error = study.audit(&none).unwrap_err();
+    assert!(matches!(&error, Error::Setting(_)), "{error}");
+    assert!(error.to_string().contains("min_complete_blocks"), "{error}");
+
+    let root = study.bundle().root().to_owned();
+    fs::write(root.join("labels.parquet"), "x").unwrap();
+    let error = study.check().unwrap_err();
+    assert!(
+        matches!(&error, Error::Study(BundleError::Changed(_))),
+        "{error:?}"
+    );
+    assert!(error.to_string().contains("labels.parquet"), "{error}");
+    fs::remove_file(root.join("labels.parquet")).unwrap();
+    assert!(study
+        .check()
+        .unwrap_err()
+        .to_string()
+        .contains("labels.parquet"));
+
+    let error = Study::open(root.join("nothing")).check().unwrap_err();
+    assert!(
+        matches!(&error, Error::Study(BundleError::NotAStudy(_))),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn actions_outside_the_vocabulary_are_an_error() {
+    let folder = tempdir().unwrap();
+    let toml = STUDY.replace(r#"["read", "open", "wait"]"#, r#"["jump"]"#);
+    let study = study(&folder.path().join("s.hb"), &toml, &easy(30));
+    let expected = "the action vocabulary (jump) matches none of the recorded events (wait, open, \
+                    read); list the actions to count under [extract] vocabulary in study.toml";
+    for error in [
+        study.audit(&AuditOptions::default()).unwrap_err(),
+        study.fit(&TREE).unwrap_err(),
+    ] {
+        assert_eq!(error.to_string(), expected);
+    }
+}
+
+#[test]
+fn a_run_that_failed_counts_as_missing() {
+    let folder = tempdir().unwrap();
+    let mut runs = easy(30);
+    runs[0].status = TerminalStatus::Failed;
+    let plan = study(&folder.path().join("s.hb"), STUDY, &runs)
+        .plan()
+        .unwrap();
+    let missing: usize = plan
+        .parts
+        .values()
+        .filter_map(|part| part.missing_trials)
+        .sum();
+    assert_eq!(missing, 1);
+}
+
+#[test]
+fn the_tables_of_a_study_can_come_in_any_order() {
+    let runs = easy(30);
+    let folder = tempdir().unwrap();
+    let forward = study(&folder.path().join("a.hb"), STUDY, &runs);
+    let backward = Study::create(folder.path().join("b.hb"), STUDY, NewStudy::default()).unwrap();
+    let rows: Vec<&Run> = runs.iter().rev().collect();
+    let bundle = backward.bundle();
+    let labels: Vec<_> = rows.iter().map(|r| label(r)).collect();
+    bundle.write_labels(&labels, Trust::default()).unwrap();
+    let contexts: Vec<_> = rows.iter().map(|r| context(r)).collect();
+    bundle.write_context(&contexts).unwrap();
+    let observations: Vec<_> = rows.iter().flat_map(|r| events(r)).collect();
+    bundle.write_observations(&observations).unwrap();
+    let assignments: Vec<_> = rows.iter().map(|r| assignment(r)).collect();
+    bundle.write_assignments(&assignments).unwrap();
+
+    assert_eq!(forward.plan().unwrap(), backward.plan().unwrap());
+    assert_eq!(forward.check().unwrap(), backward.check().unwrap());
+    let (a, b) = (forward.fit(&TREE).unwrap(), backward.fit(&TREE).unwrap());
+    assert_eq!(a, b);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_study_that_cannot_be_changed_can_still_be_checked_and_audited() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_folder, study) = easy_study();
+    let root = study.bundle().root().to_owned();
+    let allow = |mode| fs::set_permissions(&root, fs::Permissions::from_mode(mode)).unwrap();
+    let before = files(&root);
+    allow(0o555);
+    if fs::write(root.join("probe"), "").is_ok() {
+        return; // The administrator can write everywhere.
+    }
+    let check = study.check();
+    let audit = study.audit(&AuditOptions::default());
+    let plan = study.plan();
+    let fit = study.fit(&TREE);
+    allow(0o755);
+    let warning = format!(
+        "This report was not stored, because the study cannot be changed: {} is read-only.",
+        root.display()
+    );
+    assert!(audit.unwrap().warnings.contains(&warning));
+    assert_eq!(check.unwrap().warnings, [warning]);
+    for error in [plan.unwrap_err(), fit.unwrap_err()] {
+        assert!(
+            matches!(&error, Error::Study(BundleError::Io { .. })),
+            "{error:?}"
+        );
+    }
+    assert_eq!(files(&root), before);
+}
+
+#[test]
+fn outcomes_of_trials_that_a_check_may_not_see_do_not_count() {
+    let folder = tempdir().unwrap();
+    let study = study(
+        &folder.path().join("s.hb"),
+        STUDY,
+        &scored(|run, solved| run.solved = Some(solved)),
+    );
+    study.plan().unwrap();
+    // Only a test trial has a score, so the others are still judged by whether they were solved.
+    let tables = study.bundle().tables().unwrap();
+    let sealed = tables.splits.iter().find(|s| s.role == SplitRole::Test);
+    let sealed = &sealed.unwrap().trial_id;
+    let outcomes = tables.outcomes.into_iter();
+    let outcomes: Vec<OutcomeRecord> = outcomes
+        .map(|outcome| OutcomeRecord {
+            score: (outcome.trial_id == *sealed).then_some(123.0),
+            ..outcome
+        })
+        .collect();
+    study.bundle().write_outcomes(&outcomes).unwrap();
+    assert_eq!(study.check().unwrap().found.scores.len(), 1);
+}

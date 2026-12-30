@@ -237,7 +237,7 @@ fn compare(runs: &Runs, agents: [&str; 2], harnesses: &[&str], settings: Setting
                 .collect(),
             within: [0, 1].map(|h| rates.estimate(i, |r| r[h][h])),
             across: [0, 1].map(|h| rates.estimate(i, |r| r[1 - h][h])),
-            within_mean: rates.estimate(i, |r| (r[0][0] + r[1][1]) / 2.0),
+            within_mean: Some(rates.estimate(i, |r| (r[0][0] + r[1][1]) / 2.0)),
             p: drop.p_above_zero(),
             drop,
             real: false,

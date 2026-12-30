@@ -580,8 +580,12 @@ fn copies(runs: &[Run]) -> Option<String> {
     let copied = || files.values().filter(|same| same.len() > 1);
     let example: Vec<&str> = copied().next()?.iter().take(2).copied().collect();
     let count: usize = copied().map(|same| same.len() - 1).sum();
+    let copies = match count {
+        1 => "1 trace holds".to_owned(),
+        _ => format!("{count} traces hold"),
+    };
     Some(format!(
-        "{count} traces hold exactly the same as another one, for example {}. A copy is not a run \
+        "{copies} exactly the same as another one, for example {}. A copy is not a run \
          of its own, so make sure that every file is in the right place.",
         example.join(" and ")
     ))

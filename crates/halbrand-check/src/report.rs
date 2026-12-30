@@ -115,9 +115,9 @@ pub struct AtCutoff {
     /// It learned from other tasks in the same harness, or in the other one.
     pub within: [Estimate; 2],
     pub across: [Estimate; 2],
-    /// Only used to reach the verdict, so it is not written down.
+    /// Only used to reach the verdict. It is not written down, so a report that was read has none.
     #[serde(skip)]
-    pub within_mean: Estimate,
+    pub within_mean: Option<Estimate>,
     /// How much lower `across` is than `within`, on average.
     pub drop: Estimate,
     pub p: f64,
@@ -148,7 +148,8 @@ impl Comparison {
         let steps = &self.steps;
         let apart = |s: &AtCutoff| s.within.iter().all(|w| w.low > 0.5);
         let alike = |s: &AtCutoff| {
-            s.within_mean.high < 0.5 + NOTABLE && s.within.iter().all(|w| w.value < 0.5 + NOTABLE)
+            s.within_mean.is_some_and(|mean| mean.high < 0.5 + NOTABLE)
+                && s.within.iter().all(|w| w.value < 0.5 + NOTABLE)
         };
         self.verdict = if self.ran_in.iter().any(Vec::is_empty) {
             Verdict::NoRuns
@@ -615,7 +616,7 @@ mod tests {
             views: vec!["counts_v1".into()],
             within: within.map(estimate),
             across: within.map(|(w, half)| estimate((w - drop.0, half))),
-            within_mean: estimate(((a.0 + b.0) / 2.0, a.1.max(b.1))),
+            within_mean: Some(estimate(((a.0 + b.0) / 2.0, a.1.max(b.1)))),
             drop: estimate(drop),
             p: 0.5,
             real,
@@ -703,7 +704,7 @@ mod tests {
         assert_eq!(verdict(step), Verdict::Unclear);
         // The mean could be 60%, or one harness is.
         let mean = at([(0.5, 0.1), (0.5, 0.1)], (0.0, 0.2), false);
-        assert_eq!(mean.within_mean.high, 0.6);
+        assert_eq!(mean.within_mean.unwrap().high, 0.6);
         assert_eq!(verdict(mean), Verdict::Unclear);
         let one = [(0.6, 0.01), (0.5, 0.01)];
         assert_eq!(verdict(at(one, (0.0, 0.2), false)), Verdict::Unclear);

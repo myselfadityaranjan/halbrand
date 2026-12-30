@@ -42,6 +42,16 @@ pub struct NewStudy<'a> {
     pub scope: &'a str,
 }
 
+impl Default for NewStudy<'_> {
+    fn default() -> Self {
+        Self {
+            revision: "rev-01",
+            owner: "local-researcher",
+            scope: "research_only",
+        }
+    }
+}
+
 /// Which labels a study accepts besides those that a lab verified.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Trust {
