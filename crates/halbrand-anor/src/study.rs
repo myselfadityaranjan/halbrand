@@ -3,7 +3,8 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AnorError, AnorResult};
-use crate::schema::{validate_identifier, ClaimLevel, InputMode, RecipeKind};
+use crate::schema::{validate_identifier, ClaimLevel, InputMode, RecipeKind, LONGEST_TEXT};
+use crate::text::printable;
 
 /// Default demonstration random seed across Halbrand synthetic studies.
 pub const DEFAULT_SEED: u64 = 111;
@@ -318,11 +319,13 @@ impl StudyConfig {
                 detail: "agent recipe requires at least two declared candidates".to_string(),
             });
         }
-        let unique_candidates: HashSet<&str> = self.candidates.iter().map(String::as_str).collect();
-        if unique_candidates.len() != self.candidates.len() {
-            return Err(AnorError::MalformedStudy {
-                detail: "candidates list contains duplicate entries".to_string(),
-            });
+        for (setting, names) in [
+            ("candidates", &self.candidates),
+            ("views", &self.views),
+            ("vary", &self.vary),
+            ("group_by", &self.group_by),
+        ] {
+            check_names(setting, names)?;
         }
         if self.views.is_empty() {
             return Err(AnorError::MalformedStudy {
@@ -382,15 +385,20 @@ impl StudyConfig {
                 detail: "[continuity] applies only to recipe = 'enrolled_continuity'".to_string(),
             });
         }
-        for (name, fields) in [("vary", &self.vary), ("group_by", &self.group_by)] {
-            let mut seen = HashSet::new();
-            if let Some(repeated) = fields.iter().find(|f| !seen.insert(f.as_str())) {
-                return Err(AnorError::MalformedStudy {
-                    detail: format!("{name} lists '{repeated}' twice"),
-                });
-            }
-        }
         if let Some(ref c) = self.continuity {
+            for (setting, least) in [
+                ("min_samples", c.min_samples),
+                ("min_feature_overlap", c.min_feature_overlap),
+            ] {
+                if least == 0 {
+                    return Err(AnorError::MalformedStudy {
+                        detail: format!(
+                            "continuity.{setting} must be at least 1, or a comparison without \
+                             evidence would count"
+                        ),
+                    });
+                }
+            }
             if !(0.0..=1.0).contains(&c.dev_false_match_limit) {
                 return Err(AnorError::MalformedStudy {
                     detail: "continuity.dev_false_match_limit must be in [0.0, 1.0]".to_string(),
@@ -411,6 +419,26 @@ impl StudyConfig {
         }
         Ok(())
     }
+}
+
+/// A name in a list must be one that a label or a context field can have, and be there once.
+fn check_names(setting: &str, names: &[String]) -> AnorResult<()> {
+    let mut seen = HashSet::new();
+    for name in names {
+        let problem = if name.is_empty() {
+            "lists an empty name".to_string()
+        } else if name.chars().count() > LONGEST_TEXT || name.chars().any(char::is_control) {
+            format!("lists a name that is not one line of at most {LONGEST_TEXT} characters")
+        } else if !seen.insert(name) {
+            format!("lists '{}' twice", printable(name))
+        } else {
+            continue;
+        };
+        return Err(AnorError::MalformedStudy {
+            detail: format!("{setting} {problem}"),
+        });
+    }
+    Ok(())
 }
 
 /// Parses and validates a `study.toml` v1 document.

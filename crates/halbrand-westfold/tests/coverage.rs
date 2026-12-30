@@ -190,6 +190,80 @@ fn repeated_runs_count_once() {
     assert_eq!(analyze(&observed), once);
 }
 
+/// A design that names an agent twice would count its runs twice, and a run that costs nothing
+/// would make every recommendation equally good.
+#[test]
+fn a_design_that_makes_no_sense_is_refused() {
+    let observed = [slot("b1", "A", "X")];
+    let [ab, x, default] = [names(&["A", "B"]), names(&["X"]), names(&["default"])];
+    let refused = |observed: &[ObservedSlot], agents, runners, conditions, cost| {
+        let found = analyze_coverage(observed, agents, runners, conditions, cost);
+        let error = found.unwrap_err().to_string();
+        let start = "this design cannot be planned: ";
+        error.strip_prefix(start).expect(&error).to_owned()
+    };
+    let twice = names(&["A", "B", "A"]);
+    assert_eq!(
+        refused(&observed, &twice, &x, &default, 1.0),
+        "candidates lists 'A' twice"
+    );
+    let twice = names(&["X", "X"]);
+    assert_eq!(
+        refused(&observed, &ab, &twice, &default, 1.0),
+        "runners lists 'X' twice"
+    );
+    let empty = names(&["default", ""]);
+    assert_eq!(
+        refused(&observed, &ab, &x, &empty, 1.0),
+        "conditions lists an empty name"
+    );
+    assert_eq!(
+        refused(&[slot("", "A", "X")], &ab, &x, &default, 1.0),
+        "the block_id of a run is empty"
+    );
+    assert_eq!(
+        refused(&[], &ab, &x, &default, 1.0),
+        "no run is given; name at least one task, even if its runs failed"
+    );
+    assert_eq!(
+        refused(&[slot("b1", "C", "X")], &ab, &x, &default, 1.0),
+        "the run of b1 by C in X under default is not part of it; list its agent, runner and \
+         condition"
+    );
+    let none: &[String] = &[];
+    for (agents, runners, conditions) in [
+        (&ab[..1], &x[..], &default[..]),
+        (&ab, none, &default),
+        (&ab, &x, none),
+    ] {
+        assert_eq!(
+            refused(&observed, agents, runners, conditions, 1.0),
+            "it needs at least two candidates, one runner and one condition"
+        );
+    }
+    for cost in [0.0, -1.0, f64::NAN, f64::INFINITY, 1e-320, 9e-10, 2e15] {
+        assert_eq!(
+            refused(&observed, &ab, &x, &default, cost),
+            format!("unit_cost must be a number from 1e-9 to 1e15 (got {cost:?})")
+        );
+    }
+}
+
+/// The cost of a run changes what a recommendation costs, but not which one comes first.
+#[test]
+fn costs_are_counted_in_the_unit_that_was_given() {
+    let observed = [("A", "X"), ("A", "Y"), ("B", "X")].map(|(a, r)| slot("b1", a, r));
+    let [agents, runners] = [names(&["A", "B"]), names(&["X", "Y"])];
+    for cost in [1e-9, 0.25, 1.0, 1e15] {
+        let plan = analyze_coverage(&observed, &agents, &runners, &names(&["default"]), cost);
+        let plan = plan.unwrap();
+        let found: Vec<_> = (plan.recommendations.iter())
+            .map(|r| (r.slots.len(), r.estimated_cost, r.contrasts_per_unit_cost))
+            .collect();
+        assert_eq!(found, [(1, cost, 2.0 / cost)]);
+    }
+}
+
 #[test]
 fn nine_agents_in_three_runners_can_be_crossed() {
     let agents: Vec<String> = (1..=9).map(|i| format!("agent-{i}")).collect();

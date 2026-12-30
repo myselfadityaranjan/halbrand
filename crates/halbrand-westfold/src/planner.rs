@@ -11,6 +11,8 @@ use crate::links::link_agents;
 const MOST_PAIRED: usize = 12;
 /// A list of more missing runs would fill the memory and help nobody.
 const MOST_MISSING: usize = 500_000;
+/// Within these, costs and comparisons per cost are numbers that can be written down.
+const COSTS: std::ops::RangeInclusive<f64> = 1e-9..=1e15;
 /// Nobody collects more runs than this before planning again.
 const MOST_RECOMMENDED: usize = 100;
 
@@ -94,7 +96,7 @@ pub(crate) type Cell<'a> = (&'a str, &'a str, &'a str, &'a str);
 /// Compares the completed runs of each block with every combination of candidate, runner and
 /// condition, and ranks the missing runs by how many comparisons they complete for their cost.
 ///
-/// Repeated runs of one combination count once.
+/// Repeated runs of one combination count once. `unit_cost` is what one run costs, in any unit.
 pub fn analyze_coverage(
     observed: &[ObservedSlot],
     candidates: &[String],
@@ -102,10 +104,32 @@ pub fn analyze_coverage(
     conditions: &[String],
     unit_cost: f64,
 ) -> WestfoldResult<CollectionPlan> {
+    let invalid = |detail: String| Err(WestfoldError::InvalidDesign { detail });
     if observed.is_empty() {
-        return Err(WestfoldError::InvalidConfig {
-            detail: "observed slot list cannot be empty".to_string(),
-        });
+        return invalid("no run is given; name at least one task, even if its runs failed".into());
+    }
+    if !COSTS.contains(&unit_cost) {
+        return invalid(format!(
+            "unit_cost must be a number from {:e} to {:e} (got {unit_cost:?})",
+            COSTS.start(),
+            COSTS.end()
+        ));
+    }
+    if observed.iter().any(|slot| slot.block_id.is_empty()) {
+        return invalid("the block_id of a run is empty".into());
+    }
+    for (levels, names) in [
+        ("candidates", candidates),
+        ("runners", runners),
+        ("conditions", conditions),
+    ] {
+        let mut seen = BTreeSet::new();
+        if let Some(name) = names.iter().find(|name| !seen.insert(*name)) {
+            return invalid(format!("{levels} lists '{name}' twice"));
+        }
+        if names.iter().any(String::is_empty) {
+            return invalid(format!("{levels} lists an empty name"));
+        }
     }
     let design = Design {
         agents: candidates,
@@ -119,12 +143,11 @@ pub fn analyze_coverage(
             || !conditions.contains(&slot.condition)
     });
     if let Some(slot) = unknown {
-        return Err(WestfoldError::InvalidConfig {
-            detail: format!(
-                "undeclared factor level in slot ({}, {}, {}, {})",
-                slot.block_id, slot.candidate, slot.runner, slot.condition
-            ),
-        });
+        return invalid(format!(
+            "the run of {} by {} in {} under {} is not part of it; list its agent, runner and \
+             condition",
+            slot.block_id, slot.candidate, slot.runner, slot.condition
+        ));
     }
     let tasks = observed.iter().map(|slot| &*slot.block_id).collect();
     let completed = observed.iter().filter(|slot| slot.completed);
@@ -138,8 +161,8 @@ pub fn analyze_coverage(
 impl Design<'_> {
     pub fn check(&self) -> WestfoldResult<()> {
         if self.agents.len() < 2 || self.runners.is_empty() || self.conditions.is_empty() {
-            return Err(WestfoldError::InvalidConfig {
-                detail: "require >=2 candidates, >=1 runner, and >=1 condition".to_string(),
+            return Err(WestfoldError::InvalidDesign {
+                detail: "it needs at least two candidates, one runner and one condition".into(),
             });
         }
         Ok(())
@@ -189,14 +212,13 @@ impl Design<'_> {
         missing: Vec<MissingSlot>,
         unit_cost: f64,
     ) -> CollectionPlan {
-        let cost = if unit_cost > 0.0 { unit_cost } else { 1.0 };
         let mut runs_in: BTreeMap<&str, usize> = BTreeMap::new();
         for (_, _, runner, _) in done {
             *runs_in.entry(runner).or_default() += 1;
         }
         let met: BTreeSet<(&str, &str)> = done.iter().map(|(_, a, r, _)| (*a, *r)).collect();
         let recommend = |slots: &[&MissingSlot], agents: usize, runners: usize| {
-            let estimated_cost = cost * slots.len() as f64;
+            let estimated_cost = unit_cost * slots.len() as f64;
             RepairRecommendation {
                 slots: slots.iter().map(|slot| (*slot).clone()).collect(),
                 newly_completed_agent_contrasts: agents,

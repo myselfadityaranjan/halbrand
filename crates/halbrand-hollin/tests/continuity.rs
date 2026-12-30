@@ -263,6 +263,8 @@ fn samples_are_checked_before_they_are_used() {
     );
     let twice = [feature("gap", Count), feature("gap", Ratio)];
     assert_eq!(refused(&twice, vec![]), "the feature 'gap' is listed twice");
+    let unnamed = [feature("gap", Count), feature("", Ratio)];
+    assert_eq!(refused(&unnamed, vec![]), "a feature has an empty name");
     let full = vec![Some(1.0), Some(0.5)];
     assert_eq!(
         refused(&gap_and_path(), vec![full.clone(), vec![Some(1.0)]]),
@@ -461,6 +463,9 @@ fn a_limit_that_so_few_people_cannot_show_comes_with_a_warning() {
 
 #[test]
 fn impossible_numbers_are_refused() {
+    let nobody = Comparison::new(String::new(), true, Ok(1.0)).unwrap_err();
+    let unnamed = "an enrolled person has an empty name (reference_id)";
+    assert_eq!(nobody.to_string(), unnamed);
     for distance in [-0.1, f64::NAN, f64::INFINITY] {
         let refused = Comparison::new("p".into(), true, Ok(distance)).unwrap_err();
         assert!(refused.to_string().starts_with("a distance or a threshold"));

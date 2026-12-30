@@ -300,7 +300,7 @@ pub fn brier_calibration(
         let lower_edge = (i as f64) / (num_bins as f64);
         let upper_edge = ((i + 1) as f64) / (num_bins as f64);
         let support = bin_count[i];
-        let average = |sum: f64| (support > 0).then(|| sum / support as f64);
+        let average = |sum: f64| (support > 0).then_some(sum / support as f64);
         let mean_predicted = average(bin_sum_p[i]);
         let observed_frequency = average(bin_sum_y[i]);
         if let (Some(predicted), Some(observed)) = (mean_predicted, observed_frequency) {

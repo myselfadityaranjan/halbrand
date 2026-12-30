@@ -293,6 +293,14 @@ pub fn assign_grouped_splits(
             detail: "cannot partition empty trial list".to_string(),
         });
     }
+    if trials
+        .iter()
+        .any(|(t, group)| t.is_empty() || group.is_empty())
+    {
+        return Err(WestfoldError::InvalidConfig {
+            detail: "a trial or its group has an empty name".to_string(),
+        });
+    }
     fractions.validate()?;
     let groups: BTreeSet<&str> = trials.iter().map(|(_, group)| group.as_str()).collect();
     let groups = groups.into_iter().map(|group| (group, true)).collect();

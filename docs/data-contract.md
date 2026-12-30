@@ -288,7 +288,7 @@ Halbrand writes this file. `RunBundle.read_manifest()` returns it.
 
 ## Example `study.toml` v1
 
-Every setting below changes what Halbrand does. Unknown or misspelled settings are errors.
+Every setting below changes what Halbrand does. Unknown or misspelled settings are errors. So are an empty name and a name that a list holds twice.
 
 ```toml
 version = 1

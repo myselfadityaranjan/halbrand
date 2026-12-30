@@ -117,6 +117,20 @@ fn a_part_without_a_share_stays_empty() {
     assert!(assign_grouped_splits(&trials, wrong, 1).is_err());
 }
 
+#[test]
+fn trials_and_groups_need_names() {
+    let refused = |trials: &[(&str, &str)]| {
+        let trials: Vec<_> = (trials.iter().map(|(t, g)| (t.to_string(), g.to_string()))).collect();
+        let error = assign_grouped_splits(&trials, SplitFraction::default(), 1).unwrap_err();
+        error.to_string()
+    };
+    let unnamed = "invalid split configuration: a trial or its group has an empty name";
+    assert_eq!(refused(&[("t0", "g0"), ("", "g1")]), unnamed);
+    assert_eq!(refused(&[("t0", "g0"), ("t1", "")]), unnamed);
+    let nothing = "invalid split configuration: cannot partition empty trial list";
+    assert_eq!(refused(&[]), nothing);
+}
+
 /// Tasks that only outsiders ran cannot train, calibrate or test anything on their own.
 #[test]
 fn needed_parts_get_tasks_that_listed_agents_ran() {
