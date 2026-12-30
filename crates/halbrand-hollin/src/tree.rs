@@ -100,14 +100,6 @@ struct Grower<'a> {
     stop: &'a AtomicBool,
 }
 
-/// The best split of a node, before its children exist.
-struct Candidate {
-    column: usize,
-    threshold: f64,
-    left: Vec<f64>,
-    right: Vec<f64>,
-}
-
 impl Grower<'_> {
     /// Adds a node for these rows and everything below it, and returns its position.
     /// `constant` columns at the front of the draw are known to be the same in all rows.
@@ -127,32 +119,33 @@ impl Grower<'_> {
             return position;
         }
         let (best, constant) = self.best_split(&rows, &counts, constant);
-        let Some(best) = best.filter(|b| self.helps(b, &counts)) else {
+        let Some((column, threshold)) = best else {
             return position;
         };
-        let column = &self.columns[best.column];
+        let values = &self.columns[column];
         let (left, right) = rows
             .into_iter()
-            .partition(|&row| f64::from(column[row]) <= best.threshold);
+            .partition(|&row| f64::from(values[row]) <= threshold);
         let left = self.grow(left, depth + 1, constant);
         let right = self.grow(right, depth + 1, constant);
         self.nodes[position].split = Some(Split {
-            column: best.column,
-            threshold: best.threshold,
+            column,
+            threshold,
             left,
             right,
         });
         position
     }
 
-    /// The split with the purest children, and the number of columns now known to be constant.
+    /// The column and threshold with the purest children, and the number of columns now known to be
+    /// constant.
     fn best_split(
         &mut self,
         rows: &[usize],
         counts: &[f64],
         constant: usize,
-    ) -> (Option<Candidate>, usize) {
-        let mut best: Option<Candidate> = None;
+    ) -> (Option<(usize, f64)>, usize) {
+        let mut best = None;
         let mut best_value = f64::NEG_INFINITY;
         let mut round = self.draw.start(constant);
         while let Some(column) = round.next_column() {
@@ -176,27 +169,13 @@ impl Grower<'_> {
                 let value = -(on_right as f64) * gini(&right) - on_left as f64 * gini(&left);
                 if value > best_value {
                     best_value = value;
-                    best = Some(Candidate {
-                        column,
-                        threshold: f64::from(pair[0].0) / 2.0 + f64::from(pair[1].0) / 2.0,
-                        left: left.clone(),
-                        right,
-                    });
+                    let threshold = f64::from(pair[0].0) / 2.0 + f64::from(pair[1].0) / 2.0;
+                    best = Some((column, threshold));
                 }
             }
         }
         let constant = round.finish();
         (best, constant)
-    }
-
-    /// A split must not leave the children less pure than their parent.
-    fn helps(&self, split: &Candidate, counts: &[f64]) -> bool {
-        let size = |counts: &[f64]| counts.iter().sum::<f64>();
-        let here = size(counts);
-        let gain = gini(counts)
-            - size(&split.right) / here * gini(&split.right)
-            - size(&split.left) / here * gini(&split.left);
-        here / self.labels.len() as f64 * gain + f64::EPSILON >= 0.0
     }
 }
 
@@ -417,6 +396,25 @@ mod tests {
             tree.threshold,
             [1.0, 1.5, 1.0, -2.0, -2.0, -2.0, 1.0, -2.0, -2.0]
         );
+    }
+
+    /// It has impure nodes at the lowest level on both sides, and some with five rows, which is one
+    /// too few to split.
+    #[test]
+    fn a_deep_tree_is_the_one_that_scikit_learn_grows() {
+        let value =
+            |row: usize, column: usize| (2 * row * row + 3 * column * row + column) % 11 / 2;
+        let row = |row| (0..4).map(|c| value(row, c) as f64).collect::<Vec<_>>();
+        let labels: Vec<usize> = (0..60).map(|r| (r * 7 / 3 + r * r / 5) % 3).collect();
+        let x = Matrix::from_rows(4, (0..60).map(row));
+        let tree = TreeFile::from(Tree::grow(&x, &labels, 3, 0));
+        // From DecisionTreeClassifier(max_depth=5, min_samples_leaf=3, random_state=0).
+        assert_eq!(
+            tree.feature,
+            [3, 0, -2, 0, 1, -2, 2, -2, -2, 2, 2, -2, -2, -2, 2, -2, -2]
+        );
+        let thresholds = tree.threshold.iter().filter(|t| **t != NO_COLUMN as f64);
+        assert!(thresholds.eq(&[4.5, 0.5, 3.5, 0.5, 0.5, 2.5, 0.5, 3.5]));
     }
 
     #[test]
