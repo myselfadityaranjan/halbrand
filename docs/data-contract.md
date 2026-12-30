@@ -48,7 +48,7 @@ halbrand withdraw run-01.hb PARTICIPANT_OR_TRIAL_ID --reason "consent withdrawn"
 This takes effect at once:
 
 - Models, gates and reports that used the records are blocked. That includes calibration and selection trials, not only the ones a model was fitted on.
-- Later steps leave the withdrawn trials out, so training again gives a usable model. Their blocks stay in the audit as incomplete. A test counts them as `withdrawn`, leaves them out of every share, and does not let their blocks pass.
+- Later steps leave the withdrawn trials out, so training again gives a usable model. Their blocks stay in the audit as incomplete, unless the same agent has another usable run there. A test counts them as `withdrawn`, leaves them out of every share, and does not let their blocks pass.
 
 The data stays on disk until you add `--delete`, which permanently removes the withdrawn observations, context, labels and outcomes, and every model and report made from them. If another program has one of these files open, the command can fail and name the file. Close that program and run the command again, because data can still be on the disk until then. The design tables keep a row per trial, with no participant ID. Copies you made elsewhere are not affected.
 
@@ -237,7 +237,7 @@ Which agent made each trial. Label outsiders too, so that Halbrand can check tha
 | `interval_end_ms` | whole number, ms | 0 | The end of that part, not before its start. For your own records. |
 | `target` | text | required | The agent. For known trials, one of `candidates` in `study.toml`. |
 | `source` | one of `verified_lab`, `self_declared`, `inferred` | `verified_lab` | How you know. `self_declared` needs `allow_self_declared=True`, and `inferred` needs `allow_inferred=True`. `plan` warns about both. |
-| `confidence` | number from 0 to 1 | 1 | How sure you are. For your own records. |
+| `confidence` | number from 0 to 1 | 1 | How sure you are. `plan` warns about labels below 1, because they count as much as the others. |
 | `segment_id` | whole number | empty | The segment that the label is about. For your own records. |
 
 A trial can have several labels, one for each part of it, but they must all name the same agent.

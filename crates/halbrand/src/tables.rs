@@ -158,6 +158,7 @@ pub(crate) fn of_design(contents: &Contents) -> Result<StudyTables> {
         trial_id: label.trial_id.clone(),
         target: label.target.clone(),
         source: label.source,
+        is_sure: label.confidence >= 1.0,
     });
     Ok(StudyTables {
         settings: Settings {

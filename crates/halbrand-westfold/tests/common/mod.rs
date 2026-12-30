@@ -64,6 +64,7 @@ pub fn add(tables: &mut StudyTables, task: &str, agent: &str, runner: &str) -> S
         trial_id: id.clone(),
         target: agent.to_owned(),
         source: LabelSource::VerifiedLab,
+        is_sure: true,
     });
     id
 }

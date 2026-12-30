@@ -46,6 +46,8 @@ pub struct Label {
     pub trial_id: String,
     pub target: String,
     pub source: LabelSource,
+    /// False if whoever wrote the label had doubts about it.
+    pub is_sure: bool,
 }
 
 /// What Halbrand made the stored splits with. Splits from elsewhere have none.
