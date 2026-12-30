@@ -1422,6 +1422,33 @@ fn files_in_the_format_of_halbrand_can_be_utf_16() {
     assert_eq!(own, BTreeSet::from(["ö1", "ö2", "ö3"]));
 }
 
+/// Someone can add fields that have the names of our own format.
+#[test]
+fn a_row_of_openhands_is_known_by_its_history() {
+    let root = folder();
+    let call = json!({"function": {"name": "execute_bash", "arguments": {"command": "ls"}}});
+    let more = [
+        json!({"agent": "x", "status": "done"}),
+        json!({"harness": "h", "agent": "x", "status": "done"}),
+        json!({"harness": "h", "agent": "x", "task": "y", "status": "done"}),
+    ];
+    for more in more {
+        let rows = ["a", "b"].map(|model| {
+            let mut row = more.clone();
+            row["instance_id"] = json!("t1");
+            row["metadata"] = json!({"llm": {"model": model}});
+            row["history"] = json!([{"role": "assistant", "tool_calls": [call]}]);
+            row.to_string()
+        });
+        write(root.path(), "output.jsonl", rows.join("\n"));
+        assert_eq!(read(&root).unwrap().outside.traces, ["output.jsonl"]);
+        let runs = plan(&root, "*.jsonl").unwrap().report.runs;
+        let runs = runs.iter().map(|c| (&*c.harness, &*c.agent, c.traces));
+        let expected = [("openhands", "a", 1), ("openhands", "b", 1)];
+        assert_eq!(runs.collect::<Vec<_>>(), expected, "{more}");
+    }
+}
+
 /// A damaged history is one failed run, and not a file of another kind.
 #[test]
 fn a_wrong_first_row_does_not_hide_an_openhands_file() {
@@ -1469,10 +1496,6 @@ fn a_wrong_first_row_does_not_hide_an_openhands_file() {
 #[test]
 fn files_that_only_look_like_the_format_of_halbrand_are_ignored() {
     let root = folder();
-    let event = json!({"action": "run", "args": {"command": "ls"}});
-    let mut row = json!({"harness": "h", "agent": "a", "task": "t1", "status": "done"});
-    row["instance_id"] = json!("t1");
-    row["history"] = json!([event]);
     for (name, line) in [
         (
             "log.jsonl",
@@ -1482,13 +1505,11 @@ fn files_that_only_look_like_the_format_of_halbrand_are_ignored() {
             "results.jsonl",
             json!({"task": "t", "status": "resolved", "tokens": 5}),
         ),
-        // OpenHands has this list of events, whatever else someone wrote into its rows.
-        ("rows.jsonl", row),
     ] {
         write(root.path(), name, line.to_string());
     }
     let report = plan_default(&root).report;
-    let ignored = ["log.jsonl", "results.jsonl", "rows.jsonl"];
+    let ignored = ["log.jsonl", "results.jsonl"];
     assert_eq!(report.ignored_examples, ignored);
     assert_eq!((report.tasks, report.warnings), (2, vec![]));
 }

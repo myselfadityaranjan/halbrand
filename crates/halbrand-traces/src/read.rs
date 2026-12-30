@@ -301,7 +301,9 @@ mod tests {
     use proptest::prelude::*;
     use tempfile::NamedTempFile;
 
-    use super::{is_own_file, read_event_files, read_within, text_in, Content, File};
+    use super::{
+        is_own_file, open, read_event_files, read_within, text_in, text_of, Content, File, Lines,
+    };
     use crate::formats;
     use crate::room::{memory_of, too_large, waits, Room, FREE, ROOM};
     use crate::tools::ToolMap;
@@ -396,6 +398,16 @@ mod tests {
         };
         let read = || read_event_files(&[(0, event.clone())], context).is_ok();
         assert_eq!(waits(read), (true, true));
+    }
+
+    #[test]
+    fn a_text_takes_no_more_memory_than_its_size() {
+        let text = "x".repeat(100_000);
+        let (_kept, file) = file(text.as_bytes());
+        assert_eq!(text_of(&file).unwrap().capacity(), text.len());
+        let mut lines = Lines::new(open(&file).unwrap(), &ROOM);
+        let line = lines.line().unwrap().unwrap();
+        assert_eq!(line.value[0].capacity(), text.len());
     }
 
     /// The values of these need up to 300 times more memory than their text.
