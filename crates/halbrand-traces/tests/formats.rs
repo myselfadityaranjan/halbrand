@@ -197,6 +197,30 @@ fn mini_swe_agent_is_read_without_the_notes_of_the_harness() {
         Ok(expected)
     );
 
+    // Some notes can be left, but not which commands ran.
+    let task = json!({"role": "user", "content": "private", "extra": {"timestamp": 1.0}});
+    let expected = Ok((vec!["read".to_owned(), "test".to_owned()], 3));
+    for extra in [
+        json!(null),
+        json!({}),
+        json!({"cost": 0.1}),
+        json!({"actions": null}),
+    ] {
+        let mut messages = [task.clone(), run("cat a"), run("pytest"), run(submit)];
+        assert_eq!(stripped(&messages), expected);
+        for message in &mut messages[1..] {
+            message["extra"] = extra.clone();
+        }
+        assert_eq!(stripped(&messages), expected, "{extra}");
+        messages[1]["extra"] = json!({"actions": [{"command": "cat a"}]});
+        assert_eq!(stripped(&messages), expected, "{extra}");
+    }
+    // What the harness noted counts more than what the model asked for.
+    let mut noted = run("ls");
+    noted["extra"] = json!({"actions": []});
+    let expected = (vec!["test".to_owned()], 3);
+    assert_eq!(stripped(&[noted, run("pytest"), run(submit)]), Ok(expected));
+
     let silent = json!({"role": "assistant", "content": "```mswea_bash_command\nls\n```"});
     let problem = "it has an unexpected structure: none of its messages says which commands ran";
     assert_eq!(stripped(&[silent]), Err(problem.to_owned()));
@@ -459,6 +483,14 @@ fn quotes_in_the_log_of_another_harness_are_not_read_as_mini_swe_agent() {
         "<invoke name=\"bash\">",
         "<tool_call>{\"name\": \"bash\"}</tool_call>",
         "<tool_use><name>bash</name></tool_use>",
+        "<|tool_call_begin|>functions.bash:0",
+        "<｜tool▁calls▁begin｜>",
+        "<execute_bash>ls</execute_bash>",
+        "[TOOL_CALL] bash ls",
+        "[TOOL_REQUEST]{\"name\": \"bash\"}[END_TOOL_REQUEST]",
+        "[tool_use: bash]",
+        "Action: {\"tool\": \"bash\"}",
+        "Action: bash\nAction Input: ls",
     ] {
         let both = format!("{call}\n```bash\nls\n```");
         for messages in [[reply(call), quote.clone()], [reply(&both), quote.clone()]] {
@@ -471,6 +503,7 @@ fn quotes_in_the_log_of_another_harness_are_not_read_as_mini_swe_agent() {
     }
     let gemini = json!({"role": "assistant", "content": [{"functionCall": {"name": "bash"}}]});
     let plural = json!({"role": "assistant", "content": "x", "tool_uses": [{"name": "bash"}]});
+    let parts = json!({"role": "model", "parts": [{"functionCall": {"name": "bash"}}]});
     for call in [gemini, plural] {
         let problem = read(&[call, quote.clone()]).unwrap_err();
         assert!(
@@ -479,8 +512,13 @@ fn quotes_in_the_log_of_another_harness_are_not_read_as_mini_swe_agent() {
         );
     }
 
+    assert_eq!(
+        read(&[parts, quote.clone()]),
+        Err(TraceError::NoActions.to_string())
+    );
+
     // Without any sign of a call, most replies must hold a command.
-    let plain = reply("Action: bash\nAction Input: ls");
+    let plain = reply("Action: I list the files.");
     let problem = read(&[plain.clone(), plain.clone(), quote.clone()]).unwrap_err();
     assert!(
         problem.contains("most of its replies hold no command"),
