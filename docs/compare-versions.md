@@ -73,7 +73,7 @@ YES. After 40 steps, a classifier tells which version a run is from 85% of the t
 ...
 ```
 
-The new version solves 9 tasks in 100 less. The true loss is most likely between 5 and 14. It also takes many more steps, mostly to read and edit, although each run costs less.
+The new version solves 9 fewer tasks in 100. The true loss is most likely between 5 and 14. It also takes many more steps, mostly to read and edit, although each run costs less.
 
 ## Read the first answer
 

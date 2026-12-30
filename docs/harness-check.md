@@ -49,7 +49,7 @@ Take two runs of the same task in the same harness, one by GPT-5 and one by Qwen
 - **within**: the classifier learned from other tasks in the same harness. After 10 steps, it is right 96% of the time. So the two agents clearly work differently.
 - **across**: the classifier learned in the other harness. After 10 steps, it is right 31% of the time, which is worse than a coin toss. What looks typical of GPT-5 in one harness is typical of Qwen3-Coder in the other.
 
-After 40 steps, most of the difference carries over: 90% against 99%. So "GPT-5 works like this" can be a fair statement about whole runs, but not about how they start.
+After 40 steps, most of the difference carries over: 90% against 99%. The report calls this not settled, because the drop is so close to 10 points. So say "GPT-5 works like this" only together with the name of the harness.
 
 ## What to do after each answer
 
@@ -84,7 +84,7 @@ YES. The gap between the scores of these agents changes with the harness.
                            openhands         0.696 vs 0.704  -0.008  [-0.134, -0.038]
 ```
 
-In mini-swe-agent, Qwen3-Coder solves 9 tasks in 100 less than Sonnet 4. In OpenHands, the two are almost equal. A ranking from one of the two harnesses would not hold in the other.
+In mini-swe-agent, Qwen3-Coder solves 9 fewer tasks in 100 than Sonnet 4. In OpenHands, the two are almost equal. A ranking from one of the two harnesses would not hold in the other.
 
 | Answer | When | What to do |
 | --- | --- | --- |
@@ -113,7 +113,7 @@ If two agents ran in different versions of a harness, the version could be what 
 
 Tasks from one repository often have more in common than others. If you [name the groups](import.md#groups-of-related-tasks), each group counts once. The report then gives the number of groups instead of the number of tasks. If you name none, the report says that every task counts as unrelated to the others. Its answers are too sure if that is wrong.
 
-This matters in the real case above. Its 500 tasks come from 12 projects. If each project counts once, GPT-5 against Qwen3-Coder is still a YES, but Qwen3-Coder against Sonnet 4 becomes CAN'T TELL.
+This matters in the real case above. Its 500 tasks come from 12 projects. If each project counts once, GPT-5 against Qwen3-Coder is still a YES. For Qwen3-Coder against Sonnet 4, the first answer goes from YES to CAN'T TELL.
 
 ## How often it is wrong
 

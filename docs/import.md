@@ -286,12 +286,13 @@ The end of a run has these:
 
 `halbrand.adapters` has `import_traces`, `list_tools` and `read_trace`. The last one reads a single trace, for example to [build your own study](data-contract.md):
 
+<!-- run -->
 ```python
 from pathlib import Path
 from halbrand.adapters import read_trace, to_observations
 
-actions = read_trace(Path("trace.json").read_text())
-events = to_observations("task-1/openhands", actions.shared)
+actions = read_trace(Path("traces/editor/careful/task-01.jsonl").read_text())
+events = to_observations("task-01/editor/careful", actions.shared)
 ```
 
 `actions.tools` has the names that the harness gives its tools. `actions.shared` has `read`, `search`, `edit`, `run`, `test` and `other`, so that harnesses can be compared.
