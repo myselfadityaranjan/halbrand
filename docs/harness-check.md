@@ -117,9 +117,20 @@ All other answers were "can't tell". In particular:
 - **It never said NO when the harness mattered**, in 3,240 studies of the last two kinds. It can say NO if the harness only weakens a difference: `holds` means that the drop is below 10 points, not that it is zero. When the difference was half as large in the second harness, 76 of 80 studies with 300 tasks said NO.
 - **A NO takes many tasks.** Where the harness does not matter, 80% of the studies with 100 tasks still end with "can't tell". The report says about how many tasks should settle it.
 - **A false YES is rare.** The worst kind and size had 7 in 200. In 80 studies with 84 comparisons each, 1 had a false YES.
-- **The 95% intervals are a little too narrow in one case.** They held the true drop at least 93% of the time, except when the difference exists in only one harness. There it was 94% with 10 tasks and 84% with 300.
+- **The 95% intervals are a little too narrow in one case.** They held the true drop at least 93% of the time, except when the difference exists in only one harness. There it was 94% with 10 tasks and 82% with 300.
 
-We also drew random samples of the real traces above. As they are, the check said YES for 62% of the samples with 10 tasks, 91% with 50 and all with 300, and never NO. With the names of the harnesses or of the agents shuffled, so that the harness cannot matter, 10 of 2,880 samples got a false YES. These samples overlap and come from four models and two harnesses, so other data may behave differently.
+**Related tasks.** We put the tasks into groups and gave each agent habits of its own in every group and harness. That is no difference between the agents, because the next group brings other habits. In three kinds of study, each group has 5 tasks. In the last one, the groups are as uneven as the projects in SWE-bench Verified: the largest has 46 of 101 tasks. There were 200 studies of each kind and size.
+
+| Groups | Tasks | The harness does not matter: false YES if the groups are named | False YES if they are not | The difference exists in only one harness: right YES if the groups are named |
+| ---: | ---: | ---: | ---: | ---: |
+| 12 | 60 | 1 of 400 | 19 of 400 | 36 of 200 |
+| 30 | 150 | 0 of 400 | 4 of 400 | 120 of 200 |
+| 60 | 300 | 1 of 400 | 6 of 400 | 146 of 200 |
+| 12, uneven | 101 | 0 of 400 | 112 of 400 | 34 of 200 |
+
+So the promise of the check holds with related tasks if the study names their groups. If it does not, a false YES can become common. The check never said NO when the harness mattered.
+
+We also drew random samples of the real traces above. As they are, the check said YES for 60% of the samples with 10 tasks, 91% with 50 and all with 300, and never NO. With the names of the harnesses or of the agents shuffled, so that the harness cannot matter, 9 of 2,880 samples got a false YES. These samples overlap and come from four models and two harnesses, so other data may behave differently.
 
 The [script and its output](https://github.com/myselfadityaranjan/halbrand/tree/main/studies/harness_check) are in the repository.
 
