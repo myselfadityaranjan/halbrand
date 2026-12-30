@@ -29,7 +29,9 @@ Measured on Apple Silicon (`aarch64-apple-darwin`, Rust 1.101 release profile, s
 | --- | --- | ---: | ---: |
 | `ithil_replay_10k_events` | Two-clock filter, dedup, gap segmentation on 10,000 events | 3.04 ms | 3.29 Melem/s |
 | `gil_extract_order_v1_10k_events` | Segment-bounded transition matrix & key extraction on 10,000 events | 378.8 µs | 26.40 Melem/s |
-| `exact_enumeration_width_12` | Full frontier for 12 overlapping blocks, 4,096 subsets | 409 µs | |
-| `exact_branch_and_bound_width_18` | Full frontier for 18 overlapping blocks | 29.2 ms | |
+| `whole_curve_12_groups` | Fewest outsiders for every target, 12 overlapping blocks, 4,096 subsets | 1.8 ms | |
+| `whole_curve_50_groups` | The same for 50 blocks, by branch and bound | 1.4 ms | |
+| `whole_curve_175_groups` | The same for 175 blocks | 16 ms | |
+| `whole_curve_500_groups` | The same for 500 blocks | 150 ms | |
 
 The solver figures published with v0.1.0 (4.75 µs and 7.52 µs) were wrong: every block in their input was impossible, so the solver had nothing to do. A test now checks the size of the benchmark problems.

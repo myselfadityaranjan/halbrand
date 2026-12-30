@@ -186,8 +186,16 @@ fn agents_that_keep_their_keys_are_worth_a_test() {
     };
     assert_eq!(choice(&report).pass, expected);
     assert_eq!(choice(&report).input, InputKind::FeatureVector);
+    let frontier = &assessed(&report, 0).feature_vector.frontier;
     // Two keys are fewer than ten blocks.
-    assert_eq!(assessed(&report, 0).feature_vector.frontier.width, 2);
+    assert_eq!(frontier.width, 2);
+    for point in &frontier.curve {
+        assert_eq!(
+            point.witness.is_some(),
+            point.target == 8,
+            "one example is enough"
+        );
+    }
 }
 
 #[test]
