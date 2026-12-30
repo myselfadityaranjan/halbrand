@@ -37,7 +37,8 @@ export type UserInput = ReturnType<typeof followInput>;
 export function followInput(listen: Listen) {
   let pointer: InputMode = "mouse_keyboard";
   let pressed: readonly EventTarget[] = [];
-  let last: Input = { mode: pointer, around: pressed, down: false, at: -Infinity };
+  const nothing = (): Input => ({ mode: "mouse_keyboard", around: [], down: false, at: -Infinity });
+  let last = nothing();
   /** What the user has set in motion, until it stops. */
   let glide: { target: EventTarget; input: Input } | null = null;
 
@@ -98,9 +99,20 @@ export function followInput(listen: Listen) {
   // While something is dragged or a menu is open, the page does not get the release of the button.
   for (const type of ["drop", "dragend", "contextmenu"]) listenToUser(type, () => goOn(false));
   // When a finger starts to scroll, its pointer is cancelled, but the finger is still there.
-  for (const type of ["touchend", "touchcancel"]) {
-    listenToUser<TouchEvent>(type, (event) => goOn(event.touches.length > 0));
-  }
+  const lifted = (event: TouchEvent) => {
+    if (event.isTrusted) goOn(event.touches.length > 0);
+  };
+  const listenForLift = (on?: EventTarget) => {
+    for (const type of ["touchend", "touchcancel"]) listen(type, lifted, on);
+  };
+  listenForLift();
+  // If the page takes out what the finger touched, only that still hears of the finger.
+  listenToUser("touchstart", (event) => listenForLift(event.composedPath()[0]));
+  // Nobody tells a hidden page what is released, and it can be shown again much later.
+  listen("visibilitychange", () => {
+    last = nothing();
+    glide = null;
+  });
 
   return {
     madeWith,

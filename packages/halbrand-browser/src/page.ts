@@ -59,8 +59,8 @@ export function recordPage(
   const user = followInput(listen);
 
   if (events.includes("click")) {
-    const isEcho = echoesOfLabels(user);
-    listen("click", (event) => {
+    const isEcho = echoes(user, listen);
+    listen<MouseEvent>("click", (event) => {
       if (!isEcho(event)) collector.recordClick(event.timeStamp, user.madeWith(event));
     });
   }
@@ -77,9 +77,9 @@ export function recordPage(
     });
   }
 
-  /** Where each pointer was last. */
-  const places = new Map<number, { x: number; y: number }>();
   if (events.includes("pointer_move")) {
+    /** Where each pointer was last. */
+    const places = new Map<number, { x: number; y: number }>();
     const move = (event: PointerEvent) => {
       const before = places.get(event.pointerId);
       const { clientX: x, clientY: y } = event;
@@ -96,15 +96,15 @@ export function recordPage(
     listen<PointerEvent>("pointerover", (event) => isOnFrame(event) && forget(event));
     // A finger was lifted, or the mouse left the page. It can come back somewhere else.
     listen<PointerEvent>("pointerout", (event) => !event.relatedTarget && forget(event));
+    // Nobody tells a hidden page where the mouse goes.
+    listen("visibilitychange", () => places.clear());
   }
 
   if (events.includes("scroll")) recordScrolling(collector, user, listen, listeners.signal);
 
   // The browser can keep a page while the user visits another one, and show it again.
   listen<PageTransitionEvent>("pageshow", (event) => {
-    if (!event.persisted) return;
-    collector.recordPrivacyBoundary();
-    places.clear();
+    if (event.persisted) collector.recordPrivacyBoundary();
   });
 
   return () => {
@@ -117,16 +117,23 @@ export function recordPage(
 }
 
 /**
- * After a click on a label, the browser itself clicks the field that belongs to it. The function that
- * this returns says whether a click is only such an echo.
+ * The browser itself clicks too: the field of a label that was clicked, the button of a form in which
+ * Enter was pressed, and the next radio button after an arrow key. The function that this returns
+ * says whether a click is only such an echo.
  */
-function echoesOfLabels(user: UserInput): (click: Event) => boolean {
+function echoes(user: UserInput, listen: Listen): (click: MouseEvent) => boolean {
+  /** What got the key that is down. */
+  let keyIsOn: EventTarget | undefined;
+  listen("keydown", (event) => event.isTrusted && (keyIsOn = event.composedPath()[0]));
+  listen("keyup", (event) => event.isTrusted && (keyIsOn = undefined));
   /** When the user made a click with this input, or when the label of this field was clicked. */
   const clicked = new WeakMap<object, number>();
   return (click) => {
     const { isTrusted, timeStamp } = click;
     const path = click.composedPath();
     const field = path[0] as EventTarget;
+    // A click without a pointer has no count in `detail`.
+    if (isTrusted && click.detail === 0 && keyIsOn && keyIsOn !== field) return true;
     // A closed web component hides the label. But one input of the user makes one click.
     const cause = isTrusted ? user.lastInput() : field;
     const isEcho = timeStamp - (clicked.get(cause) ?? -Infinity) < ECHO_FOLLOWS_WITHIN_MS;

@@ -176,6 +176,56 @@ test("a click of the user counts, whatever the page clicks at the same moment", 
   assert.deepEqual(await clicks(), ["programmatic", "touch"]);
 });
 
+test("a key that makes the browser click something else is a key press only", async () => {
+  const tab = await open("keys-that-click");
+  await tab.run(`{
+    document.getElementById("drawing").innerHTML = \`<form>
+      <input id="search"><button id="submit">Search</button>
+      <input type="radio" name="size" id="small"><input type="radio" name="size" id="large">
+    </form>\`;
+    window.clicked = [];
+    addEventListener("click", ({ target }) => clicked.push(target.id), true);
+    document.querySelector("form").addEventListener("submit", (event) => event.preventDefault());
+    // A page that is slow or makes up keys does not change this.
+    document.getElementById("search").addEventListener("keydown", (event) => {
+      if (!event.isTrusted) return;
+      dispatchEvent(new KeyboardEvent("keyup"));
+      const end = performance.now() + 30;
+      while (performance.now() < end);
+    });
+    document.getElementById("submit").addEventListener("keydown", () => {
+      document.getElementById("search").dispatchEvent(new KeyboardEvent("keydown", { bubbles: true }));
+    }, { once: true });
+    document.getElementById("search").focus();
+  }`);
+  await tab.press("a", 65, "a");
+  await tab.press("Enter", 13, "\r");
+  await tab.run("document.getElementById('small').focus()");
+  await tab.press("ArrowDown", 40);
+  assert.deepEqual(await tab.run("clicked"), ["submit", "large"]);
+  const [key, click] = [["key_press", "mouse_keyboard"], ["click", "mouse_keyboard"]];
+  assert.deepEqual(await tab.recorded(), [key, key, key]);
+
+  // The user clicks while a key is down, and presses a key on the button itself.
+  const shift = { key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16 };
+  await tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...shift });
+  await tab.click(10, 10);
+  await tab.send("Input.dispatchKeyEvent", { type: "keyUp", ...shift });
+  await tab.run("document.getElementById('submit').focus()");
+  await tab.press("Enter", 13, "\r");
+  await tab.press(" ", 32, " ", "Space");
+  assert.deepEqual(await tab.run("clicked.slice(2)"), ["button", "submit", "submit"]);
+  const madeUp = ["key_press", "programmatic"];
+  assert.deepEqual((await tab.recorded()).slice(3), [key, click, key, madeUp, click, key, click]);
+
+  // No key is down here. A screen reader clicks like this too.
+  await tab.run("document.getElementById('search').focus()");
+  await tab.press("a", 65, "a");
+  await tab.send("Input.dispatchKeyEvent", { type: "char", text: "\r" });
+  assert.deepEqual(await tab.run("clicked.slice(5)"), ["submit"]);
+  assert.deepEqual((await tab.recorded()).slice(10), [key, click]);
+});
+
 test("a form that the browser fills in was not typed", async () => {
   const tab = await open("autofill");
   await tab.run(`{
@@ -785,6 +835,96 @@ test("a touch that the system takes away is over", async () => {
   await isOver(tab, "touch", await tab.run("document.getElementById('box').scrollTop"));
 });
 
+test("a finger is lifted, although the page has removed what it touched", async () => {
+  const tab = await open("removed-touch");
+  await tab.touchScreen();
+  await tab.run(`{
+    const content = document.querySelector("#box > div");
+    content.innerHTML = "<p>Answer</p><p style='height: 500px'>Text</p>";
+    const text = content.lastChild;
+    document.getElementById("box").addEventListener("scroll", () => text.remove());
+    window.lifts = 0;
+    addEventListener("touchend", () => lifts++, true);
+  }`);
+  await tab.touch("touchStart", [100, 380]);
+  for (const y of [340, 300]) await tab.touch("touchMove", [100, y]);
+  await tab.until("document.getElementById('box').scrollTop > 0");
+  await tab.pause(700);
+  // The finger is still there.
+  await tab.touch("touchMove", [100, 260]);
+  await tab.pause(100);
+  await tab.touch("touchEnd");
+  assert.equal(await tab.run("lifts"), 0);
+  await isOver(tab, "touch", await tab.run("document.getElementById('box').scrollTop"));
+});
+
+test("one of two fingers is lifted, and the other one goes on", async () => {
+  const tab = await open("one-of-two");
+  await tab.touchScreen();
+  const top = () => tab.run("document.getElementById('box').scrollTop");
+  await tab.touch("touchStart", [60, 380], [140, 380]);
+  for (const y of [350, 320]) await tab.touch("touchMove", [60, y], [140, y]);
+  await tab.until("document.getElementById('box').scrollTop > 0");
+  await tab.touch("touchEnd", [140, 320, 1]);
+  // Only the user can lift the other one.
+  await tab.run("dispatchEvent(new TouchEvent('touchend'))");
+  const before = await top();
+  // It rests for longer than a page glides.
+  await tab.advance(6000);
+  for (const y of [290, 260]) await tab.touch("touchMove", [60, y]);
+  await tab.until(`document.getElementById('box').scrollTop > ${before}`);
+  await tab.pause(100);
+  await tab.touch("touchEnd");
+  await isOver(tab, "touch", await top());
+});
+
+test("an input is over when the next one begins", async () => {
+  const tab = await open("next-input");
+  await tab.touchScreen();
+  await tab.touch("touchStart", [100, 380]);
+  for (const y of [340, 300]) await tab.touch("touchMove", [100, y]);
+  await tab.until("document.getElementById('box').scrollTop > 0");
+  await tab.pause(100);
+  await tab.press("a", 65, "a");
+  // As if it had been scrolling for longer than a page glides.
+  await tab.advance(6000);
+  await tab.run("document.getElementById('box').scrollTop += 10");
+  await tab.until("collector.snapshot().at(-1).input_mode === 'programmatic'");
+  assert.deepEqual((await tab.recorded()).at(-1), ["scroll", "programmatic", 10]);
+});
+
+test("a part goes on gliding when another one stops", async () => {
+  const tab = await open("two-parts");
+  await tab.touchScreen();
+  await tab.run(`{
+    const other = document.getElementById("drawing");
+    other.style.overflow = "auto";
+    other.innerHTML = '<p style="height: 3000px">Other</p>';
+    let ahead = 0;
+    const { now } = performance;
+    performance.now = () => now.call(performance) + ahead;
+    let scrolls = -Infinity;
+    addEventListener("touchend", () => (scrolls = 0), true);
+    addEventListener("scroll", () => {
+      scrolls += 1;
+      // So late, only the glide says that the user has set this in motion.
+      if (scrolls === 2) ahead = 1000;
+      if (scrolls === 4) other.scrollTop = 10;
+    }, true);
+    window.stopped = [];
+    addEventListener("scrollend", ({ target }) => stopped.push(target.id), true);
+  }`);
+  const fling = { x: 100, y: 380, yDistance: -150, speed: 6000, gestureSourceType: "touch" };
+  await tab.send("Input.synthesizeScrollGesture", { ...fling, preventFling: false });
+  await tab.until("stopped.includes('box')");
+  assert.deepEqual(await tab.run("stopped"), ["drawing", "box"]);
+  const events = (await tab.recorded()).filter(([kind]) => kind === "scroll");
+  const other = events.findIndex(([, mode]) => mode === "programmatic");
+  assert.deepEqual(events.splice(other, 1), [["scroll", "programmatic", 10]]);
+  assert.ok(events.length > other + 1);
+  assertScrolls(events, "touch", await tab.run("document.getElementById('box').scrollTop"));
+});
+
 const TAKE_IT = 'addEventListener("dragover", (event) => event.preventDefault());';
 for (const [what, page] of [
   ["dragged and dropped", TAKE_IT],
@@ -942,6 +1082,34 @@ test("two fingers are two movements, and a finger that comes back is a new one",
   assert.deepEqual(steps, ["-10,20", "-10,20", "0,20", "10,10", "10,10"]);
 });
 
+test("a finger that is lifted does not end the movement of the other one", async () => {
+  const tab = await open("other-finger");
+  await tab.touchScreen();
+  await tab.touch("touchStart", [310, 50], [450, 50]);
+  await tab.touch("touchMove", [320, 50], [440, 50]);
+  await tab.touch("touchEnd", [440, 50, 1]);
+  await tab.touch("touchMove", [320, 80]);
+  await tab.touch("touchEnd");
+  const moves = (await tab.recorded()).filter(([kind]) => kind === "pointer_move");
+  assert.deepEqual(moves.map(([, , step]) => step.join()).sort(), ["-10,0", "0,30", "10,0"]);
+});
+
+test("the way of the mouse in another tab is no movement", async () => {
+  const tab = await open("tab");
+  await tab.mouse("mouseMoved", 10, 10);
+  await tab.mouse("mouseMoved", 15, 10);
+  const other = await chrome.open(site.elsewhere);
+  await other.send("Page.bringToFront");
+  await tab.until("document.hidden");
+  await tab.send("Page.bringToFront");
+  await tab.until("!document.hidden");
+  await tab.mouse("mouseMoved", 600, 400);
+  await tab.mouse("mouseMoved", 600, 407);
+  const events = await tab.run("collector.snapshot().map((e) => [e.dx, e.dy, e.segment_id])");
+  // Nothing of this page is missing, so its recording goes on.
+  assert.deepEqual(events, [[5, 0, 0], [0, 7, 0]]);
+});
+
 test("the way of the mouse outside the page is no movement", async () => {
   const tab = await open("outside");
   await tab.mouse("mouseMoved", 10, 10);
@@ -1017,9 +1185,14 @@ test("a key press comes from the keyboard, unless it was on the screen", async (
   await tab.touchScreen();
   await tap(50, 120);
   assert.deepEqual(await type(), [mouse, "touch"]);
-  // Moving the mouse is enough to be back at it.
+  // Moving the mouse is enough to be back at it, and so is its wheel.
   await tab.mouse("mouseMoved", 60, 120);
   assert.deepEqual(await type(), [mouse, mouse]);
+  await tap(50, 120);
+  await tab.wheel(400, 450, 10);
+  await tab.until("scrollY === 10");
+  assert.deepEqual(await type(), [mouse, mouse]);
+  await tab.run("scrollTo(0, 0)");
   // A click by a key is made with what the key was pressed with.
   await tap(50, 120);
   await tab.run("document.getElementById('button').focus()");
@@ -1111,6 +1284,23 @@ test("a page that is shown again after the back button starts a new segment", as
     ["pointer_move", 5, 1, ["privacy_boundary"]],
     ["click", undefined, 1, []],
   ]);
+});
+
+test("a finger that was down when the page was left is not there when it is shown again", async () => {
+  const tab = await open("back-touch");
+  await tab.touchScreen();
+  await tab.touch("touchStart", [100, 380]);
+  for (const y of [340, 300]) await tab.touch("touchMove", [100, y]);
+  await tab.until("document.getElementById('box').scrollTop > 0");
+  await tab.pause(100);
+  await tab.visit(site.elsewhere);
+  await tab.touch("touchEnd");
+  await tab.back();
+  await tab.until("window.ready");
+  const count = await tab.run("collector.recordedEvents");
+  await tab.run("document.getElementById('box').scrollTop += 10");
+  await tab.until(`collector.recordedEvents > ${count}`);
+  assert.deepEqual((await tab.recorded()).at(-1), ["scroll", "programmatic", 10]);
 });
 
 test("after stopping nothing is recorded, and recording again leaves a gap", async () => {
