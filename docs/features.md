@@ -98,7 +98,7 @@ How directly the pointer moves. It reads `pointer_move` events, whose `dx` and `
 | `path_efficiency` | ratio | How direct the pointer paths are: the distance from start to end divided by the distance travelled, averaged over the paths. 1 is a straight line. | 0.714 |
 | `valid_segment_count` | count | How many pointer paths the average is taken over. | 1 |
 
-In the example the pointer travels 3 + 4 = 7 and ends up 5 away from where it began, and 5 / 7 is 0.714. A path runs until something is missing in the recording, or until a move from an input mode that is not in `allowed_pointer_modes`. A path in which nothing moved does not count. Without any path there is no result (`no_nonzero_pointer_paths`, or `unsupported_pointer_input_mode` if there were moves from other modes).
+In the example the pointer travels 3 + 4 = 7 and ends up 5 away from where it began, and 5 / 7 is 0.714. A path runs until something is missing in the recording, or until a move from an input mode that is not in `allowed_pointer_modes`. A path in which nothing moved does not count, and a move without `dx` or `dy` is skipped. A move of more than 9,007,199,254,740,991 in one direction is refused as an error. Without any path there is no result (`no_nonzero_pointer_paths`, or `unsupported_pointer_input_mode` if there were moves from other modes).
 
 ## `scroll_v1`
 
@@ -132,13 +132,15 @@ Nothing is measured across a place where something may be missing:
 
 Each of these is reported in the replay under `gaps`. Events in different streams are never neighbours either.
 
+Lost events alone never make a result `degraded`, and events lost at the end of a recording do not even leave a gap. So count what your recorder loses, and store the number as [`dropped_events`](data-contract.md#lost-events) of the trial. A study then neither trains on that trial nor names it. If you extract features yourself, leave such trials out.
+
 If the server [converted the times of a device](data-contract.md#browser-host-halbrandbrowser), the time between two events is taken from the device's own clock (`device_ms`), so it does not depend on how the recording was sent.
 
 ## What comes with the numbers
 
 - **`validity_mask`** says which values may be used. A missing value is stored as 0, so always read the mask. In `counts_v1` a 0 that is valid means "never happened".
 - **`coverage`** is the share of values that are valid.
-- **`state`** is `issued` if there is a result. Otherwise it is `insufficient` (too little evidence) or `unsupported` (the view does not cover this kind of input), and `reason` says why. If events were lost or arrived in conflicting versions, it is `degraded` whatever the numbers say.
+- **`state`** is `issued` if there is a result. Otherwise it is `insufficient` (too little evidence) or `unsupported` (the view does not cover this kind of input), and `reason` says why. If an event arrived in conflicting versions, it is `degraded`, whatever the numbers say.
 - **`exact_key`** is the evidence as readable text, for example `read>open>read` for `path_v1`, with `||` at every cut. Two trials with the same key look the same to a rule that sees only this view. There is no key without a result.
 - **`input_key`** is the text of the valid values alone, with `_` for a missing one. Two trials with the same key look the same to a model.
 - **`view_revision`** changes whenever a later version of Halbrand could give a different number or key. A model refuses numbers from another revision.

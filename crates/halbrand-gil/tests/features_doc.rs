@@ -1,6 +1,6 @@
 //! The page that explains the features must agree with the code, number by number.
 
-use halbrand_anor::{InputMode, ObservationRecord};
+use halbrand_anor::{AssessmentState, InputMode, ObservationRecord};
 use halbrand_gil::{descriptor_for_view, extract_view, ExtractOptions, ViewKind};
 use halbrand_ithil::{replay_trial, ReplayConfig, ReplaySummary};
 
@@ -101,6 +101,37 @@ fn every_reason_for_a_missing_result_is_explained() {
                     .supported_input_modes
                     .contains(&InputMode::Unknown));
             }
+        }
+    }
+}
+
+#[test]
+fn only_conflicting_versions_degrade_a_result() {
+    for sentence in [
+        "If an event arrived in conflicting versions, it is `degraded`, whatever the numbers say.",
+        "Lost events alone never make a result `degraded`, and events lost at the end of a \
+         recording do not even leave a gap.",
+    ] {
+        assert!(PAGE.contains(sentence), "{sentence}");
+    }
+    let whole = example();
+    let lost = [&whole[..3], &whole[5..]].concat();
+    let cut_off = whole[..9].to_vec();
+    let mut conflict = whole.clone();
+    conflict.push(ObservationRecord {
+        event_kind: "wait".into(),
+        ..whole[0].clone()
+    });
+    for (events, gaps, degraded) in [(lost, 1, false), (cut_off, 0, false), (conflict, 1, true)] {
+        let replay = replay(&events);
+        assert_eq!(replay.gaps.len(), gaps);
+        for view in ViewKind::ALL {
+            let found = extract_view(&replay, view, &ExtractOptions::default()).unwrap();
+            assert_eq!(
+                found.state == AssessmentState::Degraded,
+                degraded,
+                "{view:?}"
+            );
         }
     }
 }
