@@ -36,6 +36,7 @@ nav:
   - Overview: index.md
   - Is It the Agent or the Harness?: harness-check.md
   - Is the New Version Worse?: compare-versions.md
+  - Made-Up Studies to Try: demos.md
   - Planning a Study: plan.md
   - Concepts & Two-Clock Replay: concepts.md
   - What Each View Measures: features.md

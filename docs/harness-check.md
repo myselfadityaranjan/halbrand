@@ -7,7 +7,7 @@ halbrand import traces/ --out study.hb
 halbrand check study.hb
 ```
 
-`import` expects one file per run at `harness/model/task.json`. [Importing agent traces](data-contract.md#importing-agent-traces) covers other layouts and formats.
+`import` expects one file per run at `harness/model/task.json`. [Importing agent traces](data-contract.md#importing-agent-traces) covers other layouts and formats. Without traces of your own, `halbrand demo --preset harness` shows the check on [made-up agents](demos.md).
 
 ## A real case
 

@@ -29,6 +29,8 @@ study.evaluate()
 print(study.report(as_markdown=True))
 ```
 
+The agents in this study are made up. [There are others to try](demos.md), such as coding agents in two harnesses, and you need no traces of your own for them.
+
 Underneath Python, a compiled Rust core (`PyO3` + `Rayon`) handles schema validation, two-clock deterministic replay, content-free feature extraction, crossed-factor planning, and exact Minimum *p*-Union feasibility optimization. The same Rust replay and extraction crates compile to WebAssembly for `@halbrand/browser`.
 
 ## System Architecture
@@ -36,6 +38,6 @@ Underneath Python, a compiled Rust core (`PyO3` + `Rayon`) handles schema valida
 | Layer | Implementation | Responsibility |
 | --- | --- | --- |
 | Core Engine | Rust (`anor`, `bundle`, `ithil`, `gil`, `westfold`, `estel`, `check`, `hollin`) | Data contracts, `.hb` bundles, two-clock replay, feature extraction, plans and splits, the harness check, exact feasibility, uncertainty bounds, models and their sealed test |
-| Python Host | Python + PyO3 (`halbrand._core`, `hollin`, `niniel`, `storage`) | The `Study` API, demo studies, Protocol B continuity, CLI |
+| Python Host | Python + PyO3 (`halbrand._core`, `hollin`, `niniel`, `storage`) | The `Study` API and the CLI |
 | Browser Host | TypeScript + WebAssembly (`halbrand-wasm`, `@halbrand/browser`) | Content-free browser event collection and feature extraction from the same Rust code (experimental) |
 | Benchmarks | Rust Criterion (`silvertine`) | Replay, extraction, and Minimum *p*-Union throughput profiling |

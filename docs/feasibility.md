@@ -110,7 +110,7 @@ The audit stops with an error, and the command with exit code 2, if the target i
 
 ## Worked Example: East/West One-Bit Resolution
 
-In the synthetic East/West panel (`examples/east_west_feasibility.py`), each runner independently completes one task at `450 ms` with zero outsider errors, but on *different* tasks. Completing even 1 task jointly across both runners costs at least 1 false outsider name:
+In the made-up East/West panel ([`examples/east_west_feasibility.py`](https://github.com/myselfadityaranjan/halbrand/blob/main/examples/east_west_feasibility.py)), each runner independently completes one task at `450 ms` with zero outsider errors, but on *different* tasks. Completing even 1 task jointly across both runners costs at least 1 false outsider name:
 
 | View & Cutoff | Target `k = 0` | Target `k = 1` | Target `k = 2` |
 | --- | ---: | ---: | ---: |

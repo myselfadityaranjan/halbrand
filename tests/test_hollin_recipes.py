@@ -17,11 +17,8 @@ from sklearn.tree import DecisionTreeClassifier
 import halbrand as hb
 from halbrand.cli import main
 from halbrand.hollin import (
-    RobustContinuityComparator,
     estimators_for_input,
-    evaluate_continuity_cohort,
     score_model,
-    select_continuity_threshold,
 )
 from halbrand.hollin.models import fit_models
 from halbrand.storage.bundle import RunBundle
@@ -652,105 +649,3 @@ def test_fit_test_and_compare_print_one_screen_or_everything(
     copy = str(tmp_path / "copy.hb")
     assert "16 trials compared, in 4 independent groups." in output("compare", path, copy)
     assert json.loads(output("compare", path, copy, "--json"))["both_correct"] == 16
-
-
-# --- Protocol B --------------------------------------------------------------------------
-
-
-def comparator() -> RobustContinuityComparator:
-    found = RobustContinuityComparator(min_samples=3, min_feature_overlap=1)
-    people = np.array([[60.0], [70.0], [80.0]])
-    ones = np.ones_like(people, dtype=bool)
-    return found.fit_population(people, ones, ["key_gap_ms"], ["milliseconds"])
-
-
-def test_a_touch_profile_is_not_compared_with_a_mouse_probe() -> None:
-    model = comparator()
-    samples = np.array([[60.0], [61.0], [62.0]])
-    mask = np.ones_like(samples, dtype=bool)
-    profile = model.enroll("p", samples, mask, input_mode="touch")
-    mouse = model.compare(profile, samples, mask, is_genuine=True)
-    assert (mouse.state, mouse.reason) == ("unsupported", "input_mode_differs_from_reference")
-    assert mouse.distance is None
-    touch = model.compare(profile, samples, mask, is_genuine=True, probe_input_mode="touch")
-    assert (touch.state, touch.distance) == ("issued", 0.0)
-
-
-def test_a_probe_with_other_features_is_unsupported() -> None:
-    model = comparator()
-    samples = np.array([[60.0], [61.0], [62.0]])
-    profile = model.enroll("p", samples, np.ones_like(samples, dtype=bool))
-    for columns in (0, 2):
-        probe = np.ones((3, columns))
-        found = model.compare(profile, probe, probe > 0, is_genuine=True)
-        assert found.reason == "feature_count_differs_from_reference"
-    empty = model.compare(profile, np.empty((0, 1)), np.empty((0, 1), dtype=bool), is_genuine=True)
-    assert (empty.state, empty.reason) == ("insufficient", "probe_samples_0_below_min_3")
-    with pytest.raises(ValueError, match="probe_mask has shape"):
-        model.compare(profile, samples, np.ones((2, 1), dtype=bool), is_genuine=True)
-
-
-def test_protocol_b_continuity_device_shift_and_threshold_selection() -> None:
-    comp = RobustContinuityComparator(min_samples=3, min_feature_overlap=1)
-    dev_x = np.array([[60.0], [65.0], [70.0], [75.0], [80.0]])
-    comp.fit_population(
-        dev_x,
-        np.ones_like(dev_x, dtype=bool),
-        ["key_gap_ms"],
-        ["milliseconds"],
-        use_unit_scale=True,
-    )
-
-    # Enroll 10 profiles and compare genuine vs shifted nonmate
-    refs = []
-    for i in range(10):
-        center = 60.0 + i * 5.0
-        arr = np.array([[center - 1.0], [center], [center + 1.0]])
-        refs.append(comp.enroll(f"p-{i}", arr, np.ones_like(arr, dtype=bool)))
-
-    dev_comps = []
-    for i, ref in enumerate(refs):
-        c_val = float(ref.feature_medians[0])
-        mate_probe = np.array([[c_val], [c_val + 1.0], [c_val - 1.0]])
-        other = refs[(i + 1) % len(refs)]
-        o_val = float(other.feature_medians[0])
-        nonmate_probe = np.array([[o_val], [o_val + 1.0], [o_val - 1.0]])
-        dev_comps.append(
-            comp.compare(ref, mate_probe, np.ones((3, 1), dtype=bool), is_genuine=True)
-        )
-        dev_comps.append(
-            comp.compare(ref, nonmate_probe, np.ones((3, 1), dtype=bool), is_genuine=False)
-        )
-
-    thresh = select_continuity_threshold(dev_comps, max_false_match_rate=0.05)
-    assert thresh is not None
-    comp.threshold_ = thresh
-
-    # Evaluate shifted probes (+6 offset) with frozen threshold -> FNMR spikes
-    shifted_comps = []
-    for ref in refs:
-        c_val = float(ref.feature_medians[0]) + 6.0
-        mate_probe = np.array([[c_val], [c_val + 1.0], [c_val - 1.0]])
-        shifted_comps.append(
-            comp.compare(
-                ref,
-                mate_probe,
-                np.ones((3, 1), dtype=bool),
-                is_genuine=True,
-                slice_name="device_shift",
-            )
-        )
-    # Also include an unsupported input mode probe
-    shifted_comps.append(
-        comp.compare(
-            refs[0],
-            np.array([[60.0], [60.0], [60.0]]),
-            np.ones((3, 1), dtype=bool),
-            is_genuine=True,
-            probe_input_mode="assisted",
-            slice_name="device_shift",
-        )
-    )
-    report = evaluate_continuity_cohort(shifted_comps, thresh)
-    assert report["mate"]["unsupported"] == 1
-    assert report["false_nonmatch_rate"] == 1.0

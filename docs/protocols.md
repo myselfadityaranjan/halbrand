@@ -110,9 +110,59 @@ The intervals assume that the groups are of similar size. If one group is much l
 ## Protocol B: is it still the same person?
 
 !!! warning "Experimental"
-    Protocol B is a set of library functions tested on synthetic profiles. It is not available from `hb.Study` or the CLI, and it has never been run on data from real people.
+    Protocol B is a set of library functions, tested only on made-up people. It has never been run on data from real people, and it is not available from `hb.Study` or the command line. Use it only for research with people who agreed to take part.
 
-1. **Other people set the scales.** `fit_population` learns how much each feature varies from development participants, never from the enrolled person.
-2. **Earlier sessions make the profile.** `enroll` builds it from earlier sessions, and later sessions are the probes. A probe is compared with one claimed profile, never searched for among many.
-3. **Not every probe can be compared.** The result is `unsupported` if the probe was recorded with another input mode than the profile, or has other units or features. It is `insufficient` if there are too few samples or too few features in common.
-4. **The threshold is chosen before the test.** `select_continuity_threshold` matches as many genuine probes as it can within a limit on false matches, and takes the strictest threshold in a tie. Familiar and changed devices are reported on their own, with all probes counted.
+A later session, the probe, is compared with the one profile that it claims to belong to. It is never searched for among many. [`examples/continuity_device_shift.py`](https://github.com/myselfadityaranjan/halbrand/blob/main/examples/continuity_device_shift.py) runs all steps.
+
+```python
+from halbrand.hollin import (
+    RobustContinuityComparator,
+    evaluate_continuity_cohort,
+    select_continuity_threshold,
+)
+
+features = {"feature_names": ["key_gap", "path_efficiency"], "units": ["milliseconds", "ratio"]}
+comparator = RobustContinuityComparator()
+comparator.fit_population(values, mask, **features, people=person_of_each_row)
+profile = comparator.enroll("person 1", earlier, earlier_mask, **features)
+result = comparator.compare(profile, later, later_mask, is_genuine=True, **features)
+```
+
+Samples are lists or arrays with one row per sample and one column per feature. A value counts only if its mask is true and it is a finite number.
+
+### 1. Other people set the scales
+
+`fit_population` learns how much each feature varies, from people who are neither enrolled nor tested. `people` names the person of each row. The scale of a feature is
+
+- the median distance from its median, times 1.4826, which is the standard deviation if the values follow a bell curve,
+- or the standard deviation itself if more than half of the values are the same,
+- but at least the smallest difference that matters in its unit: 1 for `milliseconds`, `count`, `pixels` and `scroll_delta`, and 0.01 for `ratio` and `boolean_flag`. `dimensionless` has no such limit.
+
+A feature that does not vary, or was measured in only one person, is not used. You get a warning about it, and also if there are fewer than 20 people, because the scales are rough then. Fewer than 2 people are refused.
+
+### 2. Earlier sessions make the profile
+
+`enroll` takes the median of each feature over the earlier samples. A feature with fewer than `min_samples` values stays empty. The features must have the names, the units and the order of the population.
+
+### 3. The distance is an average over the features
+
+`compare` takes the gap between the medians of the probe and the profile, divides it by the scale of the feature, and averages this over all features that both have. So a distance of 1 means that they usually lie one scale apart, whether a feature is a time or a ratio. Without a distance, `reason` says why:
+
+| `state` | `reason` |
+| --- | --- |
+| `unsupported` | `features_differ_from_reference`: other features, or the same ones in another order |
+| `unsupported` | `incompatible_feature_units` |
+| `unsupported` | `input_mode_differs_from_reference`, for example touch against mouse and keyboard |
+| `unsupported` | `unsupported_input_mode:...`: the mode is not in `allowed_input_modes` |
+| `insufficient` | `probe_samples_..._below_min_...`: fewer samples than `min_samples` |
+| `insufficient` | `overlap_..._below_min_...`: fewer features in common than `min_feature_overlap` |
+
+### 4. The threshold is chosen before the test
+
+`select_continuity_threshold` matches as many genuine probes as it can within a limit on false matches, 5% unless you say otherwise. The strictest threshold wins a tie, and there is none if no genuine probe can be matched. Choose it on one group of people and test it on another.
+
+It warns if there are too few enrolled people to show that the limit holds. Without a single false match among 10 people, the true rate could still be 25.9%. It takes 59 people to show that it is at most 5%.
+
+### 5. The test counts everybody
+
+`evaluate_continuity_cohort` counts matches at that threshold, and every probe without a distance. Evaluate each condition on its own, such as the same device and a new one. The 95% intervals treat all comparisons with one enrolled person as one piece of evidence. If a stranger is compared with several profiles, that is not taken into account, so compare each stranger with one. `warnings` says what so few people cannot show.

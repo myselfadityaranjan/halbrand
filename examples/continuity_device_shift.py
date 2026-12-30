@@ -1,54 +1,93 @@
-"""Blueprint pp. 22 & 37 worked example: 1-to-1 enrolled continuity and device shift."""
+"""Experimental: is a later session still the same person, even on another device?
+
+All people here are made up. Two things are measured: the time between keys and how straight the
+pointer moves. A new device makes everybody's keys 25 ms slower.
+"""
 
 from __future__ import annotations
+
+import random
+from collections.abc import Iterator
 
 import halbrand as hb
 from halbrand.hollin import (
     ContinuityComparison,
+    RobustContinuityComparator,
     evaluate_continuity_cohort,
     select_continuity_threshold,
 )
 from halbrand.niniel import companion_continuity_cohort
 
+FEATURES = {"feature_names": ["key_gap", "path_efficiency"], "units": ["milliseconds", "ratio"]}
+ALL_VALID = [[True, True]] * 6
+Session = list[list[float]]
+
+
+class Person:
+    def __init__(self, rng: random.Random) -> None:
+        self.rng, self.gap, self.path = rng, rng.gauss(180, 40), rng.uniform(0.4, 0.95)
+
+    def session(self, slower: float = 0) -> Session:
+        """Six samples, which differ a little even for the same person."""
+        gauss = self.rng.gauss
+        return [[gauss(self.gap + slower, 10), gauss(self.path, 0.02)] for _ in ALL_VALID]
+
+
+def compare_all(
+    comparator: RobustContinuityComparator, people: list[Person], slower: float = 0
+) -> Iterator[ContinuityComparison]:
+    """Compares everybody with their own profile and with that of one other person."""
+    for i, person in enumerate(people):
+        profile = comparator.enroll(f"person {i}", person.session(), ALL_VALID, **FEATURES)
+        for other in (person, people[i - 1]):
+            yield comparator.compare(
+                profile, other.session(slower), ALL_VALID, is_genuine=other is person, **FEATURES
+            )
+
 
 def main() -> None:
-    cohort = companion_continuity_cohort(people_per_cohort=30, min_samples=3, shift=6)
+    rng = random.Random(111)
+    population, development, test = ([Person(rng) for _ in range(100)] for _ in range(3))
+
+    # Three groups with nobody in common: one for the scales, one for the threshold, one to test.
+    samples = [(i, row) for i, person in enumerate(population) for row in person.session()]
+    comparator = RobustContinuityComparator().fit_population(
+        [row for _, row in samples],
+        [[True, True]] * len(samples),
+        **FEATURES,
+        people=[i for i, _ in samples],
+    )
+    threshold = select_continuity_threshold(compare_all(comparator, development))
+    if threshold is None:
+        raise SystemExit("No threshold tells these people apart.")
+
+    print("At a threshold that lets at most 5% of strangers in:\n")
+    for device, slower in (("same device", 0), ("new device", 25)):
+        report = evaluate_continuity_cohort(compare_all(comparator, test, slower), threshold)
+        for who, rate in (
+            ("strangers let in", "false_match"),
+            ("people locked out", "false_nonmatch"),
+        ):
+            low, high = report[f"{rate}_interval"]
+            share = report[f"{rate}_rate"]
+            print(f"  {device:12s} {who:18s} {share:4.0%}  (95% interval: {low:.0%} to {high:.0%})")
+
+    # Would another threshold help? Compare the best threshold with the best rule of any kind that
+    # reads the same distances.
+    cohort = companion_continuity_cohort()
     gap = hb.profile_threshold_gap(
         cohort["gap_genuine"],
         cohort["gap_nonmates"],
         assigned_pairs=cohort["assigned_pairs"],
         assigned_nonmates=cohort["assigned_nonmates"],
-        targets=[1, 3, 9, 14, 20, 27],
+        targets=[9, 20],
     )
-    print("Lookup vs Monotone Threshold Gap (27 eligible pairs, 54 nonmates):")
+    print("\nIn another made-up group, to recognise people on both of their devices:\n")
     for row in gap["comparison"]:
         print(
-            f"  target={row['target']:2d} | best_lookup={row['best_lookup']:2d} "
-            f"| threshold_fm={row['threshold_false_matches']:2d} "
-            f"(cutoff={row['smallest_threshold']})"
+            f"  {row['target']:2d} people: a threshold lets {row['threshold_false_matches']} "
+            f"strangers in, and no rule fewer than {row['best_lookup']}"
         )
-
-    def wrap(items: list[tuple[bool, int | None]]) -> list[ContinuityComparison]:
-        return [
-            ContinuityComparison(
-                reference_id=f"p-{i}",
-                is_genuine=mate,
-                state="issued" if d is not None else "insufficient",
-                distance=float(d) if d is not None else None,
-                consistent=None,
-                overlap_count=1 if d is not None else 0,
-                reason="ok" if d is not None else "sparse",
-            )
-            for i, (mate, d) in enumerate(items)
-        ]
-
-    thresh = select_continuity_threshold(wrap(cohort["dev_familiar"]), max_false_match_rate=0.05)
-    assert thresh is not None
-    fam = evaluate_continuity_cohort(wrap(cohort["eval_familiar"]), thresh)
-    shf = evaluate_continuity_cohort(wrap(cohort["eval_shifted"]), thresh)
-    print(f"\nFrozen threshold = {thresh}")
-    print(f"  Familiar cohort: {fam['mate']['matches']}/{fam['mate']['scored']} genuine matches")
-    print(f"  Shifted  cohort: {shf['mate']['matches']}/{shf['mate']['scored']} genuine matches")
 
 
 if __name__ == "__main__":

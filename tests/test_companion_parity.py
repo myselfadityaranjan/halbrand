@@ -1,4 +1,4 @@
-"""Exact numerical parity tests against Blueprint companion lab reference outputs."""
+"""The made-up studies give exactly the numbers that were worked out for them by hand."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from halbrand.niniel import (
 from halbrand.storage import RunBundle
 
 
-def test_east_west_frontier_parity_with_blueprint_pp19_21() -> None:
+def test_the_east_west_panel_has_its_known_frontier() -> None:
     panel = east_west_panel()
     opts = {
         "vocabulary": panel["vocabulary"],
@@ -68,10 +68,9 @@ def test_east_west_frontier_parity_with_blueprint_pp19_21() -> None:
         assert got == exp_minima, f"mismatch for {view}@{cutoff}: got {got}, expected {exp_minima}"
 
 
-def test_profile_lookup_vs_threshold_gap_parity_with_blueprint_p22_and_p37() -> None:
+def test_a_changed_device_has_its_known_gap_and_threshold() -> None:
     cohort = companion_continuity_cohort(people_per_cohort=30, min_samples=3, shift=6)
 
-    # Blueprint p. 22 table
     gap = hb.profile_threshold_gap(
         cohort["gap_genuine"],
         cohort["gap_nonmates"],
@@ -94,11 +93,10 @@ def test_profile_lookup_vs_threshold_gap_parity_with_blueprint_p22_and_p37() -> 
         (27, 25, 25, 10),
     ]
 
-    # Blueprint p. 37 threshold selection & device shift
     def wrap(items: list[tuple[bool, int | None]]) -> list[ContinuityComparison]:
         return [
             ContinuityComparison(
-                reference_id=f"p-{i}",
+                reference_id=f"p-{i // 2}",
                 is_genuine=is_mate,
                 state="issued" if d is not None else "insufficient",
                 distance=float(d) if d is not None else None,
@@ -109,7 +107,9 @@ def test_profile_lookup_vs_threshold_gap_parity_with_blueprint_p22_and_p37() -> 
             for i, (is_mate, d) in enumerate(items)
         ]
 
-    thresh = select_continuity_threshold(wrap(cohort["dev_familiar"]), max_false_match_rate=0.05)
+    # Even without a single false match, 27 people cannot show a rate below 5%.
+    with pytest.warns(UserWarning, match="27 enrolled profiles.*it could be 10.5%.*59 people"):
+        thresh = select_continuity_threshold(wrap(cohort["dev_familiar"]))
     assert thresh == 2.0
     familiar = evaluate_continuity_cohort(wrap(cohort["eval_familiar"]), thresh)
     shifted = evaluate_continuity_cohort(wrap(cohort["eval_shifted"]), thresh)
@@ -120,9 +120,11 @@ def test_profile_lookup_vs_threshold_gap_parity_with_blueprint_p22_and_p37() -> 
     assert shifted["mate"]["matches"] == 3
     assert shifted["mate"]["scored"] == 27
     assert shifted["mate"]["insufficient"] == 3
+    assert familiar["false_match_rate"] == 0.0
+    assert familiar["false_match_interval"][1] == pytest.approx(0.128, abs=5e-4)
 
 
-def test_runner_shortcut_parity_with_blueprint_p35(tmp_path) -> None:
+def test_a_model_can_learn_the_runner_instead_of_the_agent(tmp_path) -> None:
     """Trained only on A/X and B/Y, a model learns the runner and fails once runners swap."""
     cohort = companion_agent_cohort()
     seen_pairs = ("/A/X", "/B/Y")
@@ -169,7 +171,7 @@ def test_runner_shortcut_parity_with_blueprint_p35(tmp_path) -> None:
     assert changed("/A/", "/B/") == 0  # another agent, same runner
 
 
-def test_companion_agent_cohort_parity_with_blueprint_p36(tmp_path) -> None:
+def test_the_companions_have_their_known_ceilings(tmp_path) -> None:
     study = hb.Study.synthetic(tmp_path / "companion.hb", preset="companion")
     plan = study.plan()
     assert plan["status"] == "crossed"

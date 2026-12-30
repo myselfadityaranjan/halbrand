@@ -41,6 +41,9 @@ __all__ = [
     "grouped_bootstrap_ci_json",
     "brier_calibration_json",
     "check_trials_json",
+    "Population",
+    "choose_continuity_threshold",
+    "evaluate_continuity_json",
     "write_demo",
     "write_demo_traces",
     "demo_study_toml",
@@ -206,6 +209,41 @@ def grouped_bootstrap_ci_json(
     seed: int = 111,
 ) -> str: ...
 def brier_calibration_json(probs: list[float], outcomes: list[bool], num_bins: int = 10) -> str: ...
+
+_Rows = Sequence[Sequence[Any]]
+_Features = Sequence[tuple[str, str]]
+_Compared = Sequence[tuple[str, bool, str, float | None]]
+
+@final
+class Population:
+    @staticmethod
+    def learn(
+        names: _Features,
+        values: _Rows,
+        mask: _Rows,
+        people: Sequence[str],
+        min_samples: int,
+        min_feature_overlap: int,
+        input_modes: Sequence[str],
+    ) -> Population: ...
+    def scales(self) -> list[float | None]: ...
+    def warnings(self) -> list[str]: ...
+    def enroll(
+        self, names: _Features, values: _Rows, mask: _Rows, input_mode: str
+    ) -> list[float | None]: ...
+    def compare(
+        self,
+        profile: tuple[_Features, Sequence[float | None], str],
+        names: _Features,
+        values: _Rows,
+        mask: _Rows,
+        input_mode: str,
+    ) -> tuple[str, float | None, int, str]: ...
+
+def choose_continuity_threshold(
+    compared: _Compared, max_false_match_rate: float
+) -> tuple[float, str | None] | None: ...
+def evaluate_continuity_json(compared: _Compared, threshold: float) -> str: ...
 def write_demo(folder: str | PathLike[str], preset: str, seed: int | None) -> None: ...
 def write_demo_traces(folder: str | PathLike[str], seed: int) -> int: ...
 def demo_study_toml(agents: int, seed: int) -> str: ...
