@@ -64,6 +64,7 @@ GAP: dict[str, Any] = {"assigned_pairs": 1, "assigned_nonmates": 1, "targets": [
         (lambda: hb.analyze_coverage(RUNS, ["A", "B"], ["x"], unit_cost=-2), "unit_cost must be"),
         (lambda: hb.analyze_coverage(RUNS, ["A", "B", "B"], ["x"]), "candidates lists 'B' twice"),
         (lambda: hb.analyze_coverage(RUNS, ["A", "B"], ["x", ""]), "runners lists an empty name"),
+        (lambda: hb.analyze_coverage(RUNS, ["A", "\u200b"], ["x"]), "some of them visible"),
         (lambda: hb.assign_grouped_splits([("run-1", "")]), "has an empty name"),
         (lambda: hb.profile_threshold_gap({"a": [-1]}, {"b": 2}, **GAP), "cannot be negative"),
         (lambda: hb.profile_threshold_gap({"a": []}, {"b": 2}, **GAP), "'a' has no distance"),

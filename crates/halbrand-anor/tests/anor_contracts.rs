@@ -265,14 +265,30 @@ fn every_mistake_in_a_study_file_is_named() {
 /// A name in a study file may be as long as the same name in a label, and no longer.
 #[test]
 fn names_of_agents_may_be_as_long_as_in_a_label() {
-    let study =
-        |name: &str| parse_study_toml(&with(STUDY, &format!("candidates = [\"A\", {name:?}]")));
+    let study = |name: &str| {
+        let code = |c: char| format!("\\U{:08X}", u32::from(c));
+        let name: String = name.chars().map(code).collect();
+        parse_study_toml(&with(STUDY, &format!("candidates = [\"A\", \"{name}\"]")))
+    };
     study(&"\u{e9}".repeat(256)).unwrap();
-    let error = study(&"x".repeat(257)).unwrap_err().to_string();
-    let shown = "x".repeat(80);
-    let expected =
-        format!("candidates lists '{shown}...', which is not one line of at most 256 characters");
-    assert!(error.contains(&expected), "{error}");
+    // Nobody could tell a name of spaces, or one of hidden characters, from an empty one.
+    for (odd, shown) in [
+        (&*"x".repeat(257), &*format!("{}...", "x".repeat(80))),
+        ("B\n", r"B\n"),
+        (" ", " "),
+        ("\u{200b}", r"\u{200b}"),
+        (" \u{202e}", r" \u{202e}"),
+    ] {
+        let error = study(odd).unwrap_err().to_string();
+        let expected = format!(
+            "candidates lists '{shown}', which is not one line of at most 256 characters, some of \
+             them visible"
+        );
+        assert!(error.contains(&expected), "{odd:?}: {error}");
+    }
+    for name in ["B b", " B", "b\u{200b}", "\u{e9}"] {
+        study(name).unwrap();
+    }
 }
 
 /// The study with `line` in place of the line that sets the same thing, or at its end.

@@ -249,10 +249,23 @@ fn a_design_that_makes_no_sense_is_refused() {
         refused(&observed, &ab, &x, &empty, 1.0),
         "conditions lists an empty name"
     );
-    assert_eq!(
-        refused(&[slot("", "A", "X")], &ab, &x, &default, 1.0),
-        "the block_id of a run is empty"
-    );
+    let task = "a block_id must be one line of at most 256 characters, some of them visible";
+    let lists = ["B\n", "\t", " ", "\u{200b}", &"x".repeat(257)].map(|name| names(&["A", name]));
+    for agents in &lists {
+        let odd = refused(&observed, agents, &x, &default, 1.0);
+        let rule = "', which is not one line of at most 256 characters, some of them visible";
+        assert!(
+            odd.starts_with("candidates lists '") && odd.ends_with(rule),
+            "{odd}"
+        );
+        assert!(
+            !odd.contains(|c: char| c.is_control() || c == '\u{200b}'),
+            "{odd}"
+        );
+        let runs = [slot("b1", "A", "X"), slot(&agents[1], "A", "X")];
+        assert_eq!(refused(&runs, &ab, &x, &default, 1.0), task);
+    }
+    assert_eq!(refused(&[slot("", "A", "X")], &ab, &x, &default, 1.0), task);
     assert_eq!(
         refused(&[], &ab, &x, &default, 1.0),
         "no run is given; name at least one task, even if its runs failed"
@@ -271,6 +284,17 @@ fn a_design_that_makes_no_sense_is_refused() {
             format!("the run of b1 {what} is not part of it; list its agent, runner and condition")
         );
     }
+    // Hidden characters in a name must not change what a terminal shows.
+    let hidden = names(&["A", "B\u{202e}", "B\u{202e}"]);
+    assert_eq!(
+        refused(&observed, &hidden, &x, &default, 1.0),
+        r"candidates lists 'B\u{202e}' twice"
+    );
+    let error = refused(&[slot("b1", "Z\u{1b}[2J", "X")], &ab, &x, &default, 1.0);
+    assert!(
+        error.starts_with(r"the run of b1 by Z\u{1b}[2J in X"),
+        "{error}"
+    );
     let none: &[String] = &[];
     for (agents, runners, conditions) in [
         (&ab[..1], &x[..], &default[..]),

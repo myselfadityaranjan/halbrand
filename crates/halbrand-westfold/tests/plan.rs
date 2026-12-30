@@ -1697,11 +1697,11 @@ fn a_part_that_was_withdrawn_is_not_blamed_on_the_number_of_tasks() {
 fn labels_must_fit_the_candidates() {
     let mut tables = crossed(3);
     let id = tables.trials[0].trial_id.clone();
-    tables.labels[0].target = "Z".into();
+    tables.labels[0].target = "Z\u{202e}".into();
     let error = plan(&tables).unwrap_err().to_string();
     let expected = format!(
-        "known trial {id} is labelled 'Z', which is not in candidates; list it there or plan the \
-         trial as an outsider"
+        "known trial {id} is labelled 'Z\\u{{202e}}', which is not in candidates; list it there or \
+         plan the trial as an outsider"
     );
     assert_eq!(error, expected);
 

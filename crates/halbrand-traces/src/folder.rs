@@ -124,7 +124,7 @@ pub enum ImportError {
     NoGroup { with: String, without: String },
     #[error(
         "an agent cannot be named '{name}', because a name is one line of at most {LONGEST_TEXT} \
-         characters. Correct it in the traces"
+         characters, some of them visible. Correct it in the traces"
     )]
     OddAgent { name: String },
     #[error("no traces of outsider {missing}; found {found}")]

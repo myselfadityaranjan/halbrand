@@ -493,7 +493,7 @@ fn an_agent_whose_name_is_not_one_short_line_is_refused() {
     let expected = |name: &str| {
         Some(format!(
             "an agent cannot be named '{name}', because a name is one line of at most 256 \
-             characters. Correct it in the traces"
+             characters, some of them visible. Correct it in the traces"
         ))
     };
     assert_eq!(refused("b\nc"), expected(r"b\nc"));
@@ -503,6 +503,7 @@ fn an_agent_whose_name_is_not_one_short_line_is_refused() {
         long.starts_with("an agent cannot be named 'bbb") && long.len() < 250,
         "{long}"
     );
+    assert_eq!(refused("\u{200b}"), expected(r"\u{200b}"));
     assert_eq!(refused(&"b".repeat(256)), None);
 }
 
