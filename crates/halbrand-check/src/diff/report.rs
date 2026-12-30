@@ -552,6 +552,15 @@ impl Comparison {
                 self.tasks()
             ));
         }
+        let changes = self.behaviour.iter().flat_map(|b| b.actions.values());
+        let mut changes = changes.chain(&self.cost);
+        if changes.any(|change| change.real && change.change.is_none()) {
+            notes.push(
+                "A change without an interval is real on these tasks. There are too few unrelated \
+                 ones to say whether it holds for others."
+                    .into(),
+            );
+        }
         let [old, new] = versions.map(|v| v.without_actions);
         if old + new > 0 && self.behaviour.is_some() {
             notes.push(format!(

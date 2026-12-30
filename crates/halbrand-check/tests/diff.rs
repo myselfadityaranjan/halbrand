@@ -1301,6 +1301,48 @@ fn a_false_change_is_rare_however_many_runs_each_version_has() {
     assert!(other.share(acts) > 80.0);
 }
 
+/// Tasks that are as related as can be: all of a group take the same habits and the same length.
+fn related(groups: usize, tasks_each: usize, change: Habits, seed: u64) -> Versions {
+    let mut versions = acting(groups, [tasks_each, tasks_each], change, seed);
+    for runs in [&mut versions.old, &mut versions.new] {
+        let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+        for run in runs {
+            let number = seen.entry(run.task.clone()).or_default();
+            run.group = format!("project {}", run.task);
+            run.task = format!("{}, task {number}", run.task);
+            *number += 1;
+        }
+    }
+    versions
+}
+
+#[test]
+fn related_tasks_do_not_make_a_false_change_likelier() {
+    let acts =
+        |c: &Comparison| c.behaviour.as_ref().unwrap().verdict == BehaviourVerdict::Different;
+    let costs = |c: &Comparison| c.cost.unwrap().real;
+    for (groups, tasks_each) in [(1, 20), (3, 10), (10, 3)] {
+        let same = Studies::new(200, |seed| related(groups, tasks_each, NONE, seed));
+        assert_eq!(same.0[0].results.groups, groups);
+        let rates = [same.share(acts), same.share(costs)];
+        assert!(rates.iter().all(|r| *r < 6.5), "{groups}: {rates:?}");
+    }
+}
+
+#[test]
+fn a_change_in_few_projects_says_nothing_about_others() {
+    let note = "A change without an interval is real on these tasks. There are too few unrelated \
+                ones to say whether it holds for others.";
+    let twice = plus(READS, READS);
+    let two = text(related(2, 30, twice, 1));
+    assert!(two.contains("YES.") && two.contains(note), "{two}");
+    let twenty = text(related(20, 3, twice, 1));
+    assert!(
+        twenty.contains("YES.") && !twenty.contains(note),
+        "{twenty}"
+    );
+}
+
 #[test]
 fn as_many_tasks_as_the_report_asks_for_usually_settle_it() {
     for (tasks, change) in [(20, 0.0), (50, -0.05)] {
