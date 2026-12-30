@@ -29,6 +29,7 @@
 mod behaviour;
 mod change;
 mod fair;
+mod halves;
 mod page;
 mod report;
 mod results;
@@ -118,7 +119,7 @@ pub struct HarnessRuns {
     pub runs: usize,
 }
 
-/// One version of the agent, and what became of its runs.
+/// One version of the agent, and what became of the runs that are compared.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Version {
     pub agent: String,
@@ -135,19 +136,7 @@ pub struct Version {
 }
 
 impl Version {
-    fn new(which: &'static str, runs: &[Run]) -> Result<Self, CheckError> {
-        let wrong = |detail: String| Err(CheckError::Version { which, detail });
-        let agents: BTreeSet<&str> = runs.iter().map(|r| r.agent.as_str()).collect();
-        let agent = match Vec::from_iter(&agents)[..] {
-            [] => return wrong("has no runs".into()),
-            [one] => one.to_string(),
-            _ => {
-                let names = Vec::from_iter(agents.into_iter().map(printable)).join(", ");
-                return wrong(format!(
-                    "holds runs of several agents ({names}); choose one"
-                ));
-            }
-        };
+    fn new(agent: String, runs: &[Run]) -> Self {
         let mut harnesses: BTreeMap<&str, BTreeMap<Option<&str>, usize>> = BTreeMap::new();
         let mut repeats: BTreeMap<[&str; 2], usize> = BTreeMap::new();
         for run in runs {
@@ -165,7 +154,7 @@ impl Version {
         });
         let repeats = || repeats.values().copied();
         let count = |of: fn(&Run) -> bool| runs.iter().filter(|run| of(run)).count();
-        Ok(Self {
+        Self {
             agent,
             harnesses: harnesses.collect(),
             tasks: runs.iter().map(|r| &r.task).collect::<BTreeSet<_>>().len(),
@@ -173,8 +162,23 @@ impl Version {
             runs_per_task: [repeats().min(), repeats().max()].map(Option::unwrap_or_default),
             crashed: count(|r| !r.completed && r.score.is_none()),
             without_actions: count(|r| r.completed && r.actions.is_empty()),
-        })
+        }
     }
+}
+
+/// The name of the agent whose runs these are.
+fn agent(which: &'static str, runs: &[Run]) -> Result<String, CheckError> {
+    let agents: BTreeSet<&str> = runs.iter().map(|r| r.agent.as_str()).collect();
+    let names: Vec<String> = agents.iter().map(|agent| printable(agent)).collect();
+    let detail = match Vec::from_iter(agents)[..] {
+        [one] => return Ok(one.into()),
+        [] => "has no runs".into(),
+        _ => format!(
+            "holds runs of several agents ({}); choose one",
+            page::listed(&names)
+        ),
+    };
+    Err(CheckError::Version { which, detail })
 }
 
 /// What is wrong with a run that has the right shape.
@@ -230,34 +234,37 @@ pub fn compare(versions: Versions, effort: Effort) -> Result<Report, CheckError>
             }
         }
     }
-    let versions = [Version::new("old", &old)?, Version::new("new", &new)?];
+    let [old_agent, new_agent] = [agent("old", &old)?, agent("new", &new)?];
+    let left_out = fair::leave_out_other_harnesses([&mut old, &mut new]);
+    let versions = [Version::new(old_agent, &old), Version::new(new_agent, &new)];
     if versions.iter().any(|v| v.harnesses.len() > 1) {
         // A run is only compared with runs in the same harness.
         for run in old.iter_mut().chain(&mut new) {
             run.task = format!("{} in {}", run.task, run.harness);
         }
     }
-    let tasks: Tasks = tasks::by_task([&old, &new], with_harness);
-    let sides = versions.each_ref();
-    let comparison = match fair::unfair(sides, &tasks, partial) {
-        Some(unfair) => Err(unfair),
-        None => {
-            let (results, unknown) = results::results(&tasks, scores, margin, partial);
-            Ok(Comparison {
-                results,
-                unknown,
-                behaviour: behaviour::behaviour(&tasks, &measures, effort, seed),
-                cost: behaviour::cost(&tasks, seed),
-                harness_changes: match with_harness {
-                    true => fair::harness_changes(sides),
-                    false => BTreeMap::new(),
-                },
-                look_alike: fair::same_runs(&tasks),
-                partial,
-                unit,
-            })
+    let comparison = left_out.and_then(|other_harnesses| {
+        let tasks: Tasks = tasks::by_task([&old, &new], with_harness);
+        let sides = versions.each_ref();
+        if let Some(unfair) = fair::unfair(sides, &tasks, partial) {
+            return Err(unfair);
         }
-    };
+        let (results, unknown) = results::results(&tasks, scores, margin, partial, seed);
+        Ok(Comparison {
+            results,
+            unknown,
+            behaviour: behaviour::behaviour(&tasks, &measures, effort, seed),
+            cost: behaviour::cost(&tasks, seed),
+            harness_changes: match with_harness {
+                true => fair::harness_changes(sides),
+                false => BTreeMap::new(),
+            },
+            other_harnesses,
+            look_alike: fair::same_runs(&tasks),
+            partial,
+            unit,
+        })
+    });
     let [old, new] = versions;
     Ok(Report {
         old,

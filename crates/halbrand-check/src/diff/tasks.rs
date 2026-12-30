@@ -197,8 +197,9 @@ impl<'a> Paired<'a> {
         groups.into_values().map(whole).collect()
     }
 
-    pub fn changes(&self) -> Changes {
-        Changes::new(self.groups())
+    /// `yes_no` says that every number is 0 or 1.
+    pub fn changes(&self, yes_no: bool) -> Changes {
+        Changes::new(self.groups(), yes_no && self.single_runs())
     }
 }
 

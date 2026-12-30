@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
 
+use rayon::prelude::*;
 use serde::Serialize;
 
 use super::shuffles::{chances, Row, Rows};
@@ -63,6 +64,11 @@ pub struct Behaviour {
 
 /// More kinds than this are not kinds, but names or arguments.
 const MOST_KINDS: usize = 1000;
+/// With fewer groups of related tasks, all of them can go one way by chance too often to call a change
+/// real: with seven, that is 2 of 128 cases. The actions take one more, because two tests ask about
+/// them.
+const LEAST_FOR_COST: usize = 7;
+const LEAST_FOR_ACTIONS: usize = 8;
 
 fn acted(run: &Run) -> bool {
     run.completed && !run.actions.is_empty()
@@ -89,15 +95,16 @@ pub fn behaviour(
     };
     let chances = chances(&measured.rows(row), 1 + kinds.len(), seed);
     let together = chances.together;
-    let judged = |of: &dyn Fn(&Run) -> f64, p: f64| {
+    let judged = |of: &(dyn Fn(&Run) -> f64 + Sync), p: f64| {
         let paired = Paired::new(tasks, |run| acted(run).then(|| of(run)));
-        change(&paired, p, real(&[together, p])[1])
+        let interval = paired.changes(false).unlimited(LEAST_FOR_ACTIONS, seed);
+        change(&paired, interval, p, real(&[together, p])[1])
     };
-    let mut each = chances.each.iter().copied();
-    let length = judged(&length, each.next()?);
-    let actions = kinds.iter().zip(each);
+    let (first, each) = chances.each.split_first()?;
+    let length = judged(&length, *first);
+    let actions = kinds.par_iter().zip(each);
     let actions: BTreeMap<String, Change> = actions
-        .map(|(kind, p)| (kind.to_string(), judged(&|run| times(run, *kind), p)))
+        .map(|(kind, p)| (kind.to_string(), judged(&|run| times(run, kind), *p)))
         .collect();
 
     let told_apart = measured.told_apart(measures, effort, seed);
@@ -133,12 +140,12 @@ pub fn cost(tasks: &Tasks, seed: u64) -> Option<Change> {
     };
     let rows: Vec<Rows> = paired.tasks().iter().map(rows).collect();
     let p = *chances(&rows, 1, seed).each.first()?;
-    Some(change(&paired, p, real(&[p])[0]))
+    let interval = paired.changes(false).unlimited(LEAST_FOR_COST, seed);
+    Some(change(&paired, interval, p, real(&[p])[0]))
 }
 
-fn change(paired: &Paired, p: f64, real: bool) -> Change {
+fn change(paired: &Paired, change: Option<Estimate>, p: f64, real: bool) -> Change {
     let [old, new] = paired.means();
-    let change = paired.changes().unlimited();
     // One extreme run can look unlikely and still say little about the mean.
     let clear = change.is_some_and(|c| c.low > 0.0 || c.high < 0.0);
     Change {
