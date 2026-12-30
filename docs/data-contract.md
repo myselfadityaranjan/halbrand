@@ -461,6 +461,7 @@ The import warns if more than 10% of an agent's steps count as `other`, because 
 
 - A command that does several things counts as the first of `test`, `edit`, `run`, `search`, `read` that it does. So `cd app && sed -i s/a/b/ x.py && pytest` is a `test`.
 - Wrappers such as `sudo`, `timeout 60`, `uv run` and `bash -lc` are looked through. Python code in the command line or in a here-document counts as `edit` if it writes files.
+- A command that runs in a container, on another machine, as another user or in a terminal counts as what it does there, as in `docker exec box pytest`, `ssh host 'cat a.py'`, `su -c pytest me` or `tmux send-keys 'pytest' Enter`. If only the place is named, as in `docker run -d image` or `ssh host`, it is a `run`. If a program there is not known, the report counts it like any other unknown program.
 - A target or script of a project counts as `test` if a word in its name says so, as in `make unit-tests` or `npm run test:api`. Names that say that something is only prepared, such as `test-deps` or `build-tests`, count as `run`. So does a script such as `./run_tests.sh`, and a program of the project that is started as `./test`.
 - What a build is told to leave out does not count, as in `./gradlew build -x test`. Neither do words for a program of the project, as in `cargo run test`.
 - A program that Halbrand does not know counts for nothing, and a command that starts nothing else is `other`. The report says how many commands start such a program and names some. It warns above 10%.

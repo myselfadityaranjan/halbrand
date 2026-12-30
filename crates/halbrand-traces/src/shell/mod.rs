@@ -1,5 +1,6 @@
 //! Sorts a shell command into one shared action, without keeping any of its text.
 
+mod launchers;
 mod programs;
 mod python;
 mod script;
@@ -7,7 +8,8 @@ mod script;
 use std::collections::BTreeSet;
 
 use crate::action::Action;
-use programs::{launched, Usual, RUNNERS, WRAPPERS};
+use launchers::{inside, launched, starts_container, without_options, Inside, RUNNERS, WRAPPERS};
+use programs::Usual;
 use script::Command;
 
 pub use python::python_action;
@@ -37,7 +39,7 @@ pub struct Script {
 #[must_use]
 pub fn read_script(script: &str) -> Script {
     let mut reader = Reader::default();
-    let action = reader.script(script, 0).unwrap_or(Action::Other);
+    let action = reader.script(script, None, 0).unwrap_or(Action::Other);
     let unknown = &reader.unknown - &reader.functions;
     Script { action, unknown }
 }
@@ -71,14 +73,15 @@ struct Reader {
 
 impl Reader {
     /// `None` means that nothing in the script is worth counting.
-    fn script(&mut self, text: &str, depth: usize) -> Option<Action> {
+    fn script(&mut self, text: &str, outer: Option<&str>, depth: usize) -> Option<Action> {
         if depth > DEEPEST {
             return Some(Action::Run);
         }
         let commands = script::commands(text);
         let mut strongest = None;
-        for command in &commands {
-            let action = self.command(command, input(command, &commands), depth);
+        for (at, command) in commands.iter().enumerate() {
+            let input = input(command, &commands).or(outer.filter(|_| at == 0));
+            let action = self.command(command, input, depth);
             strongest = stronger(strongest, action);
         }
         strongest
@@ -124,6 +127,9 @@ impl Reader {
         if in_project && programs::is_test_target(path) {
             return Usual::Does(Action::Test);
         }
+        if let Some(does) = self.elsewhere(file_name(path), arguments, input, depth) {
+            return does;
+        }
         match self.known_program(path, arguments, input, depth) {
             Usual::Unknown if in_project => Usual::Does(Action::Run),
             Usual::Unknown => {
@@ -132,6 +138,28 @@ impl Reader {
             }
             does => does,
         }
+    }
+
+    /// What a program does that only starts another one, in a container for example.
+    fn elsewhere(
+        &mut self,
+        name: &str,
+        arguments: &[String],
+        input: Option<&str>,
+        depth: usize,
+    ) -> Option<Usual> {
+        let does = match (inside(name, arguments), input) {
+            _ if depth > DEEPEST => return None,
+            (Some(Inside::Program(words)), _) => self.program(&words, input, depth + 1),
+            (Some(Inside::Script(text)), _) => self.nested(&text, input, depth),
+            // Their shell reads the text.
+            (None, Some(text)) if matches!(name, "ssh" | "su") => self.nested(text, None, depth),
+            (None, _) => return None,
+        };
+        Some(match does {
+            Usual::Nothing if starts_container(name, arguments) => Usual::Does(Action::Run),
+            does => does,
+        })
     }
 
     fn known_program(
@@ -150,10 +178,11 @@ impl Reader {
                 self.functions.extend(arguments.first().cloned());
                 return Usual::Nothing;
             }
-            "eval" => return self.nested(&arguments.join(" "), depth),
+            "eval" => return self.nested(&arguments.join(" "), input, depth),
             "git" => programs::git_action(arguments),
             "sed" | "perl" | "ruby" if programs::edits_in_place(name, arguments) => Action::Edit,
             "awk" | "gawk" if arguments.iter().any(|a| a == "inplace") => Action::Edit,
+            "tmux" if programs::reads_terminal(arguments) => Action::Read,
             "find" | "fd" | "fdfind" => return self.find(arguments, depth),
             "coverage" => started(name, arguments),
             _ if programs::is_shell(name) => return self.shell(arguments, input, depth),
@@ -169,9 +198,9 @@ impl Reader {
         Usual::Does(action)
     }
 
-    /// A script inside this one.
-    fn nested(&mut self, text: &str, depth: usize) -> Usual {
-        self.script(text, depth + 1)
+    /// A script inside this one. Its first command can read what this one gets.
+    fn nested(&mut self, text: &str, input: Option<&str>, depth: usize) -> Usual {
+        self.script(text, input, depth + 1)
             .map_or(Usual::Nothing, Usual::Does)
     }
 
@@ -189,11 +218,11 @@ impl Reader {
             words = after.get(usize::from(takes_value)..).unwrap_or_default();
         }
         match (words.first(), input) {
-            (Some(text), _) if takes_script => self.nested(text, depth),
+            (Some(text), _) if takes_script => self.nested(text, input, depth),
             (Some(path), _) if path != "-" && programs::is_test_script(path) => {
                 Usual::Does(Action::Test)
             }
-            (None, Some(text)) => self.nested(text, depth),
+            (None, Some(text)) => self.nested(text, None, depth),
             _ => Usual::Does(Action::Run),
         }
     }
@@ -310,7 +339,7 @@ fn started(module: &str, arguments: &[String]) -> Action {
         _ => arguments,
     };
     let values = programs::python_starter(module).unwrap_or_default();
-    let script = programs::without_options(arguments, values);
+    let script = without_options(arguments, values);
     let options = &arguments[..arguments.len() - script.len()];
     let module = options.iter().position(|word| word == "-m");
     python(module.map_or(script, |at| &arguments[at..]), None)
