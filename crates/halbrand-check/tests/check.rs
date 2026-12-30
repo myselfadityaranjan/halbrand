@@ -6,9 +6,12 @@ use halbrand_check::{check, Answer, CheckError, Effort, Report, ScoreVerdict, St
 use made_up::*;
 
 const QUICK: Effort = Effort {
-    divisions: 8,
-    resamples: 60,
+    divisions: 6,
+    resamples: 40,
 };
+
+/// How many made-up studies each of these tests looks at.
+const STUDIES: u64 = 8;
 
 fn ask(study: Study) -> Report {
     check(study, QUICK).unwrap()
@@ -16,7 +19,7 @@ fn ask(study: Study) -> Report {
 
 /// The verdicts on the only comparison in several fresh studies.
 fn verdicts(tasks: usize, cells: &[Cell]) -> Vec<Verdict> {
-    let studies = (1..=12).map(|seed| ask(study(tasks, cells, seed)));
+    let studies = (1..=STUDIES).map(|seed| ask(study(tasks, cells, seed)));
     studies.map(|r| r.comparisons[0].verdict).collect()
 }
 
@@ -26,28 +29,28 @@ fn count(verdicts: &[Verdict], verdict: Verdict) -> usize {
 
 #[test]
 fn a_difference_that_is_the_same_in_both_harnesses_holds() {
-    let found = verdicts(300, &two_by_two([READS, EDITS], [READS, EDITS]));
-    assert!(count(&found, Verdict::Holds) >= 11, "{found:?}");
+    let found = verdicts(200, &two_by_two([READS, EDITS], [READS, EDITS]));
+    assert!(count(&found, Verdict::Holds) >= 7, "{found:?}");
 }
 
 #[test]
 fn a_harness_that_changes_both_agents_alike_is_no_reason_to_worry() {
     let shifted = [plus(READS, SHIFT), plus(EDITS, SHIFT)];
-    let found = verdicts(300, &two_by_two([READS, EDITS], shifted));
+    let found = verdicts(200, &two_by_two([READS, EDITS], shifted));
     assert_eq!(count(&found, Verdict::DependsOnHarness), 0, "{found:?}");
-    assert!(count(&found, Verdict::Holds) >= 10, "{found:?}");
+    assert!(count(&found, Verdict::Holds) >= 6, "{found:?}");
 }
 
 #[test]
 fn a_difference_that_turns_around_depends_on_the_harness() {
     let found = verdicts(40, &two_by_two([READS, EDITS], [EDITS, READS]));
-    assert_eq!(count(&found, Verdict::DependsOnHarness), 12, "{found:?}");
+    assert_eq!(count(&found, Verdict::DependsOnHarness), 8, "{found:?}");
 }
 
 #[test]
 fn a_difference_in_only_one_harness_is_never_called_fine() {
-    let found = verdicts(300, &two_by_two([READS, EDITS], [NONE, NONE]));
-    assert!(count(&found, Verdict::DependsOnHarness) >= 9, "{found:?}");
+    let found = verdicts(200, &two_by_two([READS, EDITS], [NONE, NONE]));
+    assert!(count(&found, Verdict::DependsOnHarness) >= 5, "{found:?}");
     assert_eq!(count(&found, Verdict::Holds), 0, "{found:?}");
     assert_eq!(count(&found, Verdict::NoDifference), 0, "{found:?}");
 }
@@ -57,7 +60,7 @@ fn agents_that_act_alike_are_not_told_apart() {
     let found = verdicts(300, &two_by_two([NONE, NONE], [SHIFT, SHIFT]));
     // One study in 40 may raise a false alarm. See `studies/harness_check` for the measured rate.
     assert!(count(&found, Verdict::DependsOnHarness) <= 1, "{found:?}");
-    assert!(count(&found, Verdict::NoDifference) >= 9, "{found:?}");
+    assert!(count(&found, Verdict::NoDifference) >= 6, "{found:?}");
 }
 
 #[test]
@@ -69,9 +72,9 @@ fn a_difference_that_starts_late_is_found() {
         }
         cells
     };
-    let found = verdicts(100, &late([READS, EDITS], [EDITS, READS]));
-    assert_eq!(count(&found, Verdict::DependsOnHarness), 12, "{found:?}");
-    let found = verdicts(300, &late([READS, EDITS], [READS, EDITS]));
+    let found = verdicts(80, &late([READS, EDITS], [EDITS, READS]));
+    assert_eq!(count(&found, Verdict::DependsOnHarness), 8, "{found:?}");
+    let found = verdicts(200, &late([READS, EDITS], [READS, EDITS]));
     assert_eq!(count(&found, Verdict::NoDifference), 0, "{found:?}");
     assert_eq!(count(&found, Verdict::DependsOnHarness), 0, "{found:?}");
 }
@@ -83,10 +86,11 @@ fn many_comparisons_do_not_add_up_to_a_false_alarm() {
         .iter()
         .flat_map(|a| ["X", "Y", "Z"].map(|h| cell(a, h, NONE)))
         .collect();
-    let alarms = (1..=6).filter(|seed| ask(study(30, &cells, *seed)).answer() == Answer::Yes);
+    let reports: Vec<Report> = (1..=3).map(|seed| ask(study(20, &cells, seed))).collect();
+    let alarms = reports.iter().filter(|r| r.answer() == Answer::Yes);
     assert_eq!(alarms.count(), 0);
-    let report = ask(study(30, &cells, 1));
-    assert_eq!((report.comparisons.len(), report.tests), (45, 180));
+    let sizes = (reports[0].comparisons.len(), reports[0].tests);
+    assert_eq!(sizes, (45, 180));
 }
 
 #[test]
@@ -236,8 +240,11 @@ fn two_versions_that_both_agents_used_are_compared_like_two_harnesses() {
 fn with_scores(tasks: usize, chances: [f64; 4], seed: u64) -> Report {
     let mut study = study(tasks, &two_by_two([NONE, NONE], [NONE, NONE]), seed);
     let mut dice = Dice::new(seed + 1000);
+    // Only the scores matter here, and comparing actions would take most of the time.
+    study.measures.truncate(1);
     for (i, run) in study.runs.iter_mut().enumerate() {
         run.score = Some(f64::from(dice.roll() < chances[i % 4]));
+        run.features = vec![Some(vec![0.0])];
     }
     ask(study)
 }

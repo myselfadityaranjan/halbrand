@@ -15,9 +15,10 @@ mod made_up;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use halbrand_check::{check, Effort, Run, Study, Trials, Verdict};
+use halbrand_check::{check, Comparison, Effort, Estimate, Run, Study, Trials, Verdict};
 use made_up::*;
 use rayon::prelude::*;
+use serde::Serialize;
 
 const SIZES: [usize; 6] = [10, 20, 30, 50, 100, 300];
 const STUDIES: u64 = 200;
@@ -25,8 +26,17 @@ const STUDIES: u64 = 200;
 const LARGE_STUDIES: u64 = 80;
 const SAMPLES: u64 = 40;
 
-/// case -> tasks -> verdict -> how often
-type Table = BTreeMap<String, BTreeMap<usize, BTreeMap<String, usize>>>;
+/// case -> tasks -> what the check said
+type Table = BTreeMap<String, BTreeMap<usize, Found>>;
+
+#[derive(Debug, Serialize)]
+struct Found {
+    verdicts: BTreeMap<String, usize>,
+    /// How often the 95% interval of the drop holds the mean drop of all these studies, at the
+    /// number of steps where it does so least often.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    coverage: Option<f64>,
+}
 
 fn made_up_cases() -> Vec<(&'static str, Vec<Cell>)> {
     let shifted = [plus(READS, SHIFT), plus(EDITS, SHIFT)];
@@ -114,16 +124,32 @@ fn sample(study: &Study, pair: [&str; 2], case: &str, size: usize, seed: u64) ->
     }
 }
 
-fn verdicts(studies: impl IndexedParallelIterator<Item = Study>) -> BTreeMap<String, usize> {
-    let found: Vec<Verdict> = studies
-        .map(|study| check(study, Effort::default()).unwrap().comparisons[0].verdict)
-        .collect();
-    let mut counts = BTreeMap::new();
-    for verdict in found {
-        let name = serde_json::to_value(verdict).unwrap();
-        *counts.entry(name.as_str().unwrap().into()).or_default() += 1;
+fn ask(studies: impl IndexedParallelIterator<Item = Study>, same_truth: bool) -> Found {
+    let ask = |study| {
+        check(study, Effort::default())
+            .unwrap()
+            .comparisons
+            .remove(0)
+    };
+    let found: Vec<Comparison> = studies.map(ask).collect();
+    let mut verdicts = BTreeMap::new();
+    for comparison in &found {
+        let name = serde_json::to_value(comparison.verdict).unwrap();
+        *verdicts.entry(name.as_str().unwrap().into()).or_default() += 1;
     }
-    counts
+    let n = found.len() as f64;
+    let coverage = |step: usize| {
+        let drops: Vec<Estimate> = found.iter().map(|c| c.steps[step].drop).collect();
+        let truth = drops.iter().map(|d| d.value).sum::<f64>() / n;
+        let holds = drops.iter().filter(|d| d.low <= truth && truth <= d.high);
+        holds.count() as f64 / n
+    };
+    let steps = 0..found[0].steps.len();
+    let coverage = steps.map(coverage).reduce(f64::min);
+    Found {
+        verdicts,
+        coverage: coverage.filter(|_| same_truth),
+    }
 }
 
 fn main() {
@@ -136,7 +162,7 @@ fn main() {
             let studies = studies
                 .into_par_iter()
                 .map(|seed| study(size, &cells, seed));
-            let found = verdicts(studies);
+            let found = ask(studies, true);
             println!("{name:40}{size:4} tasks {found:?}");
             table
                 .entry(format!("made up: {name}"))
@@ -159,15 +185,13 @@ fn main() {
     });
     let alarms = alarms.count();
     println!("84 comparisons, 30 tasks: {alarms} of {LARGE_STUDIES} studies raise a false alarm");
-    let found = [
-        ("any_alarm".to_string(), alarms),
-        ("none".into(), LARGE_STUDIES as usize - alarms),
-    ];
+    let quiet = LARGE_STUDIES as usize - alarms;
+    let found = Found {
+        verdicts: [("any_alarm".into(), alarms), ("none".into(), quiet)].into(),
+        coverage: None,
+    };
     let name = "made up: 8 agents alike in 3 harnesses, 84 comparisons";
-    table
-        .entry(name.into())
-        .or_default()
-        .insert(30, found.into());
+    table.entry(name.into()).or_default().insert(30, found);
 
     if let Some(path) = args.get(1) {
         let trials: Trials = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
@@ -189,7 +213,7 @@ fn main() {
                 let studies = jobs
                     .into_par_iter()
                     .map(|(p, seed)| sample(&whole, p, case, size, seed));
-                let found = verdicts(studies);
+                let found = ask(studies, false);
                 println!("{case:40}{size:4} tasks {found:?}");
                 table
                     .entry(format!("real traces: {case}"))
