@@ -29,13 +29,15 @@ Every file is a table, TOML or JSON, so opening a bundle does not run code from 
 - **`study.toml`.** You can edit it, but the change counts only after you run `plan` again. If the change affects a trained model, train again too.
 - **Models.** `fit.json` holds a checksum of each model file and of the training data. `evaluate()` refuses to test anything else, and `report()` leaves out an evaluation that belongs to another training.
 - **Test set.** Every `evaluate()` is logged under `test_set_openings`. Reports say how often the test set was opened, and warn if it was already used to score a different model.
-- **Trials.** `plan`, `check`, `audit`, `train` and `evaluate` stop if a table has rows of a trial that is not in `assignments.parquet`. `plan` and `audit` warn about completed trials without events, and about events that are not counted from 0.
+- **Trials.** `plan`, `check`, `audit`, `train` and `evaluate` stop if a table has rows of a trial that is not in `assignments.parquet`. They also stop if the labels of a trial disagree, or if a trial has two rows of context, splits or outcomes. Such rows can no longer be written, but older studies can have them. `plan` and `audit` warn about completed trials without events, and about events that are not counted from 0.
 
 ### Changes are all or nothing
 
 - If a program is stopped while it writes, or the disk is full, the study is still the one from before the change. The next change cleans up what was left.
 - Programs that write at the same time wait for each other. On a file system without locks, such as some network drives, write from one program at a time.
-- If you read `manifest.json` or the ledger with `RunBundle`, change it and write it back, Halbrand refuses it if the study has changed in between. It also refuses a manifest without the earlier `test_set_openings`. Fields that Halbrand does not know are kept.
+- If another program keeps an old file from being replaced, for example because it has the file open on Windows, you get an error that names the file. The change is stored, and Halbrand reads the new version. Close that program and do the same again to get rid of the old file.
+- If you read `manifest.json` with `RunBundle`, change it and write it back, Halbrand refuses it if the study has changed in between. It also refuses a manifest without the earlier `test_set_openings` or with other `artifact_checksums`. Fields that Halbrand does not know are kept.
+- If you do the same with the ledger, you can only add to it. Halbrand refuses a ledger that lacks a stored entry or changes one, so an old copy cannot hide what a report was made from. `register_lineage` replaces an entry.
 
 ### Withdrawing a trial or participant
 
@@ -48,7 +50,7 @@ This takes effect at once:
 - Models, gates and reports that used the records are blocked. That includes calibration and selection trials, not only the ones a model was fitted on.
 - Later steps leave the withdrawn trials out, so training again gives a usable model. Their blocks stay in the audit as incomplete. A test counts them as `withdrawn`, leaves them out of every share, and does not let their blocks pass.
 
-The data stays on disk until you add `--delete`, which permanently removes the withdrawn observations, context and labels, and every model and report made from them. The design tables keep a row per trial, with no participant ID. Copies you made elsewhere are not affected.
+The data stays on disk until you add `--delete`, which permanently removes the withdrawn observations, context, labels and outcomes, and every model and report made from them. If another program has one of these files open, the command can fail and name the file. Close that program and run the command again, because data can still be on the disk until then. The design tables keep a row per trial, with no participant ID. Copies you made elsewhere are not affected.
 
 ## Build a study from your own records
 
@@ -154,7 +156,7 @@ A column marked "required" must be there in every row. For the others, the table
 - An **id** has 1 to 64 ASCII letters, digits, `-`, `_`, `/` or `.`.
 - A **text** is one line of at most 256 characters.
 - A **whole number** can also be given as a float without a fraction, such as `225.0`. Text, true/false and `225.9` are refused.
-- A **number** must be finite.
+- A **number** must be finite. A whole number is refused if it has more digits than a 64-bit float can keep, such as 2^53 + 1.
 
 ### `assignments.parquet`
 
@@ -174,12 +176,12 @@ One row for each trial you planned, whatever became of it. A trial is one run of
 
 ### `observations.parquet`
 
-One row for each thing the agent did. This table has no place for content: no text, code, paths, commands or addresses.
+One row for each thing the agent did. This table is not for content such as text, code, paths, commands or addresses. Most of it is refused, because names here cannot have spaces or `/`.
 
 | Column | Type | If left out | Meaning |
 | --- | --- | --- | --- |
 | `trial_id` | id | required | The trial. |
-| `stream_id` | id | `main` | Tells apart recorders that count their events separately. |
+| `stream_id` | id without `/` | `main` | Tells apart recorders that count their events separately. |
 | `seq` | whole number | required | The place of the event in its stream, counted from 0. A missing number means that an event was lost. |
 | `event_kind` | id of at most 48 characters, without `/` | required | The type of action, such as `read`. List the ones you use under `vocabulary` in `study.toml`. |
 | `occurred_ms` | whole number, ms | required | When it happened, counted from the start of the trial. |
