@@ -10,6 +10,22 @@ use crate::time::millis;
 use crate::trace::{status_name, Context, Origin, Outcome, Trace, TraceError};
 
 pub(super) const HARNESS: &str = "openhands";
+/// What errors of the machine or of the model's service have in their names. They end a run in the
+/// middle, unlike a limit that the agent reached or a loop that it was stuck in.
+const OUTAGES: [&str; 12] = [
+    "AgentRuntime",
+    "AuthenticationError",
+    "ConnectionError",
+    "InternalServerError",
+    "LLMTimeoutError",
+    "RateLimitError",
+    "ServiceUnavailableError",
+    "litellm.Timeout",
+    "STATUS$ERROR_LLM_AUTHENTICATION",
+    "STATUS$ERROR_LLM_INTERNAL_SERVER_ERROR",
+    "STATUS$ERROR_LLM_OUT_OF_CREDITS",
+    "STATUS$ERROR_LLM_SERVICE_UNAVAILABLE",
+];
 
 pub(super) fn is_log(entries: &[Value]) -> bool {
     let is_entry = |e: &Value| e.get("role").is_some() || e.get("action").is_some();
@@ -28,7 +44,8 @@ pub(super) fn read(entries: &[Value], context: Context) -> Trace {
 
 /// Whether this is one line of the `output.jsonl` that a benchmark of `OpenHands` writes.
 pub(super) fn is_row(data: &Value) -> bool {
-    data.get("history").is_some_and(Value::is_array) && data.get("instance_id").is_some()
+    let history = data.get("history");
+    history.is_some_and(|h| h.is_array() || h.is_null()) && data.get("instance_id").is_some()
 }
 
 pub(super) fn read_row(row: &Value, context: Context) -> Trace {
@@ -36,13 +53,14 @@ pub(super) fn read_row(row: &Value, context: Context) -> Trace {
         text_at(row, "/metadata/llm/model").or_else(|| text_at(row, "/metadata/llm_config/model"));
     let version = text_at(row, "/metadata/openhands_sdk_version");
     let attempt = row.get("attempt").and_then(Value::as_u64);
-    let actions = list(row, "history").and_then(|history| {
+    let error = text_at(row, "/error");
+    let actions = optional_list(row, "history").and_then(|history| {
         if history.is_empty() {
-            let error = text_at(row, "/error");
             return Err(TraceError::NoReplies {
                 status: error.as_deref().and_then(status_name),
             });
         }
+        error.as_deref().map_or(Ok(()), refuse_outage)?;
         if openhands_sdk::is_log(history) {
             return openhands_sdk::read(history, context).actions;
         }
@@ -85,13 +103,20 @@ pub(super) fn read_row(row: &Value, context: Context) -> Trace {
     }
 }
 
+/// Refuses a run that such an error ended.
+pub(super) fn refuse_outage(error: &str) -> Result<(), TraceError> {
+    match OUTAGES.iter().find(|name| error.contains(**name)) {
+        Some(name) => Err(TraceError::CutShort {
+            reason: status_name(error).or_else(|| Some((*name).to_owned())),
+        }),
+        None => Ok(()),
+    }
+}
+
 fn read_actions(entries: &[Value], mut recorder: Recorder) -> Result<Actions, TraceError> {
     for entry in entries {
         let at = entry.get("timestamp").and_then(millis);
-        for call in calls(entry)? {
-            let function = field(call, "function")?;
-            let name = text(function, "name")?;
-            let arguments = optional(function, "arguments").unwrap_or(&Value::Null);
+        for (name, arguments) in calls(entry)? {
             recorder.call(name, arguments, at);
         }
     }
@@ -106,10 +131,37 @@ fn read_actions(entries: &[Value], mut recorder: Recorder) -> Result<Actions, Tr
     Ok(recorder.finish(None))
 }
 
+/// The name of a tool, and the arguments of a call.
+type Call<'a> = (&'a str, &'a Value);
+
+/// The tool calls that a message holds, in any of the forms that model APIs give them.
+pub(super) fn calls_in(message: &Value) -> Result<Vec<Call<'_>>, TraceError> {
+    let listed = optional_list(message, "tool_calls")?;
+    if !listed.is_empty() {
+        let functions = listed.iter().map(|call| function(field(call, "function")?));
+        return functions.collect();
+    }
+    if let Some(call) = optional(message, "function_call") {
+        return Ok(vec![function(call)?]);
+    }
+    let parts = message.get("content").and_then(Value::as_array);
+    let uses = parts.into_iter().flatten().filter(|part| {
+        let kind = part.get("type");
+        kind.is_some_and(|kind| kind == "tool_use")
+    });
+    uses.map(|part| Ok((text(part, "name")?, field(part, "input")?)))
+        .collect()
+}
+
+fn function(call: &Value) -> Result<Call<'_>, TraceError> {
+    let arguments = optional(call, "arguments").unwrap_or(&Value::Null);
+    Ok((text(call, "name")?, arguments))
+}
+
 /// The tool calls made in one message, or the one behind one event of the raw log.
-fn calls(entry: &Value) -> Result<Vec<&Value>, TraceError> {
+fn calls(entry: &Value) -> Result<Vec<Call<'_>>, TraceError> {
     if entry.get("role").and_then(Value::as_str) == Some("assistant") {
-        return Ok(optional_list(entry, "tool_calls")?.iter().collect());
+        return calls_in(entry);
     }
     let Some(made) = optional(entry, "tool_call_metadata") else {
         return Ok(Vec::new());
@@ -123,7 +175,7 @@ fn calls(entry: &Value) -> Result<Vec<&Value>, TraceError> {
     for choice in list(field(made, "model_response")?, "choices")? {
         for call in optional_list(field(choice, "message")?, "tool_calls")? {
             if field(call, "id")? == id {
-                calls.push(call);
+                calls.push(function(field(call, "function")?)?);
             }
         }
     }

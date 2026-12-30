@@ -1,15 +1,16 @@
 //! The jobs folder of Harbor, where each trial has a folder of its own.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use rayon::prelude::*;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::folder::{text_of, traces_in, Files, Found, Run};
+use crate::folder::{text_of, File, Files, Found, Run};
+use crate::formats::CONTINUED;
 use crate::json::parse_json;
 use crate::tools::ToolMap;
-use crate::trace::{Outcome, Trace};
+use crate::trace::{read_traces, read_value, Outcome, Trace};
 
 /// The logs of a trial in the order in which they are tried. Harbor can write both.
 const LOGS: [&str; 2] = ["agent/trajectory.json", "agent/trajectory.atif.jsonl"];
@@ -177,12 +178,55 @@ fn read_log(
             LOGS[0]
         ));
     };
-    let mut traces = traces_in(log, tools, Some(harness))?;
+    let mut traces = match whole_log(files, folder, log)? {
+        Log::Whole(log) => read_value(log, tools, Some(harness)),
+        Log::Lines(text) => read_traces(&text, tools, Some(harness)),
+    }
+    .map_err(|problem| problem.to_string())?;
     match (traces.pop(), traces.len()) {
         (Some(trace), 0) => Ok(trace),
         (Some(_), others) => Err(format!("its {name} holds {} runs", others + 1)),
         (None, _) => Err(format!("its {name} is not a log of Harbor")),
     }
+}
+
+enum Log {
+    Whole(Value),
+    Lines(String),
+}
+
+/// Reads a log. With one of its settings, Terminus 2 starts another file each time that it sums up
+/// its context. Each file names the next one, and the last one has the costs of all.
+fn whole_log(files: &Files, folder: &str, first: &File) -> Result<Log, String> {
+    let text = text_of(first)?;
+    let Some(mut log) = parse_json(&text) else {
+        return Ok(Log::Lines(text));
+    };
+    let mut seen = BTreeSet::new();
+    while let Some(next) = log.get(CONTINUED).and_then(Value::as_str) {
+        let next = next.to_owned();
+        let problem = |problem| format!("its log goes on in {next}, which {problem}");
+        if !seen.insert(next.clone()) {
+            return Err(problem("was already part of it"));
+        }
+        // Only listed files are found, so no name leads out of the folder of the trial.
+        let file = files.get(&format!("{folder}agent/{next}"));
+        let text = text_of(file.ok_or_else(|| problem("is missing"))?)?;
+        let mut part = parse_json(&text).ok_or_else(|| problem("is not valid JSON"))?;
+        let (Some(steps), Some(more)) = (steps_of(&mut log), steps_of(&mut part)) else {
+            return Err(problem(
+                "cannot be joined to it, because one of them has no steps",
+            ));
+        };
+        steps.append(more);
+        std::mem::swap(steps, more);
+        log = part;
+    }
+    Ok(Log::Whole(log))
+}
+
+fn steps_of(log: &mut Value) -> Option<&mut Vec<Value>> {
+    log.get_mut("steps")?.as_array_mut()
 }
 
 /// Whether an error ended the run, and was neither the agent's own doing nor came after its work.

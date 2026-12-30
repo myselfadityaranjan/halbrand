@@ -106,8 +106,7 @@ def test_unreadable_traces_fail_and_other_files_are_ignored(folder: Path, tmp_pa
     [
         ([{"role": "assistant", "tool_calls": [{"id": "1"}]}], "unexpected structure"),
         ({"messages": ["hello"]}, "unexpected structure"),
-        # A newer mini-swe-agent calls tools instead of writing a bash block.
-        ({"messages": [{"role": "assistant", "content": "", "tool_calls": [{}]}]}, "no action"),
+        ({"messages": [{"role": "assistant", "tool_calls": [{}]}]}, "unexpected structure"),
         ([{"role": "user", "content": "hi"}], "no action"),
     ],
 )

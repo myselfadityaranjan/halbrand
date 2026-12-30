@@ -1,6 +1,8 @@
 //! The trace format of Halbrand itself.
 
-use halbrand_traces::{read_traces, Actions, Outcome, ToolMap, Trace, TraceError, UnknownTools};
+use halbrand_traces::{
+    read_traces, Actions, Origin, Outcome, ToolMap, Trace, TraceError, UnknownTools,
+};
 use proptest::prelude::*;
 use serde_json::{json, Value};
 
@@ -46,7 +48,20 @@ fn steps_name_an_action_or_a_tool() {
     assert_eq!(steps(actions), ["read", "run", "test"]);
     assert_eq!(actions.tools[1].1, "deploy");
     assert_eq!(actions.times_ms, [(2, 1_767_225_601_000)]);
-    assert_eq!(first.origin.harness_version.as_deref(), Some("1.2"));
+    let named = |name: &str| Some(name.to_owned());
+    assert_eq!(
+        first.origin,
+        Origin {
+            harness: named("h"),
+            harness_version: named("1.2"),
+            agent: named("a"),
+            task: named("t"),
+            repeat: None,
+            // The agent is what the file calls it, so there is nothing to compare.
+            model: None,
+            complete: true,
+        }
+    );
     assert_eq!(steps(second.actions.as_ref().unwrap()), ["test"]);
 }
 

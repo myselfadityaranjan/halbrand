@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use crate::action::{Action, Actions, Calls, Known};
 use crate::json::parse_json;
 use crate::shell::Script;
-use crate::tools::{is_name, Meaning, Tools};
+use crate::tools::{is_name, Meaning, Rule, Tools};
 
 pub(crate) struct Recorder<'a> {
     tools: Tools<'a>,
@@ -20,9 +20,9 @@ impl<'a> Recorder<'a> {
         }
     }
 
-    /// Whether a rule says what this tool does.
-    pub(crate) fn knows(&self, tool: &str) -> bool {
-        self.tools.rule(tool).is_some()
+    /// The rule that says what this tool does.
+    pub(crate) fn rule(&self, tool: &str) -> Option<&'a Rule> {
+        self.tools.rule(tool).map(|(rule, _)| rule)
     }
 
     /// Whether the agent asked for nothing so far.
@@ -58,11 +58,11 @@ impl<'a> Recorder<'a> {
             Some((rule, false)) => Known::BuiltIn(rule.to_string()),
         };
         let calls = self.calls(name, known);
-        if matches!(meaning, Meaning::Unknown | Meaning::NoText) {
+        if matches!(meaning, Meaning::Unknown | Meaning::Missing) {
             let names = arguments.keys().filter(|name| is_name(name));
             calls.arguments.extend(names.cloned());
         }
-        calls.without_text += usize::from(meaning == Meaning::NoText);
+        calls.incomplete += usize::from(meaning == Meaning::Missing);
         self.record(tool, meaning, at);
     }
 
@@ -91,7 +91,7 @@ impl<'a> Recorder<'a> {
                 self.count_programs(&script);
                 Some(script.action)
             }
-            Meaning::NoText => Some(Action::Other),
+            Meaning::Missing => Some(Action::Other),
             Meaning::Ignore | Meaning::Unknown => None,
         };
         let step = self.actions.tools.last().map_or(1, |(last, _)| last + 1);

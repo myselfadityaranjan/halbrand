@@ -1,12 +1,12 @@
 //! The Agent Trajectory Interchange Format (ATIF), version 2: one row on each line.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
-use super::atif::{record, Call, Step};
+use super::atif::{known_at, record, Call, Step};
 use super::{Line, Traces};
-use crate::action::Action;
+use crate::action::{Action, Actions};
 use crate::fields::{field, number_at, optional_list, text, text_at};
 use crate::shell::read_script;
 use crate::time::millis;
@@ -44,49 +44,100 @@ pub(super) fn read(lines: &[Line], context: Context) -> Traces {
         let rows = lines.iter().map(|(_, row)| row);
         rows.filter(move |row| row.get("type").is_some_and(|t| t == kind))
     };
-    let known: BTreeSet<&str> = rows("trajectory")
-        .filter_map(|row| row.get("trajectory_id")?.as_str())
-        .collect();
-    let is_main = |row: &&Value| {
-        let parent = row.pointer("/trajectory/parent_trajectory_id");
+    let known: BTreeSet<&str> = rows("trajectory").filter_map(id).collect();
+    let mut runs: Vec<Run> = Vec::new();
+    let mut run_of: BTreeMap<&str, usize> = BTreeMap::new();
+    for row in rows("trajectory") {
+        let trajectory = field(row, "trajectory")?;
+        let parent = trajectory.get("parent_trajectory_id");
         let parent = parent.and_then(Value::as_str);
-        parent.is_none_or(|parent| !known.contains(parent))
-    };
-    rows("trajectory")
-        .filter(is_main)
-        .map(|row| {
-            let id = text(row, "trajectory_id")?;
-            let own =
-                rows("step").filter(|step| step.get("trajectory_id").is_some_and(|t| t == id));
-            let steps: Result<Vec<_>, _> = own.filter_map(|row| step(row).transpose()).collect();
-            Ok(trace(field(row, "trajectory")?, steps, context))
-        })
-        .collect()
+        let run = match parent.filter(|parent| known.contains(parent)) {
+            None => {
+                runs.push(Run::new(trajectory));
+                runs.len() - 1
+            }
+            Some(parent) => match run_of.get(parent) {
+                Some(run) if goes_on(trajectory) => {
+                    runs[*run].is_split = true;
+                    *run
+                }
+                _ => continue,
+            },
+        };
+        run_of.insert(text(row, "trajectory_id")?, run);
+    }
+    for row in rows("step") {
+        if let Some(run) = id(row).and_then(|id| run_of.get(id)) {
+            runs[*run].steps.push(row);
+        }
+    }
+    Ok(runs.iter().map(|run| run.trace(context)).collect())
 }
 
-fn trace(trajectory: &Value, steps: Result<Vec<Step>, TraceError>, context: Context) -> Trace {
-    let harness = text_at(trajectory, "/agent/name");
-    let version = text_at(trajectory, "/agent/version");
-    let model = text_at(trajectory, "/agent/model/name");
-    let named = field(trajectory, "agent").and_then(|agent| text(agent, "name"));
-    let actions = named.and_then(|harness| {
-        let mut actions = record(&steps?, harness, context.recorder(harness))?;
-        actions.harness_version.clone_from(&version);
-        Ok(actions)
-    });
-    Trace {
-        origin: Origin {
-            harness,
-            harness_version: version,
-            agent: model.clone(),
-            model,
-            ..Origin::default()
-        },
-        actions,
-        outcome: Outcome {
-            cost_usd: number_at(trajectory, "/final_metrics/total_cost_usd"),
-            ..Outcome::default()
-        },
+fn id(row: &Value) -> Option<&str> {
+    row.get("trajectory_id")?.as_str()
+}
+
+/// Whether this trajectory goes on with the work of its parent. Any other child is the work of a
+/// subagent, or was taken back.
+fn goes_on(trajectory: &Value) -> bool {
+    let reason = trajectory.get("parent_reason");
+    reason.is_some_and(|reason| reason == "continuation")
+}
+
+/// A main trajectory, and the rows of its steps and of those that go on with it.
+struct Run<'a> {
+    trajectory: &'a Value,
+    steps: Vec<&'a Value>,
+    /// Whether other trajectories go on with this one.
+    is_split: bool,
+}
+
+impl<'a> Run<'a> {
+    const fn new(trajectory: &'a Value) -> Self {
+        Self {
+            trajectory,
+            steps: Vec::new(),
+            is_split: false,
+        }
+    }
+
+    fn trace(&self, context: Context) -> Trace {
+        let harness = text_at(self.trajectory, "/agent/name");
+        let version = known_at(self.trajectory, "/agent/version");
+        let model = known_at(self.trajectory, "/agent/model/name");
+        let cost_usd = number_at(self.trajectory, "/final_metrics/total_cost_usd");
+        Trace {
+            origin: Origin {
+                harness,
+                harness_version: version.clone(),
+                agent: model.clone(),
+                model,
+                ..Origin::default()
+            },
+            actions: self.actions(context).map(|actions| Actions {
+                harness_version: version,
+                ..actions
+            }),
+            outcome: Outcome {
+                // The costs of the parts can overlap.
+                cost_usd: cost_usd.filter(|_| !self.is_split),
+                ..Outcome::default()
+            },
+        }
+    }
+
+    fn actions(&self, context: Context) -> Result<Actions, TraceError> {
+        if goes_on(self.trajectory) {
+            return Err(TraceError::Unsupported {
+                what: "a log that goes on with a trajectory from another file",
+                instead: "Import a file that holds both",
+            });
+        }
+        let harness = text(field(self.trajectory, "agent")?, "name")?;
+        let steps = self.steps.iter().filter_map(|row| step(row).transpose());
+        let steps: Vec<Step> = steps.collect::<Result<_, _>>()?;
+        record(&steps, harness, context.recorder(harness))
     }
 }
 
@@ -139,20 +190,26 @@ fn canonical(action: &Value) -> Option<Meaning> {
     });
     let member = |name: &str| fields.get(kind?)?.get(name);
     Some(match kind.unwrap_or("mcp_tool") {
-        "shell_command" => match member("command").and_then(Value::as_str) {
-            Some(command) => Meaning::Shell(read_script(command)),
-            None => Meaning::Does(Action::Other),
-        },
+        "shell_command" => {
+            let command = member("command")?.as_str()?;
+            Meaning::Shell(read_script(command))
+        }
         "script_exec" => Meaning::Does(Action::Run),
         "file_read" => Meaning::Does(Action::Read),
         "file_list" if member("glob_pattern").is_some() => Meaning::Does(Action::Search),
         "file_list" => Meaning::Does(Action::Read),
         "file_search" => Meaning::Does(Action::Search),
         "file_write" | "file_move" | "file_delete" => Meaning::Does(Action::Edit),
+        "search" if member("source").is_some_and(|source| source == "codebase") => {
+            Meaning::Does(Action::Search)
+        }
+        "elicitation" | "generate_media" | "message_read" | "message_send"
+        | "resource_discovery" | "search" | "shell_send_input" | "skill_activate"
+        | "skill_reference" | "skill_script" | "subagent" | "task_list" | "task_status"
+        | "task_stop" | "timer" | "web_fetch" => Meaning::Does(Action::Other),
         "synthetic_context" => Meaning::Ignore,
-        // Nothing says what such a tool does.
-        "mcp_tool" | "extension" | "multi" => return None,
-        _ => Meaning::Does(Action::Other),
+        // Such a type says nothing about what the tool does, or the standard does not have it.
+        _ => return None,
     })
 }
 
@@ -183,6 +240,14 @@ mod tests {
             ),
             (json!({"script_exec": {"source": "1"}}), does(Action::Run)),
             (json!({"web_fetch": {"url": "u"}}), does(Action::Other)),
+            (
+                json!({"type": "search", "search": {"query": "a", "source": "web"}}),
+                does(Action::Other),
+            ),
+            (
+                json!({"search": {"query": "a", "source": "codebase"}}),
+                does(Action::Search),
+            ),
             (json!({"synthetic_context": {}}), Some(Meaning::Ignore)),
             (
                 json!({"shell_command": {"command": "pytest"}}),
@@ -193,8 +258,23 @@ mod tests {
                 None,
             ),
             (json!({"mcp": {"server_name": "s"}}), None),
+            // The standard has no such type, and this command is missing.
+            (json!({"type": "from_the_future"}), None),
+            (json!({"shell_command": {"cmd": "ls"}}), None),
         ] {
             assert_eq!(canonical(&action), expected, "{action}");
+        }
+    }
+
+    /// The types of the standard that touch neither the code nor the machine.
+    #[test]
+    fn every_other_type_of_the_standard_is_known() {
+        let types = "subagent message_send message_read elicitation timer task_status task_list \
+                     task_stop shell_send_input skill_activate skill_reference skill_script \
+                     generate_media resource_discovery";
+        for kind in types.split_whitespace() {
+            let found = canonical(&json!({"type": kind}));
+            assert_eq!(found, Some(Meaning::Does(Action::Other)), "{kind}");
         }
     }
 

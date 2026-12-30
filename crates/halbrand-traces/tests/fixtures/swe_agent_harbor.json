@@ -1,0 +1,178 @@
+{
+ "schema_version": "ATIF-v1.5",
+ "session_id": "s3",
+ "agent": {
+  "name": "swe-agent",
+  "version": "1.1.0",
+  "model_name": "example/model-a",
+  "extra": {
+   "original_format": "swe-agent-traj",
+   "environment": "shop"
+  }
+ },
+ "steps": [
+  {
+   "step_id": 1,
+   "timestamp": "2026-01-01T00:00:00.000001+00:00",
+   "source": "agent",
+   "model_name": "example/model-a",
+   "message": "I look first.",
+   "reasoning_content": "I look first.",
+   "tool_calls": [
+    {
+     "tool_call_id": "call_1_1",
+     "function_name": "swe_agent_action",
+     "arguments": {
+      "raw_action": "ls -la"
+     }
+    }
+   ],
+   "observation": {
+    "results": [
+     {
+      "source_call_id": "call_1_1",
+      "content": "ok"
+     }
+    ]
+   }
+  },
+  {
+   "step_id": 2,
+   "timestamp": "2026-01-01T00:00:00.000002+00:00",
+   "source": "agent",
+   "model_name": "example/model-a",
+   "message": "I look first.",
+   "reasoning_content": "I look first.",
+   "tool_calls": [
+    {
+     "tool_call_id": "call_2_1",
+     "function_name": "swe_agent_action",
+     "arguments": {
+      "raw_action": "open basket.py 10"
+     }
+    }
+   ],
+   "observation": {
+    "results": [
+     {
+      "source_call_id": "call_2_1",
+      "content": "ok"
+     }
+    ]
+   }
+  },
+  {
+   "step_id": 3,
+   "timestamp": "2026-01-01T00:00:00.000003+00:00",
+   "source": "agent",
+   "model_name": "example/model-a",
+   "message": "I look first.",
+   "reasoning_content": "I look first.",
+   "tool_calls": [
+    {
+     "tool_call_id": "call_3_1",
+     "function_name": "swe_agent_action",
+     "arguments": {
+      "raw_action": "search_dir total"
+     }
+    }
+   ],
+   "observation": {
+    "results": [
+     {
+      "source_call_id": "call_3_1",
+      "content": "ok"
+     }
+    ]
+   }
+  },
+  {
+   "step_id": 4,
+   "timestamp": "2026-01-01T00:00:00.000004+00:00",
+   "source": "agent",
+   "model_name": "example/model-a",
+   "message": "I look first.",
+   "reasoning_content": "I look first.",
+   "tool_calls": [
+    {
+     "tool_call_id": "call_4_1",
+     "function_name": "swe_agent_action",
+     "arguments": {
+      "raw_action": "edit 3:4\ntotal = 1\nend_of_edit"
+     }
+    }
+   ],
+   "observation": {
+    "results": [
+     {
+      "source_call_id": "call_4_1",
+      "content": "ok"
+     }
+    ]
+   }
+  },
+  {
+   "step_id": 5,
+   "timestamp": "2026-01-01T00:00:00.000005+00:00",
+   "source": "agent",
+   "model_name": "example/model-a",
+   "message": "I look first.",
+   "reasoning_content": "I look first."
+  },
+  {
+   "step_id": 6,
+   "timestamp": "2026-01-01T00:00:00.000006+00:00",
+   "source": "agent",
+   "model_name": "example/model-a",
+   "message": "I look first.",
+   "reasoning_content": "I look first.",
+   "tool_calls": [
+    {
+     "tool_call_id": "call_6_1",
+     "function_name": "swe_agent_action",
+     "arguments": {
+      "raw_action": "cd shop && python -m pytest -q"
+     }
+    }
+   ],
+   "observation": {
+    "results": [
+     {
+      "source_call_id": "call_6_1",
+      "content": "ok"
+     }
+    ]
+   }
+  },
+  {
+   "step_id": 7,
+   "timestamp": "2026-01-01T00:00:00.000007+00:00",
+   "source": "agent",
+   "model_name": "example/model-a",
+   "message": "I look first.",
+   "reasoning_content": "I look first.",
+   "tool_calls": [
+    {
+     "tool_call_id": "call_7_1",
+     "function_name": "swe_agent_action",
+     "arguments": {
+      "raw_action": "submit"
+     }
+    }
+   ],
+   "observation": {
+    "results": [
+     {
+      "source_call_id": "call_7_1",
+      "content": "ok"
+     }
+    ]
+   }
+  }
+ ],
+ "final_metrics": {
+  "total_prompt_tokens": 100,
+  "total_completion_tokens": 10,
+  "total_cost_usd": 0.4
+ }
+}

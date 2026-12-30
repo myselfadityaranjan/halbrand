@@ -233,6 +233,27 @@ fn a_rule_that_fits_no_call_is_a_mistake() {
 }
 
 #[test]
+fn a_rule_that_looks_at_a_missing_argument_is_a_mistake_too() {
+    let asked = |calls: &[Value]| {
+        let calls: Vec<_> = calls
+            .iter()
+            .map(|arguments| ("file_editor", arguments.clone()))
+            .collect();
+        let text = log("openhands", &calls);
+        let trace = read_traces(&text, &ToolMap::default(), None)
+            .unwrap()
+            .remove(0);
+        UnknownTools::in_trace(&trace.origin, &trace.actions.unwrap()).map(|a| a.to_string())
+    };
+    let (renamed, broken) = (json!({"cmd": "view"}), json!({"command": "rm /x y"}));
+    let text = asked(&[renamed.clone(), broken.clone()]).unwrap();
+    assert!(text.contains("file_editor = \"?\"  # 2 calls in 1 run; no call has what the rule { "));
+    assert!(text.contains(" asks for, with cmd, command\n"), "{text}");
+    assert!(!text.contains("rm /x"), "{text}");
+    assert_eq!(asked(&[renamed, broken, json!({"command": "view"})]), None);
+}
+
+#[test]
 fn shell_commands_can_be_lists_of_words() {
     let does = |command: Value| {
         let arguments = json!({"command": command});

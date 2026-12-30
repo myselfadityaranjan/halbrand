@@ -59,12 +59,12 @@ pub(crate) fn tools_used<'a>(
             entry.0.calls += calls.count;
             entry.0.runs += 1;
             entry.0.arguments.extend(calls.arguments.iter().cloned());
-            entry.1 += calls.without_text;
+            entry.1 += calls.incomplete;
         }
     }
-    let tools = used.into_values().map(|(mut tool, without_text)| {
-        // One call without a command is a slip of the agent, but if all are, the rule is wrong.
-        if without_text == tool.calls {
+    let tools = used.into_values().map(|(mut tool, incomplete)| {
+        // One incomplete call is a slip of the agent, but if all are, the rule is wrong.
+        if incomplete == tool.calls {
             let rule = match &tool.known {
                 Known::BuiltIn(rule) | Known::FromUser(rule) => rule.as_str(),
                 Known::Nowhere | Known::FromTrace => "",

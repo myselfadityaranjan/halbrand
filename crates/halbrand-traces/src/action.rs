@@ -76,8 +76,8 @@ pub struct Actions {
 pub struct Calls {
     pub count: usize,
     pub known: Known,
-    /// Calls of a shell tool that do not have the argument with the command.
-    pub without_text: usize,
+    /// Calls without the argument that says what the tool should do, such as a command.
+    pub incomplete: usize,
     /// The names of the arguments of calls that could not be understood.
     pub arguments: BTreeSet<String>,
 }

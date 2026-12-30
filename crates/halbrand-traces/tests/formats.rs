@@ -118,6 +118,37 @@ fn mini_swe_agent_2_and_3() {
     assert_eq!(actions.times_ms[2], (3, 1_767_225_602_000));
     assert_eq!(trace.origin.harness_version, text("3.1.0"));
     assert_eq!(trace.outcome.cost_usd, Some(0.2));
+
+    // The commands it lists are enough to know it.
+    let mut unnamed: Value = serde_json::from_str(fixture!("mini_swe_agent_v2.json")).unwrap();
+    unnamed["trajectory_format"] = Value::Null;
+    assert_eq!(actions_in(&unnamed).unwrap(), actions);
+}
+
+#[test]
+fn mini_swe_agent_counts_each_request_once_and_every_listed_command() {
+    let message = |role: &str, commands: &[&str]| {
+        let actions = commands.iter().map(|command| json!({"command": command}));
+        json!({"role": role, "extra": {"actions": actions.collect::<Vec<_>>()}})
+    };
+    let submit = "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT";
+    let read = |messages: &[Value]| {
+        let actions = actions_in(&mini("Submitted", messages)).unwrap();
+        (actions.tools.len(), actions.requests)
+    };
+    let normal = [
+        message("assistant", &["ls"]),
+        message("assistant", &[submit]),
+    ];
+    assert_eq!(read(&normal), (1, 2));
+    // The harness runs the commands of any message that lists some.
+    let mixed = [
+        message("system", &[]),
+        message("other", &["ls", "pytest"]),
+        message("assistant", &[]),
+        message("assistant", &[submit]),
+    ];
+    assert_eq!(read(&mixed), (2, 4));
 }
 
 #[test]
@@ -149,6 +180,7 @@ fn mini_swe_agent_finds_commands_with_the_recorded_pattern() {
         ("(?<=x)y", "it is not valid, or it looks ahead"),
         ("(", "it is not valid"),
         ("(a{1000}){1000}", "it is too large"),
+        ("a{40000}", "it is too large"),
     ] {
         let refused = actions_in(&with_pattern(pattern)).unwrap_err().to_string();
         assert!(refused.contains("(action_regex)"), "{refused}");
@@ -166,6 +198,50 @@ fn a_reply_that_quotes_many_commands_is_read_quickly() {
     );
     assert_eq!(actions_in(&trace), Err(TraceError::NoActions));
     assert!(started.elapsed().as_secs() < 5);
+    // With some patterns, each search goes through all that is left.
+    let trace = json!({
+        "info": {"config": {"agent": {"action_regex": ".*[^A-Z]|[A-Z]"}}},
+        "messages": [
+            {"role": "assistant", "content": "A".repeat(400_000)},
+            {"role": "assistant", "content": "ls "},
+        ],
+    });
+    assert_eq!(steps(&actions_in(&trace).unwrap()), [(1, "read")]);
+    assert!(started.elapsed().as_secs() < 5);
+}
+
+/// Time must grow with the length of a log and not with its square.
+#[test]
+fn long_logs_are_read_quickly() {
+    let quickly = |lines: &[Value]| {
+        let lines: Vec<String> = lines.iter().map(Value::to_string).collect();
+        let text = lines.join("\n");
+        let started = std::time::Instant::now();
+        let traces = read(&text).unwrap();
+        let took = started.elapsed();
+        assert!(took.as_secs() < 10, "{took:?}");
+        traces
+    };
+    let n = 15_000;
+    let trajectory = json!({"agent": {"name": "claude-code"}});
+    let step = json!({"source": "agent", "actions": [{"name": "Read"}]});
+    let mut rows = vec![json!({"type": "meta", "meta": {"schema_version": "ATIF-v2.0"}})];
+    for id in (0..n).map(|i| i.to_string()) {
+        rows.push(json!({"type": "trajectory", "trajectory_id": id, "trajectory": trajectory}));
+        rows.push(json!({"type": "step", "trajectory_id": id, "step": step}));
+    }
+    let runs = quickly(&rows);
+    let calls = runs
+        .iter()
+        .map(|run| run.actions.as_ref().unwrap().tools.len());
+    assert_eq!((runs.len(), calls.sum()), (n, n));
+
+    let reply = |i: usize| {
+        let message = json!({"id": i.to_string(), "content": "private"});
+        json!({"type": "assistant", "sessionId": "1", "message": message})
+    };
+    let session = quickly(&(0..4 * n).map(reply).collect::<Vec<_>>()).remove(0);
+    assert_eq!(session.actions.unwrap().requests, 4 * n);
 }
 
 #[test]
@@ -227,6 +303,44 @@ fn openhands_messages() {
     assert_eq!(actions.requests, 7);
     let stored = serde_json::to_string(&actions).unwrap();
     assert!(!stored.contains("secret") && !stored.contains("private"));
+}
+
+/// Such a file was once read for the commands that its text quotes.
+#[test]
+fn messages_with_recorded_calls_are_not_searched_for_quoted_commands() {
+    let quoted = "I would run\n```bash\nls\n```";
+    let pytest = json!({"name": "Bash", "arguments": "{\"command\": \"pytest\"}"});
+    let edit = json!({"name": "poke", "arguments": "{}"});
+    let listed = [
+        json!({"role": "assistant", "content": quoted, "tool_calls": [{"function": pytest}]}),
+        json!({"role": "assistant", "content": null, "tool_calls": [{"function": edit}]}),
+    ];
+    let single = [
+        json!({"role": "assistant", "content": quoted, "function_call": pytest}),
+        json!({"role": "assistant", "content": null, "function_call": edit}),
+    ];
+    let part = |name: &str, input: Value| json!({"type": "tool_use", "name": name, "input": input});
+    let parts = [
+        json!({"role": "assistant", "content": [
+            {"type": "text", "text": quoted}, part("Bash", json!({"command": "pytest"})),
+        ]}),
+        json!({"role": "assistant", "content": [part("poke", json!({}))]}),
+    ];
+    for messages in [listed, single, parts] {
+        let trace = only(&json!({"model": "m", "messages": messages}).to_string());
+        // Many harnesses write such lists, so the file does not say which one it was.
+        assert_eq!(trace.origin, Origin::default());
+        let actions = trace.actions.unwrap();
+        assert_eq!(tools(&actions), ["Bash", "poke"]);
+        assert_eq!(steps(&actions), []);
+        assert_eq!(actions_in(&json!(messages)).unwrap(), actions);
+    }
+    // These calls lack what every form has.
+    let broken = json!({"messages": [bash("ls"), {"role": "assistant", "tool_calls": [{}]}]});
+    assert!(matches!(
+        actions_in(&broken),
+        Err(TraceError::Structure { .. })
+    ));
 }
 
 #[test]
@@ -336,6 +450,45 @@ fn harbor_steps_repeated_from_an_earlier_log_are_not_counted_twice() {
 }
 
 #[test]
+fn a_harbor_log_that_goes_on_elsewhere_is_refused() {
+    let mut log = harbor_log(
+        "terminus-2",
+        &[("bash_command", json!({"keystrokes": "ls"}))],
+    );
+    log["continued_trajectory_ref"] = json!("trajectory.cont-1.json");
+    let refused = actions_in(&log).unwrap_err().to_string();
+    assert!(refused.contains("--layout harbor"), "{refused}");
+    log["continued_trajectory_ref"] = json!(null);
+    assert_eq!(steps(&actions_in(&log).unwrap()), [(1, "read")]);
+}
+
+/// Only mini-swe-agent hands in its result with a command.
+#[test]
+fn a_command_that_names_the_marker_is_a_step_in_other_harnesses() {
+    let calls = [(
+        "terminal",
+        json!({"command": "grep COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT a"}),
+    )];
+    let actions = actions_in(&harbor_log("openhands-sdk", &calls)).unwrap();
+    assert_eq!(steps(&actions), [(1, "search")]);
+}
+
+#[test]
+fn harbor_does_not_know_every_model_and_version() {
+    let mut log = harbor_log("opencode", &[("read", json!({}))]);
+    log["agent"]["model_name"] = json!("unknown");
+    log["agent"]["version"] = json!("unknown");
+    let trace = only(&log.to_string());
+    assert_eq!(
+        trace.origin,
+        Origin {
+            harness: text("opencode"),
+            ..Origin::default()
+        }
+    );
+}
+
+#[test]
 fn an_agent_that_only_talked_was_idle() {
     let mut log = harbor_log("opencode", &[]);
     let talked = json!({"source": "agent", "message": "I cannot do this."});
@@ -433,6 +586,47 @@ fn copied_steps_of_a_newer_harbor_log_count_only_if_they_were_not_done_elsewhere
 }
 
 #[test]
+fn a_newer_harbor_log_can_go_on_in_another_trajectory() {
+    let trajectory = |id: &str, parent: &str, reason: &str| {
+        let more = json!({
+            "agent": {"name": "claude-code"}, "final_metrics": {"total_cost_usd": 1.0},
+            "parent_trajectory_id": parent, "parent_reason": reason,
+        });
+        json!({"type": "trajectory", "trajectory_id": id, "trajectory": more})
+    };
+    let step = |id: &str, tool: &str| {
+        let step = json!({"source": "agent", "actions": [{"name": tool, "arguments": {}}]});
+        json!({"type": "step", "trajectory_id": id, "step": step})
+    };
+    let read = |rows: &[Value]| {
+        let meta = json!({"type": "meta", "meta": {"schema_version": "ATIF-v2.0"}});
+        let rows = std::iter::once(&meta).chain(rows).map(Value::to_string);
+        only(&rows.collect::<Vec<_>>().join("\n"))
+    };
+    let mut first = trajectory("a", "", "");
+    first["trajectory"]["parent_trajectory_id"] = json!(null);
+    let whole = [
+        first,
+        step("a", "Read"),
+        trajectory("b", "a", "continuation"),
+        step("b", "Edit"),
+        trajectory("s", "b", "subagent"),
+        step("s", "Write"),
+        trajectory("c", "b", "continuation"),
+        step("c", "Grep"),
+        trajectory("x", "c", "rewind"),
+        step("x", "Write"),
+    ];
+    let trace = read(&whole);
+    assert_eq!(tools(&trace.actions.unwrap()), ["Read", "Edit", "Grep"]);
+    // The cost of a part may hold those of the parts before it, or not.
+    assert_eq!(trace.outcome.cost_usd, None);
+    assert_eq!(read(&whole[..2]).outcome.cost_usd, Some(1.0));
+    let refused = read(&whole[2..]).actions.unwrap_err().to_string();
+    assert!(refused.contains("from another file"), "{refused}");
+}
+
+#[test]
 fn a_stream_of_harbor_events_is_refused() {
     let meta = json!({"schema_version": "ATIF-v2.0", "document_type": "events"});
     let refused = read(&json!({"type": "meta", "meta": meta}).to_string()).unwrap_err();
@@ -481,6 +675,62 @@ fn rows_of_an_openhands_benchmark() {
     );
     let one_row = fixture!("openhands_rows.jsonl").lines().next().unwrap();
     assert_eq!(only(one_row), traces[0]);
+}
+
+#[test]
+fn an_error_of_the_machine_or_the_model_cuts_an_openhands_run_short() {
+    let history =
+        json!([{"kind": "ActionEvent", "tool_name": "terminal", "action": {"kind": "x"}}]);
+    let row = |error: &str| {
+        actions_in(&json!({"instance_id": "t", "history": history, "error": error}))
+            .map(|actions| actions.tools.len())
+            .map_err(|problem| problem.to_string())
+    };
+    for (error, name) in [
+        (
+            "AgentRuntimeDisconnectedError: gone",
+            "AgentRuntimeDisconnectedError",
+        ),
+        ("RuntimeError: litellm.APIConnectionError", "RuntimeError"),
+        (
+            "STATUS$ERROR_LLM_OUT_OF_CREDITS",
+            "STATUS$ERROR_LLM_OUT_OF_CREDITS",
+        ),
+    ] {
+        let expected = format!("the run did not end by itself: {name}");
+        assert_eq!(row(error), Err(expected), "{error}");
+    }
+    // The agent used up its steps, or repeated itself.
+    for error in [
+        "",
+        "RuntimeError: Agent reached maximum iteration in headless mode.",
+        "AgentStuckInLoopError: Agent got stuck in a loop",
+    ] {
+        assert_eq!(row(error), Ok(1), "{error}");
+    }
+    let failed = |code: &str| json!({"kind": "ConversationErrorEvent", "code": code});
+    let events = |last: &[Value]| {
+        let events = [history.as_array().unwrap(), last].concat();
+        actions_in(&json!(events)).is_ok()
+    };
+    assert!(!events(&[failed("LLMServiceUnavailableError")]));
+    assert!(events(&[failed("MaxIterationsReached")]));
+    // The conversation went on after this one.
+    assert!(events(&[
+        failed("LLMServiceUnavailableError"),
+        history[0].clone()
+    ]));
+}
+
+#[test]
+fn a_row_of_an_openhands_benchmark_can_lack_its_history() {
+    let row = |history: Value, error: &str| {
+        let row = json!({"instance_id": "t", "history": history, "error": error});
+        actions_in(&row).unwrap_err().to_string()
+    };
+    let plain = "the run ended before the agent did anything";
+    assert_eq!(row(json!(null), "Timeout after 300 seconds"), plain);
+    assert_eq!(row(json!([]), "Instance failed after 3 retries."), plain);
 }
 
 #[test]
@@ -536,6 +786,37 @@ fn swe_agent_with_typed_commands() {
     }
 }
 
+/// Harbor gives every step of SWE-agent the same tool, with what the agent typed.
+#[test]
+fn swe_agent_in_harbor() {
+    let harbor = only(fixture!("swe_agent_harbor.json"));
+    let typed = only(fixture!("swe_agent_typed.traj"));
+    assert_eq!(harbor.actions, typed.actions);
+    assert_eq!(harbor.outcome, typed.outcome);
+}
+
+#[test]
+fn a_typed_command_is_read_as_the_rule_of_its_tool_says() {
+    let tools: ToolMap = "[swe-agent]\nmysh = { shell = 'command' }\nmypy = { python = 'code' }\n\
+                          ask = { by = 'kind', values = { web = 'other', code = 'search' } }"
+        .parse()
+        .unwrap();
+    for (typed, action) in [
+        ("mysh pytest -q", "test"),
+        ("mysh  'cd a && grep x b'", "search"),
+        ("mysh ls | tee log", "edit"),
+        ("mysh", "other"),
+        ("mypy open('a', 'w')", "edit"),
+        ("ask code where", "search"),
+    ] {
+        let mut data: Value = serde_json::from_str(fixture!("swe_agent_typed.traj")).unwrap();
+        data["trajectory"][0]["action"] = json!(typed);
+        let traces = read_traces(&data.to_string(), &tools, None).unwrap();
+        let actions = traces[0].actions.as_ref().unwrap();
+        assert_eq!(steps(actions)[0], (1, action), "{typed}");
+    }
+}
+
 #[test]
 fn a_session_of_claude_code() {
     let trace = only(fixture!("claude_code.jsonl"));
@@ -569,6 +850,33 @@ fn a_session_of_codex() {
     let call = fixture!("codex.jsonl").lines().find(is_call).unwrap();
     let twice = fixture!("codex.jsonl").replace(call, &format!("{call}\n{call}"));
     assert_eq!(only(&twice).actions.unwrap(), actions);
+}
+
+#[test]
+fn a_user_of_codex_can_take_back_several_turns() {
+    let event = |payload: Value| json!({"type": "event_msg", "payload": payload});
+    let turn = |id: usize| {
+        let call = json!({
+            "type": "function_call", "name": "shell", "call_id": id.to_string(),
+            "arguments": "{\"command\": [\"ls\"]}",
+        });
+        let call = json!({"type": "response_item", "payload": call});
+        [event(json!({"type": "user_message"})), call]
+    };
+    let calls = |back: Value| {
+        let mut lines = vec![json!({"type": "session_meta", "payload": {}})];
+        lines.extend((0..4).flat_map(turn));
+        lines.push(event(
+            json!({"type": "thread_rolled_back", "num_turns": back}),
+        ));
+        // The agent goes on without a new message.
+        lines.push(turn(4)[1].clone());
+        let lines: Vec<String> = lines.iter().map(Value::to_string).collect();
+        only(&lines.join("\n")).actions.unwrap().tools.len()
+    };
+    assert_eq!(calls(json!(2)), 3);
+    assert_eq!(calls(json!(null)), 4);
+    assert_eq!(calls(json!(9)), 1);
 }
 
 #[test]
@@ -629,6 +937,22 @@ fn scores_that_disagree_are_not_chosen_from() {
 }
 
 #[test]
+fn the_grades_of_inspect() {
+    let mut log: Value = serde_json::from_str(fixture!("inspect.json")).unwrap();
+    for (grade, score, solved) in [
+        ("C", 1.0, true),
+        ("P", 0.5, false),
+        ("I", 0.0, false),
+        ("N", 0.0, false),
+    ] {
+        log["samples"][0]["scores"] = json!({"match": {"value": grade}});
+        let outcome = read(&log.to_string()).unwrap()[0].outcome;
+        let found = (outcome.score, outcome.solved);
+        assert_eq!(found, (Some(score), Some(solved)), "{grade}");
+    }
+}
+
+#[test]
 fn a_broken_line_is_named() {
     let broken = format!("{}\n{{\"type\": ", fixture!("claude_code.jsonl").trim());
     let lines = broken.lines().count();
@@ -645,6 +969,7 @@ fn nothing_that_was_said_or_done_is_kept() {
         fixture!("openhands_rows.jsonl"),
         fixture!("swe_agent.traj"),
         fixture!("swe_agent_typed.traj"),
+        fixture!("swe_agent_harbor.json"),
         fixture!("atif_v1.json"),
         fixture!("atif_v2.atif.jsonl"),
         fixture!("terminus_2.json"),
@@ -731,6 +1056,7 @@ fn trace_like() -> impl Strategy<Value = Value> {
         "messages",
         "tool_calls",
         "function",
+        "function_call",
         "name",
         "arguments",
         "id",
@@ -808,6 +1134,7 @@ fn starts() -> Vec<Value> {
         json!({"trajectory": [], "info": {}}),
         json!({"eval": {"task": "t", "model": "m"}, "samples": []}),
         json!({"trajectory_format": "mini-swe-agent-1.1", "messages": []}),
+        json!({"messages": [{"role": "assistant", "content": "```bash\nls\n```"}]}),
     ]
 }
 

@@ -15,6 +15,7 @@ use serde_json::Value;
 
 use crate::trace::{Context, Trace, TraceError};
 
+pub(crate) use atif::CONTINUED;
 pub(crate) use own::is_line as is_own_line;
 
 type Traces = Result<Vec<Trace>, TraceError>;
@@ -33,6 +34,8 @@ pub(crate) fn from_object(data: Value, context: Context) -> Traces {
         Ok(vec![swe_agent::read(&data, context)])
     } else if mini_swe_agent::is_trajectory(&data) {
         Ok(vec![mini_swe_agent::read(&data, context)])
+    } else if let Some(messages) = data.get("messages").and_then(Value::as_array) {
+        from_list(messages, context)
     } else {
         from_all_lines(vec![(1, data)], context)
     }

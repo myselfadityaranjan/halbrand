@@ -4,6 +4,7 @@
 use regex::{Regex, RegexBuilder};
 use serde_json::{json, Value};
 
+use super::openhands::calls_in;
 use crate::fields::{list, message_text, number_at, optional, optional_list, text, text_at};
 use crate::recorder::Recorder;
 use crate::time::millis;
@@ -14,6 +15,9 @@ const HARNESS: &str = "mini-swe-agent";
 const COMMAND: &str = r"```bash\s*\n(.*?)\n```";
 /// The memory that a recorded pattern can take, in bytes.
 const LARGEST_PATTERN: usize = 1 << 20;
+/// How many commands are looked for in one reply, because each search can go through all of it.
+/// Version 1 refuses a reply with more than one.
+const MOST_COMMANDS: usize = 100;
 /// A command that prints one of these hands in the result.
 const SUBMIT: [&str; 3] = [
     "COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT",
@@ -27,9 +31,16 @@ struct Reply {
     at: Option<i64>,
 }
 
+/// Whether this is a trajectory. Version 1 does not always say so, but it records no tool calls.
 pub(super) fn is_trajectory(data: &Value) -> bool {
-    data.get("messages").is_some_and(Value::is_array)
+    let has_calls = |message: &Value| calls_in(message).map_or(true, |calls| !calls.is_empty());
+    let messages = data.get("messages").and_then(Value::as_array);
+    messages.is_some_and(|m| m.iter().any(lists_commands) || !m.iter().any(has_calls))
         || text_at(data, "/trajectory_format").is_some_and(|format| format.starts_with(HARNESS))
+}
+
+fn lists_commands(message: &Value) -> bool {
+    message.pointer("/extra/actions").is_some()
 }
 
 pub(super) fn read(data: &Value, context: Context) -> Trace {
@@ -61,7 +72,6 @@ fn read_actions<'a>(data: &Value, mut recorder: Recorder<'a>) -> Result<Recorder
             problem: "'messages' holds something that is not an object".to_owned(),
         });
     }
-    let lists_commands = |message: &Value| message.pointer("/extra/actions").is_some();
     let is_newer = match text_at(data, "/trajectory_format").as_deref() {
         Some("mini-swe-agent-1") => false,
         Some("mini-swe-agent-1.1") => true,
@@ -84,6 +94,10 @@ fn read_actions<'a>(data: &Value, mut recorder: Recorder<'a>) -> Result<Recorder
             status: status.as_deref().and_then(status_name),
         });
     }
+    if is_newer {
+        let idle = replies.iter().filter(|reply| reply.commands.is_empty());
+        idle.for_each(|_| recorder.request());
+    }
     // Version 1 refuses a reply with several commands, so it cannot hand in a result either.
     let last = replies.last_mut();
     if let Some(last) = last.filter(|last| is_newer || last.commands.len() == 1) {
@@ -96,9 +110,6 @@ fn read_actions<'a>(data: &Value, mut recorder: Recorder<'a>) -> Result<Recorder
         if !is_newer && reply.commands.len() > 1 {
             reply.commands.iter().for_each(|_| recorder.request());
             continue;
-        }
-        if is_newer && reply.commands.is_empty() {
-            recorder.request();
         }
         for command in &reply.commands {
             recorder.call("bash", &json!({"command": command}), reply.at);
@@ -115,7 +126,8 @@ fn commands_in_text(messages: &[Value], pattern: &Regex) -> Result<Vec<Reply>, T
     replies
         .map(|message| {
             let text = message_text(message)?;
-            let found = pattern.captures_iter(&text).filter_map(|found| {
+            let found = pattern.captures_iter(&text).take(MOST_COMMANDS);
+            let found = found.filter_map(|found| {
                 let command = found.get(1).or_else(|| found.get(0))?;
                 Some(command.as_str().to_owned())
             });
@@ -128,22 +140,24 @@ fn commands_in_text(messages: &[Value], pattern: &Regex) -> Result<Vec<Reply>, T
 }
 
 fn listed_commands(messages: &[Value]) -> Result<Vec<Reply>, TraceError> {
-    let replies = messages.iter().filter(|message| is_reply(message));
-    replies
-        .map(|message| {
-            let actions = match optional(message, "extra") {
-                Some(extra) => optional_list(extra, "actions")?,
-                None => &[],
-            };
+    let mut replies = Vec::new();
+    for message in messages {
+        let actions = match optional(message, "extra") {
+            Some(extra) => optional_list(extra, "actions")?,
+            None => &[],
+        };
+        // The harness runs what a message lists, whoever wrote it.
+        if is_reply(message) || !actions.is_empty() {
             let commands = actions.iter().map(|action| text(action, "command"));
-            Ok(Reply {
+            replies.push(Reply {
                 commands: commands
                     .map(|command| command.map(str::to_owned))
                     .collect::<Result<_, _>>()?,
                 at: time_of(message),
-            })
-        })
-        .collect()
+            });
+        }
+    }
+    Ok(replies)
 }
 
 fn is_reply(message: &Value) -> bool {

@@ -30,9 +30,13 @@ pub(super) fn read(events: &[Value], context: Context) -> Trace {
 }
 
 fn read_actions(events: &[Value], mut recorder: Recorder) -> Result<Actions, TraceError> {
-    let mut status = None;
+    // The last error, if the conversation did not go on after it.
+    let mut error = None;
     for event in events {
         let at = event.get("timestamp").and_then(millis);
+        if matches!(kind(event), Some("ActionEvent" | "MessageEvent")) {
+            error = None;
+        }
         match kind(event) {
             // The SDK keeps a call that it could not understand, without its action.
             Some("ActionEvent") if optional(event, "action").is_none() => recorder.request(),
@@ -51,14 +55,15 @@ fn read_actions(events: &[Value], mut recorder: Recorder) -> Result<Actions, Tra
                     instead: "Import the logs of that agent instead",
                 })
             }
-            Some("ConversationErrorEvent") => status = text_at(event, "/code"),
+            Some("ConversationErrorEvent") => error = text_at(event, "/code"),
             _ => {}
         }
     }
     if recorder.is_empty() {
         return Err(TraceError::NoReplies {
-            status: status.as_deref().and_then(status_name),
+            status: error.as_deref().and_then(status_name),
         });
     }
+    error.as_deref().map_or(Ok(()), openhands::refuse_outage)?;
     Ok(recorder.finish(None))
 }

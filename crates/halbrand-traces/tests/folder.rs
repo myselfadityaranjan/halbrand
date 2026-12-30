@@ -629,31 +629,51 @@ fn a_folder_of_openhands_events_is_one_trace() {
         .collect();
     assert_eq!(actions, ["read", "edit", "test"]);
     assert_eq!((import.trials.len(), import.report.ignored_files), (2, 2));
-    // The numbers in the names say the order, also when there are more digits.
-    let later = json!({
-        "kind": "ActionEvent", "tool_name": "terminal", "action": {"kind": "x"},
-        "tool_call": {"arguments": "{\"command\": \"rg x\"}"},
-    });
-    write(
-        root.path(),
-        "oh/a/t1/events/event-100000-aaaaaaaa.json",
-        later.to_string(),
-    );
-    let import = plan(&root, "{harness}/{agent}/{task}/events").unwrap();
-    assert_eq!(
-        import.trials[0].actions.last().unwrap().1.as_str(),
-        "search"
-    );
-    write(
-        root.path(),
-        "oh/a/t1/events/event-100001-aaaaaaaa.json",
-        "{",
-    );
-    let import = plan(&root, "{harness}/{agent}/{task}/events").unwrap();
-    assert_eq!(
-        import.report.unreadable[0].reason,
-        "one of its events is not valid JSON"
-    );
+}
+
+/// The numbers in the names say the order, also when there are more digits.
+#[test]
+fn a_missing_or_doubled_event_makes_an_openhands_run_unreadable() {
+    let root = TempDir::new().unwrap();
+    let event = |command: &str| {
+        let arguments = json!({"command": command}).to_string();
+        let call = json!({"arguments": arguments});
+        json!({"kind": "ActionEvent", "tool_name": "terminal", "action": {"kind": "x"}, "tool_call": call})
+            .to_string()
+    };
+    let write = |name: &str, content: &str| {
+        write(
+            root.path(),
+            &format!("oh/a/t/events/event-{name}.json"),
+            content,
+        );
+    };
+    for number in 0..12 {
+        write(&format!("{number}-x"), &event("ls"));
+    }
+    write("12-x", &event("rg x"));
+    let read = || {
+        read_folder(
+            root.path(),
+            &"{harness}/{agent}/{task}/events".parse().unwrap(),
+            &ToolMap::default(),
+        )
+    };
+    let run = read().unwrap().runs.remove(0);
+    let actions = run.trace.unwrap().shared;
+    let last = actions.last().unwrap();
+    assert_eq!((actions.len(), last.1.as_str()), (13, "search"));
+    let reason = || match read() {
+        Err(ImportError::NoneReadable { reason, .. }) => reason,
+        other => panic!("{other:?}"),
+    };
+    write("5-y", &event("pytest"));
+    assert_eq!(reason(), "oh/a: two of its files hold the event 5");
+    fs::remove_file(root.path().join("oh/a/t/events/event-5-x.json")).unwrap();
+    fs::remove_file(root.path().join("oh/a/t/events/event-5-y.json")).unwrap();
+    assert_eq!(reason(), "oh/a: its event 5 is missing");
+    write("5-x", "{");
+    assert_eq!(reason(), "oh/a: its event 5 is not valid JSON");
 }
 
 #[test]
@@ -710,6 +730,69 @@ fn harbor_trials_keep_their_reward_and_cost_and_can_have_the_newer_log() {
     assert_eq!((outcome.score, outcome.cost_usd), (None, Some(0.6)));
     let plain = plan_default(&folder());
     assert!(plain.trials.iter().all(|trial| trial.outcome.is_none()));
+}
+
+/// One part of a log of Terminus 2. It repeats what the parts before it hold.
+fn part(copied: &[&str], own: &[&str], next: Option<&str>) -> String {
+    let step = |command: &str, is_copied: bool| {
+        let call = json!({"function_name": "Bash", "arguments": {"command": command}});
+        json!({"source": "agent", "tool_calls": [call], "is_copied_context": is_copied})
+    };
+    let copied = copied.iter().map(|command| step(command, true));
+    let steps: Vec<_> = copied.chain(own.iter().map(|c| step(c, false))).collect();
+    json!({
+        "schema_version": "ATIF-v1.7", "agent": {"name": "claude-code"}, "steps": steps,
+        "final_metrics": {"total_cost_usd": steps.len()},
+        "continued_trajectory_ref": next,
+    })
+    .to_string()
+}
+
+#[test]
+fn a_harbor_log_can_go_on_in_other_files() {
+    let root = TempDir::new().unwrap();
+    harbor_trial(root.path(), "1", "a", json!({}));
+    harbor_trial(root.path(), "2", "b", json!({}));
+    let old = include_str!("fixtures/atif_v1.json");
+    write(root.path(), "job/2/agent/trajectory.json", old);
+    let write = |name: &str, content: &str| {
+        write(root.path(), &format!("job/1/agent/{name}"), content);
+    };
+    let (second, third) = ("trajectory.cont-1.json", "trajectory.cont-2.json");
+    write("trajectory.json", &part(&[], &["ls"], Some(second)));
+    write(second, &part(&["ls"], &["rg x"], Some(third)));
+    write(third, &part(&["ls", "rg x"], &["pytest"], None));
+    let first = || plan(&root, "harbor").unwrap().trials.remove(0);
+    let trial = first();
+    let actions: Vec<_> = trial
+        .actions
+        .iter()
+        .map(|(n, a)| (*n, a.as_str()))
+        .collect();
+    assert_eq!(actions, [(1, "read"), (2, "search"), (3, "test")]);
+    // The last part has the cost of all.
+    assert_eq!(trial.outcome.unwrap().cost_usd, Some(3.0));
+
+    let reason = || {
+        assert_eq!(first().failed, Some(Failure::UnreadableTrace));
+        plan(&root, "harbor").unwrap().report.unreadable[0]
+            .reason
+            .clone()
+    };
+    let goes_on = |next: &str, problem: &str| format!("its log goes on in {next}, which {problem}");
+    write(third, "{");
+    assert_eq!(reason(), goes_on(third, "is not valid JSON"));
+    write(third, r#"{"steps": 3}"#);
+    let no_steps = "cannot be joined to it, because one of them has no steps";
+    assert_eq!(reason(), goes_on(third, no_steps));
+    write(third, &part(&[], &[], Some(second)));
+    assert_eq!(reason(), goes_on(second, "was already part of it"));
+    fs::remove_file(root.path().join("job/1/agent").join(third)).unwrap();
+    assert_eq!(reason(), goes_on(third, "is missing"));
+    // A name cannot lead to the files of another trial.
+    let elsewhere = "../../2/agent/trajectory.json";
+    write(second, &part(&[], &["ls"], Some(elsewhere)));
+    assert_eq!(reason(), goes_on(elsewhere, "is missing"));
 }
 
 #[test]

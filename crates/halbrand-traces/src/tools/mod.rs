@@ -46,8 +46,8 @@ pub enum Rule {
 pub(crate) enum Meaning {
     Does(Action),
     Shell(Script),
-    /// The call lacks the text that the tool should run.
-    NoText,
+    /// The call lacks the argument that says what the tool should do.
+    Missing,
     Ignore,
     Finish,
     Unknown,
@@ -173,9 +173,8 @@ impl<'a> Tools<'a> {
             return (tool.to_owned(), rule.read(arguments));
         };
         let value = arguments.get(argument).and_then(Value::as_str);
-        // Without a proper value the harness refuses the call.
         let Some(value) = value.filter(|value| is_name(value)) else {
-            return (tool.to_owned(), Meaning::Does(Action::Other));
+            return (tool.to_owned(), Meaning::Missing);
         };
         let name = format!("{tool}:{value}");
         match (self.rule(&name), values.get(value)) {
@@ -213,12 +212,12 @@ impl Rule {
                         let words: Vec<String> = words.map(str::to_owned).collect();
                         Meaning::Shell(read_words(&words))
                     }
-                    _ => Meaning::NoText,
+                    _ => Meaning::Missing,
                 }
             }
             Self::Python { argument } => match arguments.get(argument) {
                 Some(Value::String(code)) => Meaning::Does(python_action(code)),
-                _ => Meaning::NoText,
+                _ => Meaning::Missing,
             },
             Self::By { .. } => Meaning::Unknown,
         }

@@ -105,9 +105,10 @@ fn of_reason(reason: Option<&str>) -> String {
     reason.map_or_else(String::new, |reason| format!(": {reason}"))
 }
 
-/// The name at the start of a message of a harness, such as `RetryError` in `RetryError: ...`.
+/// The name at the start of a message of a harness, such as `RetryError` in `RetryError: ...`. A
+/// message can also be a sentence, which has none.
 pub(crate) fn status_name(message: &str) -> Option<String> {
-    let name = message.split([':', ' ', '(', '\n']).next()?;
+    let name = message.split([':', '(', '\n']).next()?.trim();
     is_name(name).then(|| name.to_owned())
 }
 
@@ -136,14 +137,24 @@ pub fn read_traces(
     harness: Option<&str>,
 ) -> Result<Vec<Trace>, TraceError> {
     let context = Context { tools, harness };
-    if let Some(data) = parse_json(text) {
-        return match data {
-            Value::Array(entries) => formats::from_list(&entries, context),
-            Value::Object(_) => formats::from_object(data, context),
-            _ => Ok(Vec::new()),
-        };
+    match parse_json(text) {
+        Some(data) => read_value(data, tools, harness),
+        None => formats::from_lines(parse_lines(text), context),
     }
-    formats::from_lines(parse_lines(text), context)
+}
+
+/// Reads a file whose text is one JSON value.
+pub(crate) fn read_value(
+    data: Value,
+    tools: &ToolMap,
+    harness: Option<&str>,
+) -> Result<Vec<Trace>, TraceError> {
+    let context = Context { tools, harness };
+    match data {
+        Value::Array(entries) => formats::from_list(&entries, context),
+        Value::Object(_) => formats::from_object(data, context),
+        _ => Ok(Vec::new()),
+    }
 }
 
 /// Reads the events of one conversation of `OpenHands`.

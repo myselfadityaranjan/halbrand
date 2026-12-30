@@ -1,6 +1,6 @@
 //! The session files of Claude Code, one entry on each line.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
@@ -61,7 +61,7 @@ fn read_actions(entries: &[&Value], mut recorder: Recorder) -> Result<Actions, T
     }
     // One reply is spread over several lines, and a resumed session repeats earlier lines.
     let mut seen_calls = BTreeSet::new();
-    let mut replies: Vec<(Option<&str>, bool)> = Vec::new();
+    let mut replies: BTreeMap<&str, bool> = BTreeMap::new();
     for entry in entries {
         let message = field(entry, "message")?;
         let id = message.get("id").and_then(Value::as_str);
@@ -77,16 +77,13 @@ fn read_actions(entries: &[&Value], mut recorder: Recorder) -> Result<Actions, T
                 recorder.call(text(part, "name")?, field(part, "input")?, at);
             }
         }
-        match replies
-            .iter_mut()
-            .find(|(seen, _)| id.is_some() && *seen == id)
-        {
-            Some((_, calls)) => *calls |= called,
-            None => replies.push((id, called)),
+        match id {
+            Some(id) => *replies.entry(id).or_default() |= called,
+            None if called => {}
+            None => recorder.request(),
         }
     }
-    for _ in replies.iter().filter(|(_, called)| !called) {
-        recorder.request();
-    }
+    let idle = replies.values().filter(|called| !**called);
+    idle.for_each(|_| recorder.request());
     Ok(recorder.finish(None))
 }

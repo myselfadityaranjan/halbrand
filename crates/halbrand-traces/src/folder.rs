@@ -266,30 +266,30 @@ pub(crate) fn text_of(file: &File) -> Result<String, String> {
     decode(bytes).ok_or_else(|| "it is not text in UTF-8 or UTF-16".to_owned())
 }
 
-/// The runs in a file. There are none if the file is something else.
-pub(crate) fn traces_in(
-    file: &File,
-    tools: &ToolMap,
-    harness: Option<&str>,
-) -> Result<Vec<Trace>, String> {
-    read_traces(&text_of(file)?, tools, harness).map_err(|problem| problem.to_string())
-}
-
 /// One or more files that together hold one trace or several.
 enum Source {
     File(File),
-    /// A folder of `OpenHands` with a file for each event, in their order.
-    Events(BTreeMap<u64, File>),
+    /// A folder of `OpenHands` with a file for each event, and the numbers of the events.
+    Events(Vec<(usize, File)>),
 }
 
 impl Source {
     fn read(&self, tools: &ToolMap, harness: Option<&str>) -> Result<Vec<Trace>, String> {
         match self {
-            Self::File(file) => traces_in(file, tools, harness),
+            Self::File(file) => {
+                let traces = read_traces(&text_of(file)?, tools, harness);
+                traces.map_err(|problem| problem.to_string())
+            }
             Self::Events(files) => {
-                let events = files.values().map(|file| {
+                let events = files.iter().enumerate().map(|(expected, (number, file))| {
+                    if *number > expected {
+                        return Err(format!("its event {expected} is missing"));
+                    }
+                    if *number < expected {
+                        return Err(format!("two of its files hold the event {number}"));
+                    }
                     let event = parse_json(&text_of(file)?);
-                    event.ok_or_else(|| "one of its events is not valid JSON".to_owned())
+                    event.ok_or_else(|| format!("its event {number} is not valid JSON"))
                 });
                 let events: Vec<_> = events.collect::<Result<_, _>>()?;
                 Ok(vec![read_events(&events, tools, harness)])
@@ -323,23 +323,25 @@ fn first_line(path: &Path) -> Option<serde_json::Value> {
 /// Puts the files that hold one event each together, under the name of their folder.
 fn sources(files: Files) -> BTreeMap<String, Source> {
     let mut sources = BTreeMap::new();
-    let mut events: BTreeMap<String, BTreeMap<u64, File>> = BTreeMap::new();
+    let mut events: BTreeMap<String, Vec<(usize, File)>> = BTreeMap::new();
     for (name, file) in files {
         match event_number(&name) {
             Some((folder, number)) => {
                 let of_folder = events.entry(folder.to_owned()).or_default();
-                of_folder.insert(number, file);
+                of_folder.push((number, file));
             }
             None => _ = sources.insert(name, Source::File(file)),
         }
     }
-    let events = events.into_iter();
-    sources.extend(events.map(|(folder, files)| (folder, Source::Events(files))));
+    for (folder, mut files) in events {
+        files.sort_by_key(|(number, _)| *number);
+        sources.insert(folder, Source::Events(files));
+    }
     sources
 }
 
 /// The folder and the number in a path such as `run/events/event-00012-<id>.json`.
-fn event_number(path: &str) -> Option<(&str, u64)> {
+fn event_number(path: &str) -> Option<(&str, usize)> {
     let (folder, name) = path.rsplit_once('/')?;
     if folder != "events" && !folder.ends_with("/events") {
         return None;

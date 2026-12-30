@@ -13,6 +13,7 @@ Each file follows the source code or the documentation of the harness that write
 | `swe_agent.traj` | SWE-agent 1.1 with function calling |
 | `swe_agent_typed.traj` | SWE-agent with typed commands |
 | `atif_v1.json`, `atif_v2.atif.jsonl` | Harbor 0.32 (ATIF 1.7 and RFC 0004), the same run of Claude Code in both |
+| `swe_agent_harbor.json` | Harbor 0.32 with SWE-agent (ATIF 1.5), the same run as `swe_agent_typed.traj` |
 | `terminus_2.json` | Harbor 0.32 with Terminus 2 |
 | `claude_code.jsonl` | a session of Claude Code 2 |
 | `codex.jsonl` | a rollout of Codex |

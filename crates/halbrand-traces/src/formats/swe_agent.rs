@@ -6,7 +6,7 @@ use crate::fields::{field, list, number_at, optional, optional_list, text, text_
 use crate::json::parse_json;
 use crate::recorder::Recorder;
 use crate::shell::read_script;
-use crate::tools::is_name;
+use crate::tools::{is_name, Rule};
 use crate::trace::{status_name, Context, Origin, Outcome, Trace, TraceError};
 
 const HARNESS: &str = "swe-agent";
@@ -54,7 +54,7 @@ fn read_actions<'a>(data: &Value, mut recorder: Recorder<'a>) -> Result<Recorder
     let calls = recorded_calls(data)?;
     if calls.is_empty() {
         for step in steps {
-            typed_action(text(step, "action")?.trim(), &mut recorder);
+            typed_action(text(step, "action")?, &mut recorder);
         }
     } else {
         for (tool, arguments) in calls {
@@ -81,20 +81,41 @@ fn recorded_calls(data: &Value) -> Result<Vec<(&str, &Value)>, TraceError> {
     Ok(calls)
 }
 
+/// The command line in a call from a log of Harbor, which gives every step of SWE-agent this tool.
+pub(super) fn typed_in_harbor<'a>(tool: &str, arguments: &'a Value) -> Option<&'a str> {
+    let typed = arguments.get("raw_action")?.as_str()?;
+    (tool == "swe_agent_action").then_some(typed)
+}
+
 /// Records a step that was typed as a command line. It starts with a tool of the harness, or it is
 /// a shell command.
-fn typed_action(action: &str, recorder: &mut Recorder) {
-    let mut words = action.split_whitespace();
-    let Some(first) = words.next() else {
-        recorder.request();
-        return;
-    };
-    if first != "bash" && recorder.knows(first) {
-        recorder.call(first, &json!({"command": words.next()}), None);
-    } else if is_name(first) && read_script(action).unknown.contains(first) {
+pub(super) fn typed_action(action: &str, recorder: &mut Recorder) {
+    let action = action.trim();
+    let end = action.find(char::is_whitespace).unwrap_or(action.len());
+    let (first, rest) = action.split_at(end);
+    match recorder.rule(first) {
+        _ if first.is_empty() => recorder.request(),
+        Some(rule) if first != "bash" => {
+            recorder.call(first, &typed_arguments(rule, rest.trim_start()), None);
+        }
         // It may be a tool that was added to the harness, and only the user knows what it does.
-        recorder.call(first, &Value::Null, None);
-    } else {
-        recorder.call("bash", &json!({"command": action}), None);
+        None if is_name(first) && read_script(action).unknown.contains(first) => {
+            recorder.call(first, &Value::Null, None);
+        }
+        _ => recorder.call("bash", &json!({"command": action}), None),
+    }
+}
+
+/// What stands behind the name of a tool, under the names that its rule asks for.
+fn typed_arguments(rule: &Rule, rest: &str) -> Value {
+    match rule {
+        // The shell reads the line first, and then the tool runs its words, as `eval` does.
+        Rule::Shell { arguments, .. } => arguments
+            .iter()
+            .map(|name| (name.clone(), format!("eval {rest}")))
+            .collect(),
+        Rule::Python { argument } => json!({argument: rest}),
+        Rule::By { argument, .. } => json!({argument: rest.split_whitespace().next()}),
+        Rule::Does(_) | Rule::Ignore | Rule::Finish => Value::Null,
     }
 }
