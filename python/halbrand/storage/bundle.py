@@ -136,6 +136,16 @@ def _check_supported(cfg: dict[str, Any]) -> dict[str, Any]:
     return cfg
 
 
+def _check_clocks(domains: set[str], cfg: dict[str, Any]) -> None:
+    """Keeps step numbers from being read as milliseconds, and the reverse."""
+    in_steps = bool(cfg["cutoffs_steps"])
+    if any((domain == "step_order") != in_steps for domain in domains):
+        raise ValueError(
+            "events with clock_domain = 'step_order' go with cutoffs_steps in study.toml, and "
+            "events with real times go with cutoffs_ms"
+        )
+
+
 def _reject_unknown_fields(what: str, records: list[dict[str, Any]], known: set[str]) -> None:
     for r in records:
         if unknown := sorted(set(r) - known):
@@ -280,6 +290,10 @@ class RunBundle:
         """Accepts the current study.toml for later steps, unless the work inside fails."""
         text = self.study_toml_path.read_text(encoding="utf-8")
         cfg = _check_supported(parse_study_toml(text))
+        stored = self._read("observations.parquet")
+        if stored is not None:
+            clocks = pq.read_table(pa.BufferReader(stored), columns=["clock_domain"])
+            _check_clocks(set(clocks["clock_domain"].unique().to_pylist()), cfg)
         manifest = self.read_manifest()
         accepted = {
             "study_sha256": sha256_hex(text.encode("utf-8")),
@@ -505,13 +519,9 @@ class RunBundle:
                 "device_monotonic times cannot be compared with a server cutoff; convert "
                 "available_ms to server time first, then use clock_domain = 'mapped_cross_clock'"
             )
-        in_steps = bool(self.read_study_config()["cutoffs_steps"])
-        default_clock = "step_order" if in_steps else "service_availability"
-        if any((r.get("clock_domain", default_clock) == "step_order") != in_steps for r in records):
-            raise ValueError(
-                "events with clock_domain = 'step_order' go with cutoffs_steps in study.toml, and "
-                "events with real times go with cutoffs_ms"
-            )
+        cfg = self.read_study_config()
+        default_clock = "step_order" if cfg["cutoffs_steps"] else "service_availability"
+        _check_clocks({r.get("clock_domain", default_clock) for r in records}, cfg)
         rows = [
             {
                 "trial_id": r["trial_id"],
