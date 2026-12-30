@@ -254,7 +254,7 @@ impl From<Preset> for demo::Preset {
 #[command(after_help = "\
 Example: halbrand new study.toml --out study.hb")]
 pub struct New {
-    /// The description of the study, as docs/data-contract.md explains it
+    /// The description of the study, as docs/settings.md explains it
     #[arg(value_name = "STUDY.TOML")]
     pub toml: PathBuf,
     /// The new study [default: the name of the file, with .hb]

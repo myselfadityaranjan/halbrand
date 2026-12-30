@@ -465,6 +465,7 @@ dependencies = [
  "halbrand-hollin",
  "halbrand-ithil",
  "halbrand-math",
+ "halbrand-page-blocks",
  "halbrand-traces",
  "halbrand-westfold",
  "proptest",
@@ -580,6 +581,14 @@ version = "0.3.0"
 dependencies = [
  "libm",
  "proptest",
+]
+
+[[package]]
+name = "halbrand-page-blocks"
+version = "0.3.0"
+dependencies = [
+ "halbrand",
+ "serde_json",
 ]
 
 [[package]]
