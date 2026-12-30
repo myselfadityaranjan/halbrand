@@ -31,7 +31,7 @@ impl Table {
     pub fn scale(&self, weights: &[f64]) -> Vec<f64> {
         let mut squares = vec![0.0; self.width];
         let mut total = 0.0;
-        for (i, &weight) in weights.iter().enumerate().filter(|(_, w)| **w > 0.0) {
+        for (i, &weight) in weights.iter().enumerate() {
             total += weight;
             for (sum, v) in squares.iter_mut().zip(self.row(i)) {
                 *sum += weight * v * v;
@@ -263,6 +263,50 @@ mod tests {
                 }).sum();
                 prop_assert!((pull - near[j]).abs() < 1e-4);
             }
+        }
+    }
+
+    #[test]
+    fn a_scale_is_the_typical_size_of_a_column() {
+        let rows = [
+            [3.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [-4.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+            [100.0; 6],
+        ];
+        // The last row has no weight. (9 + 3 x 16) / 4 = 14.25, and 3 / 4 = 0.75.
+        let scale = table(&rows).scale(&[1.0, 3.0, 0.0]);
+        let expected = [14.25_f64.sqrt(), 0.75_f64.sqrt(), 0.0, 0.0, 0.0, 0.0];
+        assert_eq!(scale, expected);
+    }
+
+    #[test]
+    fn the_curvature_is_how_the_gradient_changes() {
+        let data = Data {
+            width: 3,
+            rows: vec![1.0, 2.0, -1.0, 0.5, 0.0, 3.0, -2.0, 1.0, 1.0],
+            weights: vec![1.0, 2.0, 0.5],
+        };
+        let w = [0.3, -0.2, 0.1];
+        let curvature = data.curvature(&data.at(&w));
+        for b in 0..3 {
+            let gradient = |step: f64| {
+                let mut moved = w;
+                moved[b] += step;
+                data.gradient(&moved, &data.at(&moved))
+            };
+            let (up, down) = (gradient(1e-5), gradient(-1e-5));
+            for a in b..3 {
+                let slope = (up[a] - down[a]) / 2e-5;
+                assert!((curvature[a * 3 + b] - slope).abs() < 1e-8, "{a} {b}");
+            }
+        }
+        // Solving with it undoes multiplying by it.
+        let full = |a: usize, b: usize| curvature[a.max(b) * 3 + a.min(b)];
+        let x = [1.0, -2.0, 3.0];
+        let product = (0..3).map(|a| (0..3).map(|b| full(a, b) * x[b]).sum());
+        let solved = Cholesky::of(curvature.clone(), 3).solve(product.collect());
+        for (solved, x) in solved.iter().zip(x) {
+            assert!((solved - x).abs() < 1e-12, "{solved} {x}");
         }
     }
 

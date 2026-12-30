@@ -1,0 +1,15 @@
+# Settings for `cargo mutants`, which breaks the code on purpose to see if a test notices.
+# Every fault that is left out here changes nothing that anyone could see. The reason is given.
+exclude_re = [
+    # The value is the same on both sides of these limits, or the difference is rounding.
+    'replace > with >= in Data::at',
+    'replace < with <= in fit',
+    # Rows without a weight add nothing. Leaving them out only saves time.
+    'replace > with >= in fit',
+    # When to compute the curvature again, and when to give up halving a step, only changes the
+    # time that the same optimum takes.
+    'replace match guard largest < before / 5.0 with false in fit',
+    'replace < with == in fit',
+    # The two numbers share no bits.
+    'replace \| with \^ in resampled',
+]

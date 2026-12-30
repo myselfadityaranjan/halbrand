@@ -360,8 +360,11 @@ impl fmt::Display for Report {
                 }
             }
         }
-        writeln!(f)?;
-        self.notes(f)
+        let notes = self.notes();
+        if !notes.is_empty() {
+            writeln!(f)?;
+        }
+        notes.iter().try_for_each(|note| paragraph(f, note))
     }
 }
 
@@ -399,38 +402,35 @@ impl Report {
         more(f, rows.len())
     }
 
-    fn notes(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    /// What else a reader should know, one paragraph each.
+    fn notes(&self) -> Vec<String> {
+        let mut notes = Vec::new();
         if self.comparisons.iter().any(|c| !c.steps.is_empty()) {
-            paragraph(
-                f,
+            notes.push(
                 "Within and across: given one run of each agent on the same task, how often a \
                  classifier says correctly which is whose. It learned from other tasks, in the same \
-                 harness (within) or in the other one (across). 50% is a coin toss, and less means that \
-                 the difference points the other way. Only the type, order and number of actions count.",
-            )?;
+                 harness (within) or in the other one (across). 50% is a coin toss, and less means \
+                 that the difference points the other way. Only the type, order and number of \
+                 actions count."
+                    .to_owned(),
+            );
         }
-        let last = |e: &HarnessEffect| e.told_apart.last().map(|r| r.value);
-        let effects: Vec<f64> = self.harness_effects.iter().filter_map(last).collect();
-        if let (Some(low), Some(high)) = (
-            effects.iter().copied().reduce(f64::min),
-            effects.iter().copied().reduce(f64::max),
-        ) {
-            let range = match (whole(low), whole(high)) {
-                (low, high) if low == high => format!("{low}%"),
-                (low, high) => format!("{low}% to {high}%"),
+        let last = |e: &HarnessEffect| e.told_apart.last().map(|r| whole(r.value));
+        let effects = self.harness_effects.iter().filter_map(last);
+        if let (Some(low), Some(high)) = (effects.clone().min(), effects.max()) {
+            let range = match low == high {
+                true => format!("{low}%"),
+                false => format!("{low}% to {high}%"),
             };
-            paragraph(
-                f,
-                &format!(
-                    "How much the harness itself changes: two runs of the same agent on the same \
-                     task, one in each harness, are told apart {range} of the time."
-                ),
-            )?;
+            notes.push(format!(
+                "How much the harness itself changes: two runs of the same agent on the same task, \
+                 one in each harness, are told apart {range} of the time."
+            ));
         }
         for (harness, agents) in &self.versions {
             let known: Vec<&Option<String>> = agents.values().flatten().collect();
             if known.iter().all(|v| v.is_none()) {
-                paragraph(f, &format!("The version of {harness} is not recorded."))?;
+                notes.push(format!("The version of {harness} is not recorded."));
             } else if known.iter().any(|v| *v != known[0]) {
                 let of = |(agent, versions): (&String, &Vec<Option<String>>)| {
                     let names = versions
@@ -439,31 +439,29 @@ impl Report {
                     format!("{agent} {}", names.collect::<Vec<_>>().join(" and "))
                 };
                 let list: Vec<String> = agents.iter().map(of).collect();
-                paragraph(
-                    f,
-                    &format!(
-                        "Not all agents ran in the same version of {harness}, which can also set \
-                         them apart: {}.",
-                        list.join(", ")
-                    ),
-                )?;
+                notes.push(format!(
+                    "Not all agents ran in the same version of {harness}, which can also set them \
+                     apart: {}.",
+                    list.join(", ")
+                ));
             }
         }
-        if self.tasks_held_back > 0 {
-            let n = self.tasks_held_back;
-            paragraph(
-                f,
-                &format!("{n} more tasks are kept for later tests and were not looked at."),
-            )?;
+        match self.tasks_held_back {
+            0 => {}
+            1 => notes.push("1 more task is kept for later tests and was not looked at.".into()),
+            n => notes.push(format!(
+                "{n} more tasks are kept for later tests and were not looked at."
+            )),
         }
-        if self.without_actions > 0 {
-            let n = self.without_actions;
-            paragraph(
-                f,
-                &format!("{n} completed runs have no usable record of actions and were left out."),
-            )?;
+        match self.without_actions {
+            0 => {}
+            1 => notes
+                .push("1 completed run has no usable record of actions and was left out.".into()),
+            n => notes.push(format!(
+                "{n} completed runs have no usable record of actions and were left out."
+            )),
         }
-        Ok(())
+        notes
     }
 }
 
@@ -673,6 +671,25 @@ mod tests {
     }
 
     #[test]
+    fn a_number_at_a_limit_never_makes_the_answer_no() {
+        let clear = [(0.9, 0.05), (0.8, 0.05)];
+        let verdict = |step| judged(vec![step], |_| ()).verdict;
+        // The drop could be 10 points.
+        assert_eq!(verdict(at(clear, (0.05, 0.05), false)), Verdict::Unclear);
+        // One harness could be at chance.
+        let at_chance = [(0.6, 0.1), (0.9, 0.1)];
+        let step = at(at_chance, (0.0, 0.05), false);
+        assert_eq!(step.within[0].low, 0.5);
+        assert_eq!(verdict(step), Verdict::Unclear);
+        // The mean could be 60%, or one harness is.
+        let mean = at([(0.5, 0.1), (0.5, 0.1)], (0.0, 0.2), false);
+        assert_eq!(mean.within_mean.high, 0.6);
+        assert_eq!(verdict(mean), Verdict::Unclear);
+        let one = [(0.6, 0.01), (0.5, 0.01)];
+        assert_eq!(verdict(at(one, (0.0, 0.2), false)), Verdict::Unclear);
+    }
+
+    #[test]
     fn one_cutoff_is_enough_for_yes_and_every_cutoff_counts_for_no() {
         let clear = [(0.9, 0.05), (0.8, 0.05)];
         let chance = [(0.51, 0.05), (0.49, 0.05)];
@@ -726,6 +743,192 @@ mod tests {
         assert_eq!(judged(steps(0.05), |_| ()).tasks_needed(), None);
         let close = vec![at(clear, (0.09, 0.05), false)];
         assert_eq!(judged(close, |_| ()).tasks_needed(), None);
+        // 100 x (2.8 x 0.035 / 0.1)^2 = 96, which rounds up to the 100 tasks that are there.
+        let enough = judged(vec![at(clear, (0.04, 0.07), false)], |_| ());
+        assert_eq!((enough.verdict, enough.tasks), (Verdict::Unclear, 100));
+        assert_eq!(enough.tasks_needed(), None);
+    }
+
+    fn report(comparisons: Vec<Comparison>) -> Report {
+        Report {
+            comparisons,
+            scores: vec![],
+            harness_effects: vec![],
+            versions: BTreeMap::new(),
+            tests: 1,
+            without_actions: 0,
+            unit: "steps".into(),
+            tasks_held_back: 0,
+        }
+    }
+
+    fn effect(agent: &str, told_apart: f64) -> HarnessEffect {
+        HarnessEffect {
+            agent: agent.into(),
+            harnesses: ["X", "Y"].map(String::from),
+            tasks: 100,
+            cutoffs: vec![5, 10],
+            // The report quotes the last cutoff.
+            told_apart: vec![Estimate::new(0.5, 0.1), Estimate::new(told_apart, 0.1)],
+        }
+    }
+
+    fn score(verdict: ScoreVerdict) -> ScoreComparison {
+        let at = |value| Estimate::new(value, 0.01);
+        ScoreComparison {
+            agents: ["A", "B"].map(String::from),
+            harnesses: ["X", "Y"].map(String::from),
+            tasks: 100,
+            means: [[at(0.75), at(0.5)], [at(0.5), at(0.625)]],
+            gaps: [at(0.25), at(-0.125)],
+            change: Estimate {
+                low: 0.25,
+                high: 0.5,
+                ..at(0.375)
+            },
+            p: 0.001,
+            verdict,
+        }
+    }
+
+    #[test]
+    fn a_full_report_reads_like_this() {
+        let clear = [(0.9, 0.05), (0.8, 0.05)];
+        let turned = judged(vec![at(clear, (0.6, 0.05), true)], |_| ());
+        let versions = |all: &[(&str, &[Option<&str>])]| {
+            let of = |v: &[Option<&str>]| v.iter().map(|v| v.map(String::from)).collect();
+            let agents = all.iter().map(|(agent, v)| (agent.to_string(), of(v)));
+            agents.collect::<BTreeMap<String, Vec<Option<String>>>>()
+        };
+        let full = Report {
+            scores: vec![score(ScoreVerdict::ChangesWithHarness)],
+            harness_effects: vec![effect("A", 0.92), effect("B", 0.71)],
+            versions: BTreeMap::from([
+                (
+                    "X".into(),
+                    versions(&[("A", &[Some("1.0")]), ("B", &[Some("1.0"), None])]),
+                ),
+                ("Y".into(), versions(&[("A", &[None]), ("B", &[None])])),
+                (
+                    "Z".into(),
+                    versions(&[("A", &[Some("1")]), ("B", &[Some("1")])]),
+                ),
+            ]),
+            without_actions: 1,
+            tasks_held_back: 1,
+            ..report(vec![turned])
+        };
+        let expected = "\
+Could the harness explain the differences between these agents?
+
+YES. What sets these agents apart in one harness does not fully carry over to the other.
+  Agents  Harness  Tasks          5 steps
+  A vs B  X, Y       100  within      85%
+                          across      25%
+  -> Compare them within one harness at a time, and say which.
+
+And the differences between their scores?
+
+YES. The gap between the scores of these agents changes with the harness.
+  Agents  Harness  Tasks          Scores     Gap      Change (95%)
+  A vs B  X          100  0.750 vs 0.500  +0.250            +0.375
+          Y               0.500 vs 0.625  -0.125  [+0.250, +0.500]
+
+Within and across: given one run of each agent on the same task, how often a classifier says
+correctly which is whose. It learned from other tasks, in the same harness (within) or in the
+other one (across). 50% is a coin toss, and less means that the difference points the other way.
+Only the type, order and number of actions count.
+How much the harness itself changes: two runs of the same agent on the same task, one in each
+harness, are told apart 71% to 92% of the time.
+Not all agents ran in the same version of X, which can also set them apart: A 1.0, B 1.0 and not
+recorded.
+The version of Y is not recorded.
+1 more task is kept for later tests and was not looked at.
+1 completed run has no usable record of actions and was left out.
+";
+        assert_eq!(full.to_string(), expected);
+        let several = Report {
+            tasks_held_back: 20,
+            without_actions: 3,
+            ..full
+        };
+        let text = several.to_string();
+        assert!(text.contains("\n20 more tasks are kept for later tests and were not looked at.\n"));
+        assert!(text
+            .ends_with("\n3 completed runs have no usable record of actions and were left out.\n"));
+    }
+
+    #[test]
+    fn a_report_leaves_out_what_there_is_nothing_to_say_about() {
+        let one_harness = judged(vec![], |c| {
+            c.harnesses.truncate(1);
+            c.versions_apart.truncate(1);
+        });
+        let expected = "\
+Could the harness explain the differences between these agents?
+
+CAN'T TELL. These agents have completed runs in only one shared harness, so nothing shows
+whether a difference holds elsewhere.
+  Agents  Harness
+  A vs B  X
+  -> Say which harness the comparison is about, or run both agents in a second one.
+";
+        assert_eq!(report(vec![one_harness]).to_string(), expected);
+    }
+
+    #[test]
+    fn one_number_stands_for_effects_that_round_to_the_same() {
+        let text = |effects| {
+            let report = Report {
+                harness_effects: effects,
+                ..report(vec![])
+            };
+            report.to_string()
+        };
+        let same = text(vec![effect("A", 0.704), effect("B", 0.696)]);
+        assert!(same.contains("told apart 70% of the"), "{same}");
+        let other = text(vec![effect("A", 0.704), effect("B", 0.706)]);
+        assert!(other.contains("told apart 70% to 71% of the"), "{other}");
+    }
+
+    #[test]
+    fn long_lists_end_with_how_many_more_there_are() {
+        let rows = |n: usize| {
+            let absent = judged(vec![], |c| c.ran_in[1].clear());
+            let report = Report {
+                scores: vec![score(ScoreVerdict::Holds); n],
+                ..report(vec![absent; n])
+            };
+            let text = report.to_string();
+            let more = text.lines().filter(|l| l.contains("listed with --json"));
+            more.map(String::from).collect::<Vec<_>>()
+        };
+        assert!(rows(MOST_ROWS).is_empty());
+        assert_eq!(rows(10), ["  ... and 2 more, listed with --json"; 2]);
+    }
+
+    #[test]
+    fn every_finding_about_scores_is_said() {
+        for (verdict, said) in [
+            (
+                ScoreVerdict::ChangesWithHarness,
+                "YES. The gap between the scores",
+            ),
+            (
+                ScoreVerdict::Unclear,
+                "CAN'T TELL. The gap between their scores may",
+            ),
+            (
+                ScoreVerdict::Holds,
+                "NO. The gap between their scores is about",
+            ),
+        ] {
+            let report = Report {
+                scores: vec![score(verdict)],
+                ..report(vec![])
+            };
+            assert!(report.to_string().contains(said), "{report}");
+        }
     }
 
     #[test]

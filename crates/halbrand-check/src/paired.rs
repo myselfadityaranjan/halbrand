@@ -6,6 +6,8 @@ use crate::logistic::{fit, margin, Table};
 use crate::rng::Rng;
 
 const FOLDS: usize = 5;
+/// Resamples draw their random numbers from this stream on, and divisions from 0 on.
+const RESAMPLES: u64 = 0x1_0000_0000;
 
 /// Pairs of runs of the same tasks. Each row holds the first run's features minus the second's.
 pub struct Side {
@@ -69,7 +71,7 @@ pub fn resampled<const N: usize>(
     (0..times)
         .into_par_iter()
         .map(|i| {
-            let mut rng = Rng::new(seed, (1 << 32) | i as u64);
+            let mut rng = Rng::new(seed, RESAMPLES | i as u64);
             let mut counts = vec![0.0; groups];
             for _ in 0..groups {
                 counts[rng.below(groups)] += 1.0;

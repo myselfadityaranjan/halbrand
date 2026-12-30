@@ -76,7 +76,7 @@ pub fn real(p: &[f64]) -> Vec<bool> {
 fn mean_and_variance(values: &[f64]) -> (f64, f64) {
     let n = values.len() as f64;
     let mean = values.iter().sum::<f64>() / n;
-    let squares: f64 = values.iter().map(|v| (v - mean) * (v - mean)).sum();
+    let squares: f64 = values.iter().map(|v| (v - mean).powi(2)).sum();
     (mean, squares / (n - 1.0))
 }
 
@@ -102,13 +102,36 @@ mod tests {
     }
 
     #[test]
+    fn what_student_leaves_out_shrinks_with_the_fourth_power() {
+        // From scipy.stats.t.ppf(0.975, freedom). The formula has every term up to the third power.
+        let exact = [
+            (20.0, 2.085_963_447_266),
+            (40.0, 2.021_075_390_306),
+            (60.0, 2.000_297_822_014),
+        ];
+        for (freedom, exact) in exact {
+            let left = (student(freedom) - exact) * freedom.powi(4);
+            assert!((-1.7..-1.5).contains(&left), "{freedom}: {left}");
+        }
+    }
+
+    #[test]
+    fn the_error_is_the_spread_between_tasks_and_a_share_of_the_spread_between_divisions() {
+        // The variances are 0.02 and 0.18, so 0.16 is left for the tasks. 0.02 / 2 is added.
+        let e = Estimate::from_resamples(&[0.4, 0.6], &[0.2, 0.8], 1000);
+        assert!((e.value - 0.5).abs() < 1e-12);
+        assert!((e.error - 0.17_f64.sqrt()).abs() < 1e-12, "{}", e.error);
+    }
+
+    #[test]
     fn holm_stops_at_the_first_test_that_fails() {
         // Limits for four tests: 0.00625, 0.00833, 0.0125, 0.025.
         assert_eq!(
             real(&[0.02, 0.001, 0.013, 0.008]),
             [false, true, false, true]
         );
-        assert_eq!(real(&[0.02]), [true]);
+        // A test at its limit counts.
+        assert_eq!(real(&[ALPHA]), [true]);
         assert_eq!(real(&[]), [false; 0]);
     }
 

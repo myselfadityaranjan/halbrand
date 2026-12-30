@@ -31,3 +31,36 @@ impl Rng {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_numbers_are_those_of_splitmix64() {
+        // The first numbers of the reference implementation (Vigna, 2015) for this seed.
+        let mut rng = Rng(1_234_567);
+        let first = [
+            6_457_827_717_110_365_317,
+            3_203_168_211_198_807_973,
+            9_817_491_932_198_370_423,
+            4_593_380_528_125_082_431,
+            16_408_922_859_458_223_821,
+        ];
+        assert_eq!(first.map(|_| rng.next()), first);
+    }
+
+    #[test]
+    fn every_order_is_as_likely_as_any_other() {
+        let mut rng = Rng::new(1, 0);
+        let mut seen = std::collections::BTreeMap::new();
+        for _ in 0..6000 {
+            let mut items = [0, 1, 2];
+            rng.shuffle(&mut items);
+            *seen.entry(items).or_insert(0) += 1;
+        }
+        assert_eq!(seen.len(), 6);
+        // 1000 of each are expected, with a standard deviation of 29.
+        assert!(seen.values().all(|n| (880..1120).contains(n)), "{seen:?}");
+    }
+}

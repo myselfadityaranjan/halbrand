@@ -225,3 +225,19 @@ impl<'a> Shared<'a> {
         sums.into_iter().map(|(sum, n)| sum / n).collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_counts_as_completed_unless_it_says_otherwise() {
+        let read = |more: &str| -> Run {
+            let run = r#"{"agent": "a", "harness": "x", "task": "t", "group": "g", "features": []"#;
+            serde_json::from_str(&format!("{run}{more}}}")).unwrap()
+        };
+        let run = read("");
+        assert!(run.completed && run.score.is_none() && run.harness_version.is_none());
+        assert!(!read(r#", "completed": false"#).completed);
+    }
+}
