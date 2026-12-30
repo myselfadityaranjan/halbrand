@@ -2,7 +2,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use halbrand_anor::printable;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{empty, invalid, EstelResult};
@@ -60,15 +59,11 @@ pub fn profile_threshold_gap(
     let mut distances = of_profiles.chain(nonmates);
     if let Some((id, distance)) = distances.find(|(_, distance)| **distance < 0) {
         return invalid(format!(
-            "a distance cannot be negative (got {distance} for '{}')",
-            printable(id)
+            "a distance cannot be negative (got {distance} for '{id}')"
         ));
     }
     if let Some((id, _)) = genuine.iter().find(|(_, distances)| distances.is_empty()) {
-        return invalid(format!(
-            "profile '{}' has no distance; leave it out",
-            printable(id)
-        ));
+        return invalid(format!("profile '{id}' has no distance; leave it out"));
     }
     for (name, assigned, eligible) in [
         ("assigned_pairs", assigned_pairs, genuine.len()),

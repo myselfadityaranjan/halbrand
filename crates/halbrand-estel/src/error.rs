@@ -1,14 +1,17 @@
+use halbrand_anor::printable;
 use thiserror::Error;
 
 pub type EstelResult<T> = Result<T, EstelError>;
 
+/// Why the audit or a statistic has no answer. Names in the messages can come from someone else, so
+/// their invisible characters are shown as codes.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum EstelError {
-    #[error("{detail}")]
+    #[error("{}", printable(.detail))]
     EmptyInput { detail: String },
 
-    #[error("{detail}")]
+    #[error("{}", printable(.detail))]
     InvalidParameter { detail: String },
 
     #[error(
@@ -21,7 +24,8 @@ pub enum EstelError {
 
     #[error(
         "none of the {trials} development trials of known agents can be used in any view; most \
-         often the reason is '{reason}'{advice}"
+         often the reason is '{}'{advice}",
+        printable(.reason)
     )]
     NoUsableEvidence {
         trials: usize,

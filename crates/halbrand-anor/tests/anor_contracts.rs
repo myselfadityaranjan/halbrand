@@ -253,6 +253,30 @@ fn every_mistake_in_a_study_file_is_named() {
     }
 }
 
+/// A study file can come from someone else, and an error is often shown in a terminal.
+#[test]
+fn errors_do_not_repeat_hidden_characters_of_a_study_file() {
+    for (line, expected) in [
+        (r#"primary = "\u001b[2J@800""#, "primary names a view that"),
+        (r#"primary = "\u001b[2J""#, "primary must be a view and"),
+        (
+            r#"primary = "\u001b[2J@soon""#,
+            "primary must be a view and",
+        ),
+        (
+            "[extract]\nvocabulary = [\"\\u001b[2J\"]",
+            "extract.vocabulary[0] must be",
+        ),
+        (r#"claim = "\u001b[2J""#, "claim must be"),
+        (r#""\u001b[2J" = 1"#, r"unknown field `\u{1b}[2J`"),
+    ] {
+        let error = parse_study_toml(&with(STUDY, line)).expect_err(line);
+        let text = error.to_string();
+        assert!(!text.contains('\u{1b}'), "{text:?}");
+        assert!(text.contains(expected), "{line}: {text}");
+    }
+}
+
 /// A name in a study file may be as long as the same name in a label, and no longer.
 #[test]
 fn names_of_agents_may_be_as_long_as_in_a_label() {

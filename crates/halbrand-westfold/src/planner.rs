@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use halbrand_anor::{is_name, printable, problem_with_names};
+use halbrand_anor::{is_name, problem_with_names};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{WestfoldError, WestfoldResult};
@@ -141,11 +141,11 @@ pub fn analyze_coverage(
             || !conditions.contains(&slot.condition)
     });
     if let Some(slot) = unknown {
-        return invalid(printable(&format!(
+        return invalid(format!(
             "the run of {} by {} in {} under {} is not part of it; list its agent, runner and \
              condition",
             slot.block_id, slot.candidate, slot.runner, slot.condition
-        )));
+        ));
     }
     let tasks = observed.iter().map(|slot| &*slot.block_id).collect();
     let completed = observed.iter().filter(|slot| slot.completed);

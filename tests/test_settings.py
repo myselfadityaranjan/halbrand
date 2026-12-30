@@ -85,6 +85,27 @@ def test_functions_refuse_what_makes_no_sense(call: Any, message: str) -> None:
         call()
 
 
+ODD = "\x1b[2J"
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: hb.assign_grouped_splits([(ODD, "g"), (ODD, "h")]),
+        lambda: hb.verify_disjoint_splits(2 * [{"trial_id": ODD, "group_id": "g", "role": "fit"}]),
+        lambda: hb.compute_frontier({"g": [("a", "k")]}, {"o": "k"}, incomplete_groups=[ODD]),
+        lambda: hb.compute_frontier({ODD: []}, {"o": "k"}),
+        lambda: hb.zero_budget_intersection({"g": [("a", "k")]}, {}, incomplete_groups=[ODD]),
+        lambda: hb.parse_study_toml(study_toml(extra='"\\u001b[2J" = 1')),
+    ],
+)
+def test_errors_show_hidden_characters_of_names_as_codes(call: Any) -> None:
+    with pytest.raises(ValueError) as refused:
+        call()
+    assert ODD not in str(refused.value)
+    assert r"\u{1b}[2J" in str(refused.value)
+
+
 def test_claim_must_match_the_recipe() -> None:
     toml = study_toml().replace('claim = "model_family"', 'claim = "enrolled_continuity"')
     with pytest.raises(ValueError, match="enrolled_continuity"):
