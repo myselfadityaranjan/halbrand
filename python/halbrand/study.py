@@ -39,6 +39,7 @@ from halbrand._design import (
     group_trials,
     retention_warnings,
 )
+from halbrand._slices import score_by_condition, unfamiliar_lines
 from halbrand._splits import outsider_warnings, split_by_task_and_outsider
 from halbrand.hollin import (
     CellPurityBaseline,
@@ -132,6 +133,8 @@ def _decide(
     for a, (state, label, reason), scores in zip(rows, decided, margins.scores, strict=True):
         if a["terminal_status"] != "completed":
             state, label, reason = "insufficient", None, a["terminal_status"]
+        elif a["dropped_events"]:
+            state, label, reason = "degraded", None, f"dropped_{a['dropped_events']}_events"
         out.append(
             {
                 "trial_id": a["trial_id"],
@@ -697,6 +700,9 @@ class Study:
                 "scorecard": compute_agent_scorecard(
                     known_scored, outsider_scored, seed=cfg["seed"]
                 ),
+                "slices": score_by_condition(
+                    known_scored, outsider_scored, context, nodes[f"model/{name}"]["parents"]
+                ),
                 "known_predictions": known_scored,
                 "outsider_predictions": outsider_scored,
             }
@@ -776,6 +782,7 @@ class Study:
                     f"outsiders_named={o['named_wrongly']}/{o['assigned']}, "
                     f"gate={m_data['gate']['status']}"
                 )
+                lines += unfamiliar_lines(m_data.get("slices", {}))
         return "\n".join(lines)
 
     def withdraw(self, record_id: str, reason: str) -> dict[str, Any]:

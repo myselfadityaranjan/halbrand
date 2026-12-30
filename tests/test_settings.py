@@ -293,6 +293,24 @@ def test_bundles_from_before_a_field_was_added_still_open(tmp_path: Path) -> Non
     assert study.plan()["status"] == "crossed"
 
 
+def test_studies_from_before_drops_and_slices_were_recorded_still_work(tmp_path: Path) -> None:
+    study = hb.Study.synthetic(tmp_path / "s.hb", preset="companion")
+    bundle = study.bundle
+    old = pq.read_table(bundle.assignments_path).drop_columns(["dropped_events"])
+    pq.write_table(old, bundle.assignments_path)
+    manifest = bundle.read_manifest()
+    checksum = sha256_hex(bundle.assignments_path.read_bytes())
+    manifest["artifact_checksums"]["assignments.parquet"] = checksum
+    bundle.write_manifest(manifest)
+    study.audit()
+    study.train()
+    evaluation = study.evaluate()
+    for result in evaluation["models"].values():
+        del result["slices"]
+    bundle.write_report("evaluation.json", evaluation)
+    assert "Model `logistic`" in study.report(as_markdown=True)
+
+
 def test_known_trials_must_be_listed_candidates(tmp_path: Path) -> None:
     rows = [*crossed(FIT), trial("b0", "Z", "X", PATHS["A"])]
     study = make_study(tmp_path / "s.hb", rows)

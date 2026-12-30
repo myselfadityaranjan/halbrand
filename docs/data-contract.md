@@ -70,6 +70,14 @@ vocabulary = ["read", "open", "point", "scroll", "wait"]
 max_outsider_naming_rate = 0.10
 ```
 
+### Trials that went wrong
+
+Keep every planned trial in `assignments.parquet`, whatever happened to it. Set `terminal_status` if it did not finish. If the recorder lost events, for example because its queue was full, set `dropped_events` to the number lost. Such trials stay in every total, but they are not trained on and never named.
+
+### Results by condition
+
+`evaluate()` breaks results down by every context field that differs between test trials, under `slices`. Each value says whether the model saw it in training, so a drop on a new platform or runner is not hidden by the average.
+
 ### Design settings
 
 - **`claim`** is stated on every prediction and report. `runner` is not supported yet, and `enrolled_continuity` studies cannot run through `Study`.

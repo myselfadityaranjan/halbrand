@@ -77,6 +77,7 @@ fn assignment_register_preserves_timed_out_trials_and_rejects_duplicates() {
             terminal_status: TerminalStatus::Completed,
             reason: None,
             participant_id: None,
+            dropped_events: 0,
         },
         AssignmentRecord {
             trial_id: "t-002".into(),
@@ -87,6 +88,7 @@ fn assignment_register_preserves_timed_out_trials_and_rejects_duplicates() {
             terminal_status: TerminalStatus::TimedOut,
             reason: Some("runner_timeout".into()),
             participant_id: None,
+            dropped_events: 0,
         },
     ];
     validate_assignments(&valid).expect("timed-out assignments must be preserved");

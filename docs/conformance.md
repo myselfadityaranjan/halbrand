@@ -1,23 +1,25 @@
 # Conformance Matrix & `silvertine` Benchmarks
 
-## 12-Fault Conformance Suite (`tests/test_conformance_12.py`)
+## 12-Fault Conformance Suite
 
-The suite covers 12 faults, each with a positive control. Most tests call one function directly, so a pass does not mean the full `Study` pipeline handles that fault. The last column shows what each test exercises, and [known issues](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md) lists the gaps.
+Blueprint p. 40 lists 12 faults that a release must catch. `tests/test_conformance_study.py` injects each one into a complete study, through `hb.Study` or the command line, next to a positive control that must pass. `tests/test_conformance_12.py` also checks the functions underneath.
 
-| # | Injected Fault | Required Observable Behavior | Tested Through |
-| --- | --- | --- | --- |
-| 01 | Runner shortcut | Refuse unqualified fit on diagonal `A/X, B/Y`; list missing slots; permit explicit `negative_control` | `Study` |
-| 02 | Related splits | Reject clone/retry crossing partitions and name the shared `group_id` | Function |
-| 03 | Future evidence | Exclude events with `occurred_ms <= cutoff < available_ms` | Function |
-| 04 | False chronology | Reject `order_v1` on `summary_only` telemetry while permitting `counts_v1` | Function and `Study` |
-| 05 | Colliding inputs | Reject disjoint runner passes at zero budget; deduplicate shared outsider exposures | Function |
-| 06 | Absent candidate | Count every outsider false name; mark conflicts `impossible`; cap search as `unresolved` | Function |
-| 07 | No names issued | Report `coverage = 0`, `selective_error = None`, fail coverage gate | Function |
-| 08 | Changed device | Keep threshold frozen and report familiar vs. shifted FNMR and sparsity separately | Function |
-| 09 | Dropped attempts | Preserve timed-out zero-event planned trials in assignment register and denominators | Storage and `Study.audit()` |
-| 10 | Model mismatch | Fail compatibility check before inference on shape-preserving column swaps | Function |
-| 11 | Runtime overload | Saturate bounded queue; preserve `dropped_count` and explicit `degraded` state | Function |
-| 12 | Withdrawal | Revoke record in `grey_havens`; taint derived artifacts; block evaluation & log retraining action | `Study`, for the first 32 training trials only |
+| # | Injected fault | What the study must do |
+| --- | --- | --- |
+| 01 | Runner shortcut | Refuse to train when agents share no runner, and list the missing slots. A forced run is labelled a negative control. |
+| 02 | Related splits | Refuse a split that puts copies of one task on both sides, even under different names, and name the task |
+| 03 | Future evidence | Ignore an event that happened before the cutoff but arrived after it |
+| 04 | False chronology | Refuse order-based views for `summary_only` sources, and still allow counts |
+| 05 | Colliding inputs | Reject runners that each pass on different tasks, and count a shared outsider once |
+| 06 | Absent candidate | Count every outsider named, call conflicting agents `impossible`, and report an unfinished search as `unresolved` |
+| 07 | No names issued | Report zero coverage and an undefined error rate, and fail the coverage check |
+| 08 | Changed device | Keep the model and gate frozen, and report the unfamiliar condition separately |
+| 09 | Dropped attempts | Keep planned trials that left no evidence in every total, with the reason |
+| 10 | Model mismatch | Refuse a model whose columns are in another order, even if the shape matches |
+| 11 | Runtime overload | Mark a trial that lost events as `degraded`, with the number lost |
+| 12 | Withdrawal | Block everything made from the withdrawn records, delete them on request, and allow a clean retrain |
+
+Fault 08 is tested as a changed platform for agent studies. The enrolled-person version is tested on functions only, because Protocol B does not run through `Study` yet.
 
 ## Performance Baseline (`crates/halbrand-silvertine`)
 

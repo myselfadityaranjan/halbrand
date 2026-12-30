@@ -124,6 +124,10 @@ pub struct AssignmentRecord {
     /// strictly excluded from default observation views.
     #[serde(default)]
     pub participant_id: Option<String>,
+    /// Events the recorder lost, for example because its queue was full. A trial that lost any
+    /// is degraded: it is kept, but neither trained on nor named.
+    #[serde(default)]
+    pub dropped_events: u64,
 }
 
 /// Content-free behavioral event keyed by `(trial_id, stream_id, seq)`.
