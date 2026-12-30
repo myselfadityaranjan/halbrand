@@ -850,7 +850,7 @@ fn a_failed_attempt_does_not_take_the_place_of_a_good_one() {
         report.notes,
         [
             "1 failed run has a usable run of the same agent and task to count instead, for example \
-             h/a/0/t.json."
+             h/a/0/t.json. The scores of such failed runs are left out."
         ]
     );
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
@@ -860,6 +860,51 @@ fn a_failed_attempt_does_not_take_the_place_of_a_good_one() {
     let (places, report) = place(&["--", "+"]);
     assert_eq!(places, ["11", "1"]);
     assert!(report.notes.is_empty(), "{:?}", report.notes);
+}
+
+/// One run in the format of Halbrand, which failed or was usable.
+fn scored(agent: &str, run: usize, status: &str, score: f64) -> String {
+    let run = json!({
+        "harness": "mini-swe-agent", "agent": agent, "task": "t", "run": run,
+        "status": status, "score": score, "solved": score > 0.0, "cost_usd": 0.5,
+    });
+    format!("{run}\n")
+}
+
+#[test]
+fn the_score_of_a_failed_attempt_does_not_count_beside_a_good_one() {
+    let root = TempDir::new().unwrap();
+    let runs = [
+        scored("a", 1, "failed", 0.0),
+        scored("a", 2, "completed", 1.0),
+        // The failed attempt is the second one here, and another agent has a second run too.
+        scored("b", 1, "completed", 1.0),
+        scored("b", 2, "failed", 0.0),
+        scored("c", 1, "completed", 1.0),
+        scored("c", 2, "completed", 0.0),
+        // Nothing else says how good this agent is.
+        scored("d", 1, "failed", 0.0),
+    ];
+    write(root.path(), "runs.jsonl", runs.concat());
+    let import = plan(&root, "{harness}/{agent}/{task}").unwrap();
+    let outcomes = import.trials.iter().map(|trial| {
+        let outcome = trial.outcome.unwrap();
+        assert_eq!(outcome.cost_usd, Some(0.5));
+        assert_eq!(outcome.solved, outcome.score.map(|score| score > 0.0));
+        (&*trial.agent, trial.failed.is_some(), outcome.score)
+    });
+    assert_eq!(
+        Vec::from_iter(outcomes),
+        [
+            ("a", true, None),
+            ("a", false, Some(1.0)),
+            ("b", false, Some(1.0)),
+            ("b", true, None),
+            ("c", false, Some(1.0)),
+            ("c", false, Some(0.0)),
+            ("d", true, Some(0.0)),
+        ]
+    );
 }
 
 /// A newer mini-swe-agent trace, which names its task and its model.

@@ -112,7 +112,7 @@ type CellKey<'a> = (&'a str, &'a str);
 /// Plans a study in which each agent is expected on every task, under each harness it was used
 /// with. A run without a usable trace stays in the study as failed. The first runs of a task by all
 /// agents form a block, the second ones another, and so on. Usable runs come first, so that a good
-/// run takes the place of an attempt that failed before it.
+/// run takes the place of an attempt that failed before it, whose score is left out.
 ///
 /// Agents in `outsiders` are used only to test for unknown agents.
 pub fn plan_study(
@@ -172,13 +172,16 @@ pub fn plan_study(
     for (task, of_task) in &by_task {
         let repeats = of_task.values().map(|runs| usable(runs)).max().unwrap_or(0);
         for cell in &cells {
+            let runs = of_task.get(cell);
+            let has_usable = runs.is_some_and(|runs| usable(runs) > 0);
             let slot = |number, run| Slot {
                 task: *task,
                 cell: *cell,
                 number,
                 run,
+                has_usable,
             };
-            match of_task.get(cell) {
+            match runs {
                 Some(runs) => {
                     let numbers = numbers(runs, repeats).into_iter().zip(runs);
                     slots.extend(numbers.map(|(number, run)| slot(number, Some(*run))));
@@ -279,6 +282,8 @@ struct Slot<'a> {
     /// Which repeat of the task it belongs to, counted from 1.
     number: usize,
     run: Option<&'a Run>,
+    /// Whether the agent has a usable run of the task, this one or another one.
+    has_usable: bool,
 }
 
 impl Slot<'_> {
@@ -297,6 +302,12 @@ impl Slot<'_> {
 
     fn trial(&self, trial_id: String, block_id: String, outsiders: &BTreeSet<String>) -> Trial {
         let actions = self.run.map(|run| run.trace.as_ref());
+        let mut outcome = self.run.map(|run| run.outcome).unwrap_or_default();
+        if self.has_usable && !matches!(actions, Some(Ok(_))) {
+            // The usable run says how good the agent was.
+            outcome.score = None;
+            outcome.solved = None;
+        }
         Trial {
             trial_id,
             block_id,
@@ -315,7 +326,7 @@ impl Slot<'_> {
                 Some(Ok(actions)) => actions.shared.clone(),
                 _ => Vec::new(),
             },
-            outcome: self.run.map(|run| run.outcome).filter(Outcome::is_known),
+            outcome: Some(outcome).filter(Outcome::is_known),
         }
     }
 }
@@ -618,7 +629,8 @@ fn replaced(by_task: &ByTask) -> Option<String> {
         count => format!("{count} failed runs have"),
     };
     Some(format!(
-        "{failed} a usable run of the same agent and task to count instead, for example {example}."
+        "{failed} a usable run of the same agent and task to count instead, for example {example}. \
+         The scores of such failed runs are left out."
     ))
 }
 
