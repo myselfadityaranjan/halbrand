@@ -11,7 +11,7 @@ const IMPORTS = JSON.stringify({ imports: { "@halbrand/browser": "/package/dist/
 
 /**
  * `receive` gets everything that is sent, and returns the status to answer with, or a promise of it.
- * Without one it is 204. A page is made with `page(name, script, body, headers)`,
+ * Without one it is 204. A page is made with `page(name, script, body, headers, doctype)`,
  * and its script says that it is done with `ready = true`.
  */
 export async function startSite(receive = () => {}) {
@@ -37,8 +37,8 @@ export async function startSite(receive = () => {}) {
   await once(server, "listening");
   const origin = `http://127.0.0.1:${server.address().port}`;
 
-  function page(name, script, body = "", headers = {}) {
-    const html = `<!doctype html><title>${name}</title>
+  function page(name, script, body = "", headers = {}, doctype = "<!doctype html>") {
+    const html = `${doctype}<title>${name}</title>
       <script type="importmap">${IMPORTS}</script>
       <body style="margin: 0; height: 5000px">${body}
       <script type="module">${script}\nwindow.ready = true;</script>`;

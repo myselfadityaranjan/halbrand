@@ -27,8 +27,8 @@ const RECORD = `
   window.recordPage = recordPage;
   window.stop = recordPage(collector);`;
 
-async function open(name, script = RECORD) {
-  const tab = await chrome.open(site.page(name, script, BODY));
+async function open(name, script = RECORD, doctype = undefined) {
+  const tab = await chrome.open(site.page(name, script, BODY, {}, doctype));
   await tab.until("window.ready");
   const mouse = async (type, x, y, more = {}) => {
     const button = type === "mouseMoved" ? "none" : "left";
@@ -46,17 +46,25 @@ async function open(name, script = RECORD) {
   };
   const wheel = (x, y, deltaY, deltaX = 0) =>
     tab.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX, deltaY });
-  /** Moves the fingers here, and lifts those that are no longer there. */
+  /** `touchEnd` lifts these fingers, or all. A finger's number is its place in the list or comes third. */
   const touch = (type, ...points) =>
-    tab.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+    tab.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: points.map(([x, y, id], place) => ({ x, y, id: id ?? place })),
+    });
   const touchScreen = () =>
     tab.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
   const pause = (ms) => tab.run(`new Promise((done) => setTimeout(done, ${ms}))`);
+  /** Moves the clock that the recorder looks at, but not the times of events. */
+  const advance = (ms) => tab.run(`{
+    const { now } = performance;
+    performance.now = () => now.call(performance) + ${ms};
+  }`);
   /** What was recorded: the kind, the input mode, and how far it moved if it did. */
   const recorded = () =>
     tab.run(`collector.snapshot().map((e) =>
       [e.event_kind, e.input_mode, ...(e.unit === "count" ? [] : [e.value ?? [e.dx, e.dy]])])`);
-  return { ...tab, mouse, click, press, wheel, touch, touchScreen, pause, recorded };
+  return { ...tab, mouse, click, press, wheel, touch, touchScreen, pause, advance, recorded };
 }
 
 /** Scrolls of one mode only, which together went as far as the page did. */
@@ -326,6 +334,219 @@ test("a part that the page takes out and puts back is at its top again", async (
   assert.deepEqual(scrolls, Array(8).fill(["scroll", "mouse_keyboard", 100]));
 });
 
+/** A part of the page with rows in it, and functions that add more. */
+const ROWS = `{
+  const rows = (count, height = 50) =>
+    \`<p style="height: \${height}px; margin: 0 0 10px">Row</p>\`.repeat(count);
+  window.list = document.querySelector("#box > div");
+  window.box = document.getElementById("box");
+  window.fill = (count, height) => {
+    list.style.height = "auto";
+    list.innerHTML = rows(count, height);
+  };
+  window.addAbove = (count) => list.insertAdjacentHTML("afterbegin", rows(count));
+  window.addBelow = (count) => list.insertAdjacentHTML("beforeend", rows(count));
+}`;
+async function openRows(name, count, top, height) {
+  const tab = await open(name, `${RECORD}\n${ROWS}`);
+  await tab.run(`fill(${count}, ${height}); box.scrollTop = ${top}`);
+  if (top > 0) await tab.until("collector.recordedEvents === 1");
+  await tab.pause(100);
+  /** How far each scroll went since the part was at its place. */
+  const steps = async () => {
+    await tab.pause(200);
+    const scrolls = (await tab.recorded()).filter(([kind]) => kind === "scroll");
+    return scrolls.slice(top > 0 ? 1 : 0).map(([, , step]) => step);
+  };
+  const turn = async (deltaY) => {
+    const before = await tab.run("box.scrollTop");
+    await tab.wheel(100, 300, deltaY);
+    await tab.until(`box.scrollTop !== ${before}`);
+    await tab.pause(100);
+  };
+  return { ...tab, steps, turn };
+}
+
+for (const [what, height] of [["rows", 50], ["rows that are higher than what is seen", 400]]) {
+  test(`what is added above ${what} is no scroll, although the scrollbar moves`, async () => {
+    const tab = await openRows("above", 60, 1500, height);
+    for (const [count, deltaY] of [[20, -100], [3, -100], [20, 100], [1, 100]]) {
+      await tab.turn(deltaY);
+      const top = await tab.run("box.scrollTop");
+      await tab.run(`addAbove(${count})`);
+      await tab.until(`box.scrollTop === ${top + 60 * count}`);
+      // Now it comes in the same moment in which the user goes on.
+      await tab.run(`box.addEventListener("wheel", () => addAbove(${count}), { once: true })`);
+      await tab.turn(deltaY);
+    }
+    assert.deepEqual(await tab.steps(), [-100, -100, -100, -100, 100, 100, 100, 100]);
+  });
+}
+
+test("a picture that gets its height above what is seen of the page is no scroll", async () => {
+  const tab = await open("late-picture");
+  await tab.run(`{
+    document.body.style.height = "auto";
+    document.body.innerHTML = '<div id="picture"></div>' + '<p style="height: 40.5px">Text</p>'.repeat(200);
+  }`);
+  let [top, height] = [0, 0];
+  const look = () => tab.run("[scrollY, document.documentElement.scrollHeight]");
+  const differences = new Set();
+  for (const [step, more] of [[200, 0], [200, 1500], [200, 20.5], [200, 20.5], [200, 20.5], [-200, 900]]) {
+    const before = await look();
+    await tab.run(`document.getElementById("picture").style.height = "${(height += more)}px"`);
+    await tab.until(`Math.abs(scrollY - ${top + more}) <= 2`);
+    await tab.pause(100);
+    const now = await look();
+    differences.add(Math.abs(now[0] - before[0] - (now[1] - before[1])));
+    top = now[0];
+    await tab.wheel(400, 300, step);
+    await tab.until(`scrollY === ${(top += step)}`);
+    await tab.pause(100);
+  }
+  const user = (step) => ["scroll", "mouse_keyboard", step];
+  assert.deepEqual(await tab.recorded(), [200, 200, 200, 200, 200, -200].map(user));
+  // The browser rounds the height of the page and the place of the scrollbar, each in its own way.
+  assert.deepEqual([...differences].sort(), [0, 1]);
+});
+
+test("what is added above while a finger scrolls is no scroll", async () => {
+  const tab = await openRows("above-finger", 60, 1500);
+  await tab.touchScreen();
+  await tab.run(`{
+    let scrolls = 0;
+    box.addEventListener("scroll", () => ++scrolls % 5 === 0 && addAbove(20));
+  }`);
+  await tab.touch("touchStart", [100, 210]);
+  for (let y = 220; y <= 390; y += 10) await tab.touch("touchMove", [100, y]);
+  await tab.touch("touchEnd");
+  const steps = await tab.steps();
+  assert.ok(steps.length > 10 && steps.every((step) => step < 0), String(steps));
+  const [top, height] = await tab.run("[box.scrollTop, box.scrollHeight]");
+  const added = height - 60 * 60;
+  assert.ok(added >= 2 * 1200, String(added));
+  const sum = steps.reduce((total, step) => total + step);
+  assert.ok(Math.abs(sum - (top - added - 1500)) <= 1, `${sum} is not ${top - added - 1500}`);
+});
+
+test("a page that puts the scrollbar back itself after it added something did not scroll", async () => {
+  const tab = await openRows("restores", 20, 100);
+  await tab.run(`{
+    box.style.overflowAnchor = "none";
+    window.load = () => {
+      const before = box.scrollHeight;
+      addAbove(10);
+      box.scrollTop += box.scrollHeight - before;
+    };
+  }`);
+  await tab.turn(-100);
+  await tab.run("load()");
+  await tab.until("box.scrollTop === 600");
+  await tab.turn(-100);
+  assert.deepEqual(await tab.steps(), [-100, -100]);
+});
+
+test("a page that turns the wheel into its own scrolling can add something before and during it", async () => {
+  const tab = await openRows("own-wheel", 60, 1500);
+  await tab.run(`box.addEventListener("wheel", (event) => {
+    event.preventDefault();
+    addAbove(20);
+    setTimeout(() => {
+      addAbove(20);
+      box.scrollTop -= 100;
+    }, 100);
+  }, { passive: false })`);
+  await tab.wheel(100, 300, -100);
+  await tab.until("box.scrollTop === 3800");
+  assert.deepEqual(await tab.steps(), [-100]);
+});
+
+for (const what of ["part", "page"]) {
+  test(`in a ${what} that grows by as much as the user scrolls, every scroll counts`, async () => {
+    const tab = await openRows("endless", 1, 0);
+    await tab.run(`{
+      if (${what === "page"}) {
+        document.body.style.height = "auto";
+        document.body.replaceChildren(list);
+        box = document.scrollingElement;
+      }
+      const more = () => {
+        while (box.scrollHeight < box.scrollTop + box.clientHeight + 1000) addBelow(1);
+      };
+      more();
+      addEventListener("scroll", more, true);
+      window.height = box.scrollHeight;
+    }`);
+    for (let i = 0; i < 4; i++) await tab.turn(120);
+    // Often enough that nothing is left of what was in view.
+    for (let i = 0; i < 8; i++) {
+      await tab.run("box.scrollTop += 120");
+      await tab.pause(100);
+    }
+    assert.deepEqual(await tab.steps(), Array(12).fill(120));
+    assert.equal(await tab.run("box.scrollHeight - height"), 12 * 120);
+  });
+}
+
+test("a section that opens in view does not change how far the next scroll goes", async () => {
+  const tab = await openRows("opens", 60, 300);
+  const open = async () => {
+    await tab.run(`{
+      const inView = (row) => row.getBoundingClientRect().top >= box.getBoundingClientRect().top;
+      [...list.children].find(inView).style.height = "350px";
+    }`);
+    await tab.pause(100);
+  };
+  await tab.turn(100);
+  await open();
+  await tab.turn(100);
+  await open();
+  await tab.run("box.scrollTop += 200");
+  assert.deepEqual(await tab.steps(), [100, 100, 200]);
+});
+
+test("the element by which movement is measured is looked for only when it is out of view", async () => {
+  const tab = await openRows("looks", 60, 300);
+  await tab.run(`{
+    const { elementFromPoint } = Document.prototype;
+    window.looks = 0;
+    Document.prototype.elementFromPoint = function (x, y) {
+      looks += 1;
+      return elementFromPoint.call(this, x, y);
+    };
+  }`);
+  for (let i = 0; i < 20; i++) await tab.turn(10);
+  assert.deepEqual(await tab.steps(), Array(20).fill(10));
+  // It begins near the middle of a part that is 200 high.
+  const looks = await tab.run("looks");
+  assert.ok(looks >= 1 && looks <= 3, String(looks));
+});
+
+for (const [what, height] of [["short messages", 50], ["one long message", 3000]]) {
+  test(`a chat of ${what} that follows its answer scrolls`, async () => {
+    const tab = await openRows("answer", 3000 / height, 1, height);
+    await tab.run("box.scrollTop = box.scrollHeight");
+    await tab.until("collector.recordedEvents === 2");
+    for (const growth of [60, 20, 100]) {
+      await tab.run(`{
+        list.lastChild.style.height = list.lastChild.offsetHeight + ${growth} + "px";
+        box.scrollTop = box.scrollHeight;
+      }`);
+      await tab.pause(50);
+    }
+    assert.deepEqual((await tab.steps()).slice(1), [60, 20, 100]);
+  });
+}
+
+test("a page without a doctype scrolls too", async () => {
+  const tab = await open("quirks", RECORD, "");
+  assert.equal(await tab.run("document.compatMode"), "BackCompat");
+  await tab.wheel(400, 450, 200);
+  await tab.until("scrollY === 200 && collector.recordedEvents > 0");
+  await tab.pause(100);
+  assertScrolls(await tab.recorded(), "mouse_keyboard", 200);
+});
+
 test("a part that scrolls while the page removes something else is recorded", async () => {
   const tab = await open("removes");
   await tab.run(`{
@@ -350,6 +571,8 @@ test("a part that the page throws away is not kept in memory", async () => {
   }`);
   await tab.until("collector.recordedEvents === 1");
   await tab.run("gone.deref().remove()");
+  // Chrome itself keeps the last thing that somebody looked for until the next frame.
+  await tab.pause(100);
   await tab.send("HeapProfiler.collectGarbage");
   assert.equal(await tab.run("gone.deref() === undefined"), true);
 });
