@@ -93,9 +93,17 @@ def test_a_second_signal_ends_the_command_at_once(which: signal.Signals, tmp_pat
     command = [installed(), "check", "traces", "--tools", "tools.toml"]
     pipe = subprocess.PIPE
     run = subprocess.Popen(command, cwd=tmp_path, stdout=pipe, stderr=pipe)
-    # This waits until the command reads the file. It then waits for the end of it, which never
-    # comes.
-    with (tmp_path / "tools.toml").open("w"):
+    # Nobody can write before the command reads the file. It then waits for the end of it, which
+    # never comes.
+    deadline = time.monotonic() + 60
+    pipe_end = None
+    while pipe_end is None:
+        assert run.poll() is None and time.monotonic() < deadline, "it did not read the file"
+        try:
+            pipe_end = os.open(tmp_path / "tools.toml", os.O_WRONLY | os.O_NONBLOCK)
+        except OSError:
+            time.sleep(0.01)
+    with os.fdopen(pipe_end, "w"):
         run.send_signal(which)
         time.sleep(0.3)
         assert run.poll() is None
