@@ -480,6 +480,21 @@ def test_the_usual_exceptions_of_python_catch_them_too(tmp_path: Path) -> None:
             hb.Study(tmp_path / "nowhere.hb").check()
 
 
+def test_a_model_that_does_not_fit_says_what_it_expected() -> None:
+    model = {
+        "model_id": "m",
+        "view_name": "counts_v1",
+        "view_revision": "1",
+        "cutoff_ms": 800,
+        "candidate_set_version": "A,B",
+        "feature_names": ["count_read"],
+        "units": ["count"],
+        "supported_profiles": ["event_stream"],
+    }
+    with pytest.raises(hb.HalbrandError, match="'cutoff_ms': expected '800', found '400'"):
+        hb.verify_bundle_compatibility(model, {**model, "cutoff_ms": 400})
+
+
 def test_each_kind_of_weak_label_needs_its_own_permission(tmp_path: Path) -> None:
     [label, *_] = hb.Study.synthetic(tmp_path / "s.hb").bundle.read_labels()
     inferred, declared = ([{**label, "source": s}] for s in ("inferred", "self_declared"))
