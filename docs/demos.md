@@ -43,7 +43,7 @@ holds in both harnesses.
 ...
 ```
 
-These two answers do not depend on luck. The other four pairs, and the scores, change with [the seed](#other-studies-of-the-same-kind) and often end with CAN'T TELL. [Your first ten minutes](start.md) explains the whole screen.
+These two answers do not depend on luck. The other four pairs, and the scores, change with [the seed](#other-studies-of-the-same-kind) and often end with CAN'T TELL. [Get started](start.md) explains the whole screen.
 
 To start from traces, as you do with agents of your own, write the same runs into a folder:
 

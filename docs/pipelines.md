@@ -29,7 +29,7 @@ This workflow runs your agent on the tasks and stores its traces. In a pull requ
 
 Save it as `.github/workflows/agent.yml`, and change two things:
 
-- Replace `./run-agent` by your own command. It must write [traces](import.md) with a score for each run into the folder that it is given.
+- Replace `./run-agent` by your own command. It must write [traces](import.md) into the folder that it is given, and the traces must have a [result for each run](import.md#add-scores-to-your-runs). Without results, the job nearly always passes, because the report can only say CAN'T TELL.
 - Set `HALBRAND_COMMIT` to a [commit of Halbrand](https://github.com/myselfadityaranjan/halbrand/commits/main), for example the newest one. Another version of Halbrand may give other answers, so change it only on purpose.
 
 The workflow builds Halbrand from its repository, because the published version 0.1.0 has neither `check` nor `diff`.
@@ -110,7 +110,7 @@ jobs:
           fi
 ```
 
-- If your main branch has another name, or the file does, change it under `push` and after `gh run list` too.
+- If your main branch is not called `main`, change the name under `push` and after `--branch`. If you save the file under another name, change it after `--workflow`.
 - The job fails if the new version is worse. It passes if the report says CAN'T TELL. If that should stop a pull request too, remove `|| [ $? -eq 4 ]`.
 - A pull request needs traces of `main`. So put the workflow on `main` first, and let it run there once.
 - A new push changes the comment instead of adding one. If other jobs comment from the same account, `--edit-last` could change theirs. Then remove the line with `gh pr comment`. The report is still on the page of the run.
@@ -184,13 +184,13 @@ halbrand check traces --json > check.json
 | `format` | The version of this output, now 1 |
 | `command` | `diff` or `check` |
 | `answer` | For `diff`: `worse`, `better`, `no_worse` or `cannot_tell`. For `check`: `yes`, `no` or `cannot_tell` |
-| `warnings` | What could make the answer say less than it seems to |
+| `warnings` | Reasons to trust the answer less |
 
 [Reports as JSON](reports.md) lists all other fields. If something is wrong, `--json` prints nothing, and the error output has a text that starts with `error:`.
 
 ## What to store
 
-- **The traces of the last good version.** `diff` needs them again for each comparison. The workflow above keeps them as an artifact, which GitHub deletes after some time. Keep the traces of each release in a place where they stay, and compare with them from time to time. Ten changes can each be NO WORSE and still add up to a large loss.
+- **The traces of the last good version.** `diff` needs them again for each comparison. The workflow above keeps them as an artifact, which GitHub deletes after some time. Keep the traces of each release in a place where they stay, and [compare with them from time to time](compare-versions.md#what-it-cannot-tell).
 - **Not the report.** The same traces and the same commit of Halbrand always give the same report, so you can make it again.
 - **The built program.** Building Halbrand takes a few minutes. The workflows keep it in the cache of GitHub, and build it again if `HALBRAND_COMMIT` changes. A pull request can use what a run on `main` has built.
 

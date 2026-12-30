@@ -38,7 +38,7 @@ validation:
 
 nav:
   - Home: index.md
-  - Your first ten minutes: start.md
+  - Get started: start.md
   - Guides:
       - Is it the agent or the harness?: harness-check.md
       - Is the new version worse?: compare-versions.md

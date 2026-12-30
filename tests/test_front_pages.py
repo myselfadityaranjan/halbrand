@@ -57,9 +57,10 @@ def test_the_error_rates_in_the_readme_are_those_of_the_studies() -> None:
         for size in sizes.values()
     ]
     _, found, studies, _ = max(alarm for alarm in alarms if alarm[3].startswith("made up"))
-    assert f"in at most {found} of {studies} studies of one kind and size" in README
+    assert f"ran {studies} studies of each kind and size" in README
+    assert f"In the worst case, {found} of the {studies} said YES." in README
     _, found, studies, _ = max(alarm for alarm in alarms if "not named" in alarm[3])
-    assert f"in {found} of {studies} studies in the worst case that we tried" in README
+    assert f"{found} of {studies} studies got a false YES from `check`" in README
     open_ = [
         share("unclear", kind, sizes["100"])
         for kind, sizes in alike.items()
@@ -70,7 +71,10 @@ def test_the_error_rates_in_the_readme_are_those_of_the_studies() -> None:
 
     versions = json.loads((ROOT / "studies/diff_check/results.json").read_text("utf-8"))
     worst = max(row["worse"] for row in versions if row["change"] == 0)
-    assert f"in at most {worst}% of the studies of any kind" in README
+    assert f"at most {worst}% of the studies of any kind said so" in README
+    related = json.loads((ROOT / "studies/diff_check/related.json").read_text("utf-8"))
+    worst = max(row["worse"] for row in related if not row["named"])
+    assert f"and {worst:.0f}% got a false WORSE from `diff`" in README
 
 
 def test_the_layout_on_the_first_page_fits_the_file_beside_it(tmp_path: Path) -> None:
@@ -104,6 +108,7 @@ def test_the_errors_on_the_first_page_are_real(
         "check renamed",
         "diff traces traces",
         "import traces --out study.hb",
+        "demo --traces traces",
     ]
     table = rows(START, "| The message says | What to do |")
     assert len(table) == len(commands)

@@ -1,11 +1,13 @@
-# Your first ten minutes
+# Get started
 
-At the end of this page, you know whether the harness could explain the differences between your own agents. You need the traces of at least two agents that worked on the same tasks. If you have none yet, use the made-up ones below.
+At the end of this page, you have an answer about your own agents: could the harness explain the differences between them?
+
+For that, you need traces of at least two agents that ran the same tasks in the same two harnesses. Ten tasks are the least, and 100 or more are better. If you have no such traces, use the made-up ones below.
 
 These words are on every page:
 
 - A **harness** is the program around a model. It gives the model its tools and runs what the model asks for. OpenHands and mini-swe-agent are harnesses.
-- An **agent** is what you compare, most often a model such as GPT-5.
+- An **agent** is what you compare. Most often this is a model, such as GPT-5. It can also be one version of a program that uses a model.
 - A **task** is one problem to solve, such as one bug to fix.
 - A **run** is one attempt of one agent at one task in one harness.
 - A **trace** is the file that the harness wrote about a run.
@@ -13,7 +15,9 @@ These words are on every page:
 
 ## 1. Install Halbrand
 
-You need Python 3.11 or newer and [Rust](https://rustup.rs) 1.89 or newer. The build can take ten minutes, so start it now and read on.
+You need [Rust](https://rustup.rs) 1.89 or newer and Python 3.11 or newer. Run `python3 --version` first. On many Macs it says 3.9, which is too old. Then install a newer Python and use its name in the third line, such as `python3.13`.
+
+The build can take ten minutes, so start it now and read on:
 
 <!-- not run: it needs the network -->
 ```sh
@@ -23,7 +27,9 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install .
 ```
 
-`python3 --version` shows your version of Python. The one that comes with macOS is 3.9, which is too old. Install a newer one and use its name in the third line, such as `python3.13`. On Windows, `.venv\Scripts\activate` replaces `source .venv/bin/activate`.
+- If you made `.venv` with an old Python, make it again: `python3.13 -m venv --clear .venv`. Then go on with `source .venv/bin/activate`.
+- If you open a new terminal later, go to the folder `halbrand` and run `source .venv/bin/activate` again. Otherwise the terminal does not find the command `halbrand`.
+- On Windows, `.venv\Scripts\activate` replaces `source .venv/bin/activate`.
 
 ## 2. Look at a finished answer
 
@@ -32,7 +38,12 @@ pip install .
 halbrand demo
 ```
 
-This makes a study of four made-up coding agents in two harnesses, and checks it. The agents are made up, so the right answers are known. `twin-a` and `twin-b` have the same habits, but each harness makes one of them work in another way. `careful` and `quick` really do work differently.
+This makes a study of four made-up coding agents in two harnesses, checks it, and keeps it in `demo.hb`. If you have a `demo.hb` already, for example from the README, choose another name: `halbrand demo --out demo-2.hb`.
+
+The agents are made up, so the right answers are known:
+
+- `careful` and `quick` really do work differently.
+- `twin-a` and `twin-b` have the same habits. But the harness `terminal` makes `twin-a` run the program first, and the harness `editor` makes `twin-b` do that.
 
 ### The first answer: YES
 
@@ -63,6 +74,8 @@ Think of a guessing game. You see two runs of the same task in the same harness,
 
 Now compare the two rows. Within a harness, the twins are easy to tell apart: 88% after 5 steps. Across harnesses, the classifier is right only 15% of the time, so it takes one twin for the other. What it learned was a habit of the harness and not of the agent. If both rows were 88%, the difference would belong to the agents.
 
+From 88% to 15% is a drop of 73 points. The answer is YES if the drop is at least 10 points at any cutoff and chance does not explain it.
+
 ### The second answer: CAN'T TELL
 
 <!-- printed -->
@@ -73,12 +86,12 @@ CAN'T TELL. The harness may matter, but these tasks do not settle it.
   careful vs twin-b  editor, terminal     40  within      72%       97%       99%       99%
                                               across      42%       89%       94%       94%
   ... and 3 more, listed with --json
-  -> Collect more tasks. About 660 should settle it, of which a part is again kept for later
-     tests.
+  -> Collect more tasks. If the harness does not matter, about 660 should settle it, of which a
+     part is again kept for later tests.
 ...
 ```
 
-The row `across` is lower here too. But with 40 tasks, that could be chance. The last line says about how many tasks would settle it. The screen shows only the rows that say the most. Add `--json` to a command to get all of them.
+The row `across` is lower here too. But with 40 tasks, that could be chance. The last line gives a first guess of how many tasks it takes. The screen shows only the rows that say the most. Add `--json` to a command to get all of them.
 
 ### The third answer: NO
 
@@ -107,7 +120,7 @@ CAN'T TELL. The gap between their scores may change, but these tasks do not sett
 ...
 ```
 
-You see this part only if the traces hold scores. In `editor`, `careful` scores 0.150 more than `twin-b`. In `terminal`, it scores 0.050 less. So the gap changes by 0.200 from one harness to the other. But the true change could be anything from -0.141 to +0.541. This range holds zero, so 40 tasks cannot tell.
+You see this part only if the traces have scores. In `editor`, `careful` scores 0.150 more than `twin-b`. In `terminal`, it scores 0.050 less. So the gap changes by 0.200 from one harness to the other. But the true change could be anything from -0.141 to +0.541. This range contains zero, so 40 tasks cannot tell.
 
 ### The notes below
 
@@ -140,7 +153,7 @@ my-traces/
   mini-swe-agent/qwen3-coder/task-1.json
 ```
 
-If you have no traces at hand, the first command below writes 480 made-up ones into the folder `traces`. The second one checks the folder:
+If you have no traces at hand, the first command below writes 480 made-up ones into the folder `traces`. If you have this folder already, leave out that command. The second one checks the folder:
 
 <!-- run -->
 ```sh
@@ -183,18 +196,20 @@ Imported 60 tasks into study.hb
 ```
 
 - **Traces** are the runs that could be read.
-- **Unreadable** are files that hold no usable trace. The text below the table says why.
+- **Unreadable** are files without a usable trace. The text below the table says why.
 - **Missing** are runs without a file. Halbrand expects every agent to run every task in each harness where it ran at all.
 
 Read the lines that start with `Warning:` too. They name what could mislead you, such as two agents in different versions of a harness.
 
-The import also makes a study, which is a folder that keeps the runs and all reports. Ask it again at any time, without reading the traces anew:
+The import also makes a study, which is a folder that keeps the runs and all reports. You can ask the study at any time, and Halbrand does not read the traces again:
 
 <!-- run -->
 ```sh
 halbrand check study.hb
 halbrand report study.hb
 ```
+
+`report` shows one line for each step of a study. Only the line `check` matters here. The other four belong to a study that trains a model to [recognise agents](recognise.md).
 
 ### Your folders look different
 
@@ -233,22 +248,24 @@ A YES does not mean that your traces are wrong. It also does not say which agent
 
 ### After NO
 
-You can say that the difference between the two agents holds in both harnesses. Name the two harnesses, because a NO says nothing about a third one. A NO also does not mean that the harness has no effect at all. A drop of less than 10 points still counts as NO.
+You can say that the difference between the two agents holds in both harnesses. Name the two harnesses, because a NO says nothing about a third one. A NO also does not mean that the harness has no effect at all. It means that the drop is less than 10 points at every cutoff.
 
-If the answer is **"These agents act too much alike to tell apart"**, there is no difference to explain. This covers only the kind, order and number of their actions.
+If the answer is **"These agents act too much alike to tell apart"**, any difference is too small to matter here: a classifier is right less than 60% of the time. This covers only the type, order and number of their actions.
 
 ### After CAN'T TELL
 
 This is not a weak YES or a weak NO. The first sentence says what is missing, for example:
 
-- **"Too few independent tasks were run by both agents in both harnesses."** It takes at least 10. Plan for 100 or more.
-- **"The harness may matter, but these tasks do not settle it."** Collect about as many tasks as the last line says. If that is too many for you, report the question as open.
+- **"Too few independent tasks were run by both agents in both harnesses."** Run both agents on more tasks. It takes at least 10, and 100 or more are better. If you named groups of related tasks, add tasks from other groups, because each group counts once.
+- **"The harness may matter, but these tasks do not settle it."** Collect more tasks. The number in the last line is a first guess, for the case that the harness does not matter. If it matters a little, [it takes more](method-check.md#the-number-of-tasks-that-a-report-asks-for), and the next report says so. If that is too many for you, report the question as open.
 
 A YES or a CAN'T TELL can also have another reason, such as two agents that never ran in the same harness. [Is it the agent or the harness?](harness-check.md#what-to-do-after-each-answer) lists every answer and what to do.
 
 ## 5. Compare two versions of one agent
 
-Did you change the prompt or the model of your agent? Run the old and the new version on the same tasks in the same harness. Then `halbrand diff traces-old traces-new` compares the two folders. To try it on the made-up traces, take `quick` for the new version of `careful`:
+Did you change the prompt or the model of your agent? Run the old and the new version on the same tasks in the same harness, and put the traces of each into a folder of its own. Then `halbrand diff traces-old traces-new` compares the two folders.
+
+To try it on the made-up traces, take `quick` for the new version of `careful`. One folder can stand on both sides:
 
 <!-- run -->
 ```sh
@@ -268,7 +285,7 @@ WORSE. The new version solves fewer tasks.
 ...
 ```
 
-The old version solved 70.8% of its runs, and the new one 39.2%. The true loss is most likely between 19.8 and 42.6 points, so chance does not explain it. This answer needs traces that say whether the task was solved, and many do not. Without that, `diff` can only say whether the versions act differently. [Is the new version worse?](compare-versions.md) explains the rest of the screen.
+The old version solved 70.8% of its runs, and the new one 39.2%. The true loss is most likely between 19.8 and 42.6 points, so chance does not explain it. This answer needs a result for every run, and many traces have none. [Add scores to your runs](import.md#add-scores-to-your-runs) says what to do then. [Is the new version worse?](compare-versions.md) explains the rest of the screen.
 
 ## When it stops with an error
 
@@ -281,7 +298,8 @@ The old version solved 70.8% of its runs, and the new one 39.2%. The true loss i
 | `none of the ... traces in ... can be read` | The message gives the most common reason. If it says that the format may not be supported, write the traces in [a format of your own](import.md#a-format-you-can-write-yourself). |
 | `but the file says that it is` | The name of the file and its content name two different tasks. Rename the file, or write `*` instead of `{task}` in the layout. |
 | `holds runs of several agents` | `diff` compares one agent on each side. Choose them with `--agents OLD,NEW`. |
-| `already holds a study` | Choose another name after `--out`. |
+| `already holds a study` | Add `--out` with a new name. If you do not need the old study, you can also delete its folder. |
+| `already exists and is not an empty folder` | Use the traces that are there, or give another name after `--traces`. |
 
 ## Where to go next
 

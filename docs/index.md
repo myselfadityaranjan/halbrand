@@ -1,8 +1,8 @@
 # Halbrand
 
-Two AI agents behave differently in your traces. Is that because of the agents, or because of the harness they ran in? A harness is the program around a model, such as OpenHands or mini-swe-agent.
+A **harness** is the program around a model, such as OpenHands or mini-swe-agent. It gives the model its tools and runs what the model asks for. What happens in a run goes into a file, the **trace**.
 
-Halbrand reads the traces and answers YES, NO or CAN'T TELL. Try it on made-up agents:
+Two AI agents behave differently in your traces. Could the harness explain the difference? Halbrand reads the traces and answers YES, NO or CAN'T TELL. Try it on made-up agents:
 
 <!-- run -->
 ```sh
@@ -21,7 +21,7 @@ YES. What sets these agents apart in one harness does not fully carry over to th
 ...
 ```
 
-[Your first ten minutes](start.md) installs Halbrand, explains this screen and ends with an answer about your own traces.
+[Get started](start.md) installs Halbrand, explains this screen and ends with an answer about your own traces.
 
 ## What do you want to know?
 
@@ -31,4 +31,4 @@ YES. What sets these agents apart in one harness does not fully carry over to th
 
 ## Before you rely on it
 
-Halbrand is alpha software. Its error rates are measured, for [the harness check](method-check.md) and for [the comparison of versions](method-diff.md). The [known issues](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md) say what does not work yet.
+Halbrand is alpha software. Its error rates are measured, for [the harness check](method-check.md) and for [the comparison of versions](method-diff.md). The [known issues](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md) say what does not work.

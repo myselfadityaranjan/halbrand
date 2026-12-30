@@ -7,7 +7,7 @@
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](https://github.com/myselfadityaranjan/halbrand/blob/main/pyproject.toml)
 [![Rust 1.89+](https://img.shields.io/badge/Rust-1.89%2B-orange.svg)](https://github.com/myselfadityaranjan/halbrand/blob/main/Cargo.toml)
 
-A harness is the program around a model. It gives the model its tools and runs what the model asks for. OpenHands and mini-swe-agent are two of them. If two agents behave differently, is that because of the agents or because of the harness? Halbrand reads the traces of their runs and answers YES, NO or CAN'T TELL.
+A harness is the program around a model. It gives the model its tools and runs what the model asks for. OpenHands and mini-swe-agent are two of them. If two agents behave differently, could the harness explain the difference? Halbrand reads the traces of their runs, which are the files that the harness wrote, and answers YES, NO or CAN'T TELL.
 
 This is a part of its answer for two models that worked on the 500 tasks of SWE-bench Verified in both harnesses. The traces are public:
 
@@ -22,11 +22,11 @@ YES. What sets these agents apart in one harness does not fully carry over to th
   -> Compare them within one harness at a time, and say which.
 ```
 
-Read the column for 10 steps. A classifier that learned the habits of both models in one harness tells them apart 96% of the time in the same harness. In the other harness it is right only 31% of the time, and a coin toss gives 50%. So what looks typical of GPT-5 in one harness looks typical of Qwen3-Coder in the other.
+Read the column for 10 steps. A classifier that learned the habits of both models in one harness tells them apart 96% of the time in the same harness. In the other harness it is right only 31% of the time, and a coin toss gives 50%. So what looks typical of GPT-5 in one harness looks typical of Qwen3-Coder in the other. A part of this could come from the version of mini-swe-agent, which the traces name for GPT-5 only. The full report warns about that.
 
 ## Install and try it
 
-Halbrand is not on PyPI or crates.io yet. Build it from source with Python 3.11 or newer and [Rust](https://rustup.rs) 1.89 or newer. The build can take ten minutes.
+Halbrand is not on PyPI or crates.io. Build it from source with [Rust](https://rustup.rs) 1.89 or newer and Python 3.11 or newer. Run `python3 --version` first. If it says less than 3.11, as on many Macs, install a newer Python and use its name in the third line, such as `python3.13`. The build can take ten minutes.
 
 <!-- For the release, replace the block below by: pip install halbrand (or: cargo install halbrand) -->
 <!-- not run: it needs the network -->
@@ -37,7 +37,7 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install .
 ```
 
-If you want only the command and no Python, run `cargo install --locked --path crates/halbrand` instead of the last two lines.
+In a new terminal, go to this folder and run `source .venv/bin/activate` again. If you want only the command and no Python, run `cargo install --locked --path crates/halbrand` instead of the last two lines.
 
 These commands work at once, on made-up agents:
 
@@ -49,7 +49,7 @@ halbrand check traces
 halbrand diff traces traces --agents careful,quick
 ```
 
-`demo` shows a finished answer and keeps its study in `demo.hb`. `demo --traces` writes a folder of traces. `check` asks whether the harness could explain the differences between the agents in that folder. `diff` asks whether `quick` is worse than `careful`, as if it were the new version. [Your first ten minutes](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/start.md) explains every line on the screen.
+`demo` shows a finished answer and keeps its study in `demo.hb`. `demo --traces` writes a folder of traces. `check` asks whether the harness could explain the differences between the agents in that folder. `diff` asks whether `quick` is worse than `careful`, as if it were the new version. [Get started](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/start.md) explains every line on the screen.
 
 ## Your own traces
 
@@ -107,10 +107,11 @@ More: [Python](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/pyt
 
 Halbrand is alpha software. Do not use the results of v0.1.0, the only published release: [it has known bugs](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md). These error rates are for the code in this repository:
 
-- **`check` rarely says YES by mistake.** With made-up agents for which the harness does not matter, that happened in at most 7 of 200 studies of one kind and size. If your tasks are related, for example because they come from a few repositories, [name their groups](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/import.md#groups-of-related-tasks). Without that, it happened in 91 of 200 studies in the worst case that we tried.
+- **`check` rarely says YES by mistake.** We made up agents for which the harness does not matter, and ran 200 studies of each kind and size. In the worst case, 7 of the 200 said YES.
 - **`check` often says CAN'T TELL.** With 100 tasks and a harness that does not matter, 4 of 5 studies ended that way.
-- **`diff` rarely says WORSE by mistake.** If nothing had changed, that happened in at most 3.1% of the studies of any kind.
-- **No model could reliably name agents on real traces.** All 72 setups in [our study](https://github.com/myselfadityaranjan/halbrand/blob/main/studies/swe_bench_harness/REPORT.md) failed the test that was fixed beforehand.
+- **`diff` rarely says WORSE by mistake.** If nothing had changed, at most 3.1% of the studies of any kind said so.
+- **Both need to know which tasks are related**, for example because they come from one repository. [Name their groups](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/import.md#groups-of-related-tasks). In the worst cases that we tried without names, 91 of 200 studies got a false YES from `check`, and 35% got a false WORSE from `diff`.
+- **No model could reliably name agents on real traces.** [Our study](https://github.com/myselfadityaranjan/halbrand/tree/main/studies/swe_bench_harness) tried 72 combinations of agents, view and cutoff. All of them failed the test that we had fixed beforehand.
 - **Much has never been tried.** Only published traces of mini-swe-agent and OpenHands were read. The readers for other formats follow source code and documentation. `diff` has not been tried on two versions of one real agent.
 
 ## More

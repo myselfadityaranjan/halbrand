@@ -2,7 +2,7 @@
 
 A trace is the file in which a harness records what an agent did in one run. This page shows how to lay out your traces, what to do if a file or a tool is not known, and which runs count as failed.
 
-All of it holds for `halbrand import`, `halbrand check` and `halbrand diff`. They read traces in the same way, and all three take `--layout` and `--tools`.
+All of it is true for `halbrand import`, `halbrand check` and `halbrand diff`. They read traces in the same way, and all three take `--layout` and `--tools`.
 
 ## Start with one folder
 
@@ -54,7 +54,7 @@ Say with `--layout` where the path names the harness, the agent and the task. Pu
 | `mini/gpt-5/2026-01-31/fix-login.json` | `{harness}/{agent}/*/{task}.json` |
 
 - `*` stands for any text within one folder name or file name.
-- You can leave out a name that the file itself records. For mini-swe-agent, for example, `{agent}/{task}.json` is enough. The [table of formats](#formats) says which formats do. The import stops if a name is nowhere, or if the path and the file name different tasks.
+- You can leave out a name that is recorded inside the file. For mini-swe-agent, for example, `{agent}/{task}.json` is enough. The [table of formats](#formats) says what each format records. The import stops if neither the path nor the file says a name. It also stops if the path says one task and the content of the file says another.
 - A name takes as much of the path as it can. If a path can be split in more than one way, the command warns and shows how it read one.
 - `--layout harbor` is for the [jobs folder of Harbor](#runs-made-with-harbor).
 
@@ -68,7 +68,7 @@ If a failed run was tried again, the good run counts. The command says how many 
 
 ### Groups of related tasks
 
-Tasks from one repository often have more in common than others. Name the repository with `{group}`, and the tasks of a group count as related. `check` and `diff` then count each group once. Without groups, every task counts as unrelated to the others, and the answers are [too sure](method-check.md#related-tasks) if that is wrong.
+Tasks from one repository often have more in common than others. Name the repository with `{group}`, and the tasks of a group count as related. `check` and `diff` then count each group once. Without groups, every task counts as unrelated to the others. If that is wrong, you can get a YES, a WORSE or a BETTER where CAN'T TELL would be right. That can happen often: see the measurements for [`check`](method-check.md#with-related-tasks) and for [`diff`](method-diff.md#related-tasks-without-named-groups).
 
 Tasks of two groups are different ones, even if they have the same name. Name the group of every run or of none. A group is part of the study from the start, so you cannot add it after `halbrand plan`.
 
@@ -80,22 +80,24 @@ The import stores the version of the harness for each run, if the trace or a `{v
 
 <!-- Traces of OpenTelemetry get a row here once their importer is part of Halbrand. -->
 
-| Format | The file names | Checked with |
-|---|---|---|
-| mini-swe-agent 1 | agent, task | 2,500 published runs |
-| mini-swe-agent 2 and 3 | agent, task | source code |
-| List of messages, as OpenHands and others write it | nothing | 1,500 published runs of OpenHands |
-| OpenHands, first event log | nothing | 500 published runs |
-| OpenHands agent SDK, a folder `events/` or a list of events | nothing | source code |
-| OpenHands benchmarks, `output.jsonl` | agent, task | source code |
-| SWE-agent, `.traj` | nothing | source code |
-| Harbor, ATIF 1 and 2 | agent | source code, and the text of the standard |
-| Claude Code, session files | agent | documentation, and Harbor's source code that reads them |
-| Codex, session files | agent | source code |
-| Inspect, `.eval` files and JSON logs | agent, task | source code |
-| [A format you can write yourself](#a-format-you-can-write-yourself) | everything | its tests |
+| Format | Recorded inside the file | Has a result | Checked with |
+|---|---|---|---|
+| mini-swe-agent 1 | task, and the agent if the file has the settings of the run | no | 2,500 published runs |
+| mini-swe-agent 2 and 3 | agent, task | no | source code |
+| List of messages, as OpenHands and others write it | nothing | no | 1,500 published runs of OpenHands |
+| OpenHands, first event log | nothing | no | 500 published runs |
+| OpenHands agent SDK, a folder `events/` or a list of events | nothing | no | source code |
+| OpenHands benchmarks, `output.jsonl` | agent, task | if the runs were evaluated | source code |
+| SWE-agent, `.traj` | nothing | no | source code |
+| Harbor, ATIF 1 and 2 | agent | in a [jobs folder](#runs-made-with-harbor) | source code, and the text of the standard |
+| Claude Code, session files | agent | no | documentation, and Harbor's source code that reads them |
+| Codex, session files | agent | no | source code |
+| Inspect, `.eval` files and JSON logs | agent, task | if one scorer was used | source code |
+| [A format you can write yourself](#a-format-you-can-write-yourself) | everything | if you write one | its tests |
 
-"Source code" and "documentation" mean that the reader was written after them and tested with small files made by hand. It has not met files from real runs yet. If one of yours is refused or read wrongly, please [report it](https://github.com/myselfadityaranjan/halbrand/issues).
+A result is a score, or whether the run solved its task. If your format has none, [add scores to your runs](#add-scores-to-your-runs).
+
+"Source code" and "documentation" mean that the reader was written after them and tested with small files made by hand. It was never tried on files from real runs. If one of yours is refused or read wrongly, please [report it](https://github.com/myselfadityaranjan/halbrand/issues).
 
 If the path does not name the harness, it gets the name of the format. If the path does not name the agent, it gets the name of the model in the file. Two files can name one model in two ways, such as `openai/gpt-5` and `azure/gpt-5`. These count as two agents, and the command warns.
 
@@ -108,15 +110,46 @@ What to know about some of them:
 - **mini-swe-agent 1** writes its commands into the text, so they are read from there. A file is refused if a reply holds a call in another form, or if most replies hold no command.
 - **Subagents.** Halbrand reads that a subagent was started, but not what it did.
 
-Scores and costs that a trace records become part of the study. `check` compares the scores, and `diff` compares both.
-
 Files can be large. A file whose lines each hold a run or a step can have any size. For any other file, the limit is 512 MB. A file packed with gzip has to be unpacked first.
+
+## Add scores to your runs
+
+`halbrand diff` needs a result for every run. `check` compares scores if there are any. Many harnesses do not write the result into the trace. You can then add it to a study:
+
+1. Put the runs that you want to compare into one folder. Give two versions of an agent two names, such as `my-harness/my-agent-1/` and `my-harness/my-agent-2/`.
+2. Import the folder: `halbrand import traces --out study.hb`.
+3. Write the results into the study, with Python. Here `careful` and `quick` are the two versions:
+
+<!-- run -->
+```python
+import halbrand as hb
+
+# The runs that solved their task, as task/harness/agent. Take them from your own results.
+solved = {"task-01/editor/careful", "task-02/editor/careful", "task-02/editor/quick"}
+
+study = hb.RunBundle("study.hb")
+runs = [run["trial_id"] for run in study.read_assignments()]
+assert solved <= set(runs), "some names do not fit any run"
+cost = {run["trial_id"]: run["cost_usd"] for run in study.read_outcomes()}
+study.write_outcomes(
+    {"trial_id": run, "solved": run in solved, "cost_usd": cost.get(run)} for run in runs
+)
+```
+
+<!-- run -->
+```sh
+halbrand diff study.hb study.hb --agents careful,quick
+```
+
+`print(runs)` shows the name of every run. For a score between 0 and 1, write `"score": 0.7` instead of `"solved"`. [Files of a study](data-contract.md#outcomesparquet) describes all columns.
+
+If you write the traces yourself, [the format of Halbrand](#a-format-you-can-write-yourself) has fields for the result.
 
 ## Runs that something else ended
 
-A run counts as failed if its trace says that the machine, the model's service or the user ended it. What the agent did until then says little about how it works.
+A **failed run** is one that the machine, the model's service or the user ended. What the agent did until then says little about how it works. A run that came to its end without solving the task is not a failed run.
 
-A run that hit a limit, filled its context window or got stuck in a loop does not count as failed. That was the agent's doing.
+A run that hit a limit, filled its context window or got stuck in a loop is not a failed run either. That was the agent's doing.
 
 | Format | A run failed if |
 |---|---|
@@ -128,9 +161,11 @@ A run that hit a limit, filled its context window or got stuck in a loop does no
 | Harbor, with `--layout harbor` | `result.json` has an exception that was not the agent's doing |
 | Your own format | `status` is `failed` |
 
-A failed run stays in the study, with its cost and without its score. `check` leaves it out. `diff` counts it as a task that was not solved, because an agent that crashes more often is worse.
+A failed run stays in the study, with its cost and without its score. `check` leaves it out. `diff` counts it as not solved, because an agent that crashes more often is worse.
 
-**Some traces do not say how the run ended.** These are lists of messages, the first event log of OpenHands, single logs of Harbor, and files without an `exit_status` or a `status`. Such a run counts as complete. The command warns and says how many there are. Take out those that something else ended.
+**Some traces do not say how the run ended.** These are lists of messages, the first event log of OpenHands, single logs of Harbor, and files without an `exit_status` or a `status`. Such a run counts as complete, and the command warns and says how many there are.
+
+Look for failed runs in the log of the harness, or among the runs without a final answer, and take them out. Then add `--partial` to `halbrand diff`, because runs are missing on purpose. If you cannot find out, you can go on. But then a run that was cut short looks like the work of an agent that stops early.
 
 Two cases leave no sign at all, so check them yourself: a session of Claude Code that the user interrupted, and errors in many versions of Codex.
 
@@ -247,7 +282,7 @@ A line is either one step or the end of a run. A step has these fields:
 | `tool` | The name of the tool. Without an `action`, the rules for tools say what it does. |
 | `arguments` | An object with the arguments of the tool, for rules that look at them. |
 | `step` | The place of the step in the run, from 1. Without it, the order of the lines counts. Number all steps of a run or none. |
-| `time` | Such as `2026-01-31T12:00:00Z`, or seconds since 1970. |
+| `time` | Such as `2026-01-31T12:00:00Z`, or seconds since 1970. An imported study counts steps and does not use it. If times matter, [build the study from your own records](data-contract.md#build-a-study-from-your-own-records). |
 
 The end of a run has these:
 
@@ -266,7 +301,7 @@ The end of a run has these:
 
 - The study is written in one go. If you stop the command, nothing is left behind. If it was killed, a folder such as `.study.hb.unfinished` stays, and the next import removes it.
 - The command never writes into a folder that holds files. Choose a new name for each study.
-- The study holds the type and the order of the actions, the names from the traces and their layout, and the scores and costs. It never holds messages, code, or the arguments of tools and commands.
+- The study contains the type and the order of the actions, the names from the traces and their layout, and the scores and costs. It never contains messages, code, or the arguments of tools and commands.
 - `report/import.json` in the study keeps what the command found, and `halbrand import --json` prints it. It names files, tools, and the programs in shell commands that Halbrand does not know. Read it before you share a study.
 - `--outsider NAME` keeps an agent apart, to test whether a model that names agents [notices an unknown one](recognise.md).
 
@@ -296,4 +331,5 @@ actions = read_trace(Path("traces/editor/careful/task-01.jsonl").read_text())
 events = to_observations("task-01/editor/careful", actions.shared)
 ```
 
-`actions.tools` has the names that the harness gives its tools. `actions.shared` has `read`, `search`, `edit`, `run`, `test` and `other`, so that harnesses can be compared.
+- `actions.tools` has the names that the harness gives its tools. `actions.shared` has `read`, `search`, `edit`, `run`, `test` and `other`, so that harnesses can be compared.
+- `to_observations` counts steps, not milliseconds. So the `study.toml` of your study needs [`cutoffs_steps`](settings.md#traces-without-times) instead of `cutoffs_ms`.
