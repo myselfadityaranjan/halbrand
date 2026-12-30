@@ -1,80 +1,514 @@
 {
- "agents_shuffled": {
-  "10": {
-   "depends_on_harness": 9,
-   "no_difference": 66,
-   "unclear": 45
+  "made up: 8 agents alike in 3 harnesses, 84 comparisons": {
+    "30": {
+      "verdicts": {
+        "any_alarm": 1,
+        "none": 79
+      }
+    }
   },
-  "20": {
-   "depends_on_harness": 4,
-   "holds": 1,
-   "no_difference": 91,
-   "unclear": 24
+  "made up: alike": {
+    "10": {
+      "verdicts": {
+        "depends_on_harness": 7,
+        "unclear": 193
+      },
+      "coverage": 0.97
+    },
+    "20": {
+      "verdicts": {
+        "depends_on_harness": 1,
+        "no_difference": 2,
+        "unclear": 197
+      },
+      "coverage": 0.98
+    },
+    "30": {
+      "verdicts": {
+        "depends_on_harness": 2,
+        "unclear": 198
+      },
+      "coverage": 0.975
+    },
+    "50": {
+      "verdicts": {
+        "depends_on_harness": 1,
+        "no_difference": 5,
+        "unclear": 194
+      },
+      "coverage": 0.99
+    },
+    "100": {
+      "verdicts": {
+        "no_difference": 38,
+        "unclear": 162
+      },
+      "coverage": 0.98
+    },
+    "300": {
+      "verdicts": {
+        "no_difference": 72,
+        "unclear": 8
+      },
+      "coverage": 0.975
+    }
   },
-  "30": {
-   "depends_on_harness": 3,
-   "holds": 1,
-   "no_difference": 104,
-   "unclear": 12
+  "made up: alike, harness shifts both": {
+    "10": {
+      "verdicts": {
+        "depends_on_harness": 3,
+        "unclear": 197
+      },
+      "coverage": 0.965
+    },
+    "20": {
+      "verdicts": {
+        "depends_on_harness": 4,
+        "unclear": 196
+      },
+      "coverage": 0.98
+    },
+    "30": {
+      "verdicts": {
+        "no_difference": 1,
+        "unclear": 199
+      },
+      "coverage": 0.98
+    },
+    "50": {
+      "verdicts": {
+        "no_difference": 2,
+        "unclear": 198
+      },
+      "coverage": 0.985
+    },
+    "100": {
+      "verdicts": {
+        "no_difference": 30,
+        "unclear": 170
+      },
+      "coverage": 0.985
+    },
+    "300": {
+      "verdicts": {
+        "depends_on_harness": 1,
+        "no_difference": 67,
+        "unclear": 12
+      },
+      "coverage": 0.975
+    }
   },
-  "50": {
-   "no_difference": 118,
-   "unclear": 2
+  "made up: difference in one harness": {
+    "10": {
+      "verdicts": {
+        "depends_on_harness": 28,
+        "unclear": 172
+      },
+      "coverage": 0.945
+    },
+    "20": {
+      "verdicts": {
+        "depends_on_harness": 46,
+        "unclear": 154
+      },
+      "coverage": 0.93
+    },
+    "30": {
+      "verdicts": {
+        "depends_on_harness": 56,
+        "unclear": 144
+      },
+      "coverage": 0.925
+    },
+    "50": {
+      "verdicts": {
+        "depends_on_harness": 107,
+        "unclear": 93
+      },
+      "coverage": 0.925
+    },
+    "100": {
+      "verdicts": {
+        "depends_on_harness": 160,
+        "unclear": 40
+      },
+      "coverage": 0.9
+    },
+    "300": {
+      "verdicts": {
+        "depends_on_harness": 78,
+        "unclear": 2
+      },
+      "coverage": 0.8375
+    }
   },
-  "100": {
-   "holds": 1,
-   "no_difference": 118,
-   "unclear": 1
+  "made up: half the difference": {
+    "10": {
+      "verdicts": {
+        "depends_on_harness": 2,
+        "unclear": 198
+      },
+      "coverage": 0.97
+    },
+    "20": {
+      "verdicts": {
+        "depends_on_harness": 1,
+        "unclear": 199
+      },
+      "coverage": 0.98
+    },
+    "30": {
+      "verdicts": {
+        "unclear": 200
+      },
+      "coverage": 0.985
+    },
+    "50": {
+      "verdicts": {
+        "depends_on_harness": 1,
+        "holds": 3,
+        "unclear": 196
+      },
+      "coverage": 0.995
+    },
+    "100": {
+      "verdicts": {
+        "holds": 28,
+        "unclear": 172
+      },
+      "coverage": 1.0
+    },
+    "300": {
+      "verdicts": {
+        "holds": 76,
+        "unclear": 4
+      },
+      "coverage": 1.0
+    }
+  },
+  "made up: reversed difference": {
+    "10": {
+      "verdicts": {
+        "depends_on_harness": 200
+      },
+      "coverage": 0.935
+    },
+    "20": {
+      "verdicts": {
+        "depends_on_harness": 200
+      },
+      "coverage": 0.95
+    },
+    "30": {
+      "verdicts": {
+        "depends_on_harness": 200
+      },
+      "coverage": 0.955
+    },
+    "50": {
+      "verdicts": {
+        "depends_on_harness": 200
+      },
+      "coverage": 0.95
+    },
+    "100": {
+      "verdicts": {
+        "depends_on_harness": 200
+      },
+      "coverage": 0.97
+    },
+    "300": {
+      "verdicts": {
+        "depends_on_harness": 80
+      },
+      "coverage": 0.9625
+    }
+  },
+  "made up: reversed difference, from step 20": {
+    "10": {
+      "verdicts": {
+        "depends_on_harness": 83,
+        "unclear": 117
+      },
+      "coverage": 0.945
+    },
+    "20": {
+      "verdicts": {
+        "depends_on_harness": 178,
+        "unclear": 22
+      },
+      "coverage": 0.95
+    },
+    "30": {
+      "verdicts": {
+        "depends_on_harness": 197,
+        "unclear": 3
+      },
+      "coverage": 0.945
+    },
+    "50": {
+      "verdicts": {
+        "depends_on_harness": 200
+      },
+      "coverage": 0.975
+    },
+    "100": {
+      "verdicts": {
+        "depends_on_harness": 200
+      },
+      "coverage": 0.98
+    },
+    "300": {
+      "verdicts": {
+        "depends_on_harness": 80
+      },
+      "coverage": 0.975
+    }
+  },
+  "made up: same difference": {
+    "10": {
+      "verdicts": {
+        "depends_on_harness": 3,
+        "unclear": 197
+      },
+      "coverage": 0.98
+    },
+    "20": {
+      "verdicts": {
+        "depends_on_harness": 1,
+        "unclear": 199
+      },
+      "coverage": 0.995
+    },
+    "30": {
+      "verdicts": {
+        "holds": 1,
+        "unclear": 199
+      },
+      "coverage": 1.0
+    },
+    "50": {
+      "verdicts": {
+        "depends_on_harness": 1,
+        "holds": 12,
+        "unclear": 187
+      },
+      "coverage": 0.99
+    },
+    "100": {
+      "verdicts": {
+        "holds": 79,
+        "unclear": 121
+      },
+      "coverage": 0.995
+    },
+    "300": {
+      "verdicts": {
+        "holds": 80
+      },
+      "coverage": 1.0
+    }
+  },
+  "made up: same difference, from step 20": {
+    "10": {
+      "verdicts": {
+        "depends_on_harness": 6,
+        "unclear": 194
+      },
+      "coverage": 0.97
+    },
+    "20": {
+      "verdicts": {
+        "depends_on_harness": 1,
+        "unclear": 199
+      },
+      "coverage": 0.98
+    },
+    "30": {
+      "verdicts": {
+        "depends_on_harness": 2,
+        "unclear": 198
+      },
+      "coverage": 0.975
+    },
+    "50": {
+      "verdicts": {
+        "depends_on_harness": 1,
+        "holds": 1,
+        "unclear": 198
+      },
+      "coverage": 0.995
+    },
+    "100": {
+      "verdicts": {
+        "holds": 7,
+        "unclear": 193
+      },
+      "coverage": 0.98
+    },
+    "300": {
+      "verdicts": {
+        "holds": 43,
+        "unclear": 37
+      },
+      "coverage": 0.975
+    }
+  },
+  "made up: same difference, harness shifts both": {
+    "10": {
+      "verdicts": {
+        "depends_on_harness": 2,
+        "unclear": 198
+      },
+      "coverage": 0.98
+    },
+    "20": {
+      "verdicts": {
+        "depends_on_harness": 1,
+        "unclear": 199
+      },
+      "coverage": 0.985
+    },
+    "30": {
+      "verdicts": {
+        "depends_on_harness": 2,
+        "unclear": 198
+      },
+      "coverage": 0.975
+    },
+    "50": {
+      "verdicts": {
+        "depends_on_harness": 2,
+        "holds": 5,
+        "unclear": 193
+      },
+      "coverage": 0.99
+    },
+    "100": {
+      "verdicts": {
+        "depends_on_harness": 1,
+        "holds": 50,
+        "unclear": 149
+      },
+      "coverage": 0.99
+    },
+    "300": {
+      "verdicts": {
+        "holds": 80
+      },
+      "coverage": 1.0
+    }
+  },
+  "real traces: agents shuffled": {
+    "10": {
+      "verdicts": {
+        "depends_on_harness": 4,
+        "unclear": 236
+      }
+    },
+    "20": {
+      "verdicts": {
+        "depends_on_harness": 1,
+        "unclear": 239
+      }
+    },
+    "30": {
+      "verdicts": {
+        "depends_on_harness": 2,
+        "no_difference": 2,
+        "unclear": 236
+      }
+    },
+    "50": {
+      "verdicts": {
+        "depends_on_harness": 1,
+        "no_difference": 7,
+        "unclear": 232
+      }
+    },
+    "100": {
+      "verdicts": {
+        "no_difference": 43,
+        "unclear": 197
+      }
+    },
+    "300": {
+      "verdicts": {
+        "no_difference": 210,
+        "unclear": 30
+      }
+    }
+  },
+  "real traces: harness shuffled": {
+    "10": {
+      "verdicts": {
+        "depends_on_harness": 2,
+        "unclear": 238
+      }
+    },
+    "20": {
+      "verdicts": {
+        "unclear": 240
+      }
+    },
+    "30": {
+      "verdicts": {
+        "unclear": 240
+      }
+    },
+    "50": {
+      "verdicts": {
+        "holds": 5,
+        "unclear": 235
+      }
+    },
+    "100": {
+      "verdicts": {
+        "holds": 128,
+        "unclear": 112
+      }
+    },
+    "300": {
+      "verdicts": {
+        "holds": 240
+      }
+    }
+  },
+  "real traces: real": {
+    "10": {
+      "verdicts": {
+        "depends_on_harness": 149,
+        "unclear": 91
+      }
+    },
+    "20": {
+      "verdicts": {
+        "depends_on_harness": 178,
+        "unclear": 62
+      }
+    },
+    "30": {
+      "verdicts": {
+        "depends_on_harness": 192,
+        "unclear": 48
+      }
+    },
+    "50": {
+      "verdicts": {
+        "depends_on_harness": 219,
+        "unclear": 21
+      }
+    },
+    "100": {
+      "verdicts": {
+        "depends_on_harness": 237,
+        "unclear": 3
+      }
+    },
+    "300": {
+      "verdicts": {
+        "depends_on_harness": 240
+      }
+    }
   }
- },
- "harness_shuffled": {
-  "10": {
-   "depends_on_harness": 5,
-   "holds": 64,
-   "no_difference": 10,
-   "unclear": 41
-  },
-  "20": {
-   "depends_on_harness": 2,
-   "holds": 104,
-   "no_difference": 1,
-   "unclear": 13
-  },
-  "30": {
-   "holds": 115,
-   "no_difference": 1,
-   "unclear": 4
-  },
-  "50": {
-   "holds": 120
-  },
-  "100": {
-   "holds": 120
-  }
- },
- "real": {
-  "10": {
-   "depends_on_harness": 100,
-   "holds": 3,
-   "no_difference": 4,
-   "unclear": 13
-  },
-  "20": {
-   "depends_on_harness": 111,
-   "no_difference": 1,
-   "unclear": 8
-  },
-  "30": {
-   "depends_on_harness": 113,
-   "holds": 2,
-   "unclear": 5
-  },
-  "50": {
-   "depends_on_harness": 117,
-   "unclear": 3
-  },
-  "100": {
-   "depends_on_harness": 120
-  }
- }
 }
