@@ -22,9 +22,7 @@ def runs(
     """Each agent mixes `read` and `open` in a way that can depend on its harness."""
     rng = random.Random(7)
     return [
-        trial(
-            f"t{i}", agent, harness, rng.choices(("read", "open"), weights, k=6), **changes
-        )
+        trial(f"t{i}", agent, harness, rng.choices(("read", "open"), weights, k=6), **changes)
         for i in range(tasks)
         for (agent, harness), weights in habits.items()
     ]
@@ -168,9 +166,7 @@ def test_withdrawing_a_run_withholds_the_check(tmp_path: Path) -> None:
     assert row["tasks"] == 59
 
 
-def test_check_from_the_command_line(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_check_from_the_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     extra = "outside_candidate_test = false"
     make_study(tmp_path / "good.hb", runs(SAME_IN_BOTH), extra=extra)
     make_study(tmp_path / "bad.hb", runs({("A", "X"): READER, ("B", "Y"): EDITOR}), extra=extra)
@@ -192,9 +188,7 @@ def test_many_agents_still_fit_on_one_screen(
 ) -> None:
     agents = "ABCDEFGH"
     rows = runs({(a, "X"): EVEN for a in agents}, tasks=1)
-    make_study(
-        tmp_path / "s.hb", rows, candidates=agents, extra="outside_candidate_test = false"
-    )
+    make_study(tmp_path / "s.hb", rows, candidates=agents, extra="outside_candidate_test = false")
     assert main(["check", str(tmp_path / "s.hb")]) == 3
     shown = capsys.readouterr().out
     assert "... and 18 more, listed with --json" in shown

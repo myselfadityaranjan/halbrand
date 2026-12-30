@@ -12,12 +12,16 @@ pub mod schema;
 pub mod study;
 
 pub use error::{AnorError, AnorResult};
-pub use lineage::{ArtifactLineageGraph, ArtifactNode, WithdrawalAuditEntry, WithdrawalImpact, WithdrawalLedger};
+pub use lineage::{
+    ArtifactLineageGraph, ArtifactNode, WithdrawalAuditEntry, WithdrawalImpact, WithdrawalLedger,
+};
 pub use manifest::{sha256_hex, verify_bundle_compatibility, BundleCompatibilitySpec, RunManifest};
 pub use schema::{
     validate_assignments, validate_identifier, validate_label_trust, validate_observation,
-    AssessmentState, AssignmentRecord, ClockDomain, ContextRecord, FeatureView, InputMode,
-    LabelRecord, LabelSource, ObservationRecord, PhysicalUnit, PlannedRole, RecipeKind,
-    ScopedAssessment, SourceGranularity, TerminalStatus, ViewDescriptor, ClaimLevel,
+    AssessmentState, AssignmentRecord, ClaimLevel, ClockDomain, ContextRecord, FeatureView,
+    InputMode, LabelRecord, LabelSource, ObservationRecord, PhysicalUnit, PlannedRole, RecipeKind,
+    ScopedAssessment, SourceGranularity, TerminalStatus, ViewDescriptor,
 };
-pub use study::{parse_study_toml, AuditConfig, ContinuityConfig, PrivacyConfig, StudyConfig, DEFAULT_SEED};
+pub use study::{
+    parse_study_toml, AuditConfig, ContinuityConfig, PrivacyConfig, StudyConfig, DEFAULT_SEED,
+};

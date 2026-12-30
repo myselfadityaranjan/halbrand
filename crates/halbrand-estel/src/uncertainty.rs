@@ -66,8 +66,7 @@ fn log_gamma_int(k: usize) -> f64 {
         (2..k).map(|i| (i as f64).ln()).sum()
     } else {
         let x = k as f64;
-        (x - 0.5) * x.ln() - x + 0.5 * (2.0 * std::f64::consts::PI).ln()
-            + 1.0 / (12.0 * x)
+        (x - 0.5) * x.ln() - x + 0.5 * (2.0 * std::f64::consts::PI).ln() + 1.0 / (12.0 * x)
             - 1.0 / (360.0 * x.powi(3))
     }
 }
@@ -210,8 +209,8 @@ pub fn grouped_bootstrap_ci(
         });
     }
     estimates.sort_by(|a, b| a.total_cmp(b));
-    let lo_idx = (((alpha / 2.0) * (estimates.len() as f64)).floor() as usize)
-        .min(estimates.len() - 1);
+    let lo_idx =
+        (((alpha / 2.0) * (estimates.len() as f64)).floor() as usize).min(estimates.len() - 1);
     let hi_idx = ((((1.0 - alpha / 2.0) * (estimates.len() as f64)).ceil() as usize)
         .saturating_sub(1))
     .min(estimates.len() - 1);

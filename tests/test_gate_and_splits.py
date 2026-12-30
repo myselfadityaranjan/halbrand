@@ -32,9 +32,7 @@ def known(splits: dict[str, int] = SPLITS, **kinds: tuple[str, ...]) -> list[dic
 
 
 def outsiders(split: str, agent: str, kinds: tuple[str, ...], n: int = 10) -> list[dict[str, Any]]:
-    return [
-        trial(f"{split}-o{i}", agent, "X", kinds, split=split, outsider=True) for i in range(n)
-    ]
+    return [trial(f"{split}-o{i}", agent, "X", kinds, split=split, outsider=True) for i in range(n)]
 
 
 def fit_and_test(root: Path, rows: list[dict[str, Any]], **toml: Any) -> tuple[dict, dict]:

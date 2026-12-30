@@ -140,9 +140,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ns = parser.parse_args(argv)
     try:
         if ns.command == "import":
-            report = import_traces(
-                ns.folder, ns.out, layout=ns.layout, outsiders=ns.outsider
-            )
+            report = import_traces(ns.folder, ns.out, layout=ns.layout, outsiders=ns.outsider)
             print(json.dumps(report, indent=2, sort_keys=True) if ns.json else _imported(report))
             return 0
 

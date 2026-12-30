@@ -293,7 +293,10 @@ pub fn validate_assignments(records: &[AssignmentRecord]) -> AnorResult<()> {
         validate_identifier("block_id", &rec.block_id, 64)?;
         if rec.started_ms < 0 {
             return Err(AnorError::InvalidSchemaCombination {
-                detail: format!("negative started_ms ({}) for trial '{}'", rec.started_ms, rec.trial_id),
+                detail: format!(
+                    "negative started_ms ({}) for trial '{}'",
+                    rec.started_ms, rec.trial_id
+                ),
             });
         }
         if !seen.insert(rec.trial_id.as_str()) {
@@ -329,13 +332,19 @@ pub fn validate_observation(obs: &ObservationRecord) -> AnorResult<()> {
     for v in [obs.value, obs.dx, obs.dy].into_iter().flatten() {
         if !v.is_finite() {
             return Err(AnorError::InvalidSchemaCombination {
-                detail: format!("non-finite numeric value in trial '{}' seq {}", obs.trial_id, obs.seq),
+                detail: format!(
+                    "non-finite numeric value in trial '{}' seq {}",
+                    obs.trial_id, obs.seq
+                ),
             });
         }
     }
     if obs.revision == 0 {
         return Err(AnorError::InvalidSchemaCombination {
-            detail: format!("observation revision must be >= 1 for trial '{}'", obs.trial_id),
+            detail: format!(
+                "observation revision must be >= 1 for trial '{}'",
+                obs.trial_id
+            ),
         });
     }
     Ok(())
@@ -358,7 +367,10 @@ pub fn validate_label_trust(
     }
     if !(0.0..=1.0).contains(&label.confidence) {
         return Err(AnorError::InvalidSchemaCombination {
-            detail: format!("label confidence {} out of [0, 1] for trial '{}'", label.confidence, label.trial_id),
+            detail: format!(
+                "label confidence {} out of [0, 1] for trial '{}'",
+                label.confidence, label.trial_id
+            ),
         });
     }
     match label.source {

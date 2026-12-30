@@ -220,9 +220,7 @@ def test_uncertainty_is_measured_across_groups(tmp_path: Path) -> None:
     ("old", "new"),
     [("seed = 1", "seed = 2"), ("seed = 1", 'seed = 1\ngroup_by = ["application_family"]')],
 )
-def test_settings_behind_the_splits_cannot_change_later(
-    tmp_path: Path, old: str, new: str
-) -> None:
+def test_settings_behind_the_splits_cannot_change_later(tmp_path: Path, old: str, new: str) -> None:
     study = make_study(
         tmp_path / "s.hb", crossed(MANY, by_site), write_splits=False, extra="seed = 1"
     )
@@ -327,9 +325,7 @@ def test_device_times_need_a_server_clock(tmp_path: Path) -> None:
 
 
 def test_retention_period_is_checked(tmp_path: Path) -> None:
-    study = make_study(
-        tmp_path / "s.hb", crossed(FIT), extra="[privacy]\nretention_days = 30"
-    )
+    study = make_study(tmp_path / "s.hb", crossed(FIT), extra="[privacy]\nretention_days = 30")
     assert not any("retention" in w for w in study.plan()["warnings"])
     manifest = study.bundle.read_manifest()
     study.bundle.write_manifest({**manifest, "created_at": "2020-01-01T00:00:00+00:00"})

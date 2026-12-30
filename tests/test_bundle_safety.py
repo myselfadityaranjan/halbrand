@@ -301,9 +301,7 @@ def test_deleting_withdrawn_records_removes_them_from_disk(tmp_path: Path) -> No
     assert list(audit["views"]["order_v1@800"]["evidence"]["incomplete_blocks"]) == ["b00"]
 
 
-def test_withdraw_from_the_command_line(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_withdraw_from_the_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     study = crossed_study(tmp_path / "s.hb")
     study.train()
     command = ["withdraw", str(study.root), "person-00", "--reason", "asked", "--delete", "--json"]

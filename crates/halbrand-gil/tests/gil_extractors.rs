@@ -29,7 +29,11 @@ fn blueprint_p15_adapter_gap_fixture_removes_unobservable_transition() {
     let opts = ExtractOptions::default();
 
     // Path 1: read, open, read -> open->read = 1, eligible_pairs = 2
-    let p1 = vec![action(0, "read", 10), action(1, "open", 20), action(2, "read", 30)];
+    let p1 = vec![
+        action(0, "read", 10),
+        action(1, "open", 20),
+        action(2, "read", 30),
+    ];
     let r1 = replay_trial("t-1", &p1, &ReplayConfig::at_cutoff(100)).unwrap();
     let v1 = extract_view(&r1, ViewKind::OrderV1, &opts).unwrap();
     let idx_or = v1
@@ -46,7 +50,11 @@ fn blueprint_p15_adapter_gap_fixture_removes_unobservable_transition() {
     assert_eq!(v1.values[idx_pairs], 2.0);
 
     // Path 2: read, read, open -> same counts, open->read = 0
-    let p2 = vec![action(0, "read", 10), action(1, "read", 20), action(2, "open", 30)];
+    let p2 = vec![
+        action(0, "read", 10),
+        action(1, "read", 20),
+        action(2, "open", 30),
+    ];
     let r2 = replay_trial("t-1", &p2, &ReplayConfig::at_cutoff(100)).unwrap();
     let c1 = extract_view(&r1, ViewKind::CountsV1, &opts).unwrap();
     let c2 = extract_view(&r2, ViewKind::CountsV1, &opts).unwrap();
@@ -56,7 +64,11 @@ fn blueprint_p15_adapter_gap_fixture_removes_unobservable_transition() {
     assert_eq!(v2.values[idx_pairs], 2.0);
 
     // Insert collection gap after open in path 1 (seq 2 missing, next is seq 3)
-    let p1_gap = vec![action(0, "read", 10), action(1, "open", 20), action(3, "read", 30)];
+    let p1_gap = vec![
+        action(0, "read", 10),
+        action(1, "open", 20),
+        action(3, "read", 30),
+    ];
     let r_gap = replay_trial("t-1", &p1_gap, &ReplayConfig::at_cutoff(100)).unwrap();
     let v_gap = extract_view(&r_gap, ViewKind::OrderV1, &opts).unwrap();
     assert_eq!(v_gap.values[idx_or], 0.0);
@@ -85,8 +97,16 @@ fn counts_bit_respects_cutoff_and_never_leaks_future_second_action() {
         bit_target_kind: "R".into(),
         ..ExtractOptions::default()
     };
-    let a = vec![action(0, "O", 190), action(1, "R", 540), action(2, "O", 750)];
-    let b = vec![action(0, "O", 190), action(1, "O", 540), action(2, "R", 750)];
+    let a = vec![
+        action(0, "O", 190),
+        action(1, "R", 540),
+        action(2, "O", 750),
+    ];
+    let b = vec![
+        action(0, "O", 190),
+        action(1, "O", 540),
+        action(2, "R", 750),
+    ];
 
     // At 450 ms only seq 0 (available at 200 ms) is visible
     let ra_early = replay_trial("t-1", &a, &ReplayConfig::at_cutoff(450)).unwrap();
@@ -137,7 +157,11 @@ fn pointer_scroll_timing_and_typing_extractors_enforce_guards() {
     };
     let rs = replay_trial(
         "t-1",
-        &[mk_scroll(0, 10, 10.0), mk_scroll(1, 110, -10.0), mk_scroll(2, 210, -5.0)],
+        &[
+            mk_scroll(0, 10, 10.0),
+            mk_scroll(1, 110, -10.0),
+            mk_scroll(2, 210, -5.0),
+        ],
         &ReplayConfig::at_cutoff(500),
     )
     .unwrap();
@@ -188,9 +212,16 @@ fn keys_separate_everything_the_model_can_see() {
     };
 
     // Events outside the vocabulary change the total, so they must change the key.
-    let one = view(&[action(0, "read", 10), action(1, "click", 20)], ViewKind::CountsV1);
+    let one = view(
+        &[action(0, "read", 10), action(1, "click", 20)],
+        ViewKind::CountsV1,
+    );
     let two = view(
-        &[action(0, "read", 10), action(1, "click", 20), action(2, "click", 30)],
+        &[
+            action(0, "read", 10),
+            action(1, "click", 20),
+            action(2, "click", 30),
+        ],
         ViewKind::CountsV1,
     );
     assert_ne!(one.exact_key, two.exact_key);
@@ -200,7 +231,10 @@ fn keys_separate_everything_the_model_can_see() {
     let mut other_stream = action(0, "open", 20);
     other_stream.stream_id = "s1".into();
     let split = view(&[action(0, "read", 10), other_stream], ViewKind::PathV1);
-    let joined = view(&[action(0, "read", 10), action(1, "open", 20)], ViewKind::PathV1);
+    let joined = view(
+        &[action(0, "read", 10), action(1, "open", 20)],
+        ViewKind::PathV1,
+    );
     assert_eq!(split.exact_key.as_deref(), Some("read||open"));
     assert_eq!(joined.exact_key.as_deref(), Some("read>open"));
 

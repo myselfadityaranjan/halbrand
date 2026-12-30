@@ -31,22 +31,14 @@ def validate_labels(
     allow_inferred: bool = False,
     allow_self_declared: bool = False,
 ) -> bool:
-    return bool(
-        _core.validate_labels_json(json.dumps(labels), allow_inferred, allow_self_declared)
-    )
+    return bool(_core.validate_labels_json(json.dumps(labels), allow_inferred, allow_self_declared))
 
 
-def verify_bundle_compatibility(
-    expected: dict[str, Any], actual: dict[str, Any]
-) -> bool:
-    return bool(
-        _core.verify_bundle_compatibility_json(json.dumps(expected), json.dumps(actual))
-    )
+def verify_bundle_compatibility(expected: dict[str, Any], actual: dict[str, Any]) -> bool:
+    return bool(_core.verify_bundle_compatibility_json(json.dumps(expected), json.dumps(actual)))
 
 
-def descriptor_for_view(
-    view: str, options: dict[str, Any] | None = None
-) -> dict[str, Any]:
+def descriptor_for_view(view: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
     opts_json = json.dumps(options) if options is not None else None
     return json.loads(_core.descriptor_for_view_json(view, opts_json))
 
@@ -222,9 +214,7 @@ def register_artifacts(
     return json.loads(_core.register_artifacts_json(json.dumps(ledger), artifacts))
 
 
-def apply_withdrawal(
-    ledger: dict[str, Any], record_id: str, reason: str
-) -> dict[str, Any]:
+def apply_withdrawal(ledger: dict[str, Any], record_id: str, reason: str) -> dict[str, Any]:
     return json.loads(_core.apply_withdrawal_json(json.dumps(ledger), record_id, reason))
 
 

@@ -299,9 +299,7 @@ def compute_agent_scorecard(
     per_candidate: dict[str, dict[str, Any]] = {}
     for cand in sorted({r["true_label"] for r in known_rows}):
         c_rows = [r for r in known_rows if r["true_label"] == cand]
-        c_correct = sum(
-            1 for r in c_rows if r["state"] == "issued" and r["pred_label"] == cand
-        )
+        c_correct = sum(1 for r in c_rows if r["state"] == "issued" and r["pred_label"] == cand)
         per_candidate[cand] = {
             "assigned": len(c_rows),
             "correct": c_correct,
@@ -321,9 +319,7 @@ def compute_agent_scorecard(
     # Outsider naming over both assigned and eligible outsiders
     out_states = Counter(r["state"] for r in outsiders)
     n_out_assigned = len(outsiders)
-    n_out_eligible = sum(
-        1 for r in outsiders if r["state"] not in SILENT_STATES
-    )
+    n_out_eligible = sum(1 for r in outsiders if r["state"] not in SILENT_STATES)
     n_out_named = sum(1 for r in outsiders if r["state"] == "issued")
 
     # Trials in one group are related, so the group is the unit of evidence.
@@ -334,9 +330,7 @@ def compute_agent_scorecard(
         (
             float(
                 sum(
-                    1
-                    for r in rows
-                    if r["state"] == "issued" and r["pred_label"] == r["true_label"]
+                    1 for r in rows if r["state"] == "issued" and r["pred_label"] == r["true_label"]
                 )
             ),
             float(len(rows)),

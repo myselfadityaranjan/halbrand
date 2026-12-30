@@ -76,9 +76,7 @@ def _simple_commands(text: str) -> list[tuple[list[str], bool]]:
 
 
 def _simple_action(words: list[str], writes: bool) -> str | None:
-    while words and (
-        words[0] in _KEYWORDS or words[0] in _WRAPPERS or re.match(r"\w+=", words[0])
-    ):
+    while words and (words[0] in _KEYWORDS or words[0] in _WRAPPERS or re.match(r"\w+=", words[0])):
         wrapped = words[0] in _WRAPPERS
         words = words[1:]
         while wrapped and words and re.match(r"-|\d+[smh]?$|\w+=", words[0]):
@@ -112,6 +110,8 @@ def _runs_tests(arguments: list[str]) -> bool:
     if script is None or "-c" in arguments[:script]:
         return "test" in arguments[:1]
     takes_verb = arguments[script].endswith(("manage.py", "setup.py"))
-    return arguments[script].endswith(_TEST_SCRIPTS) or arguments[script] == "test" or (
-        takes_verb and "test" in arguments[script + 1 : script + 2]
+    return (
+        arguments[script].endswith(_TEST_SCRIPTS)
+        or arguments[script] == "test"
+        or (takes_verb and "test" in arguments[script + 1 : script + 2])
     )

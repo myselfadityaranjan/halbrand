@@ -34,8 +34,7 @@ def design(
 
 def outsiders(kinds: tuple[str, ...], count: int) -> list[dict[str, Any]]:
     return [
-        trial(f"fit{i}", "C", "X", kinds, split="outsider_dev", outsider=True)
-        for i in range(count)
+        trial(f"fit{i}", "C", "X", kinds, split="outsider_dev", outsider=True) for i in range(count)
     ]
 
 
@@ -231,9 +230,7 @@ def test_fault_10_model_mismatch(tmp_path: Path) -> None:
     def counting(name: str, vocabulary: str) -> hb.Study:
         extra = f"{CLOSED_SET}\n[extract]\nvocabulary = [{vocabulary}]"
         paths = {"A": ("read", "read", "open"), "B": ("read", "open", "open")}
-        study = make_study(
-            tmp_path / name, design(paths=paths), views=("counts_v1",), extra=extra
-        )
+        study = make_study(tmp_path / name, design(paths=paths), views=("counts_v1",), extra=extra)
         study.train(challenger=None)
         return study
 

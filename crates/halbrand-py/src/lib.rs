@@ -11,8 +11,7 @@ use halbrand_anor::{
 use halbrand_estel::{
     brier_calibration, clopper_pearson_ci, compute_frontier_partial, empirical_ceiling,
     grouped_bootstrap_ci, profile_threshold_gap, zero_budget_intersection_partial,
-    zero_error_upper_bound,
-    SolverConfig,
+    zero_error_upper_bound, SolverConfig,
 };
 use halbrand_gil::{descriptor_for_view, extract_view, ExtractOptions, ViewKind};
 use halbrand_ithil::{
@@ -152,10 +151,9 @@ fn replay_and_extract_batch_json(
         trials
             .par_iter()
             .map(|t| {
-                let replay = replay_trial(&t.trial_id, &t.observations, &cfg)
-                    .map_err(|e| e.to_string())?;
-                let extracted =
-                    extract_view(&replay, kind, &opts).map_err(|e| e.to_string())?;
+                let replay =
+                    replay_trial(&t.trial_id, &t.observations, &cfg).map_err(|e| e.to_string())?;
+                let extracted = extract_view(&replay, kind, &opts).map_err(|e| e.to_string())?;
                 Ok(ReplayAndExtractItem {
                     trial_id: t.trial_id.clone(),
                     replay,
@@ -295,8 +293,7 @@ fn profile_threshold_gap_json(
 ) -> PyResult<String> {
     let genuine: BTreeMap<String, Vec<i64>> =
         serde_json::from_str(genuine_json).map_err(to_py_err)?;
-    let nonmates: BTreeMap<String, i64> =
-        serde_json::from_str(nonmates_json).map_err(to_py_err)?;
+    let nonmates: BTreeMap<String, i64> = serde_json::from_str(nonmates_json).map_err(to_py_err)?;
     let report = py
         .detach(|| {
             profile_threshold_gap(

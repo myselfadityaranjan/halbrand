@@ -175,8 +175,7 @@ pub fn zero_budget_intersection_partial(
     let safe_groups: Vec<String> = groups
         .iter()
         .filter(|(g, rows)| {
-            !incomplete.contains(*g)
-                && rows.iter().all(|(k, _)| safe_keys_set.contains(k.as_str()))
+            !incomplete.contains(*g) && rows.iter().all(|(k, _)| safe_keys_set.contains(k.as_str()))
         })
         .map(|(g, _)| g.clone())
         .collect();
@@ -642,7 +641,12 @@ fn solve_exact_branch_and_bound(
             budget: node_budget,
             nodes: 0,
             exhausted: false,
-            best: (init_cost, -(init_complete as isize), init_idxs.len(), init_idxs),
+            best: (
+                init_cost,
+                -(init_complete as isize),
+                init_idxs.len(),
+                init_idxs,
+            ),
         };
 
         let empty = BitSet::new(num_keys);
@@ -724,7 +728,8 @@ fn build_curve(
         match chosen {
             None => curve.push(FrontierPoint::blank(quota, FrontierPointStatus::Impossible)),
             Some((cost, neg_complete, _, key_idxs)) => {
-                let required_keys: Vec<String> = key_idxs.iter().map(|&i| keys[i].clone()).collect();
+                let required_keys: Vec<String> =
+                    key_idxs.iter().map(|&i| keys[i].clone()).collect();
                 let named_set: BTreeSet<&str> = required_keys.iter().map(String::as_str).collect();
                 let mut named_bs = BitSet::new(keys.len());
                 for &i in &key_idxs {

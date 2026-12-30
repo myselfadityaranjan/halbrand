@@ -122,9 +122,7 @@ def run_cell(pair: tuple[str, str], vocabulary: str, view: str, cutoff: int) -> 
         y = [labels[t] for t in usable]
         larger = max(Counter(y).values()) / len(y)
         folds = KFold(5, shuffle=True, random_state=SEED)
-        accuracy = float(
-            cross_val_score(regression(), features.matrix(usable), y, cv=folds).mean()
-        )
+        accuracy = float(cross_val_score(regression(), features.matrix(usable), y, cv=folds).mean())
 
         chosen = study.train()["selected_model"]
         result = study.evaluate()["models"][chosen]
@@ -199,9 +197,7 @@ def run_harness_test(pair: tuple[str, str]) -> dict[str, Any]:
     by_cell = []
     for view in VIEWS:
         with tempfile.TemporaryDirectory() as folder:
-            study = build_study(
-                Path(folder) / "s.hb", _traces, pair, "shared", view, CUTOFFS[-1]
-            )
+            study = build_study(Path(folder) / "s.hb", _traces, pair, "shared", view, CUTOFFS[-1])
             study.plan()
             labels = {r["trial_id"]: r["target"] for r in study.bundle.read_labels()}
             test = {s["trial_id"] for s in study.bundle.read_splits() if s["role"] == "test"}
@@ -263,9 +259,7 @@ def decide(cells: list[dict], harness: list[dict]) -> dict[str, Any]:
         kind: {
             view: {
                 str(cutoff): median(
-                    c["repeats"][kind]
-                    for c in shared
-                    if (c["view"], c["cutoff"]) == (view, cutoff)
+                    c["repeats"][kind] for c in shared if (c["view"], c["cutoff"]) == (view, cutoff)
                 )
                 for cutoff in CUTOFFS
             }
@@ -273,14 +267,10 @@ def decide(cells: list[dict], harness: list[dict]) -> dict[str, Any]:
         }
         for kind in ("input_key", "exact_key")
     }
-    differ = [
-        c for c in shared if c["checks"]["audit_tolerant"] != c["checks"]["zero_tolerant"]
-    ]
+    differ = [c for c in shared if c["checks"]["audit_tolerant"] != c["checks"]["zero_tolerant"]]
     scores = {check: balanced_accuracy(shared, check) for check in CHECKS}
     best_other = max(scores["notebook"] or 0, scores["zero_tolerant"] or 0)
-    ahead = scores["audit_tolerant"] is not None and (
-        scores["audit_tolerant"] >= best_other + 0.10
-    )
+    ahead = scores["audit_tolerant"] is not None and (scores["audit_tolerant"] >= best_other + 0.10)
     enough = len(differ) >= 0.10 * len(shared)
     return {
         "1_repeats": {
