@@ -1,51 +1,105 @@
 //! JSON as harnesses really write it.
 
+use serde::de::IgnoredAny;
 use serde_json::Value;
 
 use crate::trace::TraceError;
 
-/// Parses JSON, including two things that Python writes although the standard forbids them: the
-/// numbers `NaN` and `Infinity`, which become `null`, and halves of a character in `\u` escapes,
-/// which become the replacement character. Returns `None` for anything else that is not JSON.
+/// How many lists and objects inside each other are kept. No format needs more than ten.
+const DEEPEST: usize = 100;
+
+/// Parses JSON as Python writes it. The numbers `NaN` and `Infinity`, numbers that are too large
+/// for a double, and lists or objects more than 100 levels deep become `null`. Halves of a
+/// character in `\u` escapes become the replacement character. Returns `None` for anything else
+/// that is not JSON.
 #[must_use]
 pub fn parse_json(text: &str) -> Option<Value> {
-    serde_json::from_str(text)
-        .or_else(|_| serde_json::from_str(&standard_json(text)))
-        .ok()
+    if let Ok(value) = serde_json::from_str(text) {
+        return Some(value);
+    }
+    let text = standard_json(text);
+    if let Ok(value) = serde_json::from_str(&text) {
+        return Some(value);
+    }
+    // This also checks the parts that are left out below, and it can go to any depth.
+    serde_json::from_str::<IgnoredAny>(&text).ok()?;
+    serde_json::from_str(&shallow(&text)).ok()
 }
 
-/// Parses JSON lines, with their numbers. Empty lines are skipped.
+/// Parses one line of a file. The number of the line is only for the error.
+pub(crate) fn parse_line(line: usize, text: &str) -> Result<(usize, Value), TraceError> {
+    let value = parse_json(text).ok_or(TraceError::LineNotJson { line })?;
+    Ok((line, value))
+}
+
+/// Parses JSON lines, with their numbers from `first` on. Empty lines are skipped.
 pub(crate) fn parse_lines(
     text: &str,
+    first: usize,
 ) -> impl Iterator<Item = Result<(usize, Value), TraceError>> + '_ {
-    let lines = text.lines().enumerate().map(|(at, line)| (at + 1, line));
-    lines
-        .filter(|(_, line)| !line.trim().is_empty())
-        .map(|(line, text)| {
-            let value = parse_json(text).ok_or(TraceError::LineNotJson { line })?;
-            Ok((line, value))
-        })
+    let lines = text.lines().enumerate();
+    let lines = lines.filter(|(_, line)| !line.trim().is_empty());
+    lines.map(move |(at, line)| parse_line(first + at, line))
 }
 
-/// The text in a file, which is UTF-8 unless a mark at its start says that it is UTF-16.
+/// How the text in a file is written, as a mark at its start says. Without one it is UTF-8.
+enum Encoding {
+    Utf8,
+    Utf16(fn([u8; 2]) -> u16),
+}
+
+impl Encoding {
+    /// The encoding of these bytes, and the bytes after the mark.
+    fn of(bytes: &[u8]) -> (Self, &[u8]) {
+        match bytes {
+            [0xEF, 0xBB, 0xBF, text @ ..] => (Self::Utf8, text),
+            [0xFF, 0xFE, text @ ..] => (Self::Utf16(u16::from_le_bytes), text),
+            [0xFE, 0xFF, text @ ..] => (Self::Utf16(u16::from_be_bytes), text),
+            text => (Self::Utf8, text),
+        }
+    }
+}
+
+/// Whether a file that starts with these bytes is text in UTF-16.
+pub(crate) fn is_utf16(start: &[u8]) -> bool {
+    matches!(Encoding::of(start).0, Encoding::Utf16(_))
+}
+
+/// The text in a file, or `None` if it is something else.
 pub(crate) fn decode(bytes: Vec<u8>) -> Option<String> {
-    let units = |of: fn([u8; 2]) -> u16| {
-        let (pairs, half) = bytes[2..].as_chunks::<2>();
-        let units: Vec<u16> = pairs.iter().copied().map(of).collect();
-        String::from_utf16(&units).ok().filter(|_| half.is_empty())
-    };
-    match bytes[..] {
-        [0xEF, 0xBB, 0xBF, ..] => String::from_utf8(bytes[3..].to_vec()).ok(),
-        [0xFF, 0xFE, ..] => units(u16::from_le_bytes),
-        [0xFE, 0xFF, ..] => units(u16::from_be_bytes),
-        _ => String::from_utf8(bytes).ok(),
+    match Encoding::of(&bytes) {
+        (Encoding::Utf8, text) if text.len() == bytes.len() => String::from_utf8(bytes).ok(),
+        (Encoding::Utf8, text) => std::str::from_utf8(text).ok().map(str::to_owned),
+        (Encoding::Utf16(unit), text) => {
+            let (pairs, half) = text.as_chunks::<2>();
+            let units = char::decode_utf16(pairs.iter().copied().map(unit));
+            units
+                .collect::<Result<_, _>>()
+                .ok()
+                .filter(|_| half.is_empty())
+        }
+    }
+}
+
+/// The text at the start of a file, which can stop in the middle of a character.
+pub(crate) fn decode_start(bytes: &[u8]) -> String {
+    match Encoding::of(bytes) {
+        (Encoding::Utf8, text) => String::from_utf8_lossy(text).into_owned(),
+        (Encoding::Utf16(unit), text) => {
+            let units = text.as_chunks::<2>().0.iter().copied().map(unit);
+            let letters = char::decode_utf16(units);
+            letters
+                .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+                .collect()
+        }
     }
 }
 
 fn standard_json(text: &str) -> String {
+    let starts = |c: char| matches!(c, '"' | 'N' | 'I' | '-') || c.is_ascii_digit();
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(at) = rest.find(['"', 'N', 'I', '-']) {
+    while let Some(at) = rest.find(starts) {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
         let bare = ["NaN", "Infinity", "-Infinity"];
@@ -56,8 +110,59 @@ fn standard_json(text: &str) -> String {
             out.push_str("null");
             rest = after;
         } else {
-            out.push_str(&rest[..1]);
-            rest = &rest[1..];
+            let in_number =
+                |c: char| matches!(c, '-' | '+' | '.' | 'e' | 'E') || c.is_ascii_digit();
+            // A letter that starts no known word is copied by itself.
+            let end = rest[1..].find(|c| !in_number(c));
+            let end = end.map_or(rest.len(), |end| end + 1);
+            let (number, after) = rest.split_at(end);
+            out.push_str(if is_too_large(number) { "null" } else { number });
+            rest = after;
+        }
+    }
+    out + rest
+}
+
+/// Whether this is a number in JSON that no double can hold, such as `1e999`.
+fn is_too_large(number: &str) -> bool {
+    number.parse().is_ok_and(f64::is_infinite) && serde_json::from_str::<IgnoredAny>(number).is_ok()
+}
+
+/// Puts `null` in the place of everything that lies too deep. The text must be JSON.
+fn shallow(text: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0;
+    let mut rest = text;
+    while let Some(at) = rest.find(['"', '[', '{', ']', '}']) {
+        let is_kept = depth <= DEEPEST;
+        if is_kept {
+            out.push_str(&rest[..at]);
+        }
+        let (found, after) = rest[at..].split_at(1);
+        rest = after;
+        match found {
+            "\"" => {
+                let mut string = String::new();
+                rest = copy_string(rest, &mut string);
+                if is_kept {
+                    out.push('"');
+                    out.push_str(&string);
+                }
+            }
+            "[" | "{" => {
+                depth += 1;
+                if depth <= DEEPEST {
+                    out.push_str(found);
+                } else if is_kept {
+                    out.push_str("null");
+                }
+            }
+            _ => {
+                depth -= 1;
+                if is_kept {
+                    out.push_str(found);
+                }
+            }
         }
     }
     out + rest
@@ -110,6 +215,69 @@ mod tests {
             parse_json(r#"["\ud83d", "\ud83d\ude00", "\\ud83d", "é\ude00\"x", NaN]"#),
             Some(json!(["\u{fffd}", "😀", "\\ud83d", "é\u{fffd}\"x", null]))
         );
+    }
+
+    #[test]
+    fn numbers_that_no_double_holds_are_left_out() {
+        let digits = "9".repeat(400);
+        let text = format!(
+            r#"{{"a": 1e999, "b": -1E+999, "c": {digits}, "d": -{digits}.5, "e": 1e308, "f": "1e999"}}"#
+        );
+        assert_eq!(
+            parse_json(&text),
+            Some(json!({"a": null, "b": null, "c": null, "d": null, "e": 1e308, "f": "1e999"}))
+        );
+        assert_eq!(parse_json("1e999"), Some(json!(null)));
+        for text in [
+            "01e999", "+1e999", "1e999.5", ".1e999", "1e999e1", "[1e999", "1e999 1",
+        ] {
+            assert_eq!(parse_json(text), None, "{text}");
+        }
+    }
+
+    /// Lists in each other, with a name and a text on each level.
+    fn nested(levels: usize) -> String {
+        let start = r#"{"a": ["]}", "#.repeat(levels);
+        format!("{start}1{}", "]}".repeat(levels))
+    }
+
+    #[test]
+    fn what_lies_too_deep_is_left_out_and_the_rest_is_kept() {
+        for levels in [1, 50, 51, 60, 63, 64, 65, 1000, 100_000] {
+            let text = format!(
+                r#"{{"before": 1, "deep": {}, "after": [2]}}"#,
+                nested(levels)
+            );
+            let value = parse_json(&text).unwrap();
+            assert_eq!(
+                (&value["before"], &value["after"]),
+                (&json!(1), &json!([2]))
+            );
+            let mut inner = &value["deep"];
+            let mut depth = 0;
+            while let Some(next) = inner.pointer("/a/1") {
+                assert_eq!(inner["a"][0], "]}");
+                (inner, depth) = (next, depth + 1);
+            }
+            // The parser goes a little deeper by itself.
+            let end = if levels <= 63 {
+                json!(1)
+            } else {
+                json!({"a": null})
+            };
+            assert_eq!(*inner, end, "{levels}");
+            assert_eq!(depth, if levels <= 63 { levels } else { 49 }, "{levels}");
+        }
+    }
+
+    #[test]
+    fn mistakes_in_what_lies_too_deep_are_found() {
+        let deep = |inside: &str| "[".repeat(200) + inside + &"]".repeat(200);
+        assert!(parse_json(&deep("[1, 1e999, NaN]")).is_some());
+        for inside in ["[1,]", "}", "]", "[", "[1 2]", "nul", "\"a", "{1: 2}", "[}"] {
+            assert_eq!(parse_json(&deep(inside)), None, "{inside}");
+        }
+        assert_eq!(parse_json(&"[".repeat(200_000)), None);
     }
 
     #[test]

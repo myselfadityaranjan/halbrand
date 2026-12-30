@@ -1,6 +1,10 @@
 //! What programs do, by their name and first arguments.
 
+use super::launchers::{is_option, without_options};
+use super::DEEPEST;
 use crate::action::Action;
+
+pub type Words = &'static [&'static str];
 
 /// What the tables say about a program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -9,170 +13,6 @@ pub enum Usual {
     Nothing,
     Does(Action),
     Unknown,
-}
-
-/// A program that starts another one, as `sudo` and `uv run` do.
-pub struct Launcher {
-    name: &'static str,
-    /// One of these must come first. Empty if the other program follows at once.
-    verbs: &'static [&'static str],
-    /// Options that take the next word as their value.
-    values: &'static [&'static str],
-    /// How many words stand between the options and the other program.
-    skipped: usize,
-}
-
-pub type Words = &'static [&'static str];
-
-const fn launcher(name: &'static str, verbs: Words, values: Words) -> Launcher {
-    Launcher {
-        name,
-        verbs,
-        values,
-        skipped: 0,
-    }
-}
-
-/// Programs that start another one as it is.
-pub const WRAPPERS: [Launcher; 17] = [
-    launcher("builtin", &[], &[]),
-    launcher("command", &[], &[]),
-    launcher("doas", &[], &["-C", "-u"]),
-    launcher("dotenv", &["run"], &["-f", "--file"]),
-    launcher("env", &[], &["-u", "-C", "--unset", "--chdir"]),
-    launcher("exec", &[], &["-a"]),
-    launcher("ionice", &[], &["-c", "-n", "--class", "--classdata"]),
-    launcher("nice", &[], &["-n", "--adjustment"]),
-    launcher("nohup", &[], &[]),
-    launcher("setsid", &[], &[]),
-    launcher(
-        "stdbuf",
-        &[],
-        &["-i", "-o", "-e", "--input", "--output", "--error"],
-    ),
-    launcher(
-        "sudo",
-        &[],
-        &[
-            "-C", "-D", "-R", "-T", "-g", "-h", "-p", "-u", "--chdir", "--group", "--host",
-            "--prompt", "--user",
-        ],
-    ),
-    launcher("time", &[], &["-f", "-o", "--format", "--output"]),
-    Launcher {
-        name: "timeout",
-        verbs: &[],
-        values: &["-k", "-s", "--kill-after", "--signal"],
-        skipped: 1,
-    },
-    launcher("watch", &[], &["-n", "--interval"]),
-    launcher(
-        "xargs",
-        &[],
-        &[
-            "-E",
-            "-I",
-            "-L",
-            "-P",
-            "-a",
-            "-d",
-            "-n",
-            "-s",
-            "--arg-file",
-            "--delimiter",
-            "--max-args",
-            "--max-chars",
-            "--max-procs",
-            "--process-slot-var",
-        ],
-    ),
-    launcher("xvfb-run", &[], &["-e", "-f", "-n", "-p", "-s"]),
-];
-
-const CONDA_VALUES: Words = &["-n", "--name", "-p", "--prefix", "--cwd"];
-const UV_VALUES: Words = &[
-    "-p",
-    "--directory",
-    "--env-file",
-    "--extra",
-    "--from",
-    "--group",
-    "--index-url",
-    "--package",
-    "--project",
-    "--python",
-    "--with",
-    "--with-editable",
-    "--with-requirements",
-];
-
-/// Programs that start another one inside a project.
-pub const RUNNERS: [Launcher; 23] = [
-    launcher("bun", &["x"], &[]),
-    launcher("bundle", &["exec"], &[]),
-    launcher("bunx", &[], &[]),
-    launcher("conda", &["run"], CONDA_VALUES),
-    launcher("hatch", &["run"], &["-e", "--env"]),
-    launcher("mamba", &["run"], CONDA_VALUES),
-    launcher("micromamba", &["run"], CONDA_VALUES),
-    launcher("mise", &["exec", "x"], &[]),
-    launcher("npm", &["exec", "x"], &["-p", "--package"]),
-    launcher("npx", &[], &["-p", "--package"]),
-    launcher("opam", &["exec"], &[]),
-    launcher("pdm", &["run"], &["-p", "--project"]),
-    launcher("pipenv", &["run"], &[]),
-    launcher("pipx", &["run"], &["--spec"]),
-    launcher(
-        "pixi",
-        &["run"],
-        &["-e", "--environment", "--manifest-path"],
-    ),
-    launcher("pnpm", &["dlx", "exec"], &["-C", "-F", "--dir", "--filter"]),
-    launcher(
-        "poetry",
-        &["run"],
-        &["-C", "--directory", "-P", "--project"],
-    ),
-    launcher("pyenv", &["exec"], &[]),
-    launcher("rbenv", &["exec"], &[]),
-    launcher("rye", &["run"], &[]),
-    launcher("uv", &["run"], UV_VALUES),
-    launcher("uvx", &[], UV_VALUES),
-    launcher("yarn", &["dlx", "exec"], &["--cwd"]),
-];
-
-/// The other program and its arguments, if `name` starts one here.
-pub fn launched<'a>(
-    launchers: &[Launcher],
-    name: &str,
-    arguments: &'a [String],
-) -> Option<&'a [String]> {
-    let launcher = launchers.iter().find(|launcher| launcher.name == name)?;
-    let mut words = without_options(arguments, launcher.values);
-    if !launcher.verbs.is_empty() {
-        let (verb, after) = words.split_first()?;
-        if !launcher.verbs.contains(&verb.as_str()) {
-            return None;
-        }
-        words = without_options(after, launcher.values);
-    }
-    words.get(launcher.skipped..).filter(|w| !w.is_empty())
-}
-
-/// Skips the options in front, and the word behind each option in `values`.
-pub fn without_options<'a>(mut words: &'a [String], values: &[&str]) -> &'a [String] {
-    while let Some((first, after)) = words.split_first() {
-        if !is_option(first) {
-            break;
-        }
-        let taken = usize::from(values.contains(&first.as_str())).min(after.len());
-        words = &after[taken..];
-    }
-    words
-}
-
-fn is_option(word: &str) -> bool {
-    word.starts_with(['-', '+'])
 }
 
 /// Programs that do nothing but run tests.
@@ -324,8 +164,24 @@ const INTERPRETERS: [(&str, Words); 5] = [
 ];
 const NODE_VALUES: Words = &["-C", "-e", "-r", "--import", "--loader", "--require"];
 
+/// Functions that run the tests of a package, in the code that `R` or `julia` gets.
+const TEST_FUNCTIONS: [&str; 6] = [
+    "Pkg.test(",
+    "devtools::check(",
+    "devtools::test(",
+    "rcmdcheck",
+    "testthat::",
+    "tinytest::",
+];
+
 /// Whether a program was asked to run tests.
 pub fn runs_tests(name: &str, arguments: &[String]) -> bool {
+    match name {
+        "R" if arguments.starts_with(&["CMD".into(), "check".into()]) => return true,
+        "R" | "Rscript" | "julia" => return runs_test_code(arguments),
+        "perl" | "ruby" if runs_test_file(name, arguments) => return true,
+        _ => {}
+    }
     let Some(values) = words_of(&INTERPRETERS, name) else {
         return tests(name, arguments);
     };
@@ -338,50 +194,114 @@ pub fn runs_tests(name: &str, arguments: &[String]) -> bool {
         })
 }
 
-fn tests(name: &str, arguments: &[String]) -> bool {
-    if TEST_PROGRAMS.contains(&name) {
-        return true;
-    }
-    if matches!(name, "clj" | "clojure") {
-        // Their options name what to use from the project, as in `-M:dev:test`.
-        return arguments
+/// Whether `R` or `julia` gets code that calls such a function, or the script that a package has for
+/// its tests.
+fn runs_test_code(arguments: &[String]) -> bool {
+    let calls = |code: &str| {
+        TEST_FUNCTIONS
             .iter()
-            .filter(|word| is_option(word))
-            .any(|word| word.split(':').any(is_test_target));
+            .any(|function| code.contains(function))
+    };
+    let code = arguments
+        .windows(2)
+        .filter(|pair| matches!(&*pair[0], "-e" | "-E" | "--eval"));
+    code.into_iter().any(|pair| calls(&pair[1]))
+        || arguments.iter().any(|word| {
+            word.strip_prefix("--eval=").is_some_and(calls)
+                || matches!(word.rsplit('/').next(), Some("runtests.jl" | "testthat.R"))
+        })
+}
+
+/// Whether `perl` or `ruby` starts a file of tests, such as `t/a.t` or `test/a_test.rb`.
+fn runs_test_file(name: &str, arguments: &[String]) -> bool {
+    let words = without_options(arguments, &["-C", "-E", "-I", "-e", "-r"]);
+    let options = &arguments[..arguments.len() - words.len()];
+    // With code in an option, the files are what the code reads.
+    let has_code = |word: &String| {
+        let letters = word.strip_prefix('-').unwrap_or_default().chars();
+        let mut flags = letters.take_while(|c| !['-', 'C', 'I', 'M', 'm', 'r'].contains(c));
+        flags.any(|c| c.eq_ignore_ascii_case(&'e'))
+    };
+    let Some(path) = words.first().filter(|_| !options.iter().any(has_code)) else {
+        return false;
+    };
+    if name == "perl" {
+        return path.ends_with(".t");
     }
-    if matches!(name, "cmake" | "nx") {
-        let is_check = |target| name == "cmake" && target == "check";
-        if targets_in_options(arguments).any(|t| is_test_target(t) || is_check(t)) {
+    // Elsewhere, a file with such a name is often a trial of the agent.
+    let (folders, file) = path.rsplit_once('/').unwrap_or(("", path));
+    let is_test = file.starts_with("test_") && file.ends_with(".rb")
+        || ["_test.rb", "_spec.rb"]
+            .iter()
+            .any(|ending| file.ends_with(ending));
+    is_test
+        && folders
+            .split('/')
+            .any(|folder| matches!(folder, "test" | "tests" | "spec"))
+}
+
+/// Whether this is a program that does nothing but run tests. Debian writes the version of Python
+/// behind some names, as in `pytest-3`.
+fn is_test_program(name: &str) -> bool {
+    let plain = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    let of_python = matches!(plain, "nosetests-" | "py.test-" | "pytest-");
+    of_python || TEST_PROGRAMS.contains(&name)
+}
+
+fn tests(name: &str, arguments: &[String]) -> bool {
+    let (mut name, mut arguments) = (name, arguments);
+    // One of these programs can start another one, as in `yarn nx test`.
+    for _ in 0..DEEPEST {
+        if is_test_program(name) {
             return true;
         }
-    }
-    if let Some(more) = words_of(&BUILD_PROGRAMS, name) {
-        let mut words = arguments;
-        while let Some((target, after)) = without_options(words, BUILD_VALUES).split_first() {
-            if is_test_target(target) || more.contains(&target.as_str()) {
+        if matches!(name, "clj" | "clojure") {
+            // Their options name what to use from the project, as in `-M:dev:test`.
+            return arguments
+                .iter()
+                .filter(|word| is_option(word))
+                .any(|word| word.split(':').any(is_test_target));
+        }
+        if matches!(name, "cmake" | "nx") {
+            let is_check = |target| name == "cmake" && target == "check";
+            if targets_in_options(arguments).any(|t| is_test_target(t) || is_check(t)) {
                 return true;
             }
-            words = after;
         }
-        return false;
-    }
-    let Some((_, for_testing, before)) = command_program(name) else {
-        return false;
-    };
-    let values = if name == "npm" {
-        NPM_VALUES
-    } else {
-        COMMAND_VALUES
-    };
-    let mut words = without_options(arguments, values);
-    while let Some((word, after)) = words.split_first() {
-        if !before.contains(&word.as_str()) {
-            let is_test = is_test_target(word) || for_testing.contains(&word.as_str());
-            return is_test || tests(word, after);
+        if let Some(more) = words_of(&BUILD_PROGRAMS, name) {
+            let mut words = arguments;
+            while let Some((target, after)) = without_options(words, BUILD_VALUES).split_first() {
+                if is_test_target(target) || more.contains(&target.as_str()) {
+                    return true;
+                }
+                words = after;
+            }
+            return false;
         }
-        // The name of the workspace comes next.
-        let skipped = usize::from(word == "workspace").min(after.len());
-        words = without_options(&after[skipped..], values);
+        let Some((_, for_testing, before)) = command_program(name) else {
+            return false;
+        };
+        let values = if name == "npm" {
+            NPM_VALUES
+        } else {
+            COMMAND_VALUES
+        };
+        let mut words = without_options(arguments, values);
+        while let Some((word, after)) = words.split_first() {
+            if !before.contains(&word.as_str()) {
+                break;
+            }
+            // The name of the workspace comes next.
+            let skipped = usize::from(word == "workspace").min(after.len());
+            words = without_options(&after[skipped..], values);
+        }
+        let Some((word, after)) = words.split_first() else {
+            return false;
+        };
+        if is_test_target(word) || for_testing.contains(&word.as_str()) {
+            return true;
+        }
+        (name, arguments) = (word, after);
     }
     false
 }
@@ -490,6 +410,22 @@ fn words_in(name: &str) -> Vec<String> {
 pub fn is_test_script(path: &str) -> bool {
     const SCRIPTS: [&str; 3] = ["runtests.py", "bin/test", "bin/doctest"];
     SCRIPTS.iter().any(|script| path.ends_with(script))
+}
+
+/// Whether `tmux` only shows what is in a terminal, or which ones there are.
+pub fn reads_terminal(arguments: &[String]) -> bool {
+    let words = without_options(arguments, &["-L", "-S", "-c", "-f"]);
+    words.first().is_some_and(|verb| {
+        let others = [
+            "capture-pane",
+            "capturep",
+            "display-message",
+            "has-session",
+            "ls",
+            "lsp",
+        ];
+        others.contains(&verb.as_str()) || verb.starts_with("list-") || verb.starts_with("show-")
+    })
 }
 
 /// What `git` does. Options of git itself stand before the word that says what to do.
@@ -618,19 +554,19 @@ pub fn usual(name: &str) -> Usual {
         | "popd" | "printf" | "pushd" | "read" | "readonly" | "return" | "select" | "seq"
         | "set" | "setsid" | "shift" | "shopt" | "sleep" | "stdbuf" | "sudo" | "test" | "time"
         | "timeout" | "trap" | "true" | "typeset" | "ulimit" | "umask" | "unalias" | "unset"
-        | "wait" | "watch" | "xargs" | "xvfb-run" | "yes" | "}" => Usual::Nothing,
-        "awk" | "base64" | "bat" | "batcat" | "bzcat" | "cat" | "cksum" | "cmp" | "column"
-        | "comm" | "cut" | "df" | "diff" | "dir" | "du" | "env" | "exa" | "eza" | "file"
-        | "fold" | "free" | "gawk" | "getconf" | "groups" | "head" | "hexdump" | "history"
-        | "hostname" | "id" | "info" | "join" | "jq" | "ldd" | "less" | "ls" | "lsb_release"
-        | "lscpu" | "lsof" | "man" | "mawk" | "md5sum" | "more" | "netstat" | "nl" | "nm"
-        | "nproc" | "objdump" | "od" | "paste" | "pgrep" | "pr" | "printenv" | "ps" | "pstree"
-        | "pwd" | "readelf" | "readlink" | "realpath" | "rev" | "sdiff" | "sed" | "sha1sum"
-        | "sha256sum" | "shasum" | "sort" | "ss" | "stat" | "strings" | "tac" | "tail" | "top"
-        | "tr" | "tree" | "tty" | "type" | "uname" | "uniq" | "uptime" | "vdir" | "wc"
-        | "whereis" | "which" | "whoami" | "xxd" | "xzcat" | "yq" | "zcat" | "zless" => {
-            Usual::Does(Action::Read)
-        }
+        | "wait" | "watch" | "xargs" | "xvfb-run" | "yes" | "}" | "caffeinate" | "flock"
+        | "numactl" | "sshpass" | "taskset" | "tini" | "unbuffer" => Usual::Nothing,
+        "arch" | "awk" | "base64" | "bat" | "batcat" | "bzcat" | "cat" | "cksum" | "cmp"
+        | "column" | "comm" | "cut" | "df" | "diff" | "dir" | "du" | "env" | "exa" | "eza"
+        | "file" | "fold" | "free" | "gawk" | "getconf" | "groups" | "head" | "hexdump"
+        | "history" | "hostname" | "id" | "info" | "join" | "jq" | "ldd" | "less" | "ls"
+        | "lsb_release" | "lscpu" | "lsof" | "man" | "mawk" | "md5sum" | "more" | "netstat"
+        | "nl" | "nm" | "nproc" | "objdump" | "od" | "paste" | "pgrep" | "pr" | "printenv"
+        | "ps" | "pstree" | "pwd" | "readelf" | "readlink" | "realpath" | "rev" | "sdiff"
+        | "sed" | "sha1sum" | "sha256sum" | "shasum" | "sort" | "ss" | "stat" | "strings"
+        | "tac" | "tail" | "top" | "tr" | "tree" | "tty" | "type" | "uname" | "uniq" | "uptime"
+        | "vdir" | "wc" | "whereis" | "which" | "whoami" | "xxd" | "xzcat" | "yq" | "zcat"
+        | "zless" => Usual::Does(Action::Read),
         "ack" | "ag" | "ast-grep" | "egrep" | "fd" | "fdfind" | "fgrep" | "find" | "fzf"
         | "grep" | "locate" | "pcregrep" | "pcre2grep" | "rg" | "ripgrep" | "zgrep" => {
             Usual::Does(Action::Search)
@@ -640,30 +576,31 @@ pub fn usual(name: &str) -> Usual {
         | "mktemp" | "mv" | "nano" | "patch" | "rename" | "rm" | "rmdir" | "rsync" | "shred"
         | "split" | "sponge" | "tee" | "touch" | "truncate" | "unix2dos" | "unzip" | "vi"
         | "vim" | "xz" | "zip" => Usual::Does(Action::Edit),
-        "." | "R" | "Rscript" | "ansible-playbook" | "antlr4" | "apk" | "apt" | "apt-get"
-        | "ar" | "as" | "asdf" | "autoconf" | "automake" | "autopep8" | "autoreconf" | "aws"
-        | "az" | "bandit" | "black" | "brew" | "bunx" | "c++" | "cc" | "clang" | "clang++"
-        | "clang-format" | "clj" | "clojure" | "cmake" | "conda" | "coverage" | "curl"
-        | "cython" | "dnf" | "docker" | "docker-compose" | "dpkg" | "dpkg-query" | "dvips"
-        | "elixir" | "erl" | "erlc" | "eslint" | "ffmpeg" | "fakeroot" | "flake8" | "g++"
-        | "gcc" | "gcloud" | "gdb" | "gem" | "gfortran" | "gh" | "ghc" | "gofmt" | "goimports"
-        | "golangci-lint" | "gpg" | "groovy" | "helm" | "hg" | "iconv" | "irb" | "isort"
-        | "java" | "javac" | "javap" | "jshint" | "julia" | "jupyter" | "kill" | "killall"
-        | "kotlin" | "kotlinc" | "kubectl" | "latex" | "latexmk" | "ld" | "lldb" | "lua"
-        | "luajit" | "mamba" | "micromamba" | "mise" | "mongo" | "msgfmt" | "mypy" | "mysql"
-        | "nasm" | "nc" | "nim" | "node" | "nodejs" | "npx" | "nvm" | "ocaml" | "ocamlfind"
-        | "opam" | "openssl" | "pandoc" | "parallel" | "pdflatex" | "pdm" | "perl" | "php"
-        | "ping" | "pipenv" | "pipx" | "pixi" | "pkg-config" | "pkill" | "poetry"
-        | "pre-commit" | "prettier" | "psql" | "pycodestyle" | "pydocstyle" | "pyenv"
-        | "pyflakes" | "pylint" | "pyright" | "qemu-system-x86_64" | "racket" | "rbenv"
-        | "redis-cli" | "redis-server" | "rpm" | "ruby" | "ruff" | "runghc" | "rustc"
-        | "rustfmt" | "rustup" | "rye" | "scala" | "scalac" | "scp" | "screen" | "service"
-        | "shellcheck" | "source" | "sphinx-build" | "sphinx-quickstart" | "sqlite3" | "ssh"
-        | "strace" | "strip" | "su" | "svn" | "swiftc" | "systemctl" | "tar" | "telnet"
-        | "terraform" | "tmux" | "ts-node" | "tsc" | "tsx" | "twine" | "uv" | "uvicorn" | "uvx"
-        | "valgrind" | "virtualenv" | "wget" | "xelatex" | "yapf" | "yum" => {
-            Usual::Does(Action::Run)
-        }
+        "." | "R" | "Rscript" | "ansible-playbook" | "antlr4" | "apk" | "apptainer" | "apt"
+        | "apt-get" | "ar" | "as" | "asdf" | "autoconf" | "automake" | "autopep8"
+        | "autoreconf" | "aws" | "az" | "bandit" | "black" | "brew" | "bunx" | "c++" | "cc"
+        | "chroot" | "clang" | "clang++" | "clang-format" | "clj" | "clojure" | "cmake"
+        | "conda" | "coverage" | "curl" | "cython" | "dnf" | "docker" | "docker-compose"
+        | "dpkg" | "dpkg-query" | "dvips" | "elixir" | "erl" | "erlc" | "eslint" | "fakeroot"
+        | "ffmpeg" | "flake8" | "g++" | "gcc" | "gcloud" | "gdb" | "gem" | "gfortran" | "gh"
+        | "ghc" | "gofmt" | "goimports" | "golangci-lint" | "gosu" | "gpg" | "groovy" | "helm"
+        | "hg" | "iconv" | "irb" | "isort" | "java" | "javac" | "javap" | "jshint" | "julia"
+        | "jupyter" | "kill" | "killall" | "kotlin" | "kotlinc" | "kubectl" | "latex"
+        | "latexmk" | "ld" | "lldb" | "lua" | "luajit" | "lxc" | "mamba" | "micromamba"
+        | "mise" | "mongo" | "msgfmt" | "multipass" | "mypy" | "mysql" | "nasm" | "nc"
+        | "nerdctl" | "nim" | "nix-shell" | "node" | "nodejs" | "npx" | "nsenter" | "nvm"
+        | "oc" | "ocaml" | "ocamlfind" | "opam" | "openssl" | "pandoc" | "parallel"
+        | "pdflatex" | "pdm" | "perl" | "php" | "ping" | "pipenv" | "pipx" | "pixi"
+        | "pkg-config" | "pkill" | "podman" | "podman-compose" | "poetry" | "pre-commit"
+        | "prettier" | "psql" | "pycodestyle" | "pydocstyle" | "pyenv" | "pyflakes" | "pylint"
+        | "pyright" | "qemu-system-x86_64" | "racket" | "rbenv" | "redis-cli" | "redis-server"
+        | "rpm" | "ruby" | "ruff" | "runghc" | "runuser" | "rustc" | "rustfmt" | "rustup"
+        | "rye" | "scala" | "scalac" | "scp" | "screen" | "service" | "sg" | "shellcheck"
+        | "singularity" | "source" | "sphinx-build" | "sphinx-quickstart" | "sqlite3" | "ssh"
+        | "strace" | "strip" | "su" | "su-exec" | "svn" | "swiftc" | "systemctl"
+        | "systemd-run" | "tar" | "telnet" | "terraform" | "tmux" | "ts-node" | "tsc" | "tsx"
+        | "twine" | "uv" | "uvicorn" | "uvx" | "vagrant" | "valgrind" | "virtualenv" | "wget"
+        | "xelatex" | "yapf" | "yum" => Usual::Does(Action::Run),
         _ if words_of(&BUILD_PROGRAMS, name).is_some() || command_program(name).is_some() => {
             Usual::Does(Action::Run)
         }
@@ -672,7 +609,7 @@ pub fn usual(name: &str) -> Usual {
 }
 
 /// Whether this is a key that an agent pressed in a terminal, by the name that tmux gives it.
-fn is_key(name: &str) -> bool {
+pub fn is_key(name: &str) -> bool {
     const KEYS: [&str; 13] = [
         "BSpace", "BTab", "DC", "Down", "End", "Enter", "Escape", "Home", "Left", "Right", "Space",
         "Tab", "Up",

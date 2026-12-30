@@ -18,13 +18,14 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 
 | Issue | What happens | Basis |
 | --- | --- | --- |
-| Most trace formats have not met real files | Only mini-swe-agent 1 and OpenHands (message lists and the first event log) were tried on published traces. The other readers follow source code and documentation, so a real file may be refused or misread. | From reading |
+| Most trace formats have not met real files | Only mini-swe-agent 1 and OpenHands (message lists and the first event log) were tried on published traces. The other readers follow source code and documentation, so a real file may be refused or misread. No `.eval` file written by Inspect itself was tried. | From reading |
 | The published studies used older rules | [The first study](studies/swe_bench_harness/REPORT.md) and [the error rates on real traces](docs/harness-check.md#how-often-it-is-wrong) were computed before shell commands were read as they are now. | Reproduced |
 | The six actions are fixed for imported traces | `[extract]` in `study.toml` can name other actions, but `halbrand import` always writes `read`, `search`, `edit`, `run`, `test` and `other`. | From reading |
-| Compressed logs of Inspect cannot be read | A `.eval` file counts as an unreadable run. Turn it into JSON with `inspect log convert --to json`. | Reproduced |
 | What subagents did is not read | Only the call that started them counts. | From reading |
-| Some tests count as `run` | A script such as `./run_tests.sh` or `python test_foo.py`, and tests behind `docker run` or `ssh`. | Reproduced |
-| Imported tasks count as unrelated | `halbrand import` has no option to say which tasks belong together. If many come from the same project, intervals are too narrow. | Reproduced |
+| Some tests count as `run` | A script such as `./run_tests.sh` or `python test_foo.py`. | Reproduced |
+| A file with very many small values needs much memory | Parsed values take more room than their text. One file of 95 MB in our own format, made for this purpose, took 10 GB. | Reproduced |
+| Very large single files are refused | This holds for a file, line or sample above 512 MB, or a smaller one with millions of tiny values. Write one file for each run. | Reproduced |
+| `--out` can need the drive of its parent folder | The study is made beside the target and then moved, so an empty mounted drive as the target itself may fail. | From reading |
 
 ## Studies
 

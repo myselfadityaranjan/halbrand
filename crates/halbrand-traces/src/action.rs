@@ -81,6 +81,9 @@ pub struct Calls {
     pub known: Known,
     /// Calls without the argument that says what the tool should do, such as a command.
     pub incomplete: usize,
+    /// Calls that typed text into a program that already ran, which is no command.
+    #[serde(default)]
+    pub typed: usize,
     /// The names of the arguments of calls that could not be understood.
     pub arguments: BTreeSet<String>,
 }

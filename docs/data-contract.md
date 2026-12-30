@@ -330,15 +330,18 @@ Many public agent traces record the order of actions but not when they happened.
 halbrand import traces/ --out study.hb
 ```
 
-- By default, files are expected at `harness/agent/task.json`. For anything else, say where the names are, for example `--layout "{agent}_on_{harness}/{task}.traj.json"`. `*` stands for any text within one name.
+- By default, files are expected at `harness/agent/task.json`. For anything else, say where the names are, for example `--layout "{agent}_on_{harness}/{task}.traj.json"`. `*` stands for any text within one name. A name takes as much of the path as it can. If the layout can split a path in more than one way, the command warns and shows how it read one.
 - A name that the layout leaves out comes from the file, if its format says it. The import stops if neither says it, or if the path and the file name different tasks.
-- If agents ran a task more than once, `{run}` in the layout says what tells the runs apart, for example `--layout "{harness}/{agent}/run-{run}/{task}.json"`. All of them are kept. Repeats of a task are never counted as more tasks. If a file holds repeats itself, as logs of Inspect do, `{run}` can still number the files.
+- If agents ran a task more than once, `{run}` in the layout says what tells the runs apart, for example `--layout "{harness}/{agent}/run-{run}/{task}.json"`. All of them are kept, and `check` never counts them as more tasks. If a file holds repeats itself, as logs of Inspect do, `{run}` can still number the files.
+- `{group}` in the layout names tasks that belong together, such as those of one repository, for example `--layout "{harness}/{agent}/{group}/{task}.json"`, or `{group}__{task}` for names such as `django__django-11099`. Each trial keeps its group as the context field `group`, and the import writes `group_by = ["group"]` into `study.toml`. So the tasks of a group stay in one part of the study and count as related. Tasks of two groups are different ones, even if they have the same name. The import stops if only some of the runs name a group.
+- A failed run that was tried again does not count against the good one: agents are compared by their usable runs, first with first and second with second, and the score of the failed run is left out. The command says how many failed runs have a good one beside them.
 - Every agent is expected on every task, under each harness it was used with. A missing or unreadable trace stays in the study as a failed run, and the command names examples. The import stops if there are more than 20 planned runs for each trace, because then the name of the agent or the task is most likely new in every run.
 - The version of the harness is stored for each run if the trace or a `{version}` in the layout says it. The command warns if a harness did not run in one version for all agents.
 - Links are followed and hidden files are skipped. A link to a file that was read already does not count as another run, and the command says how many there are.
 - The command warns about files that hold exactly the same. A copied trace is not a run of its own.
 - A folder that cannot be opened stops the import, because its runs would be missing without a trace.
 - `--outsider NAME` keeps an agent for testing unknown agents only.
+- A trace whose path does not fit the layout is not in the study. The command warns, says how many there are, and names a layout that fits them too if only the ending of the file differs.
 - Files that are not traces are ignored, and the command names some of them.
 - The study is written in one go: if you stop the command, nothing is left behind. If it is killed, a folder such as `.study.hb.unfinished` stays, which the next import removes. It never writes into a folder that holds files.
 - `report/import.json` in the study keeps what the command found. `halbrand check` repeats its warnings.
@@ -357,18 +360,20 @@ halbrand import traces/ --out study.hb
 | Harbor, ATIF 1 and 2 | agent | source code, and the text of the standard |
 | Claude Code, session files | agent | documentation, and Harbor's source code that reads them |
 | Codex, session files | agent | source code |
-| Inspect, JSON logs | agent, task | source code |
+| Inspect, `.eval` files and JSON logs | agent, task | source code |
 | [Halbrand's own format](#a-format-you-can-write-yourself) | all | its tests |
 
 "Source code" and "documentation" mean that the reader was written after them and tested with small files made by hand. It has not met files from real runs yet. If one of yours is refused or read wrongly, please report it.
 
 - The harness is named after the format if the path does not name it. The agent is then the model that the file records.
-- An `output.jsonl` of OpenHands and a log of Inspect name all of their runs, so the layout needs no names: `halbrand import output.jsonl --layout "*.jsonl" --out study.hb`, or `--layout "*.json"` for a folder of logs.
+- Two files can name the same model in two ways, such as `openai/gpt-5` and `azure/gpt-5`. These count as two agents, and the command warns about them.
+- An `output.jsonl` of OpenHands and a log of Inspect name all of their runs, so the layout needs no names: `halbrand import output.jsonl --layout "*.jsonl" --out study.hb`, or `--layout "*.eval"` for a folder of logs.
 - A list of messages can stand alone or in a field `messages`. It is read if the messages of the agent record its tool calls in the form of OpenAI (`tool_calls`, `function_call`) or of Anthropic (`tool_use`, `server_tool_use`, `mcp_tool_use`). With calls in another form, or with none, it is refused, because commands that the text only quotes may never have run.
-- mini-swe-agent 1 is the exception, because it takes its commands from the text. Its files are known by `trajectory_format`, or by `exit_status` in `info`.
+- mini-swe-agent 1 is the exception, because it takes its commands from the text. Its files are known by `trajectory_format`, or by `exit_status` in `info`. A file with only the latter is refused if a reply holds a call in another form, such as `<function=...>`, or if most replies hold no command.
 - For a folder of OpenHands events, the layout ends in the folder: `--layout "{harness}/{agent}/{task}/events"`. The run counts as failed if one of the numbered events is missing or there twice.
 - Inspect names the solver as the harness, such as `react`. Rules for tools can stand under that name.
-- Inspect writes compressed `.eval` files by default. Turn them into text first with `inspect log convert --to json --output-dir logs-json logs/`.
+- In an `.eval` file of Inspect, each sample is read by itself. One that is damaged is a failed run, and the others count. A log of an evaluation that was stopped has the samples that were done until then.
+- A file can have any size if each of its lines is a run or a step, as in an `output.jsonl` of OpenHands or in Halbrand's own format. Any other file, each line and each sample can have up to 512 MB, or less if it holds very many small values, because these need far more memory than their text.
 - What a subagent did is not read, only that it was started.
 - Halbrand reads the order of the actions. Many formats also record the time of each action, but a study does not use it.
 - Scores and costs that a trace records are stored in the [outcomes](#outcomesparquet) of the study. `check` compares the scores.
@@ -402,7 +407,7 @@ halbrand import jobs/ --layout harbor --out study.hb
 - The tools of mini-swe-agent, OpenHands SDK, OpenCode, OpenCode 2, Terminus 2, Claude Code, Codex, Gemini CLI and SWE-agent are known. For other harnesses, the import asks what their tools do.
 - The harness, model and task come from each trial's `result.json`, and so do the reward and the cost.
 - A run counts as failed if the container, the API or Harbor itself cut it short. A run that hit a limit or timed out is kept, because that was the agent's doing.
-- Repeated runs of a task are numbered in the order of their folders, and all of them are kept.
+- Repeated runs of a task are numbered in the order of their folders, and all of them are kept. A failed trial that Harbor tried again does not count against the good one.
 - A trial without a usable `result.json` cannot be placed in the study, so the command counts these and names one.
 - If a trial has logs in both versions of the format, the older one is read.
 - A log that goes on in other files is read as a whole. The run counts as failed if one of them is missing. Terminus 2 writes such logs with its setting `linear_history`.
@@ -450,7 +455,7 @@ shell = { shell = "command" }
 - If your harness has the same tools as another one, write `my-harness = "claude-code"` above the first section.
 - A section needs the name that the report or `--list-tools` shows for the harness. The import warns about a section whose name fits no harness in the traces.
 - The report of the import lists the rules that came from your file, and `imported_with` in the study's manifest keeps them.
-- If no call has the argument that a rule looks at, the import asks about the tool. If only some lack it, these count as `other`, and the report says how many.
+- If most calls of a tool lack the argument that a rule of Halbrand looks at, the import asks about the tool. If fewer lack it, these count as `other`, and the report says how many. A rule in your own file holds as long as one call fits it.
 
 The import warns if more than 10% of an agent's steps count as `other`, because then little is known about what it did.
 
@@ -458,6 +463,7 @@ The import warns if more than 10% of an agent's steps count as `other`, because 
 
 - A command that does several things counts as the first of `test`, `edit`, `run`, `search`, `read` that it does. So `cd app && sed -i s/a/b/ x.py && pytest` is a `test`.
 - Wrappers such as `sudo`, `timeout 60`, `uv run` and `bash -lc` are looked through. Python code in the command line or in a here-document counts as `edit` if it writes files.
+- A command that runs in a container, on another machine, as another user or in a terminal counts as what it does there, as in `docker exec box pytest`, `ssh host 'cat a.py'`, `su -c pytest me` or `tmux send-keys 'pytest' Enter`. If only the place is named, as in `docker run -d image` or `ssh host`, it is a `run`. If a program there is not known, the report counts it like any other unknown program.
 - A target or script of a project counts as `test` if a word in its name says so, as in `make unit-tests` or `npm run test:api`. Names that say that something is only prepared, such as `test-deps` or `build-tests`, count as `run`. So does a script such as `./run_tests.sh`, and a program of the project that is started as `./test`.
 - What a build is told to leave out does not count, as in `./gradlew build -x test`. Neither do words for a program of the project, as in `cargo run test`.
 - A program that Halbrand does not know counts for nothing, and a command that starts nothing else is `other`. The report says how many commands start such a program and names some. It warns above 10%.
@@ -488,6 +494,7 @@ Every line names its run:
 |---|---|
 | `harness`, `agent`, `task` | Needed on every line. |
 | `run` | A number or a name that tells repeats of the same task apart. |
+| `group` | Tasks that belong together, such as those of one repository, have the same group. One line of the run is enough. Name it for all runs or for none. |
 | `harness_version` | One line of the run is enough. |
 
 A line is either one step or the end of a run. A step has these fields:
@@ -512,7 +519,7 @@ The end of a run has these:
 - Lines of different runs can be mixed. One file can hold one run or all of them, and several files can form one study.
 - These files name their runs themselves, so `--layout` does not matter for them. They can lie next to traces in other formats.
 - A field with another name is an error, so that a typing mistake cannot go unnoticed. Errors name the line.
-- A file that does not fit the layout is taken for this format if its first line has `harness`, `agent` and `task`, or two of them and an `action`, a `tool` or a `status`. Other files are ignored, and the command names some of them.
+- A file that does not fit the layout is taken for this format if one of its first ten lines has `harness`, `agent` and `task`, or if the first one has two of them and an `action`, a `tool` or a `status`. A mistake in the first line is then an error, like one in any other line.
 
 #### In Python
 

@@ -805,6 +805,108 @@ fn the_first_runs_of_a_task_form_one_block_and_the_second_ones_another() {
     );
 }
 
+/// Runs of one task by some agents, each as a row of usable (`+`) and failed (`-`) attempts.
+fn attempts(agents: &[&str]) -> TempDir {
+    let root = TempDir::new().unwrap();
+    for (agent, attempts) in ('a'..).zip(agents) {
+        for (at, attempt) in attempts.chars().enumerate() {
+            let run = format!("h/{agent}/{at}/t");
+            let content = if attempt == '+' {
+                numbered(&run)
+            } else {
+                "cut".into()
+            };
+            write(root.path(), &format!("{run}.json"), content);
+        }
+    }
+    root
+}
+
+/// For each attempt of each agent, the repeat of the task that it belongs to.
+fn places(import: &Import) -> Vec<String> {
+    let mut places: Vec<String> = Vec::new();
+    let mut last = "";
+    for trial in &import.trials {
+        if trial.agent != last {
+            places.push(String::new());
+            last = &trial.agent;
+        }
+        let number = trial.block_id.strip_prefix("t/").unwrap_or("1");
+        places.last_mut().unwrap().push_str(number);
+    }
+    places
+}
+
+#[test]
+fn a_failed_attempt_does_not_take_the_place_of_a_good_one() {
+    let place = |agents: &[&str]| {
+        let import = plan(&attempts(agents), "{harness}/{agent}/{run}/{task}.json").unwrap();
+        (places(&import), import.report)
+    };
+    // The first attempt failed and was made again, so all agents have a good first run.
+    let (places, report) = place(&["-+", "+", "+"]);
+    assert_eq!(places, ["11", "1", "1"]);
+    assert_eq!(
+        report.notes,
+        [
+            "1 failed run has a usable run of the same agent and task to count instead, for example \
+             h/a/0/t.json. The scores of such failed runs are left out."
+        ]
+    );
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    // One of three planned repeats failed, and nothing took its place.
+    assert_eq!(place(&["+-+", "+++"]).0, ["132", "123"]);
+    // No attempt was good, so the agent still lacks its only run.
+    let (places, report) = place(&["--", "+"]);
+    assert_eq!(places, ["11", "1"]);
+    assert!(report.notes.is_empty(), "{:?}", report.notes);
+}
+
+/// One run in the format of Halbrand, which failed or was usable.
+fn scored(agent: &str, run: usize, status: &str, score: f64) -> String {
+    let run = json!({
+        "harness": "mini-swe-agent", "agent": agent, "task": "t", "run": run,
+        "status": status, "score": score, "solved": score > 0.0, "cost_usd": 0.5,
+    });
+    format!("{run}\n")
+}
+
+#[test]
+fn the_score_of_a_failed_attempt_does_not_count_beside_a_good_one() {
+    let root = TempDir::new().unwrap();
+    let runs = [
+        scored("a", 1, "failed", 0.0),
+        scored("a", 2, "completed", 1.0),
+        // The failed attempt is the second one here, and another agent has a second run too.
+        scored("b", 1, "completed", 1.0),
+        scored("b", 2, "failed", 0.0),
+        scored("c", 1, "completed", 1.0),
+        scored("c", 2, "completed", 0.0),
+        // Nothing else says how good this agent is.
+        scored("d", 1, "failed", 0.0),
+    ];
+    write(root.path(), "runs.jsonl", runs.concat());
+    let import = plan(&root, "{harness}/{agent}/{task}").unwrap();
+    let outcomes = import.trials.iter().map(|trial| {
+        let outcome = trial.outcome.unwrap();
+        assert_eq!(outcome.cost_usd, Some(0.5));
+        assert_eq!(outcome.solved, outcome.score.map(|score| score > 0.0));
+        (&*trial.agent, trial.failed.is_some(), outcome.score)
+    });
+    assert_eq!(
+        Vec::from_iter(outcomes),
+        [
+            ("a", true, None),
+            ("a", false, Some(1.0)),
+            ("b", false, Some(1.0)),
+            ("b", true, None),
+            ("c", false, Some(1.0)),
+            ("c", false, Some(0.0)),
+            ("d", true, Some(0.0)),
+        ]
+    );
+}
+
 /// A newer mini-swe-agent trace, which names its task and its model.
 fn named(task: &str, model: &str) -> String {
     json!({
@@ -1062,6 +1164,95 @@ fn a_mistake_in_the_first_line_does_not_hide_a_file() {
         nameless.contains("line 1: 'harness' is missing"),
         "{nameless}"
     );
+    // Neither is another object, wherever the first good line is.
+    let comment = refused(&format!("{{\"comment\": \"mine\"}}\n{}", own()));
+    assert!(
+        comment.contains("line 1: there is no field 'comment'"),
+        "{comment}"
+    );
+    let tenth = refused(&format!("{}{}", "{}\n".repeat(9), own()));
+    assert!(tenth.contains("line 1: 'harness' is missing"), "{tenth}");
+    // Lines can be longer than what is read of a file at first.
+    let step = json!({"comment": "x".repeat(300_000), "agent": "a", "task": "t", "tool": "edit"});
+    let long = refused(&format!("{step}\n{}", own()));
+    assert!(
+        long.contains("line 1: there is no field 'comment'"),
+        "{long}"
+    );
+}
+
+/// `>` in Windows PowerShell 5 writes UTF-16.
+#[test]
+fn files_in_the_format_of_halbrand_can_be_utf_16() {
+    let root = folder();
+    let units = |text: String| {
+        format!("\u{FEFF}{text}")
+            .encode_utf16()
+            .collect::<Vec<u16>>()
+    };
+    let text = own().replace("\"o\"", "\"ö\"");
+    let little = units(text.replace("ö", "ö1"))
+        .into_iter()
+        .flat_map(u16::to_le_bytes);
+    let big = units(text.replace("ö", "ö2"))
+        .into_iter()
+        .flat_map(u16::to_be_bytes);
+    write(root.path(), "little.jsonl", little.collect::<Vec<u8>>());
+    write(root.path(), "big.jsonl", big.collect::<Vec<u8>>());
+    write(
+        root.path(),
+        "marked.jsonl",
+        format!("\u{FEFF}{}", text.replace("ö", "ö3")),
+    );
+    let found = read(&root).unwrap();
+    assert!(found.ignored.is_empty(), "{:?}", found.ignored);
+    let own = found.runs.iter().filter(|run| run.harness.starts_with('ö'));
+    let own: BTreeSet<&str> = own.map(|run| &*run.harness).collect();
+    assert_eq!(own, BTreeSet::from(["ö1", "ö2", "ö3"]));
+}
+
+/// A damaged history is one failed run, and not a file of another kind.
+#[test]
+fn a_wrong_first_row_does_not_hide_an_openhands_file() {
+    let root = TempDir::new().unwrap();
+    let call = json!({"function": {"name": "execute_bash", "arguments": {"command": "ls"}}});
+    let row = |task: &str, model: &str, history: serde_json::Value| {
+        json!({
+            "instance_id": task,
+            "metadata": {"llm": {"model": model}},
+            "history": history,
+        })
+        .to_string()
+    };
+    let good = json!([{"role": "assistant", "tool_calls": [call]}]);
+    let rows = [
+        row("t1", "a", json!(7)),
+        row("t2", "a", good.clone()),
+        row("t1", "b", good.clone()),
+        row("t2", "b", good),
+    ];
+    write(root.path(), "output.jsonl", rows.join("\n"));
+    let report = plan(&root, "*.jsonl").unwrap().report;
+    let cells: Vec<_> = report
+        .runs
+        .iter()
+        .map(|c| (&*c.agent, c.traces, c.unreadable))
+        .collect();
+    assert_eq!(cells, [("a", 1, 1), ("b", 2, 0)]);
+    let reason = &report.unreadable[0].reason;
+    assert_eq!(
+        reason,
+        "it has an unexpected structure: 'history' is not a list"
+    );
+
+    // A line that is no row at all stops the import.
+    write(
+        root.path(),
+        "output.jsonl",
+        format!("{{}}\n{}", rows.join("\n")),
+    );
+    let refused = problem(plan(&root, "*.jsonl"));
+    assert!(refused.contains("{agent} and {task}"), "{refused}");
 }
 
 #[test]
@@ -1145,6 +1336,308 @@ fn two_files_of_halbrand_with_the_same_run_say_where_to_number_it() {
                    lines";
         assert!(refused.ends_with(end), "{refused}");
     }
+}
+
+/// A session of Claude Code.
+fn session(run: &str) -> String {
+    let call = json!({"type": "tool_use", "id": "1", "name": "Bash", "input": {"command": "ls"}});
+    let message = json!({"model": "m", "content": [call]});
+    json!({"type": "assistant", "sessionId": run, "message": message}).to_string()
+}
+
+#[test]
+fn traces_that_do_not_fit_the_layout_are_named_as_such() {
+    let root = folder();
+    write(root.path(), "h3/a/t1.jsonl", session("1"));
+    write(root.path(), "h3/a/t2.jsonl", session("2"));
+    write(root.path(), "h3/a/notes.txt", session("3"));
+    write(root.path(), "h3/a/costs.jsonl", "{\"usd\": 1}\n");
+    let report = plan_default(&root).report;
+    assert_eq!(
+        report.ignored_examples,
+        ["h3/a/costs.jsonl", "h3/a/notes.txt"]
+    );
+    let warning = "2 traces do not fit the layout {harness}/{agent}/{task}.json, so they are not \
+                   in the study, for example h3/a/t1.jsonl. ";
+    let wider = "The layout {harness}/{agent}/{task}.json* fits them too.";
+    assert!(
+        report.warnings.contains(&format!("{warning}{wider}")),
+        "{:?}",
+        report.warnings
+    );
+    let import = plan(&root, "{harness}/{agent}/{task}.json*").unwrap();
+    assert_eq!(
+        import
+            .report
+            .runs
+            .iter()
+            .map(|cell| cell.traces)
+            .sum::<usize>(),
+        10
+    );
+
+    // No small change of the layout fits this one.
+    write(root.path(), "deep/h3/a/t1.json", numbered("deep"));
+    let warnings = plan_default(&root).report.warnings.join("\n");
+    assert!(warnings.contains("3 traces do not fit"), "{warnings}");
+    assert!(
+        warnings.contains("move them out of the folder."),
+        "{warnings}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_run_is_no_trace_outside_the_layout() {
+    let root = folder();
+    fs::create_dir(root.path().join("best")).unwrap();
+    std::os::unix::fs::symlink("../h1/a/t1.json", root.path().join("best/run.json")).unwrap();
+    let found = read(&root).unwrap();
+    assert!(found.outside.traces.is_empty(), "{:?}", found.outside);
+    assert_eq!(found.runs.len(), 8);
+}
+
+#[test]
+fn nothing_that_fits_says_which_layout_would() {
+    let root = TempDir::new().unwrap();
+    write(root.path(), "h/a/t1.jsonl", session("1"));
+    let refused = problem(plan(&root, "{harness}/{agent}/{task}.json"));
+    let hint = "h/a/t1.jsonl is a trace, and --layout '{harness}/{agent}/{task}.json*' fits it";
+    assert!(refused.ends_with(hint), "{refused}");
+}
+
+/// Two agents on the tasks 1 and 2 of one repository and on task 2 of another one.
+fn grouped() -> TempDir {
+    let root = TempDir::new().unwrap();
+    for agent in ["a", "b"] {
+        for task in ["django/1", "django/2", "flask/2"] {
+            let run = format!("h/{agent}/{task}");
+            write(root.path(), &format!("{run}.json"), numbered(&run));
+        }
+    }
+    root
+}
+
+const GROUPED: &str = "{harness}/{agent}/{group}/{task}.json";
+
+#[test]
+fn tasks_can_belong_to_groups() {
+    let root = grouped();
+    fs::remove_file(root.path().join("h/b/django/2.json")).unwrap();
+    write(root.path(), "h/b/flask/2.json", "broken");
+    let import = plan(&root, GROUPED).unwrap();
+    let trials: Vec<_> = import
+        .trials
+        .iter()
+        .map(|t| {
+            (
+                &*t.trial_id,
+                &*t.block_id,
+                &*t.task,
+                t.group.as_deref(),
+                t.failed,
+            )
+        })
+        .collect();
+    let (django, flask) = (Some("django"), Some("flask"));
+    assert_eq!(
+        trials,
+        [
+            ("django/1/h/a", "django/1", "django/1", django, None),
+            ("django/1/h/b", "django/1", "django/1", django, None),
+            ("django/2/h/a", "django/2", "django/2", django, None),
+            (
+                "django/2/h/b",
+                "django/2",
+                "django/2",
+                django,
+                Some(Failure::NoTrace)
+            ),
+            ("flask/2/h/a", "flask/2", "flask/2", flask, None),
+            (
+                "flask/2/h/b",
+                "flask/2",
+                "flask/2",
+                flask,
+                Some(Failure::UnreadableTrace)
+            ),
+        ]
+    );
+    let study = parse_study_toml(&import.study_toml).unwrap();
+    assert_eq!(study.group_by, ["group"]);
+    assert_eq!(import.report.tasks, 3);
+    let note = "Groups of related tasks: 2. The tasks of one group count as related. Tasks of two \
+                groups are different ones even if they have the same name, such as 2 in django and \
+                in flask.";
+    assert_eq!(import.report.notes, [note]);
+}
+
+#[test]
+fn tasks_without_groups_are_not_related() {
+    let import = plan_default(&folder());
+    let study = parse_study_toml(&import.study_toml).unwrap();
+    assert!(study.group_by.is_empty() && !import.study_toml.contains("group_by"));
+    assert!(import.trials.iter().all(|trial| trial.group.is_none()));
+    assert!(import.report.notes.is_empty(), "{:?}", import.report.notes);
+}
+
+#[test]
+fn the_name_of_a_task_can_start_with_its_group() {
+    let root = TempDir::new().unwrap();
+    for agent in ["a", "b"] {
+        for task in ["scikit-learn__scikit-learn-10", "django__django-7"] {
+            let run = format!("h/{agent}/{task}");
+            write(root.path(), &format!("{run}.json"), numbered(&run));
+        }
+    }
+    // Some files say the whole name.
+    let whole = trace().replacen('{', "{\"instance_id\": \"django__django-7\", ", 1);
+    write(root.path(), "h/a/django__django-7.json", &whole);
+    let import = plan(&root, "{harness}/{agent}/{group}__{task}.json").unwrap();
+    let blocks: BTreeSet<_> = import.trials.iter().map(|t| &*t.block_id).collect();
+    let expected = ["django/django-7", "scikit-learn/scikit-learn-10"];
+    assert_eq!(blocks, expected.into());
+    assert_eq!(import.report.warnings, [""; 0]);
+    let note = "Groups of related tasks: 2. The tasks of one group count as related.";
+    assert_eq!(import.report.notes, [note]);
+}
+
+#[test]
+fn a_file_can_say_the_group_in_the_name_of_its_task() {
+    for (in_file, fits) in [
+        ("django__7", true),
+        ("django/7", true),
+        ("django7", true),
+        ("7", true),
+        ("django", false),
+        ("flask__7", false),
+        ("django__17", false),
+        ("django_x_7", false),
+        ("django__7a", false),
+    ] {
+        let root = TempDir::new().unwrap();
+        for agent in ["a", "b"] {
+            let name = format!("{{\"instance_id\": \"{in_file}\", ");
+            let text = numbered(agent).replacen('{', &name, 1);
+            write(root.path(), &format!("h/{agent}/django/7.json"), text);
+        }
+        match plan(&root, GROUPED) {
+            Ok(import) => assert!(fits && import.trials[0].task == "django/7", "{in_file}"),
+            Err(ImportError::OtherTask { in_file: said, .. }) => {
+                assert!(!fits && said == in_file, "{in_file}");
+            }
+            Err(problem) => panic!("{in_file}: {problem}"),
+        }
+    }
+}
+
+#[test]
+fn a_group_that_can_be_split_off_in_several_ways_is_pointed_out() {
+    let root = TempDir::new().unwrap();
+    for agent in ["a", "b"] {
+        let run = format!("h/{agent}/scikit-learn-10");
+        write(root.path(), &format!("{run}.json"), numbered(&run));
+    }
+    let import = plan(&root, "{harness}/{agent}/{group}-{task}.json").unwrap();
+    let warning = "h/a/scikit-learn-10.json was read as the harness 'h', the agent 'a' and the \
+                   task 'scikit-learn/10'.";
+    let [warned] = &import.report.warnings[..] else {
+        panic!("{:?}", import.report.warnings)
+    };
+    assert!(warned.contains(warning), "{warned}");
+}
+
+#[test]
+fn a_run_without_a_group_among_others_is_refused() {
+    let root = grouped();
+    let own = |group: serde_json::Value| json!({"harness": "k", "agent": "a", "task": "1", "group": group, "action": "read"});
+    write(root.path(), "own.jsonl", own(json!(null)).to_string());
+    assert_eq!(
+        problem(plan(&root, GROUPED)),
+        "h/a/django/1.json says which group its task belongs to, but own.jsonl does not. Name the \
+         group of every run or of none. A task that is related to no other one is a group of its \
+         own"
+    );
+    write(root.path(), "own.jsonl", own(json!("Django")).to_string());
+    let refused = problem(plan(&root, GROUPED));
+    assert!(
+        refused.starts_with("the groups 'Django' and 'django' differ only in"),
+        "{refused}"
+    );
+    write(root.path(), "own.jsonl", own(json!("django")).to_string());
+    let import = plan(&root, GROUPED).unwrap();
+    let ran = import
+        .trials
+        .iter()
+        .filter(|trial| trial.block_id == "django/1");
+    let ran: Vec<_> = ran.map(|t| (&*t.harness, &*t.agent)).collect();
+    assert_eq!(ran, [("h", "a"), ("h", "b"), ("k", "a")]);
+}
+
+#[test]
+fn a_group_that_looks_the_same_is_the_same() {
+    let root = TempDir::new().unwrap();
+    // The letter is one character, or an e with an accent.
+    for (agent, group) in [("a", "caf\u{e9}"), ("b", "cafe\u{301}")] {
+        let run = json!({
+            "harness": "h", "agent": agent, "task": "1", "group": group, "action": "read",
+        });
+        write(root.path(), &format!("{agent}.jsonl"), run.to_string());
+    }
+    let import = plan_default(&root);
+    assert_eq!((import.report.tasks, import.trials.len()), (1, 2));
+}
+
+#[test]
+fn a_path_that_can_be_split_in_several_ways_is_pointed_out() {
+    let root = TempDir::new().unwrap();
+    for agent in ["gpt-5", "opus"] {
+        let run = format!("mini-{agent}/t1.json");
+        write(root.path(), &run, numbered(&run));
+    }
+    let warnings = plan(&root, "{harness}-{agent}/{task}.json")
+        .unwrap()
+        .report
+        .warnings;
+    let warning = "The layout can split 1 path into names in more than one way. For example, \
+                   mini-gpt-5/t1.json was read as the harness 'mini-gpt', the agent '5' and the \
+                   task 't1'. If that is wrong, ";
+    assert!(
+        warnings.iter().any(|w| w.starts_with(warning)),
+        "{warnings:?}"
+    );
+    let clear = plan(&root, "mini-{agent}/{task}.json")
+        .unwrap()
+        .report
+        .warnings;
+    assert!(!clear.join("").contains("can split"), "{clear:?}");
+    // What a file says about its own runs does not depend on its path.
+    let own = TempDir::new().unwrap();
+    write(own.path(), "a-b-c/runs.jsonl", self::own());
+    let found = plan(&own, "{harness}-{agent}/{task}.jsonl").unwrap();
+    assert!(!found.report.warnings.join("").contains("can split"));
+}
+
+#[test]
+fn one_model_from_two_services_is_pointed_out() {
+    let root = TempDir::new().unwrap();
+    for (file, model) in [
+        ("h1/1", "openai/GPT-5"),
+        ("h2/1", "proxy/openai/gpt-5"),
+        ("h2/2", "x/b"),
+    ] {
+        write(root.path(), &format!("{file}.json"), named("t1", model));
+    }
+    let warnings = plan(&root, "{harness}/*.json").unwrap().report.warnings;
+    let warning = "The agents openai/GPT-5 and proxy/openai/gpt-5 seem to be the same model from \
+                   different services, but they count as different agents. If they are the same, \
+                   give them one name with {agent} in the layout.";
+    assert!(warnings.iter().any(|w| w == warning), "{warnings:?}");
+    assert_eq!(
+        warnings.join("").matches("seem to be").count(),
+        1,
+        "{warnings:?}"
+    );
 }
 
 #[test]
@@ -1273,11 +1766,16 @@ fn a_missing_or_doubled_event_makes_an_openhands_run_unreadable() {
 }
 
 #[test]
-fn compressed_logs_say_how_to_turn_them_into_text() {
-    let root = folder();
-    write(root.path(), "h1/a/t1.json", b"PK\x03\x04\x14\x00");
-    let reason = &plan_default(&root).report.unreadable[0].reason;
-    assert!(reason.contains("inspect log convert --to json"), "{reason}");
+fn a_folder_of_packed_logs_needs_a_layout_without_names() {
+    let root = TempDir::new().unwrap();
+    // A ZIP file without parts.
+    let empty = [&b"PK\x05\x06"[..], &[0; 18]].concat();
+    write(root.path(), "logs/a.eval", &empty);
+    let result = plan(&root, "logs/*.eval");
+    let expected = "logs/a.eval cannot be read, and nothing else says which runs it holds: A ZIP \
+                    file that is not a log of Inspect cannot be read. Unpack it first. ";
+    let problem = problem(result);
+    assert!(problem.starts_with(expected), "{problem}");
 }
 
 fn harbor_trial(root: &Path, name: &str, model: &str, more: serde_json::Value) {
@@ -1465,6 +1963,27 @@ fn harbor_logs_of_a_harness_without_rules_ask_for_them() {
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// A task has as many repeats as the agent with the most good runs, whatever failed.
+    #[test]
+    fn good_runs_fill_the_repeats_of_a_task_in_order(
+        agents in prop::collection::vec("[+-]{1,4}", 2..5)
+            .prop_filter("a good run", |agents| agents.concat().contains('+')),
+    ) {
+        let agents: Vec<&str> = agents.iter().map(String::as_str).collect();
+        let import = plan(&attempts(&agents), "{harness}/{agent}/{run}/{task}.json").unwrap();
+        let good = |attempts: &str| attempts.matches('+').count();
+        let repeats = agents.iter().map(|attempts| good(attempts)).max().unwrap();
+        for (attempts, places) in agents.iter().zip(places(&import)) {
+            let numbers = places.chars().map(|n| n.to_digit(10).unwrap() as usize);
+            let placed: Vec<(char, usize)> = attempts.chars().zip(numbers).collect();
+            let of_good = placed.iter().filter(|(attempt, _)| *attempt == '+');
+            let of_good: Vec<usize> = of_good.map(|(_, number)| *number).collect();
+            prop_assert_eq!(of_good, Vec::from_iter(1..=good(attempts)));
+            let filled: BTreeSet<usize> = placed.iter().map(|(_, number)| *number).collect();
+            prop_assert_eq!(filled, (1..=repeats.min(attempts.len())).collect());
+        }
+    }
 
     /// Whatever a trial's result holds, it is one run or one trial that nothing names.
     #[test]

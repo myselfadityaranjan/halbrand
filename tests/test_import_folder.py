@@ -7,6 +7,7 @@ import json
 import os
 import signal
 import threading
+import zipfile
 from collections.abc import Iterator
 from pathlib import Path
 from random import Random
@@ -266,6 +267,17 @@ def test_a_place_that_holds_files_is_left_alone(folder: Path, tmp_path: Path) ->
         import_traces(folder, notes.parent)
 
 
+def test_the_folder_that_you_are_in_can_become_the_study(
+    folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    place = tmp_path / "place"
+    place.mkdir()
+    monkeypatch.chdir(place)
+    assert main(["import", str(folder), "--out", "."]) == 0
+    assert (Path.cwd() / "manifest.json").exists()
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["place", "traces"]
+
+
 def test_a_harness_an_agent_never_used_is_not_a_failure(folder: Path, tmp_path: Path) -> None:
     for path in (folder / "mini/beta").iterdir():
         path.unlink()
@@ -426,3 +438,27 @@ def test_import_from_the_command_line(
     assert main(["plan", out, "--json"]) == 3  # one run is missing
     assert json.loads(capsys.readouterr().out)["warnings"]
     assert main(["audit", out, "--json"]) == 0
+
+
+def test_logs_of_inspect_can_stay_packed(tmp_path: Path) -> None:
+    typed = {"id": "1", "function": "bash", "arguments": {"cmd": f"pytest  # {SECRET * 50}"}}
+    samples = [
+        {"id": task, "epoch": 1, "messages": [{"role": "assistant", "tool_calls": [typed]}] * 20}
+        for task in ("t1", "t2")
+    ]
+    for model in ("a", "b"):
+        about = {"eval": {"task": "shop", "model": model, "solver": "react"}, "status": "success"}
+        parts = {f"samples/{s['id']}_epoch_1.json": json.dumps(s, indent=2) for s in samples}
+        path = tmp_path / f"logs/{model}.eval"
+        path.parent.mkdir(exist_ok=True)
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as log:
+            for name, text in (parts | {"header.json": json.dumps(about)}).items():
+                log.writestr(name, text)
+    report = import_traces(tmp_path / "logs", tmp_path / "s.hb", layout="*.eval")
+    assert [(r["harness"], r["agent"], r["traces"]) for r in report["runs"]] == [
+        ("react", "a", 2),
+        ("react", "b", 2),
+    ]
+    assert report["unreadable"] == []
+    kinds = [o["event_kind"] for o in hb.Study(tmp_path / "s.hb").bundle.read_observations()]
+    assert kinds == ["test"] * 80

@@ -9,11 +9,13 @@ use rayon::prelude::*;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::folder::{composed, linked, refuse_if_stopped, text_of, Files, Found, ImportError, Run};
-use crate::formats::CONTINUED;
+use crate::folder::{composed, linked, refuse_if_stopped, Files, Found, ImportError, Run};
+use crate::formats::{read, CONTINUED};
 use crate::json::parse_json;
+use crate::read::{size_of, text_within, File};
+use crate::room::Share;
 use crate::tools::ToolMap;
-use crate::trace::{read_traces, read_value, Outcome, Trace};
+use crate::trace::{read_value, Context, Outcome, Trace};
 
 /// The logs of a trial in the order in which they are tried. Harbor can write both.
 const LOGS: [&str; 2] = ["agent/trajectory.json", "agent/trajectory.atif.jsonl"];
@@ -92,12 +94,12 @@ pub(crate) fn read_jobs(
         .filter_map(|(name, file)| {
             let folder = name.strip_suffix("result.json");
             if let Some(folder) = folder.filter(|f| f.is_empty() || f.ends_with('/')) {
-                return Some((name, read_trial(files, name, folder, &text_of(file), tools)));
+                return Some((name, read_trial(files, name, folder, file, tools)));
             }
             // A trial that was cut off has no result.
             let folder = name.strip_suffix("config.json")?;
             let finished = files.contains_key(&format!("{folder}result.json"));
-            let is_trial = || is_trial(&text_of(file).ok().and_then(|text| parse_json(&text)));
+            let is_trial = || is_trial(&json_of(file, &mut Share::of(size_of(file))));
             (!finished && is_trial()).then_some((name, Entry::Nameless))
         })
         .collect();
@@ -129,19 +131,25 @@ fn is_trial(data: &Option<Value>) -> bool {
     data.as_ref().is_some_and(|d| d.get("trial_name").is_some())
 }
 
-fn read_trial(
-    files: &Files,
-    name: &str,
-    folder: &str,
-    text: &Result<String, String>,
-    tools: &ToolMap,
-) -> Entry {
-    let data = text.as_ref().ok().and_then(|text| parse_json(text));
+fn json_of(file: &File, share: &mut Share) -> Option<Value> {
+    parse_json(&text_within(file, share).ok()?)
+}
+
+/// What a `result.json` says about its trial, or what it is instead.
+fn describe(result: &File) -> Result<Trial, Entry> {
+    let mut share = Share::of(size_of(result));
+    let data = json_of(result, &mut share);
     if data.is_some() && !is_trial(&data) {
-        return Entry::Job;
+        return Err(Entry::Job);
     }
-    let Some(Ok(trial)) = data.map(serde_json::from_value::<Trial>) else {
-        return Entry::Nameless;
+    let trial = data.and_then(|data| serde_json::from_value(data).ok());
+    trial.ok_or(Entry::Nameless)
+}
+
+fn read_trial(files: &Files, name: &str, folder: &str, result: &File, tools: &ToolMap) -> Entry {
+    let trial = match describe(result) {
+        Ok(trial) => trial,
+        Err(entry) => return entry,
     };
     let harness = composed(&trial.agent_info.name);
     let log = read_log(
@@ -159,6 +167,7 @@ fn read_trial(
     };
     let cost_of_log = trace.as_ref().ok().and_then(|t| t.outcome.cost_usd);
     Entry::Run(Box::new(Run {
+        group: None,
         harness_version: trial.agent_info.version.filter(|v| !v.is_empty()),
         agent: model
             .filter(|m| !m.is_empty())
@@ -203,11 +212,16 @@ fn read_log(
             LOGS[0]
         ));
     };
-    let text = text_of(log)?;
+    let mut share = Share::of(size_of(log));
+    let text = text_within(log, &mut share)?;
     let sha256 = sha256_hex(text.as_bytes());
-    let mut traces = match whole_log(files, folder, text)? {
-        Log::Whole(log) => read_value(log, tools, Some(harness)),
-        Log::Lines(text) => read_traces(&text, tools, Some(harness)),
+    let context = Context {
+        tools,
+        harness: Some(harness),
+    };
+    let mut traces = match whole_log(files, folder, text, &mut share)? {
+        Log::Whole(log) => read_value(log, context),
+        Log::Lines(text) => read(&text, context),
     }
     .map_err(|problem| problem.to_string())?;
     match (traces.pop(), traces.len()) {
@@ -224,7 +238,7 @@ enum Log {
 
 /// Reads a log. With one of its settings, Terminus 2 starts another file each time that it sums up
 /// its context. Each file names the next one, and the last one has the costs of all.
-fn whole_log(files: &Files, folder: &str, text: String) -> Result<Log, String> {
+fn whole_log(files: &Files, folder: &str, text: String, share: &mut Share) -> Result<Log, String> {
     let Some(mut log) = parse_json(&text) else {
         return Ok(Log::Lines(text));
     };
@@ -237,7 +251,7 @@ fn whole_log(files: &Files, folder: &str, text: String) -> Result<Log, String> {
         }
         // Only listed files are found, so no name leads out of the folder of the trial.
         let file = files.get(&format!("{folder}agent/{next}"));
-        let text = text_of(file.ok_or_else(|| problem("is missing"))?)?;
+        let text = text_within(file.ok_or_else(|| problem("is missing"))?, share)?;
         let mut part = parse_json(&text).ok_or_else(|| problem("is not valid JSON"))?;
         let (Some(steps), Some(more)) = (steps_of(&mut log), steps_of(&mut part)) else {
             return Err(problem(

@@ -46,15 +46,17 @@ pub(crate) enum Name {
     Task,
     Run,
     Version,
+    Group,
 }
 
 impl Name {
-    const ALL: [(&'static str, Self); 5] = [
+    const ALL: [(&'static str, Self); 6] = [
         ("harness", Self::Harness),
         ("agent", Self::Agent),
         ("task", Self::Task),
         ("run", Self::Run),
         ("version", Self::Version),
+        ("group", Self::Group),
     ];
     pub(crate) const REQUIRED: [Self; 3] = [Self::Harness, Self::Agent, Self::Task];
 
@@ -87,8 +89,12 @@ impl FromStr for Layout {
         if text == "harbor" {
             return Ok(Self::Harbor);
         }
-        let mut parts = Vec::new();
+        // Paths are read from inside the folder, so these say nothing.
         let mut rest = text;
+        while let Some(inside) = rest.strip_prefix("./").or_else(|| rest.strip_prefix('/')) {
+            rest = inside;
+        }
+        let mut parts = Vec::new();
         while let Some(at) = rest.find(['{', '*']) {
             if at > 0 {
                 parts.push(Part::Text(rest[..at].to_owned()));
@@ -139,17 +145,42 @@ impl fmt::Display for Pattern {
 }
 
 impl Pattern {
-    /// Reads the names in `path`, whose folders are separated by `/`.
+    /// The same layout for files with a longer ending, such as `.jsonl` instead of `.json`.
+    pub(crate) fn with_open_end(&self) -> Self {
+        let any = (self.0.last() != Some(&Part::Any)).then_some(Part::Any);
+        Self(self.0.iter().cloned().chain(any).collect())
+    }
+
+    /// Reads the names in `path`, whose folders are separated by `/`. A name takes as much as it
+    /// can.
     pub(crate) fn names<'a>(&self, path: &'a str) -> Option<Names<'a>> {
+        self.names_that(path, &mut |_| true)
+    }
+
+    /// Whether the path can be read in another way too, with other names than these.
+    pub(crate) fn is_ambiguous(&self, path: &str, names: &Names) -> bool {
+        self.names_that(path, &mut |other| other != names).is_some()
+    }
+
+    fn names_that<'a>(
+        &self,
+        path: &'a str,
+        fit: &mut dyn FnMut(&Names) -> bool,
+    ) -> Option<Names<'a>> {
         let mut names = Names::default();
-        matches(&self.0, path, &mut names).then_some(names)
+        matches(&self.0, path, &mut names, fit).then_some(names)
     }
 }
 
-/// Matches `path` from its start. A name takes as much as it can, and the same text every time.
-fn matches<'a>(parts: &[Part], path: &'a str, names: &mut Names<'a>) -> bool {
+/// Matches `path` from its start, until the names fit. A name stands for the same text every time.
+fn matches<'a>(
+    parts: &[Part],
+    path: &'a str,
+    names: &mut Names<'a>,
+    fit: &mut dyn FnMut(&Names) -> bool,
+) -> bool {
     let Some((part, rest)) = parts.split_first() else {
-        return path.is_empty();
+        return path.is_empty() && fit(names);
     };
     let known = match part {
         Part::Text(text) => Some(text.as_str()),
@@ -159,7 +190,7 @@ fn matches<'a>(parts: &[Part], path: &'a str, names: &mut Names<'a>) -> bool {
     if let Some(known) = known {
         return path
             .strip_prefix(known)
-            .is_some_and(|after| matches(rest, after, names));
+            .is_some_and(|after| matches(rest, after, names, fit));
     }
     let shortest = usize::from(*part != Part::Any);
     let longest = path.find('/').unwrap_or(path.len());
@@ -170,7 +201,7 @@ fn matches<'a>(parts: &[Part], path: &'a str, names: &mut Names<'a>) -> bool {
         if let Part::Name(name) = part {
             names.0[*name as usize] = Some(text);
         }
-        if matches(rest, after, names) {
+        if matches(rest, after, names, fit) {
             return true;
         }
     }
@@ -223,11 +254,61 @@ mod tests {
             found(&["h", "a_on_b", "t"])
         );
 
-        let all = "{harness}-{version}/{agent}/*/{task}/run*{run}.json";
+        let all = "{harness}-{version}/{agent}/*/{group}__{task}/run*{run}.json";
         assert_eq!(
-            read(all, "h-1.2/a/x/t/run-3.json"),
-            found(&["h", "a", "t", "3", "1.2"])
+            read(all, "h-1.2/a/x/g__t/run-3.json"),
+            found(&["h", "a", "t", "3", "1.2", "g"])
         );
+    }
+
+    #[test]
+    fn a_layout_starts_inside_the_folder() {
+        for start in ["./", "/", ".//./"] {
+            let layout = format!("{start}{{harness}}/{{agent}}/{{task}}.json");
+            assert_eq!(layout.parse(), Ok(Layout::default()), "{start}");
+        }
+        assert_ne!(
+            "../{harness}/{agent}/{task}.json".parse(),
+            Ok(Layout::default())
+        );
+    }
+
+    #[test]
+    fn a_path_is_ambiguous_if_its_names_could_be_others() {
+        let is_ambiguous = |layout: &str, path: &str| {
+            let Ok(Layout::Paths(pattern)) = layout.parse() else {
+                panic!("{layout} is not a layout");
+            };
+            pattern.is_ambiguous(path, &pattern.names(path).unwrap())
+        };
+        for (layout, path, expected) in [
+            (
+                "{harness}/{agent}/{task}.json",
+                "a-b/c-d/t.json.json",
+                false,
+            ),
+            ("{harness}-{agent}/{task}.json", "mini-gpt/t.json", false),
+            ("{harness}-{agent}/{task}.json", "mini-gpt-5/t.json", true),
+            // The same folder has to hold the same agent.
+            (
+                "{harness}-{agent}/{agent}/{task}.json",
+                "mini-gpt-5/gpt-5/t.json",
+                false,
+            ),
+            (
+                "{harness}/{agent}/run*{run}/{task}.json",
+                "h/a/run-12/t.json",
+                true,
+            ),
+            // Two ways to skip text name the same run.
+            (
+                "{harness}/{agent}/*-*/{task}.json",
+                "h/a/x-y-z/t.json",
+                false,
+            ),
+        ] {
+            assert_eq!(is_ambiguous(layout, path), expected, "{layout} {path}");
+        }
     }
 
     #[test]

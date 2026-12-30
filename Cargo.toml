@@ -33,6 +33,8 @@ unsafe_code = "forbid"
 [workspace.dependencies]
 bytes = "1"
 criterion = { version = "0.5", features = ["html_reports"] }
+# Both unpack with Rust code only, so that the crates that use them also build for the browser.
+flate2 = { version = "1.2", default-features = false, features = ["rust_backend"] }
 halbrand = { path = "crates/halbrand", version = "0.3.0" }
 halbrand-anor = { path = "crates/halbrand-anor", version = "0.3.0" }
 halbrand-bundle = { path = "crates/halbrand-bundle", version = "0.3.0" }
@@ -48,8 +50,10 @@ libm = "0.2"
 parquet = { version = "60", default-features = false, features = ["snap"] }
 proptest = "1.6"
 pyo3 = "0.30"
+rawzip = "0.5"
 rayon = "1.10"
 regex = "1.11"
+ruzstd = "0.9"
 serde = { version = "1.0", features = ["derive"] }
 # The default parser can be off by one digit, and Python and the browser must read the same number.
 serde_json = { version = "1.0", features = ["float_roundtrip"] }
