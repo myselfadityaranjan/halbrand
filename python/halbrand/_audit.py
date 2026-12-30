@@ -135,7 +135,12 @@ class DevelopmentTable:
                 tid: None if problems[tid] else view[field] for tid, view in views.items()
             }
             if kind == FEATURE_VECTOR and _same_partition(solved[EXACT_KEY]["keys"], keys):
-                solved[kind] = solved[EXACT_KEY]
+                # Same problem, so only the names of the keys in the answer change.
+                names = {str(k): keys[t] for t, k in solved[EXACT_KEY]["keys"].items()}
+                solved[kind] = {
+                    "keys": keys,
+                    "report": _rename_keys(solved[EXACT_KEY]["report"], names),
+                }
                 continue
             solved[kind] = {
                 "keys": keys,
@@ -279,3 +284,16 @@ def why_unusable(assignment: dict[str, Any], view: dict[str, Any]) -> str | None
 def _same_partition(a: dict[str, str | None], b: dict[str, str | None]) -> bool:
     pairs = {(a[t], b[t]) for t in a}
     return len(pairs) == len(set(a.values())) == len(set(b.values()))
+
+
+def _rename_keys(report: Any, names: dict[str, str | None]) -> Any:
+    if isinstance(report, dict):
+        return {
+            field: sorted(str(names[key]) for key in value)
+            if field in ("safe_keys", "conflicting_keys", "required_keys")
+            else _rename_keys(value, names)
+            for field, value in report.items()
+        }
+    if isinstance(report, list):
+        return [_rename_keys(item, names) for item in report]
+    return report

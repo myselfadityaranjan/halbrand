@@ -140,6 +140,34 @@ def test_bound_is_reported_for_what_each_model_sees(tmp_path: Path) -> None:
     assert rec["estimators"] == ["cell_purity"]
 
 
+def test_witness_keys_are_written_the_way_each_input_writes_them(tmp_path: Path) -> None:
+    """Counts split trials alike as readable keys and as vectors, but the keys themselves differ."""
+    rows = [
+        trial("b1", "A", "X", ("read",)),
+        trial("b1", "B", "X", ("open", "open")),
+        trial("b2", "A", "X", ("scroll",)),
+        trial("b2", "B", "X", ("scroll",)),
+        trial("b1", "C", "X", ("read",), split="outsider_dev", outsider=True),
+    ]
+    study = make_study(tmp_path / "s.hb", rows, views=("counts_v1",))
+    readable = study.audit()["views"]["counts_v1@800"]
+    vector = readable["feature_vector"]
+    events: dict[str, list[dict[str, Any]]] = {}
+    for o in study.bundle.read_observations():
+        events.setdefault(o["trial_id"], []).append(o)
+    batch = [{"trial_id": t, "observations": found} for t, found in events.items()]
+    views = [x["view"] for x in hb.replay_and_extract_batch(batch, 800, "counts_v1")]
+    for report, field in ((readable, "exact_key"), (vector, "input_key")):
+        seen = {view[field] for view in views}
+        required = set(report["frontier"]["curve"][1]["required_keys"])
+        assert len(required) == 2 and required <= seen
+        zero = report["zero_budget_intersection"]
+        assert len(zero["safe_keys"]) == 1 and set(zero["safe_keys"]) <= seen
+        assert set(zero["conflicting_keys"]) <= seen
+        assert len(report["ceiling"]["conflicting_keys"]) == 1
+        assert set(report["ceiling"]["conflicting_keys"]) <= seen
+
+
 def test_unlisted_events_do_not_make_a_view_look_impossible(tmp_path: Path) -> None:
     rows = [
         trial("b1", "A", "X", ("read", "click")),
