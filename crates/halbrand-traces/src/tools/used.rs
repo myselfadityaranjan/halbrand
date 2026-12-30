@@ -54,6 +54,8 @@ pub(crate) fn tools_used<'a>(
                 };
                 (tool, 0)
             });
+            let known = std::mem::take(&mut entry.0.known);
+            entry.0.known = known.and(calls.known.clone());
             entry.0.calls += calls.count;
             entry.0.runs += 1;
             entry.0.arguments.extend(calls.arguments.iter().cloned());

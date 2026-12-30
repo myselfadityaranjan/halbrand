@@ -96,6 +96,24 @@ pub enum Known {
     FromTrace,
 }
 
+impl Known {
+    /// What holds for two calls together. The one that is known least counts, so that a call that
+    /// nobody explained cannot hide behind one that was.
+    pub(crate) fn and(self, other: Self) -> Self {
+        let rank = |known: &Self| match known {
+            Self::Nowhere => 0,
+            Self::FromUser(_) => 1,
+            Self::BuiltIn(_) => 2,
+            Self::FromTrace => 3,
+        };
+        if rank(&other) < rank(&self) {
+            other
+        } else {
+            self
+        }
+    }
+}
+
 /// How far the shell commands of a run could be understood.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShellUse {

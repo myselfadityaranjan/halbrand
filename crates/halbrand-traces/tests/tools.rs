@@ -96,6 +96,14 @@ fn an_unknown_tool_is_never_counted_as_other() {
     assert!(asked.contains(lines), "{asked}");
     assert!(asked.contains("--tools tools.toml"), "{asked}");
     assert!(!asked.contains("secret"), "{asked}");
+    // Many harnesses write such lists, so the rule is for all of them.
+    let call = json!({"function": {"name": "poke", "arguments": "{}"}});
+    let list = json!([{"role": "assistant", "tool_calls": [call]}]).to_string();
+    let traces = read_traces(&list, &ToolMap::default(), None).unwrap();
+    let actions = traces[0].actions.as_ref().unwrap();
+    let asked = UnknownTools::in_trace(&traces[0].origin, actions).unwrap();
+    let lines = "\n[\"*\"]\npoke = \"?\"  # 1 call in 1 run\n";
+    assert!(asked.to_string().contains(lines), "{asked}");
 }
 
 #[test]
@@ -241,9 +249,16 @@ fn shell_commands_can_be_lists_of_words() {
 #[test]
 fn commands_with_unknown_programs_are_counted() {
     let command = |text: &str| ("bash", json!({"command": text}));
-    let calls = ["ls", "frob a && frob b", "frob && ls /secret"].map(command);
+    // The last one is text that a broken command left behind, so its name is not kept.
+    let calls = [
+        "ls",
+        "frob a && frob b",
+        "frob && ls /secret",
+        "'my secret' x",
+    ]
+    .map(command);
     let shell = read(&log("mini-swe-agent", &calls), &ToolMap::default()).shell;
-    assert_eq!((shell.commands, shell.unclear), (3, 2));
+    assert_eq!((shell.commands, shell.unclear), (4, 3));
     assert_eq!(shell.programs, [("frob".to_owned(), 2)].into());
 }
 

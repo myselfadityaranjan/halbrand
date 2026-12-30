@@ -1,6 +1,6 @@
 //! The trace format of Halbrand itself.
 
-use halbrand_traces::{read_traces, Actions, Outcome, ToolMap, Trace, TraceError};
+use halbrand_traces::{read_traces, Actions, Outcome, ToolMap, Trace, TraceError, UnknownTools};
 use proptest::prelude::*;
 use serde_json::{json, Value};
 
@@ -176,6 +176,11 @@ fn every_mistake_names_its_line_and_its_field() {
     ] {
         assert_eq!(problem(&[good.clone(), bad]), expected);
     }
+    // The first line can be the wrong one too.
+    let nameless = json!({"harness": "h", "task": "t", "action": "read"});
+    assert_eq!(problem(&[nameless]), "line 1: 'agent' is missing");
+    let empty = problem(&[line(json!({}))]);
+    assert!(empty.starts_with("line 1: a step needs"), "{empty}");
 }
 
 #[test]
@@ -198,6 +203,21 @@ fn two_runs_under_one_name_are_noticed() {
         problem(&[version("1"), version("2")]),
         "line 2: 'harness_version' must be the same in the whole run, which started on line 1"
     );
+}
+
+#[test]
+fn a_call_without_an_action_does_not_hide_behind_one_that_has_it() {
+    let told = line(json!({"tool": "poke", "action": "edit"}));
+    let untold = line(json!({"tool": "poke", "arguments": {"what": "x"}}));
+    for lines in [[&told, &untold], [&untold, &told]] {
+        let trace = read(&lines.map(Clone::clone)).unwrap().remove(0);
+        let unknown = UnknownTools::in_trace(&trace.origin, &trace.actions.unwrap()).unwrap();
+        let asked = unknown.to_string();
+        assert!(
+            asked.contains("poke = \"?\"  # 2 calls in 1 run, with what"),
+            "{asked}"
+        );
+    }
 }
 
 proptest! {

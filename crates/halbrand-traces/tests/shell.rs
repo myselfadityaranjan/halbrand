@@ -362,12 +362,16 @@ fn wrappers_and_settings_are_looked_through() {
         &[
             "sudo -E env A=1 timeout -k 5 60s nohup pytest",
             "sudo -u me pytest",
+            "env - PATH=/bin pytest",
             "if ! pytest; then",
             "time -p pytest",
             "exec pytest",
         ],
     );
-    check(Action::Read, &["command -v git", "env"]);
+    check(
+        Action::Read,
+        &["command -v pytest", "command -V pip", "env"],
+    );
 }
 
 #[test]
@@ -397,7 +401,15 @@ fn scripts_inside_scripts_are_read() {
         ],
     );
     check(Action::Read, &["bash -c 'cat a.py'"]);
-    check(Action::Run, &["bash a.sh", "bash", "sh -x a.sh c"]);
+    check(
+        Action::Run,
+        &[
+            "bash a.sh",
+            "bash",
+            "sh -x a.sh c",
+            "grep -v x <<'EOF' | bash\npytest\nEOF",
+        ],
+    );
 }
 
 #[test]
@@ -412,6 +424,8 @@ fn shell_grammar_is_not_taken_for_commands() {
             "echo ${a:-rm; pytest}; cat a",
             "[[ $a =~ (rm|pytest) ]] && cat a",
             "pytest() { cat a; }",
+            "cat a \\\npytest",
+            "cat a \\\r\npytest",
         ],
     );
     check(

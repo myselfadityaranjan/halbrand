@@ -302,6 +302,7 @@ impl Source {
         let Self::File(Ok(path)) = self else {
             return false;
         };
+        // Any other file can be one long line, which would be read twice.
         let is_lines = path.extension().is_some_and(|ending| ending == "jsonl");
         is_lines && first_line(path).is_some_and(|line| is_own_line(&line))
     }

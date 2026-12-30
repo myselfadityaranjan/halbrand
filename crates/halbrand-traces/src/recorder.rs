@@ -74,8 +74,11 @@ impl<'a> Recorder<'a> {
 
     fn calls(&mut self, name: String, known: Known) -> &mut Calls {
         let calls = self.actions.calls.entry(name).or_default();
+        calls.known = match calls.count {
+            0 => known,
+            _ => std::mem::take(&mut calls.known).and(known),
+        };
         calls.count += 1;
-        calls.known = known;
         calls
     }
 

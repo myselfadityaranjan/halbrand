@@ -258,6 +258,13 @@ fn versions_come_from_the_trace_or_the_path() {
         panic!("one warning")
     };
     assert!(warning.contains("1.7.0 (a); not recorded (b)"), "{warning}");
+    // A run that left nothing says no version either, and that is no reason to warn.
+    for task in ["t1", "t2"] {
+        write(root.path(), &format!("h1/b/{task}.json"), &newer);
+    }
+    write(root.path(), "h1/b/t2.json", "broken");
+    let warnings = plan_default(&root).report.warnings.join("\n");
+    assert!(!warnings.contains("same version"), "{warnings}");
     // The path knows better, because someone wrote it there on purpose.
     let root = TempDir::new().unwrap();
     for agent in ["a", "b"] {
@@ -374,9 +381,12 @@ fn the_report_says_how_much_could_not_be_told() {
     ] {
         assert!(text.contains(expected), "{text}");
     }
-    let nine: Vec<&str> = std::iter::repeat_n("ls", 8).chain(["frob x"]).collect();
-    write(root.path(), "h1/a/t1.json", messages(&nine));
-    assert_eq!(plan_default(&root).report.warnings, [""; 0]);
+    // One of eight is more than a tenth, and one of ten is not.
+    for (known, warnings) in [(6, 2), (8, 0)] {
+        let texts: Vec<&str> = std::iter::repeat_n("ls", known).chain(["frob x"]).collect();
+        write(root.path(), "h1/a/t1.json", messages(&texts));
+        assert_eq!(plan_default(&root).report.warnings.len(), warnings);
+    }
 }
 
 #[test]
@@ -496,7 +506,11 @@ fn a_path_and_a_file_that_name_different_tasks_stop_the_import() {
 #[test]
 fn a_model_that_does_not_fit_the_name_of_the_agent_is_pointed_out() {
     let root = TempDir::new().unwrap();
-    for (agent, model) in [("opus-4.5", "x/Opus-4-5-2026"), ("mine", "x/gpt")] {
+    for (agent, model) in [
+        ("opus-4.5", "x/Opus-4-5-2026"),
+        ("gpt-5-high", "x/gpt-5"),
+        ("mine", "x/gpt"),
+    ] {
         write(
             root.path(),
             &format!("h/{agent}/t1.json"),
@@ -535,6 +549,27 @@ fn files_in_the_format_of_halbrand_name_their_runs_themselves() {
     write(root.path(), "anywhere/else.jsonl", own() + "{");
     let refused = problem(plan(&root, "{harness}/{agent}/{task}.json"));
     assert!(refused.ends_with("line 3 is not valid JSON"), "{refused}");
+}
+
+#[test]
+fn a_tool_must_be_known_in_every_run() {
+    for (first, second) in [("a", "b"), ("b", "a")] {
+        let root = TempDir::new().unwrap();
+        let line =
+            |agent: &str| json!({"harness": "o", "agent": agent, "task": "t", "tool": "poke"});
+        let mut told = line(first);
+        told["action"] = json!("edit");
+        write(
+            root.path(),
+            "all.jsonl",
+            format!("{told}\n{}\n", line(second)),
+        );
+        let asked = problem(plan(&root, "{harness}/{agent}/{task}.json"));
+        assert!(
+            asked.contains("poke = \"?\"  # 2 calls in 2 runs"),
+            "{asked}"
+        );
+    }
 }
 
 #[test]
@@ -619,10 +654,14 @@ fn harbor_trials_keep_their_reward_and_cost_and_can_have_the_newer_log() {
     let new = include_str!("fixtures/atif_v2.atif.jsonl");
     write(root.path(), "job/1/agent/trajectory.json", old);
     write(root.path(), "job/2/agent/trajectory.atif.jsonl", new);
+    // Every trial has its settings beside its result, and only one that was cut off has no result.
+    write(root.path(), "job/1/config.json", r#"{"trial_name": "1"}"#);
     // If both are there, the older one counts.
     write(root.path(), "job/3/agent/trajectory.json", old);
     write(root.path(), "job/3/agent/trajectory.atif.jsonl", "broken");
     let import = plan(&root, "harbor").unwrap();
+    let warnings = import.report.warnings.join("\n");
+    assert!(!warnings.contains("result.json"), "{warnings}");
     let [first, second, third] = &import.trials[..] else {
         panic!("three trials")
     };
@@ -637,6 +676,8 @@ fn harbor_trials_keep_their_reward_and_cost_and_can_have_the_newer_log() {
     // The log knows the cost too.
     let outcome = second.outcome.unwrap();
     assert_eq!((outcome.score, outcome.cost_usd), (None, Some(0.6)));
+    let plain = plan_default(&folder());
+    assert!(plain.trials.iter().all(|trial| trial.outcome.is_none()));
 }
 
 #[test]

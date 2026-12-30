@@ -500,7 +500,8 @@ fn other_model(cell: CellKey, runs: &[Run]) -> Option<String> {
     let of_cell = runs.iter().filter(|run| cell_of(run) == cell);
     let models: BTreeSet<&str> = of_cell.filter_map(|run| run.model.as_deref()).collect();
     let mut others = models.iter().filter(|model| {
-        let model = plain(model);
+        // What stands before a slash is who serves the model.
+        let model = plain(model.rsplit('/').next().unwrap_or(model));
         !model.contains(&agent) && !agent.contains(&model)
     });
     let other = others.next()?;

@@ -530,9 +530,10 @@ fn swe_agent_with_typed_commands() {
     let typed = actions_in(&data).unwrap();
     assert_eq!(steps(&typed)[0], (2, "read"));
     assert_eq!(tools(&typed)[0], "view_source");
-    let shell = "bash check.sh";
-    data["trajectory"][0]["action"] = json!(shell);
-    assert_eq!(steps(&actions_in(&data).unwrap())[0], (1, "run"));
+    for (shell, action) in [("bash check.sh", "run"), ("bash -c 'grep x a'", "search")] {
+        data["trajectory"][0]["action"] = json!(shell);
+        assert_eq!(steps(&actions_in(&data).unwrap())[0], (1, action));
+    }
 }
 
 #[test]
@@ -547,6 +548,11 @@ fn a_session_of_claude_code() {
     assert_eq!(trace.origin.harness_version, text("2.1.0"));
     assert_eq!(trace.origin.agent, text("model-a"));
     assert_eq!(trace.origin.task, None);
+    // The lines of one reply can come in any order.
+    let mut lines: Vec<&str> = fixture!("claude_code.jsonl").lines().collect();
+    lines.swap(2, 3);
+    let swapped = only(&lines.join("\n")).actions.unwrap();
+    assert_eq!(swapped.requests, 5);
 }
 
 #[test]
@@ -558,6 +564,11 @@ fn a_session_of_codex() {
     assert_eq!(actions.requests, 5);
     assert_eq!(trace.origin.harness_version, text("0.98.0"));
     assert_eq!(trace.origin.agent, text("model-a"));
+    // A session that was taken up again can repeat its lines.
+    let is_call = |line: &&str| line.contains("\"t4\"");
+    let call = fixture!("codex.jsonl").lines().find(is_call).unwrap();
+    let twice = fixture!("codex.jsonl").replace(call, &format!("{call}\n{call}"));
+    assert_eq!(only(&twice).actions.unwrap(), actions);
 }
 
 #[test]
@@ -607,6 +618,14 @@ fn a_log_of_inspect_holds_one_run_for_each_sample_and_epoch() {
         traces[3].actions.as_ref().unwrap_err().to_string(),
         "the run did not end by itself: RuntimeError"
     );
+}
+
+#[test]
+fn scores_that_disagree_are_not_chosen_from() {
+    let mut log: Value = serde_json::from_str(fixture!("inspect.json")).unwrap();
+    log["samples"][0]["scores"]["another"] = json!({"value": "I"});
+    let traces = read(&log.to_string()).unwrap();
+    assert_eq!(traces[0].outcome, Outcome::default());
 }
 
 #[test]

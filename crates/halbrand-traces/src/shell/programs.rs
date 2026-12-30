@@ -149,7 +149,7 @@ pub fn without_options<'a>(mut words: &'a [String], values: &[&str]) -> &'a [Str
 }
 
 fn is_option(word: &str) -> bool {
-    word.len() > 1 && word.starts_with(['-', '+'])
+    word.starts_with(['-', '+'])
 }
 
 /// Programs that do nothing but run tests.
