@@ -268,7 +268,8 @@ pub fn compare_watched(
         }
     }
     // The actions and the costs are shuffled, and the actions are learned.
-    let work = Work::new(watch, 2 * shuffles::PARTS + effort.rounds());
+    let (on_actions, on_costs) = (shuffles::PARTS + effort.rounds(), shuffles::PARTS);
+    let work = Work::new(watch, on_actions + on_costs);
     let comparison = left_out.and_then(|other_harnesses| {
         let tasks: Tasks = tasks::by_task([&old, &new], with_harness);
         let sides = versions.each_ref();
@@ -279,8 +280,14 @@ pub fn compare_watched(
         Ok(Comparison {
             results,
             unknown,
-            behaviour: behaviour::behaviour(&tasks, &measures, effort, seed, &work),
-            cost: behaviour::cost(&tasks, seed, &work),
+            behaviour: behaviour::behaviour(
+                &tasks,
+                &measures,
+                effort,
+                seed,
+                &work.parts(on_actions),
+            ),
+            cost: behaviour::cost(&tasks, seed, &work.parts(on_costs)),
             harness_changes: match with_harness {
                 true => fair::harness_changes(sides),
                 false => BTreeMap::new(),

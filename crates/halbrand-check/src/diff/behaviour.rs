@@ -10,7 +10,7 @@ use super::tasks::{Pair, Paired, Tasks};
 use crate::check::{Effort, Resampled, MIN_TASKS, NOTABLE};
 use crate::estimate::{real, Estimate};
 use crate::runs::{Measure, Run, Shared};
-use crate::watch::Work;
+use crate::watch::Parts;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -79,7 +79,7 @@ pub fn behaviour(
     measures: &[Measure],
     effort: Effort,
     seed: u64,
-    work: &Work,
+    work: &Parts,
 ) -> Option<Behaviour> {
     let measured = Measured::new(tasks, measures);
     if measured.shared.tasks.is_empty() {
@@ -132,7 +132,7 @@ pub fn behaviour(
 }
 
 /// What each run cost, on the tasks where that is known for both versions.
-pub fn cost(tasks: &Tasks, seed: u64, work: &Work) -> Option<Change> {
+pub fn cost(tasks: &Tasks, seed: u64, work: &Parts) -> Option<Change> {
     let paired = Paired::new(tasks, |run| run.cost_usd);
     let rows = |costs: &Vec<f64>| costs.iter().map(|cost| vec![*cost]).collect();
     let rows = |pair: &Pair| Rows {
@@ -161,7 +161,7 @@ fn change(paired: &Paired, change: Option<Estimate>, p: f64, real: bool) -> Chan
 
 /// The features of the runs that acted, on the tasks that both versions have such runs of.
 struct Measured<'a> {
-    runs: [crate::runs::Tasks<'a>; 2],
+    runs: crate::runs::Pair<'a>,
     shared: Shared<'a>,
     /// The measures that all of these runs have, by cutoff.
     used: Vec<Vec<usize>>,
@@ -190,7 +190,7 @@ impl<'a> Measured<'a> {
             tasks: shared,
             groups: numbers.len(),
         };
-        let used = shared.measures(&[runs.each_ref()], measures);
+        let used = shared.measures(std::slice::from_ref(&runs), measures);
         Self { runs, shared, used }
     }
 
@@ -230,12 +230,12 @@ impl<'a> Measured<'a> {
         measures: &[Measure],
         effort: Effort,
         seed: u64,
-        work: &Work,
+        work: &Parts,
     ) -> Vec<ToldApart> {
         if self.shared.groups < MIN_TASKS || self.used.is_empty() {
             return Vec::new();
         }
-        let sides = [self.shared.side(self.runs.each_ref(), &self.used)];
+        let sides = [self.shared.side(&self.runs, &self.used, work)];
         let mut rates = Resampled::new(&sides, self.shared.groups, seed, effort, work);
         rates.resample(effort.resamples);
         let at = |(i, views): (usize, &Vec<usize>)| ToldApart {

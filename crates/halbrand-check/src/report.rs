@@ -1,6 +1,6 @@
 //! What a check found, as data and on one screen.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use halbrand_anor::text::{
@@ -83,8 +83,8 @@ impl Verdict {
                 "Too few independent tasks were run by both agents in both harnesses."
             }
             Self::VersionsDiffer => {
-                "What sets these agents apart holds in both harnesses, but so many of their runs \
-                 were in different versions of each that this could also explain it."
+                "What sets these agents apart holds in both harnesses, but the versions of the \
+                 harnesses could also explain it."
             }
             Self::Unclear => "The harness may matter, but these tasks do not settle it.",
             Self::NoDifference => "These agents act too much alike to tell apart.",
@@ -101,9 +101,14 @@ impl Verdict {
             Self::OneHarness => {
                 "Say which harness the comparison is about, or run both agents in a second one."
             }
-            Self::TooFewTasks => "Run both agents on more of the same tasks in both harnesses.",
-            Self::VersionsDiffer => "Run them in the same version of at least one harness.",
-            Self::Unclear => "Collect more tasks.",
+            Self::TooFewTasks => {
+                "Run both agents on more independent tasks in both harnesses. A check takes at \
+                 least 10, and a NO at least 30."
+            }
+            Self::VersionsDiffer => {
+                "Run them in the same version of at least one harness, and record it."
+            }
+            Self::Unclear => "Collect more independent tasks.",
             Self::NoDifference | Self::Holds => return None,
         })
     }
@@ -150,8 +155,8 @@ pub struct Comparison {
     /// All harnesses of each agent.
     pub ran_in: [Vec<String>; 2],
     /// For each harness, how much of the comparison is between runs in different versions of it, from
-    /// 0 to 1. Runs that do not say their version are taken to be like the others.
-    pub versions_apart: Vec<f64>,
+    /// 0 to 1. None if that is not known.
+    pub versions_apart: Vec<Option<f64>>,
     /// Groups of related tasks that both agents ran in both harnesses.
     pub tasks: usize,
     pub runs: usize,
@@ -161,15 +166,18 @@ pub struct Comparison {
     pub runs_left_out: [usize; 2],
     pub steps: Vec<AtCutoff>,
     pub verdict: Verdict,
-    /// About how many tasks a study needs to settle an answer that is unclear. This counts the ones
-    /// that a plan would keep for later tests.
+    /// About how many tasks the whole study needs to settle an answer that is unclear. This counts
+    /// the ones that a plan would keep for later tests, and the ones that an agent does not finish.
     pub tasks_needed: Option<usize>,
-    /// Whether there would be enough tasks if none were kept for later tests.
+    /// Whether the tasks that are kept for later tests should settle an unclear answer, or would be
+    /// enough to check at all where there are too few.
     pub enough_with_held_back: bool,
 }
 
 /// 50 resamples give an error that is rarely this many times too large or too small.
 const ERROR_IS_OFF_BY: f64 = 1.5;
+/// How many errors away from zero a number has to be to show up in four studies of five.
+const POWER: f64 = 2.8;
 
 impl AtCutoff {
     fn judge(&mut self) {
@@ -203,7 +211,6 @@ impl AtCutoff {
         let drop = self.drop.with_error(times);
         Self {
             within: self.within.map(|e| e.with_error(times)),
-            across: self.across.map(|e| e.with_error(times)),
             within_mean: self.within_mean.map(|e| e.with_error(times)),
             p: drop.p_above_zero(),
             real: drop.p_above_zero() <= limit,
@@ -217,21 +224,28 @@ impl Comparison {
     /// Whether the errors are known well enough for a yes or a no. More resamples could change them
     /// a little, and what the other tests of the report find moves the limit for a real drop.
     pub(crate) fn is_clear(&self, tests: usize) -> bool {
-        let findings = |times: f64, limit: f64| {
-            let steps = self.steps.iter();
-            let mut other = Self {
-                steps: steps.map(|s| s.with_errors(times, limit)).collect(),
-                ..self.clone()
-            };
-            other.judge();
-            let steps = other.steps.iter().map(|s| s.carries_over);
-            (other.verdict, steps.collect::<Vec<_>>())
+        let findings = |found: Self| {
+            let steps = found.steps.iter().map(|s| s.carries_over);
+            (found.verdict, steps.collect::<Vec<_>>())
         };
         // Every rule for a yes or a no is easier to meet with smaller errors, so what holds at both
         // ends holds between them.
-        let at_best = findings(1.0 / ERROR_IS_OFF_BY, ALPHA);
-        let at_worst = findings(ERROR_IS_OFF_BY, ALPHA / tests.max(1) as f64);
+        let at_best = findings(self.with_errors(1.0 / ERROR_IS_OFF_BY, 1));
+        let at_worst = findings(self.with_errors(ERROR_IS_OFF_BY, tests));
         at_best == at_worst && at_best.0.answer() != Answer::CannotTell
+    }
+
+    /// What would follow if all errors were this many times as large, in a report where no more than
+    /// so many tests find something.
+    fn with_errors(&self, times: f64, tests: usize) -> Self {
+        let limit = ALPHA / tests.max(1) as f64;
+        let steps = self.steps.iter();
+        let mut other = Self {
+            steps: steps.map(|s| s.with_errors(times, limit)).collect(),
+            ..self.clone()
+        };
+        other.judge();
+        other
     }
 
     pub(crate) fn judge(&mut self) {
@@ -247,7 +261,7 @@ impl Comparison {
         } else if self.harnesses.is_empty() {
             Verdict::Confounded
         } else if self.harnesses.len() == 1 {
-            match self.versions_apart[0] > 0.5 {
+            match self.versions_apart[0].is_some_and(|apart| apart > 0.5) {
                 true => Verdict::ConfoundedByVersion,
                 false => Verdict::OneHarness,
             }
@@ -270,43 +284,74 @@ impl Comparison {
     }
 
     /// If only the version set the agents apart, runs in the same version would be a coin toss. So
-    /// a classifier that is right more often than that has seen something else.
+    /// a classifier that is right more often than that has seen something else. Where the versions are
+    /// not known, they could be apart as well if they are in the other harness.
     fn is_more_than_versions(&self, harness: usize) -> bool {
-        let most = 0.5 + self.versions_apart[harness] / 2.0;
+        let any_apart = self
+            .versions_apart
+            .iter()
+            .flatten()
+            .any(|apart| *apart > 0.0);
+        let unknown = if any_apart { 1.0 } else { 0.0 };
+        let most = 0.5 + self.versions_apart[harness].unwrap_or(unknown) / 2.0;
         self.steps.iter().any(|s| s.within[harness].low > most)
     }
 
-    /// Says how many tasks the study needs, if a plan let the check see only `seen` tasks and keeps
-    /// `held_back` more.
-    pub(crate) fn count_tasks_needed(&mut self, seen: usize, held_back: usize) {
-        let needed = match self.verdict {
-            Verdict::TooFewTasks => MIN_TASKS as f64,
+    /// What is known about the versions in each harness.
+    fn versions(&self) -> impl Iterator<Item = String> + '_ {
+        let harnesses = self.harnesses.iter().zip(&self.versions_apart);
+        harnesses.map(|(harness, apart)| match apart {
+            Some(apart) => format!(
+                "In {harness}, {}% of the comparison is between different versions",
+                whole(*apart)
+            ),
+            None => format!("In {harness}, not both agents say their version"),
+        })
+    }
+
+    /// Says how many tasks the study needs, if the check could see `seen` of them and a plan keeps
+    /// `held_back` more. The others that it needs are taken to be like them, so just as many of them
+    /// are of use here.
+    pub(crate) fn count_tasks_needed(&mut self, seen: usize, held_back: usize, tests: usize) {
+        let study = seen + held_back;
+        // Errors shrink with the root of the number of tasks.
+        let with_all = (seen as f64 / study as f64).sqrt();
+        let widest = self.steps.iter().map(|s| s.drop.error).fold(0.0, f64::max);
+        // With errors of this size, a study shows four times in five that a drop is below 10 points
+        // if there is none.
+        let too_wide = |error: f64| POWER * error / NOTABLE;
+        let enough = match self.verdict {
+            Verdict::TooFewTasks => self.tasks * study >= MIN_TASKS * seen,
             Verdict::Unclear => {
-                // So many tasks show, four times in five, that a drop is below 10 points.
-                let error = self.steps.iter().map(|s| s.drop.error).fold(0.0, f64::max);
-                self.tasks as f64 * (2.8 * error / NOTABLE).powi(2)
+                let settled = self.with_errors(with_all, tests).verdict.answer();
+                settled != Answer::CannotTell && too_wide(widest * with_all) <= 1.0
             }
             _ => return,
         };
-        let in_study = (seen + held_back) as f64 / seen as f64;
-        self.enough_with_held_back = held_back > 0 && needed <= self.tasks as f64 * in_study;
+        self.enough_with_held_back = held_back > 0 && enough;
         if self.verdict == Verdict::Unclear {
-            let rounded = ((needed * in_study / 10.0).ceil() * 10.0) as usize;
-            self.tasks_needed = Some(rounded).filter(|n| *n > self.tasks);
+            let needed = study as f64 * too_wide(widest).powi(2);
+            let rounded = ((needed / 10.0).ceil() * 10.0) as usize;
+            self.tasks_needed = Some(rounded).filter(|needed| *needed > study);
         }
     }
 
     /// What to do about the finding.
     pub fn advice(&self) -> Option<&'static str> {
-        match self.enough_with_held_back {
-            true => Some(CHECK_BEFORE_PLAN),
-            false => self.verdict.advice(),
+        match (self.verdict, self.enough_with_held_back) {
+            (Verdict::TooFewTasks, true) => Some(
+                "Run both agents on more independent tasks in both harnesses. With the ones that \
+                 are kept for later tests, there would be enough to check, but a NO takes at \
+                 least 30.",
+            ),
+            (_, true) => Some(
+                "The tasks that are kept for later tests should be enough. To use them, make the \
+                 study again and check it before `halbrand plan`.",
+            ),
+            (verdict, false) => verdict.advice(),
         }
     }
 }
-
-const CHECK_BEFORE_PLAN: &str = "The tasks that are kept for later tests would be enough. To use \
-                                 them, make the study again and check it before `halbrand plan`.";
 
 impl Serialize for Comparison {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -407,7 +452,17 @@ impl ScoreComparison {
 }
 
 /// The versions each agent ran in. `None` stands for runs that do not say.
-type Versions = BTreeMap<String, Vec<Option<String>>>;
+type Versions = BTreeMap<String, BTreeSet<Option<String>>>;
+
+/// Runs of two agents on the same tasks that were not compared, because too few of these tasks ran in
+/// the same versions of the harnesses.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotCompared {
+    pub agents: [String; 2],
+    pub harnesses: Vec<String>,
+    /// How many runs there are in each version.
+    pub runs: BTreeMap<String, usize>,
+}
 
 /// Everything that a check found. Its text form is what `halbrand check` prints.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -417,6 +472,7 @@ pub struct Report {
     pub harness_effects: Vec<HarnessEffect>,
     /// The versions each agent ran in, by harness. `None` stands for runs that do not say.
     pub versions: BTreeMap<String, Versions>,
+    pub not_compared: Vec<NotCompared>,
     /// How many tests the answers allow for.
     pub tests: usize,
     /// Completed runs that were left out because they have no recorded actions.
@@ -444,12 +500,13 @@ impl Report {
 
 impl Serialize for Report {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut out = serializer.serialize_struct("Report", 11)?;
+        let mut out = serializer.serialize_struct("Report", 12)?;
         out.serialize_field("answer", &self.answer())?;
         out.serialize_field("comparisons", &self.comparisons)?;
         out.serialize_field("scores", &self.scores)?;
         out.serialize_field("harness_effects", &self.harness_effects)?;
         out.serialize_field("versions", &self.versions)?;
+        out.serialize_field("not_compared", &self.not_compared)?;
         out.serialize_field("tests", &self.tests)?;
         out.serialize_field("without_actions", &self.without_actions)?;
         out.serialize_field("cutoff_unit", &self.unit)?;
@@ -612,19 +669,17 @@ impl Report {
     /// What to do about comparisons with the same verdict.
     fn advice(&self, rows: &[&Comparison]) -> Option<String> {
         let open = || rows.iter().filter(|row| !row.enough_with_held_back);
-        let needed = open().filter_map(|row| row.tasks_needed).max();
-        let Some(needed) = needed else {
-            let advice = open().next().unwrap_or(&rows[0]).advice();
-            return advice.map(String::from);
-        };
         let what = self.counted_as(2);
-        let kept = match self.tasks_held_back {
-            0 => "",
-            _ => ", of which a part is again kept for later tests",
-        };
-        Some(format!(
-            "Collect more {what}. About {needed} should settle it{kept}."
-        ))
+        let advice = open().next().unwrap_or(&rows[0]).advice()?;
+        let mut advice = advice.replace("independent tasks", what);
+        if let Some(needed) = open().filter_map(|row| row.tasks_needed).max() {
+            let kept = match self.tasks_held_back {
+                0 => "",
+                _ => ", of which a part is again kept for later tests",
+            };
+            advice += &format!(" About {needed} should settle it{kept}.");
+        }
+        Some(advice)
     }
 
     /// What a task counts as in this report.
@@ -657,17 +712,20 @@ impl Report {
         let mut remarks = Vec::new();
         let mut any_alike = false;
         for row in rows {
-            let Some(mut text) = self.where_lost(row) else {
-                continue;
-            };
+            let mut said = Vec::from_iter(self.where_lost(row));
             for (h, harness) in row.harnesses.iter().enumerate() {
                 let alike = |s: &AtCutoff| s.is_lost() && s.alike_only_in() == Some(h);
                 if let Some(at) = self.steps_of(row, alike) {
-                    text += &format!(" At {at}, their runs in {harness} are alike.");
+                    said.push(format!("At {at}, their runs in {harness} are alike."));
                     any_alike = true;
                 }
             }
-            remarks.push(format!("{}: {text}", name(row)));
+            if row.verdict == Verdict::VersionsDiffer {
+                said.extend(row.versions().map(|text| text + "."));
+            }
+            if !said.is_empty() {
+                remarks.push(format!("{}: {}", name(row), said.join(" ")));
+            }
         }
         if any_alike {
             let why = "Runs are alike at first if a harness opens all of them in the same way.";
@@ -814,21 +872,27 @@ impl Report {
         let mut notes = Vec::new();
         let has_rates = self.comparisons.iter().any(|c| !c.steps.is_empty());
         if has_rates {
-            let mut note = "Within and across: how often a classifier says correctly which of two \
-                            runs of a task is whose, if it learned from other tasks in the same \
-                            harness (within) or in the other (across). 50% is a coin toss, and less \
-                            points the other way. It sees only the type, order and number of \
-                            actions."
-                .to_owned();
-            if !is_counted {
-                note += " Each number is the mean of both harnesses, and `--json` has both.";
-            }
-            notes.push(note);
+            let note = match is_counted {
+                true => {
+                    "Within and across: how often a classifier knows which run is whose, if it \
+                     learned in the same harness (within) or in the other (across). 50% is a coin \
+                     toss."
+                }
+                false => {
+                    "Within and across: how often a classifier says correctly which of two runs of \
+                     a task is whose, if it learned from other tasks in the same harness (within) \
+                     or in the other (across). 50% is a coin toss, and less points the other way. \
+                     It sees only the type, order and number of actions. Each number is the mean \
+                     of both harnesses, and `--json` has both."
+                }
+            };
+            notes.push(note.to_owned());
         }
         if let Some(tasks) = self.tasks_in_groups {
             notes.push(format!(
-                "The {tasks} tasks belong to {} groups of related tasks. Each group counts once.",
-                self.tasks
+                "The {tasks} tasks belong to {} {}. Each group counts once.",
+                self.tasks,
+                self.counted_as(self.tasks)
             ));
         } else if has_rates || !self.scores.is_empty() {
             notes.push(
@@ -851,6 +915,7 @@ impl Report {
             ));
         }
         notes.extend(self.version_notes(is_counted));
+        notes.extend(self.not_compared(is_counted));
         let (kept, what) = (self.tasks_held_back, self.counted_as(self.tasks_held_back));
         match kept {
             0 => {}
@@ -875,10 +940,10 @@ impl Report {
 
     /// Which versions the agents ran in, if that could matter.
     fn version_notes(&self, is_counted: bool) -> Vec<String> {
-        let list = |versions: &Vec<Option<String>>| {
-            let names = versions.iter();
-            let names = names.map(|v| v.as_deref().unwrap_or("not recorded"));
-            names.collect::<Vec<_>>().join(" and ")
+        let list = |versions: &BTreeSet<Option<String>>| {
+            let known = versions.iter().flatten().cloned();
+            let unknown = versions.contains(&None).then(|| "not recorded".to_owned());
+            listed(&known.chain(unknown).collect::<Vec<_>>())
         };
         let (mut unequal, mut several, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
         for (harness, agents) in &self.versions {
@@ -892,7 +957,7 @@ impl Report {
                 unequal.push((harness, agents.join(", ")));
             } else if first.len() > 1 {
                 several.push((harness, list(first)));
-            } else if first[..] == [None] {
+            } else if first.contains(&None) {
                 unknown.push(harness);
             }
         }
@@ -915,6 +980,11 @@ impl Report {
         notes.extend(said(&several, |harness| {
             format!("The runs in {harness} are not all from one version")
         }));
+        if !several.is_empty() {
+            notes.push(
+                "Versions with more than a tenth of the tasks are looked at one by one.".into(),
+            );
+        }
         if !unknown.is_empty() {
             let unknown = match is_counted {
                 true => of_all(unknown.len()),
@@ -923,6 +993,21 @@ impl Report {
             notes.push(format!("No version is recorded for {unknown}."));
         }
         notes
+    }
+
+    /// Which runs are in no comparison because of their versions.
+    fn not_compared(&self, is_counted: bool) -> Vec<String> {
+        let all = self.not_compared.len();
+        if is_counted && all > 0 {
+            return vec![
+                "Some runs were not compared because of their versions. They are listed with \
+                 --json."
+                    .into(),
+            ];
+        }
+        let shown = self.not_compared.iter().take(MOST_ROWS);
+        let more = (all > MOST_ROWS).then(|| "More such runs are listed with --json.".into());
+        shown.map(NotCompared::to_string).chain(more).collect()
     }
 
     fn runs_left_out(&self, is_counted: bool) -> Option<String> {
@@ -953,6 +1038,21 @@ impl Report {
                  repeated or related runs were left out{which}."
             )
         })
+    }
+}
+
+impl fmt::Display for NotCompared {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let runs = |(place, runs): (&String, &usize)| format!("{runs} in {place}");
+        let runs: Vec<String> = self.runs.iter().map(runs).collect();
+        write!(
+            f,
+            "Some runs of {} on the same tasks in {} were not compared, because too few of these \
+             tasks ran in the same versions: {}.",
+            self.agents.join(" and "),
+            self.harnesses.join(" and "),
+            listed(&runs)
+        )
     }
 }
 
@@ -1029,7 +1129,7 @@ mod tests {
             agents: names(["A", "B"]),
             harnesses: names(["X", "Y"]).to_vec(),
             ran_in: [names(["X", "Y"]).to_vec(), names(["X", "Y"]).to_vec()],
-            versions_apart: vec![0.0, 0.0],
+            versions_apart: vec![Some(0.0); 2],
             tasks: 100,
             runs: 400,
             runs_left_out: [0, 0],
@@ -1040,7 +1140,7 @@ mod tests {
         };
         change(&mut found);
         found.judge();
-        found.count_tasks_needed(100, 0);
+        found.count_tasks_needed(100, 0, 1);
         found
     }
 
@@ -1154,7 +1254,7 @@ mod tests {
 
     #[test]
     fn what_was_run_decides_before_any_number_does() {
-        let verdict = |harnesses: usize, tasks, versions_apart: &[f64]| {
+        let verdict = |harnesses: usize, tasks, versions_apart: &[Option<f64>]| {
             let steps = vec![at([(0.9, 0.05), (0.8, 0.05)], (0.0, 0.05), false)];
             let ran = |c: &mut Comparison| {
                 c.harnesses.truncate(harnesses);
@@ -1163,13 +1263,17 @@ mod tests {
             };
             judged(steps, ran).verdict
         };
-        assert_eq!(verdict(2, MIN_TASKS, &[0.0, 0.0]), Verdict::Holds);
-        assert_eq!(verdict(2, MIN_TASKS - 1, &[0.0, 0.0]), Verdict::TooFewTasks);
-        assert_eq!(verdict(2, 100, &[1.0, 0.0]), Verdict::Holds);
-        assert_eq!(verdict(2, 100, &[1.0, 1.0]), Verdict::VersionsDiffer);
-        assert_eq!(verdict(1, 100, &[0.5]), Verdict::OneHarness);
-        assert_eq!(verdict(1, 100, &[0.51]), Verdict::ConfoundedByVersion);
-        assert_eq!(verdict(1, 100, &[1.0]), Verdict::ConfoundedByVersion);
+        let (none, all) = (Some(0.0), Some(1.0));
+        assert_eq!(verdict(2, MIN_TASKS, &[none, none]), Verdict::Holds);
+        let too_few = verdict(2, MIN_TASKS - 1, &[none, none]);
+        assert_eq!(too_few, Verdict::TooFewTasks);
+        assert_eq!(verdict(2, 100, &[all, none]), Verdict::Holds);
+        assert_eq!(verdict(2, 100, &[all, all]), Verdict::VersionsDiffer);
+        assert_eq!(verdict(1, 100, &[None]), Verdict::OneHarness);
+        assert_eq!(verdict(1, 100, &[Some(0.5)]), Verdict::OneHarness);
+        let most = verdict(1, 100, &[Some(0.51)]);
+        assert_eq!(most, Verdict::ConfoundedByVersion);
+        assert_eq!(verdict(1, 100, &[all]), Verdict::ConfoundedByVersion);
         assert_eq!(verdict(0, 100, &[]), Verdict::Confounded);
         let absent = judged(vec![], |c| {
             c.harnesses.clear();
@@ -1182,13 +1286,20 @@ mod tests {
     fn a_difference_holds_only_if_the_versions_cannot_explain_it() {
         // At the low end, a classifier is right 85% of the time in X and 75% in Y. Versions that
         // differ in 70% and 50% of the comparison could do that alone.
-        let verdict = |versions_apart: [f64; 2]| {
+        let verdict = |versions_apart: [Option<f64>; 2]| {
             let steps = vec![at([(0.9, 0.05), (0.8, 0.05)], (0.0, 0.05), false)];
             judged(steps, |c| c.versions_apart = versions_apart.to_vec()).verdict
         };
-        assert_eq!(verdict([0.71, 0.51]), Verdict::VersionsDiffer);
-        assert_eq!(verdict([0.69, 1.0]), Verdict::Holds);
-        assert_eq!(verdict([1.0, 0.49]), Verdict::Holds);
+        assert_eq!(verdict([Some(0.71), Some(0.51)]), Verdict::VersionsDiffer);
+        assert_eq!(verdict([Some(0.69), Some(1.0)]), Verdict::Holds);
+        assert_eq!(verdict([Some(1.0), Some(0.49)]), Verdict::Holds);
+        // Nobody knows whether they are apart in Y too, but the difference in X is enough.
+        assert_eq!(verdict([Some(0.71), None]), Verdict::VersionsDiffer);
+        assert_eq!(verdict([None, Some(0.51)]), Verdict::VersionsDiffer);
+        assert_eq!(verdict([Some(0.69), None]), Verdict::Holds);
+        // Nothing says that they are apart anywhere.
+        assert_eq!(verdict([None, None]), Verdict::Holds);
+        assert_eq!(verdict([None, Some(0.0)]), Verdict::Holds);
     }
 
     #[test]
@@ -1213,6 +1324,7 @@ mod tests {
             scores: vec![],
             harness_effects: vec![],
             versions: BTreeMap::new(),
+            not_compared: vec![],
             tests: 1,
             without_actions: 0,
             unit: "steps".into(),
@@ -1258,7 +1370,7 @@ mod tests {
         let versions = |all: &[(&str, &[Option<&str>])]| {
             let of = |v: &[Option<&str>]| v.iter().map(|v| v.map(String::from)).collect();
             let agents = all.iter().map(|(agent, v)| (agent.to_string(), of(v)));
-            agents.collect::<BTreeMap<String, Vec<Option<String>>>>()
+            agents.collect::<BTreeMap<String, BTreeSet<Option<String>>>>()
         };
         let full = Report {
             scores: vec![score(ScoreVerdict::ChangesWithHarness)],
@@ -1344,6 +1456,7 @@ YES. The gap between the scores of these agents changes with the harness.
         let open = || at(clear, (0.0, 0.2), false);
         let advice = "-> Compare them within one harness at a time, and say which.";
         assert_eq!(steps(vec![lost(), lost()]), advice);
+        assert_eq!(steps(vec![lost()]), advice);
         assert_eq!(
             steps(vec![lost(), lost(), open(), holds()]),
             format!(
@@ -1352,7 +1465,7 @@ YES. The gap between the scores of these agents changes with the harness.
             )
         );
         // In Y, both agents open every run in the same way.
-        let same_in_y = at([(0.9, 0.05), (0.5, 0.05)], (0.2, 0.05), true);
+        let same_in_y = || at([(0.9, 0.05), (0.5, 0.05)], (0.2, 0.05), true);
         // They may well be alike in X here, but nobody knows.
         let unknown_in_x = at([(0.55, 0.2), (0.9, 0.05)], (0.2, 0.05), true);
         assert_eq!(
@@ -1360,12 +1473,57 @@ YES. The gap between the scores of these agents changes with the harness.
             format!("A vs B: lost at 5 steps; holds at 10 steps. {advice}")
         );
         assert_eq!(
-            steps(vec![same_in_y, lost(), holds()]),
+            steps(vec![same_in_y(), lost(), holds()]),
             format!(
                 "A vs B: lost at 5 and 10 steps; holds at 20 steps. At 5 steps, their runs in Y \
                  are alike. Runs are alike at first if a harness opens all of them in the same \
                  way. {advice}"
             )
+        );
+        // The same reason counts if nothing is left at any number of steps.
+        assert_eq!(
+            steps(vec![same_in_y(), same_in_y()]),
+            format!(
+                "A vs B: At 5 and 10 steps, their runs in Y are alike. Runs are alike at first if \
+                 a harness opens all of them in the same way. {advice}"
+            )
+        );
+    }
+
+    #[test]
+    fn what_is_known_about_the_versions_is_said_if_they_could_explain_it() {
+        let said = |versions_apart: [Option<f64>; 2]| {
+            let steps = vec![at([(0.9, 0.05), (0.8, 0.05)], (0.0, 0.05), false)];
+            let found = judged(steps, |c| c.versions_apart = versions_apart.to_vec());
+            remarks(&report(vec![found]))
+        };
+        assert_eq!(
+            said([Some(0.904), None]),
+            "A vs B: In X, 90% of the comparison is between different versions. In Y, not both \
+             agents say their version. -> Run them in the same version of at least one harness, \
+             and record it."
+        );
+        assert_eq!(said([Some(0.1), None]), "");
+    }
+
+    #[test]
+    fn remarks_are_about_the_rows_that_are_shown() {
+        let clear = [(0.9, 0.05), (0.8, 0.05)];
+        let found = |i: usize| {
+            let steps = vec![
+                at(clear, (0.3, 0.05), true),
+                AtCutoff {
+                    cutoff: 10,
+                    ..at(clear, (0.0, 0.05), false)
+                },
+            ];
+            judged(steps, |c| c.agents[1] = format!("B{i}"))
+        };
+        let said = remarks(&report((0..MOST_ROWS + 2).map(found).collect()));
+        assert!(said.contains(&format!("A vs B{}: lost", MOST_ROWS - 1)));
+        assert!(
+            !said.contains(&format!("A vs B{MOST_ROWS}: lost")),
+            "{said}"
         );
     }
 
@@ -1437,47 +1595,123 @@ YES. The gap between the scores of these agents changes with the harness.
         ));
         assert!(!text.contains("unrelated"), "{text}");
         assert!(text.contains("\n- 7 more groups of related tasks are kept for later tests and"));
+
+        // More tasks from the same group do not help.
+        let few = Report {
+            tasks: 1,
+            tasks_in_groups: Some(500),
+            ..report(vec![judged(vec![], |c| c.tasks = 1)])
+        };
+        let text = few.to_string();
+        assert!(
+            text.contains(
+                "  -> Run both agents on more groups of related tasks in both harnesses."
+            ),
+            "{text}"
+        );
+        assert!(text.contains("\n- The 500 tasks belong to 1 group of related tasks."));
+    }
+
+    /// The advice on two agents that could use `tasks` of the 100 that were seen.
+    fn advice_after_a_plan(
+        drop: (f64, f64),
+        tasks: usize,
+        held_back: usize,
+    ) -> (Option<usize>, String) {
+        let steps = vec![at([(0.9, 0.05), (0.8, 0.05)], drop, false)];
+        let mut found = judged(steps, |c| c.tasks = tasks);
+        (found.tasks_needed, found.enough_with_held_back) = (None, false);
+        found.count_tasks_needed(100, held_back, 1);
+        let json = serde_json::to_value(&found).unwrap();
+        assert_eq!(json["enough_with_held_back"], found.enough_with_held_back);
+        let report = Report {
+            tasks_held_back: held_back,
+            ..report(vec![found.clone()])
+        };
+        (found.tasks_needed, remarks(&report))
     }
 
     #[test]
-    fn the_advice_after_a_plan_counts_the_tasks_that_it_keeps() {
-        let clear = [(0.9, 0.05), (0.8, 0.05)];
-        let advice = |half, tasks, held_back| {
-            let mut found = judged(vec![at(clear, (0.05, half), false)], |c| c.tasks = tasks);
-            (found.tasks_needed, found.enough_with_held_back) = (None, false);
-            found.count_tasks_needed(100, held_back);
-            let json = serde_json::to_value(&found).unwrap();
-            let report = Report {
-                tasks_held_back: held_back,
-                ..report(vec![found.clone()])
-            };
-            let said = remarks(&report);
-            assert_eq!(json["enough_with_held_back"], found.enough_with_held_back);
-            (found.tasks_needed, said)
-        };
-        // Half a width of 0.2 needs 784 tasks. If a plan keeps 1 of 3, that is 1,176 in the study.
-        let (needed, said) = advice(0.2, 100, 50);
+    fn the_advice_counts_all_tasks_of_the_study() {
+        // Half a width of 0.2 needs 7.84 times as many tasks.
+        let (needed, said) = advice_after_a_plan((0.05, 0.2), 100, 50);
         assert_eq!(needed, Some(1180));
         assert_eq!(
             said,
             "-> Collect more tasks. About 1180 should settle it, of which a part is again kept for \
              later tests."
         );
-        // Half a width of 0.08 needs 125.4 tasks, and there are 126 in all, but not 125.
-        let enough =
-            "-> The tasks that are kept for later tests would be enough. To use them, make \
-                      the study again and check it before `halbrand plan`.";
-        assert_eq!(advice(0.08, 100, 26), (Some(160), enough.to_owned()));
-        assert!(advice(0.08, 100, 25)
-            .1
-            .starts_with("-> Collect more tasks. About 160"));
+        // If an agent finished only 40 of them, it will not finish all of the new ones either.
+        let (needed, said) = advice_after_a_plan((0.05, 0.2), 40, 0);
+        assert_eq!(needed, Some(790));
+        assert_eq!(said, "-> Collect more tasks. About 790 should settle it.");
+    }
+
+    #[test]
+    fn the_advice_says_if_the_tasks_that_a_plan_keeps_should_be_enough() {
+        let enough = "-> The tasks that are kept for later tests should be enough. To use them, \
+                      make the study again and check it before `halbrand plan`.";
+        // With 126 tasks instead of 100, half a width of 0.08 would be 0.0713. With 125 it would be
+        // 0.0716, and that is too wide to show four times in five that there is no drop.
+        let said = |drop, held_back| advice_after_a_plan(drop, 100, held_back).1;
+        assert_eq!(said((0.028, 0.08), 26), enough);
+        assert!(said((0.028, 0.08), 25).starts_with("-> Collect more tasks. About 160"));
+        // Here, the drop would still reach 10 points.
+        assert!(said((0.029, 0.08), 26).starts_with("-> Collect more tasks. About 160"));
         // Enough tasks for this are no reason to talk about a plan that nobody made.
-        let few = "-> Collect more tasks.";
-        assert_eq!(advice(0.05, 100, 0), (None, few.to_owned()));
-        // Too few tasks were looked at, but 9 of 10 seen and 2 of 20 kept make 10.
-        assert_eq!(advice(0.0, 9, 12), (None, enough.to_owned()));
-        let more = "-> Run both agents on more of the same tasks in both harnesses.";
-        assert_eq!(advice(0.0, 9, 11), (None, more.to_owned()));
+        assert_eq!(said((0.05, 0.05), 0), "-> Collect more tasks.");
+    }
+
+    #[test]
+    fn enough_tasks_to_check_are_not_enough_for_an_answer() {
+        let (needed, said) = advice_after_a_plan((0.0, 0.0), 9, 12);
+        assert_eq!(needed, None);
+        assert_eq!(
+            said,
+            "-> Run both agents on more tasks in both harnesses. With the ones that are kept for \
+             later tests, there would be enough to check, but a NO takes at least 30."
+        );
+        // 9 of 100 seen and 11% more make 9.99.
+        let (_, said) = advice_after_a_plan((0.0, 0.0), 9, 11);
+        assert_eq!(
+            said,
+            "-> Run both agents on more tasks in both harnesses. A check takes at least 10, and a \
+             NO at least 30."
+        );
+    }
+
+    #[test]
+    fn the_advice_is_for_the_comparison_that_needs_the_most() {
+        let clear = [(0.9, 0.05), (0.8, 0.05)];
+        let open = |half| judged(vec![at(clear, (0.0, half), false)], |_| ());
+        let said = remarks(&report(vec![open(0.15), open(0.2), open(0.12)]));
+        assert!(said.ends_with("About 790 should settle it."), "{said}");
+    }
+
+    #[test]
+    fn runs_that_were_not_compared_are_said_with_their_versions() {
+        let not_compared = NotCompared {
+            agents: ["A", "B"].map(String::from),
+            harnesses: ["X", "Y"].map(String::from).to_vec(),
+            runs: BTreeMap::from([("X 3".into(), 6), ("Y 1".into(), 4)]),
+        };
+        let text = |n| {
+            let report = Report {
+                not_compared: vec![not_compared.clone(); n],
+                ..report(vec![])
+            };
+            report.to_string()
+        };
+        let one = text(1);
+        let words: Vec<&str> = one.split_whitespace().collect();
+        assert!(words.join(" ").ends_with(
+            "Some runs of A and B on the same tasks in X and Y were not compared, because too \
+             few of these tasks ran in the same versions: 6 in X 3 and 4 in Y 1."
+        ));
+        assert_eq!(text(MOST_ROWS).matches("Some runs").count(), MOST_ROWS);
+        let many = text(MOST_ROWS + 1);
+        assert_eq!(many.matches("Some runs").count(), MOST_ROWS);
+        assert!(many.ends_with("\n- More such runs are listed with --json.\n"));
     }
 
     #[test]
@@ -1594,7 +1828,7 @@ CAN'T TELL. The harness may matter, but these tasks do not settle it.
                           across      80%
   D vs B  X, Y        20  within      85%
                           across      83%
-  -> Collect more tasks. About 160 should settle it, of which a part is again kept for later
+  -> Collect more tasks. About 790 should settle it, of which a part is again kept for later
      tests.
 
 NO for 2 comparisons (C vs B in X and Y, F vs B in X and Y). What sets these agents apart holds
@@ -1670,13 +1904,21 @@ harnesses.
             })
         });
         let versions = |n: usize| {
-            let version = |a: usize| vec![(n == 0).then(|| format!("1.{a}"))];
+            let version = |a: usize| BTreeSet::from([(n == 0).then(|| format!("1.{a}"))]);
             (0..8).map(|a| (agent(a), version(a))).collect()
+        };
+        let left = |n: usize| NotCompared {
+            agents: [agent(n), agent(n + 1)],
+            harnesses: vec![harness(n), harness(n + 1)],
+            runs: (0..9)
+                .map(|v| (format!("{} 1.{v}", harness(n)), 7))
+                .collect(),
         };
         Report {
             scores: scores.collect(),
             harness_effects: vec![effect("A", 0.7)],
             versions: (0..6).map(|n| (harness(n), versions(n))).collect(),
+            not_compared: (0..5).map(left).collect(),
             ..report(comparisons.collect())
         }
     }
@@ -1711,7 +1953,7 @@ harnesses.
 
     #[test]
     fn harnesses_without_a_version_share_one_line() {
-        let unknown = BTreeMap::from([("A".to_owned(), vec![None])]);
+        let unknown = BTreeMap::from([("A".to_owned(), BTreeSet::from([None]))]);
         let harnesses = ["X", "Y", "Z"].map(|harness| (harness.to_owned(), unknown.clone()));
         let report = Report {
             versions: BTreeMap::from(harnesses),

@@ -1,18 +1,20 @@
 //! Compares every two agents in every two harnesses, and says what follows from it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::slice;
 
 use rayon::prelude::*;
 use serde::Deserialize;
 
 use crate::estimate::{real, Estimate};
 use crate::paired::{divided, resampled, Rates, Side};
+use crate::questions::{not_compared, places_of, questions, Place, Question};
 use crate::report::{
     AtCutoff, Comparison, HarnessEffect, LengthAlone, Report, ScoreComparison, ScoreVerdict,
     Verdict,
 };
-use crate::runs::{CheckError, Measure, Pair, Place, Run, Runs, Shared, Tasks};
-use crate::watch::{unwatched, Watch, Work};
+use crate::runs::{CheckError, Measure, Pair, Run, Runs, Shared, Tasks};
+use crate::watch::{unwatched, Parts, Watch, Work};
 
 /// A drop of 10 points matters. Fixed before the first study on real traces.
 pub const NOTABLE: f64 = 0.10;
@@ -51,7 +53,11 @@ pub struct Effort {
 
 impl Effort {
     pub(crate) fn rounds(&self) -> usize {
-        self.divisions + self.resamples
+        self.divisions + self.resamples.max(self.if_clear)
+    }
+
+    fn rounds_if_clear(&self) -> usize {
+        self.divisions + self.if_clear
     }
 }
 
@@ -76,14 +82,15 @@ struct Settings<'a> {
 }
 
 impl Settings<'_> {
+    /// Learns as often as a clear answer needs.
     fn learn<'s, const N: usize>(
-        &'s self,
+        &self,
         sides: &'s [Side; N],
         groups: usize,
-        resamples: usize,
+        work: &'s Parts<'s>,
     ) -> Resampled<'s, N> {
-        let mut rates = Resampled::new(sides, groups, self.seed, self.effort, self.work);
-        rates.resample(resamples);
+        let mut rates = Resampled::new(sides, groups, self.seed, self.effort, work);
+        rates.resample(self.effort.if_clear);
         rates
     }
 }
@@ -115,49 +122,48 @@ pub fn check_watched(study: Study, effort: Effort, watch: Watch) -> Result<Repor
         return Err(CheckError::NoRuns);
     }
 
-    let questions_on_actions = questions(agents, &acted);
+    let asked = questions(agents, &acted);
     let effects = agents.iter().flat_map(|agent| {
-        let places = two_of(&acted.places(&[agent])).into_iter();
+        let places = places_of(agent, &acted).into_iter();
         places.map(move |places| (agent, places))
     });
     let effects: Vec<(&String, [Place; 2])> = effects.collect();
-    let parts = effort.rounds() * (questions_on_actions.len() + effects.len());
+    let in_two_places = asked.iter().filter(|q| q.places.len() == 2).count();
+    let parts = effort.rounds() * in_two_places + effort.rounds_if_clear() * effects.len();
     let work = Work::new(watch, parts);
     let cutoffs: BTreeSet<i64> = measures.iter().map(|m| m.cutoff).collect();
     let settings = Settings {
         measures,
         seed,
         effort,
-        tests: cutoffs.len() * questions_on_actions.len(),
+        tests: cutoffs.len() * in_two_places,
         work: &work,
     };
 
-    let mut comparisons: Vec<Comparison> = questions_on_actions
+    let groups: BTreeSet<&String> = runs.iter().map(|run| &run.group).collect();
+    let tasks = groups.len();
+    let mut comparisons: Vec<(Question, Comparison)> = asked
         .into_par_iter()
-        .map(|(pair, places)| compare(&acted, pair, &places, settings))
+        .map(|question| {
+            let found = compare(&acted, &question, settings);
+            (question, found)
+        })
         .collect();
-    let tests = comparisons.iter().flat_map(|c| &c.steps);
-    let p: Vec<f64> = tests.map(|s| s.p).collect();
-    let mut found = real(&p).into_iter();
-    let tasks = runs.iter().map(|run| &run.group).collect::<BTreeSet<_>>();
-    let tasks = tasks.len();
-    for comparison in &mut comparisons {
-        for step in &mut comparison.steps {
-            step.real = found.next().unwrap_or(false);
-        }
-        comparison.judge();
-        comparison.count_tasks_needed(tasks, tasks_held_back);
-    }
-
-    let mut scores: Vec<ScoreComparison> = questions(agents, &scored)
+    judge(&mut comparisons, tasks, tasks_held_back, settings.tests);
+    let mut scores: Vec<(Question, ScoreComparison)> = questions(agents, &scored)
         .into_iter()
-        .filter_map(|(pair, places)| compare_scores(&scored, pair, &places))
+        .filter_map(|question| {
+            let found = compare_scores(&scored, &question)?;
+            Some((question, found))
+        })
         .collect();
-    let p: Vec<f64> = scores.iter().map(|s| s.p).collect();
-    let scale = score_scale(&runs);
-    for (score, real) in scores.iter_mut().zip(real(&p)) {
-        score.judge(real, scale);
-    }
+    judge_scores(&mut scores, score_scale(&runs));
+    let steps = comparisons.iter().map(|(_, c)| c.steps.len());
+    let tests = steps.sum::<usize>() + scores.len();
+    comparisons.retain(|(question, c)| question.is_worth(c.verdict.answer()));
+    scores.retain(|(question, s)| question.is_worth(s.verdict.answer()));
+    let mut left = not_compared(&scored, scores.iter().map(|(question, _)| question));
+    left.extend(not_compared(&acted, comparisons.iter().map(|(q, _)| q)));
 
     let harness_effects = effects
         .into_par_iter()
@@ -170,9 +176,10 @@ pub fn check_watched(study: Study, effort: Effort, watch: Watch) -> Result<Repor
     Ok(Report {
         harness_effects,
         versions: versions(agents, &acted),
-        tests: comparisons.iter().map(|c| c.steps.len()).sum::<usize>() + scores.len(),
-        comparisons,
-        scores,
+        tests,
+        comparisons: comparisons.into_iter().map(|(_, c)| c).collect(),
+        scores: scores.into_iter().map(|(_, s)| s).collect(),
+        not_compared: left.into_values().collect(),
         without_actions,
         unit,
         tasks,
@@ -181,32 +188,34 @@ pub fn check_watched(study: Study, effort: Effort, watch: Watch) -> Result<Repor
     })
 }
 
-type Question<'a> = ([&'a str; 2], Vec<Place<'a>>);
-
-/// Every two agents, once for each two places where both of them ran.
-fn questions<'a>(agents: &'a [String], runs: &Runs<'a>) -> Vec<Question<'a>> {
-    let names: Vec<&str> = agents.iter().map(String::as_str).collect();
-    let mut found = Vec::new();
-    for pair in two_of(&names) {
-        let shared = runs.places(&pair);
-        match shared.len() {
-            0 | 1 => found.push((pair, shared)),
-            _ => found.extend(two_of(&shared).into_iter().map(|p| (pair, p.to_vec()))),
+/// Reaches the verdicts, allowing for the number of tests that were made.
+fn judge(
+    comparisons: &mut [(Question, Comparison)],
+    tasks: usize,
+    held_back: usize,
+    most_tests: usize,
+) {
+    let steps = comparisons.iter().flat_map(|(_, c)| &c.steps);
+    let p: Vec<f64> = steps.map(|step| step.p).collect();
+    let mut found = real(&p).into_iter();
+    for (_, comparison) in comparisons {
+        for step in &mut comparison.steps {
+            step.real = found.next().unwrap_or(false);
         }
+        comparison.judge();
+        comparison.count_tasks_needed(tasks, held_back, most_tests);
     }
-    found
 }
 
-fn two_of<T: Copy>(all: &[T]) -> Vec<[T; 2]> {
-    let all = all.iter().enumerate();
-    let pairs = all.clone().flat_map(|(i, a)| {
-        let later = all.clone().skip(i + 1);
-        later.map(|(_, b)| [*a, *b])
-    });
-    pairs.collect()
+fn judge_scores(scores: &mut [(Question, ScoreComparison)], scale: f64) {
+    let p: Vec<f64> = scores.iter().map(|(_, s)| s.p).collect();
+    for ((_, score), real) in scores.iter_mut().zip(real(&p)) {
+        score.judge(real, scale);
+    }
 }
 
-fn compare(runs: &Runs, agents: [&str; 2], places: &[Place], settings: Settings) -> Comparison {
+fn compare(runs: &Runs, question: &Question, settings: Settings) -> Comparison {
+    let agents = question.agents;
     let ran_in = |agent: &str| {
         runs.harnesses(agent)
             .into_iter()
@@ -215,7 +224,7 @@ fn compare(runs: &Runs, agents: [&str; 2], places: &[Place], settings: Settings)
     };
     let mut result = Comparison {
         agents: agents.map(String::from),
-        harnesses: places.iter().map(Place::to_string).collect(),
+        harnesses: question.places.iter().map(Place::to_string).collect(),
         ran_in: agents.map(ran_in),
         versions_apart: Vec::new(),
         tasks: 0,
@@ -226,32 +235,29 @@ fn compare(runs: &Runs, agents: [&str; 2], places: &[Place], settings: Settings)
         tasks_needed: None,
         enough_with_held_back: false,
     };
-    let at = |place: &Place| agents.map(|agent| runs.of(agent, *place));
-    if let [only] = places {
-        result.versions_apart = vec![apart_in(&at(only))];
-    }
-    let [x, y] = places else { return result };
-    let there = [at(x), at(y)];
-    let pairs: [Pair; 2] = there.each_ref().map(|tasks| tasks.each_ref());
+    let pairs = match <[Pair; 2]>::try_from(question.runs(runs)) {
+        Ok(pairs) => pairs,
+        Err(fewer) => {
+            result.versions_apart = fewer.iter().map(apart_in).collect();
+            return result;
+        }
+    };
+    let work = settings.work.parts(settings.effort.rounds());
     let shared = Shared::new(&pairs);
-    result.versions_apart = pairs.map(|pair| shared.versions_apart(pair)).to_vec();
+    result.versions_apart = pairs.iter().map(|p| shared.versions_apart(p)).collect();
     result.tasks = shared.groups;
-    result.runs = pairs.iter().map(|p| shared.runs(*p)).sum();
-    result.runs_left_out = shared.left_out(&pairs);
-    if shared.groups < MIN_TASKS || settings.work.is_stopped() {
+    result.runs = pairs.iter().map(|p| shared.runs(p)).sum();
+    // A run in another version is not without a partner. The report says what happened to it.
+    result.runs_left_out = Shared::new(&question.whole(runs)).left_out(&pairs);
+    if shared.groups < MIN_TASKS || work.is_stopped() {
         return result;
     }
     let used = shared.measures(&pairs, settings.measures);
-    let sides = shared.sides_with_length(&pairs, &used);
-    let effort = settings.effort;
-    let mut rates = settings.learn(&sides, shared.groups, effort.if_clear);
+    let sides = shared.sides_with_length(&pairs, &used, &work);
+    let mut rates = settings.learn(&sides, shared.groups, &work);
     result.steps = steps(&rates, &used, settings.measures);
-    if result.is_clear(settings.tests) {
-        settings
-            .work
-            .done(effort.resamples.saturating_sub(effort.if_clear));
-    } else {
-        rates.resample(effort.resamples);
+    if !result.is_clear(settings.tests) {
+        rates.resample(settings.effort.resamples);
         result.steps = steps(&rates, &used, settings.measures);
     }
     result
@@ -285,18 +291,18 @@ fn steps(rates: &Resampled<2>, used: &[Vec<usize>], measures: &[Measure]) -> Vec
     used.iter().enumerate().map(step).collect()
 }
 
-/// How much of the runs of two agents in one harness is in different versions of it. If they have
-/// no task in common, all of their runs are compared.
-fn apart_in(tasks: &[Tasks; 2]) -> f64 {
-    let shared = Shared::new(&[tasks.each_ref()]);
+/// How much of the runs of two agents in one harness is in different versions of it, if that is
+/// known. If they have no task in common, all of their runs are compared.
+fn apart_in(pair: &Pair) -> Option<f64> {
+    let shared = Shared::new(slice::from_ref(pair));
     if !shared.tasks.is_empty() {
-        return shared.versions_apart(tasks.each_ref());
+        return shared.versions_apart(pair);
     }
-    let as_one = tasks.each_ref().map(|tasks| {
+    let as_one = pair.each_ref().map(|tasks| {
         let runs = tasks.values().flatten();
         Tasks::from([("", runs.copied().collect())])
     });
-    Shared::new(&[as_one.each_ref()]).versions_apart(as_one.each_ref())
+    Shared::new(slice::from_ref(&as_one)).versions_apart(&as_one)
 }
 
 /// How well one agent's runs of the same task in two harnesses can be told apart.
@@ -306,16 +312,16 @@ fn harness_effect(
     places: [Place; 2],
     settings: Settings,
 ) -> Option<HarnessEffect> {
-    let there = places.map(|place| runs.of(agent, place));
-    let pair: Pair = there.each_ref();
-    let shared = Shared::new(&[pair]);
-    if shared.groups < MIN_TASKS || settings.work.is_stopped() {
+    let work = settings.work.parts(settings.effort.rounds_if_clear());
+    let pair = [places.map(|place| place.runs(runs, agent))];
+    let shared = Shared::new(&pair);
+    if shared.groups < MIN_TASKS || work.is_stopped() {
         return None;
     }
-    let used = shared.measures(&[pair], settings.measures);
-    let sides = [shared.side(pair, &used)];
+    let used = shared.measures(&pair, settings.measures);
+    let sides = [shared.side(&pair[0], &used, &work)];
     // No answer depends on it, so a rough interval is enough.
-    let rates = settings.learn(&sides, shared.groups, settings.effort.if_clear);
+    let rates = settings.learn(&sides, shared.groups, &work);
     Some(HarnessEffect {
         agent: agent.into(),
         harnesses: places.map(|place| place.to_string()),
@@ -335,7 +341,7 @@ pub(crate) struct Resampled<'a, const N: usize> {
     sides: &'a [Side; N],
     groups: usize,
     seed: u64,
-    work: &'a Work<'a>,
+    work: &'a Parts<'a>,
     divided: Vec<Vec<Rates<N>>>,
     resampled: Vec<Vec<Rates<N>>>,
 }
@@ -346,7 +352,7 @@ impl<'a, const N: usize> Resampled<'a, N> {
         groups: usize,
         seed: u64,
         effort: Effort,
-        work: &'a Work<'a>,
+        work: &'a Parts<'a>,
     ) -> Self {
         Self {
             sides,
@@ -377,16 +383,17 @@ impl<'a, const N: usize> Resampled<'a, N> {
 }
 
 /// Does the gap between two agents' scores change with the harness?
-fn compare_scores(runs: &Runs, agents: [&str; 2], places: &[Place]) -> Option<ScoreComparison> {
-    let &[x, y] = places else { return None };
-    let there = [x, y].map(|place| agents.map(|agent| runs.of(agent, place)));
-    let pairs: [Pair; 2] = there.each_ref().map(|tasks| tasks.each_ref());
+fn compare_scores(runs: &Runs, question: &Question) -> Option<ScoreComparison> {
+    let pairs = <[Pair; 2]>::try_from(question.runs(runs)).ok()?;
+    let [x, y] = &question.places[..] else {
+        return None;
+    };
     let shared = Shared::new(&pairs);
     if shared.groups < MIN_TASKS {
         return None;
     }
-    let scores = pairs.map(|pair| {
-        pair.map(|tasks| {
+    let scores = pairs.each_ref().map(|pair| {
+        pair.each_ref().map(|tasks| {
             shared.per_group(|task| {
                 let scores = tasks[task].iter().filter_map(|r| r.score);
                 scores.sum::<f64>() / tasks[task].len() as f64
@@ -397,8 +404,8 @@ fn compare_scores(runs: &Runs, agents: [&str; 2], places: &[Place]) -> Option<Sc
     let gaps = [0, 1].map(|h| minus(&scores[h][0], &scores[h][1]));
     let change = Estimate::from_groups(&minus(&gaps[0], &gaps[1]));
     Some(ScoreComparison {
-        agents: agents.map(String::from),
-        harnesses: [x, y].map(|place| place.to_string()),
+        agents: question.agents.map(String::from),
+        harnesses: [x, y].map(Place::to_string),
         tasks: shared.groups,
         means: [0, 1].map(|h| [0, 1].map(|a| Estimate::from_groups(&scores[h][a]))),
         gaps: [0, 1].map(|h| Estimate::from_groups(&gaps[h])),
@@ -415,17 +422,16 @@ fn score_scale(runs: &[Run]) -> f64 {
     high - low
 }
 
-type Versions = BTreeMap<String, BTreeMap<String, Vec<Option<String>>>>;
+type Versions = BTreeMap<String, BTreeMap<String, BTreeSet<Option<String>>>>;
 
 fn versions(agents: &[String], runs: &Runs) -> Versions {
     let mut found = Versions::new();
     for agent in agents {
         for harness in runs.harnesses(agent) {
-            let seen = runs.versions(agent, harness).into_iter();
-            found
-                .entry(harness.into())
-                .or_default()
-                .insert(agent.clone(), seen.map(|v| v.map(String::from)).collect());
+            let runs = runs.of(agent, harness).values().flatten();
+            let versions = runs.map(|run| run.harness_version.clone()).collect();
+            let agents = found.entry(harness.into()).or_default();
+            agents.insert(agent.clone(), versions);
         }
     }
     found

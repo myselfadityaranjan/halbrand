@@ -21,7 +21,7 @@ use rayon::prelude::*;
 
 use super::halves::Halves;
 use super::tasks::without_rounding;
-use crate::watch::Work;
+use crate::watch::Parts;
 
 /// How often runs are dealt out. The first time stands for the real runs.
 const DEALS: u64 = 5000;
@@ -54,7 +54,7 @@ pub struct Chances {
 
 /// The larger chance of the two tests. The first `each` columns are judged one by one. The result
 /// means nothing if the work was stopped.
-pub fn chances(tasks: &[Rows], each: usize, seed: u64, work: &Work) -> Chances {
+pub fn chances(tasks: &[Rows], each: usize, seed: u64, work: &Parts) -> Chances {
     let table = Table::new(tasks);
     let groups = Groups::new(&table, tasks);
     let dealt = share_as_large(DEALS, |deal| table.dealt(deal, seed), each, work);
@@ -77,7 +77,7 @@ fn share_as_large(
     count: u64,
     changes: impl Fn(u64) -> Vec<f64> + Sync,
     each: usize,
-    work: &Work,
+    work: &Parts,
 ) -> Chances {
     let sizes = |number: u64| -> (Vec<f64>, f64) {
         let changes = changes(number);
@@ -94,7 +94,7 @@ fn share_as_large(
             return vec![0; real.len() + 1];
         }
         if number.is_multiple_of(PER_PART) {
-            work.done(1);
+            work.one_done();
         }
         let (sizes, rest) = sizes(number);
         let largest = sizes.into_iter().fold(0.0, f64::max);
@@ -264,14 +264,16 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::watch::{unwatched, Watch};
+    use crate::watch::{unwatched, Watch, Work};
 
     fn likely(tasks: &[Rows], each: usize, seed: u64) -> Chances {
-        unwatched(|watch| chances(tasks, each, seed, &Work::new(watch, PARTS)))
+        unwatched(|watch| chances(tasks, each, seed, &Work::new(watch, PARTS).parts(PARTS)))
     }
 
     fn all_shares(count: u64, changes: impl Fn(u64) -> Vec<f64> + Sync, each: usize) -> Chances {
-        unwatched(|watch| share_as_large(count, changes, each, &Work::new(watch, PARTS)))
+        unwatched(|watch| {
+            share_as_large(count, changes, each, &Work::new(watch, PARTS).parts(PARTS))
+        })
     }
 
     /// Tasks with one column, from the runs of the old and the new version.
@@ -374,7 +376,7 @@ mod tests {
             stop: &AtomicBool::new(true),
             progress: &|_| (),
         };
-        let stopped = chances(&same, 1, 0, &Work::new(watch, PARTS));
+        let stopped = chances(&same, 1, 0, &Work::new(watch, PARTS).parts(PARTS));
         assert_eq!(stopped.each, [0.0]);
     }
 
