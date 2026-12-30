@@ -277,23 +277,41 @@ def test_solver_matches_an_integer_program_on_dense_tables(errors: int) -> None:
         assert [got["curve"][t]["minimum"] for t in targets] == expected
 
 
+def mixed(seed: int, blocks: int, keys: int, rows: int) -> tuple[Groups, Any]:
+    """Every row shows any key, with one of three labels. Three in 100 labels are drawn again."""
+    rng = random.Random(seed)
+    usual = [rng.randrange(3) for _ in range(keys)]
+
+    def row() -> tuple[str, str]:
+        key = rng.randrange(keys)
+        label = usual[key] if rng.random() >= 0.03 else rng.randrange(3)
+        return f"k{key}", f"L{label}"
+
+    groups = {f"b{i:03d}": [row() for _ in range(rows)] for i in range(blocks)}
+    return groups, {f"o{i:03d}": f"k{rng.randrange(keys)}" for i in range(blocks)}
+
+
 @pytest.mark.parametrize(
     ("table", "errors", "target", "minimum"),
     [
-        ((1, 120, 48, 2, 2), 0, 30, 52),
-        ((1, 120, 120, 3, 2), 0, 30, 43),
-        ((1, 200, 200, 2, 3, 0.02), 10, 50, 59),
-        ((1, 100, 48, 3, 2, 0.02), 10, 33, 57),
-        ((2, 200, 48, 3, 2, 0.04), 10, 66, None),
+        (dense(1, 120, 48, 2, 2), 0, 30, 52),
+        (dense(1, 120, 120, 3, 2), 0, 30, 43),
+        (dense(1, 200, 200, 2, 3, 0.02), 10, 50, 59),
+        (dense(1, 100, 48, 3, 2, 0.02), 10, 33, 57),
+        (dense(2, 200, 48, 3, 2, 0.04), 10, 66, None),
+        (mixed(24, 100, 50, 6), 10, 33, 61),
+        (mixed(34, 200, 50, 3), 10, 66, 89),
+        (mixed(36, 200, 50, 6), 10, 66, None),
+        (mixed(44, 200, 200, 6), 10, 66, 83),
     ],
 )
 def test_large_dense_tables_are_solved(
-    table: Any, errors: int, target: int, minimum: int | None
+    table: tuple[Groups, Any], errors: int, target: int, minimum: int | None
 ) -> None:
-    """SciPy finds the same minima, but takes 3 to 6 seconds for each."""
-    groups, outsiders = dense(*table)
+    """SciPy finds the same minima, but needs several seconds for most of them."""
+    groups, outsiders = table
     got = hb.compute_frontier(
-        groups, outsiders, max_known_errors=errors, first_target=target, work_limit=500_000_000
+        groups, outsiders, max_known_errors=errors, first_target=target, work_limit=1_000_000_000
     )
     point = got["curve"][target]
     assert point["status"] == ("impossible" if minimum is None else "exact")
