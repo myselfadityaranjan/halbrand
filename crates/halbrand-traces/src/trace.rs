@@ -115,6 +115,27 @@ pub enum TraceError {
     Line { line: usize, problem: String },
 }
 
+impl TraceError {
+    /// Whether the file is still known to be about a run.
+    pub(crate) fn is_of_run(&self) -> bool {
+        match self {
+            Self::NoReplies { status } => status.is_some(),
+            Self::UnknownCall { .. }
+            | Self::CutShort { .. }
+            | Self::ActionsNotRecorded
+            | Self::UnknownVersion { .. }
+            | Self::Pattern { .. }
+            | Self::Part { .. } => true,
+            Self::NotJson
+            | Self::LineNotJson { .. }
+            | Self::Structure { .. }
+            | Self::NoActions
+            | Self::Unsupported { .. }
+            | Self::Line { .. } => false,
+        }
+    }
+}
+
 fn no_replies(status: Option<&str>) -> String {
     match status {
         Some(status) => format!("the run ended with {status} before the agent did anything"),

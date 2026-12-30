@@ -15,6 +15,9 @@ use crate::trace::{read_events, read_value, Context, Trace, TraceError};
 /// How many bytes of a file are read at first to find out what it is.
 const START: usize = 1 << 16;
 
+/// How a file starts that gzip packed.
+const GZIP: &[u8] = b"\x1F\x8B";
+
 /// The first lines of a file are not looked at if they are longer than this together.
 const MOST_LOOKED_AT: usize = 64 << 20;
 
@@ -85,6 +88,9 @@ pub(crate) fn read_file(file: &File, context: Context) -> Result<Content, String
         .map_err(|problem| not_opened(&said(&problem)))?;
     if is_archive(start) {
         return read_archive(open(file)?, context);
+    }
+    if start.starts_with(GZIP) {
+        return Err("it is packed with gzip. Unpack it first".to_owned());
     }
     if is_utf16(start) {
         let mut share = Share::new();
@@ -286,6 +292,37 @@ impl<R: BufRead> Iterator for Lines<R> {
         }
         let (number, text) = self.line()?;
         Some(parse_line(number, &text))
+    }
+}
+
+/// What the first bytes of a file look like.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Look {
+    /// An object, a list of them, or a ZIP file, which can hold some.
+    Json,
+    /// A file that gzip packed.
+    Packed,
+    Other,
+}
+
+pub(crate) fn look_at(path: &Path) -> Look {
+    let mut start = Vec::new();
+    let read =
+        std::fs::File::open(path).map(|file| file.take(START as u64).read_to_end(&mut start));
+    if !matches!(read, Ok(Ok(_))) {
+        return Look::Other;
+    }
+    if start.starts_with(GZIP) {
+        return Look::Packed;
+    }
+    let text = decode_start(&start);
+    let text = text.trim_start();
+    let entry = text.strip_prefix('[').map_or(text, str::trim_start);
+    let is_object = |after: &str| after.trim_start().starts_with('"');
+    if is_archive(&start) || entry.strip_prefix('{').is_some_and(is_object) {
+        Look::Json
+    } else {
+        Look::Other
     }
 }
 
