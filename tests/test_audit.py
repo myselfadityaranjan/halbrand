@@ -103,9 +103,9 @@ def test_allowed_mistakes_count_without_outsiders(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("request_", "message"),
     [
-        ({"target": 0}, "at least 1 complete block"),
-        ({"target": -1}, "target is a whole number from 0 to"),
-        ({"target": 10**20 - 1}, "target is a whole number from 0 to"),
+        ({"target": 0}, "target is a whole number from 1 to"),
+        ({"target": -1}, "target is a whole number from 1 to"),
+        ({"target": 10**20 - 1}, "target is a whole number from 1 to"),
         ({"target": 7}, "target is 7 complete blocks, but the development trials have only 6"),
         ({"budget": -5}, "budget is a whole number from 0 to"),
         ({"max_known_errors": -3}, "max_known_errors is a whole number from 0 to"),

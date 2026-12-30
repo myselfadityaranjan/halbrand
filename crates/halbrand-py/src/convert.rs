@@ -45,7 +45,12 @@ where
 
 /// Reads how many there are of something.
 pub(crate) fn count(argument: &str, value: &Bound<'_, PyAny>) -> PyResult<usize> {
-    whole(argument, value, 0..=isize::MAX.unsigned_abs())
+    count_from(0, argument, value)
+}
+
+/// Reads how many there are of something of which there must be some.
+pub(crate) fn count_from(least: usize, name: &str, value: &Bound<'_, PyAny>) -> PyResult<usize> {
+    whole(name, value, least..=isize::MAX.unsigned_abs())
 }
 
 /// An argument that Python did not look at. An error names it, which PyO3 would only do in a note.

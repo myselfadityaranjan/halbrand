@@ -15,15 +15,15 @@ $ halbrand check small.jsonl other.jsonl
 [exit 2]
 
 $ halbrand audit small.hb --target -1
-! error: invalid value '-1' for '--target <N>': give a whole number from 0 to 1000000000; see halbrand audit --help
+! error: invalid value '-1' for '--target <N>': give a whole number from 1 to 1000000000; see halbrand audit --help
 [exit 2]
 
 $ halbrand audit small.hb --target 1.5
-! error: invalid value '1.5' for '--target <N>': give a whole number from 0 to 1000000000; see halbrand audit --help
+! error: invalid value '1.5' for '--target <N>': give a whole number from 1 to 1000000000; see halbrand audit --help
 [exit 2]
 
 $ halbrand audit small.hb --target 99999999999999999999999
-! error: invalid value '99999999999999999999999' for '--target <N>': give a whole number from 0 to 1000000000; see halbrand audit --help
+! error: invalid value '99999999999999999999999' for '--target <N>': give a whole number from 1 to 1000000000; see halbrand audit --help
 [exit 2]
 
 $ halbrand audit small.hb --budget 99999999999999999999999

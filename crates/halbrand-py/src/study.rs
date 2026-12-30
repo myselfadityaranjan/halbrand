@@ -10,7 +10,7 @@ use pyo3::prelude::*;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
-use crate::convert::{self, argument, to_json};
+use crate::convert::{argument, count_from, to_json};
 use crate::errors::{detached, interruptible, raise, to_py_err};
 use crate::traces::tool_map;
 
@@ -86,9 +86,9 @@ impl PyStudy {
         max_known_errors: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<String> {
         let options = AuditOptions {
-            target: count("target", target)?,
-            budget: count("budget", budget)?,
-            max_known_errors: count("max_known_errors", max_known_errors)?,
+            target: count("target", 1, target)?,
+            budget: count("budget", 0, budget)?,
+            max_known_errors: count("max_known_errors", 0, max_known_errors)?,
         };
         self.step(py, |study| study.audit(&options))
     }
@@ -199,7 +199,8 @@ fn named(estimator: &str) -> PyResult<EstimatorName> {
     estimator.parse().map_err(raise)
 }
 
-fn count(argument: &str, value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<usize>> {
-    let value = value.map(|value| convert::count(argument, value));
+/// Reads how many there are of something, if Python says so.
+fn count(name: &str, least: usize, value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<usize>> {
+    let value = value.map(|value| count_from(least, name, value));
     value.transpose()
 }
