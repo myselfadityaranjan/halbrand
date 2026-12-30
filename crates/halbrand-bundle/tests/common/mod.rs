@@ -130,10 +130,7 @@ pub fn small_study(bundle: &Bundle) {
         .unwrap();
     let labels = [label("t1", "A"), label("t2", "B")];
     bundle.write_labels(&labels, Trust::default()).unwrap();
-    bundle.write_model("m", "{}\n").unwrap();
-    bundle
-        .register("model/m", "model", &names(&["t1"]))
-        .unwrap();
+    bundle.write_model("m", "{}\n", &names(&["t1"])).unwrap();
     bundle
         .write_report("r.json", "{}\n", &names(&["t2"]))
         .unwrap();

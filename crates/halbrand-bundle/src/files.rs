@@ -512,6 +512,7 @@ fn files_below(folder: &Path) -> io::Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::collections::BTreeSet;
     use std::fs;
 
     use tempfile::TempDir;
@@ -542,7 +543,7 @@ mod tests {
         let read = files.read(|snapshot| {
             attempts.set(attempts.get() + 1);
             if attempts.get() == 1 {
-                bundle.write_model("m", "{}").unwrap();
+                bundle.write_model("m", "{}", &BTreeSet::new()).unwrap();
                 return Err(BundleError::Changed("a file".to_owned()));
             }
             snapshot.text("model/m.json")
@@ -563,7 +564,7 @@ mod tests {
     #[test]
     fn a_change_notices_another_one_without_the_help_of_locks() {
         let (_folder, bundle, files) = study();
-        bundle.write_model("m", "{}").unwrap();
+        bundle.write_model("m", "{}", &BTreeSet::new()).unwrap();
         let mut other = files.manifest().unwrap();
         other.owner = "someone else".to_owned();
         let other = crate::json::file(&other).unwrap();
@@ -634,13 +635,15 @@ mod tests {
     #[test]
     fn a_file_needs_a_place_of_its_own() {
         let (_folder, bundle, files) = study();
-        bundle.write_model("m", "{}").unwrap();
+        bundle.write_model("m", "{}", &BTreeSet::new()).unwrap();
         fs::create_dir(files.path("model/taken.json")).unwrap();
         for name in ["m.json/below", "taken"] {
-            let error = bundle.write_model(name, "{}").unwrap_err();
+            let error = bundle
+                .write_model(name, "{}", &BTreeSet::new())
+                .unwrap_err();
             assert!(matches!(error, BundleError::BadName(_)), "{error}");
         }
-        bundle.write_model("a/b", "[]").unwrap();
+        bundle.write_model("a/b", "[]", &BTreeSet::new()).unwrap();
         assert_eq!(bundle.read_model("a/b").unwrap(), "[]");
         assert_eq!(bundle.read_model("m").unwrap(), "{}");
     }

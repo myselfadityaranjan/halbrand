@@ -952,8 +952,12 @@ fn trials_that_lack_events_are_named_with_advice() {
 #[test]
 fn a_test_opening_counts_other_models_only() {
     let (_folder, bundle) = empty_study();
-    bundle.write_model("a", "{\"v\": 1}\n").unwrap();
-    bundle.write_model("b", "{\"v\": 2}\n").unwrap();
+    bundle
+        .write_model("a", "{\"v\": 1}\n", &names(&[]))
+        .unwrap();
+    bundle
+        .write_model("b", "{\"v\": 2}\n", &names(&[]))
+        .unwrap();
     let open = |models: &[&str]| {
         let found = bundle.record_test_opening(&names(models)).unwrap();
         (found.times_opened, found.other_models_tested_before)
@@ -962,7 +966,9 @@ fn a_test_opening_counts_other_models_only() {
     assert_eq!(open(&["a"]), (2, 0));
     assert_eq!(open(&["b"]), (3, 1));
     // A model that was trained again is another model, whatever it is called.
-    bundle.write_model("a", "{\"v\": 3}\n").unwrap();
+    bundle
+        .write_model("a", "{\"v\": 3}\n", &names(&[]))
+        .unwrap();
     assert_eq!(open(&["a", "b"]), (4, 1));
 }
 

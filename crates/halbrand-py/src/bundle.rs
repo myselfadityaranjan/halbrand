@@ -163,8 +163,14 @@ impl PyBundle {
         Ok((deleted.trials, deleted.artifacts))
     }
 
-    fn write_model(&self, py: Python<'_>, name: &str, model_json: &str) -> PyResult<String> {
-        self.run(py, |bundle| bundle.write_model(name, model_json))
+    fn write_model(
+        &self,
+        py: Python<'_>,
+        name: &str,
+        model_json: &str,
+        sources: BTreeSet<String>,
+    ) -> PyResult<String> {
+        self.run(py, |bundle| bundle.write_model(name, model_json, &sources))
     }
 
     fn read_model(&self, py: Python<'_>, name: &str) -> PyResult<String> {

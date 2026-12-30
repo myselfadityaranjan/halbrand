@@ -489,7 +489,7 @@ def test_a_signal_does_not_stop_a_program_that_waits(tmp_path: Path) -> None:
     study = crossed(tmp_path / "s.hb")
     seen: list[int] = []
     with interrupted_while_waiting(study, lambda number, _: seen.append(number), times=2):
-        study.bundle.write_model("m", {"a": 1})
+        study.bundle.write_model("m", {"a": 1}, sources=["b0/A/X"])
     assert seen == [signal.SIGINT] * 2
     assert study.bundle.read_model("m") == {"a": 1}
 
@@ -500,9 +500,9 @@ def test_ctrl_c_stops_a_program_that_waits(tmp_path: Path) -> None:
         interrupted_while_waiting(study, signal.default_int_handler, times=1),
         pytest.raises(KeyboardInterrupt),
     ):
-        study.bundle.write_model("m", {"a": 1})
+        study.bundle.write_model("m", {"a": 1}, sources=["b0/A/X"])
     assert not (study.bundle.model_dir / "m.json").exists()
-    study.bundle.write_model("m", {"a": 2})
+    study.bundle.write_model("m", {"a": 2}, sources=["b0/A/X"])
     assert study.bundle.read_model("m") == {"a": 2}
 
 

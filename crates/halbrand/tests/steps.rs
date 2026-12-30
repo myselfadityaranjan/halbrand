@@ -511,9 +511,8 @@ fn a_model_that_was_made_from_a_withdrawn_trial_is_never_used() {
         .clone();
     study.withdraw(&parents[0], "asked").unwrap();
     // Someone puts the model back and says again what it was made from.
-    bundle.write_model("white_tree", &model).ok();
     let parents: BTreeSet<String> = parents.into_iter().collect();
-    bundle.register("model/white_tree", "model", &parents).ok();
+    bundle.write_model("white_tree", &model, &parents).unwrap();
     let error = study.test(&TestOptions::default()).unwrap_err().to_string();
     assert!(error.contains("was withdrawn; run fit again"), "{error}");
     assert_eq!(bundle.manifest().unwrap().test_set_openings, []);
@@ -529,12 +528,20 @@ fn a_model_without_an_origin_is_not_tested() {
     nodes.remove("model/white_tree").unwrap();
     // Halbrand refuses to do this, but someone can edit the files.
     replace(bundle.root(), "withdrawal_ledger.json", &ledger.to_string());
-    let error = study.test(&TestOptions::default()).unwrap_err();
-    assert!(
-        matches!(&error, Error::UnknownOrigin(name) if name == "white_tree"),
-        "{error}"
-    );
-    assert_eq!(bundle.manifest().unwrap().test_set_openings, []);
+    let refused = || {
+        let error = study.test(&TestOptions::default()).unwrap_err();
+        assert!(
+            matches!(&error, Error::UnknownOrigin(name) if name == "white_tree"),
+            "{error}"
+        );
+        assert_eq!(bundle.manifest().unwrap().test_set_openings, []);
+    };
+    refused();
+    let model = bundle.read_model("white_tree").unwrap();
+    bundle
+        .write_model("white_tree", &model, &BTreeSet::new())
+        .unwrap();
+    refused();
 }
 
 #[test]

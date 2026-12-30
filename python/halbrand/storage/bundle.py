@@ -183,9 +183,13 @@ class RunBundle:
         trials, artifacts = self._core.delete_withdrawn()
         return {"trials": trials, "artifacts": artifacts}
 
-    def write_model(self, name: str, payload: Record) -> str:
-        """Stores a model as JSON and returns its path inside the bundle."""
-        return self._core.write_model(name, _json(payload))
+    def write_model(self, name: str, payload: Record, *, sources: Iterable[str]) -> str:
+        """Stores a model as JSON with the trials it was made from.
+
+        If one of these trials is withdrawn later, nobody can read the model any more. Returns the
+        path of the file inside the bundle.
+        """
+        return self._core.write_model(name, _json(payload), set(sources))
 
     def read_model(self, name: str) -> dict[str, Any]:
         return _object(f"model/{name}.json", self._core.read_model(name))

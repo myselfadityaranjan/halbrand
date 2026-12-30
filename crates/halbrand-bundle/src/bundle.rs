@@ -386,12 +386,18 @@ impl Bundle {
         })
     }
 
-    /// Stores a model, given as JSON text, and returns its path inside the bundle.
-    pub fn write_model(&self, name: &str, json: &str) -> Result<String> {
+    /// Stores a model, given as JSON text, with the trials it was made from. A later withdrawal
+    /// of one of them blocks the model. Returns its path inside the bundle.
+    pub fn write_model(
+        &self,
+        name: &str,
+        json: &str,
+        made_from: &BTreeSet<String>,
+    ) -> Result<String> {
         let file = artifact_file("model", name, ".json")?;
         self.files.change(|change| {
             change.write(&file, json.into());
-            Ok(())
+            register(change, &format!("model/{name}"), "model", made_from)
         })?;
         Ok(file)
     }

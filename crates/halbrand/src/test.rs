@@ -98,6 +98,7 @@ impl Study {
         for &name in names {
             let text = self.bundle.read_model(name.as_str())?;
             let origin = contents.ledger.graph.get(&format!("model/{name}"));
+            let origin = origin.filter(|node| !node.parents.is_empty());
             let origin = origin.ok_or_else(|| Error::UnknownOrigin(name.to_string()))?;
             made_from.extend(origin.parents.iter().cloned());
             let model = StoredModel {

@@ -8,8 +8,8 @@ use std::sync::Barrier;
 use std::thread;
 
 use common::{
-    assignment, empty_study, files, label, lay_out, names, new_study, observation, small_study,
-    states_during, STUDY,
+    assignment, empty_study, files, label, lay_out, names, new_study, observation, record_checksum,
+    small_study, states_during, STUDY,
 };
 use halbrand_anor::{
     AssignmentRecord, LabelRecord, ObservationRecord, RunManifest, TerminalStatus, WithdrawalLedger,
@@ -118,6 +118,17 @@ fn a_stopped_write_leaves_the_old_table_or_the_new_one() {
 }
 
 #[test]
+fn a_stopped_model_never_loses_what_it_was_made_from() {
+    stop_everywhere(|bundle| {
+        bundle
+            .write_model("m", "{\"a\": 1}\n", &names(&["t2"]))
+            .unwrap();
+        let ledger = bundle.ledger().unwrap();
+        assert_eq!(ledger.graph.get("model/m").unwrap().parents, ["t2"]);
+    });
+}
+
+#[test]
 fn a_stopped_report_never_loses_what_it_was_made_from() {
     stop_everywhere(|bundle| {
         bundle
@@ -157,7 +168,9 @@ fn a_study_whose_creation_was_stopped_is_whole_or_not_there() {
         match Bundle::at(&root).ledger() {
             Ok(ledger) => {
                 assert_eq!(ledger, WithdrawalLedger::new());
-                Bundle::at(&root).write_model("m", "{}\n").unwrap();
+                Bundle::at(&root)
+                    .write_model("m", "{}\n", &names(&[]))
+                    .unwrap();
                 there += 1;
             }
             Err(error) => {
@@ -208,7 +221,9 @@ fn a_write_that_the_disk_refuses_changes_nothing() {
             assert_eq!(files(bundle.root()), before);
         }
     };
-    refuse("", &|| bundle.write_model("m", "{\"new\": 1}\n").err());
+    refuse("", &|| {
+        bundle.write_model("m", "{\"new\": 1}\n", &names(&[])).err()
+    });
     // The tables are written before it turns out that the model cannot be deleted.
     refuse("model", &|| bundle.delete_withdrawn().err());
 }
@@ -237,7 +252,9 @@ fn a_change_names_the_old_file_that_it_could_not_replace() {
     let waiting = files(&bundle.root().join(".pending"));
     assert_eq!(waiting.keys().collect::<Vec<_>>(), ["report/r.json"]);
 
-    let error = bundle.write_model("later", "{}\n").unwrap_err();
+    let error = bundle
+        .write_model("later", "{}\n", &names(&[]))
+        .unwrap_err();
     assert!(matches!(error, BundleError::OldFileLeft { .. }));
     let error = error.to_string();
     assert!(error.starts_with("an earlier change is stored"), "{error}");
@@ -415,8 +432,10 @@ fn a_withdrawal_reaches_entries_that_were_written_by_hand() {
     small_study(&bundle);
     bundle.revoke("person-1", "asked").unwrap();
     let node = |parent: &str| json!({"artifact_id": "a typo", "kind": "model", "parents": [parent], "revoked": false});
-    for name in ["late", "n"] {
-        bundle.write_model(name, "{}\n").unwrap();
+    // Older versions stored a model without saying what it was made from.
+    for name in ["model/late.json", "model/n.json"] {
+        fs::write(bundle.root().join(name), "{}\n").unwrap();
+        record_checksum(&bundle, name, b"{}\n");
     }
     let by_hand = edited(&bundle.ledger().unwrap(), |ledger| {
         ledger["graph"]["children"] = json!({});
@@ -446,7 +465,7 @@ fn a_manifest_keeps_fields_that_this_version_does_not_know() {
     stored["test_set_openings"][0]["reason"] = json!("curiosity");
     fs::write(&path, stored.to_string()).unwrap();
 
-    bundle.write_model("n", "{}\n").unwrap();
+    bundle.write_model("n", "{}\n", &names(&[])).unwrap();
     let mut after: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(after["changes"], stored["changes"].as_u64().unwrap() + 1);
     assert!(after["artifact_checksums"]["model/n.json"].is_string());
@@ -541,7 +560,7 @@ fn a_study_cannot_name_files_outside_its_folder() {
         "a/./b",
         "a/",
     ] {
-        let error = bundle.write_model(name, "{}").unwrap_err();
+        let error = bundle.write_model(name, "{}", &names(&[])).unwrap_err();
         assert!(matches!(error, BundleError::BadName(_)), "{name}: {error}");
     }
 
@@ -562,7 +581,7 @@ fn a_link_among_the_waiting_files_is_not_followed() {
     fs::create_dir(&outside).unwrap();
     fs::write(outside.join("notes.txt"), "mine").unwrap();
     std::os::unix::fs::symlink(&outside, bundle.root().join(".pending")).unwrap();
-    bundle.write_model("m", "{}\n").unwrap();
+    bundle.write_model("m", "{}\n", &names(&[])).unwrap();
     assert_eq!(fs::read(outside.join("notes.txt")).unwrap(), b"mine");
     assert_eq!(bundle.read_model("m").unwrap(), "{}\n");
 }
@@ -586,7 +605,9 @@ fn a_change_never_follows_a_link_out_of_the_study() {
             b.write_report("r.json", "[]\n", &names(&["t1"]))
         }),
         ("report", |b| b.delete_withdrawn().map(|_| ())),
-        ("model", |b| b.write_model("m", "[]\n").map(|_| ())),
+        ("model", |b| {
+            b.write_model("m", "[]\n", &names(&[])).map(|_| ())
+        }),
         ("labels.parquet", |b| b.delete_withdrawn().map(|_| ())),
         (".lock", |b| b.revoke("t1", "asked").map(|_| ())),
     ];
@@ -636,13 +657,13 @@ fn finishing_a_change_never_follows_a_link_out_of_the_study() {
     fs::rename(&report, &waiting).unwrap();
     symlink(&outside, &report).unwrap();
     symlink(outside.join("r.json"), waiting.join("link.json")).unwrap();
-    let error = bundle.write_model("n", "{}\n").unwrap_err();
+    let error = bundle.write_model("n", "{}\n", &names(&[])).unwrap_err();
     assert!(matches!(error, BundleError::NotReal(_)), "{error}");
     assert_eq!(files(&outside).len(), 1);
     assert_eq!(fs::read(outside.join("r.json")).unwrap(), b"mine");
 
     fs::remove_file(&report).unwrap();
-    bundle.write_model("n", "{}\n").unwrap();
+    bundle.write_model("n", "{}\n", &names(&[])).unwrap();
     assert_eq!(fs::read(report.join("r.json")).unwrap(), b"{}\n");
     assert!(!report.join("link.json").exists());
     assert_eq!(fs::read(outside.join("r.json")).unwrap(), b"mine");
