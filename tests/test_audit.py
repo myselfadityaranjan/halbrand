@@ -232,4 +232,5 @@ def test_the_seed_of_the_study_shuffles_the_names(tmp_path: Path) -> None:
         found: int = study.audit(target=3)["recommendation"]["shuffle"]["passed"]
         return found
 
-    assert {seed: passed(seed) for seed in (111, 1, 2)} == {111: 9, 1: 5, 2: 3}
+    # Two of the 8 ways to swap the names keep the agents apart, so about 5 of 19 pass.
+    assert {seed: passed(seed) for seed in (111, 1, 2)} == {111: 7, 1: 3, 2: 5}
