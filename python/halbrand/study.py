@@ -30,7 +30,7 @@ class Study:
     """The recorded runs of some agents on shared tasks, in a `.hb` folder.
 
     Each step stores its report in the folder and returns it. Ctrl-C stops a step, and the report
-    that was there before then stays.
+    that was there before then stays. So does the plan that `audit` and `train` begin with.
 
     >>> import halbrand as hb
     >>> study = hb.Study.synthetic("demo.hb")
@@ -161,7 +161,8 @@ class Study:
     def evaluate(self, *, model_name: EstimatorName | None = None) -> EvaluationReport:
         """Scores the trained models, or one of them, on the sealed test trials.
 
-        The study counts how often this was done, because every look makes the result weaker.
+        The study counts how often this was done, because every look makes the result weaker. A test
+        that is stopped after it began counts as well.
         """
         report: EvaluationReport = json.loads(self._core.test(model_name or None))
         return report

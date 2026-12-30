@@ -365,6 +365,40 @@ fn a_check_that_is_stopped_halfway_leaves_no_trace() {
 }
 
 #[test]
+fn a_test_that_is_stopped_after_it_began_counts_but_keeps_the_earlier_report() {
+    let folder = tempdir().unwrap();
+    let root = folder.path().join("s.hb");
+    let study = study(&root, STUDY, &easy(200));
+    study.fit(&TREE).unwrap();
+    study.test(&TestOptions::default()).unwrap();
+    let openings = |study: &Study| study.bundle().manifest().unwrap().test_set_openings.len();
+    let report = |study: &Study| study.bundle().read_report("evaluation.json").unwrap();
+
+    // The signal can come too late, so one try may not be enough.
+    let stopped = (0..50).any(|_| {
+        let (opened, before) = (openings(&study), report(&study));
+        let next = Study::open(&root);
+        let (watched, signal) = (next.clone(), next.stop_signal());
+        let watcher = thread::spawn(move || {
+            while openings(&watched) == opened {}
+            signal.stop();
+        });
+        let result = next.test(&TestOptions::default());
+        watcher.join().unwrap();
+        assert_eq!(openings(&study), opened + 1);
+        match result {
+            Err(Error::Stopped) => {
+                assert_eq!(report(&study), before);
+                true
+            }
+            Err(other) => panic!("{other}"),
+            Ok(_) => false,
+        }
+    });
+    assert!(stopped);
+}
+
+#[test]
 fn a_check_sees_the_test_tasks_only_before_the_split() {
     let (_folder, study) = easy_study();
     let all = study.check().unwrap();
