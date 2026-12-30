@@ -18,14 +18,30 @@ There was no 0.2 release. Its changes are included here.
 - [What each view measures](docs/features.md) explains every number and setting.
 - Cutoffs can be counted in steps, for recordings without times.
 - `halbrand withdraw` removes a trial or participant, and blocks every model and report that used it.
+- `halbrand plan`, `audit`, `fit`, `test` and `compare` print one readable screen. `--json` gives the full report.
+- `halbrand plan` says which runs are missing and [how many tasks each part has](docs/plan.md). Its exit code covers all four parts. Trials that you add later join the study when `plan` runs again, until the test set was opened.
+- A warning when the recording setup alone gives an agent away, when a part has no usable run of an agent, and when an outsider agent is named more often than the limit allows.
+- The audit shuffles the names of the agents. If shuffled names pass too, it says `bound_is_uninformative`.
+- `halbrand compare` shows wrong names, silence, outsiders and changed settings. It says whether both models learned from the same data and whether the difference could be chance.
+- An optional table `outcomes` for the score, success and cost of each trial.
+- [Every table and column](docs/data-contract.md) is documented, with a complete example that builds a study from your own records.
+- `halbrand.grouped_interval`, a confidence interval that holds with few groups of related trials.
 - Settings in `study.toml` for the action vocabulary, the naming gate and the grouping of related tasks.
-- Large audits are solved exactly as integer programs.
 - The first [study on real traces](studies/swe_bench_harness/REPORT.md).
 - One wheel per system for Python 3.11 and later, including Windows and Python 3.14.
 - Type information for editors and type checkers.
 
 ### Changed
 
+- Studies are planned, stored, audited, trained and tested in Rust, in the crates `halbrand-westfold`, `halbrand-bundle`, `halbrand-estel` and `halbrand-hollin`. pyarrow is no longer needed. A study of 5,000 trials needs about half the memory.
+- Every record is checked when it is written. Errors name the trial and the field, and never repeat the value.
+- A write that fails or is stopped leaves the study as it was, and programs that write at the same time wait for each other.
+- Audits of any size are solved exactly, with the same answer on every machine. `solver_work_limit` replaces the time limit in most cases, `solver_width_cap` can be at most 20, and `compute_frontier` replaces `solve_frontier`.
+- Studies with 3 to 5 groups of related tasks always get a fit, a calibration and a test part. Existing splits stay as they are.
+- If several limits of the naming gate are equally good in calibration, the strictest are used. The outsider limit also applies to `cell_purity`.
+- Logistic regression is solved to the optimum, so a newly trained model can differ slightly from one trained before.
+- Scorecards use the new interval, as `uncertainty.accuracy`.
+- `halbrand.hollin` no longer exports the classes for estimators, the gate and preprocessing. Use `Study.train` and `score_model`.
 - Traces are read by Rust, in the new crate `halbrand-traces`. `halbrand.adapters.read_trace` takes the text of a trace and detects its format.
 - `halbrand import` keeps repeated runs of a task, stores the version of the harness for each run, follows links, and names the files it could not read. It reads the folder in Rust and uses all processor cores.
 - Shell commands are read as a shell reads them. Python code in a command that writes files is an `edit`, code that starts tests is a `test`, and test runners of other languages are known. About 2% of the commands in the public SWE-bench traces count as something else than before, so import older studies again.

@@ -11,6 +11,7 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | Issue | What happens | Basis |
 | --- | --- | --- |
 | A complete block is a strict test | A block counts only if every known trial in it is named correctly. With many agents per block, a few odd trials rule out most blocks even when a model gets most names right. | Reproduced |
+| Tangled tables may stay open | If hundreds of blocks share many keys, the solver can reach its work limit. The points it did not prove are `unresolved`, with a proved range. | Reproduced |
 | The naming gate searches coarsely | It tries nine score thresholds, none above 0.9. On real coding traces it stayed shut in 66 of 72 setups. A finer search opened more, but often named too many unseen outsiders. | Reproduced |
 
 ## Importing traces
@@ -24,6 +25,15 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | Compressed logs of Inspect cannot be read | A `.eval` file counts as an unreadable run. Turn it into JSON with `inspect log convert --to json`. | Reproduced |
 | What subagents did is not read | Only the call that started them counts. | From reading |
 | Some tests count as `run` | A script such as `./run_tests.sh` or `python test_foo.py`, and tests behind `docker run` or `ssh`. | Reproduced |
+
+## Studies
+
+| Issue | What happens | Basis |
+| --- | --- | --- |
+| A lineage can come too late | If a `task_lineage` that is recorded after the first plan shows that related tasks were already split, the study is refused. Record it for at least one trial of each task before the first plan. | Reproduced |
+| The setup warning can miss a giveaway in very small studies | With 4 to 7 tasks it missed 16 of 234 simulated ones. With one task there is nothing to measure. | Reproduced |
+| Drives without file locks | On some network drives, two programs that change a study at the same moment can still collide. Write from one program at a time there. | From reading |
+| Model names that differ in case only | On most Macs and Windows PCs, `M` and `m` share one file, and reading the first one gives a checksum error. | Reproduced |
 
 ## Tests, benchmarks and packaging
 
@@ -52,7 +62,12 @@ These still affect the v0.1.0 release.
 - **The `companion` demo skipped stages.** Both demos now include calibration trials and separate outsider agents for each split.
 - **Replay depended on input order.** The same records now always give the same result, and a resent event keeps its first arrival instead of being treated as a conflict.
 - **A malformed late record could break an earlier cutoff.** Records that have not arrived yet are now ignored completely.
-- **Large studies were not solved.** Tables too wide for enumeration are now solved as integer programs. An unfinished solve keeps the points it proved, and gives a proven range for the others.
+- **Large studies were not solved.** Audits of any realistic size are now solved. An unfinished solve keeps the points it proved, and gives a proven range for the others.
+- **A large `solver_width_cap` gave wrong answers.** With 64 or more, a target that can be met was reported as impossible and `exact`. More than 20 is now refused. If you raised this setting, run the audit again.
+- **A pass could mean nothing.** If nearly every trial is different, shuffled names pass the audit too. The audit now checks this and says so.
+- **Outsiders without evidence counted as a pass.** Such a view is now `outsiders_not_assessed`.
+- **A target of 0 was recommended.** Targets below 1 or above the number of blocks are now refused.
+- **Confidence intervals were too narrow with few groups.** Scorecards now use an interval that holds with 4 groups as well as with 40.
 - **`max_known_errors` had no effect.** The audit now honours it.
 - **Solver benchmarks measured nothing.** They now time solvable problems and check their size.
 - **Models were stored with `pickle`.** They are now JSON. The bundle format changed with this, so v0.1.0 bundles must be created again.
@@ -61,6 +76,21 @@ These still affect the v0.1.0 release.
 - **One missing trial blocked training.** Training is now refused only when agents share no runner. Missing trials give a warning, and a forced run is labelled a negative control in its reports.
 - **Looks at the test set were not counted.** Every evaluation is logged, with a warning once a different model has been scored on the same test set.
 - **Some settings had no effect.** `vary`, `group_by`, `claim` and `retention_days` now do what the docs say. Unknown settings, and settings that cannot work, are errors.
+- **Trials added after the first plan were ignored.** They now join the study when `plan` runs again. Every step refuses trials that have no part yet.
+- **A plan that failed still fixed the splits.** It now stores everything or nothing.
+- **Studies with 4 or 5 groups got no test part.** From 3 groups on, fit, calibration and test each get one.
+- **Agents without a common runner could pass as comparable.** Runs that lost events or lack records now count as missing, and training checks the trials that it really uses.
+- **The report did not say which model was selected.** It now puts that model first and gives the reason.
+- **`cell_purity` ignored the outsider limit.** It now stays silent if it names too many calibration outsiders.
+- **A test could mix old and new files.** It is now refused if the models, the training data or the splits changed since training. A report leaves out a test that belongs to an earlier training.
+- **Trials without a label counted as wrong names.** They are now counted on their own.
+- **Withdrawing a test trial could improve the result.** Withdrawn trials are now counted, and their block cannot pass.
+- **Runs with different recordings could be compared.** Only trials with the same recording and label are now used.
+- **A generator stored nothing.** `write_observations` and `write_labels` now take any iterable, and return how many rows they stored.
+- **Bad records were stored.** Free text, unknown flags, negative or fractional times, and contradictory labels or context are now refused when they are written.
+- **Events of unknown trials were ignored.** Every step now stops and names them.
+- **A stopped write could leave a broken study.** A change now happens completely or not at all.
+- **An old copy of the ledger could hide what a model was made from.** `write_ledger` now refuses it.
 - **Related trials could cross a split unnoticed.** Splits you supply are now checked against the recorded task lineage or `group_by`, not only against their own group names.
 - **Unexpected fields were dropped without warning.** Tables now reject them, and known trials must be labelled with a listed candidate.
 - **Device time could be used as server time in a study.** Events marked `device_monotonic` are now refused until they are converted.

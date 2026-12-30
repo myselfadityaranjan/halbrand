@@ -76,18 +76,18 @@ halbrand test demo.hb
 
 For recordings that are not traces of actions, such as browser events, `halbrand plan study.toml --out run-01.hb` creates an empty bundle that you fill through `halbrand.RunBundle`.
 
-Underneath those commands, a compiled Rust core (`PyO3` + `Rayon`) executes deterministic two-clock replay, content-free feature extraction, lineage-aware experimental design checks, and exact Minimum *p*-Union feasibility optimization—while the researcher never needs to write Rust.
+Underneath those commands, a compiled Rust core (`PyO3` + `Rayon`) executes deterministic two-clock replay, content-free feature extraction, lineage-aware experimental design checks, and exact Minimum *p*-Union feasibility optimization. You never need to write Rust.
 
 ---
 
 ## What Halbrand Checks Before Training
 
 1. **Crossed Experimental Coverage (`westfold`)**: Detects confounded factor designs (e.g., Agent A observed only on Runner X and Agent B only on Runner Y), refuses unqualified attribution training, and ranks single-run and two-run repair bundles by newly completed contrasts per unit cost.
-2. **Exact Minimum *p*-Union Feasibility (`estel`)**: Given a fixed observation view and service-availability cutoff, computes the exact minimum number of outsider trials forced to receive a known name to complete at least `k` matched task blocks across runners with no more wrong known names than you allow (zero by default). Small tables are enumerated in Rust and larger ones are solved as integer programs. Anything not proved in time is reported as `unresolved`, with the range that was proved.
+2. **Exact Minimum *p*-Union Feasibility (`estel`)**: Given a fixed observation view and service-availability cutoff, computes the exact minimum number of outsider trials forced to receive a known name to complete at least `k` matched task blocks across runners with no more wrong known names than you allow (zero by default). Anything not proved within the work limit is reported as `unresolved`, with the range that was proved. If the names of the agents can be shuffled and still pass, the audit says that a pass means nothing.
 3. **Two-Clock Deterministic Replay (`ithil`)**: Separates `occurred_ms` from `available_ms` so late-arriving observations never leak backward into offline training, quarantines conflicting duplicates, segments streams across collection/privacy gaps, and surfaces bounded-queue overload as an explicit `degraded` state.
 4. **Content-Free Behavioral Views (`gil`)**: Extracts `counts_v1`, `counts_bit_v1`, `order_v1`/`path_v1`, `timing_v1`, `pointer_v1`, `scroll_v1`, and `typing_v1` with explicit physical units, validity masks, and `summary_only` chronology guards. [What each view measures](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/features.md) explains every number.
 5. **Two Isolated Research Recipes (`hollin`)**:
-   - **Protocol A (Open-Set Agent Attribution)**: Majority, single-feature, context-shortcut diagnostic, cell-purity, logistic regression, and `white_tree` decision-tree challenger with calibration-set open-set abstention and full denominator scorecards.
+   - **Protocol A (Open-Set Agent Attribution)**: Five models, from a simple baseline to logistic regression and a decision tree. A model stays silent until calibration shows that its names can be trusted, and it is tested once on sealed trials.
    - **Protocol B (1-to-1 Enrolled Continuity, experimental)**: Library functions only, not available from `hb.Study` or the CLI. Disjoint-person development scale floors, temporal enrollment templates, robust scaled Manhattan distance, lookup-vs.-monotone-threshold gap diagnostics, and device-shift evaluation.
 6. **Browser-to-Server Parity (`halbrand-wasm` + `@halbrand/browser`, experimental and unpublished)**: Compiles the identical Rust `anor` + `ithil` + `gil` crates to WebAssembly, and gives the same features as Python, checked on 3,000 random recordings.
 
@@ -105,11 +105,9 @@ flowchart TD
 
     subgraph pythonSurface ["Public Python SDK & CLI"]
         pyApi["hb.Study / halbrand CLI"]
-        hollin["hollin: Protocol A & B Training Host"]
+        continuity["Protocol B (experimental)"]
         niniel["niniel: Synthetic Cohorts (seed=111)"]
-        storage["Inspectable .hb Parquet & JSON Bundles"]
-        pyApi --> hollin
-        pyApi --> storage
+        pyApi --> continuity
         niniel --> pyApi
     end
 
@@ -118,8 +116,12 @@ flowchart TD
         anor["anor: Schemas, Manifests & Withdrawal DAG"]
         ithil["ithil: Two-Clock Deterministic Replay"]
         gil["gil: Content-Free Feature Extractors"]
+        bundle["bundle: Reads and Writes .hb Studies"]
+        traces["traces: Reads the Traces of Each Harness"]
+        check["check: Compares Agents across Harnesses"]
         westfold["westfold: Lineage Splits & Coverage Planner"]
-        estel["estel: Min p-Union Solver & Uncertainty"]
+        estel["estel: Exact Audit & Uncertainty"]
+        hollin["hollin: Models, Naming Gate & Sealed Test"]
         silvertine["silvertine: Criterion Benchmarks"]
     end
 
@@ -127,12 +129,15 @@ flowchart TD
     wasmBind --> gil
     wasmBind --> anor
     pyApi --> pyo3Bridge
-    hollin --> pyo3Bridge
     pyo3Bridge --> anor
     pyo3Bridge --> ithil
     pyo3Bridge --> gil
+    pyo3Bridge --> bundle
+    pyo3Bridge --> traces
+    pyo3Bridge --> check
     pyo3Bridge --> westfold
     pyo3Bridge --> estel
+    pyo3Bridge --> hollin
     silvertine --> ithil
     silvertine --> gil
     silvertine --> estel
@@ -147,12 +152,14 @@ flowchart TD
 | `crates/halbrand-gil` | Content-free behavioral feature extractors (`counts_v1`, `counts_bit_v1`, `order_v1`, `timing_v1`, `pointer_v1`, `scroll_v1`, `typing_v1`) |
 | `crates/halbrand-traces` | Reads the traces of each harness and sorts what the agent did into shared actions |
 | `crates/halbrand-check` | Compares agents across harnesses, and says how sure the answer is |
-| `crates/halbrand-westfold` | Deterministic lineage-disjoint splits and generalized `N × M` crossed-factor collection planner |
-| `crates/halbrand-estel` | Exact enumeration & branch-and-bound Minimum *p*-Union solver, CORELS ceiling, 1-to-1 threshold gap, grouped bootstrap & Brier calibration |
+| `crates/halbrand-bundle` | The only code that writes and reads `.hb` studies. Checks every record, and never leaves a study half written |
+| `crates/halbrand-westfold` | [Plans a study](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/plan.md): which trials belong together, which part each gets, and which runs are missing |
+| `crates/halbrand-estel` | Exact solver for the audit, the audit itself, grouped confidence intervals, CORELS ceiling, 1-to-1 threshold gap & Brier calibration |
+| `crates/halbrand-hollin` | Trains models that name agents, decides when they may give a name, tests them on sealed trials and compares runs |
 | `crates/halbrand-py` | PyO3 native extension (`halbrand._core`) with GIL-free Rayon batch execution |
 | `crates/halbrand-wasm` | `wasm-bindgen` WebAssembly target compiling `anor`, `ithil`, and `gil` |
 | `crates/halbrand-silvertine` | Criterion performance benchmark suite |
-| `python/halbrand` | Public `hb.Study` API, `halbrand` CLI, `.hb` Parquet storage, `hollin` recipes, and `niniel` cohorts |
+| `python/halbrand` | Public `hb.Study` API, `halbrand` CLI, demo studies, and the experimental Protocol B |
 | `packages/halbrand-browser` | `@halbrand/browser` TypeScript SDK and allowlist-only browser collector (experimental) |
 | `tests/` | Companion-lab parity tests, 12 fault-injection tests ([what each one exercises](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/conformance.md)), `west_gate` cross-host parity, and E2E CLI/SDK tests |
 | `docs/` | MkDocs Material specification guides and annotated 36-source `PRIOR_ART.md` |
@@ -167,8 +174,10 @@ Measured via `cargo bench -p halbrand-silvertine --bench silvertine_bench` on Ap
 | --- | --- | ---: | ---: |
 | `ithil_replay_10k_events` | Two-clock filter, dedup, gap split (10,000 events) | 3.04 ms | 3.29 Melem/s |
 | `gil_extract_order_v1_10k_events` | Segment-bounded transition extraction (10,000 events) | 378.8 µs | 26.40 Melem/s |
-| `exact_enumeration_width_12` | Full frontier for 12 overlapping blocks | 409 µs | |
-| `exact_branch_and_bound_width_18` | Full frontier for 18 overlapping blocks | 29.2 ms | |
+| `whole_curve_12_groups` | Fewest outsiders for every target, 12 overlapping blocks | 1.8 ms | |
+| `whole_curve_50_groups` | The same for 50 blocks | 1.4 ms | |
+| `whole_curve_175_groups` | The same for 175 blocks | 16 ms | |
+| `whole_curve_500_groups` | The same for 500 blocks | 150 ms | |
 
 The solver figures published with v0.1.0 (4.75 µs and 7.52 µs) were wrong, because every block in their input was impossible.
 
