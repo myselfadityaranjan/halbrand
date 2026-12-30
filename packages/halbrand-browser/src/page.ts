@@ -79,9 +79,13 @@ export function recordPage(
   }
 
   if (events.includes("pointer_move")) {
-    /** Where each pointer was last. */
-    const places = new Map<number, { x: number; y: number }>();
+    type Places = Map<number, { x: number; y: number }>;
+    /** Where the user had each pointer last. */
+    const byUser: Places = new Map();
+    /** Where scripts said that each pointer was. They can use the number of a real one. */
+    const byScripts: Places = new Map();
     const move = (event: PointerEvent) => {
+      const places = event.isTrusted ? byUser : byScripts;
       const before = places.get(event.pointerId);
       const { clientX: x, clientY: y } = event;
       places.set(event.pointerId, { x, y });
@@ -89,7 +93,7 @@ export function recordPage(
       if (!before || (x === before.x && y === before.y)) return;
       collector.recordPointerDelta(x - before.x, y - before.y, event.timeStamp, user.madeWith(event));
     };
-    const forget = (event: PointerEvent) => event.isTrusted && places.delete(event.pointerId);
+    const forget = (event: PointerEvent) => event.isTrusted && byUser.delete(event.pointerId);
     const isOnFrame = (event: Event) => (event.composedPath()[0] as Element).matches?.(FRAMES);
     listen("pointerdown", move);
     // The first movement in a frame can reach the page around it, but none after that.
@@ -98,7 +102,7 @@ export function recordPage(
     // A finger was lifted, or the mouse left the page. It can come back somewhere else.
     listen<PointerEvent>("pointerout", (event) => !event.relatedTarget && forget(event));
     // Nobody tells a hidden page where the mouse goes.
-    listen("visibilitychange", () => places.clear());
+    listen("visibilitychange", () => byUser.clear());
   }
 
   if (events.includes("scroll")) recordScrolling(collector, user, listen, listeners.signal);
@@ -127,21 +131,23 @@ function echoes(user: UserInput, listen: Listen): (click: MouseEvent) => boolean
   let keyIsOn: EventTarget | undefined;
   listen("keydown", (event) => event.isTrusted && (keyIsOn = event.composedPath()[0]));
   listen("keyup", (event) => event.isTrusted && (keyIsOn = undefined));
-  /** When the user made a click with this input, or when the label of this field was clicked. */
-  const clicked = new WeakMap<object, number>();
+  /** The click that the user made with this input, or the one on the label of this field. */
+  const clicks = new WeakMap<object, MouseEvent>();
   return (click) => {
-    const { isTrusted, timeStamp } = click;
+    const { isTrusted } = click;
     const path = click.composedPath();
     const field = path[0] as EventTarget;
     // A click without a pointer has no count in `detail`.
     if (isTrusted && click.detail === 0 && keyIsOn && keyIsOn !== field) return true;
     // A closed web component hides the label. But one input of the user makes one click.
     const cause = isTrusted ? user.lastInput() : field;
-    const isEcho = timeStamp - (clicked.get(cause) ?? -Infinity) < ECHO_FOLLOWS_WITHIN_MS;
-    clicked.delete(field);
-    if (isTrusted) clicked.set(cause, timeStamp);
+    const first = clicks.get(cause);
+    const isSoon = first && click.timeStamp - first.timeStamp < ECHO_FOLLOWS_WITHIN_MS;
+    clicks.delete(field);
+    if (isTrusted) clicks.set(cause, click);
     const labelled = path.find((node) => node instanceof HTMLLabelElement)?.control;
-    if (labelled && labelled !== field) clicked.set(labelled, timeStamp);
-    return isEcho;
+    if (labelled && labelled !== field) clicks.set(labelled, click);
+    // If the page cancels a click, the browser makes none of its own.
+    return isSoon === true && !first.defaultPrevented;
   };
 }

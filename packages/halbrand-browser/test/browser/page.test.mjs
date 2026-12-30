@@ -137,8 +137,31 @@ test("a click on a label is one click for a script too, and in a web component",
   }`);
   await tab.pause(50);
   await tab.run("document.querySelector('label').control.click()");
+  // Not even one that comes at once.
+  await tab.run(`{
+    const label = document.querySelector("label");
+    label.addEventListener("click", (event) => event.preventDefault(), { once: true });
+    label.click();
+    label.control.click();
+  }`);
   const [script, mouse] = [["click", "programmatic"], ["click", "mouse_keyboard"]];
-  assert.deepEqual(await tab.recorded(), [script, script, script, script, mouse, script, script]);
+  const before = [script, script, script, script, mouse];
+  assert.deepEqual(await tab.recorded(), [...before, script, script, script, script]);
+});
+
+test("a script that moves the pointer of the user does not change how far the user moves it", async () => {
+  const tab = await open("same-pointer");
+  await tab.run('addEventListener("pointermove", ({ pointerId }) => (window.id = pointerId))');
+  await tab.mouse("mouseMoved", 310, 10);
+  await tab.until("window.id");
+  await tab.run(`for (const clientX of [400, 405])
+    document.dispatchEvent(new PointerEvent("pointermove", { pointerId: id, clientX, clientY: 10 }))`);
+  await tab.mouse("mouseMoved", 311, 10);
+  await tab.until("collector.recordedEvents >= 2");
+  assert.deepEqual(await tab.recorded(), [
+    ["pointer_move", "programmatic", [5, 0]],
+    ["pointer_move", "mouse_keyboard", [1, 0]],
+  ]);
 });
 
 test("a click of the user counts, whatever the page clicks at the same moment", async () => {
