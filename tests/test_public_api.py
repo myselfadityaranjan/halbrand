@@ -401,11 +401,11 @@ def test_a_bug_in_the_core_is_an_ordinary_exception(capfd: pytest.CaptureFixture
 @pytest.mark.parametrize(
     ("call", "message"),
     [
-        (lambda: hb.replay_bounded_queue("t", [], -1, 5), "capacity cannot be negative (got -1)"),
-        (lambda: hb.zero_error_upper_bound(-1), "n cannot be negative (got -1)"),
-        (lambda: hb.clopper_pearson_ci(-1, 5), "k cannot be negative (got -1)"),
-        (lambda: hb.grouped_interval([(-1, 5)]), "successes cannot be negative (got -1)"),
-        (lambda: hb.brier_calibration([], [], num_bins=-1), "num_bins cannot be negative (got -1)"),
+        (lambda: hb.replay_bounded_queue("t", [], -1, 5), "capacity is a whole number from 0 to"),
+        (lambda: hb.zero_error_upper_bound(-1), "n is a whole number from 0 to"),
+        (lambda: hb.clopper_pearson_ci(-1, 5), "k is a whole number from 0 to"),
+        (lambda: hb.grouped_interval([(-1, 5)]), "successes is a whole number from 0 to"),
+        (lambda: hb.brier_calibration([], [], num_bins=-1), "num_bins is a whole number from 0 to"),
         (
             lambda: hb.extract_features(
                 [{"trial_id": "t", "observations": [{**event("t", 0, "a", 10), "seq": "x"}]}],

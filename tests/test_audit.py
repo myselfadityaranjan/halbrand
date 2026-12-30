@@ -104,10 +104,11 @@ def test_allowed_mistakes_count_without_outsiders(tmp_path: Path) -> None:
     ("request_", "message"),
     [
         ({"target": 0}, "at least 1 complete block"),
-        ({"target": -1}, "target cannot be negative"),
+        ({"target": -1}, "target is a whole number from 0 to"),
+        ({"target": 10**20 - 1}, "target is a whole number from 0 to"),
         ({"target": 7}, "target is 7 complete blocks, but the development trials have only 6"),
-        ({"budget": -5}, "budget cannot be negative"),
-        ({"max_known_errors": -3}, "max_known_errors cannot be negative"),
+        ({"budget": -5}, "budget is a whole number from 0 to"),
+        ({"max_known_errors": -3}, "max_known_errors is a whole number from 0 to"),
     ],
 )
 def test_a_request_that_makes_no_sense_is_refused(
@@ -207,3 +208,28 @@ def test_the_study_report_says_the_answer_in_words(tmp_path: Path) -> None:
 def test_a_report_from_another_version_is_refused() -> None:
     with pytest.raises(ValueError, match="run audit again"):
         report_text("audit", {"scope": "development_table_only"})
+
+
+def test_a_condition_is_part_of_the_design(tmp_path: Path) -> None:
+    rows = [
+        trial(f"b{i}", a, "X", KNOWN[a], context={"condition": c}, trial_id=f"b{i}/{a}/{c}")
+        for i in range(3)
+        for a in KNOWN
+        for c in ("quiet", "loud")
+    ]
+    del rows[-1]
+    report = make_study(tmp_path / "s.hb", rows).audit()
+    missing = report["views"]["order_v1@800"]["evidence"]["incomplete_blocks"]
+    assert missing == {"b2": ["slot_not_assigned:B/X/loud"]}
+
+
+def test_the_seed_of_the_study_shuffles_the_names(tmp_path: Path) -> None:
+    rows = [trial(f"b{i}", a, "X", KNOWN[a]) for i in range(3) for a in KNOWN]
+    rows.append(stranger("wait", "wait"))
+
+    def passed(seed: int) -> int:
+        study = make_study(tmp_path / f"{seed}.hb", rows, extra=f"seed = {seed}")
+        found: int = study.audit(target=3)["recommendation"]["shuffle"]["passed"]
+        return found
+
+    assert {seed: passed(seed) for seed in (111, 1, 2)} == {111: 9, 1: 5, 2: 3}

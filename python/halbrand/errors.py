@@ -16,7 +16,7 @@ class HalbrandError(ValueError):
     ...     study.audit(budget=-1)
     ... except hb.HalbrandError as error:
     ...     print(error)
-    budget cannot be negative (got -1)
+    budget is a whole number from 0 to 9223372036854775807 (got -1)
     """
 
 

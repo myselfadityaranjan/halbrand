@@ -1,10 +1,10 @@
 //! Finds good prices for a bound, by solving a linear program roughly.
 //!
 //! In the linear program, blocks and bundles may be used in part. No block may be more complete
-//! than a bundle it needs is used, and no bundle may serve more groups than it can. Every such
-//! rule has a price for breaking it. A primal-dual method raises the prices of the rules that the
-//! current amounts break, and moves the amounts away from high prices. That a key gets only one
-//! label is left out, because a price for it did not make the search faster.
+//! than a bundle it needs is used, no bundle may serve more groups than it can, and the labels of
+//! one key may be used once in total. Every such rule has a price for breaking it. A primal-dual
+//! method raises the prices of the rules that the current amounts break, and moves the amounts
+//! away from high prices.
 
 use std::ops::Range;
 
@@ -15,7 +15,7 @@ use crate::relax::{Left, Node, Pick};
 pub(crate) const ROUNDS: usize = 15;
 /// How fast prices move compared with amounts, and how much of a price step follows the cost of
 /// its own bundle. Both were chosen by timing tables of many shapes.
-const PACE: f64 = 3.0;
+const PACE: f64 = 2.0;
 const OWN_COST: f64 = 0.7;
 
 /// Where the method stands: how much of each block and bundle is used, and the prices.
@@ -27,18 +27,21 @@ pub(crate) struct Point {
     links: Vec<f64>,
     /// For each bundle: the price of serving more groups than it can.
     spread: Vec<f64>,
+    /// For each set of rivals: the price of using more than one of them.
+    pub rivals: Vec<f64>,
     /// The price of a missing group, and of a mistake.
     group: f64,
     pub error: f64,
 }
 
 impl Point {
-    pub fn zero(blocks: usize, bundles: usize, links: usize) -> Self {
+    pub fn zero(blocks: usize, bundles: usize, links: usize, rival_sets: usize) -> Self {
         Self {
             blocks: vec![0.0; blocks],
             bundles: vec![0.0; bundles],
             links: vec![0.0; links],
             spread: vec![0.0; bundles],
+            rivals: vec![0.0; rival_sets],
             group: 0.0,
             error: 0.0,
         }
@@ -50,6 +53,7 @@ impl Point {
         add(&mut self.bundles, &other.bundles);
         add(&mut self.links, &other.links);
         add(&mut self.spread, &other.spread);
+        add(&mut self.rivals, &other.rivals);
         self.group += other.group;
         self.error += other.error;
     }
@@ -68,20 +72,24 @@ pub(crate) struct Part {
     pub outsiders: Vec<f64>,
     pub errors: Vec<f64>,
     pub most: Vec<f64>,
+    /// Every set with several open rivals, and these as places in `bundles`.
+    pub rivals: Vec<(usize, Vec<usize>)>,
 }
 
 impl Part {
     pub fn new(table: &Reduced, node: &Node, left: &Left, outsiders_count: bool) -> Self {
+        let (blocks, links) = (table.blocks.len(), table.links());
         let mut part = Self {
-            blocks: Vec::new(),
-            weight: Vec::new(),
+            blocks: Vec::with_capacity(blocks),
+            weight: Vec::with_capacity(blocks),
             first: vec![0],
-            needs: Vec::new(),
-            links: Vec::new(),
+            needs: Vec::with_capacity(links),
+            links: Vec::with_capacity(links),
             bundles: Vec::new(),
             outsiders: Vec::new(),
             errors: Vec::new(),
             most: Vec::new(),
+            rivals: Vec::new(),
         };
         let mut place = vec![None; table.bundles.len()];
         let mut link = 0;
@@ -114,6 +122,14 @@ impl Part {
             part.blocks.push(b);
             part.weight.push(block.weight as f64);
         }
+        let mut sets = vec![Vec::new(); table.rival_sets];
+        for (j, &n) in part.bundles.iter().enumerate() {
+            if let Some(set) = table.bundles[n].rivals {
+                sets[set].push(j);
+            }
+        }
+        let sets = sets.into_iter().enumerate();
+        part.rivals = sets.filter(|(_, open)| open.len() > 1).collect();
         part
     }
 
@@ -142,6 +158,22 @@ impl Part {
         fractions
     }
 
+    /// What each group takes over in all if each bundle costs its `own`, and with how many
+    /// mistakes.
+    pub fn shares(&self, fractions: &[f64], own: &[i64]) -> Vec<(f64, f64)> {
+        let mut groups = Vec::new();
+        for i in 0..self.blocks.len() {
+            let (mut cost, mut errors) = (0.0, 0.0);
+            for k in self.links_of(i) {
+                let j = self.needs[k];
+                cost += fractions[k] * own[j] as f64;
+                errors += fractions[k] * self.errors[j];
+            }
+            groups.extend(std::iter::repeat_n((cost, errors), self.weight[i] as usize));
+        }
+        groups
+    }
+
     /// Moves the point toward the best one, and leaves the average of all rounds. The groups of
     /// the small parts come cheapest first, and an outsider costs `unit` there.
     pub fn improve(
@@ -159,6 +191,9 @@ impl Part {
             bundles: pick(&whole.bundles, &self.bundles),
             links: pick(&whole.links, &self.links),
             spread: pick(&whole.spread, &self.bundles),
+            rivals: (self.rivals.iter())
+                .map(|(set, _)| whole.rivals[*set])
+                .collect(),
             ..*whole
         };
 
@@ -171,13 +206,16 @@ impl Part {
         let allowed = errors_left as f64;
         let outsiders_matter = self.outsiders.iter().any(|&o| o > 0.0);
         let errors_matter = all_errors > allowed;
-        now.error = match (errors_matter, outsiders_matter) {
-            (false, _) => 0.0,
-            (true, false) => 1.0,
-            (true, true) => now.error,
-        };
+        if !errors_matter {
+            now.error = 0.0;
+        }
+        if !outsiders_matter {
+            // The question is only how many groups are possible, so prices are counted in groups.
+            now.group = now.group.max(1.0);
+        }
 
-        // The size of each step follows from the rows and columns of the linear program.
+        // The size of each step follows from the rows and columns of the linear program. Prices
+        // that have to grow large take larger steps.
         let target = target as f64;
         let all_groups = self.weight.iter().sum::<f64>() + small.len() as f64;
         let mut groups = vec![0.0; bundles];
@@ -190,7 +228,7 @@ impl Part {
         }
         let cost = |j: usize| self.outsiders[j] + self.errors[j] * now.error;
         let mean = ((0..bundles).map(cost).sum::<f64>() / bundles as f64).max(0.1);
-        let pace = PACE * mean * (all_groups / target).max(1.0);
+        let pace = PACE * mean.max(now.group) * (all_groups / target).max(1.0);
         let own_pace: Vec<f64> = (0..bundles)
             .map(|j| pace * (1.0 - OWN_COST + OWN_COST * cost(j) / mean))
             .collect();
@@ -202,8 +240,15 @@ impl Part {
                 1.0 / (rows.sum::<f64>() + pace * self.weight[i] / target)
             })
             .collect();
+        let mut contested = vec![0.0; bundles];
+        for &j in self.rivals.iter().flat_map(|(_, open)| open) {
+            contested[j] = 1.0;
+        }
         let bundle_step: Vec<f64> = (0..bundles)
-            .map(|j| 1.0 / (own_pace[j] * (users[j] + 1.0) + pace * self.errors[j] / error_scale))
+            .map(|j| {
+                let shared = contested[j] + self.errors[j] / error_scale;
+                1.0 / (own_pace[j] * (users[j] + 1.0) + pace * shared)
+            })
             .collect();
         let spread_step: Vec<f64> = (0..bundles)
             .map(|j| own_pace[j] / (groups[j] / self.most[j] + 1.0))
@@ -211,7 +256,7 @@ impl Part {
         let group_step = pace / (all_groups * target);
         let error_step = pace / (all_errors * error_scale);
 
-        let mut sum = Point::zero(blocks, bundles, self.links.len());
+        let mut sum = Point::zero(blocks, bundles, self.links.len(), self.rivals.len());
         let mut pull = vec![0.0; bundles];
         let mut same = vec![0.0; bundles];
         // Each amount plus its last change, which keeps amounts and prices from circling.
@@ -222,6 +267,9 @@ impl Part {
             for j in 0..bundles {
                 pull[j] = self.outsiders[j] + self.errors[j] * now.error - now.spread[j];
                 same[j] = now.spread[j] / self.most[j];
+            }
+            for ((_, open), price) in self.rivals.iter().zip(&now.rivals) {
+                open.iter().for_each(|&j| pull[j] += price);
             }
             for i in 0..blocks {
                 let (mut own, mut all) = (0.0, -now.group);
@@ -261,8 +309,14 @@ impl Part {
                 now.spread[j] = (now.spread[j] + spread_step[j] * over).max(0.0);
                 made += self.errors[j] * bundle_ahead[j];
             }
-            now.group = (now.group + group_step * (target - completed)).max(0.0);
-            if errors_matter && outsiders_matter {
+            for ((_, open), price) in self.rivals.iter().zip(&mut now.rivals) {
+                let labels: f64 = open.iter().map(|&j| bundle_ahead[j]).sum();
+                *price = (*price + pace / open.len() as f64 * (labels - 1.0)).max(0.0);
+            }
+            if outsiders_matter {
+                now.group = (now.group + group_step * (target - completed)).max(0.0);
+            }
+            if errors_matter {
                 now.error = (now.error + error_step * (made - allowed)).max(0.0);
             }
             sum.add(&now);
@@ -276,6 +330,9 @@ impl Part {
         put(&mut whole.bundles, &self.bundles, &sum.bundles);
         put(&mut whole.links, &self.links, &sum.links);
         put(&mut whole.spread, &self.bundles, &sum.spread);
+        for ((set, _), &price) in self.rivals.iter().zip(&sum.rivals) {
+            whole.rivals[*set] = mean(price);
+        }
         whole.group = mean(sum.group);
         whole.error = mean(sum.error);
     }

@@ -32,8 +32,8 @@ const QUICK: Effort = Effort {
 
 #[derive(Serialize)]
 struct Results {
-    runs: &'static str,
-    solved: &'static str,
+    runs: String,
+    solved: String,
     /// Percent of all tasks.
     change: f64,
     margin: f64,
@@ -50,7 +50,7 @@ struct Results {
 /// The same for scores that are not just 0 and 1.
 #[derive(Serialize)]
 struct Graded {
-    scores: &'static str,
+    scores: String,
     change: f64,
     tasks: usize,
     studies: u64,
@@ -130,17 +130,27 @@ fn ask(studies: u64, effort: Effort, study: impl Fn(u64) -> Versions + Sync) -> 
     (1..=studies).into_par_iter().map(ask).collect()
 }
 
-fn results(design: Design, success: Success, [change, margin]: [f64; 2], tasks: usize) -> Results {
-    let studies = if tasks < 1000 { STUDIES } else { LONG_STUDIES };
+fn results(design: Design, success: Success, truth: [f64; 2], tasks: usize) -> Results {
     let mean = mean(design, success);
+    let study = |seed| scored(tasks, design, success, mean, truth[0], seed);
+    results_of([design.name, success.name], truth, tasks, study)
+}
+
+fn results_of(
+    [runs, solved]: [&str; 2],
+    [change, margin]: [f64; 2],
+    tasks: usize,
+    study: impl Fn(u64) -> Versions + Sync,
+) -> Results {
+    let studies = if tasks < 1000 { STUDIES } else { LONG_STUDIES };
     let found = ask(studies, Effort::default(), |seed| Versions {
         margin,
-        ..scored(tasks, design, success, mean, change, seed)
+        ..study(seed)
     });
     let answer = |is: Answer| percent(&found, |c| c.results.verdict.answer() == is);
     Results {
-        runs: design.name,
-        solved: success.name,
+        runs: runs.into(),
+        solved: solved.into(),
         change: 100.0 * change,
         margin: 100.0 * margin,
         tasks,
@@ -159,13 +169,16 @@ fn coverage(found: &[Comparison], truth: f64) -> f64 {
     })
 }
 
-fn graded_scores(name: &'static str, scores: Scores, change: f64, tasks: usize) -> Graded {
-    let found = ask(STUDIES, Effort::default(), |seed| {
-        graded(tasks, scores, change, seed)
-    });
+fn graded_scores(
+    name: &str,
+    change: f64,
+    tasks: usize,
+    study: impl Fn(u64) -> Versions + Sync,
+) -> Graded {
+    let found = ask(STUDIES, Effort::default(), study);
     let answer = |is: Answer| percent(&found, |c| c.results.verdict.answer() == is);
     Graded {
-        scores: name,
+        scores: name.into(),
         change,
         tasks,
         studies: STUDIES,
@@ -289,6 +302,26 @@ const TWO_RUNS: Design = repeated("two runs", [2, 2]);
 const THREE_RUNS: Design = repeated("three runs", [3, 3]);
 const FIVE_AND_ONE: Design = repeated("five old runs, one new", [5, 1]);
 
+/// A few large groups of tasks next to single ones, and how many tasks that makes.
+fn uneven_studies(runs: usize, noise: Option<f64>) -> Vec<(String, usize, Uneven)> {
+    let mut found = Vec::new();
+    for (large, single) in [([1, 40], 80), ([2, 30], 80), ([3, 25], 60), ([4, 50], 200)] {
+        for apart in [0.1, 0.2] {
+            let study = Uneven {
+                large,
+                single,
+                apart,
+                runs,
+                noise,
+            };
+            let [groups, size] = large;
+            let name = format!("{groups} x {size} related tasks and {single} single ones");
+            found.push((name, groups * size + single, study));
+        }
+    }
+    found
+}
+
 fn all_results() -> Vec<Results> {
     let designs = [
         ONE_RUN,
@@ -326,6 +359,17 @@ fn all_results() -> Vec<Results> {
             for change in [0.0, -0.01] {
                 let study = |tasks| results(design, success, [change, 0.01], tasks);
                 found.extend(SIZES.map(study));
+            }
+        }
+    }
+    for (name, runs) in [("one run", 1), ("three runs", 3)] {
+        for (groups, tasks, study) in uneven_studies(runs, None) {
+            let runs = format!("{name}, {groups}");
+            let apart = 100.0 * study.apart;
+            let solved = format!("6 in 10, and each group {apart} points more or less");
+            for change in [0.0, -0.05, -0.2] {
+                let study = |seed| uneven(study, change, seed);
+                found.push(results_of([&runs, &solved], [change, 0.05], tasks, study));
             }
         }
     }
@@ -370,7 +414,18 @@ fn all_scores() -> Vec<Graded> {
             if matches!(scores, Scores::RareGain(_)) && change < -0.05 {
                 continue;
             }
-            found.extend(SIZES.map(|tasks| graded_scores(name, scores, change, tasks)));
+            found.extend(SIZES.map(|tasks| {
+                graded_scores(name, change, tasks, |seed| {
+                    graded(tasks, scores, change, seed)
+                })
+            }));
+        }
+    }
+    for (groups, tasks, study) in uneven_studies(1, Some(0.1)) {
+        let name = format!("{groups}, and each group {} more or less", study.apart);
+        for change in [0.0, -0.05, -0.2] {
+            let study = |seed| uneven(study, change, seed);
+            found.push(graded_scores(&name, change, tasks, study));
         }
     }
     found

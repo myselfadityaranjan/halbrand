@@ -80,6 +80,9 @@ inherits = "release"
 lto = "fat"
 opt-level = "s"
 
-# These run real statistics in their tests, which takes minutes without optimization.
+# These do long calculations in their tests, which takes minutes without optimization.
 [profile.dev.package.halbrand-check]
+opt-level = 3
+
+[profile.dev.package.halbrand-estel]
 opt-level = 3
