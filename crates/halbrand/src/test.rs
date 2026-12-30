@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use halbrand_anor::{printable, read_stored_json, sha256_hex};
+use halbrand_anor::{read_stored_json, sha256_hex, shortened};
 use halbrand_bundle::Contents;
 use halbrand_hollin::{
     Design, EstimatorName, EvaluationReport, FitReport, LeftOutTrial, SealedTest, StoredModel,
@@ -144,7 +144,8 @@ fn find(planned: Vec<LeftOutTrial>, wanted: Vec<String>) -> Result<Vec<LeftOutTr
         return Ok(found);
     }
     // Whoever edits the manifest can put any text there.
-    let gone = printable(&some_of(gone.iter().map(String::as_str), "trial"));
+    let gone: Vec<String> = gone.iter().map(|trial| shortened(trial, 256)).collect();
+    let gone = some_of(gone.iter().map(String::as_str), "trial");
     Err(Error::TestTrialsGone(gone))
 }
 

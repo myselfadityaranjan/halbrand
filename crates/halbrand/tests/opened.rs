@@ -216,13 +216,21 @@ fn a_trial_of_the_first_test_cannot_vanish() {
 }
 
 #[test]
-fn an_odd_name_in_the_list_of_the_first_test_is_shown_as_codes() {
+fn an_odd_name_in_the_list_of_the_first_test_is_shown_as_codes_and_not_in_full() {
     let (_folder, study) = trained(&easy(12));
     test(&study);
     let path = study.bundle().root().join("manifest.json");
     let mut manifest: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    manifest["test_set_openings"][0]["trials"][0] = "odd\u{1b}[2J".into();
-    fs::write(path, manifest.to_string()).unwrap();
-    let error = study.test(&TestOptions::default()).unwrap_err().to_string();
+    let mut refused = |trial: &str| {
+        manifest["test_set_openings"][0]["trials"][0] = trial.into();
+        fs::write(&path, manifest.to_string()).unwrap();
+        study.test(&TestOptions::default()).unwrap_err().to_string()
+    };
+    let error = refused("odd\u{1b}[2J");
     assert!(error.contains(r"1 trial (odd\u{1b}[2J)"), "{error}");
+    let error = refused(&"x".repeat(70_000));
+    assert!(
+        error.contains(&format!("({}...)", "x".repeat(256))),
+        "{error}"
+    );
 }
