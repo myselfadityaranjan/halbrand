@@ -6,17 +6,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use halbrand_anor::text::listed;
 use rayon::prelude::*;
-use serde_json::Value;
 use thiserror::Error;
 use unicode_normalization::UnicodeNormalization;
 use walkdir::WalkDir;
 
 use crate::action::Actions;
-use crate::formats::{is_own, LOOKED_AT};
+use crate::formats::LOOKED_AT;
 use crate::jobs;
-use crate::json::parse_json;
 use crate::layout::{Layout, Name, Names, Pattern};
-use crate::read::{first_lines, read_event_files, read_file, said, Content, File};
+use crate::read::{is_own_file, read_event_files, read_file, said, Content, File};
 use crate::study::TaskKey;
 use crate::tools::{tools_used, ToolList, ToolMap, UnknownTools};
 use crate::trace::{Context, Origin, Outcome, Trace, TraceError};
@@ -407,14 +405,7 @@ impl Source {
         };
         // Any other file can be one long line, which would be read twice.
         let is_lines = path.extension().is_some_and(|ending| ending == "jsonl");
-        is_lines
-            && first_lines(path).is_ok_and(|lines| {
-                let values = lines.iter().filter_map(|line| parse_json(line));
-                let values: Vec<Value> = values.collect();
-                values
-                    .split_first()
-                    .is_some_and(|(first, others)| is_own(first, others, 2))
-            })
+        is_lines && is_own_file(path)
     }
 
     /// Whether the file shows what an agent did.
