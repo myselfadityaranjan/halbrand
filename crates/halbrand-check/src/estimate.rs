@@ -81,7 +81,7 @@ fn mean_and_variance(values: &[f64]) -> (f64, f64) {
 }
 
 /// The 97.5% point of Student's t, to three decimals from 9 degrees of freedom (Cornish-Fisher).
-fn student(freedom: f64) -> f64 {
+pub fn student(freedom: f64) -> f64 {
     let z3 = Z * Z * Z;
     let z5 = z3 * Z * Z;
     let z7 = z5 * Z * Z;

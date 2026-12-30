@@ -35,18 +35,16 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Security",
 ]
-dependencies = [
-    "numpy>=1.26",
-    "scikit-learn>=1.6",
-    "scipy>=1.11",
-]
+dependencies = []
 
 [project.optional-dependencies]
 dev = [
     "maturin>=1.7",
     "mypy==2.5.0",
+    "numpy>=1.26",
     "pytest>=8.3",
     "ruff==0.17.8",
+    "scikit-learn>=1.6",
     "scipy>=1.11",
 ]
 docs = [
@@ -86,9 +84,7 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 [tool.mypy]
 python_version = "3.11"
 packages = ["halbrand"]
-mypy_path = "python"
+# Calls as a user writes them, with arrays instead of lists.
+modules = ["test_typed_calls"]
+mypy_path = ["python", "tests"]
 strict = true
-
-[[tool.mypy.overrides]]
-module = ["scipy.*", "sklearn.*"]
-ignore_missing_imports = true

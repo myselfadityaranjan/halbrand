@@ -17,6 +17,7 @@ name = "_core"
 crate-type = ["cdylib"]
 
 [dependencies]
+halbrand.workspace = true
 halbrand-anor.workspace = true
 halbrand-bundle.workspace = true
 halbrand-check.workspace = true

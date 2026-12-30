@@ -1,6 +1,8 @@
-//! Tells whether a comparison between AI agents could be about the harness they ran in.
+//! Tells whether a comparison between AI agents could be about the harness they ran in, and whether
+//! a new version of an agent is worse than the old one ([`diff`]).
 
 mod check;
+pub mod diff;
 mod estimate;
 mod logistic;
 mod paired;
@@ -14,5 +16,6 @@ pub use estimate::Estimate;
 pub use report::{
     Answer, AtCutoff, Comparison, HarnessEffect, Report, ScoreComparison, ScoreVerdict, Verdict,
 };
+pub use rng::Rng;
 pub use runs::{CheckError, Measure, Run};
 pub use trials::{Trial, Trials};

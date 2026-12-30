@@ -2,6 +2,8 @@
 
 mod bundle;
 mod check;
+mod continuity;
+mod demo;
 mod design;
 mod models;
 mod records;
@@ -10,12 +12,34 @@ mod solver;
 mod stats;
 mod traces;
 
+use std::fmt::Display;
+use std::ops::RangeInclusive;
+
 use halbrand_anor::sha256_hex;
+use pyo3::conversion::FromPyObjectOwned;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-pub(crate) fn to_py_err<E: std::fmt::Display>(err: E) -> PyErr {
+pub(crate) fn to_py_err<E: Display>(err: E) -> PyErr {
     PyValueError::new_err(err.to_string())
+}
+
+/// Reads a whole number, which can be negative or of any size in Python.
+pub(crate) fn whole<'py, T>(
+    name: &str,
+    given: &Bound<'py, PyAny>,
+    range: RangeInclusive<T>,
+) -> PyResult<T>
+where
+    T: FromPyObjectOwned<'py> + PartialOrd + Display,
+{
+    let number = given.extract::<T>().ok();
+    number.filter(|n| range.contains(n)).ok_or_else(|| {
+        let (least, most) = range.into_inner();
+        to_py_err(format!(
+            "{name} is a whole number from {least} to {most} (got {given})"
+        ))
+    })
 }
 
 #[pyfunction]
@@ -34,6 +58,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(sha256_hex_bytes, m)?)?;
     bundle::add_to(m)?;
     check::add_to(m)?;
+    continuity::add_to(m)?;
+    demo::add_to(m)?;
     design::add_to(m)?;
     models::add_to(m)?;
     records::add_to(m)?;

@@ -5,7 +5,7 @@
 
 Each try gives `halbrand check` some tasks and the sealed analysis as many others. To weaken the
 harness effect, the two harness names are swapped for both agents in some of the tasks: in half of
-them, nothing is left of it.
+them, nothing is left of it. This needs `pip install numpy scikit-learn`.
 """
 
 from __future__ import annotations

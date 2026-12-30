@@ -51,6 +51,20 @@ def test_a_study_keeps_a_recording_that_was_sent_twice(tmp_path: Path) -> None:
     assert item["replay"]["duplicates_deduplicated"] == 4
 
 
+def test_a_study_written_before_device_times_were_kept_can_be_read() -> None:
+    old = hb.RunBundle(Path(__file__).parent / "fixtures" / "bundles" / "before-newer-columns")
+    events = [e for e in old.read_observations() if e["trial_id"] == "fit-00001/A/X"]
+    assert [(e["event_kind"], e["device_ms"]) for e in events] == [
+        ("point", None),
+        ("read", None),
+        ("open", None),
+    ]
+    (item,) = hb.replay_and_extract_batch(
+        [{"trial_id": "fit-00001/A/X", "observations": events}], 800, "path_v1"
+    )
+    assert item["view"]["exact_key"] == "read>open"
+
+
 def test_a_queue_reports_losses_per_trial() -> None:
     events = [event("t1", i, "read", 100) for i in range(5)]
     events += [event("t2", 0, "read", 100)]

@@ -64,7 +64,7 @@ def test_core_bridge_frontier_and_parallel_replay() -> None:
     ]
 
     early = hb.replay_and_extract_batch(trials, 450, "counts_v1")
-    assert len(early) == 12
+    assert [item["trial_id"] for item in early] == [trial["trial_id"] for trial in trials]
     assert all(item["replay"]["total_visible_events"] == 1 for item in early)
     assert all(item["replay"]["late_excluded_events"] == 1 for item in early)
 

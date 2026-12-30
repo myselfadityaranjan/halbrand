@@ -113,6 +113,7 @@ These numbers were not planned, and they decide nothing. The gate tries only nin
 This downloads about 1 GB. The traces state no licence, so they are not included here, and `results.json` holds aggregate numbers only.
 
 ```sh
+pip install numpy scikit-learn
 python -I studies/swe_bench_harness/fetch.py ~/halbrand-data/swe-bench
 python studies/swe_bench_harness/analyse.py ~/halbrand-data/swe-bench results.json
 python studies/swe_bench_harness/explore.py ~/halbrand-data/swe-bench explore.json

@@ -1,4 +1,4 @@
-"""Blueprint Page-40 12-Fault Conformance Suite (each fault with failing and positive controls)."""
+"""The 12 faults that a release must catch, each with a failing and a passing case."""
 
 from __future__ import annotations
 
@@ -268,7 +268,7 @@ def test_fault_08_changed_device() -> None:
     ) -> list[ContinuityComparison]:
         return [
             ContinuityComparison(
-                reference_id=f"p-{i}",
+                reference_id=f"p-{i // 2}",
                 is_genuine=mate,
                 state="issued" if d is not None else "insufficient",
                 distance=float(d) if d is not None else None,
@@ -280,7 +280,8 @@ def test_fault_08_changed_device() -> None:
             for i, (mate, d) in enumerate(items)
         ]
 
-    thresh = select_continuity_threshold(to_comps(cohort["dev_familiar"], "dev"))
+    with pytest.warns(UserWarning, match="27 enrolled profiles"):
+        thresh = select_continuity_threshold(to_comps(cohort["dev_familiar"], "dev"))
     assert thresh == 2.0
     fam = evaluate_continuity_cohort(to_comps(cohort["eval_familiar"], "familiar"), thresh)
     shf = evaluate_continuity_cohort(to_comps(cohort["eval_shifted"], "shifted"), thresh)

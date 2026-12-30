@@ -5,6 +5,7 @@
 //! compared on `selection` trials and scored once on the sealed `test` trials.
 
 mod compare;
+pub mod continuity;
 mod error;
 mod estimator;
 mod features;

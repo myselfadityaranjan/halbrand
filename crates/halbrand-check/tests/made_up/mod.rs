@@ -1,13 +1,18 @@
 //! Made-up agents whose true differences are known.
 #![allow(dead_code)]
 
+pub mod versions;
+
+use std::collections::BTreeMap;
+
 use halbrand_check::{Measure, Run, Study};
 
 pub const CUTOFFS: [i64; 4] = [5, 10, 20, 40];
 const ACTIONS: usize = 6;
+const NAMES: [&str; ACTIONS] = ["read", "search", "edit", "run", "test", "other"];
 /// How often each action occurs, on a log scale: read, search, edit, run, test, other.
 const USUAL: Habits = [1.2, 0.9, 0.4, 0.4, 0.2, -1.5];
-const STEPS: usize = 45;
+pub const USUAL_STEPS: usize = 45;
 
 /// What an agent does more or less often than usual.
 pub type Habits = [f64; ACTIONS];
@@ -65,9 +70,13 @@ impl Dice {
         (self.0 >> 11) as f64 / (1u64 << 53) as f64
     }
 
-    fn normal(&mut self) -> f64 {
+    pub fn normal(&mut self) -> f64 {
         let size = (-2.0 * (1.0 - self.roll()).ln()).sqrt();
         size * (std::f64::consts::TAU * self.roll()).cos()
+    }
+
+    pub fn usual_action(&mut self, habits: Habits) -> usize {
+        self.action(plus(USUAL, habits))
     }
 
     fn action(&mut self, habits: Habits) -> usize {
@@ -93,7 +102,7 @@ pub fn study(tasks: usize, cells: &[Cell], seed: u64) -> Study {
     for task in 0..tasks {
         let taste: Habits = std::array::from_fn(|_| 0.4 * dice.normal());
         for cell in cells {
-            let actions: Vec<usize> = (0..STEPS)
+            let actions: Vec<usize> = (0..USUAL_STEPS)
                 .map(|step| {
                     let habits = if step < 20 { cell.early } else { cell.late };
                     dice.action(plus(plus(USUAL, taste), habits))
@@ -138,14 +147,17 @@ pub fn run(agent: &str, harness: &str, task: &str, actions: &[usize]) -> Run {
         }
         Some(order)
     });
+    let mut kinds = BTreeMap::new();
+    for action in actions {
+        *kinds.entry(NAMES[*action].to_string()).or_default() += 1;
+    }
     Run {
         agent: agent.into(),
         harness: harness.into(),
-        harness_version: None,
         task: task.into(),
         group: task.into(),
-        completed: true,
         features: counts.into_iter().chain(order).collect(),
-        score: None,
+        actions: kinds,
+        ..Run::default()
     }
 }

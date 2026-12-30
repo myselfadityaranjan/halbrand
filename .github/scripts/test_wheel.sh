@@ -9,10 +9,14 @@ for python in "$@"; do
   "$python" -m venv "$work/venv"
   bin="$work/venv/bin"
   if [ -d "$work/venv/Scripts" ]; then bin="$work/venv/Scripts"; fi
-  "$bin/python" -m pip install --quiet --disable-pip-version-check "$wheel" pytest
-  "$bin/python" -c "import sys, halbrand; print(sys.version, halbrand.__file__); assert 'site-packages' in halbrand.__file__"
-  "$bin/halbrand" demo --out "$work/demo.hb" > /dev/null
-  "$bin/halbrand" audit "$work/demo.hb" --json > /dev/null
+
+  # Halbrand needs no other package, so everything has to work before there is one.
+  "$bin/python" -m pip install --quiet --disable-pip-version-check "$wheel"
+  "$bin/python" .github/scripts/try_every_command.py "$work"
+  for example in examples/*.py; do "$bin/python" "$example" > /dev/null; done
+
+  # The tests compare its numbers with those of other packages.
+  "$bin/python" -m pip install --quiet --disable-pip-version-check pytest numpy scikit-learn scipy
   # These tests need the browser build, and run in the main Python job.
   "$bin/python" -m pytest -q --ignore tests/test_west_gate_parity.py
 done

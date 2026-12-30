@@ -16,6 +16,8 @@ pub enum CheckError {
     OneAgent,
     #[error("{0}")]
     Settings(String),
+    #[error("the {which} version {detail}")]
+    Version { which: &'static str, detail: String },
     #[error("trial '{trial_id}' cannot be read: {detail}")]
     Trial { trial_id: String, detail: String },
     #[error("run {index} ({agent} in {harness}) does not fit the listed measures: {detail}")]
@@ -52,18 +54,90 @@ pub struct Run {
     /// One vector for each measure, or none where the measure does not apply to this run. A run
     /// without any vector has no recorded actions.
     pub features: Vec<Option<Vec<f64>>>,
-    /// How well the run did, if that is known.
+    /// How well the run did, if that is known. More is better.
     #[serde(default)]
     pub score: Option<f64>,
+    /// What the run cost in US dollars, if that is known.
+    #[serde(default)]
+    pub cost_usd: Option<f64>,
+    /// How often the whole run did each kind of action, or nothing if that is not known.
+    #[serde(default)]
+    pub actions: BTreeMap<String, u64>,
 }
 
 fn yes() -> bool {
     true
 }
 
+/// A run that ended normally, and of which nothing else is known.
+impl Default for Run {
+    fn default() -> Self {
+        Self {
+            agent: String::new(),
+            harness: String::new(),
+            harness_version: None,
+            task: String::new(),
+            group: String::new(),
+            completed: true,
+            features: Vec::new(),
+            score: None,
+            cost_usd: None,
+            actions: BTreeMap::new(),
+        }
+    }
+}
+
 impl Run {
     pub fn acted(&self) -> bool {
         self.features.iter().any(Option::is_some)
+    }
+}
+
+/// What every run of a study must look like.
+pub struct Shape {
+    /// The length of the vectors of each measure, once one was seen.
+    widths: Vec<Option<usize>>,
+}
+
+impl Shape {
+    pub fn new(measures: &[Measure]) -> Self {
+        Self {
+            widths: vec![None; measures.len()],
+        }
+    }
+
+    pub fn check(&mut self, index: usize, run: &Run) -> Result<(), CheckError> {
+        self.problem(run).map_or(Ok(()), |detail| {
+            Err(CheckError::Malformed {
+                index,
+                agent: run.agent.clone(),
+                harness: run.harness.clone(),
+                detail,
+            })
+        })
+    }
+
+    fn problem(&mut self, run: &Run) -> Option<String> {
+        if run.features.len() != self.widths.len() {
+            let (n, wanted) = (run.features.len(), self.widths.len());
+            return Some(format!("{n} vectors instead of {wanted}"));
+        }
+        for (features, width) in run.features.iter().zip(&mut self.widths) {
+            let Some(features) = features else { continue };
+            if *width.get_or_insert(features.len()) != features.len() {
+                return Some("a vector has another length than before".into());
+            }
+            if !features.iter().all(|v| v.is_finite()) {
+                return Some("a value is not a number".into());
+            }
+        }
+        if run.score.is_some_and(|s| !s.is_finite()) {
+            return Some("the score is not a number".into());
+        }
+        if run.cost_usd.is_some_and(|c| !c.is_finite() || c < 0.0) {
+            return Some("the cost is not a number of zero or more".into());
+        }
+        None
     }
 }
 
@@ -78,31 +152,10 @@ impl<'a> Runs<'a> {
         runs: impl IntoIterator<Item = &'a Run>,
         measures: &[Measure],
     ) -> Result<Self, CheckError> {
-        let mut widths = vec![None; measures.len()];
+        let mut shape = Shape::new(measures);
         let mut found: BTreeMap<_, BTreeMap<_, Tasks>> = BTreeMap::new();
         for (index, run) in runs.into_iter().enumerate() {
-            let bad = |detail: String| CheckError::Malformed {
-                index,
-                agent: run.agent.clone(),
-                harness: run.harness.clone(),
-                detail,
-            };
-            if run.features.len() != measures.len() {
-                let (n, wanted) = (run.features.len(), measures.len());
-                return Err(bad(format!("{n} vectors instead of {wanted}")));
-            }
-            for (features, width) in run.features.iter().zip(&mut widths) {
-                let Some(features) = features else { continue };
-                if *width.get_or_insert(features.len()) != features.len() {
-                    return Err(bad("a vector has another length than before".into()));
-                }
-                if !features.iter().all(|v| v.is_finite()) {
-                    return Err(bad("a value is not a number".into()));
-                }
-            }
-            if run.score.is_some_and(|s| !s.is_finite()) {
-                return Err(bad("the score is not a number".into()));
-            }
+            shape.check(index, run)?;
             found
                 .entry(run.agent.as_str())
                 .or_default()

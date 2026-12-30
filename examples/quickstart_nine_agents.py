@@ -1,4 +1,8 @@
-"""Quickstart: 5-line Halbrand study on the 9-agent cross-runner benchmark (`seed = 111`)."""
+"""A whole study in five lines: can a model name nine agents by the order of what they do?
+
+The agents are made up, and so are the three strangers that no model may name. The steps are the
+same for a study of your own.
+"""
 
 from __future__ import annotations
 
@@ -10,13 +14,11 @@ import halbrand as hb
 
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
-        bundle_path = Path(tmp) / "agents.hb"
-        hb.Study.synthetic(bundle_path, preset="nine_agents", seed=111)
-
-        study = hb.Study(bundle_path)
-        study.audit()
-        study.train()
-        study.evaluate()
+        study = hb.Study.synthetic(Path(tmp) / "agents.hb", preset="nine_agents")
+        study.plan()  # shares the tasks out between learning, calibration and the final test
+        study.audit()  # asks whether any model could do it
+        study.train()  # never sees the tasks of the final test
+        study.evaluate()  # opens the final test, and writes down that it did
         print(study.report(as_markdown=True))
 
 

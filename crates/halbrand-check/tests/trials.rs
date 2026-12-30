@@ -26,6 +26,7 @@ fn trial(id: &str, agent: &str, harness: &str, task: &str, kinds: &[&str]) -> Tr
         group: task.into(),
         completed: true,
         score: None,
+        cost_usd: None,
         source_granularity: SourceGranularity::EventStream,
         observations: events(id, kinds),
     }
@@ -107,6 +108,30 @@ fn trials_without_usable_actions_do_not_count_as_runs() {
     let acted: Vec<bool> = measured.runs.iter().map(|r| r.acted()).collect();
     assert_eq!(acted, [false, false, true, false]);
     assert_eq!(measured.runs[0].score, Some(0.0));
+}
+
+#[test]
+fn a_run_keeps_its_cost_and_counts_every_action_once() {
+    let kinds = ["read", "edit", "read", "read", "click"];
+    let mut good = trial("g", "A", "X", "1", &kinds);
+    good.cost_usd = Some(0.25);
+    // The third event was sent twice.
+    good.observations.push(good.observations[2].clone());
+    let mut failed = trial("f", "A", "X", "2", &kinds);
+    (failed.completed, failed.cost_usd) = (false, Some(0.5));
+    // After the last cutoff, there are two versions of one event.
+    let mut torn = trial("t", "A", "X", "3", &kinds);
+    torn.observations[4].seq = 3;
+    let measured = study(&["counts_v1"], vec![good, failed, torn]).measure();
+    let runs = measured.unwrap().runs;
+    let counts: Vec<(&str, u64)> = runs[0].actions.iter().map(|(k, n)| (&**k, *n)).collect();
+    assert_eq!(counts, [("click", 1), ("edit", 1), ("read", 3)]);
+    assert_eq!(
+        (runs[0].cost_usd, runs[1].cost_usd),
+        (Some(0.25), Some(0.5))
+    );
+    assert!(runs[1].actions.is_empty() && !runs[1].acted());
+    assert!(runs[2].actions.is_empty() && runs[2].acted());
 }
 
 #[test]

@@ -1,8 +1,15 @@
 """Types of the compiled Rust core. Names ending in `_json` take and return JSON text."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from os import PathLike
 from typing import Any, final
+
+from halbrand.hollin.continuity import (
+    ContinuityComparison,
+    EnrolledReference,
+    RobustContinuityComparator,
+    Rows,
+)
 
 __all__ = [
     "AcceptedStudy",
@@ -41,6 +48,20 @@ __all__ = [
     "grouped_bootstrap_ci_json",
     "brier_calibration_json",
     "check_trials_json",
+    "continuity_scales",
+    "continuity_profile",
+    "continuity_comparison",
+    "choose_continuity_threshold",
+    "evaluate_continuity_json",
+    "write_demo",
+    "write_demo_traces",
+    "demo_study_toml",
+    "harness_study",
+    "companion_study",
+    "nine_agents_study",
+    "archive_study",
+    "east_west_study",
+    "continuity_study",
     "register_artifacts_json",
     "apply_withdrawal_json",
     "ensure_record_permitted_json",
@@ -197,6 +218,46 @@ def grouped_bootstrap_ci_json(
     seed: int = 111,
 ) -> str: ...
 def brier_calibration_json(probs: list[float], outcomes: list[bool], num_bins: int = 10) -> str: ...
+def continuity_scales(
+    comparator: RobustContinuityComparator,
+    values: Rows,
+    mask: Rows,
+    names: Sequence[str],
+    units: Sequence[str],
+    people: Sequence[str],
+) -> tuple[list[float | None], list[int], list[str]]: ...
+def continuity_profile(
+    comparator: RobustContinuityComparator,
+    values: Rows,
+    mask: Rows,
+    names: Sequence[str],
+    units: Sequence[str],
+    mode: str,
+) -> list[float | None]: ...
+def continuity_comparison(
+    comparator: RobustContinuityComparator,
+    reference: EnrolledReference,
+    values: Rows,
+    mask: Rows,
+    names: Sequence[str],
+    units: Sequence[str],
+    mode: str,
+) -> tuple[str, float | None, int, str]: ...
+def choose_continuity_threshold(
+    compared: Sequence[ContinuityComparison], max_false_match_rate: float
+) -> tuple[float, str | None] | None: ...
+def evaluate_continuity_json(compared: Sequence[ContinuityComparison], threshold: float) -> str: ...
+def write_demo(folder: str | PathLike[str], preset: str, seed: int | None) -> None: ...
+def write_demo_traces(folder: str | PathLike[str], seed: int) -> int: ...
+def demo_study_toml(agents: int, seed: int) -> str: ...
+def harness_study(seed: int) -> dict[str, Any]: ...
+def companion_study(
+    fit_blocks: int, test_blocks: int, calibration_blocks: int
+) -> dict[str, Any]: ...
+def nine_agents_study(blocks: int, runners: Sequence[str], seed: int) -> dict[str, Any]: ...
+def archive_study(seed: int) -> dict[str, Any]: ...
+def east_west_study() -> dict[str, Any]: ...
+def continuity_study(people: int, min_samples: int, shift: int) -> dict[str, Any]: ...
 def register_artifacts_json(
     ledger_json: str, artifacts: list[tuple[str, str, list[str]]]
 ) -> str: ...
