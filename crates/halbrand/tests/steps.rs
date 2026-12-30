@@ -768,8 +768,17 @@ fn an_audit_says_which_actions_a_view_does_not_count() {
     let [path, timing] = &evidence(&audit)[..] else {
         panic!("{:?}", audit.views);
     };
-    assert_eq!(path.vocabulary.as_ref().unwrap().unlisted_kinds, ["wait"]);
+    let counted = path.vocabulary.as_ref().unwrap();
+    assert_eq!(counted.unlisted_kinds, ["wait"]);
     assert_eq!(timing.vocabulary, None);
+
+    // What a withdrawn trial did is not looked at.
+    let splits = study.bundle().tables().unwrap().splits;
+    let fitted = splits.into_iter().find(|s| s.role == SplitRole::Fit);
+    study.withdraw(&fitted.unwrap().trial_id, "asked").unwrap();
+    let audit = study.audit(&AuditOptions::default()).unwrap();
+    let left = evidence(&audit)[0].vocabulary.as_ref().unwrap();
+    assert_eq!(left.listed_events, counted.listed_events - 2);
 }
 
 #[test]

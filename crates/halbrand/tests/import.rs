@@ -7,6 +7,7 @@ use std::fs;
 use std::path::Path;
 
 use common::files;
+use halbrand::records::LabelSource::SelfDeclared;
 use halbrand::records::{OutcomeRecord, TerminalStatus};
 use halbrand::{Error, ImportOptions, Study};
 use halbrand_bundle::BundleError;
@@ -91,6 +92,9 @@ fn an_import_keeps_every_run_and_what_it_found() {
         .map(|e| (e.event_kind.as_str(), e.available_ms))
         .collect();
     assert_eq!(kinds, [("test", 1), ("read", 2)]);
+    // The name of a folder is no proof of who ran.
+    let sources = tables.labels.iter().map(|label| label.source);
+    assert!(sources.clone().count() == 12 && sources.into_iter().all(|s| s == SelfDeclared));
     assert_eq!(tables.outcomes, []);
 
     let stored = study.bundle().read_report("import.json").unwrap();
@@ -280,7 +284,8 @@ fn an_import_waits_for_nobody_and_removes_what_a_killed_one_left() {
 
 #[test]
 fn an_import_never_writes_over_anything() {
-    let folder = traces(3);
+    // It says so before it reads the traces, which can take long. Here there are none.
+    let folder = tempdir().unwrap();
     write(folder.path(), "s.hb/notes.txt", "mine");
     let error = import(&folder, &ImportOptions::default()).unwrap_err();
     assert!(

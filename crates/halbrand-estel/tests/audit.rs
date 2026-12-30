@@ -450,6 +450,24 @@ fn a_failed_run_does_not_matter_if_a_repeat_worked() {
 }
 
 #[test]
+fn a_run_that_one_view_can_use_is_not_called_unusable() {
+    let mut early = steady_agents(1);
+    early.push(known(0, "A", "a"));
+    let late = early.clone();
+    early[0].key = None;
+    let outsiders = [outsider(Some("c"))];
+    let shown = |name, trials| view(name, trials, &outsiders, |key| key.to_string());
+    let views = vec![shown("counts@800", &late), shown("counts@100", &early)];
+    let report = run(&study(&late, &outsiders, views), STRICT);
+    let failed = |index| assessed(&report, index).evidence.failed_repeats.len();
+    assert_eq!((failed(0), failed(1)), (0, 1));
+    assert!(
+        !report.to_string().contains("could not be used"),
+        "{report}"
+    );
+}
+
+#[test]
 fn a_trial_needs_an_issued_view_with_a_key() {
     let view = |state: &str, reason: Option<&str>, key: Option<&str>| TrialView {
         state: state.to_string(),
