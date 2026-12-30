@@ -524,7 +524,10 @@ fn a_new_version_that_changes_nothing_does_not_hide_a_clear_answer() {
     };
     let row = |places: &str, tasks| (places.to_string(), tasks, Answer::No);
     assert_eq!(rows(&update(300, 1)), [row("X and Y", 300)]);
-    assert_eq!(rows(&update(300, 30)), [row("X and Y", 300)]);
+    let small = update(300, 30);
+    assert_eq!(rows(&small), [row("X and Y", 300)]);
+    // The answers allow for what was asked about the small version too.
+    assert_eq!(small.tests, 2 * small.comparisons[0].steps.len());
     let halves = update(600, 300);
     let expected = [row("X 1.0 and Y", 300), row("X 1.1 and Y", 300)];
     assert_eq!(rows(&halves), expected);
@@ -932,19 +935,22 @@ fn a_report_can_be_read_back() {
     assert_eq!(read.answer(), report.answer());
 }
 
+/// The report, and how many percent were done each time that somebody heard of it.
+fn watched(study: Study, effort: Effort) -> (Report, Vec<u8>) {
+    let said = Mutex::new(Vec::new());
+    let watch = Watch {
+        stop: &AtomicBool::new(false),
+        progress: &|percent| said.lock().unwrap().push(percent),
+    };
+    let report = check_watched(study, effort, watch).unwrap();
+    (report, said.into_inner().unwrap())
+}
+
 #[test]
 fn a_check_can_be_watched_and_stopped() {
     let made_up = || study(40, &two_by_two([READS, EDITS], [EDITS, READS]), 1);
-    let said = Mutex::new(Vec::new());
-    let all = |percent| said.lock().unwrap().push(percent);
-    let stop = AtomicBool::new(false);
-    let watch = Watch {
-        stop: &stop,
-        progress: &all,
-    };
-    let report = check_watched(made_up(), QUICK, watch).unwrap();
+    let (report, said) = watched(made_up(), QUICK);
     assert_eq!(report, ask(made_up()));
-    let said = said.into_inner().unwrap();
     assert!(
         said.len() > 20 && said.is_sorted_by(|a, b| a < b),
         "{said:?}"
@@ -956,10 +962,10 @@ fn a_check_can_be_watched_and_stopped() {
         divisions: 1_000_000,
         ..QUICK
     };
-    let stop_early = |_| stop.store(true, Ordering::Relaxed);
+    let stop = AtomicBool::new(false);
     let watch = Watch {
         stop: &stop,
-        progress: &stop_early,
+        progress: &|_| stop.store(true, Ordering::Relaxed),
     };
     assert_eq!(
         check_watched(made_up(), endless, watch),
@@ -980,18 +986,35 @@ fn progress_counts_what_turns_out_not_to_be_needed() {
         resamples: 400,
         if_clear: 20,
     };
-    let said = Mutex::new(Vec::new());
-    let all = |percent| said.lock().unwrap().push(percent);
-    let watch = Watch {
-        stop: &AtomicBool::new(false),
-        progress: &all,
-    };
-    let report = check_watched(study, effort, watch).unwrap();
+    let (report, said) = watched(study, effort);
     assert_eq!(report.answer(), Answer::Yes);
-    let said = said.into_inner().unwrap();
     // Each effect of a harness is 26 of 1296 parts, and they come last.
     let before_last = said[said.len() - 2];
     assert!(before_last >= 98, "{said:?}");
+}
+
+#[test]
+fn progress_counts_the_effects_of_the_harnesses_too() {
+    // The agents have too few tasks in common, but each ran on enough of them in both harnesses.
+    let mut study = study(60, &two_by_two([READS, EDITS], [READS, EDITS]), 1);
+    study.runs.retain(|run| {
+        let task: usize = run.task[1..].parse().unwrap();
+        if run.agent == "A" {
+            task < 34
+        } else {
+            task >= 25
+        }
+    });
+    let effort = Effort {
+        divisions: 6,
+        resamples: 20,
+        if_clear: 20,
+    };
+    let (report, said) = watched(study, effort);
+    assert_eq!(report.comparisons[0].verdict, Verdict::TooFewTasks);
+    // The comparison is done at once, and the two effects are 26 parts each.
+    let expected: Vec<u8> = (26..=78).map(|done| (100 * done / 78) as u8).collect();
+    assert_eq!(said, expected);
 }
 
 #[test]

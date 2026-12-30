@@ -115,7 +115,7 @@ fn rates<const N: usize>(
     }
 
     let mut right = vec![[[0.0; N]; N]; sides[0].cutoffs.len()];
-    'folds: for f in 0..FOLDS {
+    for f in 0..FOLDS {
         let learn: [Vec<f64>; N] = std::array::from_fn(|s| {
             let weight = |r: &Row| match fold[r.group] == f {
                 true => 0.0,
@@ -123,9 +123,9 @@ fn rates<const N: usize>(
             };
             sides[s].rows.iter().map(weight).collect()
         });
-        for (c, right) in right.iter_mut().enumerate() {
+        for (c, at_cutoff) in right.iter_mut().enumerate() {
             if work.is_stopped() {
-                break 'folds;
+                return right;
             }
             // Columns are scaled within the side they are used in, so that a harness which
             // stretches all numbers changes nothing.
@@ -147,7 +147,7 @@ fn rates<const N: usize>(
                     for (learned, models) in fitted.iter().enumerate() {
                         let views = side.cutoffs[c].iter().zip(&scales[tested]).zip(models);
                         let vote: f64 = views.map(|((t, s), w)| margin(t.row(i), s, w)).sum();
-                        right[learned][tested] += weight * hit(vote);
+                        at_cutoff[learned][tested] += weight * hit(vote);
                     }
                 }
             }

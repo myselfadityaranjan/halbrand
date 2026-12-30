@@ -434,4 +434,39 @@ mod tests {
         assert!(run.completed && run.score.is_none() && run.harness_version.is_none());
         assert!(!read(r#", "completed": false"#).completed);
     }
+
+    /// How far the versions of two agents are apart. Each has one run on each task, and an empty
+    /// text stands for no version.
+    fn apart<const N: usize>(ours: [&str; N], theirs: [&str; N]) -> Option<f64> {
+        let runs = [ours, theirs].map(|versions| {
+            let runs = versions.iter().enumerate().map(|(task, version)| {
+                let run = serde_json::json!({
+                    "agent": "a", "harness": "x", "task": task.to_string(),
+                    "group": task.to_string(), "features": [],
+                    "harness_version": Some(version).filter(|v| !v.is_empty()),
+                });
+                serde_json::from_value(run).unwrap()
+            });
+            runs.collect::<Vec<Run>>()
+        });
+        let pair = runs.each_ref().map(|runs| {
+            let tasks = runs.iter().map(|run| (run.task.as_str(), vec![run]));
+            tasks.collect()
+        });
+        Shared::new(std::slice::from_ref(&pair)).versions_apart(&pair)
+    }
+
+    #[test]
+    fn a_run_without_a_version_counts_like_the_others_if_those_agree() {
+        assert_eq!(
+            apart(["1", "1", "1", "1"], ["1", "2", "2", "2"]),
+            Some(0.75)
+        );
+        assert_eq!(apart(["1", "", "", ""], ["1", "2", "2", "2"]), Some(0.75));
+        assert_eq!(apart(["1", "1", "", ""], ["", "", "2", "2"]), Some(1.0));
+        assert_eq!(apart(["1", "", "", ""], ["1", "", "1", "1"]), Some(0.0));
+        // Nobody knows which of the two versions the other runs had.
+        assert_eq!(apart(["1", "2", "", ""], ["1", "1", "1", "1"]), Some(0.5));
+        assert_eq!(apart(["", "", "", ""], ["1", "1", "1", "1"]), None);
+    }
 }
