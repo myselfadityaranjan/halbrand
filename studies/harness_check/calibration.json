@@ -1,0 +1,78 @@
+{
+ "agents_shuffled": {
+  "10": {
+   "depends_on_harness": 7,
+   "no_difference": 73,
+   "unclear": 40
+  },
+  "20": {
+   "depends_on_harness": 4,
+   "holds": 1,
+   "no_difference": 91,
+   "unclear": 24
+  },
+  "30": {
+   "depends_on_harness": 1,
+   "no_difference": 102,
+   "unclear": 17
+  },
+  "50": {
+   "no_difference": 118,
+   "unclear": 2
+  },
+  "100": {
+   "no_difference": 118,
+   "unclear": 2
+  }
+ },
+ "harness_shuffled": {
+  "10": {
+   "depends_on_harness": 3,
+   "holds": 64,
+   "no_difference": 7,
+   "unclear": 46
+  },
+  "20": {
+   "depends_on_harness": 2,
+   "holds": 104,
+   "unclear": 14
+  },
+  "30": {
+   "holds": 116,
+   "no_difference": 1,
+   "unclear": 3
+  },
+  "50": {
+   "holds": 119,
+   "unclear": 1
+  },
+  "100": {
+   "holds": 120
+  }
+ },
+ "real": {
+  "10": {
+   "depends_on_harness": 102,
+   "holds": 2,
+   "no_difference": 5,
+   "unclear": 11
+  },
+  "20": {
+   "depends_on_harness": 113,
+   "no_difference": 1,
+   "unclear": 6
+  },
+  "30": {
+   "depends_on_harness": 113,
+   "holds": 2,
+   "unclear": 5
+  },
+  "50": {
+   "depends_on_harness": 117,
+   "unclear": 3
+  },
+  "100": {
+   "depends_on_harness": 120
+  }
+ }
+}

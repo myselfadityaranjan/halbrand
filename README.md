@@ -1,12 +1,14 @@
 # Halbrand
 
-**Behavioral agent fingerprinting and biometric continuity framework in Rust, Python, and WebAssembly.**
+**Find out whether your agent comparison is about the agents or about the harness they ran in.**
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Rust Core](https://img.shields.io/badge/Core-Rust_PyO3_%2B_WASM-orange.svg)](#architecture)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
 
-Halbrand tests whether a behavioral identity or continuity claim is mathematically achievable on your recorded evidence *before* you train a model. It surfaces runner shortcuts, two-clock telemetry leakage, split contamination, and unavoidable outsider collisions while it is still cheap to change the experiment.
+Halbrand reads the traces of AI agents and checks what they can and cannot show. On public traces of four coding models, the way two models act tells them apart up to 88% of the time in one harness, and about as well as a coin toss in another. [See the case](docs/harness-check.md).
+
+It is also a research framework for recognising agents by their behaviour. Before you train a model, it finds missing comparisons, evidence that arrived too late, related tasks on both sides of a split, and unknown agents that any model would have to misname.
 
 ---
 
@@ -26,6 +28,26 @@ pip install .
 ```
 
 The `python3` that comes with macOS is 3.9, which is too old. If you see that version, install a newer Python and use its command instead, such as `python3.13`.
+
+Put your OpenHands or mini-swe-agent traces in a folder as `harness/model/task.json`, and ask:
+
+```sh
+halbrand import traces/ --out study.hb
+halbrand check study.hb
+```
+
+```text
+Could the harness explain the differences between these agents?
+
+YES. What sets these agents apart in one harness does not carry over to the other.
+  Agents                Harness          Tasks  Within  Across
+  gpt-5 vs qwen3-coder  mini, openhands    334     88%     45%
+  -> Compare them within one harness at a time, and say which.
+```
+
+[Is it the agent or the harness?](docs/harness-check.md) explains every answer, how it is measured and how often it is wrong.
+
+### Without traces of your own
 
 Run a complete synthetic study in Python:
 
@@ -49,7 +71,7 @@ halbrand fit demo.hb --model logistic --challenger white_tree
 halbrand test demo.hb
 ```
 
-To use your own OpenHands or mini-swe-agent traces, run `halbrand import traces/ --out run-01.hb` on a folder laid out as `harness/model/task.json`. For other recordings, `halbrand plan study.toml --out run-01.hb` creates an empty bundle that you fill through `halbrand.RunBundle`.
+For recordings in another format, `halbrand plan study.toml --out run-01.hb` creates an empty bundle that you fill through `halbrand.RunBundle`.
 
 Underneath those commands, a compiled Rust core (`PyO3` + `Rayon`) executes deterministic two-clock replay, content-free feature extraction, lineage-aware experimental design checks, and exact Minimum *p*-Union feasibility optimization—while the researcher never needs to write Rust.
 

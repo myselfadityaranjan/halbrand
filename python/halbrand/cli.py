@@ -8,6 +8,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from halbrand._harness import as_text
 from halbrand.adapters.folder import LAYOUT, import_traces
 from halbrand.study import Study, compare_runs
 
@@ -66,6 +67,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="An agent to use only for testing unknown agents. Can be repeated.",
     )
     p_import.add_argument("--json", action="store_true")
+
+    p_check = sub.add_parser(
+        "check",
+        help="Ask whether the harness could explain the differences between agents.",
+        description="Exits with 0 if every comparison is clear, and with 3 if any is not.",
+    )
+    p_check.add_argument("bundle", type=Path, help="Path to .hb run directory.")
+    p_check.add_argument("--json", action="store_true")
 
     p_plan = sub.add_parser("plan", help="Audit crossed coverage and build lineage splits.")
     p_plan.add_argument("target", type=Path, help="Path to study.toml or existing .hb directory.")
@@ -129,6 +138,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             print(json.dumps(report, indent=2, sort_keys=True) if ns.json else _imported(report))
             return 0
+
+        if ns.command == "check":
+            report = Study(ns.bundle).check()
+            print(json.dumps(report, indent=2, sort_keys=True) if ns.json else as_text(report))
+            return 0 if report["clear"] else 3
 
         if ns.command == "plan":
             if ns.target.is_file():
