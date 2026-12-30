@@ -782,7 +782,7 @@ class Study:
                     f"outsiders_named={o['named_wrongly']}/{o['assigned']}, "
                     f"gate={m_data['gate']['status']}"
                 )
-                lines += unfamiliar_lines(m_data["slices"])
+                lines += unfamiliar_lines(m_data.get("slices", {}))
         return "\n".join(lines)
 
     def withdraw(self, record_id: str, reason: str) -> dict[str, Any]:
