@@ -382,14 +382,17 @@ impl TryFrom<TreeFile> for Tree {
 mod tests {
     use super::*;
 
+    fn grow(x: &Matrix, labels: &[usize], classes: usize, seed: u64) -> Tree {
+        Tree::grow(x, labels, classes, seed, &AtomicBool::new(false))
+    }
+
     #[test]
     fn equally_good_splits_are_chosen_as_scikit_learn_chooses_them() {
         let value = |row: usize, column: usize| (row * row + 3 * column * row + column) % 5 / 2;
         let row = |row| (0..4).map(|c| value(row, c) as f64).collect::<Vec<_>>();
         let labels: Vec<usize> = (0..20).map(|row| row * 7 / 3 % 3).collect();
         let x = Matrix::from_rows(4, (0..20).map(row));
-        let go_on = AtomicBool::new(false);
-        let tree = TreeFile::from(Tree::grow(&x, &labels, 3, 2, &go_on));
+        let tree = TreeFile::from(grow(&x, &labels, 3, 2));
         // From DecisionTreeClassifier(max_depth=5, min_samples_leaf=3, random_state=2).
         assert_eq!(tree.feature, [0, 2, 1, -2, -2, -2, 3, -2, -2]);
         assert_eq!(
@@ -407,7 +410,7 @@ mod tests {
         let row = |row| (0..4).map(|c| value(row, c) as f64).collect::<Vec<_>>();
         let labels: Vec<usize> = (0..60).map(|r| (r * 7 / 3 + r * r / 5) % 3).collect();
         let x = Matrix::from_rows(4, (0..60).map(row));
-        let tree = TreeFile::from(Tree::grow(&x, &labels, 3, 0));
+        let tree = TreeFile::from(grow(&x, &labels, 3, 0));
         // From DecisionTreeClassifier(max_depth=5, min_samples_leaf=3, random_state=0).
         assert_eq!(
             tree.feature,
@@ -421,8 +424,7 @@ mod tests {
     fn the_seed_decides_between_equally_good_splits() {
         let x = Matrix::from_rows(2, (0..8).map(|row| [f64::from(row); 2]));
         let labels = [0, 0, 0, 0, 1, 1, 1, 1];
-        let go_on = AtomicBool::new(false);
-        let first = |seed| TreeFile::from(Tree::grow(&x, &labels, 2, seed, &go_on)).feature[0];
+        let first = |seed| TreeFile::from(grow(&x, &labels, 2, seed)).feature[0];
         let mut found = (0..20).map(first).collect::<Vec<_>>();
         assert_eq!(found, (0..20).map(first).collect::<Vec<_>>());
         found.sort_unstable();
