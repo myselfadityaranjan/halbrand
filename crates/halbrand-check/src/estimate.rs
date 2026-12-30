@@ -4,7 +4,7 @@ use serde::Serialize;
 
 /// 95% intervals, for one number at a time.
 const Z: f64 = 1.959_963_984_540_054;
-/// The chance of calling something real when it is not, for all tests of a report together.
+/// The chance of calling something real when it is not, for all tests of one question together.
 const ALPHA: f64 = 0.025;
 
 /// A number, and how far it would typically move in a study of the same size with other tasks.
@@ -52,13 +52,9 @@ impl Estimate {
         0.5 * libm::erfc(self.value / self.error / std::f64::consts::SQRT_2)
     }
 
-    /// The chance of a value this far from zero, in its direction, if the truth were zero.
+    /// The chance of a value this far from zero, on either side, if the truth were zero.
     pub fn p_not_zero(&self) -> f64 {
-        Self {
-            value: self.value.abs(),
-            ..*self
-        }
-        .p_above_zero()
+        libm::erfc(self.value.abs() / self.error / std::f64::consts::SQRT_2)
     }
 }
 
@@ -122,6 +118,36 @@ mod tests {
         let e = Estimate::from_groups(&(1..=10).map(f64::from).collect::<Vec<_>>());
         assert!((e.value - 5.5).abs() < 1e-12);
         assert!((e.low - 3.334).abs() < 1e-3 && (e.high - 7.666).abs() < 1e-3);
+    }
+
+    #[test]
+    fn only_the_test_for_both_sides_counts_both() {
+        for sign in [1.0, -1.0] {
+            assert!((Estimate::new(sign * Z, 1.0).p_not_zero() - 0.05).abs() < 1e-9);
+        }
+        assert!((Estimate::new(Z, 1.0).p_above_zero() - 0.025).abs() < 1e-9);
+        assert!((Estimate::new(-Z, 1.0).p_above_zero() - 0.975).abs() < 1e-9);
+    }
+
+    #[test]
+    fn scores_that_do_not_change_rarely_look_as_if_they_did() {
+        // 40 tasks, and 4,000 studies in which each task moves the score by -1, 0 or 1 by chance.
+        let mut state = 7_u64;
+        let mut third = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            f64::from((state >> 33) as u32 % 3) - 1.0
+        };
+        let alarms = (0..4000).filter(|_| {
+            let change: Vec<f64> = (0..40).map(|_| third()).collect();
+            real(&[Estimate::from_groups(&change).p_not_zero()])[0]
+        });
+        let alarms = alarms.count();
+        assert!(
+            (60..=140).contains(&alarms),
+            "{alarms} of 4000 is not about 1 in 40"
+        );
     }
 
     #[test]
