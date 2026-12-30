@@ -3,7 +3,9 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use halbrand_traces::{parse_json, plan_study, read_folder, read_trace, shell_action, Layout};
+use halbrand_traces::{
+    plan_study, read_folder, read_traces, shell_action, Layout, ToolMap, UnknownTools,
+};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -13,6 +15,7 @@ pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(shell_action_py, m)?)?;
     m.add_function(wrap_pyfunction!(read_trace_json, m)?)?;
     m.add_function(wrap_pyfunction!(plan_import_json, m)?)?;
+    m.add_function(wrap_pyfunction!(list_tools, m)?)?;
     Ok(())
 }
 
@@ -22,17 +25,39 @@ fn shell_action_py(command: &str) -> &'static str {
     shell_action(command).as_str()
 }
 
-/// Reads one trace in any supported format. `None` means that it is something else.
+/// Reads a trace of one run in any supported format. `None` means that it is something else.
+/// `tools` is the text of a tool map.
 #[pyfunction]
-fn read_trace_json(py: Python<'_>, trace_json: &str) -> PyResult<Option<String>> {
+#[pyo3(signature = (trace, tools=None))]
+fn read_trace_json(py: Python<'_>, trace: &str, tools: Option<&str>) -> PyResult<Option<String>> {
     let actions = py.detach(|| {
-        let data = parse_json(trace_json).ok_or("not valid JSON")?;
-        read_trace(&data).map_err(|e| e.to_string())
+        let tools = tool_map(tools)?;
+        let mut traces = read_traces(trace, &tools, None).map_err(|e| e.to_string())?;
+        let count = traces.len();
+        if count > 1 {
+            return Err(format!(
+                "it holds {count} runs. Import the file to read all of them"
+            ));
+        }
+        let Some(trace) = traces.pop() else {
+            return Ok(None);
+        };
+        let actions = trace.actions.map_err(|e| e.to_string())?;
+        match UnknownTools::in_trace(&trace.origin, &actions) {
+            Some(unknown) => Err(unknown.to_string()),
+            None => Ok(Some(actions)),
+        }
     });
     let Some(actions) = actions.map_err(PyValueError::new_err)? else {
         return Ok(None);
     };
     serde_json::to_string(&actions).map(Some).map_err(to_py_err)
+}
+
+fn tool_map(text: Option<&str>) -> Result<ToolMap, String> {
+    let map = text.map(str::parse).transpose();
+    map.map(Option::unwrap_or_default)
+        .map_err(|problem: halbrand_traces::ToolMapError| problem.to_string())
 }
 
 /// Reads a folder of traces and plans a study of them. Nothing is written.
@@ -43,12 +68,15 @@ fn plan_import_json(
     layout: &str,
     outsiders: BTreeSet<String>,
     cutoffs: Vec<i64>,
+    tools: Option<&str>,
 ) -> PyResult<String> {
     let planned = py.detach(|| {
-        let layout: Layout = layout.parse()?;
-        plan_study(&read_folder(&folder, &layout)?, &outsiders, &cutoffs)
+        let layout: Layout = layout.parse().map_err(|e| format!("{e}"))?;
+        let found = read_folder(&folder, &layout, &tool_map(tools)?);
+        let planned = found.and_then(|found| plan_study(&found, &outsiders, &cutoffs));
+        planned.map_err(|e| e.to_string())
     });
-    let planned = planned.map_err(to_py_err)?;
+    let planned = planned.map_err(PyValueError::new_err)?;
     let text = planned.report.to_string();
     let out = serde_json::json!({
         "study_toml": planned.study_toml,
@@ -57,4 +85,20 @@ fn plan_import_json(
         "text": text,
     });
     Ok(out.to_string())
+}
+
+/// The tools that the traces in a folder use, as the text of a tool map.
+#[pyfunction]
+fn list_tools(
+    py: Python<'_>,
+    folder: PathBuf,
+    layout: &str,
+    tools: Option<&str>,
+) -> PyResult<String> {
+    let listed = py.detach(|| {
+        let layout: Layout = layout.parse().map_err(|e| format!("{e}"))?;
+        let found = read_folder(&folder, &layout, &tool_map(tools)?).map_err(|e| e.to_string())?;
+        Ok(found.tools().to_string())
+    });
+    listed.map_err(PyValueError::new_err::<String>)
 }

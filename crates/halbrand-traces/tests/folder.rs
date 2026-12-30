@@ -6,7 +6,7 @@ use std::path::Path;
 
 use halbrand_anor::parse_study_toml;
 use halbrand_traces::{
-    plan_study, read_folder, Failure, Found, Import, ImportError, Layout, CUTOFFS,
+    plan_study, read_folder, Failure, Found, Import, ImportError, Known, Layout, ToolMap, CUTOFFS,
 };
 use proptest::prelude::*;
 use serde_json::json;
@@ -41,11 +41,11 @@ fn folder() -> TempDir {
 }
 
 fn read(root: &TempDir) -> Result<Found, ImportError> {
-    read_folder(root.path(), &Layout::default())
+    read_folder(root.path(), &Layout::default(), &ToolMap::default())
 }
 
 fn plan(root: &TempDir, layout: &str) -> Result<Import, ImportError> {
-    let found = read_folder(root.path(), &layout.parse()?)?;
+    let found = read_folder(root.path(), &layout.parse()?, &ToolMap::default())?;
     plan_study(&found, &BTreeSet::new(), &CUTOFFS)
 }
 
@@ -209,7 +209,8 @@ fn a_layout_without_repeats_refuses_a_second_run() {
 #[test]
 fn nothing_usable_says_what_was_found_instead() {
     let root = TempDir::new().unwrap();
-    let nowhere = read_folder(&root.path().join("nowhere"), &Layout::default());
+    let nowhere = root.path().join("nowhere");
+    let nowhere = read_folder(&nowhere, &Layout::default(), &ToolMap::default());
     assert!(matches!(nowhere, Err(ImportError::NoFolder { .. })));
     assert!(matches!(read(&root), Err(ImportError::NoFiles { .. })));
     write(root.path(), "deep/er/h1/a/t1.json", trace());
@@ -303,6 +304,365 @@ fn names_cannot_change_what_the_terminal_shows() {
     );
 }
 
+fn chat(tool: &str, arguments: &serde_json::Value) -> String {
+    let call = json!({"function": {"name": tool, "arguments": arguments.to_string()}});
+    json!([{"role": "assistant", "tool_calls": [call]}]).to_string()
+}
+
+#[test]
+fn an_unknown_tool_stops_the_import_and_is_asked_for() {
+    let root = folder();
+    for agent in ["a", "b"] {
+        let text = chat("look_at", &json!({"where": "/secret"}));
+        write(root.path(), &format!("mine/{agent}/t1.json"), text);
+    }
+    let asked = problem(plan(&root, "{harness}/{agent}/{task}.json"));
+    let lines = "[mine]\nlook_at = \"?\"  # 2 calls in 2 runs, with where\n";
+    assert!(asked.contains(lines), "{asked}");
+    // The list has the known tools too.
+    let list = read(&root).unwrap().tools().to_string();
+    let known = "[h1]\nbash = { shell = \"command\" }  # 4 calls in 4 runs\n\n[h2]\n";
+    assert!(list.starts_with(known), "{list}");
+    assert!(list.ends_with(lines.trim_end()), "{list}");
+
+    let tools: ToolMap = list.replace("\"?\"", "\"read\"").parse().unwrap();
+    let found = read_folder(root.path(), &Layout::default(), &tools).unwrap();
+    let import = plan_study(&found, &BTreeSet::new(), &CUTOFFS).unwrap();
+    let text = import.report.to_string();
+    assert!(
+        text.contains("Your own rules say what these tools do"),
+        "{text}"
+    );
+    assert!(text.contains("mine: look_at = \"read\""), "{text}");
+    let tool = import.report.tools.iter().find(|t| t.tool == "look_at");
+    let tool = tool.unwrap();
+    assert_eq!((tool.calls, tool.runs), (2, 2));
+    assert_eq!(tool.known, Known::FromUser("\"read\"".into()));
+}
+
+#[test]
+fn the_report_says_how_much_could_not_be_told() {
+    let root = folder();
+    let command = |text: &str| format!("```bash\\n{text}\\n```");
+    let messages = |texts: &[&str]| {
+        let messages = texts.iter().map(|text| {
+            let content = command(text);
+            format!("{{\"role\": \"assistant\", \"content\": \"{content}\"}}")
+        });
+        let messages: Vec<String> = messages.collect();
+        format!("{{\"messages\": [{}]}}", messages.join(", "))
+    };
+    write(
+        root.path(),
+        "h1/a/t1.json",
+        messages(&["frob x", "ls", "ls", "ls"]),
+    );
+    let report = plan_default(&root).report;
+    let [first, ..] = &report.runs[..] else {
+        panic!("no runs")
+    };
+    assert_eq!((first.steps, first.other_steps), (5, 1));
+    assert_eq!((first.commands, first.unclear_commands), (5, 1));
+    assert_eq!(first.unknown_programs, [("frob".to_owned(), 1)].into());
+    let text = report.to_string();
+    for expected in [
+        "\n\n1 of 11 shell commands (9.1%) start a program that Halbrand does not know, such as \
+         frob. That program does not count.",
+        "\n\nWarning: 20.0% of the steps of a in h1 count as 'other'",
+        "\n\nWarning: 20.0% of the shell commands of a in h1 start a program that Halbrand does \
+         not know, such as frob.",
+    ] {
+        assert!(text.contains(expected), "{text}");
+    }
+    let nine: Vec<&str> = std::iter::repeat_n("ls", 8).chain(["frob x"]).collect();
+    write(root.path(), "h1/a/t1.json", messages(&nine));
+    assert_eq!(plan_default(&root).report.warnings, [""; 0]);
+}
+
+#[test]
+fn the_first_runs_of_a_task_form_one_block_and_the_second_ones_another() {
+    let root = TempDir::new().unwrap();
+    for (agent, repeats) in [
+        ("a", &["r1", "r2", "r3"][..]),
+        ("b", &["r2"]),
+        ("c", &["r1", "r2"]),
+    ] {
+        for repeat in repeats {
+            write(root.path(), &format!("h/{agent}/{repeat}/t1.json"), trace());
+        }
+    }
+    write(root.path(), "h/a/r1/t2.json", trace());
+    let import = plan(&root, "{harness}/{agent}/{run}/{task}.json").unwrap();
+    let blocks: Vec<_> = import
+        .trials
+        .iter()
+        .map(|t| (&*t.trial_id, &*t.block_id, &*t.task, t.failed))
+        .collect();
+    let missing = Some(Failure::NoTrace);
+    assert_eq!(
+        blocks,
+        [
+            ("t1/h/a/r1", "t1", "t1", None),
+            ("t1/h/a/r2", "t1/2", "t1", None),
+            ("t1/h/a/r3", "t1/3", "t1", None),
+            ("t1/h/b/r2", "t1", "t1", None),
+            ("t1/h/c/r1", "t1", "t1", None),
+            ("t1/h/c/r2", "t1/2", "t1", None),
+            ("t2/h/a/r1", "t2", "t2", None),
+            ("t2/h/b", "t2", "t2", missing),
+            ("t2/h/c", "t2", "t2", missing),
+        ]
+    );
+}
+
+/// A newer mini-swe-agent trace, which names its task and its model.
+fn named(task: &str, model: &str) -> String {
+    json!({
+        "trajectory_format": "mini-swe-agent-1.1",
+        "instance_id": task,
+        "info": {
+            "config": {"model": {"model_name": model}},
+            "model_stats": {"instance_cost": 0.5},
+        },
+        "messages": [{"role": "assistant", "extra": {"actions": [{"command": "ls"}]}}],
+    })
+    .to_string()
+}
+
+#[test]
+fn what_the_path_does_not_say_comes_from_the_file() {
+    let root = TempDir::new().unwrap();
+    for (n, model) in ["x/one", "x/two"].iter().enumerate() {
+        write(root.path(), &format!("{n}.json"), named("t1", model));
+    }
+    let import = plan(&root, "*.json").unwrap();
+    let ids: Vec<_> = import.trials.iter().map(|t| &*t.trial_id).collect();
+    assert_eq!(ids, ["t1/mini-swe-agent/x/one", "t1/mini-swe-agent/x/two"]);
+    assert_eq!(import.trials[0].outcome.unwrap().cost_usd, Some(0.5));
+    let text = import.report.to_string();
+    assert!(
+        text.contains("named after the models in the files"),
+        "{text}"
+    );
+    // The path is what a person wrote, so it counts first.
+    let import = plan(&root, "{agent}.json").unwrap();
+    assert_eq!(import.trials[0].agent, "0");
+    assert!(import.report.notes.is_empty());
+}
+
+#[test]
+fn what_neither_the_path_nor_the_file_says_stops_the_import() {
+    let root = folder();
+    assert_eq!(
+        problem(plan(&root, "{harness}/*/{task}.json")),
+        "the layout must say where {agent} is in the path, because h1/a/t1.json does not say it"
+    );
+    let text = include_str!("fixtures/swe_agent.traj");
+    write(root.path(), "s/x/t1.traj", text);
+    let refused = problem(plan(&root, "{harness}/*/*.traj"));
+    assert!(refused.contains("where {agent} and {task} is"), "{refused}");
+    assert!(
+        refused.contains("the model example/model-a, which is known to be wrong"),
+        "{refused}"
+    );
+    write(root.path(), "one.json", "[");
+    assert_eq!(
+        problem(plan(&root, "*.json")),
+        "one.json cannot be read, and nothing else says which runs it holds: not valid JSON"
+    );
+}
+
+#[test]
+fn a_path_and_a_file_that_name_different_tasks_stop_the_import() {
+    let root = TempDir::new().unwrap();
+    for agent in ["one", "two"] {
+        write(
+            root.path(),
+            &format!("h/{agent}/t1.json"),
+            named("t1", agent),
+        );
+    }
+    assert_eq!(plan_default(&root).report.warnings, [""; 0]);
+    write(root.path(), "h/two/t1.json", named("t2", "two"));
+    assert_eq!(
+        problem(plan(&root, "{harness}/{agent}/{task}.json")),
+        "the path of h/two/t1.json names the task t1, but the file says that it is t2. Correct the \
+         name, or write * instead of {task} in the layout to use what the files say"
+    );
+    let import = plan(&root, "{harness}/{agent}/*.json").unwrap();
+    assert_eq!(import.report.tasks, 2);
+}
+
+#[test]
+fn a_model_that_does_not_fit_the_name_of_the_agent_is_pointed_out() {
+    let root = TempDir::new().unwrap();
+    for (agent, model) in [("opus-4.5", "x/Opus-4-5-2026"), ("mine", "x/gpt")] {
+        write(
+            root.path(),
+            &format!("h/{agent}/t1.json"),
+            named("t1", model),
+        );
+    }
+    assert_eq!(
+        plan_default(&root).report.warnings,
+        ["The traces of mine in h name the model x/gpt. Make sure that they belong to this agent."]
+    );
+}
+
+/// Two runs in the format of Halbrand.
+fn own() -> String {
+    let line =
+        |agent: &str| json!({"harness": "o", "agent": agent, "task": "t1", "action": "read"});
+    format!("{}\n{}\n", line("a"), line("b"))
+}
+
+#[test]
+fn files_in_the_format_of_halbrand_name_their_runs_themselves() {
+    let root = folder();
+    write(root.path(), "anywhere/else.jsonl", own());
+    write(root.path(), "notes.jsonl", "{\"harness\": 1}\n");
+    let found = read(&root).unwrap();
+    assert_eq!(found.ignored, ["notes.jsonl"]);
+    assert_eq!(found.runs.len(), 10);
+    let import = plan_default(&root);
+    assert!(import.trials.iter().any(|t| t.trial_id == "t1/o/a"));
+    // One file can be a whole study.
+    let file = root.path().join("anywhere/else.jsonl");
+    let found = read_folder(&file, &Layout::default(), &ToolMap::default()).unwrap();
+    assert_eq!(found.runs.len(), 2);
+    assert_eq!(found.runs[0].file, "else.jsonl");
+    // A mistake in it cannot be one failed run, because nothing says which one.
+    write(root.path(), "anywhere/else.jsonl", own() + "{");
+    let refused = problem(plan(&root, "{harness}/{agent}/{task}.json"));
+    assert!(refused.ends_with("line 3 is not valid JSON"), "{refused}");
+}
+
+#[test]
+fn a_folder_of_openhands_events_is_one_trace() {
+    let root = TempDir::new().unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openhands_events");
+    for agent in ["a", "b"] {
+        for file in fs::read_dir(&fixtures).unwrap() {
+            let file = file.unwrap();
+            let name = file.file_name().into_string().unwrap();
+            let content = fs::read(file.path()).unwrap();
+            write(
+                root.path(),
+                &format!("oh/{agent}/t1/events/{name}"),
+                content,
+            );
+        }
+        write(root.path(), &format!("oh/{agent}/t1/base_state.json"), "{}");
+    }
+    let import = plan(&root, "{harness}/{agent}/{task}/events").unwrap();
+    let actions: Vec<_> = import.trials[0]
+        .actions
+        .iter()
+        .map(|(_, a)| a.as_str())
+        .collect();
+    assert_eq!(actions, ["read", "edit", "test"]);
+    assert_eq!((import.trials.len(), import.report.ignored_files), (2, 2));
+    // The numbers in the names say the order, also when there are more digits.
+    let later = json!({
+        "kind": "ActionEvent", "tool_name": "terminal", "action": {"kind": "x"},
+        "tool_call": {"arguments": "{\"command\": \"rg x\"}"},
+    });
+    write(
+        root.path(),
+        "oh/a/t1/events/event-100000-aaaaaaaa.json",
+        later.to_string(),
+    );
+    let import = plan(&root, "{harness}/{agent}/{task}/events").unwrap();
+    assert_eq!(
+        import.trials[0].actions.last().unwrap().1.as_str(),
+        "search"
+    );
+    write(
+        root.path(),
+        "oh/a/t1/events/event-100001-aaaaaaaa.json",
+        "{",
+    );
+    let import = plan(&root, "{harness}/{agent}/{task}/events").unwrap();
+    assert_eq!(
+        import.report.unreadable[0].reason,
+        "one of its events is not valid JSON"
+    );
+}
+
+#[test]
+fn compressed_logs_say_how_to_turn_them_into_text() {
+    let root = folder();
+    write(root.path(), "h1/a/t1.json", b"PK\x03\x04\x14\x00");
+    let reason = &plan_default(&root).report.unreadable[0].reason;
+    assert!(reason.contains("inspect log convert --to json"), "{reason}");
+}
+
+fn harbor_trial(root: &Path, name: &str, model: &str, more: serde_json::Value) {
+    let info = json!({"name": "claude-code", "version": "2.1.0", "model_info": {"name": model}});
+    let mut result = json!({"trial_name": name, "task_name": "t1", "agent_info": info});
+    let fields = result.as_object_mut().unwrap();
+    fields.extend(more.as_object().unwrap().clone());
+    write(root, &format!("job/{name}/result.json"), result.to_string());
+}
+
+#[test]
+fn harbor_trials_keep_their_reward_and_cost_and_can_have_the_newer_log() {
+    let root = TempDir::new().unwrap();
+    let ended = json!({
+        "verifier_result": {"rewards": {"reward": 1.0}},
+        "agent_result": {"cost_usd": 0.7},
+    });
+    harbor_trial(root.path(), "1", "a", ended);
+    harbor_trial(root.path(), "2", "b", json!({"verifier_result": null}));
+    harbor_trial(root.path(), "3", "b", json!({}));
+    let old = include_str!("fixtures/atif_v1.json");
+    let new = include_str!("fixtures/atif_v2.atif.jsonl");
+    write(root.path(), "job/1/agent/trajectory.json", old);
+    write(root.path(), "job/2/agent/trajectory.atif.jsonl", new);
+    // If both are there, the older one counts.
+    write(root.path(), "job/3/agent/trajectory.json", old);
+    write(root.path(), "job/3/agent/trajectory.atif.jsonl", "broken");
+    let import = plan(&root, "harbor").unwrap();
+    let [first, second, third] = &import.trials[..] else {
+        panic!("three trials")
+    };
+    assert_eq!(first.actions, second.actions);
+    assert_eq!(first.actions, third.actions);
+    assert_eq!(
+        (&*third.trial_id, &*third.block_id),
+        ("t1/claude-code/b/2", "t1/2")
+    );
+    let outcome = first.outcome.unwrap();
+    assert_eq!((outcome.score, outcome.cost_usd), (Some(1.0), Some(0.7)));
+    // The log knows the cost too.
+    let outcome = second.outcome.unwrap();
+    assert_eq!((outcome.score, outcome.cost_usd), (None, Some(0.6)));
+}
+
+#[test]
+fn harbor_logs_of_a_harness_without_rules_ask_for_them() {
+    let root = TempDir::new().unwrap();
+    for (n, model) in ["a", "b"].iter().enumerate() {
+        harbor_trial(root.path(), &n.to_string(), model, json!({}));
+        let log = include_str!("fixtures/atif_v1.json").replace("claude-code", "goose");
+        write(root.path(), &format!("job/{n}/agent/trajectory.json"), log);
+    }
+    // The name in the result comes first, and Halbrand knows its tools.
+    assert!(plan(&root, "harbor").is_ok());
+    for n in ["0", "1"] {
+        let path = root.path().join(format!("job/{n}/result.json"));
+        let result = fs::read_to_string(&path)
+            .unwrap()
+            .replace("claude-code", "goose");
+        fs::write(path, result).unwrap();
+    }
+    let asked = problem(plan(&root, "harbor"));
+    assert!(
+        asked.contains("[goose]\nBash = \"?\"  # 2 calls in 2 runs, with command\n"),
+        "{asked}"
+    );
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
@@ -329,7 +689,7 @@ proptest! {
             "schema_version": "ATIF-v1", "agent": {"name": "opencode"},
             "steps": [{"source": "agent"}],
         }).to_string());
-        let found = read_folder(root.path(), &Layout::Harbor).unwrap();
+        let found = read_folder(root.path(), &Layout::Harbor, &ToolMap::default()).unwrap();
         prop_assert_eq!(found.runs.len() + found.nameless.len(), 2);
     }
 }

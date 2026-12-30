@@ -113,12 +113,14 @@ def test_steps_repeated_from_an_earlier_log_are_not_counted_twice() -> None:
 def test_an_agent_that_only_talked_was_idle_but_one_that_never_replied_is_not_a_run() -> None:
     talked = {"step_id": 2, "source": "agent", "message": "I cannot do this."}
     assert read(log("opencode-v2", talked)).tools == []
-    with pytest.raises(ValueError, match="no action"):
+    with pytest.raises(ValueError, match="ended before the agent did anything"):
         read(log("opencode-v2"))
 
 
-def test_other_harnesses_are_refused_by_name() -> None:
-    with pytest.raises(ValueError, match="goose is not supported.*opencode"):
+def test_the_tools_of_other_harnesses_are_asked_for() -> None:
+    with pytest.raises(
+        ValueError, match=r'\[goose\]\nshell = "\?"  # 1 call in 1 run, with command'
+    ):
         read(log("goose", *shell("shell", "ls")))
 
 
@@ -155,12 +157,25 @@ def test_only_runs_that_harbor_or_the_api_broke_count_as_failed(jobs: Path, tmp_
     assert "no agent/trajectory.json" in reasons
 
 
-def test_a_newer_log_format_says_what_to_do(jobs: Path, tmp_path: Path) -> None:
+def test_the_newer_log_format_is_read_too(jobs: Path, tmp_path: Path) -> None:
     folder = trial(jobs, "opencode-v2", "alpha", "t3", None)
     (folder / "agent").mkdir()
-    (folder / "agent" / "trajectory.atif.jsonl").write_text("{}\n")
-    report = import_traces(jobs, tmp_path / "s.hb", layout="harbor")
-    assert "--atif-version 1" in report["unreadable"][0]["reason"]
+    agent = {"name": "opencode-v2"}
+    call = {"name": "shell", "arguments": {"command": "pytest"}}
+    rows = (
+        {"type": "meta", "meta": {"schema_version": "ATIF-v2.0"}},
+        {"type": "trajectory", "trajectory_id": "m", "trajectory": {"agent": agent}},
+        {"type": "step", "trajectory_id": "m", "step": {"source": "agent", "actions": [call]}},
+    )
+    newer = folder / "agent" / "trajectory.atif.jsonl"
+    newer.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    assert import_traces(jobs, tmp_path / "s.hb", layout="harbor")["unreadable"] == []
+    events = hb.Study(tmp_path / "s.hb").bundle.read_observations()
+    [kind] = [e["event_kind"] for e in events if e["trial_id"].startswith("t3/")]
+    assert kind == "test"
+    newer.write_text("{}\n")
+    report = import_traces(jobs, tmp_path / "again.hb", layout="harbor")
+    assert "trajectory.atif.jsonl is not a log of Harbor" in report["unreadable"][0]["reason"]
 
 
 def test_a_damaged_result_file_leaves_its_run_missing(jobs: Path, tmp_path: Path) -> None:

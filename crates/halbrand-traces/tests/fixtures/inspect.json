@@ -1,0 +1,219 @@
+{
+ "version": 2,
+ "status": "success",
+ "eval": {
+  "task": "shop",
+  "task_version": 0,
+  "model": "example/model-a",
+  "solver": "react",
+  "packages": {
+   "inspect_ai": "0.3.160"
+  },
+  "config": {
+   "epochs": 2
+  }
+ },
+ "plan": {
+  "name": "plan",
+  "steps": []
+ },
+ "samples": [
+  {
+   "id": "shop-7",
+   "epoch": 1,
+   "input": "Fix the basket.",
+   "target": "x",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Fix the basket."
+    },
+    {
+     "role": "assistant",
+     "source": "generate",
+     "content": "I look first.",
+     "tool_calls": [
+      {
+       "id": "t0",
+       "type": "function",
+       "function": "bash",
+       "arguments": {
+        "command": "ls -la"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": "ok",
+     "function": "bash",
+     "tool_call_id": "t0"
+    },
+    {
+     "role": "assistant",
+     "source": "generate",
+     "content": "I look first.",
+     "tool_calls": [
+      {
+       "id": "t0",
+       "type": "function",
+       "function": "text_editor",
+       "arguments": {
+        "command": "str_replace",
+        "path": "/shop/basket.py"
+       }
+      },
+      {
+       "id": "t1",
+       "type": "function",
+       "function": "bash",
+       "arguments": {},
+       "parse_error": "not valid JSON"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "source": "generate",
+     "content": "I look first.",
+     "tool_calls": [
+      {
+       "id": "t0",
+       "type": "function",
+       "function": "python",
+       "arguments": {
+        "code": "attachment://0123"
+       }
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "source": "generate",
+     "content": "I look first.",
+     "tool_calls": null
+    },
+    {
+     "role": "assistant",
+     "source": "generate",
+     "content": "I look first.",
+     "tool_calls": [
+      {
+       "id": "t0",
+       "type": "function",
+       "function": "submit",
+       "arguments": {
+        "answer": "done"
+       }
+      }
+     ]
+    }
+   ],
+   "scores": {
+    "tests": {
+     "value": "C",
+     "answer": "done"
+    }
+   },
+   "model_usage": {},
+   "attachments": {
+    "0123": "import pytest\npytest.main(['-q'])"
+   }
+  },
+  {
+   "id": "shop-7",
+   "epoch": 2,
+   "input": "Fix the basket.",
+   "target": "x",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Fix the basket."
+    },
+    {
+     "role": "assistant",
+     "source": "generate",
+     "content": "I look first.",
+     "tool_calls": [
+      {
+       "id": "t0",
+       "type": "function",
+       "function": "bash",
+       "arguments": {
+        "command": "cat basket.py"
+       }
+      }
+     ]
+    }
+   ],
+   "scores": {
+    "tests": {
+     "value": "I"
+    }
+   },
+   "model_usage": {},
+   "attachments": {},
+   "limit": {
+    "type": "token",
+    "limit": 1000
+   }
+  },
+  {
+   "id": 8,
+   "epoch": 1,
+   "input": "Fix the basket.",
+   "target": "x",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Fix the basket."
+    },
+    {
+     "role": "assistant",
+     "source": "generate",
+     "content": "I look first.",
+     "tool_calls": [
+      {
+       "id": "t0",
+       "type": "function",
+       "function": "bash",
+       "arguments": {
+        "cmd": "ls"
+       }
+      }
+     ]
+    }
+   ],
+   "scores": {
+    "tests": {
+     "value": 0.25
+    }
+   },
+   "model_usage": {},
+   "attachments": {}
+  },
+  {
+   "id": 9,
+   "epoch": 1,
+   "input": "Fix the basket.",
+   "target": "x",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Fix the basket."
+    }
+   ],
+   "scores": null,
+   "model_usage": {},
+   "attachments": {},
+   "error": {
+    "message": "RuntimeError('the sandbox stopped')",
+    "traceback": "",
+    "traceback_ansi": ""
+   }
+  }
+ ],
+ "stats": {
+  "started_at": "2026-01-01T00:00:00+00:00"
+ }
+}

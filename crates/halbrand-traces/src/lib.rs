@@ -5,20 +5,24 @@
 //! command is kept.
 
 mod action;
+mod fields;
 mod folder;
+mod formats;
 mod jobs;
 mod json;
 mod layout;
+mod recorder;
 mod shell;
 mod study;
+mod time;
+mod tools;
 mod trace;
 
-pub use action::{Action, Actions};
+pub use action::{Action, Actions, Calls, Known, ShellUse};
 pub use folder::{read_folder, Found, ImportError, Run};
 pub use json::parse_json;
 pub use layout::{Layout, Pattern};
 pub use shell::{read_script, shell_action, Script};
 pub use study::{plan_study, Cell, Failure, Import, Report, Trial, Unreadable, CUTOFFS};
-pub use trace::{
-    harbor, is_harbor_log, mini_swe_agent, openhands, read_trace, supported_in_harbor, TraceError,
-};
+pub use tools::{Rule, ToolList, ToolMap, ToolMapError, ToolUse, UnknownTools};
+pub use trace::{read_traces, Origin, Outcome, Trace, TraceError};

@@ -1,0 +1,64 @@
+//! The events of the `OpenHands` agent SDK, which is also the current engine of `OpenHands`.
+
+use serde_json::Value;
+
+use super::openhands;
+use crate::action::Actions;
+use crate::fields::{optional, text, text_at};
+use crate::recorder::Recorder;
+use crate::time::millis;
+use crate::trace::{status_name, Context, Origin, Outcome, Trace, TraceError};
+
+pub(super) fn is_log(entries: &[Value]) -> bool {
+    let is_event = |e: &Value| kind(e).is_some_and(|kind| kind.ends_with("Event"));
+    entries.iter().any(is_event)
+}
+
+fn kind(event: &Value) -> Option<&str> {
+    event.get("kind")?.as_str()
+}
+
+pub(super) fn read(events: &[Value], context: Context) -> Trace {
+    Trace {
+        origin: Origin {
+            harness: Some(openhands::HARNESS.to_owned()),
+            ..Origin::default()
+        },
+        actions: read_actions(events, context.recorder(openhands::HARNESS)),
+        outcome: Outcome::default(),
+    }
+}
+
+fn read_actions(events: &[Value], mut recorder: Recorder) -> Result<Actions, TraceError> {
+    let mut status = None;
+    for event in events {
+        let at = event.get("timestamp").and_then(millis);
+        match kind(event) {
+            // The SDK keeps a call that it could not understand, without its action.
+            Some("ActionEvent") if optional(event, "action").is_none() => recorder.request(),
+            Some("ActionEvent") => {
+                let arguments = event
+                    .pointer("/tool_call/arguments")
+                    .unwrap_or(&Value::Null);
+                recorder.call(text(event, "tool_name")?, arguments, at);
+            }
+            Some("MessageEvent") if event.get("source").is_some_and(|s| s == "agent") => {
+                recorder.request();
+            }
+            Some("ACPToolCallEvent") => {
+                return Err(TraceError::Unsupported {
+                    what: "the steps of another agent that OpenHands started over ACP",
+                    instead: "Import the logs of that agent instead",
+                })
+            }
+            Some("ConversationErrorEvent") => status = text_at(event, "/code"),
+            _ => {}
+        }
+    }
+    if recorder.is_empty() {
+        return Err(TraceError::NoReplies {
+            status: status.as_deref().and_then(status_name),
+        });
+    }
+    Ok(recorder.finish(None))
+}

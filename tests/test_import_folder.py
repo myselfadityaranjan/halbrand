@@ -6,12 +6,13 @@ import itertools
 import json
 import os
 from pathlib import Path
+from random import Random
 from typing import Any
 
 import pytest
 
 import halbrand as hb
-from halbrand.adapters import import_traces
+from halbrand.adapters import import_traces, list_tools, read_trace
 from halbrand.cli import main
 from halbrand.storage import RunBundle
 
@@ -183,6 +184,11 @@ def test_repeated_runs_and_versions_are_kept_apart(folder: Path, tmp_path: Path)
         "unreadable": 0,
         "missing": 0,
         "versions": {"1": 3, "2": 3},
+        "steps": 12,
+        "other_steps": 0,
+        "commands": 12,
+        "unclear_commands": 0,
+        "unknown_programs": {},
     }
     assert "mini did not run in the same version" in report["warnings"][0]
     context = {r["trial_id"]: r for r in hb.Study(tmp_path / "s.hb").bundle.read_context()}
@@ -199,7 +205,8 @@ def test_a_study_with_repeated_runs_can_be_planned_and_checked(tmp_path: Path) -
     import_traces(traces, tmp_path / "s.hb", layout="{harness}/{agent}/{run}/{task}.json")
     study = hb.Study(tmp_path / "s.hb")
     coverage = study.plan()["coverage"]
-    assert (coverage["complete_blocks"], coverage["missing_count"]) == (8, 0)
+    # Each of the 8 development tasks was run twice.
+    assert (coverage["complete_blocks"], coverage["missing_count"]) == (16, 0)
     assert study.check()["comparisons"][0]["agents"] == ["alpha", "beta"]
 
 
@@ -281,7 +288,7 @@ def test_layout_says_where_the_names_are(folder: Path, tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("options", "message"),
     [
-        ({"layout": "{agent}/{task}.json"}, "must say where {harness}"),
+        ({"layout": "*/{agent}/{task}.json"}, "must say where {harness}"),
         ({"layout": "{runner}/{agent}/{task}/{seed}.json"}, "uses {seed}"),
         ({"layout": "{runner}/{agent}/{task}.traj"}, "for example mini/alpha/t1.json"),
         ({"cutoffs": [5, 5]}, "different whole numbers"),
@@ -295,6 +302,90 @@ def test_unusable_requests_say_what_to_change(
     with pytest.raises(ValueError, match=message):
         import_traces(folder, tmp_path / "s.hb", **options)
     assert not (tmp_path / "s.hb").exists()
+
+
+TOOLS = """[openhands]
+read_mail = "read"
+send_mail = "other"
+"""
+
+
+def mail_trace(*tools: str) -> list[dict[str, Any]]:
+    calls = [{"function": {"name": tool, "arguments": '{"to": "private"}'}} for tool in tools]
+    return [{"role": "assistant", "tool_calls": calls}]
+
+
+def test_unknown_tools_stop_the_import_until_a_file_says_what_they_do(
+    folder: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(folder, "openhands/alpha/t1.json", mail_trace("read_mail", "send_mail", "send_mail"))
+    out = tmp_path / "s.hb"
+    assert main(["import", str(folder), "--out", str(out)]) == 2
+    asked = capsys.readouterr().err
+    assert '[openhands]\nread_mail = "?"  # 1 call in 1 run, with to\n' in asked
+    assert "--tools tools.toml" in asked and "private" not in asked
+    assert not out.exists()
+
+    assert main(["import", str(folder), "--list-tools"]) == 0
+    listed = capsys.readouterr().out
+    assert 'send_mail = "?"  # 2 calls in 1 run, with to' in listed
+    tools = tmp_path / "tools.toml"
+    tools.write_text(listed)
+    assert main(["import", str(folder), "--out", str(out), "--tools", str(tools)]) == 2
+    assert "Replace the question mark" in capsys.readouterr().err
+
+    tools.write_text(TOOLS)
+    assert main(["import", str(folder), "--out", str(out), "--tools", str(tools)]) == 0
+    assert 'openhands: read_mail = "read"' in capsys.readouterr().out
+    events = hb.Study(out).bundle.read_observations()
+    kinds = [e["event_kind"] for e in events if e["trial_id"] == "t1/openhands/alpha"]
+    assert kinds == ["read", "other", "other"]
+    trace = json.dumps(mail_trace("read_mail"))
+    with pytest.raises(ValueError, match="does not know what some tools"):
+        read_trace(trace)
+    actions = read_trace(trace, tools=tools)
+    assert actions is not None and actions.shared == [(1, "read")]
+
+
+def test_an_import_needs_a_place_or_only_lists_the_tools(
+    folder: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        main(["import", str(folder)])
+    assert "--out --list-tools" in capsys.readouterr().err
+    assert list_tools(folder).startswith("[mini]\nbash = ")
+
+
+def test_repeats_do_not_count_as_more_tasks(tmp_path: Path) -> None:
+    """Three copies of each run say no more than one, even if one agent has a fourth."""
+
+    def check(copies: dict[str, int]) -> dict[str, Any]:
+        random = Random(1)
+        name = f"copies{copies['alpha']}"
+        for task, harness in itertools.product(range(50), ("h1", "h2")):
+            for agent, share in (("alpha", 0.8), ("beta", 0.3)):
+                commands = ["cat a" if random.random() < share else "pytest" for _ in range(6)]
+                for run in range(copies[agent]):
+                    path = f"{name}/{harness}/{agent}/{run}/t{task}.json"
+                    write(tmp_path, path, mini_trace(*commands))
+        out = tmp_path / f"{name}.hb"
+        layout = "{harness}/{agent}/{run}/{task}.json"
+        import_traces(tmp_path / name, out, layout=layout, cutoffs=[3, 6])
+        rows = hb.Study(out).bundle.read_assignments()
+        assert len({row["block_id"] for row in rows}) == 50 * max(copies.values())
+        assert {row["terminal_status"] for row in rows} == {"completed"}
+        [comparison] = hb.Study(out).check()["comparisons"]
+        return dict(comparison)
+
+    once, often = check({"alpha": 1, "beta": 1}), check({"alpha": 4, "beta": 3})
+    assert once["verdict"] == often["verdict"] == "holds"
+    assert once["tasks"] == often["tasks"]
+
+    def width(comparison: dict[str, Any]) -> float:
+        rates = comparison["steps"][-1]["within"]
+        return float(sum(rate["high"] - rate["low"] for rate in rates))
+
+    assert width(often) > 0.9 * width(once)
 
 
 def test_outsiders_are_kept_apart(folder: Path, tmp_path: Path) -> None:

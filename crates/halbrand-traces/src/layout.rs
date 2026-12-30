@@ -56,9 +56,9 @@ impl Name {
         ("run", Self::Run),
         ("version", Self::Version),
     ];
-    const REQUIRED: [Self; 3] = [Self::Harness, Self::Agent, Self::Task];
+    pub(crate) const REQUIRED: [Self; 3] = [Self::Harness, Self::Agent, Self::Task];
 
-    fn text(self) -> &'static str {
+    pub(crate) fn text(self) -> &'static str {
         Self::ALL[self as usize].0
     }
 
@@ -114,16 +114,6 @@ impl FromStr for Layout {
         }
         if !rest.is_empty() {
             parts.push(Part::Text(rest.to_owned()));
-        }
-        let missing: Vec<String> = Name::REQUIRED
-            .iter()
-            .filter(|name| !parts.contains(&Part::Name(**name)))
-            .map(|name| format!("{{{}}}", name.text()))
-            .collect();
-        if !missing.is_empty() {
-            return Err(ImportError::MissingNames {
-                missing: missing.join(" and "),
-            });
         }
         Ok(Self::Paths(Pattern(parts)))
     }
@@ -234,8 +224,6 @@ mod tests {
     #[test]
     fn a_layout_that_cannot_work_says_why() {
         let problem = |layout: &str| layout.parse::<Layout>().unwrap_err().to_string();
-        assert!(problem("{agent}/{task}.json").contains("must say where {harness} is"));
-        assert!(problem("{task}.json").contains("{harness} and {agent}"));
         assert!(problem("{harness}/{agent}/{task}/{seed}.json").contains("uses {seed}"));
         assert!(problem("{harness}/{agent}/{task").contains("uses {task"));
     }

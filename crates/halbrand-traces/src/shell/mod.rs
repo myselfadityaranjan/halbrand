@@ -42,6 +42,20 @@ pub fn read_script(script: &str) -> Script {
     Script { action, unknown }
 }
 
+/// Reads one command whose words are already split, as in `["bash", "-lc", "ls"]`.
+#[must_use]
+pub fn read_words(words: &[String]) -> Script {
+    let mut reader = Reader::default();
+    let action = match reader.program(words, None, 0) {
+        Usual::Does(action) => action,
+        Usual::Nothing | Usual::Unknown => Action::Other,
+    };
+    Script {
+        action,
+        unknown: &reader.unknown - &reader.functions,
+    }
+}
+
 /// What a shell script does, judged by the strongest thing any of its commands does.
 #[must_use]
 pub fn shell_action(script: &str) -> Action {

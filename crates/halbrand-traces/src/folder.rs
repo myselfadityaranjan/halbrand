@@ -1,7 +1,7 @@
 //! Finds the runs in a folder of traces.
 
-use std::collections::{BTreeMap, HashMap};
-use std::io;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{self, BufRead as _};
 use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
@@ -10,18 +10,39 @@ use unicode_normalization::UnicodeNormalization;
 use walkdir::WalkDir;
 
 use crate::action::Actions;
+use crate::formats::is_own_line;
 use crate::jobs;
 use crate::json::{decode, parse_json};
-use crate::layout::{Layout, Name, Pattern};
-use crate::trace::read_trace;
+use crate::layout::{Layout, Name, Names, Pattern};
+use crate::tools::{tools_used, ToolList, ToolMap, UnknownTools};
+use crate::trace::{read_events, read_traces, Origin, Outcome, Trace};
 
 /// Why no study can be made from a folder.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ImportError {
     #[error("the layout uses {named}; it can use {{harness}}, {{agent}}, {{task}}, {{run}}, {{version}} and *")]
     UnknownName { named: String },
-    #[error("the layout must say where {missing} is in the path")]
-    MissingNames { missing: String },
+    #[error(
+        "the layout must say where {missing} is in the path, because {file} does not say it{hint}"
+    )]
+    MissingNames {
+        missing: String,
+        file: String,
+        hint: String,
+    },
+    #[error(
+        "the path of {file} names the task {in_path}, but the file says that it is {in_file}. \
+         Correct the name, or write * instead of {{task}} in the layout to use what the files say"
+    )]
+    OtherTask {
+        file: String,
+        in_path: String,
+        in_file: String,
+    },
+    #[error("{file} cannot be read, and nothing else says which runs it holds: {reason}")]
+    Broken { file: String, reason: String },
+    #[error("{0}")]
+    UnknownTools(UnknownTools),
     #[error("there is no folder {folder}")]
     NoFolder { folder: String },
     #[error(
@@ -41,9 +62,9 @@ pub enum ImportError {
         hint: &'static str,
     },
     #[error(
-        "{files} files in {folder} match the layout {layout}, but none of them is a trace that \
-         Halbrand can read, for example {example}. It reads the traces of OpenHands and \
-         mini-swe-agent v1, and the logs of Harbor{hint}"
+        "{files} files in {folder} match the layout {layout}, but none of them is in a format that \
+         Halbrand knows, for example {example}. The formats, and one that you can write yourself, \
+         are in docs/data-contract.md{hint}"
     )]
     NoTraces {
         folder: String,
@@ -94,12 +115,14 @@ pub enum ImportError {
 }
 
 /// One run of an agent on a task.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Run {
     pub harness: String,
     /// The version of the harness, if the path or the trace says so.
     pub harness_version: Option<String>,
     pub agent: String,
+    /// The model that the trace names, which should fit the name of the agent.
+    pub model: Option<String>,
     pub task: String,
     /// What tells repeated runs of the same task apart.
     pub repeat: Option<String>,
@@ -107,31 +130,47 @@ pub struct Run {
     pub file: String,
     /// What the agent did, or why its trace does not say so.
     pub trace: Result<Actions, String>,
+    pub outcome: Outcome,
 }
 
 /// Everything in a folder.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Found {
     pub runs: Vec<Run>,
     /// Files that are not traces.
     pub ignored: Vec<String>,
     /// Harbor trials without a usable `result.json`, so that nothing says which runs they were.
     pub nameless: Vec<String>,
+    /// Whether the agents are named after the models in the files, because no path names them.
+    pub agents_from_files: bool,
 }
 
-/// The files of a folder by their name in it, and why some of them cannot be opened.
-pub(crate) type Files = BTreeMap<String, Result<PathBuf, String>>;
+impl Found {
+    /// The tools that the agents used, by harness.
+    #[must_use]
+    pub fn tools(&self) -> ToolList {
+        let readable = self.runs.iter();
+        let readable = readable.filter_map(|run| Some((&*run.harness, run.trace.as_ref().ok()?)));
+        ToolList(tools_used(readable))
+    }
+}
 
-/// Reads every run in `folder`. Links are followed, and hidden files are skipped.
-pub fn read_folder(folder: &Path, layout: &Layout) -> Result<Found, ImportError> {
+/// A file, or why it cannot be opened.
+pub(crate) type File = Result<PathBuf, String>;
+/// The files of a folder by their name in it.
+pub(crate) type Files = BTreeMap<String, File>;
+
+/// Reads every run in `folder`, which can also be a single file. Links are followed, and hidden
+/// files are skipped.
+pub fn read_folder(folder: &Path, layout: &Layout, tools: &ToolMap) -> Result<Found, ImportError> {
     let files = list_files(folder)?;
     let shown = folder.display().to_string();
     if files.is_empty() {
         return Err(ImportError::NoFiles { folder: shown });
     }
     let mut found = match layout {
-        Layout::Paths(pattern) => read_paths(&shown, &files, pattern)?,
-        Layout::Harbor => jobs::read_jobs(&files),
+        Layout::Paths(pattern) => read_paths(&shown, files, pattern, tools)?,
+        Layout::Harbor => jobs::read_jobs(&files, tools),
     };
     if found.runs.is_empty() {
         return Err(ImportError::NoTrials { folder: shown });
@@ -149,6 +188,10 @@ pub fn read_folder(folder: &Path, layout: &Layout) -> Result<Found, ImportError>
 }
 
 fn list_files(folder: &Path) -> Result<Files, ImportError> {
+    if folder.is_file() {
+        let name = folder.file_name().unwrap_or_default().to_string_lossy();
+        return Ok(Files::from([(name.into_owned(), Ok(folder.to_owned()))]));
+    }
     if !folder.is_dir() {
         return Err(ImportError::NoFolder {
             folder: folder.display().to_string(),
@@ -207,75 +250,171 @@ fn said(problem: &io::Error) -> String {
 }
 
 /// The text of a file, or why there is none.
-pub(crate) fn text_of(file: &Result<PathBuf, String>) -> Result<String, String> {
+pub(crate) fn text_of(file: &File) -> Result<String, String> {
     let bytes = match file {
         Ok(path) => std::fs::read(path).map_err(|problem| said(&problem)),
         Err(reason) => Err(reason.clone()),
     };
     let bytes = bytes.map_err(|reason| format!("the file could not be opened ({reason})"))?;
+    if bytes.starts_with(b"PK\x03\x04") {
+        return Err(
+            "it is a ZIP file. If it is a log of Inspect, turn it into JSON with 'inspect log \
+             convert --to json'"
+                .to_owned(),
+        );
+    }
     decode(bytes).ok_or_else(|| "it is not text in UTF-8 or UTF-16".to_owned())
 }
 
-/// The actions in a trace, `None` if the file is something else, or why it cannot be read.
-pub(crate) fn actions_of(file: &Result<PathBuf, String>) -> Result<Option<Actions>, String> {
-    let data = parse_json(&text_of(file)?).ok_or_else(|| "not valid JSON".to_owned())?;
-    read_trace(&data).map_err(|problem| problem.to_string())
+/// The runs in a file. There are none if the file is something else.
+pub(crate) fn traces_in(
+    file: &File,
+    tools: &ToolMap,
+    harness: Option<&str>,
+) -> Result<Vec<Trace>, String> {
+    read_traces(&text_of(file)?, tools, harness).map_err(|problem| problem.to_string())
 }
 
-fn read_paths(folder: &str, files: &Files, pattern: &Pattern) -> Result<Found, ImportError> {
-    let named: Vec<_> = files
+/// One or more files that together hold one trace or several.
+enum Source {
+    File(File),
+    /// A folder of `OpenHands` with a file for each event, in their order.
+    Events(BTreeMap<u64, File>),
+}
+
+impl Source {
+    fn read(&self, tools: &ToolMap, harness: Option<&str>) -> Result<Vec<Trace>, String> {
+        match self {
+            Self::File(file) => traces_in(file, tools, harness),
+            Self::Events(files) => {
+                let events = files.values().map(|file| {
+                    let event = parse_json(&text_of(file)?);
+                    event.ok_or_else(|| "one of its events is not valid JSON".to_owned())
+                });
+                let events: Vec<_> = events.collect::<Result<_, _>>()?;
+                Ok(vec![read_events(&events, tools, harness)])
+            }
+        }
+    }
+
+    /// Whether the file was written for Halbrand, and so says everything about its runs.
+    fn is_own(&self) -> bool {
+        let Self::File(Ok(path)) = self else {
+            return false;
+        };
+        let is_lines = path.extension().is_some_and(|ending| ending == "jsonl");
+        is_lines && first_line(path).is_some_and(|line| is_own_line(&line))
+    }
+}
+
+fn first_line(path: &Path) -> Option<serde_json::Value> {
+    let mut file = io::BufReader::new(std::fs::File::open(path).ok()?);
+    let mut line = String::new();
+    while line.trim().is_empty() {
+        line.clear();
+        if file.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+    }
+    parse_json(line.trim_start_matches('\u{feff}'))
+}
+
+/// Puts the files that hold one event each together, under the name of their folder.
+fn sources(files: Files) -> BTreeMap<String, Source> {
+    let mut sources = BTreeMap::new();
+    let mut events: BTreeMap<String, BTreeMap<u64, File>> = BTreeMap::new();
+    for (name, file) in files {
+        match event_number(&name) {
+            Some((folder, number)) => {
+                let of_folder = events.entry(folder.to_owned()).or_default();
+                of_folder.insert(number, file);
+            }
+            None => _ = sources.insert(name, Source::File(file)),
+        }
+    }
+    let events = events.into_iter();
+    sources.extend(events.map(|(folder, files)| (folder, Source::Events(files))));
+    sources
+}
+
+/// The folder and the number in a path such as `run/events/event-00012-<id>.json`.
+fn event_number(path: &str) -> Option<(&str, u64)> {
+    let (folder, name) = path.rsplit_once('/')?;
+    if folder != "events" && !folder.ends_with("/events") {
+        return None;
+    }
+    let inside = name.strip_prefix("event-")?.strip_suffix(".json")?;
+    let (number, _) = inside.split_once('-')?;
+    Some((folder, number.parse().ok()?))
+}
+
+fn read_paths(
+    folder: &str,
+    files: Files,
+    pattern: &Pattern,
+    tools: &ToolMap,
+) -> Result<Found, ImportError> {
+    let has_results = files.keys().any(|name| name.ends_with("/result.json"));
+    let sources = sources(files);
+    let named: Vec<_> = sources
         .iter()
-        .map(|(name, file)| (name, file, pattern.names(name)))
+        .map(|(name, source)| (name, source, pattern.names(name)))
         .collect();
     let read: Vec<_> = named
         .into_par_iter()
-        .map(|(name, file, names)| {
-            let trace = names.and_then(|_| actions_of(file).transpose());
-            (name, names, trace)
+        .map(|(name, source, names)| {
+            let harness = names.as_ref().and_then(|names| names.get(Name::Harness));
+            let is_ours = names.is_some() || source.is_own();
+            let traces = is_ours.then(|| source.read(tools, harness));
+            (name, names, traces)
         })
         .collect();
 
     let mut found = Found::default();
     let mut matching = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for (name, names, trace) in read {
+    let mut seen = HashSet::new();
+    for (file, names, traces) in read {
         if names.is_some() {
-            matching.push(name);
+            matching.push(file);
         }
-        let (Some(names), Some(trace)) = (names, trace) else {
-            found.ignored.push(name.clone());
-            continue;
+        let names = names.unwrap_or_default();
+        let runs = match traces.unwrap_or_else(|| Ok(Vec::new())) {
+            Ok(traces) if traces.is_empty() => {
+                found.ignored.push(file.clone());
+                continue;
+            }
+            Ok(traces) => traces
+                .into_iter()
+                .map(|trace| {
+                    let is_named = trace.origin.complete || names.get(Name::Agent).is_some();
+                    found.agents_from_files |= !is_named;
+                    run(file, &names, trace)
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+            Err(reason) => vec![broken(file, &names, reason)?],
         };
-        let part = |name| names.get(name).map(str::to_owned);
-        let written = trace
-            .as_ref()
-            .ok()
-            .and_then(|actions| actions.harness_version.clone());
-        let run = Run {
-            harness: part(Name::Harness).unwrap_or_default(),
-            harness_version: part(Name::Version).or(written),
-            agent: part(Name::Agent).unwrap_or_default(),
-            task: part(Name::Task).unwrap_or_default(),
-            repeat: part(Name::Run),
-            file: name.clone(),
-            trace,
-        };
-        let key = [Name::Harness, Name::Agent, Name::Task, Name::Run].map(|n| names.get(n));
-        if !seen.insert(key) {
-            return Err(ImportError::TwoRuns {
-                harness: run.harness,
-                agent: run.agent,
-                task: run.task,
-                file: run.file,
-            });
+        for run in runs {
+            let key = (
+                run.harness.clone(),
+                run.agent.clone(),
+                run.task.clone(),
+                run.repeat.clone(),
+            );
+            if !seen.insert(key) {
+                return Err(ImportError::TwoRuns {
+                    harness: run.harness,
+                    agent: run.agent,
+                    task: run.task,
+                    file: run.file,
+                });
+            }
+            found.runs.push(run);
         }
-        found.runs.push(run);
     }
     if !found.runs.is_empty() {
         return Ok(found);
     }
-    let is_result = |name: &String| name.ends_with("/result.json");
-    let hint = if files.keys().any(is_result) {
+    let hint = if has_results {
         ". This looks like a jobs folder of Harbor, which needs --layout harbor"
     } else {
         ""
@@ -296,6 +435,90 @@ fn read_paths(folder: &str, files: &Files, pattern: &Pattern) -> Result<Found, I
             hint,
         },
     })
+}
+
+/// Names a run by its path, and by its file where the path says nothing.
+fn run(file: &str, names: &Names, trace: Trace) -> Result<Run, ImportError> {
+    let origin = trace.origin;
+    let empty = Names::default();
+    let names = if origin.complete { &empty } else { names };
+    let in_path = |name| names.get(name).map(str::to_owned);
+    if let (Some(in_path), Some(in_file)) = (in_path(Name::Task), &origin.task) {
+        if in_path != *in_file {
+            return Err(ImportError::OtherTask {
+                file: file.to_owned(),
+                in_path,
+                in_file: in_file.clone(),
+            });
+        }
+    }
+    let hint = match (&origin.agent, &origin.model) {
+        (None, Some(model)) => format!(
+            ". It records the model {model}, which is known to be wrong in some files of this \
+             format"
+        ),
+        _ => String::new(),
+    };
+    let Origin {
+        harness,
+        harness_version,
+        agent,
+        model,
+        task,
+        repeat,
+        ..
+    } = origin;
+    let required = [
+        (Name::Harness, in_path(Name::Harness).or(harness)),
+        (Name::Agent, in_path(Name::Agent).or(agent)),
+        (Name::Task, in_path(Name::Task).or(task)),
+    ];
+    let [Some(harness), Some(agent), Some(task)] = required.clone().map(|(_, value)| value) else {
+        let missing = required.iter().filter(|(_, value)| value.is_none());
+        return Err(ImportError::MissingNames {
+            missing: listed(missing.map(|(name, _)| *name)),
+            file: file.to_owned(),
+            hint,
+        });
+    };
+    Ok(Run {
+        harness,
+        harness_version: in_path(Name::Version).or(harness_version),
+        agent,
+        model,
+        task,
+        repeat: in_path(Name::Run).or(repeat),
+        file: file.to_owned(),
+        trace: trace.actions.map_err(|problem| problem.to_string()),
+        outcome: trace.outcome,
+    })
+}
+
+/// A file that cannot be read is one failed run, if its path says which one.
+fn broken(file: &str, names: &Names, reason: String) -> Result<Run, ImportError> {
+    let name = |name| names.get(name).map(str::to_owned);
+    let [Some(harness), Some(agent), Some(task)] = Name::REQUIRED.map(name) else {
+        return Err(ImportError::Broken {
+            file: file.to_owned(),
+            reason,
+        });
+    };
+    Ok(Run {
+        harness,
+        harness_version: name(Name::Version),
+        agent,
+        model: None,
+        task,
+        repeat: name(Name::Run),
+        file: file.to_owned(),
+        trace: Err(reason),
+        outcome: Outcome::default(),
+    })
+}
+
+fn listed(names: impl Iterator<Item = Name>) -> String {
+    let names: Vec<String> = names.map(|name| format!("{{{}}}", name.text())).collect();
+    names.join(" and ")
 }
 
 fn none_readable(folder: String, runs: &[Run]) -> ImportError {

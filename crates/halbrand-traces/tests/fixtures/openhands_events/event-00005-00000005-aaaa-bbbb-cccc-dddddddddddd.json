@@ -1,0 +1,21 @@
+{
+ "kind": "ActionEvent",
+ "id": "00000005-aaaa-bbbb-cccc-dddddddddddd",
+ "timestamp": "2026-01-01T00:00:05.500000",
+ "source": "agent",
+ "thought": [],
+ "tool_name": "file_editor",
+ "tool_call_id": "c5",
+ "tool_call": {
+  "id": "c5",
+  "name": "file_editor",
+  "arguments": "{\"command\": \"str_replace\", \"path\": \"/shop/basket.py\"}",
+  "origin": "completion"
+ },
+ "action": {
+  "kind": "SomeAction",
+  "command": "str_replace",
+  "path": "/shop/basket.py"
+ },
+ "llm_response_id": "r5"
+}

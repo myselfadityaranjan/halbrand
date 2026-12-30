@@ -398,6 +398,9 @@ pub fn is_shell(name: &str) -> bool {
 
 /// What a program does whatever its arguments are.
 pub fn usual(name: &str) -> Usual {
+    if is_key(name) {
+        return Usual::Nothing;
+    }
     if name.strip_prefix("pip").is_some_and(is_version) {
         return Usual::Does(Action::Run);
     }
@@ -461,4 +464,14 @@ pub fn usual(name: &str) -> Usual {
         }
         _ => Usual::Unknown,
     }
+}
+
+/// Whether this is a key that an agent pressed in a terminal, by the name that tmux gives it.
+fn is_key(name: &str) -> bool {
+    const KEYS: [&str; 13] = [
+        "BSpace", "BTab", "DC", "Down", "End", "Enter", "Escape", "Home", "Left", "Right", "Space",
+        "Tab", "Up",
+    ];
+    let combined = name.strip_prefix("C-").or_else(|| name.strip_prefix("M-"));
+    KEYS.contains(&name) || combined.is_some_and(|key| key.chars().count() == 1)
 }

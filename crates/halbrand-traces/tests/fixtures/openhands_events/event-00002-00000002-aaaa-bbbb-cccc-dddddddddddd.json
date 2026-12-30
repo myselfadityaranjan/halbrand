@@ -1,0 +1,21 @@
+{
+ "kind": "ActionEvent",
+ "id": "00000002-aaaa-bbbb-cccc-dddddddddddd",
+ "timestamp": "2026-01-01T00:00:02.500000",
+ "source": "agent",
+ "thought": [],
+ "tool_name": "terminal",
+ "tool_call_id": "c2",
+ "tool_call": {
+  "id": "c2",
+  "name": "terminal",
+  "arguments": "{\"command\": \"ls -la\", \"is_input\": false}",
+  "origin": "completion"
+ },
+ "action": {
+  "kind": "SomeAction",
+  "command": "ls -la",
+  "is_input": false
+ },
+ "llm_response_id": "r2"
+}

@@ -6,9 +6,13 @@ use rayon::prelude::*;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::action::Actions;
-use crate::folder::{actions_of, text_of, Files, Found, Run};
+use crate::folder::{text_of, traces_in, Files, Found, Run};
 use crate::json::parse_json;
+use crate::tools::ToolMap;
+use crate::trace::{Outcome, Trace};
+
+/// The logs of a trial in the order in which they are tried. Harbor can write both.
+const LOGS: [&str; 2] = ["agent/trajectory.json", "agent/trajectory.atif.jsonl"];
 
 /// Harbor's errors from grading, which starts after the agent has finished.
 const GRADING_ERRORS: [&str; 6] = [
@@ -27,6 +31,10 @@ struct Trial {
     agent_info: Agent,
     #[serde(default)]
     exception_info: Option<Exception>,
+    #[serde(default)]
+    verifier_result: Value,
+    #[serde(default)]
+    agent_result: Value,
 }
 
 #[derive(Deserialize)]
@@ -64,13 +72,13 @@ enum Entry {
     Job,
 }
 
-pub(crate) fn read_jobs(files: &Files) -> Found {
+pub(crate) fn read_jobs(files: &Files, tools: &ToolMap) -> Found {
     let read: Vec<(&String, Entry)> = files
         .par_iter()
         .filter_map(|(name, file)| {
             let folder = name.strip_suffix("result.json");
             if let Some(folder) = folder.filter(|f| f.is_empty() || f.ends_with('/')) {
-                return Some((name, read_trial(files, name, folder, &text_of(file))));
+                return Some((name, read_trial(files, name, folder, &text_of(file), tools)));
             }
             // A trial that was cut off has no result.
             let folder = name.strip_suffix("config.json")?;
@@ -102,7 +110,13 @@ fn is_trial(data: &Option<Value>) -> bool {
     data.as_ref().is_some_and(|d| d.get("trial_name").is_some())
 }
 
-fn read_trial(files: &Files, name: &str, folder: &str, text: &Result<String, String>) -> Entry {
+fn read_trial(
+    files: &Files,
+    name: &str,
+    folder: &str,
+    text: &Result<String, String>,
+    tools: &ToolMap,
+) -> Entry {
     let data = text.as_ref().ok().and_then(|text| parse_json(text));
     if data.is_some() && !is_trial(&data) {
         return Entry::Job;
@@ -110,35 +124,65 @@ fn read_trial(files: &Files, name: &str, folder: &str, text: &Result<String, Str
     let Some(Ok(trial)) = data.map(serde_json::from_value::<Trial>) else {
         return Entry::Nameless;
     };
-    let trace = read_log(files, folder, trial.exception_info.as_ref());
+    let harness = trial.agent_info.name;
+    let log = read_log(
+        files,
+        folder,
+        trial.exception_info.as_ref(),
+        tools,
+        &harness,
+    );
     let model = trial.agent_info.model_info.and_then(|model| model.name);
+    let cost = trial.agent_result.get("cost_usd").and_then(Value::as_f64);
+    let cost_of_log = log.as_ref().ok().and_then(|log| log.outcome.cost_usd);
     Entry::Run(Box::new(Run {
-        harness: trial.agent_info.name,
         harness_version: trial.agent_info.version.filter(|v| !v.is_empty()),
         agent: model
             .filter(|m| !m.is_empty())
             .unwrap_or_else(|| "unknown".to_owned()),
+        // Harbor names the agent after the model, so there is nothing to compare.
+        model: None,
         task: trial.task_name,
         repeat: None,
         file: name.to_owned(),
-        trace,
+        outcome: Outcome {
+            score: trial
+                .verifier_result
+                .pointer("/rewards/reward")
+                .and_then(Value::as_f64),
+            solved: None,
+            cost_usd: cost.or(cost_of_log),
+        },
+        trace: log.and_then(|log| log.actions.map_err(|problem| problem.to_string())),
+        harness,
     }))
 }
 
-fn read_log(files: &Files, folder: &str, error: Option<&Exception>) -> Result<Actions, String> {
+fn read_log(
+    files: &Files,
+    folder: &str,
+    error: Option<&Exception>,
+    tools: &ToolMap,
+    harness: &str,
+) -> Result<Trace, String> {
     if let Some(error) = error.filter(|error| cut_the_run_short(error)) {
         return Err(format!("the run was cut short by {}", error.exception_type));
     }
-    let Some(log) = files.get(&format!("{folder}agent/trajectory.json")) else {
-        let newer = files.contains_key(&format!("{folder}agent/trajectory.atif.jsonl"));
-        return Err(if newer {
-            "it only has an ATIF version 2 log; run Harbor with --atif-version 1".to_owned()
-        } else {
-            "it has no agent/trajectory.json".to_owned()
-        });
+    let log = LOGS
+        .iter()
+        .find_map(|log| Some((log, files.get(&format!("{folder}{log}"))?)));
+    let Some((name, log)) = log else {
+        return Err(format!(
+            "it has no {}, and no log in the newer format",
+            LOGS[0]
+        ));
     };
-    let actions = actions_of(log)?;
-    actions.ok_or_else(|| "its agent/trajectory.json is not an ATIF version 1 log".to_owned())
+    let mut traces = traces_in(log, tools, Some(harness))?;
+    match (traces.pop(), traces.len()) {
+        (Some(trace), 0) => Ok(trace),
+        (Some(_), others) => Err(format!("its {name} holds {} runs", others + 1)),
+        (None, _) => Err(format!("its {name} is not a log of Harbor")),
+    }
 }
 
 /// Whether an error ended the run, and was neither the agent's own doing nor came after its work.

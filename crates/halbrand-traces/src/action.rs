@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -35,6 +36,10 @@ impl Action {
             Self::Other => "other",
         }
     }
+
+    pub(crate) fn parse(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|action| action.as_str() == word)
+    }
 }
 
 impl fmt::Display for Action {
@@ -56,12 +61,47 @@ pub struct Actions {
     /// The version of the harness, if the trace says so.
     #[serde(default)]
     pub harness_version: Option<String>,
+    /// When a step began, in milliseconds since 1970, for the steps whose time the trace records.
+    #[serde(default)]
+    pub times_ms: Vec<(u32, i64)>,
+    /// How each tool was used, by the name that a tool map gives it.
+    #[serde(default)]
+    pub calls: BTreeMap<String, Calls>,
+    #[serde(default)]
+    pub shell: ShellUse,
 }
 
-impl Actions {
-    pub(crate) fn add(&mut self, tool: &str, action: Option<Action>) {
-        let step = self.tools.last().map_or(1, |(last, _)| last + 1);
-        self.tools.push((step, tool.to_owned()));
-        self.shared.extend(action.map(|action| (step, action)));
-    }
+/// The calls of one tool.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Calls {
+    pub count: usize,
+    pub known: Known,
+    /// Calls of a shell tool that do not have the argument with the command.
+    pub without_text: usize,
+    /// The names of the arguments of calls that could not be understood.
+    pub arguments: BTreeSet<String>,
+}
+
+/// Where the meaning of a tool comes from. A rule has the form that a tool map writes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Known {
+    #[default]
+    Nowhere,
+    /// Halbrand knows the tool.
+    BuiltIn(String),
+    /// The user's own tool map has a rule for it.
+    FromUser(String),
+    /// The trace says for each call what it does.
+    FromTrace,
+}
+
+/// How far the shell commands of a run could be understood.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShellUse {
+    pub commands: usize,
+    /// Commands that start at least one program that Halbrand does not know.
+    pub unclear: usize,
+    /// In how many commands each of those programs was started.
+    pub programs: BTreeMap<String, usize>,
 }

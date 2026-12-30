@@ -1,0 +1,209 @@
+{
+ "trajectory": [
+  {
+   "action": "find_file basket.py /shop",
+   "observation": "ok",
+   "response": "I look first.",
+   "thought": "I look first.",
+   "state": {
+    "working_dir": "/shop"
+   },
+   "execution_time": 0.1,
+   "query": [],
+   "extra_info": {}
+  },
+  {
+   "action": "str_replace_editor view /shop/basket.py",
+   "observation": "ok",
+   "response": "I look first.",
+   "thought": "I look first.",
+   "state": {
+    "working_dir": "/shop"
+   },
+   "execution_time": 0.1,
+   "query": [],
+   "extra_info": {}
+  },
+  {
+   "action": "str_replace_editor str_replace /shop/basket.py",
+   "observation": "ok",
+   "response": "I look first.",
+   "thought": "I look first.",
+   "state": {
+    "working_dir": "/shop"
+   },
+   "execution_time": 0.1,
+   "query": [],
+   "extra_info": {}
+  },
+  {
+   "action": "python -m pytest -q",
+   "observation": "ok",
+   "response": "I look first.",
+   "thought": "I look first.",
+   "state": {
+    "working_dir": "/shop"
+   },
+   "execution_time": 0.1,
+   "query": [],
+   "extra_info": {}
+  },
+  {
+   "action": "submit",
+   "observation": "ok",
+   "response": "I look first.",
+   "thought": "I look first.",
+   "state": {
+    "working_dir": "/shop"
+   },
+   "execution_time": 0.1,
+   "query": [],
+   "extra_info": {}
+  }
+ ],
+ "history": [
+  {
+   "role": "system",
+   "content": "You can use tools.",
+   "agent": "main",
+   "message_type": "system_prompt"
+  },
+  {
+   "role": "assistant",
+   "content": "I look first.",
+   "thought": "I look first.",
+   "action": "x",
+   "agent": "main",
+   "message_type": "action",
+   "tool_calls": [
+    {
+     "id": "c",
+     "type": "function",
+     "function": {
+      "name": "bash",
+      "arguments": "{\"command\": \"echo demo\"}"
+     }
+    }
+   ],
+   "is_demo": true
+  },
+  {
+   "role": "user",
+   "content": "Fix the basket.",
+   "agent": "main",
+   "message_type": "observation"
+  },
+  {
+   "role": "assistant",
+   "content": "I look first.",
+   "thought": "I look first.",
+   "action": "x",
+   "agent": "main",
+   "message_type": "action",
+   "tool_calls": [
+    {
+     "id": "c",
+     "type": "function",
+     "function": {
+      "name": "find_file",
+      "arguments": "{\"file_name\": \"basket.py\", \"dir\": \"/shop\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "content": "ok",
+   "tool_call_ids": [
+    "c"
+   ],
+   "agent": "main",
+   "message_type": "observation"
+  },
+  {
+   "role": "assistant",
+   "content": "I look first.",
+   "thought": "I look first.",
+   "action": "x",
+   "agent": "main",
+   "message_type": "action",
+   "tool_calls": [
+    {
+     "id": "c",
+     "type": "function",
+     "function": {
+      "name": "str_replace_editor",
+      "arguments": "{\"command\": \"view\", \"path\": \"/shop/basket.py\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": "I look first.",
+   "thought": "I look first.",
+   "action": "x",
+   "agent": "main",
+   "message_type": "action",
+   "tool_calls": [
+    {
+     "id": "c",
+     "type": "function",
+     "function": {
+      "name": "str_replace_editor",
+      "arguments": "{\"command\": \"str_replace\", \"path\": \"/shop/basket.py\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": "I look first.",
+   "thought": "I look first.",
+   "action": "x",
+   "agent": "main",
+   "message_type": "action",
+   "tool_calls": [
+    {
+     "id": "c",
+     "type": "function",
+     "function": {
+      "name": "bash",
+      "arguments": "{\"command\": \"python -m pytest -q\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": "I look first.",
+   "thought": "I look first.",
+   "action": "x",
+   "agent": "main",
+   "message_type": "action",
+   "tool_calls": [
+    {
+     "id": "c",
+     "type": "function",
+     "function": {
+      "name": "submit",
+      "arguments": "{}"
+     }
+    }
+   ]
+  }
+ ],
+ "info": {
+  "swe_agent_version": "1.1.0",
+  "exit_status": "submitted",
+  "submission": "diff",
+  "model_stats": {
+   "instance_cost": 0.4,
+   "tokens_sent": 1,
+   "tokens_received": 1,
+   "api_calls": 5
+  }
+ },
+ "replay_config": "{\"agent\": {\"model\": {\"name\": \"example/model-a\"}, \"tools\": {\"bundles\": [{\"path\": \"tools/registry\"}]}}}",
+ "environment": "swe_main"
+}

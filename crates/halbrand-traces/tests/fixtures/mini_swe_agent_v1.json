@@ -1,0 +1,92 @@
+{
+ "trajectory_format": "mini-swe-agent-1",
+ "instance_id": "shop-7",
+ "info": {
+  "exit_status": "Submitted",
+  "submission": "diff",
+  "mini_version": "1.17.0",
+  "model_stats": {
+   "instance_cost": 0.25,
+   "api_calls": 7
+  },
+  "config": {
+   "agent": {
+    "action_regex": "```bash\\s*\\n(.*?)\\n```"
+   },
+   "model": {
+    "model_name": "example/model-a"
+   }
+  }
+ },
+ "messages": [
+  {
+   "role": "system",
+   "content": "You can run commands."
+  },
+  {
+   "role": "user",
+   "content": "Fix the basket."
+  },
+  {
+   "role": "assistant",
+   "content": "THOUGHT: I look first.\n\n```bash\nls -la\n```"
+  },
+  {
+   "role": "user",
+   "content": "<returncode>0</returncode>"
+  },
+  {
+   "role": "assistant",
+   "content": "I think about it without a command."
+  },
+  {
+   "role": "user",
+   "content": "Please give exactly one command."
+  },
+  {
+   "role": "assistant",
+   "content": "THOUGHT: I look first.\n\n```bash\ngrep -rn total .\n```\n\nTHOUGHT: I look first.\n\n```bash\ncat basket.py\n```"
+  },
+  {
+   "role": "user",
+   "content": "Please give exactly one command."
+  },
+  {
+   "role": "assistant",
+   "content": "THOUGHT: I look first.\n\n```bash\necho 'MINI_SWE_AGENT_FINAL_OUTPUT is the marker' && cat basket.py\n```"
+  },
+  {
+   "role": "user",
+   "content": "<returncode>0</returncode>"
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "THOUGHT: I look first.\n\n```bash\nsed -i 's/+/-/' basket.py\n```"
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": "<returncode>0</returncode>"
+  },
+  {
+   "role": "assistant",
+   "content": "THOUGHT: I look first.\n\n```bash\npython -m pytest -q\n```"
+  },
+  {
+   "role": "user",
+   "content": "<returncode>0</returncode>"
+  },
+  {
+   "role": "assistant",
+   "content": "THOUGHT: I look first.\n\n```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && git add -A && git diff --cached\n```"
+  },
+  {
+   "role": "user",
+   "content": "diff"
+  }
+ ]
+}

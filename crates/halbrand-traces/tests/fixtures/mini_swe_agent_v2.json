@@ -1,0 +1,201 @@
+{
+ "trajectory_format": "mini-swe-agent-1.1",
+ "instance_id": "shop-7",
+ "info": {
+  "exit_status": "Submitted",
+  "submission": "diff",
+  "mini_version": "3.1.0",
+  "model_stats": {
+   "instance_cost": 0.2,
+   "api_calls": 5
+  },
+  "config": {
+   "agent": {},
+   "model": {
+    "model_name": "example/model-a"
+   }
+  }
+ },
+ "messages": [
+  {
+   "role": "system",
+   "content": "You can run commands.",
+   "extra": {}
+  },
+  {
+   "role": "user",
+   "content": "Fix the basket.",
+   "extra": {}
+  },
+  {
+   "role": "assistant",
+   "content": "I look first.",
+   "tool_calls": [
+    {
+     "id": "c00",
+     "type": "function",
+     "function": {
+      "name": "bash",
+      "arguments": "{\"command\": \"ls -la\"}"
+     }
+    },
+    {
+     "id": "c01",
+     "type": "function",
+     "function": {
+      "name": "bash",
+      "arguments": "{\"command\": \"grep -rn total .\"}"
+     }
+    }
+   ],
+   "extra": {
+    "actions": [
+     {
+      "command": "ls -la",
+      "tool_call_id": "c00"
+     },
+     {
+      "command": "grep -rn total .",
+      "tool_call_id": "c01"
+     }
+    ],
+    "cost": 0.05,
+    "timestamp": 1767225600.0
+   }
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "c00",
+   "content": "<returncode>0</returncode>",
+   "extra": {
+    "returncode": 0,
+    "timestamp": 1767225600.5
+   }
+  },
+  {
+   "role": "assistant",
+   "content": "I forgot the command.",
+   "extra": {
+    "actions": [],
+    "timestamp": 1767225601.0
+   }
+  },
+  {
+   "role": "user",
+   "content": "Please call the tool.",
+   "extra": {
+    "interrupt_type": "FormatError"
+   }
+  },
+  {
+   "role": "assistant",
+   "content": "I look first.",
+   "tool_calls": [
+    {
+     "id": "c20",
+     "type": "function",
+     "function": {
+      "name": "bash",
+      "arguments": "{\"command\": \"cat > basket.py <<'EOF'\\ntotal = 1\\nEOF\"}"
+     }
+    }
+   ],
+   "extra": {
+    "actions": [
+     {
+      "command": "cat > basket.py <<'EOF'\ntotal = 1\nEOF",
+      "tool_call_id": "c20"
+     }
+    ],
+    "cost": 0.05,
+    "timestamp": 1767225602.0
+   }
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "c20",
+   "content": "<returncode>0</returncode>",
+   "extra": {
+    "returncode": 0,
+    "timestamp": 1767225602.5
+   }
+  },
+  {
+   "object": "response",
+   "output": [],
+   "extra": {
+    "actions": [
+     {
+      "command": "python -m pytest -q"
+     }
+    ],
+    "timestamp": 1767225603.0
+   }
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "c30",
+   "content": "<returncode>0</returncode>",
+   "extra": {
+    "returncode": 0,
+    "timestamp": 1767225603.5
+   }
+  },
+  {
+   "role": "assistant",
+   "content": "I look first.",
+   "tool_calls": [
+    {
+     "id": "c40",
+     "type": "function",
+     "function": {
+      "name": "bash",
+      "arguments": "{\"command\": \"git diff > patch.txt\"}"
+     }
+    },
+    {
+     "id": "c41",
+     "type": "function",
+     "function": {
+      "name": "bash",
+      "arguments": "{\"command\": \"echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && cat patch.txt\"}"
+     }
+    },
+    {
+     "id": "c42",
+     "type": "function",
+     "function": {
+      "name": "bash",
+      "arguments": "{\"command\": \"ls\"}"
+     }
+    }
+   ],
+   "extra": {
+    "actions": [
+     {
+      "command": "git diff > patch.txt",
+      "tool_call_id": "c40"
+     },
+     {
+      "command": "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && cat patch.txt",
+      "tool_call_id": "c41"
+     },
+     {
+      "command": "ls",
+      "tool_call_id": "c42"
+     }
+    ],
+    "cost": 0.05,
+    "timestamp": 1767225604.0
+   }
+  },
+  {
+   "role": "exit",
+   "content": "diff",
+   "extra": {
+    "exit_status": "Submitted",
+    "submission": "diff"
+   }
+  }
+ ]
+}

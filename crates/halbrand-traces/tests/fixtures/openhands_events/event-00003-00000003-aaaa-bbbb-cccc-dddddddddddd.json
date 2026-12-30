@@ -1,0 +1,8 @@
+{
+ "kind": "ObservationEvent",
+ "id": "00000003-aaaa-bbbb-cccc-dddddddddddd",
+ "timestamp": "2026-01-01T00:00:03.500000",
+ "source": "environment",
+ "tool_name": "terminal",
+ "tool_call_id": "c2"
+}

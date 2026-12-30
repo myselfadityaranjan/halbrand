@@ -347,7 +347,7 @@ def test_a_second_run_of_a_task_is_refused(tmp_path: Path) -> None:
     """Otherwise a folder that was set aside for a second try could replace the real run."""
     call = {
         "tool_call_id": "1",
-        "function_name": "bash_command",
+        "function_name": "bash",
         "arguments": {"command": "cat a.py"},
     }
     log = {
