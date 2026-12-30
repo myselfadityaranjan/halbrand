@@ -1,4 +1,4 @@
-"""Typed Python bridge over the compiled Rust `halbrand._core` PyO3 extension."""
+"""Single calculations of the Rust core, for data that is not in a study."""
 
 from __future__ import annotations
 
@@ -6,9 +6,24 @@ import json
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from operator import index
-from typing import Any, TypedDict
+from typing import Any
 
 from halbrand import _core
+from halbrand.errors import HalbrandError
+from halbrand.reports import (
+    BootstrapInterval,
+    CalibrationReport,
+    CeilingReport,
+    CollectionPlan,
+    ConfidenceInterval,
+    FeatureTable,
+    FrontierReport,
+    GroupedInterval,
+    ProfileGapReport,
+    SplitRow,
+    ViewDescriptor,
+    ZeroBudgetReport,
+)
 
 
 def _object(raw: str) -> dict[str, Any]:
@@ -22,19 +37,44 @@ def _rows(raw: str) -> list[dict[str, Any]]:
 
 
 def core_version() -> str:
-    return str(_core.core_version())
+    """The version of Halbrand.
+
+    >>> import halbrand as hb
+    >>> hb.core_version() == hb.__version__
+    True
+    """
+    return _core.core_version()
 
 
 def sha256_hex(data: bytes) -> str:
-    return str(_core.sha256_hex_bytes(data))
+    """The SHA-256 checksum of some bytes, as in the manifest of a study.
+
+    >>> import halbrand as hb
+    >>> hb.sha256_hex(b"halbrand")
+    '9b0f6ea23b22a3b806b978342613c55cfdf6469cfe7e7b6320b813e324770731'
+    """
+    return _core.sha256_hex_bytes(data)
 
 
 def parse_study_toml(src: str) -> dict[str, Any]:
+    """The settings in the text of a study.toml, with the default of each that is missing.
+
+    >>> import halbrand as hb
+    >>> text = hb.Study.synthetic("demo.hb").bundle.study_toml_path.read_text()
+    >>> hb.parse_study_toml(text)["candidates"]
+    ['A', 'B']
+    """
     return _object(_core.parse_study_toml_json(src))
 
 
 def validate_assignments(records: list[dict[str, Any]]) -> bool:
-    return bool(_core.validate_assignments_json(json.dumps(records)))
+    """Checks the rows of an assignment table. Returns True, or raises for the first bad row.
+
+    >>> import halbrand as hb
+    >>> hb.validate_assignments(hb.Study.synthetic("demo.hb").bundle.read_assignments())
+    True
+    """
+    return _core.validate_assignments_json(json.dumps(records))
 
 
 def validate_labels(
@@ -43,41 +83,47 @@ def validate_labels(
     allow_inferred: bool = False,
     allow_self_declared: bool = False,
 ) -> bool:
-    return bool(_core.validate_labels_json(json.dumps(labels), allow_inferred, allow_self_declared))
+    """Checks the rows of a label table. Returns True, or raises for the first bad row.
+
+    Labels that nobody verified need an explicit opt-in.
+
+    >>> import halbrand as hb
+    >>> hb.validate_labels(hb.Study.synthetic("demo.hb").bundle.read_labels())
+    True
+    """
+    return _core.validate_labels_json(json.dumps(labels), allow_inferred, allow_self_declared)
 
 
 def verify_bundle_compatibility(expected: dict[str, Any], actual: dict[str, Any]) -> bool:
-    return bool(_core.verify_bundle_compatibility_json(json.dumps(expected), json.dumps(actual)))
+    """Checks that a model fits the features it is given. Returns True, or raises if not.
+
+    >>> import halbrand as hb
+    >>> spec = {
+    ...     "model_id": "my-model",
+    ...     "view_name": "counts_v1",
+    ...     "view_revision": "1",
+    ...     "cutoff_ms": 800,
+    ...     "candidate_set_version": "A,B",
+    ...     "feature_names": ["count_read"],
+    ...     "units": ["count"],
+    ...     "supported_profiles": ["event_stream"],
+    ... }
+    >>> hb.verify_bundle_compatibility(spec, spec)
+    True
+    """
+    return _core.verify_bundle_compatibility_json(json.dumps(expected), json.dumps(actual))
 
 
-def descriptor_for_view(view: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
+def descriptor_for_view(view: str, options: dict[str, Any] | None = None) -> ViewDescriptor:
+    """What a view measures. `options` are the settings of the [extract] section of study.toml.
+
+    >>> import halbrand as hb
+    >>> hb.descriptor_for_view("counts_v1")["feature_names"][:2]
+    ['count_read', 'count_open']
+    """
     opts_json = json.dumps(options) if options is not None else None
-    return _object(_core.descriptor_for_view_json(view, opts_json))
-
-
-class FeatureRow(TypedDict):
-    """What one view measured in one trial, in the order of the table's `feature_names`."""
-
-    trial_id: str
-    values: list[float]
-    validity_mask: list[bool]
-    coverage: float
-    state: str
-    reason: str | None
-    exact_key: str | None
-    input_key: str | None
-    available_at_ms: int
-
-
-class FeatureTable(TypedDict):
-    """One view at one cutoff, with a row per trial."""
-
-    view_name: str
-    view_revision: str
-    cutoff_ms: int
-    feature_names: list[str]
-    units: list[str]
-    rows: list[FeatureRow]
+    descriptor: ViewDescriptor = json.loads(_core.descriptor_for_view_json(view, opts_json))
+    return descriptor
 
 
 def extract_features(
@@ -93,6 +139,14 @@ def extract_features(
     """Extracts every view at every cutoff in one call, one table for each pair, view by view.
 
     The events are sent once and do not come back. Use `replay_and_extract_batch` to see them.
+
+    >>> import halbrand as hb
+    >>> events = hb.Study.synthetic("demo.hb").bundle.read_observations()
+    >>> run = "fit-00000/A/X"
+    >>> trials = [{"trial_id": run, "observations": [e for e in events if e["trial_id"] == run]}]
+    >>> table = hb.extract_features(trials, ["counts_v1"], [800])[0]
+    >>> dict(zip(table["feature_names"][:3], table["rows"][0]["values"]))
+    {'count_read': 1.0, 'count_open': 1.0, 'count_point': 1.0}
     """
     request = _extract_request(
         views, cutoffs_ms, options, source_granularity, quarantine_policy, require_zero_origin
@@ -113,7 +167,16 @@ def replay_and_extract_batch(
     quarantine_policy: str = "quarantine",
     require_zero_origin: bool = True,
 ) -> list[dict[str, Any]]:
-    """Extracts one view at one cutoff, and returns it with the replay and all events in it."""
+    """Extracts one view at one cutoff, and returns it with the replay and all events in it.
+
+    >>> import halbrand as hb
+    >>> events = hb.Study.synthetic("demo.hb").bundle.read_observations()
+    >>> run = "fit-00000/A/X"
+    >>> trials = [{"trial_id": run, "observations": [e for e in events if e["trial_id"] == run]}]
+    >>> found = hb.replay_and_extract_batch(trials, 800, "counts_v1")[0]
+    >>> found["replay"]["total_visible_events"], found["view"]["exact_key"] is not None
+    (3, True)
+    """
     request = _extract_request(
         [view],
         [int(cutoff_ms)],
@@ -134,7 +197,7 @@ def _events_json(payload: list[dict[str, Any]], events: Iterable[dict[str, Any]]
             for field, value in event.items():
                 if isinstance(value, float) and not math.isfinite(value):
                     where = f"trial '{event.get('trial_id')}' seq {event.get('seq')}"
-                    raise ValueError(f"{field} must be a finite number ({where})") from None
+                    raise HalbrandError(f"{field} must be a finite number ({where})") from None
         raise
 
 
@@ -167,6 +230,13 @@ def to_server_clock(
 
     `received_ms` is when the batch arrived, and `device_offset_ms` is what to add to a device time
     to get the server's. Both count from the start of the trial.
+
+    >>> import halbrand as hb
+    >>> event = hb.Study.synthetic("demo.hb").bundle.read_observations()[0]
+    >>> event |= {"occurred_ms": 100, "available_ms": 100, "clock_domain": "device_monotonic"}
+    >>> converted = hb.to_server_clock([event], device_offset_ms=20, received_ms=150)[0]
+    >>> converted["occurred_ms"], converted["available_ms"], converted["clock_domain"]
+    (120, 150, 'mapped_cross_clock')
     """
     clock = {"device_offset_ms": device_offset_ms, "received_ms": received_ms}
     return _rows(_core.to_server_clock_json(_events_json(records, records), json.dumps(clock)))
@@ -178,16 +248,20 @@ def replay_bounded_queue(
     capacity: int,
     cutoff_ms: int,
 ) -> dict[str, Any]:
+    """What is left of a trial's events if a recorder can only hold `capacity` of them.
+
+    >>> import halbrand as hb
+    >>> events = hb.Study.synthetic("demo.hb").bundle.read_observations()
+    >>> run = "fit-00000/A/X"
+    >>> events = [event for event in events if event["trial_id"] == run]
+    >>> kept = hb.replay_bounded_queue(run, events, capacity=2, cutoff_ms=800)
+    >>> kept["ingestion"]["dropped_count"], kept["replay"]["state"]
+    (1, 'degraded')
+    """
     raw = _core.replay_bounded_queue_json(
         trial_id, json.dumps(observations), int(capacity), int(cutoff_ms)
     )
     return _object(raw)
-
-
-def check_trials(study: dict[str, Any]) -> tuple[dict[str, Any], str]:
-    """Asks whether the harness could explain the differences between agents, in JSON and text."""
-    report, text = _core.check_trials_json(json.dumps(study))
-    return _object(report), text
 
 
 def analyze_coverage(
@@ -197,12 +271,21 @@ def analyze_coverage(
     conditions: list[str] | None = None,
     *,
     unit_cost: float = 1.0,
-) -> dict[str, Any]:
+) -> CollectionPlan:
+    """Which runs of a crossed design are missing, and which to collect first.
+
+    >>> import halbrand as hb
+    >>> runs = [{"block_id": "task-1", "candidate": "A", "runner": "x"}]
+    >>> plan = hb.analyze_coverage(runs, ["A", "B"], ["x"])
+    >>> plan["status"], [slot["candidate"] for slot in plan["missing_slots"]]
+    ('collect', ['B'])
+    """
     conds = conditions if conditions is not None else ["default"]
     raw = _core.analyze_coverage_json(
         json.dumps(observed), list(candidates), list(runners), list(conds), float(unit_cost)
     )
-    return _object(raw)
+    plan: CollectionPlan = json.loads(raw)
+    return plan
 
 
 def assign_grouped_splits(
@@ -213,15 +296,31 @@ def assign_grouped_splits(
     calibration: float = 4.0 / 30.0,
     test: float = 6.0 / 30.0,
     seed: int = 111,
-) -> list[dict[str, Any]]:
+) -> list[SplitRow]:
+    """Shares trials out between the parts of a study, given as (trial, group) pairs.
+
+    Trials of one group always go to the same part. `RunBundle.write_splits` stores the rows.
+
+    >>> import halbrand as hb
+    >>> rows = hb.assign_grouped_splits([("run-1", "task-1"), ("run-2", "task-1")])
+    >>> rows[0]["role"] == rows[1]["role"]
+    True
+    """
     raw = _core.assign_grouped_splits_json(
         trials, float(fit), float(selection), float(calibration), float(test), int(seed)
     )
-    return _rows(raw)
+    rows: list[SplitRow] = json.loads(raw)
+    return rows
 
 
-def verify_disjoint_splits(rows: list[dict[str, Any]]) -> bool:
-    return bool(_core.verify_disjoint_splits_json(json.dumps(rows)))
+def verify_disjoint_splits(rows: Sequence[Mapping[str, Any]]) -> bool:
+    """Checks that no group is in two parts of a study. Returns True, or raises if one is.
+
+    >>> import halbrand as hb
+    >>> hb.verify_disjoint_splits(hb.assign_grouped_splits([("run-1", "task-1")]))
+    True
+    """
+    return _core.verify_disjoint_splits_json(json.dumps(rows))
 
 
 def compute_frontier(
@@ -235,7 +334,7 @@ def compute_frontier(
     allow_branch_and_bound: bool = True,
     work_limit: int = 2_000_000_000,
     time_limit_s: float | None = 60.0,
-) -> dict[str, Any]:
+) -> FrontierReport:
     """Fewest outsiders any rule must name to complete each number of groups.
 
     A rule maps each key to one label or to silence. It completes a group by labelling every row
@@ -247,6 +346,15 @@ def compute_frontier(
     `unresolved` and carry the range that was proved (`at_least`, `at_most`). `first_target` is
     solved first. The same call gives the same answer on every machine, unless `time_limit_s` stops
     it before that; `reason` then says `time_limit`.
+
+    >>> import halbrand as hb
+    >>> groups = {
+    ...     "task-1": [("key-1", "A"), ("key-2", "B")],
+    ...     "task-2": [("key-1", "A"), ("key-3", "B")],
+    ... }
+    >>> report = hb.compute_frontier(groups, {"outsider-1": "key-2"})
+    >>> [point["minimum"] for point in report["curve"]]  # for 0, 1 and 2 groups
+    [0, 0, 1]
     """
     raw = _core.compute_frontier_json(
         json.dumps(dict(groups)),
@@ -259,7 +367,8 @@ def compute_frontier(
         work_limit,
         time_limit_s,
     )
-    return _object(raw)
+    report: FrontierReport = json.loads(raw)
+    return report
 
 
 def zero_budget_intersection(
@@ -267,15 +376,30 @@ def zero_budget_intersection(
     outsiders: dict[str, str],
     *,
     incomplete_groups: Iterable[str] = (),
-) -> dict[str, Any]:
+) -> ZeroBudgetReport:
+    """The groups that a rule can complete without naming any outsider.
+
+    >>> import halbrand as hb
+    >>> groups = {"task-1": [("key-1", "A")], "task-2": [("key-2", "A")]}
+    >>> hb.zero_budget_intersection(groups, {"outsider-1": "key-2"})["safe_groups"]
+    ['task-1']
+    """
     raw = _core.zero_budget_intersection_json(
         json.dumps(groups), json.dumps(outsiders), list(incomplete_groups)
     )
-    return _object(raw)
+    report: ZeroBudgetReport = json.loads(raw)
+    return report
 
 
-def empirical_ceiling(rows: list[tuple[str, str]]) -> dict[str, Any]:
-    return _object(_core.empirical_ceiling_json(rows))
+def empirical_ceiling(rows: list[tuple[str, str]]) -> CeilingReport:
+    """The most (key, label) rows that any rule can name correctly if it must name them all.
+
+    >>> import halbrand as hb
+    >>> hb.empirical_ceiling([("key-1", "A"), ("key-1", "B"), ("key-2", "B")])["unavoidable_errors"]
+    1
+    """
+    report: CeilingReport = json.loads(_core.empirical_ceiling_json(rows))
+    return report
 
 
 def profile_threshold_gap(
@@ -285,36 +409,70 @@ def profile_threshold_gap(
     assigned_pairs: int,
     assigned_nonmates: int,
     targets: list[int],
-) -> dict[str, Any]:
+) -> ProfileGapReport:
     """Compares the best distance threshold with the best rule of any kind (`best_lookup`).
 
+    `genuine` holds the distances of each pair's comparisons, and `nonmates` one distance each.
     `best_lookup` is None where it was not proved; `best_lookup_at_least` and `best_lookup_at_most`
     are then the proved range.
+
+    >>> import halbrand as hb
+    >>> report = hb.profile_threshold_gap(
+    ...     {"pair-1": [1, 5]},
+    ...     {"stranger-1": 3},
+    ...     assigned_pairs=1,
+    ...     assigned_nonmates=1,
+    ...     targets=[1],
+    ... )
+    >>> row = report["comparison"][0]
+    >>> row["threshold_false_matches"], row["best_lookup"]
+    (1, 0)
     """
     raw = _core.profile_threshold_gap_json(
         json.dumps(genuine), json.dumps(nonmates), assigned_pairs, assigned_nonmates, targets
     )
-    return _object(raw)
+    report: ProfileGapReport = json.loads(raw)
+    return report
 
 
 def zero_error_upper_bound(n: int, alpha: float = 0.05) -> float:
-    """The highest error rate that still gives no error in `n` unrelated trials 1 time in 20."""
-    return float(_core.zero_error_upper_bound_py(int(n), float(alpha)))
+    """The highest error rate that still gives no error in `n` unrelated trials 1 time in 20.
+
+    >>> import halbrand as hb
+    >>> round(hb.zero_error_upper_bound(300), 4)
+    0.0099
+    """
+    return _core.zero_error_upper_bound_py(int(n), float(alpha))
 
 
-def clopper_pearson_ci(k: int, n: int, alpha: float = 0.05) -> dict[str, Any]:
-    """The exact interval for `k` successes in `n` unrelated trials."""
-    return _object(_core.clopper_pearson_ci_json(int(k), int(n), float(alpha)))
+def clopper_pearson_ci(k: int, n: int, alpha: float = 0.05) -> ConfidenceInterval:
+    """The exact interval for `k` successes in `n` unrelated trials.
+
+    >>> import halbrand as hb
+    >>> interval = hb.clopper_pearson_ci(9, 10)
+    >>> round(interval["lower"], 3), round(interval["upper"], 3)
+    (0.555, 0.997)
+    """
+    raw = _core.clopper_pearson_ci_json(int(k), int(n), float(alpha))
+    interval: ConfidenceInterval = json.loads(raw)
+    return interval
 
 
-def grouped_interval(groups: list[tuple[int, int]], alpha: float = 0.05) -> dict[str, Any]:
+def grouped_interval(groups: list[tuple[int, int]], alpha: float = 0.05) -> GroupedInterval:
     """An interval for a share, from the (successes, trials) of each group of related trials.
 
     It holds the truth as often as it says, with 4 groups as well as with 40, and it has width even
     when every trial is a success. `effective_trials` is the number of unrelated trials that would
     say as much.
+
+    >>> import halbrand as hb
+    >>> interval = hb.grouped_interval([(3, 4), (4, 4), (2, 4)])
+    >>> interval["estimate"], round(interval["lower"], 3), round(interval["upper"], 3)
+    (0.75, 0.086, 0.999)
     """
-    return _object(_core.grouped_interval_json(groups, float(alpha)))
+    raw = _core.grouped_interval_json(groups, float(alpha))
+    interval: GroupedInterval = json.loads(raw)
+    return interval
 
 
 def grouped_bootstrap_ci(
@@ -323,34 +481,57 @@ def grouped_bootstrap_ci(
     n_resamples: int = 1000,
     alpha: float = 0.05,
     seed: int = 111,
-) -> dict[str, Any]:
+) -> BootstrapInterval:
     """The percentile bootstrap of a ratio, from the (numerator, denominator) of each group.
 
     It is too narrow with few groups. For a share, use `grouped_interval`.
+
+    >>> import halbrand as hb
+    >>> hb.grouped_bootstrap_ci([(3, 4), (4, 4), (2, 4)])["mean"]
+    0.75
     """
-    return _object(
-        _core.grouped_bootstrap_ci_json(
-            [(float(a), float(b)) for a, b in clusters],
-            int(n_resamples),
-            float(alpha),
-            int(seed),
-        )
-    )
+    pairs = [(float(a), float(b)) for a, b in clusters]
+    raw = _core.grouped_bootstrap_ci_json(pairs, int(n_resamples), float(alpha), int(seed))
+    interval: BootstrapInterval = json.loads(raw)
+    return interval
 
 
 def brier_calibration(
     probs: list[float], outcomes: list[bool], *, num_bins: int = 10
-) -> dict[str, Any]:
-    return _object(
-        _core.brier_calibration_json(
-            [float(p) for p in probs], [bool(y) for y in outcomes], int(num_bins)
-        )
+) -> CalibrationReport:
+    """How well probabilities match how often the thing happened.
+
+    >>> import halbrand as hb
+    >>> round(hb.brier_calibration([0.9, 0.2], [True, False])["brier_loss"], 3)
+    0.025
+    """
+    raw = _core.brier_calibration_json(
+        [float(p) for p in probs], [bool(y) for y in outcomes], int(num_bins)
     )
+    report: CalibrationReport = json.loads(raw)
+    return report
 
 
 def apply_withdrawal(ledger: dict[str, Any], record_id: str, reason: str) -> dict[str, Any]:
+    """A withdrawal ledger with one more withdrawal in it, and what that affects.
+
+    `Study.withdraw` does this for a study.
+
+    >>> import halbrand as hb
+    >>> ledger = hb.Study.synthetic("demo.hb").bundle.read_ledger()
+    >>> result = hb.apply_withdrawal(ledger, "fit-00000/A/X", "the owner asked")
+    >>> result["ledger"]["revoked_reasons"]
+    {'fit-00000/A/X': 'the owner asked'}
+    """
     return _object(_core.apply_withdrawal_json(json.dumps(ledger), record_id, reason))
 
 
 def ensure_record_permitted(ledger: dict[str, Any], record_id: str) -> bool:
-    return bool(_core.ensure_record_permitted_json(json.dumps(ledger), record_id))
+    """Checks that a record was not withdrawn. Returns True, or raises `WithdrawnError`.
+
+    >>> import halbrand as hb
+    >>> ledger = hb.Study.synthetic("demo.hb").bundle.read_ledger()
+    >>> hb.ensure_record_permitted(ledger, "fit-00000/A/X")
+    True
+    """
+    return _core.ensure_record_permitted_json(json.dumps(ledger), record_id)

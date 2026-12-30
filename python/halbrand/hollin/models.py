@@ -4,11 +4,18 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from typing import Any, Literal
+from typing import Any
 
 from halbrand import _core
+from halbrand.reports import EstimatorName, Scorecard
 
-EstimatorName = Literal["majority", "single_feature", "cell_purity", "logistic", "white_tree"]
+__all__ = [
+    "ESTIMATORS",
+    "EstimatorName",
+    "compute_agent_scorecard",
+    "estimators_for_input",
+    "score_model",
+]
 
 ESTIMATORS: tuple[str, ...] = tuple(name for name, _ in _core.estimator_inputs())
 
@@ -30,11 +37,11 @@ def score_model(
 def compute_agent_scorecard(
     known: Sequence[Mapping[str, Any]],
     outsiders: Sequence[Mapping[str, Any]] = (),
-) -> dict[str, Any]:
+) -> Scorecard:
     """Counts right, wrong and silent answers without dropping any trial.
 
     Every row needs `trial_id`, `block_id`, `true_label`, `state` and `pred_label`.
     """
     raw = _core.scorecard_json(json.dumps(list(known)), json.dumps(list(outsiders)))
-    scorecard: dict[str, Any] = json.loads(raw)
+    scorecard: Scorecard = json.loads(raw)
     return scorecard

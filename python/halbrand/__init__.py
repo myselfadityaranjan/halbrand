@@ -1,4 +1,12 @@
-"""Halbrand: behavioral agent fingerprinting and biometric continuity framework."""
+"""Finds out whether a comparison between AI agents is about the agents or about their harness.
+
+>>> import halbrand as hb
+>>> study = hb.Study.from_traces("traces", "study.hb")
+>>> study.check()["answer"]
+'yes'
+
+The types of all results are in `halbrand.reports`.
+"""
 
 from halbrand._bridge import (
     analyze_coverage,
@@ -27,16 +35,41 @@ from halbrand._bridge import (
     zero_budget_intersection,
     zero_error_upper_bound,
 )
+from halbrand.adapters.folder import import_traces, list_tools
+from halbrand.errors import (
+    HalbrandError,
+    InternalError,
+    NotReadyError,
+    StudyNotFoundError,
+    TracesError,
+    UnknownToolsError,
+    UnreadableStudyError,
+    WithdrawnError,
+)
 from halbrand.storage import RunBundle
-from halbrand.study import Study, compare_runs
+from halbrand.study import Study, compare_runs, report_text
 
 __version__ = core_version()
 
 __all__ = [
     "__version__",
-    "RunBundle",
+    # Studies
     "Study",
+    "import_traces",
+    "list_tools",
     "compare_runs",
+    "report_text",
+    "RunBundle",
+    # What can go wrong
+    "HalbrandError",
+    "InternalError",
+    "NotReadyError",
+    "StudyNotFoundError",
+    "TracesError",
+    "UnknownToolsError",
+    "UnreadableStudyError",
+    "WithdrawnError",
+    # Single calculations
     "analyze_coverage",
     "apply_withdrawal",
     "assign_grouped_splits",

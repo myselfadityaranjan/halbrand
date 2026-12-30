@@ -4,23 +4,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shlex
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import NamedTuple
 
 from halbrand.adapters.folder import LAYOUT, import_traces, list_tools
 from halbrand.hollin.models import ESTIMATORS
 from halbrand.study import Study, compare_runs, report_text
-
-
-def _emit(payload: dict[str, Any], *, as_json: bool, title: str) -> None:
-    if as_json:
-        print(json.dumps(payload, indent=2, sort_keys=True))
-    else:
-        print(f"HALBRAND / {title}")
-        print(json.dumps(payload, indent=2, sort_keys=True))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -139,121 +132,145 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = build_parser()
-    ns = parser.parse_args(argv)
+class Done(NamedTuple):
+    """What a command has to say: its report, the same for a reader, and the exit code."""
+
+    report: Mapping[str, object]
+    text: str
+    code: int = 0
+
+
+def _import(ns: argparse.Namespace) -> Done:
+    report = import_traces(
+        ns.folder, ns.out, layout=ns.layout, outsiders=ns.outsider, tools=ns.tools
+    )
+    text = (
+        f"Imported {report['tasks']} tasks into {ns.out}\n"
+        f"{report_text('import', report)}\n\n"
+        f"Next: halbrand check {shlex.quote(str(ns.out))}"
+    )
+    return Done(report, text)
+
+
+def _check(ns: argparse.Namespace) -> Done:
+    report = Study(ns.bundle).check()
+    code = {"no": 0, "yes": 3, "cannot_tell": 4}[report["answer"]]
+    return Done(report, report_text("check", report), code)
+
+
+def _create(ns: argparse.Namespace) -> Done:
+    out_dir = ns.out or ns.target.with_suffix(".hb")
+    Study.from_toml(ns.target, out_dir)
+    records = "its records with halbrand.RunBundle, as docs/data-contract.md shows, then run"
+    report = {
+        "status": "initialized",
+        "bundle": str(out_dir),
+        "next": f"write {records} halbrand check",
+    }
+    text = (
+        f"Created an empty study in {out_dir}. Write {records}\n"
+        f"  halbrand check {shlex.quote(str(out_dir))}"
+    )
+    return Done(report, text)
+
+
+def _plan(ns: argparse.Namespace) -> Done:
+    if ns.target.is_file():
+        return _create(ns)
+    report = Study(ns.target).plan()
+    return Done(report, report_text("plan", report), 0 if report["complete"] else 3)
+
+
+def _audit(ns: argparse.Namespace) -> Done:
+    report = Study(ns.bundle).audit(
+        target=ns.target, budget=ns.budget, max_known_errors=ns.max_known_errors
+    )
+    file = ns.bundle / "report" / "audit.json"
+    return Done(report, f"{report_text('audit', report)}\n\nFull report: {file}")
+
+
+def _fit(ns: argparse.Namespace) -> Done:
+    report = Study(ns.bundle).train(
+        estimator=ns.model,
+        challenger=ns.challenger if ns.challenger != "none" else None,
+        allow_negative_control=ns.allow_negative_control,
+    )
+    following = f"Next: halbrand test {shlex.quote(str(ns.bundle))}"
+    return Done(report, f"{report_text('fit', report)}\n\n{following}")
+
+
+def _test(ns: argparse.Namespace) -> Done:
+    report = Study(ns.bundle).evaluate(model_name=ns.model)
+    return Done(report, report_text("test", report))
+
+
+def _compare(ns: argparse.Namespace) -> Done:
+    report = compare_runs(ns.run_a, ns.run_b)
+    return Done(report, report_text("compare", report))
+
+
+def _withdraw(ns: argparse.Namespace) -> Done:
+    study = Study(ns.bundle)
+    report: dict[str, object] = {"impact": study.withdraw(ns.record, ns.reason)}
+    if ns.delete:
+        report["deleted"] = study.delete_withdrawn()
+    return Done(report, f"HALBRAND / WITHDRAW\n{_as_json(report)}")
+
+
+def _demo(ns: argparse.Namespace) -> Done:
+    study = Study.synthetic(ns.out, preset=ns.preset, seed=ns.seed)
+    study.plan()
+    if ns.preset == "harness":
+        report = study.check()
+        return Done(report, report_text("check", report))
+    study.audit()
+    study.train()
+    study.evaluate()
+    return Done(study.report(), study.report(as_markdown=True))
+
+
+COMMANDS: dict[str, Callable[[argparse.Namespace], Done]] = {
+    "import": _import,
+    "check": _check,
+    "plan": _plan,
+    "audit": _audit,
+    "fit": _fit,
+    "test": _test,
+    "compare": _compare,
+    "withdraw": _withdraw,
+    "demo": _demo,
+}
+
+
+def _as_json(report: Mapping[str, object]) -> str:
+    return json.dumps(report, indent=2, sort_keys=True)
+
+
+def _say(text: str) -> None:
+    """Prints a text. A reader such as `head` may stop before its end."""
     try:
-        if ns.command == "import":
-            if ns.list_tools:
-                print(list_tools(ns.folder, layout=ns.layout, tools=ns.tools))
-                return 0
-            report = import_traces(
-                ns.folder, ns.out, layout=ns.layout, outsiders=ns.outsider, tools=ns.tools
-            )
-            if ns.json:
-                print(json.dumps(report, indent=2, sort_keys=True))
-            else:
-                print(f"Imported {report['tasks']} tasks into {ns.out}")
-                print(report_text("import", report))
-                print(f"\nNext: halbrand check {shlex.quote(str(ns.out))}")
+        print(text, flush=True)
+    except BrokenPipeError:
+        # Python would try to write the rest once more when it ends.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Runs one command and returns its exit code."""
+    ns = build_parser().parse_args(argv)
+    try:
+        if ns.command == "import" and ns.list_tools:
+            _say(list_tools(ns.folder, layout=ns.layout, tools=ns.tools))
             return 0
-
-        if ns.command == "check":
-            report = Study(ns.bundle).check()
-            text = report_text("check", report)
-            print(json.dumps(report, indent=2, sort_keys=True) if ns.json else text)
-            return {"no": 0, "yes": 3, "cannot_tell": 4}[report["answer"]]
-
-        if ns.command == "plan":
-            if ns.target.is_file():
-                out_dir = ns.out or ns.target.with_suffix(".hb")
-                Study.from_toml(ns.target, out_dir)
-                report = {
-                    "status": "initialized",
-                    "bundle": str(out_dir),
-                    "next": "write its records with halbrand.RunBundle, as docs/data-contract.md "
-                    "shows, then run halbrand check",
-                }
-                text = (
-                    f"Created an empty study in {out_dir}. Write its records with "
-                    "halbrand.RunBundle, as docs/data-contract.md shows, then run\n"
-                    f"  halbrand check {shlex.quote(str(out_dir))}"
-                )
-                complete = True
-            else:
-                report = Study(ns.target).plan()
-                text = report_text("plan", report)
-                complete = report["complete"]
-            print(json.dumps(report, indent=2, sort_keys=True) if ns.json else text)
-            return 0 if complete else 3
-
-        if ns.command == "audit":
-            study = Study(ns.bundle)
-            report = study.audit(
-                target=ns.target, budget=ns.budget, max_known_errors=ns.max_known_errors
-            )
-            if ns.json:
-                print(json.dumps(report, indent=2, sort_keys=True))
-            else:
-                print(report_text("audit", report))
-                print(f"\nFull report: {ns.bundle / 'report' / 'audit.json'}")
-            return 0
-
-        if ns.command == "fit":
-            study = Study(ns.bundle)
-            report = study.train(
-                estimator=ns.model,
-                challenger=ns.challenger if ns.challenger != "none" else None,
-                allow_negative_control=ns.allow_negative_control,
-            )
-            if ns.json:
-                print(json.dumps(report, indent=2, sort_keys=True))
-            else:
-                print(report_text("fit", report))
-                print(f"\nNext: halbrand test {shlex.quote(str(ns.bundle))}")
-            return 0
-
-        if ns.command == "test":
-            study = Study(ns.bundle)
-            report = study.evaluate(model_name=ns.model)
-            text = report_text("test", report)
-            print(json.dumps(report, indent=2, sort_keys=True) if ns.json else text)
-            return 0
-
-        if ns.command == "compare":
-            report = compare_runs(ns.run_a, ns.run_b)
-            text = report_text("compare", report)
-            print(json.dumps(report, indent=2, sort_keys=True) if ns.json else text)
-            return 0
-
-        if ns.command == "withdraw":
-            study = Study(ns.bundle)
-            report = {"impact": study.withdraw(ns.record, ns.reason)}
-            if ns.delete:
-                report["deleted"] = study.delete_withdrawn()
-            _emit(report, as_json=ns.json, title="WITHDRAW")
-            return 0
-
-        if ns.command == "demo":
-            study = Study.synthetic(ns.out, preset=ns.preset, seed=ns.seed)
-            study.plan()
-            if ns.preset == "harness":
-                report = study.check()
-                text = report_text("check", report)
-                print(json.dumps(report, indent=2, sort_keys=True) if ns.json else text)
-                return 0
-            study.audit()
-            study.train()
-            study.evaluate()
-            if ns.json:
-                print(json.dumps(study.report(as_markdown=False), indent=2, sort_keys=True))
-            else:
-                print(study.report(as_markdown=True))
-            return 0
+        done = COMMANDS[ns.command](ns)
+        _say(_as_json(done.report) if ns.json else done.text)
+        return done.code
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"halbrand error: {exc}", file=sys.stderr)
         return 2
-    return 0
+    except KeyboardInterrupt:
+        print("halbrand stopped", file=sys.stderr)
+        return 130  # What a shell says about a program that was stopped with Ctrl-C.
 
 
 if __name__ == "__main__":

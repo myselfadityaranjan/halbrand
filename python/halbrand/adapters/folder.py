@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import Any
 
 from halbrand import _core
+from halbrand.reports import ImportReport
 
 LAYOUT = "{harness}/{agent}/{task}.json"
 CUTOFFS = (5, 10, 20, 40)
@@ -21,7 +21,7 @@ def import_traces(
     outsiders: Iterable[str] = (),
     cutoffs: Sequence[int] = CUTOFFS,
     tools: str | Path | None = None,
-) -> dict[str, Any]:
+) -> ImportReport:
     """Creates a study from every trace in `folder` and says what was found.
 
     `layout` tells where a file's path names the harness, the agent and the task, and optionally the
@@ -33,16 +33,30 @@ def import_traces(
 
     `tools` is the path of a file that says what tools do. Without it, a tool that Halbrand does not
     know stops the import; `list_tools` writes such a file for you to fill in.
+
+    >>> import halbrand as hb
+    >>> found = hb.import_traces("traces", "study.hb")
+    >>> found["tasks"], found["warnings"]
+    (40, [])
+    >>> hb.Study("study.hb").check()["answer"]
+    'yes'
     """
-    report: dict[str, Any] = json.loads(
-        _core.import_study(folder, out, layout, set(outsiders), list(cutoffs), tools)
-    )
-    return {"bundle": str(out), **report}
+    text = _core.import_study(folder, out, layout, set(outsiders), list(cutoffs), tools)
+    report: ImportReport = json.loads(text)
+    return {**report, "bundle": str(out)}
 
 
 def list_tools(folder: str | Path, *, layout: str = LAYOUT, tools: str | Path | None = None) -> str:
     """Lists the tools in a folder of traces, and what each counts as, as a file for `tools`.
 
     Tools that Halbrand does not know have a question mark.
+
+    >>> import halbrand as hb
+    >>> print(hb.list_tools("traces"))
+    [harness-1]
+    bash = { shell = "command" }  # 80 calls in 80 runs
+    <BLANKLINE>
+    [harness-2]
+    bash = { shell = "command" }  # 80 calls in 80 runs
     """
     return _core.list_tools(folder, layout, tools)
