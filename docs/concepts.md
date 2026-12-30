@@ -1,39 +1,122 @@
-# Concepts & Two-Clock Replay
+# Concepts
 
-## Five Distinct Attribution Questions
+This page explains the words that all other pages use. After that it says how Halbrand handles time, and what it answers when it does not know.
 
-A single "identity confidence" score obscures which hypothesis is actually supported by behavioral telemetry. Halbrand separates five distinct claim levels (`anor::ClaimLevel`):
+## Glossary
 
-| Level | Claim | Ground Truth Required | Valid Output |
-| --- | --- | --- | --- |
-| 1 | `operator_mode` | Opt-in human sessions, instrumented agent runs, labeled handoffs | Automation-like, human-like, mixed, or insufficient |
-| 2 | `runner` | Automation software and version recorded by the experiment controller | Runner consistency only; underlying model remains unresolved |
-| 3 | `model_family` | Verified assignments across runners, task classes, and conditions | Family label only when family-level crossed evaluation passes |
-| 4 | `model_release` | Fixed candidate set, exact release provenance, independently varied factors, absent candidates | Versioned name, `abstain`, `insufficient`, or `unsupported` |
-| 5 | `enrolled_continuity` | One consenting participant's earlier enrollment reference and later probe | Consistent, inconsistent, or inconclusive for that single reference |
+### Agent
 
-A study can run with `model_family` or `model_release`. The claim is your own statement about what the names of the agents stand for. Halbrand repeats it in every result and does not check it. A study with one of the other claims is refused: `enrolled_continuity` has its own functions in `halbrand.hollin`, and nothing in Halbrand answers the first two questions yet.
+What you compare or want to recognise. An agent is often one AI model, but it can also be one version of a program that uses a model.
 
-## Two-Clock Visibility Contract (`ithil`)
+### Harness
 
-Offline logs contain both when an event occurred (`occurred_ms`) and when it became usable by the scoring service (`available_ms`). Replaying by `occurred_ms` leaks future telemetry into training.
+The program that an agent runs in, such as OpenHands or mini-swe-agent. The harness gives the agent its tools, carries out what it asks for, and stops it at a limit. In the files and settings of a study it is called `runner`.
 
-`halbrand-ithil` enforces:
+### Task
 
-1. **Strict causality**: Every observation must satisfy `0 <= occurred_ms <= available_ms`.
-2. **Service-availability cutoffs**: Replay at `cutoff_ms` retains only observations with `available_ms <= cutoff_ms` and records `late_excluded_events`.
-3. **Revision isolation**: Late corrections carrying a higher `revision` are applied only at cutoffs greater than or equal to the correction's `available_ms`.
-4. **Duplicate quarantine**: An event sent more than once keeps its first arrival. If the newest revision of an event has conflicting versions, it is either quarantined (marking `AssessmentState::Degraded`) or rejected in fail-fast mode. A later revision settles the conflict.
-5. **Gap & privacy segmentation**: Missing sequence numbers, flags such as `privacy_boundary`, and a new `segment_id` split a stream, so that no feature is measured across a place where something may be missing. Each cut is reported under `gaps`, if later events follow it. [What each view measures](features.md#where-a-recording-is-cut) lists them all.
+The job that an agent gets, such as one bug to fix. Agents can only be compared on tasks that they all worked on.
 
-The result depends only on which records arrived by the cutoff. Their input order does not matter, and neither does anything that arrives later, even a malformed record.
+### Run
 
-## Explicit Silence States
+One attempt by one agent at one task in one harness. The file that records it is a **trace**. Files and reports call a run a **trial**.
 
-A blank score never implies rejection. Every Halbrand assessment carries an explicit `AssessmentState`:
+### Study
 
-- `issued`: Passed frozen compatibility, evidence, and calibration gates.
-- `abstain`: Evidence was usable, but ambiguous or out-of-distribution.
-- `insufficient`: Required evidence had not arrived by `cutoff_ms` or lacked minimum overlap.
-- `unsupported`: Input modality, telemetry granularity (`summary_only`), or feature schema is outside tested scope.
-- `degraded`: Upstream ingestion queue saturated or conflicting duplicates were quarantined.
+A folder whose name ends in `.hb`. It holds the runs, the settings in `study.toml`, and the reports of every command that you ran on it. [Files of a study](data-contract.md) describes what is inside.
+
+### Step
+
+One action of an agent, such as reading a file or running the tests. Steps are counted from the start of the run.
+
+### Cutoff
+
+The point in a run up to which Halbrand looks, for example 20 steps or 800 milliseconds. What comes later is ignored.
+
+### View
+
+One way to turn a run into numbers. `counts_v1` counts how often each action was used, and `order_v1` counts which action followed which. `order_v1@20` is this view with a cutoff of 20 steps. [What each view measures](features.md) lists them all.
+
+### Key
+
+What a view sees of one run, written as text. If two runs have the same key, no rule that reads this view can tell them apart.
+
+### Listed agent and outsider
+
+A **listed agent** is one that a model may name. An **outsider** is any other agent. For an outsider, the right answer is no name. A study needs runs by outsiders to find out how often a model names a stranger by mistake.
+
+### Block
+
+One task with all runs of the listed agents on it, in every harness. A block is **complete** if every listed agent gets its right name in all of these places. One wrong or missing name is enough to spoil it.
+
+### Group
+
+Tasks that belong together, such as those of one repository. They are not independent, so the tasks of a group count as one piece of evidence. Without groups, each task counts on its own.
+
+### Part
+
+The share of the tasks that is used for one purpose. A model learns from the `fit` part. The other parts choose between models (`selection`), decide when a model may give a name (`calibration`) and measure how good it is (`test`). A group is never spread over two parts. [Which tasks go where](plan.md#which-tasks-go-where) has the numbers.
+
+### Sealed test
+
+The runs of the `test` part. Once a study is planned, only `halbrand test` looks at what the agents did in them, and it counts how often.
+
+### Naming gate
+
+The rule that decides whether a model gives a name or stays silent. [When a model may give a name](protocols.md#when-a-model-may-give-a-name) explains it.
+
+### Recording setup
+
+Everything that is known about a run apart from what the agent did: the harness, its version, the platform, and fields of your own. If the setup differs between two agents, a model can learn the setup instead of the agent.
+
+### Negative control
+
+A model that was trained although the study cannot support it, for example because two agents never shared a harness. Its reports say so. A good score of such a model shows how misleading the data are.
+
+## What a study can claim
+
+`claim` in `study.toml` says what the names of the agents stand for. It is your own statement. Halbrand repeats it in every result and does not check it.
+
+| `claim` | The question | What Halbrand offers |
+| --- | --- | --- |
+| `model_family` | Which kind of model was it? | A study |
+| `model_release` | Which exact release was it? | A study |
+| `enrolled_continuity` | Is this still the same person? | [Experimental functions](continuity.md), no study |
+| `operator_mode` | Was it a person or a program? | Nothing yet |
+| `runner` | Which harness was it? | Nothing yet |
+
+A study with one of the last three claims is refused.
+
+## The two clocks
+
+An event has two times:
+
+- `occurred_ms` says when it happened.
+- `available_ms` says when it arrived where it is used.
+
+The second one decides what a cutoff lets through. Say an agent opens a file after 440 ms, and the event arrives after 460 ms. With a cutoff of 450 ms, Halbrand does not see it. A program that had to answer after 450 ms would not have seen it either. If only the first time counted, a study would promise results that nobody can reach in use.
+
+Many traces record the order of the steps and no times. Both fields then hold the number of the step, and the cutoffs are numbers of steps.
+
+These rules hold for every event:
+
+- **It cannot arrive before it happened.** Such a record is refused.
+- **A correction counts from its own arrival.** At an earlier cutoff, the old version is used.
+- **A copy counts once.** If an event was sent twice, the first arrival is used.
+- **Two versions that contradict each other are left out.** The run is then `degraded`, unless a later correction settles it.
+- **Nothing is measured across a gap.** If events are missing, or recording was paused, the actions before and after are not neighbours. [Where a recording is cut](features.md#where-a-recording-is-cut) lists all cases.
+
+The order in which you store the events changes nothing. Neither does an event that arrives after the cutoff.
+
+## When there is no name
+
+Silence is an answer of its own, and never counts as "not one of the listed agents". Every result has a `state`:
+
+| `state` | Meaning |
+| --- | --- |
+| `issued` | There is a result. For a model, this means that it gave a name. |
+| `abstain` | There was enough to see, but the model could not decide, or was not allowed to. |
+| `insufficient` | There was too little to see at the cutoff, or the run did not finish. |
+| `unsupported` | The view does not work for this kind of recording. |
+| `degraded` | Events were lost, or contradict each other. |
+
+`reason` next to it says more. A test never drops a run that got no name. It counts as silent.

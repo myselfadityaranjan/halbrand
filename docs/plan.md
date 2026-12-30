@@ -1,11 +1,15 @@
-# Planning a Study
+# Plan a study
 
-`halbrand plan` answers one question: does every agent have a run of every task in every harness? It also decides which tasks a model may learn from, and which ones stay unseen for the final test.
+`halbrand plan` answers one question: does every agent have a run of every task in every harness? If not, it says which runs to collect. It also decides which tasks a model may learn from, and which ones nobody looks at until the final test.
+
+You need a plan only if you want to [recognise agents](recognise.md). `halbrand check` works without one.
 
 <!-- run -->
 ```sh
 halbrand plan study.hb
 ```
+
+This is the answer for a study in which agent B has not run in harness Y yet:
 
 <!-- not printed: tests/test_plan.py compares it with a study that lacks runs -->
 ```text
@@ -29,42 +33,29 @@ How the runs are used:
 The recording setup alone names the right agent in 67% of runs. Chance is 67%.
 ```
 
-Add `--json` for the full report, which is also stored as `report/plan.json`. The command exits with 0 if the answer is yes, with 3 if it is not, and with 2 if the study cannot be planned. The report says the same in `complete`. The report and the splits are stored together or not at all.
+| Answer | `status` in `--json` | What to do |
+| --- | --- | --- |
+| YES | `crossed` | Go on with `halbrand audit`. |
+| NOT YET | `collect` | Collect the runs in the list. You can train without them, with a warning. |
+| NO | `confounded_no_overlap` | Run the agents in the same harness. Some agents share none with the others, not even through a third agent, so a difference between them could come from the harness. `halbrand fit` refuses. |
 
-You need a plan only to train a model. `train()` and `audit()` make one themselves.
+The status looks at the `fit` and `selection` tasks only, because a model is made from those. The command exits with 0 if no run is missing in any part, with 3 if one is, and with 2 if the study cannot be planned.
+
+`--json` prints the full report, which is also stored as `report/plan.json`. `halbrand audit` and `halbrand fit` make a new plan by themselves.
 
 ## Which runs are expected
 
-Every listed agent should run every task under each `runner` and each `condition` that any listed agent used. It does not matter which part of the study showed them first: a harness that was tried on a single task is missing from all the others.
+Every listed agent should run every task under each `runner` and each `condition` that any listed agent used. A harness that was tried on a single task is therefore missing from all the others.
 
-So use `runner` and `condition` only for something you can change while the task stays the same. If a value describes the task or a single run, record it in a field of your own. The plan warns if most runners or most conditions occur in one task only, and refuses a study that lacks more than 500,000 runs.
+So use `runner` and `condition` only for things that you can change while the task stays the same. Record anything else in a field of your own. The plan warns if most runners or conditions occur in one task only, and refuses a study that lacks more than 500,000 runs.
 
-## Which runs count
+A run counts if it finished, lost no events, and has a label and a context record. If a task was run more than once in the same way, one usable run is enough.
 
-A run counts if it finished, lost no events, and has a label and a context record. The others are missing until they do. If a task was run more than once in the same way, one usable run is enough. The answer stays "not yet" while a planned run has no label or no runner, because it could be a run of another harness. If that run will never have them, withdraw it.
-
-You can register every trial at the start, and the plan shows what is left. It needs one trial of a listed agent with a label and a context record, because such records name the harnesses to compare. You can write them before the trial runs. Until a trial has a context record, it is grouped like the other runs of its task. This has two limits:
-
-- If related tasks share a `task_lineage`, record it for at least one trial of each task before the first plan. Until then, Halbrand takes each block for a task of its own, and refuses to go on if a later record shows that it split related tasks.
-- If you group by other fields, at least one trial of each task must record them before the first plan. If a field differs between the runs of one task, as `runner` does, every trial must record it.
-
-A task keeps its group if the records that named it are withdrawn or deleted later.
-
-Grouping by such a field spreads the runs of one task over several parts. A run is then missing only if no part has it. It is counted in the part that has other runs of this task under the same runner and condition, or else in the first part that has the task.
-
-The status says how far the fit and selection tasks are, because a model is made from those:
-
-| Status | Meaning |
-| --- | --- |
-| `crossed` | Every agent has a usable run of every fit and selection task, under every runner and condition. |
-| `collect` | Runs are missing. You can train, with a warning. |
-| `confounded_no_overlap` | Some agents share no runner with the others, not even through a third agent. A difference between them could come from the runner, so `train()` refuses unless you ask for a negative control. |
-
-A model learns only from the fit tasks, so the plan also looks at those alone. It warns if agents share no runner there, or if an agent has no usable run there, because a model cannot name what it never saw. `train()` refuses in both cases. If an agent has no usable run in the calibration or test tasks, a warning says so.
+The answer stays NOT YET while a planned run has no label or no runner, because it could belong to another harness. If that run will never have them, [withdraw](data-contract.md#withdrawing-a-trial-or-participant) it.
 
 ## Which tasks go where
 
-Out of 30 tasks, 16 are used to learn from, 4 to choose a model, 4 to calibrate it and 6 to test it. Related tasks stay together, as `group_by` in `study.toml` defines them, and count as one. The first plan decides this from `seed`, the names of the tasks, and which of them a listed agent ran. The same study always gets the same split.
+Out of 30 tasks, 16 are used to learn from, 4 to choose a model, 4 to calibrate it and 6 to test it. Related tasks stay together, as `group_by` in `study.toml` defines them, and count as one.
 
 Small studies get fewer parts:
 
@@ -77,33 +68,42 @@ Small studies get fewer parts:
 | 5 | 3 | 0 | 1 | 1 |
 | 6 | 3 | 1 | 1 | 1 |
 
-With one or two, `train()` refuses, because the model could not be calibrated or tested. It also refuses if one of these parts has no task left, for example because its runs were withdrawn. The next new task of a listed agent then goes there.
+With one or two, `fit` refuses, because the model could not be calibrated or tested.
 
-Outsiders are also split by the agent behind them, as described in [Protocols](protocols.md).
+The first plan decides which task goes where. It uses `seed`, the names of the tasks, and which of them a listed agent ran. The same study always gets the same split.
 
-## When you add trials
-
-Write the larger tables and run `plan` again. No trial changes its part:
-
-- A new trial of a known task joins the part of that task.
-- A new task goes to the part that lacks the most tasks. Fit, test and calibration come first if one of them has no task of a listed agent.
-- A new outsider agent goes to the part with the fewest outsider agents.
-- An outsider that was left out, for example because it had no label, is looked at again. After the test set was opened, it stays out.
-
-Until then, `check()` and `evaluate()` refuse to go on, so that no trial is ignored without a word. A model does not know the trials that joined after it was trained. So `evaluate()` also refuses if the usable trials that it could learn from changed since, and asks you to train again before the test set is opened. Once a model was scored on the test set, nothing can join, because the result would no longer be from an unseen test. Make a new study with all trials instead.
-
-A plan also refuses to go on if a trial's group changed after it was placed, or the label of an outsider that is in use.
-
-## Your own splits
-
-`RunBundle.write_splits` stores splits that you made yourself. Halbrand checks that related trials are in one part and that every trial has a row. It never adds to them. To leave a trial out, give its row an `excluded_reason`. [Train in one harness and test in another](python.md#train-in-one-harness-and-test-in-another) is an example.
+**Outsiders** are also split by agent, so that the test has strangers that the model never met. This takes at least three outsider agents. With two, choosing and calibrating share one. With one, none is left for the test. An outsider run whose agent and task belong to different parts is left out, and the plan says how many there are.
 
 ## When the setup gives the agent away
 
-If one agent always ran on a Mac and the other on Linux, a model can tell them apart without looking at what they did. The plan therefore trains small classifiers on the context records alone and tests them on tasks that they have not seen. One classifier sees all fields, and each field and each pair of fields has one of its own.
+If one agent always ran on a Mac and the other on Linux, a model can tell them apart without looking at what they did. So the plan tries to name the agent from the [recording setup](concepts.md#recording-setup) alone, on tasks that it did not learn from. It uses all fields together, each field, and each pair of fields.
 
-A pair can say what neither field says alone. If agent A ran on a Mac in one harness and on Linux in the other, and agent B the other way round, then platform and harness together name the agent every time. Combinations of three or more fields are not looked for one by one.
+It warns if this beats always naming the most common agent by at least 10 points, and luck does not explain it. The warning names the fields. Every later result repeats it.
 
-It warns if a classifier beats always naming the most common agent by at least 10 points, and luck does not explain it. For all fields together and for a single field, being right in every run that records them is enough. Otherwise, and always for a pair, the classifier must be better in so many tasks that luck would do that less than once in 20 times. The more fields or pairs there are to try, the more tasks that takes. The warning names the fields that give the agent away on their own, and then the pairs of other fields that do so together, such as `platform with runner`.
+- **Two fields can say together what neither says alone.** Say agent A ran on a Mac in one harness and on Linux in the other, and agent B the other way round. Then platform and harness together name the agent every time. Three or more fields are not searched for such a combination.
+- **No warning is no proof.** With 4 tasks, the plan only notices a setup that is always right. It also warns by mistake in up to 8% of simulated studies. [Known issues](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md) has the numbers.
 
-This warning, and those about agents that share no runner or never ran under a value listed in `vary`, hold for every result of the study. So the audit, the fit, the evaluation and the report repeat them. The same is true if an agent has no usable run to learn from. If it has none in the calibration tasks, the fit and the evaluation say so, and if it has none in the test tasks, the evaluation does. The evaluation looks at the runs as they are when it starts, and stores the plan again.
+## Plan before you have all runs
+
+You can register every run at the start, and the plan shows what is left. It needs one run of a listed agent with a label and a context record, because such records name the harnesses to compare. You can write them before the run starts.
+
+Record two things early, because a later record can show that related tasks were already split, and Halbrand then refuses to go on:
+
+- **`task_lineage`**, if tasks are related: for at least one run of each task before the first plan.
+- **Any other field in `group_by`**: also for at least one run of each task. If the field differs between the runs of one task, every run must record it.
+
+## When you add runs
+
+Write the larger tables and run `halbrand plan` again. No run changes its part:
+
+- A new run of a known task joins the part of that task.
+- A new task goes to the part that lacks the most tasks. Fit, test and calibration come first if one of them has no task of a listed agent.
+- A new outsider agent goes to the part with the fewest outsider agents.
+
+Until you plan again, `check` and `test` refuse to go on, so that no run is ignored without a word. If runs were added that the model could have learned from, `test` asks you to train again first.
+
+Once a model was scored on the test set, nothing can join, because the test would no longer be unseen. Make a new study with all runs instead.
+
+## Your own splits
+
+You can also decide yourself which run goes where, and store it with `RunBundle.write_splits` in Python. Halbrand checks that related runs are in one part and that every run has a row, and never changes the table. To leave a run out, give its row an `excluded_reason`. [Train in one harness and test in another](python.md#train-in-one-harness-and-test-in-another) is an example.
