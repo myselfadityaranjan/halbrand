@@ -17,7 +17,9 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -47,6 +49,10 @@ MODELS: dict[str, tuple[str, list[str], tuple[float, float, float]]] = {
         (0.15, 0.03, 0.50),
     ),
 }
+CONTEXT_WINDOW = 1_000_000  # The smallest of the four.
+# Alibaba only caches what is marked, and only OpenCode marks it without being told to.
+NEEDS_CACHE_MARKS = {"qwen/qwen3.8-flash"}
+OPENROUTER = "https://openrouter.ai/api/v1"
 DROPPED_IF_TOO_DEAR = "openai/gpt-5.6-luna"
 HARNESSES = {"mini-swe-agent": "3.1.0", "openhands-sdk": "1.73.1", "opencode-v2": "2.6.7"}
 
@@ -56,6 +62,16 @@ PROJECT_BIN = "/opt/conda/envs/testbed/bin"
 IMAGE_PATH = (
     f"/opt/conda/bin:{PROJECT_BIN}:/opt/conda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:"
     "/usr/bin:/sbin:/bin:/lib/jvm/java-17-openjdk-amd64/bin"
+)
+
+# The images are made for Intel. An ARM computer emulates them, and OpenCode's Intel build crashes
+# then. Its ARM build works, given the ARM system libraries, and still starts the image's own tools.
+ON_ARM = platform.machine() in ("arm64", "aarch64")
+ARM_BUILD = "opencode-arm"
+ARM_LIBRARIES = "/lib/aarch64-linux-gnu"
+ARM_SHA512 = (
+    "028ac74bf02360c39edbc248fc458156934b7fb79048ca54f2c19ff2b2bc4843"
+    "62c6d88a1ad6313d119dc0fbcd515b727fee6db95822c2698e8997624b82b552"
 )
 
 # The gates of the pilot.
@@ -89,6 +105,12 @@ MADE_AGAIN = [
     "ModelNotFoundError",
     "UnsupportedModelParametersError",
 ]
+# Harbor does not know OpenRouter's words for this, and calls it an ordinary crash of the agent.
+CRASHED = "NonZeroAgentExitCodeError"
+OUT_OF_CREDIT = re.compile(
+    r"(requires more|insufficient|exceed your available) credits|(key|budget) limit exceeded",
+    re.IGNORECASE,
+)
 
 
 def request_body(model: str) -> dict[str, Any]:
@@ -106,21 +128,39 @@ def agent(harness: str, model: str, data: Path) -> dict[str, Any]:
     body = request_body(model)
     options: dict[str, Any] = {"version": HARNESSES[harness]}
     if harness == "mini-swe-agent":
-        options["config_file"] = str(_mini_config(model, data))
+        options["config_file"] = str(_mini_path(model, data))
     elif harness == "openhands-sdk":
         # Its own default is high effort, so it has to be set here too.
         options |= {"max_iterations": REPLIES, "reasoning_effort": EFFORT}
         options["config"] = {"litellm_extra_body": body}
+        if model in NEEDS_CACHE_MARKS:
+            options["config"]["capability_overrides"] = {"supports_prompt_cache": True}
     else:
         options["disable_web_search"] = True
         options["opencode_config"] = {
             "agents": {"build": {"steps": REPLIES}, "title": {"disabled": True}},
             "providers": {"openrouter": {"models": {model: {"body": body}}}},
         }
-    return {"name": harness, "model_name": f"openrouter/{model}", "kwargs": options}
+    found: dict[str, Any] = {"name": harness, "model_name": f"openrouter/{model}"}
+    if model in NEEDS_CACHE_MARKS and harness != "opencode-v2":
+        # LiteLLM, which these two use, removes the marks on its OpenRouter route. It keeps them on
+        # its plain one, which needs the address, or it would send the key to OpenAI.
+        found |= {"model_api_format": "openai_chat_completions", "base_url": OPENROUTER}
+    return found | {"kwargs": options}
 
 
-def _mini_config(model: str, data: Path) -> Path:
+def mini_config(model: str) -> dict[str, Any]:
+    settings: dict[str, Any] = {
+        # It looks this up in a list that lacks new models, and fails without it.
+        "context_window": CONTEXT_WINDOW,
+        "model_kwargs": {"extra_body": request_body(model)},
+    }
+    if model in NEEDS_CACHE_MARKS:
+        settings["set_cache_control"] = "default_end"
+    return {"agent": {"step_limit": REPLIES}, "model": settings}
+
+
+def _mini_path(model: str, data: Path) -> Path:
     return data / "mini" / f"{model.replace('/', '_')}.yaml"
 
 
@@ -128,17 +168,64 @@ def job(task: str, group: str, models: list[str], data: Path) -> dict[str, Any]:
     """All runs of one task, made together and in shuffled order."""
     agents = [agent(h, m, data) for h in HARNESSES for m in models]
     random.Random(f"{SEED}:{task}").shuffle(agents)
+    environment: dict[str, Any] = {"type": "docker"}
+    if (data / ARM_BUILD).exists():
+        environment["mounts"] = arm_mounts(data / ARM_BUILD)
     return {
         "job_name": task,
         "jobs_dir": str(data / "runs" / group),
         "n_concurrent_trials": AT_ONCE,
         "atif_versions": ["1"],
         "retry": {"max_retries": 2, "include_exceptions": RETRIED},
-        "environment": {"type": "docker"},
+        "environment": environment,
         "verifier": {"disable": True},
         "agents": agents,
         "tasks": [{"path": str(data / "tasks" / task)}],
     }
+
+
+def arm_mounts(build: Path) -> list[dict[str, Any]]:
+    places = {
+        "opencode": "/usr/local/bin/opencode",
+        "lib": ARM_LIBRARIES,
+        "lib/ld-linux-aarch64.so.1": "/lib/ld-linux-aarch64.so.1",
+    }
+    return [
+        {"type": "bind", "source": str(build / name), "target": target, "read_only": True}
+        for name, target in places.items()
+    ]
+
+
+def prepare_arm_build(data: Path) -> None:
+    """Fetches OpenCode's ARM build and its libraries inside a throwaway container."""
+    version, image = HARNESSES["opencode-v2"], task_list()["groups"]["pilot"][0]["image"]
+    package = "https://registry.npmjs.org/@opencode/cli-linux-arm64/-/cli-linux-arm64"
+    script = f"""set -e
+cd /tmp
+curl -fsSL {package}-{version}.tgz -o opencode.tgz
+echo "{ARM_SHA512}  opencode.tgz" | sha512sum --check
+tar xzf opencode.tgz
+dpkg --add-architecture arm64
+apt-get update -qq
+apt-get install -y -qq --no-install-recommends libc6:arm64 libgcc-s1:arm64 >/dev/null
+mkdir -p /out/lib
+cp package/bin/opencode /out/
+cp -L {ARM_LIBRARIES}/*.so* /out/lib/
+"""
+    check_image(image)
+    unfinished = data.resolve() / f"{ARM_BUILD}.unfinished"
+    unfinished.mkdir(exist_ok=True)
+    start = ["docker", "run", "--rm", "--platform", "linux/amd64"]
+    folder = ["--mount", f"type=bind,source={unfinished},target=/out"]
+    subprocess.run([*start, *folder, image, "bash", "-c", script], check=True)
+    for mount in arm_mounts(unfinished):
+        parts = f"type=bind,source={mount['source']},target={mount['target']},readonly"
+        start += ["--mount", parts]
+    command = [*start, image, "opencode", "--version"]
+    found = subprocess.run(command, capture_output=True, text=True).stdout
+    if version not in found:
+        raise SystemExit(f"OpenCode's ARM build does not start: {found.strip() or 'no answer'}")
+    unfinished.rename(data / ARM_BUILD)
 
 
 def task_list() -> dict[str, Any]:
@@ -183,14 +270,11 @@ def prepare(data: Path) -> None:
     table = pq.read_table(data / name, columns=["instance_id", "problem_statement"])
     write_tasks(data, {r["instance_id"]: r["problem_statement"] for r in table.to_pylist()})
     for model in MODELS:
-        # YAML can hold plain JSON.
-        config = {
-            "agent": {"step_limit": REPLIES},
-            "model": {"model_kwargs": {"extra_body": request_body(model)}},
-        }
-        path = _mini_config(model, data)
+        path = _mini_path(model, data)
         path.parent.mkdir(exist_ok=True)
-        path.write_text(json.dumps(config, indent=1))
+        path.write_text(json.dumps(mini_config(model), indent=1))  # YAML can hold plain JSON.
+    if ON_ARM and not (data / ARM_BUILD).exists():
+        prepare_arm_build(data)
     print(f"Wrote {len(list((data / 'tasks').iterdir()))} task folders to {data / 'tasks'}")
 
 
@@ -210,8 +294,10 @@ def start(data: Path, groups: list[str], models: list[str], go: bool) -> None:
         check_image(images[task])
         folder = data / "runs" / group / task
         if folder.exists():
+            for path in sorted(folder.glob("*/result.json")):
+                if _error(json.loads(path.read_text())) in MADE_AGAIN:
+                    shutil.rmtree(path.parent)
             command = ["harbor", "job", "resume", "--job-path", str(folder)]
-            command += [word for e in MADE_AGAIN for word in ("--filter-error-type", e)]
         else:
             path = data / "jobs" / f"{task}.json"
             path.parent.mkdir(exist_ok=True)
@@ -225,12 +311,14 @@ def start(data: Path, groups: list[str], models: list[str], go: bool) -> None:
                 f"Stopped in {task}: {stopped}. Fix the cause and start again. Only these runs "
                 "will be made again."
             )
-        if not set(errors) - set(RETRIED):
-            raise SystemExit(
-                f"Stopped: no run of {task} worked ({dict(errors)}). Look into it before going on. "
-                f"To try the task again, move {folder} away. If its container cannot start at all, "
-                "PLAN.md allows a spare task instead."
-            )
+        for harness in HARNESSES:
+            own = Counter(_error(r) for r in results(folder) if _who(r)[0] == harness)
+            if not set(own) - {*RETRIED, CRASHED}:
+                raise SystemExit(
+                    f"Stopped: no run of {harness} worked in {task} ({dict(own)}). Look into it "
+                    f"before going on. To try the task again, move {folder} away. If its container "
+                    "cannot start at all, PLAN.md allows a spare task instead."
+                )
 
 
 def check_image(image: str) -> None:
@@ -257,6 +345,8 @@ def _ready(data: Path) -> None:
         raise SystemExit("OPENROUTER_API_KEY is not set")
     if not (data / "tasks").exists():
         raise SystemExit("run `prepare` first")
+    if ON_ARM and not (data / ARM_BUILD).exists():
+        raise SystemExit("run `prepare` again: OpenCode needs its ARM build on this computer")
     for tool in ("harbor", "docker"):
         if shutil.which(tool) is None:
             raise SystemExit(f"{tool} is not installed")
@@ -274,7 +364,10 @@ def results(folder: Path) -> Iterator[dict[str, Any]]:
 
 
 def _error(result: dict[str, Any]) -> str | None:
-    return (result.get("exception_info") or {}).get("exception_type")
+    found = result.get("exception_info") or {}
+    if OUT_OF_CREDIT.search(found.get("exception_message") or ""):
+        return "ApiUsageLimitError"
+    return found.get("exception_type")
 
 
 def _who(result: dict[str, Any]) -> tuple[str, str]:
