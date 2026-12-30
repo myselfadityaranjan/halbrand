@@ -16,7 +16,7 @@ All results on real traces come from one public set: about 5,000 runs of coding 
 - **A few files need much memory.** A file of 80 MB that held 40 million numbers took 3.9 GB. An import of one file with a million runs took 4.8 GB.
 - **Packed files are not read.** Halbrand names files that end in `.gz`. Unpack them first.
 - **`import --out` cannot be the top folder of another drive.** You see `Cross-device link`. Name a new folder on that drive, such as `--out /Volumes/data/study.hb`.
-- **`check` and `diff` read all traces each time.** For the 5,000 public runs (1.1 GB), `check` takes about 10 seconds. Import the traces once if you ask often. `check` on the imported study takes about 3 seconds.
+- **`check` and `diff` read all traces each time.** For the 5,000 public runs (1.1 GB), `check` takes [about 10 seconds on 18 cores](docs/how-it-is-built.md#how-fast-it-is). If you import the traces first, `check` needs about a fifth less.
 
 ## Answers
 

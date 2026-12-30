@@ -1,37 +1,32 @@
-# Conformance Matrix & `silvertine` Benchmarks
+# Conformance
 
-## 12-Fault Conformance Suite
+Twelve mistakes can make a study of agents look right when it is wrong. A release of Halbrand must notice each of them.
 
-There are 12 faults that a release must catch. `tests/test_conformance_study.py` injects each one into a complete study, through `hb.Study` or the command line, next to a positive control that must pass. `tests/test_conformance_12.py` also checks the functions underneath.
+One test puts all twelve into complete studies, one at a time. It runs each study as a user would, from Python or the command line. Next to most of the faulty studies stands a sound one, which must still work. So Halbrand cannot pass by refusing everything.
 
-| # | Injected fault | What the study must do |
+| | What is wrong with the study | What Halbrand must do |
 | --- | --- | --- |
-| 01 | Runner shortcut | Refuse to train when agents share no runner, and list the missing slots. A forced run is labelled a negative control. |
-| 02 | Related splits | Refuse a split that puts copies of one task on both sides, even under different names, and name two of the runs |
-| 03 | Future evidence | Ignore an event that happened before the cutoff but arrived after it |
-| 04 | False chronology | Refuse order-based views for `summary_only` sources, and still allow counts |
-| 05 | Colliding inputs | Reject runners that each pass on different tasks, and count a shared outsider once |
-| 06 | Absent candidate | Count every outsider named, call conflicting agents `impossible`, and report an unfinished search as `unresolved` |
-| 07 | No names issued | Report zero coverage and an undefined error rate, and fail the coverage check |
-| 08 | Changed device | Keep the model and gate frozen, and report the unfamiliar condition separately |
-| 09 | Dropped attempts | Keep planned trials that left no evidence in every total, with the reason |
-| 10 | Model mismatch | Refuse a model whose columns are in another order, even if the shape matches |
-| 11 | Runtime overload | Mark a trial that lost events as `degraded`, with the number lost |
-| 12 | Withdrawal | Block everything made from the withdrawn records, delete them on request, and allow a clean retrain |
+| 1 | Each agent ran in a harness of its own | Refuse to train, and list the runs that are missing. If you train anyway, the report calls it a negative control. |
+| 2 | A task is in both training and test, under two names | Refuse to plan, and name two of the runs |
+| 3 | An event happened before the cutoff but arrived after it | Leave it out at this cutoff, and use it at a later one |
+| 4 | The source gives only totals, and the order of the events is made up | Refuse features that need the order, and still allow counts |
+| 5 | A task can be solved in each harness alone, but not in both at once | Say that no view passes. An unknown agent that stands in the way of two tasks counts once. |
+| 6 | Unknown agents look like a known one, or two known agents look the same | Count every unknown agent that would get a name, or say `impossible`. A search that was stopped is `unresolved`. |
+| 7 | The model never gives a name | Report that it named nobody, with no error rate, and fail the check of how many runs were named |
+| 8 | The test uses a device that training never saw | Keep the model and its limits as they were, and report the new device on its own |
+| 9 | Some runs left nothing behind | Count them in every total, and say why they are empty |
+| 10 | The stored model expects its inputs in another order | Refuse the model, even though the number of inputs is right |
+| 11 | The recorder lost events | Give the run no name, and say how many events were lost |
+| 12 | A person takes back their data | Block everything made from it, delete it on request, and train again without it |
 
-Fault 08 is tested as a changed platform for agent studies. The enrolled-person version is tested on functions only, because Protocol B does not run through `Study` yet.
+For studies of agents, fault 8 is a new platform. For [the continuity of a user](continuity.md), only the functions are tested, because this has no steps of its own in a study yet.
 
-## Performance Baseline (`crates/halbrand-silvertine`)
+## Run it yourself
 
-Measured on Apple Silicon (`aarch64-apple-darwin`, Rust 1.101 release profile, single-threaded Criterion harness prior to Rayon multi-core batching):
+[Set up the project](https://github.com/myselfadityaranjan/halbrand/blob/main/CONTRIBUTING.md), and then run:
 
-| Benchmark | Workload | Median Latency | Throughput |
-| --- | --- | ---: | ---: |
-| `ithil_replay_10k_events` | Two-clock filter, dedup, gap segmentation on 10,000 events | 3.04 ms | 3.29 Melem/s |
-| `gil_extract_order_v1_10k_events` | Segment-bounded transition matrix & key extraction on 10,000 events | 378.8 µs | 26.40 Melem/s |
-| `whole_curve_12_groups` | Fewest outsiders for every target, 12 overlapping blocks, 4,096 subsets | 1.0 ms | |
-| `whole_curve_50_groups` | The same for 50 blocks, by branch and bound | 0.63 ms | |
-| `whole_curve_175_groups` | The same for 175 blocks | 97 ms | |
-| `whole_curve_500_groups` | The same for 500 blocks | 820 ms | |
+```sh
+pytest tests/test_conformance_study.py tests/test_conformance_12.py
+```
 
-The solver figures published with v0.1.0 (4.75 µs and 7.52 µs) were wrong: every block in their input was impossible, so the solver had nothing to do. A test now checks the size of the benchmark problems.
+The first file has the complete studies. The second one tries the functions underneath. In both, the test of fault 1 is called `test_fault_01_runner_shortcut`, and so on.
