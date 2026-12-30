@@ -97,9 +97,13 @@ fn a_reader_may_stop_early() {
 #[cfg(unix)]
 mod unix {
     use std::ffi::OsStr;
+    use std::fs::OpenOptions;
+    use std::io::{ErrorKind, Write as _};
+    use std::os::fd::OwnedFd;
     use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::net::UnixStream;
     use std::thread::sleep;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use super::*;
 
@@ -117,17 +121,82 @@ mod unix {
             while !folder.path().join(".study.hb.unfinished/study").exists() {
                 sleep(Duration::from_millis(2));
             }
-            let id = child.id().to_string();
-            assert!(Command::new("kill")
-                .args([signal, &id])
-                .status()
-                .unwrap()
-                .success());
+            send(signal, child.id());
             let done = child.wait_with_output().unwrap();
             assert_eq!(done.status.code(), Some(130), "{signal}");
             assert_eq!(String::from_utf8_lossy(&done.stderr), "stopped\n");
             assert!(done.stdout.is_empty());
             assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 0);
+        }
+    }
+
+    fn send(signal: &str, id: u32) {
+        let mut kill = Command::new("kill");
+        assert!(kill
+            .args([signal, &id.to_string()])
+            .status()
+            .unwrap()
+            .success());
+    }
+
+    #[test]
+    fn a_second_signal_ends_a_command_at_once() {
+        for signal in ["-INT", "-TERM"] {
+            let folder = tempdir().unwrap();
+            fs::create_dir(folder.path().join("traces")).unwrap();
+            let pipe = folder.path().join("tools.toml");
+            let mut make = Command::new("mkfifo");
+            assert!(make.arg(&pipe).status().unwrap().success());
+            let mut command = halbrand(folder.path());
+            command.args(["check", "traces", "--tools", "tools.toml"]);
+            let mut child = command
+                .stderr(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            // This waits until the command reads the file. It then waits for the end of it, which
+            // never comes.
+            let open = OpenOptions::new().write(true).open(&pipe).unwrap();
+            send(signal, child.id());
+            sleep(Duration::from_millis(200));
+            assert_eq!(child.try_wait().unwrap(), None);
+            send(signal, child.id());
+            let start = Instant::now();
+            while child.try_wait().unwrap().is_none() {
+                assert!(start.elapsed() < Duration::from_secs(20), "{signal}");
+                sleep(Duration::from_millis(2));
+            }
+            let done = child.wait_with_output().unwrap();
+            assert_eq!(done.status.code(), Some(130), "{signal}");
+            assert!(done.stdout.is_empty() && done.stderr.is_empty(), "{done:?}");
+            drop(open);
+        }
+    }
+
+    #[test]
+    fn an_output_that_takes_no_more_is_an_error() {
+        let folder = tempdir().unwrap();
+        demo::write_traces(1, &folder.path().join("traces")).unwrap();
+        // Nobody reads the other end, and it does not wait for someone who does.
+        let (mut full, _reader) = UnixStream::pair().unwrap();
+        full.set_nonblocking(true).unwrap();
+        let refused = loop {
+            if let Err(error) = full.write(&[0; 4096]) {
+                break error;
+            }
+        };
+        assert_eq!(refused.kind(), ErrorKind::WouldBlock);
+        for args in [
+            &["--version"][..],
+            &["check", "traces", "--agents", "twin-a,twin-b"],
+        ] {
+            let full = OwnedFd::from(full.try_clone().unwrap());
+            let mut command = halbrand(folder.path());
+            let child = command.args(args).stdout(full).stderr(Stdio::piped());
+            let done = child.spawn().unwrap().wait_with_output().unwrap();
+            assert_eq!(done.status.code(), Some(2), "{args:?}");
+            let expected = format!("error: the output cannot be written: {refused}\n");
+            assert_eq!(String::from_utf8(done.stderr).unwrap(), expected);
         }
     }
 

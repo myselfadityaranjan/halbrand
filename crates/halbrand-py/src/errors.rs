@@ -32,7 +32,7 @@ mod classes {
 }
 
 /// How long Ctrl-C can take to be noticed.
-const PATIENCE: Duration = Duration::from_millis(50);
+const PATIENCE: Duration = Duration::from_millis(10);
 
 /// An error that callers have no reason to tell apart from others.
 pub(crate) fn to_py_err(error: impl Display) -> PyErr {

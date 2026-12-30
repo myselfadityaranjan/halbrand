@@ -2,9 +2,10 @@
 
 use std::ffi::OsString;
 
+use halbrand::cli::{on_signal, run};
 use halbrand::StopSignal;
-use pyo3::exceptions::PyKeyboardInterrupt;
 use pyo3::prelude::*;
+use pyo3::types::{PyCFunction, PyDict, PyTuple};
 
 use crate::errors::interruptible;
 
@@ -15,23 +16,29 @@ pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
 /// Runs one command, prints what it has to say, and returns its exit code.
 #[pyfunction]
 fn cli(py: Python<'_>, argv: Vec<OsString>) -> PyResult<u8> {
+    // The command does not write through Python, so what was printed before has to go first.
+    for name in ["stdout", "stderr"] {
+        let _ = py.import("sys")?.getattr(name)?.call_method0("flush");
+    }
     let stop = StopSignal::default();
-    let before = ["SIGINT", "SIGTERM"].map(|name| stop_on(py, name));
-    let done = interruptible(py, || stop.stop(), || Ok(halbrand::cli::run(argv, &stop)));
+    let before = ["SIGINT", "SIGTERM"].map(|name| take_over(py, name, &stop));
+    let done = interruptible(py, || stop.stop(), || Ok(run(argv, &stop)));
+    // A signal that came at the last moment was for the command too.
+    let late = py.check_signals();
     for (signal, handler) in before.into_iter().flatten() {
         py.import("signal")?
             .call_method1("signal", (signal, handler))?;
     }
-    match done {
-        // The command has said so already.
-        Err(error) if error.is_instance_of::<PyKeyboardInterrupt>(py) => Ok(halbrand::cli::STOPPED),
-        done => done,
-    }
+    late.and(done)
 }
 
-/// Makes a signal stop the command, as in the program, and returns what it did before. Python
+/// Makes a signal act on the command, as in the program, and returns what it did before. Python
 /// allows this in the main thread only. In others, nothing changes.
-fn stop_on<'py>(py: Python<'py>, name: &str) -> Option<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+fn take_over<'py>(
+    py: Python<'py>,
+    name: &str,
+    stop: &StopSignal,
+) -> Option<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
     let signals = py.import("signal").ok()?;
     let signal = signals.getattr(name).ok()?;
     let before = signals.call_method1("getsignal", (&signal,)).ok()?;
@@ -39,7 +46,9 @@ fn stop_on<'py>(py: Python<'py>, name: &str) -> Option<(Bound<'py, PyAny>, Bound
     if before.is_none() {
         return None;
     }
-    let handler = signals.getattr("default_int_handler").ok()?;
+    let stop = stop.clone();
+    let handler = move |_: &Bound<'_, PyTuple>, _: Option<&Bound<'_, PyDict>>| on_signal(&stop);
+    let handler = PyCFunction::new_closure(py, None, None, handler).ok()?;
     signals.call_method1("signal", (&signal, handler)).ok()?;
     Some((signal, before))
 }

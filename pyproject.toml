@@ -53,7 +53,7 @@ docs = [
 ]
 
 [project.scripts]
-halbrand = "halbrand.cli:main"
+halbrand = "halbrand.cli:program"
 
 [project.urls]
 Homepage = "https://github.com/myselfadityaranjan/halbrand"

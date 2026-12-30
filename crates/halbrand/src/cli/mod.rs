@@ -14,6 +14,7 @@ use clap::{CommandFactory, Parser};
 use halbrand_anor::text::{printable, printable_lines};
 use signal_hook::consts::{SIGINT, SIGTERM};
 use signal_hook::flag::{register, register_conditional_shutdown};
+use signal_hook::low_level::exit;
 
 use crate::demo::DemoError;
 use crate::error::Error;
@@ -25,8 +26,8 @@ const FAILED: u8 = 2;
 /// The answer is one that a script should stop on.
 const YES: u8 = 3;
 const CANNOT_TELL: u8 = 4;
-/// The exit code of a command that was stopped. Shells use it for Ctrl-C.
-pub const STOPPED: u8 = 130;
+/// The command was stopped. Shells use this number for Ctrl-C.
+const STOPPED: u8 = 130;
 
 /// Runs the command that the program was started with. Ctrl-C stops it, and a second one ends it
 /// at once.
@@ -45,6 +46,14 @@ fn stop_on_signals(stop: &StopSignal) -> io::Result<()> {
         register(signal, stop.shared())?;
     }
     Ok(())
+}
+
+/// What Ctrl-C does while [`run`] works, for programs that get signals in another way than [`main`].
+pub fn on_signal(stop: &StopSignal) {
+    if stop.check().is_err() {
+        exit(STOPPED.into());
+    }
+    stop.stop();
 }
 
 /// Runs one command, prints what it has to say, and returns the exit code. `args` are the words
