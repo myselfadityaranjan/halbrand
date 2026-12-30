@@ -353,6 +353,27 @@ fn runs_that_were_left_out_on_purpose_are_not_missing() {
 }
 
 #[test]
+fn the_advice_for_missing_runs_does_not_depend_on_the_version() {
+    // 10 of 100 tasks have no run of the old version, or none of the new one.
+    let all = versions(100, |_| true, |_| true);
+    let mut old_lost = all.clone();
+    old_lost.old.truncate(90);
+    let mut new_lost = all;
+    new_lost.new.truncate(90);
+    for (lost, missing) in [(old_lost, [10, 0]), (new_lost, [0, 10])] {
+        let found = report(lost);
+        let comparison = found.comparison.as_ref().unwrap();
+        assert_eq!(comparison.results.verdict, Verdict::MissingResults);
+        assert_eq!(comparison.unknown.map(|unknown| unknown.missing), missing);
+        let advice = found.advice().unwrap();
+        assert!(
+            advice.starts_with("Find out why they are missing"),
+            "{advice}"
+        );
+    }
+}
+
+#[test]
 fn a_repeat_that_is_missing_counts_like_a_missing_run() {
     let mut repeated = versions(100, |_| true, |_| true);
     for runs in [&mut repeated.old, &mut repeated.new] {
@@ -872,6 +893,29 @@ fn a_change_of_the_harness_can_be_what_is_compared() {
         text.contains("WORSE.") && text.contains("do not say which version"),
         "{text}"
     );
+    // It did not change.
+    let same = Versions {
+        with_harness: true,
+        ..versions(100, |_| true, |_| true)
+    };
+    assert!(fair(same).harness_changes.is_empty());
+}
+
+#[test]
+fn half_of_all_tasks_is_enough_to_share() {
+    // The new version ran the first tasks of 100 only.
+    let first = |tasks| {
+        let mut fewer = versions(100, |_| true, |_| true);
+        fewer.new.truncate(tasks);
+        report(fewer).comparison.err()
+    };
+    assert_eq!(first(50), None);
+    let refused = Unfair::DifferentTasks {
+        shared: 49,
+        only_old: 51,
+        only_new: 0,
+    };
+    assert_eq!(first(49), Some(refused));
 }
 
 #[test]
@@ -1183,6 +1227,17 @@ fn a_few_equal_runs_can_be_chance() {
         (old.cost_usd, new.cost_usd) = (Some(0.1), Some(0.1 + 0.001 * i as f64));
     }
     assert_eq!(report(costly).comparison.err(), None);
+    // So does another number of repeats.
+    let mut repeated = repeating(10, 10);
+    repeated.new.extend(repeated.new.clone());
+    assert_eq!(report(repeated).comparison.err(), None);
+    // Nine tasks with recorded actions are too few to be sure, whatever the others say.
+    let mut few = repeating(30, 30);
+    for runs in [&mut few.old, &mut few.new] {
+        runs[9..].iter_mut().for_each(|run| run.actions.clear());
+    }
+    let few = report(few).comparison.unwrap();
+    assert!(!few.look_alike);
     // So does the order of its actions.
     let mut turned = repeating(10, 10);
     turned.measures = measures()[..1].to_vec();
@@ -1471,6 +1526,8 @@ fn every_note_has_its_case() {
     silent.new[2..4]
         .iter_mut()
         .for_each(|run| run.actions.clear());
+    // A run that crashed is left out for another reason.
+    (silent.old[9].completed, silent.old[9].actions) = (false, BTreeMap::new());
     has(
         silent,
         "3 runs of the old version and 2 of the new one have no recorded actions. They say nothing \
@@ -1493,6 +1550,16 @@ fn every_note_has_its_case() {
     has(
         costs(100, 0.2, 0.1),
         "A run of the new version costs 50% less.",
+    );
+    let mut crashed = plain();
+    crash(&mut crashed.old[0]);
+    // These crashed after they were scored.
+    crashed.new[50..55]
+        .iter_mut()
+        .for_each(|run| run.completed = false);
+    has(
+        crashed,
+        "1 run of the old version and 0 of the new one crashed without a score.",
     );
     has(costs(100, 0.0, 0.1), "A run of the new version costs more.");
     has(

@@ -409,6 +409,10 @@ fn input_that_makes_no_sense_is_refused() {
         error(short),
         "run 3 (B in Y) cannot be compared: 7 vectors instead of 8"
     );
+    let mut hostile = good();
+    hostile.runs[3].harness = "Y\u{1b}[2J".into();
+    hostile.runs[3].features.pop();
+    assert!(error(hostile).starts_with("run 3 (B in Y?[2J) cannot be compared"));
     let mut narrow = good();
     narrow.runs[3].features[0] = Some(vec![1.0]);
     assert!(error(narrow).ends_with("a vector has another length than before"));
