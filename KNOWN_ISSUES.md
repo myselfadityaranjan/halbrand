@@ -12,6 +12,7 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | --- | --- | --- |
 | A complete block is a strict test | A block counts only if every known trial in it is named correctly. With many agents per block, a few odd trials rule out most blocks even when a model gets most names right. | Reproduced |
 | Tangled tables may stay open | If hundreds of blocks compete for few keys, above all with many allowed mistakes, the solver can reach its work limit. The points it did not prove are `unresolved`, with a proved range. | Reproduced |
+| The check with shuffled names is itself a matter of luck | On a study of 8 pairs of runs, 47 of 400 seeds said `bound_is_uninformative` and the others did not. Do not change the seed to get another answer. | Reproduced |
 | The naming gate searches coarsely | It tries nine score thresholds, none above 0.9. On real coding traces it stayed shut in 66 of 72 setups. A finer search opened more, but often named too many unseen outsiders. | Reproduced |
 
 ## Importing traces
@@ -34,7 +35,8 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | A lineage can come too late | If a `task_lineage` that is recorded after the first plan shows that related tasks were already split, the study is refused. Record it for at least one trial of each task before the first plan. | Reproduced |
 | Intervals with a few hopeless groups | If a few tasks are always wrong and the others always right, a 95% interval holds the truth in about 9 of 10 simulated studies, and in 8 of 10 if the tasks also have very different numbers of trials. | Reproduced |
 | A grouping field can be needed early | If a `group_by` field differs between the runs of one task, record it for every trial before the plan. Otherwise nothing says which group a trial belongs to, and the study is refused. | Reproduced |
-| The setup warning can miss a giveaway in very small studies | With 4 to 7 tasks it missed 16 of 234 simulated ones. With one task there is nothing to measure. | Reproduced |
+| The setup warning needs a few tasks | With 4 tasks it only notices a setup that is always right. With 5 to 7 tasks it missed 116 of 2,400 simulated setups that give the agent away in 8 or 9 of 10 runs. It then often warns without naming the field. | Reproduced |
+| The setup warning can be wrong | If the setup has nothing to do with the agent, it still warns in up to 6% of simulated studies, and in 8% if the runs of an agent on one task share their values. | Reproduced |
 | Drives without file locks | On some network drives, two programs that change a study at the same moment can still collide. Write from one program at a time there. | From reading |
 | Model names that differ in case only | On most Macs and Windows PCs, `M` and `m` share one file, and reading the first one gives a checksum error. | Reproduced |
 | A study from a newer version cannot be opened | If its tables have columns that this version does not know, every step asks for a newer version. Only `halbrand withdraw --delete` works, and it keeps those columns. | Reproduced |
