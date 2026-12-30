@@ -473,7 +473,8 @@ fn the_caller_can_say_how_far_scores_go() {
     let error = compare(outlier, QUICK).unwrap_err().to_string();
     assert_eq!(
         error,
-        "run 0 (v1 in mini) cannot be compared: the score is 100, but scores go from 0 to 1"
+        "run 1 of 100 in the old version (task t000) cannot be compared: the score is 100, but \
+         scores go from 0 to 1"
     );
     // On a scale up to 10, the same loss is less than 5%.
     scored.scores = Some([0.0, 10.0]);
@@ -686,10 +687,9 @@ fn wrong_input_is_refused_with_the_reason() {
         let text = refused(&|v| v.margin = margin);
         assert!(text.contains("must be between 0 and 1"), "{text}");
     }
-    let text = refused(&|v| v.new[2].score = Some(f64::NAN));
-    assert!(
-        text.starts_with("run 12 (v2 in mini)") && text.ends_with("the score is not a number"),
-        "{text}"
+    assert_eq!(
+        refused(&|v| v.new[2].score = Some(f64::NAN)),
+        "run 3 of 10 in the new version (task t002) cannot be compared: the score is not a number"
     );
     let text = refused(&|v| v.old[2].cost_usd = Some(-1.0));
     assert!(
@@ -700,7 +700,20 @@ fn wrong_input_is_refused_with_the_reason() {
     assert!(text.ends_with("1 vectors instead of 0"), "{text}");
     assert_eq!(
         refused(&|v| v.old[1].task.clear()),
-        "run 1 (v1 in mini) cannot be compared: it does not say which task it is for"
+        "run 2 of 10 in the old version cannot be compared: it does not say which task it is for"
+    );
+    // A name cannot reach the terminal with control characters in an error either.
+    assert_eq!(
+        refused(&|v| v.new[3].agent = "x\u{1b}[31m".into()),
+        "the new version holds runs of several agents (v2, x?[31m); choose one"
+    );
+    let text = refused(&|v| {
+        v.old[9].task = "\u{1b}[2J\u{202e}t".into();
+        v.old[9].cost_usd = Some(-1.0);
+    });
+    assert!(
+        text.starts_with("run 10 of 10 in the old version (task ?[2J?t) "),
+        "{text}"
     );
     for scores in [
         [1.0, 1.0],
@@ -728,8 +741,8 @@ fn numbers_that_are_too_large_to_add_up_are_refused() {
     let count = |times: u64| move |run: &mut Run| run.actions = [("read".into(), times)].into();
     assert_eq!(
         refused(&count(u64::MAX)),
-        "run 10 (v2 in mini) cannot be compared: a number of actions is 1.8446744073709552e19, \
-         which is too large to compare"
+        "run 1 of 10 in the new version (task t000) cannot be compared: a number of actions is \
+         1.8446744073709552e19, which is too large to compare"
     );
     let text = refused(&|run| run.score = Some(-1e200));
     assert!(

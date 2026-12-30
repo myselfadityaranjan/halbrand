@@ -2,12 +2,8 @@
 
 use std::fmt;
 
-use halbrand_anor::is_invisible;
-
 use crate::report::{entry, paragraph};
-
-/// The longest name that is shown in full.
-const LONGEST: usize = 60;
+use crate::runs::printable;
 
 /// One part of a page. Names that come from a study are marked with backticks.
 #[derive(Debug, Clone)]
@@ -99,19 +95,7 @@ fn plain(text: &str) -> String {
 
 /// A name from a study, marked so that Markdown shows it as it is and notifies nobody.
 pub fn name(name: &str) -> String {
-    let safe = |c: char| match c {
-        '`' => '\'',
-        c if is_invisible(c) => '?',
-        c => c,
-    };
-    let mut shown: String = name.chars().take(LONGEST).map(safe).collect();
-    if name.chars().count() > LONGEST {
-        shown += "...";
-    }
-    if shown.trim().is_empty() {
-        shown = "(no name)".into();
-    }
-    format!("`{shown}`")
+    format!("`{}`", printable(name).replace('`', "'"))
 }
 
 /// `1 task`, `2 tasks`.

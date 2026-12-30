@@ -45,7 +45,7 @@ pub use report::{Answer, Comparison, Report};
 pub use results::{ChangedTask, Outcome, Range, Results, Unknown, Verdict};
 
 use crate::check::{Effort, Study};
-use crate::runs::{CheckError, Measure, Run, Shape};
+use crate::runs::{printable, CheckError, Measure, Run, Shape};
 use tasks::Tasks;
 
 /// A loss of 5 points in the solve rate is accepted, unless the caller says otherwise.
@@ -135,7 +135,7 @@ impl Version {
             [] => return wrong("has no runs".into()),
             [one] => one.to_string(),
             _ => {
-                let names = Vec::from_iter(agents).join(", ");
+                let names = Vec::from_iter(agents.into_iter().map(printable)).join(", ");
                 return wrong(format!(
                     "holds runs of several agents ({names}); choose one"
                 ));
@@ -162,6 +162,7 @@ impl Version {
     }
 }
 
+/// What is wrong with a run that has the right shape.
 fn problem(run: &Run, scores: Option<[f64; 2]>) -> Option<String> {
     if run.task.is_empty() {
         return Some("it does not say which task it is for".into());
@@ -198,13 +199,20 @@ pub fn compare(versions: Versions, effort: Effort) -> Result<Report, CheckError>
         ));
     }
     let mut shape = Shape::new(&measures);
-    for (index, run) in old.iter_mut().chain(&mut new).enumerate() {
-        shape.check(index, run)?;
-        if let Some(detail) = problem(run, scores) {
-            return Err(CheckError::malformed(index, run, detail));
-        }
-        if run.group.is_empty() {
-            run.group.clone_from(&run.task);
+    for (which, runs) in [("old", &mut old), ("new", &mut new)] {
+        let all = runs.len();
+        for (index, run) in runs.iter_mut().enumerate() {
+            if let Some(detail) = shape.problem(run).or_else(|| problem(run, scores)) {
+                let task = match run.task.as_str() {
+                    "" => String::new(),
+                    task => format!(" (task {})", printable(task)),
+                };
+                let run = format!("{} of {all} in the {which} version{task}", index + 1);
+                return Err(CheckError::Malformed { run, detail });
+            }
+            if run.group.is_empty() {
+                run.group.clone_from(&run.task);
+            }
         }
     }
     let versions = [Version::new("old", &old)?, Version::new("new", &new)?];
