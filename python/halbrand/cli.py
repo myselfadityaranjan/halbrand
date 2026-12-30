@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import shlex
@@ -250,7 +251,11 @@ def _say(text: str) -> None:
     """Prints a text. A reader such as `head` may stop before its end."""
     try:
         print(text, flush=True)
-    except BrokenPipeError:
+    except OSError as problem:
+        # Windows calls a pipe that nobody reads any more an invalid argument.
+        gone = os.name == "nt" and problem.errno == errno.EINVAL
+        if not (gone or isinstance(problem, BrokenPipeError)):
+            raise
         # Python would try to write the rest once more when it ends.
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
 
