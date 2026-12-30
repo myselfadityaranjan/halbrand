@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use halbrand_anor::{
-    validate_identifier, validate_label_trust, AssignmentRecord, ClockDomain, ContextRecord,
+    validate_identifier, validate_label_trust, validate_one_row_per_trial,
+    validate_one_target_per_trial, AnorError, AssignmentRecord, ClockDomain, ContextRecord,
     LabelRecord, ObservationRecord, OutcomeRecord, RunManifest, StudyConfig, TestOpening,
     WithdrawalAuditEntry, WithdrawalImpact, WithdrawalLedger, BUNDLE_FORMAT,
 };
@@ -102,7 +103,7 @@ pub struct Observations {
 impl Observations {
     fn new(table: Table) -> Self {
         let mut rows: BTreeMap<String, Vec<u32>> = BTreeMap::new();
-        if let Some(trials) = trials_of(&table) {
+        if let Some(trials) = table.texts("trial_id") {
             let mut by_place = vec![Vec::new(); trials.distinct().len()];
             for row in 0..table.len() {
                 if let (Some(place), Ok(row)) = (trials.place_of(row), u32::try_from(row)) {
@@ -138,11 +139,9 @@ impl Observations {
     }
 }
 
-fn trials_of(table: &Table) -> Option<&Texts> {
-    match table.column("trial_id") {
-        Some(Column::Text(texts)) => Some(texts),
-        _ => None,
-    }
+/// The texts in a column, in the order of the rows.
+fn texts_in<'a>(table: &'a Table, column: &str) -> impl Iterator<Item = Option<&'a str>> {
+    table.texts(column).into_iter().flat_map(Texts::iter)
 }
 
 impl Bundle {
@@ -218,7 +217,10 @@ impl Bundle {
         self.files.change(|change| {
             let stored = &change.manifest;
             if manifest.changes != stored.changes {
-                return Err(BundleError::Conflict("manifest.json"));
+                return Err(BundleError::Conflict);
+            }
+            if manifest.artifact_checksums != stored.artifact_checksums {
+                return Err(BundleError::OtherChecksums);
             }
             if !manifest
                 .test_set_openings
@@ -247,9 +249,7 @@ impl Bundle {
             let text = change.before().study_toml()?;
             let study = study::parse_supported(&text)?;
             let stored = read_columns::<ObservationRecord>(change.before(), &["clock_domain"])?;
-            if let Some(Column::Text(clocks)) = stored.column("clock_domain") {
-                study::check_clocks(clocks.iter(), &study)?;
-            }
+            study::check_clocks(texts_in(&stored, "clock_domain"), &study)?;
             let after = Accepted {
                 study_sha256: study::checksum(&text),
                 seed: study.seed,
@@ -275,17 +275,14 @@ impl Bundle {
         self.files.read(ledger)
     }
 
-    /// Stores a ledger that was read before and then changed.
+    /// Stores a ledger that was read before and then got more entries. To replace an entry, use
+    /// [`Bundle::register`].
     pub fn write_ledger(&self, new: &WithdrawalLedger) -> Result<()> {
         self.files.change(|change| {
-            let stored = ledger(change.before())?;
-            let mut reasons = stored.revoked_reasons.iter();
-            let keeps_all = new.audit_log.starts_with(&stored.audit_log)
-                && reasons.all(|(id, why)| new.revoked_reasons.get(id) == Some(why));
-            if !keeps_all {
-                return Err(BundleError::Conflict(LEDGER));
+            if !new.keeps(&ledger(change.before())?) {
+                return Err(BundleError::LostEntries);
             }
-            write_ledger(change, new)
+            write_ledger(change, &new.clone().completed())
         })
     }
 
@@ -572,7 +569,8 @@ fn register(change: &mut Change, id: &str, kind: &str, parents: &BTreeSet<String
 
 /// The path of a model or report inside the bundle.
 fn artifact_file(folder: &str, name: &str, ending: &str) -> Result<String> {
-    if !is_inside(name) || name.contains('\\') {
+    let doubtful = |part: &str| part.is_empty() || part == ".";
+    if !is_inside(name) || name.contains('\\') || name.split('/').any(doubtful) {
         return Err(BundleError::BadName(name.to_owned()));
     }
     Ok(format!("{folder}/{name}{ending}"))
@@ -619,8 +617,8 @@ fn withdrawn_trials(ledger: &WithdrawalLedger, assignments: &Table) -> Result<BT
 
 /// Which rows of a table are about one of these trials.
 fn rows_of(table: &Table, trials: &BTreeSet<String>) -> Vec<bool> {
-    let ids = trials_of(table).into_iter().flat_map(Texts::iter);
-    ids.map(|id| id.is_some_and(|id| trials.contains(id)))
+    texts_in(table, "trial_id")
+        .map(|id| id.is_some_and(|id| trials.contains(id)))
         .collect()
 }
 
@@ -654,42 +652,53 @@ fn delete_rows<R: Record>(change: &mut Change, trials: &BTreeSet<String>) -> Res
     Ok(())
 }
 
-/// Fails if a table has rows of trials that nobody assigned. Returns what identifies the events.
+/// Fails if a table has rows of trials that nobody assigned, or rows of one trial that contradict
+/// each other, which older versions stored. Returns what identifies the events.
 fn check_trials(snapshot: &Snapshot) -> Result<Table> {
-    let ids = ["trial_id"];
-    let assigned = read_columns::<AssignmentRecord>(snapshot, &ids)?;
-    let assigned: HashSet<&str> = trials_of(&assigned)
-        .into_iter()
-        .flat_map(Texts::iter)
-        .flatten()
-        .collect();
-    let check = |file: &'static str, table: &Table| {
-        let trials = trials_of(table).map(Texts::distinct).unwrap_or_default();
-        let unknown: Vec<&str> = trials
-            .iter()
-            .map(String::as_str)
-            .filter(|id| !assigned.contains(id))
-            .collect();
-        let shown = |id: &&&str| validate_identifier("trial_id", id, 64).is_ok();
-        match unknown.len() {
-            0 => Ok(()),
-            trials => Err(BundleError::UnknownTrials {
-                file,
-                trials,
-                example: unknown.iter().find(shown).map(|id| (*id).to_owned()),
-            }),
-        }
-    };
-    let events = ["trial_id", "stream_id", "seq"];
-    let events = read_columns::<ObservationRecord>(snapshot, &events)?;
-    let context = read_columns::<ContextRecord>(snapshot, &ids)?;
-    let labels = read_columns::<LabelRecord>(snapshot, &ids)?;
-    let splits = read_columns::<TrialSplitRow>(snapshot, &ids)?;
-    let outcomes = read_columns::<OutcomeRecord>(snapshot, &ids)?;
-    check(ObservationRecord::FILE, &events)?;
-    check(ContextRecord::FILE, &context)?;
-    check(LabelRecord::FILE, &labels)?;
-    check(TrialSplitRow::FILE, &splits)?;
-    check(OutcomeRecord::FILE, &outcomes)?;
-    Ok(events)
+    let assigned = read_columns::<AssignmentRecord>(snapshot, &[])?;
+    let assigned: HashSet<&str> = texts_in(&assigned, "trial_id").flatten().collect();
+    one_row_per_trial::<ContextRecord>(snapshot, &assigned)?;
+    one_row_per_trial::<TrialSplitRow>(snapshot, &assigned)?;
+    one_row_per_trial::<OutcomeRecord>(snapshot, &assigned)?;
+
+    let labels = read_of_trials::<LabelRecord>(snapshot, &["target"], &assigned)?;
+    let targets = texts_in(&labels, "trial_id").zip(texts_in(&labels, "target"));
+    validate_one_target_per_trial(targets.filter_map(|(trial, target)| Some((trial?, target?))))
+        .map_err(in_table::<LabelRecord>)?;
+
+    read_of_trials::<ObservationRecord>(snapshot, &["stream_id", "seq"], &assigned)
+}
+
+fn one_row_per_trial<R: Record>(snapshot: &Snapshot, assigned: &HashSet<&str>) -> Result<()> {
+    let table = read_of_trials::<R>(snapshot, &[], assigned)?;
+    validate_one_row_per_trial(texts_in(&table, "trial_id").flatten()).map_err(in_table::<R>)
+}
+
+/// Reads some of the columns of a table, and fails if it has rows of trials that nobody assigned.
+fn read_of_trials<R: Record>(
+    snapshot: &Snapshot,
+    wanted: &[&str],
+    assigned: &HashSet<&str>,
+) -> Result<Table> {
+    let table = read_columns::<R>(snapshot, wanted)?;
+    let trials = table.texts("trial_id").map(Texts::distinct);
+    let trials = trials.unwrap_or_default();
+    let unknown = trials.iter().filter(|id| !assigned.contains(id.as_str()));
+    let unknown: Vec<&String> = unknown.collect();
+    if unknown.is_empty() {
+        return Ok(table);
+    }
+    let shown = |id: &&&String| validate_identifier("trial_id", id, 64).is_ok();
+    Err(BundleError::UnknownTrials {
+        file: R::FILE,
+        trials: unknown.len(),
+        example: unknown.iter().find(shown).map(|id| (*id).clone()),
+    })
+}
+
+fn in_table<R: Record>(problem: AnorError) -> BundleError {
+    BundleError::Records {
+        file: R::FILE,
+        problem: problem.to_string(),
+    }
 }

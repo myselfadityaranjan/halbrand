@@ -450,6 +450,7 @@ dependencies = [
  "halbrand-anor",
  "halbrand-gil",
  "halbrand-westfold",
+ "libc",
  "parquet",
  "proptest",
  "serde",

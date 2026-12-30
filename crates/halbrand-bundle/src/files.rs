@@ -65,13 +65,16 @@ impl Files {
 
     pub(crate) fn manifest(&self) -> Result<RunManifest> {
         let path = self.path(MANIFEST);
-        let text = match fs::read_to_string(&path) {
+        match fs::read_to_string(&path) {
             Err(e) if e.kind() == ErrorKind::NotFound => {
-                return Err(BundleError::NotAStudy(self.root.clone()));
+                Err(BundleError::NotAStudy(self.root.clone()))
             }
-            text => text.at(&path)?,
-        };
-        let manifest = RunManifest::from_json(&text).map_err(|error| match error {
+            text => self.parse_manifest(&text.at(&path)?),
+        }
+    }
+
+    fn parse_manifest(&self, text: &str) -> Result<RunManifest> {
+        let manifest = RunManifest::from_json(text).map_err(|error| match error {
             AnorError::UnsupportedBundleFormat { found, .. } => BundleError::OtherFormat {
                 root: self.root.clone(),
                 found,
@@ -133,7 +136,8 @@ impl Files {
         self.manifest()?;
         let lock = self.lock()?;
         let manifest = self.manifest()?;
-        self.recover(&manifest)?;
+        self.recover(&manifest)
+            .map_err(BundleError::old_file_left("an earlier"))?;
         let mut change = self.start(manifest, lock);
         let result = work(&mut change)?;
         change.commit()?;
@@ -163,30 +167,42 @@ impl Files {
             .open(&path)
             .at(&path)?;
         match file.lock() {
-            // Some network drives have no locks. `prepare` still notices most other writers there.
-            Err(e) if e.kind() == ErrorKind::Unsupported => Ok(Lock { _file: None }),
+            // `prepare` still notices most other writers there.
+            Err(e) if has_no_locks(&e) => Ok(Lock { _file: None }),
+            // Only the caller knows whether the signal means that it should stop.
+            Err(e) if e.kind() == ErrorKind::Interrupted => Err(BundleError::Interrupted),
             locked => locked.at(&path).map(|()| Lock { _file: Some(file) }),
         }
     }
 
-    /// Finishes a change that stopped after its manifest was in place, or removes the traces of
-    /// one that stopped before.
+    /// Finishes a change whose manifest is in place, or removes the traces of one that stopped
+    /// before.
     fn recover(&self, manifest: &RunManifest) -> Result<()> {
         let pending = self.root.join(PENDING);
         // A link could lead to files that have nothing to do with the study.
         if pending.is_symlink() {
             return fs::remove_file(&pending).at(&pending);
         }
+        let mut result = Ok(());
         for name in files_below(&pending).at(&pending)? {
-            let waiting = self.pending(&name);
-            let bytes = fs::read(&waiting).at(&waiting)?;
-            if manifest.artifact_checksums.get(&name) == Some(&sha256_hex(&bytes)) {
-                self.put_in_place(&name)?;
-            } else {
-                fs::remove_file(&waiting).at(&waiting)?;
-            }
+            // A file that cannot be moved does not hold up the others.
+            result = result.and(self.put_in_place_or_remove(&name, manifest));
         }
-        self.remove_pending()
+        if result.is_ok() {
+            // Only empty folders are left, and they do no harm.
+            let _ = fs::remove_dir_all(&pending);
+        }
+        result
+    }
+
+    fn put_in_place_or_remove(&self, name: &str, manifest: &RunManifest) -> Result<()> {
+        let (waiting, place) = (self.pending(name), self.path(name));
+        let bytes = fs::read(&waiting).at(&waiting)?;
+        if manifest.artifact_checksums.get(name) != Some(&sha256_hex(&bytes)) {
+            return fs::remove_file(&waiting).at(&waiting);
+        }
+        make_folder_of(&place)?;
+        fs::rename(&waiting, &place).at(&place)
     }
 
     /// Fails if a file cannot go to its place, because a folder is there or a file is in the way.
@@ -197,20 +213,6 @@ impl Files {
             return Err(BundleError::BadName(name.to_owned()));
         }
         Ok(())
-    }
-
-    fn put_in_place(&self, name: &str) -> Result<()> {
-        let (from, to) = (self.pending(name), self.path(name));
-        make_folder_of(&to)?;
-        fs::rename(&from, &to).at(&to)
-    }
-
-    fn remove_pending(&self) -> Result<()> {
-        let pending = self.root.join(PENDING);
-        match fs::remove_dir_all(&pending) {
-            Err(e) if e.kind() != ErrorKind::NotFound => Err(e).at(&pending),
-            _ => Ok(()),
-        }
     }
 }
 
@@ -290,20 +292,21 @@ impl Change<'_> {
         self.manifest.changes += 1;
         let manifest =
             json::file(&self.manifest).map_err(|e| BundleError::unreadable(MANIFEST, e))?;
+        // Nobody could open a study whose manifest breaks a rule.
+        files.parse_manifest(&manifest)?;
 
         if let Err(error) = self.prepare(&manifest) {
             // The manifest that is there decides which of the waiting files are wanted.
             let stored = files.manifest().unwrap_or(self.before.manifest);
-            files.recover(&stored)?;
+            // If this fails too, the next change tries again, and the first error says more.
+            let _ = files.recover(&stored);
             return Err(error);
         }
         // The change is real now. A file that cannot be moved, for example because another program
         // has the old one open, is read from where it is until the next change moves it.
-        let moved = self.written.keys().try_for_each(|n| files.put_in_place(n));
-        if moved.is_ok() {
-            let _ = files.remove_pending();
-        }
-        Ok(())
+        files
+            .recover(&self.manifest)
+            .map_err(BundleError::old_file_left("this"))
     }
 
     /// Everything up to the step that makes the change real, and that step.
@@ -330,7 +333,7 @@ impl Change<'_> {
         write_durably(&new_manifest, manifest.as_bytes())?;
         match files.manifest() {
             Ok(now) if now != self.before.manifest => {
-                return Err(BundleError::Conflict(MANIFEST));
+                return Err(BundleError::Conflict);
             }
             Err(BundleError::NotAStudy(_)) | Ok(_) => {}
             Err(other) => return Err(other),
@@ -339,6 +342,15 @@ impl Change<'_> {
         fs::rename(&new_manifest, &path).at(&path)?;
         sync_folder(files.root())
     }
+}
+
+/// Whether an error says that the drive has no locks, as on some network drives.
+fn has_no_locks(error: &io::Error) -> bool {
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(libc::ENOLCK) {
+        return true;
+    }
+    error.kind() == ErrorKind::Unsupported
 }
 
 /// Whether a name is that of a file in the bundle, and not a way out of it.
@@ -468,10 +480,28 @@ mod tests {
             fs::write(files.path(MANIFEST), &other).unwrap();
             Ok(())
         });
-        assert!(matches!(result, Err(BundleError::Conflict(MANIFEST))));
+        assert!(matches!(result, Err(BundleError::Conflict)));
         assert_eq!(fs::read_to_string(files.path(MANIFEST)).unwrap(), other);
         assert_eq!(bundle.read_model("m").unwrap(), "{}");
         assert!(!files.pending("model").exists());
+    }
+
+    /// Such a drive could not hold a study otherwise.
+    #[cfg(unix)]
+    #[test]
+    fn a_drive_without_locks_is_told_from_one_that_fails() {
+        use std::io::Error;
+        for (code, none) in [
+            (libc::ENOLCK, true),
+            (libc::EOPNOTSUPP, true),
+            (libc::ENOSYS, true),
+            (libc::EIO, false),
+            (libc::EINTR, false),
+            (libc::EACCES, false),
+        ] {
+            let error = Error::from_raw_os_error(code);
+            assert_eq!(super::has_no_locks(&error), none, "{error}");
+        }
     }
 
     #[test]

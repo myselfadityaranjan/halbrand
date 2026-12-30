@@ -32,15 +32,16 @@ bytes = "1"
 criterion = { version = "0.5", features = ["html_reports"] }
 halbrand = { path = "crates/halbrand", version = "0.3.0" }
 halbrand-anor = { path = "crates/halbrand-anor", version = "0.3.0" }
-halbrand-ithil = { path = "crates/halbrand-ithil", version = "0.3.0" }
-halbrand-gil = { path = "crates/halbrand-gil", version = "0.3.0" }
-halbrand-westfold = { path = "crates/halbrand-westfold", version = "0.3.0" }
-halbrand-estel = { path = "crates/halbrand-estel", version = "0.3.0" }
-halbrand-traces = { path = "crates/halbrand-traces", version = "0.3.0" }
-halbrand-check = { path = "crates/halbrand-check", version = "0.3.0" }
-libm = "0.2"
-halbrand-hollin = { path = "crates/halbrand-hollin", version = "0.3.0" }
 halbrand-bundle = { path = "crates/halbrand-bundle", version = "0.3.0" }
+halbrand-check = { path = "crates/halbrand-check", version = "0.3.0" }
+halbrand-estel = { path = "crates/halbrand-estel", version = "0.3.0" }
+halbrand-gil = { path = "crates/halbrand-gil", version = "0.3.0" }
+halbrand-hollin = { path = "crates/halbrand-hollin", version = "0.3.0" }
+halbrand-ithil = { path = "crates/halbrand-ithil", version = "0.3.0" }
+halbrand-traces = { path = "crates/halbrand-traces", version = "0.3.0" }
+halbrand-westfold = { path = "crates/halbrand-westfold", version = "0.3.0" }
+libc = "0.2"
+libm = "0.2"
 parquet = { version = "60", default-features = false, features = ["snap"] }
 proptest = "1.6"
 pyo3 = "0.30"

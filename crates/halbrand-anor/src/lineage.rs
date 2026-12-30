@@ -199,6 +199,42 @@ impl WithdrawalLedger {
         }
     }
 
+    /// Whether this ledger still says everything that `older` does. All that may change about an
+    /// entry is that it becomes revoked.
+    #[must_use]
+    pub fn keeps(&self, older: &Self) -> bool {
+        let keeps_node = |(id, old): (&String, &ArtifactNode)| {
+            self.graph.nodes.get(id).is_some_and(|new| {
+                let revoked = new.revoked;
+                *new == ArtifactNode {
+                    revoked,
+                    ..old.clone()
+                } && (revoked || !old.revoked)
+            })
+        };
+        let mut reasons = older.revoked_reasons.iter();
+        self.audit_log.starts_with(&older.audit_log)
+            && reasons.all(|(id, why)| self.revoked_reasons.get(id) == Some(why))
+            && older.graph.nodes.iter().all(keeps_node)
+    }
+
+    /// Adds what follows from the entries, so that a withdrawal reaches an entry that someone
+    /// wrote by hand.
+    #[must_use]
+    pub fn completed(mut self) -> Self {
+        for (id, node) in &mut self.graph.nodes {
+            node.artifact_id.clone_from(id);
+            for parent in &node.parents {
+                let children = self.graph.children.entry(parent.clone()).or_default();
+                children.insert(id.clone());
+            }
+        }
+        for id in self.revoked_reasons.keys() {
+            self.graph.mark_revoked(id);
+        }
+        self
+    }
+
     /// Whether a record was withdrawn, by itself or through something it was made from.
     #[must_use]
     pub fn is_withdrawn(&self, id: &str) -> bool {

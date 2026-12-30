@@ -1,11 +1,11 @@
 //! Which columns each table has, and which values they may hold.
 
 use halbrand_anor::{
-    validate_assignment, validate_context, validate_identifier, validate_label_targets,
-    validate_label_trust, validate_new_observation, validate_one_row_per_trial, validate_outcome,
-    validate_text, AnorResult, AssignmentRecord, ContextRecord, Factor, InputMode, LabelRecord,
-    LabelSource, ObservationRecord, OutcomeRecord, PhysicalUnit, SourceGranularity, TerminalStatus,
-    LONGEST_TEXT,
+    shown_field, validate_assignment, validate_context, validate_identifier,
+    validate_label_targets, validate_label_trust, validate_new_observation,
+    validate_one_row_per_trial, validate_outcome, validate_text, AnorResult, AssignmentRecord,
+    ContextRecord, Factor, InputMode, LabelRecord, LabelSource, ObservationRecord, OutcomeRecord,
+    PhysicalUnit, SourceGranularity, TerminalStatus, LONGEST_TEXT,
 };
 use halbrand_westfold::{verify_disjoint_splits, TrialSplitRow};
 use serde_json::{Map, Value as Json};
@@ -13,7 +13,7 @@ use serde_json::{Map, Value as Json};
 use crate::error::{BundleError, Result};
 use crate::json;
 use crate::names::Named;
-use crate::record::{problem, required, shown, Record, Row, Value};
+use crate::record::{problem, required, Record, Row, Value};
 use crate::table::{Column, ColumnSpec, Kind};
 
 /// The files that hold tables.
@@ -212,13 +212,13 @@ fn factor(name: &str, value: Value) -> AnorResult<Option<Factor>> {
         Value::Flag(flag) => Factor::Flag(flag),
         Value::Whole(whole) => Factor::Whole(
             i64::try_from(whole)
-                .map_err(|_| problem(shown(name), "is too large; store it as text"))?,
+                .map_err(|_| problem(shown_field(name), "is too large; store it as text"))?,
         ),
         Value::Number(number) => Factor::Number(number),
         Value::Text(text) => Factor::Text(text.into_owned()),
         Value::Texts(_) | Value::Other => {
             return Err(problem(
-                shown(name),
+                shown_field(name),
                 "must be a short text, number or true/false",
             ));
         }
@@ -413,5 +413,63 @@ impl Record for OutcomeRecord {
             .bool("solved", |r| r.solved)
             .float("cost_usd", |r| r.cost_usd)
             .columns
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::record::{columns_of, from_table};
+    use crate::table::Table;
+
+    /// Puts wrong bytes into every place of a table that pyarrow wrote, and of the same table as
+    /// written here. A panic would end the test.
+    fn check_damage<R: Record>(written_by_pyarrow: &[u8]) {
+        let columns = columns_of::<R>();
+        let read = |bytes: Vec<u8>| Table::from_parquet(R::FILE, bytes, &columns, None);
+        let table = read(written_by_pyarrow.to_vec()).unwrap();
+        let written_here = table.to_parquet(R::FILE).unwrap();
+        for good in [written_by_pyarrow, &written_here] {
+            let mut refused = 0;
+            for at in 0..good.len() {
+                let byte = good[at];
+                for wrong in [byte.wrapping_add(2), 0, 0xff] {
+                    let mut bytes = good.to_vec();
+                    bytes[at] = wrong;
+                    match read(bytes) {
+                        Ok(table) => (0..table.len()).for_each(|row| {
+                            let _ = from_table::<R>(&table, row);
+                        }),
+                        Err(error) => {
+                            assert!(error.to_string().starts_with(R::FILE), "{error}");
+                            refused += 1;
+                        }
+                    }
+                }
+            }
+            assert!(refused > good.len(), "{refused}");
+        }
+    }
+
+    macro_rules! damaged {
+        ($($test:ident: $record:ty = $file:literal,)+) => {$(
+            #[test]
+            fn $test() {
+                check_damage::<$record>(include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../tests/fixtures/bundles/written-by-pyarrow/",
+                    $file
+                )));
+            }
+        )+};
+    }
+
+    // Someone else's study can hold any bytes, with checksums that fit them.
+    damaged! {
+        damaged_assignments_are_an_error: AssignmentRecord = "assignments.parquet",
+        damaged_observations_are_an_error: ObservationRecord = "observations.parquet",
+        damaged_context_is_an_error: ContextRecord = "context.parquet",
+        damaged_labels_are_an_error: LabelRecord = "labels.parquet",
+        damaged_splits_are_an_error: TrialSplitRow = "splits.parquet",
     }
 }
