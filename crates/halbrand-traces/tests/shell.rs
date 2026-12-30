@@ -747,6 +747,8 @@ fn commands_in_containers_and_on_other_machines_are_read() {
         ],
     );
     check(Action::Other, &["docker exec box true", "ssh host 'cd a'"]);
+    // Only an image starts a program by itself, which can take options.
+    check(Action::Other, &["docker exec box --version"]);
     // Nothing says what runs there, or the container itself is what was asked for.
     check(
         Action::Run,
@@ -784,6 +786,8 @@ fn commands_typed_into_a_terminal_are_read() {
             "tmux new-session -d -s main -x 200 bash -c 'cd /app && pytest'",
             "tmux new -d -s main \\; send-keys 'pytest' Enter",
             "tmux split-window -h -t main 'pytest'",
+            "tmux new -d cat a.py \\; neww pytest -k 'a; b'",
+            "tmux new -d pytest -q \\; send-keys 'cat a.py' Enter",
             "screen -dmS main bash -c 'pytest'",
             "screen -S main -X stuff 'pytest\\n'",
             "screen -S main -p 0 -X stuff $'cat a\\npytest\\n'",
@@ -867,6 +871,7 @@ fn unknown_programs_in_other_places_are_named() {
         "ssh host 'cd a; frob'",
         "su -c 'frob a' me",
         "tmux send-keys -t main 'frob a' Enter",
+        "tmux new-session -d frob 'a b'",
         "screen -dmS main frob",
         "parallel frob ::: a b",
         "timeout 5 docker exec box sudo frob",
@@ -1139,6 +1144,17 @@ fn long_scripts_are_read_quickly() {
             "screen -X stuff ".repeat(n),
             "parallel ".repeat(n),
             "parallel ::: ".repeat(n),
+            "npm ".repeat(n),
+            "npm run ".repeat(n),
+            "go ".repeat(n),
+            "nx ".repeat(n),
+            "make ".repeat(n),
+            "node npm ".repeat(n),
+            "npx ".repeat(n),
+            "python ".repeat(n),
+            format!("python {}", "-m pdb ".repeat(n)),
+            format!("python {}", "-m coverage run ".repeat(n)),
+            "coverage run -m ".repeat(n),
             "${".repeat(n),
             "a() ".repeat(n),
             format!("python -c \"{}\"", "open(".repeat(n)),

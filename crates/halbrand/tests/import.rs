@@ -170,6 +170,34 @@ fn the_rewards_of_harbor_reach_the_check() {
 }
 
 #[test]
+fn a_failed_attempt_with_a_score_does_not_change_the_check() {
+    let check = |fails: bool| {
+        let folder = tempdir().unwrap();
+        let mut lines = String::new();
+        for (harness, agent, task) in (0..160).map(|i| (i % 2, i / 2 % 2, i / 4)) {
+            let mut add = |run: u32, status: &str, score: f64| {
+                let line = json!({
+                    "harness": format!("h{harness}"), "agent": format!("a{agent}"),
+                    "task": format!("t{task}"), "run": run, "status": status, "score": score,
+                });
+                lines += &format!("{line}\n");
+            };
+            if fails && (harness, agent, task % 2) == (0, 0, 0) {
+                add(1, "failed", 0.0);
+            }
+            add(2, "completed", 1.0);
+        }
+        write(folder.path(), "traces/runs.jsonl", &lines);
+        let study = import(&folder, &ImportOptions::default()).unwrap();
+        study.check().unwrap().found.scores
+    };
+    let scores = check(true);
+    assert_eq!(scores, check(false));
+    let means: Vec<f64> = scores[0].means.iter().flatten().map(|m| m.value).collect();
+    assert_eq!(means, [1.0; 4]);
+}
+
+#[test]
 fn tasks_of_one_group_count_as_related() {
     let folder = tempdir().unwrap();
     for task in 0..60 {
