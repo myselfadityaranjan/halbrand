@@ -1,0 +1,20 @@
+[package]
+name = "halbrand-traces"
+description = "Reads the traces that AI agents leave behind and keeps only what they did, in which order, for Halbrand."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

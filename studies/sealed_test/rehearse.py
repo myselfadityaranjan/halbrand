@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
+import re
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -29,23 +30,49 @@ sys.path.append(str(run.HERE.parent / "swe_bench_harness"))
 from analyse import as_table, develop, open_sealed
 from build import MODELS
 
-from halbrand.adapters import harbor, mini_swe_agent, openhands
-from halbrand.adapters.traces import _BASH_BLOCK, _arguments, _openhands_calls, _text
+from halbrand.adapters import Actions, read_trace
 
 NAMES = dict(zip(MODELS, run.MODELS, strict=True))
 GROUPS = ("pilot", *run.MAIN)
 SAME = ("opencode-v2", "openhands-sdk")
 _EDITS = {"view": "read", "create": "write", "str_replace": "edit", "insert": "edit"}
+_BASH_BLOCK = re.compile(r"```bash\s*\n(.*?)\n```", re.DOTALL)
 Call = tuple[str, dict[str, Any]]
 
 
 def calls(source: str, trace: Any) -> list[Call]:
+    """What the agent asked for, in the two formats of the old traces."""
     if source == "mini":
-        said = [_text(m) for m in trace["messages"] if m.get("role") == "assistant"]
-        replies = map(_BASH_BLOCK.findall, said)
+        said = [m["content"] for m in trace["messages"] if m["role"] == "assistant"]
+        texts = [c if isinstance(c, str) else "\n".join(p["text"] for p in c) for c in said]
+        replies = map(_BASH_BLOCK.findall, texts)
         return [("bash", {"command": blocks[0]}) for blocks in replies if len(blocks) == 1]
-    found = [call for entry in trace for call in _openhands_calls(entry)]
-    return [(call["function"]["name"], _arguments(call)) for call in found]
+    made = []
+    for entry in trace:
+        if entry.get("role") == "assistant":
+            made += entry.get("tool_calls") or []
+        elif "action" in entry and (behind := entry.get("tool_call_metadata")):
+            made += [
+                call
+                for choice in behind["model_response"]["choices"]
+                for call in choice["message"].get("tool_calls") or []
+                if call["id"] == behind["tool_call_id"]
+            ]
+    return [(call["function"]["name"], _arguments(call["function"])) for call in made]
+
+
+def _arguments(function: dict[str, Any]) -> dict[str, Any]:
+    try:
+        arguments = json.loads(function.get("arguments") or "{}")
+    except ValueError:
+        return {}
+    return arguments if isinstance(arguments, dict) else {}
+
+
+def _read(trace: Any) -> Actions:
+    actions = read_trace(json.dumps(trace))
+    assert actions is not None
+    return actions
 
 
 def renamed(harness: str, call: Call) -> Call:
@@ -98,8 +125,8 @@ def write_run(job: tuple[Path, str, str, Path]) -> str | None:
     log = {"schema_version": "ATIF-v1.7", "agent": {"name": harness}, "steps": steps}
     (folder / "agent").mkdir()
     (folder / "agent" / "trajectory.json").write_text(json.dumps(log))
-    before = (mini_swe_agent if source == "mini" else openhands)(trace).shared
-    return None if harbor(log).shared == before else f"{harness} {model} {path.stem}"
+    same = _read(log).shared == _read(trace).shared
+    return None if same else f"{harness} {model} {path.stem}"
 
 
 def main() -> None:

@@ -11,44 +11,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from halbrand.adapters.traces import (
-    SHARED_ACTIONS,
-    Actions,
-    harbor,
-    is_harbor_log,
-    mini_swe_agent,
-    openhands,
-    to_observations,
-)
+from halbrand.adapters.traces import SHARED_ACTIONS, Actions, read_trace, to_observations
 from halbrand.storage import RunBundle
 
 LAYOUT = "{runner}/{agent}/{task}.json"
 HARBOR = "harbor"
 CUTOFFS = (5, 10, 20, 40)
 _FIELDS = ("runner", "agent", "task")
-
-
-def read_trace(data: Any) -> Actions | None:
-    """Reads a trace in any supported format, or returns None if it is something else.
-
-    Raises ValueError for a trace that does not say what the agent did.
-    """
-    is_log = isinstance(data, list) and all(isinstance(entry, dict) for entry in data)
-    if is_harbor_log(data):
-        read = harbor
-    elif isinstance(data, dict) and isinstance(data.get("messages"), list):
-        read = mini_swe_agent
-    elif is_log and any("role" in entry or "action" in entry for entry in data):
-        read = openhands
-    else:
-        return None
-    try:
-        actions = read(data)
-    except (AttributeError, KeyError, TypeError) as problem:
-        raise ValueError("it has an unexpected structure") from problem
-    if not actions.requests:
-        raise ValueError("no action in it was recognised, so its format may not be supported")
-    return actions
 
 
 def import_traces(
@@ -144,7 +113,6 @@ def import_traces(
     }
 
 
-_BROKEN = (json.JSONDecodeError, UnicodeDecodeError)
 # Harbor's errors from grading, which starts after the agent has finished.
 _GRADING_ERRORS = (
     "AddTestsDirError",
@@ -178,7 +146,7 @@ def _read_layout(files: dict[str, Path], pattern: re.Pattern[str], found: _Found
             continue
         key = (where["runner"], where["agent"], where["task"])
         try:
-            actions = read_trace(_load(path))
+            actions = read_trace(_text(path))
         except ValueError as problem:
             # A damaged or locked file still stands for a run, which counts as failed.
             found.failed(key, str(problem))
@@ -194,7 +162,7 @@ def _read_harbor_jobs(files: dict[str, Path], found: _Found) -> None:
         if path.name != "result.json":
             continue
         try:
-            result = _load(path)
+            result = json.loads(_text(path))
             # A job has a result.json of its own, which names no trial.
             if "trial_name" not in result:
                 continue
@@ -220,7 +188,7 @@ def _read_harbor_jobs(files: dict[str, Path], found: _Found) -> None:
                 )
             if log not in files:
                 raise ValueError("it has no agent/trajectory.json")
-            actions = read_trace(_load(files[log]))
+            actions = read_trace(_text(files[log]))
             if actions is None:
                 raise ValueError("its agent/trajectory.json is not an ATIF version 1 log")
             found.traces[key] = actions
@@ -244,13 +212,13 @@ def _identifier(name: str) -> str:
     return re.sub(r"[^\w./-]", "-", name, flags=re.ASCII)[:51] + "-" + digest
 
 
-def _load(path: Path) -> Any:
-    """The content of a JSON file, or a ValueError that says why there is none."""
+def _text(path: Path) -> str:
+    """The content of a file, or a ValueError that says why there is none."""
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return path.read_text(encoding="utf-8")
     except OSError as problem:
         raise ValueError(f"the file could not be opened ({problem.strerror})") from problem
-    except _BROKEN as problem:
+    except UnicodeDecodeError as problem:
         raise ValueError("not valid JSON") from problem
 
 

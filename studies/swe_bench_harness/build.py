@@ -10,7 +10,7 @@ from pathlib import Path
 from fetch import RUNS
 
 import halbrand as hb
-from halbrand.adapters import SHARED_ACTIONS, mini_swe_agent, openhands, to_observations
+from halbrand.adapters import SHARED_ACTIONS, read_trace, to_observations
 from halbrand.storage import RunBundle
 
 MODELS = ("sonnet-4", "gpt-5", "kimi-k2", "qwen3-coder")
@@ -31,8 +31,9 @@ def is_pilot(task: str) -> bool:
 
 
 def _read(path: Path) -> dict[str, list[tuple[int, str]]]:
-    read = openhands if path.parts[-3] == "openhands" else mini_swe_agent
-    actions = read(json.loads(path.read_text(encoding="utf-8")))
+    actions = read_trace(path.read_text(encoding="utf-8"))
+    if actions is None:
+        raise ValueError(f"{path} is not a trace")
     return {"shared": actions.shared, "tools": actions.tools}
 
 

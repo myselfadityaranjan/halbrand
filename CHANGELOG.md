@@ -20,6 +20,7 @@ There was no 0.2 release. Its changes are included here.
 
 ### Changed
 
+- Traces are read by Rust, in the new crate `halbrand-traces`. `halbrand.adapters.read_trace` takes the text of a trace and detects its format.
 - The naming gate stays closed unless calibration data supports opening it.
 - Outsiders are split by agent, so test outsiders were never seen earlier.
 - Models are stored as JSON instead of pickle.
