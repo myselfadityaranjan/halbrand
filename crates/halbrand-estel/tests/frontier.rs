@@ -459,6 +459,7 @@ fn large_connected_tables_are_solved() {
         let report = compute_frontier(&ring(groups), &search_only(0), Limits::default()).unwrap();
         assert_eq!(report.status, FrontierStatus::Exact);
         assert_eq!(report.method, FrontierMethod::ExactBranchAndBound);
+        assert!(report.subsets_examined > 0);
         let expected = |t: usize| if t == 0 || t == groups { t } else { t + 1 };
         let expected: Vec<_> = (0..=groups).map(|t| Some(expected(t))).collect();
         assert_eq!(minima(&report), expected);
