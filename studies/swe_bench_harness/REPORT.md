@@ -1,6 +1,6 @@
 # Study report: does the audit change decisions on real coding agents?
 
-Run on 2026-12-29 under the rules in [PLAN.md](PLAN.md), which were fixed before any comparison. It uses 3,456 public traces: four models, two harnesses and 432 SWE-bench Verified tasks. The 68 pilot tasks are left out. A second run from the raw traces gave a byte-identical [results.json](results.json).
+Run on 2026-12-29 under the rules in [PLAN.md](PLAN.md), which were fixed before any comparison. It uses 3,456 public traces: four models, two harnesses and 432 SWE-bench Verified tasks. The 68 pilot tasks are left out. A second run from the raw traces gave a byte-identical [results.json](results.json). So did a third, after later fixes to the importer and the audit.
 
 ## Findings
 

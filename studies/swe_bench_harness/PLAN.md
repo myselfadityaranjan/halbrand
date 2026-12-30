@@ -87,3 +87,7 @@ All of these were made on 2026-12-29 from pilot tasks only, before any compariso
    - The harness test (rule 4) uses the same regression in the shared vocabulary. It trains on all tasks outside the test. For each pair of models, the drop is averaged over the 16 views and cutoffs and both directions, with a bootstrap over test tasks. A harness shortcut is declared for a pair, and the report says how many of the six show one.
 6. **`path_v1` is dropped.** It is `order_v1` without pointer events, and coding agents have none, so the two gave identical results in every pilot cell. Counting both would weigh the same evidence twice. That leaves three views and 72 shared cells, and the harness test averages over 12 views and cutoffs.
 7. **A correction to change 2.** Own-tool-name cells are not fully settled in advance. mini-swe-agent traces that end before the cutoff still differ in length. They stay out of the rules, because length is all they can show there.
+
+## Changes after the results
+
+8. **A bug in the frozen command mapping was fixed.** Text after an inline `#` was read as commands. None of the 139,738 shell commands in these traces changes action, and a full rerun gave a byte-identical `results.json`.
