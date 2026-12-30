@@ -456,6 +456,9 @@ fn a_manifest_keeps_fields_that_this_version_does_not_know() {
     assert!(after["artifact_checksums"]["model/n.json"].is_string());
     after["changes"] = stored["changes"].clone();
     after["artifact_checksums"] = stored["artifact_checksums"].clone();
+    let written_by = &mut after["written_by"];
+    assert_eq!(written_by["model/n.json"], env!("CARGO_PKG_VERSION"));
+    *written_by = stored["written_by"].clone();
     assert_eq!(after, stored);
 }
 

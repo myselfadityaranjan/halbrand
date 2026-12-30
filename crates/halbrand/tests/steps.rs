@@ -142,6 +142,27 @@ fn a_plan_that_fails_leaves_nothing_behind() {
 }
 
 #[test]
+fn a_plan_points_out_labels_that_someone_was_not_sure_of() {
+    let (_folder, study) = easy_study();
+    let warning = |study: &Study| {
+        let warnings = study.plan().unwrap().warnings;
+        warnings
+            .into_iter()
+            .find(|text| text.contains("confidence"))
+    };
+    assert_eq!(warning(&study), None);
+
+    let mut labels: Vec<_> = easy(30).iter().map(label).collect();
+    labels[0].confidence = 0.99;
+    let bundle = study.bundle();
+    bundle.write_labels(&labels, Trust::default()).unwrap();
+    assert_eq!(
+        warning(&study).unwrap(),
+        "1 of 300 labels have a confidence below 1, and count as much as the others"
+    );
+}
+
+#[test]
 fn tasks_that_are_added_after_a_plan_count_too() {
     let (_folder, study) = easy_study();
     study.plan().unwrap();
