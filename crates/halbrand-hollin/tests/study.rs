@@ -885,6 +885,27 @@ fn a_field_whose_values_return_in_other_tasks_is_a_condition() {
     }
 }
 
+/// All training trials did the same task on a laptop. That alone does not show whether "laptop"
+/// names the task, but "phone" comes back in many others.
+#[test]
+fn one_training_task_does_not_make_a_condition_the_name_of_a_task() {
+    let mut study = easy_study();
+    for t in &mut study {
+        let on = if t.record.role == Fit {
+            "laptop"
+        } else {
+            "phone"
+        };
+        t.record.context.insert("platform".into(), on.into());
+        if t.record.role == Fit {
+            t.record.group_id = "the only task".into();
+        }
+    }
+    let (_, report) = run(&study, fit_request(&study, Logistic)).unwrap();
+    assert_eq!(report.models[&Logistic].conditions.slices.len(), 1);
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+}
+
 /// The results by customer if the test has `customers` of them, each in two trials, and training
 /// had the first ten of them.
 fn by_customer(customers: usize) -> Slices {
