@@ -134,6 +134,8 @@ struct Field<'a> {
     hits: Vec<bool>,
     /// The same if every task is judged by the ones before it.
     in_order: Vec<bool>,
+    /// How likely luck is to be as good as that.
+    luck: f64,
     /// Whether it gives the agent away on its own.
     tells: bool,
 }
@@ -182,14 +184,15 @@ impl<'a> Table<'a> {
         let mut of_agent = vec![None; self.classes];
         let mut runs = values.iter().zip(&self.agents);
         let one_per_agent = runs.all(|(value, i)| *of_agent[*i].get_or_insert(value) == value);
-        let luck = self.chance_of_luck(&in_order, &self.by_chance) * tests as f64;
+        let luck = self.chance_of_luck(&in_order, &self.by_chance);
         Some(Field {
             tells: is_notable(&hits, &self.by_chance)
-                && (always_right || one_per_agent || luck < SIGNIFICANT),
+                && (always_right || one_per_agent || luck * (tests as f64) < SIGNIFICANT),
             name,
             values,
             hits,
             in_order,
+            luck,
         })
     }
 
@@ -199,24 +202,27 @@ impl<'a> Table<'a> {
     fn telling_pairs(&self, fields: &[Field], tests: usize) -> Vec<SetupPair> {
         let telling = |a: &Field, b: &Field| {
             let values = |run: usize| (a.values[run], b.values[run]);
-            // If one of the two is named already, the pair has to add to that.
-            let named = [a, b].into_iter().filter(|field| field.tells);
-            let (known, known_in_order) = named
-                .max_by(|a, b| share(&a.hits).total_cmp(&share(&b.hits)))
-                .map_or((&self.by_chance, &self.by_chance), |f| {
-                    (&f.hits, &f.in_order)
-                });
+            // A field that says a little on its own must not put the blame on its partner.
+            let telling = [a, b].into_iter().filter(|field| field.luck < SIGNIFICANT);
+            let mut known = telling
+                .map(|field| &field.in_order)
+                .chain([&self.by_chance]);
             // In the few runs of a small study, one of many pairs is always right by luck.
-            let luck = self.chance_of_luck(&self.hits_in_order(values), known_in_order);
-            if luck * tests as f64 >= SIGNIFICANT {
+            let in_order = self.hits_in_order(values);
+            if known
+                .any(|known| self.chance_of_luck(&in_order, known) * tests as f64 >= SIGNIFICANT)
+            {
                 return None;
             }
             let hits = self.held_out_hits(|run| vec![values(run)])?;
-            let is_better = share(&hits) > share(&a.hits).max(share(&b.hits));
-            (is_better && is_notable(&hits, known)).then(|| SetupPair {
-                fields: [a.name.to_owned(), b.name.to_owned()],
-                accuracy: share(&hits),
-            })
+            let named = [a, b].into_iter().filter(|field| field.tells);
+            let mut known = named.map(|field| &field.hits).chain([&self.by_chance]);
+            known
+                .all(|known| is_notable(&hits, known))
+                .then(|| SetupPair {
+                    fields: [a.name.to_owned(), b.name.to_owned()],
+                    accuracy: share(&hits),
+                })
         };
         let mut found = Vec::new();
         for (i, first) in fields.iter().enumerate() {

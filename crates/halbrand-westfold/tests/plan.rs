@@ -1008,6 +1008,46 @@ fn two_fields_that_are_too_weak_alone_are_named_together() {
     assert_eq!(found.pairs[0].accuracy, 0.665);
 }
 
+/// Two of eight agents are named by a platform that is wrong in some runs, which is not quite 10
+/// points above chance. A random field beside it can lift that over the limit, but adds nothing.
+#[test]
+fn a_random_field_is_not_blamed_for_what_its_partner_says() {
+    let agents = ["A", "B", "C", "D", "E", "F", "G", "H"];
+    let (mut clear, mut pairs) = (0, 0);
+    for seed in 0..30 {
+        let mut tables = crossed_by(&agents, 15);
+        add_noise(&mut tables, 5, seed);
+        record(&mut tables, "platform", |agent, _, i| {
+            let mac = (agent < "E") == (i % 7 != 0);
+            Some(if mac { "mac" } else { "linux" }.into())
+        });
+        let found = shortcut(&tables);
+        clear += usize::from(found.clear || !found.fields.is_empty());
+        pairs += usize::from(!found.pairs.is_empty());
+    }
+    assert!(clear >= 5 && pairs <= 2, "{clear} {pairs}");
+}
+
+/// The pair is right in 9 of 10 runs. Some of 15 random fields are right a few times too, which is
+/// no reason to doubt it.
+#[test]
+fn a_pair_that_is_sometimes_wrong_is_found_among_random_fields() {
+    let mut named = 0;
+    for seed in 0..20 {
+        let mut tables = crossed(15);
+        add_noise(&mut tables, 15, seed);
+        let mut rng = halbrand_math::Rng::new(seed, 1);
+        let wrong: Vec<bool> = (0..60).map(|_| rng.below(10) == 0).collect();
+        record(&mut tables, "platform", |agent, runner, i| {
+            let mac = ((agent == "A") == (runner == "X")) != wrong[i];
+            Some(if mac { "mac" } else { "linux" }.into())
+        });
+        let found = shortcut(&tables).pairs;
+        named += usize::from(found.iter().any(|p| p.fields == ["platform", "runner"]));
+    }
+    assert!(named >= 15, "{named}");
+}
+
 /// The warning names all fields, but only the first three pairs.
 #[test]
 fn what_gives_the_agent_away_is_listed_best_first() {
