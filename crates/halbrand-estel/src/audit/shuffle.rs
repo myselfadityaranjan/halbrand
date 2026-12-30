@@ -148,6 +148,17 @@ mod tests {
     }
 
     #[test]
+    fn names_stay_in_their_condition() {
+        let mut known = [
+            trial(0, "b0", "x", Some("A")),
+            trial(1, "b0", "x", Some("B")),
+        ];
+        assert!(!Shuffles::new(&known, 1).labels.is_empty());
+        known[1].condition = "slow".to_string();
+        assert!(Shuffles::new(&known, 1).labels.is_empty());
+    }
+
+    #[test]
     fn nothing_is_shuffled_if_every_harness_saw_one_agent() {
         let known = [
             trial(0, "b0", "x", Some("A")),
