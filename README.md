@@ -199,6 +199,10 @@ pytest -v
   - [`examples/east_west_feasibility.py`](https://github.com/myselfadityaranjan/halbrand/blob/main/examples/east_west_feasibility.py)
   - [`examples/continuity_device_shift.py`](https://github.com/myselfadityaranjan/halbrand/blob/main/examples/continuity_device_shift.py)
 
+## Using It Responsibly
+
+A name from Halbrand is not proof, and people should agree before their behaviour is recorded. Please read [Responsible use](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/responsible-use.md). To report a security problem, see [SECURITY.md](https://github.com/myselfadityaranjan/halbrand/blob/main/SECURITY.md). [CHANGELOG.md](https://github.com/myselfadityaranjan/halbrand/blob/main/CHANGELOG.md) lists what changed, and [CITATION.cff](https://github.com/myselfadityaranjan/halbrand/blob/main/CITATION.cff) says how to cite Halbrand.
+
 ## License
 
 Copyright 2026 Aditya Ranjan. Licensed under the [Apache License, Version 2.0](https://github.com/myselfadityaranjan/halbrand/blob/main/LICENSE).

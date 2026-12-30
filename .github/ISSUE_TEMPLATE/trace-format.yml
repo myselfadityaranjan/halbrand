@@ -1,0 +1,24 @@
+name: My traces cannot be read
+description: Halbrand import does not support your harness, or reports your traces as unreadable.
+labels: [enhancement]
+body:
+  - type: input
+    id: harness
+    attributes:
+      label: Harness and version
+      placeholder: OpenHands 1.2
+    validations:
+      required: true
+  - type: textarea
+    id: shape
+    attributes:
+      label: A short made-up example of one trace file
+      description: Keep the structure and replace all text, code, paths and commands. This issue is public.
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: What did `halbrand import` print?
+      render: text

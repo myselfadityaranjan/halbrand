@@ -40,4 +40,5 @@ nav:
   - Protocols A & B: protocols.md
   - Data Contract & Browser WASM: data-contract.md
   - Conformance & Benchmarks: conformance.md
+  - Responsible Use: responsible-use.md
   - Prior Art & References: PRIOR_ART.md

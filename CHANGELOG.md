@@ -1,0 +1,35 @@
+# Changelog
+
+## 0.3.0 (not released yet)
+
+There was no 0.2 release. Its changes are included here.
+
+**Bundles from 0.1.0 cannot be opened.** Create them again from your recordings.
+
+### Added
+
+- `halbrand check` tells whether the harness could explain the differences between agents, on one screen or as JSON.
+- `halbrand import` turns a folder of OpenHands or mini-swe-agent traces into a study.
+- Cutoffs can be counted in steps, for recordings without times.
+- `halbrand withdraw` removes a trial or participant, and blocks every model and report that used it.
+- Settings in `study.toml` for the action vocabulary, the naming gate and the grouping of related tasks.
+- Large audits are solved exactly as integer programs.
+- The first [study on real traces](studies/swe_bench_harness/REPORT.md).
+- One wheel per system for Python 3.11 and later, including Windows and Python 3.14.
+
+### Changed
+
+- The naming gate stays closed unless calibration data supports opening it.
+- Outsiders are split by agent, so test outsiders were never seen earlier.
+- Models are stored as JSON instead of pickle.
+- Settings that are unknown or cannot work are errors.
+- The browser package loads its own WebAssembly and marks recorded times as device time.
+- scikit-learn 1.6 is the oldest supported version.
+
+### Fixed
+
+- Several problems that could make an audit recommendation, a rejection rate or a withdrawal wrong. [KNOWN_ISSUES.md](KNOWN_ISSUES.md#fixed-on-main) lists each of them.
+
+## 0.1.0 (2026-12-29)
+
+First public version. Do not rely on its audit recommendations: see [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
