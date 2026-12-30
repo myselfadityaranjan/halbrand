@@ -988,6 +988,11 @@ fn many_views_are_cut_off_with_a_note() {
     let answer = "The known agents can be told apart with v@0, v@1, v@2 and 37 more, but no \
                   outsider could be used.";
     assert!(text.contains(answer), "{text}");
+
+    let input = study(&known, &[], (0..3).map(name).collect());
+    let answer = "The known agents can be told apart with v@0, v@1, v@2, but no";
+    let text = run(&input, STRICT).to_string();
+    assert!(text.contains(answer), "{text}");
 }
 
 /// Every rule that names some keys, and what it costs.
