@@ -47,7 +47,7 @@ These agents are made up. The text above is what halbrand report nine.hb prints.
 Next, the same as a page: halbrand report nine.hb --format md
 ```
 
-The demo has already taken every step once, and this is the overview of the results. The rest of this page takes the steps again, one at a time.
+The demo has already taken every step once, and this is the overview of the results. The rest of this page takes the steps again, one at a time. On the screens, a **trial** is a run, and a **runner** is a harness.
 
 What the study looks at was fixed before the first step, in `nine.hb/study.toml`. These two lines matter most:
 
@@ -88,7 +88,7 @@ task.
 
 - **YES** means that you can compare the agents on equal terms. All nine did the same tasks in the same harnesses.
 - **The table** shows what each run is for. All runs of a task are in the same part, so the model is tested on tasks that it has never seen.
-- **The last lines** give two checks. The first asks whether the harness alone gives the agent away. It does not: 11% is one in nine, which is a blind guess.
+- **The recording setup alone** is everything known about a run except what the agent did, such as its harness. If it gave the agents away, a model could learn that instead of their behaviour. It does not: 11% is one in nine, which is a blind guess.
 - **Outsider runs are left out** so that the outsider in the test is new. If the model had met it before, it would not be a stranger.
 
 [Plan a study](plan.md) explains what to do if the answer is NOT YET.
@@ -119,7 +119,7 @@ A [block](concepts.md#block) is one task with all its runs, which makes 27 here:
 - To `path_v1`, `agent-01` and `agent-03` look the same. Both go once from read to open, and once from open to read.
 - When `agent-08` swaps its first two actions, it does exactly what `agent-07` always does.
 
-**This does not mean that every model fails.** It means that no model can be perfect on a whole task. A model that is right in most runs is still possible, as step 4 shows. So ask for what you need. Here we allow 20 wrong names in 540 runs, and want 10 complete blocks:
+**This does not mean that every model fails.** It means that no model can be perfect on a whole task without a mistake elsewhere. A model that is right in most runs is still possible, as step 4 shows. So ask for what you need. Here we allow 20 wrong names in 540 runs, and want 10 complete blocks:
 
 <!-- run -->
 ```sh
@@ -150,13 +150,13 @@ asked.
 ...
 ```
 
-Read the table from right to left. The last column is the answer for each view:
+The last column is the answer for each view:
 
 - **`counts_v1` does not pass.** Several agents do the same things in another order, and counting cannot see that.
 - **`path_v1@450` has no usable run.** Only one action has arrived after 450 milliseconds, and one action has no order.
 - **`path_v1@800` passes only for "its exact key".** The numbers of this view are not enough, but the full text of the actions, such as `read>open>read`, is. One model reads that text: `cell_purity`.
 
-We chose 20 and 10 for this page because we know how these agents were made. In your own study, choose the numbers before you see an answer. If you try many, one of them passes by luck. [The audit](feasibility.md) explains the rest of the screen.
+We tried several numbers until this page had a good example. Do not do that in your own study. If you try many, one of them passes by luck, so choose the numbers before you see an answer. [The audit](feasibility.md) explains the rest of the screen.
 
 ## Step 3: train
 
@@ -232,7 +232,7 @@ The average hides who was named. `halbrand report nine.hb --format json` has the
 
 The audit had seen both problems before any training.
 
-## Step 5: do not test until it works
+## Step 5: a better model, too late
 
 The audit gave a hint: `cell_purity` reads the full text of the actions. So why not try it now?
 

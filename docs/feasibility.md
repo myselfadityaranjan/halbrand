@@ -8,7 +8,7 @@
 
 **It passes: "worth a test on fresh data".** Failure is not certain. That is all. The best rule was built with the names in view, and a model has to find it without them, on new runs. In the [first study on real traces](https://github.com/myselfadityaranjan/halbrand/blob/main/studies/swe_bench_harness/REPORT.md), the audit passed 54 of 72 cases, and no model worked in any of them.
 
-**It does not pass.** On these runs, no model that reads this view can do what you asked. But look at what you asked. The audit counts [blocks](concepts.md#block), and a block is only complete if every run of it gets its right name. A model can miss that everywhere and still name most runs. In the [nine agents](recognise.md), no view passes, and yet a model later names 125 of 162 runs right and 3 wrong.
+**It does not pass.** On these runs, no model that reads this view can do what you asked. But look at what you asked. The audit counts [blocks](concepts.md#block), and a block is only complete if every run of it gets its right name. A model can miss that everywhere and still name most runs. In the study of [nine agents](recognise.md), no view passes, and yet a model later names 125 of 162 runs right and 3 wrong.
 
 **It cannot say anything yet.** A rule does what you asked, but rules for shuffled names do it too. So the pass says nothing about the agents. This is common in long runs, because each of them is different. A rule can then learn every run by heart.
 
@@ -110,11 +110,11 @@ The audit reads the `fit` and `selection` runs of the listed agents, and the `ou
 
 **Missing runs are not forgotten.** A block needs a usable run of every listed agent in every harness. Without one it can never be complete, but it stays in the total. A run cannot be used if it failed, lost events, or had done too little at the cutoff. If an agent ran a task several times, every usable run needs its right name. `evidence` in the report lists the reasons.
 
-**Shuffled names are the control.** The audit shuffles the names among the runs of each block, within the same harness, and solves the table again. It does this 19 times, always in the same way for the same `seed`. One shuffled table that passes is enough to make the answer `bound_is_uninformative`. This check is itself a matter of luck to some degree, so do not change the seed to get another answer.
+**Shuffled names are the control.** The audit shuffles the names among the runs of each block, within the same harness and condition, and solves the table again. It does this 19 times, always in the same way for the same `seed`. One shuffled table that passes is enough to make the answer `bound_is_uninformative`. This check is itself a matter of luck to some degree, so do not change the seed to get another answer.
 
 ## How long it takes
 
-An audit of 334 tasks from public traces, with 2,004 runs of three listed agents and 668 of an outsider, takes about 2 seconds and 240 MB on a recent laptop. With 200 wrong names allowed, the same audit takes about a minute.
+An audit of 334 tasks from public traces, with 2,004 runs of three listed agents and 668 of an outsider, takes about 2 seconds and 240 MB on a computer with an Apple M5 Max processor. With 200 wrong names allowed, the same audit takes about a minute.
 
 Tables in which hundreds of blocks compete for few keys are the hard case. Each table has a limit for the work and one for the time, and the 19 shuffled tables share one more limit of the same size. [Settings](settings.md) lists them. If a limit is reached, the audit reports the range that it has proved, as `at_least` and `at_most`. It never shows an unproved number as a minimum.
 

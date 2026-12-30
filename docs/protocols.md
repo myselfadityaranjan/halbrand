@@ -14,7 +14,7 @@ This page explains what `halbrand fit`, `halbrand test` and `halbrand compare` d
 
 ## The models
 
-`fit` trains two models: `logistic` and, to compare it with, `white_tree`. Choose others with `--model` and `--challenger`. `--challenger none` trains one model only.
+`fit` trains two models: `logistic`, and `white_tree` as a second opinion. Choose others with `--model` and `--challenger`. `--challenger none` trains one model only.
 
 | Model | How it scores an agent |
 | --- | --- |
@@ -85,7 +85,7 @@ Every opening of the test set is counted. A warning appears once another model w
 
 **Nothing is dropped without a count.** Right, wrong and silent add up to all runs of listed agents that have a label. The share of wrong names is of the names given. Runs without a label, withdrawn runs and runs that you left out are counted on their own.
 
-**Intervals count groups, not runs.** Runs of one task are related, and so are tasks of one [group](concepts.md#group). A test with 162 runs of 6 tasks has 6 independent groups, and its intervals are wide. Outsiders count by agent. With fewer than two groups there is no interval. If a few groups are always wrong and all others right, a 95% interval is too narrow: it then holds the truth in about 9 of 10 simulated studies, and in 8 of 10 if the groups also differ much in size.
+**Intervals count groups, not runs.** Runs of one task are related, and so are tasks of one [group](concepts.md#group). A test with 162 runs of 6 tasks has 6 independent groups, and its intervals are wide. Outsiders count by agent. With fewer than two groups there is no interval. The method is the one of Korn and Graubard. If a few groups are always wrong and all others right, a 95% interval is too narrow: it then holds the truth in about 9 of 10 simulated studies, and in 8 of 10 if the groups also differ much in size.
 
 `report/evaluation.json` has more than the screen shows:
 
