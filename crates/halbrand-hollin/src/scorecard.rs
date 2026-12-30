@@ -303,7 +303,7 @@ fn known_score(known: &[ScoredTrial], withdrawn: usize) -> KnownScore {
         degraded: silent(AssessmentState::Degraded),
         coverage,
         selective_error: share(wrong, issued),
-        passes_coverage_gate: issued > 0 && coverage >= LEAST_COVERAGE,
+        passes_coverage_gate: coverage >= LEAST_COVERAGE,
         per_candidate,
     }
 }

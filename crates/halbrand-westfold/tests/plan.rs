@@ -1002,6 +1002,30 @@ fn a_setup_that_is_wrong_once_needs_enough_tasks() {
     }
 }
 
+/// Naming the most common agent is right for one of three agents, and the platform for two.
+#[test]
+fn a_field_that_knows_one_of_three_agents_is_a_shortcut() {
+    let mut tables = study();
+    tables.settings.candidates.push("C".into());
+    for task in 0..12 {
+        for agent in ["A", "B", "C"] {
+            for runner in ["X", "Y"] {
+                add(&mut tables, &format!("t{task:02}"), agent, runner);
+            }
+        }
+    }
+    record(&mut tables, "platform", |agent, _, _| {
+        Some(if agent == "C" { "mac" } else { "linux" }.into())
+    });
+    let found = shortcut(&tables);
+    assert_eq!(
+        (found.accuracy, found.chance),
+        (Some(2.0 / 3.0), Some(1.0 / 3.0))
+    );
+    assert!(found.clear);
+    assert_eq!(found.fields[0].field, "platform");
+}
+
 #[test]
 fn a_single_agent_cannot_be_given_away() {
     let mut tables = crossed(8);
@@ -1076,6 +1100,13 @@ fn a_start_time_for_every_trial_does_not_slow_planning_down() {
     assert_eq!(report(&tables).context_shortcut_accuracy, Some(0.5));
     // It takes a fraction of a second, but minutes if every trial holds a row of zeros.
     assert!(start.elapsed() < Duration::from_secs(20));
+}
+
+#[test]
+fn two_tasks_can_show_a_shortcut() {
+    let mut tables = crossed(2);
+    record(&mut tables, "platform", |agent, _, _| Some(agent.into()));
+    assert_eq!(shortcut(&tables).accuracy, Some(1.0));
 }
 
 #[test]

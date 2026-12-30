@@ -37,6 +37,23 @@ fn a_silent_model_has_no_error_rate() {
     assert_eq!(card.uncertainty.zero_error_95_upper_limit, None);
 }
 
+/// A file from outside can hold a guess for a trial that got no name.
+#[test]
+fn a_guess_is_a_name_only_if_it_was_issued() {
+    let mut trial = row("1", "A", Some("A"));
+    assert_eq!(
+        (trial.name(), trial.outcome()),
+        (Some("A"), Outcome::Correct)
+    );
+    for state in [Abstain, Insufficient, Unsupported, Degraded] {
+        trial.state = state;
+        assert_eq!((trial.name(), trial.outcome()), (None, Outcome::Silent));
+    }
+    trial.state = Issued;
+    trial.pred_label = None;
+    assert_eq!((trial.name(), trial.outcome()), (None, Outcome::Silent));
+}
+
 #[test]
 fn names_are_counted_for_the_agent_that_got_them() {
     let rows = [
@@ -131,6 +148,11 @@ fn a_pair_differs_in_one_factor_only() {
     );
     assert_eq!(found.change_agent_all_state, 0);
 
+    let by_agent = crossed(|a, _, _| Some(if a == "A" { "A" } else { "B" }));
+    let found = count(&by_agent, &[]).paired_sensitivity;
+    let agent = (found.change_agent_all_state, found.change_agent_both_issued);
+    assert_eq!((agent, found.change_runner_all_state), ((4, 4), 0));
+
     let silent_on_y = crossed(|_, r, _| (r == "X").then_some("A"));
     let found = count(&silent_on_y, &[]).paired_sensitivity;
     assert_eq!(
@@ -208,9 +230,13 @@ fn calibration_covers_silent_trials_and_leaves_empty_bins_empty() {
     let mut silent = row("1", "A", None);
     silent.best_guess = Some("B".to_string());
     silent.raw_score = Some(0.5);
+    // Without enough evidence or without a label, there is no guess to judge.
     let mut lost = row("2", "A", None);
     lost.state = Insufficient;
-    let card = count(&[row("3", "A", Some("A")), silent, lost], &[]);
+    lost.best_guess = Some("B".to_string());
+    let mut unlabelled = row("4", "A", Some("A"));
+    unlabelled.true_label = None;
+    let card = count(&[row("3", "A", Some("A")), silent, lost, unlabelled], &[]);
     let found = card.calibration.unwrap();
     assert_eq!(
         (
@@ -258,6 +284,9 @@ fn an_interval_needs_two_groups() {
         (found.estimate, found.n_groups, found.n_trials),
         (1.0, 2, 2)
     );
+    let mut unlabelled = two.clone();
+    unlabelled[1].true_label = None;
+    assert_eq!(count(&unlabelled, &[]).uncertainty.accuracy, None);
     // Two right answers in a row are not certainty: 0.025 to the power 1/2.
     assert!((found.lower - 0.025_f64.sqrt()).abs() < 1e-9);
 }
