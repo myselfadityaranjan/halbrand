@@ -562,19 +562,34 @@ fn write_table(f: &mut fmt::Formatter<'_>, table: &[Vec<String>]) -> fmt::Result
     Ok(())
 }
 
-fn paragraph(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
-    let mut line = String::new();
+pub(crate) fn paragraph(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
+    lines(text, WIDTH)
+        .iter()
+        .try_for_each(|line| writeln!(f, "{line}"))
+}
+
+/// An entry of a list.
+pub(crate) fn entry(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
+    let lines = lines(text, WIDTH - 2);
+    let marks = std::iter::once("-").chain(std::iter::repeat(" "));
+    let mut lines = marks.zip(&lines);
+    lines.try_for_each(|(mark, line)| writeln!(f, "{mark} {line}"))
+}
+
+fn lines(text: &str, width: usize) -> Vec<String> {
+    let mut lines = vec![String::new()];
     for word in text.split_whitespace() {
-        if !line.is_empty() && line.chars().count() + word.chars().count() >= WIDTH {
-            writeln!(f, "{line}")?;
-            line.clear();
+        let line = &lines[lines.len() - 1];
+        if !line.is_empty() && line.chars().count() + word.chars().count() >= width {
+            lines.push(String::new());
         }
-        if !line.is_empty() {
-            line.push(' ');
+        let last = lines.len() - 1;
+        if !lines[last].is_empty() {
+            lines[last].push(' ');
         }
-        line.push_str(word);
+        lines[last].push_str(word);
     }
-    writeln!(f, "{line}")
+    lines
 }
 
 #[cfg(test)]

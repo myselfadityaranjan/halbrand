@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use halbrand_anor::{AssessmentState, ObservationRecord, SourceGranularity};
 use halbrand_gil::{ExtractOptions, Extractor, GilResult, ViewKind};
-use halbrand_ithil::{replay_trial, ReplayConfig};
+use halbrand_ithil::{replay_trial, ReplayConfig, ReplaySummary};
 use rayon::prelude::*;
 use serde::Deserialize;
 
@@ -46,6 +46,9 @@ pub struct Trial {
     pub completed: bool,
     #[serde(default)]
     pub score: Option<f64>,
+    /// What the run cost in US dollars, if that is known.
+    #[serde(default)]
+    pub cost_usd: Option<f64>,
     pub source_granularity: SourceGranularity,
     pub observations: Vec<ObservationRecord>,
 }
@@ -74,6 +77,10 @@ impl Trials {
         let measures = measures.collect();
         let runs = self.trials.into_par_iter().map(|trial| {
             let features = features(&trial, &views, &self.cutoffs)?;
+            let actions = match features.iter().any(Option::is_some) {
+                true => actions(&trial)?,
+                false => BTreeMap::new(),
+            };
             Ok(Run {
                 agent: trial.agent,
                 harness: trial.harness,
@@ -83,6 +90,8 @@ impl Trials {
                 completed: trial.completed,
                 features,
                 score: trial.score,
+                cost_usd: trial.cost_usd,
+                actions,
             })
         });
         Ok(Study {
@@ -108,18 +117,9 @@ fn features(
     if !trial.completed {
         return Ok(nothing);
     }
-    let refused = |detail: String| CheckError::Trial {
-        trial_id: trial.trial_id.clone(),
-        detail,
-    };
     let (mut found, mut acted) = (nothing.clone(), false);
     for (c, &cutoff) in cutoffs.iter().enumerate() {
-        let config = ReplayConfig {
-            source_granularity: trial.source_granularity,
-            ..ReplayConfig::at_cutoff(cutoff)
-        };
-        let replay = replay_trial(&trial.trial_id, &trial.observations, &config)
-            .map_err(|e| refused(e.to_string()))?;
+        let replay = replay(trial, cutoff)?;
         if replay.state == AssessmentState::Degraded {
             return Ok(nothing);
         }
@@ -128,7 +128,9 @@ fn features(
             if kind.requires_adjacency() && !ordered {
                 continue;
             }
-            let view = extractor.row(&replay).map_err(|e| refused(e.to_string()))?;
+            let view = extractor
+                .row(&replay)
+                .map_err(|e| refused(trial, e.to_string()))?;
             acted |= view.state == AssessmentState::Issued;
             let known = view.values.iter().zip(&view.validity_mask);
             let values = known.map(|(value, known)| if *known { *value } else { 0.0 });
@@ -136,6 +138,36 @@ fn features(
         }
     }
     Ok(if acted { found } else { nothing })
+}
+
+/// How often the whole run did each kind of action, or nothing if parts of it cannot be read. An
+/// event that was sent twice counts once.
+fn actions(trial: &Trial) -> Result<BTreeMap<String, u64>, CheckError> {
+    let mut found = BTreeMap::new();
+    let whole = replay(trial, i64::MAX)?;
+    if whole.state == AssessmentState::Degraded {
+        return Ok(found);
+    }
+    for event in whole.visible_events() {
+        *found.entry(event.event_kind.clone()).or_default() += 1;
+    }
+    Ok(found)
+}
+
+fn replay(trial: &Trial, cutoff: i64) -> Result<ReplaySummary, CheckError> {
+    let config = ReplayConfig {
+        source_granularity: trial.source_granularity,
+        ..ReplayConfig::at_cutoff(cutoff)
+    };
+    replay_trial(&trial.trial_id, &trial.observations, &config)
+        .map_err(|e| refused(trial, e.to_string()))
+}
+
+fn refused(trial: &Trial, detail: String) -> CheckError {
+    CheckError::Trial {
+        trial_id: trial.trial_id.clone(),
+        detail,
+    }
 }
 
 /// Views that count listed actions see nothing if none of the recorded ones is listed.

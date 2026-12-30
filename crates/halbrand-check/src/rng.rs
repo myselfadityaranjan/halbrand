@@ -25,6 +25,15 @@ impl Rng {
         ((u128::from(self.next()) * n as u128) >> 64) as usize
     }
 
+    /// 1 or -1, by the toss of a coin.
+    pub fn sign(&mut self) -> f64 {
+        if self.next() >> 63 == 0 {
+            1.0
+        } else {
+            -1.0
+        }
+    }
+
     pub fn shuffle<T>(&mut self, items: &mut [T]) {
         for i in (1..items.len()).rev() {
             items.swap(i, self.below(i + 1));

@@ -207,7 +207,7 @@ fn compare(runs: &Runs, agents: [&str; 2], harnesses: &[&str], settings: Setting
     }
     let used = shared.measures(&pairs, settings.measures);
     let sides = pairs.map(|pair| shared.side(pair, &used));
-    let rates = Resampled::new(&sides, shared.groups, settings);
+    let rates = Resampled::new(&sides, shared.groups, settings.seed, settings.effort);
     for (i, group) in used.iter().enumerate() {
         let drop = rates.estimate(i, |r| (r[0][0] + r[1][1] - r[1][0] - r[0][1]) / 2.0);
         result.steps.push(AtCutoff {
@@ -240,7 +240,8 @@ fn harness_effect(
         return None;
     }
     let used = shared.measures(&[pair], settings.measures);
-    let rates = Resampled::new(&[shared.side(pair, &used)], shared.groups, settings);
+    let sides = [shared.side(pair, &used)];
+    let rates = Resampled::new(&sides, shared.groups, settings.seed, settings.effort);
     Some(HarnessEffect {
         agent: agent.into(),
         harnesses: harnesses.map(String::from),
@@ -255,22 +256,23 @@ fn harness_effect(
     })
 }
 
-struct Resampled<const N: usize> {
+/// How often runs are told apart, for many ways to divide the tasks and for other tasks.
+pub(crate) struct Resampled<const N: usize> {
     divided: Vec<Vec<Rates<N>>>,
     resampled: Vec<Vec<Rates<N>>>,
     groups: usize,
 }
 
 impl<const N: usize> Resampled<N> {
-    fn new(sides: &[Side; N], groups: usize, settings: Settings) -> Self {
+    pub(crate) fn new(sides: &[Side; N], groups: usize, seed: u64, effort: Effort) -> Self {
         Self {
-            divided: divided(sides, groups, settings.effort.divisions, settings.seed),
-            resampled: resampled(sides, groups, settings.effort.resamples, settings.seed),
+            divided: divided(sides, groups, effort.divisions, seed),
+            resampled: resampled(sides, groups, effort.resamples, seed),
             groups,
         }
     }
 
-    fn estimate(&self, cutoff: usize, number: impl Fn(&Rates<N>) -> f64) -> Estimate {
+    pub(crate) fn estimate(&self, cutoff: usize, number: impl Fn(&Rates<N>) -> f64) -> Estimate {
         let of = |all: &[Vec<Rates<N>>]| all.iter().map(|r| number(&r[cutoff])).collect::<Vec<_>>();
         Estimate::from_resamples(&of(&self.divided), &of(&self.resampled), self.groups)
     }
@@ -352,6 +354,8 @@ mod tests {
                 completed: true,
                 features: Vec::new(),
                 score: Some(*score),
+                cost_usd: None,
+                actions: BTreeMap::new(),
             };
             score_scale(&scores.iter().map(run).collect::<Vec<_>>())
         };
