@@ -47,11 +47,23 @@ async function open(name, script = RECORD, doctype = undefined) {
   const wheel = (x, y, deltaY, deltaX = 0) =>
     tab.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX, deltaY });
   /** `touchEnd` lifts these fingers, or all. A finger's number is its place in the list or comes third. */
-  const touch = (type, ...points) =>
+  const touch = (type, ...points) => touchAt(undefined, type, ...points);
+  const touchAt = (timestamp, type, ...points) =>
     tab.send("Input.dispatchTouchEvent", {
       type,
+      timestamp,
       touchPoints: points.map(([x, y, id], place) => ({ x, y, id: id ?? place })),
     });
+  /** Moves a finger up this far in 50 ms, and lifts it. Then the page goes on by itself. */
+  const fling = async (x, y, distance) => {
+    // The browser gets the times too, because this can take longer on a slow machine.
+    const start = Date.now() / 1000 - 0.05;
+    await touchAt(start, "touchStart", [x, y]);
+    for (const part of [0.2, 0.4, 0.6, 0.8, 1]) {
+      await touchAt(start + 0.05 * part, "touchMove", [x, y - distance * part]);
+    }
+    await touchAt(start + 0.05, "touchEnd");
+  };
   const touchScreen = () =>
     tab.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
   const pause = (ms) => tab.run(`new Promise((done) => setTimeout(done, ${ms}))`);
@@ -64,7 +76,7 @@ async function open(name, script = RECORD, doctype = undefined) {
   const recorded = () =>
     tab.run(`collector.snapshot().map((e) =>
       [e.event_kind, e.input_mode, ...(e.unit === "count" ? [] : [e.value ?? [e.dx, e.dy]])])`);
-  return { ...tab, mouse, click, press, wheel, touch, touchScreen, pause, advance, recorded };
+  return { ...tab, mouse, click, press, wheel, touch, fling, touchScreen, pause, advance, recorded };
 }
 
 /** Scrolls of one mode only, which together went as far as the page did. */
@@ -708,8 +720,7 @@ test("a touch is a touch: tapping, dragging and scrolling", async () => {
   // The way from one finger to the next is no movement.
   assert.deepEqual(await tab.recorded(), [["click", "touch"], ["click", "touch"]]);
 
-  const gesture = { x: 300, y: 600, yDistance: -400, speed: 1500, gestureSourceType: "touch" };
-  await tab.send("Input.synthesizeScrollGesture", gesture);
+  await tab.fling(300, 600, 400);
   await tab.until("scrollY > 0 && collector.snapshot().every((e) => performance.now() - e.occurred_ms > 300)");
   // The finger moves a little before the browser turns the movement into scrolling.
   const events = (await tab.recorded()).slice(2);
@@ -731,8 +742,7 @@ test("scrolling goes on after a finger is lifted, and is still a touch", async (
     addEventListener("touchend", () => (window.lifted = performance.now()));
     addEventListener("scrollend", () => (window.stopped = true), true);
   }`);
-  const fling = { x: 100, y: 380, yDistance: -150, speed: 6000, gestureSourceType: "touch" };
-  await tab.send("Input.synthesizeScrollGesture", { ...fling, preventFling: false });
+  await tab.fling(100, 380, 150);
   // Meanwhile the user goes on elsewhere.
   await tab.click(50, 20);
   await tab.until("window.stopped");
@@ -760,8 +770,7 @@ test("a page glides for at most five seconds after a finger was lifted", async (
     }, true);
     addEventListener("scrollend", () => (window.stopped = true), true);
   }`);
-  const fling = { x: 100, y: 380, yDistance: -150, speed: 6000, gestureSourceType: "touch" };
-  await tab.send("Input.synthesizeScrollGesture", { ...fling, preventFling: false });
+  await tab.fling(100, 380, 150);
   await tab.until("window.stopped");
   const events = (await tab.recorded()).filter(([kind]) => kind === "scroll").slice(-(await tab.run("scrolls")));
   const modes = events.map(([, mode]) => mode);
@@ -937,8 +946,7 @@ test("a part goes on gliding when another one stops", async () => {
     window.stopped = [];
     addEventListener("scrollend", ({ target }) => stopped.push(target.id), true);
   }`);
-  const fling = { x: 100, y: 380, yDistance: -150, speed: 6000, gestureSourceType: "touch" };
-  await tab.send("Input.synthesizeScrollGesture", { ...fling, preventFling: false });
+  await tab.fling(100, 380, 150);
   await tab.until("stopped.includes('box')");
   assert.deepEqual(await tab.run("stopped"), ["drawing", "box"]);
   const events = (await tab.recorded()).filter(([kind]) => kind === "scroll");
