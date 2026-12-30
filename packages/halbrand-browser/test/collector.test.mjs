@@ -87,6 +87,9 @@ test("names that Halbrand would refuse later are refused when the collector is m
   }
   assert.throws(() => clicks({ actions: ["x".repeat(49)] }), /1 to 48/);
   assert.equal(new BrowserSessionCollector("a-Z_0/9.x").snapshot().length, 0);
+  // Only a trial can have a path as its name.
+  assert.throws(() => clicks({ streamId: "page/1" }), /streamId must be .* any of - _ \. in plain/);
+  assert.throws(() => clicks({ actions: ["menu/open"] }), /an action name must be 1 to 48/);
   for (const bad of [0, -1, 1.5, NaN, Infinity]) {
     assert.throws(() => clicks({ maxEvents: bad }), /maxEvents must be a whole number from 1/);
   }

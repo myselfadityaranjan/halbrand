@@ -36,7 +36,7 @@ export class BrowserSessionCollector {
       throw new RangeError(`maxEvents must be a whole number from 1 (got ${maxEvents})`);
     }
     this.maxEvents = maxEvents;
-    this.trialId = identifier("trialId", trialId, 64);
+    this.trialId = identifier("trialId", trialId, 64, "-_./");
     this.streamId = identifier("streamId", options.streamId ?? randomStreamId(), 64);
     const actions = options.actions ?? DEFAULT_ACTIONS;
     this.actions = new Set(actions.map((name) => identifier("an action name", name, 48)));
@@ -126,11 +126,11 @@ export class BrowserSessionCollector {
 }
 
 /** The names that Halbrand accepts. Checked here, because on the server it would be too late. */
-function identifier(what: string, value: string, maxLength: number): string {
-  const plain = typeof value === "string" && /^[A-Za-z0-9_./-]+$/.test(value);
-  if (!plain || value.length > maxLength) {
+function identifier(what: string, value: string, maxLength: number, signs = "-_."): string {
+  const fits = typeof value === "string" && value.length >= 1 && value.length <= maxLength;
+  if (!fits || ![...value].every((c) => /[A-Za-z0-9]/.test(c) || signs.includes(c))) {
     throw new Error(
-      `${what} must be 1 to ${maxLength} letters, digits or any of - _ / . in plain ASCII`
+      `${what} must be 1 to ${maxLength} letters, digits or any of ${[...signs].join(" ")} in plain ASCII`
     );
   }
   return value;

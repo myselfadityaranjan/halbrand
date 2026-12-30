@@ -17,12 +17,16 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./halbrand_wasm_bg.wasm": "./pkg/halbrand_wasm_bg.wasm",
+    "./halbrand_wasm_bg.wasm": {
+      "types": "./types/wasm-file.d.ts",
+      "default": "./pkg/halbrand_wasm_bg.wasm"
+    },
     "./package.json": "./package.json"
   },
   "files": [
     "dist",
-    "pkg"
+    "pkg",
+    "types"
   ],
   "scripts": {
     "build:wasm": "node scripts/build-wasm.mjs",

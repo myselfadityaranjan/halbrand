@@ -63,6 +63,7 @@ test("the package holds the engine once, its licence and no tests", () => {
     "pkg/halbrand_wasm.js",
     "pkg/halbrand_wasm_bg.wasm",
     "pkg/halbrand_wasm_bg.wasm.d.ts",
+    "types/wasm-file.d.ts",
   ]);
   const licence = (folder) => fs.readFileSync(path.join(folder, "LICENSE"), "utf8");
   assert.equal(licence(root), licence(path.join(root, "../..")));
@@ -90,9 +91,11 @@ test("the installed package runs in Node.js as the README shows", () => {
 test("the types need neither browser nor Node.js types, and catch misspelled names", () => {
   const source = `
     import { BrowserSessionCollector, HalbrandBrowserEngine } from "@halbrand/browser";
+    import wasm from "@halbrand/browser/halbrand_wasm_bg.wasm";
     const engine = await HalbrandBrowserEngine.load(new Uint8Array(8));
     const collector = new BrowserSessionCollector("t1", { actions: ["click"], maxEvents: 10 });
     const trials = [{ trial_id: "t1", observations: collector.takeBatch() }];
+    const address: string = wasm;
     const values: number[] = engine.extractFeatures(trials, ["counts_v1"], [5], {
       extractOptions: { vocabulary: ["click"], allowed_typing_modes: ["touch"] },
     })[0]!.rows[0]!.values;
@@ -102,7 +105,7 @@ test("the types need neither browser nor Node.js types, and catch misspelled nam
     engine.extractFeatures(trials, ["counts_v1"], [5], { extractOptions: { vocabulry: [] } });
     // @ts-expect-error: no such input mode
     collector.recordScroll(1, 5, "mouse");
-    export { values };
+    export { address, values };
   `;
   assert.deepEqual(typeErrors(source), []);
 });
