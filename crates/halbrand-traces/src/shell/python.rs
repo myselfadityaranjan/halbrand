@@ -1,5 +1,7 @@
 //! What a piece of Python does that is written into a command, as in `python -c '...'`.
 
+use std::collections::BTreeSet;
+
 use crate::action::Action;
 
 /// Modules whose `open` takes the path first, as the built-in one does.
@@ -66,11 +68,49 @@ fn calls<'a>(tokens: &'a [Token<'a>]) -> impl Iterator<Item = (usize, Option<&'a
 }
 
 fn calls_tests(tokens: &[Token]) -> bool {
+    let imported = imported_tests(tokens);
     calls(tokens).any(|(at, object, name)| {
         let defined = at > 0 && matches!(tokens[at - 1], Token::Name("def" | "class"));
-        !defined && TEST_NAMES.contains(&name)
-            || object.is_some_and(|object| TEST_FUNCTIONS.contains(&(object, name)))
+        match object {
+            _ if TEST_NAMES.contains(&name) => !defined,
+            Some(object) => TEST_FUNCTIONS.contains(&(object, name)),
+            None => !defined && imported.contains(name),
+        }
     })
+}
+
+/// The names that functions which run tests have here, as in `from sympy import test as check`.
+fn imported_tests<'a>(tokens: &[Token<'a>]) -> BTreeSet<&'a str> {
+    let mut found = BTreeSet::new();
+    let mut package = None;
+    let mut in_list = false;
+    for (i, token) in tokens.iter().enumerate() {
+        let before = i.checked_sub(1).map(|at| tokens[at]);
+        match token {
+            Token::Name("from") => {
+                in_list = false;
+                package = tokens.get(i + 1);
+            }
+            Token::Name("import") => in_list = true,
+            Token::Name("as") | Token::Mark(',' | '(') => {}
+            Token::Name(name) if in_list => match (before, package) {
+                (Some(Token::Name("as")), _) => {}
+                (Some(Token::Name("import") | Token::Mark(_)), Some(Token::Name(package))) => {
+                    let here = match tokens.get(i + 1..i + 3) {
+                        Some([Token::Name("as"), Token::Name(other)]) => other,
+                        _ => name,
+                    };
+                    if TEST_FUNCTIONS.contains(&(package, name)) {
+                        found.insert(*here);
+                    }
+                }
+                _ => (in_list, package) = (false, None),
+            },
+            _ if in_list => (in_list, package) = (false, None),
+            _ => {}
+        }
+    }
+    found
 }
 
 fn writes_files(tokens: &[Token]) -> bool {

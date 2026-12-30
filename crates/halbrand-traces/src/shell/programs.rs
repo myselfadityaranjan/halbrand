@@ -37,7 +37,7 @@ const fn launcher(name: &'static str, verbs: Words, values: Words) -> Launcher {
 pub const WRAPPERS: [Launcher; 17] = [
     launcher("builtin", &[], &[]),
     launcher("command", &[], &[]),
-    launcher("doas", &[], &["-u"]),
+    launcher("doas", &[], &["-C", "-u"]),
     launcher("dotenv", &["run"], &["-f"]),
     launcher("env", &[], &["-u", "-C", "--unset", "--chdir"]),
     launcher("exec", &[], &["-a"]),
@@ -46,7 +46,14 @@ pub const WRAPPERS: [Launcher; 17] = [
     launcher("nohup", &[], &[]),
     launcher("setsid", &[], &[]),
     launcher("stdbuf", &[], &["-i", "-o", "-e"]),
-    launcher("sudo", &[], &["-u", "-g", "-h", "-p", "-C"]),
+    launcher(
+        "sudo",
+        &[],
+        &[
+            "-C", "-D", "-R", "-T", "-g", "-h", "-p", "-u", "--chdir", "--group", "--host",
+            "--prompt", "--user",
+        ],
+    ),
     launcher("time", &[], &["-f", "-o"]),
     Launcher {
         name: "timeout",
@@ -281,12 +288,42 @@ const BUILD_VALUES: Words = &[
     "--makefile",
 ];
 
+/// Programs that run a script, with their options that take the next word as their value.
+const INTERPRETERS: [(&str, Words); 5] = [
+    ("node", NODE_VALUES),
+    ("nodejs", NODE_VALUES),
+    ("php", &["-c", "-d", "-r"]),
+    ("ruby", &["-C", "-I", "-e", "-r"]),
+    ("tsx", NODE_VALUES),
+];
+const NODE_VALUES: Words = &["-C", "-e", "-r", "--import", "--loader", "--require"];
+
 /// Whether a program was asked to run tests.
 pub fn runs_tests(name: &str, arguments: &[String]) -> bool {
+    let Some(values) = words_of(&INTERPRETERS, name) else {
+        return tests(name, arguments);
+    };
+    let words = without_options(arguments, values);
+    let options = &arguments[..arguments.len() - words.len()];
+    options.iter().any(|option| option == "--test")
+        || words.split_first().is_some_and(|(path, arguments)| {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            tests(name.strip_suffix(".js").unwrap_or(name), arguments)
+        })
+}
+
+fn tests(name: &str, arguments: &[String]) -> bool {
+    if name == "cmake" {
+        let is_target = |word: &&String| matches!(word.as_str(), "-t" | "--target");
+        let mut words = arguments.iter().skip_while(|word| !is_target(word));
+        return words
+            .nth(1)
+            .is_some_and(|target| is_test_target(target) || target == "check");
+    }
     if TEST_PROGRAMS.contains(&name) {
         return true;
     }
-    if let Some(more) = words_for_testing(&BUILD_PROGRAMS, name) {
+    if let Some(more) = words_of(&BUILD_PROGRAMS, name) {
         let mut words = arguments;
         while let Some((target, after)) = without_options(words, BUILD_VALUES).split_first() {
             if is_test_target(target) || more.contains(&target.as_str()) {
@@ -296,7 +333,7 @@ pub fn runs_tests(name: &str, arguments: &[String]) -> bool {
         }
         return false;
     }
-    words_for_testing(&COMMAND_PROGRAMS, name).is_some_and(|more| {
+    words_of(&COMMAND_PROGRAMS, name).is_some_and(|more| {
         let mut words = without_options(arguments, COMMAND_VALUES);
         if let Some((first, after)) = words.split_first() {
             let skipped = match first.as_str() {
@@ -316,18 +353,71 @@ pub fn runs_tests(name: &str, arguments: &[String]) -> bool {
     })
 }
 
-fn words_for_testing(table: &[(&str, Words)], name: &str) -> Option<Words> {
+fn words_of(table: &[(&str, Words)], name: &str) -> Option<Words> {
     let row = table.iter().find(|(program, _)| *program == name);
     row.map(|(_, words)| *words)
 }
 
 /// Whether the name of a script or a target says that it runs tests, as in `test:unit`.
 pub fn is_test_target(name: &str) -> bool {
-    const PREPARATIONS: [&str; 4] = ["test-compile", "test-jar", "testClasses", "testdata"];
-    const ENDINGS: [&str; 6] = ["-test", "-tests", "_test", "_tests", ":test", "Test"];
+    const TESTS: [&str; 9] = [
+        "doctest",
+        "doctests",
+        "pytest",
+        "test",
+        "testall",
+        "tests",
+        "testsuite",
+        "unittest",
+        "unittests",
+    ];
+    // What is done for the tests before or after they run, as in `test-deps`.
+    const PREPARATIONS: [&str; 22] = [
+        "assemble",
+        "build",
+        "classes",
+        "clean",
+        "compile",
+        "data",
+        "dependencies",
+        "deps",
+        "env",
+        "fixtures",
+        "format",
+        "image",
+        "install",
+        "jar",
+        "lint",
+        "prepare",
+        "report",
+        "requirements",
+        "resources",
+        "server",
+        "setup",
+        "teardown",
+    ];
     let name = name.split(' ').next().unwrap_or(name);
-    let is_name = !name.contains(['.', '/', '=']) && !PREPARATIONS.contains(&name);
-    is_name && (name.starts_with("test") || ENDINGS.iter().any(|ending| name.ends_with(ending)))
+    let words = words_in(name);
+    let has = |some: &[&str]| words.iter().any(|word| some.contains(&word.as_str()));
+    // A target such as `build-and-test` does both.
+    !name.contains(['.', '/', '=']) && has(&TESTS) && (!has(&PREPARATIONS) || has(&["and"]))
+}
+
+/// The words in a name such as `test-unit` or `testDebugUnitTest`.
+fn words_in(name: &str) -> Vec<String> {
+    let mut words = vec![String::new()];
+    let mut after_small = false;
+    for c in name.chars() {
+        let is_letter = c.is_alphabetic();
+        if !is_letter || (after_small && c.is_uppercase()) {
+            words.push(String::new());
+        }
+        if let Some(word) = words.last_mut().filter(|_| is_letter) {
+            word.extend(c.to_lowercase());
+        }
+        after_small = c.is_lowercase();
+    }
+    words
 }
 
 pub fn is_test_script(path: &str) -> bool {
@@ -364,15 +454,19 @@ pub fn git_action(arguments: &[String]) -> Action {
 }
 
 /// Looks for `-i`, also among other short options, and `--in-place`.
-pub fn edits_in_place(arguments: &[String]) -> bool {
+pub fn edits_in_place(name: &str, arguments: &[String]) -> bool {
     // The letters behind these belong to their value.
-    const TAKE_VALUES: &str = "CDEFIMefmx";
+    let take_values = match name {
+        "sed" => "efl",
+        "ruby" => "CEFIKTWerx",
+        _ => "CDEFIMefmx",
+    };
     arguments.iter().any(|argument| {
         argument.strip_prefix('-').is_some_and(|options| {
             options.starts_with("-in-place")
                 || options
                     .chars()
-                    .take_while(|c| c.is_alphanumeric() && !TAKE_VALUES.contains(*c))
+                    .take_while(|c| c.is_alphanumeric() && !take_values.contains(*c))
                     .any(|c| c == 'i')
         })
     })
@@ -457,8 +551,8 @@ pub fn usual(name: &str) -> Usual {
         | "swiftc" | "systemctl" | "tar" | "telnet" | "terraform" | "tmux" | "ts-node" | "tsc"
         | "tsx" | "twine" | "uv" | "uvicorn" | "uvx" | "valgrind" | "virtualenv" | "wget"
         | "xelatex" | "yapf" | "yum" => Usual::Does(Action::Run),
-        _ if words_for_testing(&BUILD_PROGRAMS, name).is_some()
-            || words_for_testing(&COMMAND_PROGRAMS, name).is_some() =>
+        _ if words_of(&BUILD_PROGRAMS, name).is_some()
+            || words_of(&COMMAND_PROGRAMS, name).is_some() =>
         {
             Usual::Does(Action::Run)
         }

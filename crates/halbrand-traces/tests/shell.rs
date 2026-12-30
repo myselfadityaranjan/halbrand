@@ -69,6 +69,9 @@ fn tests_are_recognised_however_they_are_started() {
             "python manage.py test app",
             "./manage.py test",
             "coverage run -m pytest",
+            "doas -u me pytest",
+            "sudo --user me --group us pytest",
+            "sudo --user=me pytest",
         ],
     );
     check(
@@ -121,6 +124,14 @@ fn test_runners_of_other_languages_are_known() {
             "prove -l t",
             "bazel test //...",
             "zig build && zig test a.zig",
+            "node --test tests/",
+            "node --require ts-node/register --test",
+            "node node_modules/jest/bin/jest.js src",
+            "php artisan test",
+            "php -d memory_limit=-1 vendor/bin/phpunit",
+            "ruby -I lib bin/rails test",
+            "cmake --build build --target test",
+            "cmake --build build -j 4 -t check",
         ],
     );
     check(
@@ -140,8 +151,67 @@ fn test_runners_of_other_languages_are_known() {
             "cmake -B build",
             "apt-get install -y jq",
             "docker build .",
+            "node a.js --test",
+            "node test",
+            "php a.php test",
+            "php -r 'test();' ",
+            "cmake --build build --target install",
+            "cmake -S test -B build",
         ],
     );
+}
+
+/// The names that a project gives its own targets and scripts.
+#[test]
+fn a_target_is_judged_by_the_words_in_its_name() {
+    for name in [
+        "test",
+        "tests",
+        "TEST",
+        "test3",
+        "test:unit",
+        "test_api",
+        "unit-test",
+        "unit-tests-fast",
+        "unittest",
+        "doctest",
+        "testOnly",
+        "testDebugUnitTest",
+        "integrationTest",
+        ":app:test",
+        "build-and-test",
+    ] {
+        check(
+            Action::Test,
+            &[&format!("make {name}"), &format!("npm run {name}")],
+        );
+    }
+    for name in [
+        "test-deps",
+        "tests-clean",
+        "test-data",
+        "test-compile",
+        "test-server",
+        "testClasses",
+        "build-tests",
+        "compileTestJava",
+        "processTestResources",
+        "install-test-deps",
+        "testbed",
+        "testdata",
+        "testimonials",
+        "latest",
+        "contest",
+        "tests/all",
+        "test.o",
+        "test=1",
+    ] {
+        check(
+            Action::Run,
+            &[&format!("make {name}"), &format!("npm run {name}")],
+        );
+    }
+    check(Action::Run, &["python manage.py testserver a.json"]);
 }
 
 #[test]
@@ -221,6 +291,10 @@ fn inline_python_that_runs_tests_is_a_test() {
             "python - <<'PY'\nimport unittest\nunittest.main(argv=['x'])\nPY",
             "python -c \"TestRunner().run_tests(['app']); open('a', 'w')\"",
             "python -m coverage run -m pytest",
+            "python -c \"from sympy import test; test('core')\"",
+            "python -c 'from pytest import main as run; run()'",
+            "python - <<'PY'\nfrom unittest import (\n  TestCase,\n  main,\n)\nmain()\nPY",
+            "python -c 'import os\nfrom sympy.testing.runtests import a, test\ntest()'",
         ],
     );
     check(
@@ -228,6 +302,15 @@ fn inline_python_that_runs_tests_is_a_test() {
         &[
             "python -c 'def run_tests(): pass'",
             "python -c 'a.test()'",
+            "python -c 'from sympy import test'",
+            "python -c 'from sympy import test as check; test()'",
+            "python -c 'from shop import test, main; test(); main()'",
+            "python -c 'from sympy import x\ntest(1)'",
+            "python -c 'from sympy import x\na, test = x()\ntest()'",
+            "python -c 'from sympy import test\ndef test(): pass'",
+            "python -c 'from sympy import x; (test, main); test()'",
+            "python -c 'import sympy, test; test()'",
+            "python -c 'def test(): pass\ntest()'",
             "python -c '\"\"\"\npytest.main()\n\"\"\"'",
         ],
     );
@@ -257,6 +340,12 @@ fn files_written_by_any_means_are_edits() {
             "sed -i 's/a/b/' a.py",
             "sed -i.bak -e 's/a/b/' a.py",
             "sed --in-place=.bak s/a/b/ a.py",
+            "sed -Ei 's/a+/b/' a.py",
+            "sed -Ei.bak 's/a+/b/' a.py",
+            "sed -rEi 's/a/b/' a.py",
+            "sed -nEi '/x/p' a.py",
+            "sed -si 's/a/b/' a.py b.py",
+            "ls | xargs sed -Ei 's/a/b/'",
             "perl -pi -e s/a/b/ a.py",
             "ruby -i -pe s a.rb",
             "echo hi > note.txt",
@@ -275,12 +364,16 @@ fn files_written_by_any_means_are_edits() {
         &[
             "sed -n '1,5p' a.py",
             "sed s/i/x/ a.py",
+            "sed -es/i/x/ a.py",
+            "sed -fscript.sed a.py",
             "cat a > /dev/null",
             "cat a 2>err.txt",
             "cat a >&2",
             "cat a 2>&1",
             "cat < a",
             "cat a 2>&-",
+            "cat a >&-",
+            "cat <> a",
         ],
     );
     check(
@@ -294,6 +387,7 @@ fn files_written_by_any_means_are_edits() {
             "python a.py > log.txt",
             "perl -Ilib a.pl",
             "perl -MFile::Find -e 1",
+            "ruby -rnokogiri a.rb",
         ],
     );
 }
@@ -400,7 +494,10 @@ fn scripts_inside_scripts_are_read() {
             "f() { grep x a; }; f",
         ],
     );
-    check(Action::Read, &["bash -c 'cat a.py'"]);
+    check(
+        Action::Read,
+        &["bash -c 'cat a.py'", "eval eval eval eval cat a.py"],
+    );
     check(
         Action::Run,
         &[

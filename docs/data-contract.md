@@ -186,6 +186,7 @@ The import warns if more than 10% of an agent's steps count as `other`, because 
 
 #### A format you can write yourself
 
+- A target or script of a project counts as `test` if a word in its name says so, as in `make unit-tests` or `npm run test:api`. Names that say that something is only prepared, such as `test-deps` or `build-tests`, count as `run`. So does a script such as `./run_tests.sh`.
 If your harness is not in the table, write one JSON object per line into a file that ends in `.jsonl`. This is a whole study with two agents:
 
 ```json title="runs.jsonl"

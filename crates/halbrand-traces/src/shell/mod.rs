@@ -152,7 +152,7 @@ impl Reader {
             }
             "eval" => return self.nested(&arguments.join(" "), depth),
             "git" => programs::git_action(arguments),
-            "sed" | "perl" | "ruby" if programs::edits_in_place(arguments) => Action::Edit,
+            "sed" | "perl" | "ruby" if programs::edits_in_place(name, arguments) => Action::Edit,
             "awk" | "gawk" if arguments.iter().any(|a| a == "inplace") => Action::Edit,
             "find" | "fd" | "fdfind" => return self.find(arguments, depth),
             "coverage" => coverage(arguments),
