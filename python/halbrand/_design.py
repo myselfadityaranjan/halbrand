@@ -26,6 +26,17 @@ def plan_as_text(report: dict[str, Any]) -> str:
     return _core.plan_text(json.dumps(report))
 
 
+def check_splits(bundle: RunBundle) -> dict[str, Any]:
+    """Plans the study as its tables are now, without storing anything or placing any trial.
+
+    Refuses splits that miss a trial, or that no longer fit the tables. Returns the `report` and
+    the `trials` that it is about.
+    """
+    tables = _tables(bundle, incomplete=bundle.check_trials())
+    plan: dict[str, Any] = json.loads(_core.check_splits_json(tables))
+    return plan
+
+
 def check_tables(bundle: RunBundle) -> None:
     """Refuses labels that contradict the candidates, and splits that no longer fit the tables."""
     _core.check_tables_json(_tables(bundle))

@@ -13,5 +13,5 @@ How the runs are used:
   outsider_test             2       1     2       2           the final test
 
 The recording setup alone names the right agent in 50% of runs. Chance is 50%.
-24 of 36 outsider runs are left out, because their agent is unknown or belongs to another part
-than their task.
+24 of 36 outsider runs are left out, because their agent belongs to another part than their
+task.

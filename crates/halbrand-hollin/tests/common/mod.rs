@@ -123,6 +123,7 @@ pub fn test_request(
     TestRequest {
         settings: fit.settings.clone(),
         fit,
+        design: Design::default(),
         models: stored.collect(),
         chosen: None,
         claim: ClaimLevel::ModelFamily,

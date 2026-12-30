@@ -1,5 +1,6 @@
 //! Plans a study: splits its trials, and says what its design can and cannot show.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use halbrand_anor::LabelSource;
@@ -8,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::error::{WestfoldError, WestfoldResult};
 use crate::factors::{check_factor, FactorStatus, FactorUse};
 use crate::links::link_agents;
-use crate::outsiders::ENOUGH_AGENTS;
-use crate::planner::{coverage_of, CollectionPlan, CoverageStatus, MissingSlot, ObservedSlot};
+use crate::outsiders::{AGENT_UNKNOWN, ENOUGH_AGENTS};
+use crate::planner::{Cell, CollectionPlan, CoverageStatus, Design, MissingSlot};
 use crate::shortcut::{setup_shortcut, SetupShortcut};
 use crate::splits::SplitRole;
 use crate::study_splits::StudySplits;
@@ -36,7 +37,7 @@ pub struct PlanReport {
     pub scope: String,
     /// How far the fit and selection tasks are.
     pub status: CoverageStatus,
-    /// Whether no run is missing in any part.
+    /// Whether the agents can be compared and nothing is missing in any part.
     pub complete: bool,
     pub assigned_trials: usize,
     pub withdrawn_trials: usize,
@@ -44,7 +45,10 @@ pub struct PlanReport {
     pub coverage: CollectionPlan,
     /// The runs that the calibration and test tasks lack.
     pub sealed_missing_slots: Vec<MissingSlot>,
-    /// The runners and conditions that every agent is expected in on every task.
+    /// Known trials without a label or a runner, so that nothing says which run they are.
+    pub unrecorded_trials: usize,
+    /// The runners and conditions that every agent is expected in on every task. A known trial in
+    /// any part names them.
     pub runners: Vec<String>,
     pub conditions: Vec<String>,
     /// How often the recording setup alone names the right agent, on tasks it did not learn from.
@@ -75,8 +79,8 @@ pub struct Part {
     pub trials: usize,
     /// Trials that finished, lost no events, and have the records they need.
     pub usable_trials: usize,
-    /// Combinations of task, agent, runner and condition without a usable trial, in tasks with a
-    /// known trial. Outsiders are not expected on every task.
+    /// Combinations of task, agent, runner and condition without a usable trial in any part.
+    /// Outsiders are not expected on every task.
     pub missing_trials: Option<usize>,
 }
 
@@ -85,6 +89,30 @@ pub struct Outsiders {
     pub trials: usize,
     pub agents: usize,
     pub excluded_trials: usize,
+    /// How many are left out for which reason.
+    pub excluded: BTreeMap<LeftOut, usize>,
+}
+
+/// Why an outsider trial is left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LeftOut {
+    NoLabel,
+    LabelledAfterTest,
+    AgentInOtherPart,
+    /// By splits that Halbrand did not make.
+    BySplitTable,
+}
+
+impl LeftOut {
+    pub(crate) fn because(self) -> &'static str {
+        match self {
+            Self::NoLabel => "no label names their agent",
+            Self::LabelledAfterTest => "their label came after the test set was opened",
+            Self::AgentInOtherPart => "their agent belongs to another part than their task",
+            Self::BySplitTable => "the split table leaves them out",
+        }
+    }
 }
 
 /// Who made the splits, and how.
@@ -101,6 +129,21 @@ pub struct SplitOrigin {
 pub struct Warning {
     pub code: WarningCode,
     pub text: String,
+    /// The results that it limits. None if it is only about the plan.
+    pub limits: Vec<Step>,
+}
+
+/// A step whose result depends on the design of the study.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Step {
+    Audit,
+    Fit,
+    Evaluation,
+}
+
+impl Step {
+    const ALL: [Self; 3] = [Self::Audit, Self::Fit, Self::Evaluation];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,6 +161,8 @@ pub enum WarningCode {
     EmptyPart,
     /// Known trials without a label or a context record.
     RecordMissing,
+    /// Most conditions were used in one task only.
+    ConditionOfOneTask,
     /// A factor listed in `vary` was never recorded, or never changed.
     FactorUnused,
     /// Outsider trials cannot show what the study wants to know.
@@ -132,25 +177,30 @@ pub enum WarningCode {
     TestTasksSeen,
 }
 
-impl WarningCode {
-    /// Whether it limits every result of the study, and not only the plan.
-    pub fn is_design_problem(self) -> bool {
-        matches!(
-            self,
-            Self::NoSharedRunner
-                | Self::SetupNamesAgent
-                | Self::FactorNotCrossed
-                | Self::AgentNeverRan
-        )
-    }
+fn warn(code: WarningCode, text: String) -> Warning {
+    problem(code, text, &[])
 }
 
-fn warn(code: WarningCode, text: String) -> Warning {
-    Warning { code, text }
+/// A warning that holds for the results of these steps too.
+fn problem(code: WarningCode, text: String, limits: &[Step]) -> Warning {
+    let limits = limits.to_vec();
+    Warning { code, text, limits }
 }
 
 /// Plans the study that the tables describe, or says why that is impossible.
 pub fn plan(tables: &StudyTables) -> WestfoldResult<Plan> {
+    plan_with(tables, StudySplits::settle)
+}
+
+/// The same, but refuses trials that have no part yet instead of finding one.
+pub fn check_splits(tables: &StudyTables) -> WestfoldResult<Plan> {
+    plan_with(tables, StudySplits::in_force)
+}
+
+fn plan_with(
+    tables: &StudyTables,
+    split: impl FnOnce(&StudyTables, &[Trial]) -> WestfoldResult<StudySplits>,
+) -> WestfoldResult<Plan> {
     let trials = tables.join()?;
     if trials.is_empty() {
         return Err(match tables.trials.is_empty() {
@@ -158,35 +208,45 @@ pub fn plan(tables: &StudyTables) -> WestfoldResult<Plan> {
             false => WestfoldError::AllWithdrawn,
         });
     }
-    let splits = StudySplits::settle(tables, &trials)?;
+    let splits = split(tables, &trials)?;
     let roles = splits.roles();
+    let placed: Vec<Placed> = trials
+        .iter()
+        .filter(|t| t.known())
+        .filter_map(|t| Some((t, *roles.get(t.id)?)))
+        .filter(|(_, part)| SplitRole::PARTS.contains(part))
+        .collect();
 
     // Of the sealed parts, a plan only says which runs they have.
-    let development = known_in(&trials, &roles, &[SplitRole::Fit, SplitRole::Selection]);
-    let sealed = known_in(&trials, &roles, &[SplitRole::Calibration, SplitRole::Test]);
+    let development = placed.iter().filter(|(_, part)| !sealed(*part));
+    let development: Vec<&Trial> = development.map(|(t, _)| *t).collect();
     if development.is_empty() {
         return Err(WestfoldError::NoKnownTrials);
     }
-    let recorded = development.iter().copied().filter(|t| t.recorded());
-    let recorded: Vec<&Trial> = recorded.collect();
-    if recorded.is_empty() {
+    if !development.iter().any(|t| t.recorded()) {
         return Err(WestfoldError::NothingToCompare);
     }
     let candidates = &tables.settings.candidates;
-    let runners = distinct(recorded.iter().filter_map(|t| t.runner()));
-    let conditions = distinct(recorded.iter().map(|t| t.condition()));
-    let coverage_of = |planned: &[&Trial]| {
-        let slots: Vec<ObservedSlot> = planned
-            .iter()
-            .filter_map(|t| slot(t))
-            .filter(|s| runners.contains(&s.runner) && conditions.contains(&s.condition))
-            .collect();
-        let tasks = planned.iter().map(|t| t.block);
-        coverage_of(tasks, &slots, candidates, &runners, &conditions, 1.0)
+    let named = || placed.iter().filter_map(|(t, _)| Some((t.runner()?, t)));
+    let design = Design {
+        agents: candidates,
+        runners: &distinct(named().map(|(runner, _)| runner)),
+        conditions: &distinct(named().map(|(_, t)| t.condition())),
     };
-    let coverage = coverage_of(&development)?;
-    let sealed_missing_slots = coverage_of(&sealed)?.missing_slots;
-    let usable: Vec<&Trial> = recorded.into_iter().filter(|t| t.usable).collect();
+    design.check()?;
+    let missing = missing_runs(&placed, &design)?;
+    let parts = parts(&trials, &roles, &missing);
+    let (sealed_missing, missing): (Vec<_>, Vec<_>) =
+        missing.into_iter().partition(|(part, _)| sealed(*part));
+    let sealed_missing_slots: Vec<MissingSlot> =
+        sealed_missing.into_iter().map(|(_, slot)| slot).collect();
+    let coverage = design.what_to_collect(
+        different(development.iter().map(|t| t.block)),
+        &development.iter().filter_map(|t| cell(t)).collect(),
+        missing.into_iter().map(|(_, slot)| slot).collect(),
+        1.0,
+    );
+    let usable: Vec<&Trial> = development.into_iter().filter(|t| t.comparable()).collect();
     let shortcut = setup_shortcut(&usable);
     let factors: Vec<(&str, FactorUse)> = tables
         .settings
@@ -194,17 +254,12 @@ pub fn plan(tables: &StudyTables) -> WestfoldResult<Plan> {
         .iter()
         .map(|name| (name.as_str(), check_factor(name, &usable)))
         .collect();
-    let settings = runners
-        .iter()
-        .flat_map(|r| conditions.iter().map(|c| (r.as_str(), c.as_str())))
-        .collect();
-    let parts = parts(&trials, &roles, candidates.len(), &settings);
     let outsiders: Vec<&Trial> = trials.iter().filter(|t| t.outsider()).collect();
 
     let mut warnings = Vec::new();
     warnings.extend(not_linked(&coverage, &usable, &roles, candidates));
     warnings.extend(shortcut_warning(&shortcut));
-    warnings.extend(never_ran(candidates, &trials, &roles));
+    warnings.extend(never_ran(candidates, &placed));
     let made_with = splits.made_with.as_ref();
     let empty = empty_parts(&parts, &trials, made_with.is_some(), tables.test_opened);
     // Whoever makes the splits may test elsewhere.
@@ -213,7 +268,8 @@ pub fn plan(tables: &StudyTables) -> WestfoldResult<Plan> {
         made_with.is_some() && SplitRole::NEEDED.into_iter().any(untestable)
     });
     warnings.extend(empty.map(|text| warn(WarningCode::EmptyPart, text)));
-    warnings.extend(records_missing(&trials));
+    warnings.extend(records_missing(&placed));
+    warnings.extend(condition_warning(&placed));
     warnings.extend(
         factors
             .iter()
@@ -227,16 +283,21 @@ pub fn plan(tables: &StudyTables) -> WestfoldResult<Plan> {
     warnings.extend(retention_warning(&tables.retention));
     warnings.extend(tables.checked_before_split.then(tasks_seen));
 
+    let unrecorded_trials = placed.iter().filter(|(t, _)| !t.recorded()).count();
+    let left_out = left_out(&outsiders, &splits);
     let report = PlanReport {
         scope: "study_plan".to_owned(),
         status: coverage.status,
-        complete: coverage.missing_slots.is_empty() && sealed_missing_slots.is_empty(),
+        complete: coverage.status == CoverageStatus::Crossed
+            && sealed_missing_slots.is_empty()
+            && unrecorded_trials == 0,
         assigned_trials: trials.len(),
         withdrawn_trials: tables.withdrawn.len(),
         coverage,
         sealed_missing_slots,
-        runners,
-        conditions,
+        unrecorded_trials,
+        runners: design.runners.to_vec(),
+        conditions: design.conditions.to_vec(),
         context_shortcut_accuracy: shortcut.accuracy,
         context_shortcut_chance: shortcut.chance,
         context_shortcut_fields: shortcut.fields.into_iter().map(|f| f.field).collect(),
@@ -244,10 +305,11 @@ pub fn plan(tables: &StudyTables) -> WestfoldResult<Plan> {
         outsiders: Outsiders {
             trials: outsiders.len(),
             agents: agents_of(&outsiders).len(),
-            excluded_trials: outsiders
+            excluded_trials: left_out.values().map(Vec::len).sum(),
+            excluded: left_out
                 .iter()
-                .filter(|t| !roles.contains_key(t.id))
-                .count(),
+                .map(|(why, ids)| (*why, ids.len()))
+                .collect(),
         },
         factors: factors
             .into_iter()
@@ -262,7 +324,7 @@ pub fn plan(tables: &StudyTables) -> WestfoldResult<Plan> {
         warnings: warnings.iter().map(|w| w.text.clone()).collect(),
         design_problems: warnings
             .into_iter()
-            .filter(|w| w.code.is_design_problem())
+            .filter(|w| !w.limits.is_empty())
             .collect(),
         splits_materialized: true,
     };
@@ -284,25 +346,52 @@ pub fn check_tables(tables: &StudyTables) -> WestfoldResult<()> {
     Ok(())
 }
 
-fn known_in<'t, 'a>(
-    trials: &'t [Trial<'a>],
-    roles: &BTreeMap<&str, SplitRole>,
-    parts: &[SplitRole],
-) -> Vec<&'t Trial<'a>> {
-    let known = trials.iter().filter(|t| t.known());
-    known
-        .filter(|t| roles.get(t.id).is_some_and(|role| parts.contains(role)))
-        .collect()
+/// A known trial and its part.
+type Placed<'t, 'a> = (&'t Trial<'a>, SplitRole);
+
+/// Whether a part is kept for the end, when the model is finished.
+fn sealed(part: SplitRole) -> bool {
+    matches!(part, SplitRole::Calibration | SplitRole::Test)
 }
 
-fn slot(trial: &Trial) -> Option<ObservedSlot> {
-    Some(ObservedSlot {
-        block_id: trial.block.to_owned(),
-        candidate: trial.agent?.to_owned(),
-        runner: trial.runner()?.to_owned(),
-        condition: trial.condition().to_owned(),
-        completed: trial.usable,
-    })
+/// Which run of the design a usable trial is.
+fn cell<'a>(trial: &Trial<'a>) -> Option<Cell<'a>> {
+    let run = (
+        trial.block,
+        trial.agent?,
+        trial.runner()?,
+        trial.condition(),
+    );
+    trial.usable.then_some(run)
+}
+
+/// The runs that no part has, with the part that each belongs to.
+///
+/// `group_by` can put the runs of one task into several parts. A missing run then belongs to the
+/// part in which its task was run in the same way, or else to the first part that has the task.
+fn missing_runs(
+    placed: &[Placed],
+    design: &Design,
+) -> WestfoldResult<Vec<(SplitRole, MissingSlot)>> {
+    let mut placed = placed.to_vec();
+    // The last one with the same key wins below, and that must be the first part.
+    placed.sort_by_key(|(_, part)| Reverse(*part));
+    let of_task: BTreeMap<&str, SplitRole> = placed.iter().map(|(t, p)| (t.block, *p)).collect();
+    let settings = placed.iter();
+    let of_setting: BTreeMap<(&str, &str, &str), SplitRole> = settings
+        .filter_map(|(t, part)| Some(((t.block, t.runner()?, t.condition()), *part)))
+        .collect();
+    let done = placed.iter().filter_map(|(t, _)| cell(t)).collect();
+    let missing = design.missing(&of_task.keys().copied().collect(), &done)?;
+    let placed = missing
+        .into_iter()
+        .map(|slot| {
+            let setting = (&*slot.block_id, &*slot.runner, &*slot.condition);
+            let of_run = of_setting.get(&setting).copied();
+            (of_run.unwrap_or(of_task[&*slot.block_id]), slot)
+        })
+        .collect();
+    Ok(placed)
 }
 
 fn distinct<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
@@ -318,13 +407,11 @@ fn agents_of<'a>(trials: &[&Trial<'a>]) -> BTreeSet<&'a str> {
     trials.iter().filter_map(|t| t.agent).collect()
 }
 
-/// Counts what each part holds, and what it lacks if every listed agent should run each task under
-/// every one of `settings`, given as (runner, condition).
+/// Counts what each part holds, and which runs it lacks.
 fn parts(
     trials: &[Trial],
     roles: &BTreeMap<&str, SplitRole>,
-    candidates: usize,
-    settings: &BTreeSet<(&str, &str)>,
+    missing: &[(SplitRole, MissingSlot)],
 ) -> BTreeMap<SplitRole, Part> {
     let mut members: BTreeMap<SplitRole, Vec<&Trial>> =
         SplitRole::PARTS.map(|part| (part, Vec::new())).into();
@@ -334,24 +421,18 @@ fn parts(
         }
     }
     let part = |role: SplitRole, trials: &[&Trial]| {
-        let known = || trials.iter().filter(|t| t.known());
-        let filled: BTreeSet<_> = known()
-            .filter(|t| t.usable)
-            .filter_map(|t| Some((t.block, t.agent?, (t.runner()?, t.condition()))))
-            .filter(|(_, _, setting)| settings.contains(setting))
-            .collect();
-        let expected = different(known().map(|t| t.block)) * candidates * settings.len();
         let usable = trials.iter().filter(|t| match t.known() {
             true => t.comparable(),
             false => t.usable,
         });
+        let lacks = || missing.iter().filter(|(part, _)| *part == role).count();
         Part {
             groups: different(trials.iter().map(|t| &t.group)),
             tasks: different(trials.iter().map(|t| t.block)),
             agents: agents_of(trials).len(),
             trials: trials.len(),
             usable_trials: usable.count(),
-            missing_trials: (role != role.for_outsiders()).then(|| expected - filled.len()),
+            missing_trials: SplitRole::PARTS.contains(&role).then(lacks),
         }
     };
     members
@@ -378,7 +459,7 @@ fn not_linked(
              instead of the agent"
         ))
     })?;
-    Some(warn(WarningCode::NoSharedRunner, text))
+    Some(problem(WarningCode::NoSharedRunner, text, &Step::ALL))
 }
 
 fn shortcut_warning(shortcut: &SetupShortcut) -> Option<Warning> {
@@ -395,7 +476,7 @@ fn shortcut_warning(shortcut: &SetupShortcut) -> Option<Warning> {
             format!(" ({})", names.join(", "))
         }
     };
-    Some(warn(
+    Some(problem(
         WarningCode::SetupNamesAgent,
         format!(
             "the recording setup alone{which} names the right agent in {} of runs, and chance is \
@@ -403,36 +484,47 @@ fn shortcut_warning(shortcut: &SetupShortcut) -> Option<Warning> {
             percent(accuracy),
             percent(chance)
         ),
+        &Step::ALL,
     ))
 }
 
 /// Listed agents that a step can say nothing about, because its tasks have no usable run of them.
-fn never_ran(
-    candidates: &[String],
-    trials: &[Trial],
-    roles: &BTreeMap<&str, SplitRole>,
-) -> Vec<Warning> {
+fn never_ran(candidates: &[String], placed: &[Placed]) -> Vec<Warning> {
     use SplitRole::{Calibration, Fit, Selection, Test};
-    let steps = [
-        (&[Fit, Selection][..], "fit and selection", "a model learns"),
-        (&[Calibration], "calibration", "the calibration says"),
-        (&[Test], "test", "the test says"),
+    let steps: [(&[SplitRole], &str, &str, &[Step]); 3] = [
+        (
+            &[Fit, Selection],
+            "fit and selection",
+            "a model learns",
+            &Step::ALL,
+        ),
+        (
+            &[Calibration],
+            "calibration",
+            "the calibration says",
+            &[Step::Fit, Step::Evaluation],
+        ),
+        (&[Test], "test", "the test says", &[Step::Evaluation]),
     ];
-    let warning = |(parts, tasks, step): (&[SplitRole], &str, &str)| {
-        let planned = known_in(trials, roles, parts);
-        let usable = planned.iter().copied().filter(|t| t.comparable());
-        let ran = agents_of(&usable.collect::<Vec<_>>());
+    let warning = |(parts, tasks, step, limits): (&[SplitRole], &str, &str, &[Step])| {
+        let runs = placed.iter().filter(|(_, part)| parts.contains(part));
+        let runs: Vec<&Trial> = runs.map(|(t, _)| *t).collect();
+        let ran: BTreeSet<&str> = runs
+            .iter()
+            .filter(|t| t.comparable())
+            .filter_map(|t| t.agent)
+            .collect();
         let agents = candidates.iter().map(String::as_str);
         let absent: Vec<&str> = agents.filter(|agent| !ran.contains(agent)).collect();
         // A part without any task has its own warning.
-        if absent.is_empty() || planned.is_empty() {
+        if absent.is_empty() || runs.is_empty() {
             return None;
         }
         let absent = listed(&absent);
         let text = format!(
             "no usable run of {absent} in the {tasks} tasks, so {step} nothing about {absent}"
         );
-        Some(warn(WarningCode::AgentNeverRan, text))
+        Some(problem(WarningCode::AgentNeverRan, text, limits))
     };
     steps.into_iter().filter_map(warning).collect()
 }
@@ -446,6 +538,7 @@ fn empty_parts(
     let is_empty = |part: &SplitRole| parts.get(part).is_none_or(|p| p.trials == 0);
     let mut empty = Vec::new();
     for (part, effect) in [
+        (SplitRole::Fit, "there is nothing to learn from"),
         (SplitRole::Test, "a trained model cannot be tested"),
         (
             SplitRole::Calibration,
@@ -496,8 +589,8 @@ fn empty_parts(
     ))
 }
 
-fn records_missing(trials: &[Trial]) -> Vec<Warning> {
-    let known = || trials.iter().filter(|t| t.known());
+fn records_missing(placed: &[Placed]) -> Vec<Warning> {
+    let known = || placed.iter().map(|(t, _)| *t);
     let no_label: Vec<&str> = known()
         .filter(|t| t.agent.is_none())
         .map(|t| t.id)
@@ -509,7 +602,7 @@ fn records_missing(trials: &[Trial]) -> Vec<Warning> {
     let warning = |ids: Vec<&str>, what: &str| {
         (!ids.is_empty()).then(|| {
             let runs = some_of(ids, "known trial");
-            let text = format!("{runs} without {what}: this plan counts them as missing");
+            let text = format!("{runs} without {what}: this plan cannot count them");
             warn(WarningCode::RecordMissing, text)
         })
     };
@@ -518,6 +611,26 @@ fn records_missing(trials: &[Trial]) -> Vec<Warning> {
         warning(no_context, "a context record that names the runner"),
     ];
     found.into_iter().flatten().collect()
+}
+
+/// A condition that describes one task or one run cannot be crossed with the others.
+fn condition_warning(placed: &[Placed]) -> Option<Warning> {
+    let mut used_in: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for (trial, _) in placed.iter().filter(|(t, _)| t.runner().is_some()) {
+        let tasks = used_in.entry(trial.condition()).or_default();
+        tasks.insert(trial.block);
+    }
+    let once = used_in.values().filter(|tasks| tasks.len() == 1).count();
+    let tasks = different(used_in.values().flatten());
+    (tasks > 1 && 2 * once > used_in.len()).then(|| {
+        let text = format!(
+            "{once} of {} conditions were used in one task only, but every agent is expected to \
+             run every task under each of them; if `condition` describes the task or a single run, \
+             record it in another context field",
+            used_in.len()
+        );
+        warn(WarningCode::ConditionOfOneTask, text)
+    })
 }
 
 fn factor_warning(name: &str, used: &FactorUse) -> Option<Warning> {
@@ -533,16 +646,39 @@ fn factor_warning(name: &str, used: &FactorUse) -> Option<Warning> {
         )),
         FactorStatus::NotCrossed => {
             let (value, agents) = used.missing.first_key_value()?;
-            Some(warn(
+            Some(problem(
                 WarningCode::FactorNotCrossed,
                 format!(
                     "{name} is mixed up with the agent: for example, {} never ran with \
                      {name} = {value}",
                     agents.join(", ")
                 ),
+                &Step::ALL,
             ))
         }
     }
+}
+
+/// The outsider trials that nothing uses, by the reason.
+fn left_out<'a>(outsiders: &[&Trial<'a>], splits: &StudySplits) -> BTreeMap<LeftOut, Vec<&'a str>> {
+    let rows = splits.rows.iter();
+    let reasons: BTreeMap<&str, &str> = rows
+        .filter_map(|r| Some((r.trial_id.as_str(), r.excluded_reason.as_deref()?)))
+        .collect();
+    let mut found: BTreeMap<LeftOut, Vec<&str>> = BTreeMap::new();
+    for trial in outsiders {
+        let Some(reason) = reasons.get(trial.id) else {
+            continue;
+        };
+        let why = match *reason {
+            _ if splits.made_with.is_none() => LeftOut::BySplitTable,
+            AGENT_UNKNOWN if trial.agent.is_none() => LeftOut::NoLabel,
+            AGENT_UNKNOWN => LeftOut::LabelledAfterTest,
+            _ => LeftOut::AgentInOtherPart,
+        };
+        found.entry(why).or_default().push(trial.id);
+    }
+    found
 }
 
 /// Says what the outsider trials cannot show.
@@ -600,20 +736,23 @@ fn outsider_warnings(outsiders: &[&Trial], splits: &StudySplits, expected: bool)
             "nothing shows what happens with a new agent",
         ),
     ] {
-        let ran = outsiders.iter().filter(|t| placed.get(t.id) == Some(&role));
-        let ran: Vec<&str> = ran.map(|t| t.id).collect();
+        let ran = outsiders.iter().copied();
+        let ran: Vec<&Trial> = ran.filter(|t| placed.get(t.id) == Some(&role)).collect();
         // With few agents, the text above already says that the test has none.
         let said = few && role == SplitRole::OutsiderTest;
-        if !expected || said || ran.iter().any(|id| roles.contains_key(id)) {
+        if !expected || said || ran.iter().any(|t| roles.contains_key(t.id)) {
             continue;
         }
         texts.push(if ran.is_empty() {
             format!("no outsider ran a {tasks} task, so {effect}")
         } else {
+            let left_out = left_out(&ran, splits).into_iter();
+            let reasons: Vec<String> = left_out
+                .map(|(why, ids)| format!("{}, because {}", some_of(ids, "trial"), why.because()))
+                .collect();
             format!(
-                "no outsider trial can be used for {tasks}, so {effect}. Left out, because the \
-                 agent is unknown or belongs to another part than the task: {}",
-                some_of(ran, "trial")
+                "no outsider trial can be used for {tasks}, so {effect}. Left out: {}",
+                reasons.join("; ")
             )
         });
     }

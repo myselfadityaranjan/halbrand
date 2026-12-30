@@ -365,7 +365,10 @@ def test_a_study_that_lost_its_grouping_field_can_still_be_reported(tmp_path: Pa
     study.train()
     study.evaluate()
     assert study.report()["evaluation"] is not None  # type: ignore[index]
-    change_context(study.bundle, "test-0/A/X", site=None)
+    # One gap is filled from the other runs of the task, so all of them have to lose it.
+    for row in rows:
+        if row["block"] == "test-0":
+            change_context(study.bundle, row["trial_id"], site=None)
     withheld = study.report()["withheld"]  # type: ignore[index]
     assert "cannot be checked against the study: group_by uses site" in withheld[0]
 

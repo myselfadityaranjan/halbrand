@@ -73,7 +73,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_plan = sub.add_parser(
         "plan",
         help="Say which runs are missing, and split the tasks into parts.",
-        description="Exits with 0 if no run is missing in any part, and with 3 if any is.",
+        description="Exits with 0 if the plan is complete, and with 3 if anything is missing.",
     )
     p_plan.add_argument("target", type=Path, help="Path to study.toml or existing .hb directory.")
     p_plan.add_argument("--out", type=Path, default=None, help="Output .hb directory for TOML.")

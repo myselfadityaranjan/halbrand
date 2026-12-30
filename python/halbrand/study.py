@@ -27,7 +27,7 @@ from halbrand._audit import (
     vocabulary_coverage,
 )
 from halbrand._bridge import check_trials, descriptor_for_view, extract_features
-from halbrand._design import check_tables, group_trials, plan_study
+from halbrand._design import check_splits, check_tables, group_trials, plan_study
 from halbrand.hollin.models import (
     EstimatorName,
     SealedTest,
@@ -120,8 +120,9 @@ def _active_roles(splits: list[dict[str, Any]]) -> dict[str, str]:
     return {s["trial_id"]: s["role"] for s in splits if s["excluded_reason"] is None}
 
 
-def _texts(problems: list[dict[str, str]]) -> list[str]:
-    return [problem["text"] for problem in problems]
+def _that_limit(step: str, problems: list[dict[str, Any]]) -> list[str]:
+    """The design problems that the result of `step` depends on."""
+    return [problem["text"] for problem in problems if step in problem["limits"]]
 
 
 def _granularity(context: dict[str, dict[str, Any]], trial_id: str) -> str:
@@ -417,7 +418,7 @@ class Study:
                 "cutoff_unit": _cutoff_unit(cfg),
                 "seed": cfg["seed"],
                 "warnings": [
-                    *_texts(plan_report["design_problems"]),
+                    *_that_limit("audit", plan_report["design_problems"]),
                     *self.bundle.check_trials(among=dev_ids),
                 ],
             },
@@ -477,7 +478,8 @@ class Study:
         if model_name:
             check_estimator(model_name)
         cfg = self.bundle.read_study_config()
-        self.bundle.check_trials()
+        # Runs may have finished, or been lost, since the last plan.
+        plan = check_splits(self.bundle)
         fit = _read_result(self.bundle, "fit")
         names = [n for n in fit["models"] if model_name in (None, n)]
         models = {
@@ -494,6 +496,7 @@ class Study:
         sealed_test = SealedTest(
             {
                 "fit": fit,
+                "plan": plan["report"],
                 "settings": {key: cfg[key] for key in _MODEL_SETTINGS},
                 "models": models,
                 "chosen": model_name,
@@ -509,8 +512,7 @@ class Study:
                 "made_from": sorted({t for n in names for t in nodes[f"model/{n}"]["parents"]}),
             }
         )
-        # Splits can be replaced after planning, so they are checked again.
-        check_tables(self.bundle)
+        self.bundle.write_report("plan.json", plan["report"], sources=plan["trials"])
         report = sealed_test.run(self.bundle.record_test_opening(names))
         sources = [f"model/{name}" for name in names] + [t["record"]["trial_id"] for t in test]
         self.bundle.write_report("evaluation.json", report, sources=sources)

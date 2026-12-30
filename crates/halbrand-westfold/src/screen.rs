@@ -29,7 +29,7 @@ impl fmt::Display for PlanReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut sections = vec![
             "Does every agent have a run of every task in every harness (runner)?".to_owned(),
-            wrap(&format!("{}{}", self.answer(), self.other_parts())),
+            wrap(&self.answer()),
         ];
         sections.extend(self.missing_runs());
         sections.push(format!("How the runs are used:\n{}", self.parts_table()));
@@ -46,38 +46,50 @@ impl fmt::Display for PlanReport {
 }
 
 impl PlanReport {
+    /// It starts with YES only if the plan is complete.
     fn answer(&self) -> String {
         let coverage = &self.coverage;
         let tasks = count(coverage.blocks, "fit and selection task");
-        let missing = || {
-            format!(
-                "{} missing, from {} of {tasks}",
-                count(coverage.missing_count, "run"),
-                coverage.blocks - coverage.complete_blocks
-            )
+        let confounded = self.status == CoverageStatus::ConfoundedNoOverlap;
+        let only = match &self.runners[..] {
+            [only] => Some(only),
+            _ => None,
         };
-        match (self.status, &self.runners[..]) {
-            (CoverageStatus::Crossed, [only]) => format!(
-                "YES, in {tasks}. There is only one harness, {only}, so nothing shows whether the \
-                 agents differ in another one."
-            ),
-            (CoverageStatus::Crossed, harnesses) => {
-                format!("YES, in {tasks} and {} harnesses.", harnesses.len())
-            }
-            (CoverageStatus::Collect, _) => format!("NOT YET. {}.", missing()),
-            (CoverageStatus::ConfoundedNoOverlap, _) => {
-                let why = coverage.warning.as_deref().unwrap_or_default();
-                format!("NO: {why}. {}.", missing())
-            }
+        let mut answer = vec![match &coverage.warning {
+            _ if self.complete && only.is_some() => format!("YES, in {tasks}."),
+            _ if self.complete => format!("YES, in {tasks} and {} harnesses.", self.runners.len()),
+            Some(why) if confounded => format!("NO: {why}."),
+            _ => "NOT YET.".to_owned(),
+        }];
+        if !self.complete {
+            answer.push(match coverage.missing_count {
+                0 if confounded => {
+                    "No run is missing, but the runs that link these agents are in other parts."
+                        .to_owned()
+                }
+                0 => format!("No run is missing from the {tasks}."),
+                n => format!(
+                    "{} missing, from {} of {tasks}.",
+                    count(n, "run"),
+                    coverage.blocks - coverage.complete_blocks
+                ),
+            });
         }
-    }
-
-    /// What the answer about the fit and selection tasks leaves out.
-    fn other_parts(&self) -> String {
-        match self.sealed_missing_slots.len() {
-            0 => String::new(),
-            n => format!(" The calibration and test tasks lack {}.", count(n, "run")),
+        if !self.sealed_missing_slots.is_empty() {
+            let runs = count(self.sealed_missing_slots.len(), "run");
+            answer.push(format!("The calibration and test tasks lack {runs}."));
         }
+        if self.unrecorded_trials > 0 {
+            let runs = count(self.unrecorded_trials, "planned run");
+            answer.push(format!("Records are missing for {runs}."));
+        }
+        if let Some(only) = only {
+            answer.push(format!(
+                "There is only one harness, {only}, so nothing shows whether the agents differ in \
+                 another one."
+            ));
+        }
+        answer.join(" ")
     }
 
     /// Which runs to collect, by agent and harness.
@@ -177,13 +189,11 @@ impl PlanReport {
                 percent(chance)
             ));
         }
-        let outsiders = &self.outsiders;
-        if outsiders.excluded_trials > 0 {
+        let outsiders = count(self.outsiders.trials, "outsider run");
+        for (why, trials) in &self.outsiders.excluded {
+            let why = why.because();
             notes.push(format!(
-                "{} of {} are left out, because their agent is unknown or belongs to another part \
-                 than their task.",
-                outsiders.excluded_trials,
-                count(outsiders.trials, "outsider run")
+                "{trials} of {outsiders} are left out, because {why}."
             ));
         }
         if self.splits.added_trials > 0 {

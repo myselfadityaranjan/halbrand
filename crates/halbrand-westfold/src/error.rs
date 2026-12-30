@@ -46,6 +46,19 @@ pub enum WestfoldError {
         block_id: String,
     },
 
+    #[error(
+        "this study lacks {missing} runs, because every agent is expected to run its {tasks} tasks \
+         under {runners} runners and {conditions} conditions; if the runner or the condition \
+         differs from run to run, record that in another context field; otherwise study fewer \
+         agents, runners or tasks at once"
+    )]
+    TooManyMissing {
+        missing: usize,
+        tasks: usize,
+        runners: usize,
+        conditions: usize,
+    },
+
     #[error("trial {trial_id} has more than one row in the split table")]
     TwoSplits { trial_id: String },
 

@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use halbrand_anor::ClaimLevel;
-use halbrand_westfold::{check_fit, CoverageStatus, PlanReport, SplitRole, Warning, WarningCode};
+use halbrand_westfold::{
+    check_fit, CoverageStatus, PlanReport, SplitRole, Step, Warning, WarningCode,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -80,7 +82,7 @@ pub struct Design {
     pub refused: Option<String>,
     /// Planned development trials that were never completed.
     pub missing_trials: usize,
-    /// What limits every result of this study.
+    /// What limits the results of this study.
     pub problems: Vec<Warning>,
 }
 
@@ -119,7 +121,8 @@ pub struct FitReport {
     /// Fingerprint of the trials behind the models. Earlier versions did not record it.
     #[serde(default)]
     pub training_records_sha256: Option<String>,
-    /// What limits every result of this study. Earlier versions did not record it.
+    /// What only training found out about the design. The rest is in the plan. Earlier versions did
+    /// not record it.
     #[serde(default)]
     pub design_problems: Vec<Warning>,
     /// Trials of known agents that nobody labelled, so they were not used.
@@ -193,7 +196,7 @@ pub fn fit_models(
         challenger,
         settings,
         cutoff,
-        mut design,
+        design,
         allow_negative_control,
         ..
     } = request;
@@ -244,9 +247,12 @@ pub fn fit_models(
     refuse_unless_allowed(found.confounded.as_ref())?;
     let negative_control = design.confounded.is_some() || found.confounded.is_some();
     let code = WarningCode::NoSharedRunner;
-    if let Some(text) = found.confounded.filter(|_| !design.names(code)) {
-        design.problems.insert(0, Warning { code, text });
-    }
+    let new_problem = found.confounded.filter(|_| !design.names(code));
+    let new_problems = Vec::from_iter(new_problem.map(|text| Warning {
+        code,
+        text,
+        limits: vec![Step::Fit, Step::Evaluation],
+    }));
     let fit = FitTrials::collect(&fit)?;
     let calibration = usable(SplitRole::Calibration);
     let outsiders = usable(SplitRole::OutsiderCalibration);
@@ -302,7 +308,7 @@ pub fn fit_models(
         warnings.extend(over_limit(*name, whom, found, limit));
     }
     warnings.extend(found.weak);
-    warnings.extend(design.problems.iter().map(|p| p.text.clone()));
+    warnings.extend(that_limit(Step::Fit, [&new_problems, &design.problems]));
     let report = FitReport {
         scope: "research_only".to_string(),
         negative_control,
@@ -315,11 +321,18 @@ pub fn fit_models(
         settings,
         models: fitted,
         training_records_sha256: Some(records_digest(request.trials.iter().map(|t| &t.record))),
-        design_problems: design.problems,
+        design_problems: new_problems,
         unlabelled_trials,
         warnings,
     };
     Ok((report, models))
+}
+
+/// The design problems that the result of a step depends on.
+fn that_limit(step: Step, problems: [&Vec<Warning>; 2]) -> impl Iterator<Item = String> + '_ {
+    let problems = problems.into_iter().flatten();
+    let limiting = problems.filter(move |p| p.limits.contains(&step));
+    limiting.map(|p| p.text.clone())
 }
 
 /// Applies the frozen model to the trials that choose between models.
@@ -431,6 +444,9 @@ pub struct TestRequest {
     pub fit: FitReport,
     /// The settings of the study as they are now.
     pub settings: Settings,
+    /// The plan of the study as it is now.
+    #[serde(rename = "plan")]
+    pub design: Design,
     /// The models to score.
     pub models: BTreeMap<EstimatorName, StoredModel>,
     /// The model the user asked for, if not the one that was selected in training.
@@ -534,7 +550,8 @@ impl SealedTest {
 
         let mut warnings = conditions.warnings();
         warnings.extend(test_set.warning());
-        warnings.extend(fit.design_problems.iter().map(|p| p.text.clone()));
+        let problems = [&fit.design_problems, &request.design.problems];
+        warnings.extend(that_limit(Step::Evaluation, problems));
         if fit.training_records_sha256.is_none() {
             warnings.push(TRAINED_BY_AN_EARLIER_VERSION.to_string());
         }

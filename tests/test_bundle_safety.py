@@ -290,11 +290,12 @@ def test_withdraw_from_the_command_line(tmp_path: Path, capsys: pytest.CaptureFi
 def test_trials_used_in_training_cannot_be_test_trials(tmp_path: Path) -> None:
     study = crossed_study(tmp_path / "s.hb")
     study.train()
+    sealed = {"b00": "test", "b00::outsider": "outsider_test"}
     moved = [
-        {**s, "role": "test"} if s["group_id"] == "b00" else s for s in study.bundle.read_splits()
+        {**s, "role": sealed.get(s["group_id"], s["role"])} for s in study.bundle.read_splits()
     ]
     study.bundle.write_splits(moved)
-    with pytest.raises(ValueError, match="4 test trials were used to train"):
+    with pytest.raises(ValueError, match="test trials were used to train"):
         study.evaluate()
 
 

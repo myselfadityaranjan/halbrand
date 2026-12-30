@@ -15,7 +15,7 @@ use halbrand_westfold::{
     SplitRole::{
         Calibration, Fit, OutsiderCalibration, OutsiderDev, OutsiderTest, Selection, Test,
     },
-    Warning, WarningCode,
+    Step, Warning, WarningCode,
 };
 use serde_json::{json, Value};
 use EstimatorName::{CellPurity, Logistic, Majority, WhiteTree};
@@ -269,10 +269,37 @@ fn agents_that_share_no_runner_only_train_a_negative_control() {
     let known = Warning {
         code: WarningCode::NoSharedRunner,
         text: "A and B share no runner".into(),
+        limits: vec![Step::Fit, Step::Evaluation],
     };
     request.design.problems = vec![known.clone()];
     let (report, _) = fit_models(request).unwrap();
-    assert_eq!(report.design_problems, [known]);
+    assert!(report.design_problems.is_empty());
+    assert_eq!(report.warnings, [known.text]);
+}
+
+/// A problem with the plan can come or go between training and the test.
+#[test]
+fn each_step_repeats_the_design_problems_that_limit_it() {
+    let problem = |text: &str, limits: &[Step]| Warning {
+        code: WarningCode::AgentNeverRan,
+        text: text.into(),
+        limits: limits.to_vec(),
+    };
+    let mut request = fit_request(&easy_study(), Logistic);
+    request.design.problems = vec![
+        problem("only the audit", &[Step::Audit]),
+        problem("before the test", &[Step::Fit]),
+    ];
+    let (report, models) = fit_models(request).unwrap();
+    assert_eq!(report.warnings, ["before the test"]);
+
+    let mut test = test_request(&easy_study(), report, &models);
+    test.design.problems = vec![
+        problem("only the audit", &[Step::Audit]),
+        problem("found since", &[Step::Fit, Step::Evaluation]),
+    ];
+    let tested = SealedTest::new(test).unwrap().run(FIRST_LOOK).unwrap();
+    assert_eq!(tested.warnings, ["found since"]);
 }
 
 #[test]
