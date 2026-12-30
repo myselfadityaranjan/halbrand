@@ -391,6 +391,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn equally_good_splits_are_chosen_as_scikit_learn_chooses_them() {
+        let value = |row: usize, column: usize| (row * row + 3 * column * row + column) % 5 / 2;
+        let row = |row| (0..4).map(|c| value(row, c) as f64).collect::<Vec<_>>();
+        let labels: Vec<usize> = (0..20).map(|row| row * 7 / 3 % 3).collect();
+        let x = Matrix::from_rows(4, (0..20).map(row));
+        let tree = TreeFile::from(Tree::grow(&x, &labels, 3, 2));
+        // From DecisionTreeClassifier(max_depth=5, min_samples_leaf=3, random_state=2).
+        assert_eq!(tree.feature, [0, 2, 1, -2, -2, -2, 3, -2, -2]);
+        assert_eq!(
+            tree.threshold,
+            [1.0, 1.5, 1.0, -2.0, -2.0, -2.0, 1.0, -2.0, -2.0]
+        );
+    }
+
+    #[test]
+    fn a_feature_is_compared_in_single_precision() {
+        // 0.7 in single precision is a little less than 0.7.
+        let threshold = f64::from(0.7_f32);
+        let tree = Tree::try_from(TreeFile {
+            left: vec![1, -1, -1],
+            right: vec![2, -1, -1],
+            feature: vec![0, -2, -2],
+            threshold: vec![threshold, -2.0, -2.0],
+            leaf_shares: vec![vec![0.5, 0.5], vec![1.0, 0.0], vec![0.0, 1.0]],
+        });
+        let tree = tree.unwrap();
+        assert!(threshold < 0.7);
+        assert_eq!(tree.probabilities(&[0.7]), [1.0, 0.0]);
+        assert_eq!(tree.probabilities(&[0.71]), [0.0, 1.0]);
+    }
+
+    #[test]
     fn the_first_draw_matches_numpy() {
         let expected = [
             (0, 209_652_396),
