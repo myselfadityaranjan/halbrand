@@ -544,7 +544,7 @@ def test_a_step_names_the_argument_that_it_cannot_use(tmp_path: Path) -> None:
     ]
     for step, name, value in wrong_type:
         # Callers may expect the usual exception, or the one of this package.
-        with pytest.raises(TypeError, match=f"^{name}: ") as caught:
+        with pytest.raises(TypeError, match=f"^{name}(: | is )") as caught:
             step(**{name: value})
         assert isinstance(caught.value, hb.WrongTypeError)
     out_of_range: list[tuple[Callable[..., Any], str, Any]] = [

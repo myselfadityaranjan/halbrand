@@ -29,7 +29,7 @@ class WrongTypeError(HalbrandError, TypeError):
     ...     study.audit(target="ten")
     ... except hb.WrongTypeError as error:
     ...     print(error)
-    target: 'str' object cannot be interpreted as an integer
+    target is a whole number from 1 to 9223372036854775807 (got 'ten')
     """
 
 

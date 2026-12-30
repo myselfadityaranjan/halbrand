@@ -31,14 +31,15 @@ pub(crate) fn whole<'py, T>(
 where
     T: FromPyObjectOwned<'py> + PartialOrd + Display,
 {
-    let number = match argument::<T>(name, given) {
-        Err(error) if error.is_instance_of::<PyTypeError>(given.py()) => return Err(error),
-        number => number.ok(),
+    let number: PyResult<T> = given.extract().map_err(Into::into);
+    let error = match &number {
+        Err(error) if error.is_instance_of::<PyTypeError>(given.py()) => wrong_type,
+        _ => to_py_err,
     };
-    number.filter(|n| range.contains(n)).ok_or_else(|| {
+    number.ok().filter(|n| range.contains(n)).ok_or_else(|| {
         let (least, most) = range.into_inner();
-        to_py_err(format!(
-            "{name} is a whole number from {least} to {most} (got {given})"
+        error(format!(
+            "{name} is a whole number from {least} to {most} (got {given:?})"
         ))
     })
 }
