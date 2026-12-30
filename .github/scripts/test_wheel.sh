@@ -15,8 +15,8 @@ for python in "$@"; do
   "$bin/python" .github/scripts/try_every_command.py "$work"
   for example in examples/*.py; do "$bin/python" "$example" > /dev/null; done
 
-  # The tests compare its numbers with those of other packages.
-  "$bin/python" -m pip install --quiet --disable-pip-version-check pytest numpy scikit-learn scipy
+  # The tests need pytest, a type checker, and other packages to compare numbers with.
+  "$bin/python" -m pip install --quiet --disable-pip-version-check "$wheel[dev]"
   # These tests need the browser build, and run in the main Python job.
   "$bin/python" -m pytest -q --ignore tests/test_west_gate_parity.py
 done
