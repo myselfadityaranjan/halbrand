@@ -379,9 +379,19 @@ fn nothing_usable_says_what_was_found_instead() {
     write(root.path(), "job/trial/result.json", "[");
     let text = problem(plan(&root, "{harness}/{agent}/{task}.json"));
     assert!(
-        text.contains("(1 times) was job/trial: not valid JSON"),
+        text.starts_with("the only trace in ")
+            && text.contains(" cannot be read: job/trial: not valid JSON"),
         "{text}"
     );
+    write(root.path(), "job/other/result.json", "{} {}");
+    let text = problem(plan(&root, "{harness}/{agent}/{task}.json"));
+    assert!(
+        text.contains("each for another reason. One is job/"),
+        "{text}"
+    );
+    write(root.path(), "job/trial/again.json", "[");
+    let text = problem(plan(&root, "{harness}/{agent}/{task}.json"));
+    assert!(text.contains("(2 times) was job/trial: "), "{text}");
 }
 
 #[test]

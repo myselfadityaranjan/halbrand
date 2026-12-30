@@ -63,7 +63,11 @@ impl AuditReport {
                 } else {
                     "view with evidence"
                 };
-                format!("No {which} passes: no model that reads them could do what was asked.")
+                format!(
+                    "No {which} passes: no model that reads them could name every trial of {} right \
+                     within the limits.",
+                    count(self.request.target, "block")
+                )
             }
             Decision::Unsupported => {
                 let mut reasons = self.views.iter().filter_map(|(_, view)| match view {

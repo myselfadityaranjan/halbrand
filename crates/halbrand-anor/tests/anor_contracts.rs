@@ -200,6 +200,14 @@ fn every_mistake_in_a_study_file_is_named() {
             r#"extract.vocabulary = ["read", "read"]"#,
             "extract.vocabulary lists 'read' more than once",
         ),
+        (
+            r#"extract.vocabulary = ["read", "a/b"]"#,
+            "names the action 'a/b', but no event",
+        ),
+        (
+            r#"extract.bit_target_kind = "a/b""#,
+            "names the action 'a/b', but no event",
+        ),
         ("[extract]\nmin_path_actions = 0", "must be at least 1"),
         (
             "[extract]\nscroll_burst_pause_ms = -1",

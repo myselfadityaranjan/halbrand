@@ -48,8 +48,9 @@ On the trials for choosing a model:
   majority      0      0       8          0 of 10
   logistic      8      0       0          0 of 10
 
-majority stays silent, because no limits give names that are right often enough. Its best limits
-named 0 right and 0 wrong of 16 trials, and 0 of 10 outsider trials by 1 agent.
+majority stays silent, because no limits hold back outsiders and still give names that are right
+often enough. Its best limits named 0 right and 0 wrong of 16 trials, and 0 of 10 outsider
+trials by 1 agent.
 logistic may name agents. In calibration it named 16 right and 0 wrong of 16 trials, and 0 of 10
 outsider trials by 1 agent.";
     assert_eq!(report.to_string(), expected);
@@ -116,9 +117,9 @@ logistic
   Outsiders named: 25% of trials by 2 outsider agents (95% interval: 0% to 99.4%, from 2
     independent agents)
 
-majority is for comparison only. It stays silent, because no limits give names that are right
-often enough. Its best limits named 0 right and 0 wrong of 16 trials, and 0 of 10 outsider
-trials by 1 agent.
+majority is for comparison only. It stays silent, because no limits hold back outsiders and
+still give names that are right often enough. Its best limits named 0 right and 0 wrong of 16
+trials, and 0 of 10 outsider trials by 1 agent.
 
 The test set was opened once.
 

@@ -149,9 +149,12 @@ pub fn plan_study(
         .filter(|agent| !outsiders.contains(*agent))
         .collect();
     if candidates.len() < 2 {
-        return Err(ImportError::OneAgent {
-            found: candidates.first().copied().unwrap_or("none").to_owned(),
-        });
+        let found = match candidates.first() {
+            Some(only) if outsiders.is_empty() => format!("only {only} was found"),
+            Some(only) => format!("only {only} was found besides the outsiders"),
+            None => "every agent that was found is an outsider".to_owned(),
+        };
+        return Err(ImportError::OneAgent { found });
     }
 
     let by_task = by_task(&found.runs);

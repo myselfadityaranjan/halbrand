@@ -125,9 +125,9 @@ class ToolUse(TypedDict):
 
 
 class ImportReport(TypedDict):
-    """What `import_traces` found."""
+    """What `import_traces` found. `halbrand check` reads traces without a `bundle`."""
 
-    bundle: str
+    bundle: NotRequired[str]
     tasks: int
     runs: list[ImportedRuns]
     unreadable: list[UnreadableTraces]
@@ -437,7 +437,8 @@ class CeilingReport(TypedDict):
 class FrontierPoint(TypedDict):
     """The fewest outsiders that a rule must name to complete `target` blocks.
 
-    The last three keys are there if such a rule was found.
+    The last three keys are there for the `target` that was asked for. They show one such rule, and
+    are empty if none is known.
     """
 
     target: int

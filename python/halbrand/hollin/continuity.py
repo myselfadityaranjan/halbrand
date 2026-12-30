@@ -1,4 +1,4 @@
-"""Protocol B, experimental: is a later session consistent with one enrolled profile?
+"""Experimental: is a later session consistent with one enrolled profile?
 
 The scales come from other people. A profile is built from earlier sessions of one person, and is
 compared with one later probe at a time. Comparisons without a result stay in the report. The Rust

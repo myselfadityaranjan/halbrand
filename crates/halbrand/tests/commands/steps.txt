@@ -33,7 +33,7 @@ What is known about nine.hb
   plan   Did every agent run every task? YES, in 20 fit and selection tasks and 3 harnesses.
   check  Could the harness explain the differences? Not run yet.
   audit  Could any model name the agents? No view with evidence passes: no model that reads them
-         could do what was asked.
+         could name every trial of 1 block right within the limits.
   fit    Which model? logistic was chosen on the selection trials, before the test.
   test   How good is it? logistic named 125 of 162 trials right and 3 wrong, and was silent on
          34. It named 0 of 18 outsider trials.
@@ -104,7 +104,8 @@ outsiders.
 Asked for 1 complete block, with at most 0 outsiders named and 0 known trials given a wrong
 name.
 
-No view with evidence passes: no model that reads them could do what was asked.
+No view with evidence passes: no model that reads them could name every trial of 1 block right
+within the limits.
   The most that any view reaches is 0 of 20 blocks.
 
   View           In reach  To name     Known used  Outsiders used  Answer
@@ -125,7 +126,8 @@ outsiders.
 Asked for 6 complete blocks, with at most 1 outsider named and 2 known trials given a wrong
 name.
 
-No view with evidence passes: no model that reads them could do what was asked.
+No view with evidence passes: no model that reads them could name every trial of 6 blocks right
+within the limits.
   The most that any view reaches is 0 of 20 blocks.
 
   View           In reach  To name     Known used  Outsiders used  Answer
@@ -216,8 +218,9 @@ On the trials for choosing a model:
   Model     Right  Wrong  Silent  Outsiders named
   majority      0      0       8           0 of 0
 
-majority stays silent, because no limits give names that are right often enough. Its best limits
-named 0 right and 0 wrong of 8 trials. There were no outsider trials.
+majority stays silent, because no limits hold back outsiders and still give names that are right
+often enough. Its best limits named 0 right and 0 wrong of 8 trials. There were no outsider
+trials.
 
 Next: halbrand test small.hb
 
@@ -228,8 +231,9 @@ majority is the only model that was trained.
   majority      0      0       8           0 of 0
 
 majority
-  It stays silent, because no limits give names that are right often enough. Its best limits
-    named 0 right and 0 wrong of 8 trials. There were no outsider trials.
+  It stays silent, because no limits hold back outsiders and still give names that are right
+    often enough. Its best limits named 0 right and 0 wrong of 8 trials. There were no outsider
+    trials.
   It never gave a name.
 
 The test set was opened once.
@@ -363,8 +367,9 @@ On the trials for choosing a model:
   Model     Right  Wrong  Silent  Outsiders named
   majority      0      0       4           0 of 0
 
-majority stays silent, because no limits give names that are right often enough. Its best limits
-named 0 right and 0 wrong of 4 trials. There were no outsider trials.
+majority stays silent, because no limits hold back outsiders and still give names that are right
+often enough. Its best limits named 0 right and 0 wrong of 4 trials. There were no outsider
+trials.
 
 This is a negative control: some agents share no runner with the others, so a good score may
 come from the runner alone.

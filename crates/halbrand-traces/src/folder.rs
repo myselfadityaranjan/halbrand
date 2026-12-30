@@ -85,10 +85,7 @@ pub enum ImportError {
         "no Harbor runs in {folder}: none of its folders has the result.json of a trial{hint}"
     )]
     NoTrials { folder: String, hint: String },
-    #[error(
-        "none of the {traces} traces in {folder} can be read. The most common reason ({count} \
-         times) was {reason}"
-    )]
+    #[error("{}", none_can_be_read(folder, *traces, *count, reason))]
     NoneReadable {
         folder: String,
         traces: usize,
@@ -122,9 +119,7 @@ pub enum ImportError {
     NoGroup { with: String, without: String },
     #[error("no traces of outsider {missing}; found {found}")]
     NoOutsider { missing: String, found: String },
-    #[error(
-        "a comparison needs at least two agents, but only {found} was found besides the outsiders"
-    )]
+    #[error("a comparison needs at least two agents, but {found}")]
     OneAgent { found: String },
     #[error(
         "there are only {runs} runs for {agents} agents (counted in each harness) and {tasks} \
@@ -802,6 +797,20 @@ fn broken(file: &str, names: &Names, reason: String) -> Result<Run, ImportError>
         outcome: Outcome::default(),
         content_sha256: None,
     })
+}
+
+fn none_can_be_read(folder: &str, traces: usize, count: usize, reason: &str) -> String {
+    match (traces, count) {
+        (1, _) => format!("the only trace in {folder} cannot be read: {reason}"),
+        (_, 1) => format!(
+            "none of the {traces} traces in {folder} can be read, each for another reason. One is \
+             {reason}"
+        ),
+        _ => format!(
+            "none of the {traces} traces in {folder} can be read. The most common reason ({count} \
+             times) was {reason}"
+        ),
+    }
 }
 
 fn none_readable(folder: String, runs: &[Run]) -> ImportError {

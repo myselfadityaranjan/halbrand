@@ -63,7 +63,7 @@ impl Default for SolverConfig {
 }
 
 impl SolverConfig {
-    /// Enumeration up to width 16 and nothing else, as in the `halbrand-lab` companion.
+    /// Enumeration up to width 16 and nothing else.
     pub fn lab_strict() -> Self {
         Self {
             allow_branch_and_bound: false,

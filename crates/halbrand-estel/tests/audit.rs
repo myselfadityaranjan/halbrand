@@ -893,7 +893,8 @@ fn a_view_without_evidence_is_not_a_view_that_fails() {
     assert_eq!(recommendation.decision, Decision::NoListedViewPasses);
     assert_eq!(recommendation.views_without_evidence, ["blank@800"]);
     let expected = "\
-No view with evidence passes: no model that reads them could do what was asked.
+No view with evidence passes: no model that reads them could name every trial of 4 blocks right
+within the limits.
   The most that any view reaches is 1 of 4 blocks.
 
   View        In reach  To name  Known used  Outsiders used  Answer
@@ -1036,7 +1037,8 @@ fn the_text_keeps_apart_what_differs() {
     };
     let mut report = run(&study(&known, &outsiders, views), request);
     let expected = "\
-No listed view passes: no model that reads them could do what was asked.
+No listed view passes: no model that reads them could name every trial of 4 blocks right within
+the limits.
   The most that any view reaches is 2 of 4 blocks.
 
   View      In reach  To name     Known used  Outsiders used  Answer

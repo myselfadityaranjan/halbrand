@@ -190,7 +190,7 @@ pub struct AssignmentRecord {
     pub terminal_status: TerminalStatus,
     #[serde(default)]
     pub reason: Option<String>,
-    /// Optional scoped participant key for Protocol B withdrawal/lineage only;
+    /// Optional scoped participant key, for the withdrawal and lineage of a person only;
     /// strictly excluded from default observation views.
     #[serde(default)]
     pub participant_id: Option<String>,

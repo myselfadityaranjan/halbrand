@@ -827,8 +827,8 @@ impl Report {
         }
         if let Some(tasks) = self.tasks_in_groups {
             notes.push(format!(
-                "The {tasks} tasks belong to {} groups of related tasks. Each group counts once.",
-                self.tasks
+                "The {tasks} tasks belong to {} of related tasks. Each group counts once.",
+                count(self.tasks, "group")
             ));
         } else if has_rates || !self.scores.is_empty() {
             notes.push(
@@ -1437,6 +1437,14 @@ YES. The gap between the scores of these agents changes with the harness.
         ));
         assert!(!text.contains("unrelated"), "{text}");
         assert!(text.contains("\n- 7 more groups of related tasks are kept for later tests and"));
+        let one = Report {
+            tasks: 1,
+            tasks_in_groups: Some(8),
+            ..report(Vec::new())
+        };
+        assert!(one
+            .to_string()
+            .contains("- The 8 tasks belong to 1 group of related tasks."));
     }
 
     #[test]

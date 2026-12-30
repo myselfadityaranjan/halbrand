@@ -172,7 +172,7 @@ const ALLOWED: &[Allowed] = &[
     ("", "outside_candidate_test", "`true` or `false`", &["true", "false"], &["1"]),
     ("", "seed", "0 to 9223372036854775807", &["0", "9223372036854775807"],
         &["-1", "9223372036854775808"]),
-    ("extract", "vocabulary", "at least 1 name", &["['a']"], &["[]", "['a', 'a']", "['a b']"]),
+    ("extract", "vocabulary", "at least 1 name", &["['a']"], &["[]", "['a', 'a']", "['a b']", "['a/b']"]),
     ("extract", "bit_target_kind", "a name", &["'a'"], &["''", "'a b'"]),
     ("extract", "min_timing_pairs", "at least 1", &["1", "1000"], &["0"]),
     ("extract", "min_path_actions", "at least 1", &["1", "1000"], &["0"]),

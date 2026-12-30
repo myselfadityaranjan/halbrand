@@ -159,7 +159,7 @@ impl ExtractConfig {
     }
 }
 
-/// Optional parameters for Protocol B (`enrolled_continuity`) studies.
+/// Optional parameters for `enrolled_continuity` studies.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContinuityConfig {
@@ -355,6 +355,16 @@ impl StudyConfig {
             });
         }
         self.extract.validate()?;
+        let vocabulary = self.extract.vocabulary.iter().flatten();
+        let names = vocabulary.chain(&self.extract.bit_target_kind);
+        if let Some(name) = names.clone().find(|name| name.contains('/')) {
+            return Err(AnorError::MalformedStudy {
+                detail: format!(
+                    "[extract] names the action '{name}', but no event of a study can have a name \
+                     with '/'"
+                ),
+            });
+        }
         let audit = self.audit.check();
         audit.map_err(|detail| AnorError::MalformedStudy { detail })?;
         let limit = self.gate.max_outsider_naming_rate;
