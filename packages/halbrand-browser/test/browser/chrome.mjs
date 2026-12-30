@@ -13,6 +13,15 @@ const PLACES = [
 ];
 const PATIENCE_MS = 60_000;
 
+/** Ends with an error if Chrome takes too long. A test that waits for ever would not even say its name. */
+function inTime(promise, what) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(reject, PATIENCE_MS, new Error(`Chrome took too long to ${what}`));
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
 export async function startChrome() {
   const program = process.env.CHROME ?? PLACES.find((place) => fs.existsSync(place));
   if (!program) throw new Error("Chrome was not found; set CHROME to its path");
@@ -33,8 +42,19 @@ export async function startChrome() {
     ],
     { stdio: ["ignore", "ignore", "pipe"] }
   );
-  const socket = new WebSocket(await debuggingAddress(chrome));
-  await once(socket, "open");
+  const closed = once(chrome, "exit");
+  /** Ends Chrome if it is still there, and removes its files. */
+  async function cleanUp() {
+    chrome.kill("SIGKILL");
+    await closed;
+    // Its helpers can hold the other end for longer, and the tests would wait for them.
+    chrome.stderr.destroy();
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+  const socket = await inTime(connect(chrome), "start").catch(async (error) => {
+    await cleanUp();
+    throw error;
+  });
 
   let calls = 0;
   const waiting = new Map();
@@ -53,11 +73,8 @@ export async function startChrome() {
   function call(method, params = {}, sessionId = undefined) {
     const id = ++calls;
     socket.send(JSON.stringify({ id, method, params, sessionId }));
-    return new Promise((resolve, reject) => {
-      waiting.set(id, { resolve, reject });
-      // A test that waits for ever would not even say its name.
-      setTimeout(reject, PATIENCE_MS, new Error(`Chrome took too long for ${method}`)).unref();
-    });
+    const answer = new Promise((resolve, reject) => waiting.set(id, { resolve, reject }));
+    return inTime(answer, `do ${method}`);
   }
 
   /** Opens a tab. */
@@ -65,7 +82,7 @@ export async function startChrome() {
     const { targetId } = await call("Target.createTarget", { url: "about:blank" });
     const { sessionId } = await call("Target.attachToTarget", { targetId, flatten: true });
     const send = (method, params) => call(method, params, sessionId);
-    const next = (event) => once(events, `${sessionId} ${event}`);
+    const next = (event) => inTime(once(events, `${sessionId} ${event}`), `reach ${event}`);
     await send("Page.enable");
     await send("Page.setLifecycleEventsEnabled", { enabled: true });
 
@@ -101,12 +118,18 @@ export async function startChrome() {
   }
 
   async function close() {
-    const closed = once(chrome, "exit");
-    await call("Browser.close").catch(() => {});
-    await closed;
-    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    call("Browser.close").catch(() => {});
+    // The tests are over, so it does not matter if this takes too long.
+    await inTime(closed, "close").catch(() => {});
+    await cleanUp();
   }
   return { open, close };
+}
+
+async function connect(chrome) {
+  const socket = new WebSocket(await debuggingAddress(chrome));
+  await once(socket, "open");
+  return socket;
 }
 
 async function debuggingAddress(chrome) {
