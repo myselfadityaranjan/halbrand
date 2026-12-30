@@ -51,7 +51,11 @@ export async function startChrome() {
   function call(method, params = {}, sessionId = undefined) {
     const id = ++calls;
     socket.send(JSON.stringify({ id, method, params, sessionId }));
-    return new Promise((resolve, reject) => waiting.set(id, { resolve, reject }));
+    return new Promise((resolve, reject) => {
+      waiting.set(id, { resolve, reject });
+      // A test that waits for ever would not even say its name.
+      setTimeout(reject, PATIENCE_MS, new Error(`Chrome took too long for ${method}`)).unref();
+    });
   }
 
   /** Opens a tab. */
@@ -75,11 +79,9 @@ export async function startChrome() {
       return result.value;
     }
     async function until(expression) {
-      const wait = `new Promise((done, fail) => {
-        setTimeout(() => fail(new Error("waited too long")), ${PATIENCE_MS});
+      await run(`new Promise((done) => {
         (function look() { (${expression}) ? done() : setTimeout(look, 10); })();
-      })`;
-      await run(wait);
+      })`);
     }
     async function visit(address) {
       const loaded = next("Page.loadEventFired");

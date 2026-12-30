@@ -21,13 +21,13 @@ after(async () => {
   site.close();
 });
 
-/** For tests that wait for the last requests of a page. */
-const LIMIT = { timeout: 60_000 };
-
 /** Waits for a batch after which this is true. */
 function until(enough) {
   if (enough()) return undefined;
-  return new Promise((resolve) => arrivals.push({ enough, resolve }));
+  return new Promise((resolve, reject) => {
+    arrivals.push({ enough, resolve });
+    setTimeout(reject, 60_000, new Error("too few events arrived")).unref();
+  });
 }
 
 const [START, STOP] = examples("1. Record a page and send it");
@@ -83,7 +83,7 @@ test("when the trial ends on an open page, everything has arrived", async () => 
 });
 
 for (const count of [0, 200, 250, 20_000]) {
-  test(`${count} events at once, and the page is left: what does not arrive is counted`, LIMIT, async () => {
+  test(`${count} events at once, and the page is left: what does not arrive is counted`, async () => {
     const { tab, server, batches, arrived } = await open(`leave-${count}`);
     await tab.run(`{ const count = ${count}; ${CLICKS} location = "/elsewhere"; }`);
     await tab.until("document.title === 'elsewhere'");
@@ -106,7 +106,7 @@ for (const count of [0, 200, 250, 20_000]) {
 }
 
 for (const [bytes, least] of [[10_000, 150], [58_000, 1]]) {
-  test(`the page itself sends ${bytes} bytes when it is left: the rest of the room is used`, LIMIT, async () => {
+  test(`the page itself sends ${bytes} bytes when it is left: the rest of the room is used`, async () => {
     const other = `addEventListener("pagehide", () =>
       navigator.sendBeacon("/other", JSON.stringify("x".repeat(${bytes}))));`;
     const { tab, server, arrived } = await open(`other-${bytes}`, `${other}\n${PAGE}`);
