@@ -8,7 +8,7 @@ Halbrand has two recipes, each with its own rules. Protocol A asks which agent m
 
 ### 1. Compare agents under the same conditions
 
-Every agent must share runners and conditions with the others inside the same tasks. Only trials that finished without losing events count as collected. If some agents share no runner with the rest, even through a chain of others, the plan says `confounded_no_overlap` and training is refused. `train()` asks the same question again about the fit trials that hold enough evidence. With `allow_negative_control=True` you can train anyway, and every report is then marked as a negative control.
+Every agent must share runners and conditions with the others inside the same tasks. Only trials that finished without losing events count as collected. If some agents share no runner with the rest, even through a chain of others, the plan says `confounded_no_overlap` and training is refused. `train()` asks the same question again about the fit trials that hold enough evidence. With `allow_negative_control=True` you can train anyway. The reports of `fit`, `test` and `compare` are then marked as a negative control.
 
 `plan()` also reports `context_shortcut_accuracy`: how often the agent can be guessed from the recording setup alone, on tasks that were not used to learn it. A high share means that agents and setups are mixed up. If it is clearly above chance, the plan and every later report warn about it. [Planning a study](plan.md) explains all checks.
 
@@ -28,6 +28,8 @@ Outsiders are trials of agents that the model does not know. They are also split
 ### 3. Learn from the fit trials alone
 
 Gaps in the features are filled with the median, and each feature is scaled by its spread. Both come from the fit trials. A trial whose features have another order, unit or cutoff than in training is refused.
+
+A trial of a known agent without a label cannot be used. `plan()` warns about them, and `unlabelled_trials` in `fit.json` counts them for each split. Outsiders are used with or without a label.
 
 | Model | How it scores an agent |
 | --- | --- |
@@ -71,7 +73,7 @@ Both models are applied to the `selection` and `outsider_dev` trials, with their
 | `only_model` | Only one model was trained. |
 | `chosen_for_test` | You named it yourself with `--model` when you started the test. |
 
-`selection` in `fit.json` counts right, wrong and silent answers, and shows for each outsider agent how many of its trials were named. The gate has not seen these outsiders. If a model names more of them than the limit allows, the report warns you, because the gate does not hold for new agents.
+`selection` in `fit.json` counts right, wrong and silent answers, and shows for each outsider agent how many of its trials were named. The gate has not seen these outsiders. If a model names any one of them more often than the limit allows, the report warns you, because the gate does not hold for that agent. The calibration outsiders are checked in the same way, one agent at a time, since the gate itself only looks at all of them together.
 
 ### 6. Test once, on what was planned
 
@@ -82,24 +84,24 @@ Both models are applied to the `selection` and `outsider_dev` trials, with their
 - a recording, a label, the context or a split of the training trials changed,
 - a test trial was used in training, or is related to a trial that was.
 
-`report()` leaves out an evaluation that tested other models than the ones in `fit.json`, and says so.
+`report()` shows an evaluation only beside the training that it belongs to. It leaves the evaluation out, and says why, if the models, the settings, the training data or the selected model are not the same any more. If you chose the model yourself for the test, a later selection does not matter. `compare` refuses such a run.
 
 No test trial is dropped without a count:
 
 - **Right, wrong, silent.** Shares are of all labelled trials. The error rate is of the names given, and it is empty if there are none.
 - **Unlabelled.** Nobody can say whether a name is right, so these trials are counted on their own.
 - **Withdrawn.** They are counted, take no part in any share, and their block cannot pass.
-- **Outsiders.** Named trials are counted in total and for each outsider agent.
+- **Outsiders.** Named trials are counted in total and for each outsider agent, with a warning for each agent that is named more often than the limit allows.
 - **Blocks.** A block passes if every known trial that was planned for it got the right name.
-- **Pairs.** `paired_sensitivity` compares trials of one block that differ only in the runner, or only in the agent. Repeats and trials under another condition are not pairs.
+- **Pairs.** `paired_sensitivity` compares trials of one block that differ only in the runner, or only in the agent. Repeats are not pairs. Neither are trials with another `condition` or another value of a field in `vary`. Differences in other context fields are not checked, so list everything that you changed on purpose in `vary`.
 - **Conditions.** `slices` holds the same counts for every recording condition.
-- **Scores.** `calibration` says whether a score of 0.8 is right in 80% of cases, for all scored trials and for the named ones alone.
+- **Scores.** `calibration` says whether a score of 0.8 is right in 80% of cases, for all scored trials and for the named ones alone. A score that is not between 0 and 1 is left out and counted under `invalid_scores`.
 
 Intervals treat related trials as one piece of evidence: known trials by `group_by`, outsiders by agent. They use the method of Korn and Graubard, which stays honest with a handful of groups. If all groups agree, each group counts as one trial, so that a perfect small test does not look certain. There is no interval with fewer than two groups.
 
 ### 7. Compare two runs on the trials they share
 
-`compare` takes the selected model of each run. It uses trials with the same ID, the same recording and the same label. The others are counted under `left_out`, `only_in_a` and `only_in_b`. It lists every setting that differs. The p-value asks how often two equally good runs would differ this much, if each group of related trials could as well have come out the other way round.
+`compare` takes the selected model of each run. It uses trials with the same ID, the same recording and the same label. The others are counted under `left_out`, `only_in_a` and `only_in_b`. It lists every setting that differs, and says whether both models were trained on the same data and whether a run is a negative control. The p-value asks how often two equally good runs would differ this much, if each group of related trials could as well have come out the other way round.
 
 ## Protocol B: is it still the same person?
 

@@ -27,7 +27,7 @@ Every file is a table, TOML or JSON, so opening a bundle does not run code from 
 
 - **Checksums.** `manifest.json` records a SHA-256 for every file, and each file is checked when it is read. This catches damage, hand edits and mixed-up files. It does not stop someone who also edits the manifest.
 - **`study.toml`.** You can edit it, but the change counts only after you run `plan` again. If the change affects a trained model, train again too.
-- **Models.** `fit.json` holds a checksum of each model file and of the training data. `evaluate()` refuses to test anything else, and `report()` leaves out an evaluation of other models.
+- **Models.** `fit.json` holds a checksum of each model file and of the training data. `evaluate()` refuses to test anything else, and `report()` leaves out an evaluation that belongs to another training.
 - **Test set.** Every `evaluate()` is logged under `test_set_openings`. Reports say how often the test set was opened, and warn if it was already used to score a different model.
 - **Trials.** `plan`, `check`, `audit`, `train` and `evaluate` stop if a table has rows of a trial that is not in `assignments.parquet`. `plan` and `audit` warn about completed trials without events, and about events that are not counted from 0.
 
@@ -503,7 +503,7 @@ Keep every planned trial in `assignments.parquet`, whatever happened to it. Set 
 
 ### Results by condition
 
-`evaluate()` breaks results down by every context field that differs among the fit and test trials, under `slices`. A drop on a new platform or runner is then not hidden by the average. Each value has the counts of right, wrong, silent and unlabelled trials, the outsiders named, and two flags:
+`evaluate()` breaks results down by every context field that differs among the fit and test trials, under `slices`. A field with another value for every trial, such as a session ID, is a name and not a condition, so it is left out. A drop on a new platform or runner is then not hidden by the average. Each value has the counts of right, wrong, silent and unlabelled trials, the outsiders named, and two flags:
 
 - `seen_in_fit`: the model learned from trials with this value.
 - `seen_in_calibration`: its limits were chosen on trials with this value.
