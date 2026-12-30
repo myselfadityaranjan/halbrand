@@ -393,7 +393,7 @@ halbrand import traces/ --out study.hb
 - mini-swe-agent 2 and 3 note the commands of each message. If a message lacks these notes, the calls in it count. A trace is refused if none of its messages has either, or if there are calls but none of them says its command.
 - For a folder of OpenHands events, the layout ends in the folder: `--layout "{harness}/{agent}/{task}/events"`. The run counts as failed if one of the numbered events is missing or there twice.
 - Inspect names the solver as the harness, such as `react`. Rules for tools can stand under that name.
-- In an `.eval` file of Inspect, each sample is read by itself. One that is damaged is a failed run, and the others count. A log of an evaluation that was stopped has the samples that were done until then.
+- In an `.eval` file of Inspect, each sample is read by itself. One that is damaged is a failed run, and the others count. If the name of a part is damaged, the whole file is refused, because a sample could be missing. A log of an evaluation that was stopped has the samples that were done until then.
 - A file can have any size if each of its lines is a run or a step, as in an `output.jsonl` of OpenHands or in Halbrand's own format. Any other file, each line and each sample can have up to 512 MB, or less if it holds very many small values, because these need far more memory than their text. If files are large, the import reads fewer of them at the same time, so that their content takes about 4 GB of memory at most, with any number of threads.
 - What a subagent did is not read, only that it was started.
 - Halbrand reads the order of the actions. Many formats also record the time of each action, but a study does not use it.

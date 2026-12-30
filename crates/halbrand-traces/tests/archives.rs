@@ -291,6 +291,24 @@ fn a_file_that_does_not_say_which_runs_it_holds_is_refused() {
     );
 }
 
+/// Each name is there twice: in front of its part, and in the list at the end.
+#[test]
+fn a_sample_with_a_damaged_name_is_not_lost_without_a_word() {
+    let good = zip(&parts(&log(), DEFLATED));
+    let name = b"samples/";
+    let places: Vec<usize> = (0..good.len())
+        .filter(|at| good[*at..].starts_with(name))
+        .collect();
+    assert_eq!(places.len(), 8);
+    for place in places {
+        let mut bytes = good.clone();
+        bytes[place] = b'S';
+        let refused = read("a.eval", &bytes).unwrap_err().to_string();
+        assert!(refused.contains("it is a damaged ZIP file (its part "));
+        assert!(refused.contains(" has two names)"), "{refused}");
+    }
+}
+
 #[test]
 fn a_log_without_samples_says_how_it_ended() {
     let mut empty = log();
@@ -312,9 +330,9 @@ fn a_log_without_samples_says_how_it_ended() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(200))]
 
-    /// Whatever happens to a file, no run in it is read as something that it was not.
+    /// Whatever happens to a file, no run in it is lost, or read as something that it was not.
     #[test]
-    fn damage_is_never_read_as_a_run(
+    fn damage_never_changes_what_ran(
         method in prop::sample::select(vec![DEFLATED, ZSTD]),
         changes in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 0..4),
         cut in prop::option::weighted(0.2, any::<prop::sample::Index>()),
@@ -329,7 +347,10 @@ proptest! {
         }
         static EXPECTED: LazyLock<Vec<Run>> = LazyLock::new(|| from_json(&log()));
         if let Ok(found) = read("a.eval", &bytes) {
-            for run in runs(found) {
+            let runs = runs(found);
+            // Two changes together can hide both names of a sample.
+            prop_assert!(changes.len() > 1 || runs.len() == EXPECTED.len());
+            for run in runs {
                 prop_assert!(run.trace.is_err() || EXPECTED.contains(&run), "{run:?}");
             }
         }

@@ -17,6 +17,9 @@ const MOST_PACKED: u64 = 1000;
 /// What the parts of any file can hold together.
 const LEAST_UNPACKED: u64 = 1 << 30;
 
+/// The most bytes that the name and the other details before a part can have.
+const LONGEST_HEADER: usize = 1 << 17;
+
 /// Whether a file that starts with these bytes is a ZIP file.
 pub(crate) fn is_archive(start: &[u8]) -> bool {
     // The second one is a file without parts.
@@ -47,11 +50,20 @@ impl Archive {
         let file = ZipArchive::from_file(file, &mut buffer).map_err(damaged)?;
         let mut parts = BTreeMap::new();
         let mut count = 0;
+        let mut header = vec![0; LONGEST_HEADER];
         let mut entries = file.entries(&mut buffer);
         while let Some(entry) = entries.next_entry().map_err(damaged)? {
             count += 1;
             // If a name is there twice, the later part replaced the earlier one.
             let name = String::from_utf8_lossy(entry.file_path().as_bytes()).into_owned();
+            let content = file.get_entry(entry.wayfinder());
+            let content = content.and_then(|content| content.local_header(&mut header));
+            // Otherwise a sample with a damaged name would be missing without a word.
+            if content.is_ok_and(|c| c.file_path().as_bytes() != entry.file_path().as_bytes()) {
+                return Err(format!(
+                    "it is a damaged ZIP file (its part {name} has two names)"
+                ));
+            }
             let part = Part {
                 place: entry.wayfinder(),
                 method: entry.compression_method(),
