@@ -28,12 +28,20 @@ def read_trace(data: Any) -> Actions | None:
 
     Raises ValueError for a trace that does not say what the agent did.
     """
-    if isinstance(data, dict) and isinstance(data.get("messages"), list):
-        return mini_swe_agent(data)
     is_log = isinstance(data, list) and all(isinstance(entry, dict) for entry in data)
-    if is_log and any("role" in entry or "action" in entry for entry in data):
-        return openhands(data)
-    return None
+    if isinstance(data, dict) and isinstance(data.get("messages"), list):
+        read = mini_swe_agent
+    elif is_log and any("role" in entry or "action" in entry for entry in data):
+        read = openhands
+    else:
+        return None
+    try:
+        actions = read(data)
+    except (AttributeError, KeyError, TypeError) as problem:
+        raise ValueError("it has an unexpected structure") from problem
+    if not actions.requests:
+        raise ValueError("no action in it was recognised, so its format may not be supported")
+    return actions
 
 
 def import_traces(
