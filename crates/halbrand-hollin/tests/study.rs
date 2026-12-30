@@ -8,16 +8,18 @@ use std::sync::atomic::AtomicBool;
 use common::{
     easy_study, fit_request, run, settings, test_request, trial, trials, A, B, BETWEEN, FIRST_LOOK,
 };
+use halbrand_anor::{LabelSource, PlannedRole, TerminalStatus};
 use halbrand_hollin::{
-    fit_models, fit_models_until, recording_digest, EstimatorName, EvaluationReport, FitRequest,
-    HollinError, LeftOutTrial, OutsiderAgent, SealedTest, SelectedBecause, Slices, TestRequest,
-    TestSet, Trial, WithdrawnTrial,
+    fit_models, fit_models_until, recording_digest, Design, EstimatorName, EvaluationReport,
+    FitRequest, HollinError, LeftOutTrial, OutsiderAgent, SealedTest, SelectedBecause, Slices,
+    TestRequest, TestSet, Trial, WithdrawnTrial,
 };
 use halbrand_westfold::{
+    plan, CoverageStatus, Label, PlanReport, PlannedTrial,
     SplitRole::{
         Calibration, Fit, OutsiderCalibration, OutsiderDev, OutsiderTest, Selection, Test,
     },
-    Step, Warning, WarningCode,
+    Step, StudyTables, Warning, WarningCode,
 };
 use serde_json::{json, Value};
 use EstimatorName::{CellPurity, Logistic, Majority, WhiteTree};
@@ -364,6 +366,49 @@ fn agents_that_share_no_runner_only_train_a_negative_control() {
     let (report, _) = fit_models(request).unwrap();
     assert!(report.design_problems.is_empty());
     assert_eq!(report.warnings, [known.text]);
+}
+
+#[test]
+fn the_plan_of_a_study_says_what_training_needs() {
+    let mut tables = StudyTables::default();
+    tables.settings.candidates = vec!["A".into(), "B".into()];
+    tables.trials = vec![PlannedTrial {
+        trial_id: "t1".into(),
+        block_id: "b1".into(),
+        planned_role: PlannedRole::Known,
+        terminal_status: TerminalStatus::Completed,
+        dropped_events: Some(0),
+    }];
+    tables.labels = vec![Label {
+        trial_id: "t1".into(),
+        target: "A".into(),
+        source: LabelSource::VerifiedLab,
+        is_sure: true,
+    }];
+    let runner = BTreeMap::from([("runner".into(), Some("X".into()))]);
+    tables.context = BTreeMap::from([("t1".into(), runner)]);
+    let mut plan = plan(&tables).unwrap().report;
+    plan.status = CoverageStatus::Collect;
+    plan.coverage.warning = Some("A and B share no runner".into());
+    plan.coverage.missing_count = 3;
+    plan.training_refused = Some("no test trials".into());
+    let design = Design::from(plan.clone());
+    let expected = Design {
+        confounded: None,
+        refused: Some("no test trials".into()),
+        missing_trials: 3,
+        problems: plan.design_problems.clone(),
+    };
+    assert_eq!(design, expected);
+
+    plan.status = CoverageStatus::ConfoundedNoOverlap;
+    let confounded = |plan: &PlanReport| Design::from(plan.clone()).confounded.unwrap();
+    assert_eq!(confounded(&plan), "A and B share no runner");
+    plan.coverage.warning = None;
+    assert_eq!(
+        confounded(&plan),
+        "some agents share no runner with the others"
+    );
 }
 
 /// A problem with the plan can come or go between training and the test.

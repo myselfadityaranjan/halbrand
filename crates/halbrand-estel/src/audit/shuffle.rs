@@ -69,12 +69,7 @@ impl<'a> Shuffles<'a> {
         if self.labels.is_empty() {
             return Ok(None);
         }
-        // Together the shuffles may take as long as the table itself.
-        let limits = Limits {
-            work: limits.work / SHUFFLES as u64,
-            time: limits.time.map(|time| time / SHUFFLES as u32),
-            ..limits
-        };
+        let limits = share_of(limits);
         let answers = self.labels.par_iter().map(|labels| {
             let table = evidence.table(kind, labels)?;
             let Request {
@@ -100,9 +95,35 @@ impl<'a> Shuffles<'a> {
     }
 }
 
+/// What one shuffle may take, so that all of them take no longer than the table itself.
+fn share_of(limits: Limits<'_>) -> Limits<'_> {
+    Limits {
+        work: limits.work / SHUFFLES as u64,
+        time: limits.time.map(|time| time / SHUFFLES as u32),
+        ..limits
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
+
+    #[test]
+    fn the_shuffles_share_the_limits_of_the_table() {
+        let limits = Limits {
+            work: 1900,
+            time: Some(Duration::from_secs(38)),
+            ..Limits::default()
+        };
+        let share = share_of(limits);
+        assert_eq!(
+            (share.work, share.time),
+            (100, Some(Duration::from_secs(2)))
+        );
+        assert_eq!(share_of(Limits::default()).time, None);
+    }
 
     fn trial(id: usize, block: &str, runner: &str, label: Option<&str>) -> PlannedTrial {
         PlannedTrial {

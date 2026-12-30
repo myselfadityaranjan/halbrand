@@ -359,6 +359,17 @@ fn a_study_without_evidence_is_refused_with_the_reason() {
          the reason is 'no_visible_events_at_cutoff'. Check that the observations were written, or choose \
          a later cutoff"
     );
+
+    known.iter_mut().for_each(|trial| trial.label = None);
+    known[1].key = Some("b".to_string());
+    known[2].key = Some("a".to_string());
+    known[3].key = Some("b".to_string());
+    let error = run_with(&one_view(&known, &[]), STRICT, 1_000_000).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "none of the 6 development trials of known agents can be used in any view; most often \
+         the reason is 'no_label'. Write a label for each trial that says which agent made it"
+    );
 }
 
 #[test]
@@ -800,6 +811,36 @@ fn an_audit_that_ran_out_of_time_says_which_limit_to_raise() {
                     Raise solver_time_limit_s under [audit]";
     assert!(text.contains(expected), "{text}");
     assert!(text.contains("  not decided (time limit)\n"), "{text}");
+}
+
+/// Two views that the solver could not finish, each for a reason of its own.
+#[test]
+fn the_text_says_what_is_still_open() {
+    let (known, outsiders) = varied_agents();
+    let own_key = |key: &str| key.to_string();
+    let views = ["one@800", "two@800"].map(|name| view(name, &known, &outsiders, own_key));
+    let input = study(&known, &outsiders, views.into());
+    let mut report = run_with(&input, HALF, 1).unwrap();
+    let ViewReport::Assessed(second) = &mut report.views[1].1 else {
+        panic!("{report}");
+    };
+    // The key alone gets one block further, and the search has narrowed down the outsiders.
+    second.exact_key.blocks_in_reach.at_most += 1;
+    for found in [&mut second.feature_vector, &mut second.exact_key] {
+        let Answer::Unresolved { stopped_by, .. } = &mut found.answer else {
+            panic!("{:?}", found.answer);
+        };
+        *stopped_by = StopReason::TimeLimit;
+        let point = &mut found.frontier.curve[HALF.target];
+        (point.at_least, point.at_most) = (Some(2), Some(5));
+    }
+    let text = report.to_string();
+    let advice = "Raise solver_work_limit and solver_time_limit_s under [audit]";
+    assert!(text.contains(advice), "{text}");
+    let rows: Vec<&str> = text.lines().filter(|l| l.contains("2 to 5")).collect();
+    assert_eq!(rows.len(), 2, "{text}");
+    assert!(rows[0].starts_with("two@800"), "{text}");
+    assert!(rows[1].starts_with("  its exact key"), "{text}");
 }
 
 #[test]
