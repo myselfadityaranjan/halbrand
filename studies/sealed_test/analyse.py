@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from run import HERE, checksums
+from run import HARNESSES, HERE, checksums
 
 import halbrand as hb
 from halbrand._harness import MIN_TASKS, NOTABLE, _fit, _values
@@ -209,6 +209,18 @@ def judge(rows: list[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
+def planned(found: list[dict[str, Any]], models: list[str]) -> list[dict[str, Any]]:
+    """One row per planned comparison, since the check leaves out those that have no runs."""
+    by_what = {(frozenset(r["agents"]), frozenset(r["harnesses"])): r for r in found}
+    pairs = itertools.combinations(models, 2), itertools.combinations(HARNESSES, 2)
+    rows = []
+    for agents, harnesses in itertools.product(*pairs):
+        missing = {"agents": list(agents), "harnesses": list(harnesses), "verdict": "no_runs"}
+        row = by_what.get((frozenset(agents), frozenset(harnesses)), missing)
+        rows.append({"check": SAYS.get(row["verdict"], "CAN'T TELL"), **row})
+    return rows
+
+
 def _committed(path: Path) -> bool:
     def git(*words: str) -> str:
         return subprocess.run(
@@ -228,7 +240,7 @@ def develop(data: Path, out: Path, *, rehearsal: bool = False) -> list[dict[str,
     _require(out, ["sealed_sums.json"], rehearsal)
     with tempfile.TemporaryDirectory() as scratch:
         report = study(data / "runs" / "development", Path(scratch) / "d.hb").check()
-    rows = [{"check": SAYS.get(r["verdict"], "CAN'T TELL"), **r} for r in report["comparisons"]]
+    rows = planned(report["comparisons"], json.loads((out / "pilot.json").read_text())["models"])
     (out / "development.json").write_text(json.dumps(rows, indent=1) + "\n")
     return rows
 
@@ -247,10 +259,7 @@ def open_sealed(data: Path, out: Path, *, rehearsal: bool = False) -> dict[str, 
         )
     for row in rows:
         pair, harnesses = tuple(row["agents"]), tuple(row["harnesses"])
-        if len(harnesses) == 2:
-            row |= score_comparison(development, sealed, pair, harnesses)
-        else:
-            row["sealed"] = "open"
+        row |= score_comparison(development, sealed, pair, harnesses)
     found = {
         **judge(rows),
         "third_harness": third_harness(development, sealed, rows),

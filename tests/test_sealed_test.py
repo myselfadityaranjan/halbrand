@@ -181,6 +181,24 @@ def test_the_decision_rules(answers: list[tuple[str, str]], effect: str, check: 
     assert (found["harness_effect"], found["check"]) == (effect, check)
 
 
+def test_comparisons_without_runs_still_count() -> None:
+    """A harness with no usable runs must not make the test easier to pass."""
+    models, two = list(run.MODELS), ["mini-swe-agent", "openhands-sdk"]
+    seen = [
+        {"agents": [models[0], other], "harnesses": two, "verdict": "depends_on_harness"}
+        for other in models[1:]
+    ]
+    alone = {"agents": models[:2], "harnesses": two[:1], "verdict": "confounded"}
+    rows = analyse.planned([*seen, alone], models)
+    assert len(rows) == 18 and len(analyse.planned(seen, models[1:])) == 9
+    assert [r["check"] for r in rows].count("YES") == 3
+    assert [r["check"] for r in rows].count("CAN'T TELL") == 15
+    for row in rows:
+        row["sealed"] = MATTERS if row["check"] == "YES" else OPEN
+    found = analyse.judge(rows)
+    assert (found["harness_effect"], found["check"]) == ("mixed", "unconfirmed")
+
+
 def test_the_third_harness_rule() -> None:
     assert analyse.judge_third(0.2, 0.1, [0.01, 0.2])["answer"] == "carries over"
     assert analyse.judge_third(0.2, 0.1, [0.0, 0.2])["answer"] == "not enough"
