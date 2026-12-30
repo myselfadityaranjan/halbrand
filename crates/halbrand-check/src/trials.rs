@@ -98,21 +98,21 @@ impl Trials {
 
 /// One vector for each view and cutoff, or none where the view needs an order that the trial does
 /// not have. All are none if no view found usable actions, because runs that did nothing look
-/// alike and must not count as agents that act alike.
+/// alike and must not count as agents that act alike. So they are if the record contradicts itself.
 fn features(
     trial: &Trial,
     views: &[(ViewKind, Extractor)],
     cutoffs: &[i64],
 ) -> Result<Vec<Option<Vec<f64>>>, CheckError> {
-    let mut found = vec![None; views.len() * cutoffs.len()];
+    let nothing = vec![None; views.len() * cutoffs.len()];
     if !trial.completed {
-        return Ok(found);
+        return Ok(nothing);
     }
     let refused = |detail: String| CheckError::Trial {
         trial_id: trial.trial_id.clone(),
         detail,
     };
-    let mut acted = false;
+    let (mut found, mut acted) = (nothing.clone(), false);
     for (c, &cutoff) in cutoffs.iter().enumerate() {
         let config = ReplayConfig {
             source_granularity: trial.source_granularity,
@@ -120,22 +120,22 @@ fn features(
         };
         let replay = replay_trial(&trial.trial_id, &trial.observations, &config)
             .map_err(|e| refused(e.to_string()))?;
+        if replay.state == AssessmentState::Degraded {
+            return Ok(nothing);
+        }
+        let ordered = replay.source_granularity == SourceGranularity::EventStream;
         for (v, (kind, extractor)) in views.iter().enumerate() {
-            let ordered = trial.source_granularity == SourceGranularity::EventStream;
             if kind.requires_adjacency() && !ordered {
                 continue;
             }
             let view = extractor.row(&replay).map_err(|e| refused(e.to_string()))?;
-            acted |= view.state == AssessmentState::Issued && view.exact_key.is_some();
+            acted |= view.state == AssessmentState::Issued;
             let known = view.values.iter().zip(&view.validity_mask);
             let values = known.map(|(value, known)| if *known { *value } else { 0.0 });
             found[v * cutoffs.len() + c] = Some(values.collect());
         }
     }
-    if !acted {
-        found.fill(None);
-    }
-    Ok(found)
+    Ok(if acted { found } else { nothing })
 }
 
 /// Views that count listed actions see nothing if none of the recorded ones is listed.
