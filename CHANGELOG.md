@@ -13,6 +13,9 @@ There was no 0.2 release. Its changes are included here.
 - A [trace format of our own](docs/data-contract.md#a-format-you-can-write-yourself), with one JSON object per line, for harnesses that Halbrand does not know.
 - `halbrand import` stops if it meets a tool that it does not know. `--list-tools` prints the tools in a folder as a file, and `--tools FILE` reads the file that says what they do.
 - The report of an import says how many shell commands could not be told, and warns if too much of what an agent did is unclear.
+- `halbrand.extract_features` extracts many views and cutoffs in one call. A check of 5,000 real traces moves 62 MB instead of 740 MB.
+- `halbrand.to_server_clock` converts the times of a device, and a batch can safely be sent twice, even if the offset was estimated anew.
+- [What each view measures](docs/features.md) explains every number and setting.
 - Cutoffs can be counted in steps, for recordings without times.
 - `halbrand withdraw` removes a trial or participant, and blocks every model and report that used it.
 - Settings in `study.toml` for the action vocabulary, the naming gate and the grouping of related tasks.
@@ -32,7 +35,10 @@ There was no 0.2 release. Its changes are included here.
 - Outsiders are split by agent, so test outsiders were never seen earlier.
 - Models are stored as JSON instead of pickle.
 - Settings that are unknown or cannot work are errors.
-- The browser package loads its own WebAssembly and marks recorded times as device time.
+- The browser package loads its own WebAssembly and marks recorded times as device time. It sends events in batches, limits its memory, counts lost events, and has types for settings and results.
+- Python and the browser package give the same features to the last digit.
+- Some features are corrected, so the extractor revision is `gil-1.2.0` and models must be trained again.
+- Settings under which a trial without events would count as evidence are errors, and so is a pointer movement above 2^53 - 1.
 - scikit-learn 1.6 is the oldest supported version.
 - Building from source needs Rust 1.85 or newer, because its dependencies do.
 
