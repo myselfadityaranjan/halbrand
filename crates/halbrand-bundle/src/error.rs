@@ -9,6 +9,7 @@ pub type Result<T, E = BundleError> = std::result::Result<T, E>;
 
 /// Why a bundle could not be created, read or changed. Private content of records is never repeated.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum BundleError {
     #[error("{} already holds a study; choose another path", .0.display())]
     AlreadyAStudy(PathBuf),

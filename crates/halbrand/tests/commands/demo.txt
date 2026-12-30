@@ -144,7 +144,7 @@ $ halbrand report nine.hb --format md
     - It may name agents. In calibration it named 80 right and 6 wrong of 108 trials, and 0 of 12 outsider trials by 1 agent.
     - Named right: 76.5% of all trials (95% interval: 69.3% to 82.8%, from 6 independent groups)
     - Wrong when it gave a name: 3.1% (95% interval: 0.1% to 15.6%, from 6 independent groups)
-    - Weakest agent: agent-01, named right in 1 of 18 trials
+    - Weakest agent: `agent-01`, named right in 1 of 18 trials
     - Outsiders named: 0% of trials by 1 outsider agent (no interval: that takes at least two independent agents)
 - Model `white_tree`: for comparison only
     - 88 right, 3 wrong, 71 silent, of 162 trials

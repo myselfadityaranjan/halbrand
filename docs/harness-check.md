@@ -102,9 +102,9 @@ An import keeps the score that a trace records for its run, or whether the run s
 | CAN'T TELL | `unclear` | The tasks do not settle it | Collect more |
 | NO | `holds` | The 95% interval for the change stays within a tenth of the scale, such as 0.1 for scores between 0 and 1 | Nothing |
 
-- It needs 10 independent tasks that both agents completed with a score in both harnesses. With fewer, the output has no such answer.
+- It needs 10 independent tasks on which both agents have a score in both harnesses. With fewer, the output has no such answer.
 - A run that solved its task counts as 1 and another one as 0, if more runs record this than a score. The check warns if that leaves out any result.
-- Failed runs do not count here either, and neither do runs whose trace cannot be read. Completed runs without any action do count.
+- A score counts even if the agent ran out of time, did nothing or left no readable trace. Only a run that an outage or something else besides the agent cut short has no score.
 
 ### Exit codes
 

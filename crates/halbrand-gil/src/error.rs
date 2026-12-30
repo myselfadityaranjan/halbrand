@@ -6,6 +6,7 @@ pub type GilResult<T> = Result<T, GilError>;
 
 /// Why features could not be extracted.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum GilError {
     #[error(
         "view '{view}' needs the order of events, but the source is summary_only and has none"

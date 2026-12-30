@@ -708,13 +708,23 @@ fn a_check_says_which_results_it_left_out() {
     );
 }
 
+/// An agent that often ran out of time did worse. A run that says nothing about its agent has no
+/// score.
 #[test]
-fn the_score_of_a_run_that_did_not_end_normally_does_not_count() {
+fn a_score_counts_however_its_run_ended() {
     let mut runs = scored(|run, _| run.score = Some(1.0));
     let of_b_in_y = |run: &&mut Run| (run.agent, run.harness) == ("B", "Y");
-    for run in runs.iter_mut().filter(of_b_in_y).step_by(2) {
-        run.status = TerminalStatus::Failed;
-        run.score = Some(0.0);
+    for (i, run) in runs.iter_mut().filter(of_b_in_y).enumerate() {
+        (run.status, run.score) = match i % 4 {
+            0 => (TerminalStatus::TimedOut, Some(0.0)),
+            1 => (TerminalStatus::Failed, Some(0.0)),
+            _ => (TerminalStatus::Completed, Some(1.0)),
+        };
+    }
+    assert_eq!(compared(&runs), (vec![[[1.0, 1.0], [1.0, 0.5]]], vec![]));
+    for run in &mut runs {
+        let has_ended = run.status == TerminalStatus::Completed;
+        run.score = run.score.filter(|_| has_ended);
     }
     assert_eq!(compared(&runs), (vec![[[1.0, 1.0], [1.0, 1.0]]], vec![]));
 }
@@ -812,8 +822,8 @@ fn the_page_about_a_study_says_what_the_check_found() {
     assert_eq!(
         lines[3..],
         [
-            "- Harness check, A vs B: These agents act too much alike to tell apart.",
-            "- Scores of A vs B in X and Y: The gap between the scores of these agents changes with the harness.",
+            "- Harness check, `A` vs `B`: These agents act too much alike to tell apart.",
+            "- Scores of `A` vs `B` in `X` and `Y`: The gap between the scores of these agents changes with the harness.",
         ]
     );
 }
@@ -987,7 +997,7 @@ fn a_report_of_another_version_is_withheld_and_the_others_are_shown() {
     assert_eq!(report.withheld, [expected]);
     assert!(report
         .to_string()
-        .contains(&format!("- Withheld: {expected}")));
+        .contains(&format!("- Withheld: `{expected}`")));
     let error = study.test(&TestOptions::default()).unwrap_err();
     assert!(
         matches!(&error, Error::Outdated(text) if text.contains("run fit again")),
@@ -1022,7 +1032,7 @@ fn a_study_knows_which_version_worked_out_each_result() {
     };
     make_old("report/audit.json");
     let line = format!(
-        "\n- The result of audit is from Halbrand 0.2.9; run it again for that of {current}\n"
+        "\n- The result of audit is from Halbrand `0.2.9`; run it again for that of {current}\n"
     );
     assert!(page(&study).contains(&line), "{}", page(&study));
     study.audit(&AuditOptions::default()).unwrap();

@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use halbrand_anor::text::{list_some, wrap, wrap_after, Table};
+use halbrand_anor::text::{as_code, list_some, wrap, wrap_after, Table};
 
 use crate::runs::shown;
 
@@ -99,7 +99,7 @@ fn plain(text: &str) -> String {
 
 /// A name from a study, marked so that Markdown shows it as it is and notifies nobody.
 pub fn name(name: &str) -> String {
-    format!("`{}`", shown(name).replace('`', "'"))
+    as_code(&shown(name))
 }
 
 /// `a`, `a and b`, or `a, b and c`. A long list ends with how many more there are.

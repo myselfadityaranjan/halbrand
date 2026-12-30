@@ -7,6 +7,7 @@ pub type HollinResult<T> = Result<T, HollinError>;
 
 /// Why models could not be trained, loaded or scored, and what to do about it.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum HollinError {
     #[error(transparent)]
     Incompatible(#[from] AnorError),

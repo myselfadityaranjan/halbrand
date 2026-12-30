@@ -270,7 +270,7 @@ Which trials are for which step. `plan` writes this table. Write it yourself onl
 
 ### `outcomes.parquet`
 
-What each trial achieved and cost. This table is optional and has at most one row for each trial. `halbrand import` fills it with what the traces say. If it is there, `check` also asks whether the gap between two agents' scores depends on the harness. It takes `score`, or `solved` as 1 or 0 if more trials have that. The two cannot be compared with each other, so it warns if some trials have only the other one. Trials that did not end as `completed` do not count. No other step uses the table. `read_outcomes()` returns an empty list for a study without it.
+What each trial achieved and cost. This table is optional and has at most one row for each trial. `halbrand import` fills it with what the traces say. If it is there, `check` also asks whether the gap between two agents' scores depends on the harness. It takes `score`, or `solved` as 1 or 0 if more trials have that. The two cannot be compared with each other, so it warns if some trials have only the other one. A score counts however its trial ended, so leave it out if an outage or something else besides the agent ended the trial. `diff` compares the same results. `read_outcomes()` returns an empty list for a study without it.
 
 | Column | Type | If left out | Meaning |
 | --- | --- | --- | --- |
@@ -350,7 +350,8 @@ halbrand import traces/ --out study.hb
 - A name that the layout leaves out comes from the file, if its format says it. The import stops if neither says it, or if the path and the file name different tasks.
 - If agents ran a task more than once, `{run}` in the layout says what tells the runs apart, for example `--layout "{harness}/{agent}/run-{run}/{task}.json"`. All of them are kept, and `check` never counts them as more tasks. If a file holds repeats itself, as logs of Inspect do, `{run}` can still number the files.
 - `{group}` in the layout names tasks that belong together, such as those of one repository, for example `--layout "{harness}/{agent}/{group}/{task}.json"`, or `{group}__{task}` for names such as `django__django-11099`. Each trial keeps its group as the context field `group`, and the import writes `group_by = ["group"]` into `study.toml`. So the tasks of a group stay in one part of the study and count as related. Tasks of two groups are different ones, even if they have the same name. The import stops if only some of the runs name a group.
-- A failed run that was tried again does not count against the good one: agents are compared by their usable runs, first with first and second with second, and the score of the failed run is left out. The command says how many failed runs have a good one beside them.
+- A failed run that was tried again does not count against the good one: agents are compared by their usable runs, first with first and second with second. The command says how many failed runs have a good one beside them.
+- If an outage or something else besides the agent cut a run short, its score is left out. The score of any other run counts, even if its trace is missing or damaged.
 - Every agent is expected on every task, under each harness it was used with. A missing or unreadable trace stays in the study as a failed run, and the command names examples. The import stops if there are more than 20 planned runs for each trace, because then the name of the agent or the task is most likely new in every run.
 - The version of the harness is stored for each run if the trace or a `{version}` in the layout says it. The command warns if a harness did not run in one version for all agents.
 - Links are followed and hidden files are skipped. A link to a file that was read already does not count as another run, and the command says how many there are.
@@ -426,7 +427,7 @@ halbrand import jobs/ --layout harbor --out study.hb
 - The tools of mini-swe-agent, OpenHands SDK, OpenCode, OpenCode 2, Terminus 2, Claude Code, Codex, Gemini CLI and SWE-agent are known. For other harnesses, the import asks what their tools do.
 - The harness, model and task come from each trial's `result.json`, and so do the reward and the cost. A reward that Harbor calls invalid is left out.
 - A run counts as failed if the container, the API or Harbor itself cut it short. A run that hit a limit or timed out is kept, because that was the agent's doing.
-- Repeated runs of a task are numbered in the order of their folders, and all of them are kept. A failed trial that Harbor tried again does not count against the good one.
+- Repeated runs of a task are numbered in the order of their folders, and all of them are kept. If a trial was cut short and Harbor tried it again, its reward is left out. The reward of a trial that ran to its end or timed out always counts, even if its log is missing.
 - A trial without a usable `result.json` cannot be placed in the study, so the command counts these and names one.
 - If a trial has logs in both versions of the format, the older one is read.
 - Files in [Halbrand's own format](#a-format-you-can-write-yourself) can stand beside the trials, and are read as well. The command warns about every other trace that is not in the folder of a trial, such as a log without its `result.json`.
@@ -536,7 +537,7 @@ The end of a run has these:
 |---|---|
 | `status` | `completed` if the agent stopped by itself or hit a limit, `failed` if something else cut the run short. Failed runs stay in the study but are not compared. |
 | `reason` | Why the run failed. |
-| `score`, `solved`, `cost_usd` | How good the result was, as a number and as true or false, and what the run cost. The first two are not kept for a failed run. |
+| `score`, `solved`, `cost_usd` | How good the result was, as a number and as true or false, and what the run cost. The first two are not kept for a run that something other than the agent cut short. |
 
 - The end is optional, but write it: it is the only way to record an agent that did nothing, and a run that failed.
 - Lines of different runs can be mixed. One file can hold one run or all of them, and several files can form one study.

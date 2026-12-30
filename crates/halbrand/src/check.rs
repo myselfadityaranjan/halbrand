@@ -5,7 +5,7 @@ use std::fmt;
 use std::path::Path;
 
 use halbrand_anor::text::wrap;
-use halbrand_anor::{StudyConfig, TerminalStatus};
+use halbrand_anor::StudyConfig;
 use halbrand_bundle::{json_line, BundleError, Contents};
 use halbrand_check::{check_watched, CheckError, Effort, Trials, Watch, SCREEN};
 use halbrand_gil::ExtractOptions;
@@ -165,9 +165,7 @@ fn check_contents(
         tasks_held_back: held_back(&recorded, &used).len(),
         ..as_trials(contents, &used, stop)?
     };
-    let ended = used.iter().copied();
-    let ended = ended.filter(|t| t.plan.terminal_status == TerminalStatus::Completed);
-    let results = results::known(contents, ended);
+    let results = results::known(contents, used.iter().copied());
     let (kind, unused_results) = usual_kind(results.values().copied());
     for trial in &mut trials.trials {
         let known = results.get(trial.trial_id.as_str());

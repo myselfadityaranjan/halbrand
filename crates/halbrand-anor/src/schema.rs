@@ -294,7 +294,8 @@ pub struct LabelRecord {
 #[serde(deny_unknown_fields)]
 pub struct OutcomeRecord {
     pub trial_id: String,
-    /// The benchmark's own score, where more is better.
+    /// The benchmark's own score, where more is better. It counts however the trial ended, so leave
+    /// it out if something other than the agent ended the trial.
     #[serde(default)]
     pub score: Option<f64>,
     #[serde(default)]

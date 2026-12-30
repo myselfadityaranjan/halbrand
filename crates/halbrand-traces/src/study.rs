@@ -251,22 +251,6 @@ fn refuse_missing_groups(runs: &[Run]) -> Result<(), ImportError> {
     }
 }
 
-/// Forgets how good a failed run was if the agent has a usable run of the same task, because that
-/// one says it.
-pub(crate) fn forget_replaced_results(runs: &mut [Run]) {
-    let replaced: Vec<bool> = {
-        let places = runs.iter().map(|run| (TaskKey::of(run), cell_of(run)));
-        let runs = || runs.iter().zip(places.clone());
-        let usable = runs().filter(|(run, _)| run.trace.is_ok());
-        let usable: BTreeSet<_> = usable.map(|(_, place)| place).collect();
-        let is_replaced = |(run, place): (&Run, _)| run.trace.is_err() && usable.contains(&place);
-        runs().map(is_replaced).collect()
-    };
-    for (run, _) in runs.iter_mut().zip(replaced).filter(|(_, is)| *is) {
-        run.outcome = run.outcome.without_result();
-    }
-}
-
 fn usable(runs: &[&Run]) -> usize {
     runs.iter().filter(|run| run.trace.is_ok()).count()
 }
@@ -651,8 +635,7 @@ fn replaced(by_task: &ByTask) -> Option<String> {
         count => format!("{count} failed runs have"),
     };
     Some(format!(
-        "{failed} a usable run of the same agent and task to count instead, for example {example}. \
-         The scores of such failed runs are left out."
+        "{failed} a usable run of the same agent and task to count instead, for example {example}."
     ))
 }
 

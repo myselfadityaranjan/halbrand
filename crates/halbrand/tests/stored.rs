@@ -161,6 +161,28 @@ fn a_report_from_someone_else_cannot_add_lines_to_a_page() {
     replace(root, "report/plan.json", &plan.to_string());
 
     let page = study.report().unwrap().to_string();
-    let line = r"- Warning: odd\n- Harness check, A vs B: safe\u{1b}[2J";
+    let line = r"- Warning: `odd\n- Harness check, A vs B: safe\u{1b}[2J`";
     assert!(page.lines().any(|found| found == line), "{page}");
+}
+
+/// Somebody may post the page on GitHub, where names could otherwise be links, images or mentions.
+#[test]
+fn a_report_shows_names_as_code() {
+    let folder = tempdir().unwrap();
+    let odd = "@owner ![x](https://example.com/x.png) `y`";
+    let shown = "`@owner ![x](https://example.com/x.png) 'y'`";
+    let toml = STUDY.replace("\"A\"", &format!("{odd:?}"));
+    let mut runs = easy(30);
+    for run in runs.iter_mut().filter(|run| run.agent == "A") {
+        run.label = Some(odd);
+    }
+    let study = study(&folder.path().join("s.hb"), &toml, &runs);
+    study.plan().unwrap();
+    study.check().unwrap();
+    study.fit(&FitOptions::default()).unwrap();
+    study.test(&TestOptions::default()).unwrap();
+    let page = study.report().unwrap().to_string();
+    let outside_of_code: String = page.split('`').step_by(2).collect();
+    assert!(page.contains(&format!("{shown} vs `B`")), "{page}");
+    assert!(!outside_of_code.contains("owner"), "{page}");
 }

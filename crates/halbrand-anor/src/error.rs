@@ -18,6 +18,7 @@ fn short_lines(message: &str, most: usize) -> String {
 /// Structured failure modes for schema validation, study configuration,
 /// bundle compatibility checks, and record withdrawal enforcement.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AnorError {
     #[error("duplicate trial_id '{trial_id}': there must be one row for each trial")]
     DuplicateTrialId { trial_id: String },
