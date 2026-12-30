@@ -10,6 +10,9 @@ There was no 0.2 release. Its changes are included here.
 
 - `halbrand demo --preset harness` makes a study of four coding agents in two harnesses and runs `halbrand check` on it, so you can see a YES and a NO without traces of your own. [There are other made-up studies to try](docs/demos.md), and `--seed` gives another one of the same kind.
 - `halbrand check` tells whether the harness could explain the differences between agents, on one screen or as JSON. It runs in Rust, in the new crate `halbrand-check`, and [its error rates are measured](docs/harness-check.md#how-often-it-is-wrong).
+- `halbrand check` says at which numbers of steps a difference between agents is lost and where it holds, and whether a shared opening or the number of actions alone explains it.
+- `halbrand check` counts [related tasks](docs/harness-check.md#related-tasks) once if the study names their groups. Otherwise it says that tasks count as unrelated.
+- In Rust, `Study::check_with_progress` reports how much of a check is done.
 - `halbrand import` turns a folder of traces into a study. It reads OpenHands, mini-swe-agent, SWE-agent, Claude Code, Codex, the logs of Inspect (`.eval` or JSON), and the runs of a [Harbor](https://github.com/harbor-framework/harbor) job with `--layout harbor`.
 - `halbrand import` keeps the score, result and cost of each run, and `halbrand check` compares the scores. `check` also repeats what the import warned about.
 - `halbrand import` warns if the traces do not say how their runs ended, because failed runs then count like finished ones.
@@ -56,6 +59,9 @@ There was no 0.2 release. Its changes are included here.
 - `companion` refuses a seed, because nothing in it is random. `nine_agents` uses another random generator, so the same seed gives a slightly different study.
 - Protocol B (experimental) runs in Rust. Features have names and units, `fit_population` needs the person of each sample, everybody has the same weight, and every feature has a scale that fits its unit.
 - `halbrand check` refuses a run with a number above 1e15 instead of computing with it.
+- `halbrand check` needs about a third of the processor time if the answers are clear.
+- `halbrand check` counts all tasks of a study when it says how many are needed, and says if the ones that `plan` set aside would be enough.
+- `halbrand fit` and `halbrand test` warn if `check` has already seen the test tasks.
 - Every record is checked when it is written. Errors name the trial and the field, and never repeat the value.
 - `plan`, `audit`, `fit` and `test` store everything in one change or nothing, also if they are stopped or the drive is full. Programs that write at the same time wait for each other, and a step that waits says so after a second.
 - Ctrl-C also stops a training, and a step that waits for another program.
@@ -100,6 +106,9 @@ There was no 0.2 release. Its changes are included here.
 - A change of a study never writes through a link to a file outside of it.
 - Small files that claim very many rows or very long texts are refused before they fill the memory. [The limits](docs/data-contract.md) are documented.
 - Errors about a table name the file, the row and the field, and never show the value or its control codes.
+- A single run in another version of a harness, or without a version, no longer hides that two agents ran in different versions.
+- A single task in a newer version of a harness no longer turns a clear NO into CAN'T TELL.
+- `halbrand check` shows the warnings about incomplete recordings that `plan` shows.
 - `halbrand check` counts a tied vote as half right. Rounding in the last digit used to decide some of them, so a close answer can change to CAN'T TELL.
 - `analyze_coverage` refuses costs that are not positive, and names that are empty or listed twice. It used to replace the cost by 1.
 - `profile_threshold_gap` refuses negative distances, profiles without a distance, and fewer planned comparisons than measured ones.
