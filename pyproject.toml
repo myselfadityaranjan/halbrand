@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "halbrand"
 version = "0.1.0"
-description = "Behavioral agent fingerprinting and biometric continuity framework with pre-training feasibility audits and two-clock deterministic replay."
+description = "Find out whether a comparison between AI agents is about the agents or about the harness they ran in."
 readme = "README.md"
 license = { text = "Apache-2.0" }
 authors = [
@@ -13,7 +13,9 @@ authors = [
 ]
 requires-python = ">=3.11"
 keywords = [
+    "agent-evaluation",
     "agent-fingerprinting",
+    "ai-agents",
     "behavioral-biometrics",
     "feasibility-audit",
     "minimum-p-union",
@@ -56,15 +58,16 @@ docs = [
 halbrand = "halbrand.cli:main"
 
 [project.urls]
-Homepage = "https://myselfadityaranjan.github.io/halbrand"
-Repository = "https://github.com/myselfadityaranjan/halbrand"
+Homepage = "https://github.com/myselfadityaranjan/halbrand"
+Documentation = "https://github.com/myselfadityaranjan/halbrand/tree/main/docs"
 Issues = "https://github.com/myselfadityaranjan/halbrand/issues"
 
 [tool.maturin]
 python-source = "python"
 manifest-path = "crates/halbrand-py/Cargo.toml"
 module-name = "halbrand._core"
-features = ["pyo3/extension-module"]
+# One wheel per system works on Python 3.11 and every later version.
+features = ["pyo3/extension-module", "pyo3/abi3-py311"]
 strip = true
 
 [tool.pytest.ini_options]

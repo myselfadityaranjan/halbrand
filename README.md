@@ -2,18 +2,18 @@
 
 **Find out whether your agent comparison is about the agents or about the harness they ran in.**
 
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://github.com/myselfadityaranjan/halbrand/blob/main/LICENSE)
 [![Rust Core](https://img.shields.io/badge/Core-Rust_PyO3_%2B_WASM-orange.svg)](#architecture)
-[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](https://github.com/myselfadityaranjan/halbrand/blob/main/pyproject.toml)
 
-Halbrand reads the traces of AI agents and checks what they can and cannot show. On public traces of four coding models, the way two models act tells them apart up to 88% of the time in one harness, and about as well as a coin toss in another. [See the case](docs/harness-check.md).
+Halbrand reads the traces of AI agents and checks what they can and cannot show. On public traces of four coding models, the way two models act tells them apart up to 88% of the time in one harness, and about as well as a coin toss in another. [See the case](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/harness-check.md).
 
 It is also a research framework for recognising agents by their behaviour. Before you train a model, it finds missing comparisons, evidence that arrived too late, related tasks on both sides of a split, and unknown agents that any model would have to misname.
 
 ---
 
 > [!WARNING]
-> **Halbrand is alpha software.** In its [first study on real traces](studies/swe_bench_harness/REPORT.md), it found a large harness shortcut in all six pairs of coding models, but no setup could name models reliably, and the exact audit did not prove better than simpler checks. v0.1.0 has known bugs that can make an audit recommendation wrong. Read [KNOWN_ISSUES.md](KNOWN_ISSUES.md) before relying on any result.
+> **Halbrand is alpha software.** In its [first study on real traces](https://github.com/myselfadityaranjan/halbrand/blob/main/studies/swe_bench_harness/REPORT.md), it found a large harness shortcut in all six pairs of coding models, but no setup could name models reliably, and the exact audit did not prove better than simpler checks. v0.1.0 has known bugs that can make an audit recommendation wrong. Read [KNOWN_ISSUES.md](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md) before relying on any result.
 
 ## Quickstart
 
@@ -45,7 +45,7 @@ YES. What sets these agents apart in one harness does not carry over to the othe
   -> Compare them within one harness at a time, and say which.
 ```
 
-[Is it the agent or the harness?](docs/harness-check.md) explains every answer, how it is measured and how often it is wrong.
+[Is it the agent or the harness?](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/harness-check.md) explains every answer, how it is measured and how often it is wrong.
 
 ### Without traces of your own
 
@@ -149,7 +149,7 @@ flowchart TD
 | `crates/halbrand-silvertine` | Criterion performance benchmark suite |
 | `python/halbrand` | Public `hb.Study` API, `halbrand` CLI, `.hb` Parquet storage, `hollin` recipes, and `niniel` cohorts |
 | `packages/halbrand-browser` | `@halbrand/browser` TypeScript SDK and allowlist-only browser collector (experimental) |
-| `tests/` | Companion-lab parity tests, 12 fault-injection tests ([what each one exercises](docs/conformance.md)), `west_gate` cross-host parity, and E2E CLI/SDK tests |
+| `tests/` | Companion-lab parity tests, 12 fault-injection tests ([what each one exercises](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/conformance.md)), `west_gate` cross-host parity, and E2E CLI/SDK tests |
 | `docs/` | MkDocs Material specification guides and annotated 34-source `PRIOR_ART.md` |
 
 ---
@@ -192,13 +192,13 @@ pytest -v
 
 ## Documentation & Prior Art
 
-- Full documentation source lives in [`docs/`](docs/) (`mkdocs serve` to preview locally).
-- Research positioning and all 34 annotated public references are documented in [`docs/PRIOR_ART.md`](docs/PRIOR_ART.md).
-- Runnable examples are available in [`examples/`](examples/):
-  - [`examples/quickstart_nine_agents.py`](examples/quickstart_nine_agents.py)
-  - [`examples/east_west_feasibility.py`](examples/east_west_feasibility.py)
-  - [`examples/continuity_device_shift.py`](examples/continuity_device_shift.py)
+- Full documentation source lives in [`docs/`](https://github.com/myselfadityaranjan/halbrand/tree/main/docs/) (`mkdocs serve` to preview locally).
+- Research positioning and all 34 annotated public references are documented in [`docs/PRIOR_ART.md`](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/PRIOR_ART.md).
+- Runnable examples are available in [`examples/`](https://github.com/myselfadityaranjan/halbrand/tree/main/examples/):
+  - [`examples/quickstart_nine_agents.py`](https://github.com/myselfadityaranjan/halbrand/blob/main/examples/quickstart_nine_agents.py)
+  - [`examples/east_west_feasibility.py`](https://github.com/myselfadityaranjan/halbrand/blob/main/examples/east_west_feasibility.py)
+  - [`examples/continuity_device_shift.py`](https://github.com/myselfadityaranjan/halbrand/blob/main/examples/continuity_device_shift.py)
 
 ## License
 
-Copyright 2026 Aditya Ranjan. Licensed under the [Apache License, Version 2.0](LICENSE).
+Copyright 2026 Aditya Ranjan. Licensed under the [Apache License, Version 2.0](https://github.com/myselfadityaranjan/halbrand/blob/main/LICENSE).

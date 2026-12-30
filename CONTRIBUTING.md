@@ -22,6 +22,21 @@ Thank you for your interest in contributing to Halbrand.
    mkdocs build --strict
    ```
 
+## Releasing
+
+The `Release` workflow builds one wheel each for Linux (x86_64 and arm64), macOS and Windows, plus the source package. It tests each of them before anything is published. The wheels work on Python 3.11 and every later version.
+
+1. Set the same new version in `pyproject.toml`, `Cargo.toml` and `packages/halbrand-browser/package.json`, and merge that to `main`.
+2. Push a tag with that version, such as `v0.3.0`. The workflow puts the tested files on a draft GitHub release.
+3. Read the draft, add the notes and publish it.
+
+Publishing to PyPI is switched off until someone with access has done this once:
+
+1. On PyPI, add a [trusted publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/) for the project `halbrand`, with the workflow `release.yml` and the environment `pypi`. No password or token is stored on GitHub.
+2. On GitHub, create the environment `pypi` and require an approval for it. Then set the repository variable `PUBLISH_TO_PYPI` to `true`.
+
+Do not upload packages built on your own machine. Wheels record the folders they were built in.
+
 ## Design Principles
 
 - **Test feasibility before scaling model complexity.** Any new attribution view or estimator must preserve full assignment denominators and explicit silence states (`abstain`, `insufficient`, `unsupported`, `degraded`).
