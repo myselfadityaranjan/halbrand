@@ -125,9 +125,60 @@ pub fn scored(
     }
 }
 
+/// How scores between 0 and 1 move when nothing or little changes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Scores {
+    /// The score of a run is this far from that of its task, at most.
+    Noisy(f64),
+    /// The new version gets nothing on this share of the tasks, and does better on the others.
+    RareLoss(f64),
+    /// The same the other way round: it gets everything on a few tasks.
+    RareGain(f64),
+}
+
+/// One run of each version on each task, where `change` is the true change of the mean score.
+pub fn graded(tasks: usize, scores: Scores, change: f64, seed: u64) -> Versions {
+    let mut dice = Dice::new(seed);
+    let mut versions = Versions {
+        seed,
+        ..Versions::default()
+    };
+    for task in 0..tasks {
+        let [old, new] = match scores {
+            Scores::Noisy(far) => {
+                let middle = 0.5 + 0.2 * dice.roll();
+                let mut run = |mean: f64| mean + far * (2.0 * dice.roll() - 1.0);
+                [run(middle), run(middle + change)]
+            }
+            Scores::RareLoss(share) | Scores::RareGain(share) => {
+                let (old, extreme) = match scores {
+                    Scores::RareLoss(_) => (0.9, 0.0),
+                    _ => (0.1, 1.0),
+                };
+                let others = old + (change - share * (extreme - old)) / (1.0 - share);
+                let hit = dice.roll() < share;
+                [old, if hit { extreme } else { others }]
+            }
+        };
+        for (runs, agent, score) in [
+            (&mut versions.old, "v1", old),
+            (&mut versions.new, "v2", new),
+        ] {
+            runs.push(Run {
+                agent: agent.into(),
+                harness: "mini".into(),
+                task: format!("t{task}"),
+                score: Some(score.clamp(0.0, 1.0)),
+                ..Run::default()
+            });
+        }
+    }
+    versions
+}
+
 /// Runs with actions and costs, where the new version has other habits. A task changes the habits
-/// of both alike.
-pub fn acting(tasks: usize, repeats: usize, change: Habits, seed: u64) -> Versions {
+/// of both alike. `repeats` are the runs of each task by the old and the new version.
+pub fn acting(tasks: usize, repeats: [usize; 2], change: Habits, seed: u64) -> Versions {
     let mut dice = Dice::new(seed);
     let mut versions = Versions {
         measures: measures(),
@@ -138,8 +189,11 @@ pub fn acting(tasks: usize, repeats: usize, change: Habits, seed: u64) -> Versio
         let taste: Habits = std::array::from_fn(|_| 0.4 * dice.normal());
         let length = 45.0 * (0.4 * dice.normal()).exp();
         let habits = [taste, plus(taste, change)];
-        for _ in 0..repeats {
+        for repeat in 0..repeats[0].max(repeats[1]) {
             for (v, habits) in habits.into_iter().enumerate() {
+                if repeat >= repeats[v] {
+                    continue;
+                }
                 let steps = (length * (0.3 * dice.normal()).exp()).ceil() as usize;
                 let steps = steps.clamp(5, 4 * USUAL_STEPS);
                 let actions: Vec<usize> = (0..steps).map(|_| dice.usual_action(habits)).collect();

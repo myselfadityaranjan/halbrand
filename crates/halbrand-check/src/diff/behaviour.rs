@@ -1,11 +1,11 @@
 //! Whether two versions act differently, how strongly, and in which actions.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
 
 use serde::Serialize;
 
-use super::flips::{chances, Test};
+use super::shuffles::{chances, Row};
 use super::tasks::{Paired, Tasks};
 use crate::check::{Effort, Resampled, MIN_TASKS, NOTABLE};
 use crate::estimate::{real, Estimate};
@@ -29,7 +29,8 @@ pub struct Change {
     pub new: f64,
     /// New minus old, with a 95% interval. None if there are too few tasks for one.
     pub change: Option<Estimate>,
-    /// The chance of such a change if the versions are alike.
+    /// The chance of a change like this if the versions are alike. For the number of actions, that is
+    /// a change in any kind of action or in all of them.
     pub p: f64,
     /// Whether chance does not explain it, allowing for all tests of the same question.
     pub real: bool,
@@ -49,16 +50,18 @@ pub struct Behaviour {
     pub verdict: Verdict,
     pub tasks: usize,
     pub groups: usize,
-    /// The chance of differences like these in everything that was measured, if the versions are
-    /// alike.
+    /// The chance of such differences in all features together if the versions are alike.
     pub p: f64,
     /// Empty if there are fewer than 10 groups of related tasks to learn from.
     pub told_apart: Vec<ToldApart>,
     /// All actions of a run.
     pub length: Change,
-    /// Each kind of action.
+    /// Each kind of action, or the 1,000 most common ones.
     pub actions: BTreeMap<String, Change>,
 }
+
+/// More kinds than this are not kinds, but names or arguments.
+const MOST_KINDS: usize = 1000;
 
 fn acted(run: &Run) -> bool {
     run.completed && !run.actions.is_empty()
@@ -70,42 +73,49 @@ pub fn behaviour(
     effort: Effort,
     seed: u64,
 ) -> Option<Behaviour> {
-    let count =
-        |of: &dyn Fn(&Run) -> u64| Paired::new(tasks, |run| acted(run).then(|| of(run) as f64));
-    let length = count(&|run| run.actions.values().sum());
-    if length.is_empty() {
+    let measured = Measured::new(tasks, measures);
+    if measured.shared.tasks.is_empty() {
         return None;
     }
-    let measured = Measured::new(tasks, measures);
     let kinds = measured.kinds();
-    let of_kind = |kind: &&String| count(&|run| run.actions.get(*kind).copied().unwrap_or(0));
-    let mut counts = vec![length];
-    counts.extend(kinds.iter().map(of_kind));
-
-    let mut tests: Vec<Test> = counts.iter().map(|paired| vec![column(paired)]).collect();
-    tests.push(measured.columns(tasks));
-    let p = chances(&tests, measured.shared.groups, seed);
-    let found = real(&p);
-    let judged = counts.iter().zip(&p).zip(&found);
-    let mut changes = judged.map(|((paired, p), real)| change(paired, *p, *real));
-    let length = changes.next()?;
-    let actions: BTreeMap<String, Change> = kinds.into_iter().cloned().zip(changes).collect();
+    let length = |run: &Run| run.actions.values().map(|times| *times as f64).sum::<f64>();
+    let times = |run: &Run, kind| run.actions.get(kind).map_or(0.0, |times| *times as f64);
+    let row = |run: &Run| -> Row {
+        let counts = [length(run)]
+            .into_iter()
+            .chain(kinds.iter().map(|kind| times(run, *kind)));
+        counts.chain(measured.features(run)).collect()
+    };
+    let chances = chances(&measured.rows(row), 1 + kinds.len(), seed);
+    let together = chances.together;
+    let judged = |of: &dyn Fn(&Run) -> f64, p: f64| {
+        let paired = Paired::new(tasks, |run| acted(run).then(|| of(run)));
+        change(&paired, p, real(&[together, p])[1])
+    };
+    let mut each = chances.each.iter().copied();
+    let length = judged(&length, each.next()?);
+    let actions = kinds.iter().zip(each);
+    let actions: BTreeMap<String, Change> = actions
+        .map(|(kind, p)| (kind.to_string(), judged(&|run| times(run, *kind), p)))
+        .collect();
 
     let told_apart = measured.told_apart(measures, effort, seed);
     let alike = |t: &ToldApart| t.rate.high < 0.5 + NOTABLE;
-    let overall = found[found.len() - 1];
-    let verdict = if overall || length.real || actions.values().any(|change| change.real) {
-        Verdict::Different
-    } else if !told_apart.is_empty() && told_apart.iter().all(alike) {
-        Verdict::Alike
-    } else {
-        Verdict::Unclear
-    };
+    let least = chances.each.iter().copied().fold(1.0, f64::min);
+    let verdict =
+        if real(&[together, least])[0] || length.real || actions.values().any(|change| change.real)
+        {
+            Verdict::Different
+        } else if !told_apart.is_empty() && told_apart.iter().all(alike) {
+            Verdict::Alike
+        } else {
+            Verdict::Unclear
+        };
     Some(Behaviour {
         verdict,
         tasks: measured.shared.tasks.len(),
         groups: measured.shared.groups,
-        p: p[p.len() - 1],
+        p: together,
         told_apart,
         length,
         actions,
@@ -115,10 +125,13 @@ pub fn behaviour(
 /// What each run cost, on the tasks where that is known for both versions.
 pub fn cost(tasks: &Tasks, seed: u64) -> Option<Change> {
     let paired = Paired::new(tasks, |run| run.cost_usd);
-    if paired.is_empty() {
-        return None;
-    }
-    let p = chances(&[vec![column(&paired)]], paired.groups().len(), seed)[0];
+    let rows = |costs: &Vec<f64>| costs.iter().map(|cost| vec![*cost]).collect();
+    let rows: Vec<_> = paired
+        .tasks()
+        .iter()
+        .map(|pair| pair.values.each_ref().map(rows))
+        .collect();
+    let p = *chances(&rows, 1, seed).each.first()?;
     Some(change(&paired, p, real(&[p])[0]))
 }
 
@@ -135,10 +148,6 @@ fn change(paired: &Paired, p: f64, real: bool) -> Change {
         p,
         real: real && clear,
     }
-}
-
-fn column(paired: &Paired) -> Vec<f64> {
-    paired.groups().iter().map(|group| group.change).collect()
 }
 
 /// The features of the runs that acted, on the tasks that both versions have such runs of.
@@ -176,27 +185,34 @@ impl<'a> Measured<'a> {
         Self { runs, shared, used }
     }
 
-    fn kinds(&self) -> BTreeSet<&'a String> {
-        let runs = self.runs.iter().flat_map(|runs| runs.values().flatten());
-        runs.flat_map(|run| run.actions.keys()).collect()
+    /// The most common kinds of action.
+    fn kinds(&self) -> Vec<&'a str> {
+        let mut runs: BTreeMap<&str, usize> = BTreeMap::new();
+        for run in self.runs.iter().flat_map(|runs| runs.values().flatten()) {
+            for kind in run.actions.keys() {
+                *runs.entry(kind).or_default() += 1;
+            }
+        }
+        let mut kinds: Vec<&str> = runs.keys().copied().collect();
+        kinds.sort_by_key(|kind| std::cmp::Reverse(runs[kind]));
+        kinds.truncate(MOST_KINDS);
+        kinds
     }
 
-    /// The change of every feature.
-    fn columns(&self, tasks: &Tasks) -> Test {
-        let first = |m: usize| {
-            self.runs[0]
-                .values()
-                .flatten()
-                .find_map(|r| r.features[m].as_ref())
-        };
-        let width = |m: usize| first(m).map_or(0, Vec::len);
+    fn rows(&self, row: impl Fn(&Run) -> Row) -> Vec<[Vec<Row>; 2]> {
+        let rows = |runs: &Vec<&Run>| runs.iter().map(|run| row(run)).collect();
+        let tasks = self.shared.tasks.iter();
+        tasks
+            .map(|(task, _)| self.runs.each_ref().map(|runs| rows(&runs[task])))
+            .collect()
+    }
+
+    /// Everything that was measured in all of the runs.
+    fn features<'r>(&'r self, run: &'r Run) -> impl Iterator<Item = f64> + 'r {
         let used = self.used.iter().flatten();
-        let features = used.flat_map(|&m| (0..width(m)).map(move |i| (m, i)));
-        let change = |(m, i): (usize, usize)| {
-            let value = |run: &Run| acted(run).then_some(run.features[m].as_ref()?[i]);
-            column(&Paired::new(tasks, value))
-        };
-        features.map(change).collect()
+        used.filter_map(|&measure| run.features[measure].as_ref())
+            .flatten()
+            .copied()
     }
 
     fn told_apart(&self, measures: &[Measure], effort: Effort, seed: u64) -> Vec<ToldApart> {

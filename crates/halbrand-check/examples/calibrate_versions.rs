@@ -1,8 +1,9 @@
 //! How often is a comparison of two versions wrong, and how often does it find a real change?
 //!
 //! `cargo run --release -p halbrand-check --example calibrate_versions -- results OUT.json`
-//! and the same with `behaviour` and `strength`, or with `real OUT.json TRIALS.json` for trials that
-//! were run by several agents and have scores. Each takes a minute or two.
+//! and the same with `scores`, `needed`, `behaviour` and `strength`, or with
+//! `real OUT.json TRIALS.json` for trials that were run by several agents and have scores. Each takes
+//! a minute or two.
 
 #[path = "../tests/made_up/mod.rs"]
 mod made_up;
@@ -45,10 +46,39 @@ struct Results {
     coverage: f64,
 }
 
+/// The same for scores that are not just 0 and 1.
+#[derive(Serialize)]
+struct Graded {
+    scores: &'static str,
+    change: f64,
+    tasks: usize,
+    studies: u64,
+    worse: f64,
+    better: f64,
+    no_worse: f64,
+    coverage: f64,
+}
+
+/// How good the number of tasks is that a report asks for if it cannot tell.
+#[derive(Serialize)]
+struct Needed {
+    runs: &'static str,
+    solved: &'static str,
+    change: f64,
+    tasks: usize,
+    /// Studies that could not tell.
+    unclear: usize,
+    /// The number of tasks that a tenth, half, and nine tenths of them stay below.
+    needed: [usize; 3],
+    /// How often a new study with that many tasks can tell, in percent.
+    settled: f64,
+}
+
 #[derive(Serialize)]
 struct Behaviour {
     habits: &'static str,
-    repeats: usize,
+    /// By the old and the new version.
+    repeats: [usize; 2],
     tasks: usize,
     studies: u64,
     different: f64,
@@ -74,7 +104,7 @@ fn results(design: Design, success: Success, change: f64, tasks: usize) -> Resul
     let found = ask(studies, Effort::default(), |seed| {
         scored(tasks, design, success, mean, change, seed)
     });
-    let answer = |is: Answer| percent(&found, |c| c.results.answer() == is);
+    let answer = |is: Answer| percent(&found, |c| c.results.verdict.answer() == is);
     Results {
         runs: design.name,
         solved: success.name,
@@ -84,16 +114,68 @@ fn results(design: Design, success: Success, change: f64, tasks: usize) -> Resul
         worse: answer(Answer::Worse),
         better: answer(Answer::Better),
         no_worse: answer(Answer::NoWorse),
-        coverage: percent(&found, |c| {
-            c.results.change.low <= change && change <= c.results.change.high
-        }),
+        coverage: coverage(&found, change),
+    }
+}
+
+fn coverage(found: &[Comparison], truth: f64) -> f64 {
+    percent(found, |c| {
+        let change = c.results.change;
+        change.low <= truth && truth <= change.high
+    })
+}
+
+fn graded_scores(name: &'static str, scores: Scores, change: f64, tasks: usize) -> Graded {
+    let found = ask(STUDIES, Effort::default(), |seed| {
+        graded(tasks, scores, change, seed)
+    });
+    let answer = |is: Answer| percent(&found, |c| c.results.verdict.answer() == is);
+    Graded {
+        scores: name,
+        change,
+        tasks,
+        studies: STUDIES,
+        worse: answer(Answer::Worse),
+        better: answer(Answer::Better),
+        no_worse: answer(Answer::NoWorse),
+        coverage: coverage(&found, change),
+    }
+}
+
+fn needed(design: Design, success: Success, change: f64, tasks: usize) -> Needed {
+    let mean = mean(design, success);
+    let study = |tasks, seed| {
+        let versions = scored(tasks, design, success, mean, change, seed);
+        compare(versions, Effort::default())
+            .unwrap()
+            .comparison
+            .unwrap()
+            .results
+    };
+    let asked = (1..=STUDIES).into_par_iter().filter_map(|seed| {
+        let needed = study(tasks, seed).tasks_needed?;
+        let settled = study(needed, seed + STUDIES).verdict.answer() != Answer::CannotTell;
+        Some((needed, settled))
+    });
+    let mut asked: Vec<(usize, bool)> = asked.collect();
+    asked.sort_unstable();
+    let settled = asked.iter().filter(|(_, settled)| *settled).count();
+    let at = |tenths: usize| asked[(asked.len() - 1) * tenths / 10].0;
+    Needed {
+        runs: design.name,
+        solved: success.name,
+        change: 100.0 * change,
+        tasks,
+        unclear: asked.len(),
+        needed: [at(1), at(5), at(9)],
+        settled: (1000.0 * settled as f64 / asked.len() as f64).round() / 10.0,
     }
 }
 
 fn behaviour(
     name: &'static str,
     change: Habits,
-    repeats: usize,
+    repeats: [usize; 2],
     tasks: usize,
     learn: bool,
 ) -> Behaviour {
@@ -114,14 +196,16 @@ fn behaviour(
     }
 }
 
+const THREE_RUNS: Design = Design {
+    name: "three runs",
+    runs: [3, 3],
+    ..ONE_RUN
+};
+
 fn all_results() -> Vec<Results> {
     let designs = [
         ONE_RUN,
-        Design {
-            name: "three runs",
-            runs: [3, 3],
-            ..ONE_RUN
-        },
+        THREE_RUNS,
         Design {
             name: "five old runs, one new",
             runs: [5, 1],
@@ -153,6 +237,44 @@ fn all_results() -> Vec<Results> {
     found
 }
 
+fn all_scores() -> Vec<Graded> {
+    let kinds = [
+        ("little noise", Scores::Noisy(0.03)),
+        ("much noise", Scores::Noisy(0.3)),
+        (
+            "nothing on 5 in 100 tasks, better on the others",
+            Scores::RareLoss(0.05),
+        ),
+        (
+            "everything on 5 in 100 tasks, worse on the others",
+            Scores::RareGain(0.05),
+        ),
+    ];
+    let mut found = Vec::new();
+    for (name, scores) in kinds {
+        for change in [0.0, -0.01, -0.05, -0.1, -0.2] {
+            // The other tasks cannot lose more than they had.
+            if matches!(scores, Scores::RareGain(_)) && change < -0.05 {
+                continue;
+            }
+            found.extend(SIZES.map(|tasks| graded_scores(name, scores, change, tasks)));
+        }
+    }
+    found
+}
+
+fn all_needed() -> Vec<Needed> {
+    let mut found = Vec::new();
+    for design in [ONE_RUN, THREE_RUNS] {
+        for success in [HALF, COMMON, NEARLY_ALL] {
+            for change in [0.0, -0.05] {
+                found.extend([20, 50, 100].map(|tasks| needed(design, success, change, tasks)));
+            }
+        }
+    }
+    found
+}
+
 fn all_behaviour(learn: bool) -> Vec<Behaviour> {
     let half = READS.map(|x| x / 2.0);
     let twice = plus(READS, READS);
@@ -168,10 +290,14 @@ fn all_behaviour(learn: bool) -> Vec<Behaviour> {
     for (name, change) in changes {
         let ask = |repeats, tasks| behaviour(name, change, repeats, tasks, learn);
         if learn {
-            found.extend([20, 100, 300].map(|tasks| ask(1, tasks)));
-        } else {
-            found.extend([10, 20, 50, 100].map(|tasks| ask(1, tasks)));
-            found.extend([10, 20, 50].map(|tasks| ask(3, tasks)));
+            found.extend([20, 100, 300].map(|tasks| ask([1, 1], tasks)));
+            continue;
+        }
+        found.extend([10, 20, 50, 100].map(|tasks| ask([1, 1], tasks)));
+        if name != "large change" {
+            for repeats in [[3, 3], [5, 1], [10, 1]] {
+                found.extend([10, 20, 50].map(|tasks| ask(repeats, tasks)));
+            }
         }
         println!("{name} done");
     }
@@ -243,7 +369,7 @@ fn all_real(path: &str) -> Vec<Shuffled> {
                 let says = ask(LONG_STUDIES, QUICK, |seed| {
                     shuffled(&both, size, &study, seed)
                 });
-                let answer = |is: Answer| percent(&says, |c| c.results.answer() == is);
+                let answer = |is: Answer| percent(&says, |c| c.results.verdict.answer() == is);
                 let different = |c: &Comparison| {
                     let behaviour = c.behaviour.as_ref();
                     behaviour.is_some_and(|b| b.verdict == BehaviourVerdict::Different)
@@ -276,6 +402,8 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let text = match args[0].as_str() {
         "results" => lines(&all_results()),
+        "scores" => lines(&all_scores()),
+        "needed" => lines(&all_needed()),
         "behaviour" => lines(&all_behaviour(false)),
         "strength" => lines(&all_behaviour(true)),
         "real" => lines(&all_real(&args[2])),

@@ -29,10 +29,10 @@
 mod behaviour;
 mod change;
 mod fair;
-mod flips;
 mod page;
 mod report;
 mod results;
+mod shuffles;
 mod tasks;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,7 +42,7 @@ use serde::{Deserialize, Serialize};
 pub use behaviour::{Behaviour, Change, ToldApart, Verdict as BehaviourVerdict};
 pub use fair::Unfair;
 pub use report::{Answer, Comparison, Report};
-pub use results::{ChangedTask, Outcome, Results, Unknown, Verdict};
+pub use results::{ChangedTask, Outcome, Range, Results, Unknown, Verdict};
 
 use crate::check::{Effort, Study};
 use crate::runs::{CheckError, Measure, Run, Shape};
@@ -62,10 +62,14 @@ pub struct Versions {
     pub unit: String,
     /// The largest loss that is still accepted, as a share of the range of scores.
     pub margin: f64,
+    /// The lowest and the highest score that a run can have. If you leave it out, that is from 0 to
+    /// 1, or as far as the scores of these runs go.
+    pub scores: Option<[f64; 2]>,
     /// Whether tasks or repeats were left out on purpose. Otherwise, a run that is not there may be
     /// one that failed.
     pub partial: bool,
-    /// Whether a new version of the harness is part of the change.
+    /// Whether another version of the harness is part of the change. Otherwise, versions that ran in
+    /// different ones are not compared.
     pub with_harness: bool,
     pub seed: u64,
 }
@@ -78,6 +82,7 @@ impl Default for Versions {
             measures: Vec::new(),
             unit: "steps".into(),
             margin: USUAL_MARGIN,
+            scores: None,
             partial: false,
             with_harness: false,
             seed: 0,
@@ -114,6 +119,8 @@ pub struct Version {
     pub harnesses: BTreeMap<String, BTreeSet<Option<String>>>,
     pub tasks: usize,
     pub runs: usize,
+    /// The fewest and the most runs of a task in one harness, among those that it ran at all.
+    pub runs_per_task: [usize; 2],
     /// Runs that did not end normally and have no score. They count as failed.
     pub crashed: usize,
     /// Runs that ended normally and have no recorded actions.
@@ -135,20 +142,33 @@ impl Version {
             }
         };
         let mut harnesses: BTreeMap<String, BTreeSet<Option<String>>> = BTreeMap::new();
+        let mut repeats: BTreeMap<[&str; 2], usize> = BTreeMap::new();
         for run in runs {
             let versions = harnesses.entry(run.harness.clone()).or_default();
             versions.insert(run.harness_version.clone());
+            *repeats.entry([&run.harness, &run.task]).or_default() += 1;
         }
+        let repeats = || repeats.values().copied();
         let count = |of: fn(&Run) -> bool| runs.iter().filter(|run| of(run)).count();
         Ok(Self {
             agent,
             harnesses,
             tasks: runs.iter().map(|r| &r.task).collect::<BTreeSet<_>>().len(),
             runs: runs.len(),
+            runs_per_task: [repeats().min(), repeats().max()].map(Option::unwrap_or_default),
             crashed: count(|r| !r.completed && r.score.is_none()),
             without_actions: count(|r| r.completed && r.actions.is_empty()),
         })
     }
+}
+
+fn problem(run: &Run, scores: Option<[f64; 2]>) -> Option<String> {
+    if run.task.is_empty() {
+        return Some("it does not say which task it is for".into());
+    }
+    let ([lowest, highest], score) = (scores?, run.score?);
+    let inside = lowest <= score && score <= highest;
+    (!inside).then(|| format!("the score is {score}, but scores go from {lowest} to {highest}"))
 }
 
 /// Says whether the new version gets worse results than the old one, and whether it acts
@@ -160,6 +180,7 @@ pub fn compare(versions: Versions, effort: Effort) -> Result<Report, CheckError>
         measures,
         unit,
         margin,
+        scores,
         partial,
         with_harness,
         seed,
@@ -170,9 +191,21 @@ pub fn compare(versions: Versions, effort: Effort) -> Result<Report, CheckError>
              {margin}"
         )));
     }
+    if scores.is_some_and(|[lowest, highest]| !(highest - lowest).is_finite() || lowest >= highest)
+    {
+        return Err(CheckError::Settings(
+            "the lowest score must be smaller than the highest one".into(),
+        ));
+    }
     let mut shape = Shape::new(&measures);
-    for (index, run) in old.iter().chain(&new).enumerate() {
+    for (index, run) in old.iter_mut().chain(&mut new).enumerate() {
         shape.check(index, run)?;
+        if let Some(detail) = problem(run, scores) {
+            return Err(CheckError::malformed(index, run, detail));
+        }
+        if run.group.is_empty() {
+            run.group.clone_from(&run.task);
+        }
     }
     let versions = [Version::new("old", &old)?, Version::new("new", &new)?];
     if versions.iter().any(|v| v.harnesses.len() > 1) {
@@ -186,13 +219,14 @@ pub fn compare(versions: Versions, effort: Effort) -> Result<Report, CheckError>
     let comparison = match fair::unfair(sides, &tasks, partial, with_harness) {
         Some(unfair) => Err(unfair),
         None => {
-            let (results, unknown) = results::results(&tasks, margin, partial);
+            let (results, unknown) = results::results(&tasks, scores, margin, partial);
             Ok(Comparison {
                 results,
                 unknown,
                 behaviour: behaviour::behaviour(&tasks, &measures, effort, seed),
                 cost: behaviour::cost(&tasks, seed),
                 harness_changes: fair::harness_changes(sides),
+                look_alike: fair::same_runs(&tasks),
                 partial,
                 unit,
             })

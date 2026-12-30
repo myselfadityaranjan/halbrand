@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use super::page::{count, listed, name};
-use super::tasks::Tasks;
+use super::tasks::{by_content, Both, Tasks};
 use super::Version;
 use crate::check::MIN_TASKS;
 use crate::runs::Run;
@@ -19,8 +19,8 @@ pub enum Unfair {
         old: Vec<String>,
         new: Vec<String>,
     },
-    /// Both the agent and the version of its harness changed.
-    TwoChanges {
+    /// The harness ran in another version, and nobody said that this is part of the change.
+    HarnessChanged {
         harness: String,
         old: Vec<String>,
         new: Vec<String>,
@@ -45,9 +45,9 @@ impl Unfair {
                 names(old),
                 names(new)
             ),
-            Self::TwoChanges { harness, old, new } => format!(
-                "Both the agent and its harness changed: {} went from {} to {}. Nothing shows which \
-                 of the two a difference comes from.",
+            Self::HarnessChanged { harness, old, new } => format!(
+                "The harness changed as well: {} went from {} to {}. Nothing shows whether a \
+                 difference comes from the agent or from its harness.",
                 name(harness),
                 names(old),
                 names(new)
@@ -73,9 +73,9 @@ impl Unfair {
     pub fn advice(&self) -> &'static str {
         match self {
             Self::DifferentHarness { .. } => "Run both versions in the same harness.",
-            Self::TwoChanges { .. } => {
-                "Change one at a time, or say that the harness is part of the change. The answer is \
-                 then about both together."
+            Self::HarnessChanged { .. } => {
+                "Run both versions in the same version of the harness, or say that the harness is \
+                 part of the change. The answer is then about both together."
             }
             Self::NoSharedTasks => {
                 "Run both versions on the same tasks, and give a task the same name in both."
@@ -116,9 +116,9 @@ pub fn unfair(
             new: names(new),
         });
     }
-    if old.agent != new.agent && !with_harness {
+    if !with_harness {
         if let Some((harness, [old, new])) = harness_changes(versions).into_iter().next() {
-            return Some(Unfair::TwoChanges { harness, old, new });
+            return Some(Unfair::HarnessChanged { harness, old, new });
         }
     }
     let run_by = |v: usize| tasks.values().filter(move |both| !both.runs[v].is_empty());
@@ -133,7 +133,7 @@ pub fn unfair(
             only_new: run_by(1).count() - shared,
         });
     }
-    same_runs(tasks).then_some(Unfair::SameRuns)
+    (same_runs(tasks) && recognisable(tasks)).then_some(Unfair::SameRuns)
 }
 
 /// The harnesses that are known to have run in other versions, with these.
@@ -151,21 +151,32 @@ pub fn harness_changes([old, new]: [&Version; 2]) -> BTreeMap<String, [Vec<Strin
     found
 }
 
-/// Agents do not repeat themselves to the last action on many tasks.
-fn same_runs(tasks: &Tasks) -> bool {
-    let same = |a: &Run, b: &Run| {
-        (a.completed, a.score, a.cost_usd) == (b.completed, b.score, b.cost_usd)
-            && a.actions == b.actions
-            && a.features == b.features
+/// Whether every run of one version looks like a run of the other, on tasks where more than a score
+/// was recorded.
+pub fn same_runs(tasks: &Tasks) -> bool {
+    let recorded = |both: &&Both| {
+        let mut old = both.runs[0].iter();
+        old.any(|run| !run.actions.is_empty() || run.cost_usd.is_some())
     };
-    let recorded = |runs: &[&Run]| runs.iter().any(|run| !run.actions.is_empty());
-    tasks
-        .values()
-        .filter(|both| recorded(&both.runs[0]))
-        .count()
-        >= MIN_TASKS
-        && tasks.values().all(|both| {
-            let [old, new] = &both.runs;
-            old.len() == new.len() && old.iter().all(|a| new.iter().any(|b| same(a, b)))
-        })
+    // The runs of a task are sorted, so equal ones are in the same place.
+    let same = |both: &Both| {
+        let [old, new] = &both.runs;
+        old.len() == new.len() && old.iter().zip(new).all(|(a, b)| by_content(a, b).is_eq())
+    };
+    tasks.values().filter(recorded).count() >= MIN_TASKS && tasks.values().all(same)
+}
+
+/// Whether so much was recorded that ten runs all differ. An agent that always does the same few
+/// things looks the same in every run, and that does not make it the same run.
+fn recognisable(tasks: &Tasks) -> bool {
+    let mut different: Vec<&Run> = Vec::new();
+    for run in tasks.values().flat_map(|both| &both.runs[0]) {
+        if different.iter().all(|other| by_content(run, other).is_ne()) {
+            different.push(run);
+        }
+        if different.len() == MIN_TASKS {
+            return true;
+        }
+    }
+    false
 }

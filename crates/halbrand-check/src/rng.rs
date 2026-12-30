@@ -28,15 +28,6 @@ impl Rng {
         ((u128::from(self.next()) * n as u128) >> 64) as usize
     }
 
-    /// 1 or -1, by the toss of a coin.
-    pub fn sign(&mut self) -> f64 {
-        if self.next() >> 63 == 0 {
-            1.0
-        } else {
-            -1.0
-        }
-    }
-
     /// Whether something happens that has this chance, from 0 for never to 1 for always.
     pub fn chance(&mut self, chance: f64) -> bool {
         // The upper 53 bits make a number from 0 up to, but not including, 1.
