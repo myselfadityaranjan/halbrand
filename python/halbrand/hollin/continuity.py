@@ -1,8 +1,7 @@
-"""Protocol B: 1-to-1 enrolled profile continuity comparator and operating-point selection.
+"""Protocol B, experimental: is a later session consistent with one enrolled profile?
 
-Implements Blueprint pp. 28-29 & 37 with strict separation of enrollment references from
-later probes, disjoint-person scale floors, explicit modality checks, and full denominator
-accounting across familiar and device-shifted cohorts.
+A profile is built from earlier sessions and compared with one later probe at a time. The scales
+come from other people, and comparisons without a result stay in the report.
 """
 
 from __future__ import annotations
@@ -15,7 +14,7 @@ import numpy as np
 
 @dataclass(frozen=True)
 class EnrolledReference:
-    """Scoped 1-to-1 reference built strictly from earlier approved enrollment sessions."""
+    """A profile built only from earlier, approved sessions."""
 
     reference_id: str
     feature_medians: np.ndarray
@@ -42,7 +41,7 @@ class ContinuityComparison:
 
 @dataclass
 class RobustContinuityComparator:
-    """Weighted scaled-median Manhattan distance comparator (Blueprint p. 29)."""
+    """Compares medians feature by feature and averages the scaled gaps."""
 
     min_samples: int = 3
     min_feature_overlap: int = 1
@@ -122,43 +121,35 @@ class RobustContinuityComparator:
         probe_units: list[str] | None = None,
         slice_name: str = "familiar",
     ) -> ContinuityComparison:
-        """Computes 1-to-1 distance against the claimed reference with explicit state guards."""
-        if probe_input_mode not in self.allowed_input_modes:
+        """The distance between a probe and the claimed profile, or the reason why there is none."""
+        arr = np.asarray(probe_samples, dtype=np.float64)
+        msk = np.asarray(probe_mask, dtype=bool)
+
+        def no_result(state: str, reason: str, overlap: int = 0) -> ContinuityComparison:
             return ContinuityComparison(
                 reference_id=reference.reference_id,
                 is_genuine=is_genuine,
-                state="unsupported",
+                state=state,
                 distance=None,
                 consistent=None,
-                overlap_count=0,
-                reason=f"unsupported_input_mode:{probe_input_mode}",
-                slice_name=slice_name,
-            )
-        if probe_units is not None and list(probe_units) != reference.units:
-            return ContinuityComparison(
-                reference_id=reference.reference_id,
-                is_genuine=is_genuine,
-                state="unsupported",
-                distance=None,
-                consistent=None,
-                overlap_count=0,
-                reason="incompatible_feature_units",
+                overlap_count=overlap,
+                reason=reason,
                 slice_name=slice_name,
             )
 
-        arr = np.asarray(probe_samples, dtype=np.float64)
-        msk = np.asarray(probe_mask, dtype=bool)
+        if probe_input_mode not in self.allowed_input_modes:
+            return no_result("unsupported", f"unsupported_input_mode:{probe_input_mode}")
+        if probe_input_mode != reference.input_mode:
+            return no_result("unsupported", "input_mode_differs_from_reference")
+        if probe_units is not None and list(probe_units) != reference.units:
+            return no_result("unsupported", "incompatible_feature_units")
         if arr.shape[0] < self.min_samples:
-            return ContinuityComparison(
-                reference_id=reference.reference_id,
-                is_genuine=is_genuine,
-                state="insufficient",
-                distance=None,
-                consistent=None,
-                overlap_count=0,
-                reason=f"probe_samples_{arr.shape[0]}_below_min_{self.min_samples}",
-                slice_name=slice_name,
-            )
+            reason = f"probe_samples_{arr.shape[0]}_below_min_{self.min_samples}"
+            return no_result("insufficient", reason)
+        if arr.ndim != 2 or arr.shape[1] != reference.feature_medians.size:
+            return no_result("unsupported", "feature_count_differs_from_reference")
+        if arr.shape != msk.shape:
+            raise ValueError(f"probe_mask has shape {msk.shape}, but the samples have {arr.shape}")
 
         n_feats = arr.shape[1]
         probe_meds = np.zeros(n_feats, dtype=np.float64)
@@ -172,16 +163,8 @@ class RobustContinuityComparator:
         usable = reference.valid_mask & probe_valid
         overlap = int(np.sum(usable))
         if overlap < self.min_feature_overlap:
-            return ContinuityComparison(
-                reference_id=reference.reference_id,
-                is_genuine=is_genuine,
-                state="insufficient",
-                distance=None,
-                consistent=None,
-                overlap_count=overlap,
-                reason=f"overlap_{overlap}_below_min_{self.min_feature_overlap}",
-                slice_name=slice_name,
-            )
+            reason = f"overlap_{overlap}_below_min_{self.min_feature_overlap}"
+            return no_result("insufficient", reason, overlap)
 
         scales = self.scales_ if self.scales_ is not None else np.ones(n_feats, dtype=np.float64)
         weights = self.weights_ if self.weights_ is not None else np.ones(n_feats, dtype=np.float64)
@@ -206,9 +189,9 @@ def select_continuity_threshold(
     *,
     max_false_match_rate: float = 0.05,
 ) -> float | None:
-    """Selects frozen threshold maximizing genuine matches under `max_false_match_rate`.
+    """The threshold that matches most genuine probes within `max_false_match_rate`.
 
-    Breaks ties in favor of the stricter (smaller) threshold, matching Blueprint p. 29 & `lab.py`.
+    The smallest one wins a tie. `None` if no threshold matches any genuine probe.
     """
     scored = [c for c in dev_comparisons if c.state == "issued" and c.distance is not None]
     mates = [c.distance for c in scored if c.is_genuine and c.distance is not None]
@@ -233,7 +216,7 @@ def evaluate_continuity_cohort(
     comparisons: list[ContinuityComparison],
     threshold: float,
 ) -> dict[str, Any]:
-    """Full denominator-preserving Protocol B evaluation report (Blueprint pp. 30, 37)."""
+    """Counts matches at a frozen threshold, along with every comparison that had no result."""
     out: dict[str, Any] = {"threshold": float(threshold)}
     for genuine, key in ((True, "mate"), (False, "nonmate")):
         group = [c for c in comparisons if c.is_genuine == genuine]

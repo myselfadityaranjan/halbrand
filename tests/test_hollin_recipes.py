@@ -409,6 +409,39 @@ def test_fit_test_and_compare_print_one_screen_or_everything(
 # --- Protocol B --------------------------------------------------------------------------
 
 
+def comparator() -> RobustContinuityComparator:
+    found = RobustContinuityComparator(min_samples=3, min_feature_overlap=1)
+    people = np.array([[60.0], [70.0], [80.0]])
+    ones = np.ones_like(people, dtype=bool)
+    return found.fit_population(people, ones, ["key_gap_ms"], ["milliseconds"])
+
+
+def test_a_touch_profile_is_not_compared_with_a_mouse_probe() -> None:
+    model = comparator()
+    samples = np.array([[60.0], [61.0], [62.0]])
+    mask = np.ones_like(samples, dtype=bool)
+    profile = model.enroll("p", samples, mask, input_mode="touch")
+    mouse = model.compare(profile, samples, mask, is_genuine=True)
+    assert (mouse.state, mouse.reason) == ("unsupported", "input_mode_differs_from_reference")
+    assert mouse.distance is None
+    touch = model.compare(profile, samples, mask, is_genuine=True, probe_input_mode="touch")
+    assert (touch.state, touch.distance) == ("issued", 0.0)
+
+
+def test_a_probe_with_other_features_is_unsupported() -> None:
+    model = comparator()
+    samples = np.array([[60.0], [61.0], [62.0]])
+    profile = model.enroll("p", samples, np.ones_like(samples, dtype=bool))
+    for columns in (0, 2):
+        probe = np.ones((3, columns))
+        found = model.compare(profile, probe, probe > 0, is_genuine=True)
+        assert found.reason == "feature_count_differs_from_reference"
+    empty = model.compare(profile, np.empty((0, 1)), np.empty((0, 1), dtype=bool), is_genuine=True)
+    assert (empty.state, empty.reason) == ("insufficient", "probe_samples_0_below_min_3")
+    with pytest.raises(ValueError, match="probe_mask has shape"):
+        model.compare(profile, samples, np.ones((2, 1), dtype=bool), is_genuine=True)
+
+
 def test_protocol_b_continuity_device_shift_and_threshold_selection() -> None:
     comp = RobustContinuityComparator(min_samples=3, min_feature_overlap=1)
     dev_x = np.array([[60.0], [65.0], [70.0], [75.0], [80.0]])
