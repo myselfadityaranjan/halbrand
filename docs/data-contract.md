@@ -84,7 +84,7 @@ halbrand import traces/ --out study.hb
 
 - By default, files are expected at `harness/agent/task.json`. For anything else, say where the names are, for example `--layout "{agent}_on_{harness}/{task}.traj.json"`. `*` stands for any text within one name.
 - A name that the layout leaves out comes from the file, if its format says it. The import stops if neither says it, or if the path and the file name different tasks.
-- If agents ran a task more than once, `{run}` in the layout says what tells the runs apart, for example `--layout "{harness}/{agent}/run-{run}/{task}.json"`. All of them are kept. Repeats of a task are never counted as more tasks.
+- If agents ran a task more than once, `{run}` in the layout says what tells the runs apart, for example `--layout "{harness}/{agent}/run-{run}/{task}.json"`. All of them are kept. Repeats of a task are never counted as more tasks. If a file holds repeats itself, as logs of Inspect do, `{run}` can still number the files.
 - Every agent is expected on every task, under each harness it was used with. A missing or unreadable trace stays in the study as a failed run, and the command names examples.
 - The version of the harness is stored for each run if the trace or a `{version}` in the layout says it. The command warns if a harness did not run in one version for all agents.
 - Links are followed and hidden files are skipped. A folder that cannot be opened stops the import, because its runs would be missing without a trace.
@@ -112,7 +112,9 @@ halbrand import traces/ --out study.hb
 "Source code" and "documentation" mean that the reader was written after them and tested with small files made by hand. It has not met files from real runs yet. If one of yours is refused or read wrongly, please report it.
 
 - The harness is named after the format if the path does not name it. The agent is then the model that the file records.
-- A list of messages can stand alone or in a field `messages`. It is read if the messages of the agent record its tool calls in the form of OpenAI (`tool_calls`, `function_call`) or of Anthropic (`tool_use`). Commands that the text only quotes do not count.
+- An `output.jsonl` of OpenHands and a log of Inspect name all of their runs, so the layout needs no names: `halbrand import output.jsonl --layout "*.jsonl" --out study.hb`, or `--layout "*.json"` for a folder of logs.
+- A list of messages can stand alone or in a field `messages`. It is read if the messages of the agent record its tool calls in the form of OpenAI (`tool_calls`, `function_call`) or of Anthropic (`tool_use`). With calls in another form, or with none, it is refused, because commands that the text only quotes may never have run.
+- mini-swe-agent 1 is the exception, because it takes its commands from the text. Its files are known by `trajectory_format`, or by `exit_status` in `info`.
 - For a folder of OpenHands events, the layout ends in the folder: `--layout "{harness}/{agent}/{task}/events"`. The run counts as failed if one of the numbered events is missing or there twice.
 - A run of OpenHands also counts as failed if its `error` names a failure of the machine or of the model's service, such as `AgentRuntimeDisconnectedError` or `RateLimitError`. Any other error, such as a limit or a loop, was the agent's doing, so the run is kept.
 - Inspect writes compressed `.eval` files by default. Turn them into text first with `inspect log convert --to json --output-dir logs-json logs/`.
@@ -178,7 +180,7 @@ shell = { shell = "command" }
 - Your rules count before those of Halbrand, a full name counts before one with `*`, and a section for a harness counts before `["*"]`.
 - If your harness has the same tools as another one, write `my-harness = "claude-code"` above the first section.
 - The report of the import lists the rules that came from your file.
-- If no call has the argument that a rule looks at, the import asks about the tool.
+- If no call has the argument that a rule looks at, the import asks about the tool. If only some lack it, these count as `other`, and the report says how many.
 
 The import warns if more than 10% of an agent's steps count as `other`, because then little is known about what it did.
 
@@ -239,6 +241,7 @@ The end of a run has these:
 - Lines of different runs can be mixed. One file can hold one run or all of them, and several files can form one study.
 - These files name their runs themselves, so `--layout` does not matter for them. They can lie next to traces in other formats.
 - A field with another name is an error, so that a typing mistake cannot go unnoticed. Errors name the line.
+- A file that does not fit the layout is taken for this format if a line has at least two of `harness`, `agent` and `task`, and also an `action`, a `tool` or a `status`. Other files are ignored, and the command names some of them.
 
 #### In Python
 

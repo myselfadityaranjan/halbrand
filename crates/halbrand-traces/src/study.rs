@@ -467,6 +467,19 @@ fn notes(found: &Found, runs: &[Cell], tools: &[ToolUse]) -> Vec<String> {
             from_user.join("; ")
         ));
     }
+    let incomplete = tools.iter().filter(|tool| tool.incomplete > 0);
+    let incomplete = incomplete.map(|tool| {
+        let (harness, name, hints) = (&tool.harness, &tool.tool, tool.hints());
+        let (part, calls) = (tool.incomplete, tool.calls);
+        format!("{part} of {calls} calls of {name} in {harness}{hints}")
+    });
+    let incomplete: Vec<String> = incomplete.collect();
+    if !incomplete.is_empty() {
+        notes.push(format!(
+            "Some calls lack the argument that says what they do, so they count as 'other': {}.",
+            incomplete.join("; ")
+        ));
+    }
     let commands: usize = runs.iter().map(|cell| cell.commands).sum();
     let unclear: usize = runs.iter().map(|cell| cell.unclear_commands).sum();
     if unclear > 0 {

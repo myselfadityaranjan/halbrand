@@ -16,12 +16,13 @@ const RUN: [&str; 3] = ["harness", "agent", "task"];
 const STEP: [&str; 5] = ["action", "tool", "arguments", "step", "time"];
 const END: [&str; 5] = ["status", "reason", "score", "solved", "cost_usd"];
 
-/// Whether a line was meant for this format, even if something in it is wrong.
-pub(crate) fn is_line(data: &Value) -> bool {
+/// Whether a line was meant for this format, even if something in it is wrong. It must have all
+/// names of a run, or some of them and say what happened.
+pub(crate) fn is_line(data: &Value, some: usize) -> bool {
     let has = |name: &&&str| data.get(**name).is_some();
     let names = RUN.iter().filter(has).count();
-    let says = ["action", "tool", "status"].iter().filter(has).count();
-    names == 3 || (names > 0 && says > 0 && data.get("history").is_none())
+    let says = ["action", "tool", "status"].iter().any(|name| has(&name));
+    names == 3 || (names >= some && says && data.get("history").is_none())
 }
 
 /// Names one run: harness, agent, task and the number or name of the repeat.

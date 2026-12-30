@@ -64,6 +64,12 @@ fn mini(status: &str, messages: &[Value]) -> Value {
     json!({"info": {"exit_status": status}, "messages": messages})
 }
 
+/// A trace of version 1 that does not say how the run ended.
+fn unfinished(messages: &[Value], pattern: &str) -> Value {
+    let config = json!({"agent": {"action_regex": pattern}});
+    json!({"info": {"exit_status": null, "config": config}, "messages": messages})
+}
+
 fn harbor_log(harness: &str, calls: &[(&str, Value)]) -> Value {
     let calls = calls.iter().map(|(name, arguments)| {
         let call = json!({"function_name": name, "arguments": arguments});
@@ -78,12 +84,12 @@ fn harbor_log(harness: &str, calls: &[(&str, Value)]) -> Value {
 fn mini_swe_agent_1() {
     let trace = only(fixture!("mini_swe_agent_v1.json"));
     let actions = trace.actions.unwrap();
-    // A reply with two commands is refused, and a marker counts only at the end.
+    // A reply with two commands is refused as a whole, and a marker counts only at the end.
     assert_eq!(
         steps(&actions),
         [(1, "read"), (2, "read"), (3, "edit"), (4, "test")]
     );
-    assert_eq!(actions.requests, 7);
+    assert_eq!(actions.requests, 6);
     assert_eq!(
         trace.origin,
         Origin {
@@ -158,9 +164,18 @@ fn mini_swe_agent_hands_in_its_result_with_the_last_command() {
     let replies = [bash("ls"), bash(marker)];
     assert_eq!(count(mini("Submitted", &replies)), 1);
     assert_eq!(count(mini("LimitsExceeded", &replies)), 2);
-    assert_eq!(count(json!({"messages": replies})), 1);
+    assert_eq!(count(unfinished(&replies, "")), 1);
     let went_on = [bash(marker), bash("ls")];
-    assert_eq!(count(json!({"messages": went_on})), 2);
+    assert_eq!(count(unfinished(&went_on, "")), 2);
+    // The harness changed its marker twice.
+    for marker in [
+        "COMPLETE_TASK_AND_SUBMIT",
+        "MICRO_SWE_AGENT",
+        "MINI_SWE_AGENT",
+    ] {
+        let replies = [bash("ls"), bash(&format!("echo {marker}_FINAL_OUTPUT"))];
+        assert_eq!(count(unfinished(&replies, "")), 1, "{marker}");
+    }
     // The configuration can name another marker.
     assert_eq!(count(mini("Submitted", &[bash("ls"), bash("echo END")])), 1);
 }
@@ -169,18 +184,23 @@ fn mini_swe_agent_hands_in_its_result_with_the_last_command() {
 fn mini_swe_agent_finds_commands_with_the_recorded_pattern() {
     let with_pattern = |pattern: &str| {
         let reply = "<bash_code>cat a\nb</bash_code> and ```bash\nls\n```";
-        json!({
-            "info": {"config": {"agent": {"action_regex": pattern}}},
-            "messages": [{"role": "assistant", "content": reply}],
-        })
+        unfinished(&[json!({"role": "assistant", "content": reply})], pattern)
     };
-    let found = actions_in(&with_pattern("<bash_code>(.*?)</bash_code>")).unwrap();
-    assert_eq!(steps(&found), [(1, "read")]);
+    for pattern in [
+        "<bash_code>(.*?)</bash_code>",
+        r"<(?:\w+)>(.*?)</(?:\w+)>",
+        r"```(?:bash|sh)\s*\n(.*?)\n```",
+    ] {
+        let found = actions_in(&with_pattern(pattern)).unwrap();
+        assert_eq!(steps(&found), [(1, "read")], "{pattern}");
+    }
     for (pattern, problem) in [
         ("(?<=x)y", "it is not valid, or it looks ahead"),
         ("(", "it is not valid"),
         ("(a{1000}){1000}", "it is too large"),
         ("a{40000}", "it is too large"),
+        // This one would need a minute for a reply of 40 kB.
+        ("([ab]*a[ab]{3000}Z|a)", "it is too large"),
     ] {
         let refused = actions_in(&with_pattern(pattern)).unwrap_err().to_string();
         assert!(refused.contains("(action_regex)"), "{refused}");
@@ -199,14 +219,12 @@ fn a_reply_that_quotes_many_commands_is_read_quickly() {
     assert_eq!(actions_in(&trace), Err(TraceError::NoActions));
     assert!(started.elapsed().as_secs() < 5);
     // With some patterns, each search goes through all that is left.
-    let trace = json!({
-        "info": {"config": {"agent": {"action_regex": ".*[^A-Z]|[A-Z]"}}},
-        "messages": [
-            {"role": "assistant", "content": "A".repeat(400_000)},
-            {"role": "assistant", "content": "ls "},
-        ],
-    });
-    assert_eq!(steps(&actions_in(&trace).unwrap()), [(1, "read")]);
+    let replies = ["A".repeat(400_000), "ls ".into()]
+        .map(|text| json!({"role": "assistant", "content": text}));
+    let actions = actions_in(&unfinished(&replies, ".*[^A-Z]|[A-Z]")).unwrap();
+    assert_eq!(steps(&actions), [(1, "read")]);
+    // The harness refused the first reply as a whole.
+    assert_eq!(actions.requests, 2);
     assert!(started.elapsed().as_secs() < 5);
 }
 
@@ -341,6 +359,42 @@ fn messages_with_recorded_calls_are_not_searched_for_quoted_commands() {
         actions_in(&broken),
         Err(TraceError::Structure { .. })
     ));
+}
+
+/// The text of such a file may quote commands, which nobody ran.
+#[test]
+fn messages_that_record_calls_in_an_unknown_form_are_refused() {
+    let quoted = "I would run\n```bash\nls\n```";
+    let user = json!({"role": "user", "content": "fix it"});
+    let call = json!({"name": "bash", "arguments": "{\"command\": \"pytest\"}"});
+    let responses = json!([
+        {"role": "assistant", "content": [{"type": "output_text", "text": quoted}]},
+        {"type": "function_call", "name": "bash", "arguments": "{\"command\": \"pytest\"}"},
+    ]);
+    let ai_sdk = json!([user, {"role": "assistant", "content": [
+        {"type": "text", "text": quoted},
+        {"type": "tool-call", "toolName": "bash", "args": {"command": "pytest"}},
+    ]}]);
+    let langchain = json!([
+        {"type": "human", "content": "fix it"},
+        {"type": "ai", "content": quoted, "additional_kwargs": {"tool_calls": [{"function": call}]}},
+    ]);
+    let gemini = json!([user, {"role": "model", "parts": [
+        {"text": quoted}, {"functionCall": {"name": "bash", "args": {"command": "pytest"}}},
+    ]}]);
+    let chat = json!([user, {"role": "assistant", "content": quoted}]);
+    for messages in [
+        responses,
+        ai_sdk,
+        langchain,
+        gemini,
+        chat,
+        json!([]),
+        json!(["x"]),
+    ] {
+        let read = actions_in(&json!({"model": "m", "messages": messages}));
+        assert_eq!(read, Err(TraceError::NoActions), "{messages}");
+    }
 }
 
 #[test]
@@ -686,17 +740,21 @@ fn an_error_of_the_machine_or_the_model_cuts_an_openhands_run_short() {
             .map(|actions| actions.tools.len())
             .map_err(|problem| problem.to_string())
     };
-    for (error, name) in [
-        (
-            "AgentRuntimeDisconnectedError: gone",
-            "AgentRuntimeDisconnectedError",
-        ),
-        ("RuntimeError: litellm.APIConnectionError", "RuntimeError"),
-        (
-            "STATUS$ERROR_LLM_OUT_OF_CREDITS",
-            "STATUS$ERROR_LLM_OUT_OF_CREDITS",
-        ),
+    for error in [
+        "AgentRuntimeDisconnectedError: gone",
+        "litellm.AuthenticationError: x",
+        "RuntimeError: litellm.APIConnectionError",
+        "litellm.InternalServerError: x",
+        "LLMTimeoutError: x",
+        "litellm.RateLimitError: x",
+        "LLMServiceUnavailableError: x",
+        "litellm.Timeout: x",
+        "STATUS$ERROR_LLM_AUTHENTICATION",
+        "STATUS$ERROR_LLM_INTERNAL_SERVER_ERROR",
+        "STATUS$ERROR_LLM_OUT_OF_CREDITS",
+        "STATUS$ERROR_LLM_SERVICE_UNAVAILABLE",
     ] {
+        let name = error.split(':').next().unwrap();
         let expected = format!("the run did not end by itself: {name}");
         assert_eq!(row(error), Err(expected), "{error}");
     }
@@ -880,6 +938,20 @@ fn a_user_of_codex_can_take_back_several_turns() {
 }
 
 #[test]
+fn the_built_in_shell_of_codex_is_a_shell() {
+    let call = json!({
+        "type": "local_shell_call", "call_id": "1",
+        "action": {"type": "exec", "command": ["bash", "-lc", "cd a && pytest"]},
+    });
+    let lines = [
+        json!({"type": "session_meta", "payload": {}}),
+        json!({"type": "response_item", "payload": call}),
+    ];
+    let trace = only(&lines.map(|line| line.to_string()).join("\n"));
+    assert_eq!(steps(&trace.actions.unwrap()), [(1, "test")]);
+}
+
+#[test]
 fn a_log_of_inspect_holds_one_run_for_each_sample_and_epoch() {
     let traces = read(fixture!("inspect.json")).unwrap();
     let origins: Vec<_> = traces
@@ -958,6 +1030,12 @@ fn a_broken_line_is_named() {
     let lines = broken.lines().count();
     assert_eq!(read(&broken), Err(TraceError::LineNotJson { line: lines }));
     assert_eq!(read("{\"messages\": ["), Err(TraceError::NotJson));
+    assert_eq!(
+        read("{\n \"messages\": [\n 1,\n 2"),
+        Err(TraceError::NotJson)
+    );
+    let broken = format!("\n{{\"type\": \n{}", fixture!("claude_code.jsonl"));
+    assert_eq!(read(&broken), Err(TraceError::LineNotJson { line: 2 }));
     assert_eq!(read(""), Err(TraceError::NotJson));
 }
 
@@ -1008,8 +1086,8 @@ fn traces_with_damaged_parts_are_refused() {
     for damaged in [
         log,
         json!({"messages": "x", "trajectory_format": "mini-swe-agent-1"}),
-        json!({"messages": ["x"]}),
-        json!({"messages": [{"role": "assistant", "content": 3}]}),
+        mini("Submitted", &[json!("x")]),
+        mini("Submitted", &[json!({"role": "assistant", "content": 3})]),
         json!([{"role": "assistant", "tool_calls": [{"function": {}}]}]),
         json!([{"action": "x", "tool_call_metadata": {"tool_call_id": "1"}}]),
     ] {
@@ -1134,7 +1212,7 @@ fn starts() -> Vec<Value> {
         json!({"trajectory": [], "info": {}}),
         json!({"eval": {"task": "t", "model": "m"}, "samples": []}),
         json!({"trajectory_format": "mini-swe-agent-1.1", "messages": []}),
-        json!({"messages": [{"role": "assistant", "content": "```bash\nls\n```"}]}),
+        mini("Submitted", &[bash("ls")]),
     ]
 }
 

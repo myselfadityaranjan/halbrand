@@ -35,7 +35,7 @@ pub(crate) fn from_object(data: Value, context: Context) -> Traces {
     } else if mini_swe_agent::is_trajectory(&data) {
         Ok(vec![mini_swe_agent::read(&data, context)])
     } else if let Some(messages) = data.get("messages").and_then(Value::as_array) {
-        from_list(messages, context)
+        Ok(vec![openhands::read(messages, context)])
     } else {
         from_all_lines(vec![(1, data)], context)
     }
@@ -62,7 +62,13 @@ pub(crate) fn from_lines(
     mut lines: impl Iterator<Item = Result<Line, TraceError>>,
     context: Context,
 ) -> Traces {
-    let first = lines.next().ok_or(TraceError::NotJson)??;
+    let first = match lines.next().ok_or(TraceError::NotJson)? {
+        // One wrong line does not make it another kind of file.
+        Err(_) if !lines.any(|line| line.is_ok_and(|(_, value)| value.is_object())) => {
+            return Err(TraceError::NotJson)
+        }
+        first => first?,
+    };
     if openhands::is_row(&first.1) {
         // Such a file can be large, so only one line at a time is kept.
         return std::iter::once(Ok(first))
@@ -81,7 +87,7 @@ fn from_all_lines(lines: Vec<Line>, context: Context) -> Traces {
     if atif_v2::is_log(first) {
         return atif_v2::read(&lines, context);
     }
-    if own::is_line(first) {
+    if own::is_line(first, 1) {
         return own::read(&lines, context);
     }
     let entries: Vec<Value> = lines.into_iter().map(|(_, value)| value).collect();

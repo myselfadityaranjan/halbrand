@@ -28,8 +28,12 @@ def openhands_trace(*commands: str) -> list[dict[str, Any]]:
 
 
 def mini_trace(*commands: str) -> dict[str, Any]:
-    replies = [f"THOUGHT: x\n\n```bash\n{c}\n```" for c in commands]
-    return {"messages": [{"role": "assistant", "content": r} for r in replies]}
+    return mini_replies(*(f"THOUGHT: x\n\n```bash\n{c}\n```" for c in commands))
+
+
+def mini_replies(*replies: str) -> dict[str, Any]:
+    messages = [{"role": "assistant", "content": reply} for reply in replies]
+    return {"info": {"exit_status": "LimitsExceeded"}, "messages": messages}
 
 
 def write(root: Path, name: str, content: Any) -> None:
@@ -105,7 +109,8 @@ def test_unreadable_traces_fail_and_other_files_are_ignored(folder: Path, tmp_pa
     ("trace", "reason"),
     [
         ([{"role": "assistant", "tool_calls": [{"id": "1"}]}], "unexpected structure"),
-        ({"messages": ["hello"]}, "unexpected structure"),
+        ({"info": {"exit_status": "x"}, "messages": ["hello"]}, "unexpected structure"),
+        ({"messages": [{"role": "assistant", "content": "```bash\nls\n```"}]}, "no action"),
         ({"messages": [{"role": "assistant", "tool_calls": [{}]}]}, "unexpected structure"),
         ([{"role": "user", "content": "hi"}], "no action"),
     ],
@@ -129,8 +134,9 @@ def test_an_agent_that_got_nothing_done_still_completed_its_run(
     """Real Kimi K2 runs: the harness refused replies with two commands, then the agent gave up."""
     refused = "```bash\nls\n```\n```bash\ncat a.py\n```"
     gave_up = "```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\n```"
-    replies = [{"role": "assistant", "content": text} for text in (refused, gave_up)]
-    write(folder, "mini/alpha/t1.json", {"messages": replies})
+    trace = mini_replies(refused, gave_up)
+    trace["info"]["exit_status"] = "Submitted"
+    write(folder, "mini/alpha/t1.json", trace)
     finish = {"id": "1", "function": {"name": "finish", "arguments": "{}"}}
     write(folder, "openhands/alpha/t1.json", [{"role": "assistant", "tool_calls": [finish]}])
     assert import_traces(folder, tmp_path / "s.hb")["unreadable"] == []

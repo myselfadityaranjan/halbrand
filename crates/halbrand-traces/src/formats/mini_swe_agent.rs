@@ -13,11 +13,9 @@ use crate::trace::{status_name, Context, Origin, Outcome, Trace, TraceError};
 const HARNESS: &str = "mini-swe-agent";
 /// How version 1 finds a command, unless its configuration says something else.
 const COMMAND: &str = r"```bash\s*\n(.*?)\n```";
-/// The memory that a recorded pattern can take, in bytes.
-const LARGEST_PATTERN: usize = 1 << 20;
-/// How many commands are looked for in one reply, because each search can go through all of it.
-/// Version 1 refuses a reply with more than one.
-const MOST_COMMANDS: usize = 100;
+/// The memory that a recorded pattern can take, in bytes. The time for a search grows with it. One
+/// `\w` needs 50,000.
+const LARGEST_PATTERN: usize = 1 << 17;
 /// A command that prints one of these hands in the result.
 const SUBMIT: [&str; 3] = [
     "COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT",
@@ -31,11 +29,13 @@ struct Reply {
     at: Option<i64>,
 }
 
-/// Whether this is a trajectory. Version 1 does not always say so, but it records no tool calls.
+/// Whether this is a trajectory. Early ones do not say their format, but how the run ended. They
+/// record no tool calls.
 pub(super) fn is_trajectory(data: &Value) -> bool {
     let has_calls = |message: &Value| calls_in(message).map_or(true, |calls| !calls.is_empty());
+    let is_early = data.pointer("/info/exit_status").is_some();
     let messages = data.get("messages").and_then(Value::as_array);
-    messages.is_some_and(|m| m.iter().any(lists_commands) || !m.iter().any(has_calls))
+    messages.is_some_and(|m| m.iter().any(lists_commands) || is_early && !m.iter().any(has_calls))
         || text_at(data, "/trajectory_format").is_some_and(|format| format.starts_with(HARNESS))
 }
 
@@ -108,7 +108,7 @@ fn read_actions<'a>(data: &Value, mut recorder: Recorder<'a>) -> Result<Recorder
     }
     for reply in &replies {
         if !is_newer && reply.commands.len() > 1 {
-            reply.commands.iter().for_each(|_| recorder.request());
+            recorder.request();
             continue;
         }
         for command in &reply.commands {
@@ -126,7 +126,8 @@ fn commands_in_text(messages: &[Value], pattern: &Regex) -> Result<Vec<Reply>, T
     replies
         .map(|message| {
             let text = message_text(message)?;
-            let found = pattern.captures_iter(&text).take(MOST_COMMANDS);
+            // Two are enough to know that the harness refused the reply.
+            let found = pattern.captures_iter(&text).take(2);
             let found = found.filter_map(|found| {
                 let command = found.get(1).or_else(|| found.get(0))?;
                 Some(command.as_str().to_owned())

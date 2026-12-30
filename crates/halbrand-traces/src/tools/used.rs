@@ -21,6 +21,8 @@ pub struct ToolUse {
     pub calls: usize,
     pub runs: usize,
     pub known: Known,
+    /// Calls without the argument that the rule looks at. They count as `other`.
+    pub incomplete: usize,
     /// Why the rule does not fit, although there is one.
     pub problem: Option<String>,
     /// The names of the arguments of calls that could not be understood.
@@ -33,38 +35,45 @@ impl ToolUse {
     pub fn is_unknown(&self) -> bool {
         self.known == Known::Nowhere || self.problem.is_some()
     }
+
+    /// The names of some arguments, as the end of a sentence.
+    pub(crate) fn hints(&self) -> String {
+        let names: Vec<&str> = self.arguments.iter().map(String::as_str).collect();
+        match names.len() {
+            0 => String::new(),
+            1..=HINTS => format!(", with {}", names.join(", ")),
+            _ => format!(", with {}, ...", names[..HINTS].join(", ")),
+        }
+    }
 }
 
 /// Lists the tools of all runs, given with the names of their harnesses.
 pub(crate) fn tools_used<'a>(
     runs: impl IntoIterator<Item = (&'a str, &'a Actions)>,
 ) -> Vec<ToolUse> {
-    let mut used: BTreeMap<(&str, &str), (ToolUse, usize)> = BTreeMap::new();
+    let mut used: BTreeMap<(&str, &str), ToolUse> = BTreeMap::new();
     for (harness, actions) in runs {
         for (tool, calls) in &actions.calls {
-            let entry = used.entry((harness, tool)).or_insert_with(|| {
-                let tool = ToolUse {
-                    harness: harness.to_owned(),
-                    tool: tool.clone(),
-                    calls: 0,
-                    runs: 0,
-                    known: calls.known.clone(),
-                    problem: None,
-                    arguments: BTreeSet::new(),
-                };
-                (tool, 0)
+            let tool = used.entry((harness, tool)).or_insert_with(|| ToolUse {
+                harness: harness.to_owned(),
+                tool: tool.clone(),
+                calls: 0,
+                runs: 0,
+                known: calls.known.clone(),
+                incomplete: 0,
+                problem: None,
+                arguments: BTreeSet::new(),
             });
-            let known = std::mem::take(&mut entry.0.known);
-            entry.0.known = known.and(calls.known.clone());
-            entry.0.calls += calls.count;
-            entry.0.runs += 1;
-            entry.0.arguments.extend(calls.arguments.iter().cloned());
-            entry.1 += calls.incomplete;
+            tool.known = std::mem::take(&mut tool.known).and(calls.known.clone());
+            tool.calls += calls.count;
+            tool.runs += 1;
+            tool.incomplete += calls.incomplete;
+            tool.arguments.extend(calls.arguments.iter().cloned());
         }
     }
-    let tools = used.into_values().map(|(mut tool, incomplete)| {
+    let tools = used.into_values().map(|mut tool| {
         // One incomplete call is a slip of the agent, but if all are, the rule is wrong.
-        if incomplete == tool.calls {
+        if tool.incomplete == tool.calls {
             let rule = match &tool.known {
                 Known::BuiltIn(rule) | Known::FromUser(rule) => rule.as_str(),
                 Known::Nowhere | Known::FromTrace => "",
@@ -98,6 +107,10 @@ impl fmt::Display for ToolList {
                 }
                 Known::BuiltIn(rule) | Known::FromUser(rule) if !tool.is_unknown() => {
                     write!(f, "\n{name} = {rule}  # {used}")?;
+                    if tool.incomplete > 0 {
+                        write!(f, "; {} without what it asks for", tool.incomplete)?;
+                        f.write_str(&tool.hints())?;
+                    }
                     continue;
                 }
                 _ => write!(f, "\n{name} = \"?\"  # {used}")?,
@@ -105,12 +118,7 @@ impl fmt::Display for ToolList {
             if let Some(problem) = &tool.problem {
                 write!(f, "; {problem}")?;
             }
-            let hints: Vec<&str> = tool.arguments.iter().map(String::as_str).collect();
-            if !hints.is_empty() {
-                let more = if hints.len() > HINTS { ", ..." } else { "" };
-                let hints = hints[..hints.len().min(HINTS)].join(", ");
-                write!(f, ", with {hints}{more}")?;
-            }
+            f.write_str(&tool.hints())?;
         }
         Ok(())
     }
@@ -154,11 +162,17 @@ impl fmt::Display for UnknownTools {
 fn key(name: &str) -> String {
     let is_bare = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
     if !name.is_empty() && name.chars().all(is_bare) {
-        name.to_owned()
-    } else {
-        let plain = name.replace(char::is_control, "\u{fffd}");
-        format!("\"{}\"", plain.replace('\\', "\\\\").replace('"', "\\\""))
+        return name.to_owned();
     }
+    let mut quoted = String::from("\"");
+    for c in name.chars() {
+        match c {
+            '"' | '\\' => quoted.extend(['\\', c]),
+            c if c.is_control() => quoted.push_str(&format!("\\u{:04X}", u32::from(c))),
+            c => quoted.push(c),
+        }
+    }
+    quoted + "\""
 }
 
 fn many(count: usize, what: &str) -> String {

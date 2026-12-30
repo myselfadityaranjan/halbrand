@@ -19,16 +19,11 @@ pub(crate) fn parse_lines(
     text: &str,
 ) -> impl Iterator<Item = Result<(usize, Value), TraceError>> + '_ {
     let lines = text.lines().enumerate().map(|(at, line)| (at + 1, line));
-    let mut is_first = true;
     lines
         .filter(|(_, line)| !line.trim().is_empty())
-        .map(move |(line, text)| {
-            let error = if std::mem::take(&mut is_first) {
-                TraceError::NotJson
-            } else {
-                TraceError::LineNotJson { line }
-            };
-            parse_json(text).map(|value| (line, value)).ok_or(error)
+        .map(|(line, text)| {
+            let value = parse_json(text).ok_or(TraceError::LineNotJson { line })?;
+            Ok((line, value))
         })
 }
 

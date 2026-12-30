@@ -55,8 +55,9 @@ pub struct Actions {
     pub tools: Vec<(u32, String)>,
     /// Every step that touches the code or the machine. Planning is left out, so numbers can skip.
     pub shared: Vec<(u32, Action)>,
-    /// Everything the agent asked for in the harness's format, including what the harness refused.
-    /// If it is zero, the trace is probably in another format.
+    /// Everything the agent asked for in the harness's format, including what the harness refused. A
+    /// reply that was refused as a whole counts once. If it is zero, the trace is probably in
+    /// another format.
     pub requests: usize,
     /// The version of the harness, if the trace says so.
     #[serde(default)]

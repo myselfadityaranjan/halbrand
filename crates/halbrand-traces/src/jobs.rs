@@ -6,7 +6,7 @@ use rayon::prelude::*;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::folder::{text_of, File, Files, Found, Run};
+use crate::folder::{composed, text_of, File, Files, Found, Run};
 use crate::formats::CONTINUED;
 use crate::json::parse_json;
 use crate::tools::ToolMap;
@@ -125,7 +125,7 @@ fn read_trial(
     let Some(Ok(trial)) = data.map(serde_json::from_value::<Trial>) else {
         return Entry::Nameless;
     };
-    let harness = trial.agent_info.name;
+    let harness = composed(&trial.agent_info.name);
     let log = read_log(
         files,
         folder,
@@ -140,10 +140,10 @@ fn read_trial(
         harness_version: trial.agent_info.version.filter(|v| !v.is_empty()),
         agent: model
             .filter(|m| !m.is_empty())
-            .unwrap_or_else(|| "unknown".to_owned()),
+            .map_or_else(|| "unknown".to_owned(), |model| composed(&model)),
         // Harbor names the agent after the model, so there is nothing to compare.
         model: None,
-        task: trial.task_name,
+        task: composed(&trial.task_name),
         repeat: None,
         file: name.to_owned(),
         outcome: Outcome {

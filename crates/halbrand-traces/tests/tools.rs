@@ -159,6 +159,9 @@ fn the_more_exact_rule_counts() {
     // A harness can have the tools of another one.
     let own = "mine = 'claude-code'";
     assert_eq!(does("mine", "Edit", own), Some(Action::Edit));
+    let own = "mine = 'yours'\nyours = 'theirs'\ntheirs = 'claude-code'";
+    assert_eq!(does("mine", "Edit", own), Some(Action::Edit));
+    assert_eq!(does("mine", "Edit", "mine = 'yours'\nyours = 'mine'"), None);
 }
 
 #[test]
@@ -230,6 +233,12 @@ fn a_rule_that_fits_no_call_is_a_mistake() {
     let actions = traces[0].actions.as_ref().unwrap();
     assert_eq!(UnknownTools::in_trace(&traces[0].origin, actions), None);
     assert_eq!(shared(actions), ["other", "other", "read"]);
+    // If it is the only call, nothing says that the rule is right.
+    let text = log("codex", &calls[..1]);
+    let trace = read_traces(&text, &ToolMap::default(), None)
+        .unwrap()
+        .remove(0);
+    assert!(UnknownTools::in_trace(&trace.origin, &trace.actions.unwrap()).is_some());
 }
 
 #[test]
@@ -274,21 +283,22 @@ fn commands_with_unknown_programs_are_counted() {
     let calls = [
         "ls",
         "frob a && frob b",
-        "frob && ls /secret",
+        "frob && ls /secret && grob",
         "'my secret' x",
     ]
     .map(command);
     let shell = read(&log("mini-swe-agent", &calls), &ToolMap::default()).shell;
     assert_eq!((shell.commands, shell.unclear), (4, 3));
-    assert_eq!(shell.programs, [("frob".to_owned(), 2)].into());
+    let programs = [("frob".to_owned(), 2), ("grob".to_owned(), 1)];
+    assert_eq!(shell.programs, programs.into());
 }
 
 proptest! {
     /// What the import prints for unknown tools is a valid file, whatever the tools are called.
     #[test]
     fn the_list_of_tools_can_be_pasted(
-        harness in "[a-z]{1,8}|[ -~é\n\"'\\\\]{1,12}",
-        names in prop::collection::btree_set("[a-zA-Z_]{1,10}|[ -~é\n\"'\\\\]{1,12}", 1..6),
+        harness in "[a-z]{1,8}|[ -~é\0-\u{9f}\"'\\\\]{1,12}",
+        names in prop::collection::btree_set("[a-zA-Z_]{1,10}|[ -~é\0-\u{9f}\"'\\\\]{1,12}", 1..6),
     ) {
         let calls: Vec<_> = names.iter().map(|name| (name.as_str(), json!({"x": 1}))).collect();
         let text = log(&harness, &calls);
@@ -303,11 +313,8 @@ proptest! {
         let filled = asked[start..end].replace("= \"?\"", "= \"search\"");
         let tools = filled.parse::<ToolMap>();
         prop_assert!(tools.is_ok(), "{filled}\n{tools:?}");
-        // A name with characters that change a terminal is not shown as it is.
-        let plain = |name: &&String| !name.contains(char::is_control);
-        if harness.contains(char::is_control) || !names.iter().all(|n| plain(&n)) {
-            return Ok(());
-        }
+        // No name can change what a terminal shows.
+        prop_assert!(!asked.replace('\n', "").contains(char::is_control));
         let actions = read(&text, &tools.unwrap());
         prop_assert_eq!(actions.shared.len(), names.len());
     }

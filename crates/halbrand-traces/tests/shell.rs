@@ -462,6 +462,44 @@ fn git_is_judged_by_its_command_and_not_by_its_options() {
         ],
     );
     check(Action::Search, &["git -C /repo grep x"]);
+    for verb in [
+        "blame",
+        "branch",
+        "cat-file",
+        "check-attr",
+        "check-ignore",
+        "cherry",
+        "count-objects",
+        "describe",
+        "diff",
+        "diff-files",
+        "diff-index",
+        "diff-tree",
+        "for-each-ref",
+        "fsck",
+        "help",
+        "log",
+        "ls-files",
+        "ls-remote",
+        "ls-tree",
+        "merge-base",
+        "name-rev",
+        "range-diff",
+        "reflog",
+        "remote",
+        "rev-list",
+        "rev-parse",
+        "shortlog",
+        "show",
+        "show-ref",
+        "status",
+        "tag",
+        "var",
+        "version",
+        "whatchanged",
+    ] {
+        check(Action::Read, &[&format!("git {verb} HEAD")]);
+    }
 }
 
 #[test]

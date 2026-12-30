@@ -17,6 +17,9 @@ use crate::layout::{Layout, Name, Names, Pattern};
 use crate::tools::{tools_used, ToolList, ToolMap, UnknownTools};
 use crate::trace::{read_events, read_traces, Origin, Outcome, Trace};
 
+/// How many lines, or files, are looked at to find out what something is.
+const LOOKED_AT: usize = 10;
+
 /// Why no study can be made from a folder.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ImportError {
@@ -39,7 +42,10 @@ pub enum ImportError {
         in_path: String,
         in_file: String,
     },
-    #[error("{file} cannot be read, and nothing else says which runs it holds: {reason}")]
+    #[error(
+        "{file} cannot be read, and nothing else says which runs it holds: {reason}. Correct it, or \
+         move it out of the folder if it holds no runs"
+    )]
     Broken { file: String, reason: String },
     #[error("{0}")]
     UnknownTools(UnknownTools),
@@ -59,7 +65,7 @@ pub enum ImportError {
         folder: String,
         layout: String,
         example: String,
-        hint: &'static str,
+        hint: String,
     },
     #[error(
         "{files} files in {folder} match the layout {layout}, but none of them is in a format that \
@@ -71,7 +77,7 @@ pub enum ImportError {
         layout: String,
         files: usize,
         example: String,
-        hint: &'static str,
+        hint: String,
     },
     #[error("no Harbor runs in {folder}: none of its folders has the result.json of a trial")]
     NoTrials { folder: String },
@@ -87,13 +93,14 @@ pub enum ImportError {
     },
     #[error(
         "there are two runs of {task} by {agent} in {harness}, and {file} is the second. If they \
-         are repeats, say with {{run}} in the layout where the path numbers them"
+         are repeats, {advice}"
     )]
     TwoRuns {
         harness: String,
         agent: String,
         task: String,
         file: String,
+        advice: &'static str,
     },
     #[error(
         "the {what} '{one}' and '{other}' differ only in capital letters or spaces. Give them the \
@@ -168,7 +175,7 @@ pub fn read_folder(folder: &Path, layout: &Layout, tools: &ToolMap) -> Result<Fo
     if files.is_empty() {
         return Err(ImportError::NoFiles { folder: shown });
     }
-    let mut found = match layout {
+    let found = match layout {
         Layout::Paths(pattern) => read_paths(&shown, files, pattern, tools)?,
         Layout::Harbor => jobs::read_jobs(&files, tools),
     };
@@ -178,13 +185,12 @@ pub fn read_folder(folder: &Path, layout: &Layout, tools: &ToolMap) -> Result<Fo
     if found.runs.iter().all(|run| run.trace.is_err()) {
         return Err(none_readable(shown, &found.runs));
     }
-    for run in &mut found.runs {
-        for name in [&mut run.harness, &mut run.agent, &mut run.task] {
-            // The same accented letter can be written in two ways that look alike.
-            *name = name.nfc().collect();
-        }
-    }
     Ok(found)
+}
+
+/// A name with its accented letters written in one way, because the two ways look alike.
+pub(crate) fn composed(name: &str) -> String {
+    name.nfc().collect()
 }
 
 fn list_files(folder: &Path) -> Result<Files, ImportError> {
@@ -304,20 +310,33 @@ impl Source {
         };
         // Any other file can be one long line, which would be read twice.
         let is_lines = path.extension().is_some_and(|ending| ending == "jsonl");
-        is_lines && first_line(path).is_some_and(|line| is_own_line(&line))
+        is_lines && first_value(path).is_some_and(|line| is_own_line(&line, 2))
+    }
+
+    /// Whether the file says everything that a layout could say about its runs.
+    fn names_runs(&self, tools: &ToolMap) -> bool {
+        let traces = self.read(tools, None).unwrap_or_default();
+        traces.first().is_some_and(|trace| {
+            let Origin {
+                harness,
+                agent,
+                task,
+                ..
+            } = &trace.origin;
+            harness.is_some() && agent.is_some() && task.is_some()
+        })
     }
 }
 
-fn first_line(path: &Path) -> Option<serde_json::Value> {
-    let mut file = io::BufReader::new(std::fs::File::open(path).ok()?);
-    let mut line = String::new();
-    while line.trim().is_empty() {
-        line.clear();
-        if file.read_line(&mut line).ok()? == 0 {
-            return None;
-        }
-    }
-    parse_json(line.trim_start_matches('\u{feff}'))
+/// The first line that is JSON. The lines before it can have mistakes.
+fn first_value(path: &Path) -> Option<serde_json::Value> {
+    let lines = io::BufReader::new(std::fs::File::open(path).ok()?).lines();
+    let lines = lines
+        .map_while(Result::ok)
+        .filter(|line| !line.trim().is_empty());
+    lines
+        .take(LOOKED_AT)
+        .find_map(|line| parse_json(line.trim_start_matches('\u{feff}')))
 }
 
 /// Puts the files that hold one event each together, under the name of their folder.
@@ -367,8 +386,9 @@ fn read_paths(
         .into_par_iter()
         .map(|(name, source, names)| {
             let harness = names.as_ref().and_then(|names| names.get(Name::Harness));
+            let harness = harness.map(composed);
             let is_ours = names.is_some() || source.is_own();
-            let traces = is_ours.then(|| source.read(tools, harness));
+            let traces = is_ours.then(|| source.read(tools, harness.as_deref()));
             (name, names, traces)
         })
         .collect();
@@ -381,6 +401,10 @@ fn read_paths(
             matching.push(file);
         }
         let names = names.unwrap_or_default();
+        let mut advice = match names.get(Name::Run) {
+            None => "say with {run} in the layout where the path numbers them",
+            Some(_) => "number them differently, because {run} is the same in both paths",
+        };
         let runs = match traces.unwrap_or_else(|| Ok(Vec::new())) {
             Ok(traces) if traces.is_empty() => {
                 found.ignored.push(file.clone());
@@ -391,6 +415,9 @@ fn read_paths(
                 .map(|trace| {
                     let is_named = trace.origin.complete || names.get(Name::Agent).is_some();
                     found.agents_from_files |= !is_named;
+                    if trace.origin.complete {
+                        advice = "tell them apart with 'run' in their lines";
+                    }
                     run(file, &names, trace)
                 })
                 .collect::<Result<Vec<_>, _>>()?,
@@ -409,6 +436,7 @@ fn read_paths(
                     agent: run.agent,
                     task: run.task,
                     file: run.file,
+                    advice,
                 });
             }
             found.runs.push(run);
@@ -417,10 +445,18 @@ fn read_paths(
     if !found.runs.is_empty() {
         return Ok(found);
     }
+    let named = || {
+        let mut some = sources.iter().take(LOOKED_AT);
+        some.find(|(_, source)| matching.is_empty() && source.names_runs(tools))
+    };
     let hint = if has_results {
-        ". This looks like a jobs folder of Harbor, which needs --layout harbor"
+        ". This looks like a jobs folder of Harbor, which needs --layout harbor".to_owned()
+    } else if let Some((file, _)) = named() {
+        let layout = "*/".repeat(file.matches('/').count());
+        let ending = file.rfind('.').map_or("", |at| &file[at..]);
+        format!(". {file} names its runs itself, so --layout '{layout}*{ending}' is enough for it")
     } else {
-        ""
+        String::new()
     };
     let (folder, layout) = (folder.to_owned(), pattern.to_string());
     Err(match matching.first() {
@@ -445,13 +481,14 @@ fn run(file: &str, names: &Names, trace: Trace) -> Result<Run, ImportError> {
     let origin = trace.origin;
     let empty = Names::default();
     let names = if origin.complete { &empty } else { names };
-    let in_path = |name| names.get(name).map(str::to_owned);
-    if let (Some(in_path), Some(in_file)) = (in_path(Name::Task), &origin.task) {
-        if in_path != *in_file {
+    let in_path = |name| names.get(name).map(composed);
+    let in_file = |name: &Option<String>| name.as_deref().map(composed);
+    if let (Some(in_path), Some(in_file)) = (in_path(Name::Task), in_file(&origin.task)) {
+        if in_path != in_file {
             return Err(ImportError::OtherTask {
                 file: file.to_owned(),
                 in_path,
-                in_file: in_file.clone(),
+                in_file,
             });
         }
     }
@@ -462,20 +499,12 @@ fn run(file: &str, names: &Names, trace: Trace) -> Result<Run, ImportError> {
         ),
         _ => String::new(),
     };
-    let Origin {
-        harness,
-        harness_version,
-        agent,
-        model,
-        task,
-        repeat,
-        ..
-    } = origin;
     let required = [
-        (Name::Harness, in_path(Name::Harness).or(harness)),
-        (Name::Agent, in_path(Name::Agent).or(agent)),
-        (Name::Task, in_path(Name::Task).or(task)),
+        (Name::Harness, &origin.harness),
+        (Name::Agent, &origin.agent),
+        (Name::Task, &origin.task),
     ];
+    let required = required.map(|(name, value)| (name, in_path(name).or_else(|| in_file(value))));
     let [Some(harness), Some(agent), Some(task)] = required.clone().map(|(_, value)| value) else {
         let missing = required.iter().filter(|(_, value)| value.is_none());
         return Err(ImportError::MissingNames {
@@ -486,11 +515,15 @@ fn run(file: &str, names: &Names, trace: Trace) -> Result<Run, ImportError> {
     };
     Ok(Run {
         harness,
-        harness_version: in_path(Name::Version).or(harness_version),
+        harness_version: in_path(Name::Version).or(origin.harness_version),
         agent,
-        model,
+        model: origin.model,
         task,
-        repeat: in_path(Name::Run).or(repeat),
+        // The path can number the files, and each file its own runs.
+        repeat: match (in_path(Name::Run), origin.repeat) {
+            (Some(of_file), Some(in_file)) => Some(format!("{of_file}/{in_file}")),
+            (of_file, in_file) => of_file.or(in_file),
+        },
         file: file.to_owned(),
         trace: trace.actions.map_err(|problem| problem.to_string()),
         outcome: trace.outcome,
@@ -499,7 +532,7 @@ fn run(file: &str, names: &Names, trace: Trace) -> Result<Run, ImportError> {
 
 /// A file that cannot be read is one failed run, if its path says which one.
 fn broken(file: &str, names: &Names, reason: String) -> Result<Run, ImportError> {
-    let name = |name| names.get(name).map(str::to_owned);
+    let name = |name| names.get(name).map(composed);
     let [Some(harness), Some(agent), Some(task)] = Name::REQUIRED.map(name) else {
         return Err(ImportError::Broken {
             file: file.to_owned(),
