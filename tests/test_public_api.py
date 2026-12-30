@@ -474,6 +474,23 @@ def test_every_option_reaches_the_study(
     assert set(json.loads(capsys.readouterr().out)["models"]) == {"majority"}
 
 
+def test_the_usual_exceptions_of_python_catch_them_too(tmp_path: Path) -> None:
+    for usual in (ValueError, FileNotFoundError):
+        with pytest.raises(usual, match="is not a Halbrand study"):
+            hb.Study(tmp_path / "nowhere.hb").check()
+
+
+def test_each_kind_of_weak_label_needs_its_own_permission(tmp_path: Path) -> None:
+    [label, *_] = hb.Study.synthetic(tmp_path / "s.hb").bundle.read_labels()
+    inferred, declared = ([{**label, "source": s}] for s in ("inferred", "self_declared"))
+    assert hb.validate_labels(inferred, allow_inferred=True)
+    assert hb.validate_labels(declared, allow_self_declared=True)
+    with pytest.raises(hb.HalbrandError, match="Inferred"):
+        hb.validate_labels(inferred, allow_self_declared=True)
+    with pytest.raises(hb.HalbrandError, match="SelfDeclared"):
+        hb.validate_labels(declared, allow_inferred=True)
+
+
 def test_the_package_runs_as_a_program(traces: Path) -> None:
     run = halbrand("import", str(traces), "--out", "study.hb", folder=traces.parent)
     said, problem = run.communicate()
