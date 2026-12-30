@@ -104,7 +104,11 @@ If one agent always ran on a Mac and the other on Linux, a model can tell them a
 
 A pair can say what neither field says alone. If agent A ran on a Mac in one harness and on Linux in the other, and agent B the other way round, then platform and harness together name the agent every time. Combinations of three or more fields are not looked for one by one.
 
-The plan warns if a classifier beats always naming the most common agent by at least 10 points, and luck does not explain it. Luck does not explain a classifier that is right in every run that records its fields, or a field that was the same in all runs of each agent, such as a platform that two of four agents share. In all other cases, the classifier must be better in so many tasks that luck would do that less than once in 20 times. A pair is compared not only with chance, but also with each of its fields that says something on its own, so that a random field is not blamed for what its partner says.
+The plan warns if a classifier beats always naming the most common agent by at least 10 points, and luck does not explain it. Luck does not explain a classifier that is right in every run, or a field that was the same in all runs of each agent, such as a platform that two of four agents share. In all other cases, the classifier must be better in so many tasks that luck would do that less than once in 20 times.
+
+If only some runs record a field, it can be right in all of them by luck, because they are few. The first task with a value then only shows which agent the value stands for, and each other task with that value counts as one toss of a coin. Take a proxy that only half of agent A's runs record, and one other field that differs between runs. The plan names the proxy if it was recorded in at least 7 tasks.
+
+A pair is compared not only with chance, but also with each of its fields that says something on its own, so that a random field is not blamed for what its partner says.
 
 The warning names the fields that give the agent away on their own, and then the pairs that say more, such as `platform with runner`. The best come first, and the warning shows at most three pairs. `plan.json` has all of them.
 
