@@ -16,8 +16,8 @@ This is part of the check on public SWE-bench Verified traces of five coding mod
 ```text
 Could the harness explain the differences between these agents?
 
-YES. These agents share one harness but ran in different versions of it, so any difference
-between them could come from the version.
+YES. These agents share one harness but ran most tasks in different versions of it, so any
+difference between them could come from the version.
   Agents               Harness
   gpt-5 vs opus-4.5    mini
   kimi-k2 vs opus-4.5  mini
@@ -44,17 +44,21 @@ The Opus 4.5 rows are there because its published OpenHands traces do not record
 | Answer | Verdict in `--json` | When | What to do |
 | --- | --- | --- | --- |
 | YES | `confounded` | The two agents have no completed runs in the same harness | Run them in the same one |
-| YES | `confounded_by_version` | They share one harness, but ran in different versions of it | Run them in the same version |
+| YES | `confounded_by_version` | They share one harness, but ran most tasks in different versions of it | Run them in the same version |
 | YES | `depends_on_harness` | At some number of steps, "across" is at least 10 points below "within", and chance does not explain it | Compare within one harness, and name it |
 | CAN'T TELL | `no_runs` | One of the agents has no completed run with usable actions | Find out why |
 | CAN'T TELL | `one_harness` | They have completed runs in only one shared harness | Name it, or add a second one |
 | CAN'T TELL | `too_few_tasks` | Fewer than 10 independent tasks were run by both agents in both harnesses | Collect more tasks |
-| CAN'T TELL | `versions_differ` | The difference holds, but the agents ran in different versions of both harnesses | Run them in the same version of one |
+| CAN'T TELL | `versions_differ` | The difference holds, but the versions of the harnesses could explain it as well | Run them in the same version of one |
 | CAN'T TELL | `unclear` | The tasks do not settle it | Collect more. The report says about how many |
 | NO | `no_difference` | At every number of steps, the agents are told apart less than 60% of the time | Nothing |
 | NO | `holds` | They are told apart in both harnesses, and "across" is less than 10 points below "within" at every number of steps | Nothing |
 
-If both agents ran in two or more versions of a harness, each version is treated as a harness of its own.
+### Versions of a harness
+
+If two agents ran in different versions of a harness, the version could be what sets them apart. The check looks at the runs that it compares. Say the agents were in different versions for 40% of the tasks. If only the version mattered, a classifier could be right for all of those and for half of the others, so 70% of the time. A `holds` needs more than that in at least one of the two harnesses. A few runs in another version, or without a recorded one, therefore change little.
+
+If both agents ran at least half of their common tasks in two versions of a harness, the versions are compared with each other like two harnesses, and runs in any other version are left out. Otherwise the harness counts as one, for example when it was updated during the study.
 
 The command exits with 0 if every answer is NO, with 3 if any is YES, and with 4 otherwise, so it can guard a pipeline. `--json` gives the full numbers, with a 95% interval for each.
 

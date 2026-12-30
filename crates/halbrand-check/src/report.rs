@@ -64,8 +64,8 @@ impl Verdict {
                  between them could come from it."
             }
             Self::ConfoundedByVersion => {
-                "These agents share one harness but ran in different versions of it, so any \
-                 difference between them could come from the version."
+                "These agents share one harness but ran most tasks in different versions of it, so \
+                 any difference between them could come from the version."
             }
             Self::DependsOnHarness => {
                 "What sets these agents apart in one harness does not fully carry over to the other."
@@ -81,8 +81,8 @@ impl Verdict {
                 "Too few independent tasks were run by both agents in both harnesses."
             }
             Self::VersionsDiffer => {
-                "What sets these agents apart holds in both harnesses, but they ran in different \
-                 versions of each, which could also explain it."
+                "What sets these agents apart holds in both harnesses, but so many of their runs \
+                 were in different versions of each that this could also explain it."
             }
             Self::Unclear => "The harness may matter, but these tasks do not settle it.",
             Self::NoDifference => "These agents act too much alike to tell apart.",
@@ -135,8 +135,9 @@ pub struct Comparison {
     pub harnesses: Vec<String>,
     /// All harnesses of each agent.
     pub ran_in: [Vec<String>; 2],
-    /// For each harness, whether the agents are known to have run in different versions of it.
-    pub versions_apart: Vec<bool>,
+    /// For each harness, how much of the comparison is between runs in different versions of it, from
+    /// 0 to 1. Runs that do not say their version are taken to be like the others.
+    pub versions_apart: Vec<f64>,
     /// Groups of related tasks that both agents ran in both harnesses.
     pub tasks: usize,
     pub runs: usize,
@@ -157,7 +158,7 @@ impl Comparison {
         } else if self.harnesses.is_empty() {
             Verdict::Confounded
         } else if self.harnesses.len() == 1 {
-            match self.versions_apart[0] {
+            match self.versions_apart[0] > 0.5 {
                 true => Verdict::ConfoundedByVersion,
                 false => Verdict::OneHarness,
             }
@@ -168,13 +169,20 @@ impl Comparison {
         } else if !steps.is_empty() && steps.iter().all(alike) {
             Verdict::NoDifference
         } else if steps.iter().any(apart) && steps.iter().all(|s| s.drop.high < NOTABLE) {
-            match self.versions_apart.iter().all(|apart| *apart) {
-                true => Verdict::VersionsDiffer,
-                false => Verdict::Holds,
+            match (0..2).any(|harness| self.is_more_than_versions(harness)) {
+                true => Verdict::Holds,
+                false => Verdict::VersionsDiffer,
             }
         } else {
             Verdict::Unclear
         };
+    }
+
+    /// If only the version set the agents apart, runs in the same version would be a coin toss. So
+    /// a classifier that is right more often than that has seen something else.
+    fn is_more_than_versions(&self, harness: usize) -> bool {
+        let most = 0.5 + self.versions_apart[harness] / 2.0;
+        self.steps.iter().any(|s| s.within[harness].low > most)
     }
 
     /// About how many tasks would show, four times in five, that a drop is below 10 points.
@@ -280,6 +288,9 @@ impl ScoreComparison {
     }
 }
 
+/// The versions each agent ran in. `None` stands for runs that do not say.
+type Versions = BTreeMap<String, Vec<Option<String>>>;
+
 /// Everything that a check found. Its text form is what `halbrand check` prints.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Report {
@@ -287,7 +298,7 @@ pub struct Report {
     pub scores: Vec<ScoreComparison>,
     pub harness_effects: Vec<HarnessEffect>,
     /// The versions each agent ran in, by harness. `None` stands for runs that do not say.
-    pub versions: BTreeMap<String, BTreeMap<String, Vec<Option<String>>>>,
+    pub versions: BTreeMap<String, Versions>,
     /// How many tests the answers allow for.
     pub tests: usize,
     /// Completed runs that were left out because they have no recorded actions.
@@ -434,25 +445,8 @@ impl Report {
                  one in each harness, are told apart {range} of the time."
             ));
         }
-        for (harness, agents) in &self.versions {
-            let known: Vec<&Option<String>> = agents.values().flatten().collect();
-            if known.iter().all(|v| v.is_none()) {
-                notes.push(format!("The version of {harness} is not recorded."));
-            } else if known.iter().any(|v| *v != known[0]) {
-                let of = |(agent, versions): (&String, &Vec<Option<String>>)| {
-                    let names = versions
-                        .iter()
-                        .map(|v| v.as_deref().unwrap_or("not recorded"));
-                    format!("{agent} {}", names.collect::<Vec<_>>().join(" and "))
-                };
-                let list: Vec<String> = agents.iter().map(of).collect();
-                notes.push(format!(
-                    "Not all agents ran in the same version of {harness}, which can also set them \
-                     apart: {}.",
-                    list.join(", ")
-                ));
-            }
-        }
+        let versions = self.versions.iter();
+        notes.extend(versions.filter_map(|(harness, agents)| versions_note(harness, agents)));
         match self.tasks_held_back {
             0 => {}
             1 => notes.push("1 more task is kept for later tests and was not looked at.".into()),
@@ -469,6 +463,34 @@ impl Report {
             )),
         }
         notes
+    }
+}
+
+/// What a reader should know about the versions of a harness, if there is anything.
+fn versions_note(harness: &str, agents: &Versions) -> Option<String> {
+    let list = |versions: &Vec<Option<String>>| {
+        let names = versions.iter();
+        let names = names.map(|v| v.as_deref().unwrap_or("not recorded"));
+        names.collect::<Vec<_>>().join(" and ")
+    };
+    let mut used = agents.values();
+    let first = used.next()?;
+    if used.any(|other| other != first) {
+        let of = |(agent, versions)| format!("{agent} {}", list(versions));
+        let agents: Vec<String> = agents.iter().map(of).collect();
+        return Some(format!(
+            "Not all agents ran in the same version of {harness}, which can also set them apart: \
+             {}.",
+            agents.join(", ")
+        ));
+    }
+    match first[..] {
+        [None] => Some(format!("The version of {harness} is not recorded.")),
+        [_] => None,
+        _ => Some(format!(
+            "The runs in {harness} are not all from one version: {}.",
+            list(first)
+        )),
     }
 }
 
@@ -632,7 +654,7 @@ mod tests {
             agents: names(["A", "B"]),
             harnesses: names(["X", "Y"]).to_vec(),
             ran_in: [names(["X", "Y"]).to_vec(), names(["X", "Y"]).to_vec()],
-            versions_apart: vec![false, false],
+            versions_apart: vec![0.0, 0.0],
             tasks: 100,
             runs: 400,
             steps,
@@ -731,7 +753,7 @@ mod tests {
 
     #[test]
     fn what_was_run_decides_before_any_number_does() {
-        let verdict = |harnesses: usize, tasks, versions_apart: &[bool]| {
+        let verdict = |harnesses: usize, tasks, versions_apart: &[f64]| {
             let steps = vec![at([(0.9, 0.05), (0.8, 0.05)], (0.0, 0.05), false)];
             let ran = |c: &mut Comparison| {
                 c.harnesses.truncate(harnesses);
@@ -740,21 +762,32 @@ mod tests {
             };
             judged(steps, ran).verdict
         };
-        assert_eq!(verdict(2, MIN_TASKS, &[false, false]), Verdict::Holds);
-        assert_eq!(
-            verdict(2, MIN_TASKS - 1, &[false, false]),
-            Verdict::TooFewTasks
-        );
-        assert_eq!(verdict(2, 100, &[true, false]), Verdict::Holds);
-        assert_eq!(verdict(2, 100, &[true, true]), Verdict::VersionsDiffer);
-        assert_eq!(verdict(1, 100, &[false]), Verdict::OneHarness);
-        assert_eq!(verdict(1, 100, &[true]), Verdict::ConfoundedByVersion);
+        assert_eq!(verdict(2, MIN_TASKS, &[0.0, 0.0]), Verdict::Holds);
+        assert_eq!(verdict(2, MIN_TASKS - 1, &[0.0, 0.0]), Verdict::TooFewTasks);
+        assert_eq!(verdict(2, 100, &[1.0, 0.0]), Verdict::Holds);
+        assert_eq!(verdict(2, 100, &[1.0, 1.0]), Verdict::VersionsDiffer);
+        assert_eq!(verdict(1, 100, &[0.5]), Verdict::OneHarness);
+        assert_eq!(verdict(1, 100, &[0.51]), Verdict::ConfoundedByVersion);
+        assert_eq!(verdict(1, 100, &[1.0]), Verdict::ConfoundedByVersion);
         assert_eq!(verdict(0, 100, &[]), Verdict::Confounded);
         let absent = judged(vec![], |c| {
             c.harnesses.clear();
             c.ran_in[1].clear();
         });
         assert_eq!(absent.verdict, Verdict::NoRuns);
+    }
+
+    #[test]
+    fn a_difference_holds_only_if_the_versions_cannot_explain_it() {
+        // At the low end, a classifier is right 85% of the time in X and 75% in Y. Versions that
+        // differ in 70% and 50% of the comparison could do that alone.
+        let verdict = |versions_apart: [f64; 2]| {
+            let steps = vec![at([(0.9, 0.05), (0.8, 0.05)], (0.0, 0.05), false)];
+            judged(steps, |c| c.versions_apart = versions_apart.to_vec()).verdict
+        };
+        assert_eq!(verdict([0.71, 0.51]), Verdict::VersionsDiffer);
+        assert_eq!(verdict([0.69, 1.0]), Verdict::Holds);
+        assert_eq!(verdict([1.0, 0.49]), Verdict::Holds);
     }
 
     #[test]

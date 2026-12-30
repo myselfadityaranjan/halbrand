@@ -1,6 +1,6 @@
 //! Compares every two agents in every two harnesses, and says what follows from it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rayon::prelude::*;
@@ -11,7 +11,7 @@ use crate::paired::{divided, resampled, Rates, Side};
 use crate::report::{
     AtCutoff, Comparison, HarnessEffect, Report, ScoreComparison, ScoreVerdict, Verdict,
 };
-use crate::runs::{CheckError, Measure, Pair, Run, Runs, Shared};
+use crate::runs::{CheckError, Measure, Pair, Place, Run, Runs, Shared, Tasks};
 
 /// A drop of 10 points matters. Fixed before the first study on real traces.
 pub const NOTABLE: f64 = 0.10;
@@ -78,7 +78,7 @@ pub fn check_until(study: Study, effort: Effort, stop: &AtomicBool) -> Result<Re
         agents,
         measures,
         unit,
-        mut runs,
+        runs,
         tasks_held_back,
         seed,
     } = study;
@@ -93,7 +93,6 @@ pub fn check_until(study: Study, effort: Effort, stop: &AtomicBool) -> Result<Re
         return Err(CheckError::OneAgent);
     }
     let without_actions = runs.iter().filter(|r| r.completed && !r.acted()).count();
-    name_versions(&mut runs);
     let scored = Runs::new(runs.iter().filter(|r| r.score.is_some()), measures)?;
     let acted = Runs::new(runs.iter().filter(|r| r.completed && r.acted()), measures)?;
     if acted.is_empty() && scored.is_empty() {
@@ -102,7 +101,7 @@ pub fn check_until(study: Study, effort: Effort, stop: &AtomicBool) -> Result<Re
 
     let mut comparisons: Vec<Comparison> = questions(agents, &acted)
         .into_par_iter()
-        .map(|(pair, harnesses)| compare(&acted, pair, &harnesses, settings))
+        .map(|(pair, places)| compare(&acted, pair, &places, settings))
         .collect();
     let tests = comparisons.iter().flat_map(|c| &c.steps);
     let p: Vec<f64> = tests.map(|s| s.p).collect();
@@ -116,7 +115,7 @@ pub fn check_until(study: Study, effort: Effort, stop: &AtomicBool) -> Result<Re
 
     let mut scores: Vec<ScoreComparison> = questions(agents, &scored)
         .into_iter()
-        .filter_map(|(pair, harnesses)| compare_scores(&scored, pair, &harnesses))
+        .filter_map(|(pair, places)| compare_scores(&scored, pair, &places))
         .collect();
     let p: Vec<f64> = scores.iter().map(|s| s.p).collect();
     let scale = score_scale(&runs);
@@ -125,9 +124,8 @@ pub fn check_until(study: Study, effort: Effort, stop: &AtomicBool) -> Result<Re
     }
 
     let effects = agents.par_iter().flat_map_iter(|agent| {
-        let harnesses: Vec<&str> = acted.harnesses(agent).into_iter().collect();
-        let effect = |h| harness_effect(&acted, agent, h, settings);
-        two_of(&harnesses)
+        let effect = |places| harness_effect(&acted, agent, places, settings);
+        two_of(&acted.places(&[agent]))
             .into_iter()
             .filter_map(effect)
             .collect::<Vec<_>>()
@@ -148,55 +146,32 @@ pub fn check_until(study: Study, effort: Effort, stop: &AtomicBool) -> Result<Re
     })
 }
 
-/// Agents that ran in several versions of a harness can be compared across them, so each version
-/// then counts as a harness of its own.
-fn name_versions(runs: &mut [Run]) {
-    let mut agents: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
-    for run in runs.iter() {
-        if let Some(version) = &run.harness_version {
-            let key = (run.harness.clone(), version.clone());
-            agents.entry(key).or_default().insert(run.agent.clone());
-        }
-    }
-    let mut shared: BTreeMap<String, usize> = BTreeMap::new();
-    for ((harness, _), agents) in agents {
-        *shared.entry(harness).or_default() += usize::from(agents.len() > 1);
-    }
-    for run in runs {
-        if shared.get(&run.harness).is_some_and(|n| *n > 1) {
-            let version = run.harness_version.as_deref();
-            run.harness = format!("{} {}", run.harness, version.unwrap_or("(version unknown)"));
-        }
-    }
-}
+type Question<'a> = ([&'a str; 2], Vec<Place<'a>>);
 
-type Question<'a> = ([&'a str; 2], Vec<&'a str>);
-
-/// Every two agents, once for each two harnesses that both of them used.
+/// Every two agents, once for each two places where both of them ran.
 fn questions<'a>(agents: &'a [String], runs: &Runs<'a>) -> Vec<Question<'a>> {
     let names: Vec<&str> = agents.iter().map(String::as_str).collect();
     let mut found = Vec::new();
     for pair in two_of(&names) {
-        let theirs = runs.harnesses(pair[1]);
-        let shared = runs.harnesses(pair[0]).into_iter();
-        let shared: Vec<&str> = shared.filter(|h| theirs.contains(h)).collect();
+        let shared = runs.places(&pair);
         match shared.len() {
             0 | 1 => found.push((pair, shared)),
-            _ => found.extend(two_of(&shared).into_iter().map(|h| (pair, h.to_vec()))),
+            _ => found.extend(two_of(&shared).into_iter().map(|p| (pair, p.to_vec()))),
         }
     }
     found
 }
 
-fn two_of<'a>(names: &[&'a str]) -> Vec<[&'a str; 2]> {
-    let pairs = names
-        .iter()
-        .enumerate()
-        .flat_map(|(i, a)| names[i + 1..].iter().map(|b| [*a, *b]));
+fn two_of<T: Copy>(all: &[T]) -> Vec<[T; 2]> {
+    let all = all.iter().enumerate();
+    let pairs = all.clone().flat_map(|(i, a)| {
+        let later = all.clone().skip(i + 1);
+        later.map(|(_, b)| [*a, *b])
+    });
     pairs.collect()
 }
 
-fn compare(runs: &Runs, agents: [&str; 2], harnesses: &[&str], settings: Settings) -> Comparison {
+fn compare(runs: &Runs, agents: [&str; 2], places: &[Place], settings: Settings) -> Comparison {
     let ran_in = |agent: &str| {
         runs.harnesses(agent)
             .into_iter()
@@ -205,20 +180,23 @@ fn compare(runs: &Runs, agents: [&str; 2], harnesses: &[&str], settings: Setting
     };
     let mut result = Comparison {
         agents: agents.map(String::from),
-        harnesses: harnesses.iter().map(|h| h.to_string()).collect(),
+        harnesses: places.iter().map(Place::to_string).collect(),
         ran_in: agents.map(ran_in),
-        versions_apart: harnesses
-            .iter()
-            .map(|h| versions_apart(runs, agents, h))
-            .collect(),
+        versions_apart: Vec::new(),
         tasks: 0,
         runs: 0,
         steps: Vec::new(),
         verdict: Verdict::Unclear,
     };
-    let &[x, y] = harnesses else { return result };
-    let pairs: [Pair; 2] = [x, y].map(|h| agents.map(|a| runs.of(a, h)));
+    let at = |place: &Place| agents.map(|agent| runs.of(agent, *place));
+    if let [only] = places {
+        result.versions_apart = vec![apart_in(&at(only))];
+    }
+    let [x, y] = places else { return result };
+    let there = [at(x), at(y)];
+    let pairs: [Pair; 2] = there.each_ref().map(|tasks| tasks.each_ref());
     let shared = Shared::new(&pairs);
+    result.versions_apart = pairs.map(|pair| shared.versions_apart(pair)).to_vec();
     result.tasks = shared.groups;
     result.runs = pairs.iter().map(|p| shared.runs(*p)).sum();
     if shared.groups < MIN_TASKS {
@@ -246,14 +224,29 @@ fn compare(runs: &Runs, agents: [&str; 2], harnesses: &[&str], settings: Setting
     result
 }
 
+/// How much of the runs of two agents in one harness is in different versions of it. If they have
+/// no task in common, all of their runs are compared.
+fn apart_in(tasks: &[Tasks; 2]) -> f64 {
+    let shared = Shared::new(&[tasks.each_ref()]);
+    if !shared.tasks.is_empty() {
+        return shared.versions_apart(tasks.each_ref());
+    }
+    let as_one = tasks.each_ref().map(|tasks| {
+        let runs = tasks.values().flatten();
+        Tasks::from([("", runs.copied().collect())])
+    });
+    Shared::new(&[as_one.each_ref()]).versions_apart(as_one.each_ref())
+}
+
 /// How well one agent's runs of the same task in two harnesses can be told apart.
 fn harness_effect(
     runs: &Runs,
     agent: &str,
-    harnesses: [&str; 2],
+    places: [Place; 2],
     settings: Settings,
 ) -> Option<HarnessEffect> {
-    let pair: Pair = harnesses.map(|h| runs.of(agent, h));
+    let there = places.map(|place| runs.of(agent, place));
+    let pair: Pair = there.each_ref();
     let shared = Shared::new(&[pair]);
     if shared.groups < MIN_TASKS {
         return None;
@@ -263,7 +256,7 @@ fn harness_effect(
     let rates = settings.resample(&sides, shared.groups);
     Some(HarnessEffect {
         agent: agent.into(),
-        harnesses: harnesses.map(String::from),
+        harnesses: places.map(|place| place.to_string()),
         tasks: shared.groups,
         cutoffs: used
             .iter()
@@ -304,9 +297,10 @@ impl<const N: usize> Resampled<N> {
 }
 
 /// Does the gap between two agents' scores change with the harness?
-fn compare_scores(runs: &Runs, agents: [&str; 2], harnesses: &[&str]) -> Option<ScoreComparison> {
-    let &[x, y] = harnesses else { return None };
-    let pairs: [Pair; 2] = [x, y].map(|h| agents.map(|a| runs.of(a, h)));
+fn compare_scores(runs: &Runs, agents: [&str; 2], places: &[Place]) -> Option<ScoreComparison> {
+    let &[x, y] = places else { return None };
+    let there = [x, y].map(|place| agents.map(|agent| runs.of(agent, place)));
+    let pairs: [Pair; 2] = there.each_ref().map(|tasks| tasks.each_ref());
     let shared = Shared::new(&pairs);
     if shared.groups < MIN_TASKS {
         return None;
@@ -324,7 +318,7 @@ fn compare_scores(runs: &Runs, agents: [&str; 2], harnesses: &[&str]) -> Option<
     let change = Estimate::from_groups(&minus(&gaps[0], &gaps[1]));
     Some(ScoreComparison {
         agents: agents.map(String::from),
-        harnesses: [x, y].map(String::from),
+        harnesses: [x, y].map(|place| place.to_string()),
         tasks: shared.groups,
         means: [0, 1].map(|h| [0, 1].map(|a| Estimate::from_groups(&scores[h][a]))),
         gaps: [0, 1].map(|h| Estimate::from_groups(&gaps[h])),
@@ -339,12 +333,6 @@ fn score_scale(runs: &[Run]) -> f64 {
     let scores = runs.iter().filter_map(|r| r.score);
     let (low, high) = scores.fold((0.0_f64, 1.0_f64), |(l, h), s| (l.min(s), h.max(s)));
     high - low
-}
-
-/// Whether two agents ran in different versions of a harness, as far as that is recorded.
-fn versions_apart(runs: &Runs, agents: [&str; 2], harness: &str) -> bool {
-    let [a, b] = agents.map(|agent| runs.versions(agent, harness));
-    !a.contains(&None) && !b.contains(&None) && a.is_disjoint(&b)
 }
 
 type Versions = BTreeMap<String, BTreeMap<String, Vec<Option<String>>>>;

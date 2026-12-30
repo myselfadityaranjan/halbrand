@@ -226,6 +226,108 @@ fn versions_that_differ_between_agents_are_never_called_fine() {
     assert!(text.join(" ").contains("A 1.0, B not recorded"));
 }
 
+/// Says for a trial in which version it ran: from the agent, the harness and the task.
+fn in_versions(
+    tasks: usize,
+    version: impl Fn(&str, &str, usize) -> Option<&'static str>,
+) -> Report {
+    let mut study = study(tasks, &two_by_two([READS, EDITS], [READS, EDITS]), 1);
+    for run in &mut study.runs {
+        let task = run.task[1..].parse().unwrap();
+        run.harness_version = version(&run.agent, &run.harness, task).map(String::from);
+    }
+    ask(study)
+}
+
+#[test]
+fn a_few_odd_versions_do_not_hide_that_the_others_differ() {
+    let by_agent = |agent: &str| Some(if agent == "A" { "1.0" } else { "2.0" });
+    let verdict = |report: Report| report.comparisons[0].verdict;
+    let stray = in_versions(300, |agent, harness, task| match (harness, task) {
+        ("X", 0) => Some("2.0"),
+        _ => by_agent(agent),
+    });
+    assert_eq!(stray.comparisons[0].versions_apart, [299.0 / 300.0, 1.0]);
+    assert_eq!(verdict(stray), Verdict::VersionsDiffer);
+    let missing = in_versions(300, |agent, harness, task| match (harness, task) {
+        ("X", 0) => None,
+        _ => by_agent(agent),
+    });
+    assert_eq!(missing.comparisons[0].versions_apart, [1.0, 1.0]);
+    assert_eq!(verdict(missing), Verdict::VersionsDiffer);
+    let several = in_versions(300, |agent, _, task| match task < 3 {
+        true => Some("2.0"),
+        false => by_agent(agent),
+    });
+    assert_eq!(verdict(several), Verdict::VersionsDiffer);
+    // Even if only one task says anything about the versions.
+    let one_known = in_versions(300, |agent, _, task| by_agent(agent).filter(|_| task == 7));
+    assert_eq!(verdict(one_known), Verdict::VersionsDiffer);
+}
+
+#[test]
+fn a_new_version_during_a_study_does_not_hide_a_clear_answer() {
+    for upgraded_at in [1, 150] {
+        let report = in_versions(300, |_, _, task| {
+            Some(if task < upgraded_at { "1.0" } else { "1.1" })
+        });
+        assert_eq!(report.comparisons.len(), 1);
+        assert_eq!(report.comparisons[0].harnesses, ["X", "Y"]);
+        assert_eq!(report.comparisons[0].tasks, 300);
+        assert_eq!(report.answer(), Answer::No);
+        let text = report.to_string();
+        assert!(
+            text.contains("\nThe runs in X are not all from one version: 1.0 and 1.1.\n"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn versions_in_one_harness_are_compared_even_without_a_common_task() {
+    let mut apart = with_versions(
+        study(20, &two_by_two([READS, EDITS], [READS, EDITS])[..2], 1),
+        |agent, _, _| Some(if agent == "A" { "1.0" } else { "2.0" }.into()),
+    );
+    for run in apart.runs.iter_mut().filter(|run| run.agent == "B") {
+        run.task.push_str(" of B");
+    }
+    let report = ask(apart);
+    assert_eq!(report.comparisons[0].versions_apart, [1.0]);
+    assert_eq!(report.comparisons[0].verdict, Verdict::ConfoundedByVersion);
+}
+
+/// The first `again` of 40 tasks ran in both versions of one harness, the others only in the first.
+#[test]
+fn versions_are_compared_with_each_other_if_most_tasks_ran_in_both() {
+    let harnesses = |again: usize| {
+        let mut both = study(40, &two_by_two([READS, EDITS], [READS, EDITS]), 1);
+        both.runs
+            .retain(|run| run.harness == "X" || run.task[1..].parse::<usize>().unwrap() < again);
+        for run in &mut both.runs {
+            run.harness_version = Some(if run.harness == "X" { "1.0" } else { "2.0" }.into());
+            run.harness = "H".into();
+        }
+        let report = ask(both);
+        let effects = report
+            .harness_effects
+            .iter()
+            .map(|e| e.harnesses.join(" and "));
+        (
+            report.comparisons[0].harnesses.clone(),
+            effects.collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(
+        harnesses(20),
+        (
+            vec!["H 1.0".to_string(), "H 2.0".into()],
+            vec!["H 1.0 and H 2.0".to_string(); 2],
+        )
+    );
+    assert_eq!(harnesses(19), (vec!["H".to_string()], vec![]));
+}
+
 #[test]
 fn two_versions_that_both_agents_used_are_compared_like_two_harnesses() {
     let cells = two_by_two([READS, EDITS], [EDITS, READS]);

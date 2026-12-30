@@ -1,6 +1,7 @@
 //! The runs of a study, and which of them can be compared.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 use serde::Deserialize;
 use thiserror::Error;
@@ -104,6 +105,10 @@ impl Run {
     pub fn acted(&self) -> bool {
         self.features.iter().any(Option::is_some)
     }
+
+    fn version(&self) -> Option<&str> {
+        self.harness_version.as_deref()
+    }
 }
 
 /// No number of a run may be larger. Up to here, whole numbers and the squares of all numbers are
@@ -166,6 +171,21 @@ impl Shape {
 /// All runs of one agent in one harness, by task.
 pub type Tasks<'a> = BTreeMap<&'a str, Vec<&'a Run>>;
 
+/// Where runs took place: a harness, or one version of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place<'a> {
+    pub harness: &'a str,
+    /// The only version that counts here, if the versions are compared with each other.
+    pub version: Option<&'a str>,
+}
+
+impl fmt::Display for Place<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.harness)?;
+        self.version.map_or(Ok(()), |v| write!(f, " {v}"))
+    }
+}
+
 /// The runs of a study by agent and harness.
 pub struct Runs<'a>(BTreeMap<&'a str, BTreeMap<&'a str, Tasks<'a>>>);
 
@@ -194,8 +214,20 @@ impl<'a> Runs<'a> {
         self.0.is_empty()
     }
 
-    pub fn of(&self, agent: &str, harness: &str) -> &Tasks<'a> {
+    fn in_harness(&self, agent: &str, harness: &str) -> &Tasks<'a> {
         &self.0[agent][harness]
+    }
+
+    /// The runs of an agent in one place, by task.
+    pub fn of(&self, agent: &str, place: Place) -> Tasks<'a> {
+        let tasks = self.in_harness(agent, place.harness).iter();
+        let tasks = tasks.map(|(task, runs)| {
+            let counts = |run: &&&Run| place.version.is_none() || place.version == run.version();
+            (*task, runs.iter().filter(counts).copied().collect())
+        });
+        tasks
+            .filter(|(_, runs): &(_, Vec<_>)| !runs.is_empty())
+            .collect()
     }
 
     pub fn harnesses(&self, agent: &str) -> BTreeSet<&'a str> {
@@ -204,10 +236,52 @@ impl<'a> Runs<'a> {
             .collect()
     }
 
+    /// Every harness that all of these agents used. A harness counts as several places if they ran
+    /// at least half of their common tasks in more than one version of it.
+    pub fn places(&self, agents: &[&str]) -> Vec<Place<'a>> {
+        let used = agents.iter().map(|agent| self.harnesses(agent));
+        let shared = used.reduce(|a, b| &a & &b).unwrap_or_default();
+        let places = shared.into_iter().flat_map(|harness| {
+            let mut versions: Vec<_> = self.versions_to_compare(agents, harness);
+            if versions.is_empty() {
+                versions.push(None);
+            }
+            versions
+                .into_iter()
+                .map(move |version| Place { harness, version })
+        });
+        places.collect()
+    }
+
+    fn versions_to_compare(&self, agents: &[&str], harness: &str) -> Vec<Option<&'a str>> {
+        let common = |version: Option<&'a str>| {
+            let of = |agent: &&str| self.of(agent, Place { harness, version });
+            let tasks = agents.iter().map(of);
+            let tasks = tasks.map(|runs| runs.into_keys().collect::<BTreeSet<&str>>());
+            tasks.reduce(|a, b| &a & &b).unwrap_or_default()
+        };
+        let versions = agents.iter().flat_map(|a| self.versions(a, harness));
+        let versions: BTreeSet<&str> = versions.flatten().collect();
+        let tasks: Vec<_> = versions.iter().map(|v| common(Some(v))).collect();
+        let most = common(None).len();
+        let ran_again = |i: usize| {
+            let mut others = tasks.iter().enumerate().filter(|(j, _)| *j != i);
+            others.any(|(_, other)| {
+                let both = tasks[i].intersection(other).count();
+                both > 0 && 2 * both >= most
+            })
+        };
+        let versions = versions.iter().enumerate();
+        versions
+            .filter(|(i, _)| ran_again(*i))
+            .map(|(_, version)| Some(*version))
+            .collect()
+    }
+
     /// The versions an agent ran in, and whether some runs do not say.
     pub fn versions(&self, agent: &str, harness: &str) -> BTreeSet<Option<&'a str>> {
-        let runs = self.of(agent, harness).values().flatten();
-        runs.map(|r| r.harness_version.as_deref()).collect()
+        let runs = self.in_harness(agent, harness).values().flatten();
+        runs.map(|r| r.version()).collect()
     }
 }
 
@@ -243,6 +317,36 @@ impl<'a> Shared<'a> {
         self.tasks.iter().map(|(task, _)| count(task)).sum()
     }
 
+    /// How much of a comparison is between runs in different versions of the harness, from 0 to 1.
+    /// Runs that do not say their version are taken to be like the others.
+    pub fn versions_apart(&self, pair: Pair<'a, '_>) -> f64 {
+        let tasks_in = self.tasks_in();
+        let (mut apart, mut known) = (0.0, 0.0);
+        for &(task, group) in &self.tasks {
+            let (ours, theirs) = (&pair[0][task], &pair[1][task]);
+            let weight = 1.0 / (ours.len() * theirs.len() * tasks_in[group]) as f64;
+            let versions = |runs: &[&'a Run]| runs.iter().filter_map(|r| r.version()).collect();
+            let [ours, theirs]: [Vec<&str>; 2] = [versions(ours), versions(theirs)];
+            let same = |v: &&str| theirs.iter().filter(|other| *other == v).count();
+            let same: usize = ours.iter().map(same).sum();
+            let pairs = ours.len() * theirs.len();
+            known += weight * pairs as f64;
+            apart += weight * (pairs - same) as f64;
+        }
+        match known > 0.0 {
+            true => apart / known,
+            false => 0.0,
+        }
+    }
+
+    fn tasks_in(&self) -> Vec<usize> {
+        let mut tasks_in = vec![0; self.groups];
+        for (_, group) in &self.tasks {
+            tasks_in[*group] += 1;
+        }
+        tasks_in
+    }
+
     /// Measures that all of these runs have, by number of steps seen.
     pub fn measures(&self, pairs: &[Pair<'a, '_>], measures: &[Measure]) -> Vec<Vec<usize>> {
         let mut by_cutoff: BTreeMap<i64, Vec<usize>> = BTreeMap::new();
@@ -258,10 +362,7 @@ impl<'a> Shared<'a> {
 
     /// Compares every run of the first kind with every run of the second kind of the same task.
     pub fn side(&self, pair: Pair<'a, '_>, measures: &[Vec<usize>]) -> Side {
-        let mut tasks_in = vec![0usize; self.groups];
-        for (_, group) in &self.tasks {
-            tasks_in[*group] += 1;
-        }
+        let tasks_in = self.tasks_in();
         let (mut firsts, mut seconds, mut rows) = (Vec::new(), Vec::new(), Vec::new());
         for &(task, group) in &self.tasks {
             let (ours, theirs) = (&pair[0][task], &pair[1][task]);

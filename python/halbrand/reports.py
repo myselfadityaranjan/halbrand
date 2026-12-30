@@ -277,12 +277,16 @@ class AtCutoff(TypedDict):
 
 
 class HarnessComparison(TypedDict):
-    """Whether the harness could explain the difference between two agents."""
+    """Whether the harness could explain the difference between two agents.
+
+    `versions_apart` says for each harness how much of the comparison is between runs in different
+    versions of it, from 0 to 1.
+    """
 
     agents: list[str]
     harnesses: list[str]
     ran_in: list[list[str]]
-    versions_apart: list[bool]
+    versions_apart: list[float]
     answer: Answer
     verdict: Verdict
     finding: str
