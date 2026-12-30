@@ -25,11 +25,14 @@ fs.mkdirSync(project);
 fs.writeFileSync(path.join(project, "package.json"), '{"private":true,"type":"module"}');
 npm(["install", "--offline", "--no-audit", "--no-fund", path.join(work, packed.filename)], project);
 
-function typeErrors(source) {
+function typeErrors(source, options = {}) {
   const file = path.join(project, "page.ts");
   fs.writeFileSync(file, source);
   const program = ts.createProgram([file], {
     strict: true,
+    exactOptionalPropertyTypes: true,
+    noUncheckedIndexedAccess: true,
+    noPropertyAccessFromIndexSignature: true,
     noEmit: true,
     skipLibCheck: false,
     // Neither browser nor Node.js types: a project may have only one of them.
@@ -38,6 +41,7 @@ function typeErrors(source) {
     target: ts.ScriptTarget.ES2022,
     module: ts.ModuleKind.NodeNext,
     moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    ...options,
   });
   return ts
     .getPreEmitDiagnostics(program)
@@ -54,27 +58,65 @@ test("the package holds the engine once, its licence and no tests", () => {
     "dist/engine.js",
     "dist/index.d.ts",
     "dist/index.js",
+    "dist/load.d.ts",
+    "dist/load.js",
     "dist/numbers.d.ts",
     "dist/numbers.js",
+    "dist/page.d.ts",
+    "dist/page.js",
+    "dist/send.d.ts",
+    "dist/send.js",
     "dist/types.d.ts",
     "dist/types.js",
     "package.json",
+    "pkg/THIRD-PARTY-LICENCES.txt",
     "pkg/halbrand_wasm.d.ts",
     "pkg/halbrand_wasm.js",
     "pkg/halbrand_wasm_bg.wasm",
     "pkg/halbrand_wasm_bg.wasm.d.ts",
+    "pkg/version.d.ts",
+    "pkg/version.js",
     "types/wasm-file.d.ts",
   ]);
   const licence = (folder) => fs.readFileSync(path.join(folder, "LICENSE"), "utf8");
   assert.equal(licence(root), licence(path.join(root, "../..")));
 });
 
-test("the installed package runs in Node.js as the README shows", () => {
+test("no file says on whose computer it was built", () => {
+  const repository = fs.realpathSync(path.join(root, "../.."));
+  const installed = path.join(project, "node_modules/@halbrand/browser");
+  for (const { path: name } of packed.files) {
+    const content = fs.readFileSync(path.join(installed, name), "latin1");
+    for (const folder of [os.homedir(), repository]) {
+      assert.ok(!content.includes(folder), `${name} contains ${folder}`);
+    }
+    assert.doesNotMatch(content, /\.cargo\/registry|\.rustup\/toolchains/, name);
+  }
+});
+
+test("the licences name every Rust package whose code is in the WebAssembly file", () => {
+  const read = (name) => fs.readFileSync(path.join(root, "pkg", name), "latin1");
+  // Rust writes the paths of its source files into error messages.
+  const used = [...read("halbrand_wasm_bg.wasm").matchAll(/\/registry\/src\/[^/]+\/([\w-]+)-(\d+\.\d+\.\d+)/g)];
+  const found = [...new Set(used.map(([, name, version]) => `${name} ${version}`))];
+  assert.ok(found.some((name) => name.startsWith("serde_json ")), String(found));
+  const licences = read("THIRD-PARTY-LICENCES.txt");
+  const listed = [...licences.matchAll(/^([\w-]+ \d+\.\d+\.\d+) \((.+)\)$/gm)];
+  assert.deepEqual(found.filter((name) => !listed.some(([, other]) => other === name)), []);
+  // A licence that is not Apache-2.0 must be there word for word.
+  const other = listed.filter(([, , licence]) => !licence.split(/ OR |\//).includes("Apache-2.0"));
+  assert.ok(other.length > 0);
+  for (const [heading] of other) {
+    const [section] = licences.slice(licences.indexOf(heading)).split("-".repeat(80));
+    assert.match(section, /Permission is hereby granted, free of charge/, heading);
+    assert.match(section, /THE SOFTWARE IS PROVIDED "AS IS"/, heading);
+  }
+});
+
+test("the installed package runs in Node.js", () => {
   const script = `
-    import { readFile } from "node:fs/promises";
     import { BrowserSessionCollector, HalbrandBrowserEngine } from "@halbrand/browser";
-    const wasm = new URL(import.meta.resolve("@halbrand/browser/halbrand_wasm_bg.wasm"));
-    const engine = await HalbrandBrowserEngine.load(await readFile(wasm));
+    const engine = await HalbrandBrowserEngine.load();
     const collector = new BrowserSessionCollector("t1");
     collector.recordAction("read", 5);
     const { view } = engine.replayAndExtract("t1", collector.snapshot(), 10, "counts_v1");
@@ -108,6 +150,51 @@ test("the types need neither browser nor Node.js types, and catch misspelled nam
     export { address, values };
   `;
   assert.deepEqual(typeErrors(source), []);
+});
+
+test("the types fit what browsers have, with the strictest settings", () => {
+  const source = `
+    import {
+      BrowserSessionCollector, HalbrandBrowserEngine, PAGE_EVENTS, recordPage, sendBatches,
+      type EventBatch, type WasmSource,
+    } from "@halbrand/browser";
+    import wasm from "@halbrand/browser/halbrand_wasm_bg.wasm";
+    const response = fetch(wasm);
+    const sources: WasmSource[] = [
+      wasm, new URL(wasm, import.meta.url), location, await response, new ArrayBuffer(8),
+      new DataView(new ArrayBuffer(8)), await WebAssembly.compileStreaming(response),
+    ];
+    for (const source of sources) await HalbrandBrowserEngine.load(source);
+    await HalbrandBrowserEngine.load(response);
+    // @ts-expect-error: not a source
+    await HalbrandBrowserEngine.load(5);
+    // @ts-expect-error: a class of WebAssembly, but not a compiled file
+    await HalbrandBrowserEngine.load(new WebAssembly.Table({ element: "anyfunc", initial: 1 }));
+
+    const collector = new BrowserSessionCollector("t1");
+    const stop: () => void = recordPage(collector, { events: ["click", ...PAGE_EVENTS] });
+    const body = (batch: EventBatch) => JSON.stringify(batch);
+    const stopSending = sendBatches(collector, {
+      send: (batch) => fetch("/events", { method: "POST", body: body(batch), keepalive: true }),
+      everyMs: 500,
+    });
+    sendBatches(collector, { send: async () => true });
+    sendBatches(collector, { send: () => false });
+    // @ts-expect-error: this does not say whether the events arrived
+    sendBatches(collector, { send: async (batch) => { await fetch("/events", { body: body(batch) }); } });
+    // @ts-expect-error: no such event
+    recordPage(collector, { events: ["keydown"] });
+    const left: number = (await stopSending()).length;
+    export { left, stop };
+  `;
+  const dom = ["lib.es2022.d.ts", "lib.dom.d.ts"];
+  assert.deepEqual(typeErrors(source, { lib: dom }), []);
+  const bundler = {
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    verbatimModuleSyntax: true,
+  };
+  assert.deepEqual(typeErrors(source, { lib: dom, ...bundler }), []);
 });
 
 test("the types describe what the engine returns, field by field", async () => {

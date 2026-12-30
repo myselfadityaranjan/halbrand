@@ -1,68 +1,120 @@
 # @halbrand/browser
 
-Records what happens in a browser without its content, and extracts the same features as the Python package from it. **Experimental, and not on npm.** Build it from the [Halbrand repository](https://github.com/myselfadityaranjan/halbrand):
+Records what happens on a web page without its content, and extracts the same features from it as the Python package. **Experimental, and not on npm.**
+
+It records clicks, key presses, pointer movement, scrolling, and actions that you name. For each it keeps the time, how far it moved, and whether it came from a mouse or keyboard, a touch, a pen or a script. It never records which key was pressed, text, form contents, clipboard data, screenshots, positions or addresses.
+
+Tell people that you record them, and ask first.
+
+## Install
+
+You need Node.js (20.16, or 22.3 and newer), Rust with the `wasm32-unknown-unknown` target, and `wasm-bindgen-cli` 0.2.131. Build the package in the folder `packages/halbrand-browser` of the [Halbrand repository](https://github.com/myselfadityaranjan/halbrand):
 
 ```sh
 npm ci
-npm run build   # needs Rust with the wasm32-unknown-unknown target, and wasm-bindgen-cli 0.2.131
-npm test
+npm pack   # builds everything and writes halbrand-browser-0.3.0.tgz
 ```
 
-## In the browser
+Then run `npm install` with the path of that file in your own project.
+
+## 1. Record a page and send it
 
 ```js
-import { BrowserSessionCollector, HalbrandBrowserEngine } from "@halbrand/browser";
+import { BrowserSessionCollector, recordPage, sendBatches } from "@halbrand/browser";
 
-const collector = new BrowserSessionCollector("trial-01", { actions: ["click", "type", "navigate"] });
-addEventListener("click", (e) => collector.recordAction("click", e.timeStamp));
-addEventListener("wheel", (e) => collector.recordScroll(e.deltaY, e.timeStamp), { passive: true });
-
-const engine = await HalbrandBrowserEngine.load();
-const { view } = engine.replayAndExtract("trial-01", collector.snapshot(), 5000, "scroll_v1");
+const collector = new BrowserSessionCollector("trial-01");
+const stopRecording = recordPage(collector);
+const stopSending = sendBatches(collector, {
+  send: (batch) =>
+    fetch("/events", { method: "POST", body: JSON.stringify(batch), keepalive: true }),
+});
 ```
 
-Times here count from when the page was opened, so the cutoff of 5000 is five seconds after that.
+This sends every second, and when the user hides or leaves the page. Events stay in memory until your server answers with a status such as 204. Otherwise they are sent again. Keep `keepalive: true`: without it, the browser cancels the last request when the page closes.
 
-It records only action names you listed, relative pointer and scroll movement, and times. It never records typed text, keys, form contents, clipboard data, screenshots or URLs. Tell people that you record them, and ask first.
-
-- `engine.extractFeatures(trials, viewNames, cutoffsMs)` extracts many views, cutoffs and trials in one call.
-- [What each view measures](https://myselfadityaranjan.github.io/halbrand/features/) explains every number.
-- `NaN` and infinite numbers are errors, both when you record and when you pass events to the engine, because JSON would quietly turn them into `null`.
-
-## Sending events to a server
+If the trial ends while the page is still open, stop both. You get back the events that the server did not confirm:
 
 ```js
-const batch = collector.takeBatch();
+stopRecording();
+const unconfirmed = await stopSending();
 ```
 
-`takeBatch()` hands over the events in memory and forgets them, so each event is in one batch. Keep a batch until your server has confirmed it, and send it again if it did not.
-
-- Every page load gets a random stream name, so several pages can belong to one trial.
-- The collector keeps at most `maxEvents` events, 100,000 by default. Later ones are lost and counted in `collector.droppedEvents`. Send that number too, and store it as the trial's `dropped_events`: the features alone do not show that the end of a recording is missing.
-
-## On the server
-
-A device cannot know when its events reach your server, so recorded times are marked `device_monotonic`. A Halbrand study refuses them until the server converts them:
+To record actions of your own, name them first. Use no names that contain something private:
 
 ```js
-import { readFile } from "node:fs/promises";
+const collector = new BrowserSessionCollector("trial-01", { actions: ["add_to_cart"] });
+collector.recordAction("add_to_cart", performance.now());
+```
+
+## 2. Receive it on the server
+
+The times in a batch are those of the page's clock. Convert them once, when the batch arrives. A Halbrand study refuses events that were not converted.
+
+```js
 import { HalbrandBrowserEngine } from "@halbrand/browser";
 
-const wasm = new URL(import.meta.resolve("@halbrand/browser/halbrand_wasm_bg.wasm"));
-const engine = await HalbrandBrowserEngine.load(await readFile(wasm));
+const engine = await HalbrandBrowserEngine.load();
+const trialStart = Date.now(); // before the page is opened
+const stored = new Map(); // in your project, a database
+const recorded = new Map();
 
-// Both numbers count from the start of the trial.
-const events = engine.toServerClock(batch, { deviceOffsetMs, receivedMs });
+/** Call this with each batch, and answer with status 204 when it returns. */
+export function store(batch) {
+  const receivedMs = Date.now() - trialStart;
+  const deviceOffsetMs = receivedMs - batch.sent_ms;
+  for (const event of engine.toServerClock(batch.events, { deviceOffsetMs, receivedMs })) {
+    const name = `${event.stream_id} ${event.seq}`;
+    if (!stored.has(name)) stored.set(name, event);
+  }
+  const before = recorded.get(batch.stream_id) ?? 0;
+  recorded.set(batch.stream_id, Math.max(before, batch.recorded_events));
+}
 ```
 
-In Python, `halbrand.to_server_clock` does the same. Convert each batch once, as it arrives. A batch that arrives twice is recognised, even if you estimated the offset anew.
+An event can arrive twice, so keep only the first copy. Anyone can send something to this address: `toServerClock()` refuses what is not an event, but only you can check who sent it.
 
-## Bundlers
+[The same in Python](https://myselfadityaranjan.github.io/halbrand/data-contract/#from-device-time-to-server-time) works too.
 
-`load()` looks for `halbrand_wasm_bg.wasm` next to the package's JavaScript. Browsers without a bundler and Vite find it there. esbuild does not copy the file by itself, so pass its address and add `--loader:.wasm=file`:
+## 3. Extract features
 
 ```js
-import wasm from "@halbrand/browser/halbrand_wasm_bg.wasm";
+const observations = [...stored.values()];
+const lost = [...recorded.values()].reduce((sum, count) => sum + count, 0) - observations.length;
 
-const engine = await HalbrandBrowserEngine.load(new URL(wasm, import.meta.url));
+const trials = [{ trial_id: "trial-01", observations }];
+const [table] = engine.extractFeatures(trials, ["counts_v1"], [60_000], {
+  extractOptions: { vocabulary: ["click", "key_press"] },
+});
+console.log(lost, table.feature_names, table.rows[0].values);
 ```
+
+- `lost` says how many events never arrived. Store it as `dropped_events` of the trial, because the features alone do not show that the end of a recording is missing.
+- `60_000` means that only events count that arrived in the first minute of the trial.
+- `vocabulary` lists the actions to count: `click`, `key_press`, `pointer_move`, `scroll`, and your own. [What each view measures](https://myselfadityaranjan.github.io/halbrand/features/) explains every number and setting.
+
+You can also do this on the page, without a server. Then use `collector.snapshot()` instead of `sendBatches()`, and count times from when the page was opened. Use a worker for long recordings: 100,000 events take about a second, in which the page stands still, and 100 MB of memory.
+
+## If load() fails
+
+`load()` gets the file `halbrand_wasm_bg.wasm` from the place where the package is installed. That works in Node.js, in browsers without a bundler, and with webpack 5 and Vite. These need help:
+
+- **Vite 5, 6 and 7, development server.** Add `optimizeDeps: { exclude: ["@halbrand/browser"] }` to `vite.config.js`.
+- **esbuild.** Build with `--format=esm --loader:.wasm=file`, and pass the address of the file:
+
+  ```js
+  import wasm from "@halbrand/browser/halbrand_wasm_bg.wasm";
+
+  const engine = await HalbrandBrowserEngine.load(new URL(wasm, import.meta.url));
+  ```
+
+- **A Content Security Policy.** Add `'wasm-unsafe-eval'` to `script-src`.
+- **Anything else.** Pass `load()` the address or the bytes of the file, the answer of `fetch()`, or a `WebAssembly.Module`. The file must come from the same version of this package.
+
+## Limits
+
+- Browsers let a closing page send 64 KiB. That is about 200 events, so if more are waiting, for example after a time without a connection, the rest is lost. `lost` counts them. If nothing arrives after that moment, because the browser crashed or the connection was gone, `lost` cannot include the last events.
+- The collector keeps up to 100,000 events that were not sent. Later ones are lost, and `lost` counts them too. `maxEvents` changes the number.
+- Every page, frame and worker has a clock of its own. Give each its own collector, with the same trial name.
+- Scrolling sideways is not recorded, only up and down.
+- A program that controls the real mouse or keyboard looks like a person. Only events that a script on the page made are marked `programmatic`.
+- It was tried in Chrome only, with touch and pen simulated.

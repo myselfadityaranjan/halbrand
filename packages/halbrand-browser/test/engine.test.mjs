@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-import { BrowserSessionCollector, HalbrandBrowserEngine } from "../dist/index.js";
+import { BrowserSessionCollector, DEFAULT_ACTIONS, HalbrandBrowserEngine } from "../dist/index.js";
 
 const read = (path) => fs.readFileSync(new URL(path, import.meta.url));
 const engine = await HalbrandBrowserEngine.load(read("../pkg/halbrand_wasm_bg.wasm"));
@@ -24,15 +24,15 @@ const PATH = { extractOptions: { vocabulary: ["read", "open"] } };
 function busyPage() {
   const collector = new BrowserSessionCollector("t1", {
     streamId: "page-1",
-    actions: ["read", "open", "key_press"],
+    actions: ["read", "open"],
   });
   collector.recordAction("read", 100);
   collector.recordAction("open", 220);
   collector.recordAction("read", 290);
-  for (const [i, delta] of [120, 120.5, -60].entries()) collector.recordScroll(delta, 400 + 90 * i);
-  for (const at of [700, 780, 900]) collector.recordAction("key_press", at);
-  collector.recordPointerDelta(3, 0, 1000);
-  collector.recordPointerDelta(0, 4, 1040);
+  for (const [i, delta] of [120, 120.5, -60].entries()) collector.recordScroll(delta, 400 + 90 * i, "touch");
+  for (const at of [700, 780, 900]) collector.recordKeyPress(at, "mouse_keyboard");
+  collector.recordPointerDelta(3, 0, 1000, "mouse_keyboard");
+  collector.recordPointerDelta(0, 4, 1040, "mouse_keyboard");
   return collector;
 }
 
@@ -94,11 +94,11 @@ test("a number that JSON cannot hold is refused wherever events are passed in", 
 
 test("the collector takes every input mode that the engine knows", () => {
   const modes = engine.descriptorForView("counts_v1").supported_input_modes;
-  assert.equal(modes.length, 5);
+  assert.equal(modes.length, 6);
   const collector = new BrowserSessionCollector("t1");
   for (const mode of modes) collector.recordAction("read", 1, mode);
   const { view } = engine.replayAndExtract("t1", collector.snapshot(), 9, "counts_v1");
-  assert.equal(view.values.at(-1), 5);
+  assert.equal(view.values.at(-1), 6);
 });
 
 test("the server converts device time and keeps the original", () => {
@@ -120,11 +120,16 @@ test("the server converts device time and keeps the original", () => {
   assert.throws(convert(onDevice, -1101, 2000), /before the start of the trial.*check the offset/);
   assert.throws(convert(onDevice, NaN, 2000), /deviceOffsetMs must be a finite number/);
   assert.throws(convert(onDevice, 0, undefined), /receivedMs must be a finite number/);
-  assert.throws(convert(onDevice, 0, -1), /receivedMs must be from 0/);
+  assert.throws(convert(onDevice, 0, -1), /received_ms \(-1\) must count milliseconds from the start/);
+  assert.throws(
+    () => engine.toServerClock(onDevice, { deviceOffsetMs: 0, receivedMs: 5, offset: 1 }),
+    { message: "toServerClock was given an unknown setting; it knows only: deviceOffsetMs, receivedMs" }
+  );
 
   // Fractions are rounded to the nearest millisecond.
   const arrivals = [1140.4, 1140.6].map((at) => convert(onDevice, 0, at)()[0].available_ms);
   assert.deepEqual(arrivals, [1140, 1141]);
+  assert.equal(convert(onDevice, 0, -0.4)()[0].available_ms, 0);
   const shifted = [999.4, 999.6].map((by) => convert(onDevice, by, 2000)()[0].occurred_ms);
   assert.deepEqual(shifted, [1099, 1100]);
 });
@@ -216,6 +221,9 @@ test("mistakes in the request are errors that say what is wrong", () => {
     expected(/min_timing_pairs must be at least 1/)
   );
   assert.throws(extract("order_v1", { sourceGranularity: "summary_only" }), expected(/summary_only/));
+  const misplaced = expected(/unknown setting; it knows only: extractOptions, sourceGranularity$/);
+  assert.throws(extract("counts_v1", { vocabulary: ["read"] }), misplaced);
+  assert.throws(() => engine.extractFeatures([], ["counts_v1"], [9], { options: {} }), misplaced);
   assert.throws(() => engine.descriptorForView("count_v9"), expected(/count_v9/));
 });
 
@@ -248,4 +256,48 @@ test("a model's columns must be in the order it was trained on", () => {
     () => engine.verifyBundleCompatibility(expected, swapped_columns_actual),
     /column order mismatch/
   );
+});
+
+test("a vocabulary that matches nothing is an error, not a row of zeros", () => {
+  const collector = new BrowserSessionCollector("t1");
+  collector.recordClick(1);
+  const events = collector.snapshot();
+  const extract = (vocabulary) =>
+    engine.replayAndExtract("t1", events, 9, "counts_v1", { extractOptions: { vocabulary } }).view;
+  const expected = /vocabulary \(scroll\) matches none of the recorded events \(click\)/;
+  assert.throws(() => extract(["scroll"]), expected);
+  assert.throws(() => engine.extractFeatures([{ trial_id: "t1", observations: events }], ["counts_v1"], [9]), /matches none/);
+  assert.deepEqual(extract(["scroll", "click"]).values, [0, 1, 1]);
+});
+
+test("the collector's default actions are the engine's default vocabulary", () => {
+  const names = engine.descriptorForView("counts_v1").feature_names;
+  assert.deepEqual(names.slice(0, -1), DEFAULT_ACTIONS.map((name) => `count_${name}`));
+});
+
+test("no error of the engine repeats text from an event", () => {
+  const secret = "my password is hunter2";
+  const recorded = busyPage().snapshot();
+  const clock = { deviceOffsetMs: 0, receivedMs: 2000 };
+  const refused = new Set();
+  const fields = [...Object.keys(recorded[0]), "value", secret];
+  for (const field of fields) {
+    const events = [{ ...recorded[0], [field]: secret }];
+    for (const call of [
+      () => engine.toServerClock(events, clock),
+      () => engine.replayAndExtract("t1", events, 9, "timing_v1"),
+      () => engine.replayAndExtract("t1", events, 9, "counts_v1"),
+    ]) {
+      try {
+        call();
+      } catch (error) {
+        assert.ok(error instanceof Error && !error.message.includes("hunter2"), error.message);
+        refused.add(field);
+      }
+    }
+  }
+  assert.deepEqual([...refused], fields);
+  assert.throws(() => engine.toServerClock([{ ...recorded[0], [secret]: NaN }], clock), {
+    message: "every number must be a finite number (got NaN)",
+  });
 });

@@ -121,6 +121,7 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
           npm test
+          npm run test:browser
       - name: Build Python extension & run test suite
         run: |
           python -m venv .venv

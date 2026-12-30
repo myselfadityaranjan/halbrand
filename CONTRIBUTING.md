@@ -19,7 +19,7 @@ Thank you for your interest in contributing to Halbrand.
    cargo test --workspace --exclude halbrand-py --locked
    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
    cargo check -p halbrand-anor -p halbrand-ithil -p halbrand-gil -p halbrand-traces -p halbrand-wasm --target wasm32-unknown-unknown
-   (cd packages/halbrand-browser && npm ci && npm run build && npm test)
+   (cd packages/halbrand-browser && npm ci && npm run build && npm test && npm run test:browser)
    ruff format --check python tests examples studies fuzz
    ruff check python tests examples studies fuzz
    mypy
