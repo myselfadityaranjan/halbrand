@@ -164,8 +164,10 @@ fn best_by_hand(
     known: &[(Scored, Option<usize>)],
     outsiders: &[Scored],
     distances: &[f64],
-) -> Option<(f64, f64, i64)> {
-    let mut best: Option<(i64, i64, i64, f64, f64)> = None;
+    limit: f64,
+) -> Option<(f64, f64, Named)> {
+    type Value = (i64, i64, i64, f64, f64);
+    let mut best: Option<(Value, Named)> = None;
     for top in [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9] {
         for &far in distances {
             let named = |t: &Scored| {
@@ -174,7 +176,7 @@ fn best_by_hand(
                 t.distance <= far && high >= top && high - low >= 0.10
             };
             let outside = outsiders.iter().filter(|t| named(t)).count() as i64;
-            if outside as f64 > 0.10 * outsiders.len() as f64 {
+            if outside as f64 > limit * outsiders.len() as f64 {
                 continue;
             }
             let (mut right, mut wrong) = (0, 0);
@@ -187,12 +189,18 @@ fn best_by_hand(
                 }
             }
             let value = (right - 2 * wrong, -outside, right, top, -far);
-            if best.is_none_or(|old| value > old) {
-                best = Some(value);
+            if best.is_none_or(|(old, _)| value > old) {
+                let [correct, wrong, outsiders_named] = [right, wrong, outside].map(|n| n as usize);
+                let found = Named {
+                    correct,
+                    wrong,
+                    outsiders_named,
+                };
+                best = Some((value, found));
             }
         }
     }
-    best.map(|(worth, _, _, top, far)| (top, -far, worth))
+    best.map(|((.., top, far), found)| (top, -far, found))
 }
 
 proptest! {
@@ -200,6 +208,7 @@ proptest! {
     fn calibration_finds_the_best_limits(
         known in prop::collection::vec((0.0..1.0_f64, 0.0..6.0_f64, prop::option::of(0..2_usize)), 1..12),
         outsiders in prop::collection::vec((0.0..1.0_f64, 0.0..6.0_f64), 0..12),
+        limit in 0.1..0.6_f64,
     ) {
         let known: Vec<_> = known.into_iter().map(|(p, d, truth)| (scored(p, d), truth)).collect();
         let outsiders: Vec<_> = outsiders.into_iter().map(|(p, d)| scored(p, d)).collect();
@@ -212,17 +221,16 @@ proptest! {
         };
         let distances = [at(0.90), at(0.95), at(0.99), at(1.0), 4.5];
 
-        let (limits, (status, found)) = ScoreLimits::calibrate(&known, &outsiders, RULES);
-        match best_by_hand(&known, &outsiders, &distances) {
+        let rules = GateRules { max_outsider_naming_rate: limit, ..RULES };
+        let (limits, (status, found)) = ScoreLimits::calibrate(&known, &outsiders, rules);
+        match best_by_hand(&known, &outsiders, &distances, limit) {
             None => prop_assert_eq!(status, GateStatus::NoThresholdMetOutsiderLimit),
-            Some((top, far, worth)) => {
+            Some((top, far, best)) => {
                 prop_assert_eq!(limits.min_top_score, top);
                 prop_assert!((limits.max_ood_z_distance - far).abs() < 1e-9);
-                let found = found.expect("limits were chosen");
-                prop_assert_eq!(found.correct as i64 - 2 * found.wrong as i64, worth);
-                let opens = if worth > 0 { GateStatus::Open } else { GateStatus::NoThresholdBeatsSilence };
+                prop_assert_eq!(found, Some(best));
+                let opens = if best.correct > 2 * best.wrong { GateStatus::Open } else { GateStatus::NoThresholdBeatsSilence };
                 prop_assert_eq!(status, opens);
-                prop_assert!(found.outsiders_named as f64 <= 0.10 * outsiders.len() as f64);
             }
         }
     }

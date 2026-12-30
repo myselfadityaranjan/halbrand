@@ -9,8 +9,8 @@ use common::{add, add_task, crossed, parts, plan_and_store, record, study};
 use halbrand_anor::{LabelSource, TerminalStatus};
 use halbrand_westfold::{
     check_factor, check_splits, check_tables, plan, setup_shortcut, CoverageStatus, FactorStatus,
-    LeftOut, MissingSlot, PlanReport, SplitRole, Step, StudyTables, TrialSplitRow, WarningCode,
-    WestfoldError,
+    LeftOut, MissingSlot, PlanReport, SetupShortcut, SplitRole, Step, StudyTables, TrialSplitRow,
+    WarningCode, WestfoldError,
 };
 use proptest::prelude::*;
 
@@ -736,10 +736,14 @@ fn mark(tables: &mut StudyTables, marked: impl Fn(usize) -> bool) {
     });
 }
 
-fn shortcut_fields(tables: &StudyTables) -> Vec<String> {
+fn shortcut(tables: &StudyTables) -> SetupShortcut {
     let trials = tables.join().unwrap();
-    let shortcut = setup_shortcut(&trials.iter().collect::<Vec<_>>());
-    shortcut.fields.into_iter().map(|f| f.field).collect()
+    setup_shortcut(&trials.iter().collect::<Vec<_>>())
+}
+
+fn shortcut_fields(tables: &StudyTables) -> Vec<String> {
+    let fields = shortcut(tables).fields.into_iter();
+    fields.map(|f| f.field).collect()
 }
 
 #[test]
@@ -779,6 +783,8 @@ fn luck_is_counted_for_every_field_that_varies() {
         }
         mark(&mut tables, |task| task < tasks);
         assert_eq!(shortcut_fields(&tables), fields, "{tasks} tasks");
+        // The runner adds nothing to it, so it is not a pair either.
+        assert_eq!(shortcut(&tables).pairs, []);
     }
 }
 
@@ -810,8 +816,7 @@ fn the_warning_quotes_what_works_best() {
             Some(format!("{}", i * i * noise % 23))
         });
     }
-    let trials = tables.join().unwrap();
-    let together = setup_shortcut(&trials.iter().collect::<Vec<_>>()).accuracy;
+    let together = shortcut(&tables).accuracy;
     assert!(together.unwrap() < 0.70, "{together:?}");
     assert_eq!(quoted(&tables), (0.75, "75%".to_owned()));
 }
@@ -921,10 +926,37 @@ fn luck_is_counted_for_every_pair() {
                 Some((i * i % 7 % 2).to_string())
             });
         }
-        let trials = tables.join().unwrap();
-        let shortcut = setup_shortcut(&trials.iter().collect::<Vec<_>>());
-        assert_eq!(!shortcut.pairs.is_empty(), clear, "{noise} {tasks}");
+        assert_eq!(
+            !shortcut(&tables).pairs.is_empty(),
+            clear,
+            "{noise} {tasks}"
+        );
     }
+}
+
+/// In 10 of 100 tasks, the pair names every agent. That is no luck, but it matters little.
+#[test]
+fn a_pair_has_to_be_ten_points_above_chance_too() {
+    let sides = |tasks: usize| {
+        let mut tables = crossed(100);
+        record(&mut tables, "platform", |agent, runner, i| {
+            let mac = (agent == "A") == (runner == "X");
+            let known = i / 4 % 10 < tasks;
+            Some(
+                if !known {
+                    "other"
+                } else if mac {
+                    "mac"
+                } else {
+                    "linux"
+                }
+                .into(),
+            )
+        });
+        shortcut(&tables).pairs
+    };
+    assert_eq!(sides(1), []);
+    assert_eq!(sides(2).len(), 1);
 }
 
 /// Six fields that have nothing to do with the agent make 21 pairs with the runner.
@@ -940,10 +972,9 @@ fn noise_is_rarely_taken_for_a_shortcut() {
                 Some(values[i].to_string())
             });
         }
-        let trials = tables.join().unwrap();
-        let shortcut = setup_shortcut(&trials.iter().collect::<Vec<_>>());
-        fields += usize::from(!shortcut.fields.is_empty());
-        pairs += usize::from(!shortcut.pairs.is_empty());
+        let found = shortcut(&tables);
+        fields += usize::from(!found.fields.is_empty());
+        pairs += usize::from(!found.pairs.is_empty());
     }
     // Luck may do either in 1 of 20 studies, so in 10 of these.
     assert!(fields <= 10 && pairs <= 10, "{fields} {pairs}");
@@ -954,6 +985,30 @@ fn a_setup_that_is_always_right_needs_no_statistics() {
     let mut tables = crossed(3);
     record(&mut tables, "platform", |agent, _, _| Some(agent.into()));
     assert_eq!(shortcut_fields(&tables), ["platform"]);
+    assert!(shortcut(&tables).clear);
+}
+
+/// Almost always right in 4 tasks could be luck, and in 8 tasks it could not.
+#[test]
+fn a_setup_that_is_wrong_once_needs_enough_tasks() {
+    for (tasks, clear) in [(4, false), (8, true)] {
+        let mut tables = crossed(tasks);
+        record(&mut tables, "platform", |agent, _, i| {
+            Some(if i == 0 { "B" } else { agent }.into())
+        });
+        let found = shortcut(&tables);
+        assert!(found.accuracy.unwrap() > 0.9, "{found:?}");
+        assert_eq!(found.clear, clear, "{tasks} tasks");
+    }
+}
+
+#[test]
+fn a_single_agent_cannot_be_given_away() {
+    let mut tables = crossed(8);
+    tables.labels.retain(|label| label.target == "A");
+    let found = shortcut(&tables);
+    assert_eq!((found.accuracy, found.chance), (None, Some(1.0)));
+    assert!(!found.clear);
 }
 
 #[test]
@@ -1006,10 +1061,8 @@ fn the_shortcut_is_what_scikit_learn_measures() {
         record(&mut tables, "task_lineage", |_, _, i| {
             Some(format!("t{:02}", i / runs % 9))
         });
-        let trials = tables.join().unwrap();
-        let shortcut = setup_shortcut(&trials.iter().collect::<Vec<_>>());
-        assert_eq!(shortcut.accuracy, Some(hits));
-        assert_eq!(shortcut.chance, Some(chance));
+        let found = shortcut(&tables);
+        assert_eq!((found.accuracy, found.chance), (Some(hits), Some(chance)));
     }
 }
 
