@@ -28,10 +28,11 @@ pub(super) fn read(entries: &[Value], context: Context) -> Trace {
     }
 }
 
-/// Whether this is one line of the `output.jsonl` that a benchmark of `OpenHands` writes.
+/// Whether this is one line of the `output.jsonl` that a benchmark of `OpenHands` writes, even if
+/// its history is damaged.
 pub(super) fn is_row(data: &Value) -> bool {
-    let history = data.get("history");
-    history.is_some_and(|h| h.is_array() || h.is_null()) && data.get("instance_id").is_some()
+    let is_history = |h: &Value| h.is_array() || h.is_null() || data.get("metadata").is_some();
+    data.get("history").is_some_and(is_history) && data.get("instance_id").is_some()
 }
 
 pub(super) fn read_row(row: &Value, context: Context) -> Trace {

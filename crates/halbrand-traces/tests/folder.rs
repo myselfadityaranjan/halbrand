@@ -1119,6 +1119,95 @@ fn a_mistake_in_the_first_line_does_not_hide_a_file() {
         nameless.contains("line 1: 'harness' is missing"),
         "{nameless}"
     );
+    // Neither is another object, wherever the first good line is.
+    let comment = refused(&format!("{{\"comment\": \"mine\"}}\n{}", own()));
+    assert!(
+        comment.contains("line 1: there is no field 'comment'"),
+        "{comment}"
+    );
+    let tenth = refused(&format!("{}{}", "{}\n".repeat(9), own()));
+    assert!(tenth.contains("line 1: 'harness' is missing"), "{tenth}");
+    // Lines can be longer than what is read of a file at first.
+    let step = json!({"comment": "x".repeat(300_000), "agent": "a", "task": "t", "tool": "edit"});
+    let long = refused(&format!("{step}\n{}", own()));
+    assert!(
+        long.contains("line 1: there is no field 'comment'"),
+        "{long}"
+    );
+}
+
+/// `>` in Windows PowerShell 5 writes UTF-16.
+#[test]
+fn files_in_the_format_of_halbrand_can_be_utf_16() {
+    let root = folder();
+    let units = |text: String| {
+        format!("\u{FEFF}{text}")
+            .encode_utf16()
+            .collect::<Vec<u16>>()
+    };
+    let text = own().replace("\"o\"", "\"ö\"");
+    let little = units(text.replace("ö", "ö1"))
+        .into_iter()
+        .flat_map(u16::to_le_bytes);
+    let big = units(text.replace("ö", "ö2"))
+        .into_iter()
+        .flat_map(u16::to_be_bytes);
+    write(root.path(), "little.jsonl", little.collect::<Vec<u8>>());
+    write(root.path(), "big.jsonl", big.collect::<Vec<u8>>());
+    write(
+        root.path(),
+        "marked.jsonl",
+        format!("\u{FEFF}{}", text.replace("ö", "ö3")),
+    );
+    let found = read(&root).unwrap();
+    assert!(found.ignored.is_empty(), "{:?}", found.ignored);
+    let own = found.runs.iter().filter(|run| run.harness.starts_with('ö'));
+    let own: BTreeSet<&str> = own.map(|run| &*run.harness).collect();
+    assert_eq!(own, BTreeSet::from(["ö1", "ö2", "ö3"]));
+}
+
+/// A damaged history is one failed run, and not a file of another kind.
+#[test]
+fn a_wrong_first_row_does_not_hide_an_openhands_file() {
+    let root = TempDir::new().unwrap();
+    let call = json!({"function": {"name": "execute_bash", "arguments": {"command": "ls"}}});
+    let row = |task: &str, model: &str, history: serde_json::Value| {
+        json!({
+            "instance_id": task,
+            "metadata": {"llm": {"model": model}},
+            "history": history,
+        })
+        .to_string()
+    };
+    let good = json!([{"role": "assistant", "tool_calls": [call]}]);
+    let rows = [
+        row("t1", "a", json!(7)),
+        row("t2", "a", good.clone()),
+        row("t1", "b", good.clone()),
+        row("t2", "b", good),
+    ];
+    write(root.path(), "output.jsonl", rows.join("\n"));
+    let report = plan(&root, "*.jsonl").unwrap().report;
+    let cells: Vec<_> = report
+        .runs
+        .iter()
+        .map(|c| (&*c.agent, c.traces, c.unreadable))
+        .collect();
+    assert_eq!(cells, [("a", 1, 1), ("b", 2, 0)]);
+    let reason = &report.unreadable[0].reason;
+    assert_eq!(
+        reason,
+        "it has an unexpected structure: 'history' is not a list"
+    );
+
+    // A line that is no row at all stops the import.
+    write(
+        root.path(),
+        "output.jsonl",
+        format!("{{}}\n{}", rows.join("\n")),
+    );
+    let refused = problem(plan(&root, "*.jsonl"));
+    assert!(refused.contains("{agent} and {task}"), "{refused}");
 }
 
 #[test]

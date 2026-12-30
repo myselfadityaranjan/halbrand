@@ -1,26 +1,29 @@
 //! Finds the runs in a folder of traces.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::{self, BufRead as _};
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use halbrand_anor::sha256_hex;
 use rayon::prelude::*;
+use serde_json::Value;
 use thiserror::Error;
 use unicode_normalization::UnicodeNormalization;
 use walkdir::WalkDir;
 
 use crate::action::Actions;
-use crate::formats::is_own_line;
+use crate::formats::is_own;
 use crate::jobs;
-use crate::json::{decode, parse_json};
+use crate::json::{decode, decode_start, parse_json};
 use crate::layout::{Layout, Name, Names, Pattern};
 use crate::tools::{tools_used, ToolList, ToolMap, UnknownTools};
 use crate::trace::{read_events, read_traces, Origin, Outcome, Trace};
 
 /// How many lines, or files, are looked at to find out what something is.
-const LOOKED_AT: usize = 10;
+pub(crate) const LOOKED_AT: usize = 10;
+/// How many bytes of a file are read at first to find these lines.
+const START: u64 = 1 << 16;
 
 /// Why no study can be made from a folder.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -406,7 +409,14 @@ impl Source {
         };
         // Any other file can be one long line, which would be read twice.
         let is_lines = path.extension().is_some_and(|ending| ending == "jsonl");
-        is_lines && first_value(path).is_some_and(|line| is_own_line(&line, 2))
+        is_lines
+            && first_lines(path).is_ok_and(|lines| {
+                let values = lines.iter().filter_map(|line| parse_json(line));
+                let values: Vec<Value> = values.collect();
+                values
+                    .split_first()
+                    .is_some_and(|(first, others)| is_own(first, others, 2))
+            })
     }
 
     /// Whether the file says everything that a layout could say about its runs.
@@ -425,15 +435,28 @@ impl Source {
     }
 }
 
-/// The first line that is JSON. The lines before it can have mistakes.
-fn first_value(path: &Path) -> Option<serde_json::Value> {
-    let lines = io::BufReader::new(std::fs::File::open(path).ok()?).lines();
-    let lines = lines
-        .map_while(Result::ok)
-        .filter(|line| !line.trim().is_empty());
-    lines
-        .take(LOOKED_AT)
-        .find_map(|line| parse_json(line.trim_start_matches('\u{feff}')))
+/// The first lines of a file that hold something.
+fn first_lines(path: &Path) -> io::Result<Vec<String>> {
+    let mut file = std::fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    let mut more = START;
+    loop {
+        let read = file.by_ref().take(more).read_to_end(&mut bytes)?;
+        let is_whole = (read as u64) < more;
+        let text = decode_start(&bytes);
+        // The last line can go on in what was not read.
+        let end = if is_whole {
+            text.len()
+        } else {
+            text.rfind('\n').unwrap_or(0)
+        };
+        let lines = text[..end].lines().filter(|line| !line.trim().is_empty());
+        let lines: Vec<String> = lines.take(LOOKED_AT).map(str::to_owned).collect();
+        if is_whole || lines.len() == LOOKED_AT {
+            return Ok(lines);
+        }
+        more = 4 * bytes.len() as u64;
+    }
 }
 
 /// Puts the files that hold one event each together, under the name of their folder.

@@ -16,13 +16,21 @@ const RUN: [&str; 3] = ["harness", "agent", "task"];
 const STEP: [&str; 5] = ["action", "tool", "arguments", "step", "time"];
 const END: [&str; 5] = ["status", "reason", "score", "solved", "cost_usd"];
 
-/// Whether a line was meant for this format, even if something in it is wrong. It must have all
-/// names of a run, or some of them and say what happened.
-pub(crate) fn is_line(data: &Value, some: usize) -> bool {
-    let has = |name: &&&str| data.get(**name).is_some();
-    let names = RUN.iter().filter(has).count();
-    let says = ["action", "tool", "status"].iter().any(|name| has(&name));
-    names == 3 || (names >= some && says && data.get("history").is_none())
+/// Whether a file was meant for this format, even if something in its first line is wrong. That
+/// line must have all names of a run, or `some` of them and say what happened. If it does not, one
+/// of the `others` must have all names.
+pub(crate) fn is_own<'a>(
+    first: &Value,
+    others: impl IntoIterator<Item = &'a Value>,
+    some: usize,
+) -> bool {
+    let has = |data: &Value, name: &str| data.get(name).is_some();
+    let names = |data: &Value| RUN.iter().filter(|name| has(data, name)).count();
+    let says = ["action", "tool", "status"]
+        .iter()
+        .any(|name| has(first, name));
+    let is_step = names(first) >= some && says && !has(first, "history");
+    is_step || names(first) == 3 || others.into_iter().any(|line| names(line) == 3)
 }
 
 /// Names one run: harness, agent, task and the number or name of the repeat.

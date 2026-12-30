@@ -27,18 +27,51 @@ pub(crate) fn parse_lines(
         })
 }
 
-/// The text in a file, which is UTF-8 unless a mark at its start says that it is UTF-16.
+/// How the text in a file is written, as a mark at its start says. Without one it is UTF-8.
+enum Encoding {
+    Utf8,
+    Utf16(fn([u8; 2]) -> u16),
+}
+
+impl Encoding {
+    /// The encoding of these bytes, and the bytes after the mark.
+    fn of(bytes: &[u8]) -> (Self, &[u8]) {
+        match bytes {
+            [0xEF, 0xBB, 0xBF, text @ ..] => (Self::Utf8, text),
+            [0xFF, 0xFE, text @ ..] => (Self::Utf16(u16::from_le_bytes), text),
+            [0xFE, 0xFF, text @ ..] => (Self::Utf16(u16::from_be_bytes), text),
+            text => (Self::Utf8, text),
+        }
+    }
+}
+
+/// The text in a file, or `None` if it is something else.
 pub(crate) fn decode(bytes: Vec<u8>) -> Option<String> {
-    let units = |of: fn([u8; 2]) -> u16| {
-        let (pairs, half) = bytes[2..].as_chunks::<2>();
-        let units: Vec<u16> = pairs.iter().copied().map(of).collect();
-        String::from_utf16(&units).ok().filter(|_| half.is_empty())
-    };
-    match bytes[..] {
-        [0xEF, 0xBB, 0xBF, ..] => String::from_utf8(bytes[3..].to_vec()).ok(),
-        [0xFF, 0xFE, ..] => units(u16::from_le_bytes),
-        [0xFE, 0xFF, ..] => units(u16::from_be_bytes),
-        _ => String::from_utf8(bytes).ok(),
+    match Encoding::of(&bytes) {
+        (Encoding::Utf8, text) if text.len() == bytes.len() => String::from_utf8(bytes).ok(),
+        (Encoding::Utf8, text) => std::str::from_utf8(text).ok().map(str::to_owned),
+        (Encoding::Utf16(unit), text) => {
+            let (pairs, half) = text.as_chunks::<2>();
+            let units = char::decode_utf16(pairs.iter().copied().map(unit));
+            units
+                .collect::<Result<_, _>>()
+                .ok()
+                .filter(|_| half.is_empty())
+        }
+    }
+}
+
+/// The text at the start of a file, which can stop in the middle of a character.
+pub(crate) fn decode_start(bytes: &[u8]) -> String {
+    match Encoding::of(bytes) {
+        (Encoding::Utf8, text) => String::from_utf8_lossy(text).into_owned(),
+        (Encoding::Utf16(unit), text) => {
+            let units = text.as_chunks::<2>().0.iter().copied().map(unit);
+            let letters = char::decode_utf16(units);
+            letters
+                .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+                .collect()
+        }
     }
 }
 
