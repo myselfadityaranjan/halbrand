@@ -150,7 +150,7 @@ flowchart TD
 | `python/halbrand` | Public `hb.Study` API, `halbrand` CLI, `.hb` Parquet storage, `hollin` recipes, and `niniel` cohorts |
 | `packages/halbrand-browser` | `@halbrand/browser` TypeScript SDK and allowlist-only browser collector (experimental) |
 | `tests/` | Companion-lab parity tests, 12 fault-injection tests ([what each one exercises](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/conformance.md)), `west_gate` cross-host parity, and E2E CLI/SDK tests |
-| `docs/` | MkDocs Material specification guides and annotated 34-source `PRIOR_ART.md` |
+| `docs/` | MkDocs Material specification guides and annotated 36-source `PRIOR_ART.md` |
 
 ---
 
@@ -193,7 +193,7 @@ pytest -v
 ## Documentation & Prior Art
 
 - Full documentation source lives in [`docs/`](https://github.com/myselfadityaranjan/halbrand/tree/main/docs/) (`mkdocs serve` to preview locally).
-- Research positioning and all 34 annotated public references are documented in [`docs/PRIOR_ART.md`](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/PRIOR_ART.md).
+- Research positioning and all 36 annotated public references are documented in [`docs/PRIOR_ART.md`](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/PRIOR_ART.md).
 - Runnable examples are available in [`examples/`](https://github.com/myselfadityaranjan/halbrand/tree/main/examples/):
   - [`examples/quickstart_nine_agents.py`](https://github.com/myselfadityaranjan/halbrand/blob/main/examples/quickstart_nine_agents.py)
   - [`examples/east_west_feasibility.py`](https://github.com/myselfadityaranjan/halbrand/blob/main/examples/east_west_feasibility.py)
