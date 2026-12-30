@@ -309,14 +309,14 @@ fn the_same_traces_always_make_the_same_study() {
     assert_eq!(study(&traces(5)), study(&traces(5)));
 }
 
-/// Writes down a group for some runs, by the number of the task and the harness.
-fn name_groups(study: &Study, group: impl Fn(usize, &str) -> Option<usize>) {
+/// Writes a field about some runs down, by the number of the task and the harness.
+fn note(study: &Study, field: &str, value: impl Fn(usize, &str) -> Option<usize>) {
     let mut context = study.bundle().tables().unwrap().context;
     for record in &mut context {
         let task = record.task_lineage[1..].parse().unwrap();
-        if let Some(group) = group(task, &record.runner) {
-            let group = Some(Factor::Text(format!("g{group}")));
-            record.factors.insert("group".to_owned(), group);
+        if let Some(value) = value(task, &record.runner) {
+            let value = Some(Factor::Text(format!("g{value}")));
+            record.factors.insert(field.to_owned(), value);
         }
     }
     study.bundle().write_context(&context).unwrap();
@@ -333,7 +333,7 @@ fn tasks_that_an_import_puts_in_groups_count_together() {
     assert_eq!(counted(&study), (44, 0, None));
 
     // Two tasks make a group. The last four are in none, and one harness does not say it for t0.
-    name_groups(&study, |task, harness| {
+    note(&study, "group", |task, harness| {
         (task < 40 && (task, harness) != (0, "two")).then_some(task / 2)
     });
     assert_eq!(counted(&study), (24, 0, Some(44)));
@@ -360,16 +360,17 @@ fn groups_of_an_import_do_not_replace_what_the_study_says() {
         let found = study.check().unwrap().found;
         (found.tasks + found.tasks_held_back, found.tasks_in_groups)
     };
-    let in_pairs = |study: &Study| name_groups(study, |task, _| Some(task / 2));
+    let in_pairs = |study: &Study| note(study, "group", |task, _| Some(task / 2));
     assert_eq!(counted(&|study, _| in_pairs(study)), (15, Some(30)));
-    let by_task = |study: &Study, root: &Path| {
+    let by_project = |study: &Study, root: &Path| {
         in_pairs(study);
+        note(study, "project", |task, _| Some(task % 5));
         let toml = fs::read_to_string(root.join("study.toml")).unwrap();
-        let toml = format!("group_by = [\"task_lineage\"]\n{toml}");
+        let toml = format!("group_by = [\"project\"]\n{toml}");
         replace(root, "study.toml", &toml);
         study.plan().unwrap();
     };
-    assert_eq!(counted(&by_task), (30, None));
+    assert_eq!(counted(&by_project).0, 5);
     // The tasks were already split one by one, so they stay so.
     let split_before = |study: &Study, _: &Path| {
         study.plan().unwrap();
