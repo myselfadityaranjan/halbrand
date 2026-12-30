@@ -83,6 +83,14 @@ pub struct WithdrawnTrial {
     pub outsider: bool,
 }
 
+/// A trial that was in the first test of the study, and that a later one leaves out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftOutTrial {
+    pub trial_id: String,
+    pub block_id: String,
+    pub outsider: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Scorecard {
     pub known: KnownScore,
@@ -227,6 +235,7 @@ impl Scorecard {
         known: &[ScoredTrial],
         outsiders: &[ScoredTrial],
         withdrawn: &[WithdrawnTrial],
+        left_out: &[LeftOutTrial],
     ) -> Self {
         let withdrawn_outsiders = withdrawn.iter().filter(|w| w.outsider).count();
         let withdrawn_known: Vec<&str> = withdrawn
@@ -234,9 +243,12 @@ impl Scorecard {
             .filter(|w| !w.outsider)
             .map(|w| w.block_id.as_str())
             .collect();
+        let left_out = left_out.iter().filter(|trial| !trial.outsider);
+        let incomplete = left_out.map(|trial| trial.block_id.as_str());
+        let incomplete = incomplete.chain(withdrawn_known.iter().copied());
         Self {
             known: known_score(known, withdrawn_known.len()),
-            joint_task_success: joint_success(known, &withdrawn_known),
+            joint_task_success: joint_success(known, incomplete),
             outsider: outsider_score(outsiders, withdrawn_outsiders),
             paired_sensitivity: paired_sensitivity(known),
             uncertainty: uncertainty(known, outsiders),
@@ -296,13 +308,16 @@ fn known_score(known: &[ScoredTrial], withdrawn: usize) -> KnownScore {
     }
 }
 
-fn joint_success(known: &[ScoredTrial], withdrawn_blocks: &[&str]) -> JointSuccess {
+fn joint_success<'a>(
+    known: &'a [ScoredTrial],
+    incomplete_blocks: impl Iterator<Item = &'a str>,
+) -> JointSuccess {
     let mut blocks: BTreeMap<&str, bool> = BTreeMap::new();
     for trial in known {
         let passed = blocks.entry(&trial.block_id).or_insert(true);
         *passed &= trial.outcome() == Outcome::Correct;
     }
-    for block in withdrawn_blocks {
+    for block in incomplete_blocks {
         blocks.insert(block, false);
     }
     let passed = blocks.iter().filter(|(_, passed)| **passed);

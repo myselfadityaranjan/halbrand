@@ -306,15 +306,28 @@ def test_every_look_at_the_test_set_is_counted(tmp_path: Path) -> None:
     study = crossed_study(tmp_path / "s.hb")
     study.train(estimator="logistic", challenger=None)
     first = study.evaluate()
-    assert first["test_set"] == {"times_opened": 1, "other_models_tested_before": 0}
+    unchanged = {"excluded": 0, "left_out": [], "added": []}
+    assert first["test_set"] == {
+        "times_opened": 1,
+        "other_models_tested_before": 0,
+        **unchanged,
+    }
     assert first["warnings"] == []
 
     again = hb.Study(study.root).evaluate()
-    assert again["test_set"] == {"times_opened": 2, "other_models_tested_before": 0}
+    assert again["test_set"] == {
+        "times_opened": 2,
+        "other_models_tested_before": 0,
+        **unchanged,
+    }
     assert again["warnings"] == []
 
     study.train(estimator="white_tree", challenger=None)
     second_model = study.evaluate()
-    assert second_model["test_set"] == {"times_opened": 3, "other_models_tested_before": 1}
+    assert second_model["test_set"] == {
+        "times_opened": 3,
+        "other_models_tested_before": 1,
+        **unchanged,
+    }
     assert "already" in second_model["warnings"][0]
     assert "already" in str(study.report(as_markdown=True))

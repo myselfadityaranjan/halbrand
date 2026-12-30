@@ -94,6 +94,13 @@ pub enum Error {
     )]
     UnknownOrigin(String),
 
+    /// Trials of the first test have no row any more, so nothing says which block is incomplete.
+    #[error(
+        "{0} of the first test have no row in assignments.parquet any more; put them back, and \
+         give them an excluded_reason in splits.parquet to leave them out"
+    )]
+    TestTrialsGone(String),
+
     /// A report that this version cannot read.
     #[error("{0}")]
     Outdated(String),

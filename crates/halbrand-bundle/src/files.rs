@@ -140,14 +140,14 @@ impl Files {
 
     /// Does all of `work`, or none of it if it fails.
     pub(crate) fn change<T>(&self, work: impl FnOnce(&mut Change) -> Result<T>) -> Result<T> {
-        Ok(self.change_and_show(work)?.0)
+        self.change_and_show(work).map(|(result, _)| result)
     }
 
     /// Like [`change`](Self::change), but also returns the new manifest.
-    pub(crate) fn change_and_show<T>(
+    pub(crate) fn change_and_show<T, E: From<BundleError>>(
         &self,
-        work: impl FnOnce(&mut Change) -> Result<T>,
-    ) -> Result<(T, RunManifest)> {
+        work: impl FnOnce(&mut Change) -> Result<T, E>,
+    ) -> Result<(T, RunManifest), E> {
         // Checked first, so that a wrong path does not get a lock file.
         self.manifest()?;
         let lock = self.lock()?;
@@ -349,7 +349,8 @@ impl Change<'_> {
         if unchanged && self.written.is_empty() && self.deleted.is_empty() {
             return Ok(self.manifest);
         }
-        self.manifest.changes += 1;
+        // Whoever edits the manifest can set it to the largest number there is.
+        self.manifest.changes = self.manifest.changes.wrapping_add(1);
         let manifest =
             json::file(&self.manifest).map_err(|e| BundleError::unreadable(MANIFEST, e))?;
         // Nobody could open a study whose manifest breaks a rule.

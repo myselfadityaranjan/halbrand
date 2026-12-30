@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use halbrand_anor::{printable, AnorError, BUNDLE_FORMAT};
 use thiserror::Error;
 
-pub type Result<T> = std::result::Result<T, BundleError>;
+pub type Result<T, E = BundleError> = std::result::Result<T, E>;
 
 /// Why a bundle could not be created, read or changed. Private content of records is never repeated.
 #[derive(Debug, Error)]

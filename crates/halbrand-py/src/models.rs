@@ -44,7 +44,7 @@ fn scorecard_json(py: Python<'_>, known_json: &str, outsiders_json: &str) -> PyR
             read("known", known_json)?,
             read("outsiders", outsiders_json)?,
         );
-        let card = Scorecard::count(&known, &outsiders, &[]);
+        let card = Scorecard::count(&known, &outsiders, &[], &[]);
         to_json(&card)
     })
 }

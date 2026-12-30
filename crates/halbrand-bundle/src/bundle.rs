@@ -10,7 +10,7 @@ use halbrand_anor::{
     WithdrawalAuditEntry, WithdrawalImpact, WithdrawalLedger, BUNDLE_FORMAT,
 };
 use halbrand_gil::GIL_EXTRACTOR_REVISION;
-use halbrand_westfold::TrialSplitRow;
+use halbrand_westfold::{SplitRole, TrialSplitRow};
 use serde_json::Value as Json;
 
 use crate::error::{At, BundleError, Result};
@@ -85,13 +85,17 @@ pub struct Deleted {
     pub kept: Vec<String>,
 }
 
-/// How much the test set was used before.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How the test set was used before, and what is different since the first time.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TestUse {
     /// How often it was opened, this time included.
     pub times_opened: usize,
     /// How many other models were tested on it.
     pub other_models_tested_before: usize,
+    /// Trials that were in it the first time, and are not any more.
+    pub left_out: Vec<String>,
+    /// Trials that joined it after the first time.
+    pub added: Vec<String>,
 }
 
 /// Every table of a study.
@@ -397,6 +401,9 @@ impl Bundle {
                     change.delete(name);
                 }
             }
+            let mut openings = change.manifest.test_set_openings.iter();
+            let was_tested =
+                openings.any(|o| o.trials.as_ref().is_some_and(|t| !t.is_disjoint(&gone)));
             let anyone = ledger.revoked_reasons.len();
             ledger.forget(&gone);
             ledger.audit_log.push(WithdrawalAuditEntry {
@@ -409,7 +416,7 @@ impl Bundle {
             Ok(Deleted {
                 trials: gone.len(),
                 artifacts,
-                kept: what_is_kept(assigned.len(), has_splits, anyone > 0),
+                kept: what_is_kept(assigned.len(), has_splits, was_tested, anyone > 0),
             })
         })
     }
@@ -464,32 +471,16 @@ impl Bundle {
             .contains_key(&format!("report/{name}")))
     }
 
-    /// Logs one look at the test set, and counts the looks taken for other models.
+    /// Logs one look at the test set, and compares it with the looks before.
     pub fn record_test_opening(&self, model_names: &BTreeSet<String>) -> Result<TestUse> {
         self.files.change(|change| {
-            let mut models = BTreeMap::new();
-            for name in model_names {
-                let file = format!("model/{name}.json");
-                let sha = change.manifest.artifact_checksums.get(&file);
-                let sha = sha.ok_or_else(|| BundleError::NotWritten(file.clone()))?;
-                models.insert(name.clone(), sha.clone());
-            }
-            let openings = &mut change.manifest.test_set_openings;
-            let mut others: BTreeSet<&String> =
-                openings.iter().flat_map(|o| o.models.values()).collect();
-            for sha in models.values() {
-                others.remove(sha);
-            }
-            let other_models_tested_before = others.len();
-            openings.push(TestOpening {
-                opened_at: now(),
-                models,
-                other: BTreeMap::new(),
+            let splits = read_records::<TrialSplitRow>(change.before())?.into_iter();
+            let sealed = splits.filter(|row| {
+                let is_test = matches!(row.role, SplitRole::Test | SplitRole::OutsiderTest);
+                is_test && row.excluded_reason.is_none()
             });
-            Ok(TestUse {
-                times_opened: openings.len(),
-                other_models_tested_before,
-            })
+            let sealed = sealed.map(|row| row.trial_id).collect();
+            open_test(change, model_names, sealed)
         })
     }
 
@@ -655,6 +646,44 @@ pub(crate) fn register(
     write_ledger(change, &ledger)
 }
 
+/// Logs one look at the test set, which has the trials in `sealed`.
+pub(crate) fn open_test(
+    change: &mut Change,
+    model_names: &BTreeSet<String>,
+    sealed: BTreeSet<String>,
+) -> Result<TestUse> {
+    let mut models = BTreeMap::new();
+    for name in model_names {
+        let file = format!("model/{name}.json");
+        let sha = change.manifest.artifact_checksums.get(&file);
+        let sha = sha.ok_or_else(|| BundleError::NotWritten(file.clone()))?;
+        models.insert(name.clone(), sha.clone());
+    }
+    let openings = &mut change.manifest.test_set_openings;
+    let mut others: BTreeSet<&String> = openings.iter().flat_map(|o| o.models.values()).collect();
+    for sha in models.values() {
+        others.remove(sha);
+    }
+    let other_models_tested_before = others.len();
+    let first = openings.iter().find_map(|opening| opening.trials.as_ref());
+    let is_first = first.is_none();
+    let first = first.unwrap_or(&sealed);
+    let left_out = first.difference(&sealed).cloned().collect();
+    let added = sealed.difference(first).cloned().collect();
+    openings.push(TestOpening {
+        opened_at: now(),
+        models,
+        trials: is_first.then_some(sealed),
+        other: BTreeMap::new(),
+    });
+    Ok(TestUse {
+        times_opened: openings.len(),
+        other_models_tested_before,
+        left_out,
+        added,
+    })
+}
+
 /// The path of a model or report inside the bundle.
 pub(crate) fn artifact_file(folder: &str, name: &str, ending: &str) -> Result<String> {
     let doubtful = |part: &str| part.is_empty() || part == ".";
@@ -754,7 +783,7 @@ fn trials_in_any_table(snapshot: &Snapshot) -> Result<BTreeSet<String>> {
 }
 
 /// What the study still says after a deletion.
-fn what_is_kept(assigned: usize, has_splits: bool, anyone: bool) -> Vec<String> {
+fn what_is_kept(assigned: usize, has_splits: bool, was_tested: bool, anyone: bool) -> Vec<String> {
     let trials = match assigned {
         1 => "the deleted trial".to_owned(),
         many => format!("each of the {many} deleted trials"),
@@ -764,11 +793,13 @@ fn what_is_kept(assigned: usize, has_splits: bool, anyone: bool) -> Vec<String> 
          the block still counts as incomplete"
     );
     let splits = format!("splits.parquet keeps the group and the role of {trials}");
+    let tested = "manifest.json keeps the IDs of the trials that were in the first test";
     let ledger = "withdrawal_ledger.json keeps every withdrawn ID, but no reason and not whose \
                   trial it was, so that nobody adds the data again";
     [
         (assigned > 0).then_some(design),
         (assigned > 0 && has_splits).then_some(splits),
+        was_tested.then(|| tested.to_owned()),
         anyone.then(|| ledger.to_owned()),
     ]
     .into_iter()

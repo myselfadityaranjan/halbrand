@@ -324,6 +324,20 @@ fn a_reader_never_sees_half_a_change() {
 }
 
 #[test]
+fn a_study_that_claims_the_most_changes_can_still_be_changed() {
+    let (_folder, bundle) = empty_study();
+    let mut manifest = bundle.manifest().unwrap();
+    manifest.changes = u64::MAX;
+    let text = serde_json::to_string(&manifest).unwrap();
+    fs::write(bundle.root().join("manifest.json"), text).unwrap();
+    small_study(&bundle);
+    let now = bundle.manifest().unwrap();
+    let old = bundle.write_manifest(manifest).unwrap_err();
+    assert!(matches!(old, BundleError::Conflict));
+    bundle.write_manifest(now).unwrap();
+}
+
+#[test]
 fn an_old_copy_of_the_manifest_cannot_undo_a_change() {
     let (_folder, bundle) = empty_study();
     small_study(&bundle);

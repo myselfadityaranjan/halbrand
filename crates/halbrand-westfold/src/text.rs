@@ -1,7 +1,7 @@
 //! Small pieces of the sentences that reports are made of.
 
 /// Names a few of many: `3 trials (a, b, c)` or `14 trials (a, b, c, ...)`.
-pub(crate) fn some_of<'a>(names: impl IntoIterator<Item = &'a str>, one: &str) -> String {
+pub fn some_of<'a>(names: impl IntoIterator<Item = &'a str>, one: &str) -> String {
     const EXAMPLES: usize = 3;
     let names: Vec<&str> = names.into_iter().collect();
     let shown = names[..names.len().min(EXAMPLES)].join(", ");

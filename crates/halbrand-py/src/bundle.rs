@@ -201,9 +201,14 @@ impl PyBundle {
         &self,
         py: Python<'_>,
         model_names: BTreeSet<String>,
-    ) -> PyResult<(usize, usize)> {
+    ) -> PyResult<(usize, usize, Vec<String>, Vec<String>)> {
         let found = self.run(py, |bundle| bundle.record_test_opening(&model_names))?;
-        Ok((found.times_opened, found.other_models_tested_before))
+        Ok((
+            found.times_opened,
+            found.other_models_tested_before,
+            found.left_out,
+            found.added,
+        ))
     }
 
     #[pyo3(signature = (among))]

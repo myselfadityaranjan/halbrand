@@ -183,6 +183,11 @@ impl fmt::Display for EvaluationReport {
             "\n\nThe test set was opened {}.",
             times(self.test_set.times_opened)
         )?;
+        let excluded = self.test_set.excluded;
+        if excluded > 0 {
+            let trials = counted(excluded, "trial");
+            write!(f, " The splits leave {trials} out of it.")?;
+        }
         if self.negative_control {
             f.write_str(NEGATIVE_CONTROL)?;
         }

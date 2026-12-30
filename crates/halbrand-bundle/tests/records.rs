@@ -14,7 +14,7 @@ use common::{
 };
 use halbrand_anor::{
     AssignmentRecord, ContextRecord, Factor, LabelRecord, LabelSource, ObservationRecord,
-    OutcomeRecord, QualityFlag, TerminalStatus, MAX_EXACT_INTEGER,
+    OutcomeRecord, QualityFlag, TerminalStatus, TestOpening, MAX_EXACT_INTEGER,
 };
 use halbrand_bundle::{
     columns_of, record, records, Bundle, BundleError, Column, Named, Record, Row, Trust, Value,
@@ -1022,6 +1022,61 @@ fn a_test_opening_counts_other_models_only() {
         .write_model("a", "{\"v\": 3}\n", &names(&[]))
         .unwrap();
     assert_eq!(open(&["a", "b"]), (4, 1));
+}
+
+#[test]
+fn a_test_opening_is_compared_with_the_first_one_that_lists_its_trials() {
+    use SplitRole::{Fit, OutsiderTest, Test};
+    let (_folder, bundle) = empty_study();
+    bundle
+        .write_model("a", "{\"v\": 1}\n", &names(&[]))
+        .unwrap();
+    // An earlier version listed no trials.
+    let mut manifest = bundle.manifest().unwrap();
+    manifest.test_set_openings.push(TestOpening {
+        opened_at: "2026-01-01T00:00:00Z".into(),
+        models: BTreeMap::new(),
+        trials: None,
+        other: BTreeMap::new(),
+    });
+    bundle.write_manifest(manifest).unwrap();
+    let open = |splits: &[(&str, SplitRole, Option<&str>)]| {
+        let rows: Vec<_> = splits
+            .iter()
+            .map(|(trial, role, reason)| TrialSplitRow {
+                excluded_reason: reason.map(Into::into),
+                ..split(trial, trial, *role)
+            })
+            .collect();
+        bundle.write_splits(&rows, None).unwrap();
+        let found = bundle.record_test_opening(&names(&["a"])).unwrap();
+        (found.left_out, found.added)
+    };
+    let of = |left_out: &[&str], added: &[&str]| {
+        let list = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+        (list(left_out), list(added))
+    };
+    let first = [
+        ("t1", Test, None),
+        ("t2", OutsiderTest, None),
+        ("t3", Test, Some("odd")),
+        ("t4", Fit, None),
+    ];
+    assert_eq!(open(&first), of(&[], &[]));
+    let changed = [
+        ("t1", Test, Some("odd")),
+        ("t2", Fit, None),
+        ("t3", Test, None),
+        ("t4", OutsiderTest, None),
+    ];
+    assert_eq!(open(&changed), of(&["t1", "t2"], &["t3", "t4"]));
+    // Every later one is compared with the first as well.
+    assert_eq!(open(&changed), of(&["t1", "t2"], &["t3", "t4"]));
+    assert_eq!(open(&first), of(&[], &[]));
+
+    let openings = bundle.manifest().unwrap().test_set_openings;
+    let lists: Vec<_> = openings.into_iter().map(|o| o.trials).collect();
+    assert_eq!(lists, [None, Some(names(&["t1", "t2"])), None, None, None]);
 }
 
 #[test]

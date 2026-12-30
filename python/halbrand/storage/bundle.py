@@ -13,7 +13,7 @@ from typing import Any
 
 from halbrand import _core
 from halbrand.errors import UnreadableStudyError
-from halbrand.reports import Deletion, Withdrawal
+from halbrand.reports import Deletion, TestUse, Withdrawal
 
 # One row of a table: the values by the name of their column.
 Record = Mapping[str, Any]
@@ -196,10 +196,15 @@ class RunBundle:
     def read_model(self, name: str) -> dict[str, Any]:
         return _object(f"model/{name}.json", self._core.read_model(name))
 
-    def record_test_opening(self, model_names: Iterable[str]) -> dict[str, int]:
-        """Logs one look at the test set, and counts the looks taken for other models."""
-        times, others = self._core.record_test_opening(set(model_names))
-        return {"times_opened": times, "other_models_tested_before": others}
+    def record_test_opening(self, model_names: Iterable[str]) -> TestUse:
+        """Logs one look at the test set, and compares it with the looks before."""
+        times, others, left_out, added = self._core.record_test_opening(set(model_names))
+        return {
+            "times_opened": times,
+            "other_models_tested_before": others,
+            "left_out": left_out,
+            "added": added,
+        }
 
     def check_trials(self, among: Iterable[str] | None = None) -> list[str]:
         """Compares the tables with each other.

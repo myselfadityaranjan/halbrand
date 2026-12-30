@@ -8,8 +8,8 @@ use serde::Serialize;
 use serde_json::Value as Json;
 
 use crate::bundle::{
-    accept, accepted_study, artifact_file, ledger, newest_study, read_tables, register,
-    withdrawn_trials, write_table, Bundle, Tables,
+    accept, accepted_study, artifact_file, ledger, newest_study, open_test, read_tables, register,
+    withdrawn_trials, write_table, Bundle, Tables, TestUse,
 };
 use crate::error::{BundleError, Result};
 use crate::files::{Change, Snapshot};
@@ -109,6 +109,15 @@ impl Update<'_, '_> {
             .ok_or(BundleError::NotWritten(file))
     }
 
+    /// Logs one look at the test set, which has the trials in `sealed`.
+    pub fn open_test(
+        &mut self,
+        models: &BTreeSet<String>,
+        sealed: BTreeSet<String>,
+    ) -> Result<TestUse> {
+        open_test(self.change, models, sealed)
+    }
+
     /// Stores a report with the trials and models it was made from.
     pub fn report(
         &mut self,
@@ -177,14 +186,14 @@ impl Bundle {
     /// Stores what a step made of `contents`: everything, or nothing if it fails. It refuses to if
     /// the tables, the withdrawals or the settings have changed since they were read. Afterwards
     /// `contents` holds the new splits and the new manifest.
-    pub fn store<T>(
+    pub fn store<T, E: From<BundleError>>(
         &self,
         contents: &mut Contents,
-        work: impl FnOnce(&mut Update) -> Result<T>,
-    ) -> Result<T> {
+        work: impl FnOnce(&mut Update) -> Result<T, E>,
+    ) -> Result<T, E> {
         let ((result, splits), manifest) = self.files.change_and_show(|change| {
             if !contents.is_current(change)? {
-                return Err(BundleError::ChangedMeanwhile);
+                return Err(BundleError::ChangedMeanwhile.into());
             }
             accept(change, &contents.study, contents.study_sha256.clone());
             let mut update = Update {
@@ -192,7 +201,7 @@ impl Bundle {
                 splits: None,
             };
             let result = work(&mut update)?;
-            Ok((result, update.splits))
+            Ok::<_, E>((result, update.splits))
         })?;
         contents.manifest = manifest;
         if let Some(splits) = splits {

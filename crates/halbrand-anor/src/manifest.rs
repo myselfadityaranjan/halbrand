@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -93,6 +93,10 @@ pub struct TestOpening {
     pub opened_at: String,
     /// The models that were scored, by name, with the checksums of their files.
     pub models: BTreeMap<String, String>,
+    /// The trials of the test set. Only the first opening lists them, for later ones to compare
+    /// with. Openings from before this was recorded have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trials: Option<BTreeSet<String>>,
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
 }

@@ -31,7 +31,7 @@ Every file is a table, TOML or JSON, so opening a bundle does not run code from 
 - **Sizes.** A small file can claim to hold any amount of data, so there are limits: 10 million observations, 1 million rows in any other table, 64 KiB for one text, 2 GiB for a table, 256 MiB for a JSON file and 1 MiB for `study.toml`. Halbrand does not write more than it reads.
 - **`study.toml`.** You can edit it, but the change counts only after you run `plan` again. If the change affects a trained model, train again too. Until then, `report()` leaves out the old evaluation and names the setting that changed.
 - **Models.** `fit.json` holds a checksum of each model file and of the training data. `evaluate()` refuses to test anything else, and `report()` leaves out an evaluation that belongs to another training.
-- **Test set.** Every `evaluate()` is logged under `test_set_openings`. Reports say how often the test set was opened, and warn if it was already used to score a different model.
+- **Test set.** Every `evaluate()` is logged under `test_set_openings`. Reports say how often the test set was opened, and warn if it was already used to score a different model. The first opening also lists the trials of the test set. Later evaluations compare theirs with it, and name every trial that was left out or added since. The opening, the evaluation and the plan it rests on are stored in one change.
 - **Trials.** `plan`, `check`, `audit`, `train` and `evaluate` stop if a table has rows of a trial that is not in `assignments.parquet`. They also stop if the labels of a trial disagree, or if a trial has two rows of context, splits or outcomes. Such rows can no longer be written, but older studies can have them. `plan` and `audit` warn about completed trials without events, and about events that are not counted from 0.
 
 ### Changes are all or nothing
@@ -61,6 +61,7 @@ These things stay after `--delete`, and the command lists them:
 
 - `assignments.parquet` keeps the ID, block, role and source revision of each trial, so that its block still counts as incomplete. The participant, the start time and the reason are gone.
 - `splits.parquet` keeps the group and the role of each trial.
+- `manifest.json` keeps the IDs of the trials that were in the first test.
 - `withdrawal_ledger.json` keeps every withdrawn ID, so that nobody adds the data again. It drops the reasons, because they can hold a name or an address, and the links between trials and participants. If only one person withdrew, the withdrawn trials are plainly theirs. Use participant IDs that say nothing about the person.
 
 ## Build a study from your own records
@@ -262,7 +263,7 @@ Which trials are for which step. `plan` writes this table. Write it yourself onl
 | `trial_id` | id | required | The trial. |
 | `group_id` | text of any length | required | Trials of one group are related and must have the same role. |
 | `role` | one of `fit`, `selection`, `calibration`, `test`, `outsider_dev`, `outsider_calibration`, `outsider_test` | required | The step that may use the trial. `check` and `audit` use `fit`, `selection` and `outsider_dev`. |
-| `excluded_reason` | text | empty | If there is one, no step uses the trial. |
+| `excluded_reason` | text | empty | If there is one, no step uses the trial. The evaluation counts the test trials that are left out this way. |
 
 ### `outcomes.parquet`
 
@@ -291,7 +292,7 @@ Halbrand writes this file. `RunBundle.read_manifest()` returns it.
 | `splits_made_with` | The settings that made the splits, or nothing if you supplied them |
 | `checked_before_split` | Whether `check` ran before the tasks were split, and so has seen the test tasks |
 | `imported_with` | For an imported study: the version of Halbrand, the layout, and the rules from your file for `--tools` |
-| `test_set_openings` | Every look at the test set: when, and with which models |
+| `test_set_openings` | Every look at the test set: when, and with which models. The first one lists the trials. |
 | `changes` | How often the study was changed |
 | `written_by` | The version of Halbrand that wrote each model and report |
 | `extractor_versions` | The versions of Halbrand and its feature extraction that created the study |
