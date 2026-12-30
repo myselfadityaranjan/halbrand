@@ -659,7 +659,7 @@ fn a_pass_with_unfinished_shuffles_is_not_decided() {
                     names were not finished. Raise solver_work_limit under [audit]";
     let text = sentences(&report);
     assert!(text.contains(expected), "{text}");
-    assert!(text.contains(" shuffles open (work limit) "), "{text}");
+    assert!(text.contains(" passes, but shuffles are open "), "{text}");
 
     // Outsiders come first: without them, more work would not help this study.
     let steady = steady_agents(40);

@@ -635,9 +635,9 @@ impl TestSet {
         let others = self.other_models_tested_before;
         (others > 0).then(|| {
             format!(
-                "the test set was already used to score {others} other model{}, so it is no \
-                 longer unseen; confirm on new trials",
-                if others == 1 { "" } else { "s" }
+                "the test set was already used to score {}, so it is no longer unseen; confirm on \
+                 new trials",
+                count(others, "other model")
             )
         })
     }

@@ -388,25 +388,21 @@ fn reach(blocks: BlocksInReach) -> String {
 fn short(answer: &Answer) -> String {
     match answer {
         Answer::TestOnFreshData(_) => "test on fresh data".to_string(),
-        Answer::BoundIsUninformative(pass) => {
-            let check = pass
-                .shuffle
-                .map(|s| format!(" ({} of {})", s.passed, s.shuffles));
-            format!("shuffles pass{}", check.unwrap_or_default())
-        }
+        Answer::BoundIsUninformative(pass) => match pass.shuffle {
+            Some(check) => format!("{} of {} shuffles pass too", check.passed, check.shuffles),
+            None => "shuffled names pass too".to_string(),
+        },
         Answer::OutsidersNotAssessed { .. } => "no usable outsider".to_string(),
         Answer::Unresolved {
             stopped_by,
-            unconfirmed_pass,
-        } => {
-            let limit = match stopped_by {
-                StopReason::TimeLimit => "time limit",
-                StopReason::WorkLimit | StopReason::EnumerationLimit => "work limit",
-            };
-            let open = unconfirmed_pass.as_ref().and_then(open_shuffles);
-            let what = open.map_or("not decided", |_| "shuffles open");
-            format!("{what} ({limit})")
-        }
+            unconfirmed_pass: None,
+        } => match stopped_by {
+            StopReason::TimeLimit => "not decided (time limit)".to_string(),
+            StopReason::WorkLimit | StopReason::EnumerationLimit => {
+                "not decided (work limit)".to_string()
+            }
+        },
+        Answer::Unresolved { .. } => "passes, but shuffles are open".to_string(),
         Answer::DoesNotPass => "does not pass".to_string(),
         Answer::NoUsableEvidence { .. } => "no usable trial".to_string(),
     }

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use halbrand_anor::sha256_hex;
+use halbrand_anor::text::listed;
 use rayon::prelude::*;
 use thiserror::Error;
 use unicode_normalization::UnicodeNormalization;
@@ -629,8 +630,9 @@ fn run(file: &str, names: &Names, trace: Trace, sha256: &str) -> Result<Run, Imp
     let required = required.map(|(name, value)| (name, in_path(name).or_else(|| in_file(value))));
     let [Some(harness), Some(agent), Some(task)] = required.clone().map(|(_, value)| value) else {
         let missing = required.iter().filter(|(_, value)| value.is_none());
+        let missing = missing.map(|(name, _)| format!("{{{}}}", name.text()));
         return Err(ImportError::MissingNames {
-            missing: listed(missing.map(|(name, _)| *name)),
+            missing: listed(&Vec::from_iter(missing)),
             file: file.to_owned(),
             hint,
         });
@@ -676,11 +678,6 @@ fn broken(file: &str, names: &Names, reason: String) -> Result<Run, ImportError>
         outcome: Outcome::default(),
         content_sha256: None,
     })
-}
-
-fn listed(names: impl Iterator<Item = Name>) -> String {
-    let names: Vec<String> = names.map(|name| format!("{{{}}}", name.text())).collect();
-    names.join(" and ")
 }
 
 fn none_readable(folder: String, runs: &[Run]) -> ImportError {
