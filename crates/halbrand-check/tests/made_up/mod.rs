@@ -20,6 +20,9 @@ pub const NONE: Habits = [0.0; ACTIONS];
 /// One agent reads more, the other edits more.
 pub const READS: Habits = [0.35, 0.0, -0.35, 0.0, 0.0, 0.0];
 pub const EDITS: Habits = [-0.35, 0.0, 0.35, 0.0, 0.0, 0.0];
+/// The same, but so much that a few runs are enough to see it.
+pub const ONLY_READS: Habits = [1.0, 0.0, -1.0, 0.0, 0.0, 0.0];
+pub const ONLY_EDITS: Habits = [-1.0, 0.0, 1.0, 0.0, 0.0, 0.0];
 /// A harness that makes everyone read more.
 pub const SHIFT: Habits = [1.0, -0.5, -0.5, 0.0, 0.0, 0.0];
 
@@ -110,7 +113,29 @@ pub fn study_where(
     study_of(runs.collect(), cells, seed)
 }
 
-/// The same with groups of related tasks of these sizes. In each group, every agent has habits of
+/// Harness X is updated during the study, and the last `late` tasks run in version 2 of it. From
+/// then on, the agents have the habits of `after` instead of `before`.
+pub fn study_with_update(
+    tasks: usize,
+    late: usize,
+    before: &[Cell],
+    after: &[Cell],
+    seed: u64,
+) -> Study {
+    let mut dice = Dice::new(seed);
+    let runs = (0..tasks).flat_map(|task| {
+        let is_late = task >= tasks - late;
+        let cells = if is_late { after } else { before };
+        let mut runs = runs_on(&task.to_string(), cells, &mut dice, |_, _| ());
+        for run in runs.iter_mut().filter(|run| run.harness == "X") {
+            run.harness_version = Some(if is_late { "2" } else { "1" }.into());
+        }
+        runs
+    });
+    study_of(runs.collect(), before, seed)
+}
+
+/// The same as `study` with groups of related tasks of these sizes. In each group, every agent has habits of
 /// its own in every harness. They say nothing about other groups, so they are no real difference.
 pub fn study_in_groups(sizes: &[usize], cells: &[Cell], own_habits: f64, seed: u64) -> Study {
     let mut dice = Dice::new(seed);

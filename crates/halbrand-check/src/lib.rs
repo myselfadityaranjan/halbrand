@@ -5,6 +5,7 @@ mod check;
 pub mod diff;
 mod estimate;
 mod paired;
+mod questions;
 mod report;
 mod runs;
 mod table;
@@ -14,8 +15,8 @@ mod watch;
 pub use check::{check, check_watched, Effort, Study, MIN_TASKS, NOTABLE};
 pub use estimate::Estimate;
 pub use report::{
-    Answer, AtCutoff, Comparison, HarnessEffect, Report, ScoreComparison, ScoreVerdict, Verdict,
-    SCREEN,
+    Answer, AtCutoff, Comparison, HarnessEffect, LengthAlone, NotCompared, Report, ScoreComparison,
+    ScoreVerdict, Verdict, SCREEN,
 };
 pub use runs::{CheckError, Measure, Run};
 pub use trials::{Trial, Trials};

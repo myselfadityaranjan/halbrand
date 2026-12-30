@@ -192,6 +192,17 @@ def confounded_study(root: Path) -> hb.Study:
     return make_study(root, trials)
 
 
+def updated_study(root: Path) -> hb.Study:
+    """The harnesses were updated after 10 tasks and again before the last one."""
+    trials = [
+        trial(f"t{task}", agent, runner, [kind], context={"harness_version": f"v{task // 10}"})
+        for task in range(21)
+        for agent, kind in (("A", "read"), ("B", "open"))
+        for runner in ("x", "y")
+    ]
+    return make_study(root, trials)
+
+
 def reports_of_steps(folder: Path, traces: Path) -> Iterator[tuple[Any, Any]]:
     """The type and the content of what the steps say about a few different studies."""
     write(traces / "harness-1/agent-a/40.json", "{")
@@ -205,6 +216,7 @@ def reports_of_steps(folder: Path, traces: Path) -> Iterator[tuple[Any, Any]]:
     yield reports.EvaluationReport, smaller_test(folder)
     yield reports.TestUse, tested.bundle.record_test_opening(["logistic"])
     yield reports.AuditReport, stopped_audit(folder)
+    yield reports.CheckReport, updated_study(folder / "updated.hb").check()
     studies = [
         hb.Study.synthetic(folder / "companion.hb"),
         hb.Study.synthetic(folder / "nine.hb", preset="nine_agents"),

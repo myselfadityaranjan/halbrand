@@ -1,5 +1,7 @@
 //! Learns which of two runs is the first agent's from the difference between their features.
 
+use std::sync::atomic::AtomicBool;
+
 use halbrand_math::logistic::Problem;
 use halbrand_math::Matrix;
 
@@ -47,8 +49,14 @@ impl Table {
 /// Weights for each column, for columns that were divided by their scale.
 ///
 /// Swapping the two runs must swap the answer, so the model has no intercept. `start` holds weights
-/// that should be close.
-pub fn fit(table: &Table, scale: &[f64], weights: &[f64], start: &[f64]) -> Vec<f64> {
+/// that should be close. The result means nothing if `stop` was ever set.
+pub fn fit(
+    table: &Table,
+    scale: &[f64],
+    weights: &[f64],
+    start: &[f64],
+    stop: &AtomicBool,
+) -> Vec<f64> {
     // A column that never differs says nothing.
     let columns: Vec<usize> = (0..table.width).filter(|&j| scale[j] > 0.0).collect();
     let mut found = vec![0.0; table.width];
@@ -68,7 +76,7 @@ pub fn fit(table: &Table, scale: &[f64], weights: &[f64], start: &[f64]) -> Vec<
         seen: &seen,
         classes: 2,
         intercepts: false,
-        stop: None,
+        stop: Some(stop),
     };
     let start = columns.iter().map(|&j| start[j]).collect();
     let model = problem
@@ -117,8 +125,8 @@ mod tests {
             weights[0] += 1.0;
             let table = table(&rows);
             let scale = table.scale(&weights);
-            let near = fit(&table, &scale, &weights, &[0.0; 6]);
-            let far = fit(&table, &scale, &weights, &start);
+            let near = fit(&table, &scale, &weights, &[0.0; 6], &AtomicBool::new(false));
+            let far = fit(&table, &scale, &weights, &start, &AtomicBool::new(false));
             for (a, b) in near.iter().zip(&far) {
                 prop_assert!((a - b).abs() < 1e-7, "{near:?} {far:?}");
             }
@@ -155,7 +163,13 @@ mod tests {
         let other = rows.map(|row| row.map(|v| -v));
         let learn = |rows| {
             let table = table(rows);
-            fit(&table, &table.scale(&[1.0; 2]), &[1.0; 2], &[0.0; 6])
+            fit(
+                &table,
+                &table.scale(&[1.0; 2]),
+                &[1.0; 2],
+                &[0.0; 6],
+                &AtomicBool::new(false),
+            )
         };
         let (one, two) = (learn(&rows), learn(&other));
         assert!(

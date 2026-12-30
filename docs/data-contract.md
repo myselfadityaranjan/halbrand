@@ -148,6 +148,8 @@ YES. What sets these agents apart in one harness does not fully carry over to th
   Agents              Harness           Tasks          1500 ms  5000 ms
   agent-a vs agent-b  editor, terminal     60  within      75%      75%
                                                across      50%      50%
+  agent-a vs agent-b: At 1500 and 5000 ms, their runs in editor are alike.
+  Runs are alike at first if a harness opens all of them in the same way.
   -> Compare them within one harness at a time, and say which.
 
 And the differences between their scores?

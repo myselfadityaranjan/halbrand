@@ -561,13 +561,13 @@ fn a_check_does_not_read_an_order_out_of_a_summary() {
 
 #[test]
 fn a_check_counts_related_tasks_once_if_the_study_names_their_groups() {
-    let counted = |toml: &str| {
+    let counted = |toml: &str, size: usize| {
         let folder = tempdir().unwrap();
         let study = study(&folder.path().join("s.hb"), toml, &easy(30));
         let contexts = easy(30).into_iter().map(|run| {
             let mut context = context(&run);
             let task: usize = run.task[1..].parse().unwrap();
-            let group = Some(Factor::Whole((task / 3) as i64));
+            let group = Some(Factor::Whole((task / size) as i64));
             context.factors.insert("group".to_owned(), group);
             context
         });
@@ -577,10 +577,12 @@ fn a_check_counts_related_tasks_once_if_the_study_names_their_groups() {
         let tasks: Vec<usize> = report.found.comparisons.iter().map(|c| c.tasks).collect();
         (report.found.tasks, report.found.tasks_in_groups, tasks)
     };
-    // Nobody but an import gives the field a meaning of its own.
-    assert_eq!(counted(STUDY), (30, None, vec![30]));
+    // The name of a field means nothing by itself.
+    assert_eq!(counted(STUDY, 3), (30, None, vec![30]));
     let named = format!("group_by = [\"group\"]\n{STUDY}");
-    assert_eq!(counted(&named), (10, Some(30), vec![10]));
+    assert_eq!(counted(&named, 3), (10, Some(30), vec![10]));
+    // The study says that no two tasks are related. That is not the same as saying nothing.
+    assert_eq!(counted(&named, 1), (30, Some(30), vec![30]));
 }
 
 #[test]
@@ -747,7 +749,8 @@ fn a_check_names_the_versions_of_each_harness() {
     study.bundle().write_context(&contexts).unwrap();
     let versions = study.check().unwrap().found.versions;
     let of = |version: Option<&str>| {
-        let agents = ["A", "B"].map(|agent| (agent.to_owned(), vec![version.map(str::to_owned)]));
+        let versions = BTreeSet::from([version.map(str::to_owned)]);
+        let agents = ["A", "B"].map(|agent| (agent.to_owned(), versions.clone()));
         BTreeMap::from(agents)
     };
     let expected = [

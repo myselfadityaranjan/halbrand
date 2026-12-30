@@ -1,6 +1,6 @@
 //! Lets somebody else stop a long calculation, and see how far it is.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 /// Who waits for a long calculation.
@@ -33,9 +33,17 @@ impl<'a> Work<'a> {
         self.watch.stop.load(Ordering::Relaxed)
     }
 
-    pub fn done(&self, parts: usize) {
+    /// So many parts of it, for somebody to do.
+    pub fn parts(&'a self, parts: usize) -> Parts<'a> {
+        Parts {
+            work: self,
+            left: AtomicUsize::new(parts),
+        }
+    }
+
+    fn done(&self, parts: usize) {
         let mut done = self.done.lock().unwrap_or_else(PoisonError::into_inner);
-        done.0 = self.parts.min(done.0 + parts);
+        done.0 = self.parts.min(done.0.saturating_add(parts));
         let percent = (100 * done.0).checked_div(self.parts).unwrap_or(100) as u8;
         if percent > done.1 && !self.is_stopped() {
             done.1 = percent;
@@ -45,6 +53,34 @@ impl<'a> Work<'a> {
 
     pub fn all_done(&self) {
         self.done(self.parts);
+    }
+}
+
+/// Some parts of the work. When this is dropped, all of them count as done, so whoever finds out
+/// that less is enough can just return.
+pub(crate) struct Parts<'a> {
+    work: &'a Work<'a>,
+    left: AtomicUsize,
+}
+
+impl Parts<'_> {
+    pub fn is_stopped(&self) -> bool {
+        self.work.is_stopped()
+    }
+
+    pub fn stop(&self) -> &AtomicBool {
+        self.work.watch.stop
+    }
+
+    pub fn one_done(&self) {
+        self.left.fetch_sub(1, Ordering::Relaxed);
+        self.work.done(1);
+    }
+}
+
+impl Drop for Parts<'_> {
+    fn drop(&mut self) {
+        self.work.done(*self.left.get_mut());
     }
 }
 

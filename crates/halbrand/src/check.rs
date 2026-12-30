@@ -235,6 +235,7 @@ pub(crate) fn as_trials(contents: &Contents, used: &[&Trial], stop: &StopSignal)
     let groups: BTreeSet<&String> = used.iter().filter_map(|t| t.group.as_ref()).collect();
     let tasks = used.iter().filter_map(|t| Some(&t.context?.task_lineage));
     let tasks = tasks.collect::<BTreeSet<_>>().len();
+    let names_groups = !contents.study.group_by.is_empty();
     let trials = used.iter().zip(events).map(|(trial, events)| {
         let task = [trial.plan.block_id.as_str(), trial.condition()];
         Ok(halbrand_check::Trial {
@@ -256,7 +257,7 @@ pub(crate) fn as_trials(contents: &Contents, used: &[&Trial], stop: &StopSignal)
     });
     Ok(Trials {
         trials: trials.collect::<Result<_>>()?,
-        tasks_in_groups: (groups.len() < tasks).then_some(tasks),
+        tasks_in_groups: (names_groups || groups.len() < tasks).then_some(tasks),
         ..settings(&contents.study)
     })
 }

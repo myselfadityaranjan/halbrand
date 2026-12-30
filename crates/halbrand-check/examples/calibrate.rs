@@ -7,8 +7,10 @@
 //!
 //! Asks for verdicts on made-up agents whose differences are known. Some of their tasks are
 //! related: in each group, the agents have habits that no other group shows. `named` says that the
-//! study names these groups. If a study is given as trials, also asks about random samples of its
-//! tasks:
+//! study names these groups. In others, one harness is updated during the study, and the difference
+//! between the agents stays, is lost or turns around in the new version.
+//!
+//! If a study is given as trials, it also asks about random samples of its tasks:
 //!
 //! - `real`: the runs as they are.
 //! - `harness shuffled`: for each task, a coin decides whether the two harnesses swap names for
@@ -180,11 +182,6 @@ fn ask(studies: impl IndexedParallelIterator<Item = Study>, same_truth: bool) ->
             .remove(0)
     };
     let found: Vec<Comparison> = studies.map(ask).collect();
-    let mut verdicts = BTreeMap::new();
-    for comparison in &found {
-        let name = serde_json::to_value(comparison.verdict).unwrap();
-        *verdicts.entry(name.as_str().unwrap().into()).or_default() += 1;
-    }
     let n = found.len() as f64;
     let coverage = |step: usize| {
         let drops: Vec<Estimate> = found.iter().map(|c| c.steps[step].drop).collect();
@@ -194,10 +191,17 @@ fn ask(studies: impl IndexedParallelIterator<Item = Study>, same_truth: bool) ->
     };
     let steps = 0..found[0].steps.len();
     let coverage = steps.map(coverage).reduce(f64::min);
-    Found {
-        verdicts,
-        coverage: coverage.filter(|_| same_truth),
+    let verdicts = found.iter().map(|comparison| comparison.verdict).collect();
+    count(verdicts, coverage.filter(|_| same_truth))
+}
+
+fn count<T: Serialize>(answers: Vec<T>, coverage: Option<f64>) -> Found {
+    let mut verdicts = BTreeMap::new();
+    for answer in answers {
+        let name = serde_json::to_value(answer).unwrap();
+        *verdicts.entry(name.as_str().unwrap().into()).or_default() += 1;
     }
+    Found { verdicts, coverage }
 }
 
 fn made_up(answers: &mut Answers) {
@@ -235,6 +239,34 @@ fn made_up(answers: &mut Answers) {
                     ask(studies, true)
                 });
             }
+        }
+    }
+}
+
+/// One harness is updated before the last tasks, and the answer of the whole report counts.
+fn updated_harness(answers: &mut Answers) {
+    let before = two_by_two([READS, EDITS], [READS, EDITS]);
+    let changes = [
+        ("the difference stays", [READS, EDITS]),
+        ("the difference is lost", [NONE, NONE]),
+        ("the difference turns around", [EDITS, READS]),
+    ];
+    let jobs = changes
+        .iter()
+        .flat_map(|change| [10, 25, 50].map(|share| (change, share)));
+    for ((change, habits), share) in jobs {
+        let after = two_by_two(*habits, [READS, EDITS]);
+        for tasks in [100, 300] {
+            let name = format!("updated for {share}% of the tasks: {change}");
+            answers.add(&name, tasks, || {
+                let late = tasks * share / 100;
+                let last = if tasks < 300 { STUDIES } else { LARGE_STUDIES };
+                let reports = seeds(last).map(|seed| {
+                    let study = study_with_update(tasks, late, &before, &after, seed);
+                    check(study, Effort::default()).unwrap().answer()
+                });
+                count(reports.collect(), None)
+            });
         }
     }
 }
@@ -295,6 +327,7 @@ fn main() {
     let mut answers = Answers::open(PathBuf::from(&args[0]));
     made_up(&mut answers);
     many_comparisons(&mut answers);
+    updated_harness(&mut answers);
     if let Some(path) = args.get(1) {
         let trials = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         real_traces(&mut answers, trials);

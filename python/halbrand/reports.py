@@ -293,14 +293,15 @@ class HarnessComparison(TypedDict):
     """Whether the harness could explain the difference between two agents.
 
     `versions_apart` says for each harness how much of the comparison is between runs in different
-    versions of it, from 0 to 1. `tasks_needed` counts all tasks of a study, with the ones that a
-    plan keeps for later tests. `enough_with_held_back` says that those would settle the answer.
+    versions of it, from 0 to 1, or None if that is not known. `tasks_needed` counts all tasks of a
+    study, with the ones that a plan keeps for later tests. `enough_with_held_back` says that those
+    should settle an unclear answer, or would be enough to check at all where there are too few.
     """
 
     agents: list[str]
     harnesses: list[str]
     ran_in: list[list[str]]
-    versions_apart: list[float]
+    versions_apart: list[float | None]
     answer: Answer
     verdict: Verdict
     finding: str
@@ -336,6 +337,18 @@ class HarnessEffect(TypedDict):
     told_apart: list[Estimate]
 
 
+class NotCompared(TypedDict):
+    """Runs of two agents on the same tasks that were not compared.
+
+    Too few of these tasks ran in the same versions of the harnesses. `runs` says how many runs
+    there are in each version.
+    """
+
+    agents: list[str]
+    harnesses: list[str]
+    runs: dict[str, int]
+
+
 class CheckReport(TypedDict):
     """What `Study.check` returns.
 
@@ -349,6 +362,7 @@ class CheckReport(TypedDict):
     scores: list[ScoreComparison]
     harness_effects: list[HarnessEffect]
     versions: dict[str, dict[str, list[str | None]]]
+    not_compared: list[NotCompared]
     tests: int
     without_actions: int
     cutoff_unit: str
