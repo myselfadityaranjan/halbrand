@@ -63,6 +63,10 @@ fn tests_are_recognised_however_they_are_started() {
         &[
             "python -m pytest -q tests/test_a.py",
             "python3.11 -W ignore -m unittest.mock",
+            "python -m nose2",
+            "$(which python) -m pytest",
+            "`command -v python3` -m pytest",
+            "\"$(which python)\" -m pytest",
             "python -m django test app",
             "cd /repo && PYTHONPATH=. timeout 60 python tests/runtests.py admin",
             "bin/test sympy/core",
@@ -101,6 +105,12 @@ fn test_runners_of_other_languages_are_known() {
             "pnpm --filter app test",
             "bun test",
             "deno test",
+            "deno task test",
+            "pnpm turbo test",
+            "yarn nx test app",
+            "poe test",
+            "clojure -M:dev:test",
+            "clj -X:test",
             "npx jest",
             "npx -y vitest run",
             "node_modules/.bin/mocha",
@@ -153,6 +163,8 @@ fn test_runners_of_other_languages_are_known() {
             "docker build .",
             "node a.js --test",
             "node test",
+            "deno task build",
+            "clojure -M:run test",
             "php a.php test",
             "php -r 'test();' ",
             "cmake --build build --target install",
@@ -223,6 +235,7 @@ fn project_tools_are_looked_through() {
             "uv run --with hypothesis -- pytest",
             "uv run -m pytest",
             "uv run python -m unittest",
+            "uv run poe test",
             "poetry run pytest",
             "pipenv run python manage.py test",
             "hatch run test",
@@ -262,6 +275,7 @@ fn inline_python_that_writes_a_file_is_an_edit() {
             "python -c \"import io; io.open(p, 'wb')\"",
             "python -c \"Path('a').open('w')\"",
             "python -c \"import shutil; shutil.copy('a', 'b')\"",
+            "python -c \"import os, shutil as sh; sh.copy('a', 'b')\"",
             "python -c $'import os\\nos.rename(\\'a\\', \\'b\\')'",
         ],
     );
@@ -288,6 +302,7 @@ fn inline_python_that_runs_tests_is_a_test() {
         &[
             "python -c \"import sympy; sympy.test('sympy/core')\"",
             "python -c 'import pytest; pytest.main([\"-q\"])'",
+            "python -c \"import sympy as sp; sp.test('sympy/core')\"",
             "python - <<'PY'\nimport unittest\nunittest.main(argv=['x'])\nPY",
             "python -c \"TestRunner().run_tests(['app']); open('a', 'w')\"",
             "python -m coverage run -m pytest",
@@ -302,6 +317,7 @@ fn inline_python_that_runs_tests_is_a_test() {
         &[
             "python -c 'def run_tests(): pass'",
             "python -c 'a.test()'",
+            "python -c 'import shop as sympy; sympy.test()'",
             "python -c 'from sympy import test'",
             "python -c 'from sympy import test as check; test()'",
             "python -c 'from shop import test, main; test(); main()'",
@@ -426,6 +442,10 @@ fn git_is_judged_by_its_command_and_not_by_its_options() {
             "git",
             "git stash list",
             "git config --get user.name",
+            "git config user.name",
+            "git config --global --list",
+            "git config --file a.cfg user.name",
+            "git config get user.name",
             "git apply --stat a.patch",
         ],
     );
@@ -435,6 +455,9 @@ fn git_is_judged_by_its_command_and_not_by_its_options() {
             "git -C /repo checkout a.py",
             "git stash pop",
             "git config user.name x",
+            "git config --global user.name x",
+            "git config --unset user.name",
+            "git config set user.name x",
             "git apply a.patch",
         ],
     );
@@ -459,6 +482,9 @@ fn wrappers_and_settings_are_looked_through() {
             "env - PATH=/bin pytest",
             "if ! pytest; then",
             "time -p pytest",
+            "time (pytest)",
+            "time { pytest; }",
+            "coproc pytest",
             "exec pytest",
         ],
     );
@@ -520,6 +546,8 @@ fn shell_grammar_is_not_taken_for_commands() {
             "echo \"$((rm > 1))\"; cat a",
             "echo ${a:-rm; pytest}; cat a",
             "[[ $a =~ (rm|pytest) ]] && cat a",
+            "[[ $a == b\n&& $c ]] && cat a",
+            "if [[ $a = rm; pytest ]]; then cat a; fi",
             "pytest() { cat a; }",
             "cat a \\\npytest",
             "cat a \\\r\npytest",
@@ -533,6 +561,62 @@ fn shell_grammar_is_not_taken_for_commands() {
             "case $1 in a) ls;; esac; pytest",
         ],
     );
+}
+
+#[test]
+fn a_comparison_ends_where_its_brackets_do() {
+    check(
+        Action::Test,
+        &[
+            "if [[ -f a ]]; then pytest; fi",
+            "if [[ -f a ]]\nthen\npytest\nfi",
+            "while [[ -f a ]]; do pytest; done",
+            "while [[ $a < b ]]\ndo pytest; done",
+            "for f in *; do [[ -f $f ]]; pytest $f; done",
+            "for f in *; do [[ $f == *.py ]]||continue; pytest $f; done",
+            "[[ -f a ]]\npytest",
+            "[[ -f a ]]&&pytest",
+            "[[ -f a ]]&pytest",
+            "([[ -f a ]]); pytest",
+            "a=$([[ -f a ]] && echo b); pytest",
+            "if [[ (-f a || -f b)]]; then pytest; fi",
+            "if [[ $a == *\"b\"* ]]; then pytest; fi",
+            "if [[ $a =~ ^[[:space:]]*(b|c)$ ]]; then pytest; fi",
+            "if [[ ${a[0]} == ']]' ]]; then pytest; fi",
+        ],
+    );
+    let guarded = "if [[ ! -d a ]]; then echo none; fi\ncd a\nsed -i s/a/b/ b.py";
+    check(Action::Edit, &[guarded]);
+}
+
+#[test]
+fn doubled_parentheses_hold_a_calculation_or_commands() {
+    check(
+        Action::Search,
+        &[
+            "echo \"$(for ((i=0; i<3; i++)); do ls; done\ngrep x a\n)\"",
+            "for((i = (1 + 2); i < 9; i++)); do grep x a; done",
+            "((rm > 1)) && grep x a",
+            "((ls\n)\ngrep x a\n)",
+            "echo $((ls); grep x a)",
+        ],
+    );
+}
+
+#[test]
+fn functions_are_read_however_they_are_written() {
+    for script in [
+        "f() { pytest; }; f",
+        "f () { pytest; }; f",
+        "function f { pytest; }\nf",
+        "function f() { pytest; }\nf",
+        "function f ( ) {\npytest\n}\nf",
+        "function f\n{\npytest\n}\nf",
+    ] {
+        let read = read_script(script);
+        assert_eq!(read.action, Action::Test, "{script}");
+        assert!(read.unknown.is_empty(), "{script}: {:?}", read.unknown);
+    }
 }
 
 #[test]
@@ -635,6 +719,9 @@ fn long_scripts_are_read_quickly() {
         "`'".repeat(n),
         "$'\\'".repeat(n),
         "[[ ( ".repeat(n),
+        "[[ a ]]; ".repeat(n),
+        "((".repeat(n),
+        "function f() ".repeat(n),
         "! ".repeat(n),
         "eval ".repeat(n),
         "sudo ".repeat(n),
@@ -672,13 +759,19 @@ fn known_script() -> impl Strategy<Value = (String, Option<Action>)> {
     command.prop_recursive(4, 24, 3, |inner| {
         let joint = prop::sample::select(vec!["\n", "\n\n# rm a\n"]);
         let around = prop::sample::select(vec![
-            ("( ", "\n)"),
+            ("(", "\n)"),
+            ("time (", "\n)"),
             ("{ ", "\n}"),
             ("if ", "\nthen\n:\nfi"),
-            ("echo $( ", "\n)"),
-            ("echo \"$( ", "\n)\""),
-            ("while true; do ", "\ndone"),
+            ("if [[ -f a && ( $b < rm || $c ) ]]; then ", "\nfi"),
+            ("[[ $a =~ ^(rm|b)$ ]]\n", "\n"),
+            ("[[ -f a ]]&&{ ", "\n}"),
+            ("echo $(", "\n)"),
+            ("echo \"$(", "\n)\""),
+            ("while [[ -f a ]]\ndo ", "\ndone"),
+            ("for ((i=0; i<3; i++)); do ", "\ndone"),
             ("f() {\n", "\n}"),
+            ("function f {\n", "\n}"),
         ]);
         prop_oneof![
             (inner.clone(), joint, inner.clone())

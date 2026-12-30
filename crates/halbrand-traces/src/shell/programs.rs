@@ -198,7 +198,7 @@ const TEST_PROGRAMS: [&str; 34] = [
 ];
 
 /// Programs whose first word says what to do, with their words for testing besides `test`.
-const COMMAND_PROGRAMS: [(&str, Words); 38] = [
+const COMMAND_PROGRAMS: [(&str, Words); 39] = [
     ("anchor", &[]),
     ("artisan", &[]),
     ("bazel", &["coverage"]),
@@ -231,6 +231,7 @@ const COMMAND_PROGRAMS: [(&str, Words); 38] = [
     ("pants", &[]),
     ("playwright", &[]),
     ("pnpm", &["t"]),
+    ("poe", &[]),
     ("rails", &[]),
     ("stack", &[]),
     ("swift", &[]),
@@ -323,6 +324,13 @@ fn tests(name: &str, arguments: &[String]) -> bool {
     if TEST_PROGRAMS.contains(&name) {
         return true;
     }
+    if matches!(name, "clj" | "clojure") {
+        // Their options name what to use from the project, as in `-M:dev:test`.
+        return arguments
+            .iter()
+            .filter(|word| is_option(word))
+            .any(|word| word.split(':').skip(1).any(is_test_target));
+    }
     if let Some(more) = words_of(&BUILD_PROGRAMS, name) {
         let mut words = arguments;
         while let Some((target, after)) = without_options(words, BUILD_VALUES).split_first() {
@@ -337,7 +345,7 @@ fn tests(name: &str, arguments: &[String]) -> bool {
         let mut words = without_options(arguments, COMMAND_VALUES);
         if let Some((first, after)) = words.split_first() {
             let skipped = match first.as_str() {
-                "run" | "run-script" => 0,
+                "run" | "run-script" | "task" => 0,
                 "workspace" => 1,
                 _ => after.len() + 1,
             };
@@ -345,10 +353,8 @@ fn tests(name: &str, arguments: &[String]) -> bool {
                 words = without_options(after, COMMAND_VALUES);
             }
         }
-        words.first().is_some_and(|word| {
-            is_test_target(word)
-                || more.contains(&word.as_str())
-                || TEST_PROGRAMS.contains(&word.as_str())
+        words.split_first().is_some_and(|(word, after)| {
+            is_test_target(word) || more.contains(&word.as_str()) || tests(word, after)
         })
     })
 }
@@ -435,6 +441,7 @@ pub fn git_action(arguments: &[String]) -> Action {
     let first = rest.first().map_or("", String::as_str);
     match (verb.as_str(), first) {
         ("grep", _) => Action::Search,
+        ("config", _) => git_config(rest),
         (
             "blame" | "branch" | "cat-file" | "cherry" | "count-objects" | "describe" | "diff"
             | "diff-files" | "diff-index" | "diff-tree" | "for-each-ref" | "help" | "log"
@@ -446,10 +453,27 @@ pub fn git_action(arguments: &[String]) -> Action {
         | ("stash", "list" | "show")
         | ("submodule", "status" | "summary")
         | ("worktree", "list")
-        | ("config", "-l" | "--list" | "--get" | "--get-all" | "--get-regexp" | "get" | "list")
         | ("apply", "--check" | "--numstat" | "--stat" | "--summary")
         | ("check-attr" | "check-ignore" | "fsck", _) => Action::Read,
         _ => Action::Edit,
+    }
+}
+
+/// `git config` reads a setting if it gets only the name of one.
+fn git_config(arguments: &[String]) -> Action {
+    const READS: Words = &["-l", "--list", "--get", "--get-all", "--get-regexp"];
+    const EDITS: Words = &["-e", "--edit", "--unset", "--unset-all", "edit"];
+    const VALUES: Words = &["-f", "--file", "--blob", "--type", "--default"];
+    let has = |some: Words| arguments.iter().any(|word| some.contains(&word.as_str()));
+    let reads = match without_options(arguments, VALUES) {
+        _ if has(READS) => true,
+        [] | [_] => !has(EDITS),
+        [verb, ..] => matches!(verb.as_str(), "get" | "list"),
+    };
+    if reads {
+        Action::Read
+    } else {
+        Action::Edit
     }
 }
 
@@ -532,25 +556,27 @@ pub fn usual(name: &str) -> Usual {
         "." | "R" | "Rscript" | "ansible-playbook" | "antlr4" | "apk" | "apt" | "apt-get"
         | "ar" | "as" | "asdf" | "autoconf" | "automake" | "autopep8" | "autoreconf" | "aws"
         | "az" | "bandit" | "black" | "brew" | "bunx" | "c++" | "cc" | "clang" | "clang++"
-        | "clang-format" | "cmake" | "conda" | "coverage" | "curl" | "cython" | "dnf"
-        | "docker" | "docker-compose" | "dpkg" | "dpkg-query" | "dvips" | "elixir" | "erl"
-        | "erlc" | "eslint" | "ffmpeg" | "fakeroot" | "flake8" | "g++" | "gcc" | "gcloud"
-        | "gdb" | "gem" | "gfortran" | "gh" | "ghc" | "gofmt" | "goimports" | "golangci-lint"
-        | "gpg" | "groovy" | "helm" | "hg" | "iconv" | "irb" | "isort" | "java" | "javac"
-        | "javap" | "jshint" | "julia" | "jupyter" | "kill" | "killall" | "kotlin" | "kotlinc"
-        | "kubectl" | "latex" | "latexmk" | "ld" | "lldb" | "lua" | "luajit" | "mamba"
-        | "micromamba" | "mise" | "mongo" | "msgfmt" | "mypy" | "mysql" | "nasm" | "nc" | "nim"
-        | "node" | "nodejs" | "npx" | "nvm" | "ocaml" | "ocamlfind" | "opam" | "openssl"
-        | "pandoc" | "parallel" | "pdflatex" | "pdm" | "perl" | "php" | "ping" | "pipenv"
-        | "pipx" | "pixi" | "pkg-config" | "pkill" | "poetry" | "pre-commit" | "prettier"
-        | "psql" | "pycodestyle" | "pydocstyle" | "pyenv" | "pyflakes" | "pylint" | "pyright"
-        | "qemu-system-x86_64" | "racket" | "rbenv" | "redis-cli" | "redis-server" | "rpm"
-        | "ruby" | "ruff" | "runghc" | "rustc" | "rustfmt" | "rustup" | "rye" | "scala"
-        | "scalac" | "scp" | "screen" | "service" | "shellcheck" | "source" | "sphinx-build"
-        | "sphinx-quickstart" | "sqlite3" | "ssh" | "strace" | "strip" | "su" | "svn"
-        | "swiftc" | "systemctl" | "tar" | "telnet" | "terraform" | "tmux" | "ts-node" | "tsc"
-        | "tsx" | "twine" | "uv" | "uvicorn" | "uvx" | "valgrind" | "virtualenv" | "wget"
-        | "xelatex" | "yapf" | "yum" => Usual::Does(Action::Run),
+        | "clang-format" | "clj" | "clojure" | "cmake" | "conda" | "coverage" | "curl"
+        | "cython" | "dnf" | "docker" | "docker-compose" | "dpkg" | "dpkg-query" | "dvips"
+        | "elixir" | "erl" | "erlc" | "eslint" | "ffmpeg" | "fakeroot" | "flake8" | "g++"
+        | "gcc" | "gcloud" | "gdb" | "gem" | "gfortran" | "gh" | "ghc" | "gofmt" | "goimports"
+        | "golangci-lint" | "gpg" | "groovy" | "helm" | "hg" | "iconv" | "irb" | "isort"
+        | "java" | "javac" | "javap" | "jshint" | "julia" | "jupyter" | "kill" | "killall"
+        | "kotlin" | "kotlinc" | "kubectl" | "latex" | "latexmk" | "ld" | "lldb" | "lua"
+        | "luajit" | "mamba" | "micromamba" | "mise" | "mongo" | "msgfmt" | "mypy" | "mysql"
+        | "nasm" | "nc" | "nim" | "node" | "nodejs" | "npx" | "nvm" | "ocaml" | "ocamlfind"
+        | "opam" | "openssl" | "pandoc" | "parallel" | "pdflatex" | "pdm" | "perl" | "php"
+        | "ping" | "pipenv" | "pipx" | "pixi" | "pkg-config" | "pkill" | "poetry"
+        | "pre-commit" | "prettier" | "psql" | "pycodestyle" | "pydocstyle" | "pyenv"
+        | "pyflakes" | "pylint" | "pyright" | "qemu-system-x86_64" | "racket" | "rbenv"
+        | "redis-cli" | "redis-server" | "rpm" | "ruby" | "ruff" | "runghc" | "rustc"
+        | "rustfmt" | "rustup" | "rye" | "scala" | "scalac" | "scp" | "screen" | "service"
+        | "shellcheck" | "source" | "sphinx-build" | "sphinx-quickstart" | "sqlite3" | "ssh"
+        | "strace" | "strip" | "su" | "svn" | "swiftc" | "systemctl" | "tar" | "telnet"
+        | "terraform" | "tmux" | "ts-node" | "tsc" | "tsx" | "twine" | "uv" | "uvicorn" | "uvx"
+        | "valgrind" | "virtualenv" | "wget" | "xelatex" | "yapf" | "yum" => {
+            Usual::Does(Action::Run)
+        }
         _ if words_of(&BUILD_PROGRAMS, name).is_some()
             || words_of(&COMMAND_PROGRAMS, name).is_some() =>
         {

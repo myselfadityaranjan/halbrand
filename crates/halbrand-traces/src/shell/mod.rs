@@ -103,7 +103,7 @@ impl Reader {
         let mut in_project = false;
         while let Some((first, rest)) = words.split_first() {
             let name = file_name(first);
-            words = if script::is_keyword(first) || sets_variable(first) {
+            words = if sets_variable(first) {
                 rest
             } else if let Some(inner) = launched(&RUNNERS, name, rest) {
                 in_project = true;
@@ -272,14 +272,12 @@ fn python(arguments: &[String], input: Option<&str>) -> Action {
 }
 
 fn python_module(module: &str, arguments: &[String]) -> Action {
-    const TESTS: [&str; 8] = [
-        "doctest", "nose", "nose2", "nox", "pytest", "test", "tox", "unittest",
-    ];
+    const TESTS: [&str; 4] = ["doctest", "nose", "test", "unittest"];
     let package = module.split('.').next().unwrap_or(module);
     match package {
         "coverage" => coverage(arguments),
         "django" if programs::runs_tests("django-admin", arguments) => Action::Test,
-        _ if TESTS.contains(&package) => Action::Test,
+        _ if TESTS.contains(&package) || programs::runs_tests(package, arguments) => Action::Test,
         _ => Action::Run,
     }
 }

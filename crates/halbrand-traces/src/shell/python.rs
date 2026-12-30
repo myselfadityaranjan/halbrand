@@ -1,6 +1,6 @@
 //! What a piece of Python does that is written into a command, as in `python -c '...'`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::action::Action;
 
@@ -54,17 +54,27 @@ enum Token<'a> {
 
 /// Every call as the name before the last dot, if there is one, and the name that is called.
 fn calls<'a>(tokens: &'a [Token<'a>]) -> impl Iterator<Item = (usize, Option<&'a str>, &'a str)> {
-    tokens.windows(2).enumerate().filter_map(|(i, pair)| {
+    let renamed = renamed(tokens);
+    tokens.windows(2).enumerate().filter_map(move |(i, pair)| {
         let [Token::Name(name), Token::Mark('(')] = pair else {
             return None;
         };
         let is_method = i > 0 && tokens[i - 1] == Token::Mark('.');
         let object = is_method.then(|| match i.checked_sub(2).map(|at| tokens[at]) {
-            Some(Token::Name(object)) => object,
+            Some(Token::Name(object)) => renamed.get(object).copied().unwrap_or(object),
             _ => "",
         });
         Some((i, object, *name))
     })
+}
+
+/// What names stand for, as in `import sympy as sp`.
+fn renamed<'a>(tokens: &[Token<'a>]) -> BTreeMap<&'a str, &'a str> {
+    let names = tokens.windows(3).filter_map(|words| match words {
+        [Token::Name(name), Token::Name("as"), Token::Name(here)] => Some((*here, *name)),
+        _ => None,
+    });
+    names.collect()
 }
 
 fn calls_tests(tokens: &[Token]) -> bool {

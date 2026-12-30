@@ -13,6 +13,9 @@ pub struct Command {
     pub reads_from: Option<usize>,
 }
 
+/// The longest calculation in `(( ))` that is looked for, in bytes.
+const LONGEST_CALCULATION: usize = 300;
+
 /// All commands of a script, also those inside `( )`, `$( )` and backticks.
 pub fn commands(text: &str) -> Vec<Command> {
     let mut parser = Parser::new(text, text.len());
@@ -56,7 +59,7 @@ struct Scope {
     braces: usize,
     /// Whether the pattern of a `case` stands here.
     pattern: bool,
-    /// Whether this is inside `[[ ]]`, where `<`, `>` and parentheses compare.
+    /// Whether this is inside `[[ ]]`.
     compares: bool,
 }
 
@@ -103,8 +106,10 @@ impl<'a> Parser<'a> {
                 self.quoted(c);
             } else if start < self.plain_from && matches!(c, '\'' | '"' | '`') {
                 self.quote(c, start)?;
-            } else if self.scope.braces > 0 || self.scope.compares {
-                self.literal(c);
+            } else if self.scope.braces > 0 {
+                self.expansion(c);
+            } else if self.scope.compares {
+                self.comparison(c);
             } else {
                 self.plain(c);
             }
@@ -135,7 +140,6 @@ impl<'a> Parser<'a> {
                 }
                 None => {}
             },
-            '$' if self.rest().starts_with("((") => self.calculate(),
             '$' if self.rest().starts_with('(') => self.substitute(),
             '`' => self.backtick(self.at - 1),
             c => self.push(c),
@@ -170,16 +174,29 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// One character that only means something to `${ }` and `[[ ]]`.
-    fn literal(&mut self, c: char) {
+    /// One character inside `${ }`.
+    fn expansion(&mut self, c: char) {
         match c {
             '\\' => _ = self.next().map(|c| self.push(c)),
             '$' => self.dollar(),
-            '}' if self.scope.braces > 0 => {
-                self.scope.braces -= 1;
+            c => {
+                self.scope.braces -= usize::from(c == '}');
                 self.push(c);
             }
-            c if self.scope.braces == 0 && c.is_ascii_whitespace() => self.end_word(),
+        }
+    }
+
+    /// One character inside `[[ ]]`. Only the word `]]` ends it, and nothing in it is a command.
+    fn comparison(&mut self, c: char) {
+        match c {
+            '\\' => _ = self.next().map(|c| self.push(c)),
+            '$' => self.dollar(),
+            c if c.is_ascii_whitespace() || "()<>&|;".contains(c) => {
+                self.end_word();
+                if !self.scope.compares {
+                    self.plain(c);
+                }
+            }
             c => self.push(c),
         }
     }
@@ -243,9 +260,7 @@ impl<'a> Parser<'a> {
 
     fn dollar(&mut self) {
         let rest = self.rest();
-        if rest.starts_with("((") {
-            self.calculate();
-        } else if rest.starts_with('(') {
+        if rest.starts_with('(') {
             self.substitute();
         } else if rest.starts_with('{') {
             self.word().push_str("${");
@@ -283,42 +298,66 @@ impl<'a> Parser<'a> {
         self.push('$');
     }
 
-    /// Enters `$( )`, whose first parenthesis comes next.
+    /// Enters `$( )` or `$(( ))`, whose first parenthesis comes next.
     fn substitute(&mut self) {
         self.word().push_str("$()");
         self.at += 1;
-        self.open(Kind::Parentheses, self.at);
+        if self.calculates() {
+            self.calculate();
+        } else {
+            self.open(Kind::Parentheses, self.at);
+        }
     }
 
-    /// Enters `$(( ))`, whose first parenthesis comes next.
+    /// Enters `(( ))`, whose second parenthesis comes next.
     fn calculate(&mut self) {
-        self.word().push_str("$()");
-        self.at += 2;
+        self.at += 1;
         self.open(Kind::Values, self.at);
         self.scope.parentheses = 1;
     }
 
+    /// Whether the parenthesis just read starts a calculation. If the two at the end are apart, as
+    /// in `((a); b)`, these are commands.
+    fn calculates(&self) -> bool {
+        let Some(inside) = self.rest().strip_prefix('(') else {
+            return false;
+        };
+        let mut open = 1;
+        let mut bytes = inside.bytes().take(LONGEST_CALCULATION);
+        while let Some(byte) = bytes.next() {
+            match byte {
+                b'(' => open += 1,
+                b')' => open -= 1,
+                _ => {}
+            }
+            if open == 0 {
+                return bytes.next() == Some(b')');
+            }
+        }
+        false
+    }
+
     fn parenthesis(&mut self) {
-        let calculates = self.rest().starts_with('(');
-        let empty = self.rest().trim_start_matches([' ', '\t']).starts_with(')');
-        let starts_command = self.starts_command();
-        let scope = &mut self.scope;
-        if scope.kind == Kind::Values || scope.pattern {
-            scope.parentheses += usize::from(!scope.pattern);
+        if self.scope.kind == Kind::Values || self.scope.pattern {
+            self.scope.parentheses += usize::from(!self.scope.pattern);
             return;
         }
-        match &mut scope.word {
+        let empty = self.rest().trim_start_matches([' ', '\t']).starts_with(')');
+        let words = &self.commands[self.scope.command].words;
+        let starts_command = can_start_command(words);
+        match &self.scope.word {
             Some(word) if word.ends_with('=') => self.open(Kind::Values, self.at),
-            Some(_) if empty && starts_command => self.define_function(),
-            None if empty && !starts_command => self.define_function(),
-            None if starts_command && calculates => {
-                self.at += 1;
-                self.open(Kind::Values, self.at);
-                self.scope.parentheses = 1;
+            _ if self.calculates() => {
+                self.end_word();
+                self.calculate();
             }
+            Some(_) if empty && (starts_command || words == &["function"]) => {
+                self.define_function();
+            }
+            None if empty && !starts_command => self.define_function(),
             None if starts_command => self.open(Kind::Parentheses, self.at),
             _ => {
-                scope.parentheses += 1;
+                self.scope.parentheses += 1;
                 self.push('(');
             }
         }
@@ -345,19 +384,16 @@ impl<'a> Parser<'a> {
 
     /// Turns `name ( )` into `function name`.
     fn define_function(&mut self) {
-        self.end_word();
         self.at += self.rest().find(')').map_or(0, |end| end + 1);
-        let command = self.scope.command;
-        self.commands[command]
-            .words
-            .insert(0, "function".to_owned());
+        let words = &mut self.commands[self.scope.command].words;
+        let name = self.scope.word.take().or_else(|| words.pop());
+        *words = std::iter::once("function".to_owned()).chain(name).collect();
         self.end_command(None);
     }
 
     fn input(&mut self) {
         self.drop_descriptor();
         let redirect = if self.rest().starts_with('(') {
-            self.at -= 1;
             return self.substitute();
         } else if self.skip("<<") {
             Redirect::HereString
@@ -375,7 +411,6 @@ impl<'a> Parser<'a> {
     fn output(&mut self) {
         let descriptor = self.drop_descriptor();
         if self.rest().starts_with('(') {
-            self.at -= 1;
             return self.substitute();
         }
         let to_descriptor = !self.skip(">") && !self.skip("|") && self.skip("&");
@@ -441,16 +476,20 @@ impl<'a> Parser<'a> {
         let command = &mut self.commands[scope.command];
         match scope.redirect.take() {
             None => {
+                let starts_command = can_start_command(&command.words);
+                if starts_command && is_keyword(&word) {
+                    return;
+                }
                 let starts_case =
                     word == "in" && command.words.first().is_some_and(|w| w == "case");
                 let ends_case = word == "esac" && command.words.is_empty();
-                let starts_command = command.words.last().is_none_or(|last| is_keyword(last));
+                let names_function = command.words == ["function"];
                 scope.compares = word != "]]" && (scope.compares || starts_command && word == "[[");
                 scope.pattern &= !ends_case;
                 command.words.push(word);
-                if starts_case {
+                if starts_case || names_function {
                     self.end_command(None);
-                    self.scope.pattern = true;
+                    self.scope.pattern = starts_case;
                 }
             }
             Some(Redirect::File) => command.writes |= !word.starts_with("/dev/"),
@@ -486,15 +525,16 @@ impl<'a> Parser<'a> {
 
     fn close(&mut self) {
         self.end_word();
-        if let Some(outer) = self.outer.pop() {
-            self.scope = outer;
+        let Some(outer) = self.outer.pop() else {
+            return;
+        };
+        let inside = &self.text[self.scope.opened_at..self.at - 1];
+        self.scope = outer;
+        if let (Some(word), Some(program)) = (&mut self.scope.word, looked_up(inside)) {
+            if let Some(before) = word.strip_suffix("$()") {
+                *word = format!("{before}{program}");
+            }
         }
-    }
-
-    /// Whether a new command can start here.
-    fn starts_command(&self) -> bool {
-        let last = self.commands[self.scope.command].words.last();
-        last.is_none_or(|word| is_keyword(word))
     }
 
     fn word(&mut self) -> &mut String {
@@ -539,10 +579,24 @@ impl Scope {
     }
 }
 
+/// The program whose path `$(which NAME)` or `$(command -v NAME)` stands for.
+fn looked_up(inside: &str) -> Option<&str> {
+    let inside = inside.trim_start_matches('`').trim();
+    let finds = ["which ", "command -v "];
+    let name = finds.iter().find_map(|find| inside.strip_prefix(find))?;
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
+    name.chars().all(is_plain).then_some(name)
+}
+
 /// Words that stand before a command and are not part of it.
-pub fn is_keyword(word: &str) -> bool {
+fn is_keyword(word: &str) -> bool {
     matches!(
         word,
-        "!" | "{" | "do" | "elif" | "else" | "if" | "then" | "until" | "while"
+        "!" | "{" | "coproc" | "do" | "elif" | "else" | "if" | "then" | "until" | "while"
     )
+}
+
+/// Whether the next word after these is still the start of a command.
+fn can_start_command(words: &[String]) -> bool {
+    words.last().is_none_or(|word| word == "time")
 }
