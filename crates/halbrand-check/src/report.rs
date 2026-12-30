@@ -962,15 +962,18 @@ whether a difference holds elsewhere.
             note.map(|note| note.split_whitespace().collect::<Vec<_>>().join(" "))
         };
         assert_eq!(last_line(vec![left_out([0, 0])]), None);
+        let written = |runs| serde_json::to_value(left_out(runs)).unwrap();
+        assert_eq!(written([0, 0]).get("runs_left_out"), None);
+        assert_eq!(written([0, 2])["runs_left_out"], serde_json::json!([0, 2]));
         let found = vec![left_out([400, 0]), left_out([0, 0]), left_out([1, 20])];
         assert_eq!(
             last_line(found).unwrap(),
             "400 of A in A vs B (X, Y); 1 of A and 20 of B in A vs B (X, Y)."
         );
-        let many = last_line(vec![left_out([0, 3]); MOST_ROWS + 2]).unwrap();
+        let many = last_line(vec![left_out([0, 3]); MOST_ROWS + 1]).unwrap();
         assert_eq!(many.matches("3 of B").count(), MOST_ROWS);
         assert!(
-            many.ends_with("; and 2 more, listed with --json."),
+            many.ends_with("; and 1 more, listed with --json."),
             "{many}"
         );
     }
