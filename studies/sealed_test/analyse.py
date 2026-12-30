@@ -15,7 +15,7 @@ import json
 import subprocess
 import sys
 import tempfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -48,10 +48,15 @@ def read_runs(found: hb.Study) -> Runs:
     bundle = found.bundle
     config = bundle.read_study_config()
     agent = {row["trial_id"]: row["target"] for row in bundle.read_labels()}
-    harness = {row["trial_id"]: row["runner"] for row in bundle.read_context()}
+    context = bundle.read_context()
+    harness = {row["trial_id"]: row["runner"] for row in context}
     events = defaultdict(list)
     for event in bundle.read_observations():
         events[event["trial_id"]].append(event)
+    slots = Counter((r["task_lineage"], agent[r["trial_id"]], r["runner"]) for r in context)
+    if twice := sorted(slot for slot, n in slots.items() if n > 1):
+        task, who, where = twice[0]
+        raise SystemExit(f"there is more than one run of {task} by {who} in {where}")
     done = [
         a
         for a in bundle.read_assignments()

@@ -318,16 +318,21 @@ def test_the_sealed_outcome() -> None:
 
 
 def test_the_sealed_score_knows_what_carries_over() -> None:
-    """A reads and B edits. In the third harness it is the other way round."""
+    """A reads and B edits. The second harness makes both do much more of everything, which changes
+    nothing between them. In the third it is the other way round."""
     rng = np.random.default_rng(1)
 
     def runs(prefix: str) -> analyse.Runs:
         return {
             (agent, harness, f"{prefix}{task}"): {
-                cutoff: [rng.normal([sign, -sign], 1.0) * scale] for cutoff in (5, 10)
+                cutoff: [rng.normal([sign, -sign], 1.0) * scale + more] for cutoff in (5, 10)
             }
             for agent, side in (("A", 1), ("B", -1))
-            for harness, sign, scale in (("X", side, 1), ("Y", side, 9), ("Z", -side, 1))
+            for harness, sign, scale, more in (
+                ("X", side, 1, 0),
+                ("Y", side, 9, 40),
+                ("Z", -side, 1, 0),
+            )
             for task in range(60)
         }
 
@@ -336,6 +341,38 @@ def test_the_sealed_score_knows_what_carries_over() -> None:
     turned = analyse.score_comparison(development, sealed, ("A", "B"), ("X", "Z"))
     assert same["drop"] < 0.05 and same["drops"][0]["within"] > 0.9
     assert (turned["sealed"], turned["drops"][1]["across"] < 0.1) == (MATTERS, True)
+
+
+def test_a_second_run_of_a_task_is_refused(tmp_path: Path) -> None:
+    """Otherwise a folder that was set aside for a second try could replace the real run."""
+    call = {
+        "tool_call_id": "1",
+        "function_name": "bash_command",
+        "arguments": {"command": "cat a.py"},
+    }
+    log = {
+        "schema_version": "ATIF-v1.7",
+        "agent": {"name": "mini-swe-agent", "version": "3"},
+        "steps": [{"step_id": 1, "source": "agent", "message": "", "tool_calls": [call]}],
+    }
+
+    def write(name: str, model: str) -> None:
+        folder = tmp_path / "runs" / "t1" / name
+        (folder / "agent").mkdir(parents=True)
+        info = {"name": "mini-swe-agent", "version": "3", "model_info": {"name": model}}
+        result = {"trial_name": name, "task_name": "t1", "agent_info": info, "exception_info": None}
+        (folder / "result.json").write_text(json.dumps(result))
+        (folder / "agent" / "trajectory.json").write_text(json.dumps(log))
+
+    def read(out: str) -> analyse.Runs:
+        return analyse.read_runs(analyse.study(tmp_path / "runs", tmp_path / out))
+
+    write("first", "m")
+    write("other", "n")
+    assert len(read("one.hb")) == 2
+    write("second", "m")
+    with pytest.raises(SystemExit, match="more than one run of t1 by m in mini-swe-agent"):
+        read("two.hb")
 
 
 def test_a_half_finished_test_cannot_be_sealed(
