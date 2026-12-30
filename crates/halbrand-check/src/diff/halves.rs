@@ -33,7 +33,7 @@ impl Halves {
         let mut bits = number;
         (0..self.groups).map(move |group| {
             if drawn && group % 64 == 0 {
-                bits = coins.next();
+                bits = coins.bits();
             }
             bits >> (group % 64) & 1 == 1
         })
