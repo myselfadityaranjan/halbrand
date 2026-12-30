@@ -37,7 +37,9 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | The setup warning can miss a giveaway in very small studies | With 4 to 7 tasks it missed 16 of 234 simulated ones. With one task there is nothing to measure. | Reproduced |
 | Drives without file locks | On some network drives, two programs that change a study at the same moment can still collide. Write from one program at a time there. | From reading |
 | Model names that differ in case only | On most Macs and Windows PCs, `M` and `m` share one file, and reading the first one gives a checksum error. | Reproduced |
-| A study from a newer version cannot be opened | If its tables have columns that this version does not know, every step asks for a newer version. So does `halbrand withdraw --delete`, so delete with the version that wrote the study. | Reproduced |
+| A study from a newer version cannot be opened | If its tables have columns that this version does not know, every step asks for a newer version. Only `halbrand withdraw --delete` works, and it keeps those columns. | Reproduced |
+| Large numbers in unknown fields are rounded | This holds for whole numbers with more than 64 bits in fields of `manifest.json` that Halbrand does not know. Store them as text. | Reproduced |
+| Deleted data can remain on the drive | Halbrand removes the files, but it cannot clean free space, snapshots or backups. | From reading |
 | A comparison of two versions has no command | It is a function of the Rust crate `halbrand-check` for now. | From reading |
 
 ## Tests, benchmarks and packaging
