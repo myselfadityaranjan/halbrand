@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use halbrand_anor::{
-    validate_identifier, AssessmentState, FeatureView, ObservationRecord, PhysicalUnit,
-    SourceGranularity,
+    validate_identifier, AssessmentState, ExtractConfig, FeatureView, ObservationRecord,
+    PhysicalUnit, SourceGranularity,
 };
 use halbrand_ithil::{replay_trial, QuarantinePolicy, ReplayConfig, ReplaySummary};
 use serde::{Deserialize, Serialize};
@@ -27,8 +27,9 @@ pub struct TrialEvents {
 pub struct ExtractRequest {
     pub views: Vec<ViewKind>,
     pub cutoffs_ms: Vec<i64>,
+    /// What is left out has the default of [`ExtractOptions`].
     #[serde(default)]
-    pub options: ExtractOptions,
+    pub options: ExtractConfig,
     #[serde(default = "event_stream")]
     pub source_granularity: SourceGranularity,
     #[serde(default)]
@@ -86,14 +87,17 @@ pub struct ReplayedView {
 pub struct Extraction {
     extractors: Vec<Extractor>,
     replays: Vec<ReplayConfig>,
+    /// The vocabulary, if a view counts actions and the request did not say which.
+    default_vocabulary: Option<Vec<String>>,
 }
 
 impl Extraction {
     pub fn new(request: &ExtractRequest) -> GilResult<Self> {
+        let options = ExtractOptions::from(&request.options);
         let extractors = request
             .views
             .iter()
-            .map(|&view| Extractor::new(view, &request.options))
+            .map(|&view| Extractor::new(view, &options))
             .collect::<GilResult<_>>()?;
         let replays = request
             .cutoffs_ms
@@ -105,16 +109,20 @@ impl Extraction {
                 require_zero_origin: request.require_zero_origin,
             })
             .collect();
+        let left_out = request.options.vocabulary.is_none()
+            && request.views.iter().any(|view| view.uses_vocabulary());
         Ok(Self {
             extractors,
             replays,
+            default_vocabulary: left_out.then_some(options.vocabulary),
         })
     }
 
-    /// Fails if a view counts actions, and these trials have events but none of those actions.
-    /// The result would be all zeros and only say that the vocabulary is wrong.
+    /// Fails if a view counts actions, the request did not say which, and these trials have events
+    /// but none of the default actions. The result would be all zeros and only say that a setting
+    /// is missing. For actions that the request names, zero is an answer.
     pub fn check_vocabulary(&self, trials: &[TrialEvents]) -> GilResult<()> {
-        let Some(vocabulary) = self.extractors.iter().find_map(Extractor::vocabulary) else {
+        let Some(vocabulary) = &self.default_vocabulary else {
             return Ok(());
         };
         let events = trials.iter().flat_map(|trial| &trial.observations);

@@ -22,8 +22,8 @@ pub enum GilError {
     EventsOfAnotherTrial { trial_id: String },
 
     #[error(
-        "the vocabulary ({vocabulary}) matches none of the recorded events ({seen}), so there is \
-         nothing to count; list the actions to count in the setting 'vocabulary'"
+        "the default vocabulary ({vocabulary}) matches none of the recorded events ({seen}), so \
+         there is nothing to count; list the actions to count in the setting 'vocabulary'"
     )]
     NothingToCount { vocabulary: String, seen: String },
 

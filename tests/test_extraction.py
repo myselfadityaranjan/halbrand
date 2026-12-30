@@ -68,16 +68,34 @@ def test_a_wrong_request_is_an_error() -> None:
         hb.extract_features([], ["counts_v1"], [400.5])  # type: ignore[list-item]
 
 
-def test_a_vocabulary_that_matches_nothing_is_an_error() -> None:
-    trials = [recording("t1", ["click", "scroll"]), recording("t2", ["click"])]
-    message = r"\(jump, fly\) matches none of the recorded events \(click, scroll\)"
+def test_a_default_vocabulary_that_matches_nothing_is_an_error() -> None:
+    trials = [recording("t1", ["click", "key_press"]), recording("t2", ["click"])]
+    message = (
+        r"^the default vocabulary \(read, open, point, scroll, wait\) matches none of the recorded "
+        r"events \(click, key_press\)"
+    )
     for view in ["counts_v1", "path_v1"]:
         with pytest.raises(hb.HalbrandError, match=message):
-            hb.extract_features(trials, [view], [400], options={"vocabulary": ["jump", "fly"]})
+            hb.extract_features(trials, [view], [400])
         with pytest.raises(hb.HalbrandError, match=message):
-            hb.replay_and_extract_batch(trials, 400, view, options={"vocabulary": ["jump", "fly"]})
+            hb.replay_and_extract_batch(trials, 400, view)
     (table,) = hb.extract_features(trials, ["timing_v1"], [400])
     assert len(table["rows"]) == 2
+
+
+def test_a_trial_without_any_of_the_listed_actions_has_zeros() -> None:
+    quiet = recording("t1", ["pointer_move", "scroll"])
+    busy = recording("t2", ["click"])
+    options = {"vocabulary": ["click", "key_press"]}
+    views = ["counts_v1", "timing_v1"]
+    (alone, timing) = hb.extract_features([quiet], views, [400], options=options)
+    (both,) = hb.extract_features([quiet, busy], ["counts_v1"], [400], options=options)
+    assert [row["values"] for row in both["rows"]] == [[0, 0, 2], [1, 0, 1]]
+    assert alone["rows"][0] == both["rows"][0]
+    assert alone["rows"][0]["validity_mask"] == [True, True, True]
+    assert timing["rows"][0]["trial_id"] == "t1"
+    (replayed,) = hb.replay_and_extract_batch([quiet], 400, "counts_v1", options=options)
+    assert replayed["view"]["values"] == [0, 0, 2]
 
 
 def test_a_movement_too_large_to_measure_is_an_error() -> None:

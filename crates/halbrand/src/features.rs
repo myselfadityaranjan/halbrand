@@ -115,7 +115,7 @@ impl Measures<'_> {
         Ok(Extraction::new(&ExtractRequest {
             views: self.views.clone(),
             cutoffs_ms: self.cutoffs.to_vec(),
-            options: self.options.clone(),
+            options: self.options.clone().into(),
             source_granularity,
             quarantine_policy: QuarantinePolicy::default(),
             require_zero_origin: true,

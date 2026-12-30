@@ -43,12 +43,6 @@ impl Extractor {
         &self.descriptor
     }
 
-    /// The actions that get a column, if this view counts actions.
-    pub(crate) fn vocabulary(&self) -> Option<&[String]> {
-        let uses_it = self.view.uses_vocabulary();
-        uses_it.then_some(self.options.vocabulary.as_slice())
-    }
-
     /// The numbers with their names and units, for a single trial.
     pub fn view(&self, replay: &ReplaySummary) -> GilResult<FeatureView> {
         let row = self.row(replay)?;

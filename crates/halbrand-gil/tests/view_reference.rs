@@ -514,7 +514,7 @@ proptest! {
         let request = ExtractRequest {
             views: views.clone(),
             cutoffs_ms: cutoffs_ms.clone(),
-            options: options.clone(),
+            options: options.clone().into(),
             ..serde_json::from_str(r#"{"views": [], "cutoffs_ms": []}"#).unwrap()
         };
         let extraction = Extraction::new(&request).unwrap();

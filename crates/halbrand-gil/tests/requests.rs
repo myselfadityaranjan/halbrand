@@ -20,7 +20,7 @@ fn a_request_needs_only_views_and_cutoffs() {
     let full = ExtractRequest {
         views: vec![ViewKind::CountsV1, ViewKind::PathV1],
         cutoffs_ms: vec![5],
-        options: ExtractOptions::default(),
+        options: ExtractConfig::default(),
         source_granularity: SourceGranularity::EventStream,
         quarantine_policy: QuarantinePolicy::Quarantine,
         require_zero_origin: true,
@@ -33,8 +33,14 @@ fn a_request_needs_only_views_and_cutoffs() {
             "require_zero_origin": false}"#,
     )
     .unwrap();
-    assert_eq!(changed.options.min_timing_pairs, 7);
-    assert_eq!(changed.options.vocabulary, full.options.vocabulary);
+    let min_timing_pairs = Some(7);
+    assert_eq!(
+        changed.options,
+        ExtractConfig {
+            min_timing_pairs,
+            ..full.options
+        }
+    );
     assert_eq!(changed.source_granularity, SourceGranularity::SummaryOnly);
     assert_eq!(changed.quarantine_policy, QuarantinePolicy::FailFast);
     assert!(!changed.require_zero_origin);
@@ -171,7 +177,7 @@ fn a_request_decides_how_trials_are_replayed() {
 }
 
 #[test]
-fn a_vocabulary_that_matches_nothing_is_an_error() {
+fn a_default_vocabulary_that_matches_nothing_is_an_error() {
     let recording = |kinds: &[&str]| -> TrialEvents {
         let event = |(seq, kind): (usize, &&str)| {
             serde_json::json!({
@@ -184,25 +190,31 @@ fn a_vocabulary_that_matches_nothing_is_an_error() {
         let trial = serde_json::json!({"trial_id": "t", "observations": events});
         serde_json::from_value(trial).unwrap()
     };
-    let check = |view: ViewKind, trials: &[&[&str]]| {
-        let mut asked = request(
-            r#"{"views": ["timing_v1"], "cutoffs_ms": [5], "options": {"vocabulary": ["a", "b"]}}"#,
-        )
-        .unwrap();
+    let check_with = |vocabulary: Option<&[&str]>, view: ViewKind, trials: &[&[&str]]| {
+        let mut asked = request(r#"{"views": ["timing_v1"], "cutoffs_ms": [5]}"#).unwrap();
+        asked.options.vocabulary =
+            vocabulary.map(|names| names.iter().map(|n| (*n).into()).collect());
         asked.views.push(view);
         let trials: Vec<TrialEvents> = trials.iter().map(|kinds| recording(kinds)).collect();
         Extraction::new(&asked).unwrap().check_vocabulary(&trials)
     };
+    let check = |view, trials: &[&[&str]]| check_with(None, view, trials);
+    let default = ["read", "open", "point", "scroll", "wait"];
     for view in ViewKind::ALL {
-        let nothing_matches = check(view, &[&["click"], &["scroll", "click"]]);
+        let nothing_matches = check(view, &[&["click"], &["key_press", "click"]]);
         if view.uses_vocabulary() {
             assert_eq!(
                 nothing_matches.unwrap_err().to_string(),
-                "the vocabulary (a, b) matches none of the recorded events (click, scroll), so \
-                 there is nothing to count; list the actions to count in the setting 'vocabulary'"
+                "the default vocabulary (read, open, point, scroll, wait) matches none of the \
+                 recorded events (click, key_press), so there is nothing to count; list the \
+                 actions to count in the setting 'vocabulary'"
             );
         } else {
             assert_eq!(nothing_matches, Ok(()));
+        }
+        // Whoever names the actions gets their number, which can be zero.
+        for named in [&["a", "b"][..], &default] {
+            assert_eq!(check_with(Some(named), view, &[&["click"]]), Ok(()));
         }
         if view.uses_vocabulary() {
             let error = check(
@@ -215,7 +227,7 @@ fn a_vocabulary_that_matches_nothing_is_an_error() {
             assert!(error.contains("(an odd name, x)"), "{error}");
         }
         // One action in one trial is enough, and without events nothing is wrong.
-        assert_eq!(check(view, &[&["click"], &["scroll", "b"]]), Ok(()));
+        assert_eq!(check(view, &[&["click"], &["key_press", "read"]]), Ok(()));
         assert_eq!(check(view, &[&[]]), Ok(()));
         assert_eq!(check(view, &[]), Ok(()));
     }

@@ -45,6 +45,25 @@ def test_the_clocks_of_browsers_count_in_fractions() -> None:
             hb.to_server_clock(page, device_offset_ms=5, received_ms=bad)
 
 
+@pytest.mark.parametrize(
+    ("bad", "problem"),
+    [
+        ("my secret", "invalid type: string, expected f64"),
+        (None, "invalid type: null, expected f64"),
+        ([1], "invalid type: sequence, expected f64"),
+        (True, "invalid type: boolean `true`, expected f64"),
+        (2**53, "must be from -9007199254740991 to 9007199254740991"),
+        (10**400, "number out of range"),
+    ],
+)
+def test_a_clock_that_is_no_number_is_named(bad: Any, problem: str) -> None:
+    page = on_device("t1", [100])
+    for name in ("device_offset_ms", "received_ms"):
+        clock = {"device_offset_ms": 5, "received_ms": 5, name: bad}
+        with pytest.raises(hb.HalbrandError, match=f"^clock.{name}: {problem}"):
+            hb.to_server_clock(page, **clock)
+
+
 def test_a_study_keeps_a_recording_that_was_sent_twice(tmp_path: Path) -> None:
     rows = [trial(b, a, "X", ["read"]) for b in ("b0", "b1") for a in ("A", "B")]
     bundle = make_study(tmp_path / "s.hb", rows).bundle

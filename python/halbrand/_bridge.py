@@ -241,7 +241,7 @@ def to_server_clock(
     """
     clock = {"device_offset_ms": device_offset_ms, "received_ms": received_ms}
     for name, number in clock.items():
-        if not math.isfinite(number):
+        if isinstance(number, float) and not math.isfinite(number):
             raise HalbrandError(f"{name} must be a finite number")
     return _rows(_core.to_server_clock_json(_events_json(records, records), json.dumps(clock)))
 

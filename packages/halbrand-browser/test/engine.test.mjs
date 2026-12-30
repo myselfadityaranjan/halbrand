@@ -262,16 +262,22 @@ test("a model's columns must be in the order it was trained on", () => {
   );
 });
 
-test("a vocabulary that matches nothing is an error, not a row of zeros", () => {
+test("an action that never happened is zero if it was listed, and otherwise an error", () => {
   const collector = new BrowserSessionCollector("t1");
   collector.recordClick(1);
   const events = collector.snapshot();
   const extract = (vocabulary) =>
     engine.replayAndExtract("t1", events, 9, "counts_v1", { extractOptions: { vocabulary } }).view;
-  const expected = /vocabulary \(scroll\) matches none of the recorded events \(click\)/;
-  assert.throws(() => extract(["scroll"]), expected);
-  assert.throws(() => engine.extractFeatures([{ trial_id: "t1", observations: events }], ["counts_v1"], [9]), /matches none/);
+  assert.deepEqual(extract(["scroll"]).values, [0, 1]);
   assert.deepEqual(extract(["scroll", "click"]).values, [0, 1, 1]);
+  const expected = {
+    message:
+      "the default vocabulary (read, open, point, scroll, wait) matches none of the recorded events " +
+      "(click), so there is nothing to count; list the actions to count in the setting 'vocabulary'",
+  };
+  assert.throws(() => extract(undefined), expected);
+  const trials = [{ trial_id: "t1", observations: events }];
+  assert.throws(() => engine.extractFeatures(trials, ["timing_v1", "counts_v1"], [9]), expected);
 });
 
 test("the collector's default actions are the engine's default vocabulary", () => {
