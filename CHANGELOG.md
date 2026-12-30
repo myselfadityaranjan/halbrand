@@ -19,6 +19,8 @@ There was no 0.2 release. Its changes are included here.
 - The Rust crate `halbrand` has every step of a study, from `Study::import` to `Study::test`, and the made-up studies.
 - `halbrand_check::diff` in Rust compares two versions of one agent on the same tasks: worse, better, no worse than a margin, or can't tell. It has no command yet. [Its error rates are measured](docs/compare-versions.md#how-often-it-is-wrong).
 - `manifest.json` says which version wrote each model and report.
+- `evaluation.json` lists the trials of the first test and names the ones that were left out or added since then. `test` warns about them, and a task that lost a trial this way cannot pass.
+- `halbrand withdraw --delete` says what the study still holds, such as the ID in the ledger.
 - `halbrand plan` warns about labels with a confidence below 1.
 - A [trace format of our own](docs/data-contract.md#a-format-you-can-write-yourself), with one JSON object per line, for harnesses that Halbrand does not know.
 - `halbrand import` stops if it meets a tool that it does not know. `--list-tools` prints the tools in a folder as a file, and `--tools FILE` reads the file that says what they do.
@@ -53,7 +55,11 @@ There was no 0.2 release. Its changes are included here.
 - Protocol B (experimental) runs in Rust. Features have names and units, `fit_population` needs the person of each sample, everybody has the same weight, and every feature has a scale that fits its unit.
 - `halbrand check` refuses a run with a number above 1e15 instead of computing with it.
 - Every record is checked when it is written. Errors name the trial and the field, and never repeat the value.
-- A write that fails or is stopped leaves the study as it was, and programs that write at the same time wait for each other.
+- `plan`, `audit`, `fit` and `test` store everything in one change or nothing, also if they are stopped or the drive is full. Programs that write at the same time wait for each other, and a step that waits says so after a second.
+- Ctrl-C also stops a training, and a step that waits for another program.
+- `RunBundle.write_model` needs `sources`, the trials that the model was made from.
+- Deleting withdrawn data also deletes the reason, the start time and the link between a person and a trial. The ledger keeps the withdrawn ID, so that the same data cannot come back.
+- Texts in tables with a line break or more than 256 characters are refused when they are written, and so are such names of agents and fields in `study.toml`. `claim = "operator_mode"` is refused, because no step can answer it.
 - Audits of any size are solved exactly, with the same answer on every machine. `solver_work_limit` replaces the time limit in most cases, `solver_width_cap` can be at most 20, and `compute_frontier` replaces `solve_frontier`.
 - The audit asks first whether your own limit can be kept, which is easier to prove than the exact minimum. Tables in which many blocks share a few keys are now proved too, also with many allowed mistakes, and `solver_work_limit` is 5,000,000,000 by default.
 - Studies with 3 to 5 groups of related tasks always get a fit, a calibration and a test part. Existing splits stay as they are.
@@ -85,6 +91,11 @@ There was no 0.2 release. Its changes are included here.
 - `halbrand import` asks about a tool if most of its calls lack the argument that the built-in rule looks at.
 - `halbrand import` reads our own format in UTF-16, names the mistake if the first line is wrong, and reads traces with huge numbers and very deep values.
 - `halbrand import --out .` works in an empty folder, and `--out` can be a link to one.
+- A model is stored together with the list of trials it was made from. Before, a withdrawal could miss a model if training was stopped at the wrong moment.
+- A withdrawal reaches trials that are only in the observations, context, labels, outcomes or splits, and `--delete` also works on a study with columns that a newer version added.
+- A change of a study never writes through a link to a file outside of it.
+- Small files that claim very many rows or very long texts are refused before they fill the memory. [The limits](docs/data-contract.md) are documented.
+- Errors about a table name the file, the row and the field, and never show the value or its control codes.
 - Several problems that could make an audit recommendation, a rejection rate or a withdrawal wrong. [KNOWN_ISSUES.md](KNOWN_ISSUES.md#fixed-on-main) lists each of them.
 
 ## 0.1.0 (2026-12-29)
