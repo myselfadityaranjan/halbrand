@@ -1,18 +1,18 @@
 //! Made-up studies.
 
 use std::io;
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
 use halbrand::demo::{
     self, Companion, DemoError, MadeUpStudy, NineAgents, Preset, Rhythms, LARGEST_SEED,
 };
 use halbrand_bundle::{to_table, Record};
-use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 
 use crate::bundle::{raise as raise_bundle, rows};
-use crate::to_py_err;
+use crate::{to_py_err, whole};
 
 pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(write_demo, m)?)?;
@@ -26,19 +26,16 @@ pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(continuity_study, m)?)
 }
 
-/// Python numbers can be negative or of any size.
+/// How many tasks, people or samples a made-up study can have.
+const COUNT: RangeInclusive<usize> = 0..=100_000;
+
 struct Seed(u64);
 
 impl<'py> FromPyObject<'_, 'py> for Seed {
     type Error = PyErr;
 
     fn extract(given: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
-        given.extract().map(Self).map_err(|_| {
-            PyValueError::new_err(format!(
-                "a seed is a whole number from 0 to {LARGEST_SEED} (got {})",
-                *given
-            ))
-        })
+        whole("a seed", &given, 0..=LARGEST_SEED).map(Self)
     }
 }
 
@@ -54,6 +51,10 @@ fn raise(error: DemoError) -> PyErr {
 fn tables<'py>(py: Python<'py>, study: &MadeUpStudy) -> PyResult<Bound<'py, PyDict>> {
     fn table<'py, R: Record>(py: Python<'py>, records: &[R]) -> PyResult<Bound<'py, PyList>> {
         rows(py, &to_table(records).map_err(raise_bundle)?)
+    }
+    if study.assignments.is_empty() {
+        let problem = "a made-up study needs at least one task and one runner";
+        return Err(to_py_err(problem));
     }
     let tables = PyDict::new(py);
     tables.set_item("study_toml", &study.study_toml)?;
@@ -84,7 +85,10 @@ fn write_demo_traces(py: Python<'_>, folder: PathBuf, seed: Seed) -> PyResult<us
 }
 
 #[pyfunction]
-fn demo_study_toml(agents: usize, seed: Seed) -> PyResult<String> {
+fn demo_study_toml(agents: &Bound<'_, PyAny>, seed: Seed) -> PyResult<String> {
+    let Ok(agents) = agents.extract() else {
+        return Err(raise(DemoError::AgentCount(agents.to_string())));
+    };
     demo::study_toml(agents, seed.0).map_err(raise)
 }
 
@@ -94,28 +98,31 @@ fn harness_study(py: Python<'_>, seed: Seed) -> PyResult<Bound<'_, PyDict>> {
 }
 
 #[pyfunction]
-fn companion_study(
-    py: Python<'_>,
-    fit_blocks: usize,
-    test_blocks: usize,
-    calibration_blocks: usize,
-) -> PyResult<Bound<'_, PyDict>> {
+fn companion_study<'py>(
+    py: Python<'py>,
+    fit_blocks: Bound<'py, PyAny>,
+    test_blocks: Bound<'py, PyAny>,
+    calibration_blocks: Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyDict>> {
     let made = Companion {
-        fit_blocks,
-        test_blocks,
-        calibration_blocks,
+        fit_blocks: whole("fit_blocks", &fit_blocks, COUNT)?,
+        test_blocks: whole("test_blocks", &test_blocks, COUNT)?,
+        calibration_blocks: whole("calibration_blocks", &calibration_blocks, COUNT)?,
     };
     tables(py, &made.study())
 }
 
 #[pyfunction]
-fn nine_agents_study(
-    py: Python<'_>,
-    blocks: usize,
+fn nine_agents_study<'py>(
+    py: Python<'py>,
+    blocks: Bound<'py, PyAny>,
     runners: Vec<String>,
     seed: Seed,
-) -> PyResult<Bound<'_, PyDict>> {
-    let made = NineAgents { blocks, runners };
+) -> PyResult<Bound<'py, PyDict>> {
+    let made = NineAgents {
+        blocks: whole("blocks", &blocks, COUNT)?,
+        runners,
+    };
     tables(py, &made.study(seed.0).map_err(raise)?)
 }
 
@@ -130,16 +137,16 @@ fn east_west_study(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
 }
 
 #[pyfunction]
-fn continuity_study(
-    py: Python<'_>,
-    people: usize,
-    min_samples: usize,
-    shift: i32,
-) -> PyResult<Bound<'_, PyDict>> {
+fn continuity_study<'py>(
+    py: Python<'py>,
+    people: Bound<'py, PyAny>,
+    min_samples: Bound<'py, PyAny>,
+    shift: Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyDict>> {
     let settings = Rhythms {
-        people,
-        min_samples,
-        shift,
+        people: whole("people_per_cohort", &people, COUNT)?,
+        min_samples: whole("min_samples", &min_samples, COUNT)?,
+        shift: whole("shift", &shift, i32::MIN..=i32::MAX)?,
     };
     let made = settings.compare();
     let found = PyDict::new(py);

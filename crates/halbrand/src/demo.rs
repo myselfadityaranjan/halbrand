@@ -45,7 +45,7 @@ pub enum DemoError {
     LargeSeed(u64),
     /// There is no study with this many agents.
     #[error("a made-up study can list 3, 7 or 9 agents, not {0}")]
-    AgentCount(usize),
+    AgentCount(String),
     /// Something is already in the folder for the traces.
     #[error("{} already exists and is not an empty folder", .0.display())]
     NotEmpty(PathBuf),
@@ -205,7 +205,7 @@ fn checked(seed: u64) -> Result<u64, DemoError> {
 /// A `study.toml` for 3, 7 or 9 made-up agents called `agent-01` and so on.
 pub fn study_toml(agents: usize, seed: u64) -> Result<String, DemoError> {
     if ![3, 7, 9].contains(&agents) {
-        return Err(DemoError::AgentCount(agents));
+        return Err(DemoError::AgentCount(agents.to_string()));
     }
     let seed = checked(seed)?;
     let candidates: Vec<String> = (1..=agents).map(|i| format!("agent-{i:02}")).collect();
