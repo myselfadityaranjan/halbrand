@@ -184,11 +184,13 @@ def _plan(ns: argparse.Namespace) -> Done:
 
 
 def _audit(ns: argparse.Namespace) -> Done:
-    report = Study(ns.bundle).audit(
-        target=ns.target, budget=ns.budget, max_known_errors=ns.max_known_errors
-    )
-    file = ns.bundle / "report" / "audit.json"
-    return Done(report, f"{report_text('audit', report)}\n\nFull report: {file}")
+    study = Study(ns.bundle)
+    report = study.audit(target=ns.target, budget=ns.budget, max_known_errors=ns.max_known_errors)
+    text = report_text("audit", report)
+    # A study that is read-only cannot hold the report, and a warning says so.
+    if not any(warning.startswith("This report was not stored") for warning in report["warnings"]):
+        text += f"\n\nFull report: {study.bundle.report_dir / 'audit.json'}"
+    return Done(report, text)
 
 
 def _fit(ns: argparse.Namespace) -> Done:

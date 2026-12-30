@@ -206,6 +206,20 @@ def test_a_failed_training_leaves_nothing_behind(tmp_path: Path) -> None:
     assert not list((tmp_path / "s.hb").glob("model/*"))
 
 
+def test_an_empty_name_is_no_estimator(tmp_path: Path) -> None:
+    """It could be a setting that nobody filled in, so it does not mean the usual choice."""
+    study = study_at(tmp_path / "s.hb")
+    study.train(challenger=None)
+    for step in (
+        lambda: study.train(estimator=""),  # type: ignore[arg-type]
+        lambda: study.train(challenger=""),  # type: ignore[arg-type]
+        lambda: study.evaluate(model_name=""),  # type: ignore[arg-type]
+    ):
+        with pytest.raises(ValueError, match="unknown estimator ''; expected one of: majority"):
+            step()
+    assert study.bundle.read_manifest()["test_set_openings"] == []
+
+
 def test_the_command_line_offers_the_estimators_that_exist(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

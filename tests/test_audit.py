@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import random
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -172,6 +174,26 @@ def test_the_command_prints_one_screen(tmp_path: Path, capsys: pytest.CaptureFix
     assert main(["audit", str(study.root), "--target", "6", "--json"]) == 0
     full = json.loads(capsys.readouterr().out)
     assert full == study.bundle.read_report("audit.json") == study.audit(target=6)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs folders that are read-only")
+def test_the_command_names_no_file_if_the_study_is_read_only(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    study = make_study(tmp_path / "s.hb", steady(6) + [stranger("wait", "wait")])
+    for has_earlier_report in (False, True):
+        study.root.chmod(0o555)
+        try:
+            if os.access(study.root, os.W_OK):
+                pytest.skip("the administrator can write everywhere")
+            assert main(["audit", str(study.root), "--target", "6"]) == 0
+        finally:
+            study.root.chmod(0o755)
+        text = capsys.readouterr().out
+        assert "This report was not stored" in " ".join(text.split())
+        assert "Full report:" not in text
+        assert study.bundle.has_report("audit.json") == has_earlier_report
+        study.audit(target=5)
 
 
 def test_the_study_report_says_the_answer_in_words(tmp_path: Path) -> None:

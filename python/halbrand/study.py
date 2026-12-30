@@ -154,7 +154,7 @@ class Study:
         The study is planned first. `allow_negative_control` trains even if the design cannot tell
         agents from harnesses, and the results then say so.
         """
-        text = self._core.fit(estimator, challenger or None, allow_negative_control)
+        text = self._core.fit(estimator, challenger, allow_negative_control)
         report: FitReport = json.loads(text)
         return report
 
@@ -164,7 +164,7 @@ class Study:
         The study counts how often this was done, because every look makes the result weaker. A test
         that is stopped after it began counts as well.
         """
-        report: EvaluationReport = json.loads(self._core.test(model_name or None))
+        report: EvaluationReport = json.loads(self._core.test(model_name))
         return report
 
     @overload
