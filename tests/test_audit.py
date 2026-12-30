@@ -170,8 +170,6 @@ def test_the_command_prints_one_screen(tmp_path: Path, capfd: pytest.CaptureFixt
     assert "\n\norder_v1@800 is worth a test on fresh data" in text
     assert "  order_v1@800  6 of 6" in text
     assert lines[-1] == f"Full report: {study.root}/report/audit.json"
-    page = Path(__file__).parent.parent / "docs" / "feasibility.md"
-    assert text.replace(str(study.root), "study.hb") in page.read_text(encoding="utf-8")
 
     assert main(["audit", str(study.root), "--target", "6", "--json"]) == 0
     full = json.loads(capfd.readouterr().out)

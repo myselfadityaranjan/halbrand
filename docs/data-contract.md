@@ -41,6 +41,7 @@ Every file is a table, TOML or JSON, so opening a bundle does not run code from 
 
 ### Withdrawing a trial or participant
 
+<!-- not run: the names stand for your own -->
 ```bash
 halbrand withdraw run-01.hb PARTICIPANT_OR_TRIAL_ID --reason "consent withdrawn"
 ```
@@ -122,10 +123,12 @@ bundle.write_outcomes({"trial_id": run["id"], "solved": True, "cost_usd": 0.12} 
 
 Then ask whether the harness could explain the difference between the agents:
 
+<!-- not run: tests/test_bundle_records.py runs it after the Python code above -->
 ```sh
 halbrand check my-study.hb
 ```
 
+<!-- not printed: tests/test_bundle_records.py compares it -->
 ```text
 Could the harness explain the differences between these agents?
 
@@ -396,6 +399,7 @@ A run counts as failed if its trace says that the machine, the model's service o
 
 [Harbor](https://github.com/harbor-framework/harbor) runs many harnesses and writes one log format for all of them. Point the command at its jobs folder:
 
+<!-- not run: it needs a jobs folder of Harbor, as tests/test_harbor_import.py makes one -->
 ```sh
 halbrand import jobs/ --layout harbor --out study.hb
 ```
@@ -414,12 +418,14 @@ To compare harnesses, Halbrand sorts every tool call into one of six actions: `r
 
 `--list-tools` prints all tools that were found, ready to be used as a file:
 
+<!-- run -->
 ```sh
 halbrand import traces/ --list-tools > tools.toml
 ```
 
 Replace each `"?"` in it by what the tool does, and import with that file:
 
+<!-- run -->
 ```sh
 halbrand import traces/ --tools tools.toml --out study.hb
 ```
@@ -479,6 +485,7 @@ If your harness is not in the table, write one JSON object per line into a file 
 
 Its third line names a tool without saying what the tool does, so it needs the `tools.toml` from above:
 
+<!-- run -->
 ```sh
 halbrand import runs.jsonl --tools tools.toml --out study.hb
 ```

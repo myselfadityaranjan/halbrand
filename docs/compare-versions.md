@@ -9,6 +9,7 @@ You changed the prompt, the model or the harness version of your agent, and ran 
 
 Run both versions on the same tasks in the same harness, and name both folders of traces. Studies work too:
 
+<!-- run -->
 ```sh
 halbrand diff traces-old traces-new
 ```
@@ -92,6 +93,7 @@ pub fn main() -> Result<(), CheckError> {
 
 `cargo run --release -p halbrand-check --example two_versions` prints this:
 
+<!-- not printed: crates/halbrand-check/tests/diff.rs compares it with the example -->
 ```text title="The report"
 Is the new version (prompt-v2) worse than the old one (prompt-v1)?
 
@@ -138,6 +140,7 @@ What a run can say about itself:
 
 These are public runs of two coding models in mini-swe-agent on the 500 tasks of SWE-bench Verified, compared as if the second model were a new version of the first:
 
+<!-- not printed: the public traces are too large to run it here -->
 ```text
 Is the new version (qwen3-coder) worse than the old one (sonnet-4)?
 

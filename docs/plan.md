@@ -7,6 +7,7 @@
 halbrand plan study.hb
 ```
 
+<!-- not printed: tests/test_plan.py compares it with a study that lacks runs -->
 ```text
 Does every agent have a run of every task in every harness (runner)?
 

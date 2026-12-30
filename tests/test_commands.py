@@ -134,9 +134,7 @@ def test_a_command_that_finishes_after_a_signal_says_so(tmp_path: Path) -> None:
 
     def withdraw(signals: int) -> subprocess.CompletedProcess[str]:
         command = [sys.executable, "-c", WITHDRAW, str(signals), trial]
-        return subprocess.run(
-            command, cwd=tmp_path, capture_output=True, text=True, timeout=60
-        )
+        return subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, timeout=60)
 
     twice = withdraw(signals=2)
     assert (twice.returncode, twice.stdout, twice.stderr) == (130, "", "")

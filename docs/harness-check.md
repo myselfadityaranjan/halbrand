@@ -21,6 +21,7 @@ Both expect one file per run at `harness/model/task.json`. [Importing agent trac
 
 This is part of the check on public SWE-bench Verified traces of five coding models in two harnesses:
 
+<!-- not printed: the public traces are too large to run it here -->
 ```text
 Could the harness explain the differences between these agents?
 
@@ -37,8 +38,8 @@ YES. What sets these agents apart in one harness does not fully carry over to th
                                                 across      45%       31%       47%       93%
   gpt-5 vs qwen3-coder  mini, openhands    500  within      91%       96%       98%       99%
                                                 across      40%       31%       49%       90%
-  gpt-5 vs kimi-k2      mini, openhands    447  within      95%       96%       95%       98%
-                                                across      34%       43%       54%       84%
+  gpt-5 vs kimi-k2      mini, openhands    447  within      95%       96%       96%       97%
+                                                across      34%       43%       53%       84%
   ... and 3 more, listed with --json
   -> Compare them within one harness at a time, and say which.
 ...
