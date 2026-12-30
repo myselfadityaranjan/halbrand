@@ -1,5 +1,5 @@
 name: My traces cannot be read
-description: Halbrand import does not support your harness, or reports your traces as unreadable.
+description: Halbrand does not support your harness, or it reads your traces wrongly.
 labels: [enhancement]
 body:
   - type: input
@@ -20,5 +20,6 @@ body:
   - type: textarea
     id: output
     attributes:
-      label: What did `halbrand import` print?
+      label: What did `halbrand import` or `halbrand check` print?
+      description: Replace names that should not be public.
       render: text
