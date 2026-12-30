@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -60,10 +61,87 @@ def test_every_run_has_one_host_the_same_effort_and_a_limit(tmp_path: Path) -> N
         assert config["agents"]["build"]["steps"] == 45
 
 
+def test_mini_swe_agent_is_told_what_it_cannot_look_up(tmp_path: Path) -> None:
+    """It stops after the first reply of a model whose context window it does not know."""
+    for model in run.MODELS:
+        config = run.mini_config(model)
+        assert config["agent"] == {"step_limit": 45}
+        assert config["model"]["context_window"] == 1_000_000
+        assert config["model"]["model_kwargs"] == {"extra_body": run.request_body(model)}
+
+
+def test_qwen_is_cached_in_every_harness(tmp_path: Path) -> None:
+    """Alibaba only caches what is marked. OpenCode marks it by itself; the other two do not, and
+    LiteLLM removes their marks on its own OpenRouter route."""
+    for model in run.MODELS:
+        marked = model == "qwen/qwen3.8-flash"
+        assert ("set_cache_control" in run.mini_config(model)["model"]) == marked
+        for harness in run.HARNESSES:
+            agent = run.agent(harness, model, tmp_path)
+            plain = marked and harness != "opencode-v2"
+            assert agent.get("model_api_format") == ("openai_chat_completions" if plain else None)
+            # Without the address, this route would send the key to OpenAI.
+            assert agent.get("base_url") == ("https://openrouter.ai/api/v1" if plain else None)
+        config = run.agent("openhands-sdk", model, tmp_path)["kwargs"]["config"]
+        assert config.get("capability_overrides", {}) == (
+            {"supports_prompt_cache": True} if marked else {}
+        )
+
+
+def test_an_arm_computer_runs_the_arm_build_of_opencode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its Intel build crashes when it is emulated."""
+    models = list(run.MODELS)
+    assert "mounts" not in run.job("t1", "pilot", models, tmp_path)["environment"]
+    (tmp_path / run.ARM_BUILD).mkdir()
+    mounts = run.job("t1", "pilot", models, tmp_path)["environment"]["mounts"]
+    assert all(m["read_only"] and m["source"].startswith(str(tmp_path)) for m in mounts)
+    assert "/usr/local/bin/opencode" in {m["target"] for m in mounts}
+
+    (tmp_path / run.ARM_BUILD).rmdir()
+    (tmp_path / "tasks").mkdir()
+    monkeypatch.setenv("OPENROUTER_API_KEY", "none")
+    monkeypatch.setattr(run, "ON_ARM", True)
+    with pytest.raises(SystemExit, match="run `prepare`"):
+        run._ready(tmp_path)
+
+
 def test_a_changed_task_text_is_refused(tmp_path: Path) -> None:
     texts = {t["task"]: "another text" for found in GROUPS.values() for t in found}
     with pytest.raises(SystemExit, match="is not the one"):
         run.write_tasks(tmp_path, texts)
+
+
+def test_every_harness_finds_the_python_of_the_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The images put another Python first, and only some harnesses open a shell that fixes it."""
+    text = "a task"
+    one = {"task": "t1", "image": "i@sha256:1", "statement_sha256": tasks.sha256(text)}
+    monkeypatch.setattr(run, "task_list", lambda: {"groups": {"pilot": [one]}})
+    run.write_tasks(tmp_path, {"t1": text})
+    task = tomllib.loads((tmp_path / "tasks" / "t1" / "task.toml").read_text())
+    path = task["environment"]["env"]["PATH"].split(":")
+    assert path[0] == "/opt/conda/envs/testbed/bin"
+    assert set(path) == set(run.IMAGE_PATH.split(":"))
+
+
+@pytest.mark.parametrize("found", [run.IMAGE_PATH, "/usr/bin"])
+def test_an_image_that_is_set_up_differently_is_refused(
+    monkeypatch: pytest.MonkeyPatch, found: str
+) -> None:
+    def docker(command: list[str], **options: Any) -> Any:
+        assert command[0] == "docker" and command[-1] == "i@sha256:1"
+        shown = json.dumps(["LANG=C", f"PATH={found}"])
+        return subprocess.CompletedProcess(command, 0, stdout=shown)
+
+    monkeypatch.setattr(subprocess, "run", docker)
+    if found == run.IMAGE_PATH:
+        run.check_image("i@sha256:1")
+    else:
+        with pytest.raises(SystemExit, match="PATH"):
+            run.check_image("i@sha256:1")
 
 
 def refuse(*args: Any, **kwargs: Any) -> None:
@@ -88,11 +166,23 @@ def test_the_main_test_needs_a_passed_pilot(
         run.main()
 
 
+CRASH = "NonZeroAgentExitCodeError"
+NO_CREDIT = f"{CRASH}: litellm.APIError: This request requires more credits, or fewer max_tokens."
+
+
 def finish(data: Path, group: str, task: str, errors: list[str | None]) -> None:
     folder = data / "runs" / group / task
     for n, error in enumerate(errors):
         (folder / str(n)).mkdir(parents=True, exist_ok=True)
-        result = {"trial_name": str(n), "exception_info": error and {"exception_type": error}}
+        kind, _, message = (error or "").partition(": ")
+        result = {
+            "trial_name": str(n),
+            "agent_info": {
+                "name": list(run.HARNESSES)[n * 3 // len(errors)],
+                "model_info": {"name": list(run.MODELS)[n % 4]},
+            },
+            "exception_info": error and {"exception_type": kind, "exception_message": message},
+        }
         (folder / str(n) / "result.json").write_text(json.dumps(result))
     (folder / "result.json").write_text(json.dumps({"finished_at": "2027-01-01"}))
 
@@ -104,21 +194,29 @@ def finish(data: Path, group: str, task: str, errors: list[str | None]) -> None:
         ([None] * 11 + ["ApiUsageLimitError"], "Stopped in .*ApiUsageLimitError"),
         (["AgentAuthenticationError"] * 12, "Stopped in .*AgentAuthenticationError"),
         (["EnvironmentStartTimeoutError"] * 12, "no run of .* worked"),
+        # The agents report an empty account as an ordinary crash.
+        ([None] * 11 + [NO_CREDIT], "Stopped in .*ApiUsageLimitError"),
+        ([None] * 9 + [CRASH] * 3, None),
+        ([None] * 8 + [CRASH] * 4, "no run of opencode-v2 worked"),
     ],
 )
 def test_spending_stops_when_runs_cannot_work(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, errors: list[str | None], stopped_by: str
 ) -> None:
     started: list[list[str]] = []
+    kept: list[int] = []
 
     def harbor(command: list[str], **options: Any) -> None:
         assert options["env"]["HARBOR_TELEMETRY"] == "off"
         started.append(command)
         path = Path(command[-1]) if "--config" in command else Path(command[4])
         task = path.stem if "--config" in command else path.name
+        if "resume" in command:
+            kept.append(len(list(path.glob("*/result.json"))))
         finish(tmp_path, "pilot", task, errors if len(started) == 1 else [None] * 12)
 
     monkeypatch.setattr(run, "_ready", lambda data: None)
+    monkeypatch.setattr(run, "check_image", lambda image: None)
     monkeypatch.setattr(subprocess, "run", harbor)
     if stopped_by:
         with pytest.raises(SystemExit, match=stopped_by):
@@ -128,6 +226,7 @@ def test_spending_stops_when_runs_cannot_work(
         # Runs that something outside stopped are made again; the others are left alone.
         resumed = [c for c in started if "resume" in c]
         assert len(resumed) == ("Stopped in" in stopped_by)
+        assert kept == ([errors.count(None)] if resumed else [])
     else:
         run.start(tmp_path, ["pilot"], list(run.MODELS), go=True)
         assert len(started) == 6

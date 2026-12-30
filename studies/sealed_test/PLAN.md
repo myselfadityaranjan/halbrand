@@ -121,11 +121,11 @@ Each API key gets a hard limit equal to its credit, with automatic top-up off. A
 ## What it needs
 
 - **An OpenRouter account**, created and paid for by the repository owner, who also enters the keys.
-- **Docker**, which is free but not installed on the Mac this would run on.
-- **About 135 GB of downloads** for the 86 task images, and more disk space once unpacked.
-- **Machine time.** This is unknown until the pilot. If a run takes 5 to 10 minutes and 8 run at once, the main test takes 10 to 20 hours.
+- **Docker**, which is free. On the Mac this would run on, it is installed through [Colima](https://github.com/abiosoft/colima).
+- **At most 135 GB of downloads** for the 86 task images. The images share many parts, so it should be much less: the six for the pilot took 2.5 GB, and 9 GB once unpacked.
+- **Machine time.** This is unknown until the pilot. If a run takes 5 to 10 minutes and 8 run at once, the main test takes 10 to 20 hours. With a fake model that answers at once, the 12 runs of a task took 3.4 minutes on the Mac, which alone is about 4.5 hours for 80 tasks.
 
-**Main technical risk.** The task images are built for Intel and AMD processors, so an Apple Mac has to emulate them. If the pilot shows that this breaks tasks, the test needs a rented Linux machine. That is not in this budget and would need a new decision.
+**Main technical risk.** The task images are built for Intel and AMD processors, so an Apple Mac has to emulate them. The six pilot images start and work, but pure computing is about 33 times slower than on the Mac itself. All three agents have run in two of them against a fake model, which cost nothing. That shows that the setup works, not how real models behave. OpenCode's Intel build crashes when it is emulated, so `run.py prepare` fetches its official ARM build of the same version for such a computer. If the pilot shows that this breaks tasks, the test needs a rented Linux machine. That is not in this budget and would need a new decision.
 
 ## What it will not show
 
@@ -140,7 +140,7 @@ Only action types, order, step counts and costs will be published, not the agent
 
 ## Changes after the first commit
 
-All before any run, on 29 December 2026:
+All before any paid run, on 29 and 30 December 2026:
 
 - Questions 1 and 2 now need at least half of the comparisons to be settled. Before, a check that never answered would have passed.
 - Question 3 says how cases are chosen and averaged.
@@ -150,4 +150,12 @@ All before any run, on 29 December 2026:
 - **A wrong price is corrected.** GLM-5.3-Flash was listed at Fireworks' low-priority price. Its normal price is twice that, which raises the likely cost from $42 to $49. The most that can be spent is the same.
 - OpenCode is pinned to 2.6.7, the version its log mapping was written from.
 - A comparison with too few complete sealed tasks is open.
+- **Every harness now finds the project's own Python.** The images put another Python first, which cannot import some of the projects. A login shell repairs that, but a plain one does not, so harnesses that open different shells would have seen different projects. The task settings now put the right one first, and `run.py` refuses an image that is set up differently.
+- **A free trial of the three real agents, against a fake model, led to five fixes:**
+  - mini-swe-agent stopped after one reply, because it did not know how much text these new models can take. It is now told.
+  - OpenCode's Intel build crashed under emulation. On an ARM computer, its ARM build of the same version is used. The commands it runs still use the Intel image.
+  - Qwen's host only caches text that is marked for it. OpenCode marked it, and the other two did not, so they would probably have failed the caching gate. Now all three do. For Qwen, mini-swe-agent and OpenHands reach OpenRouter through LiteLLM's plain OpenAI-style route, because its OpenRouter route removes the marks. OpenRouter lists cache prices for this model but does not name it among those that support marks, so only the pilot can show that it works.
+  - All three agents report an empty account as an ordinary crash, so those runs would have been kept as finished. `run.py` now looks for OpenRouter's wording in the error message, stops, and makes those runs again.
+  - The test now also stops when every run of one harness crashes in a task. Before, it stopped only when all 12 runs failed.
+- OpenCode's web tools are refused when used, but the model still sees them listed.
 - The scripts settled some details: which tasks are spares, the one-hour limit, no session title in OpenCode, and which cut-off runs are made again.
