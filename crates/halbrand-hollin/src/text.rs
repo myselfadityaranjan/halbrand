@@ -3,8 +3,9 @@
 use std::fmt::{self, Write};
 
 use halbrand_estel::GroupedInterval;
+use serde_json::json;
 
-use crate::compare::{Change, Comparison, PairedTest};
+use crate::compare::{Change, Comparison, PairedTest, TrainingData};
 use crate::estimator::EstimatorName;
 use crate::scorecard::Scorecard;
 use crate::slices::{shown_value, Slice};
@@ -21,7 +22,7 @@ pub fn percent(share: f64) -> String {
 }
 
 /// `1 trial`, `2 trials`.
-fn counted(count: usize, what: &str) -> String {
+pub fn counted(count: usize, what: &str) -> String {
     format!("{count} {what}{}", if count == 1 { "" } else { "s" })
 }
 
@@ -108,6 +109,17 @@ impl fmt::Display for FitReport {
             self.selected_model,
             why_selected(self.selected_because)
         )?;
+        let unlabelled = json!(self.unlabelled_trials);
+        if let Some(counts) = unlabelled.as_object().filter(|counts| !counts.is_empty()) {
+            let counts = counts
+                .iter()
+                .map(|(split, count)| format!("{count} {split}"));
+            write!(
+                f,
+                "\n\nTrials without a label, which were not used: {}.",
+                counts.collect::<Vec<_>>().join(", ")
+            )?;
+        }
 
         f.write_str("\n\nOn the trials for choosing a model:\n")?;
         let mut rows = vec![row([
@@ -387,6 +399,30 @@ impl fmt::Display for Comparison {
                 None => shown(&value.to_string()),
             };
             write!(f, "\nChanged: {name}, from {} to {}", short(a), short(b))?;
+        }
+        f.write_str(match self.training_data {
+            TrainingData::Same => "\nBoth models were trained on the same data.",
+            TrainingData::Different => {
+                "\nThe models were trained on different data: their trials, labels, conditions, \
+                 groups or splits are not the same."
+            }
+            TrainingData::Unknown => {
+                "\nNobody can tell whether the models were trained on the same data, because an \
+                 earlier version of Halbrand did not record it."
+            }
+        })?;
+        let control = match (self.negative_control_a, self.negative_control_b) {
+            (false, false) => None,
+            (true, false) => Some("A is a negative control"),
+            (false, true) => Some("B is a negative control"),
+            (true, true) => Some("Both runs are negative controls"),
+        };
+        if let Some(control) = control {
+            write!(
+                f,
+                "\n{control}: some agents share no runner with the others, so a good score may \
+                 come from the runner alone."
+            )?;
         }
 
         write!(

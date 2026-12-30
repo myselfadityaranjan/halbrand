@@ -109,10 +109,6 @@ pub fn test_request(
     models: &BTreeMap<EstimatorName, Model>,
 ) -> TestRequest {
     let sealed = |t: &Trial| matches!(t.record.role, SplitRole::Test | SplitRole::OutsiderTest);
-    let shaping = |t: &&Trial| {
-        use SplitRole::{Calibration, Fit, OutsiderCalibration};
-        matches!(t.record.role, Fit | Calibration | OutsiderCalibration) && t.is_usable()
-    };
     let checksum = |name: &EstimatorName| format!("checksum of {name}");
     for (name, model) in &mut fit.models {
         model.sha256 = Some(checksum(name));
@@ -130,6 +126,7 @@ pub fn test_request(
         models: stored.collect(),
         chosen: None,
         claim: ClaimLevel::ModelFamily,
+        vary: vec!["runner".to_string()],
         trials: trials.iter().filter(|t| sealed(t)).cloned().collect(),
         withdrawn: Vec::new(),
         development: trials
@@ -139,7 +136,7 @@ pub fn test_request(
             .collect(),
         made_from: trials
             .iter()
-            .filter(shaping)
+            .filter(|t| t.shapes_models())
             .map(|t| t.record.trial_id.clone())
             .collect::<BTreeSet<_>>(),
     }

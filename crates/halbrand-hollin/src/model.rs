@@ -165,14 +165,7 @@ impl Model {
                 })
             }
             EstimatorName::SingleFeature => Some(Scorer::one_feature(&x, labels, classes)?),
-            EstimatorName::Logistic => {
-                let trials: Vec<_> = x.rows().zip(labels.iter().copied()).collect();
-                Some(Scorer::Linear(LinearModel::fit(
-                    &trials,
-                    x.columns(),
-                    classes,
-                )?))
-            }
+            EstimatorName::Logistic => Some(Scorer::Linear(LinearModel::fit(&x, labels, classes)?)),
         };
         let rule = match scorer {
             Some(scorer) => Rule::Scores {

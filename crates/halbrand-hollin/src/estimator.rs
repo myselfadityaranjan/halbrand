@@ -137,11 +137,12 @@ impl Scorer {
     pub fn one_feature(x: &Matrix, labels: &[usize], classes: usize) -> HollinResult<Self> {
         let mut best: Option<(usize, Self)> = None;
         for column in 0..x.columns() {
-            let alone = x.rows().map(|row| &row[column..=column]);
-            let trials: Vec<_> = alone.zip(labels.iter().copied()).collect();
-            let linear = LinearModel::fit(&trials, 1, classes)?;
-            let is_right = |(row, label): &&(&[f64], usize)| linear.predict(*row) == *label;
-            let right = trials.iter().filter(is_right).count();
+            let alone = Matrix::from_rows(1, x.column(column).map(|value| [value]));
+            let linear = LinearModel::fit(&alone, labels, classes)?;
+            let trials = alone.rows().zip(labels);
+            let right = trials
+                .filter(|(row, label)| linear.predict(row) == **label)
+                .count();
             if best.as_ref().is_none_or(|(most, _)| right > *most) {
                 best = Some((right, Self::OneFeature { column, linear }));
             }

@@ -25,7 +25,6 @@ from halbrand._audit import (
     uses_vocabulary,
     view_shows,
     vocabulary_coverage,
-    why_unusable,
 )
 from halbrand._bridge import check_trials, descriptor_for_view, extract_features
 from halbrand._design import check_tables, group_trials, plan_study
@@ -129,11 +128,18 @@ def _granularity(context: dict[str, dict[str, Any]], trial_id: str) -> str:
     return context.get(trial_id, {}).get("source_granularity") or "event_stream"
 
 
-def _is_development(assignment: dict[str, Any], role: str | None, labels: dict[str, str]) -> bool:
-    """Whether training may use a trial, to fit, choose or calibrate models."""
-    if assignment["planned_role"] == "known":
-        return role in ("fit", "selection", "calibration") and assignment["trial_id"] in labels
-    return role in ("outsider_dev", "outsider_calibration")
+# The splits that training may look at, and the sealed one, for known agents and outsiders.
+_DEVELOPMENT = {
+    "known": {"fit", "selection", "calibration"},
+    "outsider": {"outsider_dev", "outsider_calibration"},
+}
+_SEALED = {"known": {"test"}, "outsider": {"outsider_test"}}
+
+
+def _in_splits(
+    assignments: list[dict[str, Any]], roles: dict[str, str], wanted: dict[str, set[str]]
+) -> list[dict[str, Any]]:
+    return [a for a in assignments if roles.get(a["trial_id"]) in wanted[a["planned_role"]]]
 
 
 class Study:
@@ -426,7 +432,7 @@ class Study:
         roles = _active_roles(self.bundle.read_splits())
         context = {c["trial_id"]: c for c in self.bundle.read_context()}
 
-        rows = [a for a in assignments if _is_development(a, roles.get(a["trial_id"]), labels)]
+        rows = _in_splits(assignments, roles, _DEVELOPMENT)
         ids = [a["trial_id"] for a in rows]
         options = cfg["extract"]
         if rows and uses_vocabulary(view):
@@ -434,7 +440,7 @@ class Study:
         features = _extract_feature_map(ids, observations, cutoff, view, options, context)
         groups = group_trials(assignments, context, cfg["group_by"])
         records = self._trials(rows, roles, groups, observations, labels, context)
-        report, models = fit_models(
+        fitted = fit_models(
             {
                 "estimator": estimator,
                 "challenger": challenger,
@@ -448,15 +454,10 @@ class Study:
             }
         )
 
-        made_from = [
-            a["trial_id"]
-            for a in rows
-            if roles[a["trial_id"]] in ("fit", "calibration", "outsider_calibration")
-            and why_unusable(a, features[a["trial_id"]]["view"]) is None
-        ]
-        for name, model in models.items():
+        report: dict[str, Any] = fitted["report"]
+        for name, model in fitted["models"].items():
             path = self.bundle.write_model(name, model)
-            self.bundle.register_lineage(f"model/{name}", "model", made_from)
+            self.bundle.register_lineage(f"model/{name}", "model", fitted["made_from"])
             report["models"][name]["sha256"] = self._checksum(path)
         self.bundle.write_report("fit.json", report, sources=ids)
         return report
@@ -490,13 +491,10 @@ class Study:
         context = {c["trial_id"]: c for c in self.bundle.read_context()}
         groups = group_trials(assignments, context, cfg["group_by"])
 
-        sealed = {"known": "test", "outsider": "outsider_test"}
-        test = [a for a in planned if roles.get(a["trial_id"]) == sealed[a["planned_role"]]]
+        test = _in_splits(planned, roles, _SEALED)
         rows = [a for a in test if a["trial_id"] not in withdrawn]
         ids = [a["trial_id"] for a in rows]
-        development = [
-            a for a in assignments if _is_development(a, roles.get(a["trial_id"]), labels)
-        ]
+        development = _in_splits(assignments, roles, _DEVELOPMENT)
         features = _extract_feature_map(
             ids, observations, int(fit["cutoff_ms"]), fit["view"], cfg["extract"], context
         )
@@ -509,6 +507,7 @@ class Study:
                 "models": models,
                 "chosen": model_name,
                 "claim": cfg["claim"],
+                "vary": cfg["vary"],
                 "trials": [{"record": r, "view": features[r["trial_id"]]["view"]} for r in records],
                 "withdrawn": [
                     {"block_id": a["block_id"], "outsider": a["planned_role"] == "outsider"}
@@ -544,13 +543,9 @@ class Study:
                 for s in withheld
             ],
         }
-        if summary["evaluation"]:
-            stale = _core.why_evaluation_is_stale(
-                json.dumps(summary["fit"]), json.dumps(summary["evaluation"])
-            )
-            if stale:
-                summary["evaluation"] = None
-                summary["withheld"].append(stale)
+        if summary["evaluation"] and (stale := _why_stale(self.bundle)):
+            summary["evaluation"] = None
+            summary["withheld"].append(stale)
         if not as_markdown:
             return summary
 
@@ -615,6 +610,25 @@ class Study:
         return self.bundle.delete_withdrawn()
 
 
+def _why_stale(bundle: RunBundle) -> str | None:
+    """Why a study's evaluation does not belong to its latest training, if it does not."""
+    trained = bundle.read_ledger()["graph"]["nodes"].get("report/fit.json")
+    usable = trained is not None and not trained["revoked"]
+    return _core.why_evaluation_is_stale(
+        json.dumps(bundle.read_report("evaluation.json")),
+        json.dumps(bundle.read_report("fit.json") if usable else None),
+        json.dumps(bundle.read_manifest()["artifact_checksums"]),
+    )
+
+
+def _evaluation(run: str | Path) -> str:
+    bundle = RunBundle(run)
+    evaluation = json.dumps(bundle.read_report("evaluation.json"))
+    if stale := _why_stale(bundle):
+        raise ValueError(f"cannot compare {run}: {stale}")
+    return evaluation
+
+
 def compare_runs(run_a: str | Path, run_b: str | Path) -> dict[str, Any]:
     """Compares the selected models of two tested runs on the trials that they share."""
     report, _ = compare_with_text(run_a, run_b)
@@ -623,6 +637,7 @@ def compare_runs(run_a: str | Path, run_b: str | Path) -> dict[str, Any]:
 
 def compare_with_text(run_a: str | Path, run_b: str | Path) -> tuple[dict[str, Any], str]:
     """The comparison as data and as text for a reader."""
-    a, b = (json.dumps(RunBundle(run).read_report("evaluation.json")) for run in (run_a, run_b))
-    found = json.loads(_core.compare_runs_json(str(run_a), a, str(run_b), b))
+    found = json.loads(
+        _core.compare_runs_json(str(run_a), _evaluation(run_a), str(run_b), _evaluation(run_b))
+    )
     return found["report"], found["text"]

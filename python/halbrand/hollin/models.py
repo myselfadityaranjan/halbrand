@@ -15,7 +15,8 @@ ESTIMATORS: tuple[str, ...] = tuple(name for name, _ in _core.estimator_inputs()
 
 def estimators_for_input(audit_input: str) -> list[str]:
     """Estimators whose scores depend on nothing but `exact_key` or `feature_vector`."""
-    return [name for name, model_input in _core.estimator_inputs() if model_input == audit_input]
+    inputs = _core.estimator_inputs()
+    return sorted(name for name, model_input in inputs if model_input == audit_input)
 
 
 def check_estimator(name: str) -> None:
@@ -24,10 +25,14 @@ def check_estimator(name: str) -> None:
         raise ValueError(f"unknown estimator '{name}'; expected one of: {', '.join(ESTIMATORS)}")
 
 
-def fit_models(request: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
-    """Trains and calibrates models. Returns the fit report and a model file for each name."""
-    found = json.loads(_core.fit_models_json(json.dumps(request)))
-    return found["report"], found["models"]
+def fit_models(request: Mapping[str, Any]) -> dict[str, Any]:
+    """Trains and calibrates models.
+
+    Returns the fit `report`, the `models` as a file for each name, and under `made_from` the IDs
+    of the trials that they learned from or were calibrated on.
+    """
+    found: dict[str, Any] = json.loads(_core.fit_models_json(json.dumps(request)))
+    return found
 
 
 class SealedTest:

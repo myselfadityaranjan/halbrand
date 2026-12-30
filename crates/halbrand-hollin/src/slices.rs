@@ -73,17 +73,25 @@ pub struct Conditions<'a> {
 impl<'a> Conditions<'a> {
     /// `used` holds the trials that the models learned from or were calibrated on.
     pub fn collect(used: &[&'a TrialRecord], test: &[&'a TrialRecord]) -> Self {
+        let role = |wanted: SplitRole| used.iter().copied().filter(move |r| r.role == wanted);
+        // A field with another value for every trial, such as a session ID, only names the trial.
+        let is_name = |field: &str| {
+            let mut seen = BTreeSet::new();
+            let mut values = used.iter().chain(test).filter_map(|r| r.condition(field));
+            let in_fit = role(SplitRole::Fit).filter(|r| r.condition(field).is_some());
+            values.all(|value| seen.insert(value)) && in_fit.count() >= 2
+        };
         let fields: BTreeSet<&str> = test
             .iter()
             .flat_map(|r| r.context.keys())
             .map(String::as_str)
             .filter(|field| !NOT_CONDITIONS.contains(field))
             .collect();
+        let fields: BTreeSet<&str> = fields.into_iter().filter(|f| !is_name(f)).collect();
         let values = |records: &mut dyn Iterator<Item = &'a TrialRecord>| -> Values<'a> {
             let of_one = |r: &'a TrialRecord| fields.iter().map(move |f| (*f, value(r, f)));
             records.flat_map(of_one).collect()
         };
-        let role = |wanted: SplitRole| used.iter().copied().filter(move |r| r.role == wanted);
         let fit = values(&mut role(SplitRole::Fit));
         let known = role(SplitRole::Calibration);
         let calibration = values(&mut known.chain(role(SplitRole::OutsiderCalibration)));

@@ -3,6 +3,7 @@
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
 use common::{add, add_task, crossed, plan_and_store, record, study};
 use halbrand_anor::{LabelSource, TerminalStatus};
@@ -369,6 +370,18 @@ fn the_shortcut_is_what_scikit_learn_measures() {
         assert_eq!(shortcut.accuracy, Some(hits));
         assert_eq!(shortcut.chance, Some(chance));
     }
+}
+
+#[test]
+fn a_start_time_for_every_trial_does_not_slow_planning_down() {
+    let mut tables = crossed(1500);
+    for (trial, context) in &mut tables.context {
+        context.insert("started".to_owned(), Some(trial.clone()));
+    }
+    let start = Instant::now();
+    assert_eq!(report(&tables).context_shortcut_accuracy, Some(0.5));
+    // It takes a fraction of a second, but minutes if every trial holds a row of zeros.
+    assert!(start.elapsed() < Duration::from_secs(20));
 }
 
 #[test]

@@ -2,12 +2,12 @@
 
 mod common;
 
-use common::{easy_study, fit_request, run, trial, trials, A, BETWEEN};
+use common::{easy_study, fit_request, run, trial, trials, A, B, BETWEEN};
 use halbrand_hollin::{
     compare_runs, Change, Comparison, EstimatorName, EvaluationReport, HollinError, LeftOut, Run,
-    Trial,
+    TrainingData, Trial,
 };
-use halbrand_westfold::SplitRole::{Calibration, OutsiderTest, Test};
+use halbrand_westfold::SplitRole::{Calibration, Fit, OutsiderTest, Test};
 use serde_json::json;
 use EstimatorName::{Logistic, Majority};
 
@@ -183,6 +183,60 @@ fn changed_settings_are_listed_with_both_values() {
             b: json!(5)
         }
     );
+}
+
+#[test]
+fn a_change_of_training_data_is_reported() {
+    let first = evaluate(&study(), Logistic);
+    // The models are tested on the same trials, but learned the names the wrong way round.
+    let mut swapped = study();
+    for t in swapped.iter_mut().filter(|t| t.record.role == Fit) {
+        let is_a = t.record.label.as_deref() == Some("A");
+        t.view.values = (if is_a { B } else { A }).to_vec();
+        t.record.recording_sha256 += " swapped";
+    }
+    let second = evaluate(&swapped, Logistic);
+    let found = compare(&first, &second);
+    assert_eq!(found.compared_trials, 12);
+    assert!(found.changed_settings.is_empty());
+    assert_eq!(found.training_data, TrainingData::Different);
+    let same = compare(&first, &evaluate(&study(), Logistic));
+    assert_eq!(same.training_data, TrainingData::Same);
+
+    let mut old = first.clone();
+    old.training_records_sha256 = None;
+    assert_eq!(compare(&old, &first).training_data, TrainingData::Unknown);
+    assert_eq!(compare(&old, &old).training_data, TrainingData::Unknown);
+}
+
+#[test]
+fn a_negative_control_is_marked_and_listed_as_a_change() {
+    let study = study();
+    let normal = evaluate(&study, Logistic);
+    let mut request = fit_request(&study, Logistic);
+    request.design.confounded = Some("no runner is shared".to_owned());
+    request.allow_negative_control = true;
+    let control = run(&study, request).unwrap().1;
+    let found = compare(&normal, &control);
+    assert_eq!(
+        (found.negative_control_a, found.negative_control_b),
+        (false, true)
+    );
+    let changed: Vec<_> = found.changed_settings.keys().collect();
+    assert_eq!(changed, ["negative_control"]);
+    let line = |a, b| {
+        let text = compare(a, b).to_string();
+        let mut lines = text.lines().map(str::to_string);
+        lines.find(|line| line.contains("some agents share no runner"))
+    };
+    assert_eq!(line(&normal, &normal), None);
+    for (a, b, whose) in [
+        (&control, &normal, "A is a negative control: "),
+        (&normal, &control, "B is a negative control: "),
+        (&control, &control, "Both runs are negative controls: "),
+    ] {
+        assert!(line(a, b).unwrap().starts_with(whose));
+    }
 }
 
 #[test]

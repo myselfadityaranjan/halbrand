@@ -15,6 +15,7 @@ fn row(block: &str, truth: &str, named: Option<&str>) -> ScoredTrial {
         true_label: Some(truth.to_string()),
         runner: Some("X".to_string()),
         condition: None,
+        factors: BTreeMap::new(),
         state: if named.is_some() { Issued } else { Abstain },
         pred_label: named.map(str::to_string),
         best_guess: named.map(str::to_string),
@@ -123,6 +124,37 @@ fn a_pair_differs_in_one_factor_only() {
 }
 
 #[test]
+fn trials_that_also_differ_in_another_factor_are_not_pairs() {
+    let on = |row: ScoredTrial, platform: &str| ScoredTrial {
+        factors: BTreeMap::from([("platform".to_string(), platform.to_string())]),
+        ..row
+    };
+    let rows = crossed(|agent, _, _| Some(if agent == "A" { "A" } else { "B" }));
+    let pairs = |platform: fn(&ScoredTrial) -> &'static str| {
+        let rows = rows.iter().cloned();
+        let rows: Vec<_> = rows
+            .map(|r| {
+                let platform = platform(&r);
+                on(r, platform)
+            })
+            .collect();
+        let found = count(&rows, &[]).paired_sensitivity;
+        (found.runner_pairs, found.agent_pairs)
+    };
+    assert_eq!(pairs(|_| "mac"), (4, 4));
+    let by_runner = |r: &ScoredTrial| match r.runner.as_deref() {
+        Some("X") => "mac",
+        _ => "linux",
+    };
+    assert_eq!(pairs(by_runner), (0, 4));
+    let by_agent = |r: &ScoredTrial| match r.true_label.as_deref() {
+        Some("A") => "mac",
+        _ => "linux",
+    };
+    assert_eq!(pairs(by_agent), (4, 0));
+}
+
+#[test]
 fn repeats_of_a_trial_are_not_pairs() {
     let mut rows = crossed(|_, _, _| Some("A"));
     rows.retain(|r| r.runner.as_deref() == Some("X") && r.true_label.as_deref() == Some("A"));
@@ -177,6 +209,24 @@ fn calibration_covers_silent_trials_and_leaves_empty_bins_empty() {
     );
     let full = &found.all_scored.bins[4];
     assert_eq!((full.trials, full.observed_frequency), (1, Some(1.0)));
+}
+
+#[test]
+fn a_score_that_is_no_probability_is_left_out_and_counted() {
+    let scored = |score| ScoredTrial {
+        raw_score: Some(score),
+        ..row("1", "A", Some("A"))
+    };
+    let calibration = |scores: &[f64]| {
+        let rows: Vec<_> = scores.iter().map(|s| scored(*s)).collect();
+        count(&rows, &[]).calibration
+    };
+    let found = calibration(&[0.0, 1.0, 1.5, -0.1]).unwrap();
+    assert_eq!((found.all_scored.trials, found.invalid_scores), (2, 2));
+    // (1 - 0)^2 and (1 - 1)^2, on average.
+    assert_eq!(found.all_scored.brier_loss, 0.5);
+    assert_eq!(calibration(&[0.5]).unwrap().invalid_scores, 0);
+    assert_eq!(calibration(&[2.0]), None);
 }
 
 #[test]

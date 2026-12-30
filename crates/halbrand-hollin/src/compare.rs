@@ -22,6 +22,10 @@ pub struct Comparison {
     pub model_b: EstimatorName,
     /// Only the settings that differ, by name.
     pub changed_settings: BTreeMap<String, Change>,
+    pub training_data: TrainingData,
+    /// Whether agents shared no runner in training, so that a model could learn the runner.
+    pub negative_control_a: bool,
+    pub negative_control_b: bool,
     /// Known test trials that both runs have, by trial ID.
     pub common_assigned_trials: usize,
     pub only_in_a: usize,
@@ -40,6 +44,16 @@ pub struct Comparison {
     pub outsiders: OutsiderComparison,
     pub disagreement_count: usize,
     pub disagreement_trials: Vec<String>,
+}
+
+/// Whether both models come from the same trials, with the same labels, conditions and splits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrainingData {
+    Same,
+    Different,
+    /// An earlier version trained at least one of them, and did not record it.
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -174,6 +188,13 @@ pub fn compare_runs(a: &Run, b: &Run) -> HollinResult<Comparison> {
         model_a: a.report.selected_model,
         model_b: b.report.selected_model,
         changed_settings: changes(&settings(a.report), &settings(b.report)),
+        training_data: match [a, b].map(|run| run.report.training_records_sha256.as_ref()) {
+            [Some(a), Some(b)] if a == b => TrainingData::Same,
+            [Some(_), Some(_)] => TrainingData::Different,
+            _ => TrainingData::Unknown,
+        },
+        negative_control_a: a.report.negative_control,
+        negative_control_b: b.report.negative_control,
         common_assigned_trials,
         only_in_a: known_a.len() - common_assigned_trials - pairs(&known_a, &outsiders_b).len(),
         only_in_b: known_b.len() - common_assigned_trials - pairs(&outsiders_a, &known_b).len(),
@@ -313,6 +334,7 @@ fn settings(report: &EvaluationReport) -> Value {
     for (name, value) in [
         ("model", json!(report.selected_model)),
         ("claim", json!(report.claim)),
+        ("negative_control", json!(report.negative_control)),
         ("view", json!(report.cutoff.view)),
         ("cutoff_ms", json!(report.cutoff.cutoff_ms)),
         ("cutoff_unit", json!(report.cutoff.cutoff_unit)),

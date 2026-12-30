@@ -30,6 +30,9 @@ pub struct ScoredTrial {
     pub runner: Option<String>,
     #[serde(default)]
     pub condition: Option<String>,
+    /// Everything else that the study changes on purpose, by name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub factors: BTreeMap<String, String>,
     pub state: AssessmentState,
     pub pred_label: Option<String>,
     /// The agent with the best score, even if the model did not name it.
@@ -163,11 +166,11 @@ pub struct OutsiderScore {
 /// How often the answer changes when only the runner, or only the agent, is different.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairedSensitivity {
-    /// Trials of one block with the same agent and condition on two runners.
+    /// Trials of one block by the same agent on two runners, with all other factors the same.
     pub runner_pairs: usize,
     pub change_runner_all_state: usize,
     pub change_runner_both_issued: usize,
-    /// Trials of one block with the same runner and condition by two agents.
+    /// Trials of one block by two agents on the same runner, with all other factors the same.
     pub agent_pairs: usize,
     pub change_agent_all_state: usize,
     pub change_agent_both_issued: usize,
@@ -197,6 +200,8 @@ pub struct ScoreCalibration {
     pub all_scored: Reliability,
     /// Only the trials that were named, which are the easier ones.
     pub named_only: Option<Reliability>,
+    /// Trials left out because their score is not a probability.
+    pub invalid_scores: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -354,7 +359,7 @@ fn paired_sensitivity(known: &[ScoredTrial]) -> PairedSensitivity {
     for trials in blocks.values() {
         for (i, a) in trials.iter().enumerate() {
             for b in &trials[i + 1..] {
-                if a.condition != b.condition {
+                if (&a.condition, &a.factors) != (&b.condition, &b.factors) {
                     continue;
                 }
                 let changed = (a.state, &a.pred_label) != (b.state, &b.pred_label);
@@ -441,7 +446,7 @@ fn calibration(known: &[ScoredTrial]) -> Option<ScoreCalibration> {
             && matches!(t.state, AssessmentState::Issued | AssessmentState::Abstain)
     });
     // Rows from outside may lack the best guess, but a given name was always the best one.
-    let scored: Vec<(f64, bool, bool)> = scored
+    let (scored, invalid): (Vec<_>, Vec<_>) = scored
         .filter_map(|t| {
             let guess = t.best_guess.as_ref().or(t.pred_label.as_ref())?;
             Some((
@@ -450,11 +455,12 @@ fn calibration(known: &[ScoredTrial]) -> Option<ScoreCalibration> {
                 t.is_named(),
             ))
         })
-        .collect();
+        .partition(|(score, _, _)| (0.0..=1.0).contains(score));
     let named = scored.iter().filter(|(_, _, named)| *named);
     Some(ScoreCalibration {
         all_scored: reliability(scored.iter().map(|(p, right, _)| (*p, *right)))?,
         named_only: reliability(named.map(|(p, right, _)| (*p, *right))),
+        invalid_scores: invalid.len(),
     })
 }
 

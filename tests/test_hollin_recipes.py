@@ -119,7 +119,7 @@ def fit(
             for v, label in zip(views, labels, strict=True)
         ],
     }
-    return fit_models(request)[1][name], views
+    return fit_models(request)["models"][name], views
 
 
 def standardized(model: dict[str, Any], values: np.ndarray, mask: np.ndarray) -> np.ndarray:
@@ -168,7 +168,7 @@ def test_the_tree_is_the_one_that_scikit_learn_grows(seed: int, planned: dict[st
 
 def test_estimators_by_input() -> None:
     assert estimators_for_input("exact_key") == ["cell_purity"]
-    vectors = ["majority", "single_feature", "logistic", "white_tree"]
+    vectors = ["logistic", "majority", "single_feature", "white_tree"]
     assert estimators_for_input("feature_vector") == vectors
 
 
@@ -244,6 +244,90 @@ def test_an_evaluation_of_older_models_is_withheld(tmp_path: Path) -> None:
     assert "tested other models" in markdown and "Model `logistic`" not in markdown
 
 
+def test_a_test_of_models_from_an_earlier_version_is_shown(tmp_path: Path) -> None:
+    """Earlier versions wrote no checksum of a model into `fit.json`."""
+    study = study_at(tmp_path / "s.hb")
+    study.train()
+    old = study.bundle.read_report("fit.json")
+    for field in ("training_records_sha256", "selected_because", "unlabelled_trials"):
+        del old[field]
+    for model in old["models"].values():
+        del model["sha256"]
+    study.bundle.write_report("fit.json", old)
+    tested = study.evaluate()
+    summary = study.report()
+    assert isinstance(summary, dict)
+    assert (summary["evaluation"], summary["withheld"]) == (tested, [])
+    assert "Model `logistic`" in study.report(as_markdown=True)
+
+
+def test_an_evaluation_from_before_another_selection_is_withheld(tmp_path: Path) -> None:
+    """Selection trials decide which model counts, but they do not change a model file."""
+    study = study_at(tmp_path / "s.hb")
+    before = study.train()
+    study.evaluate()
+    labels = study.bundle.read_labels()
+    study.bundle.write_labels([x for x in labels if not x["trial_id"].startswith("selection-0")])
+    after = study.train()
+    checksums = [{n: m["sha256"] for n, m in fit["models"].items()} for fit in (before, after)]
+    assert checksums[0] == checksums[1]
+    summary = study.report()
+    assert isinstance(summary, dict)
+    assert summary["evaluation"] is None
+    assert "the data for training have changed since; run test again" in summary["withheld"][0]
+    study.evaluate()
+    assert study.report()["evaluation"] is not None  # type: ignore[index]
+
+
+@pytest.mark.parametrize(
+    ("withdrawn", "withheld"),
+    [("fit-0/A/X", True), ("lossy/A/X", False), ("test-0/A/X", True)],
+)
+def test_a_withdrawal_reaches_the_evaluation(
+    tmp_path: Path, withdrawn: str, withheld: bool
+) -> None:
+    """No model learned from the trial that lost events, so the evaluation does not need it."""
+    lossy = trial("lossy", "A", "X", KNOWN["A"], dropped_events=3)
+    study = study_at(tmp_path / "s.hb", [*known(), *far_outsiders(), lossy])
+    study.train(challenger=None)
+    study.evaluate()
+    study.withdraw(withdrawn, "consent withdrawn")
+    node = study.bundle.read_ledger()["graph"]["nodes"]["report/evaluation.json"]
+    assert node["revoked"] is withheld
+
+
+def test_an_evaluation_whose_training_was_withdrawn_is_withheld(tmp_path: Path) -> None:
+    study = study_at(tmp_path / "s.hb")
+    study.train()
+    study.evaluate()
+    study.withdraw("selection-0/A/X", "consent withdrawn")
+    summary = study.report()
+    assert isinstance(summary, dict)
+    assert summary["fit"] is None and summary["evaluation"] is None
+    assert summary["withheld"][-1].endswith("missing or withheld; run fit and test again")
+
+
+def test_known_trials_without_a_label_are_counted_and_warned_about(tmp_path: Path) -> None:
+    rows = known() + far_outsiders()
+    for row in rows:
+        row["labelled"] = not row["trial_id"].startswith(("fit-0", "fit-1", "test-0/A", "outsider"))
+    study = study_at(tmp_path / "s.hb", rows)
+    (warning,) = [w for w in study.plan()["warnings"] if "known trials" in w]
+    assert warning.startswith("10 known trials (fit-0/A/X, fit-0/A/Y, fit-0/B/X, ...) without a")
+    report = study.train(challenger=None)
+    assert report["unlabelled_trials"] == {"fit": 8}
+    assert report["models"]["logistic"]["fit_trials"] == 16
+
+
+def test_a_test_without_any_trial_left_says_why(tmp_path: Path) -> None:
+    study = study_at(tmp_path / "s.hb")
+    study.train(challenger=None)
+    for row in known({"test": 4}):
+        study.withdraw(row["trial_id"], "consent withdrawn")
+    with pytest.raises(ValueError, match="all 16 test trials of known agents were withdrawn"):
+        study.evaluate()
+
+
 def test_labels_or_splits_changed_after_training_stop_the_test(tmp_path: Path) -> None:
     study = study_at(tmp_path / "s.hb")
     study.train()
@@ -293,9 +377,11 @@ def test_unlabelled_test_trials_are_counted_on_their_own(tmp_path: Path) -> None
 def test_a_withdrawn_test_trial_is_counted_and_its_block_does_not_pass(tmp_path: Path) -> None:
     study = study_at(tmp_path / "s.hb")
     study.withdraw("test-0/A/X", "consent withdrawn")
+    study.withdraw("outsider_test-o0/D/X", "consent withdrawn")
     study.train(challenger=None)
     card = study.evaluate()["models"]["logistic"]["scorecard"]
     assert (card["known"]["correct"], card["known"]["withdrawn"]) == (15, 1)
+    assert (card["outsider"]["assigned"], card["outsider"]["withdrawn"]) == (9, 1)
     assert card["joint_task_success"]["passed_blocks"] == 3
     assert card["joint_task_success"]["scheduled_blocks"] == 4
     assert "withdrawn after planning" in study.report(as_markdown=True)
@@ -310,6 +396,38 @@ def test_a_condition_that_every_test_trial_shares_is_not_hidden(tmp_path: Path) 
     tablet = report["models"]["logistic"]["slices"]["platform"]["tablet"]
     assert (tablet["seen_in_fit"], tablet["seen_in_calibration"]) == (False, False)
     assert any("platform = (not recorded) or tablet" in w for w in report["warnings"])
+
+
+def test_a_field_of_your_own_is_one_condition_and_a_session_id_is_none(tmp_path: Path) -> None:
+    rows = known() + far_outsiders()
+    for i, row in enumerate(rows):
+        row["context"]["session"] = f"s{i}"
+        if row["split"] == "test":
+            row["context"]["note"] = "seen"
+    study = study_at(tmp_path / "s.hb", rows)
+    assert all("factors_json" not in record for record in study.bundle.read_context())
+    study.train(challenger=None)
+    report = study.evaluate()
+    unseen = "16 of 26 test trials ran on note = seen, unlike every trial the model learned from"
+    assert report["warnings"] == [unseen]
+    assert set(report["models"]["logistic"]["slices"]) == {"note", "runner"}
+    assert report["models"]["logistic"]["wide_fields"] == {}
+
+
+def test_a_pair_agrees_in_every_other_factor_that_the_study_varies(tmp_path: Path) -> None:
+    rows = known()
+    for row in rows:
+        row["context"]["platform"] = "mac" if row["runner"] == "X" else "linux"
+
+    def pairs(name: str, vary: str) -> tuple[int, int]:
+        extra = f"outside_candidate_test = false\nvary = {vary}"
+        study = study_at(tmp_path / name, rows, extra=extra)
+        study.train(challenger=None)
+        found = study.evaluate()["models"]["logistic"]["scorecard"]["paired_sensitivity"]
+        return found["runner_pairs"], found["agent_pairs"]
+
+    assert pairs("one.hb", '["runner"]') == (8, 8)
+    assert pairs("two.hb", '["runner", "platform"]') == (0, 8)
 
 
 def test_cell_purity_obeys_the_outsider_limit(tmp_path: Path) -> None:
@@ -335,6 +453,41 @@ def test_runs_with_other_recordings_are_not_compared(tmp_path: Path) -> None:
     found = hb.compare_runs(tmp_path / "a.hb", tmp_path / "b.hb")
     assert found["left_out"]["different_recordings"] == 4
     assert found["compared_trials"] == 12
+
+
+def test_runs_with_other_training_data_are_not_called_alike(tmp_path: Path) -> None:
+    """The second run has too little in common between its agents, and learned from less."""
+    rows = known() + far_outsiders()
+    first = study_at(tmp_path / "a.hb", rows)
+    early = ("fit", "selection")
+    apart = [
+        r for r in rows if r["split"] not in early or (r["agent"] == "A") == (r["runner"] == "X")
+    ]
+    second = study_at(tmp_path / "b.hb", apart)
+    for study in (first, second):
+        study.train(challenger=None, allow_negative_control=True)
+        study.evaluate()
+    found = hb.compare_runs(tmp_path / "a.hb", tmp_path / "b.hb")
+    assert found["compared_trials"] == 16
+    assert found["training_data"] == "different"
+    assert found["changed_settings"] == {"negative_control": {"a": False, "b": True}}
+    assert (found["negative_control_a"], found["negative_control_b"]) == (False, True)
+
+
+def test_a_run_trained_again_must_be_tested_again_before_comparing(tmp_path: Path) -> None:
+    """The old evaluation would say that the new training changed nothing."""
+    study = study_at(tmp_path / "a.hb")
+    study.train()
+    study.evaluate()
+    shutil.copytree(tmp_path / "a.hb", tmp_path / "b.hb")
+    second = hb.Study(tmp_path / "b.hb")
+    second.train(estimator="majority", challenger=None)
+    with pytest.raises(ValueError, match=r"cannot compare .*b\.hb: .* tested other models"):
+        hb.compare_runs(tmp_path / "a.hb", tmp_path / "b.hb")
+    second.evaluate()
+    found = hb.compare_runs(tmp_path / "a.hb", tmp_path / "b.hb")
+    assert found["changed_settings"] == {"model": {"a": "logistic", "b": "majority"}}
+    assert found["training_data"] == "same"
 
 
 def test_fit_test_and_compare_print_one_screen_or_everything(
