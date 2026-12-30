@@ -108,7 +108,7 @@ def test_versions_are_read_from_the_context(
 def test_withdrawing_a_run_withholds_the_check(tmp_path: Path) -> None:
     made = study(tmp_path / "s.hb", runs(SAME_IN_BOTH))
     made.check()
-    assert "Harness check, A vs B" in str(made.report(as_markdown=True))
+    assert "Harness check, `A` vs `B`" in str(made.report(as_markdown=True))
     made.withdraw("t0/A/X", "asked to")
     assert made.report()["check"] is None
     [row] = made.check()["comparisons"]

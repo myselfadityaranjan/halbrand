@@ -274,7 +274,7 @@ def test_completed_trials_without_events_are_reported(tmp_path: Path) -> None:
     # The audit looks at development trials only, and b4 is in the test set.
     in_development = f"1 completed trial has no events (b0/A/X): {advice}"
     assert study.audit()["warnings"] == [in_development]
-    assert f"- Warning: {in_development}" in str(study.report(as_markdown=True)).splitlines()
+    assert f"- Warning: `{in_development}`" in str(study.report(as_markdown=True)).splitlines()
 
 
 def test_events_counted_from_one_are_reported(tmp_path: Path) -> None:

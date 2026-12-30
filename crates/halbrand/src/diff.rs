@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 
-use halbrand_anor::text::{count, printable, wrap};
+use halbrand_anor::text::{as_code, count, wrap};
 use halbrand_anor::{SourceGranularity, TerminalStatus};
 use halbrand_bundle::{parse_study, Bundle};
 use halbrand_check::diff::{self, Versions, USUAL_MARGIN};
@@ -67,9 +67,7 @@ impl DiffReport {
     pub fn to_markdown(&self) -> String {
         let mut page = self.found.to_markdown().trim_end().to_owned();
         for warning in &self.warnings {
-            // As code, a name in it can neither notify a person nor load an image.
-            let warning = printable(warning).replace('`', "'");
-            page += &format!("\n\n**Warning:** `{warning}`");
+            page += &format!("\n\n**Warning:** {}", as_code(warning));
         }
         page + "\n"
     }

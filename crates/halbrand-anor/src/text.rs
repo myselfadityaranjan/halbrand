@@ -39,6 +39,17 @@ pub fn printable(text: &str) -> String {
     safe
 }
 
+/// The same as inline code of Markdown, where a name can neither be a link or an image nor notify a
+/// person.
+#[must_use]
+pub fn as_code(text: &str) -> String {
+    match text {
+        // Two backticks alone would begin a longer piece of code.
+        "" => "` `".to_owned(),
+        _ => format!("`{}`", printable(text).replace('`', "'")),
+    }
+}
+
 /// The same for a message of several lines, which stay lines.
 #[must_use]
 pub fn printable_lines(text: &str) -> String {
@@ -265,6 +276,13 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+
+    #[test]
+    fn code_ends_where_it_should() {
+        assert_eq!(as_code("a"), "`a`");
+        assert_eq!(as_code("``` @a\n[b](c)"), r"`''' @a\n[b](c)`");
+        assert_eq!(as_code(""), "` `");
+    }
 
     #[test]
     fn only_invisible_characters_become_codes() {

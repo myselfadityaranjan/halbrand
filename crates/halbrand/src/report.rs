@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use halbrand_anor::text::{percent, printable};
+use halbrand_anor::text::{as_code, percent, printable};
 use halbrand_anor::RunManifest;
 use halbrand_bundle::{Contents, Reports, StoredReport};
 use halbrand_estel::AuditReport;
@@ -163,11 +163,16 @@ impl StudyReport {
         let manifest = &self.manifest;
         let snapshot: String = manifest.input_snapshot_sha256.chars().take(16).collect();
         let mut lines = vec![
-            format!("# Halbrand Study Report (`{}`)", self.name),
-            format!("- Scope: `{}` | Seed: `{}`", manifest.scope, manifest.seed),
-            format!("- Input Snapshot SHA-256: `{snapshot}...`"),
+            format!("# Halbrand Study Report ({})", as_code(&self.name)),
+            format!(
+                "- Scope: {} | Seed: `{}`",
+                as_code(&manifest.scope),
+                manifest.seed
+            ),
+            format!("- Input Snapshot SHA-256: {}", as_code(&(snapshot + "..."))),
         ];
-        lines.extend(self.withheld.iter().map(|why| format!("- Withheld: {why}")));
+        let withheld = self.withheld.iter();
+        lines.extend(withheld.map(|why| format!("- Withheld: {}", as_code(why))));
         lines.extend(self.other_versions());
         if let Some(plan) = &self.plan {
             lines.push(format!(
@@ -187,12 +192,21 @@ impl StudyReport {
         }
         if let Some(check) = &self.check {
             lines.extend(check.found.comparisons.iter().map(|pair| {
-                let agents = pair.agents.join(" vs ");
+                let agents = pair
+                    .agents
+                    .each_ref()
+                    .map(|name| as_code(name))
+                    .join(" vs ");
                 format!("- Harness check, {agents}: {}", pair.verdict.finding())
             }));
             lines.extend(check.found.scores.iter().map(|pair| {
-                let agents = pair.agents.join(" vs ");
-                let harnesses = pair.harnesses.join(" and ");
+                let agents = pair
+                    .agents
+                    .each_ref()
+                    .map(|name| as_code(name))
+                    .join(" vs ");
+                let harnesses = pair.harnesses.each_ref().map(|name| as_code(name));
+                let harnesses = harnesses.join(" and ");
                 let finding = pair.verdict.finding();
                 format!("- Scores of {agents} in {harnesses}: {finding}")
             }));
@@ -236,8 +250,8 @@ impl StudyReport {
             let version = self.manifest.written_by.get(&format!("report/{file}"))?;
             (is_shown && version != this).then(|| {
                 format!(
-                    "- The result of {step} is from Halbrand {version}; run it again for that of \
-                     {this}"
+                    "- The result of {step} is from Halbrand {}; run it again for that of {this}",
+                    as_code(version)
                 )
             })
         };
@@ -248,7 +262,7 @@ impl StudyReport {
 /// Adds the warnings that no earlier step gave.
 fn warn(lines: &mut Vec<String>, warnings: &[String]) {
     for warning in warnings {
-        let line = format!("- Warning: {warning}");
+        let line = format!("- Warning: {}", as_code(warning));
         if !lines.contains(&line) {
             lines.push(line);
         }

@@ -421,7 +421,7 @@ def test_text_from_a_file_cannot_add_lines_to_a_report(tmp_path: Path) -> None:
     markdown = study.report(as_markdown=True)
     assert isinstance(markdown, str)
     assert "\x1b" not in markdown and "\n- Model `fake`" not in markdown
-    assert r"\u{1b}[2Jodd\n- Model `fake`: always right" in markdown
+    assert r"- Warning: `\u{1b}[2Jodd\n- Model 'fake': always right`" in markdown
 
 
 def test_a_study_that_lost_its_grouping_field_can_still_be_reported(tmp_path: Path) -> None:

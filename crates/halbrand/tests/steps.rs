@@ -812,8 +812,8 @@ fn the_page_about_a_study_says_what_the_check_found() {
     assert_eq!(
         lines[3..],
         [
-            "- Harness check, A vs B: These agents act too much alike to tell apart.",
-            "- Scores of A vs B in X and Y: The gap between the scores of these agents changes with the harness.",
+            "- Harness check, `A` vs `B`: These agents act too much alike to tell apart.",
+            "- Scores of `A` vs `B` in `X` and `Y`: The gap between the scores of these agents changes with the harness.",
         ]
     );
 }
@@ -987,7 +987,7 @@ fn a_report_of_another_version_is_withheld_and_the_others_are_shown() {
     assert_eq!(report.withheld, [expected]);
     assert!(report
         .to_string()
-        .contains(&format!("- Withheld: {expected}")));
+        .contains(&format!("- Withheld: `{expected}`")));
     let error = study.test(&TestOptions::default()).unwrap_err();
     assert!(
         matches!(&error, Error::Outdated(text) if text.contains("run fit again")),
@@ -1022,7 +1022,7 @@ fn a_study_knows_which_version_worked_out_each_result() {
     };
     make_old("report/audit.json");
     let line = format!(
-        "\n- The result of audit is from Halbrand 0.2.9; run it again for that of {current}\n"
+        "\n- The result of audit is from Halbrand `0.2.9`; run it again for that of {current}\n"
     );
     assert!(page(&study).contains(&line), "{}", page(&study));
     study.audit(&AuditOptions::default()).unwrap();

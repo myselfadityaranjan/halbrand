@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::fmt::{self, Write};
 
 use halbrand_anor::text::{
-    count, list_some, percent_in_tenths, printable, shortened, wrap, wrap_after, Table,
+    as_code, count, list_some, percent_in_tenths, printable, shortened, wrap, wrap_after, Table,
 };
 use halbrand_estel::GroupedInterval;
 use serde_json::json;
@@ -161,7 +161,7 @@ impl fmt::Display for EvaluationReport {
         for (name, result) in self.in_order() {
             if name == self.selected_model {
                 write!(f, "\n\n{name}")?;
-                for line in result.explain() {
+                for line in result.explain(printable) {
                     write!(f, "\n{}", wrap_after("  ", "    ", &line))?;
                 }
             } else {
@@ -227,7 +227,7 @@ pub fn markdown_lines(report: &EvaluationReport) -> Vec<String> {
             count(known.labelled(), "trial")
         ));
         if name == report.selected_model {
-            let explained = result.explain().into_iter();
+            let explained = result.explain(as_code).into_iter();
             lines.extend(explained.map(|line| format!("    - {line}")));
         }
     }
@@ -235,8 +235,8 @@ pub fn markdown_lines(report: &EvaluationReport) -> Vec<String> {
 }
 
 impl ModelResult {
-    /// What the result means, one short line for each point.
-    fn explain(&self) -> Vec<String> {
+    /// What the result means, one short line for each point. Names are written with `show`.
+    fn explain(&self, show: fn(&str) -> String) -> Vec<String> {
         let Scorecard {
             known, outsider, ..
         } = &self.scorecard;
@@ -244,7 +244,7 @@ impl ModelResult {
         if known.issued + outsider.named_wrongly == 0 {
             lines.push("It never gave a name.".to_string());
         } else {
-            lines.extend(self.explain_names());
+            lines.extend(self.explain_names(show));
         }
         for (n, what) in [
             (
@@ -260,11 +260,11 @@ impl ModelResult {
                 lines.push(format!("Not counted: {}, {what}", count(n, "trial")));
             }
         }
-        lines.extend(self.unfamiliar());
+        lines.extend(self.unfamiliar(show));
         lines
     }
 
-    fn explain_names(&self) -> Vec<String> {
+    fn explain_names(&self, show: fn(&str) -> String) -> Vec<String> {
         let Scorecard {
             known,
             outsider,
@@ -293,7 +293,7 @@ impl ModelResult {
         if let Some((name, agent)) = weakest {
             lines.push(format!(
                 "Weakest agent: {}, named right in {} of {}",
-                printable(name),
+                show(name),
                 agent.correct,
                 count(agent.assigned, "trial")
             ));
@@ -301,7 +301,7 @@ impl ModelResult {
         let agents = known.per_candidate.iter();
         let never: Vec<String> = agents
             .filter(|(_, agent)| agent.times_named == 0)
-            .map(|(name, _)| printable(name))
+            .map(|(name, _)| show(name))
             .collect();
         if !never.is_empty() && known.issued > 0 {
             let never = list_some(&never, MOST_NAMES);
@@ -319,7 +319,7 @@ impl ModelResult {
     }
 
     /// Results under conditions that the model never met in training, one line for each field.
-    fn unfamiliar(&self) -> Vec<String> {
+    fn unfamiliar(&self, show: fn(&str) -> String) -> Vec<String> {
         let listed = self.conditions.slices.iter().map(|(field, values)| {
             let new = values.iter().filter(|(_, slice)| !slice.seen_in_fit);
             let (names, slices): (BTreeSet<&str>, Vec<&Slice>) =
@@ -335,7 +335,7 @@ impl ModelResult {
             let sum = |count: fn(&Slice) -> usize| new.iter().map(|s| count(s)).sum::<usize>();
             let mut line = format!(
                 "On {}, unlike every trial it learned from: {} right, {} wrong, {} silent",
-                printable(&conditions),
+                show(&conditions),
                 sum(|s| s.known.correct),
                 sum(|s| s.known.wrong),
                 sum(|s| s.known.silent)

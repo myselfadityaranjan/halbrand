@@ -44,7 +44,6 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | A study from a newer version cannot be opened | If its tables have columns that this version does not know, every step asks for a newer version. Only `halbrand withdraw --delete` works, and it keeps those columns. | Reproduced |
 | Large numbers in unknown fields are rounded | This holds for whole numbers with more than 64 bits in fields of `manifest.json` that Halbrand does not know. Store them as text. | Reproduced |
 | Deleted data can remain on the drive | Halbrand removes the files, but it cannot clean free space, snapshots or backups. | From reading |
-| `halbrand report --format md` prints names from a study as they are | A name could hold a link or an image. Look at the page before you post a report on a study from someone else. `halbrand diff --markdown` shows them as code. | Reproduced |
 | `halbrand check` and `halbrand diff` read all traces each time | A folder of 5,000 public runs (1.1 GB) takes about 10 seconds. Import it once if you ask often. | Reproduced |
 
 ## Tests, benchmarks and packaging

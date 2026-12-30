@@ -116,6 +116,7 @@ There was no 0.2 release. Its changes are included here.
 - `halbrand diff` leaves out the score of a failed attempt that was tried again in a folder of traces too, as it does in the study made of it.
 - `halbrand diff` refuses two studies whose `[extract]` settings differ, because their numbers would stand for different actions.
 - In a sealed test, a failed attempt no longer fails its block if a repeat of the same run is named right. The audit has the same rule.
+- `halbrand report --format md` shows names and warnings as code. Names in someone else's study could be links, images or mentions on a page that you post.
 - The error types of the Rust crates can get new kinds in a later version without breaking a program that matches on them.
 - `halbrand plan` says how many tasks are independent if some of them are repeats or related.
 - The score of a run that something other than the agent ended, such as a lost connection, no longer counts. It could turn the answer of `halbrand check` into YES.
