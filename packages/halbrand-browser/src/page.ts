@@ -1,6 +1,6 @@
 import type { BrowserSessionCollector } from "./collector.js";
+import { followInput, type Listen } from "./input.js";
 import { checkSettings } from "./numbers.js";
-import type { InputMode } from "./types.js";
 
 /** What `recordPage` records, by the names that the events get. */
 export const PAGE_EVENTS = ["click", "key_press", "pointer_move", "scroll"] as const;
@@ -12,24 +12,20 @@ export interface PageSettings {
   events?: readonly PageEvent[];
 }
 
-const POINTERS: Readonly<Record<string, InputMode>> = {
-  mouse: "mouse_keyboard",
-  touch: "touch",
-  pen: "pen",
-};
-/** A scroll that starts later than this after the last input was not made by the user. */
-const SCROLL_FOLLOWS_WITHIN_MS = 500;
 /** After a click on a label, the browser itself clicks the field that belongs to it. */
 const LABEL_FOLLOWS_WITHIN_MS = 10;
+/** The code of every key that goes to an input method, whichever key it is. */
+const TAKEN_BY_INPUT_METHOD = 229;
 
 let recording = false;
 
 /**
  * Records clicks, key presses, pointer movement and scrolling up and down on this page, until you
- * call the function that it returns.
+ * call the function that it returns. Call it before your own scripts add listeners to `window`,
+ * because those could hide events from it.
  *
- * It records when something happened, how far it moved and with what kind of device. It never looks at
- * keys, text, addresses or what was clicked, and does not record positions.
+ * It records when something happened, how far it moved and with what kind of device. It never records
+ * which key was pressed, text, addresses, positions or what was clicked.
  */
 export function recordPage(
   collector: BrowserSessionCollector,
@@ -51,44 +47,31 @@ export function recordPage(
   recording = true;
 
   const listeners = new AbortController();
-  /** Listens before the page does, so that no handler can hide an event. */
-  const listen = <E extends Event>(type: string, handle: (event: E) => void) =>
-    addEventListener(type, handle as (event: Event) => void, {
+  /** Listens at the window, where an event arrives before an element of the page can stop it. */
+  const listen: Listen = (type, handle, on = window) =>
+    on.addEventListener(type, handle as (event: Event) => void, {
       capture: true,
       passive: true,
       signal: listeners.signal,
     });
-
-  // What the user last touched the page with. A key press does not say where it came from, and
-  // after a touch it is most likely from a keyboard on the screen.
-  let device: InputMode = "mouse_keyboard";
-  let lastInput = -Infinity;
-  let lastClick = -Infinity;
-  const noteInput = (event: Event) => {
-    if (!event.isTrusted) return;
-    if (event.type === "wheel") device = "mouse_keyboard";
-    if (event.type === "pointerdown" || event.type === "keydown") lastClick = -Infinity;
-    const { pointerType, buttons } = event as PointerEvent;
-    if (pointerType) device = POINTERS[pointerType] ?? "unknown";
-    // Moving a mouse without pressing a button does not scroll.
-    if (event.type !== "pointermove" || buttons > 0) lastInput = performance.now();
-  };
-  for (const type of ["pointerdown", "pointermove", "touchmove", "wheel", "keydown"]) {
-    listen(type, noteInput);
-  }
-
-  const madeWith = (event: Event): InputMode => {
-    if (!event.isTrusted) return "programmatic";
-    const { pointerType } = event as PointerEvent;
-    return pointerType ? (POINTERS[pointerType] ?? "unknown") : device;
-  };
+  const user = followInput(listen);
 
   if (events.includes("click")) {
+    let last = { at: -Infinity, input: user.lastInput(), field: undefined as unknown };
     listen("click", (event) => {
       const { isTrusted, timeStamp } = event;
-      if (isTrusted && timeStamp - lastClick < LABEL_FOLLOWS_WITHIN_MS) return;
-      if (isTrusted) lastClick = timeStamp;
-      collector.recordClick(timeStamp, madeWith(event));
+      const path = event.composedPath();
+      const input = user.lastInput();
+      const isRepeated =
+        timeStamp - last.at < LABEL_FOLLOWS_WITHIN_MS &&
+        (isTrusted ? last.input === input : last.field === path[0]);
+      const field = path.find((node) => node instanceof HTMLLabelElement)?.control;
+      last = {
+        at: isRepeated ? -Infinity : timeStamp,
+        input,
+        field: field === path[0] ? undefined : field,
+      };
+      if (!isRepeated) collector.recordClick(timeStamp, user.madeWith(event));
     });
   }
 
@@ -96,48 +79,73 @@ export function recordPage(
     listen<KeyboardEvent>("keydown", (event) => {
       // A key that is held down repeats without being pressed again.
       if (event.repeat) return;
-      collector.recordKeyPress(event.timeStamp, madeWith(event), event.isComposing);
+      // The first key of a composition comes before `isComposing` is set.
+      const composing = event.isComposing || event.keyCode === TAKEN_BY_INPUT_METHOD;
+      collector.recordKeyPress(event.timeStamp, user.madeWith(event), composing);
     });
   }
 
+  /** Where each pointer was last. */
+  const places = new Map<number, { x: number; y: number }>();
   if (events.includes("pointer_move")) {
-    let last = { id: NaN, x: 0, y: 0 };
     const move = (event: PointerEvent) => {
-      const { id, x, y } = last;
-      last = { id: event.pointerId, x: event.clientX, y: event.clientY };
-      // Every touch is a new pointer. Where it starts is not a movement.
-      if (id !== last.id) return;
-      const [dx, dy] = [last.x - x, last.y - y];
-      if (dx !== 0 || dy !== 0) {
-        collector.recordPointerDelta(dx, dy, event.timeStamp, madeWith(event));
-      }
+      const before = places.get(event.pointerId);
+      const { clientX: x, clientY: y } = event;
+      places.set(event.pointerId, { x, y });
+      // Where a pointer appears is not a movement.
+      if (!before || (x === before.x && y === before.y)) return;
+      collector.recordPointerDelta(x - before.x, y - before.y, event.timeStamp, user.madeWith(event));
     };
     listen("pointerdown", move);
     listen("pointermove", move);
+    // A finger was lifted, or the mouse left the page. It can come back somewhere else.
+    listen<PointerEvent>("pointerout", (event) => {
+      if (event.isTrusted && !event.relatedTarget) places.delete(event.pointerId);
+    });
   }
 
   if (events.includes("scroll")) {
     const tops = new WeakMap<Element, number>();
-    for (const box of document.querySelectorAll("*")) {
-      if (box.scrollTop !== 0) tops.set(box, box.scrollTop);
-    }
-    listen("scroll", (event) => {
-      const box = event.target === document ? document.scrollingElement : event.target;
-      if (!(box instanceof Element)) return;
+    const scrolled = ({ target, timeStamp }: Event) => {
+      const box = target === document ? document.scrollingElement : target;
+      if (!(target && box instanceof Element)) return;
       const delta = box.scrollTop - (tops.get(box) ?? 0);
       if (delta === 0) return;
       tops.set(box, box.scrollTop);
-      const now = performance.now();
-      const byUser = now - lastInput <= SCROLL_FOLLOWS_WITHIN_MS;
-      // A page goes on scrolling for a while after the finger or the wheel has stopped.
-      if (byUser) lastInput = now;
-      collector.recordScroll(delta, event.timeStamp, byUser ? device : "programmatic");
-    });
+      collector.recordScroll(delta, timeStamp, user.scrolledWith(target));
+    };
+    const known = new WeakSet<Node>();
+    /** Scrolling in a web component is seen only from inside it. */
+    const explore = (root: Document | ShadowRoot) => {
+      const isNew = !known.has(root);
+      if (isNew) {
+        known.add(root);
+        const on = root === document ? window : root;
+        listen("scroll", scrolled, on);
+        listen("scrollend", ({ target }) => user.stopped(target), on);
+      }
+      for (const box of root.querySelectorAll("*")) {
+        if (isNew && box.scrollTop !== 0) tops.set(box, box.scrollTop);
+        if (box.shadowRoot) explore(box.shadowRoot);
+      }
+    };
+    explore(document);
+    listen("load", () => explore(document));
+    // Components that the page adds later are found when the user gets to them.
+    for (const type of ["pointermove", "pointerdown", "wheel", "keydown"]) {
+      listen(type, (event) => {
+        for (const node of event.composedPath()) {
+          if (node instanceof ShadowRoot && !known.has(node)) explore(node);
+        }
+      });
+    }
   }
 
   // The browser can keep a page while the user visits another one, and show it again.
   listen<PageTransitionEvent>("pageshow", (event) => {
-    if (event.persisted) collector.recordPrivacyBoundary();
+    if (!event.persisted) return;
+    collector.recordPrivacyBoundary();
+    places.clear();
   });
 
   return () => {
