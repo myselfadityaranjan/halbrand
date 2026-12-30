@@ -1,17 +1,21 @@
-"""The examples in docs/data-contract.md work as they are printed there."""
+"""The examples in docs/import.md work as they are printed there."""
 
 from __future__ import annotations
 
+import json
 import re
+from fnmatch import fnmatchcase
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 import halbrand as hb
-from halbrand.adapters import list_tools
+from halbrand.adapters import import_traces, list_tools
 from halbrand.cli import main
 
-DOCS = Path(__file__).parent.parent / "docs/data-contract.md"
+DOCS = Path(__file__).parent.parent / "docs/import.md"
+ACTIONS = ("read", "search", "edit", "run", "test", "other")
 
 
 @pytest.fixture
@@ -63,3 +67,52 @@ def test_the_rules_for_tools_work_as_printed(example: Path) -> None:
         (example / "all.toml").write_text(content, encoding="utf-8")
         found = list_tools("runs.jsonl", tools="all.toml")
         assert found.startswith("[my-harness]\n") and 'shell = "?"  # 1 call' in found
+
+
+def test_the_python_code_works(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert main(["demo", "--traces", "traces"]) == 0
+    [code] = re.findall(r"^```python\n(.*?)^```$", DOCS.read_text(encoding="utf-8"), re.M | re.S)
+    made: dict[str, Any] = {}
+    exec(code, made)
+    assert {action for _, action in made["actions"].shared} <= {*ACTIONS}
+    assert len(made["events"]) == len(made["actions"].shared) > 0
+
+
+def layouts() -> list[tuple[str, str]]:
+    """The paths in the table of layouts, and the layout for each."""
+    text = DOCS.read_text(encoding="utf-8")
+    table = text.split("| A path in your folder | Layout |\n|---|---|\n")[1].split("\n\n")[0]
+    rows = [re.findall(r"`([^`]+)`", row) for row in table.splitlines()]
+    return [(path, layout) for path, layout in rows]
+
+
+@pytest.mark.parametrize("path, layout", layouts())
+def test_every_layout_reads_the_path_beside_it(path: str, layout: str, tmp_path: Path) -> None:
+    command = {"name": "execute_bash", "arguments": json.dumps({"command": "ls"})}
+    calls = [{"id": "1", "type": "function", "function": command}]
+    trace = json.dumps([{"role": "assistant", "content": "", "tool_calls": calls}])
+    assert "gpt-5" in path
+    for agent in ("gpt-5", "sonnet-4"):
+        file = tmp_path / "traces" / path.replace("gpt-5", agent)
+        file.parent.mkdir(parents=True)
+        file.write_text(trace, encoding="utf-8")
+    import_traces(tmp_path / "traces", tmp_path / "study.hb", layout=layout)
+    bundle = hb.Study(tmp_path / "study.hb").bundle
+    context = {row["trial_id"]: row for row in bundle.read_context()}
+    assert len(context) == 2
+    [trial] = [row["trial_id"] for row in bundle.read_labels() if row["target"] == "gpt-5"]
+    row = context[trial]
+    group = row.get("group", "")
+    names = {
+        "harness": row["runner"],
+        "agent": "gpt-5",
+        "task": row["task_lineage"].removeprefix(f"{group}/"),
+        "group": group,
+        "version": row.get("harness_version", ""),
+        "run": trial.rsplit("/", 1)[-1],
+    }
+    # With the names that were read, the layout is the path again.
+    for name, value in names.items():
+        layout = layout.replace(f"{{{name}}}", value)
+    assert fnmatchcase(path, layout)
