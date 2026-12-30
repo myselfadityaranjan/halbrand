@@ -109,9 +109,9 @@ impl PlanReport {
         };
 
         let conditions = self.conditions.len() > 1;
-        let mut table = Table::new().words("Agent").words("Harness");
+        let mut table = Table::new().names("Agent").names("Harness");
         if conditions {
-            table = table.words("Condition");
+            table = table.names("Condition");
         }
         table = table.words("Missing from");
         for ((agent, harness, condition), tasks) in kinds.iter().take(MOST_ROWS) {

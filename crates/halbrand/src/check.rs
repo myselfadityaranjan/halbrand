@@ -7,7 +7,7 @@ use std::path::Path;
 use halbrand_anor::text::wrap;
 use halbrand_anor::{OutcomeRecord, StudyConfig};
 use halbrand_bundle::{json_line, BundleError, Contents};
-use halbrand_check::{check_until, Effort, Trials};
+use halbrand_check::{check_until, Effort, Trials, SCREEN};
 use halbrand_gil::ExtractOptions;
 use halbrand_westfold::{check_tables, SplitRole};
 use serde::{Deserialize, Serialize};
@@ -43,11 +43,27 @@ pub enum CheckScope {
     DevelopmentTasks,
 }
 
+/// A command can add this many lines without changing the report above them.
+const BELOW: usize = 3;
+
 impl fmt::Display for CheckReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.found.fmt(f)?;
-        let mut warnings = self.warnings.iter();
-        warnings.try_for_each(|w| writeln!(f, "\n{}", wrap(&format!("Warning: {w}"))))
+        f.write_str(&self.ending_with(None))
+    }
+}
+
+impl CheckReport {
+    /// The text of the report with something to say after it, all on one screen if it fits. Warnings
+    /// come on top, because the numbers must not make room for them.
+    pub(crate) fn ending_with(&self, last: Option<&str>) -> String {
+        let paragraph = |text: &str| format!("\n{}\n", wrap(text));
+        let warnings = self.warnings.iter();
+        let warnings: String = warnings
+            .map(|w| paragraph(&format!("Warning: {w}")))
+            .collect();
+        let last = last.map(paragraph).unwrap_or_default();
+        let most = SCREEN.saturating_sub(last.lines().count().max(BELOW));
+        self.found.in_lines(most) + &warnings + &last
     }
 }
 

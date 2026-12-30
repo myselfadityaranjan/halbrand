@@ -15,6 +15,7 @@ pub use check::{check, check_until, Effort, Study, MIN_TASKS, NOTABLE};
 pub use estimate::Estimate;
 pub use report::{
     Answer, AtCutoff, Comparison, HarnessEffect, Report, ScoreComparison, ScoreVerdict, Verdict,
+    SCREEN,
 };
 pub use rng::Rng;
 pub use runs::{CheckError, Measure, Run};

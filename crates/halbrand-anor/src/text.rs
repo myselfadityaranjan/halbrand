@@ -6,6 +6,8 @@ use std::fmt;
 
 /// How many characters fit on a line of a report.
 pub const WIDTH: usize = 96;
+/// How many fit on a line of a table.
+const TABLE_WIDTH: usize = 100;
 
 /// Whether a terminal does not show this character, or shows others differently because of it.
 #[must_use]
@@ -139,11 +141,17 @@ pub fn wrap_after(first: &str, later: &str, text: &str) -> String {
     done
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Column {
+    Names,
+    Words,
+    Numbers,
+}
+
 /// Rows under a heading, with their columns side by side. Its text ends without a line break.
 #[derive(Debug, Clone, Default)]
 pub struct Table {
-    /// Whether each column has its cells on the right.
-    is_right: Vec<bool>,
+    columns: Vec<Column>,
     rows: Vec<Vec<String>>,
 }
 
@@ -154,20 +162,27 @@ impl Table {
         Self::default()
     }
 
+    /// Adds a column of names from a study, which can be long. If they make the table too wide,
+    /// they stand above their row instead.
+    #[must_use]
+    pub fn names(self, heading: &str) -> Self {
+        self.column(heading, Column::Names)
+    }
+
     /// Adds a column of words, which begin below each other.
     #[must_use]
     pub fn words(self, heading: &str) -> Self {
-        self.column(heading, false)
+        self.column(heading, Column::Words)
     }
 
     /// Adds a column of numbers, which end below each other.
     #[must_use]
     pub fn numbers(self, heading: &str) -> Self {
-        self.column(heading, true)
+        self.column(heading, Column::Numbers)
     }
 
-    fn column(mut self, heading: &str, is_right: bool) -> Self {
-        self.is_right.push(is_right);
+    fn column(mut self, heading: &str, column: Column) -> Self {
+        self.columns.push(column);
         if self.rows.is_empty() {
             self.rows.push(Vec::new());
         }
@@ -180,27 +195,58 @@ impl Table {
         let cells = cells.into_iter().map(|cell| printable(cell.as_ref()));
         self.rows.push(cells.collect());
     }
+
+    /// One line for each row, with some of the columns.
+    fn lines(&self, is_shown: impl Fn(Column) -> bool) -> Vec<String> {
+        let shown = self.columns.iter().enumerate();
+        let shown = shown.filter(|(_, column)| is_shown(**column));
+        let shown = shown.map(|(i, column)| {
+            let cells = self.rows.iter().filter_map(|row| row.get(i));
+            let width = cells.map(|cell| cell.chars().count()).max();
+            (i, *column, width.unwrap_or(0))
+        });
+        let shown: Vec<(usize, Column, usize)> = shown.collect();
+        let line = |row: &Vec<String>| {
+            let cells = shown.iter().map(|(i, column, width)| {
+                let cell = row.get(*i).map_or("", String::as_str);
+                match column {
+                    Column::Numbers => format!("  {cell:>width$}"),
+                    Column::Names | Column::Words => format!("  {cell:<width$}"),
+                }
+            });
+            cells.collect::<String>().trim_end().to_owned()
+        };
+        self.rows.iter().map(line).collect()
+    }
+
+    /// The same with the names of each row above it.
+    fn lines_below_names(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        for (row, rest) in self.rows.iter().zip(self.lines(|c| c != Column::Names)) {
+            let names = row.iter().zip(&self.columns);
+            let names = names.filter(|(name, c)| **c == Column::Names && !name.is_empty());
+            let names: Vec<&str> = names.map(|(name, _)| name.as_str()).collect();
+            let together = format!("  {}", names.join("  "));
+            if together.chars().count() <= WIDTH {
+                lines.push(together);
+            } else {
+                lines.extend(names.iter().map(|name| wrap_after("  ", "    ", name)));
+            }
+            lines.push(format!("  {rest}"));
+        }
+        lines.retain(|line| !line.trim().is_empty());
+        lines
+    }
 }
 
 impl fmt::Display for Table {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let width = |i: usize| {
-            let cells = self.rows.iter().filter_map(|row| row.get(i));
-            cells.map(|cell| cell.chars().count()).max().unwrap_or(0)
-        };
-        let widths: Vec<usize> = (0..self.is_right.len()).map(width).collect();
-        for (i, row) in self.rows.iter().enumerate() {
-            let mut line = String::new();
-            for ((cell, width), is_right) in row.iter().zip(&widths).zip(&self.is_right) {
-                line.push_str(&match is_right {
-                    true => format!("  {cell:>width$}"),
-                    false => format!("  {cell:<width$}"),
-                });
-            }
-            let end = if i > 0 { "\n" } else { "" };
-            write!(f, "{end}{}", line.trim_end())?;
+        let mut lines = self.lines(|_| true);
+        let is_wide = |line: &String| line.chars().count() > TABLE_WIDTH;
+        if self.columns.contains(&Column::Names) && lines.iter().any(is_wide) {
+            lines = self.lines_below_names();
         }
-        Ok(())
+        f.write_str(&lines.join("\n"))
     }
 }
 
@@ -276,6 +322,61 @@ mod tests {
         ];
         assert_eq!(table.to_string(), expected.join("\n"));
         assert_eq!(Table::new().to_string(), "");
+    }
+
+    #[test]
+    fn long_names_stand_above_their_row() {
+        let table = |agents: &str, harness: &str| {
+            let table = Table::new().names("Agents").names("Harness");
+            let mut table = table.numbers("Tasks").words("").numbers("5 steps");
+            table.row([agents, harness, "60", "within", "88%"]);
+            table.row(["", "", "", "across", "15%"]);
+            table.row(["a", "x", "7"]);
+            table.to_string()
+        };
+        let expected = [
+            format!(
+                "  Agents{}  Harness  Tasks          5 steps",
+                " ".repeat(59)
+            ),
+            format!("  {}  y           60  within      88%", "n".repeat(65)),
+            format!("  {}                  across      15%", " ".repeat(65)),
+            format!("  a{}  x            7", " ".repeat(64)),
+        ];
+        assert_eq!(expected[1].len(), 100);
+        assert_eq!(table(&"n".repeat(65), "y"), expected.join("\n"));
+        let expected = [
+            "  Agents  Harness",
+            "    Tasks          5 steps",
+            &format!("  {}  y", "n".repeat(66)),
+            "       60  within      88%",
+            "           across      15%",
+            "  a  x",
+            "        7",
+        ];
+        assert_eq!(table(&"n".repeat(66), "y"), expected.join("\n"));
+        // Names that are too long for one line get one each.
+        let above = table(&"n ".repeat(40), &"y ".repeat(60));
+        let lines: Vec<&str> = above.lines().skip(2).take(4).collect();
+        let expected = [
+            format!("  {}", ["n"; 40].join(" ")),
+            format!("  {}", ["y"; 47].join(" ")),
+            format!("    {}", ["y"; 13].join(" ")),
+            "       60  within      88%".to_owned(),
+        ];
+        assert_eq!(lines, expected);
+    }
+
+    #[test]
+    fn a_table_of_names_alone_has_no_empty_lines() {
+        let mut table = Table::new().names("Agents").names("Harness");
+        table.row(["a".repeat(60), "b".repeat(60)]);
+        let expected = [
+            "  Agents  Harness".to_owned(),
+            format!("  {}", "a".repeat(60)),
+            format!("  {}", "b".repeat(60)),
+        ];
+        assert_eq!(table.to_string(), expected.join("\n"));
     }
 
     #[test]
