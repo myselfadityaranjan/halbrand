@@ -571,13 +571,7 @@ fn solve_exact_branch_and_bound(
             best: (usize, isize, usize, Vec<usize>),
         }
 
-        fn dfs(
-            st: &mut State<'_>,
-            pos: usize,
-            chosen: usize,
-            current: &BitSet,
-            current_cost: usize,
-        ) {
+        fn dfs(st: &mut State<'_>, pos: usize, current: &BitSet, current_cost: usize) {
             if st.exhausted {
                 return;
             }
@@ -592,7 +586,7 @@ fn solve_exact_branch_and_bound(
                 return;
             }
 
-            // Count all viable groups satisfied by current key union (may exceed `chosen`).
+            // Count all viable groups satisfied by current key union.
             let completed = st
                 .viable_masks
                 .iter()
@@ -625,12 +619,12 @@ fn solve_exact_branch_and_bound(
                 next.union_with(&st.ordered_masks[pos]);
                 let (next_cost, _) = bitset_cost(&next, st.burden);
                 if next_cost <= st.best.0 {
-                    dfs(st, pos + 1, chosen + 1, &next, next_cost);
+                    dfs(st, pos + 1, &next, next_cost);
                 }
             }
 
             // Branch 2: Exclude group `pos`
-            dfs(st, pos + 1, chosen, current, current_cost);
+            dfs(st, pos + 1, current, current_cost);
         }
 
         let mut st = State {
@@ -650,7 +644,7 @@ fn solve_exact_branch_and_bound(
         };
 
         let empty = BitSet::new(num_keys);
-        dfs(&mut st, 0, 0, &empty, 0);
+        dfs(&mut st, 0, &empty, 0);
         total_nodes += st.nodes;
 
         if st.exhausted {

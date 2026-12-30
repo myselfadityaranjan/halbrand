@@ -28,8 +28,8 @@ _TEST_SCRIPTS = ("runtests.py", "bin/test", "bin/doctest")
 _TEST_MODULES = ("pytest", "unittest", "nose", "tox")
 _WRAPPERS = ("command", "env", "exec", "nohup", "stdbuf", "sudo", "time", "timeout", "xargs")
 _KEYWORDS = ("!", "(", "{", "do", "elif", "else", "if", "then", "until", "while")
-_IGNORED = ("", "cd", "done", "echo", "esac", "exit", "export", "fi", "for", "printf", "set")
-_IGNORED += ("sleep", "true", "unset", "}", ")", "[", "popd", "pushd")
+_IGNORED_WORDS = "cd done echo esac exit export fi for popd printf pushd set sleep true unset"
+_IGNORED = ("", "}", ")", "[", *_IGNORED_WORDS.split())
 
 _HEREDOC = re.compile(r"(<<-?\s*(['\"]?)(\w+)\2[^\n]*)\n.*?(?:\n\s*\3[ \t]*(?=\n|$)|\Z)", re.DOTALL)
 # A comment starts at a word that begins with an unquoted #. Quoted text is matched first and kept.

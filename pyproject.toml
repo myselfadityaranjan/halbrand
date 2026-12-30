@@ -45,13 +45,13 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "maturin>=1.7",
-    "mypy>=1.11",
+    "mypy==2.5.0",
     "pytest>=8.3",
-    "ruff>=0.7",
+    "ruff==0.17.8",
 ]
 docs = [
-    "mkdocs>=1.6",
-    "mkdocs-material>=9.5",
+    "mkdocs==1.6.1",
+    "mkdocs-material==9.8.3",
 ]
 
 [project.scripts]
@@ -78,14 +78,17 @@ addopts = "-q"
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-src = ["python", "tests", "examples"]
+src = ["python", "tests", "examples", "studies"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
 
 [tool.mypy]
 python_version = "3.11"
-warn_return_any = true
-warn_unused_configs = true
-disallow_untyped_defs = false
+packages = ["halbrand"]
+mypy_path = "python"
+strict = true
+
+[[tool.mypy.overrides]]
+module = ["pyarrow.*", "scipy.*", "sklearn.*"]
 ignore_missing_imports = true

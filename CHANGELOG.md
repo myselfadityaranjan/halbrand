@@ -16,6 +16,7 @@ There was no 0.2 release. Its changes are included here.
 - Large audits are solved exactly as integer programs.
 - The first [study on real traces](studies/swe_bench_harness/REPORT.md).
 - One wheel per system for Python 3.11 and later, including Windows and Python 3.14.
+- Type information for editors and type checkers.
 
 ### Changed
 
@@ -25,6 +26,7 @@ There was no 0.2 release. Its changes are included here.
 - Settings that are unknown or cannot work are errors.
 - The browser package loads its own WebAssembly and marks recorded times as device time.
 - scikit-learn 1.6 is the oldest supported version.
+- Building from source needs Rust 1.85 or newer, because its dependencies do.
 
 ### Fixed
 

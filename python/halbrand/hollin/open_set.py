@@ -112,12 +112,18 @@ class OpenSetGate:
 
     @classmethod
     def from_state(cls, state: dict[str, Any]) -> OpenSetGate:
-        limits = finite_array(
+        top_score, margin_gap, distance = finite_array(
             [state["min_top_score"], state["min_margin_gap"], state["max_ood_z_distance"]],
             (3,),
             "gate thresholds",
         ).tolist()
-        gate = cls(*limits, status=str(state["status"]), calibration=dict(state["calibration"]))
+        gate = cls(
+            top_score,
+            margin_gap,
+            distance,
+            status=str(state["status"]),
+            calibration=dict(state["calibration"]),
+        )
         if state["reference"] is not None:
             shape = (len(state["reference"]["centre"]),)
             gate.known_centroid_ = finite_array(state["reference"]["centre"], shape, "centre")
@@ -129,17 +135,19 @@ class OpenSetGate:
     ) -> np.ndarray:
         ordered = np.sort(margins.scores, axis=1)
         runner_up = ordered[:, -2] if ordered.shape[1] > 1 else np.zeros(len(ordered))
-        return (
+        passes: np.ndarray = (
             (ordered[:, -1] >= top_score)
             & (ordered[:, -1] - runner_up >= self.min_margin_gap)
             & (distances <= max_distance)
         )
+        return passes
 
     def _ood_distances(self, x: np.ndarray) -> np.ndarray:
         if self.known_centroid_ is None or self.known_std_ is None or x.shape[0] == 0:
             return np.zeros(x.shape[0], dtype=np.float64)
         z = (x - self.known_centroid_) / self.known_std_
-        return np.sqrt(np.mean(z * z, axis=1))
+        distances: np.ndarray = np.sqrt(np.mean(z * z, axis=1))
+        return distances
 
     def decide(
         self,

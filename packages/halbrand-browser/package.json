@@ -18,7 +18,7 @@
     "pkg"
   ],
   "scripts": {
-    "build:wasm": "cargo build --manifest-path ../../Cargo.toml -p halbrand-wasm --target wasm32-unknown-unknown --release && wasm-bindgen ../../target/wasm32-unknown-unknown/release/halbrand_wasm.wasm --target nodejs --out-dir ./pkg-node && node -e \"require('node:fs').writeFileSync('./pkg-node/package.json', JSON.stringify({type:'commonjs'}))\" && wasm-bindgen ../../target/wasm32-unknown-unknown/release/halbrand_wasm.wasm --target web --out-dir ./pkg",
+    "build:wasm": "cargo build --manifest-path ../../Cargo.toml -p halbrand-wasm --target wasm32-unknown-unknown --release --target-dir ../../target && wasm-bindgen ../../target/wasm32-unknown-unknown/release/halbrand_wasm.wasm --target nodejs --out-dir ./pkg-node && node -e \"require('node:fs').writeFileSync('./pkg-node/package.json', JSON.stringify({type:'commonjs'}))\" && wasm-bindgen ../../target/wasm32-unknown-unknown/release/halbrand_wasm.wasm --target web --out-dir ./pkg",
     "build:ts": "tsc -p tsconfig.json",
     "build": "npm run build:wasm && npm run build:ts",
     "test": "node --test test/*.test.mjs",

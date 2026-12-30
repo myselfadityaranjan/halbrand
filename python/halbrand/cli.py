@@ -7,13 +7,14 @@ import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from halbrand._harness import as_text
 from halbrand.adapters.folder import LAYOUT, import_traces
 from halbrand.study import Study, compare_runs
 
 
-def _emit(payload: dict, *, as_json: bool, title: str) -> None:
+def _emit(payload: dict[str, Any], *, as_json: bool, title: str) -> None:
     if as_json:
         print(json.dumps(payload, indent=2, sort_keys=True))
     else:
@@ -21,7 +22,7 @@ def _emit(payload: dict, *, as_json: bool, title: str) -> None:
         print(json.dumps(payload, indent=2, sort_keys=True))
 
 
-def _imported(report: dict) -> str:
+def _imported(report: dict[str, Any]) -> str:
     """What `import` found, as a table with a line for anything that needs a look."""
     rows = [("Harness", "Agent", "Traces", "Unreadable", "Missing")]
     rows += [

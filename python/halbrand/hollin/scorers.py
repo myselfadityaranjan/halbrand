@@ -49,7 +49,8 @@ class LinearScorer:
         if margins.shape[1] == 1:
             second = expit(margins[:, 0])
             return np.column_stack([1.0 - second, second])
-        return softmax(margins, axis=1)
+        shares: np.ndarray = softmax(margins, axis=1)
+        return shares
 
 
 @dataclass(frozen=True)

@@ -157,8 +157,10 @@ fn exact_branch_and_bound_matches_enumeration_and_scales_past_16() {
     assert_eq!(bnb.curve[18].minimum, Some(9));
 
     // Also verify branch-and-bound agrees with brute force on a tricky 6-group panel
-    let mut cfg_force_bnb = SolverConfig::default();
-    cfg_force_bnb.enum_width_limit = 2;
+    let cfg_force_bnb = SolverConfig {
+        enum_width_limit: 2,
+        ..SolverConfig::default()
+    };
     let bnb_small = compute_frontier(&groups, &outsiders, cfg_force_bnb).unwrap();
     let enum_small = compute_frontier(&groups, &outsiders, SolverConfig::default()).unwrap();
     assert_eq!(

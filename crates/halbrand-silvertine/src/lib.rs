@@ -35,16 +35,17 @@ pub fn synthetic_event_stream(trial_id: &str, n_events: usize) -> Vec<Observatio
         .collect()
 }
 
+/// The `(key, label)` rows of each block, and the key of each outsider.
+pub type FrontierPanel = (
+    BTreeMap<String, Vec<(String, String)>>,
+    BTreeMap<String, String>,
+);
+
 /// Generates a solvable Minimum p-Union panel whose width is `n_groups`.
 ///
 /// Neighbouring blocks share a key, and each key has one label, so no block is blocked and the
 /// solver has to weigh overlapping outsider costs.
-pub fn synthetic_frontier_panel(
-    n_groups: usize,
-) -> (
-    BTreeMap<String, Vec<(String, String)>>,
-    BTreeMap<String, String>,
-) {
+pub fn synthetic_frontier_panel(n_groups: usize) -> FrontierPanel {
     let row = |i: usize| {
         (
             format!("k{i:02}"),

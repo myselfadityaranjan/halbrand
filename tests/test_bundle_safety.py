@@ -190,6 +190,14 @@ def test_damaged_files_are_named(tmp_path: Path, name: str, damage: str) -> None
         getattr(hb.Study(study.root), STEP_THAT_READS[name])()
 
 
+def test_a_report_that_is_not_an_object_is_refused(tmp_path: Path) -> None:
+    """A bundle made by someone else can hold any JSON, with a checksum that fits it."""
+    study = crossed_study(tmp_path / "s.hb")
+    study.bundle._write_json("report/plan.json", ["not", "a", "report"])
+    with pytest.raises(ValueError, match="report/plan.json does not hold a JSON object"):
+        study.bundle.read_report("plan.json")
+
+
 def test_edited_study_toml_needs_a_new_plan_and_model(tmp_path: Path) -> None:
     study = crossed_study(tmp_path / "s.hb")
     study.train()

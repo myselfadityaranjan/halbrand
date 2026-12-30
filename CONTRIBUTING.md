@@ -9,15 +9,20 @@ Thank you for your interest in contributing to Halbrand.
    ```sh
    python3 -m venv .venv
    source .venv/bin/activate
-   pip install -e ".[dev,docs]"
-   maturin develop
+   pip install maturin
+   maturin develop --extras dev,docs
    ```
 3. Run the verification suite before opening a pull request:
    ```sh
+   cargo fmt --all --check
+   cargo clippy --workspace --all-targets --locked -- -D warnings
    cargo test --workspace --exclude halbrand-py --locked
    cargo check -p halbrand-anor -p halbrand-ithil -p halbrand-gil -p halbrand-wasm --target wasm32-unknown-unknown
    (cd packages/halbrand-browser && npm ci && npm run build && npm test)
-   ruff check python tests examples
+   ruff format --check python tests examples studies
+   ruff check python tests examples studies
+   mypy
+   python -m mypy.stubtest halbrand._core
    pytest -v
    mkdocs build --strict
    ```

@@ -9,6 +9,16 @@ from typing import Any
 from halbrand import _core
 
 
+def _object(raw: str) -> dict[str, Any]:
+    value: dict[str, Any] = json.loads(raw)
+    return value
+
+
+def _rows(raw: str) -> list[dict[str, Any]]:
+    value: list[dict[str, Any]] = json.loads(raw)
+    return value
+
+
 def core_version() -> str:
     return str(_core.core_version())
 
@@ -18,7 +28,7 @@ def sha256_hex(data: bytes) -> str:
 
 
 def parse_study_toml(src: str) -> dict[str, Any]:
-    return json.loads(_core.parse_study_toml_json(src))
+    return _object(_core.parse_study_toml_json(src))
 
 
 def validate_assignments(records: list[dict[str, Any]]) -> bool:
@@ -40,7 +50,7 @@ def verify_bundle_compatibility(expected: dict[str, Any], actual: dict[str, Any]
 
 def descriptor_for_view(view: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
     opts_json = json.dumps(options) if options is not None else None
-    return json.loads(_core.descriptor_for_view_json(view, opts_json))
+    return _object(_core.descriptor_for_view_json(view, opts_json))
 
 
 def replay_and_extract_batch(
@@ -63,7 +73,7 @@ def replay_and_extract_batch(
         quarantine_policy,
         require_zero_origin,
     )
-    return json.loads(raw)
+    return _rows(raw)
 
 
 def replay_bounded_queue(
@@ -75,7 +85,7 @@ def replay_bounded_queue(
     raw = _core.replay_bounded_queue_json(
         trial_id, json.dumps(observations), int(capacity), int(cutoff_ms)
     )
-    return json.loads(raw)
+    return _object(raw)
 
 
 def analyze_coverage(
@@ -90,7 +100,7 @@ def analyze_coverage(
     raw = _core.analyze_coverage_json(
         json.dumps(observed), list(candidates), list(runners), list(conds), float(unit_cost)
     )
-    return json.loads(raw)
+    return _object(raw)
 
 
 def assign_grouped_splits(
@@ -105,7 +115,7 @@ def assign_grouped_splits(
     raw = _core.assign_grouped_splits_json(
         trials, float(fit), float(selection), float(calibration), float(test), int(seed)
     )
-    return json.loads(raw)
+    return _rows(raw)
 
 
 def verify_disjoint_splits(rows: list[dict[str, Any]]) -> bool:
@@ -136,7 +146,7 @@ def compute_frontier(
         int(bnb_node_budget),
         list(incomplete_groups),
     )
-    return json.loads(raw)
+    return _object(raw)
 
 
 def zero_budget_intersection(
@@ -148,11 +158,11 @@ def zero_budget_intersection(
     raw = _core.zero_budget_intersection_json(
         json.dumps(groups), json.dumps(outsiders), list(incomplete_groups)
     )
-    return json.loads(raw)
+    return _object(raw)
 
 
 def empirical_ceiling(rows: list[tuple[str, str]]) -> dict[str, Any]:
-    return json.loads(_core.empirical_ceiling_json(rows))
+    return _object(_core.empirical_ceiling_json(rows))
 
 
 def profile_threshold_gap(
@@ -170,7 +180,7 @@ def profile_threshold_gap(
         int(assigned_nonmates),
         [int(t) for t in targets],
     )
-    return json.loads(raw)
+    return _object(raw)
 
 
 def zero_error_upper_bound(n: int, alpha: float = 0.05) -> float:
@@ -178,7 +188,7 @@ def zero_error_upper_bound(n: int, alpha: float = 0.05) -> float:
 
 
 def clopper_pearson_ci(k: int, n: int, alpha: float = 0.05) -> dict[str, Any]:
-    return json.loads(_core.clopper_pearson_ci_json(int(k), int(n), float(alpha)))
+    return _object(_core.clopper_pearson_ci_json(int(k), int(n), float(alpha)))
 
 
 def grouped_bootstrap_ci(
@@ -188,7 +198,7 @@ def grouped_bootstrap_ci(
     alpha: float = 0.05,
     seed: int = 111,
 ) -> dict[str, Any]:
-    return json.loads(
+    return _object(
         _core.grouped_bootstrap_ci_json(
             [(float(a), float(b)) for a, b in clusters],
             int(n_resamples),
@@ -201,7 +211,7 @@ def grouped_bootstrap_ci(
 def brier_calibration(
     probs: list[float], outcomes: list[bool], *, num_bins: int = 10
 ) -> dict[str, Any]:
-    return json.loads(
+    return _object(
         _core.brier_calibration_json(
             [float(p) for p in probs], [bool(y) for y in outcomes], int(num_bins)
         )
@@ -211,11 +221,11 @@ def brier_calibration(
 def register_artifacts(
     ledger: dict[str, Any], artifacts: list[tuple[str, str, list[str]]]
 ) -> dict[str, Any]:
-    return json.loads(_core.register_artifacts_json(json.dumps(ledger), artifacts))
+    return _object(_core.register_artifacts_json(json.dumps(ledger), artifacts))
 
 
 def apply_withdrawal(ledger: dict[str, Any], record_id: str, reason: str) -> dict[str, Any]:
-    return json.loads(_core.apply_withdrawal_json(json.dumps(ledger), record_id, reason))
+    return _object(_core.apply_withdrawal_json(json.dumps(ledger), record_id, reason))
 
 
 def ensure_record_permitted(ledger: dict[str, Any], record_id: str) -> bool:
