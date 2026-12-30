@@ -563,3 +563,168 @@ fn paragraph(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
     }
     writeln!(f, "{line}")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `within` in each harness, then the drop, each as value and half the width of its interval.
+    fn at(within: [(f64, f64); 2], drop: (f64, f64), real: bool) -> AtCutoff {
+        let estimate = |(value, half): (f64, f64)| Estimate {
+            value,
+            error: half / 2.0,
+            low: value - half,
+            high: value + half,
+        };
+        let [a, b] = within;
+        AtCutoff {
+            cutoff: 5,
+            views: vec!["counts_v1".into()],
+            within: within.map(estimate),
+            across: within.map(|(w, half)| estimate((w - drop.0, half))),
+            within_mean: estimate(((a.0 + b.0) / 2.0, a.1.max(b.1))),
+            drop: estimate(drop),
+            p: 0.5,
+            real,
+        }
+    }
+
+    fn judged(steps: Vec<AtCutoff>, change: impl Fn(&mut Comparison)) -> Comparison {
+        let names = |[a, b]: [&str; 2]| [a.to_string(), b.into()];
+        let mut found = Comparison {
+            agents: names(["A", "B"]),
+            harnesses: names(["X", "Y"]).to_vec(),
+            ran_in: [names(["X", "Y"]).to_vec(), names(["X", "Y"]).to_vec()],
+            versions_apart: vec![false, false],
+            tasks: 100,
+            runs: 400,
+            steps,
+            verdict: Verdict::Unclear,
+        };
+        change(&mut found);
+        found.judge();
+        found
+    }
+
+    #[test]
+    fn each_rule_decides_on_its_own() {
+        let clear = [(0.9, 0.05), (0.8, 0.05)];
+        let chance = [(0.51, 0.05), (0.49, 0.05)];
+        let verdict = |steps| judged(steps, |_| ()).verdict;
+
+        // YES needs both a drop of 10 points and one that chance does not explain.
+        assert_eq!(
+            verdict(vec![at(clear, (0.1, 0.05), true)]),
+            Verdict::DependsOnHarness
+        );
+        assert_eq!(
+            verdict(vec![at(clear, (0.09, 0.05), true)]),
+            Verdict::Unclear
+        );
+        assert_eq!(
+            verdict(vec![at(clear, (0.3, 0.4), false)]),
+            Verdict::Unclear
+        );
+
+        // NO needs a small drop even at the far end of its interval, and agents that differ in
+        // both harnesses.
+        assert_eq!(
+            verdict(vec![at(clear, (0.04, 0.05), false)]),
+            Verdict::Holds
+        );
+        assert_eq!(
+            verdict(vec![at(clear, (0.04, 0.07), false)]),
+            Verdict::Unclear
+        );
+        let in_one = [(0.9, 0.05), (0.52, 0.05)];
+        assert_eq!(
+            verdict(vec![at(in_one, (0.04, 0.05), false)]),
+            Verdict::Unclear
+        );
+
+        assert_eq!(
+            verdict(vec![at(chance, (0.0, 0.2), false)]),
+            Verdict::NoDifference
+        );
+        // Under 60%, but not certainly, on average or in one of the harnesses.
+        let wide = [(0.55, 0.06), (0.55, 0.06)];
+        assert_eq!(verdict(vec![at(wide, (0.0, 0.2), false)]), Verdict::Unclear);
+        let one_high = [(0.61, 0.03), (0.5, 0.03)];
+        assert_eq!(
+            verdict(vec![at(one_high, (0.0, 0.2), false)]),
+            Verdict::Unclear
+        );
+        assert_eq!(verdict(vec![]), Verdict::Unclear);
+    }
+
+    #[test]
+    fn one_cutoff_is_enough_for_yes_and_every_cutoff_counts_for_no() {
+        let clear = [(0.9, 0.05), (0.8, 0.05)];
+        let chance = [(0.51, 0.05), (0.49, 0.05)];
+        let holds = || at(clear, (0.0, 0.05), false);
+        let alike = || at(chance, (0.0, 0.05), false);
+        let drops = || at(clear, (0.3, 0.1), true);
+        let open = || at(clear, (0.0, 0.2), false);
+        let verdict = |steps| judged(steps, |_| ()).verdict;
+        assert_eq!(verdict(vec![holds(), drops()]), Verdict::DependsOnHarness);
+        assert_eq!(verdict(vec![holds(), open()]), Verdict::Unclear);
+        assert_eq!(verdict(vec![alike(), alike()]), Verdict::NoDifference);
+        // They differ only late, and in the same way in both harnesses.
+        assert_eq!(verdict(vec![alike(), holds()]), Verdict::Holds);
+    }
+
+    #[test]
+    fn what_was_run_decides_before_any_number_does() {
+        let verdict = |harnesses: usize, tasks, versions_apart: &[bool]| {
+            let steps = vec![at([(0.9, 0.05), (0.8, 0.05)], (0.0, 0.05), false)];
+            let ran = |c: &mut Comparison| {
+                c.harnesses.truncate(harnesses);
+                c.tasks = tasks;
+                c.versions_apart = versions_apart.to_vec();
+            };
+            judged(steps, ran).verdict
+        };
+        assert_eq!(verdict(2, MIN_TASKS, &[false, false]), Verdict::Holds);
+        assert_eq!(
+            verdict(2, MIN_TASKS - 1, &[false, false]),
+            Verdict::TooFewTasks
+        );
+        assert_eq!(verdict(2, 100, &[true, false]), Verdict::Holds);
+        assert_eq!(verdict(2, 100, &[true, true]), Verdict::VersionsDiffer);
+        assert_eq!(verdict(1, 100, &[false]), Verdict::OneHarness);
+        assert_eq!(verdict(1, 100, &[true]), Verdict::ConfoundedByVersion);
+        assert_eq!(verdict(0, 100, &[]), Verdict::Confounded);
+        let absent = judged(vec![], |c| {
+            c.harnesses.clear();
+            c.ran_in[1].clear();
+        });
+        assert_eq!(absent.verdict, Verdict::NoRuns);
+    }
+
+    #[test]
+    fn the_advice_on_more_tasks_follows_from_the_widest_interval() {
+        // Half a width of 0.2 is an error of 0.1, and 100 x (2.8 x 0.1 / 0.1)^2 = 784.
+        let clear = [(0.9, 0.05), (0.8, 0.05)];
+        let steps = |half| vec![at(clear, (0.0, half), false), at(clear, (0.0, 0.05), false)];
+        assert_eq!(judged(steps(0.2), |_| ()).tasks_needed(), Some(790));
+        // Settled, or with a drop so close to 10 points that more tasks may not help.
+        assert_eq!(judged(steps(0.05), |_| ()).tasks_needed(), None);
+        let close = vec![at(clear, (0.09, 0.05), false)];
+        assert_eq!(judged(close, |_| ()).tasks_needed(), None);
+    }
+
+    #[test]
+    fn the_most_serious_answer_is_the_answer() {
+        assert!(Answer::Yes < Answer::CannotTell && Answer::CannotTell < Answer::No);
+        let mut sorted = Verdict::ALL;
+        sorted.sort();
+        assert_eq!(sorted, Verdict::ALL);
+        for pair in Verdict::ALL.windows(2) {
+            assert!(pair[0].answer() <= pair[1].answer(), "{pair:?}");
+        }
+        // Only the answers that need nothing done come without advice.
+        for verdict in Verdict::ALL {
+            assert_eq!(verdict.advice().is_none(), verdict.answer() == Answer::No);
+        }
+    }
+}
