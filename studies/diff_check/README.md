@@ -5,16 +5,20 @@
 ```sh
 run="cargo run --release -p halbrand-check --example calibrate_versions --"
 $run results results.json
+$run scores scores.json
+$run needed needed.json
 $run behaviour behaviour.json
 $run strength strength.json
 ```
 
-Each takes one to three minutes with 6 threads. The numbers are percent of all studies in a row.
+Each takes up to three minutes with 6 threads. The numbers are percent of all studies in a row.
 
 | File | What it holds |
 | --- | --- |
 | `results.json` | The first answer, for each size of study, number of runs, solve rate and true change. `coverage` is how often the 95% interval holds the true change |
-| `behaviour.json` | How often the second answer is YES, and how often the cost counts as changed. The cost never truly changes |
+| `scores.json` | The same for scores between 0 and 1. `change` is the true change of the mean score |
+| `needed.json` | The number of tasks that a report asks for if it cannot tell: the one that a tenth, half and nine tenths of the studies stay below (`needed`), and how often a new study with that many tasks can tell (`settled`) |
+| `behaviour.json` | How often the second answer is YES, and how often the cost counts as changed. The cost never truly changes. `repeats` are the runs of each task by the old and the new version |
 | `strength.json` | The same with the classifier, which can also lead to a NO (`alike`) |
 | `real.json` | The answers for real runs, where a coin decides for each task which of two agents plays the old version. No difference is left, so every answer but `no_worse` is a false alarm |
 

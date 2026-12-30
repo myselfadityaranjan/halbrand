@@ -1,8 +1,8 @@
 [
-  {"habits":"alike","repeats":1,"tasks":20,"studies":100,"different":3.0,"alike":0.0,"cost":2.0},
-  {"habits":"alike","repeats":1,"tasks":100,"studies":100,"different":1.0,"alike":6.0,"cost":2.0},
-  {"habits":"alike","repeats":1,"tasks":300,"studies":100,"different":3.0,"alike":40.0,"cost":3.0},
-  {"habits":"small change","repeats":1,"tasks":20,"studies":100,"different":6.0,"alike":0.0,"cost":2.0},
-  {"habits":"small change","repeats":1,"tasks":100,"studies":100,"different":70.0,"alike":1.0,"cost":2.0},
-  {"habits":"small change","repeats":1,"tasks":300,"studies":100,"different":100.0,"alike":0.0,"cost":3.0}
+  {"habits":"alike","repeats":[1,1],"tasks":20,"studies":100,"different":3.0,"alike":0.0,"cost":2.0},
+  {"habits":"alike","repeats":[1,1],"tasks":100,"studies":100,"different":1.0,"alike":6.0,"cost":2.0},
+  {"habits":"alike","repeats":[1,1],"tasks":300,"studies":100,"different":3.0,"alike":40.0,"cost":3.0},
+  {"habits":"small change","repeats":[1,1],"tasks":20,"studies":100,"different":9.0,"alike":0.0,"cost":2.0},
+  {"habits":"small change","repeats":[1,1],"tasks":100,"studies":100,"different":77.0,"alike":1.0,"cost":2.0},
+  {"habits":"small change","repeats":[1,1],"tasks":300,"studies":100,"different":100.0,"alike":0.0,"cost":3.0}
 ]
