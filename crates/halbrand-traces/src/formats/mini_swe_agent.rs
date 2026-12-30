@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use super::calls::{calls_in, function, Call};
 use super::outage::refuse_outage;
-use crate::fields::{list, message_text, number_at, optional, optional_list, text, text_at};
+use crate::fields::{list, message_text, number_at, optional_list, text, text_at};
 use crate::json::parse_json;
 use crate::recorder::Recorder;
 use crate::time::millis;
@@ -21,13 +21,21 @@ const COMMAND: &str = r"```bash\s*\n(.*?)\n```";
 const LARGEST_PATTERN: usize = 1 << 17;
 /// Where a file keeps the pattern that found its commands.
 const ACTION_REGEX: &str = "/info/config/agent/action_regex";
-/// How other harnesses write a call into the text of a reply.
-const WRITTEN_CALLS: [&str; 5] = [
+/// How other harnesses write a call into the text of a reply, in small letters.
+const WRITTEN_CALLS: [&str; 13] = [
+    "<execute_",
     "<function=",
     "<function_call",
     "<invoke",
     "<tool_call",
     "<tool_use",
+    "<|tool_call",
+    "<｜tool",
+    "[tool_call",
+    "[tool_request",
+    "[tool_use",
+    "action input:",
+    "action: {",
 ];
 /// A command that prints one of these hands in the result.
 const SUBMIT: [&str; 3] = [
@@ -106,10 +114,8 @@ fn read_actions<'a>(data: &Value, mut recorder: Recorder<'a>) -> Result<Recorder
             refuse_other_harness(messages, &replies, &pattern)?;
         }
         replies
-    } else if messages.iter().any(|m| m.get("extra").is_some()) {
-        listed_commands(messages)?
     } else {
-        called_commands(messages)?
+        listed_commands(messages)?
     };
     if replies.is_empty() {
         return Err(TraceError::NoReplies {
@@ -175,10 +181,10 @@ fn refuse_other_harness(
 ) -> Result<(), TraceError> {
     for message in messages.iter().filter(|message| is_reply(message)) {
         let text = message_text(message)?;
-        let around = pattern.replace_all(&text, "");
+        let around = pattern.replace_all(&text, "").to_lowercase();
         if let Some(call) = WRITTEN_CALLS.iter().find(|call| around.contains(**call)) {
             return Err(TraceError::UnknownCall {
-                name: format!("{call}...>"),
+                name: format!("{call}..."),
             });
         }
     }
@@ -194,55 +200,53 @@ fn refuse_other_harness(
     Ok(())
 }
 
+/// The commands that the harness noted for each message, or the calls of the model if a file lost
+/// these notes.
 fn listed_commands(messages: &[Value]) -> Result<Vec<Reply>, TraceError> {
     let mut replies = Vec::new();
+    let mut says_commands = false;
     for message in messages {
-        let actions = match optional(message, "extra") {
-            Some(extra) => optional_list(extra, "actions")?,
-            None => &[],
+        let noted = message
+            .get("extra")
+            .filter(|extra| extra.get("actions").is_some_and(|a| !a.is_null()));
+        let commands = match noted {
+            Some(extra) => {
+                let actions = optional_list(extra, "actions")?.iter();
+                let commands = actions.map(|action| Ok(text(action, "command")?.to_owned()));
+                says_commands = true;
+                commands.collect::<Result<Vec<_>, _>>()?
+            }
+            None if is_reply(message) => {
+                let calls = calls_of(message)?;
+                says_commands |= !calls.is_empty();
+                // The harness refuses all calls of a reply if it cannot run one.
+                let commands = calls.iter().map(command_of);
+                commands.collect::<Option<_>>().unwrap_or_default()
+            }
+            None => continue,
         };
         // The harness runs what a message lists, whoever wrote it.
-        if is_reply(message) || !actions.is_empty() {
-            let commands = actions.iter().map(|action| text(action, "command"));
-            replies.push(Reply {
-                commands: commands
-                    .map(|command| command.map(str::to_owned))
-                    .collect::<Result<_, _>>()?,
-                at: time_of(message),
-            });
+        if is_reply(message) || !commands.is_empty() {
+            let at = time_of(message);
+            replies.push(Reply { commands, at });
         }
     }
-    Ok(replies)
-}
-
-/// The commands of a file that lost what the harness noted about each message. The calls of the
-/// model are still there, and the harness refuses all calls of a reply if it cannot run one.
-fn called_commands(messages: &[Value]) -> Result<Vec<Reply>, TraceError> {
-    let replies = messages.iter().filter(|message| is_reply(message));
-    let calls = replies.map(|message| {
-        let mut calls = calls_in(message)?;
-        for item in optional_list(message, "output")? {
-            if item.get("type").and_then(Value::as_str) == Some("function_call") {
-                calls.push(function(item, None)?);
-            }
-        }
-        Ok(calls)
-    });
-    let calls = calls.collect::<Result<Vec<_>, TraceError>>()?;
-    if !calls.is_empty() && calls.iter().all(Vec::is_empty) {
+    if !replies.is_empty() && !says_commands {
         return Err(TraceError::Structure {
             problem: "none of its messages says which commands ran".to_owned(),
         });
     }
-    let replies = calls.iter().map(|calls| Reply {
-        commands: calls
-            .iter()
-            .map(command_of)
-            .collect::<Option<_>>()
-            .unwrap_or_default(),
-        at: None,
-    });
-    Ok(replies.collect())
+    Ok(replies)
+}
+
+fn calls_of(message: &Value) -> Result<Vec<Call<'_>>, TraceError> {
+    let mut calls = calls_in(message)?;
+    for item in optional_list(message, "output")? {
+        if item.get("type").and_then(Value::as_str) == Some("function_call") {
+            calls.push(function(item, None)?);
+        }
+    }
+    Ok(calls)
 }
 
 fn command_of(call: &Call) -> Option<String> {
