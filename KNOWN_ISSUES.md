@@ -52,7 +52,7 @@ All results on real traces come from one public set: about 5,000 runs of coding 
 
 ## If you use version 0.1.0
 
-Better use `main`. If you cannot:
+Use `main` instead if you can. If you cannot:
 
 - **Do not rely on its audit, on how many unknown agents its models reject, or on its withdrawals.** Each of these can be wrong. [The changelog](CHANGELOG.md) lists what was fixed since.
 - **Open only `.hb` studies that you made yourself.** Version 0.1.0 stores models as Python pickles, and evaluating a study can run code that someone hid in it.
