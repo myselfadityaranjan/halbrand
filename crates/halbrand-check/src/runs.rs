@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 use thiserror::Error;
 
-use crate::logistic::Table;
 use crate::paired::{Row, Side};
+use crate::table::Table;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum CheckError {

@@ -423,6 +423,7 @@ dependencies = [
  "halbrand-gil",
  "halbrand-hollin",
  "halbrand-ithil",
+ "halbrand-math",
  "halbrand-traces",
  "halbrand-westfold",
  "proptest",
@@ -469,6 +470,7 @@ dependencies = [
  "halbrand-anor",
  "halbrand-gil",
  "halbrand-ithil",
+ "halbrand-math",
  "libm",
  "proptest",
  "rayon",
@@ -482,6 +484,7 @@ name = "halbrand-estel"
 version = "0.3.0"
 dependencies = [
  "halbrand-anor",
+ "halbrand-math",
  "proptest",
  "rayon",
  "serde",
@@ -495,6 +498,7 @@ version = "0.3.0"
 dependencies = [
  "halbrand-anor",
  "halbrand-ithil",
+ "halbrand-math",
  "proptest",
  "serde",
  "serde_json",
@@ -507,6 +511,7 @@ version = "0.3.0"
 dependencies = [
  "halbrand-anor",
  "halbrand-estel",
+ "halbrand-math",
  "halbrand-westfold",
  "proptest",
  "serde",
@@ -522,6 +527,14 @@ dependencies = [
  "proptest",
  "serde",
  "thiserror",
+]
+
+[[package]]
+name = "halbrand-math"
+version = "0.3.0"
+dependencies = [
+ "libm",
+ "proptest",
 ]
 
 [[package]]
@@ -589,6 +602,7 @@ name = "halbrand-westfold"
 version = "0.3.0"
 dependencies = [
  "halbrand-anor",
+ "halbrand-math",
  "proptest",
  "serde",
  "serde_json",

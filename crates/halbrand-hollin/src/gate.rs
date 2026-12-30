@@ -1,8 +1,7 @@
 //! When a model may name an agent, and when it has to stay silent.
 
+use halbrand_math::{largest, mean, quantile, Matrix};
 use serde::{Deserialize, Serialize};
-
-use crate::numeric::{largest, mean, quantile, Matrix};
 
 const TOP_SCORES: [f64; 9] = [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9];
 const DISTANCE_SHARES: [f64; 4] = [0.90, 0.95, 0.99, 1.0];

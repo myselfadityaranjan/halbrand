@@ -1,10 +1,10 @@
 //! Decision trees, grown exactly as scikit-learn grows them for the same seed.
 
+use halbrand_math::Matrix;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{HollinError, HollinResult};
 use crate::features::check_finite;
-use crate::numeric::Matrix;
 
 const DEEPEST: usize = 5;
 const SMALLEST_LEAF: usize = 3;

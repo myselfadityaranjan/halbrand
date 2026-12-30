@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use halbrand_math::mix;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{WestfoldError, WestfoldResult};
@@ -147,21 +148,13 @@ impl SplitFraction {
 }
 
 /// Deterministic, so that a split is the same in every language and on every machine.
-fn splitmix64(x: u64) -> u64 {
-    let x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    let mut z = x;
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^ (z >> 31)
-}
-
 fn stable_group_hash(seed: u64, group_id: &str) -> u64 {
     let hash = group_id
         .bytes()
         .fold(0xcbf2_9ce4_8422_2325 ^ seed, |h: u64, b| {
             (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
         });
-    splitmix64(hash)
+    mix(hash)
 }
 
 /// The groups in an order that depends only on the seed and their names.

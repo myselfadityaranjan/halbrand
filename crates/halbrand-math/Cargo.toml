@@ -1,0 +1,18 @@
+[package]
+name = "halbrand-math"
+description = "The numbers that several parts of Halbrand need: logistic regression, medians and random numbers, the same on every machine."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+libm.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

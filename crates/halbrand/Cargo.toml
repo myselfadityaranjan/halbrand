@@ -19,6 +19,7 @@ halbrand-estel = { workspace = true }
 halbrand-gil = { workspace = true }
 halbrand-hollin = { workspace = true }
 halbrand-ithil = { workspace = true }
+halbrand-math = { workspace = true }
 halbrand-traces = { workspace = true }
 halbrand-westfold = { workspace = true }
 rayon = { workspace = true }

@@ -11,10 +11,10 @@ use std::num::NonZeroUsize;
 
 use halbrand_anor::{InputMode, PhysicalUnit};
 use halbrand_estel::{grouped_interval, zero_error_upper_bound};
+use halbrand_math::{mean, median};
 use serde::Serialize;
 use thiserror::Error;
 
-use crate::numeric::{mean, median};
 use crate::text::{counted, percent};
 
 /// Turns the median absolute deviation into the standard deviation of a bell curve.

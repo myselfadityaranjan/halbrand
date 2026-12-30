@@ -1,0 +1,9 @@
+//! The numbers that several parts of Halbrand need. Every function gives the same result on every
+//! machine.
+
+pub mod logistic;
+mod numbers;
+mod random;
+
+pub use numbers::{deviation, dot, largest, mean, median, quantile, sum, Matrix, TIE};
+pub use random::{mix, Rng};

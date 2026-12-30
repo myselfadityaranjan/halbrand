@@ -11,7 +11,6 @@ mod limits;
 mod prices;
 mod reduce;
 mod relax;
-mod rng;
 mod search;
 mod table;
 mod threshold;

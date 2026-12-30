@@ -5,7 +5,6 @@ mod error;
 mod factors;
 mod groups;
 mod links;
-mod logistic;
 mod outsiders;
 mod plan;
 mod planner;

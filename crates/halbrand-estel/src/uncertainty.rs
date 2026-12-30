@@ -1,10 +1,10 @@
 //! Intervals for shares, and how well probabilities match what happens.
 
+use halbrand_math::Rng;
 use serde::{Deserialize, Serialize};
 
 use crate::beta::{beta_quantile, t_critical_squared};
 use crate::error::{invalid, EstelResult};
-use crate::rng::Rng;
 
 /// Larger samples are refused, because nobody has them and rounding would spoil the answer.
 const MOST_TRIALS: usize = 1_000_000_000;
@@ -225,7 +225,7 @@ pub fn grouped_bootstrap_ci(
         return invalid("the denominators of the groups must add up to more than 0");
     };
 
-    let mut rng = Rng::new(seed);
+    let mut rng = Rng::new(seed, 0);
     let m = clusters.len();
     let mut estimates: Vec<f64> = (0..n_resamples)
         .filter_map(|_| ratio(&mut (0..m).map(|_| clusters[rng.below(m)])))

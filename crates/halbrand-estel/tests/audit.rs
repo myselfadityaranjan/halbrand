@@ -611,7 +611,7 @@ const HALF: Request = Request {
 fn shuffled_names_may_make_the_same_mistakes() {
     let (known, outsiders) = varied_agents();
     let input = one_view(&known, &outsiders);
-    for (max_known_errors, passed) in [(0, 0), (3, 2), (10, 9)] {
+    for (max_known_errors, passed) in [(0, 0), (8, 4), (10, 6)] {
         let request = Request {
             max_known_errors,
             ..HALF

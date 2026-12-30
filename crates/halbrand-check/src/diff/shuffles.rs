@@ -7,10 +7,10 @@
 
 use std::ops::Range;
 
+use halbrand_math::Rng;
 use rayon::prelude::*;
 
 use super::tasks::without_rounding;
-use crate::rng::Rng;
 
 const SHUFFLES: u64 = 4999;
 
@@ -161,7 +161,6 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::rng::Rng;
 
     /// Tasks with one column, from the runs of the old and the new version.
     fn tasks(runs: &[(&[f64], &[f64])]) -> Vec<[Vec<Row>; 2]> {
@@ -234,7 +233,7 @@ mod tests {
     fn many_columns_are_allowed_for() {
         // The same column a hundred times is one question. A hundred different ones are many.
         let values = |same: bool| {
-            let mut rng = Rng::new(3, 0);
+            let mut rng = halbrand_math::Rng::new(3, 0);
             let mut task = |t: usize| {
                 let change = |c: usize| match (c, same) {
                     (0, _) | (_, true) => f64::from(t < 11),

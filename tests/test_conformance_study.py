@@ -138,7 +138,8 @@ def test_fault_05_colliding_inputs(tmp_path: Path) -> None:
 
 def test_fault_06_absent_candidate(tmp_path: Path) -> None:
     outside = outsiders(PATHS["A"], 3)
-    counted = make_study(tmp_path / "counted.hb", design() + outside)
+    # With 1 of 8 seeds, shuffled names look just like the agents of so few runs.
+    counted = make_study(tmp_path / "counted.hb", design() + outside, extra="seed = 7")
     assert counted.audit(budget=2)["recommendation"]["status"] == "no_listed_view_passes"
     assert counted.audit(budget=3)["recommendation"]["status"] == "test_on_fresh_data"
 

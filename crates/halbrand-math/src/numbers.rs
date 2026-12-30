@@ -1,7 +1,7 @@
-//! The few numeric helpers that the models need.
+//! Sums, averages and tables of numbers.
 
 /// Scores closer than this are tied. Without a real difference, rounding must not pick a winner.
-const TIE: f64 = 1e-6;
+pub const TIE: f64 = 1e-6;
 
 /// A table of numbers stored row by row.
 #[derive(Debug, Clone, PartialEq)]
@@ -25,9 +25,13 @@ impl Matrix {
         self.columns
     }
 
+    /// A table without columns has no rows worth visiting.
     pub fn rows(&self) -> impl ExactSizeIterator<Item = &[f64]> + Clone {
-        // A table without columns has no rows worth visiting.
         self.values.chunks_exact(self.columns.max(1))
+    }
+
+    pub fn row(&self, index: usize) -> &[f64] {
+        &self.values[index * self.columns..(index + 1) * self.columns]
     }
 
     pub fn column(&self, index: usize) -> impl Iterator<Item = f64> + Clone + '_ {
@@ -36,6 +40,28 @@ impl Matrix {
             .skip(index)
             .step_by(self.columns.max(1))
             .copied()
+    }
+}
+
+/// Adds up the products of two equally long rows. Eight sums side by side can be computed at once.
+pub fn dot(a: &[f64], b: &[f64]) -> f64 {
+    debug_assert_eq!(a.len(), b.len());
+    let ((a, a_rest), (b, b_rest)) = (a.as_chunks::<8>(), b.as_chunks::<8>());
+    let rest = a_rest.iter().zip(b_rest);
+    let rest: f64 = rest.map(|(x, y)| x * y).sum();
+    let mut lanes = [0.0; 8];
+    for (a, b) in a.iter().zip(b) {
+        for (lane, (x, y)) in lanes.iter_mut().zip(a.iter().zip(b)) {
+            *lane += x * y;
+        }
+    }
+    lanes.iter().sum::<f64>() + rest
+}
+
+/// Adds `times` the numbers of `what` to those of `to`.
+pub(crate) fn add(to: &mut [f64], times: f64, what: &[f64]) {
+    for (to, what) in to.iter_mut().zip(what) {
+        *to += times * what;
     }
 }
 

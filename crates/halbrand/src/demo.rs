@@ -1,7 +1,7 @@
 //! Made-up studies whose answers are known, to try Halbrand without recordings of your own.
 //!
 //! [`Preset`] lists the studies that are meant to be written to disk. The random ones use the
-//! generator of `halbrand-check`, so a seed gives the same study on every system.
+//! generator of `halbrand-math`, so a seed gives the same study on every system.
 
 mod companion;
 mod east_west;

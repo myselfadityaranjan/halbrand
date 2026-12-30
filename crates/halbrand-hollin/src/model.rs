@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use halbrand_anor::{AssessmentState, FeatureView, TerminalStatus};
+use halbrand_math::largest;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -16,7 +17,6 @@ use crate::gate::{
     Scored,
 };
 use crate::linear::LinearModel;
-use crate::numeric::largest;
 use crate::text::counted;
 use crate::tree::Tree;
 use crate::trial::Trial;

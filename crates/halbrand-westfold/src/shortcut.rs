@@ -5,9 +5,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use halbrand_math::largest;
+use halbrand_math::logistic::{Flags, Model, Problem};
 use serde::{Deserialize, Serialize};
 
-use crate::logistic::{Model, Rows};
 use crate::tables::Trial;
 
 const FOLDS: usize = 5;
@@ -156,20 +157,12 @@ impl Table<'_> {
                 seen.insert(self.agents[i]);
             }
             let classes = Vec::from_iter(seen);
-            let model = (classes.len() > 1).then(|| {
-                let rows: Vec<Rows> = learned
-                    .into_iter()
-                    .map(|(on, counts)| Rows {
-                        on: on.to_vec(),
-                        per_class: classes.iter().map(|class| counts[*class]).collect(),
-                    })
-                    .collect();
-                Model::fit(&rows, index.len(), classes.len())
-            });
+            let model = (classes.len() > 1).then(|| fit(&learned, index.len(), &classes));
             let mut named: BTreeMap<&[usize], usize> = BTreeMap::new();
             for (i, row) in rows.iter().enumerate().filter(|(i, _)| folds[*i] == fold) {
                 let guess = *named.entry(row).or_insert_with(|| {
-                    classes[model.as_ref().map_or(0, |model| model.predict(row))]
+                    let model = model.as_ref();
+                    classes[model.map_or(0, |model| most_likely(model, row, index.len()))]
                 });
                 hits[i] = guess == self.agents[i];
             }
@@ -190,6 +183,34 @@ impl Table<'_> {
         let worse = gain.values().filter(|g| **g < 0).count();
         chance_of_at_least(better, better + worse)
     }
+}
+
+/// Learns the agents from what is on in each kind of row, and how often each class had it.
+fn fit(learned: &BTreeMap<&[usize], Vec<f64>>, columns: usize, classes: &[usize]) -> Model {
+    let rows = Flags {
+        columns,
+        on: learned.keys().copied().collect(),
+    };
+    let counts = learned.values();
+    let seen: Vec<f64> = counts
+        .flat_map(|counts| classes.iter().map(|class| counts[*class]))
+        .collect();
+    let problem = Problem {
+        rows: &rows,
+        seen: &seen,
+        classes: classes.len(),
+        intercepts: true,
+    };
+    problem.solve().unwrap_or_else(|last| last.closest)
+}
+
+/// The class with the highest score, and the first of them in a tie.
+fn most_likely(model: &Model, on: &[usize], columns: usize) -> usize {
+    let row = Flags {
+        columns,
+        on: vec![on],
+    };
+    largest(&model.scores(&row, 0)).map_or(0, |(class, _)| class)
 }
 
 fn count(hits: &[bool]) -> usize {
