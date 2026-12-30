@@ -111,7 +111,7 @@ println!("{answer}: {}", report.found.finding());
 do not merge: The new version solves fewer tasks.
 ```
 
-`margin` is the largest loss that you accept, as a share of the range of scores. `report.to_markdown()` makes a comment for a pull request. [Compare two versions](compare-versions.md) explains the answers.
+`margin` is the largest loss that you accept, as a share of the range of scores. `report.to_markdown()` makes a comment for a pull request. [Is the new version worse?](compare-versions.md) explains the answers.
 
 ## Every step of a study
 

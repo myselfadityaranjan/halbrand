@@ -108,7 +108,7 @@ A name of an action has 1 to 48 characters: ASCII letters, digits, `-`, `_` or `
 | --- | --- | --- | --- | --- |
 | `retention_days` | whole number | `90` | at least 0 | The plan warns once the study is older than this. Halbrand never deletes a study by itself. |
 | `allow_network_features` | true or false | `false` | `false` | Halbrand uses no features of the network, so this cannot be turned on. |
-| `forbid_raw_content` | true or false | `true` | `true` | A study never holds text, code or paths, so this cannot be turned off. |
+| `forbid_raw_content` | true or false | `true` | `true` | A study never holds messages, code or the arguments of commands, so this cannot be turned off. |
 
 ## Traces without times
 
@@ -121,7 +121,7 @@ A study cannot mix steps and times. The views `timing_v1`, `scroll_v1` and `typi
 
 ## Settings that no study can use yet
 
-The file can also have a section `[continuity]`, with `recipe` and `claim` set to `enrolled_continuity`. No command can run such a study. [Continuity](continuity.md) shows what you can use from Python instead.
+The file can also have a section `[continuity]`, with `recipe` and `claim` set to `enrolled_continuity`. No command can run such a study. [Is it still the same person?](continuity.md) shows what you can use from Python instead.
 
 | Setting | Type | Default | Allowed values | What it does |
 | --- | --- | --- | --- | --- |

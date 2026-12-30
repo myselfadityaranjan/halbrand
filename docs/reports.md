@@ -311,7 +311,7 @@ How different the runs of one agent are in two harnesses.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `bundle` | text | The folder of the new study. |
+| `bundle` | text, not always there | The folder of the new study. `halbrand check` makes none, so it has no such field. |
 | `tasks` | whole number | How many tasks there are. |
 | `runs` | list of [`ImportedRuns`](#importedruns) | What was read, for each harness and agent. |
 | `unreadable` | list of [`UnreadableTraces`](#unreadabletraces) | The traces that could not be used, sorted by reason. |
@@ -1403,7 +1403,7 @@ Some fields can only hold certain words.
 | `no_calibration_trials` | No known run for calibration could be used. |
 | `no_calibration_outsiders` | No run of an outsider for calibration could be used. |
 | `no_threshold_met_outsider_limit` | Every choice of limits names too many outsiders. |
-| `no_threshold_beats_silence` | No choice of limits gives names that are right often enough. |
+| `no_threshold_beats_silence` | Under the limits that name few enough outsiders, its names are not right often enough. |
 | `not_used` | An old `cell_purity` model that was never checked. Train again. |
 
 ### `SelectedBecause`

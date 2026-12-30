@@ -60,7 +60,9 @@ Added on 2026-12-30, after the results above. They followed the plan, but the pl
 | Kimi K2, Qwen3-Coder | Same harness | 81% | 87% | 86% | 87% |
 | | Other harness | 62% | 55% | 72% | 77% |
 
-These use the 500 tasks, or 446 with Kimi K2, whose other runs did nothing. They are not a sealed test, because the traces had been studied before.
+`check` has learned more shell commands since this table was made, so it gives other numbers today. For GPT-5 and Qwen3-Coder, the accuracy in the other harness is now 40%, 31%, 49% and 90%. The answer is the same. [Is it the agent or the harness?](../../docs/harness-check.md#a-real-case) shows the whole report.
+
+The table uses the 500 tasks, or 446 with Kimi K2, whose other runs did nothing. They are not a sealed test, because the traces had been studied before.
 
 ## The checks
 

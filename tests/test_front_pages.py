@@ -38,15 +38,7 @@ def rows(page: str, heading: str) -> list[list[str]]:
     return [line.strip("| ").split(" | ") for line in table.splitlines()[1:]]
 
 
-def test_the_code_in_the_readme_works(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    write_harness_traces("traces")
-    [example] = code(README, "python")
-    exec(compile(example, "README.md", "exec"), {})
-    assert capfd.readouterr().out.startswith("Could the harness explain")
-    # A doc test of the crate compiles this one.
+def test_the_crate_shows_the_same_rust_code_as_the_readme() -> None:
     [example] = code(README, "rust")
     assert example in code((ROOT / "crates/halbrand/README.md").read_text("utf-8"), "rust,no_run")
 
@@ -81,24 +73,13 @@ def test_the_error_rates_in_the_readme_are_those_of_the_studies() -> None:
     assert f"in at most {worst}% of the studies of any kind" in README
 
 
-def test_the_layouts_on_the_first_page_fit_the_files_beside_them(tmp_path: Path) -> None:
-    seen = 0
-    for number, (files, option) in enumerate(rows(START, "| Your files | What to add |")):
-        layout = re.fullmatch(r'`--layout "(.*)"`', option)
-        if layout is None:
-            assert option == "`--layout harbor`"
-            continue
-        [path] = re.findall(r"`([^`]+\.json)`", files)
-        folder = tmp_path / str(number)
-        for agent in ("gpt-5", "other"):
-            write_trace(folder / path.replace("gpt-5", agent))
-        study = hb.Study.from_traces(folder, folder / "s.hb", layout=layout[1]).bundle
-        assert {row["target"] for row in study.read_labels()} == {"gpt-5", "other"}
-        assert {row["block_id"] for row in study.read_assignments()} <= {"task-1", "django/task-1"}
-        [harness] = {row["runner"] for row in study.read_context()}
-        assert harness == "openhands" or "openhands" not in path
-        seen += 1
-    assert seen == 4
+def test_the_layout_on_the_first_page_fits_the_file_beside_it(tmp_path: Path) -> None:
+    [(path, layout)] = re.findall(r'such as `([^`]+)`, add `--layout "(.*)"`', START)
+    for agent in ("gpt-5", "other"):
+        write_trace(tmp_path / path.replace("gpt-5", agent))
+    study = hb.Study.from_traces(tmp_path, tmp_path / "s.hb", layout=layout).bundle
+    assert {row["target"] for row in study.read_labels()} == {"gpt-5", "other"}
+    assert {row["runner"] for row in study.read_context()} == {"openhands"}
 
 
 def test_the_errors_on_the_first_page_are_real(

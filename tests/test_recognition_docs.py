@@ -1,8 +1,8 @@
 """The pages about recognising agents say what the code does.
 
-`crates/halbrand/tests/pages.rs` runs the commands on these pages. This file checks the rest: the
-tables that repeat something from the code, the Python examples, and what the text says about the
-nine agents.
+`crates/halbrand/tests/pages.rs` runs the commands on these pages, and `test_docs_python.py` the
+Python code. This file checks the rest: the tables that repeat something from the code, and what
+the text says about the nine agents.
 """
 
 from __future__ import annotations
@@ -44,11 +44,6 @@ def table(name: str, first_header: str) -> list[list[str]]:
 
 def names(name: str, first_header: str, column: int = 0) -> list[str]:
     return [row[column].strip("`") for row in table(name, first_header)]
-
-
-def python_block(name: str) -> str:
-    (block,) = re.findall(r"^```python\n(.*?)^```$", page(name), re.M | re.S)
-    return str(block)
 
 
 def test_the_tables_name_every_value() -> None:
@@ -102,20 +97,6 @@ def test_the_parts_of_a_study_have_the_sizes_on_the_page(tmp_path: Path, tasks: 
     assert [found[role] for role in ("fit", "selection", "calibration", "test")] == shown[tasks]
 
 
-@pytest.mark.parametrize("name", ["feasibility", "continuity"])
-def test_the_python_example_runs(name: str, tmp_path: Path) -> None:
-    done = subprocess.run(
-        [sys.executable, "-c", python_block(name)],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert done.stderr == ""
-    if name == "feasibility":
-        assert f"# {done.stdout.strip()}\n" in python_block(name)
-
-
 def test_the_example_with_a_new_device_prints_what_the_page_shows() -> None:
     done = subprocess.run(
         [sys.executable, ROOT / "examples/continuity_device_shift.py"],
@@ -123,7 +104,7 @@ def test_the_example_with_a_new_device_prints_what_the_page_shows() -> None:
         text=True,
         check=True,
     )
-    (shown,) = re.findall(r"^```text\n(.*?)^```$", page("continuity"), re.M | re.S)
+    shown = re.findall(r"^```text\n(.*?)^```$", page("continuity"), re.M | re.S)[0]
     assert shown in done.stdout
 
 

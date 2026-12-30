@@ -1,4 +1,5 @@
-//! `docs/commands.md` must list the commands, options, defaults and exit codes that exist.
+//! `docs/commands.md` must list the commands, options, defaults and exit codes that exist, and
+//! `docs/pipelines.md` all exit codes in one table.
 #![cfg(feature = "cli")]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,6 +12,8 @@ use halbrand_anor::AuditConfig;
 use tempfile::tempdir;
 
 const PAGE: &str = include_str!("../../../docs/commands.md");
+/// Has the only table of all exit codes.
+const PIPELINES: &str = include_str!("../../../docs/pipelines.md");
 
 fn help(command: &str) -> String {
     let mut halbrand = Command::new(env!("CARGO_BIN_EXE_halbrand"));
@@ -219,7 +222,7 @@ fn the_exit_codes_are_the_ones_that_commands_give() {
     let listed = section(&help_of_all, "Exit codes:");
     let listed = listed.iter().map(|line| line.split_whitespace().next());
     let listed: Vec<&str> = listed.map(Option::unwrap).collect();
-    let rows = table(PAGE.split_once("\n## Exit codes\n").unwrap().1);
+    let rows = table(PIPELINES.split_once("\n## Exit codes\n").unwrap().1);
     assert_eq!(rows.iter().map(|row| &row[0]).collect::<Vec<_>>(), listed);
 
     // The transcripts next to this file show what each command really does.

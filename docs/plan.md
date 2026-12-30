@@ -72,7 +72,7 @@ With one or two, `fit` refuses, because the model could not be calibrated or tes
 
 The first plan decides which task goes where. It uses `seed`, the names of the tasks, and which of them a listed agent ran. The same study always gets the same split.
 
-**Outsiders** are also split by agent, so that the test has strangers that the model never met. This takes at least three outsider agents. With two, choosing and calibrating share one. With one, none is left for the test. An outsider run whose agent and task belong to different parts is left out, and the plan says how many there are.
+**Outsiders** are also split by agent, so that the test has some that the model never met. This takes at least three outsider agents. With two, choosing and calibrating share one. With one, none is left for the test. An outsider run whose agent and task belong to different parts is left out, and the plan says how many there are.
 
 ## When the setup gives the agent away
 

@@ -6,7 +6,6 @@ import json
 import re
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -67,16 +66,6 @@ def test_the_rules_for_tools_work_as_printed(example: Path) -> None:
         (example / "all.toml").write_text(content, encoding="utf-8")
         found = list_tools("runs.jsonl", tools="all.toml")
         assert found.startswith("[my-harness]\n") and 'shell = "?"  # 1 call' in found
-
-
-def test_the_python_code_works(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.chdir(tmp_path)
-    assert main(["demo", "--traces", "traces"]) == 0
-    [code] = re.findall(r"^```python\n(.*?)^```$", DOCS.read_text(encoding="utf-8"), re.M | re.S)
-    made: dict[str, Any] = {}
-    exec(code, made)
-    assert {action for _, action in made["actions"].shared} <= {*ACTIONS}
-    assert len(made["events"]) == len(made["actions"].shared) > 0
 
 
 def layouts() -> list[tuple[str, str]]:

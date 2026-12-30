@@ -32,11 +32,15 @@ markdown_extensions:
       anchor_linenums: true
   - tables
 
+validation:
+  links:
+    anchors: warn
+
 nav:
   - Home: index.md
   - Your first ten minutes: start.md
   - Guides:
-      - Agent or harness?: harness-check.md
+      - Is it the agent or the harness?: harness-check.md
       - Is the new version worse?: compare-versions.md
       - Import your traces: import.md
       - Check agents in CI: pipelines.md
@@ -58,7 +62,7 @@ nav:
       - The comparison of versions: method-diff.md
       - The audit: feasibility.md
       - Models and the sealed test: protocols.md
-      - Continuity of a user: continuity.md
+      - Is it still the same person?: continuity.md
       - How Halbrand is built: how-it-is-built.md
       - Conformance: conformance.md
       - Prior art: PRIOR_ART.md

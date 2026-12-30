@@ -196,4 +196,4 @@ halbrand check traces --json > check.json
 
 Traces often hold code, file contents and secrets that an agent has read. Everyone who can read your repository can download its artifacts. If that is a problem, let `./run-agent` write [the format of Halbrand](import.md#a-format-you-can-write-yourself), which only needs the kind of each action.
 
-A study can take the place of traces in `diff`, and it never holds text. `halbrand import` makes one from the runs of two agents or more.
+A study can take the place of traces in `diff`. It holds [no messages and no code](import.md#what-the-import-writes). `halbrand import` makes one from the runs of two agents or more.

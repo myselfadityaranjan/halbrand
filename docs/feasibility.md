@@ -142,7 +142,7 @@ Agents A and B and an outsider C each did three things on two tasks, in the harn
 | `counts_v1` at 800 ms | 0, 0, 1 | 0, 0, 1 | 0, 1, 2 |
 | `order_v1` at 800 ms | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 |
 
-After 450 ms, one task can be completed for free in each harness. But it is not the same task in both. So a study of one harness looks fine, and no rule works in both without naming the stranger at least once. After 800 ms, the order of the actions tells all three apart, and counting them still does not.
+After 450 ms, one task can be completed for free in each harness. But it is not the same task in both. So a study of one harness looks fine, and no rule works in both without naming the outsider at least once. After 800 ms, the order of the actions tells all three apart, and counting them still does not.
 
 [`examples/east_west_feasibility.py`](https://github.com/myselfadityaranjan/halbrand/blob/main/examples/east_west_feasibility.py) computes this table.
 
@@ -156,6 +156,7 @@ These functions solve tables of your own, without a study:
 | `hb.zero_budget_intersection` | The blocks that can be completed without naming any outsider |
 | `hb.empirical_ceiling` | The most runs that can be named right if every run must get a name |
 
+<!-- run -->
 ```python
 import halbrand as hb
 
@@ -164,7 +165,12 @@ tasks = {
     "task-2": [("key-1", "A"), ("key-3", "B")],
 }
 report = hb.compute_frontier(tasks, {"outsider-1": "key-2"})
-print([point["minimum"] for point in report["curve"]])  # [0, 0, 1]
+print([point["minimum"] for point in report["curve"]])
+```
+
+<!-- printed -->
+```text
+[0, 0, 1]
 ```
 
 One task is free, because `task-2` does not need `key-2`. Both together cost one outsider.

@@ -25,7 +25,7 @@ YES. What sets these agents apart in one harness does not fully carry over to th
 
 ## What do you want to know?
 
-- **Is my result about the agents or the harness?** Read [Agent or harness?](harness-check.md)
+- **Is my result about the agents or the harness?** Read [Is it the agent or the harness?](harness-check.md)
 - **Is the new version of my agent worse?** Read [Is the new version worse?](compare-versions.md)
 - **Can I recognise an agent by its behaviour?** Read [Recognise an agent](recognise.md)
 

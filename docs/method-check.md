@@ -6,7 +6,7 @@ In short:
 
 - **If the harness does not matter, a false YES is rare.** The check aims for at most 1 study in 40, however many agents the study compares. In our tests, 2.1% of the studies with 10 tasks had one, and fewer than 1% of the larger ones.
 - **It never said NO when the harness mattered**, in 3,240 made-up studies. It can say NO if the harness only weakens a difference.
-- **It often cannot tell.** A NO takes hundreds of tasks.
+- **It often cannot tell.** A NO often takes hundreds of tasks. If the agents are easy to tell apart, fewer can be enough.
 
 ## The idea
 

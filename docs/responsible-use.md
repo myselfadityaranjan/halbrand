@@ -14,7 +14,7 @@ Do not accuse, block or punish anyone because of a result from Halbrand.
 - Check the law first. How someone types, points and scrolls can be personal data. In some places it is biometric data, with rules of its own.
 - Set `retention_days` in the study, and delete the data in time.
 - If someone changes their mind, use `halbrand withdraw --delete`.
-- The functions that compare a person with their own earlier sessions are experimental. Use them only for research, with people who agreed to take part.
+- The functions that [compare a person with their own earlier sessions](continuity.md) are experimental. Use them only for research, with people who agreed to take part.
 
 ## Say what a result covers
 

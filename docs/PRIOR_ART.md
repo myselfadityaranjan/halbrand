@@ -15,7 +15,7 @@ This page says which parts of Halbrand are new and which are not, and it lists t
 
 **The harness check** lets you ask this about your own traces of coding agents. It answers for each pair of agents and each cutoff. It allows for a small number of tasks and for many comparisons at once, and it can answer CAN'T TELL. It also points out agents that never ran in the same harness, or in the same version of it. We found no other tool among these sources that does this.
 
-**The audit** answers one question before you train a model: how many unknown agents must get a wrong name if at least a given number of tasks shall be named completely right? It answers this for the features you chose and for what was known at the cutoff. We found no other tool among these sources that answers it.
+**The audit** answers one question before you train a model: how many outsiders must get a wrong name if at least a given number of tasks shall be named completely right? It answers this for the features you chose and for what was known at the cutoff. We found no other tool among these sources that answers it.
 
 ## Where the sources disagree
 

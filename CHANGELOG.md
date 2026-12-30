@@ -45,7 +45,7 @@ There was no version 0.2.
 | `compute_frontier` has no `bnb_width_limit` and `bnb_node_budget`. | Use `work_limit` and `time_limit_s`. |
 | `RunBundle.write_model` needs `sources`. | Give the ids of the runs that the model was made from. |
 | `halbrand.hollin` no longer has classes for models, the naming gate and preprocessing. | Use `Study.train` and `score_model`. |
-| The functions for the continuity of a user need the names and units of the features, and the person of each sample. | See [Is it still the same user?](docs/continuity.md) |
+| The functions for the continuity of a user need the names and units of the features, and the person of each sample. | See [Is it still the same person?](docs/continuity.md) |
 | `write_labels` refuses labels of the kind `self_declared`. | If you trust the names in your traces, pass `allow_self_declared=True`. |
 | numpy, pyarrow, scipy and scikit-learn are no longer installed with Halbrand. | Install them yourself if your own code needs them. |
 | The same `seed` gives other random numbers. | Expect small differences in intervals and made-up studies. |

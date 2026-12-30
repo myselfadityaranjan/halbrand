@@ -23,7 +23,7 @@ halbrand check study.hb
 - `--agents gpt-5,sonnet-4` looks at these agents only, and `--harnesses` does the same for harnesses.
 - Without traces of your own, `halbrand demo` shows the check on [made-up agents](demos.md).
 
-Ten tasks are the least that the check can work with, and a NO takes hundreds.
+Ten tasks are the least that the check can work with. A NO often takes hundreds.
 
 ## A real case
 
@@ -117,7 +117,7 @@ This matters in the real case above. Its 500 tasks come from 12 projects. If eac
 
 ## How often it is wrong
 
-If the harness does not matter, a false YES comes up in about 1 study in 40, or fewer. A NO takes hundreds of tasks. [How the harness check works](method-check.md#how-often-it-is-wrong) has the measurements.
+If the harness does not matter, a false YES comes up in about 1 study in 40, or fewer. A NO often takes hundreds of tasks. If the agents are easy to tell apart, fewer can be enough. [How the harness check works](method-check.md#how-often-it-is-wrong) has the measurements.
 
 ## What it does not tell you
 

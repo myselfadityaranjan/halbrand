@@ -36,7 +36,7 @@ A model stays silent until the `calibration` part shows that its names can be tr
 
 Calibration chooses the limits for the first and the third condition. It drops all limits under which too many outsiders get a name: more than 10%, unless `max_outsider_naming_rate` in [`study.toml`](settings.md) says otherwise. From the rest, it takes the limits with the most right names, where each wrong name cancels two right ones. If several are equal, it prefers fewer named outsiders, then more right names, and then the stricter limits.
 
-It tries only a few limits: nine for the score, from 0.50 to 0.90, and five for the distance. In the [first study on real traces](https://github.com/myselfadityaranjan/halbrand/blob/main/studies/swe_bench_harness/REPORT.md), no limits were good enough in 66 of 72 cases, so those models stayed silent. A finer search opened more of them, but often named too many strangers in the test.
+It tries only a few limits: nine for the score, from 0.50 to 0.90, and five for the distance. In the [first study on real traces](https://github.com/myselfadityaranjan/halbrand/blob/main/studies/swe_bench_harness/REPORT.md), no limits were good enough in 66 of 72 cases, so those models stayed silent. A finer search opened more of them, but often named too many outsiders in the test.
 
 `cell_purity` has no limits to choose. It gives a name if it learned from at least 5 runs with the same key, and at least 75% of them were from one agent. Calibration then decides whether it may speak at all, by the same two rules.
 
@@ -46,7 +46,7 @@ It tries only a few limits: nine for the score, from 0.50 to 0.90, and five for 
 | --- | --- |
 | `open` | The model may give names. |
 | `no_threshold_met_outsider_limit` | It names too many outsiders under all limits. |
-| `no_threshold_beats_silence` | Under no limits are its names right often enough. |
+| `no_threshold_beats_silence` | Under the limits that name few enough outsiders, its names are not right often enough. |
 | `no_calibration_trials` | There are no usable calibration runs. |
 | `no_calibration_outsiders` | There are no usable calibration outsiders. Set `outside_candidate_test = false` to study the listed agents alone. |
 | `not_calibrated` | The model was never calibrated. `fit` always calibrates. |

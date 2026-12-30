@@ -26,14 +26,6 @@ import halbrand as hb
 from halbrand import cli, reports
 
 ROOT = Path(__file__).parent.parent
-# These say nothing about their Python code yet. Other tests run the code of the last two.
-WITHOUT_MARKS = {
-    "README.md",
-    "docs/index.md",
-    "docs/protocols.md",
-    "docs/continuity.md",
-    "docs/feasibility.md",
-}
 
 
 @dataclass
@@ -141,8 +133,6 @@ def test_the_python_code_on_every_page_prints_what_it_shows(
             (folder / match[1]).write_text(block.text, "utf-8")
         elif block.kind == "python":
             code = block.text
-            if name in WITHOUT_MARKS and not block.above:
-                continue
             if block.asks_to_be("run"):
                 printed = run_python(code, names, capfd)
         elif block.kind in ("sh", "bash"):

@@ -122,7 +122,7 @@ You see this part only if the traces hold scores. In `editor`, `careful` scores 
 ...
 ```
 
-- **Related tasks.** Ten tasks from one repository say less than ten tasks from ten repositories. [Agent or harness?](harness-check.md) says how to name the groups.
+- **Related tasks.** Ten tasks from one repository say less than ten tasks from ten repositories. [Groups of related tasks](import.md#groups-of-related-tasks) says how to name them.
 - **The harness alone.** This is the same game with two runs of one agent, one from each harness. A high number means that this agent works differently in the two harnesses.
 - **No version is recorded.** A harness changes from version to version. If the traces do not name the version, Halbrand cannot warn you that two agents ran in different ones.
 - **20 more tasks.** The demo keeps 20 of its 60 tasks for a later test of a model. A check of a folder uses all tasks.
@@ -161,7 +161,7 @@ YES. What sets these agents apart in one harness does not fully carry over to th
 Nothing was written. To keep these runs as a study, use halbrand import.
 ```
 
-`check` reads the files on your computer and sends nothing. It keeps only the kind and the order of the actions, and never the text, code or commands.
+`check` reads the files on your computer. It writes nothing and sends nothing.
 
 ### Are all runs there?
 
@@ -198,17 +198,9 @@ halbrand report study.hb
 
 ### Your folders look different
 
-Say with `--layout` where the path names the harness, the agent and the task:
+Say with `--layout` where the path names the harness, the agent and the task. For files such as `openhands_gpt-5/task-1.json`, add `--layout "{harness}_{agent}/{task}.json"`.
 
-| Your files | What to add |
-| --- | --- |
-| `openhands_gpt-5/task-1.json` | `--layout "{harness}_{agent}/{task}.json"` |
-| `openhands/gpt-5/run-1/task-1.json`, with several runs of each task | `--layout "{harness}/{agent}/run-{run}/{task}.json"` |
-| `openhands/gpt-5/django/task-1.json`, with related tasks in one folder | `--layout "{harness}/{agent}/{group}/{task}.json"` |
-| `gpt-5/task-1.json`, all from one harness | `--layout "{agent}/{task}.json"` |
-| The jobs folder of Harbor | `--layout harbor` |
-
-[Import your traces](import.md) has the list of formats, and a format that you can write yourself if your harness is not in it.
+[Import your traces](import.md#if-your-files-are-laid-out-differently) has more examples, such as several runs of each task or the jobs folder of Harbor. It also lists the formats, and shows one that you can write yourself if your harness is not among them.
 
 ## 4. Act on the answer
 
@@ -256,7 +248,7 @@ This is not a weak YES or a weak NO. The first sentence says what is missing:
 - **"The harness may matter, but these tasks do not settle it."** Collect about as many tasks as the last line says. If that is too many for you, report the question as open.
 - **"At least one of these agents has no completed run with a usable record of actions."** The text below the table of the import says why.
 
-[Agent or harness?](harness-check.md) lists every answer.
+[Is it the agent or the harness?](harness-check.md) lists every answer.
 
 ## 5. Compare two versions of one agent
 
@@ -290,14 +282,15 @@ The old version solved 70.8% of its runs, and the new one 39.2%. The true loss i
 | `matches the layout` | Your files are arranged in another way. [Say how](#your-folders-look-different) with `--layout`. |
 | `a comparison needs at least two agents` | The folder holds one agent only. Name the folder that holds all harnesses. |
 | `does not know what some tools in these traces do` | The message ends with lines for a file. Save them as `tools.toml`, replace each `"?"` by what the tool does, and add `--tools tools.toml`. |
-| `none of the ... traces in ... can be read` | The message gives the most common reason. If it says that the format may not be supported, write the traces in [a format of your own](import.md). |
+| `none of the ... traces in ... can be read` | The message gives the most common reason. If it says that the format may not be supported, write the traces in [a format of your own](import.md#a-format-you-can-write-yourself). |
 | `but the file says that it is` | The name of the file and its content name two different tasks. Rename the file, or write `*` instead of `{task}` in the layout. |
 | `holds runs of several agents` | `diff` compares one agent on each side. Choose them with `--agents OLD,NEW`. |
 | `already holds a study` | Choose another name after `--out`. |
 
 ## Where to go next
 
-- [Agent or harness?](harness-check.md) shows a case with real agents and every answer that `check` can give.
+- [Is it the agent or the harness?](harness-check.md) shows a case with real agents and every answer that `check` can give.
 - [Check agents in CI](pipelines.md) lets a pipeline stop on an answer.
 - [Recognise an agent](recognise.md) trains a model that names agents, and tests it fairly.
 - [Made-up studies to try](demos.md) has more agents whose answers are known.
+- [Commands](commands.md) lists every command and option.

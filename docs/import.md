@@ -54,7 +54,7 @@ Say with `--layout` where the path names the harness, the agent and the task. Pu
 | `mini/gpt-5/2026-01-31/fix-login.json` | `{harness}/{agent}/*/{task}.json` |
 
 - `*` stands for any text within one folder name or file name.
-- You can leave out a name that the file itself records. The [table of formats](#formats) says which formats do. The import stops if a name is nowhere, or if the path and the file name different tasks.
+- You can leave out a name that the file itself records. For mini-swe-agent, for example, `{agent}/{task}.json` is enough. The [table of formats](#formats) says which formats do. The import stops if a name is nowhere, or if the path and the file name different tasks.
 - A name takes as much of the path as it can. If a path can be split in more than one way, the command warns and shows how it read one.
 - `--layout harbor` is for the [jobs folder of Harbor](#runs-made-with-harbor).
 
@@ -204,7 +204,8 @@ The command warns if more than 10% of an agent's steps count as `other`. Little 
 - A command that does several things counts as the first of `test`, `edit`, `run`, `search`, `read` that it does. So `cd app && sed -i s/a/b/ x.py && pytest` is a `test`.
 - Halbrand looks through wrappers such as `sudo`, `timeout 60`, `uv run` and `bash -lc`. Python code in the command counts as `edit` if it writes files.
 - It also looks into commands that run elsewhere, as in `docker exec box pytest`, `ssh host 'cat a.py'` or `tmux send-keys 'pytest' Enter`. If only the place is named, as in `docker run -d image`, it is a `run`.
-- A target or script of a project is a `test` if a word in its name says so, as in `make unit-tests`, `npm run test:api` or `./run_tests.sh`. A name that says that something is only prepared, such as `test-deps` or `build-tests`, is a `run`.
+- A target of a project is a `test` if a word in its name says so, as in `make unit-tests` or `npm run test:api`. A name that says that something is only prepared, such as `test-deps` or `build-tests`, is a `run`.
+- A script that has only a file name to go by, such as `./run_tests.sh` or `python test_foo.py`, is a `run`.
 - What a build is told to leave out does not count, as in `./gradlew build -x test`. Neither do words for a program of the project, as in `cargo run test`.
 - A program that Halbrand does not know counts for nothing. A command that starts nothing else is `other`. The command says how many shell commands start such a program, names some, and warns above 10%.
 
@@ -265,8 +266,8 @@ The end of a run has these:
 
 - The study is written in one go. If you stop the command, nothing is left behind. If it was killed, a folder such as `.study.hb.unfinished` stays, and the next import removes it.
 - The command never writes into a folder that holds files. Choose a new name for each study.
-- The study holds the type and the order of the actions. It never holds text, code, paths or commands from the traces.
-- `report/import.json` in the study keeps what the command found, and `halbrand import --json` prints it.
+- The study holds the type and the order of the actions, the names from the traces and their layout, and the scores and costs. It never holds messages, code, or the arguments of tools and commands.
+- `report/import.json` in the study keeps what the command found, and `halbrand import --json` prints it. It names files, tools, and the programs in shell commands that Halbrand does not know. Read it before you share a study.
 - `--outsider NAME` keeps an agent apart, to test whether a model that names agents [notices an unknown one](recognise.md).
 
 ## If the import stops or warns

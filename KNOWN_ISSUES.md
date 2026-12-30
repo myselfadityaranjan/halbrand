@@ -47,7 +47,7 @@ All results on real traces come from one public set: about 5,000 runs of coding 
 ## Packages
 
 - **Halbrand is not on PyPI, npm or crates.io.** [Install it from source](README.md).
-- **Protocol B is experimental.** It compares a person with their own earlier sessions. It exists as Python functions only, not as a command, and was tried only on made-up people. [More about it](docs/continuity.md).
+- **The comparison of a person with their own earlier sessions is experimental.** It exists as Python functions only, not as a command, and was tried only on made-up people. [Is it still the same person?](docs/continuity.md).
 - **`@halbrand/browser` is experimental.** Its automatic tests run in Node.js, not in a browser.
 
 ## If you use version 0.1.0

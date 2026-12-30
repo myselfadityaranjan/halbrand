@@ -111,6 +111,10 @@ The work is spread over all cores. So the first command took about 10 seconds on
 
 To time single parts, such as the replay of 10,000 events, run `cargo bench -p halbrand-silvertine`.
 
+## Where the ideas come from
+
+[Prior art](PRIOR_ART.md) names the papers and programs that Halbrand builds on, and says what Halbrand adds.
+
 ## Change something
 
 [CONTRIBUTING.md](https://github.com/myselfadityaranjan/halbrand/blob/main/CONTRIBUTING.md) says how to set up the project and which checks to run.

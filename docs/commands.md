@@ -24,22 +24,11 @@ These are for [recognition studies](recognise.md), which train a model to name a
 
 `halbrand --version` prints the version, and `halbrand --help` prints the list of commands.
 
-## Exit codes
-
-| Code | Meaning |
-| --- | --- |
-| 0 | The command is done. For `check`, every answer is NO. For `diff`, the new version is not worse. |
-| 2 | Something is wrong with the command, the files or the study. |
-| 3 | `check`: the harness matters. `diff`: the new version is worse. `plan`: runs are missing. |
-| 4 | `check` and `diff` cannot tell yet. |
-| 130 | The command was stopped by Ctrl-C. |
-
-[Check agents in CI](pipelines.md) shows how to use them in a script.
-
 ## What all commands have in common
 
 - An error is one line on the error output. It starts with `error:` and says what to do.
 - `--json` prints one JSON object and nothing else. [Reports as JSON](reports.md) explains its fields.
+- Every command ends with 0 if it is done, and with 2 if something is wrong. Some have more [exit codes](pipelines.md#exit-codes).
 - `--help` works after every command.
 - A study is a folder whose name ends in `.hb`. [Files of a study](data-contract.md) says what is in it.
 - If you stop a command with Ctrl-C, the study stays as it was before.
@@ -47,7 +36,7 @@ These are for [recognition studies](recognise.md), which train a model to name a
 
 ## `halbrand check`
 
-Asks whether the harness could explain the differences between agents. [Agent or harness?](harness-check.md) explains the answers.
+Asks whether the harness could explain the differences between agents. [Is it the agent or the harness?](harness-check.md) explains the answers.
 
 Usage: `halbrand check [OPTIONS] <TRACES|STUDY>`
 

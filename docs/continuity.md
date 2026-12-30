@@ -21,6 +21,7 @@ On the same device, almost everybody is recognised. On the new one, 88 of 100 pe
 
 ## The steps
 
+<!-- run -->
 ```python
 import random
 
@@ -67,7 +68,13 @@ comparator.fit_population(
 # 2. A second group chooses the threshold, and a third one tests it.
 threshold = select_continuity_threshold(compare_all([person() for _ in range(100)]))
 report = evaluate_continuity_cohort(compare_all([person() for _ in range(100)]), threshold)
-print(report["false_match_rate"], report["false_match_interval"])
+low, high = report["false_match_interval"]
+print(f"strangers let in: {report['false_match_rate']:.0%} (95% interval: {low:.0%} to {high:.0%})")
+```
+
+<!-- printed -->
+```text
+strangers let in: 1% (95% interval: 0% to 5%)
 ```
 
 Use three groups that have nobody in common, as here. A threshold always looks good on the people that it was chosen for.

@@ -70,18 +70,19 @@ Halbrand reads the traces of:
 
 - Claude Code, Codex, Inspect, mini-swe-agent, OpenHands and SWE-agent
 - the jobs folder of [Harbor](https://github.com/harbor-framework/harbor), with `--layout harbor`
-- any other harness, if you write [one JSON object per line](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/import.md)
+- any other harness, if you write [one JSON object per line](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/import.md#a-format-you-can-write-yourself)
 
 [Import your traces](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/import.md) covers other folders and formats.
 
 ## What it answers
 
-- **Is my result about the agents or the harness?** `halbrand check` compares every pair of agents across harnesses. [Agent or harness?](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/harness-check.md)
+- **Is my result about the agents or the harness?** `halbrand check` compares every pair of agents across harnesses. [Is it the agent or the harness?](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/harness-check.md)
 - **Is the new version of my agent worse?** `halbrand diff` compares the results and the behaviour of two versions, and its exit code can stop a pipeline. [Is the new version worse?](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/compare-versions.md)
 - **Can an agent be recognised by its behaviour?** `halbrand plan`, `audit`, `fit` and `test` lead from the plan to a test on tasks that no model has seen. [Recognise an agent](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/recognise.md)
 
 ## From Python and Rust
 
+<!-- run -->
 ```python
 import halbrand as hb
 
@@ -89,6 +90,7 @@ study = hb.Study.from_traces("traces", "study.hb")
 print(hb.report_text("check", study.check()))
 ```
 
+<!-- run -->
 ```rust
 use halbrand::{ImportOptions, Study};
 
@@ -105,7 +107,7 @@ More: [Python](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/pyt
 
 Halbrand is alpha software. Do not use the results of v0.1.0, the only published release: [it has known bugs](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md). These error rates are for the code in this repository:
 
-- **`check` rarely says YES by mistake.** With made-up agents for which the harness does not matter, that happened in at most 7 of 200 studies of one kind and size. If your tasks are related, for example because they come from a few repositories, [name their groups](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/harness-check.md). Without that, it happened in 91 of 200 studies in the worst case that we tried.
+- **`check` rarely says YES by mistake.** With made-up agents for which the harness does not matter, that happened in at most 7 of 200 studies of one kind and size. If your tasks are related, for example because they come from a few repositories, [name their groups](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/import.md#groups-of-related-tasks). Without that, it happened in 91 of 200 studies in the worst case that we tried.
 - **`check` often says CAN'T TELL.** With 100 tasks and a harness that does not matter, 4 of 5 studies ended that way.
 - **`diff` rarely says WORSE by mistake.** If nothing had changed, that happened in at most 3.1% of the studies of any kind.
 - **No model could reliably name agents on real traces.** All 72 setups in [our study](https://github.com/myselfadityaranjan/halbrand/blob/main/studies/swe_bench_harness/REPORT.md) failed the test that was fixed beforehand.
@@ -113,7 +115,7 @@ Halbrand is alpha software. Do not use the results of v0.1.0, the only published
 
 ## More
 
-- [Documentation](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/index.md) and [examples](https://github.com/myselfadityaranjan/halbrand/tree/main/examples)
+- [Documentation](https://myselfadityaranjan.github.io/halbrand/) and [examples](https://github.com/myselfadityaranjan/halbrand/tree/main/examples)
 - [Contributing](https://github.com/myselfadityaranjan/halbrand/blob/main/CONTRIBUTING.md), [changes](https://github.com/myselfadityaranjan/halbrand/blob/main/CHANGELOG.md) and [security problems](https://github.com/myselfadityaranjan/halbrand/blob/main/SECURITY.md)
 - [Responsible use](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/responsible-use.md): a name from Halbrand is not proof, and people should agree before their behaviour is recorded
 - [How to cite Halbrand](https://github.com/myselfadityaranjan/halbrand/blob/main/CITATION.cff)

@@ -5,8 +5,8 @@ You can try every command without traces of your own. Three made-up studies come
 | Preset | What is in it | What to try with it |
 | --- | --- | --- |
 | `harness` | Four coding agents on 60 tasks in two harnesses | [`check`](harness-check.md) and [`diff`](compare-versions.md) |
-| `companion` | Two agents that do the same things in another order, and three unknown agents | A model that should stay silent |
-| `nine-agents` | Nine agents and three unknown agents on 30 tasks in three harnesses | [A recognition study](recognise.md) from the plan to the test |
+| `companion` | Two agents that do the same things in another order, and three [outsiders](concepts.md#listed-agent-and-outsider) | A model that should stay silent |
+| `nine-agents` | Nine agents and three outsiders on 30 tasks in three harnesses | [A recognition study](recognise.md) from the plan to the test |
 
 Each one is a normal study, so every other command works on it.
 
@@ -70,14 +70,14 @@ What is known about nine.hb
   plan   Did every agent run every task? YES, in 20 fit and selection tasks and 3 harnesses.
   check  Could the harness explain the differences? Not run yet.
   audit  Could any model name the agents? No view with evidence passes: no model that reads them
-         could do what was asked.
+         could name every trial of 1 block right within the limits.
   fit    Which model? logistic was chosen on the selection trials, before the test.
   test   How good is it? logistic named 125 of 162 trials right and 3 wrong, and was silent on
          34. It named 0 of 18 outsider trials.
 ...
 ```
 
-Each agent has its own order of three actions, and swaps the first two in 8% of its runs. The report calls a run a trial, and an unknown agent an outsider.
+Each agent has its own order of three actions, and swaps the first two in 8% of its runs. The report calls a run a trial.
 
 The lines for `audit` and `test` do not contradict each other. The audit asks for a rule that gets one whole task right and never gives a wrong name. There is no such rule here, because a swapped run of `agent-05` looks exactly like a normal run of `agent-06`. A model can still name most runs right, and this one gave 3 wrong names.
 
@@ -95,7 +95,7 @@ What is known about companion.hb
   plan   Did every agent run every task? YES, in 40 fit and selection tasks and 2 harnesses.
   check  Could the harness explain the differences? Not run yet.
   audit  Could any model name the agents? No view with evidence passes: no model that reads them
-         could do what was asked.
+         could name every trial of 1 block right within the limits.
   fit    Which model? logistic was asked for first. It was not chosen on evidence, because there
          are no usable selection trials of known agents.
   test   How good is it? logistic named 0 of 80 trials right and 0 wrong, and was silent on 80.
@@ -103,7 +103,7 @@ What is known about companion.hb
 ...
 ```
 
-Both agents do each action equally often, so counting cannot tell them apart. The order of the actions could: a rule that reads it is right in 80% of the runs. The model stays silent all the same. In calibration, an unknown agent does in half of its runs exactly what a known one does. A model may give a name to at most 10% of the runs of unknown agents, so here it may name nobody. [Models and the sealed test](protocols.md) explains this rule.
+Both agents do each action equally often, so counting cannot tell them apart. The order of the actions could: a rule that reads it is right in 80% of the runs. The model stays silent all the same. In calibration, an outsider does in half of its runs exactly what a listed agent does. A model may give a name to at most 10% of the runs of outsiders, so here it may name nobody. [Models and the sealed test](protocols.md) explains this rule.
 
 ## Other studies of the same kind
 

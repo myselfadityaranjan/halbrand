@@ -1,4 +1,4 @@
-# Recognise an agent by its behaviour
+# Recognise an agent
 
 Can you tell which agent made a run by looking only at what it did? This page answers that question for nine agents, from the plan to the final test. It explains every screen, and it shows the mistakes that Halbrand stops or reports on the way.
 
@@ -36,7 +36,7 @@ What is known about nine.hb
   plan   Did every agent run every task? YES, in 20 fit and selection tasks and 3 harnesses.
   check  Could the harness explain the differences? Not run yet.
   audit  Could any model name the agents? No view with evidence passes: no model that reads them
-         could do what was asked.
+         could name every trial of 1 block right within the limits.
   fit    Which model? logistic was chosen on the selection trials, before the test.
   test   How good is it? logistic named 125 of 162 trials right and 3 wrong, and was silent on
          34. It named 0 of 18 outsider trials.
@@ -89,7 +89,7 @@ task.
 - **YES** means that you can compare the agents on equal terms. All nine did the same tasks in the same harnesses.
 - **The table** shows what each run is for. All runs of a task are in the same part, so the model is tested on tasks that it has never seen.
 - **The recording setup alone** is everything known about a run except what the agent did, such as its harness. If it gave the agents away, a model could learn that instead of their behaviour. It does not: 11% is one in nine, which is a blind guess.
-- **Outsider runs are left out** so that the outsider in the test is new. If the model had met it before, it would not be a stranger.
+- **Outsider runs are left out** so that the outsider in the test is new. A model must not have met it before.
 
 [Plan a study](plan.md) explains what to do if the answer is NOT YET.
 
@@ -107,7 +107,8 @@ outsiders.
 Asked for 1 complete block, with at most 0 outsiders named and 0 known trials given a wrong
 name.
 
-No view with evidence passes: no model that reads them could do what was asked.
+No view with evidence passes: no model that reads them could name every trial of 1 block right
+within the limits.
   The most that any view reaches is 0 of 20 blocks.
 ...
 ```
@@ -183,7 +184,7 @@ white_tree stays silent, because it named too many calibration outsiders.
 Next: halbrand test nine.hb
 ```
 
-Two models learned from the 432 runs of the `fit` part. Then each had to earn the right to give names, on the `calibration` part. `white_tree` gave names to strangers there, so it has to stay silent from now on. `logistic` may give a name when it is sure enough.
+Two models learned from the 432 runs of the `fit` part. Then each had to earn the right to give names, on the `calibration` part. `white_tree` gave names to outsiders there, so it has to stay silent from now on. `logistic` may give a name when it is sure enough.
 
 Only then were the two compared, on the `selection` part. `logistic` won. The choice is stored before anybody has seen the test. [Models and the sealed test](protocols.md) lists the models and the exact rules.
 
@@ -221,7 +222,7 @@ The test set was opened 2 times.
 - **Named right: 77.2%** counts all 162 runs, silent ones too. A model cannot improve this number by staying silent.
 - **From 6 independent groups** is a warning. There are 162 runs, but only 6 tasks. The interval depends on the tasks, so it is wide.
 - **Weakest agent** is why one average is not enough. The model never named `agent-03`.
-- **Outsiders named: 0%** comes from one outsider agent. That says little about other strangers, so there is no interval.
+- **Outsiders named: 0%** comes from one outsider agent. That says little about others, so there is no interval.
 - **Opened 2 times**, because the demo opened the test before you did. In your own study, this should say "once".
 
 The average hides who was named. `halbrand report nine.hb --format json` has the count for each agent:
@@ -274,7 +275,7 @@ Do not expect this from `cell_purity` on real traces. It only names a run if it 
 | The same task is used for training and for the test | Cannot happen: a task and its [group](concepts.md#group) stay in one part |
 | A setting was changed after training | `test` refuses, and names the setting |
 | The test set was used more than once | Every opening is counted. A second model gets a warning |
-| No stranger was ever tried | Models stay silent until they were calibrated on outsiders |
+| No outsider was ever tried | Models stay silent until they were calibrated on outsiders |
 | Failed runs were taken out | They stay in the study. In the test, they count as silent |
 | A model used what arrived after the cutoff | Cannot happen: [later events are not visible](concepts.md#the-two-clocks) |
 | Many runs, but few tasks | The intervals count independent groups, not runs |
@@ -287,7 +288,7 @@ Some things are up to you. Halbrand cannot know whether the names in your traces
 
 ## With your own traces
 
-Import them first. Name at least three agents as outsiders, each with an `--outsider` of its own. With only one, as here, no stranger is left for the test, and `plan` says so. Then take the same steps:
+Import them first. Name at least three agents as outsiders, each with an `--outsider` of its own. With only one, as here, no outsider is left for the test, and `plan` says so. Then take the same steps:
 
 <!-- run -->
 ```sh
