@@ -87,12 +87,16 @@ pub(crate) fn tools_used<'a>(
 
 /// Tools, printed as a file for `halbrand import --tools`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ToolList(pub Vec<ToolUse>);
+pub struct ToolList {
+    pub tools: Vec<ToolUse>,
+    /// Sections of the user's own file that fit no harness.
+    pub unused_sections: Vec<String>,
+}
 
 impl fmt::Display for ToolList {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut section = None;
-        for tool in &self.0 {
+        for tool in &self.tools {
             if section != Some(&tool.harness) {
                 let start = if section.is_some() { "\n\n" } else { "" };
                 write!(f, "{start}[{}]", key(&tool.harness))?;
@@ -120,6 +124,14 @@ impl fmt::Display for ToolList {
             }
             f.write_str(&tool.hints())?;
         }
+        if !self.unused_sections.is_empty() {
+            let names = self.unused_sections.iter().map(|name| key(name));
+            let names = Vec::from_iter(names).join(", ");
+            write!(
+                f,
+                "\n\n# Not used, because no harness here has this name: {names}"
+            )?;
+        }
         Ok(())
     }
 }
@@ -129,17 +141,25 @@ impl fmt::Display for ToolList {
 pub struct UnknownTools(ToolList);
 
 impl UnknownTools {
-    pub(crate) fn among(tools: &[ToolUse]) -> Option<Self> {
-        let unknown = tools.iter().filter(|tool| tool.is_unknown());
+    pub(crate) fn among(list: &ToolList) -> Option<Self> {
+        let unknown = list.tools.iter().filter(|tool| tool.is_unknown());
         let unknown: Vec<ToolUse> = unknown.cloned().collect();
-        (!unknown.is_empty()).then_some(Self(ToolList(unknown)))
+        (!unknown.is_empty()).then(|| {
+            Self(ToolList {
+                tools: unknown,
+                unused_sections: list.unused_sections.clone(),
+            })
+        })
     }
 
     /// The unknown tools in a single trace.
     #[must_use]
     pub fn in_trace(origin: &Origin, actions: &Actions) -> Option<Self> {
         let harness = origin.harness.as_deref().unwrap_or(ANY);
-        Self::among(&tools_used([(harness, actions)]))
+        Self::among(&ToolList {
+            tools: tools_used([(harness, actions)]),
+            unused_sections: Vec::new(),
+        })
     }
 }
 

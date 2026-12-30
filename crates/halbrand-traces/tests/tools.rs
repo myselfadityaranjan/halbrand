@@ -204,11 +204,56 @@ fn mistakes_in_the_users_file_are_named() {
             "cannot use by again",
         ),
         ("a = 3", "a = 3. Write a section [a]"),
-        ("[a", "the tool map is not valid TOML"),
+        ("[a", "it is not valid TOML"),
+        (
+            "a = 'claude-cod'",
+            "a has the tools of claude-cod, but it has no section [claude-cod], and Halbrand \
+             knows only the tools of claude-code, codex, ",
+        ),
     ] {
         let problem = text.parse::<ToolMap>().unwrap_err().to_string();
         assert!(problem.contains(expected), "{text}: {problem}");
     }
+}
+
+#[test]
+fn the_users_file_can_have_the_encodings_of_a_trace() {
+    let folder = tempfile::TempDir::new().unwrap();
+    let path = folder.path().join("tools.toml");
+    let read = |bytes: &[u8]| {
+        std::fs::write(&path, bytes).unwrap();
+        ToolMap::from_file(&path)
+    };
+    let text = "[\"caf\u{e9}\"]\r\npoke = \"read\"\r\n";
+    let utf_16: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    for bytes in [
+        text.as_bytes().to_vec(),
+        ["\u{feff}", text].concat().into_bytes(),
+        // What `>` writes in older versions of PowerShell.
+        [&[0xFF, 0xFE], &utf_16[..]].concat(),
+    ] {
+        assert_eq!(read(&bytes), Ok(map(text)));
+    }
+    // Every mistake names the file.
+    let start = format!("the tools file {} cannot be used: ", path.display());
+    for (bytes, expected) in [
+        (&b"\x80"[..], "it is not text in UTF-8 or UTF-16"),
+        (b"[a", "it is not valid TOML: "),
+        (
+            b"[a]\nb = '?'",
+            "it says [a] b = \"?\". Replace the question mark",
+        ),
+    ] {
+        let problem = read(bytes).unwrap_err().to_string();
+        assert!(
+            problem.starts_with(&(start.clone() + expected)),
+            "{problem}"
+        );
+    }
+    std::fs::remove_file(&path).unwrap();
+    let problem = ToolMap::from_file(&path).unwrap_err().to_string();
+    let expected = start + "the file could not be opened (";
+    assert!(problem.starts_with(&expected), "{problem}");
 }
 
 #[test]

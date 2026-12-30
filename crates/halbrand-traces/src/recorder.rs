@@ -14,9 +14,13 @@ pub(crate) struct Recorder<'a> {
 
 impl<'a> Recorder<'a> {
     pub(crate) fn new(tools: Tools<'a>) -> Self {
+        let sections = tools.names.clone();
         Self {
             tools,
-            actions: Actions::default(),
+            actions: Actions {
+                sections,
+                ..Actions::default()
+            },
         }
     }
 
