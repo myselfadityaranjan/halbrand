@@ -231,6 +231,35 @@ fn a_check_repeats_what_the_import_warned_about() {
 }
 
 #[test]
+fn a_check_says_how_many_repeats_nothing_could_be_compared_with() {
+    let folder = tempdir().unwrap();
+    for (agent, command, runs) in [("alpha", "cat a.py", 5), ("beta", "pytest", 1)] {
+        for (harness, task) in ["one", "two"]
+            .iter()
+            .flat_map(|h| (0..12).map(move |t| (h, t)))
+        {
+            for run in 1..=runs {
+                let name = format!("traces/{harness}/{agent}/t{task}/{run}.json");
+                let trace = trace(&name, &[command, "ls"], json!({}));
+                write(folder.path(), &name, &trace.to_string());
+            }
+        }
+    }
+    let options = ImportOptions {
+        layout: "{harness}/{agent}/{task}/{run}.json".parse().unwrap(),
+        ..ImportOptions::default()
+    };
+    let check = import(&folder, &options).unwrap().check().unwrap();
+    let found = &check.found.comparisons[0];
+    assert_eq!((found.runs, found.runs_left_out), (48, [96, 0]));
+    let text = check.to_string();
+    assert!(
+        text.contains("left out: 96 of alpha in alpha vs beta (one, two)."),
+        "{text}"
+    );
+}
+
+#[test]
 fn a_stopped_import_leaves_nothing_behind() {
     let folder = traces(3);
     let options = ImportOptions::default();

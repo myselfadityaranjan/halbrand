@@ -140,6 +140,10 @@ pub struct Comparison {
     /// Groups of related tasks that both agents ran in both harnesses.
     pub tasks: usize,
     pub runs: usize,
+    /// More runs of each agent on these or related tasks, which nothing could be compared with.
+    /// Only written down if there are any.
+    #[serde(default)]
+    pub runs_left_out: [usize; 2],
     pub steps: Vec<AtCutoff>,
     pub verdict: Verdict,
 }
@@ -190,7 +194,9 @@ impl Comparison {
 
 impl Serialize for Comparison {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut out = serializer.serialize_struct("Comparison", 11)?;
+        let some_left_out = self.runs_left_out != [0, 0];
+        let fields = 12 + usize::from(some_left_out);
+        let mut out = serializer.serialize_struct("Comparison", fields)?;
         out.serialize_field("agents", &self.agents)?;
         out.serialize_field("harnesses", &self.harnesses)?;
         out.serialize_field("ran_in", &self.ran_in)?;
@@ -202,6 +208,9 @@ impl Serialize for Comparison {
         out.serialize_field("tasks", &self.tasks)?;
         out.serialize_field("tasks_needed", &self.tasks_needed())?;
         out.serialize_field("runs", &self.runs)?;
+        if some_left_out {
+            out.serialize_field("runs_left_out", &self.runs_left_out)?;
+        }
         out.serialize_field("steps", &self.steps)?;
         out.end()
     }
@@ -468,7 +477,35 @@ impl Report {
                 "{n} completed runs have no usable record of actions and were left out."
             )),
         }
+        notes.extend(self.runs_left_out());
         notes
+    }
+
+    fn runs_left_out(&self) -> Option<String> {
+        let of = |c: &Comparison| {
+            let runs = c.agents.iter().zip(c.runs_left_out);
+            let runs = runs.filter(|(_, n)| *n > 0);
+            let runs: Vec<String> = runs.map(|(agent, n)| format!("{n} of {agent}")).collect();
+            let (runs, agents) = (runs.join(" and "), c.agents.join(" vs "));
+            format!("{runs} in {agents} ({})", c.harnesses.join(", "))
+        };
+        let some = self
+            .comparisons
+            .iter()
+            .filter(|c| c.runs_left_out != [0, 0]);
+        let mut list: Vec<String> = some.map(of).collect();
+        let more = list.len().saturating_sub(MOST_ROWS);
+        list.truncate(MOST_ROWS);
+        if more > 0 {
+            list.push(format!("and {more} more, listed with --json"));
+        }
+        (!list.is_empty()).then(|| {
+            format!(
+                "A run counts only if both agents have one like it in both harnesses, so some \
+                 repeated or related runs were left out: {}.",
+                list.join("; ")
+            )
+        })
     }
 }
 
@@ -635,6 +672,7 @@ mod tests {
             versions_apart: vec![false, false],
             tasks: 100,
             runs: 400,
+            runs_left_out: [0, 0],
             steps,
             verdict: Verdict::Unclear,
         };
@@ -913,6 +951,28 @@ whether a difference holds elsewhere.
         assert!(same.contains("told apart 70% of the"), "{same}");
         let other = text(vec![effect("A", 0.704), effect("B", 0.706)]);
         assert!(other.contains("told apart 70% to 71% of the"), "{other}");
+    }
+
+    #[test]
+    fn runs_without_a_counterpart_are_counted_for_each_agent() {
+        let left_out = |runs| judged(vec![], |c| c.runs_left_out = runs);
+        let last_line = |found: Vec<Comparison>| {
+            let text = report(found).to_string();
+            let note = text.split("left out: ").nth(1).map(str::to_owned);
+            note.map(|note| note.split_whitespace().collect::<Vec<_>>().join(" "))
+        };
+        assert_eq!(last_line(vec![left_out([0, 0])]), None);
+        let found = vec![left_out([400, 0]), left_out([0, 0]), left_out([1, 20])];
+        assert_eq!(
+            last_line(found).unwrap(),
+            "400 of A in A vs B (X, Y); 1 of A and 20 of B in A vs B (X, Y)."
+        );
+        let many = last_line(vec![left_out([0, 3]); MOST_ROWS + 2]).unwrap();
+        assert_eq!(many.matches("3 of B").count(), MOST_ROWS);
+        assert!(
+            many.ends_with("; and 2 more, listed with --json."),
+            "{many}"
+        );
     }
 
     #[test]
