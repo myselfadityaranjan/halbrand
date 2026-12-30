@@ -117,6 +117,8 @@ def interrupt():
     time.sleep(0.3)
     lock.close()
 
+# Python has another handler if a shell script started the tests with `&`.
+signal.signal(signal.SIGINT, signal.default_int_handler)
 lock = open("s.hb/.lock", "w")
 fcntl.flock(lock, fcntl.LOCK_EX)
 threading.Thread(target=interrupt, daemon=True).start()
