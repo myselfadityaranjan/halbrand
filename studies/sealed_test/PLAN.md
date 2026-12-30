@@ -5,7 +5,7 @@
 ## In short
 
 - **Test:** 4 new models, each in 3 harnesses, on 80 new tasks. That is 960 runs, plus a pilot of 72.
-- **Cost:** about $50 is likely, fees included, and $95.20 is the most that can be spent. The first payment is $10.80, and the rest waits for the pilot.
+- **Cost:** about $57 is likely, fees included, and $95.20 is the most that can be spent. The first payment is $10.80, and the rest waits for the pilot.
 - **Answer:** whether the harness effect from the [first study](../swe_bench_harness/REPORT.md) is real, and whether `halbrand check` can be trusted on agents it has never seen.
 
 ## Why a new test
@@ -51,11 +51,11 @@ Question 3 takes each pair of models and each harness in turn as the one left ou
 | Claude Haiku 5.5 | Anthropic | $0.10 | $0.01 | $0.50 |
 | GPT-5.6 Luna | OpenAI | $0.20 | $0.02 | $1.20 |
 | Qwen3.8 Flash | Alibaba | $0.15 | $0.016 | $0.47 |
-| GLM-5.3-Flash | Fireworks | $0.075 | $0.015 | $0.25 |
+| GLM-5.3-Flash | Fireworks | $0.15 | $0.03 | $0.50 |
 
-Prices are per million tokens, read from OpenRouter on the date above. They can move quickly, so they are read again before each payment.
+Prices are per million tokens, read from OpenRouter on the date above. They are for each host's normal service, not its cheaper low-priority one, which can be interrupted. They can move quickly, so they are read again before each payment.
 
-**Harnesses.** mini-swe-agent 3.1.0, OpenHands SDK 1.73.1, and OpenCode 2, with its version pinned at the pilot. All three run through [Harbor](https://github.com/harbor-framework/harbor) 0.32.0, which writes one log format for all of them.
+**Harnesses.** mini-swe-agent 3.1.0, OpenHands SDK 1.73.1, and OpenCode 2.6.7. All three run through [Harbor](https://github.com/harbor-framework/harbor) 0.32.0, which writes one log format for all of them.
 
 **Tasks.** The `2026_03` part of the [SWE-rebench leaderboard set](https://huggingface.co/datasets/nebius/SWE-rebench-leaderboard) (CC BY 4.0): 110 tasks from 79 projects, dated March to May 2026. Two come from projects in the first study and are left out. Projects are put in order by the SHA-256 of `sealed-test:<project>`, and fill the pilot (6 tasks), development (40) and sealed (40) groups in turn. A project is never in two groups. The rest are spares.
 
@@ -80,14 +80,14 @@ With only 32 development tasks, contradictions were just as rare, so losing up t
 | Claude Haiku 5.5, 240 runs | $8 | $16 |
 | GPT-5.6 Luna, 240 runs | $17 | $36 |
 | Qwen3.8 Flash, 240 runs | $10 | $20 |
-| GLM-5.3-Flash, 240 runs | $7 | $13 |
-| **Main test, 960 runs** | **$42** | **$86** |
-| Pilot, 72 runs | $3 | $6 |
+| GLM-5.3-Flash, 240 runs | $14 | $27 |
+| **Main test, 960 runs** | **$49** | **$100** |
+| Pilot, 72 runs | $4 | $7 |
 
 - **Method.** Text volume comes from about 4,500 real runs in the first study, cut at 40 steps. The same method gives $0.36 and $0.77 per run for two older Claude models that were really billed $0.37 and $0.72.
 - **Likely** assumes average run lengths and 600 tokens of hidden reasoning per step. That 600 is a guess. **High** assumes that every run uses all 40 steps and reasons as much as GPT-5 did, about 1,500 tokens per step.
 - **OpenCode is priced like OpenHands**, because there are no OpenCode traces to measure yet.
-- **Caching matters most.** Without it, the high case would be about $310. The pilot checks it, and the spending limit stops it.
+- **Caching matters most.** Without it, the high case would be about $350. The pilot checks it, and the spending limit stops it.
 
 **Payments.** OpenRouter adds 5.5% to each purchase, with a minimum of $0.80.
 
@@ -97,7 +97,7 @@ With only 32 development tasks, contradictions were just as rare, so losing up t
 | Main test | the forecast, at most $80 | at most $4.40 | at most $84.40 | Only if the pilot passes |
 | **Most that can be spent** | **$90** | **$5.20** | **$95.20** | |
 
-Each API key gets a hard limit equal to its credit, with automatic top-up off. At the likely cost, the forecast is about $53 and the two payments come to about $66. About $45 of that credit is used, and the rest stays on the account.
+Each API key gets a hard limit equal to its credit, with automatic top-up off. At the likely cost, the forecast is about $61 and the two payments come to about $75. About $52 of that credit is used, and the rest stays on the account. In the high case, dropping GPT-5.6 Luna brings the forecast to just under $80.
 
 ## Steps
 
@@ -116,7 +116,7 @@ Each API key gets a hard limit equal to its credit, with automatic top-up off. A
 
 **Keeping it sealed.** Sealed logs go to their own folder. Until step 5, only the number of runs, their cost and whether they finished are read. SHA-256 sums of the logs are committed before step 4.
 
-**Failed runs.** A run is repeated, at most twice, only if the container or the API failed, never because of what the agent did. A task is replaced by a spare only if its container does not start before any model has run on it. A comparison with fewer than 30 complete development tasks is reported as CAN'T TELL.
+**Failed runs.** A run is repeated, at most twice, only if the container or the API failed, never because of what the agent did. A task is replaced by a spare only if its container does not start before any model has run on it. A comparison with fewer than 30 complete development tasks is reported as CAN'T TELL, and one with fewer than 30 complete sealed tasks as open.
 
 ## What it needs
 
@@ -147,3 +147,6 @@ All before any run, on 29 December 2026:
 - OpenCode's note on the last reply is described, and its web tools are off.
 - Reasoning effort is medium. The runs of one task are made together.
 - The forecast uses the bill instead of the logs.
+- **A wrong price is corrected.** GLM-5.3-Flash was listed at Fireworks' low-priority price. Its normal price is twice that, which raises the likely cost from $42 to $49. The most that can be spent is the same.
+- OpenCode is pinned to 2.6.7, the version its log mapping was written from.
+- A comparison with too few complete sealed tasks is open.
