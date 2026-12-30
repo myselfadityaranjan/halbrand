@@ -16,7 +16,7 @@ pub use evidence::{why_unusable, PlannedTrial, TrialView};
 
 use crate::ceiling::{empirical_ceiling, CeilingReport};
 use crate::error::{EstelError, EstelResult};
-use crate::frontier::{compute_frontier, FrontierReport, SolverConfig};
+use crate::frontier::{compute_frontier, First, FrontierReport, SolverConfig};
 use crate::limits::Limits;
 use crate::table::{zero_budget_intersection, ZeroBudgetReport};
 use evidence::{Design, Evidence};
@@ -275,7 +275,10 @@ fn solve<'a>(
     let config = SolverConfig {
         enum_width_limit: solver.width_cap,
         max_known_errors: request.max_known_errors,
-        first_target: Some(request.target),
+        first: Some(First {
+            target: request.target,
+            budget: Some(request.budget),
+        }),
         ..SolverConfig::default()
     };
     let mut frontier = compute_frontier(&table, &config, solver.limits)?;

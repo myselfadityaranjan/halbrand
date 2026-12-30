@@ -6,9 +6,9 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use halbrand_estel::{
-    compute_frontier, within_budget, zero_budget_intersection, FrontierMethod, FrontierPointStatus,
-    FrontierReport, FrontierStatus, FrontierTable, Groups, Limits, SolverConfig, StopReason,
-    MAX_ENUM_WIDTH,
+    compute_frontier, within_budget, zero_budget_intersection, First, FrontierMethod,
+    FrontierPoint, FrontierPointStatus, FrontierReport, FrontierStatus, FrontierTable, Groups,
+    Limits, SolverConfig, StopReason, MAX_ENUM_WIDTH,
 };
 use proptest::prelude::*;
 
@@ -78,8 +78,19 @@ fn small(
     rows: usize,
     outsiders: usize,
 ) -> impl Strategy<Value = Small> {
+    contested(keys, groups, rows, outsiders, 0.12)
+}
+
+/// Rows have the usual label of their key, except for a share of `odd`.
+fn contested(
+    keys: usize,
+    groups: usize,
+    rows: usize,
+    outsiders: usize,
+    odd: f64,
+) -> impl Strategy<Value = Small> {
     let row =
-        (0..keys, prop::bool::weighted(0.12)).prop_map(|(k, odd)| (k, (k + usize::from(odd)) % 2));
+        (0..keys, prop::bool::weighted(odd)).prop_map(|(k, odd)| (k, (k + usize::from(odd)) % 2));
     let group = (
         prop::collection::vec(row, 0..=rows),
         prop::bool::weighted(0.1),
@@ -160,7 +171,7 @@ proptest! {
         let curve = small.try_every_rule(6, errors);
         for (target, minimum) in curve.iter().enumerate() {
             let answer = within_budget(&table, errors, target, budget, Limits::default());
-            prop_assert_eq!(answer, Some(minimum.is_some_and(|m| m <= budget)));
+            prop_assert_eq!(answer, Ok(minimum.is_some_and(|m| m <= budget)));
         }
     }
 
@@ -187,12 +198,47 @@ proptest! {
         check_witnesses(&small, &report, errors);
     }
 
+    /// With hardly any outsiders, a rule can cost just as much as it may.
+    #[test]
+    fn mistakes_and_labels_are_limits_too(
+        small in contested(8, 30, 4, 1, 0.3), errors in 2usize..22
+    ) {
+        let table = small.table();
+        for (target, minimum) in small.try_every_rule(8, errors).into_iter().enumerate() {
+            for budget in [0, 1] {
+                let answer = within_budget(&table, errors, target, budget, Limits::default());
+                prop_assert_eq!(answer, Ok(minimum.is_some_and(|m| m <= budget)));
+            }
+        }
+    }
+
+    /// Four keys that no other group needs are solved on their own, but share the mistakes.
+    #[test]
+    fn examples_keep_to_the_limits(
+        mut small in contested(14, 40, 3, 20, 0.2),
+        apart in contested(4, 12, 1, 6, 0.4),
+        errors in 1usize..8,
+    ) {
+        for (rows, incomplete) in apart.groups {
+            let shifted = rows.into_iter().map(|(key, label)| (key + 14, label));
+            small.groups.push((shifted.collect(), incomplete));
+        }
+        small.outsiders.extend(apart.outsiders.into_iter().map(|key| key.map(|k| k + 14)));
+        let report =
+            compute_frontier(&small.table(), &search_only(errors), Limits::default()).unwrap();
+        check_witnesses(&small, &report, errors);
+    }
+
     /// Two independent methods, on tables too large to try every rule.
     #[test]
-    fn search_matches_enumeration(small in small(14, 60, 4, 60)) {
+    fn search_matches_enumeration(
+        small in small(14, 60, 4, 60), target in 0usize..60, budget in 0usize..20
+    ) {
         let table = small.table();
+        let target = target.min(small.groups.len());
+        let first = Some(First { target, budget: Some(budget) });
         let [searched, enumerated] = [0, 16].map(|enum_width_limit| {
-            let config = SolverConfig { enum_width_limit, ..SolverConfig::default() };
+            let config = SolverConfig { enum_width_limit, first, ..SolverConfig::default() };
             compute_frontier(&table, &config, Limits::default()).unwrap()
         });
         if searched.width > 0 {
@@ -346,41 +392,48 @@ fn large_connected_tables_are_solved() {
     }
 }
 
-/// Each key is read as A by `common` groups and as B by one, and one budget covers all mistakes.
-/// 80 groups of three rows. One row in twelve has the wrong label for its key.
-fn contradicting(mut state: u64) -> FrontierTable {
+/// Groups of random keys, as many outsiders as groups, and one row in `odd` with the wrong label
+/// for its key.
+fn random_table(
+    seed: u64,
+    groups: usize,
+    rows: usize,
+    keys: u64,
+    odd: Option<u64>,
+) -> FrontierTable {
+    let mut state = seed;
     let mut below = move |n: u64| {
         state = state
             .wrapping_mul(6364136223846793005)
             .wrapping_add(1442695040888963407);
         (state >> 33) % n
     };
-    let mut groups = Groups::new();
-    for g in 0..80 {
-        let mut any_row = || {
-            let (key, odd) = (below(80), below(12) == 0);
-            row(
-                format!("k{key:02}"),
-                LABELS[usize::from((key % 2 == 0) == odd)],
-            )
-        };
-        groups.insert(format!("g{g:02}"), vec![any_row(), any_row(), any_row()]);
-    }
-    let outsider = |o| (format!("o{o:02}"), Some(format!("k{:02}", below(80))));
-    let outsiders = (0..40).map(outsider).collect();
-    FrontierTable::new(groups, BTreeSet::new(), outsiders).unwrap()
+    let mut any_row = || {
+        let (key, odd) = (below(keys), odd.is_some_and(|odd| below(odd) == 0));
+        row(
+            format!("k{key:03}"),
+            LABELS[(key % 2) as usize ^ usize::from(odd)],
+        )
+    };
+    let rows = (0..groups).map(|g| (format!("g{g:03}"), (0..rows).map(|_| any_row()).collect()));
+    let rows = rows.collect();
+    let outsiders = (0..groups)
+        .map(|o| (format!("o{o:03}"), Some(any_row().0)))
+        .collect();
+    FrontierTable::new(rows, BTreeSet::new(), outsiders).unwrap()
 }
 
 #[test]
 fn contradicting_names_do_not_take_long() {
     for seed in 1..4 {
-        // This is a tenth of a second. Without good prices it takes ten to a thousand times more.
-        let limits = Limits {
-            work: 20_000_000,
-            time: None,
-            ..Limits::default()
-        };
-        let report = compute_frontier(&contradicting(seed), &search_only(10), limits).unwrap();
+        // This is a twentieth of a second. Without good prices it takes far longer.
+        let limits = steps(20_000_000);
+        let report = compute_frontier(
+            &random_table(seed, 80, 3, 80, Some(12)),
+            &search_only(10),
+            limits,
+        )
+        .unwrap();
         assert_eq!(report.status, FrontierStatus::Exact, "seed {seed}");
     }
 }
@@ -521,7 +574,8 @@ fn time_and_the_caller_can_stop_a_solve() {
             let report = compute_frontier(&table, &config, limits).unwrap();
             assert_eq!(report.status, FrontierStatus::Unresolved);
             assert_eq!(report.reason, Some(StopReason::TimeLimit));
-            assert_eq!(within_budget(&table, 0, 6, 3, limits), None);
+            let answer = within_budget(&table, 0, 6, 3, limits);
+            assert_eq!(answer, Err(StopReason::TimeLimit));
         }
     }
 }
@@ -544,21 +598,77 @@ fn many_groups_that_disagree_about_one_key_are_blocked_quickly() {
     assert!(took < Duration::from_secs(2), "{took:?}");
 }
 
+fn start_with(target: usize, budget: Option<usize>) -> SolverConfig {
+    SolverConfig {
+        first: Some(First { target, budget }),
+        ..search_only(0)
+    }
+}
+
+fn steps(work: u64) -> Limits<'static> {
+    Limits {
+        work,
+        ..Limits::default()
+    }
+}
+
 #[test]
 fn the_first_target_is_solved_before_the_rest() {
-    let table = ring(150);
-    let full = compute_frontier(&table, &search_only(0), Limits::default()).unwrap();
-    let config = SolverConfig {
-        first_target: Some(70),
-        ..search_only(0)
-    };
-    let limits = Limits {
-        work: 3_000_000,
-        ..Limits::default()
-    };
-    let report = compute_frontier(&table, &config, limits).unwrap();
+    let limits = steps(3_000_000);
+    let report = compute_frontier(&ring(150), &start_with(70, None), limits).unwrap();
     assert_eq!(report.status, FrontierStatus::Unresolved);
-    assert_eq!(report.curve[70], full.curve[70]);
+    assert_eq!(report.curve[70].minimum, Some(71));
+}
+
+#[test]
+fn the_first_target_leaves_half_of_the_work_to_the_rest() {
+    let table = random_table(1, 60, 4, 30, None);
+    // This is enough for the first target alone, but not half of it.
+    for (work, solved) in [(3_000_000, None), (6_000_000, Some(26))] {
+        let report = compute_frontier(&table, &start_with(20, None), steps(work)).unwrap();
+        assert_eq!(report.curve[20].minimum, solved);
+        let exact = |p: &&FrontierPoint| p.status == FrontierPointStatus::Exact;
+        assert!(report.curve[21..].iter().filter(exact).count() > 1);
+    }
+}
+
+#[test]
+fn a_budget_is_decided_before_the_minimum() {
+    let table = random_table(1, 100, 4, 40, None);
+    let range = |budget| {
+        let config = start_with(33, budget);
+        let report = compute_frontier(&table, &config, steps(10_000_000)).unwrap();
+        report.curve[33].range().unwrap()
+    };
+    // The minimum is 47. Without the question, nobody knows yet whether 48 are enough.
+    assert_eq!(range(None), (41, Some(49)));
+    assert!(range(Some(48)).1 <= Some(48));
+    assert!(range(Some(40)).0 > 40);
+}
+
+#[test]
+fn an_enormous_table_has_examples_only_where_they_fit() {
+    // The names of the first 40 keys are free, and 250 groups share each of the other 8.
+    let group = |g: usize| {
+        let free = (0..40).map(|k| row(format!("free{k}"), "A"));
+        let own = row(format!("k{}", g % 8), "A");
+        (format!("g{g:04}"), free.chain([own]).collect())
+    };
+    let outsiders = (0..8).map(|k| (format!("o{k}"), Some(format!("k{k}"))));
+    let table = FrontierTable::new(
+        (0..2000).map(group).collect(),
+        BTreeSet::new(),
+        outsiders.collect(),
+    )
+    .unwrap();
+    let report = compute_frontier(&table, &start_with(1999, None), Limits::default()).unwrap();
+    assert_eq!(report.status, FrontierStatus::Exact);
+    let expected: Vec<_> = (0..=2000usize).map(|t| Some(t.div_ceil(250))).collect();
+    assert_eq!(minima(&report), expected);
+    let examples = report.curve.iter().filter(|p| p.witness.is_some()).count();
+    assert!((100..1000).contains(&examples), "{examples}");
+    let first = report.curve[1999].witness.as_ref().unwrap();
+    assert_eq!(first.groups_met.len(), 2000);
 }
 
 #[test]
@@ -577,7 +687,10 @@ fn tables_that_make_no_sense_are_refused() {
 
     let table = FrontierTable::new(one(), BTreeSet::new(), none()).unwrap();
     let config = SolverConfig {
-        first_target: Some(2),
+        first: Some(First {
+            target: 2,
+            budget: None,
+        }),
         ..SolverConfig::default()
     };
     let error = compute_frontier(&table, &config, Limits::default())

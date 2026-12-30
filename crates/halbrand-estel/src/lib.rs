@@ -6,10 +6,11 @@ mod beta;
 pub mod ceiling;
 mod enumerate;
 mod error;
-mod flow;
 pub mod frontier;
 mod limits;
+mod prices;
 mod reduce;
+mod relax;
 mod rng;
 mod search;
 mod table;
@@ -21,7 +22,7 @@ pub use ceiling::{empirical_ceiling, CeilingReport};
 pub use enumerate::MAX_ENUM_WIDTH;
 pub use error::{EstelError, EstelResult};
 pub use frontier::{
-    compute_frontier, within_budget, FrontierMethod, FrontierPoint, FrontierPointStatus,
+    compute_frontier, within_budget, First, FrontierMethod, FrontierPoint, FrontierPointStatus,
     FrontierReport, FrontierStatus, SolverConfig, Witness,
 };
 pub use limits::{Limits, StopReason, DEFAULT_WORK_LIMIT};

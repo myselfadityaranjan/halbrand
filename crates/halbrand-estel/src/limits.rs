@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 /// About ten seconds on a laptop, and enough for every table of the public SWE-bench study.
-pub const DEFAULT_WORK_LIMIT: u64 = 2_000_000_000;
+pub const DEFAULT_WORK_LIMIT: u64 = 5_000_000_000;
 
 const STEPS_BETWEEN_LOOKS: u64 = 1 << 20;
 

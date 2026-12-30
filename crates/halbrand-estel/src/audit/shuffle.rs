@@ -82,13 +82,7 @@ impl<'a> Shuffles<'a> {
                 budget,
                 max_known_errors,
             } = request;
-            Ok(within_budget(
-                &table,
-                max_known_errors,
-                target,
-                budget,
-                limits,
-            ))
+            Ok(within_budget(&table, max_known_errors, target, budget, limits).ok())
         });
         let answers: Vec<Option<bool>> = answers.collect::<EstelResult<_>>()?;
         let count = |wanted| answers.iter().filter(|&&answer| answer == wanted).count();

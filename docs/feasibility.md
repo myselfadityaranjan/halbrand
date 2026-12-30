@@ -71,7 +71,7 @@ If the solver reaches a limit, the points that it did not prove are `unresolved`
 | `max_outside_names` | 0 | The budget: outsiders that may be given a name. |
 | `max_known_errors` | 0 | Known trials that may be given a wrong name. |
 | `solver_width_cap` | 16 | Widest table that is solved by trying every combination, at most 20. |
-| `solver_work_limit` | 2000000000 | Steps of work for each table, about 10 seconds. The same limit gives the same answer on every machine. |
+| `solver_work_limit` | 5000000000 | Steps of work for each table, about 10 seconds. The same limit gives the same answer on every machine. |
 | `solver_time_limit_s` | 60 | Longest time for each table, in case a machine is very slow. If it is reached, the report says so. |
 
 `hb.compute_frontier` gives direct access to the solver.

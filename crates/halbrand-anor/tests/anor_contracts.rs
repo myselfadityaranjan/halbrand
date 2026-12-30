@@ -456,7 +456,7 @@ primary = "counts_v1@800"
     assert!(study("solver_work_limit = -1").is_err());
     assert_eq!(
         study("").unwrap().audit.solver_work_limit,
-        2_000_000_000,
+        5_000_000_000,
         "the default is a count of steps, which is the same on every machine"
     );
 }

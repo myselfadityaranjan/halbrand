@@ -332,7 +332,7 @@ def compute_frontier(
     first_target: int | None = None,
     enum_width_limit: int = 16,
     allow_branch_and_bound: bool = True,
-    work_limit: int = 2_000_000_000,
+    work_limit: int = 5_000_000_000,
     time_limit_s: float | None = 60.0,
 ) -> FrontierReport:
     """Fewest outsiders any rule must name to complete each number of groups.
