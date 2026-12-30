@@ -2,8 +2,10 @@
 
 mod made_up;
 
+use std::sync::atomic::AtomicBool;
+
 use halbrand_check::{
-    check, Answer, CheckError, Effort, Report, Run, ScoreVerdict, Study, Verdict,
+    check, check_until, Answer, CheckError, Effort, Report, Run, ScoreVerdict, Study, Verdict,
 };
 use made_up::*;
 
@@ -473,4 +475,26 @@ fn the_numbers_of_a_study_stay_the_same() {
         [0.861111, 0.855556, 0.816667, 0.772222, 0.063889, 0.092618],
     ];
     assert_eq!(found, expected);
+}
+
+#[test]
+fn a_report_can_be_read_back() {
+    let report = with_scores(40, [0.9, 0.2, 0.3, 0.8], 1);
+    assert!(!report.scores.is_empty() && !report.comparisons[0].steps.is_empty());
+    let json = serde_json::to_string(&report).unwrap();
+    let read: Report = serde_json::from_str(&json).unwrap();
+    assert_eq!(serde_json::to_string(&read).unwrap(), json);
+    assert_eq!(read.to_string(), report.to_string());
+    assert_eq!(read.answer(), report.answer());
+}
+
+#[test]
+fn a_check_that_nobody_waits_for_stops() {
+    let made_up = study(40, &two_by_two([READS, EDITS], [EDITS, READS]), 1);
+    let endless = Effort {
+        divisions: 1_000_000,
+        resamples: 1_000_000,
+    };
+    let stopped = check_until(made_up, endless, &AtomicBool::new(true));
+    assert_eq!(stopped, Err(CheckError::Stopped));
 }

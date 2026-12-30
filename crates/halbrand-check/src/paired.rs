@@ -1,5 +1,7 @@
 //! How often two agents' runs of the same task can be told apart, inside a harness and across two.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use rayon::prelude::*;
 
 use crate::logistic::{fit, margin, Table};
@@ -53,12 +55,24 @@ pub fn divided<const N: usize>(
     groups: usize,
     times: usize,
     seed: u64,
+    stop: &AtomicBool,
 ) -> Vec<Vec<Rates<N>>> {
     let all = vec![1.0; groups];
     (0..times)
         .into_par_iter()
-        .map(|i| rates(sides, &all, &mut Rng::new(seed, i as u64)))
+        .map(|i| {
+            if stop.load(Ordering::Relaxed) {
+                return nothing(sides);
+            }
+            rates(sides, &all, &mut Rng::new(seed, i as u64))
+        })
         .collect()
+}
+
+/// What stands in for results that nobody will read.
+fn nothing<const N: usize>(sides: &[Side; N]) -> Vec<Rates<N>> {
+    let cutoffs = sides.first().map_or(0, |side| side.cutoffs.len());
+    vec![[[0.0; N]; N]; cutoffs]
 }
 
 /// The same for studies with other tasks: draws groups again and learns anew each time.
@@ -67,10 +81,14 @@ pub fn resampled<const N: usize>(
     groups: usize,
     times: usize,
     seed: u64,
+    stop: &AtomicBool,
 ) -> Vec<Vec<Rates<N>>> {
     (0..times)
         .into_par_iter()
         .map(|i| {
+            if stop.load(Ordering::Relaxed) {
+                return nothing(sides);
+            }
             let mut rng = Rng::new(seed, RESAMPLES | i as u64);
             let mut counts = vec![0.0; groups];
             for _ in 0..groups {

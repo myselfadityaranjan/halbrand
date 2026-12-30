@@ -75,27 +75,32 @@ impl Trials {
             })
         });
         let measures = measures.collect();
-        let runs = self.trials.into_par_iter().map(|trial| {
-            let features = features(&trial, &views, &self.cutoffs)?;
-            let actions = match features.iter().any(Option::is_some) {
-                true => actions(&trial)?,
-                false => BTreeMap::new(),
-            };
-            Ok(Run {
-                agent: trial.agent,
-                harness: trial.harness,
-                harness_version: trial.harness_version,
-                task: trial.task,
-                group: trial.group,
-                completed: trial.completed,
-                features,
-                score: trial.score,
-                cost_usd: trial.cost_usd,
-                actions,
+        let runs: Vec<Result<Run, CheckError>> = self
+            .trials
+            .into_par_iter()
+            .map(|trial| {
+                let features = features(&trial, &views, &self.cutoffs)?;
+                let actions = match features.iter().any(Option::is_some) {
+                    true => actions(&trial)?,
+                    false => BTreeMap::new(),
+                };
+                Ok(Run {
+                    agent: trial.agent,
+                    harness: trial.harness,
+                    harness_version: trial.harness_version,
+                    task: trial.task,
+                    group: trial.group,
+                    completed: trial.completed,
+                    features,
+                    score: trial.score,
+                    cost_usd: trial.cost_usd,
+                    actions,
+                })
             })
-        });
+            .collect();
         Ok(Study {
-            runs: runs.collect::<Result<_, CheckError>>()?,
+            // The first bad trial is the one that is named, whichever thread found one first.
+            runs: runs.into_iter().collect::<Result<_, _>>()?,
             agents: self.agents,
             measures,
             unit: self.unit,

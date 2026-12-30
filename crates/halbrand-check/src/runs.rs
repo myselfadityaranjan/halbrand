@@ -10,6 +10,8 @@ use crate::paired::{Row, Side};
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum CheckError {
+    #[error("the check was stopped before it was done")]
+    Stopped,
     #[error("there are no completed runs with recorded actions to check")]
     NoRuns,
     #[error("a check needs at least two agents")]

@@ -1,6 +1,7 @@
 //! Whether two versions act differently, how strongly, and in which actions.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::AtomicBool;
 
 use serde::Serialize;
 
@@ -203,7 +204,8 @@ impl<'a> Measured<'a> {
             return Vec::new();
         }
         let side = self.shared.side(self.runs.each_ref(), &self.used);
-        let rates = Resampled::new(&[side], self.shared.groups, seed, effort);
+        let never = AtomicBool::new(false);
+        let rates = Resampled::new(&[side], self.shared.groups, seed, effort, &never);
         let at = |(i, views): (usize, &Vec<usize>)| ToldApart {
             cutoff: measures[views[0]].cutoff,
             rate: rates.estimate(i, |r| r[0][0]),

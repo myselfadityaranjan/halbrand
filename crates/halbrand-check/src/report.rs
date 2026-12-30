@@ -4,13 +4,13 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::ser::{SerializeStruct, Serializer};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::check::{MIN_TASKS, NOTABLE};
 use crate::estimate::Estimate;
 
 /// Could the harness explain the difference?
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
     Yes,
@@ -19,7 +19,7 @@ pub enum Answer {
 }
 
 /// From the most to the least serious.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
     Confounded,
@@ -107,7 +107,7 @@ impl Verdict {
 }
 
 /// Two agents in two harnesses, after a certain number of steps.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AtCutoff {
     pub cutoff: i64,
     pub views: Vec<String>,
@@ -115,6 +115,7 @@ pub struct AtCutoff {
     /// It learned from other tasks in the same harness, or in the other one.
     pub within: [Estimate; 2],
     pub across: [Estimate; 2],
+    /// Only used to reach the verdict, so it is not written down.
     #[serde(skip)]
     pub within_mean: Estimate,
     /// How much lower `across` is than `within`, on average.
@@ -124,7 +125,9 @@ pub struct AtCutoff {
     pub real: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+/// What was found out about two agents in two harnesses. What follows from `verdict` is written
+/// along with it, and ignored when it is read back.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Comparison {
     pub agents: [String; 2],
     /// The harnesses that both agents used, two at a time.
@@ -203,7 +206,7 @@ impl Serialize for Comparison {
 }
 
 /// How often one agent's runs of the same task in two harnesses can be told apart.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HarnessEffect {
     pub agent: String,
     pub harnesses: [String; 2],
@@ -212,7 +215,7 @@ pub struct HarnessEffect {
     pub told_apart: Vec<Estimate>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScoreVerdict {
     ChangesWithHarness,
@@ -245,7 +248,7 @@ impl ScoreVerdict {
 }
 
 /// The scores of two agents on the same tasks in two harnesses.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScoreComparison {
     pub agents: [String; 2],
     pub harnesses: [String; 2],
@@ -275,7 +278,8 @@ impl ScoreComparison {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+/// Everything that a check found. Its text form is what `halbrand check` prints.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Report {
     pub comparisons: Vec<Comparison>,
     pub scores: Vec<ScoreComparison>,
@@ -287,6 +291,7 @@ pub struct Report {
     /// Completed runs that were left out because they have no recorded actions.
     pub without_actions: usize,
     /// What the cutoffs count, such as "steps".
+    #[serde(rename = "cutoff_unit")]
     pub unit: String,
     /// Tasks that are kept for a later test and were not looked at.
     pub tasks_held_back: usize,
