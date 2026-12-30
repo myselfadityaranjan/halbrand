@@ -436,6 +436,15 @@ fn an_event_in_json_needs_only_what_it_says_itself() {
     let read: ObservationRecord = serde_json::from_str(json).unwrap();
     assert_eq!(read, expected);
     validate_observation(&read).unwrap();
+    let with_flags = |flags: &str| {
+        let json = json.replace('}', &format!(r#", "quality_flags": [{flags}]}}"#));
+        serde_json::from_str::<ObservationRecord>(&json).map(|read| read.quality_flags)
+    };
+    assert_eq!(
+        with_flags(r#""collection_gap", "segment_reset""#).unwrap(),
+        [QualityFlag::CollectionGap, QualityFlag::SegmentReset]
+    );
+    assert!(with_flags(r#""gap""#).is_err());
 }
 
 #[test]
@@ -486,8 +495,18 @@ fn manifest_roundtrip_and_sha256_determinism() {
         other: BTreeMap::new(),
     };
     let json = serde_json::to_string(&manifest).unwrap();
+    // A study that has nothing to say about these looks as it always did.
+    for field in ["written_by", "checked_before_split", "imported_with"] {
+        assert!(!json.contains(field), "{field}");
+    }
     let parsed = RunManifest::from_json(&json).unwrap();
     assert_eq!(manifest, parsed);
+    let checked = RunManifest {
+        checked_before_split: true,
+        ..manifest.clone()
+    };
+    let json = serde_json::to_string(&checked).unwrap();
+    assert_eq!(RunManifest::from_json(&json).unwrap(), checked);
     assert_eq!(manifest.study_sha256.len(), 64);
 }
 
