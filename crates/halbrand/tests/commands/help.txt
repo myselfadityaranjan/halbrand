@@ -84,7 +84,7 @@ Arguments:
 
 Options:
       --agents <A,B>     Look at these agents only
-      --harnesses <X,Y>  Look at these harnesses only
+      --harnesses <X,Y>  Look at these harnesses only, and at the agents that ran there
       --layout <LAYOUT>  Where the path of a file names the harness, the agent and the task.
                          {run}, {version}, {group} for related tasks, and * can be used too.
                          `harbor` stands for a jobs folder of Harbor [default:
@@ -130,6 +130,8 @@ Options:
   -h, --help                       Print help
 
 Both versions must have run on the same tasks in the same harness. Nothing is written.
+Tasks that a study keeps for its sealed test are left out. A study without a plan keeps none,
+so run halbrand plan first if you want to test a model on it later.
 
 Exit codes: 0 if the new version is better or no worse, 3 if it is worse, 4 if that is open.
 With fewer than about 100 tasks, 4 is common. To stop a script only if it is worse:

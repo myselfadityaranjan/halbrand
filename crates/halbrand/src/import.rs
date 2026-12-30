@@ -77,7 +77,7 @@ impl Study {
         }
         Bundle::check_is_free(&out)?;
         let stop = &options.stop;
-        let planned = read(traces.as_ref(), options, &Selection::default())?;
+        let planned = read(traces.as_ref(), options)?;
         let unfinished = Unfinished::start(&out)?;
         write(&unfinished.study(), &planned, options)?;
         stop.check()?;
@@ -87,12 +87,9 @@ impl Study {
     }
 }
 
-/// The study that an import of some of these traces makes.
-pub(crate) fn read(traces: &Path, options: &ImportOptions, only: &Selection) -> Result<Import> {
-    let mut found = read_traces(traces, options)?;
-    found.known_tools()?;
-    only.check(found.runs.iter().map(|run| (&*run.agent, &*run.harness)))?;
-    found.runs.retain(|run| only.has(&run.agent, &run.harness));
+/// The study that an import of these traces makes.
+pub(crate) fn read(traces: &Path, options: &ImportOptions) -> Result<Import> {
+    let found = read_traces(traces, options)?;
     Ok(plan_study(&found, &options.outsiders, &options.cutoffs)?)
 }
 
@@ -122,13 +119,18 @@ pub(crate) fn ignored(folder: &Path, report: &ImportReport) -> Option<String> {
     })
 }
 
+/// What an import warned about, as far as it is about these runs.
+pub(crate) fn warnings_about(report: &ImportReport, only: &Selection) -> Vec<String> {
+    report.warnings_about(|cell| only.has(&cell.agent, &cell.harness))
+}
+
 /// What the import of a study warned about, as far as it is about these runs. It holds for every
 /// later result as well.
 pub(crate) fn warnings(bundle: &Bundle, only: &Selection) -> Result<Vec<String>> {
     let mut stored = bundle.reports(&[REPORT])?;
     if let Some(StoredReport::Text(text)) = stored.reports.remove(REPORT) {
         return Ok(match serde_json::from_str::<ImportReport>(&text) {
-            Ok(report) => report.warnings_about(|cell| only.has(&cell.agent, &cell.harness)),
+            Ok(report) => warnings_about(&report, only),
             Err(problem) => vec![format!(
                 "Halbrand cannot tell what the import warned about, because it cannot read \
                  report/{REPORT}: {problem}."

@@ -161,7 +161,9 @@ fn check_folder(args: args::Check, stop: &StopSignal) -> Result {
     let code = code_of(&report);
     let found = CheckedTraces { report, import };
     let done = show(args.json, "check", &found, || {
-        let unreadable = found.import.unreadable.iter().map(|some| some.traces).sum();
+        let unreadable = found.import.unreadable.iter();
+        let unreadable = unreadable.filter(|some| only.has(&some.agent, &some.harness));
+        let unreadable = unreadable.map(|some| some.traces).sum();
         let unreadable = (unreadable > 0).then(|| {
             format!(
                 "{} cannot be read; --json says why.",

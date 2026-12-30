@@ -112,24 +112,29 @@ impl Study {
     }
 }
 
-/// Imports a folder of traces in memory and checks it like a [`Study`]. Nothing is written.
+/// Imports a folder of traces in memory and checks it like a [`Study`]. Nothing is written. The
+/// second report says what was found in the whole folder.
 pub fn check_traces(
     traces: impl AsRef<Path>,
     options: &ImportOptions,
     only: &Selection,
     progress: &(dyn Fn(u8) + Sync),
 ) -> Result<(CheckReport, ImportReport)> {
-    let import = import::read(traces.as_ref(), options, only).map_err(|error| match error {
+    let import = import::read(traces.as_ref(), options).map_err(|error| match error {
         // Its message is about outsiders, which a check does not have.
         Error::Import(ImportError::OneAgent { .. }) => CheckError::OneAgent.into(),
         other => other,
     })?;
     let contents = Contents::in_memory(&import.study_toml, &import::records(&import.trials))?;
-    let checked = check_contents(&contents, &Selection::default(), &options.stop, progress)?;
+    let checked = check_contents(&contents, only, &options.stop, progress)?;
     let report = CheckReport {
         scope: checked.scope,
         found: checked.found,
-        warnings: [import.report.warnings.clone(), checked.warnings].concat(),
+        warnings: [
+            import::warnings_about(&import.report, only),
+            checked.warnings,
+        ]
+        .concat(),
     };
     Ok((report, import.report))
 }
@@ -152,22 +157,18 @@ fn check_contents(
     check_tables(&tables::of_design(contents)?)?;
     let recorded = recorded(contents)?;
     only.check(recorded.iter().map(place))?;
-    let is_wanted = |t: &&Trial| only.has(place(t).0, place(t).1);
-    let used: Vec<&Trial> = recorded.iter().filter(is_wanted).collect();
-    let used: Vec<&Trial> = used
-        .into_iter()
-        .filter(|t| may_be_seen(contents, t))
-        .collect();
+    let chosen = recorded.iter().filter(|t| only.has(place(t).0, place(t).1));
+    let (used, kept): (Vec<&Trial>, Vec<&Trial>) = chosen.partition(|t| may_be_seen(contents, t));
     if used.is_empty() {
         return Err(Error::NothingToCheck);
     }
     let candidates = contents.study.candidates.iter();
     let mut trials = Trials {
         agents: candidates
-            .filter(|agent| only.has_agent(agent))
+            .filter(|agent| only.keeps(agent, recorded.iter().map(place)))
             .cloned()
             .collect(),
-        tasks_held_back: held_back(&recorded, &used).len(),
+        tasks_held_back: held_back(&kept, &used).len(),
         ..as_trials(contents, &used, stop)?
     };
     let results = results::known(contents, used.iter().copied());
@@ -219,15 +220,13 @@ pub(crate) fn may_be_seen(contents: &Contents, trial: &Trial) -> bool {
         || matches!(trial.role, Some(SplitRole::Fit | SplitRole::Selection))
 }
 
-/// The groups of tasks that are kept for later.
-pub(crate) fn held_back<'t>(recorded: &'t [Trial], used: &[&Trial]) -> BTreeSet<&'t str> {
-    let group = |t: &'t Trial| t.group.as_deref();
-    let split = recorded.iter().filter(|t| t.role.is_some());
-    let mut kept: BTreeSet<&str> = split.filter_map(group).collect();
-    for seen in used.iter().filter_map(|t| t.group.as_deref()) {
-        kept.remove(seen);
-    }
-    kept
+/// The groups of tasks that are kept for later, and of which none was looked at.
+fn held_back<'t>(kept: &[&'t Trial], used: &[&'t Trial]) -> BTreeSet<&'t str> {
+    let groups = |trials: &[&'t Trial]| -> BTreeSet<&'t str> {
+        let split = trials.iter().filter(|t| t.role.is_some());
+        split.filter_map(|t| t.group.as_deref()).collect()
+    };
+    &groups(kept) - &groups(used)
 }
 
 /// The trials with their events, in the form that the check reads. Their scores are still missing.

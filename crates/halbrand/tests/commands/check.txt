@@ -180,6 +180,6 @@ $ halbrand check nothere.hb
 [exit 2]
 
 $ halbrand check apart.jsonl --agents alpha --harnesses terminal
-! error: these agents have no run in these harnesses; choose others
+! error: the agent 'alpha' has no run in the chosen harnesses, only in editor; choose others
 [exit 2]
 

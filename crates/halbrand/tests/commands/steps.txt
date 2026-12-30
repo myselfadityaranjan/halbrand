@@ -27,6 +27,14 @@ $ halbrand check study.hb
 ! error: no development trial has both a label and a context record; write the records of the runs first
 [exit 2]
 
+$ halbrand check study.hb --agents a,b
+! error: no development trial has both a label and a context record; write the records of the runs first
+[exit 2]
+
+$ halbrand diff study.hb study.hb --agents a,b
+! error: no development trial has both a label and a context record; write the records of the runs first
+[exit 2]
+
 $ halbrand demo --preset nine-agents --out nine.hb
 What is known about nine.hb
 

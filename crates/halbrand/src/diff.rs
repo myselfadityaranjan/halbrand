@@ -84,8 +84,9 @@ impl fmt::Display for DiffReport {
 /// Says whether the new version of an agent is worse than the old one, and whether it acts
 /// differently. Each side is a study or a folder of traces. Nothing is written.
 ///
-/// Tasks that either study keeps for a sealed test are left out. `progress` hears how much of the
-/// comparison is done, in percent, each time that grows.
+/// Tasks that either study keeps for a sealed test are left out. A study that was not planned yet
+/// keeps none. `progress` hears how much of the comparison is done, in percent, each time that
+/// grows.
 pub fn diff(
     old: impl AsRef<Path>,
     new: impl AsRef<Path>,
@@ -93,6 +94,9 @@ pub fn diff(
     progress: &(dyn Fn(u8) + Sync),
 ) -> Result<DiffReport> {
     let (old, new) = (old.as_ref(), new.as_ref());
+    // The same folder can be written in two ways.
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    let new = if real(old) == real(new) { old } else { new };
     let agents = options.agents.as_ref();
     let source = |which, path, side: usize| Source {
         which,
@@ -269,8 +273,8 @@ impl Side {
             &BTreeSet::new(),
             &BTreeSet::new(),
         )?;
-        let warnings = report.warnings_about(|cell| compared.has(&cell.agent, &cell.harness));
-        let warnings = warnings.into_iter().chain(source.unreadable(unreadable));
+        let warnings = import::warnings_about(&report, compared).into_iter();
+        let warnings = warnings.chain(source.unreadable(unreadable));
         Ok(Self {
             trials: Trials {
                 trials,
