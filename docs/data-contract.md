@@ -76,7 +76,18 @@ Many public agent traces record the order of actions but not when they happened.
 
 ### Importing agent traces
 
-`halbrand.adapters` reads OpenHands traces, as message lists or raw event logs, and mini-swe-agent v1 trajectories:
+`halbrand import` makes a study from a folder of OpenHands traces (message lists or raw event logs) and mini-swe-agent v1 trajectories. The format of each file is detected:
+
+```sh
+halbrand import traces/ --out study.hb
+```
+
+- By default, files are expected at `harness/model/task.json`. For anything else, say where the names are, for example `--layout "{agent}_on_{runner}/{task}.traj.json"`. The harness is called `runner` here.
+- Every agent is expected on every task, under each harness it was used with. A missing or unreadable trace stays in the study as a failed run, and the command lists how many there are.
+- `--outsider NAME` keeps an agent for testing unknown agents only.
+- Files that are not traces are ignored and listed.
+
+To build a study yourself, use the importers directly:
 
 ```python
 import json
@@ -89,7 +100,7 @@ events = to_observations("task-1/openhands", actions.shared)
 - `actions.tools` uses the harness's own tool names. `actions.shared` uses `read`, `search`, `edit`, `run`, `test` and `other`, so that harnesses can be compared.
 - A shell command that does several things counts as the first of `test`, `edit`, `run`, `search`, `read` that it does.
 - Importers keep the type and order of actions, and never text, code, paths or commands.
-- Published traces say which model ran, but you have not verified it. Label them `source = "self_declared"` and pass `allow_self_declared=True` to `write_labels`. `plan()` then warns about them.
+- Published traces say which model ran, but you have not verified it. `halbrand import` labels them `self_declared`. If you write the labels yourself, set `source = "self_declared"` and pass `allow_self_declared=True` to `write_labels`. `plan()` then warns about them.
 - A trace that does not say what the agent did is refused. The published OpenHands run for Claude Opus 4.5 is one: it records every action as `Action: unknown`.
 
 ### Trials that went wrong
