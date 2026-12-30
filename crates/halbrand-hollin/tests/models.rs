@@ -144,6 +144,52 @@ proptest! {
     }
 }
 
+/// How mixed two groups of rows are, weighted by their size. Lower is better.
+fn mix(rows: &[(Vec<f64>, usize)], goes_left: impl Fn(&[f64]) -> bool) -> Option<f64> {
+    let (left, right): (Vec<_>, Vec<_>) = rows.iter().partition(|(x, _)| goes_left(x));
+    let mixed = |side: &[&(Vec<f64>, usize)]| {
+        let same = |a: usize| side.iter().filter(|(_, b)| *b == a).count();
+        let squares: usize = side.iter().map(|(_, a)| same(*a)).sum();
+        side.len() as f64 - squares as f64 / side.len() as f64
+    };
+    (left.len() >= 3 && right.len() >= 3).then(|| mixed(&left) + mixed(&right))
+}
+
+proptest! {
+    #[test]
+    fn the_first_split_of_a_tree_is_the_best_one(
+        rows in prop::collection::vec((prop::collection::vec(0..6_i32, 3), 0..3_usize), 6..30)
+    ) {
+        let rows: Vec<(Vec<f64>, usize)> = rows
+            .into_iter()
+            .map(|(x, agent)| (x.into_iter().map(f64::from).collect(), agent))
+            .collect();
+        let study: Vec<Trial> = rows
+            .iter()
+            .enumerate()
+            .map(|(i, (x, agent))| trial(&format!("t{i}"), Fit, ["A", "B", "C"][*agent], x))
+            .collect();
+        let file = learn(EstimatorName::WhiteTree, &study).to_json();
+        let state = &file["estimator"]["state"];
+        let number = |path: &Value| path.as_f64().unwrap();
+        let candidates = (0..3).flat_map(|c| (0..5).map(move |cut| (c, f64::from(cut) + 0.5)));
+        let best = candidates
+            .filter_map(|(c, cut)| mix(&rows, |x| x[c] <= cut))
+            .reduce(f64::min);
+        if state["tree"]["left"][0] == -1 {
+            let one_agent = rows.iter().all(|(_, a)| *a == rows[0].1);
+            prop_assert!(best.is_none() || one_agent);
+        } else {
+            let column = state["tree"]["feature"][0].as_u64().unwrap() as usize;
+            let scaling = &state["preprocessor"];
+            let cut = number(&state["tree"]["threshold"][0]) * number(&scaling["scales"][column])
+                + number(&scaling["medians"][column]);
+            let found = mix(&rows, |x| x[column] <= cut).unwrap();
+            prop_assert!((found - best.unwrap()).abs() < 1e-9, "{} {:?}", found, best);
+        }
+    }
+}
+
 #[test]
 fn silence_has_a_reason() {
     let study = easy_study();
@@ -193,8 +239,17 @@ fn cell_purity_needs_a_key_that_is_common_and_pure() {
     study.extend(trials(4, Fit, "A", &[2.0]));
     study.extend(trials(3, Fit, "A", &[3.0]));
     study.extend(trials(2, Fit, "B", &[3.0]));
+    study.extend(trials(6, Fit, "A", &[5.0]));
+    study.extend(trials(2, Fit, "B", &[5.0]));
     study.extend(trials(3, Calibration, "A", &[1.0]));
+    study.extend(trials(2, Calibration, "A", &[2.0]));
     let model = learn(EstimatorName::CellPurity, &study);
+    let calibration = model.gate().calibration;
+    let named = calibration.result.unwrap();
+    assert_eq!(
+        (calibration.known_trials, named.correct, named.wrong),
+        (5, 3, 0)
+    );
     let decide = |value: f64| {
         let probe = trial("probe", Test, "A", &[value]);
         let decision = model.decide(&[&probe]).unwrap().remove(0);
@@ -207,6 +262,39 @@ fn cell_purity_needs_a_key_that_is_common_and_pure() {
     assert_eq!(decide(2.0), (None, "below_support_or_purity".to_string()));
     assert_eq!(decide(3.0), (None, "below_support_or_purity".to_string()));
     assert_eq!(decide(4.0), (None, "unseen_exact_key".to_string()));
+    // Six of eight is exactly the least purity.
+    assert_eq!(decide(5.0).0.as_deref(), Some("A"));
+    let unseen = trial("unseen", Test, "A", &[4.0]);
+    let decision = model.decide(&[&unseen]).unwrap().remove(0);
+    assert_eq!((decision.best_guess, decision.raw_score), (None, 0.0));
+}
+
+#[test]
+fn distance_is_measured_in_standard_deviations() {
+    // Eight fit trials with the values 0, 0, 0, 8 and four gaps, which are filled with 0.
+    let mut study = trials(3, Fit, "A", &[0.0]);
+    study.extend(trials(1, Fit, "B", &[8.0]));
+    study.extend(trials(4, Fit, "B", &[5.0]));
+    for gap in &mut study[4..] {
+        gap.view.validity_mask = vec![false];
+    }
+    let model = learn(EstimatorName::Majority, &study);
+    let probe = trial("probe", Test, "A", &[8.0]);
+    // The mean is 1 and the standard deviation is the root of 7.
+    let distance = model.score(vec![&probe.view]).unwrap()[0].distance;
+    assert!((distance - 7.0_f64.sqrt()).abs() < 1e-12, "{distance}");
+}
+
+#[test]
+fn a_feature_that_never_varies_is_harmless() {
+    let mut study = trials(5, Fit, "A", &[0.0, 5.0]);
+    study.extend(trials(5, Fit, "B", &[3.0, 5.0]));
+    study.extend(trials(5, Calibration, "A", &[0.0, 5.0]));
+    let model = learn(EstimatorName::Logistic, &study);
+    let scaling = &model.to_json()["estimator"]["state"]["preprocessor"];
+    assert_eq!(scaling["scales"], json!([1.5, 1.0]));
+    let probe = trial("probe", Test, "A", &[0.0, 5.0]);
+    assert!(scores(&model, &probe)[0] > 0.8);
 }
 
 #[test]
@@ -214,8 +302,11 @@ fn columns_in_another_order_are_refused() {
     let model = learn(EstimatorName::WhiteTree, &easy_study());
     let mut swapped = trial("swapped", Test, "A", &A);
     swapped.view.feature_names.reverse();
-    let error = model.decide(&[&swapped]).unwrap_err().to_string();
-    assert!(error.contains("column order mismatch"), "{error}");
+    let good = trial("good", Test, "A", &A);
+    for trials in [vec![&swapped], vec![&good, &swapped]] {
+        let error = model.decide(&trials).unwrap_err().to_string();
+        assert!(error.contains("column order mismatch"), "{error}");
+    }
 }
 
 #[test]
@@ -271,6 +362,18 @@ fn malformed_model_files_are_refused() {
         ),
         (
             Logistic,
+            format!("{state}/preprocessor/scales/0"),
+            json!(0.0),
+            "scales must be above zero",
+        ),
+        (
+            Logistic,
+            "/gate/reference/std/1".to_string(),
+            json!(-1.0),
+            "std must be above zero",
+        ),
+        (
+            Logistic,
             format!("{state}/classes"),
             json!(["B", "A"]),
             "sorted order",
@@ -304,7 +407,8 @@ fn malformed_model_files_are_refused() {
         (
             WhiteTree,
             format!("{state}/tree/feature/0"),
-            json!(7),
+            // The study has the features 0 and 1.
+            json!(2),
             "tree",
         ),
         (

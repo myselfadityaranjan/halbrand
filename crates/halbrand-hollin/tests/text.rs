@@ -2,9 +2,10 @@
 
 mod common;
 
-use common::{easy_study, fit_request, run, trials, B, BETWEEN};
+use common::{easy_study, fit_request, run, test_request, trials, B, BETWEEN, FIRST_LOOK};
 use halbrand_hollin::{
-    compare_runs, fit_models, markdown_lines, EstimatorName, FitRequest, Run, Trial,
+    compare_runs, fit_models, markdown_lines, EstimatorName, FitRequest, Run, SealedTest, Trial,
+    WithdrawnTrial,
 };
 use halbrand_westfold::SplitRole::{OutsiderCalibration, OutsiderDev, OutsiderTest, Test};
 use EstimatorName::{Logistic, Majority};
@@ -103,6 +104,78 @@ Named right by both: 0. Only by A: 12. Only by B: 0. By neither: 0.
 Right names: A has 12 more. Two equally good runs would differ this much in less than 0.1% of cases.
 Wrong names: as many in both runs.";
     assert_eq!(found.to_string(), expected);
+}
+
+#[test]
+fn six_groups_are_enough_to_tell_two_runs_apart() {
+    let text = |groups: usize| {
+        let mut study = study();
+        let sealed = study.iter_mut().filter(|t| t.record.role == Test);
+        for (i, t) in sealed.enumerate() {
+            t.record.group_id = format!("task {}", i % groups);
+        }
+        let named = run(&study, fit_request(&study, Logistic)).unwrap().1;
+        let silent = run(&study, fit_request(&study, Majority)).unwrap().1;
+        let run = |name, report| Run { name, report };
+        let found = compare_runs(&run("a", &silent), &run("b", &named)).unwrap();
+        found.to_string()
+    };
+    assert!(text(6).contains(
+        "Right names: B has 12 more. Two equally good runs would differ this much in 3.1% of cases."
+    ));
+    assert!(text(5)
+        .contains("Only 5 independent groups differ, which is too few to tell this from chance."));
+}
+
+#[test]
+fn trials_that_do_not_count_are_mentioned() {
+    let study = study();
+    let (fit, models) = fit_models(fit_request(&study, Logistic)).unwrap();
+    let mut request = test_request(&study, fit, &models);
+    request.trials[0].record.label = None;
+    request.withdrawn = [false, true]
+        .map(|outsider| WithdrawnTrial {
+            block_id: "gone".to_string(),
+            outsider,
+        })
+        .to_vec();
+    let text = SealedTest::new(request)
+        .unwrap()
+        .run(FIRST_LOOK)
+        .unwrap()
+        .to_string();
+    assert!(text.contains("Not counted: 1 trial, without a label"));
+    assert!(text.contains("Not counted: 2 trials, withdrawn after planning"));
+}
+
+#[test]
+fn an_agent_that_is_never_named_is_mentioned() {
+    let mut study = study();
+    study.extend(trials(2, Test, "C", &BETWEEN));
+    let text = run(&study, fit_request(&study, Logistic))
+        .unwrap()
+        .1
+        .to_string();
+    assert!(text.contains("Weakest agent: C, named right in 0 of 2 trials"));
+    assert!(text.contains("It never gave these names: C\n"));
+}
+
+#[test]
+fn unfamiliar_conditions_are_listed_up_to_a_point() {
+    let mut study = study();
+    let sealed = study.iter_mut().filter(|t| t.record.role == Test);
+    for (i, t) in sealed.enumerate() {
+        let context = &mut t.record.context;
+        context.insert("site".to_string(), format!("s{}", i % 10));
+        context.insert("task".to_string(), format!("t{}", i % 2));
+    }
+    let mut request = fit_request(&study, Logistic);
+    request.settings.group_by = vec!["task".to_string()];
+    let text = run(&study, request).unwrap().1.to_string();
+    let line = |i| format!("On site = s{i}, unlike every trial it learned from: ");
+    assert!((0..8).all(|i| text.contains(&line(i))));
+    assert!(!text.contains(&line(8)) && !text.contains("On task"));
+    assert!(text.contains("And 2 conditions more, listed in the JSON report"));
 }
 
 #[test]

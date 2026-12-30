@@ -122,8 +122,19 @@ impl Preprocessor {
     pub(crate) fn check(&self) -> HollinResult<()> {
         let columns = self.expected_spec.feature_names.len();
         check_finite("medians", &self.medians, columns)?;
-        check_finite("scales", &self.scales, columns)
+        check_scales("scales", &self.scales, columns)
     }
+}
+
+/// Refuses scales from a file that nothing can be divided by.
+pub(crate) fn check_scales(what: &str, scales: &[f64], expected: usize) -> HollinResult<()> {
+    check_finite(what, scales, expected)?;
+    if scales.iter().any(|scale| *scale <= 0.0) {
+        return Err(HollinError::MalformedModel {
+            detail: format!("{what} must be above zero"),
+        });
+    }
+    Ok(())
 }
 
 /// Refuses numbers from a file that are not finite or not as many as they should be.

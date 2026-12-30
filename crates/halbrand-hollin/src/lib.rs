@@ -24,7 +24,7 @@ mod trial;
 pub use compare::{compare_runs, Change, Comparison, Counts, LeftOut, PairedTest, Run};
 pub use error::{HollinError, HollinResult};
 pub use estimator::{EstimatorName, ModelInput};
-pub use gate::{Calibration, GateRules, GateStatus, Named, ScoreLimits, Scored};
+pub use gate::{Calibration, GateRules, GateStatus, LimitCheck, Named, ScoreLimits, Scored};
 pub use interval::{share_interval, Interval, IntervalMethod};
 pub use model::{Decision, FitTrials, GateReport, Model, Reason, RuleReport, MODEL_FORMAT};
 pub use scorecard::{

@@ -192,6 +192,49 @@ fn an_interval_needs_two_groups() {
 }
 
 #[test]
+fn intervals_ignore_trials_that_nobody_can_judge() {
+    let mut rows = vec![
+        row("1", "A", Some("A")),
+        row("2", "A", Some("A")),
+        row("2", "B", Some("A")),
+    ];
+    rows[2].true_label = None;
+    let card = count(&rows, &rows);
+    assert_eq!(card.uncertainty.accuracy.unwrap().trials, 2);
+    assert_eq!(card.uncertainty.selective_error.unwrap().trials, 2);
+    // Two of the three outsider trials have a name, and both are of one agent.
+    assert_eq!(card.uncertainty.outsider_naming, None);
+}
+
+#[test]
+fn only_a_test_without_errors_has_an_upper_limit() {
+    let perfect = [row("1", "A", Some("A")), row("2", "A", Some("A"))];
+    let limit = count(&perfect, &[]).uncertainty.zero_error_95_upper_limit;
+    // Two groups without an error: 1 minus the root of 0.05.
+    assert!((limit.unwrap() - (1.0 - 0.05_f64.sqrt())).abs() < 1e-12);
+    let flawed = [row("1", "A", Some("A")), row("2", "A", Some("B"))];
+    let limit = count(&flawed, &[]).uncertainty.zero_error_95_upper_limit;
+    assert_eq!(limit, None);
+}
+
+#[test]
+fn one_trial_in_twenty_must_be_named() {
+    let passes = |silent: usize| {
+        let mut rows = vec![row("1", "A", None); silent];
+        rows.push(row("2", "A", Some("A")));
+        count(&rows, &[]).known.passes_coverage_gate
+    };
+    assert!(passes(19) && !passes(20));
+}
+
+#[test]
+fn an_interval_from_twenty_groups_is_not_rough() {
+    let groups = |count: usize| -> Vec<_> { (0..count).map(|i| (i % 2, 2)).collect() };
+    assert!(share_interval(&groups(19), 1).unwrap().is_rough());
+    assert!(!share_interval(&groups(20), 1).unwrap().is_rough());
+}
+
+#[test]
 fn a_perfect_test_still_has_an_interval_with_width() {
     let perfect = share_interval(&[(5, 5); 4], 1).unwrap();
     assert_eq!((perfect.estimate, perfect.upper), (1.0, 1.0));

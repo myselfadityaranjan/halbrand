@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 use crate::error::{HollinError, HollinResult};
 use crate::estimator::{CellAnswer, CellTable, EstimatorName, Scorer};
-use crate::features::{check_finite, Evidence, Preprocessor};
+use crate::features::{check_finite, check_scales, Evidence, Preprocessor};
 use crate::gate::{
     check_rule, Calibration, GateRules, GateStatus, LimitCheck, Named, Reference, ScoreLimits,
     Scored,
@@ -417,7 +417,7 @@ impl Model {
             let columns = preprocessor.feature_names().len();
             if let Some(reference) = &gate.reference {
                 check_finite("centre", &reference.centre, columns)?;
-                check_finite("std", &reference.std, columns)?;
+                check_scales("std", &reference.std, columns)?;
             }
             Rule::Scores {
                 scorer,

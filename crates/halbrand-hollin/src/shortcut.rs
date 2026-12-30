@@ -88,3 +88,53 @@ fn setup(row: &SetupRow) -> impl Iterator<Item = (&str, &str)> {
     let fields = row.context.iter().map(|(k, v)| (k.as_str(), v.as_str()));
     fields.filter(|(field, _)| !NOT_SETUP.contains(field))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(field: &str, value: &str, label: &str, group: &str) -> SetupRow {
+        SetupRow {
+            context: BTreeMap::from([(field.to_string(), value.to_string())]),
+            label: label.to_string(),
+            group: group.to_string(),
+        }
+    }
+
+    /// Both agents in each of three groups. The agent alone decides the value of `field`.
+    fn mixed_up(field: &str) -> Vec<SetupRow> {
+        let groups = ["g1", "g2", "g3"];
+        let both = |group| ["A", "B"].map(|agent| row(field, agent, agent, group));
+        groups.into_iter().flat_map(both).collect()
+    }
+
+    #[test]
+    fn a_setup_that_gives_the_agent_away_is_found() {
+        assert_eq!(setup_shortcut(&mixed_up("runner")), Ok(Some(1.0)));
+        // A task name is no setup, so the first agent is always guessed.
+        assert_eq!(setup_shortcut(&mixed_up("task_lineage")), Ok(Some(0.5)));
+    }
+
+    #[test]
+    fn one_group_or_one_agent_shows_nothing() {
+        let rows = mixed_up("runner");
+        assert_eq!(setup_shortcut(&rows[..2]), Ok(None));
+        let one_agent: Vec<_> = rows.into_iter().step_by(2).collect();
+        assert_eq!(setup_shortcut(&one_agent), Ok(None));
+        assert_eq!(setup_shortcut(&[]), Ok(None));
+    }
+
+    #[test]
+    fn large_groups_are_spread_over_the_folds() {
+        let sizes = [("a", 4), ("b", 3), ("c", 3), ("d", 2), ("e", 2), ("f", 1)];
+        let rows: Vec<_> = sizes
+            .iter()
+            .flat_map(|(group, size)| vec![row("runner", "X", "A", group); *size])
+            .collect();
+        let folds: Vec<_> = fold_of_each_group(&rows).into_iter().collect();
+        assert_eq!(
+            folds,
+            [("a", 0), ("b", 2), ("c", 1), ("d", 4), ("e", 3), ("f", 3)]
+        );
+    }
+}

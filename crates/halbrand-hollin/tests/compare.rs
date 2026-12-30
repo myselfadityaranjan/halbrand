@@ -87,7 +87,9 @@ fn trials_that_only_share_an_id_are_left_out() {
     test.next().unwrap().record.label = Some("B".to_string());
     test.next().unwrap().record.role = OutsiderTest;
     test.next().unwrap().record.trial_id = "renamed".to_string();
-    let found = compare(&evaluate(&first, Logistic), &evaluate(&second, Logistic));
+    let (a, b) = (evaluate(&first, Logistic), evaluate(&second, Logistic));
+    assert_eq!(compare(&b, &a).left_out, compare(&a, &b).left_out);
+    let found = compare(&a, &b);
     let expected = LeftOut {
         different_recordings: 1,
         different_labels: 1,
@@ -180,6 +182,57 @@ fn changed_settings_are_listed_with_both_values() {
             a: json!(111),
             b: json!(5)
         }
+    );
+}
+
+#[test]
+fn a_change_of_cutoff_is_listed_once() {
+    let study = study();
+    let mut request = fit_request(&study, Logistic);
+    request.settings.primary = "counts_v1@1600".to_string();
+    request.cutoff.cutoff_ms = 1600;
+    let (_, later) = run(&study, request).unwrap();
+    let changed = compare(&evaluate(&study, Logistic), &later).changed_settings;
+    assert_eq!(changed.into_keys().collect::<Vec<_>>(), ["cutoff_ms"]);
+}
+
+#[test]
+fn right_and_wrong_names_are_tested_on_their_own() {
+    let silent = evaluate(&study(), Majority);
+    // This model learned the names the wrong way round.
+    let mut swapped = study();
+    for t in &mut swapped {
+        if !t.record.is_outsider() && t.record.role != Test {
+            let other = if t.record.label.as_deref() == Some("A") {
+                "B"
+            } else {
+                "A"
+            };
+            t.record.label = Some(other.to_string());
+        }
+    }
+    let wrong = evaluate(&swapped, Logistic);
+    let found = compare(&silent, &wrong);
+    assert_eq!((found.counts_b.correct, found.counts_b.wrong), (0, 12));
+    assert_eq!(
+        (
+            found.right_names.groups_that_differ,
+            found.right_names.p_value
+        ),
+        (0, 1.0)
+    );
+    assert_eq!(found.wrong_names.groups_that_differ, 6);
+    assert_eq!(found.wrong_names.p_value, 2.0 / 64.0);
+}
+
+#[test]
+fn a_long_list_of_disagreements_is_cut() {
+    let mut study = study();
+    study.extend(trials(30, Test, "A", &[3.0, 0.5]));
+    let found = compare(&evaluate(&study, Logistic), &evaluate(&study, Majority));
+    assert_eq!(
+        (found.disagreement_count, found.disagreement_trials.len()),
+        (42, 25)
     );
 }
 

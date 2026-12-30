@@ -4,7 +4,7 @@ mod common;
 
 use common::{easy_study, fit_request, trials, A, BETWEEN};
 use halbrand_hollin::{
-    fit_models, EstimatorName, GateRules, GateStatus, Named, ScoreLimits, Scored,
+    fit_models, EstimatorName, GateRules, GateStatus, LimitCheck, Named, ScoreLimits, Scored,
 };
 use halbrand_westfold::SplitRole::{Calibration, OutsiderCalibration};
 use proptest::prelude::*;
@@ -55,6 +55,8 @@ fn a_missing_kind_of_evidence_keeps_the_gate_closed() {
         GateStatus::NoCalibrationOutsiders
     );
     assert_eq!(status(&known, &[], RULES), GateStatus::Open);
+    let far = [scored(0.5, 9.0)];
+    assert_eq!(status(&known, &far, strict), GateStatus::Open);
     let same = [scored(0.95, 1.0)];
     assert_eq!(
         status(&known, &same, RULES),
@@ -65,6 +67,33 @@ fn a_missing_kind_of_evidence_keeps_the_gate_closed() {
         status(&wrong, &[], RULES),
         GateStatus::NoThresholdBeatsSilence
     );
+}
+
+#[test]
+fn a_name_needs_a_clear_lead() {
+    let limits = ScoreLimits::default();
+    let check = |scores: [f64; 3]| {
+        limits.check(&Scored {
+            scores: scores.to_vec(),
+            distance: 4.5,
+        })
+    };
+    assert_eq!(check([0.25, 0.625, 0.125]), LimitCheck::Passed { best: 1 });
+    assert_eq!(check([0.5, 0.25, 0.25]), LimitCheck::TooClose);
+    let close = ScoreLimits {
+        min_top_score: 0.4,
+        ..limits
+    };
+    let duel = Scored {
+        scores: vec![0.45, 0.4, 0.15],
+        distance: 1.0,
+    };
+    assert_eq!(close.check(&duel), LimitCheck::TooClose);
+    let far = Scored {
+        scores: vec![1.0, 0.0],
+        distance: 4.6,
+    };
+    assert_eq!(limits.check(&far), LimitCheck::TooUnusual);
 }
 
 #[test]
