@@ -8,13 +8,13 @@ Halbrand has two recipes, each with its own rules. Protocol A asks which agent m
 
 ### 1. Compare agents under the same conditions
 
-Every agent must share runners and conditions with the others inside the same tasks. Only completed trials count as collected. If some agents share no runner with the rest, even through a chain of others, the plan says `confounded_no_overlap` and training is refused. With `allow_negative_control=True` you can train anyway, and every report is then marked as a negative control.
+Every agent must share runners and conditions with the others inside the same tasks. Only trials that finished without losing events count as collected. If some agents share no runner with the rest, even through a chain of others, the plan says `confounded_no_overlap` and training is refused. `train()` asks the same question again about the fit trials that hold enough evidence. With `allow_negative_control=True` you can train anyway, and every report is then marked as a negative control.
 
-`plan()` also reports `context_shortcut_accuracy`: how often the agent can be guessed from the recording setup alone, on tasks that were not used to learn it. A high share means that agents and setups are mixed up.
+`plan()` also reports `context_shortcut_accuracy`: how often the agent can be guessed from the recording setup alone, on tasks that were not used to learn it. A high share means that agents and setups are mixed up. If it is clearly above chance, the plan and every later report warn about it. [Planning a study](plan.md) explains all checks.
 
 ### 2. Keep related trials together
 
-Copies, retries and other trials of one task stay in one split. Each split has one purpose:
+Copies, retries and other trials of one task stay in one split. [Planning a study](plan.md) says how many tasks each split gets. Each has one purpose:
 
 | Split | Purpose |
 | --- | --- |

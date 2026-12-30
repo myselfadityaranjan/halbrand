@@ -35,6 +35,7 @@ markdown_extensions:
 nav:
   - Overview: index.md
   - Is It the Agent or the Harness?: harness-check.md
+  - Planning a Study: plan.md
   - Concepts & Two-Clock Replay: concepts.md
   - What Each View Measures: features.md
   - Pre-Training Feasibility Audit: feasibility.md
