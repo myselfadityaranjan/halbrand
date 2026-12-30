@@ -139,7 +139,7 @@ def test_a_step_cutoff_hides_later_steps(tmp_path: Path) -> None:
         ("C-c", "other"),
         ("", "other"),
         ("cd /repo", "other"),
-        ("python -c \"unbalanced", "run"),
+        ('python -c "unbalanced', "run"),
         ("cat a.py  # then we could run; pytest", "read"),
         ("cat a.py # it's fine; rm b.py", "read"),
         ("ls;# rm b.py", "read"),

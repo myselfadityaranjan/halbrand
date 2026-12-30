@@ -36,9 +36,10 @@ fn brute_force(
             code /= 3;
             f.insert(key.as_str(), v);
         }
-        let valid = groups
-            .values()
-            .all(|rows| rows.iter().all(|(k, y)| f[k.as_str()].is_none_or(|a| a == y)));
+        let valid = groups.values().all(|rows| {
+            rows.iter()
+                .all(|(k, y)| f[k.as_str()].is_none_or(|a| a == y))
+        });
         if !valid {
             continue;
         }
@@ -92,7 +93,10 @@ fn blueprint_east_west_synthetic_conflict_and_one_bit_resolution() {
     assert_eq!(res.status, FrontierStatus::Exact);
     let mins: Vec<Option<usize>> = res.curve.iter().map(|p| p.minimum).collect();
     assert_eq!(mins, vec![Some(0), Some(1), Some(2)]);
-    assert_eq!(res.curve[2].outside_rows_named, vec!["east/C/Y", "west/C/X"]);
+    assert_eq!(
+        res.curve[2].outside_rows_named,
+        vec!["east/C/Y", "west/C/X"]
+    );
 
     let zero = zero_budget_intersection(&g450, &o450).unwrap();
     assert!(zero.safe_groups.is_empty());
@@ -153,13 +157,23 @@ fn exact_branch_and_bound_matches_enumeration_and_scales_past_16() {
     assert_eq!(bnb.curve[18].minimum, Some(9));
 
     // Also verify branch-and-bound agrees with brute force on a tricky 6-group panel
-    let mut cfg_force_bnb = SolverConfig::default();
-    cfg_force_bnb.enum_width_limit = 2;
+    let cfg_force_bnb = SolverConfig {
+        enum_width_limit: 2,
+        ..SolverConfig::default()
+    };
     let bnb_small = compute_frontier(&groups, &outsiders, cfg_force_bnb).unwrap();
     let enum_small = compute_frontier(&groups, &outsiders, SolverConfig::default()).unwrap();
     assert_eq!(
-        bnb_small.curve.iter().map(|p| p.minimum).collect::<Vec<_>>(),
-        enum_small.curve.iter().map(|p| p.minimum).collect::<Vec<_>>()
+        bnb_small
+            .curve
+            .iter()
+            .map(|p| p.minimum)
+            .collect::<Vec<_>>(),
+        enum_small
+            .curve
+            .iter()
+            .map(|p| p.minimum)
+            .collect::<Vec<_>>()
     );
 }
 
@@ -167,7 +181,9 @@ fn exact_branch_and_bound_matches_enumeration_and_scales_past_16() {
 fn verifies_frontier_against_exhaustive_brute_force_on_500_seeded_panels() {
     let mut state: u64 = 111;
     let mut next_u64 = || {
-        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         state
     };
 
@@ -198,7 +214,10 @@ fn verifies_frontier_against_exhaustive_brute_force_on_500_seeded_panels() {
         for pt in &res.curve {
             if pt.status == FrontierPointStatus::Exact {
                 let req: BTreeSet<&str> = pt.required_keys.iter().map(String::as_str).collect();
-                let count_exposed = outsiders.values().filter(|k| req.contains(k.as_str())).count();
+                let count_exposed = outsiders
+                    .values()
+                    .filter(|k| req.contains(k.as_str()))
+                    .count();
                 assert_eq!(Some(count_exposed), pt.minimum);
             }
         }
@@ -247,12 +266,16 @@ fn blueprint_p17_ceiling_p22_profile_gap_and_p31_uncertainty_bounds() {
         ("p2".into(), vec![2, 8]),
         ("p3".into(), vec![0, 4]),
     ]);
-    let nonmates = BTreeMap::from([
-        ("n1".into(), 3),
-        ("n2".into(), 5),
-        ("n3".into(), 6),
-    ]);
-    let gap = profile_threshold_gap(&genuine, &nonmates, 3, 3, &[1, 2, 3], SolverConfig::default()).unwrap();
+    let nonmates = BTreeMap::from([("n1".into(), 3), ("n2".into(), 5), ("n3".into(), 6)]);
+    let gap = profile_threshold_gap(
+        &genuine,
+        &nonmates,
+        3,
+        3,
+        &[1, 2, 3],
+        SolverConfig::default(),
+    )
+    .unwrap();
     assert_eq!(gap.comparison[0].best_lookup, 0);
     assert_eq!(gap.comparison[0].smallest_threshold, 4);
     assert_eq!(gap.comparison[0].threshold_false_matches, 1);
@@ -303,7 +326,9 @@ fn missing_evidence_matches_brute_force_for_both_solvers() {
     let mut state: u64 = 111;
     // The low bits of this generator repeat quickly, so draw from the high ones.
     let mut pick = |n: u64| {
-        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         ((state >> 33) % n) as usize
     };
     for _ in 0..400 {

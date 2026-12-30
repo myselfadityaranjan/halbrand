@@ -47,8 +47,7 @@ def read_traces(root: Path, *, pilot: bool, workers: int) -> Traces:
     with ProcessPoolExecutor(workers) as pool:
         found = list(pool.map(_read, paths, chunksize=20))
     return {
-        (p.stem, p.parts[-2], p.parts[-3]): actions
-        for p, actions in zip(paths, found, strict=True)
+        (p.stem, p.parts[-2], p.parts[-3]): actions for p, actions in zip(paths, found, strict=True)
     }
 
 

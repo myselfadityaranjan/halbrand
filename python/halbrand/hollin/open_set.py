@@ -112,12 +112,18 @@ class OpenSetGate:
 
     @classmethod
     def from_state(cls, state: dict[str, Any]) -> OpenSetGate:
-        limits = finite_array(
+        top_score, margin_gap, distance = finite_array(
             [state["min_top_score"], state["min_margin_gap"], state["max_ood_z_distance"]],
             (3,),
             "gate thresholds",
         ).tolist()
-        gate = cls(*limits, status=str(state["status"]), calibration=dict(state["calibration"]))
+        gate = cls(
+            top_score,
+            margin_gap,
+            distance,
+            status=str(state["status"]),
+            calibration=dict(state["calibration"]),
+        )
         if state["reference"] is not None:
             shape = (len(state["reference"]["centre"]),)
             gate.known_centroid_ = finite_array(state["reference"]["centre"], shape, "centre")
@@ -129,17 +135,19 @@ class OpenSetGate:
     ) -> np.ndarray:
         ordered = np.sort(margins.scores, axis=1)
         runner_up = ordered[:, -2] if ordered.shape[1] > 1 else np.zeros(len(ordered))
-        return (
+        passes: np.ndarray = (
             (ordered[:, -1] >= top_score)
             & (ordered[:, -1] - runner_up >= self.min_margin_gap)
             & (distances <= max_distance)
         )
+        return passes
 
     def _ood_distances(self, x: np.ndarray) -> np.ndarray:
         if self.known_centroid_ is None or self.known_std_ is None or x.shape[0] == 0:
             return np.zeros(x.shape[0], dtype=np.float64)
         z = (x - self.known_centroid_) / self.known_std_
-        return np.sqrt(np.mean(z * z, axis=1))
+        distances: np.ndarray = np.sqrt(np.mean(z * z, axis=1))
+        return distances
 
     def decide(
         self,
@@ -299,9 +307,7 @@ def compute_agent_scorecard(
     per_candidate: dict[str, dict[str, Any]] = {}
     for cand in sorted({r["true_label"] for r in known_rows}):
         c_rows = [r for r in known_rows if r["true_label"] == cand]
-        c_correct = sum(
-            1 for r in c_rows if r["state"] == "issued" and r["pred_label"] == cand
-        )
+        c_correct = sum(1 for r in c_rows if r["state"] == "issued" and r["pred_label"] == cand)
         per_candidate[cand] = {
             "assigned": len(c_rows),
             "correct": c_correct,
@@ -321,9 +327,7 @@ def compute_agent_scorecard(
     # Outsider naming over both assigned and eligible outsiders
     out_states = Counter(r["state"] for r in outsiders)
     n_out_assigned = len(outsiders)
-    n_out_eligible = sum(
-        1 for r in outsiders if r["state"] not in SILENT_STATES
-    )
+    n_out_eligible = sum(1 for r in outsiders if r["state"] not in SILENT_STATES)
     n_out_named = sum(1 for r in outsiders if r["state"] == "issued")
 
     # Trials in one group are related, so the group is the unit of evidence.
@@ -334,9 +338,7 @@ def compute_agent_scorecard(
         (
             float(
                 sum(
-                    1
-                    for r in rows
-                    if r["state"] == "issued" and r["pred_label"] == r["true_label"]
+                    1 for r in rows if r["state"] == "issued" and r["pred_label"] == r["true_label"]
                 )
             ),
             float(len(rows)),

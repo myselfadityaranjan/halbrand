@@ -234,11 +234,17 @@ impl StudyConfig {
     pub fn primary_target(&self) -> AnorResult<(&str, i64)> {
         let Some((view, ms_str)) = self.primary.split_once('@') else {
             return Err(AnorError::MalformedStudy {
-                detail: format!("primary target '{}' must have format '<view>@<cutoff>'", self.primary),
+                detail: format!(
+                    "primary target '{}' must have format '<view>@<cutoff>'",
+                    self.primary
+                ),
             });
         };
         let cutoff: i64 = ms_str.parse().map_err(|_| AnorError::MalformedStudy {
-            detail: format!("invalid cutoff integer in primary target '{}'", self.primary),
+            detail: format!(
+                "invalid cutoff integer in primary target '{}'",
+                self.primary
+            ),
         })?;
         Ok((view, cutoff))
     }
@@ -246,7 +252,9 @@ impl StudyConfig {
     /// Runs semantic invariant checks on the parsed `study.toml`.
     pub fn validate(&self) -> AnorResult<()> {
         if self.version != 1 {
-            return Err(AnorError::UnsupportedStudyVersion { found: self.version });
+            return Err(AnorError::UnsupportedStudyVersion {
+                found: self.version,
+            });
         }
         if self.recipe == RecipeKind::Agent && self.candidates.len() < 2 {
             return Err(AnorError::MalformedStudy {
@@ -304,7 +312,9 @@ impl StudyConfig {
         let enrolled = self.recipe == RecipeKind::EnrolledContinuity;
         if enrolled != (self.claim == ClaimLevel::EnrolledContinuity) {
             return Err(AnorError::MalformedStudy {
-                detail: "recipe = 'enrolled_continuity' and claim = 'enrolled_continuity' go together".to_string(),
+                detail:
+                    "recipe = 'enrolled_continuity' and claim = 'enrolled_continuity' go together"
+                        .to_string(),
             });
         }
         if self.continuity.is_some() && !enrolled {
@@ -334,7 +344,9 @@ impl StudyConfig {
         }
         if !self.privacy.forbid_raw_content {
             return Err(AnorError::MalformedStudy {
-                detail: "privacy.forbid_raw_content cannot be disabled in standard Halbrand studies".to_string(),
+                detail:
+                    "privacy.forbid_raw_content cannot be disabled in standard Halbrand studies"
+                        .to_string(),
             });
         }
         Ok(())

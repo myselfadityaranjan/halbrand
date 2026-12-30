@@ -194,8 +194,12 @@ pub fn replay_trial(
     }
     // Input order carries no meaning: put the newest revision and its first arrival first.
     visible.sort_by(|a, b| {
-        (&a.stream_id, a.seq, b.revision, a.available_ms)
-            .cmp(&(&b.stream_id, b.seq, a.revision, b.available_ms))
+        (&a.stream_id, a.seq, b.revision, a.available_ms).cmp(&(
+            &b.stream_id,
+            b.seq,
+            a.revision,
+            b.available_ms,
+        ))
     });
 
     let mut duplicates_deduplicated = 0usize;
@@ -214,7 +218,10 @@ pub fn replay_trial(
             }
         }
         let newest = distinct[0];
-        let versions = distinct.iter().filter(|o| o.revision == newest.revision).count();
+        let versions = distinct
+            .iter()
+            .filter(|o| o.revision == newest.revision)
+            .count();
         superseded_revisions += distinct.len() - versions;
 
         let seq_map = by_stream.entry(newest.stream_id.clone()).or_default();
@@ -247,7 +254,11 @@ pub fn replay_trial(
         let mut segments: Vec<ReplaySegment> = Vec::new();
         let mut stream_gaps: Vec<SequenceGap> = Vec::new();
         let mut current_events: Vec<ObservationRecord> = Vec::new();
-        let mut expected_seq: Option<u64> = if config.require_zero_origin { Some(0) } else { None };
+        let mut expected_seq: Option<u64> = if config.require_zero_origin {
+            Some(0)
+        } else {
+            None
+        };
         let mut prev_segment_id: Option<u32> = None;
 
         for (seq, ev) in seq_map {
@@ -331,7 +342,10 @@ pub fn replay_trial(
     };
 
     let degraded_reason = if !quarantined.is_empty() {
-        Some(format!("quarantined_{}_conflicting_duplicates", quarantined.len()))
+        Some(format!(
+            "quarantined_{}_conflicting_duplicates",
+            quarantined.len()
+        ))
     } else {
         None
     };
@@ -341,7 +355,10 @@ pub fn replay_trial(
         cutoff_ms: config.cutoff_ms,
         source_granularity: config.source_granularity,
         streams,
-        total_input_events: observations.iter().filter(|o| o.trial_id == trial_id).count(),
+        total_input_events: observations
+            .iter()
+            .filter(|o| o.trial_id == trial_id)
+            .count(),
         total_visible_events,
         late_excluded_events,
         duplicates_deduplicated,

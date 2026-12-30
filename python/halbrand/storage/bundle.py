@@ -364,11 +364,14 @@ class RunBundle:
         text = json.dumps(payload, indent=2, sort_keys=True) + "\n"
         return self._write(name, text.encode("utf-8"))
 
-    def _read_json(self, name: str) -> Any:
+    def _read_json(self, name: str) -> dict[str, Any]:
         data = self._read(name)
         if data is None:
             raise ValueError(f"{name} has not been written yet")
-        return json.loads(data)
+        value = json.loads(data)
+        if not isinstance(value, dict):
+            raise ValueError(f"{name} does not hold a JSON object")
+        return value
 
     def read_manifest(self) -> dict[str, Any]:
         manifest = json.loads(self.manifest_path.read_text(encoding="utf-8"))
@@ -413,7 +416,8 @@ class RunBundle:
             raise ValueError(f"no trial, participant or artifact called '{record_id}'")
         out = apply_withdrawal(ledger, record_id, reason)
         self.write_ledger(out["ledger"])
-        return out["impact"]
+        impact: dict[str, Any] = out["impact"]
+        return impact
 
     def ensure_permitted(self, record_or_artifact_id: str) -> bool:
         return ensure_record_permitted(self.read_ledger(), record_or_artifact_id)

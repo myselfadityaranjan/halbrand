@@ -130,9 +130,7 @@ class DevelopmentTable:
         ]
         solved: dict[str, dict[str, Any]] = {}
         for kind, field in ((EXACT_KEY, "exact_key"), (FEATURE_VECTOR, "input_key")):
-            keys = {
-                tid: None if problems[tid] else view[field] for tid, view in views.items()
-            }
+            keys = {tid: None if problems[tid] else view[field] for tid, view in views.items()}
             if kind == FEATURE_VECTOR and _same_partition(solved[EXACT_KEY]["keys"], keys):
                 # Same problem, so only the names of the keys in the answer change.
                 names = {str(k): keys[t] for t, k in solved[EXACT_KEY]["keys"].items()}
@@ -186,9 +184,7 @@ class DevelopmentTable:
         zero = zero_budget_intersection(groups, nameable, incomplete_groups=incomplete)
         frontier = None
         if outsider_keys:
-            frontier = solve_frontier(
-                groups, outsider_keys, incomplete_groups=incomplete, **solver
-            )
+            frontier = solve_frontier(groups, outsider_keys, incomplete_groups=incomplete, **solver)
             # One worked example is enough; repeating it for every target would swamp the report.
             for point in frontier["curve"]:
                 if point["target"] != solver["first_target"]:

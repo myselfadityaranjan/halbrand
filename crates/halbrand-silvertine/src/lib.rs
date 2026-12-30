@@ -35,14 +35,23 @@ pub fn synthetic_event_stream(trial_id: &str, n_events: usize) -> Vec<Observatio
         .collect()
 }
 
+/// The `(key, label)` rows of each block, and the key of each outsider.
+pub type FrontierPanel = (
+    BTreeMap<String, Vec<(String, String)>>,
+    BTreeMap<String, String>,
+);
+
 /// Generates a solvable Minimum p-Union panel whose width is `n_groups`.
 ///
 /// Neighbouring blocks share a key, and each key has one label, so no block is blocked and the
 /// solver has to weigh overlapping outsider costs.
-pub fn synthetic_frontier_panel(
-    n_groups: usize,
-) -> (BTreeMap<String, Vec<(String, String)>>, BTreeMap<String, String>) {
-    let row = |i: usize| (format!("k{i:02}"), if i % 2 == 0 { "A" } else { "B" }.to_string());
+pub fn synthetic_frontier_panel(n_groups: usize) -> FrontierPanel {
+    let row = |i: usize| {
+        (
+            format!("k{i:02}"),
+            if i % 2 == 0 { "A" } else { "B" }.to_string(),
+        )
+    };
     let mut groups = BTreeMap::new();
     let mut outsiders = BTreeMap::new();
     for i in 0..n_groups {
@@ -72,7 +81,11 @@ mod tests {
             assert_eq!(report.status, FrontierStatus::Exact);
             assert_eq!((report.method.as_str(), report.width), (method, n));
             assert!(report.blocked_groups.is_empty());
-            assert!(report.subsets_examined >= 4096, "{}", report.subsets_examined);
+            assert!(
+                report.subsets_examined >= 4096,
+                "{}",
+                report.subsets_examined
+            );
             assert_eq!(report.curve[n].minimum, Some(outsiders.len()));
         }
     }

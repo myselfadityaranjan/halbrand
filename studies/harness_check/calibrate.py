@@ -99,9 +99,7 @@ def judge(case: str, pair: tuple[str, str], size: int, repeat: int) -> tuple[str
 def main() -> None:
     traces = read_traces(Path(sys.argv[1]).expanduser(), pilot=False, workers=10)
     features, tasks = extract(traces), sorted({task for task, _, _ in traces})
-    jobs = list(
-        itertools.product(CASES, itertools.combinations(MODELS, 2), SIZES, range(REPEATS))
-    )
+    jobs = list(itertools.product(CASES, itertools.combinations(MODELS, 2), SIZES, range(REPEATS)))
     table: dict[str, dict[int, Counter[str]]] = {c: defaultdict(Counter) for c in CASES}
     with ProcessPoolExecutor(12, initializer=_share, initargs=(features, tasks)) as pool:
         for case, size, verdict in pool.map(judge, *zip(*jobs, strict=True), chunksize=8):

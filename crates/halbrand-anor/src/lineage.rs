@@ -46,7 +46,12 @@ impl ArtifactLineageGraph {
 
     /// Registers a source record or derived artifact with its upstream parents.
     /// Registering an artifact again replaces it, along with its old parents.
-    pub fn register(&mut self, artifact_id: impl Into<String>, kind: impl Into<String>, parents: Vec<String>) {
+    pub fn register(
+        &mut self,
+        artifact_id: impl Into<String>,
+        kind: impl Into<String>,
+        parents: Vec<String>,
+    ) {
         let id = artifact_id.into();
         if let Some(old) = self.nodes.get(&id) {
             for p in &old.parents {
@@ -56,7 +61,10 @@ impl ArtifactLineageGraph {
             }
         }
         for p in &parents {
-            self.children.entry(p.clone()).or_default().insert(id.clone());
+            self.children
+                .entry(p.clone())
+                .or_default()
+                .insert(id.clone());
         }
         self.nodes.insert(
             id.clone(),
@@ -142,7 +150,11 @@ impl WithdrawalLedger {
 
     /// Revokes a participant or trial record, taints all derived artifacts, blocks future use,
     /// and logs the required deletion or retraining review action.
-    pub fn revoke(&mut self, record_id: impl Into<String>, reason: impl Into<String>) -> WithdrawalImpact {
+    pub fn revoke(
+        &mut self,
+        record_id: impl Into<String>,
+        reason: impl Into<String>,
+    ) -> WithdrawalImpact {
         let id = record_id.into();
         let why = reason.into();
         self.revoked_reasons.insert(id.clone(), why.clone());

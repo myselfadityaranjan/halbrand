@@ -37,7 +37,10 @@ pub enum AnorError {
     InvalidSchemaCombination { detail: String },
 
     #[error("untrusted label source '{source_kind}' cannot enter primary evaluation for trial '{trial_id}'")]
-    UntrustedLabelSource { trial_id: String, source_kind: String },
+    UntrustedLabelSource {
+        trial_id: String,
+        source_kind: String,
+    },
 
     #[error("unsupported study schema version {found}; expected version 1")]
     UnsupportedStudyVersion { found: u32 },
@@ -45,7 +48,9 @@ pub enum AnorError {
     #[error("malformed study configuration: {detail}")]
     MalformedStudy { detail: String },
 
-    #[error("bundle column order mismatch at index {index}: expected '{expected}', found '{found}'")]
+    #[error(
+        "bundle column order mismatch at index {index}: expected '{expected}', found '{found}'"
+    )]
     ColumnOrderMismatch {
         index: usize,
         expected: String,

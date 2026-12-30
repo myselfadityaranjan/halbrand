@@ -28,8 +28,8 @@ _TEST_SCRIPTS = ("runtests.py", "bin/test", "bin/doctest")
 _TEST_MODULES = ("pytest", "unittest", "nose", "tox")
 _WRAPPERS = ("command", "env", "exec", "nohup", "stdbuf", "sudo", "time", "timeout", "xargs")
 _KEYWORDS = ("!", "(", "{", "do", "elif", "else", "if", "then", "until", "while")
-_IGNORED = ("", "cd", "done", "echo", "esac", "exit", "export", "fi", "for", "printf", "set")
-_IGNORED += ("sleep", "true", "unset", "}", ")", "[", "popd", "pushd")
+_IGNORED_WORDS = "cd done echo esac exit export fi for popd printf pushd set sleep true unset"
+_IGNORED = ("", "}", ")", "[", *_IGNORED_WORDS.split())
 
 _HEREDOC = re.compile(r"(<<-?\s*(['\"]?)(\w+)\2[^\n]*)\n.*?(?:\n\s*\3[ \t]*(?=\n|$)|\Z)", re.DOTALL)
 # A comment starts at a word that begins with an unquoted #. Quoted text is matched first and kept.
@@ -76,9 +76,7 @@ def _simple_commands(text: str) -> list[tuple[list[str], bool]]:
 
 
 def _simple_action(words: list[str], writes: bool) -> str | None:
-    while words and (
-        words[0] in _KEYWORDS or words[0] in _WRAPPERS or re.match(r"\w+=", words[0])
-    ):
+    while words and (words[0] in _KEYWORDS or words[0] in _WRAPPERS or re.match(r"\w+=", words[0])):
         wrapped = words[0] in _WRAPPERS
         words = words[1:]
         while wrapped and words and re.match(r"-|\d+[smh]?$|\w+=", words[0]):
@@ -112,6 +110,8 @@ def _runs_tests(arguments: list[str]) -> bool:
     if script is None or "-c" in arguments[:script]:
         return "test" in arguments[:1]
     takes_verb = arguments[script].endswith(("manage.py", "setup.py"))
-    return arguments[script].endswith(_TEST_SCRIPTS) or arguments[script] == "test" or (
-        takes_verb and "test" in arguments[script + 1 : script + 2]
+    return (
+        arguments[script].endswith(_TEST_SCRIPTS)
+        or arguments[script] == "test"
+        or (takes_verb and "test" in arguments[script + 1 : script + 2])
     )

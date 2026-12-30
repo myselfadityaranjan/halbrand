@@ -183,16 +183,8 @@ class RobustContinuityComparator:
                 slice_name=slice_name,
             )
 
-        scales = (
-            self.scales_
-            if self.scales_ is not None
-            else np.ones(n_feats, dtype=np.float64)
-        )
-        weights = (
-            self.weights_
-            if self.weights_ is not None
-            else np.ones(n_feats, dtype=np.float64)
-        )
+        scales = self.scales_ if self.scales_ is not None else np.ones(n_feats, dtype=np.float64)
+        weights = self.weights_ if self.weights_ is not None else np.ones(n_feats, dtype=np.float64)
         gaps = np.abs(probe_meds[usable] - reference.feature_medians[usable]) / scales[usable]
         w = weights[usable]
         distance = float(np.sum(gaps * w) / np.sum(w))

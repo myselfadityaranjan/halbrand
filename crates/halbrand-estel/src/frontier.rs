@@ -175,8 +175,7 @@ pub fn zero_budget_intersection_partial(
     let safe_groups: Vec<String> = groups
         .iter()
         .filter(|(g, rows)| {
-            !incomplete.contains(*g)
-                && rows.iter().all(|(k, _)| safe_keys_set.contains(k.as_str()))
+            !incomplete.contains(*g) && rows.iter().all(|(k, _)| safe_keys_set.contains(k.as_str()))
         })
         .map(|(g, _)| g.clone())
         .collect();
@@ -572,13 +571,7 @@ fn solve_exact_branch_and_bound(
             best: (usize, isize, usize, Vec<usize>),
         }
 
-        fn dfs(
-            st: &mut State<'_>,
-            pos: usize,
-            chosen: usize,
-            current: &BitSet,
-            current_cost: usize,
-        ) {
+        fn dfs(st: &mut State<'_>, pos: usize, current: &BitSet, current_cost: usize) {
             if st.exhausted {
                 return;
             }
@@ -593,7 +586,7 @@ fn solve_exact_branch_and_bound(
                 return;
             }
 
-            // Count all viable groups satisfied by current key union (may exceed `chosen`).
+            // Count all viable groups satisfied by current key union.
             let completed = st
                 .viable_masks
                 .iter()
@@ -626,12 +619,12 @@ fn solve_exact_branch_and_bound(
                 next.union_with(&st.ordered_masks[pos]);
                 let (next_cost, _) = bitset_cost(&next, st.burden);
                 if next_cost <= st.best.0 {
-                    dfs(st, pos + 1, chosen + 1, &next, next_cost);
+                    dfs(st, pos + 1, &next, next_cost);
                 }
             }
 
             // Branch 2: Exclude group `pos`
-            dfs(st, pos + 1, chosen, current, current_cost);
+            dfs(st, pos + 1, current, current_cost);
         }
 
         let mut st = State {
@@ -642,11 +635,16 @@ fn solve_exact_branch_and_bound(
             budget: node_budget,
             nodes: 0,
             exhausted: false,
-            best: (init_cost, -(init_complete as isize), init_idxs.len(), init_idxs),
+            best: (
+                init_cost,
+                -(init_complete as isize),
+                init_idxs.len(),
+                init_idxs,
+            ),
         };
 
         let empty = BitSet::new(num_keys);
-        dfs(&mut st, 0, 0, &empty, 0);
+        dfs(&mut st, 0, &empty, 0);
         total_nodes += st.nodes;
 
         if st.exhausted {
@@ -724,7 +722,8 @@ fn build_curve(
         match chosen {
             None => curve.push(FrontierPoint::blank(quota, FrontierPointStatus::Impossible)),
             Some((cost, neg_complete, _, key_idxs)) => {
-                let required_keys: Vec<String> = key_idxs.iter().map(|&i| keys[i].clone()).collect();
+                let required_keys: Vec<String> =
+                    key_idxs.iter().map(|&i| keys[i].clone()).collect();
                 let named_set: BTreeSet<&str> = required_keys.iter().map(String::as_str).collect();
                 let mut named_bs = BitSet::new(keys.len());
                 for &i in &key_idxs {

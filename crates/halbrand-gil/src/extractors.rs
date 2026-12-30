@@ -229,12 +229,21 @@ fn input_key(values: &[f64], mask: &[bool]) -> String {
         .iter()
         .zip(mask)
         // Adding 0.0 turns -0.0 into 0.0, which models cannot tell apart.
-        .map(|(v, ok)| if *ok { (v + 0.0).to_string() } else { "_".to_string() })
+        .map(|(v, ok)| {
+            if *ok {
+                (v + 0.0).to_string()
+            } else {
+                "_".to_string()
+            }
+        })
         .collect::<Vec<_>>()
         .join(",")
 }
 
-fn preserve_degraded(summary: &ReplaySummary, computed: AssessmentState) -> (AssessmentState, Option<String>) {
+fn preserve_degraded(
+    summary: &ReplaySummary,
+    computed: AssessmentState,
+) -> (AssessmentState, Option<String>) {
     if summary.state == AssessmentState::Degraded {
         (AssessmentState::Degraded, summary.degraded_reason.clone())
     } else {
@@ -325,11 +334,7 @@ fn extract_counts(
             .streams
             .values()
             .next()
-            .filter(|s| {
-                s.gaps
-                    .iter()
-                    .all(|g| g.expected_seq > 1)
-            })
+            .filter(|s| s.gaps.iter().all(|g| g.expected_seq > 1))
             .and_then(|s| s.segments.first())
             .and_then(|seg| seg.events.get(1))
             .map(|ev| ev.event_kind == opts.bit_target_kind);

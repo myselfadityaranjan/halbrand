@@ -208,7 +208,8 @@ def _fit(x: np.ndarray, y: np.ndarray) -> Any:
 
 
 def worst(rows: list[dict[str, Any]]) -> str:
-    return min((row["verdict"] for row in rows), key=list(MEANING).index)
+    verdicts: list[str] = [row["verdict"] for row in rows]
+    return min(verdicts, key=list(MEANING).index)
 
 
 def as_text(report: dict[str, Any]) -> str:

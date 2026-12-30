@@ -133,9 +133,7 @@ def _decide(
         decided = estimator.predict_stateful(batch)
     else:
         x = estimator.preprocessor.transform(batch)
-        decided = [
-            (d["state"], d["label"], d["reason"]) for d in gate.decide(batch, margins, x)
-        ]
+        decided = [(d["state"], d["label"], d["reason"]) for d in gate.decide(batch, margins, x)]
     out = []
     for a, (state, label, reason), scores in zip(rows, decided, margins.scores, strict=True):
         if a["terminal_status"] != "completed":

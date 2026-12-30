@@ -137,9 +137,7 @@ def test_runner_shortcut_parity_with_blueprint_p35(tmp_path) -> None:
         "outside_candidate_test = true", "outside_candidate_test = false"
     )
     primary = next(line for line in text.splitlines() if line.startswith("primary"))
-    bundle = RunBundle.init(
-        tmp_path / "s.hb", text.replace(primary, 'primary = "counts_v1@800"')
-    )
+    bundle = RunBundle.init(tmp_path / "s.hb", text.replace(primary, 'primary = "counts_v1@800"'))
     for table in ("assignments", "observations", "context", "labels", "splits"):
         rows = [r for r in cohort[table] if r["trial_id"] in kept]
         getattr(bundle, f"write_{table}")(rows)

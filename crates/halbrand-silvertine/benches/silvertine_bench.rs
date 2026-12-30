@@ -14,7 +14,14 @@ fn bench_ithil_replay_and_gil_extract(c: &mut Criterion) {
     group.throughput(Throughput::Elements(10_000));
 
     group.bench_function("ithil_replay_10k_events", |b| {
-        b.iter(|| replay_trial(black_box("bench-10k"), black_box(&stream_10k), black_box(&cfg)).unwrap())
+        b.iter(|| {
+            replay_trial(
+                black_box("bench-10k"),
+                black_box(&stream_10k),
+                black_box(&cfg),
+            )
+            .unwrap()
+        })
     });
 
     let replayed = replay_trial("bench-10k", &stream_10k, &cfg).unwrap();
@@ -31,12 +38,7 @@ fn bench_estel_frontier(c: &mut Criterion) {
 
     group.bench_function("exact_enumeration_width_12", |b| {
         b.iter(|| {
-            compute_frontier(
-                black_box(&g12),
-                black_box(&o12),
-                SolverConfig::lab_strict(),
-            )
-            .unwrap()
+            compute_frontier(black_box(&g12), black_box(&o12), SolverConfig::lab_strict()).unwrap()
         })
     });
 

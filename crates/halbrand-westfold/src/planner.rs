@@ -144,7 +144,8 @@ pub fn analyze_coverage(
     let cond_set: BTreeSet<&str> = conditions.iter().map(String::as_str).collect();
 
     let mut by_block: BTreeMap<String, BTreeSet<(String, String, String)>> = BTreeMap::new();
-    let mut runner_counts: BTreeMap<String, usize> = runners.iter().map(|r| (r.clone(), 0)).collect();
+    let mut runner_counts: BTreeMap<String, usize> =
+        runners.iter().map(|r| (r.clone(), 0)).collect();
     let mut candidate_runners: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
     for slot in observed {
@@ -216,7 +217,11 @@ pub fn analyze_coverage(
         // Evaluate 1-run additions
         for ms in &block_missing {
             let mut next = present.clone();
-            next.insert((ms.candidate.clone(), ms.runner.clone(), ms.condition.clone()));
+            next.insert((
+                ms.candidate.clone(),
+                ms.runner.clone(),
+                ms.condition.clone(),
+            ));
             let (new_ac, new_rc) = count_contrasts(&next, candidates, runners, conditions);
             let dac = new_ac - base_ac;
             let drc = new_rc - base_rc;
@@ -288,7 +293,10 @@ pub fn analyze_coverage(
     recommendations.sort_by(|a, b| {
         b.completes_missing_factor_overlap
             .cmp(&a.completes_missing_factor_overlap)
-            .then_with(|| b.contrasts_per_unit_cost.total_cmp(&a.contrasts_per_unit_cost))
+            .then_with(|| {
+                b.contrasts_per_unit_cost
+                    .total_cmp(&a.contrasts_per_unit_cost)
+            })
             .then_with(|| {
                 let min_a = a
                     .slots
