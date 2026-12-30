@@ -34,6 +34,7 @@ markdown_extensions:
 
 nav:
   - Overview: index.md
+  - Is It the Agent or the Harness?: harness-check.md
   - Concepts & Two-Clock Replay: concepts.md
   - Pre-Training Feasibility Audit: feasibility.md
   - Protocols A & B: protocols.md

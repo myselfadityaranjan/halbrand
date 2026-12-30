@@ -40,6 +40,7 @@ from halbrand._design import (
     label_warnings,
     retention_warnings,
 )
+from halbrand._harness import CLEAR, MEANING, check_harness, match_runs, worst
 from halbrand._slices import score_by_condition, unfamiliar_lines
 from halbrand._splits import outsider_warnings, split_by_task_and_outsider
 from halbrand.hollin import (
@@ -101,7 +102,7 @@ _MODEL_SETTINGS = (
     "primary",
     "seed",
 )
-_REPORTS = ("plan", "audit", "fit", "evaluation")
+_REPORTS = ("plan", "check", "audit", "fit", "evaluation")
 
 
 def _cutoff_unit(cfg: dict[str, Any]) -> str:
@@ -354,6 +355,78 @@ class Study:
             "splits_materialized": True,
         }
         self.bundle.write_report("plan.json", report, sources=[a["trial_id"] for a in assignments])
+        return report
+
+    def check(self) -> dict[str, Any]:
+        """Asks whether a comparison between the candidates could be about their harness.
+
+        Uses completed development trials only. For each pair of agents, a classifier learns to
+        tell them apart in one harness and is then tested there and in another. If it only works
+        where it was trained, what sets the agents apart depends on the harness.
+        """
+        cfg = self.bundle.read_study_config()
+        if not self.bundle.read_splits():
+            self._plan()
+        withdrawn = self.bundle.withdrawn_trials()
+        labels = {lbl["trial_id"]: lbl["target"] for lbl in self.bundle.read_labels()}
+        roles = _active_roles(self.bundle.read_splits())
+        context = {c["trial_id"]: c for c in self.bundle.read_context()}
+        trials = [
+            a
+            for a in self.bundle.read_assignments()
+            if a["planned_role"] == "known"
+            and roles.get(a["trial_id"]) in ("fit", "selection")
+            and a["trial_id"] not in withdrawn
+            and a["trial_id"] in labels
+            and a["trial_id"] in context
+            and a["terminal_status"] == "completed"
+            and not a["dropped_events"]
+        ]
+        if not trials:
+            raise ValueError("no completed development trial has both a label and a context record")
+        ids = [a["trial_id"] for a in trials]
+        wanted = set(ids)
+        obs_by_trial = _group_observations_by_trial(
+            [o for o in self.bundle.read_observations() if o["trial_id"] in wanted]
+        )
+        options = cfg["extract"]
+        if any(uses_vocabulary(view) for view in cfg["views"]):
+            vocabulary_coverage((o for t in ids for o in obs_by_trial.get(t, [])), options)
+        ordered = [t for t in ids if _granularity(context, t) != "summary_only"]
+        features = {}
+        for view in cfg["views"]:
+            fitting = ordered if descriptor_for_view(view, options)["requires_adjacency"] else ids
+            for cutoff in cfg["cutoffs_ms"] or cfg["cutoffs_steps"]:
+                found = _extract_feature_map(fitting, obs_by_trial, cutoff, view, options, context)
+                features[f"{view}@{cutoff}"] = {t: item["view"] for t, item in found.items()}
+        # Agents that did nothing look alike, so runs without evidence must not count as a pass.
+        usable = [
+            a
+            for a in trials
+            if any(
+                a["trial_id"] in table and why_unusable(a, table[a["trial_id"]]) is None
+                for table in features.values()
+            )
+        ]
+        comparisons = check_harness(
+            match_runs(usable, labels, context),
+            group_trials(usable, context, cfg["group_by"]),
+            features,
+            cfg["candidates"],
+            seed=cfg["seed"],
+        )
+        for row in comparisons:
+            _, row["finding"], row["advice"] = MEANING[row["verdict"]]
+        verdict = worst(comparisons)
+        report = {
+            "scope": "development_table_only",
+            "verdict": verdict,
+            "clear": verdict in CLEAR,
+            "comparisons": comparisons,
+            "without_actions": len(trials) - len(usable),
+            "cutoff_unit": _cutoff_unit(cfg),
+        }
+        self.bundle.write_report("check.json", report, sources=ids)
         return report
 
     def audit(
@@ -766,6 +839,11 @@ class Study:
                 f"(missing slots: `{summary['plan']['coverage']['missing_count']}`)"
             )
             lines += [f"- Warning: {w}" for w in summary["plan"]["warnings"]]
+        if summary["check"]:
+            lines += [
+                f"- Harness check, {' vs '.join(row['agents'])}: {row['finding']}"
+                for row in summary["check"]["comparisons"]
+            ]
         if summary["audit"]:
             rec = summary["audit"]["recommendation"]
             lines.append(f"- Feasibility Recommendation: `{json.dumps(rec)}`")
