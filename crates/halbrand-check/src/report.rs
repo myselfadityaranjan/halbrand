@@ -1162,10 +1162,10 @@ harnesses.
             text.contains("No version is recorded for 5 of 6 harnesses."),
             "{text}"
         );
-        // The command line says something after it, which takes two lines.
-        for most in [SCREEN, SCREEN - 2] {
+        // The command line says something after it, which takes two lines. Nothing fits on one.
+        for most in [SCREEN, SCREEN - 2, 1] {
             let text = report.in_lines(most);
-            assert!(text.lines().count() <= most, "{text}");
+            assert!(text.lines().count() <= most.max(SCREEN - 2), "{text}");
             assert!(text.lines().all(|l| l.chars().count() <= 100), "{text}");
             for verdict in ScoreVerdict::ALL {
                 assert!(text.contains(verdict.finding()), "{text}");
