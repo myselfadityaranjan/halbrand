@@ -961,6 +961,7 @@ class ImportedWith(TypedDict):
     halbrand: str
     layout: str
     tools: dict[str, Any]
+    warnings: int
 
 
 class ViewDescriptor(TypedDict):

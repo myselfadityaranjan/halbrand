@@ -291,7 +291,7 @@ Halbrand writes this file. `RunBundle.read_manifest()` returns it.
 | `input_snapshot_sha256` | One checksum over those of all tables |
 | `splits_made_with` | The settings that made the splits, or nothing if you supplied them |
 | `checked_before_split` | Whether `check` ran before the tasks were split, and so has seen the test tasks |
-| `imported_with` | For an imported study: the version of Halbrand, the layout, and the rules from your file for `--tools` |
+| `imported_with` | For an imported study: the version of Halbrand, the layout, the rules from your file for `--tools`, and how many warnings the import gave |
 | `test_set_openings` | Every look at the test set: when, and with which models. The first one lists the trials. |
 | `changes` | How often the study was changed |
 | `written_by` | The version of Halbrand that wrote each model and report |
