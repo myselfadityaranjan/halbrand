@@ -1,16 +1,16 @@
 //! How often is a comparison of two versions wrong, and how often does it find a real change?
 //!
 //! `cargo run --release -p halbrand-check --example calibrate_versions -- results OUT.json`
-//! and the same with `scores`, `needed`, `behaviour` and `strength`, or with
+//! and the same with `scores`, `harness`, `needed`, `behaviour` and `strength`, or with
 //! `real OUT.json TRIALS.json` for trials that were run by several agents and have scores. Each takes
-//! a minute or two.
+//! a few minutes.
 
 #[path = "../tests/made_up/mod.rs"]
 mod made_up;
 
 use std::collections::BTreeMap;
 
-use halbrand_check::diff::{compare, Answer, BehaviourVerdict, Comparison, Versions};
+use halbrand_check::diff::{compare, Answer, BehaviourVerdict, Comparison, Verdict, Versions};
 use halbrand_check::{Effort, Run, Study, Trials};
 use made_up::versions::*;
 use made_up::*;
@@ -36,6 +36,7 @@ struct Results {
     solved: &'static str,
     /// Percent of all tasks.
     change: f64,
+    margin: f64,
     tasks: usize,
     studies: u64,
     /// Percent of all studies.
@@ -59,27 +60,55 @@ struct Graded {
     coverage: f64,
 }
 
-/// How good the number of tasks is that a report asks for if it cannot tell.
+/// What is said if only the harness changed, while both versions of the agent were running.
+#[derive(Serialize)]
+struct Upgraded {
+    /// The share of runs in the new harness, by the old and the new version.
+    upgraded: [f64; 2],
+    repeats: usize,
+    tasks: usize,
+    studies: u64,
+    /// Percent of all studies. In the others, some runs could be compared.
+    refused: f64,
+    worse: f64,
+    better: f64,
+    no_worse: f64,
+}
+
+/// How good the numbers of tasks are that a report asks for if it cannot tell.
 #[derive(Serialize)]
 struct Needed {
-    runs: &'static str,
-    solved: &'static str,
+    /// How often the versions ran, and what their results are.
+    study: String,
     change: f64,
     tasks: usize,
     /// Studies that could not tell.
     unclear: usize,
+    /// To tell a loss of the margin from no loss.
+    margin: Asked,
+    /// To show a change as large as the one that was found.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    this_change: Option<Asked>,
+}
+
+#[derive(Serialize)]
+struct Asked {
+    /// How many of these studies ask for it, in percent.
+    asked: f64,
     /// The number of tasks that a tenth, half, and nine tenths of them stay below.
-    needed: [usize; 3],
-    /// How often a new study with that many tasks can tell, in percent.
+    tasks: [usize; 3],
+    /// How often a new study with that many tasks has the answer, in percent.
     settled: f64,
 }
 
 #[derive(Serialize)]
 struct Behaviour {
     habits: &'static str,
+    runs: &'static str,
     /// By the old and the new version.
     repeats: [usize; 2],
     tasks: usize,
+    groups: usize,
     studies: u64,
     different: f64,
     /// Only for studies that learn.
@@ -89,8 +118,11 @@ struct Behaviour {
 }
 
 fn percent(found: &[Comparison], is: impl Fn(&Comparison) -> bool) -> f64 {
-    let n = found.iter().filter(|c| is(c)).count();
-    (1000.0 * n as f64 / found.len() as f64).round() / 10.0
+    rounded_share(found.iter().filter(|c| is(c)).count(), found.len())
+}
+
+fn rounded_share(some: usize, all: usize) -> f64 {
+    (1000.0 * some as f64 / all as f64).round() / 10.0
 }
 
 fn ask(studies: u64, effort: Effort, study: impl Fn(u64) -> Versions + Sync) -> Vec<Comparison> {
@@ -98,17 +130,19 @@ fn ask(studies: u64, effort: Effort, study: impl Fn(u64) -> Versions + Sync) -> 
     (1..=studies).into_par_iter().map(ask).collect()
 }
 
-fn results(design: Design, success: Success, change: f64, tasks: usize) -> Results {
+fn results(design: Design, success: Success, [change, margin]: [f64; 2], tasks: usize) -> Results {
     let studies = if tasks < 1000 { STUDIES } else { LONG_STUDIES };
     let mean = mean(design, success);
-    let found = ask(studies, Effort::default(), |seed| {
-        scored(tasks, design, success, mean, change, seed)
+    let found = ask(studies, Effort::default(), |seed| Versions {
+        margin,
+        ..scored(tasks, design, success, mean, change, seed)
     });
     let answer = |is: Answer| percent(&found, |c| c.results.verdict.answer() == is);
     Results {
         runs: design.name,
         solved: success.name,
         change: 100.0 * change,
+        margin: 100.0 * margin,
         tasks,
         studies,
         worse: answer(Answer::Worse),
@@ -142,40 +176,84 @@ fn graded_scores(name: &'static str, scores: Scores, change: f64, tasks: usize) 
     }
 }
 
-fn needed(design: Design, success: Success, change: f64, tasks: usize) -> Needed {
-    let mean = mean(design, success);
-    let study = |tasks, seed| {
-        let versions = scored(tasks, design, success, mean, change, seed);
-        compare(versions, Effort::default())
-            .unwrap()
-            .comparison
-            .unwrap()
-            .results
+fn upgraded(upgraded: [f64; 2], repeats: usize, tasks: usize) -> Upgraded {
+    let ask = |seed| {
+        let versions = harness_mix(tasks, repeats, upgraded, seed);
+        let report = compare(versions, Effort::default()).unwrap();
+        (report.comparison.is_err(), report.answer())
     };
-    let asked = (1..=STUDIES).into_par_iter().filter_map(|seed| {
-        let needed = study(tasks, seed).tasks_needed?;
-        let settled = study(needed, seed + STUDIES).verdict.answer() != Answer::CannotTell;
-        Some((needed, settled))
-    });
-    let mut asked: Vec<(usize, bool)> = asked.collect();
-    asked.sort_unstable();
-    let settled = asked.iter().filter(|(_, settled)| *settled).count();
-    let at = |tenths: usize| asked[(asked.len() - 1) * tenths / 10].0;
-    Needed {
-        runs: design.name,
-        solved: success.name,
-        change: 100.0 * change,
+    let found: Vec<(bool, Answer)> = (1..=LONG_STUDIES).into_par_iter().map(ask).collect();
+    let share = |is: &dyn Fn(&(bool, Answer)) -> bool| {
+        rounded_share(found.iter().filter(|f| is(f)).count(), found.len())
+    };
+    let answer = |is: Answer| share(&|(_, answer)| *answer == is);
+    Upgraded {
+        upgraded,
+        repeats,
         tasks,
-        unclear: asked.len(),
-        needed: [at(1), at(5), at(9)],
-        settled: (1000.0 * settled as f64 / asked.len() as f64).round() / 10.0,
+        studies: LONG_STUDIES,
+        refused: share(&|(refused, _)| *refused),
+        worse: answer(Answer::Worse),
+        better: answer(Answer::Better),
+        no_worse: answer(Answer::NoWorse),
     }
+}
+
+/// `study` makes one with that many tasks from a seed.
+fn needed(
+    name: String,
+    change: f64,
+    tasks: usize,
+    study: impl Fn(usize, u64) -> Versions + Sync,
+) -> Option<Needed> {
+    let study = |tasks, seed| {
+        let report = compare(study(tasks, seed), Effort::default()).unwrap();
+        report.comparison.unwrap().results
+    };
+    let first = (1..=LONG_STUDIES).into_par_iter().filter_map(|seed| {
+        let found = study(tasks, seed);
+        let for_margin = found.tasks_needed?;
+        let verdict = study(for_margin, seed + LONG_STUDIES).verdict;
+        let for_margin = (for_margin, verdict.answer() != Answer::CannotTell);
+        let for_this = found.tasks_for_this_change.map(|tasks| {
+            let shown = match found.change.value < 0.0 {
+                true => Verdict::Worse,
+                false => Verdict::Better,
+            };
+            (
+                tasks,
+                study(tasks, seed + 2 * LONG_STUDIES).verdict == shown,
+            )
+        });
+        Some((for_margin, for_this))
+    });
+    let (for_margin, for_this): (Vec<_>, Vec<_>) = first.collect();
+    let unclear = for_margin.len();
+    let asked = |mut asked: Vec<(usize, bool)>| {
+        asked.sort_unstable();
+        let settled = asked.iter().filter(|(_, settled)| *settled).count();
+        let at = |tenths: usize| asked[(asked.len() - 1) * tenths / 10].0;
+        // A tenth of a few studies says nothing.
+        (asked.len() >= 50).then(|| Asked {
+            asked: rounded_share(asked.len(), unclear),
+            tasks: [at(1), at(5), at(9)],
+            settled: rounded_share(settled, asked.len()),
+        })
+    };
+    Some(Needed {
+        study: name,
+        change,
+        tasks,
+        unclear,
+        margin: asked(for_margin)?,
+        this_change: asked(for_this.into_iter().flatten().collect()),
+    })
 }
 
 fn behaviour(
     name: &'static str,
     change: Habits,
-    repeats: [usize; 2],
+    repeats: Repeats,
     tasks: usize,
     learn: bool,
 ) -> Behaviour {
@@ -187,8 +265,10 @@ fn behaviour(
     let says = |is| percent(&found, |c| c.behaviour.as_ref().unwrap().verdict == is);
     Behaviour {
         habits: name,
-        repeats,
+        runs: repeats.name,
+        repeats: repeats.runs,
         tasks,
+        groups: tasks.div_ceil(repeats.related),
         studies,
         different: says(BehaviourVerdict::Different),
         alike: learn.then(|| says(BehaviourVerdict::Alike)),
@@ -196,21 +276,26 @@ fn behaviour(
     }
 }
 
-const THREE_RUNS: Design = Design {
-    name: "three runs",
-    runs: [3, 3],
-    ..ONE_RUN
-};
+const fn repeated(name: &'static str, runs: [usize; 2]) -> Design {
+    Design {
+        name,
+        runs,
+        ..ONE_RUN
+    }
+}
+
+const TWO_AND_ONE: Design = repeated("two old runs, one new", [2, 1]);
+const TWO_RUNS: Design = repeated("two runs", [2, 2]);
+const THREE_RUNS: Design = repeated("three runs", [3, 3]);
+const FIVE_AND_ONE: Design = repeated("five old runs, one new", [5, 1]);
 
 fn all_results() -> Vec<Results> {
     let designs = [
         ONE_RUN,
+        TWO_AND_ONE,
+        TWO_RUNS,
         THREE_RUNS,
-        Design {
-            name: "five old runs, one new",
-            runs: [5, 1],
-            ..ONE_RUN
-        },
+        FIVE_AND_ONE,
         Design {
             name: "one run, five related tasks",
             related: 5,
@@ -224,15 +309,43 @@ fn all_results() -> Vec<Results> {
     ];
     let mut found = Vec::new();
     for design in designs {
-        for success in [RARE, HALF, SURE, COMMON, NEARLY_ALL] {
-            for change in [0.0, -0.05, -0.1, -0.2] {
-                if success == RARE && change < -0.05 {
-                    continue;
-                }
-                found.extend(SIZES.map(|tasks| results(design, success, change, tasks)));
+        for success in [RARE, HALF, SURE, COMMON, NEARLY_ALL, FLAKY] {
+            let few: &[f64] = match success == COMMON {
+                true => &[0.0, -0.05, -0.1, -0.2],
+                false => &[0.0, -0.05],
+            };
+            for change in few {
+                let study = |tasks| results(design, success, [*change, 0.05], tasks);
+                found.extend(SIZES.map(study));
             }
         }
         println!("{} done", design.name);
+    }
+    for design in [ONE_RUN, TWO_AND_ONE, TWO_RUNS, THREE_RUNS, FIVE_AND_ONE] {
+        for success in [COMMON, NEARLY_ALL, FLAKY] {
+            for change in [0.0, -0.01] {
+                let study = |tasks| results(design, success, [change, 0.01], tasks);
+                found.extend(SIZES.map(study));
+            }
+        }
+    }
+    found
+}
+
+fn all_harness() -> Vec<Upgraded> {
+    let shares = [
+        [0.0, 0.05],
+        [0.0, 1.0],
+        [0.02, 0.98],
+        [0.1, 0.9],
+        [0.3, 0.7],
+        [0.3, 0.9],
+    ];
+    let mut found = Vec::new();
+    for share in shares {
+        for repeats in [1, 3] {
+            found.extend([50, 200, 1000].map(|tasks| upgraded(share, repeats, tasks)));
+        }
     }
     found
 }
@@ -265,11 +378,27 @@ fn all_scores() -> Vec<Graded> {
 
 fn all_needed() -> Vec<Needed> {
     let mut found = Vec::new();
+    let changes = [0.0, -0.05, -0.1, -0.2, -0.4];
     for design in [ONE_RUN, THREE_RUNS] {
         for success in [HALF, COMMON, NEARLY_ALL] {
-            for change in [0.0, -0.05] {
-                found.extend([20, 50, 100].map(|tasks| needed(design, success, change, tasks)));
+            let mean = mean(design, success);
+            let name = format!("{}, solved {}", design.name, success.name);
+            for change in changes {
+                let study = |tasks, seed| scored(tasks, design, success, mean, change, seed);
+                let ask = |tasks| needed(name.clone(), change, tasks, study);
+                found.extend([10, 20, 50, 100].into_iter().filter_map(ask));
             }
+        }
+    }
+    for (name, scores) in [
+        ("little noise", Scores::Noisy(0.03)),
+        ("much noise", Scores::Noisy(0.3)),
+        ("nothing on 5 in 100 tasks", Scores::RareLoss(0.05)),
+    ] {
+        for change in changes {
+            let study = |tasks, seed| graded(tasks, scores, change, seed);
+            let ask = |tasks| needed(format!("other scores, {name}"), change, tasks, study);
+            found.extend([10, 20, 50, 100].into_iter().filter_map(ask));
         }
     }
     found
@@ -290,14 +419,26 @@ fn all_behaviour(learn: bool) -> Vec<Behaviour> {
     for (name, change) in changes {
         let ask = |repeats, tasks| behaviour(name, change, repeats, tasks, learn);
         if learn {
-            found.extend([20, 100, 300].map(|tasks| ask([1, 1], tasks)));
+            found.extend([20, 100, 300].map(|tasks| ask([1, 1].into(), tasks)));
             continue;
         }
-        found.extend([10, 20, 50, 100].map(|tasks| ask([1, 1], tasks)));
+        found.extend([10, 20, 50, 100].map(|tasks| ask([1, 1].into(), tasks)));
         if name != "large change" {
             for repeats in [[3, 3], [5, 1], [10, 1]] {
+                found.extend([10, 20, 50].map(|tasks| ask(repeats.into(), tasks)));
+            }
+        }
+        if name == "alike" {
+            for repeats in [
+                Repeats::copies([5, 5]),
+                Repeats::copies([5, 1]),
+                Repeats::apart_by_task([1, 1]),
+                Repeats::apart_by_task([5, 5]),
+            ] {
                 found.extend([10, 20, 50].map(|tasks| ask(repeats, tasks)));
             }
+            let by_group = Repeats::apart_by_group(10);
+            found.extend([20, 40, 80, 120, 200].map(|tasks| ask(by_group, tasks)));
         }
         println!("{name} done");
     }
@@ -403,6 +544,7 @@ fn main() {
     let text = match args[0].as_str() {
         "results" => lines(&all_results()),
         "scores" => lines(&all_scores()),
+        "harness" => lines(&all_harness()),
         "needed" => lines(&all_needed()),
         "behaviour" => lines(&all_behaviour(false)),
         "strength" => lines(&all_behaviour(true)),
