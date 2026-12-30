@@ -16,6 +16,7 @@ use halbrand::{
     compare, AuditOptions, AuditReport, CheckScope, Error, EstimatorName, FitOptions, NewStudy,
     Study, TestOptions, Verdict,
 };
+use halbrand_anor::sha256_hex;
 use halbrand_bundle::BundleError;
 use halbrand_estel::audit::{EvidenceReport, ViewReport};
 use serde::de::DeserializeOwned;
@@ -749,6 +750,61 @@ fn an_audit_says_which_actions_a_view_does_not_count() {
     };
     assert_eq!(path.vocabulary.as_ref().unwrap().unlisted_kinds, ["wait"]);
     assert_eq!(timing.vocabulary, None);
+}
+
+#[test]
+fn a_test_scores_only_the_model_that_was_asked_for() {
+    let (_folder, study) = easy_study();
+    let fit = study.fit(&FitOptions::default()).unwrap();
+    assert_eq!(fit.models.len(), 2);
+    for (name, model) in &fit.models {
+        let file = study.bundle().read_model(name.as_str()).unwrap();
+        assert_eq!(model.sha256, Some(sha256_hex(file.as_bytes())));
+    }
+    let model = Some(EstimatorName::WhiteTree);
+    let test = study.test(&TestOptions { model }).unwrap();
+    assert_eq!(
+        test.models.into_keys().collect::<Vec<_>>(),
+        [EstimatorName::WhiteTree]
+    );
+    let opened = study.bundle().manifest().unwrap().test_set_openings;
+    assert_eq!(opened[0].models.keys().collect::<Vec<_>>(), ["white_tree"]);
+}
+
+#[test]
+fn a_test_leaves_out_withdrawn_trials_and_falls_with_its_model() {
+    let (_folder, study) = easy_study();
+    study.fit(&TREE).unwrap();
+    let splits = study.bundle().tables().unwrap().splits;
+    let first = |role| splits.iter().find(|s| s.role == role).unwrap();
+    let sealed = &first(SplitRole::Test).trial_id;
+    study.withdraw(sealed, "asked").unwrap();
+    let test = study.test(&TestOptions::default()).unwrap();
+    let scored = &test.models[&EstimatorName::WhiteTree].known_predictions;
+    let all = splits.iter().filter(|s| s.role == SplitRole::Test).count();
+    assert_eq!(scored.len(), all - 1);
+    assert!(scored.iter().all(|trial| trial.scored.trial_id != *sealed));
+
+    // The test never read this trial, but the model did.
+    let bundle = study.bundle();
+    assert!(bundle.ensure_permitted("report/evaluation.json").is_ok());
+    study
+        .withdraw(&first(SplitRole::Fit).trial_id, "asked")
+        .unwrap();
+    assert!(bundle.ensure_permitted("report/evaluation.json").is_err());
+}
+
+#[test]
+fn a_test_trial_without_a_part_stops_the_test_before_anyone_looks() {
+    let (_folder, study) = easy_study();
+    study.fit(&TREE).unwrap();
+    let mut splits = study.bundle().tables().unwrap().splits;
+    let sealed = splits.iter().position(|s| s.role == SplitRole::Test);
+    let gone = splits.remove(sealed.unwrap());
+    study.bundle().write_splits(&splits, None).unwrap();
+    let error = study.test(&TestOptions::default()).unwrap_err().to_string();
+    assert!(error.contains(&gone.trial_id), "{error}");
+    assert_eq!(study.bundle().manifest().unwrap().test_set_openings, []);
 }
 
 #[test]
