@@ -110,6 +110,13 @@ fn a_study_goes_from_its_records_to_the_final_test() {
     assert_same(&report.audit, &audit);
     assert_same(&report.fit, &fit);
     assert_same(&report.evaluation, &again);
+    let page = report.to_string();
+    for line in [
+        "- Coverage Status: `crossed` (missing slots: `0`)",
+        "- Claim tested: `model_family`",
+    ] {
+        assert!(page.lines().any(|found| found == line), "{page}");
+    }
 }
 
 #[test]
