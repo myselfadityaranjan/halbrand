@@ -504,6 +504,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+ "snap",
  "tempfile",
  "thiserror",
 ]

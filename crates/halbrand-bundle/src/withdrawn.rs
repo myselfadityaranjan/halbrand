@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use parquet::basic::Compression;
-use parquet::column::reader::{ColumnReader, ColumnReaderImpl};
+use parquet::column::reader::{get_column_reader, ColumnReader, ColumnReaderImpl};
 use parquet::column::writer::{ColumnWriter, ColumnWriterImpl};
 use parquet::data_type::{ByteArray, DataType};
 use parquet::errors::{ParquetError, Result as ParquetResult};
@@ -15,6 +15,7 @@ use parquet::file::reader::{FileReader, SerializedFileReader};
 use parquet::file::writer::SerializedFileWriter;
 
 use crate::error::Result;
+use crate::pages::CheckedPages;
 use crate::table::{other_kind, rows_are_missing, unreadable, without_panic, BATCH};
 
 /// What becomes of a row.
@@ -54,7 +55,8 @@ fn copy_table(
     rows: &[RowFate],
     instead: impl Fn(&str) -> Instead,
 ) -> ParquetResult<Vec<u8>> {
-    let reader = SerializedFileReader::new(Bytes::from(bytes))?;
+    let bytes = Bytes::from(bytes);
+    let reader = SerializedFileReader::new(bytes.clone())?;
     let schema = reader.metadata().file_metadata().schema_descr();
     let properties = WriterProperties::builder()
         .set_compression(Compression::SNAPPY)
@@ -62,15 +64,16 @@ fn copy_table(
     let mut writer =
         SerializedFileWriter::new(Vec::new(), schema.root_schema_ptr(), Arc::new(properties))?;
     let mut rows = rows.iter().copied();
-    for group in 0..reader.num_row_groups() {
-        let group = reader.get_row_group(group)?;
-        let count = usize::try_from(group.metadata().num_rows())?;
+    for group in reader.metadata().row_groups() {
+        let count = usize::try_from(group.num_rows())?;
         let rows: Vec<RowFate> = rows.by_ref().take(count).collect();
         let mut out = writer.next_row_group()?;
         for (i, column) in schema.columns().iter().enumerate() {
             let mut to = out.next_column()?.ok_or_else(other_kind)?;
             let instead = instead(&column.path().string());
-            copy_column(group.get_column_reader(i)?, to.untyped(), &rows, instead)?;
+            let pages = CheckedPages::new(&bytes, group.column(i), count)?;
+            let from = get_column_reader(column.clone(), Box::new(pages));
+            copy_column(from, to.untyped(), &rows, instead)?;
             to.close()?;
         }
         out.close()?;
@@ -197,7 +200,9 @@ fn fill<T: DataType>(
 
 #[cfg(test)]
 mod tests {
+    use parquet::basic::Encoding;
     use parquet::column::writer::ColumnWriter;
+    use parquet::file::properties::WriterProperties;
     use parquet::file::reader::{FileReader, SerializedFileReader};
     use parquet::file::writer::SerializedFileWriter;
     use parquet::record::RowAccessor;
@@ -214,9 +219,13 @@ mod tests {
 
     /// A table with one column of whole numbers, 0, 1, 2 and so on.
     fn numbers(kind: &str, rows: usize) -> Vec<u8> {
+        numbers_with(WriterProperties::default(), kind, rows)
+    }
+
+    fn numbers_with(properties: WriterProperties, kind: &str, rows: usize) -> Vec<u8> {
         let schema = parse_message_type(&format!("message schema {{ {kind} int64 n; }}")).unwrap();
         let mut writer =
-            SerializedFileWriter::new(Vec::new(), schema.into(), Default::default()).unwrap();
+            SerializedFileWriter::new(Vec::new(), schema.into(), properties.into()).unwrap();
         let mut group = writer.next_row_group().unwrap();
         let mut column = group.next_column().unwrap().unwrap();
         let ColumnWriter::Int64ColumnWriter(out) = column.untyped() else {
@@ -314,6 +323,20 @@ mod tests {
             refused += usize::from(rewrite(bytes, &rows, TheSame).is_err());
         }
         assert!(refused > good.len() / 3, "{refused}");
+    }
+
+    /// In other encodings, a few bytes can stand for any number of values.
+    #[test]
+    fn an_encoding_that_halbrand_never_writes_is_refused() {
+        let properties = WriterProperties::builder()
+            .set_dictionary_enabled(false)
+            .set_encoding(Encoding::DELTA_BINARY_PACKED);
+        let bytes = numbers_with(properties.build(), "required", 2);
+        let error = rewrite(bytes, &[Kept, Deleted], TheSame).unwrap_err();
+        assert!(
+            error.contains("encoding DELTA_BINARY_PACKED, which Halbrand never writes"),
+            "{error}"
+        );
     }
 
     #[test]

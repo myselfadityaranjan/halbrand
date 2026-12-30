@@ -20,7 +20,7 @@ use crate::files::{is_inside, Change, Files, Snapshot};
 use crate::json;
 use crate::record::{check_each, columns_of, from_table, to_table, Record};
 use crate::study;
-use crate::table::{too_many_rows, Column, Table, Texts, TOO_LONG};
+use crate::table::{Column, Table, Texts};
 use crate::time::now;
 use crate::trials::IncompleteTrials;
 use crate::withdrawn::{rewrite, Instead, RowFate};
@@ -662,7 +662,7 @@ pub(crate) fn artifact_file(folder: &str, name: &str, ending: &str) -> Result<St
 fn read_some<R: Record>(snapshot: &Snapshot, wanted: Option<&[&str]>) -> Result<Table> {
     let columns = columns_of::<R>();
     match snapshot.read(R::FILE)? {
-        Some(bytes) => Table::from_parquet(R::FILE, bytes, &columns, wanted, R::MOST_ROWS),
+        Some(bytes) => Table::from_parquet(R::FILE, bytes, &columns, wanted, R::MOST),
         None => Ok(Table::new(0, R::columns(&[]))),
     }
 }
@@ -693,16 +693,9 @@ fn read_records<R: Record>(snapshot: &Snapshot) -> Result<Vec<R>> {
 }
 
 pub(crate) fn write_table<R: Record>(change: &mut Change, table: &Table) -> Result<()> {
-    let too_large = |problem: String| BundleError::TooLarge {
-        file: R::FILE.to_owned(),
-        problem,
-    };
-    if table.len() > R::MOST_ROWS {
-        return Err(too_large(too_many_rows(R::MOST_ROWS)));
-    }
-    if let Some((row, name)) = table.long_text() {
-        let problem = format!("in row {}, {name} {TOO_LONG}", row + 1);
-        return Err(too_large(problem));
+    if let Some(problem) = table.exceeds(R::MOST) {
+        let file = R::FILE.to_owned();
+        return Err(BundleError::TooLarge { file, problem });
     }
     change.write(R::FILE, table.to_parquet(R::FILE)?);
     Ok(())

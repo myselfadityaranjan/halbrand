@@ -6,7 +6,7 @@ use halbrand_anor::{shown_field, validate_identifier, AnorError, AnorResult};
 
 use crate::error::{BundleError, Result};
 use crate::names::Named;
-use crate::table::{Column, ColumnSpec, Table};
+use crate::table::{Column, ColumnSpec, Limits, Table};
 
 /// The value of a field before anyone checked it.
 #[derive(Debug, Clone, PartialEq)]
@@ -177,9 +177,11 @@ pub trait Record: Sized {
     /// Takes the fields out of a row, and fills in those that have a default.
     fn from_row(row: &mut Row) -> AnorResult<Self>;
 
-    /// The most rows that a table may have. A small file can claim any number of them, and all
-    /// have to fit into the memory.
-    const MOST_ROWS: usize = 1_000_000;
+    /// The most that a table may hold, because all of it has to fit into the memory.
+    const MOST: Limits = Limits {
+        rows: 1_000_000,
+        text_mib: 512,
+    };
 
     /// Finds the fields that are stored as JSON, and puts what they hold into the row.
     fn unpack(_row: &mut Row) -> AnorResult<()> {
