@@ -243,6 +243,31 @@ def test_large_groups_of_related_tasks() -> None:
         assert same(found, only(results, change=-20.0, **kind)["worse"])
 
 
+def test_groups_that_nobody_named() -> None:
+    related = measured("diff_check/related")
+    sizes = {
+        "60 groups of 5": [5] * 60,
+        "12 groups of 5": [5] * 12,
+        "12 uneven groups, 101": [46, 15, 9, 7, 6, 4, 4, 4, 2, 2, 1, 1],
+        "12 uneven groups, 500": [231, 75, 44, 34, 32, 22, 22, 19, 10, 8, 2, 1],
+    }
+    rows = table("method-diff", "### Related tasks without named groups")
+    assert len(rows) == len(sizes)
+    for row in rows:
+        what, tasks, *shown = row.values()
+        groups = sizes.get(what) or sizes[f"{what}, {tasks}"]
+        assert sum(groups) == int(tasks)
+        for cell, apart in zip(shown, [5.0, 10.0, 20.0], strict=True):
+            found = only(related, groups=groups, apart=apart, named=False)
+            assert same(cell, found["worse"]), row
+            assert abs(found["worse"] - found["better"]) < 2.5
+    named = [r for r in related if r["named"]]
+    assert max(max(r["worse"], r["better"]) for r in named) == 2.4
+    uneven = [r for r in named if len(set(r["groups"])) > 1]
+    assert len(uneven) == 6
+    assert not any(r[verdict] for r in uneven for verdict in ("worse", "better", "no_worse"))
+
+
 def test_scores() -> None:
     scores = measured("diff_check/scores")
     kinds = {

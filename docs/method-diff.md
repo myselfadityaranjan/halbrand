@@ -2,7 +2,7 @@
 
 This page says how `halbrand diff` gets its answers and how often they are wrong. You do not need it to use the command. If you want to know what to run and what an answer means, read [Is the new version worse?](compare-versions.md)
 
-In short, if nothing changed, expect a false alarm in this many comparisons:
+If nothing changed, expect a false alarm in this many comparisons. If some of your tasks are related, this is true only if you [name their groups](#related-tasks-without-named-groups):
 
 | False alarm | About |
 | --- | ---: |
@@ -19,10 +19,12 @@ In short, if nothing changed, expect a false alarm in this many comparisons:
 
 **Only runs in the same version of the harness.** If the harness was upgraded while you ran the tasks, most old runs may be in the old harness and most new ones in the new one. So for each task, only the runs in one version of the harness count: the one in which both sides have the most runs. The others are treated like missing runs. Runs that do not say their version are trusted to be in the same one, unless the other runs name several. With `--with-harness`, all runs count.
 
-**Runs that are missing.** The answer must stay the same if all missing runs of one version failed and those of the other did not, and the other way round. Otherwise the report says CAN'T TELL. A run is missing in two cases:
+**Runs that are missing.** Nobody knows how these would have ended. So Halbrand asks for the answer twice more: once as if all missing runs of the old version had solved their task and those of the new one had not, and once the other way round. If the answer changes, the report says CAN'T TELL. A run is missing in two cases:
 
 - Only the other version ran the task.
-- The task has fewer runs than its version usually has. The usual number is the largest one that at least a fifth of the tasks reach. If more than one task, and more than one in 20, has even more runs than that, some of the others may have been lost. Then the usual number of the other version counts, if it is higher.
+- The task has fewer runs than is usual for its version. The usual number is the largest one that at least a fifth of the tasks reach. Say that a version ran 2 of its 10 tasks three times and the others twice. Then three is usual, and each of the other 8 tasks lacks a run.
+
+Sometimes several tasks have even more runs than the usual number. Then the other tasks may have lost some. If this is so for more than one task and for more than one in 20, the usual number of the other version counts, if it is higher.
 
 If the tasks are too few for any answer, a few missing runs are not the reason, and the report asks for more tasks. If the results of a fifth of the runs of a version are unknown, it asks for these first.
 
@@ -54,13 +56,20 @@ A change of the actions counts as real if two tests agree that it is not chance:
 
 The runs are dealt out 5,000 times. With up to twelve groups, Halbrand goes through all ways to turn them around, and with more through 5,000 of them. A change is real if chance rarely brings one as large.
 
-Neither test is enough alone. The first one takes five copies of the same run for five runs, and a change on some tasks for a change on average. The second one gives too many false alarms if one version has many runs of each task, the other has one, and a few runs are much longer than the rest.
+Each test makes a mistake that the other one does not make:
 
-This is done for everything together that is counted in a run, and for the number of actions and each kind of action. The latter counts how often the largest change among all kinds gets that large, so many kinds do not bring more false findings (Westfall and Young, 1993, *Resampling-Based Multiple Testing*). [Holm's method](https://www.jstor.org/stable/4615733) keeps the chance of any false finding in the two at 1 in 40. A kind of action is only listed if the 95% interval of its change does not hold zero either.
+- **By runs** takes five copies of one run for five runs. It also takes a change on some tasks for a change on average.
+- **By groups** gives too many false alarms in one case: one version has many runs of each task, the other has one, and a few runs are much longer than the rest.
+
+Three things are tested in this way:
+
+1. **Everything together that is counted in a run.**
+2. **The number of actions, and each kind of action.** With many kinds, one of them often changes by chance. So each change is compared with the largest one that chance brings among all kinds (Westfall and Young, 1993, *Resampling-Based Multiple Testing*).
+3. **The cost.**
+
+The first two say whether the versions act differently. [Holm's method](https://www.jstor.org/stable/4615733) keeps the chance of any false finding in these two at 1 in 40. The report lists a kind of action only if the 95% interval of its change also leaves out zero.
 
 How strongly the versions differ comes from the [classifier of the harness check](method-check.md#the-idea), "within" one harness.
-
-**Cost** is tested in the same way, on its own.
 
 If a few groups all change the same way, that can still be chance: with six groups it happens in 2 of 64 cases. So a change of the cost takes seven groups. A change of the actions takes eight, because two tests ask about them. With fewer, the table shows no interval and says that there are too few.
 
@@ -104,11 +113,11 @@ We also tried these, with 5 to 1,000 tasks:
 - 2% of all runs lost,
 - a margin of 1 point.
 
-That is 944 kinds of study in all:
+That is 944 kinds of study in all. If tasks were related, the study named their groups:
 
 - If nothing changed, no kind had more than 3.1% false WORSE or 3.8% false BETTER.
 - No kind called a true loss of the margin NO WORSE more than 3.6% of the time.
-- The 95% interval held the true change in at least 93.8% of each kind.
+- The 95% interval contained the true change in at least 93.8% of each kind.
 - Lost runs cost certainty. With 2% lost on each side, 100 tasks find a loss of 10 points in 30% of the studies instead of 44%.
 
 ### A few large groups of related tasks
@@ -125,6 +134,19 @@ Such groups can move the mean on their own. Here each group, or single task, gai
 | | 3 | 1.4% | 3.3% | 3.3% | 78% |
 | 4 groups of 50, and 200 single tasks | 1 | 1.8% | 2.0% | 2.1% | 93% |
 | | 3 | 2.3% | 1.9% | 1.8% | 100% |
+
+### Related tasks without named groups
+
+If a study does not name its groups, `diff` takes every task for an unrelated one. Here each group gains or loses some points, as a coin decides, and nothing changed on average. The uneven groups are as uneven as the projects in SWE-bench Verified, and the last row has the sizes of those projects. The table shows how often each kind got a false WORSE:
+
+| Groups that nobody named | Tasks | Each group moves by 5 points | 10 points | 20 points |
+| --- | ---: | ---: | ---: | ---: |
+| 60 groups of 5 | 300 | 2.4% | 2.8% | 4.6% |
+| 12 groups of 5 | 60 | 2.7% | 2.8% | 4.3% |
+| 12 uneven groups | 101 | 2.8% | 5.3% | 14% |
+| 12 uneven groups | 500 | 6.5% | 17% | 35% |
+
+A false BETTER was about as frequent. With named groups, neither came up in more than 2.4%. But then the studies with 12 uneven groups never got an answer: all of them ended with CAN'T TELL. If you have so few groups, add tasks from new ones.
 
 ### Scores between 0 and 1
 
@@ -225,100 +247,3 @@ A small study can only guess the number, though. If 85 tasks in 100 are solved a
 So take the second number if you believe in a large loss anyway, for example because you know which tasks broke. If the larger study does not show it, the loss was mostly luck.
 
 The [script and its output](https://github.com/myselfadityaranjan/halbrand/tree/main/studies/diff_check) are in the repository.
-
-## Compare runs that you read yourself
-
-The function `compare` of the Rust crate `halbrand-check` takes runs in memory, for a program that has its own records:
-
-<!-- not run: crates/halbrand-check/tests/diff.rs compares it with an example that it runs -->
-```rust
-use halbrand_check::diff::{compare, Report, Versions};
-use halbrand_check::{CheckError, Effort, Run};
-
-/// These runs are made up. Read your own here.
-fn run(version: &str, task: usize) -> Run {
-    let solved = match version {
-        "prompt-v1" => task % 10 != 0,
-        _ => task % 4 != 0,
-    };
-    let tests = match version {
-        "prompt-v1" => 2 + task % 3,
-        _ => task % 2,
-    };
-    Run {
-        agent: version.into(),
-        harness: "mini".into(),
-        harness_version: Some("1.7.0".into()),
-        task: format!("task-{task}"),
-        // Give related tasks the same group. These are not related.
-        group: format!("task-{task}"),
-        score: Some(if solved { 1.0 } else { 0.0 }),
-        cost_usd: Some(0.20 + 0.03 * tests as f64),
-        actions: [("read", 6 + task % 5), ("edit", 3), ("test", tests)]
-            .map(|(action, times)| (action.to_string(), times as u64))
-            .into(),
-        ..Run::default()
-    }
-}
-
-pub fn report() -> Result<Report, CheckError> {
-    let versions = Versions {
-        old: (0..100).map(|task| run("prompt-v1", task)).collect(),
-        new: (0..100).map(|task| run("prompt-v2", task)).collect(),
-        ..Versions::default()
-    };
-    compare(versions, Effort::default())
-}
-
-pub fn main() -> Result<(), CheckError> {
-    print!("{}", report()?);
-    Ok(())
-}
-```
-
-`cargo run --release -p halbrand-check --example two_versions` prints this:
-
-<!-- not printed: crates/halbrand-check/tests/diff.rs compares it with the example -->
-```text title="The report"
-Is the new version (prompt-v2) worse than the old one (prompt-v1)?
-
-WORSE. The new version solves fewer tasks.
-
-  Per run    Old    New         Change (95% interval)
-  Solved   90.0%  75.0%  -15.0 points (-25.7 to -5.1)
-  Actions   14.0   11.5           -2.5 (-2.7 to -2.3)
-  Cost     $0.29  $0.21     -$0.07 (-$0.08 to -$0.07)
-
-- Solved only before (20): task-12, task-16, task-24, task-28, task-32 and 15 more
-- Solved only now (5): task-10, task-30, task-50, task-70 and task-90
-
-Does it act differently?
-
-YES. How strongly is not known, because these runs have no features.
-
-  Actions per run  Old  New  Change (95% interval)
-  test             3.0  0.5    -2.5 (-2.7 to -2.3)
-
-- Old: prompt-v1, 100 runs of 100 tasks. New: prompt-v2, 100 runs of 100 tasks. Harness: mini
-  1.7.0.
-- A run of the new version costs 26% less.
-- If nothing changed, about 1 comparison in 40 still says WORSE, and about 1 in 40 says YES to
-  the second question.
-```
-
-`report.to_markdown()` gives the same report to paste into a pull request, and `serde_json::to_string(&report)` gives all numbers.
-
-What a run can say about itself:
-
-| Field | Meaning | If you leave it out |
-| --- | --- | --- |
-| `task` | Runs are only compared with runs of the same task | The comparison is refused |
-| `group` | Related tasks have the same group. All of them together count once | The task is related to no other |
-| `score` | How well the run did. More is better, and 1 and 0 stand for solved and not solved | It has no known result |
-| `completed` | Whether the run ended normally | It did |
-| `actions` | How often the run did each kind of action | It says nothing on how the agent acts |
-| `cost_usd` | What the run cost | Its cost is not compared |
-| `harness`, `harness_version` | Where it ran | The version is unknown, and the report says so |
-| `features` | One vector for each entry of `Versions::measures`. `Trials::measure` makes both from recorded events | The report does not say how strongly the versions differ |
-
-Input that makes no sense is an error, not a report: a run without a task, runs of several agents in one version, or a score, cost or count above 1e15. The error names the version, the task and the position of the run in its list.

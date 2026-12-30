@@ -2,7 +2,7 @@
 
 The crate `halbrand` has every step of the command line as a function. Each one returns a report that you can print, serialize or look into.
 
-The examples read the made-up traces that `halbrand demo --traces traces` writes.
+The examples read the made-up traces that `halbrand demo --traces traces` writes. Put each one into a function that returns an error, such as `fn main() -> Result<(), Box<dyn std::error::Error>>`, and end it with `Ok(())`.
 
 ## Add the crate
 
@@ -52,7 +52,7 @@ YES. What sets these agents apart in one harness does not fully carry over to th
 ```
 
 - `Selection` picks agents and harnesses. `Selection::default()` looks at all of them.
-- The last argument is a function that hears how much is done, in percent.
+- The last argument is a function. The check calls it with the progress in percent.
 - `println!` prints the text that the command line shows. For JSON, give the report to `serde_json::to_string`. [Reports as JSON](reports.md) lists the fields.
 
 [Is it the agent or the harness?](harness-check.md) explains the answers.
@@ -86,7 +86,7 @@ Warning: The tools file has rules for my-harness, but no harness in these traces
 
 ## Compare two versions of an agent
 
-`diff` asks whether the new version of an agent does worse than the old one:
+`diff` asks whether the new version of an agent does worse than the old one. One folder can stand on both sides. Here `quick` plays the new version of `careful`:
 
 <!-- run -->
 ```rust
@@ -97,7 +97,7 @@ let options = DiffOptions {
     margin: 0.1,
     ..DiffOptions::default()
 };
-let report = diff("traces-old", "traces-new", &options, &|_| ())?;
+let report = diff("traces", "traces", &options, &|_| ())?;
 let answer = match report.found.answer() {
     DiffAnswer::Worse => "do not merge",
     DiffAnswer::CannotTell => "run more tasks",
@@ -158,11 +158,37 @@ white_tree
 | `study.delete_withdrawn()` | `halbrand withdraw --delete` |
 | `compare(a, b)` | `halbrand compare` |
 
-`study.bundle()` reads and writes the tables of a study, and `halbrand::records` has the types of their rows. [Files of a study](data-contract.md) describes them. `halbrand::demo` makes [studies to try](demos.md).
+`halbrand::demo` makes [studies to try](demos.md).
+
+## Build a study from your own records
+
+`Study::create` makes a study without runs from the text of a [`study.toml`](settings.md). This example takes the settings of another study. Then `study.bundle()` writes the tables, and `halbrand::records` has a type for the rows of each table:
+
+<!-- run -->
+```rust
+use halbrand::records::{AssignmentRecord, PlannedRole, TerminalStatus};
+use halbrand::{NewStudy, Study};
+
+let settings = std::fs::read_to_string("study.hb/study.toml")?;
+let study = Study::create("my-study.hb", &settings, NewStudy::default())?;
+study.bundle().write_assignments(&[AssignmentRecord {
+    trial_id: "task-1/terminal/careful".into(),
+    block_id: "task-1".into(),
+    planned_role: PlannedRole::Known,
+    source_revision: "v1".into(),
+    started_ms: 0,
+    terminal_status: TerminalStatus::Completed,
+    reason: None,
+    participant_id: None,
+    dropped_events: 0,
+}])?;
+```
+
+A row needs every field. The column "If left out" in [Files of a study](data-contract.md#tables-and-columns) gives the usual value of each. That page also says which tables a study needs, with a complete example in Python.
 
 ## When something goes wrong
 
-Every function returns a `halbrand::Error`. Its message says what is wrong and what to do. Match on a variant if your program should react to one kind of error only:
+Every step returns a `halbrand::Error` if something is wrong. Its message says what to do. Only `halbrand::demo` has an error of its own, `DemoError`. Match on a variant if your program should react to one kind of error only:
 
 <!-- run -->
 ```rust
@@ -198,3 +224,108 @@ assert!(matches!(study.check(), Err(Error::Stopped)));
 A step that was stopped stores nothing. The signal also stops every later step of this `Study`, so open the study again to go on. `ImportOptions` has a field `stop` for `check_traces`, `diff` and `Study::import`.
 
 If another program is changing the same study, a step waits until that is done. `Study::open("study.hb").on_wait(|message| eprintln!("{message}"))` says so after a second.
+
+## Compare runs that you read yourself
+
+If your program has its runs in memory, it can compare two versions without traces or a study. This takes a second crate:
+
+<!-- not run: it downloads the repository -->
+```toml
+[dependencies]
+halbrand-check = { git = "https://github.com/myselfadityaranjan/halbrand" }
+```
+
+Its function `halbrand_check::diff::compare` does what `halbrand diff` does. It is not the `compare` in the table above, which sets two studies side by side.
+
+<!-- not run: crates/halbrand-check/tests/diff.rs compares it with an example that it runs -->
+```rust
+use halbrand_check::diff::{compare, Report, Versions};
+use halbrand_check::{CheckError, Effort, Run};
+
+/// These runs are made up. Read your own here.
+fn run(version: &str, task: usize) -> Run {
+    let solved = match version {
+        "prompt-v1" => task % 10 != 0,
+        _ => task % 4 != 0,
+    };
+    let tests = match version {
+        "prompt-v1" => 2 + task % 3,
+        _ => task % 2,
+    };
+    Run {
+        agent: version.into(),
+        harness: "mini".into(),
+        harness_version: Some("1.7.0".into()),
+        task: format!("task-{task}"),
+        // Give related tasks the same group. These are not related.
+        group: format!("task-{task}"),
+        score: Some(if solved { 1.0 } else { 0.0 }),
+        cost_usd: Some(0.20 + 0.03 * tests as f64),
+        actions: [("read", 6 + task % 5), ("edit", 3), ("test", tests)]
+            .map(|(action, times)| (action.to_string(), times as u64))
+            .into(),
+        ..Run::default()
+    }
+}
+
+pub fn report() -> Result<Report, CheckError> {
+    let versions = Versions {
+        old: (0..100).map(|task| run("prompt-v1", task)).collect(),
+        new: (0..100).map(|task| run("prompt-v2", task)).collect(),
+        ..Versions::default()
+    };
+    compare(versions, Effort::default())
+}
+
+pub fn main() -> Result<(), CheckError> {
+    print!("{}", report()?);
+    Ok(())
+}
+```
+
+`cargo run --release -p halbrand-check --example two_versions` prints this:
+
+<!-- not printed: crates/halbrand-check/tests/diff.rs compares it with the example -->
+```text title="The report"
+Is the new version (prompt-v2) worse than the old one (prompt-v1)?
+
+WORSE. The new version solves fewer tasks.
+
+  Per run    Old    New         Change (95% interval)
+  Solved   90.0%  75.0%  -15.0 points (-25.7 to -5.1)
+  Actions   14.0   11.5           -2.5 (-2.7 to -2.3)
+  Cost     $0.29  $0.21     -$0.07 (-$0.08 to -$0.07)
+
+- Solved only before (20): task-12, task-16, task-24, task-28, task-32 and 15 more
+- Solved only now (5): task-10, task-30, task-50, task-70 and task-90
+
+Does it act differently?
+
+YES. How strongly is not known, because these runs have no features.
+
+  Actions per run  Old  New  Change (95% interval)
+  test             3.0  0.5    -2.5 (-2.7 to -2.3)
+
+- Old: prompt-v1, 100 runs of 100 tasks. New: prompt-v2, 100 runs of 100 tasks. Harness: mini
+  1.7.0.
+- A run of the new version costs 26% less.
+- If nothing changed, about 1 comparison in 40 still says WORSE, and about 1 in 40 says YES to
+  the second question.
+```
+
+`report.to_markdown()` gives the same report to paste into a pull request, and `serde_json::to_string(&report)` gives all numbers.
+
+What a run can say about itself:
+
+| Field | Meaning | If you leave it out |
+| --- | --- | --- |
+| `task` | Runs are only compared with runs of the same task | The comparison is refused |
+| `group` | Related tasks have the same group. All of them together count once | The task is related to no other |
+| `score` | How well the run did. More is better, and 1 and 0 stand for solved and not solved | It has no known result |
+| `completed` | Whether the run ended normally | It did |
+| `actions` | How often the run did each kind of action | It says nothing on how the agent acts |
+| `cost_usd` | What the run cost | Its cost is not compared |
+| `harness`, `harness_version` | Where it ran | The version is unknown, and the report says so |
+| `features` | One vector for each entry of `Versions::measures`. `Trials::measure` makes both from recorded events | The report does not say how strongly the versions differ |
+
+Input that makes no sense is an error, not a report: a run without a task, runs of several agents in one version, or a score, cost or count above 1e15. The error names the version, the task and the position of the run in its list.

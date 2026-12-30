@@ -2228,11 +2228,14 @@ proptest! {
 #[path = "../examples/two_versions.rs"]
 mod two_versions;
 
-/// The part of `docs/method-diff.md` between a line that starts with `fence` and the next
-/// fence.
+/// The part of the section about this crate in `docs/rust.md` between a line that starts with `fence`
+/// and the next fence.
 fn block(fence: &str) -> &'static str {
-    const PAGE: &str = include_str!("../../../docs/method-diff.md");
-    let (_, rest) = PAGE.split_once(&format!("\n{fence}\n")).expect(fence);
+    const PAGE: &str = include_str!("../../../docs/rust.md");
+    let (_, section) = PAGE
+        .split_once("\n## Compare runs that you read yourself\n")
+        .expect("the section");
+    let (_, rest) = section.split_once(&format!("\n{fence}\n")).expect(fence);
     rest.split_once("\n```\n").expect("an end").0
 }
 

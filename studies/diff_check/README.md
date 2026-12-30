@@ -8,6 +8,7 @@ The program [calibrate_versions.rs](../../crates/halbrand-check/examples/calibra
 run="cargo run --release -p halbrand-check --example calibrate_versions --"
 $run results results.json
 $run scores scores.json
+$run related related.json
 $run harness harness.json
 $run needed needed.json
 $run behaviour behaviour.json
@@ -24,6 +25,7 @@ Each file is a list of rows. The numbers in a row are percent of all studies tha
 | --- | --- |
 | `results.json` | The first answer, for each size of study, number of runs, solve rate, true change and margin. `coverage` is how often the 95% interval holds the true change. The last rows have a few large groups of related tasks next to single ones, and each group moves its own way on top of the true change |
 | `scores.json` | The same for scores between 0 and 1. `change` is the true change of the mean score |
+| `related.json` | The first answer if nothing changed on average, but each group of related tasks moves by `apart` points one way or the other. `groups` is how many tasks each group has, and `named` says whether the study names them. The last groups have the sizes of the 12 projects in SWE-bench Verified |
 | `harness.json` | The first answer if only the harness changed, while both versions of the agent were running. `upgraded` is the share of runs in the new harness, for the old and the new version. `refused` counts the studies without any number, and what is missing from 100% is CAN'T TELL |
 | `needed.json` | The numbers of tasks that a report asks for if it cannot tell. `margin` is the one that tells a loss of the margin from no loss, and `this_change` the one that shows a change as large as the one in the study. `asked` is how many of the unclear studies give it, `tasks` the number that a tenth, half and nine tenths of them stay below, and `settled` how often a new study with that many tasks has the answer. `this_change` is left out if fewer than 50 studies gave it |
 | `behaviour.json` | How often the second answer is YES, and how often the cost counts as changed. The cost never truly changes. `repeats` are the runs of each task by the old and the new version, and `runs` says how alike they are |

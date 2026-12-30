@@ -155,4 +155,4 @@ If nothing changed, about 1 comparison in 40 still says WORSE. So a check that r
 - **What the agents wrote.** Only the kind, order and number of actions count.
 - **That a change is good.** A version can solve the same tasks with worse code.
 
-In Rust, `halbrand::diff` does the same as the command, and [`compare`](method-diff.md#compare-runs-that-you-read-yourself) takes runs that you read yourself.
+In Rust, [`halbrand::diff`](rust.md#compare-two-versions-of-an-agent) does the same as the command.
