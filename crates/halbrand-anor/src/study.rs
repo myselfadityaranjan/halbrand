@@ -36,7 +36,7 @@ impl Default for AuditConfig {
             max_known_errors: 0,
             max_outside_names: 0,
             solver_width_cap: 16,
-            solver_work_limit: 2_000_000_000,
+            solver_work_limit: 5_000_000_000,
             solver_time_limit_s: 60,
         }
     }

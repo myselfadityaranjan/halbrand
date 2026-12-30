@@ -36,6 +36,8 @@ pub(crate) struct Reduced {
     pub rival_sets: usize,
     pub small: SmallParts,
     pub max_errors: i64,
+    /// The mistakes of all names together.
+    pub all_errors: i64,
     /// More outsiders than any rule can name.
     pub never: i64,
 }
@@ -57,17 +59,15 @@ impl Reduced {
         let (parts, core) = split(&bundles, &blocks);
 
         let never = bundles.iter().map(|b| b.outsiders).sum::<i64>() + 1;
+        let all_errors = bundles.iter().map(|b| b.errors).sum::<i64>();
         // More mistakes than the whole table offers are never needed.
-        let max_errors = bundles
-            .iter()
-            .map(|b| b.errors)
-            .sum::<i64>()
-            .min(i64::try_from(max_known_errors).unwrap_or(i64::MAX));
-        let options: Vec<Vec<Choice>> = parts
-            .iter()
-            .map(|part| choices(part, &bundles, &blocks, max_errors, meter))
-            .collect();
-        let (small, core) = match SmallParts::new(options, max_errors, never, meter) {
+        let max_errors = all_errors.min(i64::try_from(max_known_errors).unwrap_or(i64::MAX));
+        // If the limits do not allow this, the search takes the small parts too.
+        let solve =
+            |part| (meter.left() > 0).then(|| choices(part, &bundles, &blocks, max_errors, meter));
+        let options: Option<Vec<Vec<Choice>>> = parts.iter().map(solve).collect();
+        let small = options.and_then(|o| SmallParts::new(o, max_errors, never, meter));
+        let (small, core) = match small {
             Some(small) => (small, core),
             None => (SmallParts::none(), (0..bundles.len()).collect()),
         };
@@ -98,6 +98,7 @@ impl Reduced {
             rival_sets: rivals.len(),
             small,
             max_errors,
+            all_errors,
             never,
         }
     }
@@ -106,6 +107,11 @@ impl Reduced {
     pub fn groups(&self) -> usize {
         let core: i64 = self.blocks.iter().map(|b| b.weight).sum();
         core as usize + self.small.groups
+    }
+
+    /// How many bundles the blocks need, counted for each block.
+    pub fn links(&self) -> usize {
+        self.blocks.iter().map(|block| block.needs.len()).sum()
     }
 
     /// The names behind a set of bundles, and behind the small parts that take it to `target`.
@@ -317,12 +323,13 @@ impl SmallParts {
         cheapest.iter_mut().step_by(row).for_each(|c| *c = 0);
         let mut picks = Vec::with_capacity(parts.len());
         for part in &parts {
-            if meter.left() == 0 {
-                return None;
-            }
             let mut next = vec![never; size];
             let mut pick = vec![0u8; size];
             for (i, choice) in part.iter().enumerate() {
+                if meter.left() == 0 {
+                    return None;
+                }
+                meter.spend(size);
                 let skipped = choice.errors as usize;
                 for e in skipped..=errors {
                     for t in 0..row {
@@ -335,7 +342,6 @@ impl SmallParts {
                     }
                 }
             }
-            meter.spend(size * part.len());
             cheapest = next;
             picks.push(pick);
         }
@@ -358,8 +364,7 @@ impl SmallParts {
         &self.cheapest[start..=start + self.groups]
     }
 
-    fn names(&self, mut groups: usize, errors: i64) -> Vec<usize> {
-        let mut errors = errors.min(self.errors as i64);
+    fn names(&self, mut groups: usize, mut errors: i64) -> Vec<usize> {
         let mut names = Vec::new();
         for (part, pick) in self.parts.iter().zip(&self.picks).rev() {
             let choice = &part[pick[self.at(groups, errors)] as usize];
@@ -370,20 +375,39 @@ impl SmallParts {
         names
     }
 
-    /// The least that every part can cost when groups earn `group` and mistakes cost `error`,
-    /// with the groups and mistakes of one such choice.
-    pub fn priced(&self, scale: i64, group: i64, error: i64) -> (i64, i64, i64) {
-        self.parts
-            .iter()
-            .filter_map(|part| {
+    /// What one more group costs at least, for every group the parts can complete, cheapest first.
+    /// An outsider costs `outsider` and a mistake `error`.
+    pub fn steps(&self, outsider: i64, error: i64) -> Vec<Step> {
+        let mut steps = Vec::new();
+        for part in &self.parts {
+            let price = |c: &Choice| c.outsiders * outsider + c.errors * error;
+            // From choice to choice, always along the least steep way.
+            let (mut groups, mut paid, mut errors) = (0, 0, 0);
+            let next = |groups: usize, paid: i64| {
                 part.iter()
-                    .map(|c| {
-                        let groups = c.groups as i64;
-                        let price = c.outsiders * scale + c.errors * error - groups * group;
-                        (price, groups, c.errors)
-                    })
-                    .min()
-            })
-            .fold((0, 0, 0), |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2))
+                    .filter(|c| c.groups > groups)
+                    .map(|c| ((price(c) - paid).div_euclid((c.groups - groups) as i64), c))
+                    .min_by_key(|(cost, c)| (*cost, usize::MAX - c.groups))
+            };
+            while let Some((cost, choice)) = next(groups, paid) {
+                let more = choice.groups - groups;
+                let step = Step {
+                    cost,
+                    errors: (choice.errors - errors) as f64 / more as f64,
+                };
+                steps.extend(std::iter::repeat_n(step, more));
+                (groups, paid, errors) = (choice.groups, price(choice), choice.errors);
+            }
+        }
+        steps.sort_by_key(|step| step.cost);
+        steps
     }
+}
+
+/// One more group from the small parts.
+#[derive(Clone, Copy)]
+pub(crate) struct Step {
+    pub cost: i64,
+    /// Mistakes that come with it, on average.
+    pub errors: f64,
 }

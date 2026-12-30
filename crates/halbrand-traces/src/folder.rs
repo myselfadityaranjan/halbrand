@@ -152,6 +152,8 @@ pub struct Run {
     pub file: String,
     /// What the agent did, or why its trace does not say so.
     pub trace: Result<Actions, String>,
+    /// Whether something would say that an outage ended the run.
+    pub says_end: bool,
     pub outcome: Outcome,
     /// The checksum of what the file holds, to find copies.
     pub content_sha256: Option<String>,
@@ -637,6 +639,7 @@ fn run(file: &str, names: &Names, trace: Trace, sha256: &str) -> Result<Run, Imp
         },
         file: file.to_owned(),
         trace: trace.actions.map_err(|problem| problem.to_string()),
+        says_end: origin.says_end,
         outcome: trace.outcome,
         content_sha256: Some(sha256.to_owned()),
     })
@@ -660,6 +663,7 @@ fn broken(file: &str, names: &Names, reason: String) -> Result<Run, ImportError>
         repeat: name(Name::Run),
         file: file.to_owned(),
         trace: Err(reason),
+        says_end: false,
         outcome: Outcome::default(),
         content_sha256: None,
     })

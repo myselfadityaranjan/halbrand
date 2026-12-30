@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt::{self, Write};
 
+use halbrand_anor::printable;
 use halbrand_estel::GroupedInterval;
 use serde_json::json;
 
@@ -23,16 +24,6 @@ pub fn percent(share: f64) -> String {
 /// `1 trial`, `2 trials`.
 pub fn counted(count: usize, what: &str) -> String {
     format!("{count} {what}{}", if count == 1 { "" } else { "s" })
-}
-
-/// Text with names from someone else's file, on one line and without characters that could change
-/// what a terminal shows.
-pub fn printable(text: &str) -> String {
-    let escape = |c: char| match c {
-        c if c.is_control() => c.escape_default().to_string(),
-        c => c.to_string(),
-    };
-    text.chars().map(escape).collect()
 }
 
 /// Writes a table with the first column to the left and all others to the right.

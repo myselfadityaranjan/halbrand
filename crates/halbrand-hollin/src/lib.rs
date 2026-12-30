@@ -39,7 +39,7 @@ pub use study::{
     ModelResult, Prediction, SealedTest, SelectedBecause, SelectionResult, Settings, StoredModel,
     StudySettings, TestRequest, TestSet,
 };
-pub use text::{markdown_lines, printable};
+pub use text::markdown_lines;
 pub use trial::{
     count_by_agent, recording_digest, records_digest, OutsiderAgent, Trial, TrialRecord,
 };

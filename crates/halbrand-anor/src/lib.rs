@@ -11,6 +11,7 @@ pub mod lineage;
 pub mod manifest;
 pub mod schema;
 pub mod study;
+mod text;
 
 pub use error::{AnorError, AnorResult};
 pub use json::read_json;
@@ -34,3 +35,4 @@ pub use study::{
     parse_study_toml, AuditConfig, ContinuityConfig, ExtractConfig, PrivacyConfig, StudyConfig,
     DEFAULT_SEED, MAX_SOLVER_WIDTH_CAP,
 };
+pub use text::{is_invisible, printable, printable_lines};

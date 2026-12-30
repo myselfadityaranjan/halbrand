@@ -55,6 +55,16 @@ fn verdict(versions: Versions) -> Verdict {
     fair(versions).results.verdict
 }
 
+/// The report as one line of text.
+fn text(versions: Versions) -> String {
+    let text = report(versions).to_string();
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn crash(run: &mut Run) {
+    (run.completed, run.score) = (false, None);
+}
+
 #[test]
 fn each_verdict_has_its_case() {
     let all = |_| true;
@@ -167,6 +177,95 @@ fn a_run_that_crashed_counts_as_failed() {
 }
 
 #[test]
+fn the_report_says_what_the_answer_would_be_without_the_crashes() {
+    let all = |_: usize| true;
+    let without = |mut versions: Versions, crashed: [usize; 2]| {
+        versions.old[..crashed[0]].iter_mut().for_each(crash);
+        versions.new[..crashed[1]].iter_mut().for_each(crash);
+        let said = text(versions.clone());
+        let word = said.split_once("Without them, the answer would be ");
+        let word = word.map(|(_, rest)| rest.split_once('.').unwrap().0.to_string());
+        (report(versions).answer(), word)
+    };
+    let said = |answer, word: &str| (answer, Some(word.to_string()));
+    // One version fails on 20 tasks, and the other one crashes on 45 others.
+    let some = |t: usize| !(50..70).contains(&t);
+    assert_eq!(
+        without(versions(200, all, some), [45, 0]),
+        said(Answer::Better, "WORSE")
+    );
+    assert_eq!(
+        without(versions(200, some, all), [0, 45]),
+        said(Answer::Worse, "BETTER")
+    );
+    assert_eq!(
+        without(versions(200, all, all), [0, 45]),
+        said(Answer::Worse, "NO WORSE")
+    );
+    let three = |t: usize| !(50..53).contains(&t);
+    assert_eq!(
+        without(versions(100, all, three), [0, 20]),
+        said(Answer::Worse, "CAN'T TELL")
+    );
+    assert_eq!(
+        without(versions(200, all, some), [0, 45]),
+        (Answer::Worse, None)
+    );
+}
+
+#[test]
+fn a_crash_with_a_score_stays_in_the_answer_without_the_crashes() {
+    // 20 runs got a score of 0 and crashed later, and one crashed without a score.
+    let mut crashed = versions(100, |_| true, |t| t >= 20);
+    crashed.new[..20]
+        .iter_mut()
+        .for_each(|run| run.completed = false);
+    crash(&mut crashed.new[50]);
+    let found = fair(crashed).results;
+    assert_eq!(
+        (found.verdict, found.without_crashes),
+        (Verdict::Worse, None)
+    );
+}
+
+#[test]
+fn missing_runs_count_in_the_answer_without_the_crashes_too() {
+    // Without the crash, 30 runs are still missing, so the answer does not become NO WORSE.
+    let mut missing = versions(200, |_| true, |_| true);
+    crash(&mut missing.new[0]);
+    missing.new.drain(100..130);
+    let found = fair(missing).results;
+    assert_eq!(
+        (found.verdict, found.without_crashes),
+        (Verdict::MissingResults, None)
+    );
+    // A run that crashed did not go missing.
+    let mut crashed = versions(200, |_| true, |_| true);
+    crashed.new[..50].iter_mut().for_each(crash);
+    let found = fair(crashed);
+    assert_eq!(found.unknown, [Default::default(); 2]);
+    assert_eq!(found.results.without_crashes, Some(Verdict::NoWorse));
+}
+
+#[test]
+fn a_crash_gets_the_lowest_score_that_there_can_be() {
+    // Scores go from -1 to 1, and those of the runs that crashed are not known.
+    let mut negative = versions(100, |_| true, |_| true);
+    for (i, run) in negative.old.iter_mut().chain(&mut negative.new).enumerate() {
+        run.score = Some(if i % 2 == 0 { -1.0 } else { 1.0 });
+    }
+    negative.new[..10].iter_mut().for_each(crash);
+    // Half of the ten had a score of 1, and now it is -1.
+    let found = fair(negative.clone()).results;
+    assert_eq!((found.outcome, found.old), (Outcome::Score, 0.0));
+    assert!((found.new + 0.1).abs() < 1e-12);
+    assert!(text(negative.clone()).contains("They count as the lowest score."));
+    // It is the lowest that there can be, even if no run got it.
+    negative.scores = Some([-3.0, 1.0]);
+    assert!((fair(negative).results.new + 0.3).abs() < 1e-12);
+}
+
+#[test]
 fn a_run_that_is_missing_is_not_forgotten() {
     let mut missing = versions(200, |_| true, |_| true);
     missing.new.drain(..30);
@@ -185,10 +284,22 @@ fn a_run_that_is_missing_is_not_forgotten() {
     // One missing run in 200 cannot change the answer.
     let mut one = versions(200, |_| true, |_| true);
     one.new.pop();
-    let text = report(one).to_string();
+    let said = text(one);
+    let same = "The answer would be the same if all of them had gone for the new version, or all \
+                against it.";
     assert!(
-        text.contains("NO WORSE.") && text.contains("the new version has 1 missing run."),
-        "{text}"
+        said.contains("NO WORSE.")
+            && said.contains("the new version has 1 missing run.")
+            && said.contains(same),
+        "{said}"
+    );
+    // If there is no answer that they could change, nothing is said about it.
+    let mut few = versions(20, |_| true, |_| true);
+    few.new.pop();
+    let said = text(few);
+    assert!(
+        said.contains("the new version has 1 missing run. They are left out."),
+        "{said}"
     );
 
     // The same for runs that ended normally and were never scored.
@@ -252,6 +363,59 @@ fn a_repeat_that_is_missing_counts_like_a_missing_run() {
 }
 
 #[test]
+fn most_repeats_of_one_version_cannot_get_lost_unseen() {
+    // Three runs of each task, but only one is left of the new version on 81 of 100 tasks.
+    let mut lost = versions(100, |_| true, |_| true);
+    let (old, new) = (lost.old.clone(), lost.new.clone());
+    lost.old.extend(old.iter().chain(&old).cloned());
+    lost.new.extend(new[81..].iter().chain(&new[81..]).cloned());
+    let found = fair(lost.clone());
+    assert_eq!(
+        (found.results.verdict, found.unknown[1].missing),
+        (Verdict::MissingResults, 162)
+    );
+    let runs = "The old version has 3 runs per task, and the new one has 1 to 3 runs.";
+    assert!(text(lost.clone()).contains(runs));
+    lost.partial = true;
+    assert!(text(lost.clone()).contains(runs));
+    assert_eq!(verdict(lost), Verdict::NoWorse);
+}
+
+#[test]
+fn repeated_runs_are_not_read_as_yes_or_no() {
+    // Two runs of each task, and on 20 of 100 tasks, one of the new ones failed. So the mean change
+    // is -0.1, the variance 0.04, and the third moment -0.012. The t quantile is 1.984217.
+    let mut twice = versions(100, |_| true, |_| true);
+    twice.old.extend(twice.old.clone());
+    twice.new.extend(versions(100, |_| true, |t| t >= 20).new);
+    let change = fair(twice).results.change;
+    let half = 1.984217 * (0.04_f64 / 99.0).sqrt();
+    let lean = 1.447 / 100.0 * 0.012 / 0.04;
+    assert!((change.low + 0.1 + half + lean).abs() < 1e-6, "{change:?}");
+    assert!((change.high + 0.1 - half + lean).abs() < 1e-6, "{change:?}");
+}
+
+#[test]
+fn one_version_can_be_run_more_often_than_the_other() {
+    let mut more = versions(100, |_| true, |_| true);
+    let once = more.old.clone();
+    (0..4).for_each(|_| more.old.extend(once.iter().cloned()));
+    let found = fair(more.clone());
+    assert_eq!(found.results.verdict, Verdict::NoWorse);
+    assert_eq!(found.unknown, [Default::default(); 2]);
+    let runs =
+        "The old version has 5 runs per task, and the new one has 1 run. Each task counts once.";
+    assert!(text(more).contains(runs));
+    assert!(!text(versions(100, |_| true, |_| true)).contains("per task,"));
+    // Both have a second run of half of the tasks.
+    let mut uneven = versions(100, |_| true, |_| true);
+    uneven.old.extend(uneven.old[..50].to_vec());
+    uneven.new.extend(uneven.new[..50].to_vec());
+    let runs = "The old version has 1 to 2 runs per task, and the new one has 1 to 2 runs.";
+    assert!(text(uneven).contains(runs));
+}
+
+#[test]
 fn without_scores_only_a_loss_of_finished_runs_can_be_seen() {
     let mut unscored = versions(100, |_| true, |_| true);
     let runs = unscored.old.iter_mut().chain(&mut unscored.new);
@@ -288,6 +452,83 @@ fn scores_are_compared_on_their_own_scale() {
     );
     assert!((found.margin - 0.5).abs() < 1e-12);
     assert_eq!((found.old, found.new), (8.0, 7.0));
+}
+
+#[test]
+fn the_caller_can_say_how_far_scores_go() {
+    // Every task loses 0.1. One score of 100 must not make that acceptable.
+    let mut scored = versions(100, |_| true, |_| true);
+    scored.old.iter_mut().for_each(|run| run.score = Some(0.9));
+    scored.new.iter_mut().for_each(|run| run.score = Some(0.8));
+    assert_eq!(verdict(scored.clone()), Verdict::Worse);
+    let mut outlier = scored.clone();
+    (outlier.old[0].score, outlier.new[0].score) = (Some(100.0), Some(100.0));
+    assert_eq!(verdict(outlier.clone()), Verdict::NoWorse);
+    let said = text(outlier.clone());
+    assert!(
+        said.contains("That was not given, so 0 to 100 is assumed."),
+        "{said}"
+    );
+    outlier.scores = Some([0.0, 1.0]);
+    let error = compare(outlier, QUICK).unwrap_err().to_string();
+    assert_eq!(
+        error,
+        "run 0 (v1 in mini) cannot be compared: the score is 100, but scores go from 0 to 1"
+    );
+    // On a scale up to 10, the same loss is less than 5%.
+    scored.scores = Some([0.0, 10.0]);
+    let found = fair(scored.clone()).results;
+    assert_eq!((found.verdict, found.margin), (Verdict::NoWorse, 0.5));
+    let said = text(scored);
+    assert!(
+        said.contains("the range of scores, which was given as 0 to 10."),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_solve_rate_on_another_scale_is_a_score() {
+    let mut scaled = versions(100, |_| true, |t| t >= 20);
+    scaled.scores = Some([0.0, 1.0]);
+    assert_eq!(fair(scaled.clone()).results.outcome, Outcome::Solved);
+    scaled.scores = Some([0.0, 2.0]);
+    let found = fair(scaled).results;
+    assert_eq!((found.outcome, found.margin), (Outcome::Score, 0.1));
+}
+
+#[test]
+fn a_tiny_loss_is_not_called_worse_because_it_is_known_well() {
+    // The new version loses 0.01 on every task, give or take a little.
+    let loss = |tasks| {
+        let mut scored = versions(tasks, |_| true, |_| true);
+        for (i, (old, new)) in scored.old.iter_mut().zip(&mut scored.new).enumerate() {
+            let noise = 0.02 * ((i % 5) as f64 - 2.0) / 2.0;
+            (old.score, new.score) = (Some(0.7), Some(0.69 + noise));
+        }
+        scored
+    };
+    assert_eq!(verdict(loss(60)), Verdict::Unclear);
+    assert_eq!(verdict(loss(100)), Verdict::NoWorse);
+    // Once it is certain, the report says that there is a loss, and that it is accepted.
+    let said = text(loss(1000));
+    assert!(
+        said.contains("gets lower scores, but the loss is smaller than the 0.05 that you accept"),
+        "{said}"
+    );
+}
+
+#[test]
+fn small_scores_do_not_look_like_zero() {
+    let mut small = versions(20, |_| true, |_| true);
+    let runs = small.old.iter_mut().chain(&mut small.new);
+    runs.for_each(|run| run.score = Some(0.007));
+    small.scores = Some([0.0, 0.01]);
+    let said = text(small);
+    assert!(said.contains("could be worse by 0.0005 or more"), "{said}");
+    assert!(
+        said.contains("Mean score 0.0070 0.0070 0.0000 (-0.0018 to +0.0018)"),
+        "{said}"
+    );
 }
 
 #[test]
@@ -331,7 +572,7 @@ fn what_cannot_be_fair_is_said_before_anything_else() {
     );
     assert_eq!(
         unfair(&new(|run| run.harness_version = Some("2.0".into()))),
-        Unfair::TwoChanges {
+        Unfair::HarnessChanged {
             harness: "mini".into(),
             old: vec!["1.0".into()],
             new: vec!["2.0".into()],
@@ -346,10 +587,10 @@ fn what_cannot_be_fair_is_said_before_anything_else() {
             only_new: 67,
         }
     );
-    let recorded = |run: &mut Run| run.actions = [("read".into(), 3)].into();
     assert_eq!(
         unfair(&|v| {
-            v.old.iter_mut().for_each(recorded);
+            let runs = v.old.iter_mut().enumerate();
+            runs.for_each(|(i, run)| run.actions = [("read".into(), i as u64)].into());
             v.new = v.old.clone();
         }),
         Unfair::SameRuns
@@ -357,23 +598,33 @@ fn what_cannot_be_fair_is_said_before_anything_else() {
 }
 
 #[test]
-fn a_change_of_the_harness_can_be_what_is_compared() {
-    // The same agent in a new version of the harness: the answer is about the harness.
+fn a_changed_harness_is_not_blamed_on_the_agent() {
+    // The agent kept its name, and the harness did not keep its version.
     let mut upgraded = versions(100, |_| true, |t| t >= 20);
     for run in &mut upgraded.new {
         run.agent = "v1".into();
         run.harness_version = Some("2.0".into());
     }
-    let text = report(upgraded.clone()).to_string();
+    let said = text(upgraded.clone());
     assert!(
-        text.contains("WORSE.") && text.contains("mini went from 1.0 to 2.0"),
-        "{text}"
+        said.contains("CAN'T TELL. The harness changed as well: mini went from 1.0 to 2.0."),
+        "{said}"
     );
-    // Both changed, and that is what the user asks about.
-    upgraded
-        .new
-        .iter_mut()
-        .for_each(|run| run.agent = "v2".into());
+    upgraded.with_harness = true;
+    let said = text(upgraded);
+    assert!(
+        said.contains("WORSE. ")
+            && said.contains("mini went from 1.0 to 2.0, so the answer is about"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_change_of_the_harness_can_be_what_is_compared() {
+    let mut upgraded = versions(100, |_| true, |t| t >= 20);
+    for run in &mut upgraded.new {
+        run.harness_version = Some("2.0".into());
+    }
     assert_eq!(report(upgraded.clone()).answer(), Answer::CannotTell);
     upgraded.with_harness = true;
     assert_eq!(report(upgraded.clone()).answer(), Answer::Worse);
@@ -447,6 +698,66 @@ fn wrong_input_is_refused_with_the_reason() {
     );
     let text = refused(&|v| v.old[0].features = vec![None]);
     assert!(text.ends_with("1 vectors instead of 0"), "{text}");
+    assert_eq!(
+        refused(&|v| v.old[1].task.clear()),
+        "run 1 (v1 in mini) cannot be compared: it does not say which task it is for"
+    );
+    for scores in [
+        [1.0, 1.0],
+        [1.0, 0.0],
+        [0.0, f64::NAN],
+        [0.0, f64::INFINITY],
+    ] {
+        let text = refused(&|v| v.scores = Some(scores));
+        assert_eq!(
+            text,
+            "the lowest score must be smaller than the highest one"
+        );
+    }
+}
+
+#[test]
+fn numbers_that_are_too_large_to_add_up_are_refused() {
+    let compared = |change: &dyn Fn(&mut Run)| {
+        let mut versions = versions(10, |_| true, |_| true);
+        versions.new.iter_mut().for_each(change);
+        let found = compare(versions, QUICK).map(|report| report.to_string());
+        found.map_err(|error| error.to_string())
+    };
+    let refused = |change: &dyn Fn(&mut Run)| compared(change).unwrap_err();
+    let count = |times: u64| move |run: &mut Run| run.actions = [("read".into(), times)].into();
+    assert_eq!(
+        refused(&count(u64::MAX)),
+        "run 10 (v2 in mini) cannot be compared: a number of actions is 1.8446744073709552e19, \
+         which is too large to compare"
+    );
+    let text = refused(&|run| run.score = Some(-1e200));
+    assert!(
+        text.ends_with("the score is -1e200, which is too large to compare"),
+        "{text}"
+    );
+    let text = refused(&|run| run.cost_usd = Some(1e308));
+    assert!(
+        text.ends_with("the cost is 1e308, which is too large to compare"),
+        "{text}"
+    );
+    for change in [
+        &count(1_000_000_000_000_000) as &dyn Fn(&mut Run),
+        &|run| run.score = Some(1e15),
+        &|run| run.cost_usd = Some(1e15),
+    ] {
+        let text = compared(change).unwrap();
+        assert!(!text.contains("inf") && !text.contains("NaN"), "{text}");
+    }
+}
+
+#[test]
+fn a_task_without_a_group_is_related_to_no_other() {
+    let mut forgotten = versions(100, |_| true, |t| t >= 50);
+    let runs = forgotten.old.iter_mut().chain(&mut forgotten.new);
+    runs.for_each(|run| run.group.clear());
+    let found = fair(forgotten).results;
+    assert_eq!((found.verdict, found.groups), (Verdict::Worse, 100));
 }
 
 #[test]
@@ -472,7 +783,7 @@ fn two_studies_must_have_been_measured_in_the_same_way() {
 fn a_change_in_what_it_does_is_found_and_named() {
     let mut tests_more = NONE;
     tests_more[4] = 1.2;
-    let found = compare(acting(60, 1, tests_more, 5), Effort::default()).unwrap();
+    let found = compare(acting(60, [1, 1], tests_more, 5), Effort::default()).unwrap();
     let found = found.comparison.unwrap();
     let behaviour = found.behaviour.as_ref().unwrap();
     assert_eq!(behaviour.verdict, BehaviourVerdict::Different);
@@ -486,7 +797,7 @@ fn a_change_in_what_it_does_is_found_and_named() {
 #[test]
 fn a_run_that_crashed_says_nothing_about_how_the_agent_acts() {
     // Half of the new runs crashed after a single step.
-    let mut crashing = acting(60, 1, NONE, 3);
+    let mut crashing = acting(60, [1, 1], NONE, 3);
     for run in &mut crashing.new[..30] {
         run.completed = false;
         run.actions = [("read".to_string(), 1)].into();
@@ -508,16 +819,54 @@ fn one_extreme_run_is_not_a_clear_change() {
     assert!(cost.p < 0.01 && !cost.real, "{cost:?}");
 }
 
+/// Runs with a number of actions that depends on the task, the same for both versions.
+fn repeating(tasks: usize, patterns: usize) -> Versions {
+    let mut same = versions(tasks, |_| true, |_| true);
+    for run in same.old.iter_mut().chain(&mut same.new) {
+        let task: usize = run.task[1..].parse().unwrap();
+        run.actions = [("read".to_string(), 1 + (task % patterns) as u64)].into();
+    }
+    same
+}
+
 #[test]
 fn a_few_equal_runs_can_be_chance() {
-    let same = |tasks| {
-        let mut same = versions(tasks, |_| true, |_| true);
-        let runs = same.old.iter_mut().chain(&mut same.new);
-        runs.for_each(|run| run.actions = [("read".to_string(), 3)].into());
-        report(same).comparison.err()
-    };
-    assert_eq!(same(9), None);
-    assert_eq!(same(10), Some(Unfair::SameRuns));
+    let refused = |tasks| report(repeating(tasks, tasks)).comparison.err();
+    assert_eq!(refused(9), None);
+    assert_eq!(refused(10), Some(Unfair::SameRuns));
+    // What a run cost shows that it is another one.
+    let mut costly = repeating(10, 10);
+    for (i, (old, new)) in costly.old.iter_mut().zip(&mut costly.new).enumerate() {
+        (old.cost_usd, new.cost_usd) = (Some(0.1), Some(0.1 + 0.001 * i as f64));
+    }
+    assert_eq!(report(costly).comparison.err(), None);
+    // So does the order of its actions.
+    let mut turned = repeating(10, 10);
+    turned.measures = measures()[..1].to_vec();
+    turned
+        .old
+        .iter_mut()
+        .for_each(|run| run.features = vec![Some(vec![1.0])]);
+    turned
+        .new
+        .iter_mut()
+        .for_each(|run| run.features = vec![Some(vec![2.0])]);
+    assert_eq!(report(turned).comparison.err(), None);
+}
+
+#[test]
+fn an_agent_that_always_does_the_same_can_be_compared() {
+    // 200 easy tasks, each done with one of nine numbers of actions.
+    let note = "Every run of the new version looks like a run of the old one.";
+    let simple = repeating(200, 9);
+    assert!(fair(simple.clone()).look_alike);
+    let said = text(simple.clone());
+    assert!(said.contains("NO WORSE.") && said.contains(note), "{said}");
+    // Nothing was recorded that could look alike, or one run is another one.
+    assert!(!text(versions(200, |_| true, |_| true)).contains(note));
+    let mut other = simple;
+    other.new[7].score = Some(0.0);
+    assert!(!text(other).contains(note));
 }
 
 #[test]
@@ -562,14 +911,14 @@ fn the_second_answer_needs_recorded_actions() {
 #[test]
 fn versions_that_act_alike_are_called_so_if_there_are_enough_tasks() {
     let says = |tasks| {
-        let found = compare(acting(tasks, 1, NONE, 2), Effort::default()).unwrap();
+        let found = compare(acting(tasks, [1, 1], NONE, 2), Effort::default()).unwrap();
         found.comparison.unwrap().behaviour.unwrap().verdict
     };
     assert_eq!(says(20), BehaviourVerdict::Unclear);
     assert_eq!(says(600), BehaviourVerdict::Alike);
     // With fewer than ten tasks there is nothing to learn from.
     let few = |tasks| {
-        fair(acting(tasks, 1, NONE, 2))
+        fair(acting(tasks, [1, 1], NONE, 2))
             .behaviour
             .unwrap()
             .told_apart
@@ -579,15 +928,85 @@ fn versions_that_act_alike_are_called_so_if_there_are_enough_tasks() {
 }
 
 #[test]
+fn the_chance_of_a_change_counts_the_runs_as_they_are() {
+    // 40 tasks with one action more each: no way to deal out the runs gets as far, except the real
+    // one, which counts as one of 5000.
+    let mut more = versions(40, |_| true, |_| true);
+    for (old, new) in more.old.iter_mut().zip(&mut more.new) {
+        old.actions = [("read".into(), 3), ("edit".into(), 1)].into();
+        new.actions = [("read".into(), 4), ("edit".into(), 1)].into();
+    }
+    let behaviour = fair(more.clone()).behaviour.unwrap();
+    assert_eq!((behaviour.length.p, behaviour.length.real), (0.0002, true));
+    assert_eq!(behaviour.actions["read"].p, 0.0002);
+    assert_eq!((behaviour.actions["edit"].p, behaviour.p), (1.0, 1.0));
+    assert_eq!(behaviour.verdict, BehaviourVerdict::Different);
+    // Only one half of the tasks changed that way, and the other half the other way round.
+    for (old, new) in more.old.iter_mut().zip(&mut more.new).step_by(2) {
+        std::mem::swap(&mut old.actions, &mut new.actions);
+    }
+    let behaviour = fair(more).behaviour.unwrap();
+    assert_eq!((behaviour.length.p, behaviour.length.real), (1.0, false));
+    assert_eq!(behaviour.verdict, BehaviourVerdict::Unclear);
+}
+
+#[test]
+fn two_ways_to_find_a_change_take_twice_the_evidence() {
+    // Nine of ten tasks changed in one direction. The chance of that is 22 in 1024, or 0.0215. It
+    // would be enough for one test, but the kinds of action and the features are two.
+    let up = |i: usize| i > 0;
+    let mut counted = versions(10, |_| true, |_| true);
+    let mut measured = counted.clone();
+    measured.measures = measures()[..1].to_vec();
+    for i in 0..10 {
+        let reads = |more: bool| [("read".to_string(), 3 + u64::from(more))].into();
+        counted.old[i].actions = reads(!up(i));
+        counted.new[i].actions = reads(up(i));
+        for (run, more) in [
+            (&mut measured.old[i], !up(i)),
+            (&mut measured.new[i], up(i)),
+        ] {
+            run.actions = reads(false);
+            run.features = vec![Some(vec![f64::from(more)])];
+        }
+    }
+    let counted = fair(counted).behaviour.unwrap();
+    let read = counted.actions["read"];
+    assert!((0.0125..0.025).contains(&read.p) && read.change.unwrap().low > 0.0);
+    assert_eq!(
+        (read.real, counted.verdict),
+        (false, BehaviourVerdict::Unclear)
+    );
+    let measured = fair(measured).behaviour.unwrap();
+    assert!((0.0125..0.025).contains(&measured.p));
+    assert_eq!(measured.verdict, BehaviourVerdict::Unclear);
+}
+
+#[test]
+fn names_that_never_come_up_again_do_not_slow_a_comparison_down() {
+    let mut named = versions(100, |_| true, |_| true);
+    for (i, run) in named.old.iter_mut().chain(&mut named.new).enumerate() {
+        let unique = (0..20).map(|k| (format!("name {i} {k}"), 1));
+        run.actions = unique.chain([("read".to_string(), 3)]).collect();
+    }
+    let behaviour = fair(named).behaviour.unwrap();
+    assert_eq!(behaviour.actions.len(), 1000);
+    assert!(behaviour.actions.contains_key("read"));
+    assert_eq!((behaviour.length.old, behaviour.length.new), (23.0, 23.0));
+}
+
+#[test]
 fn a_long_list_of_actions_ends_with_how_many_more_there_are() {
     let mut busy = versions(30, |_| true, |_| true);
     let kinds = ["a", "b", "c", "d", "e", "f", "g", "h"];
-    for (runs, times) in [(&mut busy.old, 1), (&mut busy.new, 2)] {
+    // Everything comes up twice as often as before, but the last one half as often.
+    for (runs, times, last) in [(&mut busy.old, 1, 16), (&mut busy.new, 2, 8)] {
         for run in runs {
-            let kinds = kinds.iter().enumerate();
+            let kinds = kinds.iter().zip(1..);
             run.actions = kinds
-                .map(|(i, kind)| (kind.to_string(), times * (i as u64 + 1)))
+                .map(|(kind, i)| (kind.to_string(), times * i))
                 .collect();
+            run.actions.insert("h".into(), last);
         }
     }
     let text = report(busy).to_string();
@@ -618,7 +1037,7 @@ fn the_form_for_a_pull_request_reads_like_this() {
 **CAN'T TELL.** With 39 tasks, the new version could be worse by 5 points or more, but it could \
 also be as good as the old one.
 
-**Next:** About 110 tasks would settle it, if the change stays as it is. New tasks help at least \
+**Next:** About 160 tasks usually tell a loss of 5 points from no loss. New tasks help at least \
 as much as repeated runs.
 
 | Per run | Old | New | Change (95% interval) |
@@ -662,6 +1081,82 @@ fn a_higher_cost_is_reported() {
         text.contains("A run of the new version costs 50% more."),
         "{text}"
     );
+}
+
+#[test]
+fn every_note_has_its_case() {
+    let plain = || versions(100, |_| true, |t| t >= 20);
+    let has = |versions: Versions, note: &str| {
+        let said = text(versions);
+        assert!(said.contains(note), "{said}");
+        assert!(!text(plain()).contains(note));
+    };
+    let with = |change: &dyn Fn(usize, &mut Run)| {
+        let mut versions = plain();
+        versions
+            .old
+            .iter_mut()
+            .enumerate()
+            .for_each(|(i, run)| change(i, run));
+        versions
+            .new
+            .iter_mut()
+            .enumerate()
+            .for_each(|(i, run)| change(i, run));
+        versions
+    };
+    has(
+        with(&|i, run| run.group = format!("project {}", i / 5)),
+        "There are 100 tasks in 20 related groups. Each group counts once.",
+    );
+    has(
+        Versions {
+            partial: true,
+            ..plain()
+        },
+        "Only tasks that both versions ran are compared.",
+    );
+    has(
+        with(&|i, run| run.harness = ["mini", "openhands"][i % 2].into()),
+        "Runs are only compared with runs in the same harness. A task in two harnesses counts as \
+         two related tasks.",
+    );
+    let mut silent = with(&|i, run| run.actions = [("read".into(), i as u64)].into());
+    silent.old[..3]
+        .iter_mut()
+        .for_each(|run| run.actions.clear());
+    silent.new[2..4]
+        .iter_mut()
+        .for_each(|run| run.actions.clear());
+    has(
+        silent,
+        "3 runs of the old version and 2 of the new one have no recorded actions. They say nothing \
+         on whether the versions act differently.",
+    );
+    has(
+        with(&|i, run| run.harness_version = (i > 0).then(|| "1.0".into())),
+        "Some runs do not say which version of the harness they ran in.",
+    );
+    let costs = |known: usize, old: f64, new: f64| {
+        let mut costs = plain();
+        costs.old[..known]
+            .iter_mut()
+            .for_each(|run| run.cost_usd = Some(old));
+        costs.new[..known]
+            .iter_mut()
+            .for_each(|run| run.cost_usd = Some(new));
+        costs
+    };
+    has(
+        costs(100, 0.2, 0.1),
+        "A run of the new version costs 50% less.",
+    );
+    has(costs(100, 0.0, 0.1), "A run of the new version costs more.");
+    has(
+        costs(99, 0.2, 0.2),
+        "The cost is only known on 99 tasks for both versions.",
+    );
+    assert!(!text(costs(100, 0.2, 0.1)).contains("The cost is only known"));
 }
 
 #[test]
@@ -724,10 +1219,23 @@ fn numbers_that_only_differ_by_rounding_are_the_same() {
     assert!(found.results.worse.is_empty() && !found.cost.unwrap().real);
 }
 
-/// The share of studies with this answer, in percent.
-fn share(studies: u64, study: impl Fn(u64) -> Versions, is: impl Fn(&Comparison) -> bool) -> f64 {
-    let found = (1..=studies).filter(|seed| is(&fair(study(*seed))));
-    100.0 * found.count() as f64 / studies as f64
+/// What a number of made-up studies of one kind say.
+struct Studies(Vec<Comparison>);
+
+impl Studies {
+    fn new(studies: u64, study: impl Fn(u64) -> Versions) -> Self {
+        Self((1..=studies).map(|seed| fair(study(seed))).collect())
+    }
+
+    /// How many of them, in percent.
+    fn share(&self, is: impl Fn(&Comparison) -> bool) -> f64 {
+        let found = self.0.iter().filter(|comparison| is(comparison)).count();
+        100.0 * found as f64 / self.0.len() as f64
+    }
+
+    fn say(&self, verdict: Verdict) -> f64 {
+        self.share(|c| c.results.verdict == verdict)
+    }
 }
 
 #[test]
@@ -745,19 +1253,135 @@ fn a_false_answer_is_rare_and_a_large_change_is_found() {
     ] {
         let mean = mean(design, success);
         let study = |change| move |seed| scored(60, design, success, mean, change, seed);
-        let answer = |is| move |c: &Comparison| c.results.verdict == is;
-        assert!(share(1000, study(0.0), answer(Verdict::Worse)) < 4.0);
-        assert!(share(1000, study(0.0), answer(Verdict::Better)) < 4.0);
-        assert!(share(1000, study(-0.05), answer(Verdict::NoWorse)) < 4.0);
-        assert!(share(200, study(-0.3), answer(Verdict::Worse)) > 80.0);
+        let same = Studies::new(1000, study(0.0));
+        assert!(same.say(Verdict::Worse) < 4.0 && same.say(Verdict::Better) < 4.0);
+        assert!(Studies::new(1000, study(-0.05)).say(Verdict::NoWorse) < 4.0);
+        assert!(Studies::new(200, study(-0.3)).say(Verdict::Worse) > 80.0);
     }
+}
+
+#[test]
+fn a_false_answer_is_rare_for_other_scores_too() {
+    for scores in [
+        Scores::Noisy(0.03),
+        Scores::Noisy(0.3),
+        Scores::RareLoss(0.05),
+        Scores::RareGain(0.05),
+    ] {
+        for tasks in [20, 100] {
+            let study = |change| move |seed| graded(tasks, scores, change, seed);
+            let same = Studies::new(600, study(0.0));
+            let rates = [
+                same.say(Verdict::Worse),
+                same.say(Verdict::Better),
+                Studies::new(600, study(-0.05)).say(Verdict::NoWorse),
+            ];
+            assert!(
+                rates.iter().all(|r| *r < 5.5),
+                "{scores:?} {tasks}: {rates:?}"
+            );
+        }
+    }
+    let large = |seed| graded(100, Scores::Noisy(0.3), -0.1, seed);
+    assert!(Studies::new(100, large).say(Verdict::Worse) > 80.0);
+}
+
+#[test]
+fn a_false_change_is_rare_however_many_runs_each_version_has() {
     let acts =
         |c: &Comparison| c.behaviour.as_ref().unwrap().verdict == BehaviourVerdict::Different;
-    for repeats in [1, 3] {
-        assert!(share(200, |seed| acting(20, repeats, NONE, seed), acts) < 6.0);
+    let costs = |c: &Comparison| c.cost.unwrap().real;
+    for repeats in [[1, 1], [3, 3], [5, 1], [1, 10]] {
+        let same = Studies::new(200, |seed| acting(20, repeats, NONE, seed));
+        let rates = [same.share(acts), same.share(costs)];
+        assert!(rates.iter().all(|r| *r < 6.5), "{repeats:?}: {rates:?}");
     }
     let twice = plus(READS, READS);
-    assert!(share(50, |seed| acting(20, 1, twice, seed), acts) > 80.0);
+    let other = Studies::new(50, |seed| acting(20, [1, 1], twice, seed));
+    assert!(other.share(acts) > 80.0);
+}
+
+/// Tasks that are as related as can be: all of a group take the same habits and the same length.
+fn related(groups: usize, tasks_each: usize, change: Habits, seed: u64) -> Versions {
+    let mut versions = acting(groups, [tasks_each, tasks_each], change, seed);
+    for runs in [&mut versions.old, &mut versions.new] {
+        let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+        for run in runs {
+            let number = seen.entry(run.task.clone()).or_default();
+            run.group = format!("project {}", run.task);
+            run.task = format!("{}, task {number}", run.task);
+            *number += 1;
+        }
+    }
+    versions
+}
+
+#[test]
+fn related_tasks_do_not_make_a_false_change_likelier() {
+    let acts =
+        |c: &Comparison| c.behaviour.as_ref().unwrap().verdict == BehaviourVerdict::Different;
+    let costs = |c: &Comparison| c.cost.unwrap().real;
+    for (groups, tasks_each) in [(1, 20), (3, 10), (10, 3)] {
+        let same = Studies::new(200, |seed| related(groups, tasks_each, NONE, seed));
+        assert_eq!(same.0[0].results.groups, groups);
+        let rates = [same.share(acts), same.share(costs)];
+        assert!(rates.iter().all(|r| *r < 6.5), "{groups}: {rates:?}");
+    }
+}
+
+#[test]
+fn a_change_in_few_projects_says_nothing_about_others() {
+    let note = "A change without an interval is real on these tasks. There are too few unrelated \
+                ones to say whether it holds for others.";
+    let twice = plus(READS, READS);
+    let two = text(related(2, 30, twice, 1));
+    assert!(two.contains("YES.") && two.contains(note), "{two}");
+    let twenty = text(related(20, 3, twice, 1));
+    assert!(
+        twenty.contains("YES.") && !twenty.contains(note),
+        "{twenty}"
+    );
+}
+
+#[test]
+fn as_many_tasks_as_the_report_asks_for_usually_settle_it() {
+    for (tasks, change) in [(20, 0.0), (50, -0.05)] {
+        let mean = mean(ONE_RUN, COMMON);
+        let study = |tasks, seed| {
+            let versions = scored(tasks, ONE_RUN, COMMON, mean, change, seed);
+            fair(versions).results
+        };
+        let asked = (1..=300).filter_map(|seed| {
+            let needed = study(tasks, seed).tasks_needed?;
+            Some(study(needed, 1000 + seed).verdict != Verdict::Unclear)
+        });
+        let settled: Vec<bool> = asked.collect();
+        let share = settled.iter().filter(|settled| **settled).count() as f64;
+        let share = 100.0 * share / settled.len() as f64;
+        assert!((70.0..92.0).contains(&share), "{tasks} tasks: {share}");
+    }
+}
+
+#[test]
+fn enough_tasks_without_an_answer_are_not_told_to_be_few() {
+    // Every task loses half of the margin. 77 tasks tell a loss of the margin from none, but this is
+    // neither.
+    let mut steady = versions(90, |_| true, |_| true);
+    steady
+        .new
+        .iter_mut()
+        .for_each(|run| run.score = Some(0.975));
+    steady.old.iter_mut().for_each(|run| run.score = Some(1.0));
+    let results = fair(steady.clone()).results;
+    assert_eq!(
+        (results.verdict, results.tasks_needed),
+        (Verdict::Unclear, Some(77))
+    );
+    let advice = report(steady).advice().unwrap();
+    assert!(
+        advice.starts_with("This many tasks are usually enough"),
+        "{advice}"
+    );
 }
 
 /// Some runs of a few tasks, with everything that can be missing.
@@ -805,7 +1429,7 @@ proptest! {
             }
         }
         let found = report(versions);
-        prop_assert_eq!(found.answer(), report(shuffled).answer());
+        prop_assert_eq!(&found, &report(shuffled));
         prop_assert!(found.to_string().lines().all(|line| line.chars().count() <= 100));
         let all_numbers = serde_json::to_string(&found).unwrap();
         prop_assert!(!all_numbers.contains("NaN") && !found.to_string().contains("NaN"));
@@ -830,14 +1454,15 @@ proptest! {
     }
 
     #[test]
-    fn running_everything_twice_adds_no_certainty_about_other_tasks(
+    fn running_everything_again_adds_no_certainty_about_other_tasks(
         solved in prop::collection::vec((any::<bool>(), any::<bool>()), 8..60),
     ) {
         let once = versions(solved.len(), |t| solved[t].0, |t| solved[t].1);
-        let mut twice = once.clone();
-        twice.old.extend(once.old.clone());
-        twice.new.extend(once.new.clone());
-        prop_assert_eq!(fair(once).results.change, fair(twice).results.change);
+        let times = |n: usize| {
+            let again = |runs: &[Run]| vec![runs; n].concat();
+            fair(Versions { old: again(&once.old), new: again(&once.new), ..once.clone() })
+        };
+        prop_assert_eq!(times(2).results.change, times(4).results.change);
     }
 }
 

@@ -1,6 +1,7 @@
 //! The fewest outsiders any rule must name to complete each number of groups.
 
 use std::collections::BTreeSet;
+use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
 
@@ -21,8 +22,16 @@ pub struct SolverConfig {
     pub allow_branch_and_bound: bool,
     /// Known rows that a rule may give a wrong label.
     pub max_known_errors: usize,
-    /// The number of groups to solve before the rest of the curve.
-    pub first_target: Option<usize>,
+    /// What to solve before the rest of the curve.
+    pub first: Option<First>,
+}
+
+/// The point of the curve that matters most.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct First {
+    pub target: usize,
+    /// Decide first whether this many outsiders are enough. That is easier than the minimum.
+    pub budget: Option<usize>,
 }
 
 impl Default for SolverConfig {
@@ -31,7 +40,7 @@ impl Default for SolverConfig {
             enum_width_limit: 16,
             allow_branch_and_bound: true,
             max_known_errors: 0,
-            first_target: None,
+            first: None,
         }
     }
 }
@@ -53,8 +62,8 @@ impl SolverConfig {
                 self.enum_width_limit
             ));
         }
-        match self.first_target {
-            Some(target) if target > groups => invalid(format!(
+        match self.first {
+            Some(First { target, .. }) if target > groups => invalid(format!(
                 "the target is {target} groups, but the table has only {groups}"
             )),
             _ => Ok(()),
@@ -111,7 +120,7 @@ pub struct FrontierPoint {
     pub at_least: Option<usize>,
     pub at_most: Option<usize>,
     /// A rule that names `minimum` outsiders, or `at_most` if the minimum was not proved. Left out
-    /// where a report only needs the numbers.
+    /// where a report only needs the numbers, and for most points of an enormous table.
     #[serde(flatten)]
     pub witness: Option<Witness>,
 }
@@ -183,13 +192,14 @@ pub fn compute_frontier(
     let model = Model::new(table, config.max_known_errors);
     let mut meter = Meter::start(limits);
     let (units, enum_width) = enumerate::units(&model);
+    let mut examples = Examples::new(table, &model, config.first, limits.cancel);
     let narrow = config.max_known_errors == 0 && enum_width <= config.enum_width_limit;
     let total = table.groups.len();
 
     let solved = if narrow && enumerate::work(&model, enum_width) <= limits.work {
-        enumerated(table, &model, units, enum_width, &mut meter)
+        enumerated(&model, units, enum_width, &mut meter, &mut examples)
     } else if config.allow_branch_and_bound {
-        searched(table, &model, config, &mut meter)
+        searched(&model, config, &mut meter, &mut examples)
     } else {
         Solved {
             method: FrontierMethod::EnumerationLimit,
@@ -224,20 +234,20 @@ pub fn compute_frontier(
     })
 }
 
-/// Whether some rule completes `target` groups and names at most `budget` outsiders. None if the
-/// limits stopped the search first.
+/// Whether some rule completes `target` groups and names at most `budget` outsiders, or what
+/// stopped the search before it knew.
 pub fn within_budget(
     table: &FrontierTable,
     max_known_errors: usize,
     target: usize,
     budget: usize,
     limits: Limits<'_>,
-) -> Option<bool> {
+) -> Result<bool, StopReason> {
     let model = Model::new(table, max_known_errors);
     let mut meter = Meter::start(limits);
     let reduced = Reduced::new(&model, max_known_errors, &mut meter);
     let target = target.saturating_sub(reduced.free);
-    search::within_budget(&reduced, target, budget, &mut meter)
+    search::within_budget(&reduced, target, budget, &mut meter).ok_or_else(|| meter.reason())
 }
 
 /// Fewest and most outsiders that `target` groups can take, as far as `meter` allows. Without a
@@ -267,14 +277,13 @@ struct Solved {
 }
 
 fn enumerated(
-    table: &FrontierTable,
     model: &Model,
     units: Units,
     width: usize,
     meter: &mut Meter,
+    examples: &mut Examples,
 ) -> Solved {
     let best = enumerate::best_names(model, units, width, meter);
-    let mut points = Points::new(table, model);
     Solved {
         method: match units {
             Units::Groups => FrontierMethod::GroupUnions,
@@ -293,7 +302,10 @@ fn enumerated(
                 };
                 (0..=model.groups.len())
                     .filter_map(|target| Some((target, cheapest(target)?.1)))
-                    .map(|(target, best)| points.exact(target, best.names.clone()))
+                    .map(|(target, best)| {
+                        let names = || best.names.clone();
+                        examples.point(target, best.outsiders, best.outsiders, names)
+                    })
                     .collect()
             },
         ),
@@ -301,17 +313,19 @@ fn enumerated(
 }
 
 fn searched(
-    table: &FrontierTable,
     model: &Model,
     config: &SolverConfig,
     meter: &mut Meter,
+    examples: &mut Examples,
 ) -> Solved {
     let reduced = Reduced::new(model, config.max_known_errors, meter);
-    let first = config.first_target.map(|t| t.saturating_sub(reduced.free));
+    let first = config.first.map(|first| First {
+        target: first.target.saturating_sub(reduced.free),
+        ..first
+    });
     let proof = search::prove_curve(&reduced, first, meter);
     let costly = |n: &usize| model.names[*n].outsiders > 0 || model.names[*n].errors > 0;
     let free: Vec<usize> = (0..model.names.len()).filter(|n| !costly(n)).collect();
-    let mut points = Points::new(table, model);
     let curve = (0..=model.groups.len()).map(|target| {
         let left = target.saturating_sub(reduced.free);
         if left > reduced.groups() || proof.at_least[left] >= reduced.never {
@@ -321,17 +335,11 @@ fn searched(
         if at_most >= reduced.never {
             return FrontierPoint::unresolved(target, at_least as usize, None);
         }
-        // Count again on the table itself, and call it exact only if that meets the lower bound.
-        let mut names = reduced.names(&proof.rules[left], left);
-        names.extend(&free);
-        let point = points.exact(target, names);
-        match point.minimum {
-            Some(found) if found as i64 > at_least => FrontierPoint {
-                witness: point.witness,
-                ..FrontierPoint::unresolved(target, at_least as usize, Some(found))
-            },
-            _ => point,
-        }
+        examples.point(target, at_least as usize, at_most as usize, || {
+            let mut names = reduced.names(&proof.rules[left], left);
+            names.extend(&free);
+            names
+        })
     });
     Solved {
         method: FrontierMethod::ExactBranchAndBound,
@@ -352,28 +360,81 @@ fn unsolved(model: &Model) -> Vec<FrontierPoint> {
     std::iter::once(nothing).chain(rest).collect()
 }
 
-/// Writes out rules as points. Neighbouring points often share one.
-struct Points<'a> {
+/// Steps for writing examples, which can be far longer than the table when there is one for each
+/// point. This is enough for about 2,000 groups.
+const WRITING_LIMIT: u64 = 30_000_000;
+
+/// Writes out rules as points of the curve.
+struct Examples<'a> {
     table: &'a FrontierTable,
     model: &'a Model<'a>,
-    last: Option<(Vec<usize>, FrontierPoint)>,
+    /// The target that always gets an example.
+    first: Option<usize>,
+    size: usize,
+    meter: Meter<'a>,
+    /// Neighbouring points often share a rule.
+    last: Option<(Vec<usize>, Example)>,
 }
 
-impl<'a> Points<'a> {
-    fn new(table: &'a FrontierTable, model: &'a Model<'a>) -> Self {
+#[derive(Clone)]
+struct Example {
+    outsiders: usize,
+    errors: usize,
+    witness: Witness,
+}
+
+impl<'a> Examples<'a> {
+    fn new(
+        table: &'a FrontierTable,
+        model: &'a Model<'a>,
+        first: Option<First>,
+        cancel: Option<&'a AtomicBool>,
+    ) -> Self {
+        let needs: usize = model.groups.iter().map(|group| group.needs.len()).sum();
         Self {
             table,
             model,
+            first: first.map(|first| first.target),
+            size: needs + model.names.len() + table.outsiders.len(),
+            meter: Meter::start(Limits {
+                work: WRITING_LIMIT,
+                time: None,
+                cancel,
+            }),
             last: None,
         }
     }
 
-    fn exact(&mut self, target: usize, names: Vec<usize>) -> FrontierPoint {
-        if let Some((_, point)) = self.last.as_ref().filter(|(last, _)| *last == names) {
-            return FrontierPoint {
-                target,
-                ..point.clone()
-            };
+    fn point(
+        &mut self,
+        target: usize,
+        at_least: usize,
+        at_most: usize,
+        names: impl FnOnce() -> Vec<usize>,
+    ) -> FrontierPoint {
+        let wanted = self.first == Some(target) || self.meter.left() > 0;
+        let example = wanted.then(|| self.example(names()));
+        // What was counted on the table itself is what counts.
+        let at_most = example.as_ref().map_or(at_most, |e| e.outsiders);
+        let point = if at_least < at_most {
+            FrontierPoint::unresolved(target, at_least, Some(at_most))
+        } else {
+            FrontierPoint {
+                minimum: Some(at_most),
+                known_errors: example.as_ref().map(|e| e.errors),
+                ..FrontierPoint::blank(target, FrontierPointStatus::Exact)
+            }
+        };
+        FrontierPoint {
+            witness: example.map(|e| e.witness),
+            ..point
+        }
+    }
+
+    fn example(&mut self, names: Vec<usize>) -> Example {
+        self.meter.spend(self.size);
+        if let Some((_, example)) = self.last.as_ref().filter(|(last, _)| *last == names) {
+            return example.clone();
         }
         let mut chosen = vec![false; self.model.names.len()];
         names.iter().for_each(|&n| chosen[n] = true);
@@ -382,23 +443,19 @@ impl<'a> Points<'a> {
             .map(|&n| self.model.names[n].key)
             .collect();
         let named = |key: &Option<String>| key.as_ref().is_some_and(|k| keys.contains(k.as_str()));
-        let point = FrontierPoint {
-            target,
-            status: FrontierPointStatus::Exact,
-            minimum: Some(outcome.outsiders),
-            known_errors: Some(outcome.errors),
-            at_least: None,
-            at_most: None,
-            witness: Some(Witness {
+        let example = Example {
+            outsiders: outcome.outsiders,
+            errors: outcome.errors,
+            witness: Witness {
                 groups_met: outcome.groups_met,
                 outside_rows_named: (self.table.outsiders.iter())
                     .filter(|(_, key)| named(key))
                     .map(|(id, _)| id.clone())
                     .collect(),
                 required_keys: keys.into_iter().map(String::from).collect(),
-            }),
+            },
         };
-        self.last = Some((names, point.clone()));
-        point
+        self.last = Some((names, example.clone()));
+        example
     }
 }

@@ -108,6 +108,7 @@ fn trace(key: Key, mut run: Run, context: Context) -> Result<Trace, TraceError> 
             repeat,
             model: None,
             complete: true,
+            says_end: run.end.is_some(),
         },
         actions,
         outcome: run.end.map(|end| end.outcome).unwrap_or_default(),

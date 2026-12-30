@@ -33,6 +33,8 @@ pub struct Origin {
     pub model: Option<String>,
     /// Whether the trace was written for Halbrand, so that it says everything about its run.
     pub complete: bool,
+    /// Whether the trace would say that an outage ended the run.
+    pub says_end: bool,
 }
 
 /// How a run ended, as far as the trace says so.

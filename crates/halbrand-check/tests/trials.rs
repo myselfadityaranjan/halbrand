@@ -135,6 +135,15 @@ fn a_run_keeps_its_cost_and_counts_every_action_once() {
 }
 
 #[test]
+fn actions_after_the_last_cutoff_count_too() {
+    // The cutoffs are 1 and 3 steps, and the run has 90.
+    let long = trial("t", "A", "X", "1", &["read", "edit", "test"].repeat(30));
+    let runs = study(&["counts_v1"], vec![long]).measure().unwrap().runs;
+    let expected = ["edit", "read", "test"].map(|kind| (kind.to_string(), 30));
+    assert_eq!(runs[0].actions, expected.into());
+}
+
+#[test]
 fn only_views_that_all_runs_have_are_compared() {
     let mut trials = Vec::new();
     for task in 0..12 {

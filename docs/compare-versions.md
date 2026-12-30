@@ -89,8 +89,8 @@ What a run can say about itself:
 
 | Field | Meaning | If you leave it out |
 | --- | --- | --- |
-| `task` | Runs are only compared with runs of the same task | Required |
-| `group` | Related tasks have the same group. All of them together count once | Required. Give each task its own name if none are related |
+| `task` | Runs are only compared with runs of the same task | The comparison is refused |
+| `group` | Related tasks have the same group. All of them together count once | The task is related to no other |
 | `score` | How well the run did. More is better, and 1 and 0 stand for solved and not solved | It has no known result |
 | `completed` | Whether the run ended normally | It did |
 | `actions` | How often the run did each kind of action | It says nothing on how the agent acts |
@@ -140,17 +140,24 @@ The new one solves 9 tasks in 100 less, and the true loss is most likely between
 | WORSE | `worse` | The whole interval is below zero, and it reaches the margin | It is worse, perhaps by more than you accept |
 | BETTER | `better` | The whole interval is above zero | It is better |
 | NO WORSE | `no_worse` | The interval ends before the margin | If it is worse, then by less than the margin |
-| CAN'T TELL | `unclear` | None of these | There are too few tasks. The report says about how many would do |
+| CAN'T TELL | `unclear` | None of these | There are too few tasks. The report says [about how many](#how-many-tasks-it-takes) would do |
 | CAN'T TELL | `missing_results` | The answer depends on runs whose result is unknown | Find those runs first |
 | CAN'T TELL | `no_scores` | Not both versions have scores | Add scores. Without them, only a version that finishes fewer runs can be called worse |
 
 The **interval** holds the true change 95% of the time. The **margin** is the largest loss that you accept. It is 5 points unless you set `margin`, and 5% of the range for other scores. Choose it before you look at the results.
 
+The **range** of other scores is something only you know. If a run can get 0 to 10 points, set `scores` to `Some([0.0, 10.0])`. If you leave it out, 0 to 1 is assumed, or as far as the scores of these runs go. One extreme score then makes the margin larger, so the report says which range it took.
+
 NO WORSE is not the same as finding no difference. A handful of tasks can never show a difference, and they do not show either that there is none.
 
-**A run that crashed counts as failed**, unless it has a score. Crashing more often is a way of being worse. The report says how many runs crashed, and whether the answer would be another one without them.
+**A run that crashed counts as failed**, unless it has a score. Crashing more often is a way of being worse. The report says how many runs crashed, and what the answer would be without them if it would be another one.
 
-**A run that is missing** is not left out silently either, because it may be missing for a bad reason. The answer must be the same whether all missing runs of one version failed and those of the other did not, or the other way round. A run is missing if only the other version ran the task, or if the task has fewer runs than at least a fifth of the tasks of its version. If you left out runs on purpose, set `partial`. Then only the tasks that both versions ran are compared.
+**A run that is missing** is not left out silently either, because it may be missing for a bad reason. The answer must stay the same if all missing runs of one version failed and those of the other did not, and the other way round. If it does not, the report says CAN'T TELL and how many runs are missing. A run is missing in two cases:
+
+- Only the other version ran the task.
+- The task has fewer runs than were planned. If every task of a version has the same number of runs, that was the plan. If not, some got lost, and the plan is the usual number of the version that has more runs: the largest that at least a fifth of its tasks reach.
+
+If you left out runs on purpose, set `partial`. Then only the tasks that both versions ran are compared. One version may have more runs than the other: five old runs of each task and one new one are fine.
 
 ## How to read the second answer
 
@@ -169,23 +176,28 @@ The report then starts with CAN'T TELL and gives no numbers:
 | `reason` | When | What to do |
 | --- | --- | --- |
 | `different_harness` | The versions ran in different harnesses | Run both in the same one |
-| `two_changes` | The agent and the version of its harness both changed | Change one at a time, or set `with_harness` if the harness is part of the change |
+| `harness_changed` | The harness ran in another version, whatever the agents are called | Run both in the same version, or set `with_harness` if the harness is part of the change |
 | `no_shared_tasks` | No task was run by both | Use the same tasks, with the same names |
 | `different_tasks` | Fewer than half of all tasks were run by both | Use the same tasks, or set `partial` if you chose them on purpose |
-| `same_runs` | Every run of the new version is a copy of an old one | Check which runs were read |
+| `same_runs` | Every run of the new version looks exactly like an old one | Check which runs were read |
 
-If only the version of the harness changed and the agent has the same name, the comparison goes ahead and says that it is about the harness.
+Some agents do the same few things on every task, so that two of their runs often look the same. If there are fewer than ten different runs among those of the old version, the comparison goes ahead, and a note asks you to check that the new version was run.
+
+Input that makes no sense is an error, not a report: a run without a task, runs of several agents in one version, or a score, cost or count above 1e15.
 
 ## How it works
 
-**Results.** For each task, the mean score of the old version is taken from that of the new one. So a hard task is hard for both and cancels out. The answer comes from the mean of these changes and from its score interval, which is Wilson's interval for one proportion carried over to paired runs, as [Tango (1998)](https://doi.org/10.1002/(SICI)1097-0258(19980430)17:8%3C891::AID-SIM780%3E3.0.CO;2-B) did for yes and no.
+**Results.** For each task, the mean score of the old version is taken from that of the new one. So a hard task is hard for both and cancels out. The answer comes from the mean of these changes and its 95% interval. The usual interval fails where agents are often tested. If no task changed, it has no width at all, and five tasks would "prove" that nothing got worse. So we use two others:
 
-We chose it because the simpler methods fail where agents are often tested. If no task changed, the usual interval has no width at all, and five tasks would "prove" that nothing got worse. A score interval asks for each possible loss how likely the data would be if that loss were real. If nothing changed on 50 tasks, a loss of 7 points is still possible, and it says so. [Fagerland, Lydersen and Laake (2014)](https://doi.org/10.1002/sim.6148) compare such intervals and recommend this kind.
+- **One run of each version, solved or not.** The score interval asks for each possible loss how likely the data would be if that loss were real. It is Wilson's interval for one proportion carried over to paired runs, as [Tango (1998)](https://doi.org/10.1002/(SICI)1097-0258(19980430)17:8%3C891::AID-SIM780%3E3.0.CO;2-B) did. [Fagerland, Lydersen and Laake (2014)](https://doi.org/10.1002/sim.6148) compare such intervals and recommend this kind.
+- **Other scores, and several runs for each task.** This is the interval of Student's t test, with two corrections. It is never narrower than the one above would be if nothing had changed. If every one of 50 tasks lost 0.01, that is known very well for these tasks, and still one task in 20 could lose everything without any of the 50 showing it. And if a few tasks changed much more than the others, the interval moves to their side, after Johnson (1978), *Modified t Tests and Confidence Intervals for Asymmetrical Populations*.
+
+In both, some tasks and runs count less than they seem to:
 
 - **Related tasks count once.** The changes of a group are added up, and the interval comes from the spread between groups. With fewer than five groups of equal size there is no verdict.
-- **Repeated runs count once.** They make the mean of a task more exact, but do not stand for more tasks. If the runs of one task differ, the interval is at least as wide as that alone makes it, so one lucky run on each task is not a finding.
+- **Repeated runs count once.** They make the mean of a task more exact, but do not stand for more tasks.
 
-**Actions.** If the versions act alike, then on each task they could as well be swapped. So the changes of each group get a random sign, 4,999 times or more, and the change is real if such a sum rarely comes out as large. One test covers all features together, one the number of actions, and one each kind of action. [Holm's method](https://www.jstor.org/stable/4615733) keeps the chance of any false finding among them at 1 in 40. How strongly the versions differ comes from [the classifier of the harness check](harness-check.md#how-it-works).
+**Actions.** If the versions act alike, then any run of a task could as well be one of the other version. So the runs of each task are dealt out again at random, as many to each version as it had. This happens 4,999 times, and a change is real if a random deal rarely changes as much. One such test covers all features together, and one the number of actions and each kind of action. The second one counts how often the largest change among all kinds gets that large, so many kinds do not bring more false findings (Westfall and Young, 1993, *Resampling-Based Multiple Testing*). [Holm's method](https://www.jstor.org/stable/4615733) keeps the chance of any false finding in the two tests at 1 in 40. Related tasks need no special care here, because the runs of a task are only dealt out among themselves: with 20 tasks that all come from one project, a false YES came up in 2.6% of 1,000 studies. But then a real change may be special to that project. So the change of one kind of action, or of the cost, must also have an interval without zero in it, which comes from the spread between groups. With fewer than five groups there is no interval, and the report says that the change may not hold for other tasks. How strongly the versions differ comes from [the classifier of the harness check](harness-check.md#how-it-works).
 
 **Cost** has a test of its own of the same kind.
 
@@ -222,39 +234,74 @@ The numbers behind this come from made-up versions whose true change is known. M
 
 | Tasks | Nothing changed: false WORSE | Nothing changed: right NO WORSE | A loss of 5 points: found | 10 points: found | 20 points: found |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 5 | 0% | 0% | 0% | 0% | 0% |
-| 10 | 0.2% | 0.1% | 1.2% | 3.7% | 18% |
-| 20 | 0.8% | 1.0% | 6.1% | 19% | 66% |
-| 50 | 1.4% | 8.1% | 19% | 59% | 98% |
-| 100 | 2.1% | 22% | 39% | 90% | 100% |
-| 300 | 2.6% | 79% | 85% | 100% | 100% |
-| 1000 | 0% | 98% | 99% | 100% | 100% |
+| 5 | 0% | 0.1% | 0% | 0% | 0.7% |
+| 10 | 0.1% | 0.2% | 0.4% | 0.8% | 9.1% |
+| 20 | 0.1% | 2.3% | 2.9% | 12% | 61% |
+| 50 | 2.0% | 22% | 23% | 64% | 99% |
+| 100 | 2.7% | 46% | 43% | 91% | 100% |
+| 300 | 2.9% | 89% | 86% | 100% | 100% |
+| 1000 | 0% | 98% | 98% | 100% | 100% |
 
 All other answers were CAN'T TELL, or a false BETTER as rarely as a false WORSE. So:
 
-- **Small sets of tasks find only large changes.** With 20 tasks and one run each, even a loss of 20 points is missed seven times in ten. With 5 tasks there is never a verdict.
+- **Small sets of tasks find only large changes.** With 20 tasks and one run each, even a loss of 20 points is missed seven times in ten. With 5 tasks there is hardly ever a verdict.
 - **It takes hundreds of tasks to show that nothing got lost.** With one run each and no change at all, 300 tasks say NO WORSE four times in ten. If you can accept a larger loss, set a wider margin.
 - **More runs help, and new tasks are the safest way to spend them.** Here, 100 tasks with three runs find a loss of 5 points as often as 300 tasks with one, because the change hits all tasks alike. If it hits some tasks and not others, repeats help less.
 
 We also tried rare and near-certain success, five old runs against one new one, groups of five related tasks, and 2% of all runs lost, with 5 to 1,000 tasks. That is 630 kinds of study in all:
 
-- If nothing changed, no kind had more than 3.0% false WORSE or 3.0% false BETTER.
-- No kind called a true loss of 5 points NO WORSE more than 2.4% of the time.
-- The 95% interval held the true change in at least 94% of each kind.
+- If nothing changed, no kind had more than 3.8% false WORSE or 3.5% false BETTER.
+- No kind called a true loss of 5 points NO WORSE more than 3.5% of the time.
+- The 95% interval held the true change in at least 93% of each kind.
 - Lost runs cost certainty. With 2% lost on each side, 100 tasks find a loss of 10 points in 30% of the studies instead of 44%.
+
+**Scores between 0 and 1**, with one run of each version on each task. In the first rows, a score moves by up to 0.03 or 0.3 from run to run. In the last ones, the new version gets nothing on 5 tasks in 100, or everything, and the other tasks make up for that:
+
+| What changes | Tasks | Nothing changed on average: false WORSE | false BETTER | right NO WORSE | A loss of 0.05: found | 0.1: found |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Little noise | 50 | 0% | 0% | 0% | 0% | 100% |
+| | 100 | 0% | 0% | 100% | 100% | 100% |
+| Much noise | 50 | 0.8% | 1.4% | 21% | 23% | 77% |
+| | 100 | 2.7% | 2.5% | 51% | 52% | 98% |
+| | 300 | 2.5% | 2.0% | 92% | 95% | 100% |
+| Rare large losses | 50 | 1.0% | 0% | 7.8% | 48% | 92% |
+| | 100 | 3.3% | 0.4% | 43% | 89% | 100% |
+| | 300 | 2.9% | 3.7% | 89% | 96% | 100% |
+| Rare large gains | 50 | 0% | 1.0% | 46% | 7.8% | |
+| | 100 | 0.4% | 3.3% | 86% | 43% | |
+| | 300 | 0% | 2.9% | 97% | 92% | |
+
+Over 126 kinds of such studies, a false WORSE came up in at most 3.3%, a false BETTER in at most 3.7%, and a NO WORSE despite a loss of 0.05 in at most 3.7%. The price is that small sets of tasks say little, even if the scores hardly move. Even a loss of 0.05 on every single task takes about 80 tasks to call.
 
 For the second answer, the made-up versions read more and edit less than before, or do not differ:
 
-| Tasks, one run each | Alike: false YES | A small change: found | A larger one: found |
-| ---: | ---: | ---: | ---: |
-| 10 | 0.5% | 1.4% | 6.3% |
-| 20 | 1.7% | 8.3% | 50% |
-| 50 | 2.5% | 33% | 99% |
-| 100 | 2.5% | 75% | 100% |
+| Runs of each task, old and new | Tasks | Alike: false YES | A small change: found | A larger one: found |
+| --- | ---: | ---: | ---: | ---: |
+| 1 and 1 | 10 | 2.6% | 5.0% | 19% |
+| 1 and 1 | 20 | 2.5% | 10% | 59% |
+| 1 and 1 | 50 | 2.6% | 38% | 99% |
+| 1 and 1 | 100 | 3.6% | 81% | 100% |
+| 3 and 3 | 10 | 2.7% | 17% | 87% |
+| 3 and 3 | 20 | 3.2% | 46% | 100% |
+| 3 and 3 | 50 | 3.4% | 96% | 100% |
+| 5 and 1 | 10 | 2.2% | 6.2% | 34% |
+| 5 and 1 | 20 | 2.4% | 17% | 86% |
+| 5 and 1 | 50 | 2.2% | 65% | 100% |
+| 10 and 1 | 10 | 2.1% | 7.6% | 40% |
+| 10 and 1 | 20 | 2.4% | 19% | 90% |
+| 10 and 1 | 50 | 2.2% | 69% | 100% |
 
-In the small change, reading rises from 32% to 37% of all actions, and editing falls from 15% to 12%. In the larger one, they go to 42% and 9%. With three runs, a false YES came up in at most 3.2%. A false change of the cost came up in at most 2.8%. A NO is rare: 6 of 100 studies with 100 tasks and 40 of 100 with 300 said so when the versions were alike.
+In the small change, reading rises from 32% to 37% of all actions, and editing falls from 15% to 12%. In the larger one, they go to 42% and 9%. A false YES is as rare with five or ten old runs against one new one as with one run each. A false change of the cost came up in at most 2.4%. A NO is rare: 6 of 100 studies with 100 tasks and 40 of 100 with 300 said so when the versions were alike.
 
-**On real traces**, we let a coin decide for each task which of two agents plays the old version, so that nothing sets the versions apart. The runs are those of four coding models in mini-swe-agent on SWE-bench Verified. Over all six pairs and 20 to 300 tasks, 1,000 samples each, a false WORSE came up in 0.5% to 3.2%, a false BETTER in 0.2% to 3.1%, a false YES in 0.7% to 2.4% and a false change of the cost in 1.5% to 3.5%. These samples overlap, and other agents may behave differently.
+**On real traces**, we let a coin decide for each task which of two agents plays the old version, so that nothing sets the versions apart. The runs are those of four coding models in mini-swe-agent on SWE-bench Verified. Over all six pairs and 20 to 300 tasks, 1,000 samples each, a false WORSE came up in 0.5% to 3.2%, a false BETTER in 0.2% to 3.1%, a false YES in 1.5% to 2.9% and a false change of the cost in 1.5% to 3.5%. These samples overlap, and other agents may behave differently.
+
+### How many tasks it takes
+
+If the report cannot tell, it says about how many tasks usually would. That number is for telling a loss of the margin from no loss at all. It assumes that the changes keep varying as much as they did in your study.
+
+We ran a new study with that many tasks each time, for 36 kinds of studies. It gave a verdict 76% to 91% of the time. A small study can only guess the number, though. If 85 tasks in 100 are solved and nothing changed, about 700 tasks are enough. Half of the studies with 20 tasks asked for more than 710, one in ten for 390 or fewer, and one in ten for 1,200 or more. With 100 tasks, those two were 580 and 900.
+
+If the true loss is smaller than the margin but not zero, it takes more tasks than the report says.
 
 The [script and its output](https://github.com/myselfadityaranjan/halbrand/tree/main/studies/diff_check) are in the repository.
 

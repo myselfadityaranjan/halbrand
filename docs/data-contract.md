@@ -308,7 +308,7 @@ min_complete_blocks = 1
 max_known_errors = 0
 max_outside_names = 0
 solver_width_cap = 16
-solver_work_limit = 2000000000
+solver_work_limit = 5000000000
 solver_time_limit_s = 60
 
 [extract]
@@ -388,7 +388,8 @@ A run counts as failed if its trace says that the machine, the model's service o
 | Halbrand's own format | `status` is `failed` |
 
 - An error that Halbrand does not know counts as the agent's doing.
-- Lists of messages, the first event log of OpenHands and single logs of Harbor do not say how a run ended. A session of Claude Code does not mark that the user interrupted it, and many versions of Codex leave errors out of the session file. Such a run counts as complete, so take it out yourself if something else ended it.
+- Lists of messages, the first event log of OpenHands and single logs of Harbor do not say how a run ended, and neither does a trace without an `exit_status` or a `status`. These runs count as complete. The import warns and says how many there are, so that you can take out those that something else ended.
+- A session of Claude Code does not mark that the user interrupted it, and many versions of Codex leave errors out of the session file. The import cannot see this, so check such runs yourself.
 
 #### Runs made with Harbor
 

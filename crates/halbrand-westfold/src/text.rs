@@ -28,28 +28,3 @@ pub(crate) fn listed(names: &[impl AsRef<str>]) -> String {
 pub(crate) fn percent(share: f64) -> String {
     format!("{:.0}%", 100.0 * share)
 }
-
-/// Characters that a terminal does not show, or that change how it shows others.
-fn is_invisible(c: char) -> bool {
-    c.is_control()
-        || matches!(c,
-            '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{feff}'
-            | '\u{200b}'..='\u{200f}' // no width, or a change of direction
-            | '\u{2028}'..='\u{202e}' // new lines, or a change of direction
-            | '\u{2060}'..='\u{206f}'
-            | '\u{fff9}'..='\u{fffb}'
-            | '\u{e0000}'..='\u{e007f}')
-}
-
-/// A name from a study, without characters that could change what a terminal shows.
-pub(crate) fn shown(name: &str) -> String {
-    let mut safe = String::with_capacity(name.len());
-    for c in name.chars() {
-        if is_invisible(c) {
-            safe.extend(c.escape_default());
-        } else {
-            safe.push(c);
-        }
-    }
-    safe
-}

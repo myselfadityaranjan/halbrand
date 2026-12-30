@@ -204,6 +204,24 @@ impl<'a> Evidence<'a> {
             .count()
     }
 
+    /// Why no known trial can be used, if none can: the most frequent reason.
+    pub fn nothing_usable(&self) -> Option<String> {
+        (self.known_usable() == 0).then(|| {
+            most_frequent(self.reasons())
+                .unwrap_or("no_label")
+                .to_string()
+        })
+    }
+
+    /// For each known trial that cannot be used, why.
+    fn reasons(&self) -> impl Iterator<Item = &str> {
+        let known = self.known.iter().zip(self.design.known);
+        known.filter_map(|(keys, trial)| match keys {
+            Err(why) => Some(why.as_str()),
+            Ok(_) => trial.label.is_none().then_some("no_label"),
+        })
+    }
+
     pub fn outsiders_assigned(&self) -> usize {
         self.outsiders.len()
     }
@@ -289,25 +307,28 @@ impl<'a> Evidence<'a> {
     }
 }
 
+/// The reason that occurs most often. Of several, the last one in the alphabet.
+pub(super) fn most_frequent<'a>(reasons: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for reason in reasons {
+        *counts.entry(reason).or_default() += 1;
+    }
+    let most = counts.into_iter().max_by_key(|(_, count)| *count);
+    most.map(|(reason, _)| reason)
+}
+
 /// Refuses a study in which no view can use a single known trial, and says what is wrong most
 /// often. An audit of nothing would look like a study that failed.
 pub(super) fn require_some<'a>(views: impl Iterator<Item = &'a Evidence<'a>>) -> EstelResult<()> {
-    let mut reasons: BTreeMap<&str, usize> = BTreeMap::new();
-    let mut trials = 0;
-    for view in views {
-        if view.known_usable() > 0 {
-            return Ok(());
-        }
-        trials = view.known.len();
-        for keys in &view.known {
-            let why = keys.as_ref().err().map_or("no_label", String::as_str);
-            *reasons.entry(why).or_default() += 1;
-        }
+    let views: Vec<_> = views.collect();
+    if views.iter().any(|view| view.known_usable() > 0) {
+        return Ok(());
     }
     // Without a single view that fits the traces there is something else to report.
-    let Some((reason, _)) = reasons.into_iter().max_by_key(|(_, count)| *count) else {
+    let Some(reason) = most_frequent(views.iter().flat_map(|view| view.reasons())) else {
         return Ok(());
     };
+    let trials = views.first().map_or(0, |view| view.known.len());
     let advice = match reason {
         "no_label" => ". Write a label for each trial that says which agent made it",
         "no_visible_events_at_cutoff" | "insufficient_uninterrupted_actions" => {

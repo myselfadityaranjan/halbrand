@@ -42,7 +42,7 @@ WarningCode = Literal[
     "agent_never_ran",
     "empty_part",
     "record_missing",
-    "condition_of_one_task",
+    "setting_of_one_task",
     "factor_unused",
     "outsiders",
     "events_missing",
@@ -349,10 +349,28 @@ class ShuffleCheck(TypedDict):
     shuffles: int
     passed: int
     undecided: int
+    stopped_by: StopReason | None
+
+
+class AuditPass(TypedDict):
+    """What a pass is based on."""
+
+    minimum: int | None
+    at_most: int
+    outsiders_usable: int
+    outsiders_assigned: int
+    keys: int
+    repeated_keys: int
+    shuffle: ShuffleCheck | None
 
 
 class AuditAnswer(TypedDict):
-    """Whether a rule can do what was asked. The numbers are there if it can."""
+    """Whether a rule can do what was asked. The numbers are there if it can.
+
+    An `unresolved` answer says in `stopped_by` which limit ended the search. It has an
+    `unconfirmed_pass` if only the tables with shuffled names are open. If there is
+    `no_usable_evidence`, the answer has a `reason`.
+    """
 
     status: Literal[
         "test_on_fresh_data",
@@ -360,7 +378,11 @@ class AuditAnswer(TypedDict):
         "outsiders_not_assessed",
         "unresolved",
         "does_not_pass",
+        "no_usable_evidence",
     ]
+    stopped_by: NotRequired[StopReason]
+    unconfirmed_pass: NotRequired[AuditPass | None]
+    reason: NotRequired[str]
     minimum: NotRequired[int | None]
     at_most: NotRequired[int]
     outsiders_usable: NotRequired[int]
@@ -492,6 +514,7 @@ class AuditRecommendation(TypedDict):
     target: int
     budget: int
     max_known_errors: int
+    views_without_evidence: list[str]
     views: NotRequired[list[str]]
     view: NotRequired[str]
     input: NotRequired[InputKind]
@@ -511,6 +534,7 @@ class AuditReport(TypedDict):
     scope: str
     primary: str
     cutoff_unit: str
+    dev_blocks: int
     dev_known_trials: int
     dev_outsider_trials: int
     request: AuditRequest

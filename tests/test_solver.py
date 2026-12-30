@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import textwrap
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -194,7 +195,11 @@ def test_a_long_solve_can_be_interrupted() -> None:
 
 
 def integer_program(
-    groups: Groups, outsiders: dict[str, str | None], incomplete: list[str], errors: int
+    groups: Groups,
+    outsiders: dict[str, str | None],
+    incomplete: list[str],
+    errors: int,
+    targets: Iterable[int],
 ) -> list[int | None]:
     """The same question as an integer program, solved by someone else's code."""
     names = sorted({row for rows in groups.values() for row in rows})
@@ -212,7 +217,7 @@ def integer_program(
             rows.append([-int(n == name) for n in names] + [int(j == i) for j in range(len(done))])
             limits.append(0)
     best: list[int | None] = []
-    for target in range(len(groups) + 1):
+    for target in targets:
         needed = [0] * len(names) + [-1] * len(done)
         solved = optimize.milp(
             cost,
@@ -237,8 +242,80 @@ def test_solver_matches_an_integer_program_on_larger_tables(errors: int) -> None
         got = hb.compute_frontier(
             groups, outsiders, incomplete_groups=incomplete, max_known_errors=errors
         )
-        expected = integer_program(groups, outsiders, incomplete, errors)
+        expected = integer_program(groups, outsiders, incomplete, errors, range(25))
         assert [p["minimum"] for p in got["curve"]] == expected
+
+
+def dense(
+    seed: int, blocks: int, keys: int, agents: int, runs: int, odd: float = 0.0
+) -> tuple[Groups, Any]:
+    """Every block has `runs` trials of each agent, and all blocks share a few keys.
+
+    Each agent has keys of its own, but a trial shows any key with chance `odd`.
+    """
+    rng = random.Random(seed)
+
+    def key(agent: int) -> str:
+        if rng.random() < odd:
+            return f"k{rng.randrange(keys)}"
+        return f"k{rng.randrange(keys // agents) * agents + agent}"
+
+    groups = {
+        f"b{i:03d}": [(key(a), f"L{a}") for a in range(agents) for _ in range(runs)]
+        for i in range(blocks)
+    }
+    return groups, {f"o{i:03d}": f"k{rng.randrange(keys)}" for i in range(blocks)}
+
+
+@pytest.mark.parametrize("errors", [0, 4])
+def test_solver_matches_an_integer_program_on_dense_tables(errors: int) -> None:
+    for seed in range(3):
+        groups, outsiders = dense(seed, 40, 24, 2, 2, odd=errors / 200)
+        got = hb.compute_frontier(groups, outsiders, max_known_errors=errors)
+        targets = (5, 10, 15, 20)
+        expected = integer_program(groups, outsiders, [], errors, targets)
+        assert [got["curve"][t]["minimum"] for t in targets] == expected
+
+
+def mixed(seed: int, blocks: int, keys: int, rows: int) -> tuple[Groups, Any]:
+    """Every row shows any key, with one of three labels. Three in 100 labels are drawn again."""
+    rng = random.Random(seed)
+    usual = [rng.randrange(3) for _ in range(keys)]
+
+    def row() -> tuple[str, str]:
+        key = rng.randrange(keys)
+        label = usual[key] if rng.random() >= 0.03 else rng.randrange(3)
+        return f"k{key}", f"L{label}"
+
+    groups = {f"b{i:03d}": [row() for _ in range(rows)] for i in range(blocks)}
+    return groups, {f"o{i:03d}": f"k{rng.randrange(keys)}" for i in range(blocks)}
+
+
+@pytest.mark.parametrize(
+    ("table", "errors", "target", "minimum"),
+    [
+        (dense(1, 120, 48, 2, 2), 0, 30, 52),
+        (dense(1, 120, 120, 3, 2), 0, 30, 43),
+        (dense(1, 200, 200, 2, 3, 0.02), 10, 50, 59),
+        (dense(1, 100, 48, 3, 2, 0.02), 10, 33, 57),
+        (dense(2, 200, 48, 3, 2, 0.04), 10, 66, None),
+        (mixed(24, 100, 50, 6), 10, 33, 61),
+        (mixed(34, 200, 50, 3), 10, 66, 89),
+        (mixed(36, 200, 50, 6), 10, 66, None),
+        (mixed(44, 200, 200, 6), 10, 66, 83),
+    ],
+)
+def test_large_dense_tables_are_solved(
+    table: tuple[Groups, Any], errors: int, target: int, minimum: int | None
+) -> None:
+    """SciPy finds the same minima, but needs several seconds for most of them."""
+    groups, outsiders = table
+    got = hb.compute_frontier(
+        groups, outsiders, max_known_errors=errors, first_target=target, work_limit=1_000_000_000
+    )
+    point = got["curve"][target]
+    assert point["status"] == ("impossible" if minimum is None else "exact")
+    assert point["minimum"] == minimum
 
 
 # --- Through Study -----------------------------------------------------------------------
@@ -288,3 +365,34 @@ def test_audit_solves_more_blocks_than_enumeration_can(tmp_path: Path) -> None:
     assert [p["minimum"] for p in view["curve"]] == [max(0, k - 20) for k in range(51)]
     assert audit["recommendation"]["minimum"] == 5
     assert len(view["curve"][25]["outside_rows_named"]) == 5
+
+
+def test_audit_of_a_dense_study_is_decided(tmp_path: Path) -> None:
+    kinds = ("read", "open", "point", "scroll", "wait")
+
+    def path(number: int) -> tuple[str, ...]:
+        """A path of its own for every number, without the same action twice in a row."""
+        steps = [number % 5]
+        number //= 5
+        for _ in range(4):
+            steps.append((steps[-1] + 1 + number % 4) % 5)
+            number //= 4
+        return tuple(kinds[step] for step in steps)
+
+    rng = random.Random(7)
+    rows = [
+        trial(f"b{b:03d}", agent, runner, path(rng.randrange(24) * 2 + a))
+        for b in range(120)
+        for a, agent in enumerate("AB")
+        for runner in "XY"
+    ]
+    rows += [
+        trial(f"b{i:03d}", "O", "X", path(rng.randrange(48)), split="outsider_dev", outsider=True)
+        for i in range(120)
+    ]
+    extra = "[audit]\nsolver_work_limit = 1000000000"
+    path_to = tmp_path / "s.hb"
+    study = make_study(path_to, rows, views=("order_v1",), cutoffs=(2000,), extra=extra)
+    audit = study.audit(target=30, budget=45)
+    assert audit["recommendation"]["status"] == "no_listed_view_passes"
+    assert audit["views"]["order_v1@2000"]["frontier"]["curve"][30]["minimum"] == 51

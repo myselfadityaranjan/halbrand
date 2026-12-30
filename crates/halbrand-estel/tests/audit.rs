@@ -1,13 +1,14 @@
 //! The audit against a reference that tries every rule, and its answers on small studies.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use halbrand_estel::audit::{
     audit, why_unusable, Answer, Assessment, AuditInput, AuditReport, Choice, Decision, InputKind,
     Pass, PlannedTrial, Request, Shows, ShuffleCheck, SolverSettings, TrialView, ViewInput,
     ViewReport,
 };
-use halbrand_estel::{EstelError, Limits};
+use halbrand_estel::{EstelError, Limits, StopReason};
 use proptest::prelude::*;
 
 const STRICT: Request = Request {
@@ -120,7 +121,7 @@ fn run_with(input: &AuditInput, request: Request, work: u64) -> Result<AuditRepo
 }
 
 fn run(input: &AuditInput, request: Request) -> AuditReport {
-    run_with(input, request, 2_000_000_000).unwrap()
+    run_with(input, request, 5_000_000_000).unwrap()
 }
 
 fn one_view(known: &[Trial], outsiders: &[Trial]) -> AuditInput {
@@ -182,6 +183,7 @@ fn agents_that_keep_their_keys_are_worth_a_test() {
             shuffles: 19,
             passed: 0,
             undecided: 0,
+            stopped_by: None,
         }),
     };
     assert_eq!(choice(&report).pass, expected);
@@ -580,8 +582,187 @@ fn a_stopped_solver_decides_nothing() {
     );
     assert_eq!(
         assessed(&report, 0).feature_vector.answer,
-        Answer::Unresolved
+        Answer::Unresolved {
+            stopped_by: StopReason::WorkLimit,
+            unconfirmed_pass: None
+        }
     );
+    let answer = "Not decided for counts@800: the solver reached a limit first.\n  Raise \
+                  solver_work_limit under [audit] in study.toml.";
+    assert!(report.to_string().contains(answer), "{report}");
+}
+
+/// 40 blocks in which each agent uses 13 keys of its own, and an outsider for every key.
+fn varied_agents() -> (Vec<Trial>, Vec<Trial>) {
+    let key = |b: usize, agent: usize| 2 * (b * (agent + 3) % 13) + agent;
+    let block = |b: usize| [known(b, "A", key(b, 0)), known(b, "B", key(b, 1))];
+    let known = (0..40).flat_map(block).collect();
+    let outsiders = (0..26).map(|key| outsider(Some(&key.to_string())));
+    (known, outsiders.collect())
+}
+
+const HALF: Request = Request {
+    target: 20,
+    budget: 19,
+    max_known_errors: 0,
+};
+
+#[test]
+fn shuffled_names_may_make_the_same_mistakes() {
+    let (known, outsiders) = varied_agents();
+    let input = one_view(&known, &outsiders);
+    for (max_known_errors, passed) in [(0, 0), (3, 2), (10, 9)] {
+        let request = Request {
+            max_known_errors,
+            ..HALF
+        };
+        let check = choice(&run(&input, request)).pass.shuffle.unwrap();
+        assert_eq!((check.passed, check.undecided), (passed, 0));
+    }
+}
+
+#[test]
+fn a_pass_with_unfinished_shuffles_is_not_decided() {
+    let (known, outsiders) = varied_agents();
+    let request = Request {
+        max_known_errors: 10,
+        ..HALF
+    };
+    // One shuffled table needs less than this, but it gets only a nineteenth.
+    let work = 100_000;
+    let report = run_with(&one_view(&known, &outsiders), request, work).unwrap();
+    let answer = &assessed(&report, 0).exact_key.answer;
+    let json = serde_json::to_value(answer).unwrap();
+    assert_eq!(
+        (&json["status"], &json["stopped_by"]),
+        (&"unresolved".into(), &"work_limit".into())
+    );
+    assert_eq!(serde_json::from_value::<Answer>(json).unwrap(), *answer);
+    let Answer::Unresolved {
+        stopped_by,
+        unconfirmed_pass,
+    } = answer
+    else {
+        panic!("{report}");
+    };
+    assert_eq!(*stopped_by, StopReason::WorkLimit);
+    let pass = unconfirmed_pass.as_ref().unwrap();
+    assert_eq!((pass.minimum, pass.at_most), (Some(14), 14));
+    let expected = ShuffleCheck {
+        shuffles: 19,
+        passed: 0,
+        undecided: 19,
+        stopped_by: Some(StopReason::WorkLimit),
+    };
+    assert_eq!(pass.shuffle, Some(expected));
+    let expected = "Not decided for counts@800: it passes, but 19 of 19 tables with shuffled \
+                    names were not finished.\n  Raise solver_work_limit under [audit]";
+    let text = report.to_string();
+    assert!(text.contains(expected), "{text}");
+    assert!(
+        text.contains("  passes, but 19 of 19 tables are open (work limit)\n"),
+        "{text}"
+    );
+
+    // Outsiders come first: without them, more work would not help this study.
+    let steady = steady_agents(40);
+    let unseen = vec![outsider(None); outsiders.len()];
+    let own_key = |key: &str| key.to_string();
+    let hard = view("hard@800", &known, &outsiders, own_key);
+    let views = vec![hard, view("unseen@800", &steady, &unseen, own_key)];
+    let report = run_with(&study(&known, &outsiders, views), request, work).unwrap();
+    assert!(matches!(
+        assessed(&report, 0).exact_key.answer,
+        Answer::Unresolved { .. }
+    ));
+    assert_eq!(
+        report.recommendation.decision,
+        Decision::OutsidersNotAssessed {
+            views: vec!["unseen@800".to_string()]
+        }
+    );
+}
+
+#[test]
+fn an_audit_that_ran_out_of_time_says_which_limit_to_raise() {
+    let (known, outsiders) = varied_agents();
+    let limits = Limits {
+        time: Some(Duration::ZERO),
+        ..Limits::default()
+    };
+    let solver = SolverSettings {
+        width_cap: 16,
+        limits,
+    };
+    let report = audit(&one_view(&known, &outsiders), HALF, solver).unwrap();
+    let text = report.to_string();
+    let expected = "Not decided for counts@800: the solver reached a limit first.\n  \
+                    Raise solver_time_limit_s under [audit]";
+    assert!(text.contains(expected), "{text}");
+    assert!(text.contains("  not decided (time limit)\n"), "{text}");
+}
+
+#[test]
+fn a_view_without_evidence_is_not_a_view_that_fails() {
+    let mut known = steady_agents(4);
+    known[0].key = Some("own".to_string());
+    let outsiders = [outsider(Some("a"))];
+    let own_key = |key: &str| key.to_string();
+    let mut blank = known.clone();
+    blank.iter_mut().for_each(|trial| trial.key = None);
+    let views = vec![
+        view("blank@800", &blank, &outsiders, own_key),
+        view("counts@800", &known, &outsiders, own_key),
+    ];
+    let request = Request {
+        target: 4,
+        ..STRICT
+    };
+    let report = run(&study(&known, &outsiders, views), request);
+    let expected = Answer::NoUsableEvidence {
+        reason: "no_visible_events_at_cutoff".to_string(),
+    };
+    assert_eq!(assessed(&report, 0).feature_vector.answer, expected);
+    assert_eq!(
+        assessed(&report, 1).feature_vector.answer,
+        Answer::DoesNotPass
+    );
+    let recommendation = &report.recommendation;
+    assert_eq!(recommendation.decision, Decision::NoListedViewPasses);
+    assert_eq!(recommendation.views_without_evidence, ["blank@800"]);
+    let expected = "\
+No view with evidence passes: no model that reads them could do what was asked.
+  The most that any view reaches is 1 of 4 blocks.
+
+View        Blocks in reach  Outsiders to name  Known used  Outsiders used  Answer
+blank@800   -                -                  0 of 8      1 of 1          no usable trial (no_visible_events_at_cutoff)
+counts@800  1 of 4           1                  8 of 8      1 of 1          does not pass
+
+Nothing is known about blank@800: not one trial of a known agent can be used there.
+
+A block is in reach";
+    assert!(report.to_string().contains(expected), "{report}");
+}
+
+#[test]
+fn advice_never_asks_for_more_blocks_than_can_be_completed() {
+    let known = unique_keys(10);
+    // Four blocks look like an outsider, so six can be completed.
+    let outsiders: Vec<Trial> = (0..4)
+        .map(|b| outsider(Some(&format!("{b}-first"))))
+        .collect();
+    let input = one_view(&known, &outsiders);
+    for (target, advice) in [
+        (5, "ask for more complete blocks (target). Up to 6 are"),
+        (6, "Collect more tasks. No rule is known to complete more"),
+    ] {
+        let report = run(&input, Request { target, ..STRICT });
+        assert!(matches!(
+            report.recommendation.decision,
+            Decision::BoundIsUninformative(_)
+        ));
+        assert!(report.to_string().contains(advice), "{report}");
+    }
 }
 
 #[test]
@@ -597,6 +778,9 @@ fn a_view_that_cannot_read_the_traces_is_named() {
         report.answer(),
         "No listed view can read these traces: 4 trials are summary_only."
     );
+    let first = "Could any model name these agents? 4 development trials of known agents in 2 \
+                 blocks, 0 of outsiders.";
+    assert!(report.to_string().starts_with(first), "{report}");
 }
 
 #[test]
@@ -735,7 +919,9 @@ proptest! {
                 prop_assert_eq!(pass.minimum, cost);
                 prop_assert_eq!(pass.outsiders_usable.get(), usable);
             }
-            Answer::Unresolved => prop_assert!(false, "small tables are always solved"),
+            Answer::NoUsableEvidence { .. } | Answer::Unresolved { .. } => {
+                prop_assert!(false, "there is evidence, and small tables are always solved");
+            }
         }
     }
 
@@ -789,5 +975,65 @@ proptest! {
         let json = serde_json::to_string(&report).unwrap();
         prop_assert!(json.find("z@1").unwrap() < json.find("a@1").unwrap());
         prop_assert_eq!(serde_json::from_str::<AuditReport>(&json).unwrap(), report);
+    }
+}
+
+#[test]
+fn a_view_without_evidence_does_not_explain_incomplete_blocks() {
+    let agents = [("B", "b"), ("B", "b"), ("A", "a")];
+    let mut known: Vec<Trial> = (0..4)
+        .flat_map(|block| agents.map(|(label, key)| self::known(block, label, key)))
+        .collect();
+    known.pop();
+    let outsiders = [outsider(Some("c"))];
+    let mut blank = known.clone();
+    blank.iter_mut().for_each(|trial| trial.key = None);
+    let own_key = |key: &str| key.to_string();
+    let views = vec![
+        view("blank@800", &blank, &outsiders, own_key),
+        view("counts@800", &known, &outsiders, own_key),
+    ];
+    let text = run(&study(&known, &outsiders, views), STRICT).to_string();
+    let line = "No rule can complete 1 of 4 blocks because known trials are missing, failed or \
+                have no evidence (most often: slot_not_assigned).";
+    assert!(text.contains(line), "{text}");
+}
+
+/// 100 blocks with two trials of each agent, who has 20 keys of its own. Outsiders use any of them.
+fn agents_with_many_keys() -> (Vec<Trial>, Vec<Trial>) {
+    let mut state = 1u64;
+    let mut below = move |n: u64| {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (state >> 33) % n
+    };
+    let mut known = Vec::new();
+    for block in 0..100 {
+        for (label, first) in [("A", 0), ("A", 0), ("B", 20), ("B", 20)] {
+            known.push(self::known(block, label, first + below(20)));
+        }
+    }
+    let outsiders = (0..100).map(|_| outsider(Some(&below(40).to_string())));
+    (known, outsiders.collect())
+}
+
+#[test]
+fn an_audit_answers_before_it_knows_the_minimum() {
+    let (known, outsiders) = agents_with_many_keys();
+    let input = one_view(&known, &outsiders);
+    for (budget, passes) in [(44, false), (51, true)] {
+        let request = Request {
+            target: 33,
+            budget,
+            max_known_errors: 0,
+        };
+        let report = run_with(&input, request, 20_000_000).unwrap();
+        let found = &assessed(&report, 0).exact_key;
+        match (&found.answer, passes) {
+            (Answer::DoesNotPass, false) | (Answer::TestOnFreshData(_), true) => {}
+            (other, _) => panic!("{budget}: {other:?}"),
+        }
+        assert_eq!(found.frontier.curve[33].minimum, None);
     }
 }

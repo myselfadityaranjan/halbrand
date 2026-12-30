@@ -332,7 +332,7 @@ def compute_frontier(
     first_target: int | None = None,
     enum_width_limit: int = 16,
     allow_branch_and_bound: bool = True,
-    work_limit: int = 2_000_000_000,
+    work_limit: int = 5_000_000_000,
     time_limit_s: float | None = 60.0,
 ) -> FrontierReport:
     """Fewest outsiders any rule must name to complete each number of groups.
@@ -461,9 +461,11 @@ def clopper_pearson_ci(k: int, n: int, alpha: float = 0.05) -> ConfidenceInterva
 def grouped_interval(groups: list[tuple[int, int]], alpha: float = 0.05) -> GroupedInterval:
     """An interval for a share, from the (successes, trials) of each group of related trials.
 
-    It holds the truth as often as it says, with 4 groups as well as with 40, and it has width even
-    when every trial is a success. `effective_trials` is the number of unrelated trials that would
-    say as much.
+    It holds the truth about as often as it says, with few groups and with groups of different
+    sizes. The exception is a share that a few hopeless groups among perfect ones decide. There a
+    95% interval holds in about 9 of 10 studies, and in 8 of 10 if the sizes differ a lot too. It
+    has width even when every trial is a success. `effective_trials` is the number of unrelated
+    trials that would say as much.
 
     >>> import halbrand as hb
     >>> interval = hb.grouped_interval([(3, 4), (4, 4), (2, 4)])

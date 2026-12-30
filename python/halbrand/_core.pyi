@@ -33,6 +33,7 @@ __all__ = [
     "analyze_coverage_json",
     "assign_grouped_splits_json",
     "verify_disjoint_splits_json",
+    "printable_lines",
     "compute_frontier_json",
     "zero_budget_intersection_json",
     "empirical_ceiling_json",
@@ -176,6 +177,7 @@ def assign_grouped_splits_json(
     seed: int = 111,
 ) -> str: ...
 def verify_disjoint_splits_json(rows_json: str) -> bool: ...
+def printable_lines(text: str) -> str: ...
 def compute_frontier_json(
     groups_json: str,
     outsiders_json: str,

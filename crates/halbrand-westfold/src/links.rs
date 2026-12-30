@@ -39,6 +39,21 @@ impl AgentLinks {
             }
         }
     }
+
+    /// Why no model can learn from these runs, if some agent has none.
+    pub(crate) fn never_seen(&self) -> Option<String> {
+        let without = match self.absent.len() {
+            0 => return None,
+            1 => "it",
+            _ => "them",
+        };
+        Some(format!(
+            "there is no usable fit trial of {}, and a model cannot name what it never saw; \
+             collect complete trials with a label and a context record, or make a study without \
+             {without}",
+            listed(&self.absent)
+        ))
+    }
 }
 
 /// Links `candidates` through their runs, given as (candidate, runner).
@@ -101,14 +116,7 @@ pub fn check_fit<'a>(
     let links = link_agents(candidates, runs);
     let weak = links.linked() && links.weakest < ENOUGH_RUNS && links.islands.concat().len() > 1;
     FitProblems {
-        absent: (!links.absent.is_empty()).then(|| {
-            format!(
-                "there is no usable fit trial of {}, and a model cannot name what it never saw; \
-                 collect complete trials with a label and a context record, or make a study \
-                 without it",
-                listed(&links.absent)
-            )
-        }),
+        absent: links.never_seen(),
         confounded: links
             .gap()
             .map(|gap| format!("in the usable fit trials, {gap}")),

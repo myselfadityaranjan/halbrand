@@ -60,6 +60,7 @@ fn steps_name_an_action_or_a_tool() {
             // The agent is what the file calls it, so there is nothing to compare.
             model: None,
             complete: true,
+            says_end: false,
         }
     );
     assert_eq!(steps(second.actions.as_ref().unwrap()), ["test"]);

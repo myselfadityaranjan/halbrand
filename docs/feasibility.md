@@ -32,6 +32,7 @@ One reason is that long traces are nearly all different. If every trial has a ke
 
 - If no shuffled table passes, the names carry information that this view can see. The answer is `test_on_fresh_data`.
 - If any shuffled table passes, the pass says nothing about the agents. The answer is `bound_is_uninformative`.
+- If none passes but some were not finished, the answer is `unresolved`.
 
 The report also says how many keys of the rule occur in more than one block. The others can only help if they turn up again.
 
@@ -59,9 +60,9 @@ Fix a development panel, permitted view, and cutoff:
 The solver is written in Rust and is exact:
 
 - **Narrow tables** are solved by trying every combination of blocks or of keys, up to `solver_width_cap`.
-- **Wider tables** are solved by branch and bound. A price is put on each block and each allowed mistake, which turns the question into a minimum cut. That gives a proved lower limit for every target at once, and only the targets where the limit and the best known rule differ are searched.
+- **Wider tables** are solved by branch and bound. The solver asks whether some rule stays within a given number of outsiders, and proves for each number that it is too small or finds a rule. For the proof, every key shares its outsiders among the blocks that need it. No rule can be cheaper than the blocks with the smallest shares.
 
-On 64 tables from public SWE-bench traces, each with 288 blocks, all but one of 18,496 points were proved, and the slowest table took 11 seconds. Tables in which keys and blocks are heavily tangled can be much harder.
+On 64 tables from public SWE-bench traces, each with 288 blocks, all 18,496 points were proved in 8 seconds together, and the slowest table took 3 seconds. Tables in which many blocks need the same few keys are much harder. With 200 blocks and 6 trials in each, some targets stay open at the default limit.
 
 If the solver reaches a limit, the points that it did not prove are `unresolved`. They carry the range that was proved, as `at_least` and `at_most`. The audit uses that range when it settles the question. An unproved value is never reported as a minimum. A point whose two ends meet is `exact`.
 
@@ -71,10 +72,12 @@ If the solver reaches a limit, the points that it did not prove are `unresolved`
 | `max_outside_names` | 0 | The budget: outsiders that may be given a name. |
 | `max_known_errors` | 0 | Known trials that may be given a wrong name. |
 | `solver_width_cap` | 16 | Widest table that is solved by trying every combination, at most 20. |
-| `solver_work_limit` | 2000000000 | Steps of work for each table, about 10 seconds. The same limit gives the same answer on every machine. |
+| `solver_work_limit` | 5000000000 | Steps of work for each table, about 10 seconds. The same limit gives the same answer on every machine. |
 | `solver_time_limit_s` | 60 | Longest time for each table, in case a machine is very slow. If it is reached, the report says so. |
 
-`hb.compute_frontier` gives direct access to the solver.
+The 19 tables with shuffled names share one more limit of the same size, so each of them gets a nineteenth of the steps and of the time.
+
+`hb.compute_frontier` gives direct access to the solver. Each solved point comes with an example of a rule: `groups_met`, `required_keys` and `outside_rows_named`. In very large tables, such as 2,000 blocks with 6 trials each, only the first points and `first_target` have one.
 
 - **Zero-Budget Intersection Baseline** (`zero_budget_intersection`) for `O(N)` comparison when zero outsider errors are permitted.
 
@@ -102,11 +105,13 @@ The two can differ. With a single action, `order_v1` has no transitions to count
 | Status | Meaning |
 | --- | --- |
 | `test_on_fresh_data` | A rule meets the target within the budget, and rules for shuffled names do not. `input` and `estimators` say for which models. |
-| `bound_is_uninformative` | A rule meets the target within the budget, but so do rules for shuffled names. Collect more blocks, or ask for more of them. |
+| `bound_is_uninformative` | A rule meets the target within the budget, but so do rules for shuffled names. Collect more tasks. If more blocks are in reach, you can also ask for more of them, but choose the number before you look at new data. |
 | `outsiders_not_assessed` | The known trials can be separated, but no development outsider could be used to test against. |
-| `unresolved` | The solver stopped before it could decide for the listed views. |
-| `no_listed_view_passes` | Every listed view was solved, and none meets the target. A single view says `does_not_pass`. |
+| `unresolved` | The solver stopped before it could decide for the listed views. The answer of a view says what stopped it (`stopped_by`). If the view passes and only shuffled tables were not finished, it also holds the `pass`. |
+| `no_listed_view_passes` | Every listed view with evidence was solved, and none meets the target. A single view says `does_not_pass`. |
 | `unsupported` | No listed view works with this kind of source. |
+
+A view in which not one trial of a known agent can be used says `no_usable_evidence`, with the most common `reason`. Nothing was solved there, so it neither passes nor fails. The recommendation names such views under `views_without_evidence`, whatever its status is.
 
 A pass always lists how many outsiders were assigned and how many could be used. `majority` is not offered if the study lists two or more agents. It gives every trial the same name, so it cannot complete a block.
 

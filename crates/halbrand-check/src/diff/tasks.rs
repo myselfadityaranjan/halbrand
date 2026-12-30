@@ -1,5 +1,6 @@
 //! The runs of both versions side by side, task by task.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use super::change::{Changes, Group};
@@ -12,9 +13,19 @@ pub struct Both<'a> {
     pub runs: [Vec<&'a Run>; 2],
 }
 
+impl Both<'_> {
+    /// All runs of a task are in the same one.
+    pub fn harness(&self) -> &str {
+        let first = self.runs.iter().flatten().next();
+        first.map_or("", |run| &run.harness)
+    }
+}
+
 /// Every task that either version ran.
 pub type Tasks<'a> = BTreeMap<&'a str, Both<'a>>;
 
+/// The runs of a task are sorted by what they hold, so that a report does not depend on the order in
+/// which they were read.
 pub fn by_task<'a>(versions: [&'a [Run]; 2]) -> Tasks<'a> {
     let mut tasks = Tasks::new();
     for (v, runs) in versions.into_iter().enumerate() {
@@ -22,8 +33,38 @@ pub fn by_task<'a>(versions: [&'a [Run]; 2]) -> Tasks<'a> {
             tasks.entry(&run.task).or_default().runs[v].push(run);
         }
     }
+    for runs in tasks.values_mut().flat_map(|both| &mut both.runs) {
+        runs.sort_by(|a, b| by_content(a, b));
+    }
     number_groups(&mut tasks);
     tasks
+}
+
+/// Runs are equal if nothing that was recorded tells them apart.
+pub fn by_content(a: &Run, b: &Run) -> Ordering {
+    let vectors = a.features.iter().zip(&b.features);
+    let vectors = vectors.map(|(a, b)| {
+        by_numbers(
+            a.as_deref().unwrap_or_default(),
+            b.as_deref().unwrap_or_default(),
+        )
+    });
+    (a.completed.cmp(&b.completed))
+        .then_with(|| by_numbers(a.score.as_slice(), b.score.as_slice()))
+        .then_with(|| by_numbers(a.cost_usd.as_slice(), b.cost_usd.as_slice()))
+        .then_with(|| a.actions.cmp(&b.actions))
+        .then_with(|| first(vectors))
+}
+
+fn by_numbers(a: &[f64], b: &[f64]) -> Ordering {
+    let values = a.iter().zip(b).map(|(a, b)| a.total_cmp(b));
+    a.len().cmp(&b.len()).then(first(values))
+}
+
+/// The first order that says which one comes first.
+fn first(mut orders: impl Iterator<Item = Ordering>) -> Ordering {
+    let found = orders.find(|order| order.is_ne());
+    found.unwrap_or(Ordering::Equal)
 }
 
 /// Tasks are related if any two of their runs name the same group.
@@ -93,6 +134,12 @@ impl<'a> Paired<'a> {
         &self.0
     }
 
+    /// Whether each version has one run of each task.
+    pub fn single_runs(&self) -> bool {
+        let single = |pair: &Pair| pair.values.iter().all(|v| v.len() == 1);
+        self.0.iter().all(single)
+    }
+
     /// The mean of each version. A task counts once, however many runs it has.
     pub fn means(&self) -> [f64; 2] {
         let sum = |v: usize| self.0.iter().map(|pair| mean(&pair.values[v])).sum::<f64>();
@@ -105,7 +152,6 @@ impl<'a> Paired<'a> {
             let (group, size) = groups.entry(pair.group).or_default();
             group.tasks += 1.0;
             group.change += pair.change();
-            group.noise += pair.noise();
             *size += pair.change().abs();
         }
         let whole = |(group, size): (Group, f64)| Group {
@@ -130,15 +176,6 @@ impl Pair<'_> {
         let [old, new] = self.means();
         without_rounding(new - old, old.abs().max(new.abs()))
     }
-
-    /// The variance of the change if all runs came from the same version.
-    fn noise(&self) -> f64 {
-        let all: Vec<f64> = self.values.iter().flatten().copied().collect();
-        let mean = mean(&all);
-        let squares: f64 = all.iter().map(|x| (x - mean).powi(2)).sum();
-        let shares: f64 = self.values.iter().map(|v| 1.0 / v.len() as f64).sum();
-        squares / (all.len() - 1) as f64 * shares
-    }
 }
 
 fn mean(values: &[f64]) -> f64 {
@@ -147,7 +184,7 @@ fn mean(values: &[f64]) -> f64 {
 
 /// The mean of three runs with the same number can differ from that number in its last digits. If
 /// that happens on every task, it would look like a change that never fails to appear.
-fn without_rounding(change: f64, size: f64) -> f64 {
+pub fn without_rounding(change: f64, size: f64) -> f64 {
     if change.abs() > 1e-9 * size {
         change
     } else {
@@ -195,11 +232,10 @@ mod tests {
         let [old, new] = paired.means();
         assert_eq!((old, paired.tasks().len()), (0.5, 2));
         assert!((new - (1.0 / 3.0 + 1.0) / 2.0).abs() < 1e-12);
-        // The runs of a are 1, 0, 0 and 1, with a variance of 1/3, for means of 1 and of 3 runs.
         let groups = paired.groups();
-        assert!((groups[0].noise - 1.0 / 3.0 * (1.0 + 1.0 / 3.0)).abs() < 1e-12);
         assert!((groups[0].change + 2.0 / 3.0).abs() < 1e-12);
-        assert_eq!((groups[1].noise, groups[1].change), (0.5 * 2.0, 1.0));
+        assert_eq!((groups[1].tasks, groups[1].change), (1.0, 1.0));
+        assert!(!paired.single_runs());
     }
 
     #[test]

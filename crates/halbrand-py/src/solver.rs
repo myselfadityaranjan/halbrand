@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use halbrand_anor::MAX_SOLVER_WIDTH_CAP;
 use halbrand_estel::{
     compute_frontier, empirical_ceiling, profile_threshold_gap, zero_budget_intersection,
-    EstelResult, FrontierTable, Limits, SolverConfig, MAX_ENUM_WIDTH,
+    EstelResult, First, FrontierTable, Limits, SolverConfig, MAX_ENUM_WIDTH,
 };
 use pyo3::prelude::*;
 use serde::Serialize;
@@ -56,11 +56,15 @@ fn compute_frontier_json(
         read("outsiders", outsiders_json)?,
     )
     .map_err(to_py_err)?;
+    let first_target = first_target.map(|t| count("first_target", t)).transpose()?;
     let config = SolverConfig {
         enum_width_limit: count("enum_width_limit", enum_width_limit)?,
         allow_branch_and_bound,
         max_known_errors: count("max_known_errors", max_known_errors)?,
-        first_target: first_target.map(|t| count("first_target", t)).transpose()?,
+        first: first_target.map(|target| First {
+            target,
+            budget: None,
+        }),
     };
     let work = count("work_limit", work_limit)? as u64;
     let time = time_limit_s

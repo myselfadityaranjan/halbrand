@@ -23,6 +23,7 @@ pub(super) fn read(events: &[Value], context: Context) -> Trace {
     Trace {
         origin: Origin {
             harness: Some(openhands::HARNESS.to_owned()),
+            says_end: true,
             ..Origin::default()
         },
         actions: read_actions(events, context.recorder(openhands::HARNESS)),

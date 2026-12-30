@@ -197,6 +197,7 @@ def reports_of_steps(folder: Path, traces: Path) -> Iterator[tuple[Any, Any]]:
     tested = hb.Study.synthetic(folder / "tested.hb")
     tested.train()
     tested.evaluate()
+    yield reports.AuditReport, stopped_audit(folder)
     studies = [
         hb.Study.synthetic(folder / "companion.hb"),
         hb.Study.synthetic(folder / "nine.hb", preset="nine_agents"),
@@ -219,6 +220,15 @@ def reports_of_steps(folder: Path, traces: Path) -> Iterator[tuple[Any, Any]]:
         yield reports.Withdrawal, study.withdraw(study.bundle.read_labels()[0]["trial_id"], "asked")
         yield reports.StudyReport, study.report()
         yield reports.Deletion, study.delete_withdrawn()
+
+
+def stopped_audit(folder: Path) -> reports.AuditReport:
+    """An audit without a single step of work, so that a pass is found but not confirmed."""
+    study = hb.Study.synthetic(folder / "stopped.hb")
+    with open(study.root / "study.toml", "a") as settings:
+        settings.write("\n[audit]\nsolver_work_limit = 0\n")
+    study.plan()
+    return study.audit(target=1, budget=100, max_known_errors=100)
 
 
 def single_calculations(study: hb.Study) -> Iterator[tuple[Any, Any]]:
@@ -252,7 +262,7 @@ def test_reports_are_what_their_types_say(tmp_path: Path, traces: Path) -> None:
 
 def test_the_page_about_python_is_true(traces: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Runs its examples one after the other, and compares its tables with the package."""
-    page = (ROOT / "docs/python.md").read_text()
+    page = (ROOT / "docs/python.md").read_text("utf-8")
     names: dict[str, Any] = {}
     for example in re.findall(r"^```python\n(.*?)^```$", page, re.M | re.S):
         exec(compile(example, "docs/python.md", "exec"), names)
@@ -311,7 +321,9 @@ def test_the_types_list_every_word_of_the_core(words: Any, crate: str, enum: str
     sources = (ROOT / f"crates/halbrand-{crate}/src").rglob("*.rs")
     # A diff has words of its own under the same names, and Python does not offer it.
     sources = (s for s in sources if "diff" not in s.parts)
-    found = [re.search(rf"pub enum {enum} {{\n(.*?)\n}}", s.read_text(), re.S) for s in sources]
+    found = [
+        re.search(rf"pub enum {enum} {{\n(.*?)\n}}", s.read_text("utf-8"), re.S) for s in sources
+    ]
     [body] = [match[1] for match in found if match]
     variants = re.findall(r"^    ([A-Z]\w*)", body, re.M)
     assert sorted(get_args(words)) == sorted(

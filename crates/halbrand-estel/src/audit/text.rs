@@ -1,12 +1,15 @@
 //! The audit on one screen.
 
-use std::collections::BTreeMap;
 use std::fmt;
 
+use halbrand_anor::printable;
+
+use super::evidence::most_frequent;
 use super::{
     Answer, AuditReport, BlocksInReach, Choice, Decision, EvidenceReport, InputKind, KeyReport,
-    ViewReport,
+    Pass, ViewReport,
 };
+use crate::limits::StopReason;
 
 /// More views than this do not fit on one screen.
 const MOST_ROWS: usize = 16;
@@ -42,13 +45,22 @@ impl AuditReport {
                 list(views)
             ),
             Decision::Unresolved { views } => {
-                format!(
-                    "Not decided for {}: the solver reached a limit first.",
-                    list(views)
-                )
+                let why = match self.unresolved()[..] {
+                    [(_, pass)] => pass.and_then(open_shuffles).map(|open| {
+                        format!("it passes, but {open} with shuffled names were not finished")
+                    }),
+                    _ => None,
+                };
+                let why = why.unwrap_or("the solver reached a limit first".to_string());
+                format!("Not decided for {}: {why}.", list(views))
             }
             Decision::NoListedViewPasses => {
-                "No listed view passes: no model that reads them could do what was asked.".to_string()
+                let which = if self.recommendation.views_without_evidence.is_empty() {
+                    "listed view"
+                } else {
+                    "view with evidence"
+                };
+                format!("No {which} passes: no model that reads them could do what was asked.")
             }
             Decision::Unsupported => {
                 let mut reasons = self.views.iter().filter_map(|(_, view)| match view {
@@ -89,10 +101,19 @@ impl AuditReport {
                 });
                 lines
             }
-            Decision::BoundIsUninformative(choice) => vec![
-                repeated_keys(choice),
-                "Ask for more complete blocks (target), or collect more tasks.".to_string(),
-            ],
+            Decision::BoundIsUninformative(choice) => {
+                let reach = self.reach(choice);
+                let more = if reach > self.request.target {
+                    format!(
+                        "Collect more tasks, or ask for more complete blocks (target). Up to \
+                         {reach} are in reach. Choose the number before you look at new data."
+                    )
+                } else {
+                    "Collect more tasks. No rule is known to complete more blocks in this budget."
+                        .to_string()
+                };
+                vec![repeated_keys(choice), more]
+            }
             Decision::OutsidersNotAssessed { .. } => vec![
                 "So nobody knows how often a stranger would be given one of their names."
                     .to_string(),
@@ -100,10 +121,18 @@ impl AuditReport {
                     .to_string(),
             ],
             Decision::Unresolved { .. } => {
-                vec![
-                    "Raise solver_work_limit and solver_time_limit_s under [audit] in study.toml."
-                        .to_string(),
-                ]
+                let stopped = self.unresolved();
+                let time = stopped.iter().any(|(by, _)| *by == StopReason::TimeLimit);
+                let work = stopped.iter().any(|(by, _)| *by != StopReason::TimeLimit);
+                let settings = match (work, time) {
+                    (true, true) => "solver_work_limit and solver_time_limit_s",
+                    (false, true) => "solver_time_limit_s",
+                    _ => "solver_work_limit",
+                };
+                vec![format!(
+                    "Raise {settings} under [audit] in study.toml. The tables with shuffled names \
+                     share one more limit of the same size."
+                )]
             }
             Decision::NoListedViewPasses => {
                 let reports = self.views.iter().flat_map(|(_, view)| reports(view));
@@ -124,23 +153,52 @@ impl AuditReport {
         })
     }
 
-    fn blocks(&self) -> usize {
-        self.evidence().next().map_or(0, |evidence| evidence.blocks)
+    /// What stopped the solver, and the pass that it was about to confirm.
+    fn unresolved(&self) -> Vec<(StopReason, Option<&Pass>)> {
+        let reports = self.views.iter().flat_map(|(_, view)| reports(view));
+        let unresolved = reports.filter_map(|(_, report)| match &report.answer {
+            Answer::Unresolved {
+                stopped_by,
+                unconfirmed_pass,
+            } => Some((*stopped_by, unconfirmed_pass.as_ref())),
+            _ => None,
+        });
+        unresolved.collect()
+    }
+
+    /// The most blocks that the chosen view is known to reach.
+    fn reach(&self, choice: &Choice) -> usize {
+        let view = self.views.iter().find(|(name, _)| *name == choice.view);
+        match view {
+            Some((_, ViewReport::Assessed(found))) => {
+                found.for_input(choice.input).blocks_in_reach.at_least
+            }
+            _ => 0,
+        }
+    }
+
+    /// Views that the answer says nothing about.
+    fn without_evidence(&self) -> Option<String> {
+        let views = &self.recommendation.views_without_evidence;
+        (!views.is_empty()).then(|| {
+            format!(
+                "Nothing is known about {}: not one trial of a known agent can be used there.",
+                list(views)
+            )
+        })
     }
 
     /// Blocks that no view can complete, and the most frequent reason.
     fn incomplete(&self) -> Option<String> {
-        let mut views = self.evidence().map(|evidence| &evidence.incomplete_blocks);
+        // A view without any evidence is a problem of its own.
+        let usable = self.evidence().filter(|evidence| evidence.known_usable > 0);
+        let mut views = usable.map(|evidence| &evidence.incomplete_blocks);
         let first = views.next()?;
         let views: Vec<_> = views.collect();
         let everywhere = |block: &&String| views.iter().all(|blocks| blocks.contains_key(*block));
         let blocks: Vec<&String> = first.keys().filter(everywhere).collect();
-        let mut reasons: BTreeMap<&str, usize> = BTreeMap::new();
-        for reason in blocks.iter().flat_map(|block| &first[*block]) {
-            let kind = reason.split(':').next().unwrap_or(reason);
-            *reasons.entry(kind).or_default() += 1;
-        }
-        let (reason, _) = reasons.into_iter().max_by_key(|(_, count)| *count)?;
+        let reasons = blocks.iter().flat_map(|block| &first[*block]);
+        let reason = most_frequent(reasons.map(|why| why.split(':').next().unwrap_or(why)))?;
         Some(format!(
             "No rule can complete {} because known trials are missing, failed or have no evidence \
              (most often: {reason}).",
@@ -162,14 +220,14 @@ impl AuditReport {
     }
 
     fn share_of_blocks(&self, blocks: usize) -> String {
-        format!("{blocks} of {}", count(self.blocks(), "block"))
+        format!("{blocks} of {}", count(self.dev_blocks, "block"))
     }
 
     fn rows(&self) -> Vec<[String; 6]> {
+        let blank = || "-".to_string();
         let mut rows = Vec::new();
         for (name, view) in &self.views {
             let ViewReport::Assessed(found) = view else {
-                let blank = || "-".to_string();
                 let answer = "cannot read these traces".to_string();
                 rows.push([name.clone(), blank(), blank(), blank(), blank(), answer]);
                 continue;
@@ -185,10 +243,17 @@ impl AuditReport {
                     InputKind::FeatureVector => name.clone(),
                     InputKind::ExactKey => "  its exact key".to_string(),
                 };
+                let (reach, cost) = match report.answer {
+                    Answer::NoUsableEvidence { .. } => (blank(), blank()),
+                    _ => {
+                        let reach = reach(report.blocks_in_reach);
+                        (format!("{reach} of {}", evidence.blocks), self.cost(report))
+                    }
+                };
                 rows.push([
                     name,
-                    format!("{} of {}", reach(report.blocks_in_reach), evidence.blocks),
-                    self.cost(report),
+                    reach,
+                    cost,
                     known.clone(),
                     outsiders.clone(),
                     short(&report.answer),
@@ -217,7 +282,7 @@ impl fmt::Display for AuditReport {
             f,
             "Could any model name these agents? {} of known agents in {}, {} of outsiders.",
             count(self.dev_known_trials, "development trial"),
-            count(self.blocks(), "block"),
+            count(self.dev_blocks, "block"),
             self.dev_outsider_trials,
         )?;
         writeln!(
@@ -242,11 +307,13 @@ impl fmt::Display for AuditReport {
                 rows.len() - shown.len()
             )?;
         }
-        if let Some(incomplete) = self.incomplete() {
-            writeln!(f, "\n{incomplete}")?;
-        }
-        if let Some(failed) = self.failed_repeats() {
-            writeln!(f, "\n{failed}")?;
+        let notes = [
+            self.without_evidence(),
+            self.incomplete(),
+            self.failed_repeats(),
+        ];
+        for note in notes.into_iter().flatten() {
+            writeln!(f, "\n{note}")?;
         }
         write!(
             f,
@@ -256,7 +323,7 @@ impl fmt::Display for AuditReport {
         )?;
         self.warnings
             .iter()
-            .try_for_each(|warning| write!(f, "\n\nWarning: {warning}"))
+            .try_for_each(|warning| write!(f, "\n\nWarning: {}", printable(warning)))
     }
 }
 
@@ -317,9 +384,27 @@ fn short(answer: &Answer) -> String {
             format!("shuffled names pass too{}", check.unwrap_or_default())
         }
         Answer::OutsidersNotAssessed { .. } => "no usable outsider".to_string(),
-        Answer::Unresolved => "not decided".to_string(),
+        Answer::Unresolved {
+            stopped_by,
+            unconfirmed_pass,
+        } => {
+            let limit = match stopped_by {
+                StopReason::TimeLimit => "time limit",
+                StopReason::WorkLimit | StopReason::EnumerationLimit => "work limit",
+            };
+            match unconfirmed_pass.as_ref().and_then(open_shuffles) {
+                Some(open) => format!("passes, but {open} are open ({limit})"),
+                None => format!("not decided ({limit})"),
+            }
+        }
         Answer::DoesNotPass => "does not pass".to_string(),
+        Answer::NoUsableEvidence { reason } => format!("no usable trial ({reason})"),
     }
+}
+
+fn open_shuffles(pass: &Pass) -> Option<String> {
+    let check = pass.shuffle?;
+    Some(format!("{} of {} tables", check.undecided, check.shuffles))
 }
 
 fn shuffled(choice: &Choice) -> (usize, usize) {

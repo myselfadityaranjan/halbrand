@@ -51,10 +51,11 @@ def test_agents_that_differ_are_worth_a_test(tmp_path: Path) -> None:
         "outsiders_assigned": 1,
         "keys": 2,
         "repeated_keys": 2,
-        "shuffle": {"shuffles": 19, "passed": 0, "undecided": 0},
+        "shuffle": {"shuffles": 19, "passed": 0, "undecided": 0, "stopped_by": None},
         "target": 6,
         "budget": 0,
         "max_known_errors": 0,
+        "views_without_evidence": [],
     }
 
 
@@ -63,9 +64,20 @@ def test_a_pass_that_random_names_reach_too_is_not_a_recommendation(tmp_path: Pa
     report = study.audit(target=12)
     found = report["recommendation"]
     assert found["status"] == "bound_is_uninformative"
-    assert found["shuffle"] == {"shuffles": 19, "passed": 19, "undecided": 0}
+    assert (found["shuffle"]["passed"], found["shuffle"]["undecided"]) == (19, 0)
     assert (found["keys"], found["repeated_keys"]) == (24, 0)
     assert report == study.audit(target=12), "the shuffles are the same every time"
+
+
+def test_a_view_that_saw_nothing_is_not_a_view_that_fails(tmp_path: Path) -> None:
+    rows = [*steady(6), stranger("wait", "wait")]
+    study = make_study(tmp_path / "s.hb", rows, cutoffs=(1, 800))
+    report = study.audit(target=6)
+    assert report["views"]["order_v1@1"]["feature_vector"]["answer"] == {
+        "status": "no_usable_evidence",
+        "reason": "insufficient_uninterrupted_actions",
+    }
+    assert report["recommendation"]["views_without_evidence"] == ["order_v1@1"]
 
 
 def test_outsiders_that_left_no_evidence_are_not_a_pass(tmp_path: Path) -> None:

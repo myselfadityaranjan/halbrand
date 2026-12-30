@@ -40,6 +40,17 @@ NAN, INF, HUGE = float("nan"), float("inf"), 2**62
         (hb.zero_error_upper_bound, {"n": 5, "alpha": NAN}, "alpha"),
         (hb.grouped_interval, {"groups": []}, "between 1 and"),
         (hb.grouped_interval, {"groups": [(2, 1)]}, "2 successes in only 1 trials"),
+        (
+            hb.grouped_interval,
+            {"groups": [(1, 2), (3, -4)]},
+            r"trials cannot be negative \(got -4\)",
+        ),
+        (hb.grouped_interval, {"groups": [(-1, 2)]}, "successes cannot be negative"),
+        (hb.clopper_pearson_ci, {"k": -1, "n": 3}, "k cannot be negative"),
+        (hb.clopper_pearson_ci, {"k": 0, "n": -3}, "n cannot be negative"),
+        (hb.zero_error_upper_bound, {"n": -1}, "n cannot be negative"),
+        (hb.grouped_bootstrap_ci, {"clusters": [(1, 1)], "n_resamples": -1}, "n_resamples cannot"),
+        (hb.brier_calibration, {"probs": [1], "outcomes": [True], "num_bins": -1}, "num_bins can"),
     ],
 )
 def test_senseless_input_is_an_ordinary_error(

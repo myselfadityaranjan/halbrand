@@ -14,7 +14,7 @@ use super::evidence::{Evidence, PlannedTrial};
 use super::{InputKind, Request};
 use crate::error::EstelResult;
 use crate::frontier::within_budget;
-use crate::limits::Limits;
+use crate::limits::{Limits, StopReason};
 use crate::rng::Rng;
 
 /// If names meant nothing, the right ones would beat all of 19 shuffles 1 time in 20.
@@ -90,12 +90,12 @@ impl<'a> Shuffles<'a> {
                 limits,
             ))
         });
-        let answers: Vec<Option<bool>> = answers.collect::<EstelResult<_>>()?;
-        let count = |wanted| answers.iter().filter(|&&answer| answer == wanted).count();
+        let answers: Vec<Result<bool, StopReason>> = answers.collect::<EstelResult<_>>()?;
         Ok(Some(ShuffleCheck {
             shuffles: SHUFFLES,
-            passed: count(Some(true)),
-            undecided: count(None),
+            passed: answers.iter().filter(|&&answer| answer == Ok(true)).count(),
+            undecided: answers.iter().filter(|answer| answer.is_err()).count(),
+            stopped_by: answers.iter().find_map(|answer| answer.err()),
         }))
     }
 }

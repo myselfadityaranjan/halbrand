@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use super::evidence::Evidence;
 use super::{InputKind, Request, ViewReport};
 use crate::error::EstelResult;
-use crate::frontier::FrontierPoint;
+use crate::frontier::{FrontierPoint, FrontierReport};
+use crate::limits::StopReason;
 
 /// Whether some rule meets the request on the development trials of one view.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,9 +22,18 @@ pub enum Answer {
     /// The known agents can be told apart, but no outsider could be used.
     OutsidersNotAssessed { outsiders_assigned: usize },
     /// The solver stopped before it could decide.
-    Unresolved,
+    Unresolved {
+        stopped_by: StopReason,
+        /// There if only shuffled tables were not finished.
+        unconfirmed_pass: Option<Pass>,
+    },
     /// No rule does.
     DoesNotPass,
+    /// Not one known trial could be used, so there was nothing to solve.
+    NoUsableEvidence {
+        /// The most frequent one.
+        reason: String,
+    },
 }
 
 /// What a pass is based on. There is no pass without an outsider that was really looked at.
@@ -48,7 +58,9 @@ pub struct ShuffleCheck {
     pub shuffles: usize,
     /// Shuffled tables that meet the request too.
     pub passed: usize,
+    /// Those that the solver did not finish, and what stopped it.
     pub undecided: usize,
+    pub stopped_by: Option<StopReason>,
 }
 
 /// The most blocks that some rule completes within the budget. The two ends are equal once that is
@@ -76,20 +88,29 @@ impl BlocksInReach {
 
 impl Answer {
     pub(super) fn new<'a>(
-        point: &FrontierPoint,
+        frontier: &FrontierReport,
         request: Request,
         evidence: &Evidence<'a>,
         kind: InputKind,
         labels: &[Option<&'a str>],
         shuffle: impl FnOnce() -> EstelResult<Option<ShuffleCheck>>,
     ) -> EstelResult<Self> {
+        if let Some(reason) = evidence.nothing_usable() {
+            return Ok(Self::NoUsableEvidence { reason });
+        }
+        let point = &frontier.curve[request.target];
         let Some((at_least, at_most)) = point.range() else {
             return Ok(Self::DoesNotPass);
         };
         let at_most = match at_most.filter(|&most| most <= request.budget) {
             Some(at_most) => at_most,
             None if at_least > request.budget => return Ok(Self::DoesNotPass),
-            None => return Ok(Self::Unresolved),
+            None => {
+                return Ok(Self::Unresolved {
+                    stopped_by: frontier.reason.unwrap_or(StopReason::WorkLimit),
+                    unconfirmed_pass: None,
+                })
+            }
         };
         let Some(outsiders_usable) = NonZeroUsize::new(evidence.outsiders_usable()) else {
             return Ok(Self::OutsidersNotAssessed {
@@ -114,8 +135,14 @@ impl Answer {
         };
         Ok(match shuffle {
             Some(check) if check.passed > 0 => Self::BoundIsUninformative(pass),
-            // One of these might pass, so nobody can say what the pass is worth.
-            Some(check) if check.undecided > 0 => Self::Unresolved,
+            // An open table might pass, so nobody can say what this pass is worth.
+            Some(ShuffleCheck {
+                stopped_by: Some(stopped_by),
+                ..
+            }) => Self::Unresolved {
+                stopped_by,
+                unconfirmed_pass: Some(pass),
+            },
             _ => Self::TestOnFreshData(pass),
         })
     }
@@ -128,6 +155,8 @@ pub struct Recommendation {
     pub decision: Decision,
     #[serde(flatten)]
     pub request: Request,
+    /// Views that the decision says nothing about, because they show no usable known trial.
+    pub views_without_evidence: Vec<String>,
 }
 
 /// What to do next, judged over all views.
@@ -144,7 +173,7 @@ pub enum Decision {
     Unresolved {
         views: Vec<String>,
     },
-    /// Every view was solved, and no rule meets the request with any of them.
+    /// Every view with evidence was solved, and no rule meets the request with any of them.
     NoListedViewPasses,
     /// No view fits the way in which the trials were recorded.
     Unsupported,
@@ -161,8 +190,8 @@ pub struct Choice {
 }
 
 impl Decision {
-    /// The first view with the best answer, for a study of this many agents. Models that read numbers come before those that read
-    /// the key, because the key may never occur again.
+    /// The first view with the best answer, for a study of this many agents. Models that read
+    /// numbers come before those that read the key, because the key may never occur again.
     pub(super) fn from_views(
         views: &[(String, ViewReport)],
         estimators: &BTreeMap<InputKind, Vec<String>>,
@@ -185,15 +214,6 @@ impl Decision {
             estimators: useful(estimators.get(&input), agents),
             pass: pass.clone(),
         };
-        let named = |wanted: fn(&Answer) -> bool| -> Vec<String> {
-            let matching = views.iter().filter(|(_, view)| match view {
-                ViewReport::Assessed(found) => {
-                    wanted(&found.feature_vector.answer) || wanted(&found.exact_key.answer)
-                }
-                ViewReport::Unsupported { .. } => false,
-            });
-            matching.map(|(name, _)| name.clone()).collect()
-        };
         let informative = answers().find_map(|(view, kind, answer)| match answer {
             Answer::TestOnFreshData(pass) => Some(choice(view, kind, pass)),
             _ => None,
@@ -208,8 +228,8 @@ impl Decision {
         if let Some(choice) = uninformative {
             return Self::BoundIsUninformative(choice);
         }
-        let not_assessed = named(|a| matches!(a, Answer::OutsidersNotAssessed { .. }));
-        let unresolved = named(|a| matches!(a, Answer::Unresolved));
+        let not_assessed = named(views, |a| matches!(a, Answer::OutsidersNotAssessed { .. }));
+        let unresolved = named(views, |a| matches!(a, Answer::Unresolved { .. }));
         if !not_assessed.is_empty() {
             Self::OutsidersNotAssessed {
                 views: not_assessed,
@@ -222,6 +242,17 @@ impl Decision {
             Self::NoListedViewPasses
         }
     }
+}
+
+/// The views with this kind of answer, whatever the model reads.
+pub(super) fn named(views: &[(String, ViewReport)], wanted: fn(&Answer) -> bool) -> Vec<String> {
+    let matching = views.iter().filter(|(_, view)| match view {
+        ViewReport::Assessed(found) => {
+            wanted(&found.feature_vector.answer) || wanted(&found.exact_key.answer)
+        }
+        ViewReport::Unsupported { .. } => false,
+    });
+    matching.map(|(name, _)| name.clone()).collect()
 }
 
 /// The models worth trying. `majority` gives every trial the same name, so with two agents it

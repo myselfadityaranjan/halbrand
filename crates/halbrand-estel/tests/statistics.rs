@@ -96,12 +96,25 @@ fn a_perfect_score_still_has_an_interval() {
     assert_eq!((perfect.lower, perfect.upper), (four.lower, 1.0));
     assert_close(perfect.lower, 0.025f64.powf(0.25));
 
-    // Equal groups count the same way, even where the share is no exact fraction.
-    let equal = grouped_interval(&[(1, 3), (2, 6), (3, 9)], 0.05).unwrap();
+    // Equal shares count the same way, even where the share is no exact fraction.
+    let equal = grouped_interval(&[(1, 3); 3], 0.05).unwrap();
     assert_eq!(equal.effective_trials, 3.0);
     // One group cannot show how much groups differ.
     let one = grouped_interval(&[(9, 10), (0, 0)], 0.05).unwrap();
     assert_eq!((one.n_groups, one.effective_trials), (1, 1.0));
+}
+
+/// Half of the trials are in one group, so the four groups say as much as three equal ones.
+#[test]
+fn a_large_group_does_not_count_like_many() {
+    let sizes = [3, 1, 1, 1];
+    let perfect = grouped_interval(&sizes.map(|n| (n, n)), 0.05).unwrap();
+    assert_eq!((perfect.n_groups, perfect.effective_trials), (4, 3.0));
+
+    // One trial beside a billion others adds nothing, and must not break the arithmetic.
+    let lopsided = grouped_interval(&[(0, 1), (500_000_000, 999_999_999)], 0.05).unwrap();
+    assert_eq!(lopsided.effective_trials, 1.0);
+    assert!(lopsided.lower < 0.02 && lopsided.upper > 0.98);
 }
 
 struct Draws(u64);
@@ -132,16 +145,16 @@ impl Draws {
 }
 
 /// How often a 95% interval holds the true share, in studies whose groups differ in difficulty.
-fn coverage(a: usize, b: usize, trials: usize, groups: usize) -> f64 {
+fn coverage(a: usize, b: usize, sizes: &[usize]) -> f64 {
     const STUDIES: usize = 1000;
     let mut draws = Draws(111);
     let truth = a as f64 / (a + b) as f64;
     let held = (0..STUDIES).filter(|_| {
-        let mut group = || {
+        let group = |&trials: &usize| {
             let p = draws.beta(a, b);
             (draws.successes(trials, p), trials)
         };
-        let study: Vec<(usize, usize)> = (0..groups).map(|_| group()).collect();
+        let study: Vec<(usize, usize)> = sizes.iter().map(group).collect();
         let ci = grouped_interval(&study, 0.05).unwrap();
         ci.lower <= truth && truth <= ci.upper
     });
@@ -150,13 +163,26 @@ fn coverage(a: usize, b: usize, trials: usize, groups: usize) -> f64 {
 
 #[test]
 fn a_95_percent_interval_holds_the_truth_with_few_groups_too() {
+    let equal = |groups: usize, trials: usize| vec![trials; groups];
+    // The tasks of each repository in SWE-bench Verified.
+    let repositories = vec![231, 75, 44, 34, 32, 22, 22, 19, 10, 8, 2, 1];
+    let studies = [
+        equal(4, 18),
+        equal(6, 4),
+        equal(10, 18),
+        equal(20, 6),
+        vec![48, 24, 12, 6],
+        vec![48, 48, 24, 24, 12, 12, 6, 6, 6, 6],
+        repositories[..4].to_vec(),
+        repositories,
+    ];
     std::thread::scope(|scope| {
-        for groups in [4, 6, 10, 20] {
+        for sizes in &studies {
             scope.spawn(move || {
-                for (a, b, trials) in [(8, 2, 18), (19, 1, 18), (9, 1, 4), (1, 1, 6)] {
-                    let share = coverage(a, b, trials, groups);
-                    println!("beta({a}, {b}), {groups} groups of {trials}: {share}");
-                    assert!(share >= 0.93, "beta({a}, {b}), {groups} groups: {share}");
+                for (a, b) in [(8, 2), (19, 1), (3, 1), (1, 1)] {
+                    let share = coverage(a, b, sizes);
+                    println!("beta({a}, {b}), groups of {sizes:?}: {share}");
+                    assert!(share >= 0.93, "beta({a}, {b}), {sizes:?}: {share}");
                 }
             });
         }

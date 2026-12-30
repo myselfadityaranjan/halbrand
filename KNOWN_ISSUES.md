@@ -11,7 +11,7 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | Issue | What happens | Basis |
 | --- | --- | --- |
 | A complete block is a strict test | A block counts only if every known trial in it is named correctly. With many agents per block, a few odd trials rule out most blocks even when a model gets most names right. | Reproduced |
-| Tangled tables may stay open | If hundreds of blocks share many keys, the solver can reach its work limit. The points it did not prove are `unresolved`, with a proved range. | Reproduced |
+| Tangled tables may stay open | If 200 blocks or more share few keys, the solver can reach its work limit. The points it did not prove are `unresolved`, with a proved range. | Reproduced |
 | The naming gate searches coarsely | It tries nine score thresholds, none above 0.9. On real coding traces it stayed shut in 66 of 72 setups. A finer search opened more, but often named too many unseen outsiders. | Reproduced |
 
 ## Importing traces
@@ -31,7 +31,7 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | Issue | What happens | Basis |
 | --- | --- | --- |
 | A lineage can come too late | If a `task_lineage` that is recorded after the first plan shows that related tasks were already split, the study is refused. Record it for at least one trial of each task before the first plan. | Reproduced |
-| Intervals with very uneven groups | If a few tasks have most of the trials, a 95% interval is too narrow. In simulated studies it held the truth in 82 to 88 of 100. | Reproduced |
+| Intervals with a few hopeless groups | If a few tasks are always wrong and the others always right, a 95% interval holds the truth in about 9 of 10 simulated studies, and in 8 of 10 if the tasks also have very different numbers of trials. | Reproduced |
 | A grouping field can be needed early | If a `group_by` field differs between the runs of one task, record it for every trial before the plan. Otherwise nothing says which group a trial belongs to, and the study is refused. | Reproduced |
 | The setup warning can miss a giveaway in very small studies | With 4 to 7 tasks it missed 16 of 234 simulated ones. With one task there is nothing to measure. | Reproduced |
 | Drives without file locks | On some network drives, two programs that change a study at the same moment can still collide. Write from one program at a time there. | From reading |
@@ -71,7 +71,7 @@ These still affect the v0.1.0 release.
 - **A pass could mean nothing.** If nearly every trial is different, shuffled names pass the audit too. The audit now checks this and says so.
 - **Outsiders without evidence counted as a pass.** Such a view is now `outsiders_not_assessed`.
 - **A target of 0 was recommended.** Targets below 1 or above the number of blocks are now refused.
-- **Confidence intervals were too narrow with few groups.** Scorecards now use an interval that holds with 4 groups of similar size as well as with 40.
+- **Confidence intervals were too narrow with few groups.** Scorecards now use an interval that allows for few groups and for groups of different sizes.
 - **`max_known_errors` had no effect.** The audit now honours it.
 - **Solver benchmarks measured nothing.** They now time solvable problems and check their size.
 - **Models were stored with `pickle`.** They are now JSON. The bundle format changed with this, so v0.1.0 bundles must be created again.
@@ -112,3 +112,5 @@ These still affect the v0.1.0 release.
 - **Protocol B refused many genuine people.** Every scale was at least 1, whatever the unit, so ratios barely counted. Each unit now has its own smallest scale, and one person with many samples no longer sets the scales for everybody.
 - **Protocol B compared what cannot be compared.** Swapped features, values that are not numbers and profiles made before the scales were learned got a distance. They are now refused or count as missing.
 - **A seed for the `companion` study was ignored.** It is now an error.
+- **Hidden characters in names could change what a report shows.** An agent or harness with such a name could turn text around on the screen. Every screen now shows these characters as codes.
+- **Negative counts gave an unclear `OverflowError`.** The error now names the argument and the value.

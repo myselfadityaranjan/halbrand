@@ -383,6 +383,54 @@ fn a_check_compares_the_scores_in_the_outcomes_table() {
     assert_eq!(means(&scored(|_, _| {})), [] as [[[f64; 2]; 2]; 0]);
 }
 
+/// This character shows the text after it from right to left.
+#[test]
+fn a_name_cannot_change_what_a_screen_shows() {
+    let mut runs = easy(30);
+    for run in &mut runs {
+        run.score = Some(1.0);
+    }
+    let folder = tempdir().unwrap();
+    let toml = STUDY.replace("\"A\"", "\"A\\u202e\"");
+    let study = study(&folder.path().join("s.hb"), &toml, &runs);
+    let hidden = |name: &str, of: &str| match name == of {
+        true => format!("{name}\u{202e}"),
+        false => name.to_owned(),
+    };
+    let labels = runs.iter().map(|run| {
+        let mut label = label(run);
+        label.target = hidden(&label.target, "A");
+        label
+    });
+    let bundle = study.bundle();
+    let labels: Vec<_> = labels.collect();
+    bundle.write_labels(&labels, Trust::default()).unwrap();
+    let contexts = runs.iter().map(|run| {
+        let mut context = context(run);
+        context.runner = hidden(&context.runner, "X");
+        // The harness now gives A away, so the plan warns about it.
+        context.platform = format!("{}\u{202e}", run.agent == "A");
+        context
+    });
+    bundle.write_context(&contexts.collect::<Vec<_>>()).unwrap();
+
+    let check = study.check().unwrap().to_string();
+    for name in [r"A\u{202e} vs B", r"X\u{202e}, Y", r"version of X\u{202e}"] {
+        assert!(check.contains(name), "{name}: {check}");
+    }
+    let screens = [
+        check,
+        study.plan().unwrap().to_string(),
+        study.audit(&AuditOptions::default()).unwrap().to_string(),
+        study.fit(&TREE).unwrap().to_string(),
+        study.test(&TestOptions::default()).unwrap().to_string(),
+        study.report().unwrap().to_string(),
+    ];
+    for screen in screens {
+        assert!(!screen.contains('\u{202e}'), "{screen}");
+    }
+}
+
 #[test]
 fn the_page_about_a_study_says_what_the_check_found() {
     let folder = tempdir().unwrap();

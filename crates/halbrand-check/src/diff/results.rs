@@ -1,7 +1,10 @@
 //! Which version gets better results.
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
+use super::change::Kind;
 use super::tasks::{Pair, Paired, Tasks};
 use crate::estimate::Estimate;
 use crate::runs::Run;
@@ -52,12 +55,14 @@ pub struct Results {
     pub change: Estimate,
     /// A loss smaller than this is accepted.
     pub margin: f64,
+    pub range: Range,
     pub tasks: usize,
     /// Groups of related tasks. Each counts once.
     pub groups: usize,
     /// Whether each version has one result per task.
     pub single_runs: bool,
-    /// About how many tasks would settle it, if they are too few.
+    /// If they are too few: about how many tasks tell a loss of the margin from no loss at all, four
+    /// times in five.
     pub tasks_needed: Option<usize>,
     /// What the answer would be without the runs that crashed, if it would be another one.
     pub without_crashes: Option<Verdict>,
@@ -66,44 +71,59 @@ pub struct Results {
     pub better: Vec<ChangedTask>,
 }
 
+/// The lowest and the highest result that a run can have.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Range {
+    pub lowest: f64,
+    pub highest: f64,
+    /// Whether the caller said so. Otherwise, scores go from 0 to 1, or as far as those of the runs.
+    pub given: bool,
+}
+
 /// Runs whose result nobody knows, for each version.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Unknown {
     /// Runs that ended normally and have no score.
     pub unscored: usize,
-    /// Runs that are not there, although the other version or most other tasks have them.
+    /// Runs that are not there, although the other version or other tasks have them.
     pub missing: usize,
 }
 
-/// How results are read as numbers.
+/// How results are read as numbers, and how much of a loss is accepted.
 #[derive(Clone, Copy)]
 struct Scale {
     outcome: Outcome,
-    lowest: f64,
-    highest: f64,
+    range: Range,
+    margin: f64,
 }
 
 impl Scale {
-    fn of(tasks: &Tasks) -> Self {
+    /// `margin` is a share of the range of scores.
+    fn new(tasks: &Tasks, scores: Option<[f64; 2]>, margin: f64) -> Self {
         let runs = |v: usize| tasks.values().flat_map(move |both| &both.runs[v]);
         // If every run crashed, nothing was there to score.
         let scored = |v| runs(v).any(|r| r.score.is_some()) || runs(v).all(|r| !r.completed);
-        let scores = || runs(0).chain(runs(1)).filter_map(|r| r.score);
+        let found = || runs(0).chain(runs(1)).filter_map(|r| r.score);
         let both = Paired::new(tasks, |r| r.score.or((!r.completed).then_some(0.0)));
-        if !scored(0) || !scored(1) || scores().next().is_none() || both.is_empty() {
-            return Self {
-                outcome: Outcome::Finished,
-                lowest: 0.0,
-                highest: 1.0,
+        let (outcome, [lowest, highest]) =
+            if !scored(0) || !scored(1) || found().next().is_none() || both.is_empty() {
+                (Outcome::Finished, [0.0, 1.0])
+            } else {
+                let seen = [found().fold(0.0, f64::min), found().fold(1.0, f64::max)];
+                let range = scores.unwrap_or(seen);
+                match range == [0.0, 1.0] && found().all(|s| s == 0.0 || s == 1.0) {
+                    true => (Outcome::Solved, range),
+                    false => (Outcome::Score, range),
+                }
             };
-        }
         Self {
-            outcome: match scores().all(|s| s == 0.0 || s == 1.0) {
-                true => Outcome::Solved,
-                false => Outcome::Score,
+            outcome,
+            range: Range {
+                lowest,
+                highest,
+                given: scores.is_some(),
             },
-            lowest: scores().fold(0.0, f64::min),
-            highest: scores().fold(1.0, f64::max),
+            margin: margin * (highest - lowest),
         }
     }
 
@@ -111,71 +131,80 @@ impl Scale {
     fn result(self, run: &Run) -> Option<f64> {
         match self.outcome {
             Outcome::Finished => Some(f64::from(run.completed)),
-            _ => run.score.or((!run.completed).then_some(self.lowest)),
+            _ => run.score.or((!run.completed).then_some(self.range.lowest)),
         }
     }
 
-    fn range(self) -> f64 {
-        self.highest - self.lowest
+    fn kind(self, paired: &Paired) -> Kind {
+        match self.outcome != Outcome::Score && paired.single_runs() {
+            true => Kind::YesNo,
+            false => Kind::Graded,
+        }
+    }
+
+    fn width(self) -> f64 {
+        self.range.highest - self.range.lowest
+    }
+
+    fn estimate(self, paired: &Paired) -> Estimate {
+        paired.changes().within(self.width(), self.kind(paired))
+    }
+
+    fn judge(self, paired: &Paired) -> Verdict {
+        let Estimate { low, high, .. } = self.estimate(paired);
+        settle(low, high, self.margin)
+    }
+
+    fn tasks_needed(self, paired: &Paired) -> usize {
+        let changes = paired.changes();
+        round_up(changes.tasks_needed(self.width(), self.kind(paired), self.margin))
     }
 }
 
-/// `margin` is a share of the range of scores. `partial` says that runs which are not there were
-/// left out on purpose.
-pub fn results(tasks: &Tasks, margin: f64, partial: bool) -> (Results, [Unknown; 2]) {
-    let scale = Scale::of(tasks);
-    let margin = margin * scale.range();
-    let paired = Paired::new(tasks, |run| scale.result(run));
-    let change = estimate(&paired, scale);
-    let gaps = Gaps::of(tasks, scale, partial);
-    let verdict = match judge(&change, margin) {
-        Verdict::Unclear => Verdict::Unclear,
-        clear if gaps.could_change(clear, scale, margin) => Verdict::MissingResults,
-        clear => clear,
+/// `scores` are the lowest and the highest that there can be, if that is known, and `margin` is a
+/// share of the range between them. `partial` says that runs which are not there were left out on
+/// purpose.
+pub fn results(
+    tasks: &Tasks,
+    scores: Option<[f64; 2]>,
+    margin: f64,
+    partial: bool,
+) -> (Results, [Unknown; 2]) {
+    let scale = Scale::new(tasks, scores, margin);
+    let all = Listed::new(tasks, scale, partial, |_| true);
+    let paired = all.known();
+    let verdict = match all.verdict(scale) {
+        verdict if scale.outcome != Outcome::Finished => verdict,
+        Verdict::Worse => Verdict::Worse,
+        _ => Verdict::NoScores,
     };
-    let verdict = match scale.outcome {
-        Outcome::Finished if verdict != Verdict::Worse => Verdict::NoScores,
-        _ => verdict,
-    };
-    let needed = || {
-        let settled = |low, high| settle(low, high, margin) != Verdict::Unclear;
-        let needed = paired.changes().tasks_needed(scale.range(), settled);
-        round_up(needed)
-    };
+    // A run that crashed and has a score is judged by its score.
+    let lost = |run: &Run| !run.completed && run.score.is_none();
+    let any_lost = tasks
+        .values()
+        .flat_map(|both| both.runs.iter().flatten())
+        .any(|run| lost(run));
+    let without_crashes = (any_lost && scale.outcome != Outcome::Finished)
+        .then(|| Listed::new(tasks, scale, partial, |run| !lost(run)).verdict(scale))
+        .filter(|other| *other != verdict);
     let [old, new] = paired.means();
     let found = Results {
         outcome: scale.outcome,
         verdict,
         old,
         new,
-        change,
-        margin,
+        change: scale.estimate(&paired),
+        margin: scale.margin,
+        range: scale.range,
         tasks: paired.tasks().len(),
         groups: paired.groups().len(),
-        single_runs: paired
-            .tasks()
-            .iter()
-            .all(|p| p.values.iter().all(|v| v.len() == 1)),
-        tasks_needed: (verdict == Verdict::Unclear).then(needed),
-        without_crashes: without_crashes(tasks, scale, margin).filter(|v| *v != verdict),
+        single_runs: paired.single_runs(),
+        tasks_needed: (verdict == Verdict::Unclear).then(|| scale.tasks_needed(&paired)),
+        without_crashes,
         worse: changed(&paired, -1.0),
         better: changed(&paired, 1.0),
     };
-    (found, gaps.unknown)
-}
-
-/// The answer without the runs that count as failed only because they crashed, if there are any.
-fn without_crashes(tasks: &Tasks, scale: Scale, margin: f64) -> Option<Verdict> {
-    let crashed = |run: &Run| !run.completed && run.score.is_none();
-    let runs = tasks.values().flat_map(|both| both.runs.iter().flatten());
-    if scale.outcome == Outcome::Finished || !runs.into_iter().any(|run| crashed(run)) {
-        return None;
-    }
-    let others = Paired::new(tasks, |run| scale.result(run).filter(|_| !crashed(run)));
-    Some(match others.is_empty() {
-        true => Verdict::Unclear,
-        false => judge(&estimate(&others, scale), margin),
-    })
+    (found, all.unknown)
 }
 
 /// The tasks that moved in the direction of `sign`, from the largest to the smallest change.
@@ -192,10 +221,6 @@ fn changed(paired: &Paired, sign: f64) -> Vec<ChangedTask> {
     found
 }
 
-fn judge(change: &Estimate, margin: f64) -> Verdict {
-    settle(change.low, change.high, margin)
-}
-
 fn settle(low: f64, high: f64, margin: f64) -> Verdict {
     if low > 0.0 {
         Verdict::Better
@@ -208,10 +233,6 @@ fn settle(low: f64, high: f64, margin: f64) -> Verdict {
     }
 }
 
-fn estimate(paired: &Paired, scale: Scale) -> Estimate {
-    paired.changes().within(scale.range())
-}
-
 /// To two digits, because it is a rough number.
 fn round_up(tasks: f64) -> usize {
     let mut step = 1.0;
@@ -222,72 +243,109 @@ fn round_up(tasks: f64) -> usize {
 }
 
 /// The result of every run that is or should be there, or none if nobody knows it.
-struct Gaps<'a> {
+struct Listed<'a> {
     tasks: Vec<Pair<'a, Option<f64>>>,
     unknown: [Unknown; 2],
 }
 
-impl<'a> Gaps<'a> {
-    fn of(tasks: &Tasks<'a>, scale: Scale, partial: bool) -> Self {
-        let usual = [0, 1].map(|v| usual(tasks.values().map(|both| both.runs[v].len())));
+impl<'a> Listed<'a> {
+    /// `counts` says which of the runs that are there count.
+    fn new(tasks: &Tasks<'a>, scale: Scale, partial: bool, counts: impl Fn(&Run) -> bool) -> Self {
+        let planned = planned(tasks);
         let mut unknown = [Unknown::default(); 2];
-        let mut found = Vec::new();
+        let mut listed = Vec::new();
         for (task, both) in tasks {
             if partial && both.runs.iter().any(Vec::is_empty) {
                 continue;
             }
             let values = [0, 1].map(|v| {
-                let runs = both.runs[v].iter();
-                let mut values: Vec<Option<f64>> = runs.map(|run| scale.result(run)).collect();
+                let there = both.runs[v].iter().filter(|run| counts(run));
+                let mut values: Vec<Option<f64>> = there.map(|run| scale.result(run)).collect();
                 unknown[v].unscored += values.iter().filter(|r| r.is_none()).count();
-                if !partial && values.len() < usual[v] {
-                    unknown[v].missing += usual[v] - values.len();
-                    values.resize(usual[v], None);
+                if !partial {
+                    let missing = planned[both.harness()][v].saturating_sub(both.runs[v].len());
+                    unknown[v].missing += missing;
+                    values.extend(vec![None; missing]);
                 }
                 values
             });
             let group = both.group;
-            found.push(Pair {
+            listed.push(Pair {
                 task,
                 group,
                 values,
             });
         }
         Self {
-            tasks: found,
+            tasks: listed,
             unknown,
         }
     }
 
-    /// Whether the answer would be another one if all unknown results were as bad or as good for
-    /// the new version as they can be.
-    fn could_change(&self, verdict: Verdict, scale: Scale, margin: f64) -> bool {
-        let (low, high) = (scale.lowest, scale.highest);
-        let differs = |with| judge(&estimate(&self.filled(with), scale), margin) != verdict;
-        self.unknown.iter().any(|u| u.unscored + u.missing > 0)
-            && (differs([high, low]) || differs([low, high]))
+    fn known(&self) -> Paired<'a> {
+        self.read(|_| None)
     }
 
-    /// The results if every unknown one was `with`, for the old and the new version.
-    fn filled(&self, with: [f64; 2]) -> Paired<'a> {
-        let filled = self.tasks.iter().map(|pair| Pair {
+    /// The results, with `unknown` for those of the old and the new version that nobody knows.
+    fn read(&self, unknown: impl Fn(usize) -> Option<f64>) -> Paired<'a> {
+        let read = self.tasks.iter().map(|pair| Pair {
             task: pair.task,
             group: pair.group,
             values: [0, 1].map(|v| {
-                pair.values[v]
-                    .iter()
-                    .map(|r| r.unwrap_or(with[v]))
-                    .collect()
+                let values = pair.values[v].iter();
+                values.filter_map(|r| r.or_else(|| unknown(v))).collect()
             }),
         });
-        filled.collect()
+        read.collect()
+    }
+
+    /// The answer must be the same if all unknown results were as bad or as good for the new version
+    /// as they can be.
+    fn verdict(&self, scale: Scale) -> Verdict {
+        let known = self.known();
+        if known.is_empty() {
+            return Verdict::Unclear;
+        }
+        let verdict = scale.judge(&known);
+        let Range {
+            lowest, highest, ..
+        } = scale.range;
+        let differs = |with: [f64; 2]| scale.judge(&self.read(|v| Some(with[v]))) != verdict;
+        if verdict != Verdict::Unclear
+            && self.unknown.iter().any(|u| u.unscored + u.missing > 0)
+            && (differs([highest, lowest]) || differs([lowest, highest]))
+        {
+            return Verdict::MissingResults;
+        }
+        verdict
     }
 }
 
-/// How many runs a task was meant to have: the most that a fifth of the tasks reach. The others may
-/// have lost some, and a few may have been given more.
-fn usual(runs: impl Iterator<Item = usize>) -> usize {
-    let mut runs: Vec<usize> = runs.filter(|n| *n > 0).collect();
+/// How many runs each version was meant to have for every task, by harness. If all tasks have the
+/// same number, it is that one. If not, some runs got lost, perhaps on most tasks, and the usual
+/// number of the version that has more of them counts.
+fn planned<'a>(tasks: &'a Tasks) -> BTreeMap<&'a str, [usize; 2]> {
+    let mut runs: BTreeMap<&str, [Vec<usize>; 2]> = BTreeMap::new();
+    for both in tasks.values() {
+        let counts = runs.entry(both.harness()).or_default();
+        for v in [0, 1] {
+            counts[v].extend(Some(both.runs[v].len()).filter(|n| *n > 0));
+        }
+    }
+    let of = |counts: [Vec<usize>; 2]| {
+        let usual = counts.each_ref().map(|counts| usual(counts.clone()));
+        [0, 1].map(|v| match counts[v].iter().all(|n| *n == usual[v]) {
+            true => usual[v],
+            false => usual[0].max(usual[1]),
+        })
+    };
+    runs.into_iter()
+        .map(|(harness, counts)| (harness, of(counts)))
+        .collect()
+}
+
+/// The most runs that a fifth of the tasks reach, because a few may have been given more.
+fn usual(mut runs: Vec<usize>) -> usize {
     runs.sort_unstable_by(|a, b| b.cmp(a));
     let fifth = runs.len().div_ceil(5).saturating_sub(1);
     runs.get(fifth).copied().unwrap_or(0)
@@ -299,7 +357,7 @@ mod tests {
 
     #[test]
     fn a_fifth_of_the_tasks_show_how_many_runs_were_meant() {
-        let of = |runs: &[usize]| usual(runs.iter().copied());
+        let of = |runs: &[usize]| usual(runs.to_vec());
         assert_eq!(of(&[3, 3, 2, 2, 2, 2, 2, 2, 2, 0]), 3);
         assert_eq!(of(&[3, 1, 1, 1, 1, 1, 1, 1, 1, 1]), 1);
         assert_eq!(of(&[4]), 4);

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{WestfoldError, WestfoldResult};
 use crate::factors::{check_factor, FactorStatus, FactorUse};
-use crate::links::link_agents;
+use crate::links::{link_agents, AgentLinks};
 use crate::outsiders::{AGENT_UNKNOWN, ENOUGH_AGENTS};
 use crate::planner::{Cell, CollectionPlan, CoverageStatus, Design, MissingSlot};
 use crate::shortcut::{setup_shortcut, SetupShortcut};
@@ -27,8 +27,8 @@ const GROUPS_FOR_ALL_PARTS: usize = 6;
 pub struct Plan {
     pub report: PlanReport,
     pub splits: StudySplits,
-    /// The trials that the report is about.
-    pub trials: Vec<String>,
+    /// The trials that the report is about, and the group of related tasks that each belongs to.
+    pub groups: BTreeMap<String, String>,
 }
 
 /// The content of `plan.json`. Its text form is what `halbrand plan` prints.
@@ -108,7 +108,9 @@ impl LeftOut {
     pub(crate) fn because(self) -> &'static str {
         match self {
             Self::NoLabel => "no label names their agent",
-            Self::LabelledAfterTest => "their label came after the test set was opened",
+            Self::LabelledAfterTest => {
+                "the test set was already open when a plan first saw their label"
+            }
             Self::AgentInOtherPart => "their agent belongs to another part than their task",
             Self::BySplitTable => "the split table leaves them out",
         }
@@ -161,8 +163,8 @@ pub enum WarningCode {
     EmptyPart,
     /// Known trials without a label or a context record.
     RecordMissing,
-    /// Most conditions were used in one task only.
-    ConditionOfOneTask,
+    /// Most runners, or most conditions, were used in one task only.
+    SettingOfOneTask,
     /// A factor listed in `vary` was never recorded, or never changed.
     FactorUnused,
     /// Outsider trials cannot show what the study wants to know.
@@ -217,15 +219,15 @@ fn plan_with(
         .filter(|(_, part)| SplitRole::PARTS.contains(part))
         .collect();
 
+    if placed.is_empty() {
+        return Err(WestfoldError::NoKnownTrials);
+    }
+    if !placed.iter().any(|(t, _)| t.recorded()) {
+        return Err(WestfoldError::NothingToCompare);
+    }
     // Of the sealed parts, a plan only says which runs they have.
     let development = placed.iter().filter(|(_, part)| !sealed(*part));
     let development: Vec<&Trial> = development.map(|(t, _)| *t).collect();
-    if development.is_empty() {
-        return Err(WestfoldError::NoKnownTrials);
-    }
-    if !development.iter().any(|t| t.recorded()) {
-        return Err(WestfoldError::NothingToCompare);
-    }
     let candidates = &tables.settings.candidates;
     let named = || placed.iter().filter_map(|(t, _)| Some((t.runner()?, t)));
     let design = Design {
@@ -247,6 +249,15 @@ fn plan_with(
         1.0,
     );
     let usable: Vec<&Trial> = development.into_iter().filter(|t| t.comparable()).collect();
+    let runs = usable.iter().filter_map(|t| {
+        let learned = roles[t.id] == SplitRole::Fit;
+        learned.then_some((t.agent?, t.runner()?))
+    });
+    let fit = link_agents(candidates, runs);
+    // A part without any task has its own warning.
+    let not_learned = fit
+        .never_seen()
+        .filter(|_| parts[&SplitRole::Fit].trials > 0);
     let shortcut = setup_shortcut(&usable);
     let factors: Vec<(&str, FactorUse)> = tables
         .settings
@@ -257,19 +268,25 @@ fn plan_with(
     let outsiders: Vec<&Trial> = trials.iter().filter(|t| t.outsider()).collect();
 
     let mut warnings = Vec::new();
-    warnings.extend(not_linked(&coverage, &usable, &roles, candidates));
+    warnings.extend(not_linked(&coverage, &fit));
     warnings.extend(shortcut_warning(&shortcut));
+    let never_ran_fit = |text| problem(WarningCode::AgentNeverRan, text, &Step::ALL);
+    warnings.extend(not_learned.clone().map(never_ran_fit));
     warnings.extend(never_ran(candidates, &placed));
     let made_with = splits.made_with.as_ref();
     let empty = empty_parts(&parts, &trials, made_with.is_some(), tables.test_opened);
     // Whoever makes the splits may test elsewhere.
-    let training_refused = empty.clone().filter(|_| {
+    let untrainable = empty.clone().filter(|_| {
         let untestable = |part| parts.get(&part).is_none_or(|p| p.trials == 0);
         made_with.is_some() && SplitRole::NEEDED.into_iter().any(untestable)
     });
+    let training_refused = untrainable.or(not_learned);
     warnings.extend(empty.map(|text| warn(WarningCode::EmptyPart, text)));
     warnings.extend(records_missing(&placed));
-    warnings.extend(condition_warning(&placed));
+    let runners = named().map(|(runner, t)| (runner, t.block));
+    warnings.extend(setting_warning("runner", runners));
+    let conditions = named().map(|(_, t)| (t.condition(), t.block));
+    warnings.extend(setting_warning("condition", conditions));
     warnings.extend(
         factors
             .iter()
@@ -328,11 +345,11 @@ fn plan_with(
             .collect(),
         splits_materialized: true,
     };
-    let trials = trials.iter().map(|t| t.id.to_owned()).collect();
+    let groups = trials.into_iter().map(|t| (t.id.to_owned(), t.group));
     Ok(Plan {
         report,
         splits,
-        trials,
+        groups: groups.collect(),
     })
 }
 
@@ -442,18 +459,9 @@ fn parts(
 }
 
 /// Agents that share no runner in all development tasks, or at least in the ones to learn from.
-fn not_linked(
-    coverage: &CollectionPlan,
-    usable: &[&Trial],
-    roles: &BTreeMap<&str, SplitRole>,
-    candidates: &[String],
-) -> Option<Warning> {
+fn not_linked(coverage: &CollectionPlan, fit: &AgentLinks) -> Option<Warning> {
     let text = coverage.warning.clone().or_else(|| {
-        let fit = usable
-            .iter()
-            .filter(|t| roles.get(t.id) == Some(&SplitRole::Fit));
-        let runs = fit.filter_map(|t| Some((t.agent?, t.runner()?)));
-        let gap = link_agents(candidates, runs).gap()?;
+        let gap = fit.gap()?;
         Some(format!(
             "in the fit tasks alone, {gap}, so a model trained on them could learn the runner \
              instead of the agent"
@@ -488,26 +496,15 @@ fn shortcut_warning(shortcut: &SetupShortcut) -> Option<Warning> {
     ))
 }
 
-/// Listed agents that a step can say nothing about, because its tasks have no usable run of them.
+/// Listed agents that the calibration or the test can say nothing about, because its tasks have no
+/// usable run of them.
 fn never_ran(candidates: &[String], placed: &[Placed]) -> Vec<Warning> {
-    use SplitRole::{Calibration, Fit, Selection, Test};
-    let steps: [(&[SplitRole], &str, &str, &[Step]); 3] = [
-        (
-            &[Fit, Selection],
-            "fit and selection",
-            "a model learns",
-            &Step::ALL,
-        ),
-        (
-            &[Calibration],
-            "calibration",
-            "the calibration says",
-            &[Step::Fit, Step::Evaluation],
-        ),
-        (&[Test], "test", "the test says", &[Step::Evaluation]),
+    let steps: [(SplitRole, &[Step]); 2] = [
+        (SplitRole::Calibration, &[Step::Fit, Step::Evaluation]),
+        (SplitRole::Test, &[Step::Evaluation]),
     ];
-    let warning = |(parts, tasks, step, limits): (&[SplitRole], &str, &str, &[Step])| {
-        let runs = placed.iter().filter(|(_, part)| parts.contains(part));
+    let warning = |(sealed, limits): (SplitRole, &[Step])| {
+        let runs = placed.iter().filter(|(_, part)| *part == sealed);
         let runs: Vec<&Trial> = runs.map(|(t, _)| *t).collect();
         let ran: BTreeSet<&str> = runs
             .iter()
@@ -520,9 +517,10 @@ fn never_ran(candidates: &[String], placed: &[Placed]) -> Vec<Warning> {
         if absent.is_empty() || runs.is_empty() {
             return None;
         }
-        let absent = listed(&absent);
+        let (absent, part) = (listed(&absent), sealed.as_str());
         let text = format!(
-            "no usable run of {absent} in the {tasks} tasks, so {step} nothing about {absent}"
+            "no usable run of {absent} in the {part} tasks, so the {part} says nothing about \
+             {absent}"
         );
         Some(problem(WarningCode::AgentNeverRan, text, limits))
     };
@@ -613,23 +611,26 @@ fn records_missing(placed: &[Placed]) -> Vec<Warning> {
     found.into_iter().flatten().collect()
 }
 
-/// A condition that describes one task or one run cannot be crossed with the others.
-fn condition_warning(placed: &[Placed]) -> Option<Warning> {
+/// A runner or condition that describes one task or one run cannot be crossed with the others.
+/// `used` has the task of each run after the value of `field`.
+fn setting_warning<'a>(
+    field: &str,
+    used: impl Iterator<Item = (&'a str, &'a str)>,
+) -> Option<Warning> {
     let mut used_in: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for (trial, _) in placed.iter().filter(|(t, _)| t.runner().is_some()) {
-        let tasks = used_in.entry(trial.condition()).or_default();
-        tasks.insert(trial.block);
+    for (value, task) in used {
+        used_in.entry(value).or_default().insert(task);
     }
     let once = used_in.values().filter(|tasks| tasks.len() == 1).count();
     let tasks = different(used_in.values().flatten());
     (tasks > 1 && 2 * once > used_in.len()).then(|| {
         let text = format!(
-            "{once} of {} conditions were used in one task only, but every agent is expected to \
-             run every task under each of them; if `condition` describes the task or a single run, \
+            "{once} of {} {field}s were used in one task only, but every agent is expected to run \
+             every task under each of them; if `{field}` describes the task or a single run, \
              record it in another context field",
             used_in.len()
         );
-        warn(WarningCode::ConditionOfOneTask, text)
+        warn(WarningCode::SettingOfOneTask, text)
     })
 }
 

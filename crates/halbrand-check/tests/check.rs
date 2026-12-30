@@ -407,7 +407,7 @@ fn input_that_makes_no_sense_is_refused() {
     short.runs[3].features.pop();
     assert_eq!(
         error(short),
-        "run 3 (B in Y) does not fit the listed measures: 7 vectors instead of 8"
+        "run 3 (B in Y) cannot be compared: 7 vectors instead of 8"
     );
     let mut narrow = good();
     narrow.runs[3].features[0] = Some(vec![1.0]);
@@ -415,6 +415,9 @@ fn input_that_makes_no_sense_is_refused() {
     let mut nan = good();
     nan.runs[2].features[1] = Some(vec![f64::NAN; 7]);
     assert!(error(nan).ends_with("a value is not a number"));
+    let mut huge = good();
+    huge.runs[2].features[1] = Some(vec![1e200; 7]);
+    assert!(error(huge).ends_with("a value is 1e200, which is too large to compare"));
 }
 
 #[test]

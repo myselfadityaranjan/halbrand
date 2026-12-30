@@ -811,12 +811,78 @@ fn named(task: &str, model: &str) -> String {
         "trajectory_format": "mini-swe-agent-1.1",
         "instance_id": task,
         "info": {
+            "exit_status": "Submitted",
             "config": {"model": {"model_name": model}},
             "model_stats": {"instance_cost": 0.5},
         },
         "messages": [{"role": "assistant", "extra": {"actions": [{"command": "ls"}]}}],
     })
     .to_string()
+}
+
+#[test]
+fn runs_that_do_not_say_how_they_ended_are_counted() {
+    let root = TempDir::new().unwrap();
+    let list = json!([{"role": "assistant", "content": "", "tool_calls":
+        [{"function": {"name": "execute_bash", "arguments": {"command": "ls"}}}]}]);
+    let unfinished = trace().replace("LimitsExceeded", "");
+    let own = |agent, more: serde_json::Value| {
+        let mut line = json!({"harness": "own", "agent": agent, "task": "t1"});
+        let more = more.as_object().unwrap().clone();
+        line.as_object_mut().unwrap().extend(more);
+        line.to_string()
+    };
+    for agent in ["a", "b"] {
+        write(
+            root.path(),
+            &format!("list/{agent}/t1.json"),
+            list.to_string(),
+        );
+        write(root.path(), &format!("mini/{agent}/t1.json"), trace());
+    }
+    write(root.path(), "mini/b/t1.json", unfinished);
+    // What cannot be read has failed anyway.
+    write(root.path(), "list/b/t1.json", "broken");
+    let steps = ["a", "b"].map(|agent| own(agent, json!({"action": "read"})));
+    let ended = own("b", json!({"status": "completed"}));
+    write(
+        root.path(),
+        "own.jsonl",
+        [&steps[..], &[ended]].concat().join("\n"),
+    );
+    assert_eq!(
+        plan_default(&root).report.warnings,
+        [
+            "Some traces do not say how their run ended, so all of these runs count as complete: \
+             1 in list, 1 in mini, 1 in own. Take out those that the machine or the model's \
+             service cut short."
+        ]
+    );
+}
+
+#[test]
+fn a_folder_of_harbor_says_how_its_runs_ended() {
+    let root = TempDir::new().unwrap();
+    for (name, model) in [("1", "a"), ("2", "b")] {
+        harbor_trial(root.path(), name, model, json!({}));
+        let log = include_str!("fixtures/atif_v1.json");
+        write(
+            root.path(),
+            &format!("job/{name}/agent/trajectory.json"),
+            log,
+        );
+        write(root.path(), &format!("logs/h/{model}/t1.json"), log);
+    }
+    let warnings = |folder: &str, layout: &str| {
+        let folder = root.path().join(folder);
+        let found = read_folder(&folder, &layout.parse().unwrap(), &ToolMap::default());
+        let import = plan_study(&found.unwrap(), &BTreeSet::new(), &CUTOFFS).unwrap();
+        import.report.warnings.join("\n")
+    };
+    let trials = warnings("job", "harbor");
+    assert!(!trials.contains("count as complete"), "{trials}");
+    let alone = warnings("logs", "{harness}/{agent}/{task}.json");
+    assert!(alone.contains("count as complete: 2 in h."), "{alone}");
 }
 
 #[test]

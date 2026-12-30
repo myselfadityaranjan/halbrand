@@ -9,7 +9,7 @@ use serde::Serialize;
 use super::behaviour::{Behaviour, Change, Verdict as Acts};
 use super::fair::Unfair;
 use super::page::{count, listed, name, Page, Part};
-use super::results::{ChangedTask, Outcome, Results, Unknown, Verdict};
+use super::results::{ChangedTask, Outcome, Range, Results, Unknown, Verdict};
 use super::Version;
 use crate::check::MIN_TASKS;
 use crate::estimate::Estimate;
@@ -44,6 +44,9 @@ pub struct Comparison {
     pub cost: Option<Change>,
     /// The harnesses that ran in other versions than before, with these.
     pub harness_changes: BTreeMap<String, [Vec<String>; 2]>,
+    /// Whether every run of the new version looks like one of the old version, although too little
+    /// was recorded to be sure that it is the same.
+    pub look_alike: bool,
     /// Whether tasks or repeats were left out on purpose.
     pub partial: bool,
     /// What the cutoffs count.
@@ -58,7 +61,7 @@ impl Report {
     pub fn answer(&self) -> Answer {
         match &self.comparison {
             Err(_) => Answer::CannotTell,
-            Ok(found) => found.results.answer(),
+            Ok(found) => found.results.verdict.answer(),
         }
     }
 
@@ -84,15 +87,9 @@ impl Report {
     }
 
     fn page(&self) -> Page {
-        let word = match self.answer() {
-            Answer::Worse => "WORSE",
-            Answer::CannotTell => "CAN'T TELL",
-            Answer::NoWorse => "NO WORSE",
-            Answer::Better => "BETTER",
-        };
         let mut parts = vec![
             Part::Question(self.question()),
-            Part::Answer(word, self.finding()),
+            Part::Answer(self.answer().word(), self.finding()),
         ];
         parts.extend(self.advice().map(Part::Advice));
         if let Ok(found) = &self.comparison {
@@ -163,16 +160,29 @@ impl Report {
     }
 }
 
-impl Results {
-    pub fn answer(&self) -> Answer {
-        match self.verdict {
-            Verdict::Worse => Answer::Worse,
-            Verdict::Better => Answer::Better,
-            Verdict::NoWorse => Answer::NoWorse,
-            Verdict::Unclear | Verdict::MissingResults | Verdict::NoScores => Answer::CannotTell,
+impl Answer {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Worse => "WORSE",
+            Self::CannotTell => "CAN'T TELL",
+            Self::NoWorse => "NO WORSE",
+            Self::Better => "BETTER",
         }
     }
+}
 
+impl Verdict {
+    pub fn answer(self) -> Answer {
+        match self {
+            Self::Worse => Answer::Worse,
+            Self::Better => Answer::Better,
+            Self::NoWorse => Answer::NoWorse,
+            Self::Unclear | Self::MissingResults | Self::NoScores => Answer::CannotTell,
+        }
+    }
+}
+
+impl Results {
     /// `solves fewer tasks`.
     fn does(&self, more: bool) -> &'static str {
         match (self.outcome, more) {
@@ -188,27 +198,35 @@ impl Results {
     /// `82.0%`, or `0.713` for scores.
     fn level(&self, value: f64) -> String {
         match self.outcome {
-            Outcome::Score => format!("{value:.3}"),
+            Outcome::Score => format!("{value:.*}", self.digits()),
             _ => format!("{:.1}%", 100.0 * value),
+        }
+    }
+
+    /// Enough to see a loss of the margin.
+    fn digits(&self) -> usize {
+        match self.outcome {
+            Outcome::Score => digits(3, self.margin),
+            _ => digits(1, 100.0 * self.margin),
         }
     }
 
     /// `5 points`, or `0.05` for scores.
     fn size(&self, change: f64) -> String {
-        let number = |value: f64, digits| {
-            let text = format!("{value:.digits$}");
+        let number = |value: f64| {
+            let text = format!("{value:.*}", self.digits());
             let short = text.trim_end_matches('0').trim_end_matches('.');
             short.to_owned()
         };
         match self.outcome {
-            Outcome::Score => number(change, 3),
-            _ => format!("{} points", number(100.0 * change, 1)),
+            Outcome::Score => number(change),
+            _ => format!("{} points", number(100.0 * change)),
         }
     }
 
     fn change(&self) -> String {
         match self.outcome {
-            Outcome::Score => with_interval(&self.change, |x| signed(x, 3)),
+            Outcome::Score => with_interval(&self.change, |x| signed(x, self.digits())),
             _ => {
                 let points = |x: f64| signed(100.0 * x, 1);
                 let Estimate {
@@ -286,11 +304,15 @@ impl Comparison {
         let results = &self.results;
         match results.verdict {
             Verdict::Worse | Verdict::Better | Verdict::NoWorse => None,
-            Verdict::Unclear => results.tasks_needed.map(|tasks| {
-                format!(
-                    "About {tasks} tasks would settle it, if the change stays as it is. New tasks \
-                     help at least as much as repeated runs."
-                )
+            Verdict::Unclear => Some(match results.tasks_needed {
+                Some(tasks) if tasks > results.tasks => format!(
+                    "About {tasks} tasks usually tell a loss of {} from no loss. New tasks help at \
+                     least as much as repeated runs.",
+                    results.size(results.margin)
+                ),
+                _ => "This many tasks are usually enough, so the true change may be a small loss. \
+                      Only many more tasks would show that."
+                    .into(),
             }),
             Verdict::MissingResults if self.unknown.iter().any(|u| u.missing > 0) => Some(
                 "Find out why they are missing, and run them again. If they were left out on \
@@ -461,12 +483,8 @@ impl Comparison {
                 count(old, "run")
             );
             if let Some(verdict) = results.without_crashes {
-                note += match verdict {
-                    Verdict::Worse => " Without them, the new version would still be worse.",
-                    Verdict::Better => " Without them, the answer would be BETTER.",
-                    Verdict::NoWorse => " Without them, the answer would be NO WORSE.",
-                    _ => " Without them, the answer would be CAN'T TELL.",
-                };
+                let word = verdict.answer().word();
+                note += &format!(" Without them, the answer would be {word}.");
             }
             notes.push(note);
         }
@@ -474,9 +492,49 @@ impl Comparison {
         if !missing.is_empty() && results.verdict != Verdict::MissingResults {
             let rest = match results.verdict {
                 Verdict::Unclear | Verdict::NoScores => "They are left out.",
-                _ => "The answer is the same whatever their results are.",
+                _ => {
+                    "The answer would be the same if all of them had gone for the new version, or all \
+                     against it."
+                }
             };
             notes.push(format!("Not all results are known: {missing}. {rest}"));
+        }
+        if versions[0].runs_per_task != versions[1].runs_per_task
+            || versions
+                .iter()
+                .any(|v| v.runs_per_task[0] < v.runs_per_task[1])
+        {
+            let [old, new] = versions.map(|v| match v.runs_per_task {
+                [fewest, most] if fewest < most => format!("{fewest} to {most} runs"),
+                [_, most] => count(most, "run"),
+            });
+            notes.push(format!(
+                "The old version has {old} per task, and the new one has {new}. Each task counts once."
+            ));
+        }
+        if results.outcome == Outcome::Score {
+            let Range {
+                lowest,
+                highest,
+                given,
+            } = results.range;
+            notes.push(match given {
+                true => format!(
+                    "The margin is a share of the range of scores, which was given as {lowest} to \
+                     {highest}."
+                ),
+                false => format!(
+                    "The margin is a share of the range of scores. That was not given, so {lowest} \
+                     to {highest} is assumed."
+                ),
+            });
+        }
+        if self.look_alike {
+            notes.push(
+                "Every run of the new version looks like a run of the old one. So little was recorded \
+                 that this can be chance. Check that the new version was run."
+                    .into(),
+            );
         }
         if self.partial {
             notes.push("Only tasks that both versions ran are compared.".into());
@@ -493,6 +551,15 @@ impl Comparison {
                 "There are {}. Each group counts once.",
                 self.tasks()
             ));
+        }
+        let changes = self.behaviour.iter().flat_map(|b| b.actions.values());
+        let mut changes = changes.chain(&self.cost);
+        if changes.any(|change| change.real && change.change.is_none()) {
+            notes.push(
+                "A change without an interval is real on these tasks. There are too few unrelated \
+                 ones to say whether it holds for others."
+                    .into(),
+            );
         }
         let [old, new] = versions.map(|v| v.without_actions);
         if old + new > 0 && self.behaviour.is_some() {
@@ -546,10 +613,7 @@ impl fmt::Display for Report {
 }
 
 fn row(label: String, change: &Change, unit: &str, digits: usize) -> Vec<String> {
-    // At least two digits of the larger number, so that small ones do not look like zero.
-    let larger = change.old.max(change.new);
-    let below = [10.0, 1.0, 0.1, 0.01].iter().filter(|size| larger < **size);
-    let digits = digits.max(below.count());
+    let digits = self::digits(digits, change.old.max(change.new));
     let level = |x: f64| format!("{unit}{x:.digits$}");
     let moved = |x: f64| {
         let text = signed(x, digits);
@@ -570,6 +634,12 @@ fn with_interval(estimate: &Estimate, show: impl Fn(f64) -> String) -> String {
         value, low, high, ..
     } = *estimate;
     format!("{} ({} to {})", show(value), show(low), show(high))
+}
+
+/// Enough decimals for two digits of a number, so that a small one does not look like zero.
+fn digits(least: usize, number: f64) -> usize {
+    let below = [10.0, 1.0, 0.1, 0.01].iter().filter(|size| number < **size);
+    least.max(below.count())
 }
 
 /// `+1.3`, `-0.4`, or `0.0` for anything that rounds to zero.

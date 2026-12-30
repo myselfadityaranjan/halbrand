@@ -114,6 +114,16 @@ fn a_block_without_runs_needs_two() {
         (2.0, 0.5)
     );
     assert!(best.completes_missing_factor_overlap);
+
+    // They come before single runs, even if the agents have met in every runner elsewhere.
+    let elsewhere = [("A", "X"), ("A", "Y"), ("B", "X")].map(|(a, r)| slot("b2", a, r));
+    let failed = [("A", "Y"), ("B", "Y")].map(|(a, r)| ObservedSlot {
+        completed: false,
+        ..slot("b1", a, r)
+    });
+    let met = slot("b3", "B", "Y");
+    let plan = analyze(&[&elsewhere[..], &failed, &[met]].concat());
+    assert_eq!(plan.recommendations[0].slots.len(), 2);
 }
 
 /// Looking at every pair of many missing runs would take too long.
@@ -139,6 +149,28 @@ fn pairs_are_only_ranked_in_tasks_that_lack_few_runs() {
     // Two agents in each of 6 runners, and 15 pairs of runners for each of 2 agents.
     assert_eq!(ranked(&runners[..6]), 6 + 2 * 15);
     assert_eq!(ranked(&runners), 0);
+}
+
+/// A study may lack very many runs, but only the first few recommendations are of any use.
+#[test]
+fn only_the_best_recommendations_are_kept() {
+    let mut observed: Vec<_> = (100..250)
+        .map(|i| slot(&format!("b{i}"), "A", "X"))
+        .collect();
+    // The best run to collect is in the last task. It completes two comparisons.
+    observed.push(slot("b250", "A", "X"));
+    observed.push(slot("b250", "B", "Y"));
+    observed.push(slot("b250", "B", "X"));
+    observed.push(slot("b100", "A", "Y"));
+    let plan = analyze(&observed);
+    assert_eq!(plan.missing_count, plan.missing_slots.len());
+    assert_eq!(plan.missing_count, 2 + 149 * 3 + 1);
+    assert_eq!(plan.recommendations.len(), 100);
+    let best: Vec<&str> = plan.recommendations[..3]
+        .iter()
+        .map(|r| &*r.slots[0].block_id)
+        .collect();
+    assert_eq!(best, ["b250", "b100", "b101"]);
 }
 
 #[test]
@@ -205,6 +237,9 @@ fn a_fit_needs_every_agent_and_shared_runners() {
         .weak
         .unwrap()
         .contains("by only 1 usable fit trial under"));
+
+    // An agent on its own is linked to nobody, and that is not a weak link.
+    assert_eq!(judge(&[("A", "X", 1)]).weak, None);
 
     let few = judge(&[("A", "X", 4), ("B", "X", 9), ("C", "X", 9)]);
     assert!(few.weak.unwrap().ends_with("collect at least 5"));
