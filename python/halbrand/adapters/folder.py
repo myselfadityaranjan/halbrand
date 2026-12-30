@@ -59,6 +59,7 @@ def import_traces(
     in the study as failed. Agents in `outsiders` are used only to test for unknown agents.
     """
     folder = Path(folder)
+    outsiders = set(outsiders)
     pattern = _layout_pattern(layout)
     traces: dict[tuple[str, str, str], Actions | None] = {}
     unreadable: Counter[str] = Counter()
@@ -72,9 +73,12 @@ def import_traces(
         key = (where["runner"], where["agent"], where["task"])
         try:
             actions = read_trace(json.loads(path.read_text(encoding="utf-8")))
-        except ValueError as problem:
-            # Broken JSON is a damaged trace, so the run counts as failed too.
-            reason = "not valid JSON" if isinstance(problem, _BROKEN) else str(problem)
+        except (OSError, ValueError) as problem:
+            # A damaged or locked file still stands for a run, which counts as failed.
+            if isinstance(problem, OSError):
+                reason = f"the file could not be opened ({problem.strerror})"
+            else:
+                reason = "not valid JSON" if isinstance(problem, _BROKEN) else str(problem)
             unreadable[f"{key[0]}/{key[1]}: {reason}"] += 1
             traces[key] = None
             continue
@@ -87,9 +91,9 @@ def import_traces(
 
     used_with = sorted({(runner, agent) for runner, agent, _ in traces})
     agents = sorted({agent for _, agent in used_with})
-    if missing := sorted(set(outsiders) - set(agents)):
+    if missing := sorted(outsiders - set(agents)):
         raise ValueError(f"no traces of outsider {', '.join(missing)}; found {', '.join(agents)}")
-    candidates = [a for a in agents if a not in set(outsiders)]
+    candidates = [a for a in agents if a not in outsiders]
     if len(candidates) < 2:
         raise ValueError(
             f"a comparison needs at least two agents, but only {', '.join(candidates) or 'none'} "
@@ -98,7 +102,7 @@ def import_traces(
 
     tasks = sorted({task for _, _, task in traces})
     trials = [(r, a, t, f"{t}/{r}/{a}") for t in tasks for r, a in used_with]
-    bundle = RunBundle.init(out, _study_toml(candidates, cutoffs, bool(set(outsiders))))
+    bundle = RunBundle.init(out, _study_toml(candidates, cutoffs, bool(outsiders)))
     bundle.write_assignments(
         [
             {

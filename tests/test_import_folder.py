@@ -132,6 +132,23 @@ def test_an_agent_that_got_nothing_done_still_completed_its_run(
     assert found["t1/mini/alpha"] == found["t1/openhands/alpha"] == "completed"
 
 
+def test_one_file_that_cannot_be_opened_does_not_stop_the_import(
+    folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read_text = Path.read_text
+
+    def refuse_one(path: Path, *args: Any, **kwargs: Any) -> str:
+        if path.as_posix().endswith("openhands/alpha/t1.json"):
+            raise PermissionError(13, "Permission denied")
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", refuse_one)
+    report = import_traces(folder, tmp_path / "s.hb")
+    assert report["unreadable"] == {
+        "openhands/alpha: the file could not be opened (Permission denied)": 1
+    }
+
+
 def test_a_harness_an_agent_never_used_is_not_a_failure(folder: Path, tmp_path: Path) -> None:
     for path in (folder / "mini/beta").iterdir():
         path.unlink()
@@ -171,7 +188,7 @@ def test_unusable_requests_say_what_to_change(
 def test_outsiders_are_kept_apart(folder: Path, tmp_path: Path) -> None:
     for path in (folder / "openhands/alpha").iterdir():
         write(folder, f"openhands/gamma/{path.name}", path.read_text())
-    import_traces(folder, tmp_path / "s.hb", outsiders=["gamma"])
+    import_traces(folder, tmp_path / "s.hb", outsiders=iter(["gamma"]))
     bundle = hb.Study(tmp_path / "s.hb").bundle
     assert bundle.read_study_config()["outside_candidate_test"] is True
     roles = {a["trial_id"].split("/")[2]: a["planned_role"] for a in bundle.read_assignments()}
