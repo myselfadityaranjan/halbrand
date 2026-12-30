@@ -1718,6 +1718,17 @@ fn a_folder_of_openhands_events_is_one_trace() {
         .collect();
     assert_eq!(actions, ["read", "edit", "test"]);
     assert_eq!((import.trials.len(), import.report.ignored_files), (2, 2));
+
+    // Both agents have the same events. One more makes a difference.
+    let copied = |import: &Import| {
+        let mut warnings = import.report.warnings.iter();
+        warnings.any(|text| text.starts_with("1 trace holds exactly the same as another one"))
+    };
+    assert!(copied(&import), "{:?}", import.report.warnings);
+    let reply = json!({"kind": "MessageEvent", "source": "agent"}).to_string();
+    write(root.path(), "oh/b/t1/events/event-00010-x.json", reply);
+    let import = plan(&root, "{harness}/{agent}/{task}/events").unwrap();
+    assert!(!copied(&import), "{:?}", import.report.warnings);
 }
 
 /// The numbers in the names say the order, also when there are more digits.

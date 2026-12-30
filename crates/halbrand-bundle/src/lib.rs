@@ -5,6 +5,7 @@
 
 mod bundle;
 mod contents;
+mod disk;
 mod error;
 mod files;
 mod json;
@@ -15,8 +16,9 @@ mod table;
 mod tables;
 mod time;
 mod trials;
+mod withdrawn;
 
-pub use bundle::{AcceptedStudy, Bundle, Deleted, NewStudy, Observations, Tables, TestUse, Trust};
+pub use bundle::{Bundle, Deleted, NewStudy, Observations, Tables, TestUse, Trust};
 pub use contents::{Contents, Reports, StoredReport, Update};
 pub use error::{BundleError, Result};
 pub use json::{file as json_file, line as json_line};
@@ -26,3 +28,15 @@ pub use study::parse_study;
 pub use table::{Column, ColumnSpec, Kind, Table, Texts};
 pub use tables::{context_as_text, TABLE_FILES};
 pub use trials::IncompleteTrials;
+
+/// For tests only: what a killed program or someone else could leave in a study.
+#[cfg(feature = "for-tests")]
+pub mod for_tests {
+    pub use crate::disk::watch::before_each_change;
+    use crate::{Column, ColumnSpec, Result, Table};
+
+    /// The file of a table that holds these columns, whatever is in them.
+    pub fn table_file(rows: usize, columns: Vec<(ColumnSpec, Column)>) -> Result<Vec<u8>> {
+        Table::new(rows, columns).to_parquet("a table")
+    }
+}

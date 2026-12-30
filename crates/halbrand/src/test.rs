@@ -2,13 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use halbrand_anor::sha256_hex;
+use halbrand_anor::{read_stored_json, sha256_hex, shortened, LONGEST_TEXT};
 use halbrand_bundle::Contents;
 use halbrand_hollin::{
-    Design, EstimatorName, EvaluationReport, FitReport, SealedTest, StoredModel, TestRequest,
-    TestSet, WithdrawnTrial,
+    Design, EstimatorName, EvaluationReport, FitReport, LeftOutTrial, SealedTest, StoredModel,
+    TestRequest, TestSet, WithdrawnTrial,
 };
-use halbrand_westfold::check_splits;
+use halbrand_westfold::{check_splits, some_of, SplitRole, AGENT_RESERVED, AGENT_UNKNOWN};
 use serde::de::DeserializeOwned;
 
 use crate::error::{Error, Result};
@@ -30,7 +30,7 @@ impl Study {
     /// Scores the trained models on the sealed test trials.
     ///
     /// The study keeps a record of every such look at the test set, and the report says how many
-    /// there were. A test that is stopped after it began counts as well.
+    /// there were.
     pub fn test(&self, options: &TestOptions) -> Result<EvaluationReport> {
         let mut contents = self.bundle.load()?;
         let fit: FitReport = parsed("fit.json", &self.bundle.read_report("fit.json")?)?;
@@ -65,27 +65,39 @@ impl Study {
                     outsider: trial.is_outsider(),
                 })
                 .collect(),
-            development: records(&development, &trained_on),
+            development: records(&development, &trained_on, &self.stop)?,
             made_from,
             fit,
         })?;
         let mut sources = ids(tested.iter().map(|t| t.id()));
         sources.extend(names.iter().map(|name| format!("model/{name}")));
+        let sealed = joined.iter().filter(|trial| trial.is_sealed());
+        let sealed = ids(sealed.map(Trial::id));
+        let planned = joined.iter().map(|trial| LeftOutTrial {
+            trial_id: trial.id().to_owned(),
+            block_id: trial.plan.block_id.clone(),
+            outsider: trial.is_outsider(),
+        });
+        let planned: Vec<LeftOutTrial> = planned.collect();
+        let excluded = excluded_by_hand(&contents);
+        let opened_with = names.iter().map(ToString::to_string).collect();
         self.stop.check()?;
-        self.bundle
-            .store(&mut contents, |update| plan::store(update, &plan))?;
 
-        let opened = names.iter().map(ToString::to_string).collect();
-        let opened = self.bundle.record_test_opening(&opened)?;
-        let report = sealed_test.run(TestSet {
-            times_opened: opened.times_opened,
-            other_models_tested_before: opened.other_models_tested_before,
-        })?;
-        self.stop.check()?;
+        // One change, so that nobody sees a result that the study keeps no record of.
         self.bundle.store(&mut contents, |update| {
-            update.report("evaluation.json", &report, &sources)
-        })?;
-        Ok(report)
+            plan::store(update, &plan)?;
+            let opened = update.open_test(&opened_with, sealed)?;
+            let report = sealed_test.run(TestSet {
+                times_opened: opened.times_opened,
+                other_models_tested_before: opened.other_models_tested_before,
+                excluded,
+                left_out: find(planned, opened.left_out)?,
+                added: opened.added,
+            })?;
+            self.stop.check()?;
+            update.report("evaluation.json", &report, &sources)?;
+            Ok(report)
+        })
     }
 
     /// The files of some models, and the trials that they were made from.
@@ -99,6 +111,7 @@ impl Study {
         for &name in names {
             let text = self.bundle.read_model(name.as_str())?;
             let origin = contents.ledger.graph.get(&format!("model/{name}"));
+            let origin = origin.filter(|node| !node.parents.is_empty());
             let origin = origin.ok_or_else(|| Error::UnknownOrigin(name.to_string()))?;
             made_from.extend(origin.parents.iter().cloned());
             let model = StoredModel {
@@ -111,9 +124,38 @@ impl Study {
     }
 }
 
+/// How many test trials the user leaves out. Halbrand itself leaves out outsiders whose agent is
+/// unknown or belongs to another part.
+fn excluded_by_hand(contents: &Contents) -> usize {
+    let rows = contents.tables.splits.iter().filter(|row| {
+        let is_test = matches!(row.role, SplitRole::Test | SplitRole::OutsiderTest);
+        let reason = row.excluded_reason.as_deref();
+        let by_hand = reason.is_some_and(|why| ![AGENT_UNKNOWN, AGENT_RESERVED].contains(&why));
+        is_test && by_hand && !contents.withdrawn.contains(&row.trial_id)
+    });
+    rows.count()
+}
+
+/// Finds trials by their ID among all that are planned.
+fn find(planned: Vec<LeftOutTrial>, wanted: Vec<String>) -> Result<Vec<LeftOutTrial>> {
+    let mut gone: BTreeSet<String> = wanted.into_iter().collect();
+    let found = planned.into_iter().filter(|t| gone.remove(&t.trial_id));
+    let found: Vec<LeftOutTrial> = found.collect();
+    if gone.is_empty() {
+        return Ok(found);
+    }
+    // Whoever edits the manifest can put any text there.
+    let gone: Vec<String> = gone
+        .iter()
+        .map(|trial| shortened(trial, LONGEST_TEXT))
+        .collect();
+    let gone = some_of(gone.iter().map(String::as_str), "trial");
+    Err(Error::TestTrialsGone(gone))
+}
+
 /// Reads a file of an earlier step.
 fn parsed<T: DeserializeOwned>(file: &str, text: &str) -> Result<T> {
-    serde_json::from_str(text).map_err(|problem| {
+    read_stored_json(text).map_err(|problem| {
         Error::Outdated(format!(
             "{file} is from another version of Halbrand, or was not written by it; run fit again \
              ({problem})"

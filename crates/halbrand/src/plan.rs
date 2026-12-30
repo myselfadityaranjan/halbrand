@@ -13,24 +13,20 @@ impl Study {
     /// Trials that were added since the last plan join the part of their task. This is also the
     /// step that accepts changes to `study.toml`.
     pub fn plan(&self) -> Result<PlanReport> {
-        self.plan_first(&mut self.bundle.load_newest()?)
-    }
-
-    /// Plans before a step that needs the splits. Afterwards `contents` holds them.
-    pub(crate) fn plan_first(&self, contents: &mut Contents) -> Result<PlanReport> {
-        let plan = plan(&tables::of_design(contents)?)?;
-        self.stop.check()?;
-        self.bundle.store(contents, |update| store(update, &plan))?;
+        let mut contents = self.bundle.load_newest()?;
+        let plan = before_a_step(&mut contents)?;
+        self.bundle
+            .store(&mut contents, |update| store(update, &plan))?;
         Ok(plan.report)
     }
+}
 
-    /// Like [`plan_first`](Self::plan_first), but goes on if the study cannot be changed.
-    pub(crate) fn plan_if_possible(&self, contents: &mut Contents) -> Result<PlanReport> {
-        let plan = plan(&tables::of_design(contents)?)?;
-        self.store_if_possible(contents, |update| store(update, &plan))?;
-        contents.tables.splits = plan.splits.rows;
-        Ok(plan.report)
-    }
+/// Plans before a step that needs the splits. Afterwards `contents` holds them. The step stores
+/// the plan together with its own result.
+pub(crate) fn before_a_step(contents: &mut Contents) -> Result<Plan> {
+    let plan = plan(&tables::of_design(contents)?)?;
+    contents.tables.splits.clone_from(&plan.splits.rows);
+    Ok(plan)
 }
 
 /// Stores a plan, and its splits if they are new.

@@ -65,7 +65,7 @@ pub enum Error {
 
     /// No model could be trained, loaded or tested.
     #[error(transparent)]
-    Models(#[from] HollinError),
+    Models(HollinError),
 
     /// An option that was given to a step makes no sense.
     #[error("{0}")]
@@ -93,6 +93,13 @@ pub enum Error {
          again"
     )]
     UnknownOrigin(String),
+
+    /// Trials of the first test have no row any more, so nothing says which block is incomplete.
+    #[error(
+        "assignments.parquet has no row any more for {0} of the first test; put the rows back, \
+         and use excluded_reason in splits.parquet to leave a trial out"
+    )]
+    TestTrialsGone(String),
 
     /// A report that this version cannot read.
     #[error("{0}")]
@@ -123,15 +130,16 @@ impl From<BundleError> for Error {
                 Some(step) => Self::StepFirst { file, step },
                 None => Self::Study(BundleError::NotWritten(file)),
             },
-            BundleError::Rule(AnorError::WithdrawnRecord { record_id, reason }) => {
+            BundleError::Rule(AnorError::WithdrawnRecord { record_id }) => {
                 match writer_of(&record_id) {
                     Some(step) => Self::Revoked {
                         file: record_id,
                         step,
                     },
-                    None => Self::Study(AnorError::WithdrawnRecord { record_id, reason }.into()),
+                    None => Self::Study(AnorError::WithdrawnRecord { record_id }.into()),
                 }
             }
+            BundleError::Stopped => Self::Stopped,
             other => Self::Study(other),
         }
     }
@@ -154,6 +162,15 @@ fn writer_of(file: &str) -> Option<&'static str> {
         "report/fit.json" => "fit",
         _ => return None,
     })
+}
+
+impl From<HollinError> for Error {
+    fn from(error: HollinError) -> Self {
+        match error {
+            HollinError::Stopped => Self::Stopped,
+            other => Self::Models(other),
+        }
+    }
 }
 
 impl From<CheckError> for Error {

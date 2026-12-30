@@ -34,6 +34,16 @@ pub fn printable_lines(text: &str) -> String {
     lines.join("\n")
 }
 
+/// The start of a text that may be too long to show, on one line and with invisible characters as
+/// codes.
+#[must_use]
+pub fn shortened(text: &str, most: usize) -> String {
+    let mut rest = text.chars();
+    let start: String = rest.by_ref().take(most).collect();
+    let more = if rest.next().is_some() { "..." } else { "" };
+    printable(&start) + more
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -47,5 +57,12 @@ mod tests {
             "a\\u{202e}b\\n\\t\\u{1b}[2J\\u{200b}\\u{ad}"
         );
         assert_eq!(printable_lines("a\r\n\u{202e}b\n"), "a\\r\n\\u{202e}b\n");
+    }
+
+    #[test]
+    fn a_long_text_shows_its_start() {
+        assert_eq!(shortened("é\nb", 3), "é\\nb");
+        assert_eq!(shortened("é\nbc", 3), "é\\nb...");
+        assert_eq!(shortened("", 0), "");
     }
 }

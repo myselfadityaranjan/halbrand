@@ -12,6 +12,8 @@ A single "identity confidence" score obscures which hypothesis is actually suppo
 | 4 | `model_release` | Fixed candidate set, exact release provenance, independently varied factors, absent candidates | Versioned name, `abstain`, `insufficient`, or `unsupported` |
 | 5 | `enrolled_continuity` | One consenting participant's earlier enrollment reference and later probe | Consistent, inconsistent, or inconclusive for that single reference |
 
+A study can run with `model_family` or `model_release`. The claim is your own statement about what the names of the agents stand for. Halbrand repeats it in every result and does not check it. A study with one of the other claims is refused: `enrolled_continuity` has its own functions in `halbrand.hollin`, and nothing in Halbrand answers the first two questions yet.
+
 ## Two-Clock Visibility Contract (`ithil`)
 
 Offline logs contain both when an event occurred (`occurred_ms`) and when it became usable by the scoring service (`available_ms`). Replaying by `occurred_ms` leaks future telemetry into training.

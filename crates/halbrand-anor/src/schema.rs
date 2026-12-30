@@ -379,11 +379,20 @@ pub fn shown_field(name: &str) -> &str {
 
 /// A name or a short note: one line, so that nobody stores a document or a log in it.
 pub fn validate_text(field: &str, value: &str, longest: usize, trial_id: &str) -> AnorResult<()> {
-    if value.chars().count() > longest || value.chars().any(char::is_control) {
+    if !is_one_line(value, longest) {
         let problem = format!("must be one line of at most {longest} characters");
         return Err(invalid(field, problem, Some(trial_id)));
     }
     Ok(())
+}
+
+fn is_one_line(text: &str, longest: usize) -> bool {
+    text.chars().count() <= longest && !text.chars().any(char::is_control)
+}
+
+/// Whether a record can hold this as the name of an agent or of a field.
+pub(crate) fn is_name(text: &str) -> bool {
+    !text.is_empty() && is_one_line(text, LONGEST_TEXT)
 }
 
 fn validate_name(field: &str, value: &str, trial_id: &str) -> AnorResult<()> {

@@ -14,8 +14,7 @@ use crate::stop::StopSignal;
 /// A study in a `.hb` folder, with every step that can be taken with it.
 ///
 /// Each step reads the study at one moment, stores its report in the folder and returns it. If the
-/// step fails or is stopped, the folder keeps the report that was there before. The plan that an
-/// audit or a fit begins with stays, and a test that had begun counts as one.
+/// step fails or is stopped, the folder stays as it was.
 #[derive(Debug, Clone)]
 pub struct Study {
     pub(crate) bundle: Bundle,
@@ -25,19 +24,19 @@ pub struct Study {
 impl Study {
     /// The study in a folder. Its files are read when a step needs them.
     pub fn open(folder: impl Into<PathBuf>) -> Self {
-        Self {
-            bundle: Bundle::at(folder),
-            stop: StopSignal::default(),
-        }
+        Self::new(Bundle::at(folder), StopSignal::default())
+    }
+
+    pub(crate) fn new(bundle: Bundle, stop: StopSignal) -> Self {
+        let bundle = bundle.stopped_by(stop.flag().clone());
+        Self { bundle, stop }
     }
 
     /// Creates a study without records from the text of a `study.toml`. The folder must be empty
     /// or not exist. Write the records with the methods of [`bundle`](Self::bundle).
     pub fn create(folder: impl Into<PathBuf>, study_toml: &str, new: NewStudy) -> Result<Self> {
-        Ok(Self {
-            bundle: Bundle::create(folder, study_toml, new)?,
-            stop: StopSignal::default(),
-        })
+        let bundle = Bundle::create(folder, study_toml, new)?;
+        Ok(Self::new(bundle, StopSignal::default()))
     }
 
     /// The files of the study.
@@ -48,6 +47,16 @@ impl Study {
     /// Stops the steps of this study from another thread.
     pub fn stop_signal(&self) -> StopSignal {
         self.stop.clone()
+    }
+
+    /// Calls `tell` with a sentence for the user when a step has waited for a second, because
+    /// another program is changing the study. Without it, the step waits in silence.
+    #[must_use]
+    pub fn on_wait(self, tell: fn(&str)) -> Self {
+        Self {
+            bundle: self.bundle.on_wait(tell),
+            ..self
+        }
     }
 
     /// Stops any use of a trial or participant, and of the models and reports made from it. The
@@ -68,7 +77,6 @@ impl Study {
         contents: &mut Contents,
         work: impl FnOnce(&mut halbrand_bundle::Update) -> halbrand_bundle::Result<()>,
     ) -> Result<Option<String>> {
-        self.stop.check()?;
         match self.bundle.store(contents, work) {
             Ok(()) => Ok(None),
             Err(BundleError::Io { error, .. })
@@ -96,4 +104,38 @@ pub(crate) fn ids<'a>(trials: impl IntoIterator<Item = &'a str>) -> BTreeSet<Str
 /// A value of a setting as `study.toml` and the reports write it.
 pub(crate) fn as_json(value: &impl Serialize) -> serde_json::Value {
     serde_json::to_value(value).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Error as IoError, ErrorKind};
+
+    use halbrand_bundle::BundleError;
+
+    use super::Study;
+    use crate::NewStudy;
+
+    #[test]
+    fn a_report_that_is_not_stored_is_a_warning_only_if_nobody_could_store_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let toml = "version = 1\nrecipe = \"agent\"\nclaim = \"model_family\"\n\
+                    candidates = [\"A\", \"B\"]\nviews = [\"path_v1\"]\n\
+                    cutoffs_ms = [800]\nprimary = \"path_v1@800\"";
+        let study = Study::create(folder.path(), toml, NewStudy::default()).unwrap();
+        let store = |kind: ErrorKind| {
+            let mut contents = study.bundle().load().unwrap();
+            study.store_if_possible(&mut contents, |_| {
+                let error = IoError::from(kind);
+                Err(BundleError::Io {
+                    path: folder.path().to_owned(),
+                    error,
+                })
+            })
+        };
+        for kind in [ErrorKind::PermissionDenied, ErrorKind::ReadOnlyFilesystem] {
+            let warning = store(kind).unwrap().unwrap();
+            assert!(warning.ends_with("is read-only."), "{warning}");
+        }
+        assert!(store(ErrorKind::StorageFull).is_err());
+    }
 }

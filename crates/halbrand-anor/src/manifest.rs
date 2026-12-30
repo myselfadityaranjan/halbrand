@@ -1,10 +1,11 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::error::{AnorError, AnorResult};
+use crate::json::read_stored_json;
 use crate::schema::{PhysicalUnit, ViewDescriptor};
 
 /// Computes a lowercase hexadecimal SHA-256 digest.
@@ -74,7 +75,7 @@ fn is_false(flag: &bool) -> bool {
     !flag
 }
 
-/// The settings of an import, so that anyone can see later how the actions were counted.
+/// How a study was imported, so that anyone can see later how the actions were counted.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ImportedWith {
     /// The version of Halbrand, which decides what the tools do that no own rule names.
@@ -84,6 +85,10 @@ pub struct ImportedWith {
     /// The user's own rules for tools, with the same content as the file that held them.
     #[serde(default)]
     pub tools: BTreeMap<String, Value>,
+    /// How many warnings the import gave. Their text is only in the report of the import, which
+    /// falls with the first trial that is withdrawn.
+    #[serde(default)]
+    pub warnings: usize,
 }
 
 /// One look at the sealed test set.
@@ -92,6 +97,10 @@ pub struct TestOpening {
     pub opened_at: String,
     /// The models that were scored, by name, with the checksums of their files.
     pub models: BTreeMap<String, String>,
+    /// The trials of the test set. Only the first opening lists them, for later ones to compare
+    /// with. Openings from before this was recorded have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trials: Option<BTreeSet<String>>,
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
 }
@@ -103,16 +112,15 @@ impl RunManifest {
         struct Format {
             schema_version: u32,
         }
-        let json = |e: serde_json::Error| AnorError::Json(e.to_string());
         // Other formats have other fields, so this has to be known before reading the rest.
-        let format: Format = serde_json::from_str(src).map_err(json)?;
+        let format: Format = read_stored_json(src)?;
         if format.schema_version != BUNDLE_FORMAT {
             return Err(AnorError::UnsupportedBundleFormat {
                 found: format.schema_version,
                 expected: BUNDLE_FORMAT,
             });
         }
-        serde_json::from_str(src).map_err(json)
+        read_stored_json(src)
     }
 }
 

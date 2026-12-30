@@ -26,17 +26,20 @@ Every file is a table, TOML or JSON, so opening a bundle does not run code from 
 ### Checks on every read
 
 - **Checksums.** `manifest.json` records a SHA-256 for every file, and each file is checked when it is read. This catches damage, hand edits and mixed-up files. It does not stop someone who also edits the manifest.
+- **Links.** Halbrand never changes a file through a link, because a study that someone sends you could then change your own files. If a file or folder of the study is a link, a change stops and names it. Reading a file through a link works.
+- **Rows.** Every step checks the values that it reads by the same rules as when you write them. An error names the file, the row and the field, and never repeats the value, because it can be private. `RunBundle` still returns such a row, so that you can correct it and write the table again.
+- **Sizes.** A small file can claim to hold any amount of data, so there are limits: 10 million observations, 1 million rows in any other table, 64 KiB for one text, 2 GiB for a table, 256 MiB for a JSON file and 1 MiB for `study.toml`. Halbrand does not write more than it reads.
 - **`study.toml`.** You can edit it, but the change counts only after you run `plan` again. If the change affects a trained model, train again too. Until then, `report()` leaves out the old evaluation and names the setting that changed.
 - **Models.** `fit.json` holds a checksum of each model file and of the training data. `evaluate()` refuses to test anything else, and `report()` leaves out an evaluation that belongs to another training.
-- **Test set.** Every `evaluate()` is logged under `test_set_openings`. Reports say how often the test set was opened, and warn if it was already used to score a different model.
+- **Test set.** Every `evaluate()` is logged under `test_set_openings`. Reports say how often the test set was opened, and warn if it was already used to score a different model. The first opening also lists the trials of the test set. Later evaluations compare theirs with it, and name every trial that was left out or added since. The opening, the evaluation and the plan it rests on are stored in one change.
 - **Trials.** `plan`, `check`, `audit`, `train` and `evaluate` stop if a table has rows of a trial that is not in `assignments.parquet`. They also stop if the labels of a trial disagree, or if a trial has two rows of context, splits or outcomes. Such rows can no longer be written, but older studies can have them. `plan` and `audit` warn about completed trials without events, and about events that are not counted from 0.
 
 ### Changes are all or nothing
 
 - If a program is stopped while it writes, or the disk is full, the study is still the one from before the change. The next change cleans up what was left.
-- Programs that write at the same time wait for each other. On a file system without locks, such as some network drives, write from one program at a time.
+- Programs that write at the same time wait for each other. After a second, a program that waits says so, and Ctrl-C stops it. On a file system without locks, such as some network drives, write from one program at a time.
 - If another program keeps an old file from being replaced, for example because it has the file open on Windows, you get an error that names the file. The change is stored, and Halbrand reads the new version. Close that program and do the same again to get rid of the old file.
-- If you read `manifest.json` with `RunBundle`, change it and write it back, Halbrand refuses it if the study has changed in between. It also refuses a manifest without the earlier `test_set_openings` or with other `artifact_checksums`. Fields that Halbrand does not know are kept.
+- If you read `manifest.json` with `RunBundle`, change it and write it back, Halbrand refuses it if the study has changed in between. It also refuses a manifest without the earlier `test_set_openings` or with other `artifact_checksums`. Fields that Halbrand does not know are kept, but it rounds whole numbers in them that do not fit into 64 bits, so store those as text.
 - If you do the same with the ledger, you can only add to it. Halbrand refuses a ledger that lacks a stored entry or changes one, so an old copy cannot hide what a report was made from. `register_lineage` replaces an entry.
 
 ### Withdrawing a trial or participant
@@ -50,7 +53,16 @@ This takes effect at once:
 - Models, gates and reports that used the records are blocked. That includes calibration and selection trials, not only the ones a model was fitted on.
 - Later steps leave the withdrawn trials out, so training again gives a usable model. Their blocks stay in the audit as incomplete, unless the same agent has another usable run there. A test counts them as `withdrawn`, leaves them out of every share, and does not let their blocks pass.
 
-The data stays on disk until you add `--delete`, which permanently removes the withdrawn observations, context, labels and outcomes, and every model and report made from them. If another program has one of these files open, the command can fail and name the file. Close that program and run the command again, because data can still be on the disk until then. The design tables keep a row per trial, with no participant ID. Copies you made elsewhere are not affected.
+A withdrawal reaches every trial that a table names, also one that was dropped from the assignments since. A trial that was withdrawn once stays withdrawn, and so does every trial that you add later for someone who withdrew.
+
+The data stays on disk until you add `--delete`, which permanently removes the withdrawn observations, context, labels and outcomes, and every model and report made from them. This also works if a newer version of Halbrand added columns to the study. If another program has one of these files open, the command can fail and name the file. Close that program and run the command again, because data can still be on the disk until then. Copies you made elsewhere are not affected.
+
+These things stay after `--delete`, and the command lists them:
+
+- `assignments.parquet` keeps the ID, block, role and source revision of each trial, so that its block still counts as incomplete. The participant, the start time and the reason are gone.
+- `splits.parquet` keeps the group and the role of each trial.
+- `manifest.json` keeps the IDs of the trials that were in the first test.
+- `withdrawal_ledger.json` keeps every withdrawn ID, so that nobody adds the data again. It drops the reasons, because they can hold a name or an address, and the links between trials and participants. If only one person withdrew, the withdrawn trials are plainly theirs. Use participant IDs that say nothing about the person.
 
 ## Build a study from your own records
 
@@ -251,7 +263,7 @@ Which trials are for which step. `plan` writes this table. Write it yourself onl
 | `trial_id` | id | required | The trial. |
 | `group_id` | text of any length | required | Trials of one group are related and must have the same role. |
 | `role` | one of `fit`, `selection`, `calibration`, `test`, `outsider_dev`, `outsider_calibration`, `outsider_test` | required | The step that may use the trial. `check` and `audit` use `fit`, `selection` and `outsider_dev`. |
-| `excluded_reason` | text | empty | If there is one, no step uses the trial. |
+| `excluded_reason` | text | empty | If there is one, no step uses the trial. The evaluation counts the test trials that are left out this way. |
 
 ### `outcomes.parquet`
 
@@ -279,8 +291,8 @@ Halbrand writes this file. `RunBundle.read_manifest()` returns it.
 | `input_snapshot_sha256` | One checksum over those of all tables |
 | `splits_made_with` | The settings that made the splits, or nothing if you supplied them |
 | `checked_before_split` | Whether `check` ran before the tasks were split, and so has seen the test tasks |
-| `imported_with` | For an imported study: the version of Halbrand, the layout, and the rules from your file for `--tools` |
-| `test_set_openings` | Every look at the test set: when, and with which models |
+| `imported_with` | For an imported study: the version of Halbrand, the layout, the rules from your file for `--tools`, and how many warnings the import gave |
+| `test_set_openings` | Every look at the test set: when, and with which models. The first one lists the trials. |
 | `changes` | How often the study was changed |
 | `written_by` | The version of Halbrand that wrote each model and report |
 | `extractor_versions` | The versions of Halbrand and its feature extraction that created the study |

@@ -12,6 +12,10 @@ homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[features]
+# Lets tests look at a study before every change to its files, and write tables that make no sense.
+for-tests = []
+
 [dependencies]
 bytes.workspace = true
 halbrand-anor.workspace = true
@@ -26,6 +30,7 @@ thiserror.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
+halbrand-bundle = { path = ".", features = ["for-tests"] }
 proptest.workspace = true
 tempfile.workspace = true
 

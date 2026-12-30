@@ -177,13 +177,22 @@ pub trait Record: Sized {
     /// Takes the fields out of a row, and fills in those that have a default.
     fn from_row(row: &mut Row) -> AnorResult<Self>;
 
+    /// The most rows that a table may have. A small file can claim any number of them, and all
+    /// have to fit into the memory.
+    const MOST_ROWS: usize = 1_000_000;
+
     /// Finds the fields that are stored as JSON, and puts what they hold into the row.
-    fn unpack(_row: &mut Row) -> Result<()> {
+    fn unpack(_row: &mut Row) -> AnorResult<()> {
         Ok(())
     }
 
     /// Checks what the types cannot say.
     fn check(&self) -> AnorResult<()>;
+
+    /// Checks a record of a stored table before a step uses it.
+    fn check_stored(&self) -> AnorResult<()> {
+        self.check()
+    }
 
     /// Checks the records against each other.
     fn check_together(records: &[Self]) -> std::result::Result<(), String>;
@@ -205,19 +214,27 @@ pub fn records<'a, R: Record>(rows: impl IntoIterator<Item = Row<'a>>) -> Result
 }
 
 /// Turns one loose row into a record. `number` is its place among the others, from 1.
-pub fn record<R: Record>(number: usize, mut row: Row) -> Result<R> {
+pub fn record<R: Record>(number: usize, row: Row) -> Result<R> {
+    converted(row, |_| Ok(())).map_err(|problem| BundleError::Record {
+        record: R::NAME,
+        number,
+        problem,
+    })
+}
+
+fn converted<R: Record>(
+    mut row: Row,
+    prepare: impl FnOnce(&mut Row) -> AnorResult<()>,
+) -> AnorResult<R> {
     let trial = row.trial();
-    let checked = R::from_row(&mut row).and_then(|record| {
+    let converted = prepare(&mut row).and_then(|()| {
+        let record = R::from_row(&mut row)?;
         no_unknown_fields::<R>(&row)?;
         Ok(record)
     });
-    checked.map_err(|error| BundleError::Record {
-        record: R::NAME,
-        number,
-        problem: match trial {
-            Some(trial) => error.in_trial(&trial),
-            None => error,
-        },
+    converted.map_err(|error| match trial {
+        Some(trial) => error.in_trial(&trial),
+        None => error,
     })
 }
 
@@ -267,12 +284,21 @@ pub fn to_table<R: Record>(records: &[R]) -> Result<Table> {
     Ok(Table::new(records.len(), R::columns(records)))
 }
 
-/// Builds a record from a row of a stored table.
-pub(crate) fn from_table<R: Record>(table: &Table, number: usize) -> Result<R> {
-    let mut row: Row = table
-        .columns()
-        .map(|(name, column)| (name.into(), column.value(number)))
-        .collect();
-    R::unpack(&mut row)?;
-    record(number + 1, row)
+/// Builds a record from a row of a stored table. `check` looks at it before anyone uses it.
+pub(crate) fn from_table<R: Record>(
+    table: &Table,
+    row: usize,
+    check: impl FnOnce(&R) -> AnorResult<()>,
+) -> Result<R> {
+    let fields = table.columns();
+    let fields = fields.map(|(name, column)| (name.into(), column.value(row)));
+    let record = converted(fields.collect(), R::unpack).and_then(|record| {
+        check(&record)?;
+        Ok(record)
+    });
+    record.map_err(|problem| BundleError::Row {
+        file: R::FILE,
+        row: row + 1,
+        problem,
+    })
 }

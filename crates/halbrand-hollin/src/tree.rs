@@ -1,5 +1,7 @@
 //! Decision trees, grown exactly as scikit-learn grows them for the same seed.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use serde::{Deserialize, Serialize};
 
 use crate::error::{HollinError, HollinResult};
@@ -35,7 +37,14 @@ struct Split {
 
 impl Tree {
     /// `labels` are class numbers below `classes`. The seed decides between equally good splits.
-    pub fn grow(x: &Matrix, labels: &[usize], classes: usize, seed: u64) -> Self {
+    /// Once `stop` is true, nothing more is split, so the tree is not finished then.
+    pub fn grow(
+        x: &Matrix,
+        labels: &[usize],
+        classes: usize,
+        seed: u64,
+        stop: &AtomicBool,
+    ) -> Self {
         let mut grower = Grower {
             columns: (0..x.columns())
                 .map(|c| x.column(c).map(|v| v as f32).collect())
@@ -44,6 +53,7 @@ impl Tree {
             classes,
             draw: ColumnDraw::new(x.columns(), seed),
             nodes: Vec::new(),
+            stop,
         };
         let everyone: Vec<usize> = (0..labels.len()).collect();
         grower.grow(everyone, 0, 0);
@@ -87,6 +97,7 @@ struct Grower<'a> {
     classes: usize,
     draw: ColumnDraw,
     nodes: Vec<Node>,
+    stop: &'a AtomicBool,
 }
 
 /// The best split of a node, before its children exist.
@@ -110,7 +121,9 @@ impl Grower<'_> {
             shares: counts.iter().map(|c| c / rows.len() as f64).collect(),
             split: None,
         });
-        if depth == DEEPEST || rows.len() < 2 * SMALLEST_LEAF || gini(&counts) <= f64::EPSILON {
+        let is_done =
+            depth == DEEPEST || rows.len() < 2 * SMALLEST_LEAF || gini(&counts) <= f64::EPSILON;
+        if is_done || self.stop.load(Ordering::Relaxed) {
             return position;
         }
         let (best, constant) = self.best_split(&rows, &counts, constant);
@@ -396,7 +409,8 @@ mod tests {
         let row = |row| (0..4).map(|c| value(row, c) as f64).collect::<Vec<_>>();
         let labels: Vec<usize> = (0..20).map(|row| row * 7 / 3 % 3).collect();
         let x = Matrix::from_rows(4, (0..20).map(row));
-        let tree = TreeFile::from(Tree::grow(&x, &labels, 3, 2));
+        let go_on = AtomicBool::new(false);
+        let tree = TreeFile::from(Tree::grow(&x, &labels, 3, 2, &go_on));
         // From DecisionTreeClassifier(max_depth=5, min_samples_leaf=3, random_state=2).
         assert_eq!(tree.feature, [0, 2, 1, -2, -2, -2, 3, -2, -2]);
         assert_eq!(
@@ -420,6 +434,18 @@ mod tests {
         assert!(threshold < 0.7);
         assert_eq!(tree.probabilities(&[0.7]), [1.0, 0.0]);
         assert_eq!(tree.probabilities(&[0.71]), [0.0, 1.0]);
+    }
+
+    #[test]
+    fn a_tree_stops_growing_when_it_should() {
+        let x = Matrix::from_rows(1, (0..8).map(|i| [f64::from(i)]));
+        let labels = [0, 0, 0, 0, 1, 1, 1, 1];
+        let nodes = |stop| {
+            Tree::grow(&x, &labels, 2, 1, &AtomicBool::new(stop))
+                .nodes
+                .len()
+        };
+        assert_eq!((nodes(false), nodes(true)), (3, 1));
     }
 
     #[test]

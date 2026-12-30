@@ -8,7 +8,7 @@ use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::time::Duration;
 
 use halbrand::Error;
-use halbrand_anor::AnorError;
+use halbrand_anor::{printable_lines, AnorError};
 use halbrand_bundle::BundleError;
 use halbrand_hollin::HollinError;
 use halbrand_traces::ImportError;
@@ -34,20 +34,25 @@ mod classes {
 /// How long Ctrl-C can take to be noticed.
 const PATIENCE: Duration = Duration::from_millis(50);
 
+/// The text of an error, which can hold names from someone else's files.
+fn shown(error: &impl Display) -> String {
+    printable_lines(&error.to_string())
+}
+
 /// An error that callers have no reason to tell apart from others.
 pub(crate) fn to_py_err(error: impl Display) -> PyErr {
-    HalbrandError::new_err(error.to_string())
+    HalbrandError::new_err(shown(&error))
 }
 
 /// Something is wrong with the text of a trace.
 pub(crate) fn broken_trace(problem: impl Display) -> PyErr {
-    TracesError::new_err(problem.to_string())
+    TracesError::new_err(shown(&problem))
 }
 
 /// An error of the core as the exception that fits it.
 pub(crate) fn raise(error: impl Into<Error>) -> PyErr {
     let error = error.into();
-    let text = error.to_string();
+    let text = shown(&error);
     match error {
         Error::Study(error) => of_study(error, text),
         Error::Import(ImportError::UnknownTools(_)) => UnknownToolsError::new_err(text),
@@ -74,7 +79,8 @@ fn of_study(error: BundleError, text: String) -> PyErr {
         | E::NotRecorded(_)
         | E::Missing(_)
         | E::Changed(_)
-        | E::Unreadable { .. } => UnreadableStudyError::new_err(text),
+        | E::Unreadable { .. }
+        | E::Row { .. } => UnreadableStudyError::new_err(text),
         E::NotWritten(_) | E::Conflict | E::ChangedMeanwhile | E::StudyChanged => {
             NotReadyError::new_err(text)
         }

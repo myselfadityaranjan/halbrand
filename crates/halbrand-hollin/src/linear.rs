@@ -1,5 +1,7 @@
 //! Logistic regression for two or more classes, solved to its optimum.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use serde::{Deserialize, Serialize};
 
 use crate::error::{HollinError, HollinResult};
@@ -21,14 +23,21 @@ pub struct LinearModel {
 impl LinearModel {
     /// Fits weights that minimise the log loss plus half their squared size. Intercepts are free.
     ///
-    /// `labels` are class numbers below `classes`, and there must be at least two classes.
-    pub fn fit(x: &Matrix, labels: &[usize], classes: usize) -> HollinResult<Self> {
+    /// `labels` are class numbers below `classes`, and there must be at least two classes. It fails
+    /// once `stop` is true.
+    pub fn fit(
+        x: &Matrix,
+        labels: &[usize],
+        classes: usize,
+        stop: &AtomicBool,
+    ) -> HollinResult<Self> {
         let problem = Problem {
             x,
             labels,
             rows: if classes == 2 { 1 } else { classes },
             // With two classes, the score of the first stays at zero.
             fixed: usize::from(classes == 2),
+            stop,
         };
         let solution = problem.solve()?;
         let (mut weights, mut intercepts) = (Vec::new(), Vec::new());
@@ -112,6 +121,7 @@ struct Problem<'a> {
     labels: &'a [usize],
     rows: usize,
     fixed: usize,
+    stop: &'a AtomicBool,
 }
 
 impl Problem<'_> {
@@ -120,6 +130,9 @@ impl Problem<'_> {
         let mut at = vec![0.0; self.rows * (self.x.columns() + 1)];
         let mut here = self.look(&at);
         for _ in 0..MOST_STEPS {
+            if self.should_stop() {
+                return Err(HollinError::Stopped);
+            }
             let size = dot(&here.gradient, &here.gradient).sqrt();
             if here.gradient.iter().all(|g| g.abs() <= TOLERANCE) {
                 return Ok(at);
@@ -143,6 +156,10 @@ impl Problem<'_> {
             }
         }
         Err(HollinError::NotSettled)
+    }
+
+    fn should_stop(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
     }
 
     /// Each row's margins for `at`, with the fixed class first if there is one.
@@ -224,7 +241,7 @@ impl Problem<'_> {
         let mut direction = residual.clone();
         let mut size = dot(&residual, &residual);
         for _ in 0..10 * step.len() {
-            if size.sqrt() <= tolerance {
+            if size.sqrt() <= tolerance || self.should_stop() {
                 break;
             }
             let bent = self.curvature(here, &direction);
@@ -270,5 +287,23 @@ mod tests {
             let one_by_one: f64 = pairs.iter().map(|(x, y)| x * y).sum();
             prop_assert!((dot(&a, &b) - one_by_one).abs() < 1e-6);
         }
+    }
+
+    /// One step can take long on a large study, and so can looking for the way of the next one.
+    #[test]
+    fn a_step_ends_early_when_it_should_stop() {
+        let x = Matrix::from_rows(1, [[0.0], [1.0], [2.0]]);
+        let moved = |stop: bool| {
+            let problem = Problem {
+                x: &x,
+                labels: &[0, 0, 1],
+                rows: 1,
+                fixed: 1,
+                stop: &AtomicBool::new(stop),
+            };
+            let start = problem.look(&[0.0, 0.0]);
+            problem.newton_step(&start, 0.0).iter().any(|s| *s != 0.0)
+        };
+        assert!(moved(false) && !moved(true));
     }
 }

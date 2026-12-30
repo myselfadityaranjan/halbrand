@@ -14,11 +14,11 @@ use common::{
 };
 use halbrand_anor::{
     AssignmentRecord, ContextRecord, Factor, LabelRecord, LabelSource, ObservationRecord,
-    OutcomeRecord, QualityFlag, TerminalStatus, MAX_EXACT_INTEGER,
+    OutcomeRecord, QualityFlag, TerminalStatus, TestOpening, MAX_EXACT_INTEGER,
 };
 use halbrand_bundle::{
-    columns_of, json_file, record, records, Bundle, BundleError, Column, Named, Record, Row, Trust,
-    Value,
+    columns_of, json_file, record, records, Bundle, BundleError, Column, Named, Record, Row, Texts,
+    Trust, Value,
 };
 use halbrand_westfold::{SplitRole, TrialSplitRow};
 use proptest::collection::{btree_map, vec};
@@ -252,6 +252,7 @@ fn events_can_be_read_trial_by_trial() {
     bundle.write_assignments(&trials).unwrap();
     let stored = bundle.tables().unwrap().observations;
     assert_eq!((stored.len(), stored.is_empty()), (300, false));
+    assert!(empty_study().1.tables().unwrap().observations.is_empty());
     assert_eq!(stored.trials().collect::<Vec<_>>(), ["a", "b", "c"]);
     for trial in ["a", "b", "c", "idle", "nobody"] {
         let expected: Vec<_> = events
@@ -353,6 +354,17 @@ fn an_error_names_the_row_the_trial_and_the_field() {
         refused::<LabelRecord>(&bad),
         "label 1: source must be one of verified_lab, self_declared, inferred (trial 't1')"
     );
+    // Only the name of the trial is shown.
+    let bad = [
+        ("target", text("SECRET")),
+        ("source", text("controller")),
+        ("trial_id", text("t1")),
+    ];
+    assert!(refused::<LabelRecord>(&bad).ends_with("inferred (trial 't1')"));
+    assert_eq!(
+        refused::<LabelRecord>(&bad[..2]),
+        "label 1: trial_id is missing"
+    );
     let bad = [("trial_id", text("t1")), ("solve", Value::Flag(true))];
     assert_eq!(
         refused::<OutcomeRecord>(&bad),
@@ -417,6 +429,12 @@ fn numbers_are_never_rounded_or_guessed() {
             "must be a whole number",
         ),
         ("occurred_ms", Value::Number(1e30), "must be a whole number"),
+        // The first one that does not fit.
+        (
+            "occurred_ms",
+            Value::Number(2f64.powi(63)),
+            "must be a whole number",
+        ),
         ("occurred_ms", text("225"), "must be a whole number"),
         ("occurred_ms", Value::Flag(true), "must be a whole number"),
         ("seq", Value::Whole(-1), "cannot be negative"),
@@ -642,6 +660,58 @@ fn records_that_make_no_sense_are_refused() {
     );
 }
 
+/// Every one of these checks guards a rule that nothing else would notice.
+#[test]
+fn records_that_would_mislead_later_steps_are_refused() {
+    let (_folder, bundle) = empty_study();
+    let check = |result: halbrand_bundle::Result<()>, expected: &str| {
+        assert_eq!(result.unwrap_err().to_string(), expected);
+    };
+    let excluded = TrialSplitRow {
+        excluded_reason: Some("two\nlines".into()),
+        ..split("t1", "g", SplitRole::Fit)
+    };
+    check(
+        bundle.write_splits(&[excluded], None),
+        "split 1: excluded_reason must be one line of at most 256 characters (trial 't1')",
+    );
+    let dropped = AssignmentRecord {
+        dropped_events: 1 << 63,
+        ..assignment("t1", None)
+    };
+    check(
+        bundle.write_assignments(&[dropped]),
+        "assignment 1: dropped_events is too large (trial 't1')",
+    );
+    let early = LabelRecord {
+        interval_start_ms: -1,
+        ..label("t1", "A")
+    };
+    check(
+        bundle.write_labels(&[early], Trust::default()),
+        "label 1: interval_start_ms cannot be negative (trial 't1')",
+    );
+    for score in [f64::NAN, f64::INFINITY] {
+        let odd = OutcomeRecord {
+            score: Some(score),
+            ..outcome("t1")
+        };
+        check(
+            bundle.write_outcomes(&[odd]),
+            "outcome 1: score must be a finite number (trial 't1')",
+        );
+    }
+    for (name, problem) in [
+        ("", "cannot be empty"),
+        ("two\nlines", "must be one line of at most 256 characters"),
+    ] {
+        let mut record = context("t1");
+        record.factors.insert(name.into(), None);
+        let expected = format!("context record 1: the name of a field {problem} (trial 't1')");
+        check(bundle.write_context(&[record]), &expected);
+    }
+}
+
 /// Whatever private text ends up in whatever field, no error repeats it.
 #[test]
 fn errors_never_repeat_private_text() {
@@ -805,7 +875,7 @@ fn a_study_written_with_pyarrow_has_the_same_records() {
         .to_string();
     assert_eq!(
         error,
-        "observation 6: dx must be a finite number (trial 't2')"
+        "observations.parquet, row 6: dx must be a finite number (trial 't2')"
     );
 }
 
@@ -954,6 +1024,9 @@ fn trials_that_lack_events_are_named_with_advice() {
              lost (late, second): number the events of each stream from 0, or set dropped_events",
         ]
     );
+    let three = found.clone().among(&names(&["a", "c", "d"]));
+    let start = "3 completed trials have no events (d, c, a): either";
+    assert!(three.warnings()[0].starts_with(start), "{three:?}");
     let found = found.among(&names(&["a", "lost", "nobody"]));
     assert_eq!(
         found.warnings(),
@@ -967,8 +1040,12 @@ fn trials_that_lack_events_are_named_with_advice() {
 #[test]
 fn a_test_opening_counts_other_models_only() {
     let (_folder, bundle) = empty_study();
-    bundle.write_model("a", "{\"v\": 1}\n").unwrap();
-    bundle.write_model("b", "{\"v\": 2}\n").unwrap();
+    bundle
+        .write_model("a", "{\"v\": 1}\n", &names(&[]))
+        .unwrap();
+    bundle
+        .write_model("b", "{\"v\": 2}\n", &names(&[]))
+        .unwrap();
     let open = |models: &[&str]| {
         let found = bundle.record_test_opening(&names(models)).unwrap();
         (found.times_opened, found.other_models_tested_before)
@@ -977,8 +1054,65 @@ fn a_test_opening_counts_other_models_only() {
     assert_eq!(open(&["a"]), (2, 0));
     assert_eq!(open(&["b"]), (3, 1));
     // A model that was trained again is another model, whatever it is called.
-    bundle.write_model("a", "{\"v\": 3}\n").unwrap();
+    bundle
+        .write_model("a", "{\"v\": 3}\n", &names(&[]))
+        .unwrap();
     assert_eq!(open(&["a", "b"]), (4, 1));
+}
+
+#[test]
+fn a_test_opening_is_compared_with_the_first_one_that_lists_its_trials() {
+    use SplitRole::{Fit, OutsiderTest, Test};
+    let (_folder, bundle) = empty_study();
+    bundle
+        .write_model("a", "{\"v\": 1}\n", &names(&[]))
+        .unwrap();
+    // An earlier version listed no trials.
+    let mut manifest = bundle.manifest().unwrap();
+    manifest.test_set_openings.push(TestOpening {
+        opened_at: "2026-01-01T00:00:00Z".into(),
+        models: BTreeMap::new(),
+        trials: None,
+        other: BTreeMap::new(),
+    });
+    bundle.write_manifest(manifest).unwrap();
+    let open = |splits: &[(&str, SplitRole, Option<&str>)]| {
+        let rows: Vec<_> = splits
+            .iter()
+            .map(|(trial, role, reason)| TrialSplitRow {
+                excluded_reason: reason.map(Into::into),
+                ..split(trial, trial, *role)
+            })
+            .collect();
+        bundle.write_splits(&rows, None).unwrap();
+        let found = bundle.record_test_opening(&names(&["a"])).unwrap();
+        (found.left_out, found.added)
+    };
+    let of = |left_out: &[&str], added: &[&str]| {
+        let list = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+        (list(left_out), list(added))
+    };
+    let first = [
+        ("t1", Test, None),
+        ("t2", OutsiderTest, None),
+        ("t3", Test, Some("odd")),
+        ("t4", Fit, None),
+    ];
+    assert_eq!(open(&first), of(&[], &[]));
+    let changed = [
+        ("t1", Test, Some("odd")),
+        ("t2", Fit, None),
+        ("t3", Test, None),
+        ("t4", OutsiderTest, None),
+    ];
+    assert_eq!(open(&changed), of(&["t1", "t2"], &["t3", "t4"]));
+    // Every later one is compared with the first as well.
+    assert_eq!(open(&changed), of(&["t1", "t2"], &["t3", "t4"]));
+    assert_eq!(open(&first), of(&[], &[]));
+
+    let openings = bundle.manifest().unwrap().test_set_openings;
+    let lists: Vec<_> = openings.into_iter().map(|o| o.trials).collect();
+    assert_eq!(lists, [None, Some(names(&["t1", "t2"])), None, None, None]);
 }
 
 #[test]
@@ -994,4 +1128,15 @@ fn texts_that_repeat_are_kept_once() {
     };
     assert_eq!(trials.distinct(), ["a", "b"]);
     assert_eq!((trials.get(3), trials.place_of(3)), (Some("b"), Some(1)));
+
+    let texts = |rows: &[Option<&str>]| rows.iter().copied().collect::<Texts>();
+    let some = [Some("a"), None, Some("b")];
+    assert_eq!(texts(&some), texts(&some));
+    for other in [
+        &some[..2],
+        &[Some("a"), None, None],
+        &[Some("b"), None, Some("a")],
+    ] {
+        assert_ne!(texts(&some), texts(other));
+    }
 }

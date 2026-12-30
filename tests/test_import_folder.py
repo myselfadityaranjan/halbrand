@@ -8,7 +8,6 @@ import os
 import signal
 import threading
 import zipfile
-from collections.abc import Iterator
 from pathlib import Path
 from random import Random
 from typing import Any
@@ -216,14 +215,6 @@ def test_a_study_with_repeated_runs_can_be_planned_and_checked(tmp_path: Path) -
     # Each of the 8 development tasks was run twice.
     assert (coverage["complete_blocks"], coverage["missing_count"]) == (16, 0)
     assert study.check()["comparisons"][0]["agents"] == ["alpha", "beta"]
-
-
-@pytest.fixture
-def ctrl_c_works() -> Iterator[None]:
-    """A shell that starts a program in the background makes it ignore Ctrl-C."""
-    before = signal.signal(signal.SIGINT, signal.default_int_handler)
-    yield
-    signal.signal(signal.SIGINT, before)
 
 
 @pytest.mark.usefixtures("ctrl_c_works")

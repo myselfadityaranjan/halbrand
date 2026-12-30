@@ -1,6 +1,8 @@
 use halbrand_anor::AnorError;
 use thiserror::Error;
 
+use crate::compare::Change;
+
 pub type HollinResult<T> = Result<T, HollinError>;
 
 /// Why models could not be trained, loaded or scored, and what to do about it.
@@ -55,6 +57,9 @@ pub enum HollinError {
         agent: String,
     },
 
+    #[error("the training was stopped before it was done")]
+    Stopped,
+
     #[error("the logistic model did not settle; check the features for extreme values")]
     NotSettled,
 
@@ -70,12 +75,8 @@ pub enum HollinError {
     )]
     AllTestTrialsWithdrawn { withdrawn: usize },
 
-    #[error("{name} in study.toml changed since training, from {from} to {to}; train again")]
-    SettingChanged {
-        name: String,
-        from: String,
-        to: String,
-    },
+    #[error("{name} in study.toml changed since training, {change}; train again")]
+    SettingChanged { name: String, change: Change },
 
     #[error("model/{name}.json is not the model that report/fit.json describes; train again")]
     OtherModel { name: String },

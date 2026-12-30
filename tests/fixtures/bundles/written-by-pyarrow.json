@@ -409,7 +409,7 @@
  ],
  "model/m.json": [
   "refused",
-  "record 'model/m' has been revoked and cannot be used (reason: derived from a revoked source record)"
+  "'model/m' has been revoked and cannot be used: it was withdrawn, or made from something that was"
  ],
  "model/n.json": {
   "weights": []

@@ -825,11 +825,22 @@ class ModelResult(TypedDict):
     outsider_predictions: list[Prediction]
 
 
+class LeftOutTrial(TypedDict):
+    """A trial of the first test that a later one leaves out."""
+
+    trial_id: str
+    block_id: str
+    outsider: bool
+
+
 class TestSet(TypedDict):
-    """How often the test trials were looked at, this time included."""
+    """How the test trials were used before, and whether they are still the same."""
 
     times_opened: int
     other_models_tested_before: int
+    excluded: int
+    left_out: list[LeftOutTrial]
+    added: list[str]
 
 
 class EvaluationReport(TypedDict):
@@ -922,10 +933,26 @@ class ComparisonReport(TypedDict):
 
 
 class TestOpening(TypedDict):
-    """One look at the test trials, with the checksum of every model that was scored."""
+    """One look at the test trials, with the checksum of every model that was scored.
+
+    The first one also lists the trials.
+    """
 
     opened_at: str
     models: dict[str, str]
+    trials: NotRequired[list[str]]
+
+
+class TestUse(TypedDict):
+    """What `RunBundle.record_test_opening` returns.
+
+    `left_out` and `added` say which trials are different from the first test.
+    """
+
+    times_opened: int
+    other_models_tested_before: int
+    left_out: list[str]
+    added: list[str]
 
 
 class ImportedWith(TypedDict):
@@ -934,6 +961,7 @@ class ImportedWith(TypedDict):
     halbrand: str
     layout: str
     tools: dict[str, Any]
+    warnings: int
 
 
 class ViewDescriptor(TypedDict):
@@ -1002,10 +1030,13 @@ class Withdrawal(TypedDict):
 
 
 class Deletion(TypedDict):
-    """What `Study.delete_withdrawn` deleted: how many trials, and which models and reports."""
+    """What `Study.delete_withdrawn` deleted: how many trials, and which models and reports.
+
+    `kept` says in sentences what the study still holds about these trials."""
 
     trials: int
     artifacts: list[str]
+    kept: list[str]
 
 
 # --- Single calculations -------------------------------------------------------------------------

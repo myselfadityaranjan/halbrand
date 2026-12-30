@@ -2,15 +2,17 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 use halbrand_anor::{
-    validate_identifier, validate_label_trust, validate_one_row_per_trial,
+    read_stored_json, validate_identifier, validate_label_trust, validate_one_row_per_trial,
     validate_one_target_per_trial, AnorError, AssignmentRecord, ClockDomain, ContextRecord,
     LabelRecord, ObservationRecord, OutcomeRecord, RunManifest, StudyConfig, TestOpening,
     WithdrawalAuditEntry, WithdrawalImpact, WithdrawalLedger, BUNDLE_FORMAT,
 };
 use halbrand_gil::GIL_EXTRACTOR_REVISION;
-use halbrand_westfold::TrialSplitRow;
+use halbrand_westfold::{SplitRole, TrialSplitRow};
 use serde_json::Value as Json;
 
 use crate::error::{At, BundleError, Result};
@@ -18,9 +20,10 @@ use crate::files::{is_inside, Change, Files, Snapshot};
 use crate::json;
 use crate::record::{check_each, columns_of, from_table, to_table, Record};
 use crate::study;
-use crate::table::{Column, Table, Texts};
+use crate::table::{too_many_rows, Column, Table, Texts, TOO_LONG};
 use crate::time::now;
 use crate::trials::IncompleteTrials;
+use crate::withdrawn::{rewrite, Instead, RowFate};
 
 pub(crate) const LEDGER: &str = "withdrawal_ledger.json";
 
@@ -59,21 +62,6 @@ pub struct Trust {
     pub self_declared: bool,
 }
 
-/// The values from `study.toml` that later steps go by.
-#[derive(Debug, Clone, PartialEq)]
-struct Accepted {
-    study_sha256: String,
-    seed: u64,
-    retention_days: u32,
-}
-
-/// A newly accepted `study.toml`, and the one before it.
-#[derive(Debug, Clone)]
-pub struct AcceptedStudy {
-    before: Accepted,
-    after: Accepted,
-}
-
 /// What [`Bundle::delete_withdrawn`] deleted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Deleted {
@@ -81,15 +69,21 @@ pub struct Deleted {
     pub trials: usize,
     /// The models and reports that are gone.
     pub artifacts: Vec<String>,
+    /// What the study still says about these trials, one sentence for each file.
+    pub kept: Vec<String>,
 }
 
-/// How much the test set was used before.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How the test set was used before, and what is different since the first time.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TestUse {
     /// How often it was opened, this time included.
     pub times_opened: usize,
     /// How many other models were tested on it.
     pub other_models_tested_before: usize,
+    /// Trials that were in it the first time, and are not any more.
+    pub left_out: Vec<String>,
+    /// Trials that joined it after the first time.
+    pub added: Vec<String>,
 }
 
 /// Every table of a study.
@@ -148,7 +142,7 @@ impl Observations {
     /// The events of one trial, in the order in which they were stored.
     pub fn of_trial(&self, trial_id: &str) -> Result<Vec<ObservationRecord>> {
         let rows = self.rows.get(trial_id).into_iter().flatten();
-        rows.map(|row| from_table(&self.table, *row as usize))
+        rows.map(|row| from_table(&self.table, *row as usize, Record::check_stored))
             .collect()
     }
 }
@@ -164,6 +158,22 @@ impl Bundle {
     pub fn at(root: impl Into<PathBuf>) -> Self {
         let files = Files::new(root);
         Self { files }
+    }
+
+    /// Makes changes fail with [`BundleError::Stopped`] once `stop` is true, also while they wait
+    /// for another program. One that has begun is still finished.
+    #[must_use]
+    pub fn stopped_by(mut self, stop: Arc<AtomicBool>) -> Self {
+        self.files.stop = stop;
+        self
+    }
+
+    /// Calls `tell` with a sentence for the user when a change has waited for another program for
+    /// a second.
+    #[must_use]
+    pub fn on_wait(mut self, tell: fn(&str)) -> Self {
+        self.files.on_wait = tell;
+        self
     }
 
     #[must_use]
@@ -260,27 +270,6 @@ impl Bundle {
         Ok(study::usual_clock(&self.study()?))
     }
 
-    /// Accepts the current `study.toml` for later steps.
-    pub fn accept_study(&self) -> Result<AcceptedStudy> {
-        self.files.change(|change| {
-            let (study, study_sha256) = newest_study(change.before())?;
-            let before = Accepted::of(&change.manifest);
-            accept(change, &study, study_sha256);
-            let after = Accepted::of(&change.manifest);
-            Ok(AcceptedStudy { before, after })
-        })
-    }
-
-    /// Goes back to the `study.toml` before `accepted`, unless another one was accepted since.
-    pub fn take_back(&self, accepted: &AcceptedStudy) -> Result<()> {
-        self.files.change(|change| {
-            if Accepted::of(&change.manifest) == accepted.after {
-                accepted.before.clone().put_into(&mut change.manifest);
-            }
-            Ok(())
-        })
-    }
-
     pub fn ledger(&self) -> Result<WithdrawalLedger> {
         self.files.read(ledger)
     }
@@ -306,14 +295,16 @@ impl Bundle {
     pub fn revoke(&self, record_id: &str, reason: &str) -> Result<WithdrawalImpact> {
         self.files.change(|change| {
             let mut ledger = ledger(change.before())?;
-            for trial in read_records::<AssignmentRecord>(change.before())? {
-                let parents: Vec<String> = trial.participant_id.into_iter().collect();
-                let known = ledger.graph.get(&trial.trial_id);
-                if known.is_none_or(|node| !node.revoked && node.parents != parents) {
-                    ledger.register(&trial.trial_id, "trial", parents);
+            let owners = owners(change.before())?;
+            link_to_participants(&mut ledger, &owners);
+            for trial in trials_in_any_table(change.before())? {
+                if ledger.graph.get(&trial).is_none() {
+                    ledger.register(&trial, "trial", Vec::new());
                 }
             }
-            if !ledger.graph.mentions(record_id) {
+            let is_participant = |(_, person): &Owned| person.as_deref() == Some(record_id);
+            let is_known = ledger.graph.mentions(record_id) || ledger.is_withdrawn(record_id);
+            if !is_known && !owners.iter().any(is_participant) {
                 return Err(BundleError::NothingToWithdraw(record_id.to_owned()));
             }
             let impact = ledger.revoke(record_id, reason);
@@ -327,40 +318,48 @@ impl Bundle {
         Ok(self.ledger()?.ensure_permitted(id)?)
     }
 
-    /// Trials that were withdrawn themselves or belong to a withdrawn participant.
+    /// Trials that were withdrawn themselves or belong to a withdrawn participant. This includes
+    /// trials that only have rows in other tables, because they are not assigned any more.
     pub fn withdrawn_trials(&self) -> Result<BTreeSet<String>> {
-        self.files.read(|snapshot| {
-            let assignments = read_records(snapshot)?;
-            Ok(withdrawn_trials(&ledger(snapshot)?, &assignments))
-        })
+        self.files
+            .read(|snapshot| withdrawn_anywhere(snapshot, &ledger(snapshot)?))
     }
 
     /// Deletes withdrawn trials' data, and the models and reports made from them.
     ///
-    /// The assignment and split tables keep a row per trial, so its block still counts as
-    /// incomplete, but nothing says whose trial it was. This cannot be undone.
+    /// The assignment and split tables keep a row for each trial, so that its block still counts
+    /// as incomplete, and the ledger keeps every withdrawn ID, so that nobody adds the data again.
+    /// Nothing says any more whose trial it was, unless only one person withdrew. This cannot be
+    /// undone. It also works if a newer version of Halbrand added columns to the study.
     pub fn delete_withdrawn(&self) -> Result<Deleted> {
         self.files.change(|change| {
             let mut ledger = ledger(change.before())?;
-            let mut assignments = read_table::<AssignmentRecord>(change.before())?;
-            let gone = withdrawn_trials(&ledger, &records_of(&assignments)?);
-
-            if change.before().records(AssignmentRecord::FILE) {
-                redact(&mut assignments, &gone);
-                write_table::<AssignmentRecord>(change, &assignments)?;
-            }
-            delete_rows::<ObservationRecord>(change, &gone)?;
-            delete_rows::<ContextRecord>(change, &gone)?;
-            delete_rows::<LabelRecord>(change, &gone)?;
-            delete_rows::<OutcomeRecord>(change, &gone)?;
+            let gone = withdrawn_anywhere(change.before(), &ledger)?;
+            let assignments = read_columns::<AssignmentRecord>(change.before(), &[])?;
+            let assigned = trials_in(&assignments);
+            let (assigned, unassigned): (BTreeSet<_>, BTreeSet<_>) = gone
+                .iter()
+                .cloned()
+                .partition(|id| assigned.contains(id.as_str()));
+            let nobody = BTreeSet::new();
+            edit_rows::<AssignmentRecord>(change, &nobody, &assigned, &WITHDRAWN_ASSIGNMENT)?;
+            edit_rows::<TrialSplitRow>(change, &unassigned, &assigned, &WITHDRAWN_SPLIT)?;
+            edit_rows::<ObservationRecord>(change, &gone, &nobody, &[])?;
+            edit_rows::<ContextRecord>(change, &gone, &nobody, &[])?;
+            edit_rows::<LabelRecord>(change, &gone, &nobody, &[])?;
+            edit_rows::<OutcomeRecord>(change, &gone, &nobody, &[])?;
+            let has_splits = change.before().records(TrialSplitRow::FILE);
 
             let mut artifacts = Vec::new();
             for node in ledger.graph.revoked() {
                 let id = &node.artifact_id;
                 let names = [id.clone(), format!("{id}.json")];
+                // The name of a trial can be that of a table.
+                let is_artifact =
+                    |name: &str| name.starts_with("model/") || name.starts_with("report/");
                 let stored: Vec<_> = names
                     .iter()
-                    .filter(|name| change.before().records(name))
+                    .filter(|name| is_artifact(name) && change.before().records(name))
                     .collect();
                 if !stored.is_empty() {
                     artifacts.push(id.clone());
@@ -369,6 +368,11 @@ impl Bundle {
                     change.delete(name);
                 }
             }
+            let mut openings = change.manifest.test_set_openings.iter();
+            let was_tested =
+                openings.any(|o| o.trials.as_ref().is_some_and(|t| !t.is_disjoint(&gone)));
+            let anyone = ledger.revoked_reasons.len();
+            ledger.forget(&gone);
             ledger.audit_log.push(WithdrawalAuditEntry {
                 record_id: "*".to_owned(),
                 reason: "delete_withdrawn".to_owned(),
@@ -379,16 +383,23 @@ impl Bundle {
             Ok(Deleted {
                 trials: gone.len(),
                 artifacts,
+                kept: what_is_kept(assigned.len(), has_splits, was_tested, anyone > 0),
             })
         })
     }
 
-    /// Stores a model, given as JSON text, and returns its path inside the bundle.
-    pub fn write_model(&self, name: &str, json: &str) -> Result<String> {
+    /// Stores a model, given as JSON text, with the trials it was made from. A later withdrawal
+    /// of one of them blocks the model. Returns its path inside the bundle.
+    pub fn write_model(
+        &self,
+        name: &str,
+        json: &str,
+        made_from: &BTreeSet<String>,
+    ) -> Result<String> {
         let file = artifact_file("model", name, ".json")?;
         self.files.change(|change| {
             change.write(&file, json.into());
-            Ok(())
+            register(change, &format!("model/{name}"), "model", made_from)
         })?;
         Ok(file)
     }
@@ -427,37 +438,40 @@ impl Bundle {
             .contains_key(&format!("report/{name}")))
     }
 
-    /// Logs one look at the test set, and counts the looks taken for other models.
+    /// Logs one look at the test set, and compares it with the looks before.
     pub fn record_test_opening(&self, model_names: &BTreeSet<String>) -> Result<TestUse> {
         self.files.change(|change| {
-            let mut models = BTreeMap::new();
-            for name in model_names {
-                let file = format!("model/{name}.json");
-                let sha = change.manifest.artifact_checksums.get(&file);
-                let sha = sha.ok_or_else(|| BundleError::NotWritten(file.clone()))?;
-                models.insert(name.clone(), sha.clone());
-            }
-            let openings = &mut change.manifest.test_set_openings;
-            let mut others: BTreeSet<&String> =
-                openings.iter().flat_map(|o| o.models.values()).collect();
-            for sha in models.values() {
-                others.remove(sha);
-            }
-            let other_models_tested_before = others.len();
-            openings.push(TestOpening {
-                opened_at: now(),
-                models,
-                other: BTreeMap::new(),
+            let splits = read_records::<TrialSplitRow>(change.before())?.into_iter();
+            let sealed = splits.filter(|row| {
+                let is_test = matches!(row.role, SplitRole::Test | SplitRole::OutsiderTest);
+                is_test && row.excluded_reason.is_none()
             });
-            Ok(TestUse {
-                times_opened: openings.len(),
-                other_models_tested_before,
-            })
+            let sealed = sealed.map(|row| row.trial_id).collect();
+            open_test(change, model_names, sealed)
         })
     }
 
+    /// Stores one row for each planned trial. If a trial of a participant is left out that was
+    /// there before, a withdrawal of the participant still reaches what is left of it. A trial of
+    /// someone who withdrew stays withdrawn, whoever the new row names.
     pub fn write_assignments(&self, records: &[AssignmentRecord]) -> Result<()> {
-        self.write(records)
+        let table = to_table(records)?;
+        self.files.change(|change| {
+            let assigned = trials_in(&table);
+            // Writing a damaged table again repairs the study.
+            let mut lost = owners(change.before()).unwrap_or_default();
+            let mut ledger = ledger(change.before())?;
+            lost.retain(|(trial, participant)| {
+                let is_dropped = !assigned.contains(trial.as_str());
+                let participant = participant.as_deref();
+                participant.is_some_and(|p| is_dropped || ledger.is_withdrawn(p))
+            });
+            if !lost.is_empty() {
+                link_to_participants(&mut ledger, &lost);
+                write_ledger(change, &ledger)?;
+            }
+            write_table::<AssignmentRecord>(change, &table)
+        })
     }
 
     pub fn write_observations(&self, records: &[ObservationRecord]) -> Result<()> {
@@ -519,25 +533,9 @@ impl Bundle {
         self.files.read(|snapshot| {
             let events = check_trials(snapshot)?;
             let assignments = read_records(snapshot)?;
-            let withdrawn = withdrawn_trials(&ledger(snapshot)?, &assignments);
+            let withdrawn = withdrawn_trials(&ledger(snapshot)?, assignments.iter().map(owner));
             Ok(IncompleteTrials::find(&assignments, &events, &withdrawn))
         })
-    }
-}
-
-impl Accepted {
-    fn of(manifest: &RunManifest) -> Self {
-        Self {
-            study_sha256: manifest.study_sha256.clone(),
-            seed: manifest.seed,
-            retention_days: manifest.retention_days,
-        }
-    }
-
-    fn put_into(self, manifest: &mut RunManifest) {
-        manifest.study_sha256 = self.study_sha256;
-        manifest.seed = self.seed;
-        manifest.retention_days = self.retention_days;
     }
 }
 
@@ -554,12 +552,9 @@ pub(crate) fn newest_study(snapshot: &Snapshot) -> Result<(StudyConfig, String)>
 
 /// Makes later steps go by this `study.toml`.
 pub(crate) fn accept(change: &mut Change, study: &StudyConfig, study_sha256: String) {
-    let accepted = Accepted {
-        study_sha256,
-        seed: study.seed,
-        retention_days: study.privacy.retention_days,
-    };
-    accepted.put_into(&mut change.manifest);
+    change.manifest.study_sha256 = study_sha256;
+    change.manifest.seed = study.seed;
+    change.manifest.retention_days = study.privacy.retention_days;
 }
 
 pub(crate) fn accepted_study(snapshot: &Snapshot) -> Result<StudyConfig> {
@@ -572,7 +567,7 @@ pub(crate) fn accepted_study(snapshot: &Snapshot) -> Result<StudyConfig> {
 
 pub(crate) fn ledger(snapshot: &Snapshot) -> Result<WithdrawalLedger> {
     let text = snapshot.text(LEDGER)?;
-    serde_json::from_str(&text).map_err(|e| BundleError::unreadable(LEDGER, e))
+    read_stored_json(&text).map_err(|e| BundleError::unreadable(LEDGER, e))
 }
 
 fn write_ledger(change: &mut Change, ledger: &WithdrawalLedger) -> Result<()> {
@@ -598,6 +593,44 @@ pub(crate) fn register(
     write_ledger(change, &ledger)
 }
 
+/// Logs one look at the test set, which has the trials in `sealed`.
+pub(crate) fn open_test(
+    change: &mut Change,
+    model_names: &BTreeSet<String>,
+    sealed: BTreeSet<String>,
+) -> Result<TestUse> {
+    let mut models = BTreeMap::new();
+    for name in model_names {
+        let file = format!("model/{name}.json");
+        let sha = change.manifest.artifact_checksums.get(&file);
+        let sha = sha.ok_or_else(|| BundleError::NotWritten(file.clone()))?;
+        models.insert(name.clone(), sha.clone());
+    }
+    let openings = &mut change.manifest.test_set_openings;
+    let mut others: BTreeSet<&String> = openings.iter().flat_map(|o| o.models.values()).collect();
+    for sha in models.values() {
+        others.remove(sha);
+    }
+    let other_models_tested_before = others.len();
+    let first = openings.iter().find_map(|opening| opening.trials.as_ref());
+    let is_first = first.is_none();
+    let first = first.unwrap_or(&sealed);
+    let left_out = first.difference(&sealed).cloned().collect();
+    let added = sealed.difference(first).cloned().collect();
+    openings.push(TestOpening {
+        opened_at: now(),
+        models,
+        trials: is_first.then_some(sealed),
+        other: BTreeMap::new(),
+    });
+    Ok(TestUse {
+        times_opened: openings.len(),
+        other_models_tested_before,
+        left_out,
+        added,
+    })
+}
+
 /// The path of a model or report inside the bundle.
 pub(crate) fn artifact_file(folder: &str, name: &str, ending: &str) -> Result<String> {
     let doubtful = |part: &str| part.is_empty() || part == ".";
@@ -610,7 +643,7 @@ pub(crate) fn artifact_file(folder: &str, name: &str, ending: &str) -> Result<St
 fn read_some<R: Record>(snapshot: &Snapshot, wanted: Option<&[&str]>) -> Result<Table> {
     let columns = columns_of::<R>();
     match snapshot.read(R::FILE)? {
-        Some(bytes) => Table::from_parquet(R::FILE, bytes, &columns, wanted),
+        Some(bytes) => Table::from_parquet(R::FILE, bytes, &columns, wanted, R::MOST_ROWS),
         None => Ok(Table::new(0, R::columns(&[]))),
     }
 }
@@ -624,8 +657,16 @@ fn read_columns<R: Record>(snapshot: &Snapshot, wanted: &[&str]) -> Result<Table
     read_some::<R>(snapshot, Some(wanted))
 }
 
+/// The records of a table, without a check, so that someone can read them to correct them.
 fn records_of<R: Record>(table: &Table) -> Result<Vec<R>> {
-    (0..table.len()).map(|row| from_table(table, row)).collect()
+    let rows = 0..table.len();
+    rows.map(|row| from_table(table, row, |_| Ok(()))).collect()
+}
+
+fn checked_records_of<R: Record>(table: &Table) -> Result<Vec<R>> {
+    let rows = 0..table.len();
+    rows.map(|row| from_table(table, row, R::check_stored))
+        .collect()
 }
 
 fn read_records<R: Record>(snapshot: &Snapshot) -> Result<Vec<R>> {
@@ -633,55 +674,157 @@ fn read_records<R: Record>(snapshot: &Snapshot) -> Result<Vec<R>> {
 }
 
 pub(crate) fn write_table<R: Record>(change: &mut Change, table: &Table) -> Result<()> {
+    let too_large = |problem: String| BundleError::TooLarge {
+        file: R::FILE.to_owned(),
+        problem,
+    };
+    if table.len() > R::MOST_ROWS {
+        return Err(too_large(too_many_rows(R::MOST_ROWS)));
+    }
+    if let Some((row, name)) = table.long_text() {
+        let problem = format!("in row {}, {name} {TOO_LONG}", row + 1);
+        return Err(too_large(problem));
+    }
     change.write(R::FILE, table.to_parquet(R::FILE)?);
     Ok(())
 }
 
+/// A trial, and the participant whose it is.
+type Owned = (String, Option<String>);
+
+pub(crate) fn owner(trial: &AssignmentRecord) -> Owned {
+    (trial.trial_id.clone(), trial.participant_id.clone())
+}
+
+/// Whose the trials are. This does not mind columns that only newer versions know.
+fn owners(snapshot: &Snapshot) -> Result<Vec<Owned>> {
+    let table = read_columns::<AssignmentRecord>(snapshot, &["participant_id"])?;
+    let owners = texts_in(&table, "trial_id").zip(texts_in(&table, "participant_id"));
+    let owners = owners.map(|(trial, person)| Some((trial?.to_owned(), person.map(str::to_owned))));
+    let owners: Option<Vec<Owned>> = owners.collect();
+    owners.ok_or_else(|| BundleError::unreadable(AssignmentRecord::FILE, "a trial has no name"))
+}
+
 pub(crate) fn withdrawn_trials(
     ledger: &WithdrawalLedger,
-    assignments: &[AssignmentRecord],
+    trials: impl IntoIterator<Item = Owned>,
 ) -> BTreeSet<String> {
-    let gone = assignments.iter().filter(|t| {
-        let participant = t.participant_id.as_deref();
-        ledger.is_withdrawn(&t.trial_id) || participant.is_some_and(|p| ledger.is_withdrawn(p))
+    let gone = trials.into_iter().filter(|(trial, participant)| {
+        let participant = participant.as_deref();
+        ledger.is_withdrawn(trial) || participant.is_some_and(|p| ledger.is_withdrawn(p))
     });
-    gone.map(|t| t.trial_id.clone()).collect()
+    gone.map(|(trial, _)| trial).collect()
 }
 
-/// Which rows of a table are about one of these trials.
-fn rows_of(table: &Table, trials: &BTreeSet<String>) -> Vec<bool> {
-    texts_in(table, "trial_id")
-        .map(|id| id.is_some_and(|id| trials.contains(id)))
-        .collect()
-}
-
-/// Removes everything from the assignments that says whose trials these were.
-fn redact(assignments: &mut Table, gone: &BTreeSet<String>) {
-    let gone = rows_of(assignments, gone);
-    for (name, instead) in [
-        ("participant_id", None),
-        ("terminal_status", Some("interrupted")),
-        ("reason", Some("withdrawn")),
-    ] {
-        if let Some(Column::Text(texts)) = assignments.column_mut(name) {
-            let rows = texts.iter().zip(&gone);
-            *texts = rows
-                .map(|(text, gone)| if *gone { instead } else { text })
-                .collect();
+/// Notes in the ledger whose trials these are.
+fn link_to_participants(ledger: &mut WithdrawalLedger, trials: &[Owned]) {
+    for (trial, participant) in trials {
+        let parents: Vec<String> = participant.iter().cloned().collect();
+        let known = ledger.graph.get(trial);
+        // One that was withdrawn stays withdrawn, whoever it is said to be from later.
+        if known.is_none_or(|node| !node.revoked && node.parents != parents) {
+            ledger.register(trial, "trial", parents);
         }
     }
 }
 
-fn delete_rows<R: Record>(change: &mut Change, trials: &BTreeSet<String>) -> Result<()> {
-    if change.before().records(R::FILE) {
-        let mut table = read_table::<R>(change.before())?;
-        let kept: Vec<bool> = rows_of(&table, trials)
-            .into_iter()
-            .map(|gone| !gone)
-            .collect();
-        table.keep(&kept);
-        write_table::<R>(change, &table)?;
+/// Every withdrawn trial, also one that only has rows in other tables because nobody assigns it any
+/// more.
+fn withdrawn_anywhere(snapshot: &Snapshot, ledger: &WithdrawalLedger) -> Result<BTreeSet<String>> {
+    let mut gone = withdrawn_trials(ledger, owners(snapshot)?);
+    let others = trials_in_any_table(snapshot)?;
+    gone.extend(others.into_iter().filter(|id| ledger.is_withdrawn(id)));
+    Ok(gone)
+}
+
+/// Every trial that a table names, whether or not it is assigned.
+fn trials_in_any_table(snapshot: &Snapshot) -> Result<BTreeSet<String>> {
+    fn add<R: Record>(snapshot: &Snapshot, found: &mut BTreeSet<String>) -> Result<()> {
+        let table = read_columns::<R>(snapshot, &[])?;
+        found.extend(trials_in(&table).into_iter().map(str::to_owned));
+        Ok(())
     }
+    let mut found = BTreeSet::new();
+    add::<AssignmentRecord>(snapshot, &mut found)?;
+    add::<ObservationRecord>(snapshot, &mut found)?;
+    add::<ContextRecord>(snapshot, &mut found)?;
+    add::<LabelRecord>(snapshot, &mut found)?;
+    add::<TrialSplitRow>(snapshot, &mut found)?;
+    add::<OutcomeRecord>(snapshot, &mut found)?;
+    Ok(found)
+}
+
+/// What the study still says after a deletion.
+fn what_is_kept(assigned: usize, has_splits: bool, was_tested: bool, anyone: bool) -> Vec<String> {
+    let trials = match assigned {
+        1 => "the deleted trial".to_owned(),
+        many => format!("each of the {many} deleted trials"),
+    };
+    let design = format!(
+        "assignments.parquet keeps the ID, block, role and source revision of {trials}, so that \
+         the block still counts as incomplete"
+    );
+    let splits = format!("splits.parquet keeps the group and the role of {trials}");
+    let tested = "manifest.json keeps the IDs of the trials that were in the first test";
+    let ledger = "withdrawal_ledger.json keeps every withdrawn ID, but no reason and not whose \
+                  trial it was, so that nobody adds the data again";
+    [
+        (assigned > 0).then_some(design),
+        (assigned > 0 && has_splits).then_some(splits),
+        was_tested.then(|| tested.to_owned()),
+        anyone.then(|| ledger.to_owned()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// Everything in an assignment that says whose trial it was, or how it went.
+const WITHDRAWN_ASSIGNMENT: [(&str, Instead); 5] = [
+    ("participant_id", Instead::Nothing),
+    ("terminal_status", Instead::Text("interrupted")),
+    ("reason", Instead::Text("withdrawn")),
+    ("started_ms", Instead::Zero),
+    ("dropped_events", Instead::Zero),
+];
+
+/// Someone can have written the reason, and an excluded trial has to stay excluded.
+const WITHDRAWN_SPLIT: [(&str, Instead); 1] =
+    [("excluded_reason", Instead::TextIfAny("withdrawn"))];
+
+/// Changes the rows of withdrawn trials in a stored table. Some go away. In the others, `instead`
+/// says what replaces the values of some columns. A column that this version does not know could say
+/// whose trial it was, so it is emptied there.
+fn edit_rows<R: Record>(
+    change: &mut Change,
+    deleted: &BTreeSet<String>,
+    redacted: &BTreeSet<String>,
+    instead: &[(&str, Instead)],
+) -> Result<()> {
+    let Some(bytes) = change.before().read(R::FILE)? else {
+        return Ok(());
+    };
+    let table = read_columns::<R>(change.before(), &[])?;
+    let fates: Vec<RowFate> = texts_in(&table, "trial_id")
+        .map(|id| match id {
+            Some(id) if deleted.contains(id) => RowFate::Deleted,
+            Some(id) if redacted.contains(id) => RowFate::Redacted,
+            _ => RowFate::Kept,
+        })
+        .collect();
+    if fates.iter().all(|fate| *fate == RowFate::Kept) {
+        return Ok(());
+    }
+    let known = columns_of::<R>();
+    let edited = rewrite(R::FILE, bytes, &fates, |column| {
+        let listed = instead.iter().find(|(name, _)| *name == column);
+        match listed {
+            Some((_, instead)) => *instead,
+            None if known.iter().any(|spec| spec.name == column) => Instead::TheSame,
+            None => Instead::Nothing,
+        }
+    })?;
+    change.write(R::FILE, edited);
     Ok(())
 }
 
@@ -701,12 +844,12 @@ pub(crate) fn read_tables(snapshot: &Snapshot) -> Result<Tables> {
     one_row_per_trial::<TrialSplitRow>(&splits, &assigned)?;
     one_row_per_trial::<OutcomeRecord>(&outcomes, &assigned)?;
     Ok(Tables {
-        assignments: records_of(&assignments)?,
+        assignments: checked_records_of(&assignments)?,
         observations: Observations::new(observations),
-        context: records_of(&context)?,
-        labels: records_of(&labels)?,
-        splits: records_of(&splits)?,
-        outcomes: records_of(&outcomes)?,
+        context: checked_records_of(&context)?,
+        labels: checked_records_of(&labels)?,
+        splits: checked_records_of(&splits)?,
+        outcomes: checked_records_of(&outcomes)?,
     })
 }
 

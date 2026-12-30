@@ -29,15 +29,16 @@ pub use estimator::{EstimatorName, ModelInput};
 pub use gate::{Calibration, GateRules, GateStatus, LimitCheck, Named, ScoreLimits, Scored};
 pub use model::{Decision, FitTrials, GateReport, Model, Reason, RuleReport, MODEL_FORMAT};
 pub use scorecard::{
-    AgentScore, JointSuccess, KnownScore, Outcome, OutsiderScore, PairedSensitivity, Reliability,
-    ReliabilityBin, ScoreCalibration, Scorecard, ScoredTrial, Uncertainty, WithdrawnTrial,
+    AgentScore, JointSuccess, KnownScore, LeftOutTrial, Outcome, OutsiderScore, PairedSensitivity,
+    Reliability, ReliabilityBin, ScoreCalibration, Scorecard, ScoredTrial, Uncertainty,
+    WithdrawnTrial,
 };
 pub use slices::{KnownCounts, OutsiderCounts, Slice, Slices, WideField};
 pub use stale::{Stale, StoredEvaluation};
 pub use study::{
-    fit_models, Cutoff, Design, EvaluationReport, FitReport, FitRequest, FittedModel, GateSettings,
-    ModelResult, Prediction, SealedTest, SelectedBecause, SelectionResult, Settings, StoredModel,
-    StudySettings, TestRequest, TestSet,
+    fit_models, fit_models_until, Cutoff, Design, EvaluationReport, FitReport, FitRequest,
+    FittedModel, GateSettings, ModelResult, Prediction, SealedTest, SelectedBecause,
+    SelectionResult, Settings, StoredModel, StudySettings, TestRequest, TestSet,
 };
 pub use text::markdown_lines;
 pub use trial::{

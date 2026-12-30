@@ -16,6 +16,7 @@ use halbrand_westfold::{SplitRole, Step};
 
 use crate::error::{Error, Result};
 use crate::features::{self, Measures};
+use crate::plan;
 use crate::study::{ids, Study};
 use crate::tables::{self, Trial};
 
@@ -53,7 +54,7 @@ impl Study {
     pub fn audit(&self, options: &AuditOptions) -> Result<AuditReport> {
         let mut contents = self.bundle.load()?;
         let settings = options.applied_to(contents.study.audit.clone())?;
-        let plan = self.plan_if_possible(&mut contents)?;
+        let plan = plan::before_a_step(&mut contents)?;
 
         let trials = tables::join(&contents)?;
         let known = trials.iter().filter(|t| t.is_known() && is_seen(t));
@@ -61,9 +62,9 @@ impl Study {
         let (known, outsiders): (Vec<&Trial>, Vec<&Trial>) = (known.collect(), outsiders.collect());
         let seen = [&known[..], &outsiders[..]].concat();
         let seen_ids = ids(seen.iter().map(|t| t.id()));
-        let problems = plan.design_problems.into_iter();
+        let problems = plan.report.design_problems.iter();
         let problems = problems.filter(|problem| problem.limits.contains(&Step::Audit));
-        let mut warnings: Vec<String> = problems.map(|problem| problem.text).collect();
+        let mut warnings: Vec<String> = problems.map(|problem| problem.text.clone()).collect();
         let incomplete = contents.incomplete.clone().among(&seen_ids);
         warnings.extend(incomplete.warnings());
 
@@ -95,6 +96,7 @@ impl Study {
         let mut report = audit(&input, request, solver)?;
         let in_use = ids(seen.iter().filter(|t| !t.withdrawn).map(|t| t.id()));
         let not_stored = self.store_if_possible(&mut contents, |update| {
+            plan::store(update, &plan)?;
             update.report("audit.json", &report, &in_use)
         })?;
         report.warnings.extend(not_stored);

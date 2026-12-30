@@ -1,9 +1,19 @@
 use thiserror::Error;
 
 use crate::schema::QualityFlag;
+use crate::text::{printable, shortened};
 
 /// Canonical result alias for `halbrand-anor`.
 pub type AnorResult<T> = Result<T, AnorError>;
+
+/// A message can repeat what is wrong in `study.toml`, which can be of any length.
+fn short_lines(message: &str, most: usize) -> String {
+    let lines: Vec<String> = message
+        .split('\n')
+        .map(|line| shortened(line, most))
+        .collect();
+    lines.join("\n")
+}
 
 /// Structured failure modes for schema validation, study configuration,
 /// bundle compatibility checks, and record withdrawal enforcement.
@@ -13,7 +23,7 @@ pub enum AnorError {
     DuplicateTrialId { trial_id: String },
 
     /// The value is left out, because it could be private.
-    #[error("{field} {problem}{}", of_trial(.trial_id.as_deref()))]
+    #[error("{} {problem}{}", shortened(.field, 200), of_trial(.trial_id.as_deref()))]
     InvalidField {
         field: String,
         problem: String,
@@ -51,7 +61,7 @@ pub enum AnorError {
     #[error("unsupported study schema version {found}; expected version 1")]
     UnsupportedStudyVersion { found: u32 },
 
-    #[error("malformed study configuration: {detail}")]
+    #[error("malformed study configuration: {}", short_lines(.detail, 1000))]
     MalformedStudy { detail: String },
 
     #[error(
@@ -70,13 +80,18 @@ pub enum AnorError {
         found: String,
     },
 
-    #[error("record '{record_id}' has been revoked and cannot be used (reason: {reason})")]
-    WithdrawnRecord { record_id: String, reason: String },
+    /// It does not repeat the reason, which can be private.
+    #[error(
+        "'{}' has been revoked and cannot be used: it was withdrawn, or made from something that was",
+        printable(.record_id)
+    )]
+    WithdrawnRecord { record_id: String },
 
-    #[error("TOML parse error: {0}")]
+    #[error("TOML parse error: {}", short_lines(.0, 160))]
     TomlParse(String),
 
-    #[error("JSON serialization error: {0}")]
+    /// A stored file does not hold what it should.
+    #[error("{0}")]
     Json(String),
 
     #[error("{place}: {problem}")]

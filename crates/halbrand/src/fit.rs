@@ -4,13 +4,14 @@ use halbrand_anor::StudyConfig;
 use halbrand_bundle::{context_as_text, BundleError, Contents};
 use halbrand_gil::{ExtractOptions, TrialEvents, ViewKind};
 use halbrand_hollin::{
-    fit_models, recording_digest, Cutoff, Design, EstimatorName, FitReport, FitRequest,
+    fit_models_until, recording_digest, Cutoff, Design, EstimatorName, FitReport, FitRequest,
     GateSettings, Settings, StudySettings, TrialRecord,
 };
-use rayon::prelude::*;
 
 use crate::error::Result;
-use crate::features::{self, as_views, Measures};
+use crate::features::{self, as_views, for_each, Measures};
+use crate::plan;
+use crate::stop::StopSignal;
 use crate::study::{as_json, ids, Study};
 use crate::tables::{self, Trial};
 
@@ -40,7 +41,7 @@ impl Study {
     /// Trains, calibrates and selects models without looking at any test trial.
     pub fn fit(&self, options: &FitOptions) -> Result<FitReport> {
         let mut contents = self.bundle.load()?;
-        let plan = self.plan_first(&mut contents)?;
+        let plan = plan::before_a_step(&mut contents)?;
         let study = &contents.study;
         let (view, cutoff_ms) = study.primary_target().map_err(BundleError::from)?;
         let cutoff = Cutoff {
@@ -58,18 +59,18 @@ impl Study {
             estimator: options.estimator,
             challenger: options.challenger,
             settings: settings(study).model,
-            design: Design::from(plan),
+            design: Design::from(plan.report.clone()),
             allow_negative_control: options.allow_negative_control,
             trials: self.with_features(&contents, &usable, &cutoff, true)?,
             cutoff,
         };
         let shaping = request.trials.iter().filter(|t| t.shapes_models());
         let made_from = ids(shaping.map(|t| &*t.record.trial_id));
-        let (mut report, models) = fit_models(request)?;
-        self.stop.check()?;
+        let (mut report, models) = fit_models_until(request, self.stop.flag())?;
 
         let used = ids(usable.iter().map(|t| t.id()));
         self.bundle.store(&mut contents, |update| {
+            plan::store(update, &plan)?;
             for (name, model) in &models {
                 let sha256 = update.model(name.as_str(), &model.to_json(), &made_from)?;
                 if let Some(fitted) = report.models.get_mut(name) {
@@ -102,7 +103,8 @@ impl Study {
         };
         let tables = measures.of(trials, &events, &self.stop)?;
         let views = tables.into_iter().flat_map(as_views);
-        let together = records(trials, &events).into_iter().zip(views);
+        let records = records(trials, &events, &self.stop)?;
+        let together = records.into_iter().zip(views);
         Ok(together
             .map(|(record, view)| halbrand_hollin::Trial { record, view })
             .collect())
@@ -131,16 +133,23 @@ pub(crate) fn settings(study: &StudyConfig) -> StudySettings {
 
 /// What was written down about each trial, with a fingerprint of its events. Trials that are in no
 /// part of the study are left out.
-pub(crate) fn records(trials: &[&Trial], events: &[TrialEvents]) -> Vec<TrialRecord> {
-    let recordings = trials.par_iter().zip(events);
-    let records = recordings.filter_map(|(trial, events)| {
+pub(crate) fn records(
+    trials: &[&Trial],
+    events: &[TrialEvents],
+    stop: &StopSignal,
+) -> Result<Vec<TrialRecord>> {
+    let recordings: Vec<(&&Trial, &TrialEvents)> = trials.iter().zip(events).collect();
+    let records = for_each(&recordings, stop, |(trial, events)| {
+        let (Some(group_id), Some(role)) = (trial.group.clone(), trial.role) else {
+            return Ok(None);
+        };
         let context = trial.context.map(context_as_text).unwrap_or_default();
         let context = context.into_iter();
-        Some(TrialRecord {
+        Ok(Some(TrialRecord {
             trial_id: trial.id().to_owned(),
             block_id: trial.plan.block_id.clone(),
-            group_id: trial.group.clone()?,
-            role: trial.role?,
+            group_id,
+            role,
             label: trial.label.map(str::to_owned),
             terminal_status: trial.plan.terminal_status,
             dropped_events: trial.plan.dropped_events,
@@ -148,7 +157,7 @@ pub(crate) fn records(trials: &[&Trial], events: &[TrialEvents]) -> Vec<TrialRec
                 .map(|(field, value)| (field, value.unwrap_or_default()))
                 .collect(),
             recording_sha256: recording_digest(&events.observations),
-        })
-    });
-    records.collect()
+        }))
+    })?;
+    Ok(records.into_iter().flatten().collect())
 }

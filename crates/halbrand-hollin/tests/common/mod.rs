@@ -148,6 +148,9 @@ pub fn test_request(
 pub const FIRST_LOOK: TestSet = TestSet {
     times_opened: 1,
     other_models_tested_before: 0,
+    excluded: 0,
+    left_out: Vec::new(),
+    added: Vec::new(),
 };
 
 /// Trains with a request and tests at once.

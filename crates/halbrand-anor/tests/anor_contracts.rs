@@ -2,7 +2,8 @@ use halbrand_anor::{
     parse_study_toml, sha256_hex, validate_assignments, validate_label_trust, validate_observation,
     verify_bundle_compatibility, AnorError, AssignmentRecord, BundleCompatibilitySpec, ClaimLevel,
     ClockDomain, InputMode, LabelRecord, LabelSource, ObservationRecord, PhysicalUnit, PlannedRole,
-    RecipeKind, RunManifest, TerminalStatus, ViewDescriptor, WithdrawalLedger, DEFAULT_SEED,
+    QualityFlag, RecipeKind, RunManifest, TerminalStatus, ViewDescriptor, WithdrawalLedger,
+    DEFAULT_SEED,
 };
 use std::collections::BTreeMap;
 
@@ -120,6 +121,13 @@ fn every_mistake_in_a_study_file_is_named() {
             r#"vary = ["runner", "runner"]"#,
             "vary lists 'runner' twice",
         ),
+        (
+            r#"candidates = ["", "B"]"#,
+            "each name in candidates must be one line of 1 to 256 characters, and '' is not",
+        ),
+        (r#"candidates = ["A\nB", "B"]"#, r"and 'A\nB' is not"),
+        (r#"vary = [""]"#, "each name in vary"),
+        (r#"group_by = ["a\tb"]"#, "each name in group_by"),
         (r#"group_by = ["x", "y", "x"]"#, "group_by lists 'x' twice"),
         (
             "[gate]\nmax_outsider_naming_rate = 1.01",
@@ -162,6 +170,27 @@ fn every_mistake_in_a_study_file_is_named() {
     for (line, message) in cases {
         let error = parse_study_toml(&with(STUDY, line)).expect_err(line);
         assert!(error.to_string().contains(message), "{line}: {error}");
+    }
+
+    // A study that someone sends must not take over the screen with its error.
+    for (line, message) in [
+        (
+            "extract.vocabulary = [\"read\\u001b[2J\"]".to_owned(),
+            "'read\\u{1b}[2J' in extract.vocabulary must be 1 to 48",
+        ),
+        (
+            "extract.vocabulary = [\"read\", \"read\"]\nodd\u{202e} = 1".to_owned(),
+            "\\u{202e}",
+        ),
+        (
+            format!("extract.vocabulary = [\"{}\"]", "x".repeat(70_000)),
+            "x... must be 1 to 48",
+        ),
+    ] {
+        let error = parse_study_toml(&with(STUDY, &line)).unwrap_err();
+        let error = error.to_string();
+        assert!(error.contains(message), "{error}");
+        assert!(error.len() < 1000 && !error.contains(['\u{1b}', '\u{202e}']));
     }
 
     let least = "[extract]\nscroll_burst_pause_ms = 0\nvocabulary = [\"read\", \"open\"]";
@@ -365,6 +394,83 @@ fn withdrawal_ledger_taints_descendants_and_blocks_downstream_use() {
 }
 
 #[test]
+fn only_a_model_made_from_a_withdrawn_trial_needs_a_new_training() {
+    let revoke = |kind: &str| {
+        let mut ledger = WithdrawalLedger::new();
+        ledger.graph.register("made", kind, vec!["trial".into()]);
+        let impact = ledger.revoke("trial", "asked");
+        assert_eq!(impact.tainted_artifacts, ["made"], "{kind}");
+        (impact.requires_retraining, impact.audit_entry.action)
+    };
+    let retrain = "delete_views_and_trigger_retraining_review".to_owned();
+    assert_eq!(revoke("model"), (true, retrain.clone()));
+    assert_eq!(revoke("reference_template"), (true, retrain));
+    assert_eq!(
+        revoke("report"),
+        (false, "delete_derived_artifacts".to_owned())
+    );
+}
+
+#[test]
+fn an_event_in_json_needs_only_what_it_says_itself() {
+    let json = r#"{"trial_id": "t", "stream_id": "s", "seq": 0, "event_kind": "read",
+        "occurred_ms": 5, "available_ms": 6, "clock_domain": "device_monotonic", "unit": "count"}"#;
+    let expected = ObservationRecord {
+        trial_id: "t".into(),
+        stream_id: "s".into(),
+        seq: 0,
+        event_kind: "read".into(),
+        occurred_ms: 5,
+        available_ms: 6,
+        device_ms: None,
+        clock_domain: ClockDomain::DeviceMonotonic,
+        unit: PhysicalUnit::Count,
+        value: None,
+        dx: None,
+        dy: None,
+        segment_id: 0,
+        input_mode: InputMode::Programmatic,
+        quality_flags: vec![],
+        revision: 1,
+    };
+    let read: ObservationRecord = serde_json::from_str(json).unwrap();
+    assert_eq!(read, expected);
+    validate_observation(&read).unwrap();
+    let with_flags = |flags: &str| {
+        let json = json.replace('}', &format!(r#", "quality_flags": [{flags}]}}"#));
+        serde_json::from_str::<ObservationRecord>(&json).map(|read| read.quality_flags)
+    };
+    assert_eq!(
+        with_flags(r#""collection_gap", "segment_reset""#).unwrap(),
+        [QualityFlag::CollectionGap, QualityFlag::SegmentReset]
+    );
+    assert!(with_flags(r#""gap""#).is_err());
+}
+
+#[test]
+fn a_gap_in_the_recording_separates_events_and_an_insert_does_not() {
+    let separate = QualityFlag::ALL.into_iter().filter(|f| f.is_boundary());
+    assert_eq!(
+        separate.collect::<Vec<_>>(),
+        [
+            QualityFlag::PrivacyBoundary,
+            QualityFlag::PrivacyInterruption,
+            QualityFlag::CollectionGap,
+            QualityFlag::SegmentReset,
+        ]
+    );
+}
+
+#[test]
+fn an_unknown_quality_flag_gets_the_list_of_those_there_are() {
+    assert_eq!(
+        AnorError::UnknownQualityFlag.to_string(),
+        "quality_flags may hold only privacy_boundary, privacy_interruption, collection_gap, \
+         segment_reset, automated_insert, composition_span"
+    );
+}
+
+#[test]
 fn manifest_roundtrip_and_sha256_determinism() {
     let manifest = RunManifest {
         schema_version: 2,
@@ -389,8 +495,18 @@ fn manifest_roundtrip_and_sha256_determinism() {
         other: BTreeMap::new(),
     };
     let json = serde_json::to_string(&manifest).unwrap();
+    // A study that has nothing to say about these looks as it always did.
+    for field in ["written_by", "checked_before_split", "imported_with"] {
+        assert!(!json.contains(field), "{field}");
+    }
     let parsed = RunManifest::from_json(&json).unwrap();
     assert_eq!(manifest, parsed);
+    let checked = RunManifest {
+        checked_before_split: true,
+        ..manifest.clone()
+    };
+    let json = serde_json::to_string(&checked).unwrap();
+    assert_eq!(RunManifest::from_json(&json).unwrap(), checked);
     assert_eq!(manifest.study_sha256.len(), 64);
 }
 

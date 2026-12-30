@@ -1,14 +1,17 @@
 //! Small studies for the tests.
 #![allow(dead_code)]
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
+use std::rc::Rc;
 
 use halbrand_anor::{
     sha256_hex, AssignmentRecord, ClockDomain, ContextRecord, InputMode, LabelRecord, LabelSource,
     ObservationRecord, PhysicalUnit, PlannedRole, SourceGranularity, TerminalStatus,
 };
+use halbrand_bundle::for_tests::before_each_change;
 use halbrand_bundle::{Bundle, NewStudy, Trust};
 use halbrand_westfold::{SplitRole, TrialSplitRow};
 use serde_json::Value;
@@ -128,10 +131,7 @@ pub fn small_study(bundle: &Bundle) {
         .unwrap();
     let labels = [label("t1", "A"), label("t2", "B")];
     bundle.write_labels(&labels, Trust::default()).unwrap();
-    bundle.write_model("m", "{}\n").unwrap();
-    bundle
-        .register("model/m", "model", &names(&["t1"]))
-        .unwrap();
+    bundle.write_model("m", "{}\n", &names(&["t1"])).unwrap();
     bundle
         .write_report("r.json", "{}\n", &names(&["t2"]))
         .unwrap();
@@ -141,10 +141,10 @@ pub fn names(names: &[&str]) -> BTreeSet<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
 }
 
-/// Every file of a folder with its bytes, except the lock.
+/// Every file of a folder with its bytes, except the lock. A missing folder has none.
 pub fn files(folder: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut found = BTreeMap::new();
-    let mut folders = vec![folder.to_owned()];
+    let mut folders = Vec::from_iter(folder.exists().then(|| folder.to_owned()));
     while let Some(next) = folders.pop() {
         for entry in fs::read_dir(next).unwrap() {
             let path = entry.unwrap().path();
@@ -158,6 +158,21 @@ pub fn files(folder: &Path) -> BTreeMap<String, Vec<u8>> {
     }
     found.remove(".lock");
     found
+}
+
+/// What a program leaves in a folder if it is killed at any moment of `work`, in order. The last
+/// one is what it leaves when it is done.
+pub fn states_during<T>(
+    folder: &Path,
+    work: impl FnOnce() -> T,
+) -> (T, Vec<BTreeMap<String, Vec<u8>>>) {
+    let states = Rc::new(RefCell::new(Vec::new()));
+    let (seen, place) = (Rc::clone(&states), folder.to_owned());
+    let done = before_each_change(move || seen.borrow_mut().push(files(&place)), work);
+    let mut states = states.take();
+    states.push(files(folder));
+    states.dedup();
+    (done, states)
 }
 
 /// Writes a folder that holds exactly these files.

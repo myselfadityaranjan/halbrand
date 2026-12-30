@@ -6,14 +6,13 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
 from halbrand import _core
-from halbrand.errors import UnreadableStudyError
-from halbrand.reports import Deletion, Withdrawal
+from halbrand.errors import HalbrandError, UnreadableStudyError
+from halbrand.reports import Deletion, TestUse, Withdrawal
 
 # One row of a table: the values by the name of their column.
 Record = Mapping[str, Any]
@@ -21,6 +20,14 @@ Record = Mapping[str, Any]
 
 def _json(value: Any) -> str:
     return json.dumps(value, indent=2, sort_keys=True) + "\n"
+
+
+def _plain_json(name: str, value: Any) -> str:
+    try:
+        return json.dumps(value, allow_nan=False)
+    except ValueError as error:
+        problem = "must hold plain JSON values: no NaN, no infinity and nothing that holds itself"
+        raise HalbrandError(f"{name} {problem}") from error
 
 
 def _object(name: str, text: str) -> dict[str, Any]:
@@ -120,16 +127,6 @@ class RunBundle:
         """The settings in study.toml, if the last plan accepted the file as it is now."""
         return _object("study.toml", self._core.study_json())
 
-    @contextmanager
-    def accepting_study_toml(self) -> Iterator[None]:
-        """Accepts the current study.toml for later steps, unless the work inside fails."""
-        accepted = self._core.accept_study()
-        try:
-            yield
-        except BaseException:
-            self._core.take_back(accepted)
-            raise
-
     def read_manifest(self) -> dict[str, Any]:
         return _object("manifest.json", self._core.manifest_json())
 
@@ -139,7 +136,7 @@ class RunBundle:
         Fails if the study was changed in the meantime, if looks at the test set are missing, or if
         `artifact_checksums` is not the stored one.
         """
-        self._core.write_manifest_json(json.dumps(manifest))
+        self._core.write_manifest_json(_plain_json("manifest", manifest))
 
     def read_ledger(self) -> dict[str, Any]:
         return _object("withdrawal_ledger.json", self._core.ledger_json())
@@ -150,7 +147,7 @@ class RunBundle:
         Fails if a stored entry is missing or different. To replace an entry, call
         `register_lineage`. Withdrawals cannot be undone.
         """
-        self._core.write_ledger_json(json.dumps(ledger))
+        self._core.write_ledger_json(_plain_json("ledger", ledger))
 
     def register_lineage(
         self, artifact_id: str, kind: str, parents: Iterable[str] | None = None
@@ -174,26 +171,37 @@ class RunBundle:
     def delete_withdrawn(self) -> Deletion:
         """Deletes withdrawn trials' data, and the models and reports made from them.
 
-        The assignment and split tables keep a row per trial, so its block still counts as
-        incomplete, but nothing says whose trial it was. This cannot be undone.
+        The assignment and split tables keep a row for each trial, so that its block still counts
+        as incomplete, and the ledger keeps every withdrawn ID, so that nobody adds the data again.
+        Nothing says any more whose trial it was, unless only one person withdrew. `kept` in the
+        result says the same for this study. This cannot be undone.
 
         Fails if a file cannot be deleted or replaced, for example because another program uses it.
         Data can still be on the disk then. Close that program and call this again.
         """
-        trials, artifacts = self._core.delete_withdrawn()
-        return {"trials": trials, "artifacts": artifacts}
+        trials, artifacts, kept = self._core.delete_withdrawn()
+        return {"trials": trials, "artifacts": artifacts, "kept": kept}
 
-    def write_model(self, name: str, payload: Record) -> str:
-        """Stores a model as JSON and returns its path inside the bundle."""
-        return self._core.write_model(name, _json(payload))
+    def write_model(self, name: str, payload: Record, *, sources: Iterable[str]) -> str:
+        """Stores a model as JSON with the trials it was made from.
+
+        If one of these trials is withdrawn later, nobody can read the model any more. Returns the
+        path of the file inside the bundle.
+        """
+        return self._core.write_model(name, _json(payload), set(sources))
 
     def read_model(self, name: str) -> dict[str, Any]:
         return _object(f"model/{name}.json", self._core.read_model(name))
 
-    def record_test_opening(self, model_names: Iterable[str]) -> dict[str, int]:
-        """Logs one look at the test set, and counts the looks taken for other models."""
-        times, others = self._core.record_test_opening(set(model_names))
-        return {"times_opened": times, "other_models_tested_before": others}
+    def record_test_opening(self, model_names: Iterable[str]) -> TestUse:
+        """Logs one look at the test set, and compares it with the looks before."""
+        times, others, left_out, added = self._core.record_test_opening(set(model_names))
+        return {
+            "times_opened": times,
+            "other_models_tested_before": others,
+            "left_out": left_out,
+            "added": added,
+        }
 
     def check_trials(self, among: Iterable[str] | None = None) -> list[str]:
         """Compares the tables with each other.
@@ -250,7 +258,7 @@ class RunBundle:
 
         `made_with` holds the settings that produced them, if any did.
         """
-        made_with_json = None if made_with is None else json.dumps(made_with)
+        made_with_json = None if made_with is None else _plain_json("made_with", made_with)
         return self._core.write_splits(records, made_with_json)
 
     def read_splits(self) -> list[dict[str, Any]]:

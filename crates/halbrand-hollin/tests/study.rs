@@ -3,13 +3,15 @@
 mod common;
 
 use std::collections::BTreeMap;
+use std::sync::atomic::AtomicBool;
 
 use common::{
     easy_study, fit_request, run, settings, test_request, trial, trials, A, B, BETWEEN, FIRST_LOOK,
 };
 use halbrand_hollin::{
-    fit_models, recording_digest, EstimatorName, FitRequest, HollinError, OutsiderAgent,
-    SealedTest, SelectedBecause, Slices, TestRequest, TestSet, Trial, WithdrawnTrial,
+    fit_models, fit_models_until, recording_digest, EstimatorName, EvaluationReport, FitRequest,
+    HollinError, LeftOutTrial, OutsiderAgent, SealedTest, SelectedBecause, Slices, TestRequest,
+    TestSet, Trial, WithdrawnTrial,
 };
 use halbrand_westfold::{
     SplitRole::{
@@ -38,6 +40,13 @@ fn refusal(request: TestRequest) -> HollinError {
         Ok(_) => panic!("the test should have been refused"),
         Err(error) => error,
     }
+}
+
+#[test]
+fn nothing_is_trained_after_it_should_stop() {
+    let request = two_models(&easy_study(), Logistic, WhiteTree);
+    let error = fit_models_until(request, &AtomicBool::new(true)).unwrap_err();
+    assert_eq!(error, HollinError::Stopped);
 }
 
 // --- Selection ---------------------------------------------------------------------------------
@@ -937,6 +946,7 @@ fn a_test_set_that_was_used_before_is_warned_about() {
         let opened = TestSet {
             times_opened: 3,
             other_models_tested_before: others,
+            ..FIRST_LOOK
         };
         SealedTest::new(ready(&easy_study()))
             .unwrap()
@@ -947,6 +957,54 @@ fn a_test_set_that_was_used_before_is_warned_about() {
     assert!(look(0).is_empty());
     assert!(look(1)[0].contains("score 1 other model, so"));
     assert!(look(2)[0].contains("score 2 other models, so"));
+}
+
+#[test]
+fn a_test_set_that_is_not_the_first_one_any_more_is_warned_about() {
+    let test = SealedTest::new(ready(&easy_study())).unwrap();
+    let left_out = |id: &str| LeftOutTrial {
+        trial_id: id.to_string(),
+        block_id: "gone".to_string(),
+        outsider: false,
+    };
+    let first = test.run(FIRST_LOOK).unwrap();
+    let one = test.run(TestSet {
+        left_out: vec![left_out("a")],
+        ..FIRST_LOOK
+    });
+    let one = one.unwrap();
+    assert_eq!(
+        one.warnings,
+        [
+            "1 trial (a) of the first test is left out of this one, so the result can look better \
+             than it is; confirm on new trials"
+        ]
+    );
+    let blocks = |report: &EvaluationReport| {
+        let result = report.models.values().next().unwrap();
+        result.scorecard.joint_task_success.scheduled_blocks
+    };
+    assert_eq!(blocks(&one), blocks(&first) + 1);
+
+    let both = test.run(TestSet {
+        excluded: 5,
+        left_out: vec![left_out("a"), left_out("b")],
+        added: ["c", "d", "e", "f"].map(String::from).to_vec(),
+        ..FIRST_LOOK
+    });
+    let both = both.unwrap();
+    assert_eq!(
+        both.warnings,
+        [
+            "2 trials (a, b) of the first test are left out of this one, so the result can look \
+             better than it is; confirm on new trials",
+            "4 trials (c, d, e, ...) joined after the first test, so this is not the test that \
+             was planned; confirm on new trials",
+        ]
+    );
+    let text = both.to_string();
+    let excluded = "The test set was opened once. The splits leave 5 trials out of it.";
+    assert!(text.contains(excluded), "{text}");
 }
 
 #[test]

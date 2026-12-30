@@ -6,12 +6,17 @@
 //! at any moment leaves either the old bundle or the new one. The next change tidies up.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File};
-use std::io::{self, ErrorKind, Write};
+use std::fs::{self, File, TryLockError};
+use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use halbrand_anor::{sha256_hex, AnorError, RunManifest};
 
+use crate::disk;
 use crate::error::{At, BundleError, Result};
 use crate::json;
 use crate::tables::TABLE_FILES;
@@ -21,9 +26,28 @@ pub(crate) const STUDY: &str = "study.toml";
 const PENDING: &str = ".pending";
 const LOCK: &str = ".lock";
 
+/// The largest file of its kind, in bytes. Without a limit, a small archive that someone sends
+/// could hold a file that fills the memory.
+fn largest(name: &str) -> u64 {
+    match name {
+        STUDY => 1 << 20,
+        name if name.ends_with(".parquet") => 2 << 30,
+        _ => 256 << 20,
+    }
+}
+
+/// How often a change looks whether another program is done with the bundle.
+const LOOK_AGAIN: Duration = Duration::from_millis(10);
+/// How long it waits before it says so.
+const QUIET: Duration = Duration::from_secs(1);
+
 #[derive(Debug, Clone)]
 pub(crate) struct Files {
     root: PathBuf,
+    /// No change begins once this is true.
+    pub(crate) stop: Arc<AtomicBool>,
+    /// Hears about a change that has to wait.
+    pub(crate) on_wait: fn(&str),
 }
 
 /// The files that one version of the manifest records.
@@ -48,7 +72,11 @@ struct Lock {
 
 impl Files {
     pub(crate) fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            stop: Arc::default(),
+            on_wait: |_| {},
+        }
     }
 
     pub(crate) fn root(&self) -> &Path {
@@ -64,12 +92,9 @@ impl Files {
     }
 
     pub(crate) fn manifest(&self) -> Result<RunManifest> {
-        let path = self.path(MANIFEST);
-        match fs::read_to_string(&path) {
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                Err(BundleError::NotAStudy(self.root.clone()))
-            }
-            text => self.parse_manifest(&text.at(&path)?),
+        match read(&self.path(MANIFEST), MANIFEST)? {
+            Some(bytes) => self.parse_manifest(&as_text(MANIFEST, bytes)?),
+            None => Err(BundleError::NotAStudy(self.root.clone())),
         }
     }
 
@@ -115,16 +140,16 @@ impl Files {
         study_toml: &str,
         work: impl FnOnce(&mut Change) -> Result<()>,
     ) -> Result<()> {
-        fs::create_dir_all(&self.root).at(&self.root)?;
-        let lock = self.lock()?;
-        if self.path(MANIFEST).exists() {
-            return Err(BundleError::AlreadyAStudy(self.root.clone()));
-        }
+        disk::make_folder(&self.root).at(&self.root)?;
+        // Whoever has the lock of a new folder is creating a study in it.
+        let lock = self.try_lock()?;
+        let lock = lock.filter(|_| !self.path(MANIFEST).exists());
+        let lock = lock.ok_or_else(|| BundleError::AlreadyAStudy(self.root.clone()))?;
         for folder in ["model", "report"] {
             let path = self.path(folder);
-            fs::create_dir_all(&path).at(&path)?;
+            disk::make_folder(&path).at(&path)?;
         }
-        write_durably(&self.path(STUDY), study_toml.as_bytes())?;
+        write(&self.path(STUDY), STUDY, study_toml.as_bytes())?;
         let mut change = self.start(manifest, lock);
         work(&mut change)?;
         change.commit().map(|_| ())
@@ -132,14 +157,14 @@ impl Files {
 
     /// Does all of `work`, or none of it if it fails.
     pub(crate) fn change<T>(&self, work: impl FnOnce(&mut Change) -> Result<T>) -> Result<T> {
-        Ok(self.change_and_show(work)?.0)
+        self.change_and_show(work).map(|(result, _)| result)
     }
 
     /// Like [`change`](Self::change), but also returns the new manifest.
-    pub(crate) fn change_and_show<T>(
+    pub(crate) fn change_and_show<T, E: From<BundleError>>(
         &self,
-        work: impl FnOnce(&mut Change) -> Result<T>,
-    ) -> Result<(T, RunManifest)> {
+        work: impl FnOnce(&mut Change) -> Result<T, E>,
+    ) -> Result<(T, RunManifest), E> {
         // Checked first, so that a wrong path does not get a lock file.
         self.manifest()?;
         let lock = self.lock()?;
@@ -166,20 +191,39 @@ impl Files {
 
     /// Waits until nobody else changes the bundle.
     fn lock(&self) -> Result<Lock> {
+        let start = Instant::now();
+        let mut said = false;
+        loop {
+            if self.stop.load(Ordering::Relaxed) {
+                return Err(BundleError::Stopped);
+            }
+            if let Some(lock) = self.try_lock()? {
+                return Ok(lock);
+            }
+            if !said && start.elapsed() >= QUIET {
+                let root = self.root.display();
+                (self.on_wait)(&format!(
+                    "another program is changing {root}; waiting until it is done"
+                ));
+                said = true;
+            }
+            thread::sleep(LOOK_AGAIN);
+        }
+    }
+
+    /// The lock of the bundle, or `None` if another program has it.
+    fn try_lock(&self) -> Result<Option<Lock>> {
         let path = self.path(LOCK);
+        if fs::symlink_metadata(&path).is_ok_and(|found| !found.is_file()) {
+            return Err(BundleError::NotReal(LOCK.to_owned()));
+        }
         let file = File::options()
             .create(true)
             .truncate(false)
             .write(true)
             .open(&path)
             .at(&path)?;
-        match file.lock() {
-            // `prepare` still notices most other writers there.
-            Err(e) if has_no_locks(&e) => Ok(Lock { _file: None }),
-            // Only the caller knows whether the signal means that it should stop.
-            Err(e) if e.kind() == ErrorKind::Interrupted => Err(BundleError::Interrupted),
-            locked => locked.at(&path).map(|()| Lock { _file: Some(file) }),
-        }
+        lock_of(file.try_lock().map(|()| file), &path)
     }
 
     /// Finishes a change whose manifest is in place, or removes the traces of one that stopped
@@ -187,8 +231,8 @@ impl Files {
     fn recover(&self, manifest: &RunManifest) -> Result<()> {
         let pending = self.root.join(PENDING);
         // A link could lead to files that have nothing to do with the study.
-        if pending.is_symlink() {
-            return fs::remove_file(&pending).at(&pending);
+        if pending.is_symlink() || pending.is_file() {
+            return disk::remove_file(&pending).at(&pending);
         }
         let mut result = Ok(());
         let mut folders = BTreeSet::new();
@@ -199,10 +243,10 @@ impl Files {
         }
         // From here on, a power cut must not undo a move.
         folders.retain(|folder| folder.is_dir());
-        result = result.and(folders.iter().try_for_each(|folder| sync_folder(folder)));
-        if result.is_ok() {
+        result = result.and(sync(&folders));
+        if result.is_ok() && pending.exists() {
             // Only empty folders are left, and they do no harm.
-            let _ = fs::remove_dir_all(&pending);
+            let _ = disk::remove_folder(&pending);
         }
         result
     }
@@ -215,19 +259,35 @@ impl Files {
 
     fn put_in_place_or_remove(&self, name: &str, manifest: &RunManifest) -> Result<()> {
         let (waiting, place) = (self.pending(name), self.path(name));
-        let bytes = fs::read(&waiting).at(&waiting)?;
-        if manifest.artifact_checksums.get(name) != Some(&sha256_hex(&bytes)) {
-            return fs::remove_file(&waiting).at(&waiting);
+        let is_wanted = || -> Result<bool> {
+            let Some(recorded) = manifest.artifact_checksums.get(name) else {
+                return Ok(false);
+            };
+            let bytes = if waiting.is_symlink() {
+                None
+            } else {
+                read(&waiting, name)?
+            };
+            Ok(bytes.is_some_and(|bytes| sha256_hex(&bytes) == *recorded))
+        };
+        if !is_wanted()? {
+            return disk::remove_file(&waiting).at(&waiting);
         }
+        self.check_place(name)?;
         make_folder_of(&place)?;
-        fs::rename(&waiting, &place).at(&place)
+        disk::rename(&waiting, &place).at(&place)
     }
 
-    /// Fails if a file cannot go to its place, because a folder is there or a file is in the way.
+    /// Fails if a file cannot go to its place: a folder is there, a file is in the way, or a link
+    /// leads out of the study.
     fn check_place(&self, name: &str) -> Result<()> {
         let path = self.path(name);
-        let mut above = path.ancestors().skip(1).take_while(|p| *p != self.root);
-        if path.is_dir() || above.any(Path::is_file) {
+        let inside = path.ancestors().take_while(|p| *p != self.root);
+        if let Some(link) = inside.clone().find(|p| p.is_symlink()) {
+            let link = link.strip_prefix(&self.root).unwrap_or(link);
+            return Err(BundleError::NotReal(link.display().to_string()));
+        }
+        if path.is_dir() || inside.skip(1).any(Path::is_file) {
             return Err(BundleError::BadName(name.to_owned()));
         }
         Ok(())
@@ -251,11 +311,10 @@ impl Snapshot<'_> {
         // While another program puts files in place, one can move between two looks.
         let mut found = false;
         for place in [path.clone(), self.files.pending(name), path] {
-            match fs::read(&place) {
-                Ok(bytes) if sha256_hex(&bytes) == *recorded => return Ok(Some(bytes)),
-                Ok(_) => found = true,
-                Err(e) if e.kind() == ErrorKind::NotFound => {}
-                Err(e) => return Err(e).at(&place),
+            match read(&place, name)? {
+                Some(bytes) if sha256_hex(&bytes) == *recorded => return Ok(Some(bytes)),
+                Some(_) => found = true,
+                None => {}
             }
         }
         let name = name.to_owned();
@@ -268,14 +327,19 @@ impl Snapshot<'_> {
 
     pub(crate) fn text(&self, name: &str) -> Result<String> {
         let bytes = self.read(name)?;
-        let bytes = bytes.ok_or_else(|| BundleError::NotWritten(name.to_owned()))?;
-        String::from_utf8(bytes).map_err(|e| BundleError::unreadable(name, e))
+        as_text(
+            name,
+            bytes.ok_or_else(|| BundleError::NotWritten(name.to_owned()))?,
+        )
     }
 
     /// `study.toml` as it is now, which can be newer than the accepted one.
     pub(crate) fn study_toml(&self) -> Result<String> {
-        let path = self.files.path(STUDY);
-        fs::read_to_string(&path).at(&path)
+        let bytes = read(&self.files.path(STUDY), STUDY)?;
+        as_text(
+            STUDY,
+            bytes.ok_or_else(|| BundleError::Missing(STUDY.to_owned()))?,
+        )
     }
 }
 
@@ -318,7 +382,8 @@ impl Change<'_> {
         if unchanged && self.written.is_empty() && self.deleted.is_empty() {
             return Ok(self.manifest);
         }
-        self.manifest.changes += 1;
+        // Whoever edits the manifest can set it to the largest number there is.
+        self.manifest.changes = self.manifest.changes.wrapping_add(1);
         let manifest =
             json::file(&self.manifest).map_err(|e| BundleError::unreadable(MANIFEST, e))?;
         // Nobody could open a study whose manifest breaks a rule.
@@ -342,27 +407,28 @@ impl Change<'_> {
     /// Everything up to the step that makes the change real, and that step.
     fn prepare(&self, manifest: &str) -> Result<()> {
         let files = self.before.files;
-        self.written.keys().try_for_each(|n| files.check_place(n))?;
+        let mut changed = self.written.keys().chain(&self.deleted);
+        changed.try_for_each(|name| files.check_place(name))?;
         let new_manifest = files.pending(MANIFEST);
         make_folder_of(&new_manifest)?;
         let mut folders = BTreeSet::new();
         for (name, bytes) in &self.written {
             let path = files.pending(name);
-            write_durably(&path, bytes)?;
+            write(&path, name, bytes)?;
             folders.extend(path.parent().map(Path::to_owned));
         }
         for name in &self.deleted {
             let (from, to) = (files.path(name), files.pending(name));
             make_folder_of(&to)?;
-            match fs::rename(&from, &to) {
+            match disk::rename(&from, &to) {
                 Err(e) if e.kind() == ErrorKind::NotFound => continue,
                 moved => moved.at(&from)?,
             }
             let both = [&from, &to].into_iter();
             folders.extend(both.filter_map(|path| path.parent()).map(Path::to_owned));
         }
-        folders.iter().try_for_each(|folder| sync_folder(folder))?;
-        write_durably(&new_manifest, manifest.as_bytes())?;
+        sync(&folders)?;
+        write(&new_manifest, MANIFEST, manifest.as_bytes())?;
         match files.manifest() {
             Ok(now) if now != self.before.manifest => {
                 return Err(BundleError::Conflict);
@@ -371,8 +437,19 @@ impl Change<'_> {
             Err(other) => return Err(other),
         }
         let path = files.path(MANIFEST);
-        fs::rename(&new_manifest, &path).at(&path)?;
-        sync_folder(files.root())
+        disk::rename(&new_manifest, &path).at(&path)?;
+        disk::sync_folder(files.root()).at(files.root())
+    }
+}
+
+/// The lock that the drive gave, or `None` if another program has it.
+fn lock_of(tried: Result<File, TryLockError>, path: &Path) -> Result<Option<Lock>> {
+    match tried {
+        Ok(file) => Ok(Some(Lock { _file: Some(file) })),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        // Without a lock, `prepare` still notices most other writers.
+        Err(TryLockError::Error(e)) if has_no_locks(&e) => Ok(Some(Lock { _file: None })),
+        Err(TryLockError::Error(e)) => Err(e).at(path),
     }
 }
 
@@ -405,28 +482,56 @@ fn checksum_of_tables(manifest: &RunManifest) -> String {
     sha256_hex(tables.join("|").as_bytes())
 }
 
+/// Reads a file, or returns `None` if there is none. `name` is its name in the study.
+fn read(path: &Path, name: &str) -> Result<Option<Vec<u8>>> {
+    let found = match fs::metadata(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        found => found.at(path)?,
+    };
+    // Reading a pipe or a device might never end.
+    if !found.is_file() {
+        return Err(BundleError::unreadable(name, "it is not a file"));
+    }
+    if found.len() > largest(name) {
+        return Err(BundleError::unreadable(name, too_large(name)));
+    }
+    match fs::read(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        bytes => bytes.at(path).map(Some),
+    }
+}
+
+fn write(path: &Path, name: &str, bytes: &[u8]) -> Result<()> {
+    // Nobody could read it again.
+    if bytes.len() as u64 > largest(name) {
+        return Err(BundleError::TooLarge {
+            file: name.to_owned(),
+            problem: too_large(name),
+        });
+    }
+    make_folder_of(path)?;
+    disk::write(path, bytes).at(path)
+}
+
+fn too_large(name: &str) -> String {
+    let most = largest(name) >> 20;
+    format!("it is larger than {most} MiB, the most that Halbrand reads")
+}
+
+fn as_text(name: &str, bytes: Vec<u8>) -> Result<String> {
+    String::from_utf8(bytes).map_err(|_| BundleError::unreadable(name, "it is not UTF-8 text"))
+}
+
 fn make_folder_of(path: &Path) -> Result<()> {
     match path.parent() {
-        Some(folder) => fs::create_dir_all(folder).at(folder),
+        Some(folder) => disk::make_folder(folder).at(folder),
         None => Ok(()),
     }
 }
 
-/// Writes a file so that it is on the disk, not only on its way there, when this returns.
-fn write_durably(path: &Path, bytes: &[u8]) -> Result<()> {
-    make_folder_of(path)?;
-    let mut file = File::create(path).at(path)?;
-    file.write_all(bytes).at(path)?;
-    file.sync_all().at(path)
-}
-
-/// Makes sure that a renamed file keeps its new name after a power cut.
-fn sync_folder(folder: &Path) -> Result<()> {
-    // Windows cannot open a folder like a file, and does this by itself.
-    if cfg!(unix) {
-        File::open(folder).and_then(|f| f.sync_all()).at(folder)?;
-    }
-    Ok(())
+fn sync(folders: &BTreeSet<PathBuf>) -> Result<()> {
+    let mut folders = folders.iter();
+    folders.try_for_each(|folder| disk::sync_folder(folder).at(folder))
 }
 
 /// The names of all files in a folder and its subfolders, or none if there is no such folder.
@@ -452,11 +557,12 @@ fn files_below(folder: &Path) -> io::Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::collections::BTreeSet;
     use std::fs;
 
     use tempfile::TempDir;
 
-    use super::{sha256_hex, Files, MANIFEST};
+    use super::{sha256_hex, Files, Ordering, MANIFEST};
     use crate::{Bundle, BundleError, NewStudy};
 
     const STUDY: &str = "version = 1\nrecipe = \"agent\"\nclaim = \"model_family\"\n\
@@ -482,7 +588,7 @@ mod tests {
         let read = files.read(|snapshot| {
             attempts.set(attempts.get() + 1);
             if attempts.get() == 1 {
-                bundle.write_model("m", "{}").unwrap();
+                bundle.write_model("m", "{}", &BTreeSet::new()).unwrap();
                 return Err(BundleError::Changed("a file".to_owned()));
             }
             snapshot.text("model/m.json")
@@ -503,7 +609,7 @@ mod tests {
     #[test]
     fn a_change_notices_another_one_without_the_help_of_locks() {
         let (_folder, bundle, files) = study();
-        bundle.write_model("m", "{}").unwrap();
+        bundle.write_model("m", "{}", &BTreeSet::new()).unwrap();
         let mut other = files.manifest().unwrap();
         other.owner = "someone else".to_owned();
         let other = crate::json::file(&other).unwrap();
@@ -522,18 +628,22 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_drive_without_locks_is_told_from_one_that_fails() {
+        use std::fs::TryLockError;
         use std::io::Error;
-        for (code, none) in [
-            (libc::ENOLCK, true),
-            (libc::EOPNOTSUPP, true),
-            (libc::ENOSYS, true),
-            (libc::EIO, false),
-            (libc::EINTR, false),
-            (libc::EACCES, false),
-        ] {
-            let error = Error::from_raw_os_error(code);
-            assert_eq!(super::has_no_locks(&error), none, "{error}");
+        use std::path::Path;
+        let tried = |error| super::lock_of(Err(error), Path::new("x"));
+        let failed = |code| tried(TryLockError::Error(Error::from_raw_os_error(code)));
+        for code in [libc::ENOLCK, libc::EOPNOTSUPP, libc::ENOSYS] {
+            let lock = failed(code).unwrap();
+            assert!(lock.is_some_and(|lock| lock._file.is_none()), "{code}");
         }
+        for code in [libc::EIO, libc::EACCES] {
+            assert!(
+                matches!(failed(code), Err(BundleError::Io { .. })),
+                "{code}"
+            );
+        }
+        assert!(tried(TryLockError::WouldBlock).unwrap().is_none());
     }
 
     #[test]
@@ -544,6 +654,21 @@ mod tests {
         assert!(matches!(again, Err(BundleError::AlreadyAStudy(_))));
         assert_eq!(files.manifest().unwrap(), manifest);
         assert_eq!(fs::read_to_string(files.path("study.toml")).unwrap(), STUDY);
+    }
+
+    #[test]
+    fn nobody_waits_to_create_a_study_where_another_one_appears() {
+        let (folder, _bundle, files) = study();
+        let manifest = files.manifest().unwrap();
+        let new = Files::new(folder.path().join("new.hb"));
+        fs::create_dir(new.root()).unwrap();
+        let lock = new.try_lock().unwrap();
+        assert!(lock.is_some());
+        // If it waited, this would stop it.
+        new.stop.store(true, Ordering::Relaxed);
+        let created = new.create(manifest, STUDY, |_| Ok(()));
+        assert!(matches!(created, Err(BundleError::AlreadyAStudy(_))));
+        assert!(!new.path("study.toml").exists());
     }
 
     #[test]
@@ -574,13 +699,15 @@ mod tests {
     #[test]
     fn a_file_needs_a_place_of_its_own() {
         let (_folder, bundle, files) = study();
-        bundle.write_model("m", "{}").unwrap();
+        bundle.write_model("m", "{}", &BTreeSet::new()).unwrap();
         fs::create_dir(files.path("model/taken.json")).unwrap();
         for name in ["m.json/below", "taken"] {
-            let error = bundle.write_model(name, "{}").unwrap_err();
+            let error = bundle
+                .write_model(name, "{}", &BTreeSet::new())
+                .unwrap_err();
             assert!(matches!(error, BundleError::BadName(_)), "{error}");
         }
-        bundle.write_model("a/b", "[]").unwrap();
+        bundle.write_model("a/b", "[]", &BTreeSet::new()).unwrap();
         assert_eq!(bundle.read_model("a/b").unwrap(), "[]");
         assert_eq!(bundle.read_model("m").unwrap(), "{}");
     }

@@ -12,7 +12,7 @@ pub mod study;
 mod text;
 
 pub use error::{AnorError, AnorResult};
-pub use json::read_json;
+pub use json::{read_json, read_stored_json, stored_json_problem};
 pub use lineage::{
     ArtifactLineageGraph, ArtifactNode, WithdrawalAuditEntry, WithdrawalImpact, WithdrawalLedger,
 };
@@ -33,4 +33,4 @@ pub use study::{
     parse_study_toml, AuditConfig, ContinuityConfig, ExtractConfig, PrivacyConfig, StudyConfig,
     DEFAULT_SEED, MAX_SOLVER_WIDTH_CAP,
 };
-pub use text::{is_invisible, printable, printable_lines};
+pub use text::{is_invisible, printable, printable_lines, shortened};

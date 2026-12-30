@@ -207,6 +207,8 @@ def test_deleting_withdrawn_records_removes_them_from_disk(tmp_path: Path) -> No
     deleted = study.delete_withdrawn()
     assert deleted["trials"] == 4
     assert "model/logistic" in deleted["artifacts"]
+    files = ["assignments.parquet", "splits.parquet", "withdrawal_ledger.json"]
+    assert [kept.split()[0] for kept in deleted["kept"]] == files
     assert not (study.bundle.model_dir / "logistic.json").exists()
 
     bundle = hb.Study(study.root).bundle
@@ -281,6 +283,7 @@ def test_withdraw_from_the_command_line(tmp_path: Path, capsys: pytest.CaptureFi
     out = json.loads(capsys.readouterr().out)
     assert out["impact"]["requires_retraining"] is True
     assert out["deleted"]["trials"] == 4
+    assert "each of the 4 deleted trials" in out["deleted"]["kept"][0]
     assert main(["test", str(study.root)]) == 2
 
 
@@ -303,15 +306,28 @@ def test_every_look_at_the_test_set_is_counted(tmp_path: Path) -> None:
     study = crossed_study(tmp_path / "s.hb")
     study.train(estimator="logistic", challenger=None)
     first = study.evaluate()
-    assert first["test_set"] == {"times_opened": 1, "other_models_tested_before": 0}
+    unchanged = {"excluded": 0, "left_out": [], "added": []}
+    assert first["test_set"] == {
+        "times_opened": 1,
+        "other_models_tested_before": 0,
+        **unchanged,
+    }
     assert first["warnings"] == []
 
     again = hb.Study(study.root).evaluate()
-    assert again["test_set"] == {"times_opened": 2, "other_models_tested_before": 0}
+    assert again["test_set"] == {
+        "times_opened": 2,
+        "other_models_tested_before": 0,
+        **unchanged,
+    }
     assert again["warnings"] == []
 
     study.train(estimator="white_tree", challenger=None)
     second_model = study.evaluate()
-    assert second_model["test_set"] == {"times_opened": 3, "other_models_tested_before": 1}
+    assert second_model["test_set"] == {
+        "times_opened": 3,
+        "other_models_tested_before": 1,
+        **unchanged,
+    }
     assert "already" in second_model["warnings"][0]
     assert "already" in str(study.report(as_markdown=True))

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use halbrand_anor::{
     shown_field, validate_assignment, validate_context, validate_identifier,
-    validate_label_targets, validate_label_trust, validate_new_observation,
+    validate_label_targets, validate_label_trust, validate_new_observation, validate_observation,
     validate_one_row_per_trial, validate_outcome, validate_text, AnorResult, AssignmentRecord,
     ContextRecord, Factor, InputMode, LabelRecord, LabelSource, ObservationRecord, OutcomeRecord,
     PhysicalUnit, SourceGranularity, TerminalStatus, LONGEST_TEXT,
@@ -12,7 +12,6 @@ use halbrand_anor::{
 use halbrand_westfold::{verify_disjoint_splits, TrialSplitRow};
 use serde_json::{Map, Value as Json};
 
-use crate::error::{BundleError, Result};
 use crate::json;
 use crate::names::Named;
 use crate::record::{problem, required, Record, Row, Value};
@@ -155,15 +154,17 @@ impl Record for ObservationRecord {
         })
     }
 
-    fn unpack(row: &mut Row) -> Result<()> {
+    /// About 2 GB of memory.
+    const MOST_ROWS: usize = 10_000_000;
+
+    fn unpack(row: &mut Row) -> AnorResult<()> {
         if let Value::Text(flags) = row.take(FLAGS) {
             let flags = if flags == "[]" {
                 Vec::new()
             } else {
                 // The error of the JSON parser would repeat the text.
-                serde_json::from_str(&flags).map_err(|_| {
-                    BundleError::unreadable(Self::FILE, format!("{FLAGS} is not a list of names"))
-                })?
+                serde_json::from_str(&flags)
+                    .map_err(|_| problem(FLAGS, "must be a list of names"))?
             };
             row.set("quality_flags", Value::Texts(flags));
         }
@@ -172,6 +173,11 @@ impl Record for ObservationRecord {
 
     fn check(&self) -> AnorResult<()> {
         validate_new_observation(self)
+    }
+
+    /// Earlier versions stored names with a slash.
+    fn check_stored(&self) -> AnorResult<()> {
+        validate_observation(self)
     }
 
     /// An event may be there twice, because recorders send some again. Replay sorts that out.
@@ -258,17 +264,18 @@ impl Record for ContextRecord {
         let repeated = repeated.map(|text| stored_factors(&text).unwrap_or_default());
         let lost = |name: &String| !record.factors.contains_key(name);
         if repeated.is_some_and(|fields| fields.keys().any(lost)) {
-            let advice = "holds a field that the record lacks; give every field by its own name";
+            let advice =
+                "holds a field that the record lacks; give every field by its own name, or \
+                          leave factors_json out to drop it";
             return Err(problem(FACTORS, advice));
         }
         Ok(record)
     }
 
-    fn unpack(row: &mut Row) -> Result<()> {
+    fn unpack(row: &mut Row) -> AnorResult<()> {
         if let Value::Text(text) = row.take(FACTORS) {
-            let fields = stored_factors(&text).ok_or_else(|| {
-                BundleError::unreadable(Self::FILE, format!("{FACTORS} does not hold fields"))
-            })?;
+            let fields = stored_factors(&text)
+                .ok_or_else(|| problem(FACTORS, "must hold fields by their name"))?;
             for (name, value) in fields {
                 let value = match value {
                     Json::Null => Value::Missing,
@@ -457,7 +464,8 @@ mod tests {
     /// written here. A panic would end the test.
     fn check_damage<R: Record>(written_by_pyarrow: &[u8]) {
         let columns = columns_of::<R>();
-        let read = |bytes: Vec<u8>| Table::from_parquet(R::FILE, bytes, &columns, None);
+        let read =
+            |bytes: Vec<u8>| Table::from_parquet(R::FILE, bytes, &columns, None, R::MOST_ROWS);
         let table = read(written_by_pyarrow.to_vec()).unwrap();
         let written_here = table.to_parquet(R::FILE).unwrap();
         for good in [written_by_pyarrow, &written_here] {
@@ -469,7 +477,7 @@ mod tests {
                     bytes[at] = wrong;
                     match read(bytes) {
                         Ok(table) => (0..table.len()).for_each(|row| {
-                            let _ = from_table::<R>(&table, row);
+                            let _ = from_table(&table, row, R::check_stored);
                         }),
                         Err(error) => {
                             assert!(error.to_string().starts_with(R::FILE), "{error}");

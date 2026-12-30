@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use halbrand_anor::{parse_study_toml, printable, sha256_hex};
+use halbrand_anor::{printable, sha256_hex, StudyConfig};
 use serde::{Deserialize, Serialize};
 
 use crate::action::{Action, Known};
@@ -417,7 +417,7 @@ fn study_toml(
         },
     };
     let text = toml::to_string(&study).expect("plain values can always be written as TOML");
-    debug_assert!(parse_study_toml(&text).is_ok(), "{text}");
+    debug_assert!(toml::from_str::<StudyConfig>(&text).is_ok(), "{text}");
     Ok(text)
 }
 
