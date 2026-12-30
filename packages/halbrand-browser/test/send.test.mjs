@@ -17,7 +17,7 @@ const settled = () => new Promise((resolve) => setImmediate(resolve));
 
 /** A collector with a server that answers when it is told to. */
 function start(t, settings = {}) {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.timers.enable({ apis: ["setInterval"] });
   const warn = t.mock.method(console, "warn", () => {});
   const collector = new BrowserSessionCollector("t1", { streamId: "page-1", maxEvents: 5000 });
   const record = (count) => {
@@ -117,7 +117,7 @@ test("a page that is left with little to send makes one request", (t) => {
 });
 
 test("a page that is left uses the room that its other requests have left", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.timers.enable({ apis: ["setInterval"] });
   const warn = t.mock.method(console, "warn", () => {});
   for (const [others, least] of [[0, 58_000], [10_000, 45_000], [40_000, 15_000], [60_000, 1_000]]) {
     warn.mock.resetCalls();
@@ -150,7 +150,7 @@ test("what was not confirmed is sent again, less and less often", async (t) => {
   const failures = [{ ok: false }, false, new TypeError("no connection"), { ok: false }];
   let expected = 0;
   // Each new wait counts from the attempt after the failure.
-  for (const [i, wait] of [1000, 1000, 2000, 4000, 8000, 16000, 32000, 60000, 60000].entries()) {
+  for (const [i, wait] of [1000, 1000, 2000, 4000, 8000, 10000, 10000, 10000, 10000].entries()) {
     t.mock.timers.tick(wait - 1);
     assert.equal(sent.length, expected);
     t.mock.timers.tick(1);
@@ -173,13 +173,28 @@ test("what was not confirmed is sent again, less and less often", async (t) => {
   page.window.dispatchEvent(new Event("pagehide"));
   assert.equal(sent.length, expected + 1);
   await answer(true);
-  t.mock.timers.tick(60_000);
   record(1);
   t.mock.timers.tick(1000);
   assert.deepEqual(seqs(sent.at(-1)), [1]);
 });
 
-test("a pace slower than once a minute stays as it is when a request fails", async (t) => {
+test("when the browser is online again, it sends at once and at the usual pace", async (t) => {
+  const { record, sent, answer, seqs } = start(t);
+  record(1);
+  for (const wait of [1000, 1000, 2000, 4000]) {
+    t.mock.timers.tick(wait);
+    await answer(false);
+  }
+  // The next attempt would come after eight seconds.
+  page.window.dispatchEvent(new Event("online"));
+  assert.equal(sent.length, 5);
+  await answer(true);
+  record(1);
+  t.mock.timers.tick(1000);
+  assert.deepEqual(sent.map(seqs), [[0], [0], [0], [0], [0], [1]]);
+});
+
+test("a pace slower than once in ten seconds stays as it is when a request fails", async (t) => {
   const { record, sent, answer } = start(t, { everyMs: 100_000 });
   record(1);
   for (let i = 1; i <= 4; i++) {
@@ -259,6 +274,17 @@ test("stopping sends the rest, and gives back what was not confirmed", async (t)
   page.document.dispatchEvent(new Event("visibilitychange"));
   assert.equal(sent.length, 4);
   assert.equal(collector.takeBatch().length, 1);
+});
+
+test("a page that is left while it stops sending uses the room of a closing page", async (t) => {
+  const { record, sent, stop } = start(t);
+  record(1000);
+  stop();
+  await settled();
+  assert.equal(sent.length, 1);
+  page.window.dispatchEvent(new Event("pagehide"));
+  const bytes = sent.map(size).reduce((sum, one) => sum + one);
+  assert.ok(bytes > 58_000 && bytes <= 60_000, String(bytes));
 });
 
 test("a send function that fails at once is a failure like any other", async (t) => {

@@ -27,8 +27,8 @@ const BYTES_WHILE_STAYING = MOST_BYTES_ON_THE_WAY / 2;
 const LEAST_BYTES_LEFT = 2000;
 /** More events than fit into all of it. */
 const MOST_EVENTS_TAKEN = 300;
-const LONGEST_WAIT_MS = 60_000;
-/** `setTimeout()` does not wait at all if it is given more. */
+const LONGEST_WAIT_MS = 10_000;
+/** A timer does not wait at all if it is given more. */
 const LONGEST_TIMER_MS = 2 ** 31 - 1;
 
 /**
@@ -56,8 +56,11 @@ export function sendBatches(
   const waiting: ObservationRecord[] = [];
   const requests = new Set<Promise<void>>();
   let bytesOnTheWay = 0;
-  let wait = everyMs;
   let failed = false;
+  /** The timer leaves out more and more turns while the server stays away. */
+  const mostTurns = Math.max(1, Math.floor(LONGEST_WAIT_MS / everyMs));
+  let turns = 1;
+  let turnsLeft = 1;
 
   /**
    * Sends one batch, if no more than this many bytes are then on their way. It starts the request
@@ -117,6 +120,7 @@ export function sendBatches(
       }
       if (!stored) throw new Error("the server did not say that it has stored them");
       failed = false;
+      turnsLeft = 1;
       return true;
     } catch (error) {
       // Once is enough if a server stays away.
@@ -126,10 +130,12 @@ export function sendBatches(
     }
   }
 
-  let timer = setTimeout(function next() {
-    wait = failed ? Math.min(2 * wait, Math.max(everyMs, LONGEST_WAIT_MS)) : everyMs;
+  const timer = setInterval(() => {
+    turnsLeft -= 1;
+    if (turnsLeft > 0) return;
+    turns = failed ? Math.min(2 * turns, mostTurns) : 1;
+    turnsLeft = turns;
     sendNext();
-    timer = setTimeout(next, wait);
   }, everyMs);
   const listeners = new AbortController();
   const { signal } = listeners;
@@ -137,13 +143,14 @@ export function sendBatches(
   const hidden = () => document.visibilityState === "hidden" && sendWhileLeaving();
   document.addEventListener("visibilitychange", hidden, { signal });
   addEventListener("pagehide", sendWhileLeaving, { signal });
+  addEventListener("online", () => sendNext(), { signal });
 
   async function allAnswered(): Promise<void> {
     while (requests.size > 0) await Promise.all(requests);
   }
 
   return async () => {
-    clearTimeout(timer);
+    clearInterval(timer);
     await allAnswered();
     sendNext();
     await allAnswered();
