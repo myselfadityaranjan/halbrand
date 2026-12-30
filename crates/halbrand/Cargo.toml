@@ -27,5 +27,6 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+halbrand-bundle = { workspace = true, features = ["watch-changes"] }
 proptest = { workspace = true }
 tempfile = { workspace = true }

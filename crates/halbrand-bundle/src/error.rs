@@ -50,6 +50,16 @@ pub enum BundleError {
     #[error("'{0}' cannot be the name of a file in a study")]
     BadName(String),
 
+    /// Changing it would change something outside the study, or leave a copy there.
+    #[error(
+        "{0} in the folder of the study is a link or a device, so nothing was changed; put the \
+         real file or folder in its place"
+    )]
+    NotReal(String),
+
+    #[error("{file} cannot be stored: {problem}")]
+    TooLarge { file: String, problem: String },
+
     #[error("manifest.json has changed since you read it; read it again and repeat your change")]
     Conflict,
 
@@ -134,9 +144,12 @@ fn counted(trials: usize) -> String {
 
 impl BundleError {
     pub(crate) fn old_file_left(change: &'static str) -> impl FnOnce(Self) -> Self {
-        move |error| Self::OldFileLeft {
-            change,
-            error: Box::new(error),
+        move |error| match error {
+            Self::Io { .. } => Self::OldFileLeft {
+                change,
+                error: Box::new(error),
+            },
+            other => other,
         }
     }
 

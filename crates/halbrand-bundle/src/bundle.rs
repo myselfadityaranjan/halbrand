@@ -358,9 +358,12 @@ impl Bundle {
             for node in ledger.graph.revoked() {
                 let id = &node.artifact_id;
                 let names = [id.clone(), format!("{id}.json")];
+                // The name of a trial can be that of a table.
+                let is_artifact =
+                    |name: &str| name.starts_with("model/") || name.starts_with("report/");
                 let stored: Vec<_> = names
                     .iter()
-                    .filter(|name| change.before().records(name))
+                    .filter(|name| is_artifact(name) && change.before().records(name))
                     .collect();
                 if !stored.is_empty() {
                     artifacts.push(id.clone());

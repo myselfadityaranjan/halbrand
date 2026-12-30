@@ -5,6 +5,7 @@
 
 mod bundle;
 mod contents;
+mod disk;
 mod error;
 mod files;
 mod json;
@@ -18,6 +19,8 @@ mod trials;
 
 pub use bundle::{AcceptedStudy, Bundle, Deleted, NewStudy, Observations, Tables, TestUse, Trust};
 pub use contents::{Contents, Reports, StoredReport, Update};
+#[cfg(feature = "watch-changes")]
+pub use disk::watch::before_each_change;
 pub use error::{BundleError, Result};
 pub use json::{file as json_file, line as json_line};
 pub use names::Named;

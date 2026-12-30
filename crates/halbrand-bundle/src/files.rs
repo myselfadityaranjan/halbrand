@@ -7,11 +7,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 
 use halbrand_anor::{sha256_hex, AnorError, RunManifest};
 
+use crate::disk;
 use crate::error::{At, BundleError, Result};
 use crate::json;
 use crate::tables::TABLE_FILES;
@@ -20,6 +21,16 @@ pub(crate) const MANIFEST: &str = "manifest.json";
 pub(crate) const STUDY: &str = "study.toml";
 const PENDING: &str = ".pending";
 const LOCK: &str = ".lock";
+
+/// The largest file of its kind, in bytes. Without a limit, a small archive that someone sends
+/// could hold a file that fills the memory.
+fn largest(name: &str) -> u64 {
+    match name {
+        STUDY => 1 << 20,
+        name if name.ends_with(".parquet") => 2 << 30,
+        _ => 256 << 20,
+    }
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct Files {
@@ -64,12 +75,9 @@ impl Files {
     }
 
     pub(crate) fn manifest(&self) -> Result<RunManifest> {
-        let path = self.path(MANIFEST);
-        match fs::read_to_string(&path) {
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                Err(BundleError::NotAStudy(self.root.clone()))
-            }
-            text => self.parse_manifest(&text.at(&path)?),
+        match read(&self.path(MANIFEST), MANIFEST)? {
+            Some(bytes) => self.parse_manifest(&as_text(MANIFEST, bytes)?),
+            None => Err(BundleError::NotAStudy(self.root.clone())),
         }
     }
 
@@ -115,16 +123,16 @@ impl Files {
         study_toml: &str,
         work: impl FnOnce(&mut Change) -> Result<()>,
     ) -> Result<()> {
-        fs::create_dir_all(&self.root).at(&self.root)?;
+        disk::make_folder(&self.root).at(&self.root)?;
         let lock = self.lock()?;
         if self.path(MANIFEST).exists() {
             return Err(BundleError::AlreadyAStudy(self.root.clone()));
         }
         for folder in ["model", "report"] {
             let path = self.path(folder);
-            fs::create_dir_all(&path).at(&path)?;
+            disk::make_folder(&path).at(&path)?;
         }
-        write_durably(&self.path(STUDY), study_toml.as_bytes())?;
+        write(&self.path(STUDY), STUDY, study_toml.as_bytes())?;
         let mut change = self.start(manifest, lock);
         work(&mut change)?;
         change.commit().map(|_| ())
@@ -167,6 +175,9 @@ impl Files {
     /// Waits until nobody else changes the bundle.
     fn lock(&self) -> Result<Lock> {
         let path = self.path(LOCK);
+        if fs::symlink_metadata(&path).is_ok_and(|found| !found.is_file()) {
+            return Err(BundleError::NotReal(LOCK.to_owned()));
+        }
         let file = File::options()
             .create(true)
             .truncate(false)
@@ -187,8 +198,8 @@ impl Files {
     fn recover(&self, manifest: &RunManifest) -> Result<()> {
         let pending = self.root.join(PENDING);
         // A link could lead to files that have nothing to do with the study.
-        if pending.is_symlink() {
-            return fs::remove_file(&pending).at(&pending);
+        if pending.is_symlink() || pending.is_file() {
+            return disk::remove_file(&pending).at(&pending);
         }
         let mut result = Ok(());
         let mut folders = BTreeSet::new();
@@ -199,10 +210,10 @@ impl Files {
         }
         // From here on, a power cut must not undo a move.
         folders.retain(|folder| folder.is_dir());
-        result = result.and(folders.iter().try_for_each(|folder| sync_folder(folder)));
-        if result.is_ok() {
+        result = result.and(sync(&folders));
+        if result.is_ok() && pending.exists() {
             // Only empty folders are left, and they do no harm.
-            let _ = fs::remove_dir_all(&pending);
+            let _ = disk::remove_folder(&pending);
         }
         result
     }
@@ -215,19 +226,35 @@ impl Files {
 
     fn put_in_place_or_remove(&self, name: &str, manifest: &RunManifest) -> Result<()> {
         let (waiting, place) = (self.pending(name), self.path(name));
-        let bytes = fs::read(&waiting).at(&waiting)?;
-        if manifest.artifact_checksums.get(name) != Some(&sha256_hex(&bytes)) {
-            return fs::remove_file(&waiting).at(&waiting);
+        let is_wanted = || -> Result<bool> {
+            let Some(recorded) = manifest.artifact_checksums.get(name) else {
+                return Ok(false);
+            };
+            let bytes = if waiting.is_symlink() {
+                None
+            } else {
+                read(&waiting, name)?
+            };
+            Ok(bytes.is_some_and(|bytes| sha256_hex(&bytes) == *recorded))
+        };
+        if !is_wanted()? {
+            return disk::remove_file(&waiting).at(&waiting);
         }
+        self.check_place(name)?;
         make_folder_of(&place)?;
-        fs::rename(&waiting, &place).at(&place)
+        disk::rename(&waiting, &place).at(&place)
     }
 
-    /// Fails if a file cannot go to its place, because a folder is there or a file is in the way.
+    /// Fails if a file cannot go to its place: a folder is there, a file is in the way, or a link
+    /// leads out of the study.
     fn check_place(&self, name: &str) -> Result<()> {
         let path = self.path(name);
-        let mut above = path.ancestors().skip(1).take_while(|p| *p != self.root);
-        if path.is_dir() || above.any(Path::is_file) {
+        let inside = path.ancestors().take_while(|p| *p != self.root);
+        if let Some(link) = inside.clone().find(|p| p.is_symlink()) {
+            let link = link.strip_prefix(&self.root).unwrap_or(link);
+            return Err(BundleError::NotReal(link.display().to_string()));
+        }
+        if path.is_dir() || inside.skip(1).any(Path::is_file) {
             return Err(BundleError::BadName(name.to_owned()));
         }
         Ok(())
@@ -251,11 +278,10 @@ impl Snapshot<'_> {
         // While another program puts files in place, one can move between two looks.
         let mut found = false;
         for place in [path.clone(), self.files.pending(name), path] {
-            match fs::read(&place) {
-                Ok(bytes) if sha256_hex(&bytes) == *recorded => return Ok(Some(bytes)),
-                Ok(_) => found = true,
-                Err(e) if e.kind() == ErrorKind::NotFound => {}
-                Err(e) => return Err(e).at(&place),
+            match read(&place, name)? {
+                Some(bytes) if sha256_hex(&bytes) == *recorded => return Ok(Some(bytes)),
+                Some(_) => found = true,
+                None => {}
             }
         }
         let name = name.to_owned();
@@ -268,14 +294,19 @@ impl Snapshot<'_> {
 
     pub(crate) fn text(&self, name: &str) -> Result<String> {
         let bytes = self.read(name)?;
-        let bytes = bytes.ok_or_else(|| BundleError::NotWritten(name.to_owned()))?;
-        String::from_utf8(bytes).map_err(|e| BundleError::unreadable(name, e))
+        as_text(
+            name,
+            bytes.ok_or_else(|| BundleError::NotWritten(name.to_owned()))?,
+        )
     }
 
     /// `study.toml` as it is now, which can be newer than the accepted one.
     pub(crate) fn study_toml(&self) -> Result<String> {
-        let path = self.files.path(STUDY);
-        fs::read_to_string(&path).at(&path)
+        let bytes = read(&self.files.path(STUDY), STUDY)?;
+        as_text(
+            STUDY,
+            bytes.ok_or_else(|| BundleError::Missing(STUDY.to_owned()))?,
+        )
     }
 }
 
@@ -342,27 +373,28 @@ impl Change<'_> {
     /// Everything up to the step that makes the change real, and that step.
     fn prepare(&self, manifest: &str) -> Result<()> {
         let files = self.before.files;
-        self.written.keys().try_for_each(|n| files.check_place(n))?;
+        let mut changed = self.written.keys().chain(&self.deleted);
+        changed.try_for_each(|name| files.check_place(name))?;
         let new_manifest = files.pending(MANIFEST);
         make_folder_of(&new_manifest)?;
         let mut folders = BTreeSet::new();
         for (name, bytes) in &self.written {
             let path = files.pending(name);
-            write_durably(&path, bytes)?;
+            write(&path, name, bytes)?;
             folders.extend(path.parent().map(Path::to_owned));
         }
         for name in &self.deleted {
             let (from, to) = (files.path(name), files.pending(name));
             make_folder_of(&to)?;
-            match fs::rename(&from, &to) {
+            match disk::rename(&from, &to) {
                 Err(e) if e.kind() == ErrorKind::NotFound => continue,
                 moved => moved.at(&from)?,
             }
             let both = [&from, &to].into_iter();
             folders.extend(both.filter_map(|path| path.parent()).map(Path::to_owned));
         }
-        folders.iter().try_for_each(|folder| sync_folder(folder))?;
-        write_durably(&new_manifest, manifest.as_bytes())?;
+        sync(&folders)?;
+        write(&new_manifest, MANIFEST, manifest.as_bytes())?;
         match files.manifest() {
             Ok(now) if now != self.before.manifest => {
                 return Err(BundleError::Conflict);
@@ -371,8 +403,8 @@ impl Change<'_> {
             Err(other) => return Err(other),
         }
         let path = files.path(MANIFEST);
-        fs::rename(&new_manifest, &path).at(&path)?;
-        sync_folder(files.root())
+        disk::rename(&new_manifest, &path).at(&path)?;
+        disk::sync_folder(files.root()).at(files.root())
     }
 }
 
@@ -405,28 +437,56 @@ fn checksum_of_tables(manifest: &RunManifest) -> String {
     sha256_hex(tables.join("|").as_bytes())
 }
 
+/// Reads a file, or returns `None` if there is none. `name` is its name in the study.
+fn read(path: &Path, name: &str) -> Result<Option<Vec<u8>>> {
+    let found = match fs::metadata(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        found => found.at(path)?,
+    };
+    // Reading a pipe or a device might never end.
+    if !found.is_file() {
+        return Err(BundleError::unreadable(name, "it is not a file"));
+    }
+    if found.len() > largest(name) {
+        return Err(BundleError::unreadable(name, too_large(name)));
+    }
+    match fs::read(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        bytes => bytes.at(path).map(Some),
+    }
+}
+
+fn write(path: &Path, name: &str, bytes: &[u8]) -> Result<()> {
+    // Nobody could read it again.
+    if bytes.len() as u64 > largest(name) {
+        return Err(BundleError::TooLarge {
+            file: name.to_owned(),
+            problem: too_large(name),
+        });
+    }
+    make_folder_of(path)?;
+    disk::write(path, bytes).at(path)
+}
+
+fn too_large(name: &str) -> String {
+    let most = largest(name) >> 20;
+    format!("it is larger than {most} MiB, the most that Halbrand reads")
+}
+
+fn as_text(name: &str, bytes: Vec<u8>) -> Result<String> {
+    String::from_utf8(bytes).map_err(|_| BundleError::unreadable(name, "it is not UTF-8 text"))
+}
+
 fn make_folder_of(path: &Path) -> Result<()> {
     match path.parent() {
-        Some(folder) => fs::create_dir_all(folder).at(folder),
+        Some(folder) => disk::make_folder(folder).at(folder),
         None => Ok(()),
     }
 }
 
-/// Writes a file so that it is on the disk, not only on its way there, when this returns.
-fn write_durably(path: &Path, bytes: &[u8]) -> Result<()> {
-    make_folder_of(path)?;
-    let mut file = File::create(path).at(path)?;
-    file.write_all(bytes).at(path)?;
-    file.sync_all().at(path)
-}
-
-/// Makes sure that a renamed file keeps its new name after a power cut.
-fn sync_folder(folder: &Path) -> Result<()> {
-    // Windows cannot open a folder like a file, and does this by itself.
-    if cfg!(unix) {
-        File::open(folder).and_then(|f| f.sync_all()).at(folder)?;
-    }
-    Ok(())
+fn sync(folders: &BTreeSet<PathBuf>) -> Result<()> {
+    let mut folders = folders.iter();
+    folders.try_for_each(|folder| disk::sync_folder(folder).at(folder))
 }
 
 /// The names of all files in a folder and its subfolders, or none if there is no such folder.

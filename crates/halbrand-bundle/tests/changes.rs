@@ -2,7 +2,6 @@
 
 mod common;
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Barrier;
@@ -10,7 +9,7 @@ use std::thread;
 
 use common::{
     assignment, empty_study, files, label, lay_out, names, new_study, observation, small_study,
-    STUDY,
+    states_during, STUDY,
 };
 use halbrand_anor::{
     AssignmentRecord, LabelRecord, ObservationRecord, RunManifest, TerminalStatus, WithdrawalLedger,
@@ -18,8 +17,6 @@ use halbrand_anor::{
 use halbrand_bundle::{Bundle, BundleError, NewStudy, Trust};
 use halbrand_westfold::SplitRole;
 use serde_json::{json, Value};
-
-type Contents = BTreeMap<String, Vec<u8>>;
 
 /// Reads everything there is to read.
 fn everything(root: &Path) -> Vec<String> {
@@ -58,51 +55,6 @@ fn everything(root: &Path) -> Vec<String> {
     out
 }
 
-/// Every state that a change from `old` to `new` goes through, in order. The number says how many
-/// of them still count as the old study.
-fn states_between(old: &Contents, new: &Contents) -> (usize, Vec<Contents>) {
-    let manifest = "manifest.json";
-    let written: Vec<&String> = new
-        .iter()
-        .filter(|(name, bytes)| *name != manifest && old.get(*name) != Some(bytes))
-        .map(|(name, _)| name)
-        .collect();
-    let deleted: Vec<&String> = old.keys().filter(|name| !new.contains_key(*name)).collect();
-
-    let mut now = old.clone();
-    let mut states = vec![now.clone()];
-    for name in &written {
-        let half = new[*name][..new[*name].len() / 2].to_vec();
-        now.insert(format!(".pending/{name}"), half);
-        states.push(now.clone());
-        now.insert(format!(".pending/{name}"), new[*name].clone());
-        states.push(now.clone());
-    }
-    for name in &deleted {
-        let bytes = now.remove(*name).unwrap();
-        now.insert(format!(".pending/{name}"), bytes);
-        states.push(now.clone());
-    }
-    now.insert(format!(".pending/{manifest}"), new[manifest].clone());
-    states.push(now.clone());
-    let still_old = states.len();
-
-    let bytes = now.remove(&format!(".pending/{manifest}")).unwrap();
-    now.insert(manifest.to_owned(), bytes);
-    states.push(now.clone());
-    for name in &written {
-        let bytes = now.remove(&format!(".pending/{name}")).unwrap();
-        now.insert((*name).clone(), bytes);
-        states.push(now.clone());
-    }
-    for name in &deleted {
-        now.remove(&format!(".pending/{name}"));
-        states.push(now.clone());
-    }
-    assert_eq!(&now, new);
-    (still_old, states)
-}
-
 /// Stops a change after each of its steps, and checks what is left.
 fn stop_everywhere(change: impl Fn(&Bundle)) {
     let folder = tempfile::tempdir().unwrap();
@@ -111,20 +63,25 @@ fn stop_everywhere(change: impl Fn(&Bundle)) {
     Bundle::at(&root).revoke("person-1", "asked").unwrap();
     let old = files(&root);
     let read_old = everything(&root);
-    change(&Bundle::at(&root));
+    let ((), states) = states_during(&root, || change(&Bundle::at(&root)));
     let new = files(&root);
     let read_new = everything(&root);
     assert_ne!(read_old, read_new);
 
-    let (still_old, states) = states_between(&old, &new);
+    let mut is_done = false;
+    let mut unfinished = 0;
     for (step, state) in states.iter().enumerate() {
         lay_out(&root, state);
-        let (expected, left) = if step < still_old {
-            (&read_old, &old)
-        } else {
+        let read = everything(&root);
+        // There is one moment at which the change becomes real.
+        is_done |= read == read_new;
+        let (expected, left) = if is_done {
             (&read_new, &new)
+        } else {
+            (&read_old, &old)
         };
-        assert_eq!(&everything(&root), expected, "stopped at step {step}");
+        assert_eq!(&read, expected, "stopped at step {step}");
+        unfinished += usize::from(state != left);
 
         // The next change tidies up, and does not lose anything.
         let bundle = Bundle::at(&root);
@@ -144,6 +101,12 @@ fn stop_everywhere(change: impl Fn(&Bundle)) {
         left.remove("withdrawal_ledger.json");
         assert_eq!(after, left, "tidied up after step {step}");
     }
+    // Two states of each new file, two of the manifest, and the moves into place.
+    assert!(
+        is_done && unfinished >= 5,
+        "{unfinished} of {}",
+        states.len()
+    );
 }
 
 #[test]
@@ -172,6 +135,39 @@ fn a_stopped_deletion_deletes_everything_or_nothing() {
             (1, vec!["model/m".to_owned()])
         );
     });
+}
+
+#[test]
+fn a_stopped_withdrawal_blocks_everything_or_nothing() {
+    stop_everywhere(|bundle| {
+        bundle.revoke("person-2", "asked").unwrap();
+    });
+}
+
+/// Until the manifest is there, the folder holds no study.
+#[test]
+fn a_study_whose_creation_was_stopped_is_whole_or_not_there() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("s.hb");
+    let (_, states) = states_during(&root, || new_study(&root));
+    let whole = files(&root);
+    let mut there = 0;
+    for state in &states {
+        lay_out(&root, state);
+        match Bundle::at(&root).ledger() {
+            Ok(ledger) => {
+                assert_eq!(ledger, WithdrawalLedger::new());
+                Bundle::at(&root).write_model("m", "{}\n").unwrap();
+                there += 1;
+            }
+            Err(error) => {
+                assert!(matches!(error, BundleError::NotAStudy(_)), "{error}");
+                assert!(!state.contains_key("manifest.json"));
+            }
+        }
+    }
+    assert_eq!(states.last(), Some(&whole));
+    assert!(there >= 2 && states.len() >= there + 5, "{there}");
 }
 
 #[test]
@@ -569,6 +565,112 @@ fn a_link_among_the_waiting_files_is_not_followed() {
     bundle.write_model("m", "{}\n").unwrap();
     assert_eq!(fs::read(outside.join("notes.txt")).unwrap(), b"mine");
     assert_eq!(bundle.read_model("m").unwrap(), "{}\n");
+}
+
+/// A study that someone sends can hold links to files of whoever opens it.
+#[cfg(unix)]
+#[test]
+fn a_change_never_follows_a_link_out_of_the_study() {
+    use std::os::unix::fs::symlink;
+    type Change = fn(&Bundle) -> Result<(), BundleError>;
+    let outside = |folder: &Path| {
+        let outside = folder.join("mine");
+        fs::create_dir(&outside).unwrap();
+        for name in ["r.json", "thesis.docx", "table"] {
+            fs::write(outside.join(name), "mine").unwrap();
+        }
+        outside
+    };
+    let changes: [(&str, Change); 5] = [
+        ("report", |b| {
+            b.write_report("r.json", "[]\n", &names(&["t1"]))
+        }),
+        ("report", |b| b.delete_withdrawn().map(|_| ())),
+        ("model", |b| b.write_model("m", "[]\n").map(|_| ())),
+        ("labels.parquet", |b| b.delete_withdrawn().map(|_| ())),
+        (".lock", |b| b.revoke("t1", "asked").map(|_| ())),
+    ];
+    for (name, change) in changes {
+        let (folder, bundle) = empty_study();
+        small_study(&bundle);
+        bundle.revoke("person-2", "asked").unwrap();
+        let outside = outside(folder.path());
+        let place = bundle.root().join(name);
+        let target = if place.is_dir() {
+            fs::remove_dir_all(&place).unwrap();
+            // The manifest lists what is outside, as in a study that someone made to do harm.
+            fs::write(outside.join("r.json"), "{}\n").unwrap();
+            outside.clone()
+        } else {
+            let target = outside.join("table");
+            fs::copy(&place, &target).unwrap();
+            fs::remove_file(&place).unwrap();
+            target
+        };
+        symlink(target, &place).unwrap();
+        let (mine, stored) = (files(&outside), files(bundle.root()));
+        let error = change(&bundle).unwrap_err();
+        assert!(matches!(error, BundleError::NotReal(_)), "{name}: {error}");
+        let expected = format!("{name} in the folder of the study is a link or a device");
+        assert!(error.to_string().starts_with(&expected), "{error}");
+        assert_eq!(files(&outside), mine, "{name}");
+        assert_eq!(files(bundle.root()), stored, "{name}");
+    }
+}
+
+/// The same for a change that another program did not finish.
+#[cfg(unix)]
+#[test]
+fn finishing_a_change_never_follows_a_link_out_of_the_study() {
+    use std::os::unix::fs::symlink;
+    let (folder, bundle) = empty_study();
+    small_study(&bundle);
+    let outside = folder.path().join("mine");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("r.json"), "mine").unwrap();
+    let (report, waiting) = (
+        bundle.root().join("report"),
+        bundle.root().join(".pending/report"),
+    );
+    fs::create_dir_all(waiting.parent().unwrap()).unwrap();
+    fs::rename(&report, &waiting).unwrap();
+    symlink(&outside, &report).unwrap();
+    symlink(outside.join("r.json"), waiting.join("link.json")).unwrap();
+    let error = bundle.write_model("n", "{}\n").unwrap_err();
+    assert!(matches!(error, BundleError::NotReal(_)), "{error}");
+    assert_eq!(files(&outside).len(), 1);
+    assert_eq!(fs::read(outside.join("r.json")).unwrap(), b"mine");
+
+    fs::remove_file(&report).unwrap();
+    bundle.write_model("n", "{}\n").unwrap();
+    assert_eq!(fs::read(report.join("r.json")).unwrap(), b"{}\n");
+    assert!(!report.join("link.json").exists());
+    assert_eq!(fs::read(outside.join("r.json")).unwrap(), b"mine");
+}
+
+/// The names of trials are free, so one can be that of a file.
+#[test]
+fn a_deletion_removes_no_file_but_models_and_reports() {
+    let (_folder, bundle) = empty_study();
+    let odd = [
+        "labels.parquet",
+        "assignments.parquet",
+        "manifest.json",
+        "withdrawal_ledger",
+    ];
+    let trials = odd.iter().chain(&["t2"]);
+    let trials: Vec<_> = trials.map(|trial| assignment(trial, None)).collect();
+    bundle.write_assignments(&trials).unwrap();
+    let labels = [label("labels.parquet", "A"), label("t2", "B")];
+    bundle.write_labels(&labels, Trust::default()).unwrap();
+    for trial in odd {
+        bundle.revoke(trial, "asked").unwrap();
+    }
+    let deleted = bundle.delete_withdrawn().unwrap();
+    assert_eq!((deleted.trials, deleted.artifacts), (4, vec![]));
+    let tables = bundle.tables().unwrap();
+    assert_eq!(tables.assignments.len(), 5);
+    assert_eq!(tables.labels, [label("t2", "B")]);
 }
 
 #[test]

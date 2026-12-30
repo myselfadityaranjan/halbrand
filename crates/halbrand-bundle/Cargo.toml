@@ -11,6 +11,10 @@ homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[features]
+# For tests: lets them look at a study before every change to its files.
+watch-changes = []
+
 [dependencies]
 bytes.workspace = true
 halbrand-anor.workspace = true
@@ -25,5 +29,6 @@ thiserror.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
+halbrand-bundle = { path = ".", features = ["watch-changes"] }
 proptest.workspace = true
 tempfile.workspace = true
