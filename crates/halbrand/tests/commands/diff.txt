@@ -198,3 +198,85 @@ $ halbrand diff old.jsonl nothere
 ! error: there is no folder nothere
 [exit 2]
 
+$ halbrand diff old.jsonl upgraded.jsonl
+Is the new version of support-bot worse than the old one?
+
+CAN'T TELL. The harness changed as well: mini went from 1.7 to 1.8. Nothing shows whether a
+difference comes from the agent or from its harness.
+-> Run both versions in the same version of the harness, or say that the harness is part of the
+change. The answer is then about both together.
+
+- Old: support-bot, 40 runs of 40 tasks. New: support-bot, 40 runs of 40 tasks. Harness: mini.
+
+
+Next: add --with-harness if the new harness is part of the change
+[exit 4]
+
+$ halbrand diff old.jsonl upgraded.jsonl --with-harness
+Is the new version of support-bot worse than the old one?
+
+WORSE. The new version solves fewer tasks.
+
+  Per run    Old    New          Change (95% interval)
+  Solved   90.0%  50.0%  -40.0 points (-61.2 to -15.7)
+  Actions    4.5    3.5            -1.0 (-1.0 to -1.0)
+
+- Solved only before (20): fix-01, fix-03, fix-05, fix-07, fix-09 and 15 more
+- Solved only now (4): fix-10, fix-20, fix-30 and fix-40
+
+Does it act differently?
+
+YES. After 40 steps, a classifier tells which version a run is from 100% of the time (93% to
+100%). A guess is right 50% of the time.
+
+  Actions per run  Old  New  Change (95% interval)
+  test             2.0  1.0    -1.0 (-1.0 to -1.0)
+
+- Old: support-bot, 40 runs of 40 tasks. New: support-bot, 40 runs of 40 tasks. Harness: mini.
+- mini went from 1.7 to 1.8, so the answer is about that change too.
+- If nothing changed, about 1 comparison in 40 still says WORSE, and about 1 in 40 says YES to
+  the second question.
+[exit 3]
+
+$ halbrand diff old.jsonl few.jsonl
+Is the new version of support-bot worse than the old one?
+
+CAN'T TELL. The two versions ran different tasks. They share 16 tasks, but 24 were run only in
+the old version and 0 were run only in the new one.
+-> Run both versions on the same tasks. If tasks were left out on purpose, say so. Only the
+shared ones are then compared.
+
+- Old: support-bot, 40 runs of 40 tasks. New: support-bot, 16 runs of 16 tasks. Harness: mini
+  1.7.
+
+
+Next: add --partial if tasks were left out on purpose
+[exit 4]
+
+$ halbrand diff old.jsonl few.jsonl --partial
+Is the new version of support-bot worse than the old one?
+
+WORSE. The new version solves fewer tasks.
+
+  Per run    Old    New         Change (95% interval)
+  Solved   93.8%  50.0%  -43.8 points (-73.8 to -3.8)
+  Actions    4.5    3.5           -1.0 (-1.0 to -1.0)
+
+- Solved only before (8): fix-01, fix-03, fix-05, fix-07, fix-09 and 3 more
+- Solved only now (1): fix-10
+
+Does it act differently?
+
+YES. After 40 steps, a classifier tells which version a run is from 100% of the time (82% to
+100%). A guess is right 50% of the time.
+
+  Actions per run  Old  New  Change (95% interval)
+  test             2.0  1.0    -1.0 (-1.0 to -1.0)
+
+- Old: support-bot, 40 runs of 40 tasks. New: support-bot, 16 runs of 16 tasks. Harness: mini
+  1.7.
+- Only tasks that both versions ran are compared.
+- If nothing changed, about 1 comparison in 40 still says WORSE, and about 1 in 40 says YES to
+  the second question.
+[exit 3]
+

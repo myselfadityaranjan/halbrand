@@ -5,8 +5,9 @@ use std::path::Path;
 
 use halbrand_anor::text::{count, listed, printable, with_examples, wrap};
 use halbrand_bundle::{json_file, Bundle, NewStudy};
-use halbrand_check::diff::Answer as DiffAnswer;
+use halbrand_check::diff::{Answer as DiffAnswer, Unfair};
 use halbrand_check::Answer;
+use halbrand_hollin::HollinError;
 use halbrand_traces::ToolMap;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -46,7 +47,7 @@ pub(super) fn run(command: Command, stop: &StopSignal) -> Result {
         Command::Fit(args) => fit(&args, stop),
         Command::Test(args) => test(&args, stop),
         Command::Compare(args) => compare(&args, stop),
-        Command::Withdraw(args) => withdraw(&args, stop),
+        Command::Withdraw(args) => withdraw(&args),
     }
 }
 
@@ -190,7 +191,16 @@ fn compare_versions(args: args::Diff, stop: &StopSignal) -> Result {
     })?;
     let done = match args.markdown {
         true => Done::new(report.to_markdown()),
-        false => show(args.json, "diff", &report, || report.to_string())?,
+        false => show(args.json, "diff", &report, || {
+            let option = match &report.found.comparison {
+                Err(Unfair::HarnessChanged { .. }) => {
+                    "--with-harness if the new harness is part of the change"
+                }
+                Err(Unfair::DifferentTasks { .. }) => "--partial if tasks were left out on purpose",
+                _ => return report.to_string(),
+            };
+            format!("{report}\n\nNext: add {option}")
+        })?,
     };
     Ok(done.with_code(match report.found.answer() {
         DiffAnswer::Better | DiffAnswer::NoWorse => DONE,
@@ -340,7 +350,14 @@ fn fit(args: &args::Fit, stop: &StopSignal) -> Result {
         challenger: args.challenger.0,
         allow_negative_control: args.allow_negative_control,
     };
-    let report = Study::open_until(&args.study, stop).fit(&options)?;
+    let study = Study::open_until(&args.study, stop);
+    let report = study.fit(&options).map_err(|error| match error {
+        Error::Models(HollinError::Confounded { why }) => failed(format!(
+            "refusing to train: {why}. Collect the missing trials, or add \
+             --allow-negative-control to train a model that is labelled as a negative control"
+        )),
+        other => other.into(),
+    })?;
     show(args.json, "fit", &report, || {
         format!("{report}\n\nNext: halbrand test {}", typed(&args.study))
     })
@@ -357,8 +374,9 @@ fn compare(args: &args::Compare, stop: &StopSignal) -> Result {
     show(args.json, "compare", &report, || report.to_string())
 }
 
-fn withdraw(args: &args::Withdraw, stop: &StopSignal) -> Result {
-    let study = Study::open_until(&args.study, stop);
+/// Ctrl-C does not stop this one. It is short, and half a withdrawal would help nobody.
+fn withdraw(args: &args::Withdraw) -> Result {
+    let study = Study::open(&args.study);
     let impact = study.withdraw(&args.record, &args.reason)?;
     let deleted = match args.delete {
         true => Some(study.delete_withdrawn()?),
@@ -400,7 +418,56 @@ fn withdraw(args: &args::Withdraw, stop: &StopSignal) -> Result {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
+    use clap::Parser;
+    use halbrand_hollin::EstimatorName;
+    use tempfile::tempdir;
+
+    use super::super::args::Cli;
     use super::*;
+    use crate::demo::write_traces;
+
+    #[test]
+    fn a_command_that_was_stopped_does_nothing() {
+        let folder = tempdir().unwrap();
+        let at = |name: &str| folder.path().join(name).display().to_string();
+        let [traces, study, out] = ["traces", "study.hb", "new.hb"].map(at);
+        write_traces(1, Path::new(&traces)).unwrap();
+        let (made, _) = Study::import(&traces, &study, &ImportOptions::default()).unwrap();
+        // A test needs a model.
+        let options = FitOptions {
+            estimator: EstimatorName::Majority,
+            challenger: None,
+            ..FitOptions::default()
+        };
+        made.fit(&options).unwrap();
+        let kept = fs::read(folder.path().join("study.hb/manifest.json")).unwrap();
+        let stop = StopSignal::default();
+        stop.stop();
+        for words in [
+            &["check", &traces][..],
+            &["check", &study],
+            &["diff", &traces, &traces, "--agents", "careful,quick"],
+            &["import", &traces, "--out", &out],
+            &["import", &traces, "--list-tools"],
+            &["demo", "--out", &out],
+            &["plan", &study],
+            &["audit", &study],
+            &["fit", &study],
+            &["test", &study],
+        ] {
+            let cli = Cli::try_parse_from(["halbrand"].iter().chain(words)).unwrap();
+            let done = run(cli.command, &stop);
+            assert!(matches!(done, Err(Problem::Stopped)), "{words:?}");
+        }
+        assert!(!Path::new(&out).exists());
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 2);
+        assert_eq!(
+            fs::read(folder.path().join("study.hb/manifest.json")).unwrap(),
+            kept
+        );
+    }
 
     #[test]
     fn a_path_can_be_typed_again() {

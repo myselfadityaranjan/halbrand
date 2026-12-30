@@ -332,3 +332,39 @@ What is known about small.hb
 
 Run a step again to see more of it. All warnings: --format md. All numbers: --format json.
 
+$ halbrand import apart.jsonl --out apart.hb
+Imported 12 tasks into apart.hb
+
+  Harness   Agent  Traces  Unreadable  Missing
+  editor    alpha      12           0        0
+  terminal  beta       12           0        0
+
+Next: halbrand check apart.hb
+
+$ halbrand fit apart.hb --model majority --challenger none
+! error: refusing to train: alpha and beta share no runner, so a difference between them could come from the runner. Collect the missing trials, or add --allow-negative-control to train a model that is labelled as a negative control
+[exit 2]
+
+$ halbrand fit apart.hb --model majority --challenger none --allow-negative-control
+Trained on 12 trials, by order_v1 after 20 steps. majority is the only model that was trained.
+
+On the trials for choosing a model:
+
+  Model     Right  Wrong  Silent  Outsiders named
+  majority      0      0       4           0 of 0
+
+majority stays silent, because no limits give names that are right often enough. Its best limits
+named 0 right and 0 wrong of 4 trials. There were no outsider trials.
+
+This is a negative control: some agents share no runner with the others, so a good score may
+come from the runner alone.
+
+Warning: alpha and beta share no runner, so a difference between them could come from the runner
+
+Warning: the recording setup alone (runner) names the right agent in 100% of runs, and chance is
+50%: a model could learn the setup instead of the agent
+
+Warning: runner is mixed up with the agent: for example, beta never ran with runner = editor
+
+Next: halbrand test apart.hb
+

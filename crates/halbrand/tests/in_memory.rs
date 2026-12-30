@@ -239,6 +239,18 @@ fn traces_and_studies_are_compared_alike() {
 }
 
 #[test]
+fn a_file_can_have_a_name_that_no_run_could_have() {
+    let folder = tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    let odd = "runs of (last) week ".repeat(5) + ".jsonl";
+    let [old, new] = versions();
+    write(&at("old").join(&odd), &old);
+    write(&at("new").join(&odd), &new);
+    let report = between(&at("old"), &at("new"), &DiffOptions::default());
+    assert_eq!(report.found.answer(), DiffAnswer::Worse);
+}
+
+#[test]
 fn one_agent_must_be_chosen_on_each_side() {
     let folder = tempdir().unwrap();
     let at = |name: &str| folder.path().join(name);

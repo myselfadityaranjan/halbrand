@@ -145,6 +145,23 @@ mod unix {
         assert_eq!(said, "error: there is no folder caf\u{fffd}\n");
     }
 
+    #[test]
+    fn a_study_that_cannot_be_changed_names_no_file_that_is_not_there() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let folder = tempdir().unwrap();
+        run(folder.path(), &["demo"]);
+        let study = folder.path().join("demo.hb");
+        let allow = |mode| fs::set_permissions(&study, fs::Permissions::from_mode(mode)).unwrap();
+        allow(0o555);
+        let done = run(folder.path(), &["audit", "demo.hb"]);
+        allow(0o755);
+        let said = String::from_utf8(done.stdout).unwrap();
+        assert_eq!(done.status.code(), Some(0), "{said}");
+        assert!(said.contains("This report was not stored"), "{said}");
+        assert!(!said.contains("Full report"), "{said}");
+    }
+
     // Other systems refuse such names.
     #[cfg(target_os = "linux")]
     #[test]

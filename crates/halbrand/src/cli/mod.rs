@@ -185,6 +185,22 @@ mod tests {
         assert!(!why.contains('\n'));
     }
 
+    /// Only a whole process shows what reaches its error output, so the test starts itself again.
+    #[test]
+    fn a_bug_prints_nothing_else() {
+        const AGAIN: &str = "HALBRAND_TEST_WITH_A_BUG";
+        if std::env::var_os(AGAIN).is_some() {
+            assert!(without_panic(|| -> Result<(), Problem> { panic!("oh no") }).is_err());
+            return;
+        }
+        let mut again = std::process::Command::new(std::env::current_exe().unwrap());
+        again.args(["--exact", "cli::tests::a_bug_prints_nothing_else"]);
+        let done = again.arg("--nocapture").env(AGAIN, "1").output().unwrap();
+        let said = String::from_utf8(done.stdout).unwrap();
+        assert!(said.contains("1 passed"), "{said}");
+        assert_eq!(String::from_utf8(done.stderr).unwrap(), "");
+    }
+
     #[test]
     fn help_lists_every_command_with_its_own_words() {
         for command in Cli::command().get_subcommands() {
