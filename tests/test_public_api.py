@@ -197,6 +197,7 @@ def reports_of_steps(folder: Path, traces: Path) -> Iterator[tuple[Any, Any]]:
     tested = hb.Study.synthetic(folder / "tested.hb")
     tested.train()
     tested.evaluate()
+    yield reports.AuditReport, stopped_audit(folder)
     studies = [
         hb.Study.synthetic(folder / "companion.hb"),
         hb.Study.synthetic(folder / "nine.hb", preset="nine_agents"),
@@ -219,6 +220,15 @@ def reports_of_steps(folder: Path, traces: Path) -> Iterator[tuple[Any, Any]]:
         yield reports.Withdrawal, study.withdraw(study.bundle.read_labels()[0]["trial_id"], "asked")
         yield reports.StudyReport, study.report()
         yield reports.Deletion, study.delete_withdrawn()
+
+
+def stopped_audit(folder: Path) -> reports.AuditReport:
+    """An audit without a single step of work, so that a pass is found but not confirmed."""
+    study = hb.Study.synthetic(folder / "stopped.hb")
+    with open(study.root / "study.toml", "a") as settings:
+        settings.write("\n[audit]\nsolver_work_limit = 0\n")
+    study.plan()
+    return study.audit(target=1, budget=100, max_known_errors=100)
 
 
 def single_calculations(study: hb.Study) -> Iterator[tuple[Any, Any]]:

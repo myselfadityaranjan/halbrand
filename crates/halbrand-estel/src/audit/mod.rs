@@ -97,6 +97,7 @@ pub struct AuditReport {
     pub scope: String,
     pub primary: String,
     pub cutoff_unit: String,
+    pub dev_blocks: usize,
     pub dev_known_trials: usize,
     pub dev_outsider_trials: usize,
     pub request: Request,
@@ -222,12 +223,16 @@ pub fn audit(
         scope: "development_table_only".to_string(),
         primary: input.primary.clone(),
         cutoff_unit: input.cutoff_unit.clone(),
+        dev_blocks: design.blocks.len(),
         dev_known_trials: input.known.len(),
         dev_outsider_trials: input.outsiders.len(),
         request,
         recommendation: Recommendation {
             decision: Decision::from_views(&views, &input.estimators, input.candidates.len()),
             request,
+            views_without_evidence: answer::named(&views, |a| {
+                matches!(a, Answer::NoUsableEvidence { .. })
+            }),
         },
         views,
         warnings: input.warnings.clone(),
@@ -283,8 +288,7 @@ fn solve<'a>(
     };
     let mut frontier = compute_frontier(&table, &config, solver.limits)?;
     let shuffle = || shuffles.check(evidence, kind, request, solver.limits);
-    let point = &frontier.curve[request.target];
-    let answer = Answer::new(point, request, evidence, kind, &labels, shuffle)?;
+    let answer = Answer::new(&frontier, request, evidence, kind, &labels, shuffle)?;
     // One worked example is enough. Repeating it for every target would swamp the report.
     for point in &mut frontier.curve {
         point.witness = point
