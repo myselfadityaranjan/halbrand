@@ -563,6 +563,65 @@ fn withdrawn_trials_are_left_out_of_every_step() {
     assert!(tables.observations.trials().all(|trial| trial != gone));
 }
 
+/// Whichever trial is withdrawn, everything that looked at it falls, and nothing else.
+#[test]
+fn a_withdrawn_trial_takes_down_every_result_that_looked_at_it() {
+    use SplitRole::*;
+    let (_folder, study) = easy_study();
+    study.fit(&TREE).unwrap();
+    study.check().unwrap();
+    study.audit(&AuditOptions::default()).unwrap();
+    study.test(&TestOptions::default()).unwrap();
+
+    let model = [Fit, Calibration, OutsiderCalibration];
+    let all = [
+        Fit,
+        Selection,
+        Calibration,
+        OutsiderDev,
+        OutsiderCalibration,
+        Test,
+        OutsiderTest,
+    ];
+    let looked_at = [
+        ("model/white_tree", &model[..]),
+        ("report/audit.json", &[Fit, Selection, OutsiderDev]),
+        ("report/check.json", &[Fit, Selection]),
+        (
+            "report/evaluation.json",
+            &[&model[..], &[Test, OutsiderTest]].concat(),
+        ),
+        ("report/fit.json", &all[..5]),
+        ("report/plan.json", &all),
+    ];
+    let mut splits = study.bundle().tables().unwrap().splits;
+    splits.retain(|split| split.excluded_reason.is_none());
+    for role in all {
+        let trials: Vec<&str> = splits
+            .iter()
+            .filter(|s| s.role == role)
+            .map(|s| s.trial_id.as_str())
+            .collect();
+        for trial in [
+            trials[0],
+            trials[trials.len() / 2],
+            trials[trials.len() - 1],
+        ] {
+            let folder = tempdir().unwrap();
+            copy(study.bundle().root(), folder.path());
+            let study = Study::open(folder.path());
+            let impact = study.withdraw(trial, "asked").unwrap();
+            let expected = looked_at.iter().filter(|(_, roles)| roles.contains(&role));
+            let expected: BTreeSet<&str> = expected.map(|(name, _)| *name).collect();
+            let fallen: BTreeSet<&str> = impact.tainted_artifacts.iter().map(|a| &**a).collect();
+            assert_eq!(fallen, expected, "{trial} in {role:?}");
+            if expected.contains("report/evaluation.json") {
+                assert!(study.report().unwrap().evaluation.is_none());
+            }
+        }
+    }
+}
+
 #[test]
 fn a_model_that_was_made_from_a_withdrawn_trial_is_never_used() {
     let (_folder, study) = easy_study();
