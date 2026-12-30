@@ -1,25 +1,17 @@
-//! `halbrand-wasm` — WebAssembly target compiling `anor`, `ithil`, and `gil`
-//! directly for browser and Node.js hosts so live client feature extraction
-//! matches offline Rust/Python pipelines bit-for-bit.
+//! `halbrand-wasm`: the replay and feature extraction of `ithil` and `gil`, for browsers and Node.js.
+//!
+//! Requests and results are the same JSON as in the Python module, so both return the same text for
+//! the same recording.
 
-use halbrand_anor::{
-    verify_bundle_compatibility, BundleCompatibilitySpec, ObservationRecord, SourceGranularity,
+use halbrand_anor::{verify_bundle_compatibility, BundleCompatibilitySpec, ObservationRecord};
+use halbrand_gil::{
+    descriptor_for_view, ExtractOptions, ExtractRequest, Extraction, GilResult, TrialEvents,
+    ViewKind,
 };
-use halbrand_gil::{descriptor_for_view, extract_view, ExtractOptions, ViewKind};
-use halbrand_ithil::{replay_trial, QuarantinePolicy, ReplayConfig};
-use serde::Serialize;
+use halbrand_ithil::{to_server_clock, BatchClock};
 use wasm_bindgen::prelude::*;
 
-#[derive(Serialize)]
-struct WasmReplayExtractOutput {
-    trial_id: String,
-    replay: halbrand_ithil::ReplaySummary,
-    view: halbrand_anor::FeatureView,
-}
-
-fn to_js_err<E: std::fmt::Display>(err: E) -> JsValue {
-    JsValue::from_str(&err.to_string())
-}
+type JsResult<T> = Result<T, JsError>;
 
 #[wasm_bindgen]
 pub fn wasm_version() -> String {
@@ -27,67 +19,55 @@ pub fn wasm_version() -> String {
 }
 
 #[wasm_bindgen]
-pub fn descriptor_for_view_json(
-    view_name: &str,
-    options_json: Option<String>,
-) -> Result<String, JsValue> {
-    let kind = ViewKind::parse(view_name).map_err(to_js_err)?;
-    let opts: ExtractOptions = match options_json {
-        Some(raw) if !raw.is_empty() => serde_json::from_str(&raw).map_err(to_js_err)?,
-        _ => ExtractOptions::default(),
+pub fn descriptor_for_view_json(view_name: &str, options_json: Option<String>) -> JsResult<String> {
+    let options: ExtractOptions = match options_json {
+        Some(raw) => serde_json::from_str(&raw)?,
+        None => ExtractOptions::default(),
     };
-    let desc = descriptor_for_view(kind, &opts);
-    serde_json::to_string(&desc).map_err(to_js_err)
+    let descriptor = descriptor_for_view(ViewKind::parse(view_name)?, &options)?;
+    Ok(serde_json::to_string(&descriptor)?)
 }
 
 #[wasm_bindgen]
-pub fn verify_bundle_compatibility_json(
-    expected_json: &str,
-    actual_json: &str,
-) -> Result<bool, JsValue> {
-    let expected: BundleCompatibilitySpec =
-        serde_json::from_str(expected_json).map_err(to_js_err)?;
-    let actual: BundleCompatibilitySpec = serde_json::from_str(actual_json).map_err(to_js_err)?;
-    verify_bundle_compatibility(&expected, &actual).map_err(to_js_err)?;
+pub fn verify_bundle_compatibility_json(expected_json: &str, actual_json: &str) -> JsResult<bool> {
+    let expected: BundleCompatibilitySpec = serde_json::from_str(expected_json)?;
+    let actual: BundleCompatibilitySpec = serde_json::from_str(actual_json)?;
+    verify_bundle_compatibility(&expected, &actual)?;
     Ok(true)
 }
 
+/// Extracts every view at every cutoff, with one table for each pair and no events.
 #[wasm_bindgen]
-pub fn replay_and_extract_json(
-    trial_id: &str,
-    observations_json: &str,
-    cutoff_ms: f64,
-    view_name: &str,
-    options_json: Option<String>,
-    source_granularity: &str,
-) -> Result<String, JsValue> {
-    let obs: Vec<ObservationRecord> = serde_json::from_str(observations_json).map_err(to_js_err)?;
-    let kind = ViewKind::parse(view_name).map_err(to_js_err)?;
-    let opts: ExtractOptions = match options_json {
-        Some(raw) if !raw.is_empty() => serde_json::from_str(&raw).map_err(to_js_err)?,
-        _ => ExtractOptions::default(),
-    };
-    let granularity = match source_granularity {
-        "event_stream" => SourceGranularity::EventStream,
-        "summary_only" => SourceGranularity::SummaryOnly,
-        other => {
-            return Err(JsValue::from_str(&format!(
-                "invalid source_granularity '{other}'"
-            )))
-        }
-    };
-    let cfg = ReplayConfig {
-        cutoff_ms: cutoff_ms as i64,
-        quarantine_policy: QuarantinePolicy::Quarantine,
-        source_granularity: granularity,
-        require_zero_origin: true,
-    };
-    let replay = replay_trial(trial_id, &obs, &cfg).map_err(to_js_err)?;
-    let view = extract_view(&replay, kind, &opts).map_err(to_js_err)?;
-    let out = WasmReplayExtractOutput {
-        trial_id: trial_id.to_string(),
-        replay,
-        view,
-    };
-    serde_json::to_string(&out).map_err(to_js_err)
+pub fn extract_features_json(trials_json: &str, request_json: &str) -> JsResult<String> {
+    let (extraction, trials) = read_request(trials_json, request_json)?;
+    let rows = trials
+        .iter()
+        .map(|trial| extraction.rows(trial))
+        .collect::<GilResult<_>>()?;
+    Ok(serde_json::to_string(&extraction.tables(rows))?)
+}
+
+/// Like `extract_features_json`, but returns every result with the replay it was measured on.
+#[wasm_bindgen]
+pub fn replay_and_extract_json(trials_json: &str, request_json: &str) -> JsResult<String> {
+    let (extraction, trials) = read_request(trials_json, request_json)?;
+    let found = trials
+        .iter()
+        .map(|trial| extraction.with_replays(trial))
+        .collect::<GilResult<Vec<_>>>()?;
+    Ok(serde_json::to_string(&found.concat())?)
+}
+
+fn read_request(trials_json: &str, request_json: &str) -> JsResult<(Extraction, Vec<TrialEvents>)> {
+    let request: ExtractRequest = serde_json::from_str(request_json)?;
+    let extraction = Extraction::new(&request)?;
+    Ok((extraction, serde_json::from_str(trials_json)?))
+}
+
+/// Converts one received batch of device events to the server's clock.
+#[wasm_bindgen]
+pub fn to_server_clock_json(records_json: &str, clock_json: &str) -> JsResult<String> {
+    let records: Vec<ObservationRecord> = serde_json::from_str(records_json)?;
+    let clock: BatchClock = serde_json::from_str(clock_json)?;
+    Ok(serde_json::to_string(&to_server_clock(records, clock)?)?)
 }

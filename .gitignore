@@ -22,7 +22,6 @@ htmlcov/
 node_modules/
 packages/halbrand-browser/dist/
 packages/halbrand-browser/pkg/
-packages/halbrand-browser/pkg-node/
 *.tsbuildinfo
 
 # Docs & local run artifacts

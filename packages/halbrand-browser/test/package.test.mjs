@@ -1,74 +1,138 @@
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
-
-import {
-  BrowserSessionCollector,
-  HalbrandBrowserEngine,
-  toServerClock,
-} from "../dist/index.js";
+import ts from "typescript";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const wasmFile = new URL("../pkg/halbrand_wasm_bg.wasm", import.meta.url);
+const work = fs.mkdtempSync(path.join(os.tmpdir(), "halbrand-browser-"));
+after(() => fs.rmSync(work, { recursive: true }));
 
-test("the package holds the engine once, and no tests", () => {
-  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-  const raw = execFileSync(npm, ["pack", "--dry-run", "--json", "--ignore-scripts"], {
-    cwd: root,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
+function npm(args, cwd) {
+  // Windows runs npm through a script, which Node.js only starts in a shell.
+  const windows = process.platform === "win32";
+  return execFileSync("npm", args, { cwd, encoding: "utf8", shell: windows, stdio: ["ignore", "pipe", "ignore"] });
+}
+
+const [packed] = JSON.parse(npm(["pack", "--json", "--ignore-scripts", "--pack-destination", work], root));
+
+/** Installs the packed file in an empty folder, as someone who downloaded it would. */
+const project = path.join(work, "project");
+fs.mkdirSync(project);
+fs.writeFileSync(path.join(project, "package.json"), '{"private":true,"type":"module"}');
+npm(["install", "--offline", "--no-audit", "--no-fund", path.join(work, packed.filename)], project);
+
+function typeErrors(source) {
+  const file = path.join(project, "page.ts");
+  fs.writeFileSync(file, source);
+  const program = ts.createProgram([file], {
+    strict: true,
+    noEmit: true,
+    skipLibCheck: false,
+    // Neither browser nor Node.js types: a project may have only one of them.
+    lib: ["lib.es2022.d.ts"],
+    types: [],
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.NodeNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext,
   });
-  const files = JSON.parse(raw)[0].files.map((f) => f.path).sort();
-  assert.deepEqual(files, [
+  return ts
+    .getPreEmitDiagnostics(program)
+    .map((d) => `${d.start}: ${ts.flattenDiagnosticMessageText(d.messageText, "\n")}`);
+}
+
+test("the package holds the engine once, its licence and no tests", () => {
+  assert.deepEqual(packed.files.map((f) => f.path).sort(), [
+    "LICENSE",
     "README.md",
+    "dist/collector.d.ts",
+    "dist/collector.js",
+    "dist/engine.d.ts",
+    "dist/engine.js",
     "dist/index.d.ts",
     "dist/index.js",
+    "dist/numbers.d.ts",
+    "dist/numbers.js",
+    "dist/types.d.ts",
+    "dist/types.js",
     "package.json",
     "pkg/halbrand_wasm.d.ts",
     "pkg/halbrand_wasm.js",
     "pkg/halbrand_wasm_bg.wasm",
     "pkg/halbrand_wasm_bg.wasm.d.ts",
   ]);
+  const licence = (folder) => fs.readFileSync(path.join(folder, "LICENSE"), "utf8");
+  assert.equal(licence(root), licence(path.join(root, "../..")));
 });
 
-test("the engine loads its own WebAssembly", async () => {
-  const engine = await HalbrandBrowserEngine.load(fs.readFileSync(wasmFile));
-  const { version } = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url)));
-  assert.equal(engine.version(), version);
+test("the installed package runs in Node.js as the README shows", () => {
+  const script = `
+    import { readFile } from "node:fs/promises";
+    import { BrowserSessionCollector, HalbrandBrowserEngine } from "@halbrand/browser";
+    const wasm = new URL(import.meta.resolve("@halbrand/browser/halbrand_wasm_bg.wasm"));
+    const engine = await HalbrandBrowserEngine.load(await readFile(wasm));
+    const collector = new BrowserSessionCollector("t1");
+    collector.recordAction("read", 5);
+    const { view } = engine.replayAndExtract("t1", collector.snapshot(), 10, "counts_v1");
+    process.stdout.write(engine.version() + " " + view.exact_key);
+  `;
+  const output = execFileSync(process.execPath, ["--input-type=module", "-e", script], {
+    cwd: project,
+    encoding: "utf8",
+  });
+  assert.equal(output, `${packed.version} read=1,open=0,point=0,scroll=0,wait=0`);
 });
 
-test("recorded times are marked as device time until a server converts them", () => {
-  const collector = new BrowserSessionCollector("t1", { actions: ["click", "navigate"] });
-  collector.recordAction("click", 100);
-  collector.recordScroll(240, 130);
-  collector.recordPointerDelta(3, 4, 150);
-  const onDevice = collector.snapshot();
-  assert.deepEqual([...new Set(onDevice.map((e) => e.clock_domain))], ["device_monotonic"]);
-
-  const onServer = toServerClock(onDevice, { deviceOffsetMs: 1000, receivedMs: 1140 });
-  assert.deepEqual([...new Set(onServer.map((e) => e.clock_domain))], ["mapped_cross_clock"]);
-  // The third event cannot have happened after the server received it.
-  assert.deepEqual(onServer.map((e) => e.occurred_ms), [1100, 1130, 1140]);
-  assert.deepEqual(onServer.map((e) => e.available_ms), [1140, 1140, 1140]);
-  assert.equal(onDevice[0].occurred_ms, 100);
-  assert.throws(
-    () => toServerClock(onServer, { deviceOffsetMs: 0, receivedMs: 2000 }),
-    /device_monotonic/
-  );
+test("the types need neither browser nor Node.js types, and catch misspelled names", () => {
+  const source = `
+    import { BrowserSessionCollector, HalbrandBrowserEngine } from "@halbrand/browser";
+    const engine = await HalbrandBrowserEngine.load(new Uint8Array(8));
+    const collector = new BrowserSessionCollector("t1", { actions: ["click"], maxEvents: 10 });
+    const trials = [{ trial_id: "t1", observations: collector.takeBatch() }];
+    const values: number[] = engine.extractFeatures(trials, ["counts_v1"], [5], {
+      extractOptions: { vocabulary: ["click"], allowed_typing_modes: ["touch"] },
+    })[0]!.rows[0]!.values;
+    // @ts-expect-error: no such view
+    engine.extractFeatures(trials, ["count_v9"], [5]);
+    // @ts-expect-error: no such setting
+    engine.extractFeatures(trials, ["counts_v1"], [5], { extractOptions: { vocabulry: [] } });
+    // @ts-expect-error: no such input mode
+    collector.recordScroll(1, 5, "mouse");
+    export { values };
+  `;
+  assert.deepEqual(typeErrors(source), []);
 });
 
-test("only listed actions can be recorded, so no page content slips in", () => {
-  const collector = new BrowserSessionCollector("t1", { actions: ["click"] });
-  assert.throws(() => collector.recordAction("my password is hunter2", 5), /not in the list/);
-  assert.equal(collector.snapshot().length, 0);
-});
-
-test("scrolling reaches the scroll view", async () => {
-  const engine = await HalbrandBrowserEngine.load(fs.readFileSync(wasmFile));
+test("the types describe what the engine returns, field by field", async () => {
+  const { BrowserSessionCollector, HalbrandBrowserEngine } = await import("../dist/index.js");
+  const wasm = fs.readFileSync(path.join(root, "pkg/halbrand_wasm_bg.wasm"));
+  const engine = await HalbrandBrowserEngine.load(wasm);
   const collector = new BrowserSessionCollector("t1");
-  for (const [i, dy] of [120, 120, -60, 120].entries()) collector.recordScroll(dy, 100 * (i + 1));
-  const { view } = engine.replayAndExtract("t1", collector.snapshot(), 1000, "scroll_v1");
-  assert.equal(view.state, "issued");
+  collector.recordAction("read", 1);
+  collector.recordScroll(1.5, 2);
+  collector.recordPrivacyBoundary();
+  collector.recordPointerDelta(1, 2, 3);
+  const device = collector.snapshot();
+  const conflict = { ...device[2], dx: 5 };
+  const server = engine.toServerClock([...device, conflict], { deviceOffsetMs: 0, receivedMs: 9 });
+  const trials = [{ trial_id: "t1", observations: server }];
+  const result = engine.replayAndExtract("t1", [server[0], server[1], ...device], 9, "path_v1");
+  const degraded = engine.replayAndExtract("t1", server, 9, "path_v1");
+  assert.equal(degraded.replay.quarantined.length, 1);
+  assert.ok(degraded.replay.degraded_reason);
+
+  // TypeScript refuses a literal with a missing, unknown or wrongly typed field.
+  const literal = (type, value) => `const _${literal.n++}: ${type} = ${JSON.stringify(value)};\n`;
+  literal.n = 0;
+  const source =
+    'import type * as h from "@halbrand/browser";\n' +
+    literal("h.ObservationRecord[]", server) +
+    literal("h.ReplayExtractResult", result) +
+    literal("h.ReplayExtractResult", degraded) +
+    literal("h.FeatureTable[]", engine.extractFeatures(trials, ["counts_v1", "timing_v1"], [9])) +
+    literal("h.ViewDescriptor", engine.descriptorForView("scroll_v1"));
+  assert.deepEqual(typeErrors(source), []);
 });

@@ -1,0 +1,14 @@
+# These come from each platform's own maths library, and their last digit differs between platforms.
+# A feature must be the same number everywhere.
+disallowed-methods = [
+    { path = "f64::hypot", reason = "use (x * x + y * y).sqrt(), which rounds the same everywhere" },
+    { path = "f64::powf", reason = "its last digit depends on the platform" },
+    { path = "f64::exp", reason = "its last digit depends on the platform" },
+    { path = "f64::ln", reason = "its last digit depends on the platform" },
+    { path = "f64::log10", reason = "its last digit depends on the platform" },
+    { path = "f64::log2", reason = "its last digit depends on the platform" },
+    { path = "f64::cbrt", reason = "its last digit depends on the platform" },
+    { path = "f64::sin", reason = "its last digit depends on the platform" },
+    { path = "f64::cos", reason = "its last digit depends on the platform" },
+    { path = "f64::atan2", reason = "its last digit depends on the platform" },
+]

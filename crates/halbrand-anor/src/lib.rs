@@ -23,5 +23,6 @@ pub use schema::{
     ScopedAssessment, SourceGranularity, TerminalStatus, ViewDescriptor, MAX_EXACT_INTEGER,
 };
 pub use study::{
-    parse_study_toml, AuditConfig, ContinuityConfig, PrivacyConfig, StudyConfig, DEFAULT_SEED,
+    parse_study_toml, AuditConfig, ContinuityConfig, ExtractConfig, PrivacyConfig, StudyConfig,
+    DEFAULT_SEED,
 };

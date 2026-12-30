@@ -13,6 +13,6 @@ for python in "$@"; do
   "$bin/python" -c "import sys, halbrand; print(sys.version, halbrand.__file__); assert 'site-packages' in halbrand.__file__"
   "$bin/halbrand" demo --out "$work/demo.hb" > /dev/null
   "$bin/halbrand" audit "$work/demo.hb" --json > /dev/null
-  # This test needs the browser build, and runs in the main Python job.
-  "$bin/python" -m pytest -q --deselect tests/test_west_gate_parity.py::test_west_gate_python_and_wasm_hosts_are_bit_identical
+  # These tests need the browser build, and run in the main Python job.
+  "$bin/python" -m pytest -q --ignore tests/test_west_gate_parity.py
 done

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping
-from typing import Any
+from collections.abc import Iterable, Mapping, Sequence
+from operator import index
+from typing import Any, TypedDict
 
 from halbrand import _core
 
@@ -53,6 +54,54 @@ def descriptor_for_view(view: str, options: dict[str, Any] | None = None) -> dic
     return _object(_core.descriptor_for_view_json(view, opts_json))
 
 
+class FeatureRow(TypedDict):
+    """What one view measured in one trial, in the order of the table's `feature_names`."""
+
+    trial_id: str
+    values: list[float]
+    validity_mask: list[bool]
+    coverage: float
+    state: str
+    reason: str | None
+    exact_key: str | None
+    input_key: str | None
+    available_at_ms: int
+
+
+class FeatureTable(TypedDict):
+    """One view at one cutoff, with a row per trial."""
+
+    view_name: str
+    view_revision: str
+    cutoff_ms: int
+    feature_names: list[str]
+    units: list[str]
+    rows: list[FeatureRow]
+
+
+def extract_features(
+    trials: list[dict[str, Any]],
+    views: Sequence[str],
+    cutoffs_ms: Sequence[int],
+    *,
+    options: dict[str, Any] | None = None,
+    source_granularity: str = "event_stream",
+    quarantine_policy: str = "quarantine",
+    require_zero_origin: bool = True,
+) -> list[FeatureTable]:
+    """Extracts every view at every cutoff in one call, one table for each pair, view by view.
+
+    The events are sent once and do not come back. Use `replay_and_extract_batch` to see them.
+    """
+    request = _extract_request(
+        views, cutoffs_ms, options, source_granularity, quarantine_policy, require_zero_origin
+    )
+    tables: list[FeatureTable] = json.loads(
+        _core.extract_features_json(json.dumps(trials), json.dumps(request))
+    )
+    return tables
+
+
 def replay_and_extract_batch(
     trials: list[dict[str, Any]],
     cutoff_ms: int,
@@ -63,17 +112,34 @@ def replay_and_extract_batch(
     quarantine_policy: str = "quarantine",
     require_zero_origin: bool = True,
 ) -> list[dict[str, Any]]:
-    opts_json = json.dumps(options) if options is not None else None
-    raw = _core.replay_and_extract_batch_json(
-        json.dumps(trials),
-        int(cutoff_ms),
-        view,
-        opts_json,
+    """Extracts one view at one cutoff, and returns it with the replay and all events in it."""
+    request = _extract_request(
+        [view],
+        [int(cutoff_ms)],
+        options,
         source_granularity,
         quarantine_policy,
         require_zero_origin,
     )
-    return _rows(raw)
+    return _rows(_core.replay_and_extract_json(json.dumps(trials), json.dumps(request)))
+
+
+def _extract_request(
+    views: Sequence[str],
+    cutoffs_ms: Sequence[int],
+    options: dict[str, Any] | None,
+    source_granularity: str,
+    quarantine_policy: str,
+    require_zero_origin: bool,
+) -> dict[str, Any]:
+    return {
+        "views": list(views),
+        "cutoffs_ms": [index(cutoff) for cutoff in cutoffs_ms],
+        "options": options or {},
+        "source_granularity": source_granularity,
+        "quarantine_policy": quarantine_policy,
+        "require_zero_origin": require_zero_origin,
+    }
 
 
 def to_server_clock(

@@ -1,0 +1,201 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+
+import { BrowserSessionCollector, HalbrandBrowserEngine } from "../dist/index.js";
+
+const read = (path) => fs.readFileSync(new URL(path, import.meta.url));
+const engine = await HalbrandBrowserEngine.load(read("../pkg/halbrand_wasm_bg.wasm"));
+const westGate = (name) => JSON.parse(read(`../../../tests/fixtures/west_gate/${name}`));
+
+const VIEWS = [
+  "counts_v1",
+  "counts_bit_v1",
+  "order_v1",
+  "path_v1",
+  "timing_v1",
+  "pointer_v1",
+  "scroll_v1",
+  "typing_v1",
+];
+const PATH = { extractOptions: { vocabulary: ["read", "open"] } };
+
+/** A recording that every view can measure. */
+function busyPage() {
+  const collector = new BrowserSessionCollector("t1", {
+    streamId: "page-1",
+    actions: ["read", "open", "key_press"],
+  });
+  collector.recordAction("read", 100);
+  collector.recordAction("open", 220);
+  collector.recordAction("read", 290);
+  for (const [i, delta] of [120, 120.5, -60].entries()) collector.recordScroll(delta, 400 + 90 * i);
+  for (const at of [700, 780, 900]) collector.recordAction("key_press", at);
+  collector.recordPointerDelta(3, 0, 1000);
+  collector.recordPointerDelta(0, 4, 1040);
+  return collector;
+}
+
+test("the engine has the version of the package", () => {
+  assert.equal(engine.version(), JSON.parse(read("../package.json")).version);
+});
+
+test("a recorded page has a value in every view", () => {
+  const events = busyPage().snapshot();
+  const tables = engine.extractFeatures([{ trial_id: "t1", observations: events }], VIEWS, [2000]);
+  assert.deepEqual(tables.map((t) => t.view_name), VIEWS);
+  assert.deepEqual(tables.map((t) => t.rows[0].state), VIEWS.map(() => "issued"));
+  const values = Object.fromEntries(tables.map((t) => [t.view_name, t.rows[0].values]));
+  assert.deepEqual(values.counts_v1, [2, 1, 0, 3, 0, 11]);
+  assert.deepEqual(values.timing_v1, [95, 10]);
+  assert.deepEqual(values.pointer_v1, [5 / 7, 1]);
+  assert.deepEqual(values.scroll_v1, [0.5, 2]);
+  assert.deepEqual(values.typing_v1, [100, 2]);
+});
+
+test("one call for many views and cutoffs gives what single calls give", () => {
+  const events = busyPage().snapshot();
+  const cutoffs = [0, 300, 950, 2000];
+  const tables = engine.extractFeatures([{ trial_id: "t1", observations: events }], VIEWS, cutoffs);
+  const single = VIEWS.flatMap((view) =>
+    cutoffs.map((cutoff) => engine.replayAndExtract("t1", events, cutoff, view).view)
+  );
+  assert.deepEqual(tables.map(({ rows: [row], ...table }) => ({ ...table, ...row })), single);
+});
+
+test("a cutoff that is not a time is refused, and a fraction hides nothing", () => {
+  const events = busyPage().snapshot();
+  const visible = (cutoff) =>
+    engine.replayAndExtract("t1", events, cutoff, "counts_v1").replay.total_visible_events;
+  for (const bad of [NaN, undefined, null, Infinity, "50"]) {
+    assert.throws(() => visible(bad), /cutoffMs must be a finite number/);
+  }
+  for (const bad of [-0.5, 2 ** 53]) assert.throws(() => visible(bad), /cutoffMs must be from 0/);
+  assert.equal(visible(219.9), 1);
+  assert.equal(visible(220), 2);
+});
+
+test("the server converts device time and keeps the original", () => {
+  const collector = new BrowserSessionCollector("t1", { actions: ["click"] });
+  for (const at of [100, 130, 150]) collector.recordAction("click", at);
+  const onDevice = collector.takeBatch();
+  const onServer = engine.toServerClock(onDevice, { deviceOffsetMs: 999.6, receivedMs: 1140 });
+
+  assert.deepEqual([...new Set(onServer.map((e) => e.clock_domain))], ["mapped_cross_clock"]);
+  // The third event cannot have happened after the server received it.
+  assert.deepEqual(onServer.map((e) => e.occurred_ms), [1100, 1130, 1140]);
+  assert.deepEqual(onServer.map((e) => e.available_ms), [1140, 1140, 1140]);
+  assert.deepEqual(onServer.map((e) => e.device_ms), [100, 130, 150]);
+  assert.equal(onDevice[0].clock_domain, "device_monotonic");
+
+  const convert = (events, deviceOffsetMs, receivedMs) => () =>
+    engine.toServerClock(events, { deviceOffsetMs, receivedMs });
+  assert.throws(convert(onServer, 0, 2000), /device_monotonic.*convert each event once/);
+  assert.throws(convert(onDevice, -101, 2000), /before the start of the trial/);
+  assert.throws(convert(onDevice, NaN, 2000), /deviceOffsetMs must be a finite number/);
+  assert.throws(convert(onDevice, 0, undefined), /receivedMs must be a finite number/);
+  assert.throws(convert(onDevice, 0, -1), /receivedMs must be from 0/);
+});
+
+test("sending a recording again does not degrade the trial", () => {
+  const collector = new BrowserSessionCollector("t1");
+  for (const [i, name] of ["read", "open", "read"].entries()) collector.recordAction(name, 100 * (i + 1));
+  // The third event is placed at its arrival in the first batch, but not in the second.
+  const first = engine.toServerClock(collector.snapshot(), { deviceOffsetMs: 1000, receivedMs: 1280 });
+  collector.recordAction("open", 900);
+  const again = engine.toServerClock(collector.snapshot(), { deviceOffsetMs: 1003, receivedMs: 2000 });
+
+  const { replay, view } = engine.replayAndExtract("t1", [...first, ...again], 5000, "path_v1", PATH);
+  assert.equal(view.state, "issued");
+  assert.equal(view.exact_key, "read>open>read>open");
+  assert.equal(replay.duplicates_deduplicated, 3);
+  assert.deepEqual(replay.quarantined, []);
+});
+
+test("two page loads of one trial are both kept, in the order they happened", () => {
+  const pages = [["read", "open"], ["open", "read", "read"]].map((names) => {
+    const collector = new BrowserSessionCollector("t1");
+    names.forEach((name, i) => collector.recordAction(name, 10 + i));
+    return collector.takeBatch();
+  });
+  const received = pages.flatMap((page, i) =>
+    engine.toServerClock(page, { deviceOffsetMs: 1000 * i, receivedMs: 1000 * i + 500 })
+  );
+  const { replay, view } = engine.replayAndExtract("t1", received, 5000, "path_v1", PATH);
+  assert.equal(replay.total_visible_events, 5);
+  assert.equal(view.exact_key, "read>open||open>read>read");
+});
+
+test("a privacy boundary is reported as a gap", () => {
+  const collector = new BrowserSessionCollector("t1");
+  collector.recordAction("read", 1);
+  collector.recordAction("open", 2);
+  collector.recordPrivacyBoundary();
+  collector.recordAction("read", 3);
+  const { replay, view } = engine.replayAndExtract("t1", collector.snapshot(), 9, "path_v1", PATH);
+  assert.equal(view.state, "insufficient");
+  assert.deepEqual(
+    replay.gaps.map(({ expected_seq, reason }) => ({ expected_seq, reason })),
+    [{ expected_seq: 2, reason: "segment_changed" }]
+  );
+});
+
+test("events lost to the memory limit show as a gap", () => {
+  const collector = new BrowserSessionCollector("t1", { maxEvents: 1 });
+  collector.recordAction("read", 1);
+  collector.recordAction("open", 2);
+  const sent = collector.takeBatch();
+  collector.recordAction("read", 3);
+  sent.push(...collector.takeBatch());
+  const { replay } = engine.replayAndExtract("t1", sent, 9, "path_v1", PATH);
+  assert.equal(collector.droppedEvents, 1);
+  assert.deepEqual(replay.gaps.map((g) => [g.expected_seq, g.observed_seq]), [[1, 2]]);
+});
+
+test("mistakes in the request are errors that say what is wrong", () => {
+  const events = busyPage().snapshot();
+  const extract = (view, settings) => () => engine.replayAndExtract("t1", events, 9, view, settings);
+  const expected = (pattern) => (error) => error instanceof Error && pattern.test(error.message);
+  assert.throws(extract("count_v9"), expected(/unrecognized view name: 'count_v9'.*counts_v1/));
+  assert.throws(
+    extract("counts_v1", { extractOptions: { vocabulry: ["read"] } }),
+    expected(/unknown field `vocabulry`/)
+  );
+  assert.throws(
+    extract("timing_v1", { extractOptions: { min_timing_pairs: 0 } }),
+    expected(/min_timing_pairs must be at least 1/)
+  );
+  assert.throws(extract("order_v1", { sourceGranularity: "summary_only" }), expected(/summary_only/));
+  assert.throws(() => engine.descriptorForView("count_v9"), expected(/count_v9/));
+});
+
+test("the descriptor says what every column means", () => {
+  const { feature_names, feature_meanings } = engine.descriptorForView("counts_v1", {
+    vocabulary: ["read"],
+  });
+  assert.deepEqual(feature_names, ["count_read", "total_observed_events"]);
+  assert.deepEqual(feature_meanings, [
+    "How many events are named 'read'.",
+    "How many events there are, including those outside the vocabulary.",
+  ]);
+});
+
+test("late events stay out of an earlier cutoff", () => {
+  const { trial_id, observations } = westGate("events_parity.json");
+  const early = engine.replayAndExtract(trial_id, observations, 450, "counts_bit_v1");
+  assert.equal(early.replay.total_visible_events, 1);
+  assert.equal(early.replay.late_excluded_events, 2);
+  assert.equal(early.view.validity_mask.at(-1), false);
+
+  const { view } = engine.replayAndExtract(trial_id, observations, 800, "order_v1");
+  assert.equal(view.values[view.feature_names.indexOf("trans_open_to_read")], 1);
+});
+
+test("a model's columns must be in the order it was trained on", () => {
+  const { expected, valid_actual, swapped_columns_actual } = westGate("schema_compat.json");
+  assert.equal(engine.verifyBundleCompatibility(expected, valid_actual), true);
+  assert.throws(
+    () => engine.verifyBundleCompatibility(expected, swapped_columns_actual),
+    /column order mismatch/
+  );
+});

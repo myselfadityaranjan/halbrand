@@ -1,6 +1,6 @@
 {
   "fixture_name": "west_gate_schema_compat",
-  "description": "Legal and column-reordered bundle compatibility fixtures for cross-host agreement checks (Blueprint pp. 32, 40).",
+  "description": "Legal and column-reordered bundle compatibility fixtures for cross-host agreement checks.",
   "expected": {
     "model_id": "candidate-07",
     "view_name": "counts_v1",

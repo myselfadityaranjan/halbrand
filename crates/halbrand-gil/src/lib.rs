@@ -1,12 +1,20 @@
-//! `gil` — Signal utilities and content-free behavioral feature extractors.
+//! `gil`: turns a replayed trial into numbers that describe behaviour, never content.
 //!
-//! Every extractor in this crate is pure, deterministic, and WASM-compatible so the
-//! identical Rust implementation runs across offline Python/Rust pipelines and live
-//! browser TypeScript/WebAssembly hosts.
+//! Each view is a pure function of the replay. The same code runs in Python and in the browser, and
+//! it uses only arithmetic that every platform rounds the same way, so both get the same numbers to
+//! the last digit.
 
-pub mod extractors;
+mod batch;
+mod error;
+mod extractors;
+mod options;
+mod view;
 
-pub use extractors::{
-    descriptor_for_view, extract_view, ExtractOptions, GilError, GilResult, ViewKind,
-    GIL_EXTRACTOR_REVISION,
-};
+pub use batch::{ExtractRequest, Extraction, FeatureRow, FeatureTable, ReplayedView, TrialEvents};
+pub use error::{GilError, GilResult};
+pub use extractors::{extract_view, Extractor};
+pub use options::ExtractOptions;
+pub use view::{descriptor_for_view, ViewKind};
+
+/// Goes up whenever a value or a key can differ from what an earlier version returned.
+pub const GIL_EXTRACTOR_REVISION: &str = "gil-1.2.0";

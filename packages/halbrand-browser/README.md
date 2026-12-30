@@ -25,13 +25,43 @@ Times here count from when the page was opened, so the cutoff of 5000 is five se
 
 It records only action names you listed, relative pointer and scroll movement, and times. It never records typed text, keys, form contents, clipboard data, screenshots or URLs. Tell people that you record them, and ask first.
 
+- `engine.extractFeatures(trials, viewNames, cutoffsMs)` extracts many views, cutoffs and trials in one call.
+- Times and movements must be real numbers. `NaN`, `undefined` and negative times are errors at once, because JSON would quietly turn them into something else.
+
+## Sending events to a server
+
+```js
+const batch = collector.takeBatch();
+```
+
+`takeBatch()` hands over the events in memory and forgets them, so each event is in one batch. Keep a batch until your server has confirmed it, and send it again if it did not.
+
+- Every page load gets a random stream name, so several pages can belong to one trial.
+- The collector keeps at most `maxEvents` events, 100,000 by default. Later ones are lost and counted in `collector.droppedEvents`. Send that number too, and store it as the trial's `dropped_events`.
+
 ## On the server
 
 A device cannot know when its events reach your server, so recorded times are marked `device_monotonic`. A Halbrand study refuses them until the server converts them:
 
 ```js
-import { toServerClock } from "@halbrand/browser";
+import { readFile } from "node:fs/promises";
+import { HalbrandBrowserEngine } from "@halbrand/browser";
+
+const wasm = new URL(import.meta.resolve("@halbrand/browser/halbrand_wasm_bg.wasm"));
+const engine = await HalbrandBrowserEngine.load(await readFile(wasm));
 
 // Both numbers count from the start of the trial.
-const events = toServerClock(batch, { deviceOffsetMs, receivedMs });
+const events = engine.toServerClock(batch, { deviceOffsetMs, receivedMs });
+```
+
+In Python, `halbrand.to_server_clock` does the same. Convert each batch once, as it arrives. A batch that arrives twice is recognised, even if you estimated the offset anew.
+
+## Bundlers
+
+`load()` looks for `halbrand_wasm_bg.wasm` next to the package's JavaScript. Browsers without a bundler and Vite find it there. esbuild does not copy the file by itself, so pass its address and add `--loader:.wasm=file`:
+
+```js
+import wasm from "@halbrand/browser/halbrand_wasm_bg.wasm";
+
+const engine = await HalbrandBrowserEngine.load(new URL(wasm, import.meta.url));
 ```

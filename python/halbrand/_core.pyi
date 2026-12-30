@@ -8,7 +8,8 @@ __all__ = [
     "validate_labels_json",
     "verify_bundle_compatibility_json",
     "descriptor_for_view_json",
-    "replay_and_extract_batch_json",
+    "extract_features_json",
+    "replay_and_extract_json",
     "replay_bounded_queue_json",
     "to_server_clock_json",
     "analyze_coverage_json",
@@ -42,15 +43,8 @@ def validate_labels_json(
 ) -> bool: ...
 def verify_bundle_compatibility_json(expected_json: str, actual_json: str) -> bool: ...
 def descriptor_for_view_json(view: str, options_json: str | None = None) -> str: ...
-def replay_and_extract_batch_json(
-    trials_json: str,
-    cutoff_ms: int,
-    view: str,
-    options_json: str | None = None,
-    source_granularity: str = "event_stream",
-    quarantine_policy: str = "quarantine",
-    require_zero_origin: bool = True,
-) -> str: ...
+def extract_features_json(trials_json: str, request_json: str) -> str: ...
+def replay_and_extract_json(trials_json: str, request_json: str) -> str: ...
 def replay_bounded_queue_json(
     trial_id: str, observations_json: str, capacity: int, cutoff_ms: int
 ) -> str: ...
