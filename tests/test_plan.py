@@ -442,6 +442,20 @@ def test_the_command_prints_one_screen(tmp_path: Path, capsys: pytest.CaptureFix
     assert json.loads(capsys.readouterr().out) == study.plan()
 
 
+@pytest.mark.parametrize("command", ["plan", "audit", "fit"])
+def test_an_error_cannot_change_what_the_terminal_shows(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    study = unsplit(tmp_path / "s.hb", crossed(range(6)))
+    labels = study.bundle.read_labels()
+    study.bundle.write_labels([{**labels[0], "target": "\x1b[2JB\u202e\n"}, *labels[1:]])
+    assert main([command, str(study.root)]) == 2
+    assert capsys.readouterr().err == (
+        "halbrand error: known trial t00/A/X is labelled '\\u{1b}[2JB\\u{202e}\\n', which is not "
+        "in candidates; list it there or plan the trial as an outsider\n"
+    )
+
+
 def test_the_command_says_which_runs_are_missing(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

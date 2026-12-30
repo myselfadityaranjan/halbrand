@@ -35,3 +35,4 @@ pub use study_splits::StudySplits;
 pub use tables::{
     Context, ContextFields, Label, MadeWith, PlannedTrial, Retention, Settings, StudyTables, Trial,
 };
+pub use text::shown;

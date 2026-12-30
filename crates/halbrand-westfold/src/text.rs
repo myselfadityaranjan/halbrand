@@ -41,8 +41,8 @@ fn is_invisible(c: char) -> bool {
             | '\u{e0000}'..='\u{e007f}')
 }
 
-/// A name from a study, without characters that could change what a terminal shows.
-pub(crate) fn shown(name: &str) -> String {
+/// Text with names from a study in it, without characters that could change what a terminal shows.
+pub fn shown(name: &str) -> String {
     let mut safe = String::with_capacity(name.len());
     for c in name.chars() {
         if is_invisible(c) {
