@@ -6,7 +6,7 @@ use crate::error::{AnorError, AnorResult};
 use crate::schema::{
     is_name, validate_identifier, ClaimLevel, InputMode, RecipeKind, LONGEST_TEXT,
 };
-use crate::text::printable;
+use crate::text::{printable, shortened};
 
 /// Default demonstration random seed across Halbrand synthetic studies.
 pub const DEFAULT_SEED: u64 = 111;
@@ -430,7 +430,10 @@ fn check_names(setting: &str, names: &[String]) -> AnorResult<()> {
         let problem = if name.is_empty() {
             "lists an empty name".to_string()
         } else if !is_name(name) {
-            format!("lists a name that is not one line of at most {LONGEST_TEXT} characters")
+            format!(
+                "lists '{}', which is not one line of at most {LONGEST_TEXT} characters",
+                shortened(name, 80)
+            )
         } else if !seen.insert(name) {
             format!("lists '{}' twice", printable(name))
         } else {

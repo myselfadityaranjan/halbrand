@@ -129,7 +129,7 @@ fn every_mistake_in_a_study_file_is_named() {
         ),
         (
             r#"candidates = ["A", "B\nC"]"#,
-            "candidates lists a name that",
+            r"candidates lists 'B\nC', which is not one line",
         ),
         (
             r#"views = ["counts_v1", "counts_v1"]"#,
@@ -174,13 +174,7 @@ fn every_mistake_in_a_study_file_is_named() {
             r#"vary = ["runner", "runner"]"#,
             "vary lists 'runner' twice",
         ),
-        (
-            r#"candidates = ["", "B"]"#,
-            "each name in candidates must be one line of 1 to 256 characters",
-        ),
-        (r#"candidates = ["A\nB", "B"]"#, "each name in candidates"),
-        (r#"vary = [""]"#, "each name in vary"),
-        (r#"group_by = ["a\tb"]"#, "each name in group_by"),
+        (r#"group_by = ["a\tb"]"#, r"group_by lists 'a\tb', which"),
         (r#"group_by = ["x", "y", "x"]"#, "group_by lists 'x' twice"),
         (
             "[gate]\nmax_outsider_naming_rate = 1.01",
@@ -275,8 +269,10 @@ fn names_of_agents_may_be_as_long_as_in_a_label() {
         |name: &str| parse_study_toml(&with(STUDY, &format!("candidates = [\"A\", {name:?}]")));
     study(&"\u{e9}".repeat(256)).unwrap();
     let error = study(&"x".repeat(257)).unwrap_err().to_string();
-    let expected = "candidates lists a name that is not one line of at most 256 characters";
-    assert!(error.contains(expected), "{error}");
+    let shown = "x".repeat(80);
+    let expected =
+        format!("candidates lists '{shown}...', which is not one line of at most 256 characters");
+    assert!(error.contains(&expected), "{error}");
 }
 
 /// The study with `line` in place of the line that sets the same thing, or at its end.

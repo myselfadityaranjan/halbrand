@@ -247,12 +247,16 @@ fn a_change_names_the_old_file_that_it_could_not_replace() {
     assert_eq!(fs::read(folder.join("r.json")).unwrap(), b"{}\n");
     assert_eq!(bundle.read_report("r.json").unwrap(), "[1]\n");
     // Everything else is in its place.
-    let waiting = files(&bundle.root().join(".pending"));
-    assert_eq!(waiting.keys().collect::<Vec<_>>(), ["report/r.json"]);
+    let pending = bundle.root().join(".pending");
+    let waiting = || files(&pending).into_keys().collect::<Vec<_>>();
+    assert_eq!(waiting(), ["report/r.json"]);
 
+    // What a stopped deletion took away is not kept because of the other file.
+    fs::write(pending.join("m.json"), "private").unwrap();
     let error = bundle
         .write_model("later", "{}\n", &names(&[]))
         .unwrap_err();
+    assert_eq!(waiting(), ["report/r.json"]);
     assert!(matches!(error, BundleError::OldFileLeft { .. }));
     let error = error.to_string();
     assert!(error.starts_with("an earlier change is stored"), "{error}");
@@ -261,7 +265,7 @@ fn a_change_names_the_old_file_that_it_could_not_replace() {
     allow(0o700);
     write().unwrap();
     assert_eq!(fs::read(folder.join("r.json")).unwrap(), b"[1]\n");
-    assert!(!bundle.root().join(".pending").exists());
+    assert!(!pending.exists());
 }
 
 #[test]
@@ -593,9 +597,14 @@ fn a_link_among_the_waiting_files_is_not_followed() {
     fs::create_dir(&outside).unwrap();
     fs::write(outside.join("notes.txt"), "mine").unwrap();
     std::os::unix::fs::symlink(&outside, bundle.root().join(".pending")).unwrap();
+    let mine = files(&outside);
     bundle.write_model("m", "{}\n", &names(&[])).unwrap();
-    assert_eq!(fs::read(outside.join("notes.txt")).unwrap(), b"mine");
-    assert_eq!(bundle.read_model("m").unwrap(), "{}\n");
+    assert_eq!(files(&outside), mine);
+    assert_eq!(
+        fs::read(bundle.root().join("model/m.json")).unwrap(),
+        b"{}\n"
+    );
+    assert!(!bundle.root().join(".pending").is_symlink());
 }
 
 /// A study that someone sends can hold links to files of whoever opens it.
