@@ -8,6 +8,7 @@ from halbrand.adapters.folder import import_traces, read_trace
 from halbrand.adapters.traces import (
     SHARED_ACTIONS,
     Actions,
+    harbor,
     mini_swe_agent,
     openhands,
     to_observations,
@@ -16,6 +17,7 @@ from halbrand.adapters.traces import (
 __all__ = [
     "SHARED_ACTIONS",
     "Actions",
+    "harbor",
     "import_traces",
     "mini_swe_agent",
     "openhands",

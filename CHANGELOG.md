@@ -9,7 +9,7 @@ There was no 0.2 release. Its changes are included here.
 ### Added
 
 - `halbrand check` tells whether the harness could explain the differences between agents, on one screen or as JSON.
-- `halbrand import` turns a folder of OpenHands or mini-swe-agent traces into a study.
+- `halbrand import` turns a folder of OpenHands or mini-swe-agent traces into a study, or the runs of a [Harbor](https://github.com/harbor-framework/harbor) job with `--layout harbor`.
 - Cutoffs can be counted in steps, for recordings without times.
 - `halbrand withdraw` removes a trial or participant, and blocks every model and report that used it.
 - Settings in `study.toml` for the action vocabulary, the naming gate and the grouping of related tasks.

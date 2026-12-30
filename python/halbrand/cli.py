@@ -40,6 +40,13 @@ def _imported(report: dict) -> str:
     if report["ignored_files"]:
         examples = ", ".join(report["ignored_examples"])
         lines += ["", f"Ignored {report['ignored_files']} files that are not traces: {examples}"]
+    for runner, seen in report["versions"].items():
+        if len(seen) > 1:
+            lines += [
+                "",
+                f"{runner} ran in {len(seen)} versions: {', '.join(seen)}. If they are not the "
+                "same for every agent, a difference between agents may come from them.",
+            ]
     return "\n".join(lines)
 
 
@@ -51,13 +58,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command", required=True)
 
     p_import = sub.add_parser("import", help="Create a study from a folder of agent traces.")
-    p_import.add_argument("folder", type=Path, help="Folder of OpenHands or mini-swe-agent traces.")
+    p_import.add_argument("folder", type=Path, help="Folder of agent traces.")
     p_import.add_argument("--out", type=Path, required=True, help="Path of the new .hb study.")
     p_import.add_argument(
         "--layout",
         default=LAYOUT,
-        help="Where a file's path names the harness ({runner}), agent and task. Default: "
-        "%(default)s",
+        help="Where a file's path names the harness ({runner}), agent and task, or `harbor` for "
+        "the jobs folder of Harbor. Default: %(default)s",
     )
     p_import.add_argument(
         "--outsider",

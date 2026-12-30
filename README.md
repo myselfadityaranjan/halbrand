@@ -45,6 +45,8 @@ YES. What sets these agents apart in one harness does not carry over to the othe
   -> Compare them within one harness at a time, and say which.
 ```
 
+If you ran your agents with [Harbor](https://github.com/harbor-framework/harbor), import its jobs folder with `--layout harbor`.
+
 [Is it the agent or the harness?](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/harness-check.md) explains every answer, how it is measured and how often it is wrong.
 
 ### Without traces of your own
