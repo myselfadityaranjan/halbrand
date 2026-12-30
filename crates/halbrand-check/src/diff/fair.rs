@@ -1,6 +1,6 @@
 //! Whether two versions can be compared at all.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
@@ -14,7 +14,7 @@ use crate::runs::Run;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "reason", rename_all = "snake_case")]
 pub enum Unfair {
-    /// The versions did not run in the same harnesses.
+    /// Most tasks that both versions ran have no two runs, one of each, in the same harness.
     DifferentHarness {
         old: Vec<String>,
         new: Vec<String>,
@@ -41,8 +41,8 @@ impl Unfair {
     pub fn finding(&self) -> String {
         match self {
             Self::DifferentHarness { old, new } => format!(
-                "The old version ran in {} and the new one in {}, so any difference could come from \
-                 the harness.",
+                "Most tasks did not run in the same harness, so any difference could come from the \
+                 harness: the old version ran in {} and the new one in {}.",
                 names(old),
                 names(new)
             ),
@@ -115,16 +115,43 @@ pub fn in_versions(runs: &[HarnessRuns]) -> String {
     listed(&runs.iter().map(shown).collect::<Vec<_>>())
 }
 
+/// Takes out the runs in harnesses where the versions have no task in common, and says how many there
+/// were of each version. They stay if there is no task in common at all.
+pub fn leave_out_other_harnesses(
+    runs: [&mut Vec<Run>; 2],
+) -> Result<BTreeMap<String, [usize; 2]>, Unfair> {
+    let [old, new] = runs.each_ref().map(|runs| {
+        let ran = runs.iter().map(|run| [&*run.task, &*run.harness]);
+        ran.collect::<BTreeSet<[&str; 2]>>()
+    });
+    let names = |ran: &BTreeSet<[&str; 2]>, which: usize| -> BTreeSet<String> {
+        ran.iter().map(|names| names[which].to_string()).collect()
+    };
+    let together = &old & &new;
+    let shared = names(&old, 0).intersection(&names(&new, 0)).count();
+    if shared > 2 * names(&together, 0).len() {
+        return Err(Unfair::DifferentHarness {
+            old: names(&old, 1).into_iter().collect(),
+            new: names(&new, 1).into_iter().collect(),
+        });
+    }
+    let kept = names(&together, 1);
+    let mut left_out: BTreeMap<String, [usize; 2]> = BTreeMap::new();
+    if kept.is_empty() {
+        return Ok(left_out);
+    }
+    for (v, runs) in runs.into_iter().enumerate() {
+        for run in runs.iter().filter(|run| !kept.contains(&run.harness)) {
+            left_out.entry(run.harness.clone()).or_default()[v] += 1;
+        }
+        runs.retain(|run| kept.contains(&run.harness));
+    }
+    Ok(left_out)
+}
+
 /// `partial` says that tasks were left out on purpose.
 pub fn unfair(versions: [&Version; 2], tasks: &Tasks, partial: bool) -> Option<Unfair> {
     let [old, new] = versions;
-    if !old.harnesses.keys().eq(new.harnesses.keys()) {
-        let names = |v: &Version| v.harnesses.keys().cloned().collect();
-        return Some(Unfair::DifferentHarness {
-            old: names(old),
-            new: names(new),
-        });
-    }
     for harness in old.harnesses.keys() {
         let ran = tasks.values().filter(|both| both.harness == harness);
         let shared = ran.filter(|both| both.ran(0) > 0 && both.ran(1) > 0);

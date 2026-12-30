@@ -324,6 +324,35 @@ fn a_run_that_is_missing_is_not_forgotten() {
 }
 
 #[test]
+fn an_unclear_answer_blames_missing_results_only_if_they_are_many() {
+    // 3 of 100 tasks got lost, and a fourth would be enough to say so. But one run is missing.
+    let mut few = versions(100, |_| true, |t| t >= 3);
+    few.new.pop();
+    assert_eq!(verdict(few.clone()), Verdict::Unclear);
+    few.new.push(run("v2", 99, 0.0));
+    assert_eq!(verdict(few), Verdict::Worse);
+
+    // Nearly nothing was scored. Then more tasks are the wrong advice.
+    let unscored = |tasks: usize, unscored: usize| {
+        let mut study = versions(tasks, |_| true, |_| true);
+        let new = study.new[..unscored].iter_mut();
+        new.for_each(|run| run.score = None);
+        report(study)
+    };
+    let nearly_all = unscored(300, 297);
+    assert_eq!(
+        nearly_all.finding(),
+        "The answer depends on runs that are missing or cannot be compared: the new version has 297 \
+         unscored runs."
+    );
+    assert_eq!(nearly_all.advice().unwrap(), "Give every run a score.");
+    // A fifth of the runs is many.
+    let says = |tasks, runs| unscored(tasks, runs).comparison.unwrap().results.verdict;
+    assert_eq!(says(80, 16), Verdict::MissingResults);
+    assert_eq!(says(80, 15), Verdict::Unclear);
+}
+
+#[test]
 fn a_missing_run_can_hide_that_the_new_version_is_not_worse() {
     // It lost 10 of the 60 tasks that the old one solved, and 20 of the others are missing. If it
     // solved those, it would even be ahead.
@@ -868,6 +897,110 @@ fn repeats_are_compared_in_the_version_of_the_harness_that_both_share() {
 }
 
 #[test]
+fn a_few_runs_in_another_harness_do_not_stop_the_comparison() {
+    // One old run of 300 is in a harness that the new version never ran in.
+    let mut stray = versions(300, |_| true, |t| t >= 60);
+    stray.old[299].harness = "openhands".into();
+    let found = report(stray.clone());
+    assert_eq!((found.answer(), found.old.runs), (Answer::Worse, 299));
+    let found = found.comparison.unwrap();
+    let left_out = BTreeMap::from([("openhands".to_string(), [1, 0])]);
+    assert_eq!(
+        (found.other_harnesses, found.unknown[0].missing),
+        (left_out, 1)
+    );
+    assert_eq!(found.results.worse[0].task, "t000");
+    let said = text(stray.clone());
+    let note =
+        "Runs in openhands (1 old, 0 new) are left out, because the two versions have no task \
+                in common there.";
+    assert!(
+        said.contains(note) && said.contains("Harness: mini 1.0."),
+        "{said}"
+    );
+    assert!(!text(versions(300, |_| true, |_| true)).contains("are left out"));
+
+    // The old version ran everything in a second harness as well, and the new one other tasks.
+    let mut twice = versions(300, |_| true, |t| t >= 60);
+    let elsewhere = |run: &Run, more: &str| Run {
+        harness: "openhands".into(),
+        task: format!("{}{more}", run.task),
+        ..run.clone()
+    };
+    let old: Vec<Run> = twice.old.iter().map(|run| elsewhere(run, "")).collect();
+    twice.old.extend(old);
+    let new: Vec<Run> = twice.new[..7]
+        .iter()
+        .map(|run| elsewhere(run, "x"))
+        .collect();
+    twice.new.extend(new);
+    let found = fair(twice);
+    let left_out = BTreeMap::from([("openhands".to_string(), [300, 7])]);
+    assert_eq!(
+        (found.results.verdict, found.other_harnesses),
+        (Verdict::Worse, left_out)
+    );
+
+    // If most tasks have no pair of runs in one harness, the harness could be the reason.
+    let apart = |tasks: usize| {
+        let mut apart = versions(100, |_| true, |_| true);
+        let new = apart.new[..tasks].iter_mut();
+        new.for_each(|run| run.harness = "openhands".into());
+        report(apart)
+    };
+    assert_eq!(apart(50).comparison.err(), None);
+    assert_eq!(
+        apart(51).finding(),
+        "Most tasks did not run in the same harness, so any difference could come from the harness: \
+         the old version ran in `mini` and the new one in `mini` and `openhands`."
+    );
+}
+
+#[test]
+fn a_long_list_of_names_is_cut() {
+    // Every run has its own version of the harness, as if it were the image of its task.
+    let image =
+        |run: &mut Run, more: &str| run.harness_version = Some(format!("{}{more}", run.task));
+    let mut images = versions(500, |_| true, |_| true);
+    for run in images.old.iter_mut().chain(&mut images.new) {
+        image(run, "");
+    }
+    let said = text(images.clone());
+    let listed = "Harness: mini t000, t001, t002, t003, t004 and 495 more.";
+    assert!(
+        said.contains("NO WORSE.") && said.contains(listed),
+        "{said}"
+    );
+    images.new.iter_mut().for_each(|run| image(run, "b"));
+    assert_eq!(
+        report(images.clone()).finding(),
+        "The harness changed as well: `mini` went from `t000` (1 run), `t001` (1 run), `t002` (1 \
+         run), `t003` (1 run), `t004` (1 run) and 495 more to `t000b` (1 run), `t001b` (1 run), \
+         `t002b` (1 run), `t003b` (1 run), `t004b` (1 run) and 495 more. Nothing shows whether a \
+         difference comes from the agent or from its harness."
+    );
+    images.with_harness = true;
+    let lines = report(images).to_string().lines().count();
+    assert!(lines < 25, "{lines}");
+    // The same for harnesses and for agents.
+    let mut many = versions(500, |_| true, |_| true);
+    many.old
+        .iter_mut()
+        .for_each(|run| run.harness = run.task.clone());
+    let finding = report(many.clone()).finding();
+    let old = "the old version ran in `t000`, `t001`, `t002`, `t003`, `t004` and 495 more and the";
+    assert!(finding.contains(old), "{finding}");
+    many.old
+        .iter_mut()
+        .for_each(|run| run.agent = run.task.clone());
+    assert_eq!(
+        compare(many, QUICK).unwrap_err().to_string(),
+        "the old version holds runs of several agents (t000, t001, t002, t003, t004 and 495 more); \
+         choose one"
+    );
+}
+
+#[test]
 fn a_harness_that_does_not_say_its_version_is_only_trusted_if_one_is_known() {
     let with = |old: &dyn Fn(usize) -> Option<&'static str>,
                 new: &dyn Fn(usize) -> Option<&'static str>| {
@@ -1018,7 +1151,7 @@ fn wrong_input_is_refused_with_the_reason() {
     assert_eq!(refused(&|v| v.old.clear()), "the old version has no runs");
     assert_eq!(
         refused(&|v| v.new[3].agent = "v3".into()),
-        "the new version holds runs of several agents (v2, v3); choose one"
+        "the new version holds runs of several agents (v2 and v3); choose one"
     );
     for margin in [0.0, 1.0, -0.1, f64::NAN] {
         let text = refused(&|v| v.margin = margin);
@@ -1042,7 +1175,7 @@ fn wrong_input_is_refused_with_the_reason() {
     // A name cannot reach the terminal with control characters in an error either.
     assert_eq!(
         refused(&|v| v.new[3].agent = "x\u{1b}[31m".into()),
-        "the new version holds runs of several agents (v2, x?[31m); choose one"
+        "the new version holds runs of several agents (v2 and x?[31m); choose one"
     );
     let text = refused(&|v| {
         v.old[9].task = "\u{1b}[2J\u{202e}t".into();

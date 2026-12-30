@@ -30,7 +30,8 @@ pub enum Verdict {
     NoWorse,
     /// There are too few tasks to say.
     Unclear,
-    /// It depends on runs that are missing or cannot be compared.
+    /// It depends on runs that are missing or cannot be compared. An unclear answer only does so if
+    /// these are a fifth of the runs of a version, or more.
     MissingResults,
     /// Not both versions have scores.
     NoScores,
@@ -339,13 +340,22 @@ impl<'a> Listed<'a> {
             let change = scale.estimate(&self.read(|v| Some(with[v])));
             scale.judge(change) != verdict
         };
-        if verdict != Verdict::Unclear
+        // If nothing is clear anyway, a few unknown results are not the reason.
+        if (verdict != Verdict::Unclear || self.much_is_unknown())
             && self.unknown.iter().any(Unknown::any)
             && (differs([highest, lowest]) || differs([lowest, highest]))
         {
             return Verdict::MissingResults;
         }
         verdict
+    }
+
+    /// Whether nobody knows the results of a fifth of the runs of a version, or more.
+    fn much_is_unknown(&self) -> bool {
+        [0, 1].into_iter().any(|v| {
+            let results = || self.tasks.iter().flat_map(|pair| &pair.values[v]);
+            results().filter(|r| r.is_none()).count() * 5 >= results().count()
+        })
     }
 }
 

@@ -45,6 +45,9 @@ pub struct Comparison {
     /// If the harness is part of the change: every harness that ran in several versions, with the runs
     /// of the old and the new version in each.
     pub harness_changes: BTreeMap<String, [Vec<HarnessRuns>; 2]>,
+    /// How many runs of the old and the new version were left out, by harness, because the versions
+    /// have no task in common there.
+    pub other_harnesses: BTreeMap<String, [usize; 2]>,
     /// Whether every run of the new version looks like one of the old version, although too little
     /// was recorded to be sure that it is the same.
     pub look_alike: bool,
@@ -54,8 +57,7 @@ pub struct Comparison {
     pub unit: String,
 }
 
-/// Longer lists are counted.
-const MOST_NAMES: usize = 5;
+/// More kinds of action are counted.
 const MOST_ACTIONS: usize = 6;
 
 impl Report {
@@ -252,14 +254,7 @@ impl Results {
             (Outcome::Finished, false) => ("Finished less often", "Finished more often"),
         };
         let line = |label: &str, tasks: &[ChangedTask]| {
-            let mut names: Vec<String> = tasks
-                .iter()
-                .take(MOST_NAMES)
-                .map(|t| name(&t.task))
-                .collect();
-            if tasks.len() > MOST_NAMES {
-                names.push(format!("{} more", tasks.len() - MOST_NAMES));
-            }
+            let names: Vec<String> = tasks.iter().map(|t| name(&t.task)).collect();
             (!names.is_empty()).then(|| format!("{label} ({}): {}", tasks.len(), listed(&names)))
         };
         let lines = [line(worse, &self.worse), line(better, &self.better)];
@@ -510,12 +505,25 @@ impl Comparison {
     }
 
     fn notes(&self, versions: [&Version; 2], notes: &mut Vec<String>) {
-        for (harness, [old, new]) in &self.harness_changes {
+        let changes = self.harness_changes.iter().map(|(harness, [old, new])| {
+            let (old, new) = (in_versions(old), in_versions(new));
+            format!("{} went from {old} to {new}", name(harness))
+        });
+        let changes: Vec<String> = changes.collect();
+        if !changes.is_empty() {
             notes.push(format!(
-                "{} went from {} to {}, so the answer is about that change too.",
-                name(harness),
-                in_versions(old),
-                in_versions(new)
+                "{}, so the answer is about that change too.",
+                listed(&changes)
+            ));
+        }
+        let others = self.other_harnesses.iter();
+        let others =
+            others.map(|(harness, [old, new])| format!("{} ({old} old, {new} new)", name(harness)));
+        let others: Vec<String> = others.collect();
+        if !others.is_empty() {
+            notes.push(format!(
+                "Runs in {} are left out, because the two versions have no task in common there.",
+                listed(&others)
             ));
         }
         if versions.iter().any(|v| {
