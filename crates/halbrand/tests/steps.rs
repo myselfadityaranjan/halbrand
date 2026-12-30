@@ -9,13 +9,12 @@ use std::thread;
 use std::time::Duration;
 
 use common::{assignment, context, easy, events, files, label, replace, run, study, Run, STUDY};
+use halbrand::records::{OutcomeRecord, SplitRole, TerminalStatus, Trust};
 use halbrand::{
     compare, AuditOptions, CheckScope, Error, EstimatorName, FitOptions, NewStudy, Study,
     TestOptions,
 };
-use halbrand_anor::{OutcomeRecord, TerminalStatus};
-use halbrand_bundle::{BundleError, Trust};
-use halbrand_westfold::SplitRole;
+use halbrand_bundle::BundleError;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
@@ -542,8 +541,14 @@ fn a_step_that_needs_another_one_names_it() {
             "{missing}"
         );
     }
-    let own = Error::from(BundleError::NotWritten("report/own.json".to_owned()));
-    assert_eq!(own.to_string(), "report/own.json has not been written yet");
+    // No step writes these.
+    for own in ["report/own.json", "model/own.json"] {
+        let missing = Error::from(BundleError::NotWritten(own.to_owned()));
+        assert_eq!(
+            missing.to_string(),
+            format!("{own} has not been written yet")
+        );
+    }
 }
 
 #[test]

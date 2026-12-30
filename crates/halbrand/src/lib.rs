@@ -72,9 +72,21 @@ pub use stop::StopSignal;
 pub use study::Study;
 pub use test::TestOptions;
 
+pub use halbrand_anor::WithdrawalImpact;
 pub use halbrand_bundle::{Bundle, Deleted, NewStudy};
 pub use halbrand_check::{Answer, Verdict};
 pub use halbrand_estel::AuditReport;
 pub use halbrand_hollin::{Comparison, EstimatorName, EvaluationReport, FitReport};
 pub use halbrand_traces::{Layout, ToolMap};
 pub use halbrand_westfold::PlanReport;
+
+/// The rows of a study's tables, for a program that fills them itself through [`Study::bundle`].
+pub mod records {
+    pub use halbrand_anor::{
+        AssignmentRecord, ClockDomain, ContextRecord, Factor, InputMode, LabelRecord, LabelSource,
+        ObservationRecord, OutcomeRecord, PhysicalUnit, PlannedRole, QualityFlag,
+        SourceGranularity, TerminalStatus,
+    };
+    pub use halbrand_bundle::Trust;
+    pub use halbrand_westfold::{SplitRole, TrialSplitRow};
+}

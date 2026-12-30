@@ -5,7 +5,7 @@ use halbrand_bundle::BundleError;
 use halbrand_check::CheckError;
 use halbrand_estel::EstelError;
 use halbrand_gil::GilError;
-use halbrand_hollin::{HollinError, Stale};
+use halbrand_hollin::{EstimatorName, HollinError, Stale};
 use halbrand_traces::{ImportError, ToolMapError};
 use halbrand_westfold::WestfoldError;
 use thiserror::Error;
@@ -139,13 +139,19 @@ impl From<BundleError> for Error {
 
 /// The step that writes a file of a study.
 fn writer_of(file: &str) -> Option<&'static str> {
+    if let Some(model) = file.strip_prefix("model/") {
+        let name = model.strip_suffix(".json").unwrap_or(model);
+        let trained = EstimatorName::ALL
+            .iter()
+            .any(|known| known.as_str() == name);
+        return trained.then_some("fit");
+    }
     Some(match file {
         "report/plan.json" => "plan",
         "report/check.json" => "check",
         "report/audit.json" => "audit",
         "report/evaluation.json" => "test",
         "report/fit.json" => "fit",
-        other if other.starts_with("model/") => "fit",
         _ => return None,
     })
 }

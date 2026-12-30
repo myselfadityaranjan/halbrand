@@ -7,8 +7,8 @@ use std::fs;
 use std::path::Path;
 
 use common::files;
+use halbrand::records::{OutcomeRecord, TerminalStatus};
 use halbrand::{Error, ImportOptions, Study};
-use halbrand_anor::{OutcomeRecord, TerminalStatus};
 use halbrand_bundle::BundleError;
 use halbrand_traces::ImportError;
 use serde_json::{json, Value};

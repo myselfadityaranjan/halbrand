@@ -409,7 +409,7 @@
  ],
  "model/m.json": [
   "refused",
-  "model/m cannot be used, because a trial that it used was withdrawn; run fit again"
+  "record 'model/m' has been revoked and cannot be used (reason: derived from a revoked source record)"
  ],
  "model/n.json": {
   "weights": []

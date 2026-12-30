@@ -5,12 +5,13 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use halbrand::{NewStudy, Study};
-use halbrand_anor::{
-    sha256_hex, AssignmentRecord, ClockDomain, ContextRecord, InputMode, LabelRecord, LabelSource,
+use halbrand::records::{
+    AssignmentRecord, ClockDomain, ContextRecord, InputMode, LabelRecord, LabelSource,
     ObservationRecord, OutcomeRecord, PhysicalUnit, PlannedRole, SourceGranularity, TerminalStatus,
+    Trust,
 };
-use halbrand_bundle::Trust;
+use halbrand::{NewStudy, Study};
+use halbrand_anor::sha256_hex;
 use serde_json::Value;
 
 pub const STUDY: &str = r#"
