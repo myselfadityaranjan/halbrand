@@ -709,6 +709,7 @@ fn what_cannot_be_fair_is_said_before_anything_else() {
             text.contains("\nCAN'T TELL. ") && !text.contains('%'),
             "{text}"
         );
+        assert_eq!((found.old.runs, found.new.runs), (100, 100));
         found.comparison.unwrap_err()
     };
     let new = |change: fn(&mut Run)| move |v: &mut Versions| v.new.iter_mut().for_each(change);
@@ -1881,6 +1882,23 @@ fn a_few_flaky_tasks_do_not_raise_a_false_alarm() {
 }
 
 #[test]
+fn a_related_pair_among_single_tasks_takes_two_more_losses() {
+    let verdict = |tasks: usize, lost: usize| {
+        let mut study = versions(tasks, |_| true, |t| t >= lost);
+        for run in study.old.iter_mut().chain(&mut study.new) {
+            if run.task == "t100" {
+                run.group = "t099".into();
+            }
+        }
+        fair(study).results.verdict
+    };
+    assert_eq!(verdict(100, 3), Verdict::Unclear);
+    assert_eq!(verdict(100, 4), Verdict::Worse);
+    assert_eq!(verdict(101, 5), Verdict::Unclear);
+    assert_eq!(verdict(101, 6), Verdict::Worse);
+}
+
+#[test]
 fn a_few_large_groups_do_not_raise_a_false_alarm() {
     // Their own change is as large as four times the margin, and up as often as down.
     let study = Uneven {
@@ -2020,6 +2038,18 @@ fn a_large_loss_asks_for_few_tasks() {
         advice.starts_with("If the gain is really as large as it looks, about 13 tasks")
             && advice.ends_with("Tasks of new groups help the most."),
         "{advice}"
+    );
+    // Three groups of 25 tasks got lost, and 60 single tasks did not. Fewer tasks than these would show
+    // a loss of that size if the groups were alike, and that would be odd advice.
+    let mut uneven = versions(135, |_| true, |t| t >= 75);
+    let runs = uneven.old.iter_mut().chain(&mut uneven.new).enumerate();
+    for (i, run) in runs.filter(|(i, _)| i % 135 < 75) {
+        run.group = format!("project {}", i % 135 / 25);
+    }
+    let results = fair(uneven).results;
+    assert_eq!(
+        (results.verdict, results.tasks_for_this_change),
+        (Verdict::Unclear, None)
     );
     // One loss in 20 tasks is no more than luck.
     let results = fair(versions(20, |_| true, |t| t > 0)).results;

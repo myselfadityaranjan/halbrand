@@ -391,6 +391,15 @@ mod tests {
     }
 
     #[test]
+    fn halves_whose_changes_cancel_out_do_not_leave_a_tiny_change() {
+        // The lower limit comes from halves like -0.3 + 0.1 + 0.2, which is 5.6e-17 for a computer.
+        let single = [-0.3, 0.1, 0.2, 0.2, 0.3, 0.4, 0.4].map(|change| (1.0, change));
+        let of = [&single[..], &[(2.0, 0.4)]].concat();
+        let found = groups(&of).unlimited(7, 0).unwrap();
+        assert!(found.low == 0.0 && near(found.high, 0.35), "{found:?}");
+    }
+
+    #[test]
     fn large_groups_that_differ_from_the_rest_decide_the_interval() {
         // Two groups of 30 tasks lost 0.2 on each, and 80 single tasks go up and down by 0.1. A
         // quarter of all halves have neither of the two, so no loss at all stays possible.
@@ -434,6 +443,16 @@ mod tests {
         assert!(near(found.high, q / (n + q) - 0.01));
         assert!(loss(100, 0.01).low > -0.05);
         assert!(loss(60, 0.07).high < 0.0);
+    }
+
+    #[test]
+    fn a_large_group_does_not_count_as_many_if_nothing_changed() {
+        // A group of 10 tasks and 20 single ones: as much as 30^2 / (10^2 + 20) = 7.5 equal groups.
+        let mut still = vec![(1.0, 0.0); 20];
+        still.push((10.0, 0.0));
+        let found = groups(&still).within(1.0, 0);
+        let q = student(6.5).powi(2);
+        assert!(near(found.high, q / (21.0 + q)) && near(found.low, -found.high));
     }
 
     #[test]
