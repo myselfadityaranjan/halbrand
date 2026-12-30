@@ -805,6 +805,15 @@ fn runs_in_another_version_of_the_harness_count_as_unknown() {
     assert_eq!(found.results.verdict, Verdict::Worse);
     let unknown = found.unknown.map(|u| (u.missing, u.other_harness));
     assert_eq!(unknown, [(1, 2), (0, 2)]);
+    assert!(found.harness_changes.is_empty());
+
+    // Both ran 70 of 100 tasks, 30 of them in different versions of the harness. These are not
+    // different tasks.
+    let mut shared = versions(100, |_| true, |_| true);
+    shared.new.truncate(70);
+    let late = shared.new[..30].iter_mut();
+    late.for_each(|run| run.harness_version = Some("2.0".into()));
+    assert_eq!(report(shared).comparison.err(), None);
 }
 
 #[test]
