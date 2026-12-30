@@ -410,6 +410,56 @@ fn a_check_that_is_stopped_halfway_leaves_no_trace() {
 }
 
 #[test]
+fn a_training_can_be_stopped_long_before_it_is_done() {
+    let folder = tempdir().unwrap();
+    let root = folder.path().join("s.hb");
+    // A model of 26 agents for each pair of 52 actions takes minutes to train.
+    const NAMES: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let names: Vec<&str> = NAMES.split_terminator("").skip(1).collect();
+    let quoted = |names: &[&str]| format!("[\"{}\"]", names.join("\", \""));
+    let toml = STUDY
+        .replace("800", "8000")
+        .replace(r#"["A", "B"]"#, &quoted(&names[..26]))
+        .replace(r#"["read", "open", "wait"]"#, &quoted(&names));
+    let mut runs = Vec::new();
+    for i in 0..520 {
+        let actions = (0..80).map(|j| names[(j * j + i * j + i * i) % names.len()]);
+        let actions: Vec<_> = actions.collect();
+        let harness = ["X", "Y"][i / 26 % 2];
+        runs.push(run(
+            format!("t{}", i / 52),
+            names[i % 26],
+            harness,
+            &actions,
+        ));
+    }
+    study(&root, &toml, &runs);
+    let options = |estimator| FitOptions {
+        estimator,
+        challenger: None,
+        allow_negative_control: false,
+    };
+    // The majority is known at once, so this is the time for all but the training.
+    let clock = Instant::now();
+    let quick = options(EstimatorName::Majority);
+    Study::open(&root).fit(&quick).unwrap();
+    let before = clock.elapsed();
+    let models = files(&root.join("model"));
+
+    let study = Study::open(&root);
+    thread::scope(|scope| {
+        let training = scope.spawn(|| study.fit(&options(EstimatorName::SingleFeature)));
+        thread::sleep(2 * before);
+        study.stop_signal().stop();
+        let clock = Instant::now();
+        let error = training.join().unwrap().unwrap_err();
+        assert!(matches!(error, Error::Stopped), "{error}");
+        assert!(clock.elapsed() < Duration::from_secs(5));
+    });
+    assert_eq!(files(&root.join("model")), models);
+}
+
+#[test]
 fn a_test_that_is_stopped_changes_nothing() {
     let folder = tempdir().unwrap();
     let root = folder.path().join("s.hb");

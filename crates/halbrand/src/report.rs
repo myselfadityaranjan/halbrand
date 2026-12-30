@@ -131,10 +131,8 @@ pub(crate) fn latest_test(
     let records_of = |is_wanted: fn(&Trial) -> bool| -> Result<Vec<TrialRecord>> {
         let wanted = trials.iter().filter(|t| !t.withdrawn && is_wanted(t));
         let wanted: Vec<&Trial> = wanted.collect();
-        Ok(records(
-            &wanted,
-            &features::events(contents, &wanted, stop)?,
-        ))
+        let events = features::events(contents, &wanted, stop)?;
+        records(&wanted, &events, stop)
     };
     let stored = StoredEvaluation {
         evaluation: json(EVALUATION),

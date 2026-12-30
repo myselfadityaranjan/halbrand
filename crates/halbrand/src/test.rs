@@ -65,7 +65,7 @@ impl Study {
                     outsider: trial.is_outsider(),
                 })
                 .collect(),
-            development: records(&development, &trained_on),
+            development: records(&development, &trained_on, &self.stop)?,
             made_from,
             fit,
         })?;

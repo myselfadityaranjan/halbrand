@@ -3,14 +3,15 @@
 mod common;
 
 use std::collections::BTreeMap;
+use std::sync::atomic::AtomicBool;
 
 use common::{
     easy_study, fit_request, run, settings, test_request, trial, trials, A, B, BETWEEN, FIRST_LOOK,
 };
 use halbrand_hollin::{
-    fit_models, recording_digest, EstimatorName, EvaluationReport, FitRequest, HollinError,
-    LeftOutTrial, OutsiderAgent, SealedTest, SelectedBecause, Slices, TestRequest, TestSet, Trial,
-    WithdrawnTrial,
+    fit_models, fit_models_until, recording_digest, EstimatorName, EvaluationReport, FitRequest,
+    HollinError, LeftOutTrial, OutsiderAgent, SealedTest, SelectedBecause, Slices, TestRequest,
+    TestSet, Trial, WithdrawnTrial,
 };
 use halbrand_westfold::{
     SplitRole::{
@@ -39,6 +40,13 @@ fn refusal(request: TestRequest) -> HollinError {
         Ok(_) => panic!("the test should have been refused"),
         Err(error) => error,
     }
+}
+
+#[test]
+fn nothing_is_trained_after_it_should_stop() {
+    let request = two_models(&easy_study(), Logistic, WhiteTree);
+    let error = fit_models_until(request, &AtomicBool::new(true)).unwrap_err();
+    assert_eq!(error, HollinError::Stopped);
 }
 
 // --- Selection ---------------------------------------------------------------------------------

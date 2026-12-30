@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::sync::atomic::AtomicBool;
+
 use common::{easy_study, trial, trials, A, B};
 use halbrand_anor::{AssessmentState, FeatureView, PhysicalUnit, TerminalStatus};
 use halbrand_hollin::{EstimatorName, FitTrials, GateRules, GateStatus, HollinError, Model, Trial};
@@ -21,10 +23,12 @@ fn learn(name: EstimatorName, study: &[Trial]) -> Model {
             .filter(|t| t.record.role == role)
             .collect::<Vec<_>>()
     };
-    let mut model = Model::fit(name, &FitTrials::collect(&of(Fit)).unwrap(), 111).unwrap();
+    let mut model = Model::fit(name, &FitTrials::collect(&of(Fit)).unwrap(), 111, &GO_ON).unwrap();
     model.calibrate(&of(Calibration), &[], OPEN).unwrap();
     model
 }
+
+static GO_ON: AtomicBool = AtomicBool::new(false);
 
 /// The scores of one trial, by agent.
 fn scores(model: &Model, trial: &Trial) -> Vec<f64> {
@@ -54,11 +58,22 @@ fn one_agent_cannot_be_told_from_another() {
     let fit: Vec<&Trial> = study.iter().collect();
     let fit = FitTrials::collect(&fit).unwrap();
     for name in [EstimatorName::Logistic, EstimatorName::SingleFeature] {
-        let error = Model::fit(name, &fit, 111).unwrap_err();
+        let error = Model::fit(name, &fit, 111, &GO_ON).unwrap_err();
         assert_eq!(
             error.to_string(),
             format!("{name} needs fit trials of at least two agents, but all of them are A")
         );
+    }
+}
+
+#[test]
+fn no_estimator_learns_after_it_should_stop() {
+    let study = easy_study();
+    let fit: Vec<&Trial> = study.iter().filter(|t| t.record.role == Fit).collect();
+    let fit = FitTrials::collect(&fit).unwrap();
+    for name in EstimatorName::ALL {
+        let error = Model::fit(name, &fit, 111, &AtomicBool::new(true)).unwrap_err();
+        assert_eq!(error, HollinError::Stopped, "{name}");
     }
 }
 

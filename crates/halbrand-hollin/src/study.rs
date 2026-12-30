@@ -1,6 +1,7 @@
 //! Trains, selects and tests the models of one study.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::AtomicBool;
 
 use halbrand_anor::ClaimLevel;
 use halbrand_westfold::{
@@ -205,6 +206,14 @@ impl Design {
 pub fn fit_models(
     request: FitRequest,
 ) -> HollinResult<(FitReport, BTreeMap<EstimatorName, Model>)> {
+    fit_models_until(request, &AtomicBool::new(false))
+}
+
+/// Like [`fit_models`], but fails with [`HollinError::Stopped`] soon after `stop` becomes true.
+pub fn fit_models_until(
+    request: FitRequest,
+    stop: &AtomicBool,
+) -> HollinResult<(FitReport, BTreeMap<EstimatorName, Model>)> {
     let FitRequest {
         estimator,
         challenger,
@@ -278,7 +287,7 @@ pub fn fit_models(
     let (mut models, mut selection, mut fitted) =
         (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
     for name in names.into_iter().flatten() {
-        let mut model = Model::fit(name, &fit, settings.seed)?;
+        let mut model = Model::fit(name, &fit, settings.seed, stop)?;
         model.calibrate(&calibration, &outsiders, rules)?;
         selection.insert(
             name,

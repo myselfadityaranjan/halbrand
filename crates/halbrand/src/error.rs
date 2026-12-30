@@ -65,7 +65,7 @@ pub enum Error {
 
     /// No model could be trained, loaded or tested.
     #[error(transparent)]
-    Models(#[from] HollinError),
+    Models(HollinError),
 
     /// An option that was given to a step makes no sense.
     #[error("{0}")]
@@ -162,6 +162,15 @@ fn writer_of(file: &str) -> Option<&'static str> {
         "report/fit.json" => "fit",
         _ => return None,
     })
+}
+
+impl From<HollinError> for Error {
+    fn from(error: HollinError) -> Self {
+        match error {
+            HollinError::Stopped => Self::Stopped,
+            other => Self::Models(other),
+        }
+    }
 }
 
 impl From<CheckError> for Error {
