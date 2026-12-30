@@ -443,16 +443,19 @@ fn malformed_records_are_refused_with_a_reason() {
     let too_big = MAX_EXACT_INTEGER + 1;
     let cases: [(Change, &str); 18] = [
         (|e| e.revision = 0, "revision must be at least 1"),
-        (|e| e.occurred_ms = -1, "negative timestamp"),
-        (|e| e.occurred_ms = 21, "invalid timestamp ordering"),
+        (|e| e.occurred_ms = -1, "occurred_ms cannot be negative"),
+        (
+            |e| e.occurred_ms = 21,
+            "available_ms cannot be before occurred_ms",
+        ),
         (|e| e.value = Some(f64::NAN), "must be a finite number"),
         (|e| e.value = Some(f64::INFINITY), "must be a finite number"),
         (|e| e.dx = Some(f64::INFINITY), "must be a finite number"),
         (
             |e| e.dx = Some(MAX_EXACT_INTEGER as f64 + 1.0),
-            "dx (9.007199254740992e15) must be from -9007199254740991 to 9007199254740991",
+            "dx must be from -9007199254740991 to 9007199254740991",
         ),
-        (|e| e.dy = Some(-1e160), "dy (-1e160) must be from"),
+        (|e| e.dy = Some(-1e160), "dy must be from"),
         (
             |e| e.dy = Some(f64::NEG_INFINITY),
             "must be a finite number",

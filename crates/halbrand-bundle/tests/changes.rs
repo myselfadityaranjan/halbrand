@@ -840,7 +840,11 @@ fn splits_keep_the_settings_that_made_them() {
 #[test]
 fn a_study_that_cannot_run_is_refused_with_a_reason() {
     for (old, new, reason) in [
-        ("order_v1", "nonsense_v9", "nonsense_v9"),
+        (
+            "order_v1",
+            "nonsense_v9",
+            "study.toml: views[0] must be one of counts_v1, ",
+        ),
         (
             "\"model_family\"",
             "\"runner\"",

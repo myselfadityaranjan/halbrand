@@ -124,7 +124,7 @@ def test_a_request_that_makes_no_sense_is_refused(
 
 @pytest.mark.parametrize("width", [21, 64, 70])
 def test_a_width_that_enumeration_cannot_finish_is_refused(tmp_path: Path, width: int) -> None:
-    with pytest.raises(ValueError, match=f"at most 20 \\(got {width}\\)"):
+    with pytest.raises(ValueError, match="solver_width_cap can be at most 20; wider"):
         make_study(
             tmp_path / "s.hb", steady(2), extra=f"[audit]\nsolver_width_cap = {width}"
         ).audit()

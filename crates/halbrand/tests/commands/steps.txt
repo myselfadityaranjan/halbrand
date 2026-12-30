@@ -16,7 +16,7 @@ $ halbrand new study.toml
 [exit 2]
 
 $ halbrand new tools.toml --out x.hb
-! error: the study.toml cannot be used: line 1: unknown field `mini`, expected one of `version`, `recipe`, `claim`, `candidates`, `vary`, `group_by`, `views`, `cutoffs_ms`, `cutoffs_steps`, `primary`, `outside_candidate_test`, `seed`, `audit`, `extract`, `gate`, `continuity`, `privacy`
+! error: study.toml, line 1: unknown field `mini`, expected one of `version`, `recipe`, `claim`, `candidates`, `vary`, `group_by`, `views`, `cutoffs_ms`, `cutoffs_steps`, `primary`, `outside_candidate_test`, `seed`, `audit`, `extract`, `gate`, `continuity`, `privacy`
 [exit 2]
 
 $ halbrand new nothere.toml

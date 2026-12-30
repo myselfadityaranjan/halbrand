@@ -121,22 +121,19 @@ fn every_mistake_in_a_study_file_is_named() {
         (r#"candidates = ["A"]"#, "at least two declared candidates"),
         (
             r#"candidates = ["A", "B", "A"]"#,
-            "candidates lists 'A' twice",
+            "candidates[2] is listed twice",
         ),
         (
             r#"candidates = ["A", ""]"#,
-            "candidates lists an empty name",
+            "candidates[1] must be one line of at most 256 characters",
         ),
-        (
-            r#"candidates = ["A", "B\nC"]"#,
-            r"candidates lists 'B\nC', which is not one line",
-        ),
+        (r#"candidates = ["A", "B\nC"]"#, "candidates[1] must be"),
         (
             r#"views = ["counts_v1", "counts_v1"]"#,
-            "views lists 'counts_v1' twice",
+            "views[1] is listed twice",
         ),
-        (r#"vary = [""]"#, "vary lists an empty name"),
-        (r#"group_by = ["x", ""]"#, "group_by lists an empty name"),
+        (r#"vary = [""]"#, "vary[0] must be"),
+        (r#"group_by = ["x", ""]"#, "group_by[1] must be"),
         ("views = []", "at least one permitted observation view"),
         (
             "cutoffs_ms = []",
@@ -160,29 +157,30 @@ fn every_mistake_in_a_study_file_is_named() {
         ),
         (
             r#"primary = "path_v1@800""#,
-            "'path_v1' is not listed in views",
+            "primary names a view that is not listed in views",
         ),
         (
             r#"primary = "counts_v1@801""#,
-            "primary cutoff 801 is not listed in cutoffs_ms",
+            "primary names a cutoff that is not listed in cutoffs_ms",
         ),
-        (r#"primary = "counts_v1@soon""#, "invalid cutoff integer"),
+        (r#"primary = "counts_v1@soon""#, "such as 'counts_v1@800'"),
+        (r#"primary = "counts_v1""#, "such as 'counts_v1@800'"),
         (continuity, "go together"),
         (r#"claim = "enrolled_continuity""#, "go together"),
         ("[continuity]", "[continuity] applies only to"),
+        (r#"vary = ["runner", "runner"]"#, "vary[1] is listed twice"),
+        (r#"group_by = ["a\tb"]"#, "group_by[0] must be"),
         (
-            r#"vary = ["runner", "runner"]"#,
-            "vary lists 'runner' twice",
+            r#"group_by = ["x", "y", "x"]"#,
+            "group_by[2] is listed twice",
         ),
-        (r#"group_by = ["a\tb"]"#, r"group_by lists 'a\tb', which"),
-        (r#"group_by = ["x", "y", "x"]"#, "group_by lists 'x' twice"),
         (
             "[gate]\nmax_outsider_naming_rate = 1.01",
-            "must be from 0 to 1 (got 1.01)",
+            "must be from 0 to 1",
         ),
         (
             "[gate]\nmax_outsider_naming_rate = nan",
-            "must be from 0 to 1 (got NaN)",
+            "must be from 0 to 1",
         ),
         (
             "[privacy]\nforbid_raw_content = false",
@@ -198,12 +196,12 @@ fn every_mistake_in_a_study_file_is_named() {
         ),
         (
             r#"extract.vocabulary = ["read", "read"]"#,
-            "extract.vocabulary lists 'read' more than once",
+            "extract.vocabulary[1] is listed twice",
         ),
         ("[extract]\nmin_path_actions = 0", "must be at least 1"),
         (
             "[extract]\nscroll_burst_pause_ms = -1",
-            "cannot be negative (got -1)",
+            "cannot be negative",
         ),
         (
             "[extract]\nallowed_typing_modes = []",
@@ -216,28 +214,21 @@ fn every_mistake_in_a_study_file_is_named() {
     ];
     for (line, message) in cases {
         let error = parse_study_toml(&with(STUDY, line)).expect_err(line);
-        assert!(error.to_string().contains(message), "{line}: {error}");
+        let error = error.to_string();
+        assert!(error.starts_with("study.toml: "), "{line}: {error}");
+        assert!(error.contains(message), "{line}: {error}");
     }
 
     // A study that someone sends must not take over the screen with its error.
-    for (line, message) in [
-        (
-            "extract.vocabulary = [\"read\\u001b[2J\"]".to_owned(),
-            "'read\\u{1b}[2J' in extract.vocabulary must be 1 to 48",
-        ),
-        (
-            "extract.vocabulary = [\"read\", \"read\"]\nodd\u{202e} = 1".to_owned(),
-            "cannot be used: line 10: expected",
-        ),
-        (
-            format!("extract.vocabulary = [\"{}\"]", "x".repeat(70_000)),
-            "x... must be 1 to 48",
-        ),
+    let long = "x".repeat(70_000);
+    for (key, shown) in [
+        ("odd\u{202e}", "unknown field `odd\\u{202e}`"),
+        (&long, "xxx..."),
     ] {
-        let error = parse_study_toml(&with(STUDY, &line)).unwrap_err();
+        let error = parse_study_toml(&with(STUDY, &format!("\"{key}\" = 1"))).unwrap_err();
         let error = error.to_string();
-        assert!(error.contains(message), "{error}");
-        assert!(error.len() < 1000 && !error.contains(['\u{1b}', '\u{202e}']));
+        assert!(error.contains(shown), "{error}");
+        assert!(error.len() < 1100 && !error.contains('\u{202e}'));
     }
 
     let least = "[extract]\nscroll_burst_pause_ms = 0\nvocabulary = [\"read\", \"open\"]";
@@ -272,22 +263,152 @@ fn names_of_agents_may_be_as_long_as_in_a_label() {
     };
     study(&"\u{e9}".repeat(256)).unwrap();
     // Nobody could tell a name of spaces, or one of hidden characters, from an empty one.
-    for (odd, shown) in [
-        (&*"x".repeat(257), &*format!("{}...", "x".repeat(80))),
-        ("B\n", r"B\n"),
-        (" ", " "),
-        ("\u{200b}", r"\u{200b}"),
-        (" \u{202e}", r" \u{202e}"),
-    ] {
-        let error = study(odd).unwrap_err().to_string();
-        let expected = format!(
-            "candidates lists '{shown}', which is not one line of at most 256 characters, some of \
-             them visible"
+    for odd in [&*"x".repeat(257), "", "B\n", " ", "\u{200b}", " \u{202e}"] {
+        assert_eq!(
+            study(odd).unwrap_err().to_string(),
+            "study.toml: candidates[1] must be one line of at most 256 characters, some of them \
+             visible"
         );
-        assert!(error.contains(&expected), "{odd:?}: {error}");
     }
     for name in ["B b", " B", "b\u{200b}", "\u{e9}"] {
         study(name).unwrap();
+    }
+}
+
+#[test]
+fn a_study_file_that_cannot_be_read_says_where_and_what_belongs_there() {
+    let number = "must be a whole number from 0";
+    let cases = [
+        ("seed = \"SECRET, expected u32\"", format!("seed {number}")),
+        ("seed = -1", format!("seed {number}")),
+        ("seed = SECRET", "invalid string, expected `\"`, `'`".into()),
+        ("SECRET", "expected `.`, `=`".into()),
+        (
+            "outside_candidate_test = \"SECRET\"",
+            "outside_candidate_test must be true or false".into(),
+        ),
+        ("vary = \"SECRET\"", "vary must be a list".into()),
+        ("vary = [1]", "vary[0] must be text in quotes".into()),
+        ("audit = \"SECRET\"", "audit must be a section".into()),
+        (
+            "audit.solver_width_cap = \"SECRET\"",
+            format!("audit.solver_width_cap {number}"),
+        ),
+        (
+            "privacy.retention_days = 4294967296",
+            format!("privacy.retention_days {number} to 4294967295"),
+        ),
+        (
+            "gate.max_outsider_naming_rate = \"SECRET\"",
+            "gate.max_outsider_naming_rate must be a number".into(),
+        ),
+        (
+            "extract.scroll_burst_pause_ms = \"SECRET\"",
+            "extract.scroll_burst_pause_ms must be a whole number".into(),
+        ),
+        (
+            "recipe = \"SECRET\"",
+            "recipe must be `agent` or `enrolled_continuity`".into(),
+        ),
+        ("recipe = 5", "recipe must be text in quotes".into()),
+        (
+            "x = 1",
+            "unknown field `x`, expected one of `version`, `recipe`, `claim`, \
+                   `candidates`, `vary`, `group_by`, `views`, `cutoffs_ms`, `cutoffs_steps`, \
+                   `primary`, `outside_candidate_test`, `seed`, `audit`, `extract`, `gate`, \
+                   `continuity`, `privacy`"
+                .into(),
+        ),
+    ];
+    for (line, problem) in cases {
+        let study = with(STUDY, line);
+        let error = parse_study_toml(&study).expect_err(line);
+        let number = study.lines().count();
+        assert_eq!(
+            error.to_string(),
+            format!("study.toml, line {number}: {problem}"),
+            "{line}"
+        );
+    }
+    let error = parse_study_toml(&STUDY.replace("version = 1", "version = \"SECRET\""));
+    assert_eq!(
+        error.unwrap_err().to_string(),
+        "study.toml, line 2: version must be a whole number from 0 to 4294967295"
+    );
+    assert_eq!(
+        parse_study_toml("").unwrap_err().to_string(),
+        "study.toml, line 1: missing field `version`"
+    );
+}
+
+/// A value can be private, or a part of something that was pasted in the wrong place.
+#[test]
+fn no_error_about_a_study_file_repeats_a_value() {
+    let settings = [
+        "version",
+        "recipe",
+        "claim",
+        "candidates",
+        "vary",
+        "group_by",
+        "views",
+        "cutoffs_ms",
+        "cutoffs_steps",
+        "primary",
+        "outside_candidate_test",
+        "seed",
+        "audit",
+        "audit.min_complete_blocks",
+        "audit.solver_width_cap",
+        "extract",
+        "extract.vocabulary",
+        "extract.bit_target_kind",
+        "extract.min_timing_pairs",
+        "extract.scroll_burst_pause_ms",
+        "extract.allowed_typing_modes",
+        "gate",
+        "gate.max_outsider_naming_rate",
+        "continuity",
+        "continuity.dev_false_match_limit",
+        "privacy",
+        "privacy.retention_days",
+        "privacy.forbid_raw_content",
+    ];
+    let values = [
+        "\"SECRET\\u001b[2J\"",
+        "[\"SECRET\\n\", \"SECRET\\n\"]",
+        "[\"SECRET\", \"SECRET\"]",
+        "[\"SECRET\\n\"]",
+        "-70314159",
+        "70314159",
+        "[-70314159]",
+        "[70314159, 70314159]",
+        "70314159.5",
+        "7031415900000000000000",
+        "{ SECRET = 70314159 }",
+        "SECRET",
+        "\"SECRET",
+        "[SECRET]",
+        "1970-01-01 # SECRET",
+    ];
+    for setting in settings {
+        for value in values {
+            let study = with(STUDY, &format!("{setting} = {value}"));
+            let Err(error) = parse_study_toml(&study) else {
+                continue;
+            };
+            let error = error.to_string();
+            assert!(
+                error.starts_with("study.toml"),
+                "{setting} = {value}: {error}"
+            );
+            // The name of a setting that does not exist is not a value.
+            let is_name = value.starts_with('{') && error.contains("unknown field `SECRET`");
+            assert!(
+                (is_name || !error.contains("SECRET")) && !error.contains("7031415"),
+                "{setting} = {value}: {error}"
+            );
+        }
     }
 }
 
@@ -354,10 +475,10 @@ fn observation_validation_enforces_two_clock_causality() {
         quality_flags: vec![],
         revision: 1,
     };
-    assert!(matches!(
-        validate_observation(&bad),
-        Err(AnorError::InvalidTimestampOrder { .. })
-    ));
+    assert_eq!(
+        validate_observation(&bad).unwrap_err().to_string(),
+        "available_ms cannot be before occurred_ms (trial 't-001')"
+    );
 }
 
 #[test]
@@ -647,8 +768,8 @@ primary = "counts_v1@800"
     assert!(study("solver_width_cap = 20").is_ok());
     for width in [21, 64, 70] {
         let error = study(&format!("solver_width_cap = {width}")).unwrap_err();
-        let expected = format!("solver_width_cap can be at most 20 (got {width})");
-        assert!(error.contains(&expected), "{error}");
+        let expected = "solver_width_cap can be at most 20; wider tables";
+        assert!(error.contains(expected), "{error}");
     }
     let error = study("min_complete_blocks = 0").unwrap_err();
     assert!(error.contains("at least 1 complete block"), "{error}");

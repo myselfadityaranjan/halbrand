@@ -488,11 +488,11 @@ fn records_that_make_no_sense_are_refused() {
         ),
         (
             |e| e.occurred_ms = 500,
-            "observation 2: invalid timestamp ordering for trial 't1'",
+            "observation 2: available_ms cannot be before occurred_ms (trial 't1')",
         ),
         (
             |e| e.occurred_ms = -1,
-            "observation 2: negative timestamp for trial 't1'",
+            "observation 2: occurred_ms cannot be negative (trial 't1')",
         ),
         (
             |e| e.dy = Some(f64::NAN),

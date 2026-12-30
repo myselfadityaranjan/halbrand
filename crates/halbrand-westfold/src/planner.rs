@@ -120,13 +120,13 @@ pub fn analyze_coverage(
         let needed = "a block_id must be one line of at most 256 characters, some of them visible";
         return invalid(needed.into());
     }
-    for (levels, names) in [
+    for (list, names) in [
         ("candidates", candidates),
         ("runners", runners),
         ("conditions", conditions),
     ] {
-        if let Some(problem) = problem_with_names(names) {
-            return invalid(format!("{levels} {problem}"));
+        if let Some(problem) = problem_with_names(list, names) {
+            return invalid(problem);
         }
     }
     let design = Design {

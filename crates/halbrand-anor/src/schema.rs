@@ -487,21 +487,17 @@ pub fn validate_observation(obs: &ObservationRecord) -> AnorResult<()> {
     let in_trial = |error: AnorError| error.in_trial(trial);
     validate_identifier("stream_id", &obs.stream_id, 64).map_err(in_trial)?;
     validate_identifier("event_kind", &obs.event_kind, 48).map_err(in_trial)?;
-    if obs.occurred_ms < 0 || obs.available_ms < 0 {
-        return Err(AnorError::NegativeTimestamp {
-            trial_id: obs.trial_id.clone(),
-            seq: obs.seq,
-            occurred_ms: obs.occurred_ms,
-            available_ms: obs.available_ms,
-        });
+    for (field, time) in [
+        ("occurred_ms", obs.occurred_ms),
+        ("available_ms", obs.available_ms),
+    ] {
+        if time < 0 {
+            return Err(invalid(field, "cannot be negative", Some(trial)));
+        }
     }
-    if obs.occurred_ms > obs.available_ms {
-        return Err(AnorError::InvalidTimestampOrder {
-            trial_id: obs.trial_id.clone(),
-            seq: obs.seq,
-            occurred_ms: obs.occurred_ms,
-            available_ms: obs.available_ms,
-        });
+    if obs.available_ms < obs.occurred_ms {
+        let problem = "cannot be before occurred_ms";
+        return Err(invalid("available_ms", problem, Some(trial)));
     }
     let too_large = |field| {
         let problem = format!("must be at most {MAX_EXACT_INTEGER}");
@@ -530,9 +526,8 @@ pub fn validate_observation(obs: &ObservationRecord) -> AnorResult<()> {
         validate_number(field, value, trial)?;
     }
     for (field, moved) in [("dx", obs.dx), ("dy", obs.dy)] {
-        if let Some(moved) = moved.filter(|moved| moved.abs() > MAX_EXACT_INTEGER as f64) {
-            let problem =
-                format!("({moved:e}) must be from -{MAX_EXACT_INTEGER} to {MAX_EXACT_INTEGER}");
+        if moved.is_some_and(|moved| moved.abs() > MAX_EXACT_INTEGER as f64) {
+            let problem = format!("must be from -{MAX_EXACT_INTEGER} to {MAX_EXACT_INTEGER}");
             return Err(invalid(field, problem, Some(trial)));
         }
     }

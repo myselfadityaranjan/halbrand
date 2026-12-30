@@ -1,5 +1,7 @@
 //! What `study.toml` says, and whether Halbrand can run it.
 
+use std::fmt::Display;
+
 use halbrand_anor::{
     parse_study_toml, sha256_hex, ClaimLevel, ClockDomain, ObservationRecord, RecipeKind,
     StudyConfig,
@@ -13,11 +15,17 @@ fn unsupported(why: impl ToString) -> BundleError {
     BundleError::UnsupportedStudy(why.to_string())
 }
 
+/// The same for something that `study.toml` asks for.
+fn not_possible(why: impl Display) -> BundleError {
+    unsupported(format!("study.toml: {why}"))
+}
+
 /// Reads `study.toml` and checks that every view in it exists.
 pub fn parse_study(text: &str) -> Result<StudyConfig> {
     let study = parse_study_toml(text)?;
-    for view in &study.views {
-        ViewKind::parse(view).map_err(unsupported)?;
+    if let Some(i) = study.views.iter().position(|v| ViewKind::parse(v).is_err()) {
+        let known = ViewKind::ALL.map(ViewKind::canonical_name).join(", ");
+        return Err(not_possible(format!("views[{i}] must be one of {known}")));
     }
     Ok(study)
 }
@@ -26,20 +34,20 @@ pub fn parse_study(text: &str) -> Result<StudyConfig> {
 pub(crate) fn parse_supported(text: &str) -> Result<StudyConfig> {
     let study = parse_study(text)?;
     if study.recipe == RecipeKind::EnrolledContinuity {
-        return Err(unsupported(
+        return Err(not_possible(
             "recipe = 'enrolled_continuity' cannot run as a study yet; compare enrolled profiles \
              directly with halbrand.hollin.RobustContinuityComparator",
         ));
     }
     if study.claim == ClaimLevel::OperatorMode {
-        return Err(unsupported(
+        return Err(not_possible(
             "claim = 'operator_mode' is not supported: no model of Halbrand tells people from \
              automation. If the study compares agents, the claim is 'model_family' or \
              'model_release'",
         ));
     }
     if study.claim == ClaimLevel::Runner {
-        return Err(unsupported(
+        return Err(not_possible(
             "claim = 'runner' is not supported: coverage and training assume that every listed \
              candidate runs on several runners",
         ));
@@ -47,7 +55,7 @@ pub(crate) fn parse_supported(text: &str) -> Result<StudyConfig> {
     if study.in_steps() {
         for view in &study.views {
             if ViewKind::parse(view).is_ok_and(ViewKind::measures_time) {
-                return Err(unsupported(format!(
+                return Err(not_possible(format!(
                     "{view} measures time, so it needs cutoffs_ms, not cutoffs_steps"
                 )));
             }

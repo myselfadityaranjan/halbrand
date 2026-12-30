@@ -6,14 +6,8 @@ use crate::text::{printable, shortened};
 /// Canonical result alias for `halbrand-anor`.
 pub type AnorResult<T> = Result<T, AnorError>;
 
-/// A message can repeat what is wrong in `study.toml`, which can be of any length.
-fn short_lines(message: &str, most: usize) -> String {
-    let lines: Vec<String> = message
-        .split('\n')
-        .map(|line| shortened(line, most))
-        .collect();
-    lines.join("\n")
-}
+/// The most characters of a message about `study.toml`, which can name things of any length.
+const LONGEST_DETAIL: usize = 1000;
 
 /// Structured failure modes for schema validation, study configuration,
 /// bundle compatibility checks, and record withdrawal enforcement.
@@ -34,22 +28,6 @@ pub enum AnorError {
     #[error("quality_flags may hold only {}", quality_flags())]
     UnknownQualityFlag,
 
-    #[error("invalid timestamp ordering for trial '{trial_id}' seq {seq}: occurred_ms ({occurred_ms}) > available_ms ({available_ms})")]
-    InvalidTimestampOrder {
-        trial_id: String,
-        seq: u64,
-        occurred_ms: i64,
-        available_ms: i64,
-    },
-
-    #[error("negative timestamp for trial '{trial_id}' seq {seq}: occurred_ms={occurred_ms}, available_ms={available_ms}")]
-    NegativeTimestamp {
-        trial_id: String,
-        seq: u64,
-        occurred_ms: i64,
-        available_ms: i64,
-    },
-
     #[error("invalid schema combination: {detail}")]
     InvalidSchemaCombination { detail: String },
 
@@ -59,10 +37,10 @@ pub enum AnorError {
         source_kind: String,
     },
 
-    #[error("unsupported study schema version {found}; expected version 1")]
+    #[error("study.toml: version must be 1, the only one that Halbrand knows")]
     UnsupportedStudyVersion { found: u32 },
 
-    #[error("malformed study configuration: {}", short_lines(.detail, 1000))]
+    #[error("study.toml: {}", shortened(.detail, LONGEST_DETAIL))]
     MalformedStudy { detail: String },
 
     #[error(
@@ -88,8 +66,9 @@ pub enum AnorError {
     )]
     WithdrawnRecord { record_id: String },
 
-    #[error("the study.toml cannot be used: {}", short_lines(.0, 1000))]
-    TomlParse(String),
+    /// It does not repeat the line, which can be private.
+    #[error("study.toml, line {line}: {}", shortened(.problem, LONGEST_DETAIL))]
+    UnreadableStudy { line: usize, problem: String },
 
     /// A stored file does not hold what it should.
     #[error("{0}")]

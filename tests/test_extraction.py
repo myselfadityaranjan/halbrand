@@ -101,7 +101,7 @@ def test_a_trial_without_any_of_the_listed_actions_has_zeros() -> None:
 
 def test_a_movement_too_large_to_measure_is_an_error() -> None:
     too_far = recording("t1", ["pointer_move"], dx=1e160, dy=0.0)
-    with pytest.raises(ValueError, match=r"dx \(1e160\) must be from -9007199254740991 to"):
+    with pytest.raises(ValueError, match=r"^dx must be from -9007199254740991 to"):
         hb.extract_features([too_far], ["pointer_v1"], [400])
 
 

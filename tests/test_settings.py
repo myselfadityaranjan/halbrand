@@ -45,7 +45,7 @@ FIT = [(f"b{i}", "fit") for i in range(4)]
         ("[continuity]\nmin_samples = 3", "continuity"),
         ("group_by = ['runner', 'runner']", "group_by.*twice"),
         ("vary = ['runner', 'runner']", "vary.*twice"),
-        ("vary = ['']", "vary lists an empty name"),
+        ("vary = ['']", r"vary\[0\] must be one line"),
     ],
 )
 def test_settings_that_cannot_work_are_rejected(extra: str, message: str) -> None:
@@ -62,8 +62,14 @@ GAP: dict[str, Any] = {"assigned_pairs": 1, "assigned_nonmates": 1, "targets": [
     [
         (lambda: hb.analyze_coverage(RUNS, ["A", "B"], ["x"], unit_cost=0), "unit_cost must be"),
         (lambda: hb.analyze_coverage(RUNS, ["A", "B"], ["x"], unit_cost=-2), "unit_cost must be"),
-        (lambda: hb.analyze_coverage(RUNS, ["A", "B", "B"], ["x"]), "candidates lists 'B' twice"),
-        (lambda: hb.analyze_coverage(RUNS, ["A", "B"], ["x", ""]), "runners lists an empty name"),
+        (
+            lambda: hb.analyze_coverage(RUNS, ["A", "B", "B"], ["x"]),
+            r"candidates\[2\] is listed twice",
+        ),
+        (
+            lambda: hb.analyze_coverage(RUNS, ["A", "B"], ["x", ""]),
+            r"runners\[1\] must be one line",
+        ),
         (lambda: hb.analyze_coverage(RUNS, ["A", "\u200b"], ["x"]), "some of them visible"),
         (lambda: hb.assign_grouped_splits([("run-1", "")]), "has an empty name"),
         (lambda: hb.profile_threshold_gap({"a": [-1]}, {"b": 2}, **GAP), "cannot be negative"),
@@ -95,7 +101,11 @@ def test_claim_must_match_the_recipe() -> None:
             'recipe = "enrolled_continuity"\nclaim = "enrolled_continuity"',
             "RobustContinuityComparator",
         ),
-        ('views = ["order_v1"]', 'views = ["order_v1", "telepathy_v1"]', "telepathy_v1"),
+        (
+            'views = ["order_v1"]',
+            'views = ["order_v1", "telepathy_v1"]',
+            r"views\[1\] must be one of",
+        ),
     ],
 )
 def test_studies_that_halbrand_cannot_run_say_so(

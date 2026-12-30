@@ -2,7 +2,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use halbrand_anor::text::count;
-use halbrand_anor::{printable, AnorError, BUNDLE_FORMAT};
+use halbrand_anor::{printable, shortened, AnorError, BUNDLE_FORMAT};
 use thiserror::Error;
 
 pub type Result<T, E = BundleError> = std::result::Result<T, E>;
@@ -104,7 +104,7 @@ pub enum BundleError {
     #[error("study.toml has changed since the last plan; run plan again to use it")]
     StudyChanged,
 
-    #[error("{0}")]
+    #[error("{}", shortened(.0, 1000))]
     UnsupportedStudy(String),
 
     #[error("{record} {number}: {problem}")]

@@ -6,7 +6,6 @@ use crate::error::{AnorError, AnorResult};
 use crate::schema::{
     is_name, validate_identifier, ClaimLevel, InputMode, RecipeKind, LONGEST_TEXT,
 };
-use crate::text::{printable, shortened};
 
 /// Default demonstration random seed across Halbrand synthetic studies.
 pub const DEFAULT_SEED: u64 = 111;
@@ -57,9 +56,8 @@ impl AuditConfig {
         }
         if self.solver_width_cap > MAX_SOLVER_WIDTH_CAP {
             return Err(format!(
-                "solver_width_cap can be at most {MAX_SOLVER_WIDTH_CAP} (got {}); wider tables \
-                 are solved by a search that needs no such setting",
-                self.solver_width_cap
+                "solver_width_cap can be at most {MAX_SOLVER_WIDTH_CAP}; wider tables are solved \
+                 by a search that needs no such setting"
             ));
         }
         Ok(())
@@ -108,6 +106,9 @@ pub struct ExtractConfig {
 impl ExtractConfig {
     /// Refuses settings under which no view could work. The extractors use the same rules.
     pub fn validate(&self) -> AnorResult<()> {
+        let malformed = |error: AnorError| AnorError::MalformedStudy {
+            detail: error.to_string(),
+        };
         if let Some(vocabulary) = &self.vocabulary {
             if vocabulary.is_empty() {
                 return Err(AnorError::MalformedStudy {
@@ -115,17 +116,18 @@ impl ExtractConfig {
                 });
             }
             let mut seen = HashSet::new();
-            for token in vocabulary {
-                validate_identifier(&format!("'{token}' in extract.vocabulary"), token, 48)?;
+            for (i, token) in vocabulary.iter().enumerate() {
+                validate_identifier(&format!("extract.vocabulary[{i}]"), token, 48)
+                    .map_err(malformed)?;
                 if !seen.insert(token.as_str()) {
                     return Err(AnorError::MalformedStudy {
-                        detail: format!("extract.vocabulary lists '{token}' more than once"),
+                        detail: format!("extract.vocabulary[{i}] is listed twice"),
                     });
                 }
             }
         }
         if let Some(kind) = &self.bit_target_kind {
-            validate_identifier("extract.bit_target_kind", kind, 48)?;
+            validate_identifier("extract.bit_target_kind", kind, 48).map_err(malformed)?;
         }
         for (name, minimum) in [
             ("min_timing_pairs", self.min_timing_pairs),
@@ -140,9 +142,9 @@ impl ExtractConfig {
                 });
             }
         }
-        if let Some(pause) = self.scroll_burst_pause_ms.filter(|&pause| pause < 0) {
+        if self.scroll_burst_pause_ms.is_some_and(|pause| pause < 0) {
             return Err(AnorError::MalformedStudy {
-                detail: format!("extract.scroll_burst_pause_ms cannot be negative (got {pause})"),
+                detail: "extract.scroll_burst_pause_ms cannot be negative".to_string(),
             });
         }
         for (name, modes) in [
@@ -292,21 +294,11 @@ impl StudyConfig {
 
     /// Parses `primary` into `(view_name, cutoff)`.
     pub fn primary_target(&self) -> AnorResult<(&str, i64)> {
-        let Some((view, ms_str)) = self.primary.split_once('@') else {
-            return Err(AnorError::MalformedStudy {
-                detail: format!(
-                    "primary target '{}' must have format '<view>@<cutoff>'",
-                    self.primary
-                ),
-            });
-        };
-        let cutoff: i64 = ms_str.parse().map_err(|_| AnorError::MalformedStudy {
-            detail: format!(
-                "invalid cutoff integer in primary target '{}'",
-                self.primary
-            ),
-        })?;
-        Ok((view, cutoff))
+        let target = self.primary.split_once('@');
+        let target = target.and_then(|(view, cutoff)| Some((view, cutoff.parse().ok()?)));
+        target.ok_or_else(|| AnorError::MalformedStudy {
+            detail: "primary must be a view and a cutoff, such as 'counts_v1@800'".to_string(),
+        })
     }
 
     /// Runs semantic invariant checks on the parsed `study.toml`.
@@ -327,10 +319,8 @@ impl StudyConfig {
             ("vary", &self.vary),
             ("group_by", &self.group_by),
         ] {
-            if let Some(problem) = problem_with_names(names) {
-                return Err(AnorError::MalformedStudy {
-                    detail: format!("{setting} {problem}"),
-                });
+            if let Some(detail) = problem_with_names(setting, names) {
+                return Err(AnorError::MalformedStudy { detail });
             }
         }
         if self.views.is_empty() {
@@ -361,21 +351,20 @@ impl StudyConfig {
         self.extract.validate()?;
         let audit = self.audit.check();
         audit.map_err(|detail| AnorError::MalformedStudy { detail })?;
-        let limit = self.gate.max_outsider_naming_rate;
-        if !(0.0..=1.0).contains(&limit) {
+        if !(0.0..=1.0).contains(&self.gate.max_outsider_naming_rate) {
             return Err(AnorError::MalformedStudy {
-                detail: format!("gate.max_outsider_naming_rate must be from 0 to 1 (got {limit})"),
+                detail: "gate.max_outsider_naming_rate must be from 0 to 1".to_string(),
             });
         }
         let (primary_view, primary_cutoff) = self.primary_target()?;
         if !self.views.iter().any(|v| v == primary_view) {
             return Err(AnorError::MalformedStudy {
-                detail: format!("primary view '{primary_view}' is not listed in views"),
+                detail: "primary names a view that is not listed in views".to_string(),
             });
         }
         if !cutoffs.contains(&primary_cutoff) {
             return Err(AnorError::MalformedStudy {
-                detail: format!("primary cutoff {primary_cutoff} is not listed in {setting}"),
+                detail: format!("primary names a cutoff that is not listed in {setting}"),
             });
         }
         let enrolled = self.recipe == RecipeKind::EnrolledContinuity;
@@ -427,40 +416,64 @@ impl StudyConfig {
     }
 }
 
-/// What is wrong with a list of names, if anything. Each must be a name, and be there once.
+/// What is wrong with a list of names, if anything, such as `candidates[1] is listed twice`. Each
+/// must be a name, and be there once.
 #[must_use]
-pub fn problem_with_names(names: &[String]) -> Option<String> {
+pub fn problem_with_names(list: &str, names: &[String]) -> Option<String> {
     let mut seen = HashSet::new();
-    names.iter().find_map(|name| {
-        if name.is_empty() {
-            Some("lists an empty name".to_string())
-        } else if !is_name(name) {
+    names.iter().enumerate().find_map(|(i, name)| {
+        if !is_name(name) {
             Some(format!(
-                "lists '{}', which is not one line of at most {LONGEST_TEXT} characters, some of \
-                 them visible",
-                shortened(name, 80)
+                "{list}[{i}] must be one line of at most {LONGEST_TEXT} characters, some of them \
+                 visible"
             ))
         } else if !seen.insert(name) {
-            Some(format!("lists '{}' twice", printable(name)))
+            Some(format!("{list}[{i}] is listed twice"))
         } else {
             None
         }
     })
 }
 
-/// What is wrong with a TOML file, on one line.
-pub fn toml_problem(src: &str, error: &toml::de::Error) -> String {
-    let message = error.message().replace('\n', ", ");
-    match error.span().and_then(|span| src.get(..span.start)) {
-        Some(before) => format!("line {}: {message}", before.matches('\n').count() + 1),
-        None => message,
+/// Parses and validates a `study.toml` v1 document.
+pub fn parse_study_toml(src: &str) -> AnorResult<StudyConfig> {
+    let study: StudyConfig = serde_path_to_error::deserialize(toml::Deserializer::new(src))
+        .map_err(|error| unreadable(src, &error.path().to_string(), error.inner()))?;
+    study.validate()?;
+    Ok(study)
+}
+
+/// Says where a `study.toml` is wrong and what belongs there, and leaves out what is there.
+fn unreadable(src: &str, setting: &str, error: &toml::de::Error) -> AnorError {
+    let message = error.message();
+    let expected = match message.rsplit_once(", expected ") {
+        Some((found, expected)) if !found.starts_with("unknown field") => Some(expected),
+        _ => message.strip_prefix("wanted "),
+    };
+    let problem = match expected {
+        Some(expected) => format!("{setting} must be {}", in_words(expected)),
+        // Everything else names a setting at most.
+        None => message.replace('\n', ", "),
+    };
+    let start = error.span().map_or(0, |span| span.start);
+    let lines_before = src.bytes().take(start).filter(|b| *b == b'\n').count();
+    AnorError::UnreadableStudy {
+        line: lines_before + 1,
+        problem,
     }
 }
 
-/// Parses and validates a `study.toml` v1 document.
-pub fn parse_study_toml(src: &str) -> AnorResult<StudyConfig> {
-    let cfg: StudyConfig =
-        toml::from_str(src).map_err(|e| AnorError::TomlParse(toml_problem(src, &e)))?;
-    cfg.validate()?;
-    Ok(cfg)
+/// What the TOML library expected, for someone who does not know the types of Rust.
+fn in_words(expected: &str) -> &str {
+    match expected {
+        "u32" => "a whole number from 0 to 4294967295",
+        "u64" | "usize" => "a whole number from 0",
+        "i64" => "a whole number",
+        "f64" => "a number",
+        "a boolean" => "true or false",
+        "a string" | "string or table" => "text in quotes",
+        "a sequence" => "a list",
+        expected if expected.starts_with("struct ") => "a section",
+        expected => expected,
+    }
 }
