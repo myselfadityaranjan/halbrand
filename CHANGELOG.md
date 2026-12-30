@@ -66,6 +66,7 @@ There was no 0.2 release. Its changes are included here.
 - In the audit, a run that failed no longer rules out its task if the same agent has another usable run there. `failed_repeats` lists such runs.
 - A trace that a link reaches a second time counts once, and the import warns about copied traces.
 - Messages about wrong arguments name the argument and the place in it, such as `trials[0].observations[2].seq`.
+- An argument of the wrong type raises `WrongTypeError`, which is a `HalbrandError` and a `TypeError`.
 - `companion` refuses a seed, because nothing in it is random. `nine_agents` uses another random generator, so the same seed gives a slightly different study.
 - Protocol B (experimental) runs in Rust. Features have names and units, `fit_population` needs the person of each sample, everybody has the same weight, and every feature has a scale that fits its unit.
 - `halbrand check` refuses a run with a number above 1e15 instead of computing with it.
@@ -108,6 +109,8 @@ There was no 0.2 release. Its changes are included here.
 - `halbrand check` and `halbrand diff` say which files in a folder are not traces.
 - A report about many agents with long names fits on one screen, and names show invisible characters as codes.
 - SIGTERM stops a command like Ctrl-C does, and leaves no unfinished study behind.
+- The score of a run that something other than the agent ended, such as a lost connection, no longer counts. It could turn the answer of `halbrand check` into YES.
+- One run with a score no longer hides whether all others solved their task. `halbrand check` and `halbrand diff` use the kind of result that more runs have, and warn if that leaves something out.
 - A count that is negative or too large for the computer, such as `--target` with 20 digits, is refused by name with the allowed range, instead of ending in a traceback.
 - A failed attempt no longer takes the place of a good run of the same agent and task, and its score no longer counts beside that of the good run.
 - A chat log of an unknown harness is refused, instead of being read from the commands that its text quotes.
