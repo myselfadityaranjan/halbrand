@@ -148,6 +148,19 @@ impl AuditReport {
         ))
     }
 
+    /// Runs that no view could use, although their blocks are complete without them.
+    fn failed_repeats(&self) -> Option<String> {
+        let failed = self
+            .evidence()
+            .map(|evidence| evidence.failed_repeats.len());
+        let failed = failed.min().filter(|failed| *failed > 0)?;
+        Some(format!(
+            "{} could not be used, but {} repeated and the other runs count.",
+            count(failed, "known trial"),
+            if failed == 1 { "was" } else { "were" },
+        ))
+    }
+
     fn share_of_blocks(&self, blocks: usize) -> String {
         format!("{blocks} of {}", count(self.blocks(), "block"))
     }
@@ -231,6 +244,9 @@ impl fmt::Display for AuditReport {
         }
         if let Some(incomplete) = self.incomplete() {
             writeln!(f, "\n{incomplete}")?;
+        }
+        if let Some(failed) = self.failed_repeats() {
+            writeln!(f, "\n{failed}")?;
         }
         write!(
             f,

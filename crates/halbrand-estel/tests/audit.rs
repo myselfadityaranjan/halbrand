@@ -413,6 +413,43 @@ fn a_trial_that_failed_or_lost_events_is_not_evidence() {
 }
 
 #[test]
+fn a_failed_run_does_not_matter_if_a_repeat_worked() {
+    let repeats = |keys: [Option<&str>; 4]| {
+        // Agent A ran twice in block 0, and so did agent B in block 1.
+        let mut known = steady_agents(2);
+        known.extend([self::known(0, "A", "a"), self::known(1, "B", "b")]);
+        for (i, key) in [0, 4, 3, 5].into_iter().zip(keys) {
+            known[i].key = key.map(String::from);
+        }
+        run(&one_view(&known, &[outsider(Some("c"))]), STRICT)
+    };
+    let reach = |report: &AuditReport| assessed(report, 0).exact_key.blocks_in_reach.at_most;
+    let none = "no_visible_events_at_cutoff";
+
+    let report = repeats([None, Some("a"), Some("b"), None]);
+    let evidence = &assessed(&report, 0).evidence;
+    assert_eq!(reach(&report), 2);
+    assert!(evidence.incomplete_blocks.is_empty());
+    let expected = [format!("{none}:k0"), format!("{none}:k5")];
+    assert_eq!(evidence.failed_repeats, expected);
+    let safe = &assessed(&report, 0).exact_key.safe_by_runner["x"];
+    assert_eq!(*safe, ["0", "1"]);
+    let line = "2 known trials could not be used, but were repeated and the other runs count.";
+    assert!(report.to_string().contains(line), "{report}");
+
+    // Without any run that worked, the block is lost.
+    let report = repeats([None, None, Some("b"), None]);
+    let evidence = &assessed(&report, 0).evidence;
+    assert_eq!(reach(&report), 1);
+    let expected = vec![format!("{none}:k0"), format!("{none}:k4")];
+    assert_eq!(evidence.incomplete_blocks["0"], expected);
+    assert_eq!(evidence.failed_repeats, [format!("{none}:k5")]);
+
+    // Every repeat that worked needs its right name, so one that looks like the other agent counts.
+    assert_eq!(reach(&repeats([Some("b"), Some("a"), Some("b"), None])), 0);
+}
+
+#[test]
 fn a_trial_needs_an_issued_view_with_a_key() {
     let view = |state: &str, reason: Option<&str>, key: Option<&str>| TrialView {
         state: state.to_string(),
@@ -608,16 +645,16 @@ fn every_rule(known: &[Trial], outsiders: &[Trial]) -> Vec<(usize, usize, usize)
                 names[number / names.len().pow(place as u32) % names.len()]
             };
             let right = |t: &Trial| t.label.is_some() && name(&t.key) == t.label;
-            let agents = ["A", "B"].map(|agent| {
-                move |block: &str| {
-                    known
-                        .iter()
-                        .any(|t| *t.block == *block && t.label == Some(agent))
-                }
-            });
+            // Every agent needs a run that can be used, and all of those need their right name. A
+            // run that nobody labelled could be anyone's.
             let complete = blocks.iter().filter(|block| {
-                agents.iter().all(|there| there(block))
-                    && known.iter().filter(|t| t.block == **block).all(right)
+                let runs = || known.iter().filter(|t| t.block == **block);
+                let usable = |t: &&Trial| t.key.is_some();
+                ["A", "B"]
+                    .into_iter()
+                    .all(|agent| runs().filter(usable).any(|t| t.label == Some(agent)))
+                    && runs().all(|t| t.label.is_some())
+                    && runs().filter(usable).all(right)
             });
             let wrong = |t: &&Trial| t.label.is_some() && name(&t.key).is_some() && !right(t);
             (
