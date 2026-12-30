@@ -8,7 +8,7 @@ use common::{add, add_task, crossed, parts, plan_and_store, record, study};
 use halbrand_anor::LabelSource;
 use halbrand_westfold::{
     assign_grouped_splits, check_splits, check_tables, plan, verify_disjoint_splits, Label,
-    MadeWith, SplitFraction, SplitRole, StudySplits, StudyTables, TrialSplitRow, WestfoldError,
+    SplitFraction, SplitRole, StudySplits, StudyTables, TrialSplitRow, WestfoldError,
     AGENT_RESERVED, AGENT_UNKNOWN,
 };
 use proptest::prelude::*;
@@ -863,11 +863,11 @@ fn roles_of_outsider_agents_are_read_from_old_splits() {
         let mut tables = with_outsiders(30, agents, 111);
         plan_and_store(&mut tables).unwrap();
         let mut old = tables.clone();
-        old.splits_made_with = Some(MadeWith {
-            rule: 1,
-            outsider_agents: None,
-            ..tables.splits_made_with.clone().unwrap()
-        });
+        // The first version wrote neither the rule nor the roles.
+        let mut made_with = serde_json::to_value(&tables.splits_made_with).unwrap();
+        let fields = made_with.as_object_mut().unwrap();
+        fields.retain(|field, _| field == "seed" || field == "group_by");
+        old.splits_made_with = serde_json::from_value(made_with).unwrap();
         check_tables(&old).unwrap();
         assert!(!plan(&old).unwrap().splits.changed);
         for t in [&mut tables, &mut old] {

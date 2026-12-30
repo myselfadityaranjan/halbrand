@@ -194,7 +194,7 @@ pub fn verify_disjoint_splits(rows: &[TrialSplitRow]) -> WestfoldResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{json_list, name_groups};
+    use super::{json_list, name_groups, same_group};
     use crate::tables::Context;
 
     #[test]
@@ -203,6 +203,20 @@ mod tests {
         let python = r#"["a \"b\"", "c\\d", "\u00e9\n\r\t\b\f\u007f\u0001", "\ud83d\ude00, /"]"#;
         let values = ["a \"b\"", "c\\d", "é\n\r\t\u{8}\u{c}\u{7f}\u{1}", "😀, /"];
         assert_eq!(json_list(&values), python);
+    }
+
+    #[test]
+    fn a_list_names_a_group_only_if_there_are_several_fields() {
+        let same = |a: &str, b: &str, fields: &[&str]| {
+            let fields: Vec<String> = fields.iter().map(|f| (*f).to_owned()).collect();
+            same_group(a, b, "t0", &fields)
+        };
+        let two = ["task_lineage", "family"];
+        assert!(same(r#"["t0", "x"]"#, r#"["repo", "x"]"#, &two));
+        assert!(!same(r#"["t0", "x"]"#, r#"["repo", "y"]"#, &two));
+        assert!(same("t0", "repo", &[]));
+        // Here the brackets are part of the value.
+        assert!(!same(r#"["repo"]"#, "repo", &[]));
     }
 
     #[test]
