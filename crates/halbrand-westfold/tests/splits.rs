@@ -469,9 +469,118 @@ fn refused(tables: &StudyTables) -> String {
     error.to_string()
 }
 
+/// Records a lineage for every task that differs from the name of its block.
+fn name_lineages(tables: &mut StudyTables, name: impl Fn(&str) -> String) {
+    for trial in &tables.trials {
+        if let Some(context) = tables.context.get_mut(&trial.trial_id) {
+            context.insert("task_lineage".into(), Some(name(&trial.block_id)));
+        }
+    }
+}
+
+/// Two tasks each belong to one repository. A run without a context record does not say which, but
+/// the other runs of its task do. It used to become a task of its own, often in another part.
+#[test]
+fn a_run_without_a_record_stays_with_its_task() {
+    for seed in 0..50 {
+        let mut tables = with_outsiders(20, &["O1", "O2", "O3"], seed);
+        name_lineages(&mut tables, |task| {
+            format!("repo-{}", task[1..].parse::<usize>().unwrap() / 2)
+        });
+        let complete = tables.clone();
+        let mut i = seed as usize;
+        tables.context.retain(|_, _| {
+            i += 1;
+            !i.is_multiple_of(4)
+        });
+        let report = plan_and_store(&mut tables).unwrap().report;
+
+        let mut found: BTreeMap<&str, BTreeSet<SplitRole>> = BTreeMap::new();
+        let known = |row: &&TrialSplitRow| !row.group_id.ends_with("::outsider");
+        for row in tables.splits.iter().filter(known) {
+            let task = &row.trial_id[..3];
+            found.entry(task).or_default().insert(row.role);
+        }
+        assert!(found.values().all(|parts| parts.len() == 1), "{found:?}");
+        let missing = |parts: [SplitRole; 2]| -> usize {
+            let parts = parts.iter().map(|part| report.parts[part].missing_trials);
+            parts.map(Option::unwrap).sum()
+        };
+        assert_eq!(
+            report.coverage.missing_count,
+            missing([SplitRole::Fit, SplitRole::Selection])
+        );
+        assert_eq!(
+            report.sealed_missing_slots.len(),
+            missing([SplitRole::Calibration, SplitRole::Test])
+        );
+
+        // The other records arrive later, and nothing moves.
+        let before = tables.splits.clone();
+        tables.context = complete.context;
+        assert!(plan_and_store(&mut tables).unwrap().report.complete);
+        assert_eq!(tables.splits, before);
+    }
+}
+
+/// If no run of a task has a record yet, its block stands for it.
+#[test]
+fn a_lineage_can_be_recorded_after_the_first_plan() {
+    let mut tables = crossed(12);
+    let late = |id: &str| id.starts_with("t00") || id.starts_with("t01");
+    let records = tables.context.clone();
+    tables.context.retain(|id, _| !late(id));
+    plan_and_store(&mut tables).unwrap();
+    let parts = parts(&tables);
+    tables.context = records;
+
+    let mut one_each = tables.clone();
+    name_lineages(&mut one_each, |task| format!("repo-{task}"));
+    check_tables(&one_each).unwrap();
+    // A new task of the same repository joins it.
+    add_task(&mut one_each, 12);
+    name_lineages(&mut one_each, |task| match task {
+        "t12" => "repo-t00".into(),
+        _ => format!("repo-{task}"),
+    });
+    plan_and_store(&mut one_each).unwrap();
+    let part = |task: &str| {
+        let mut rows = one_each.splits.iter();
+        rows.find(|row| row.trial_id.starts_with(task))
+            .unwrap()
+            .role
+    };
+    assert_eq!((part("t00"), part("t12")), (parts["t00"], parts["t00"]));
+
+    // Even if the records of its first task are lost by then.
+    for seed in 0..20 {
+        let mut lost = crossed(12);
+        lost.settings.seed = seed;
+        name_lineages(&mut lost, |task| format!("repo-{task}"));
+        plan_and_store(&mut lost).unwrap();
+        lost.context.retain(|id, _| !id.starts_with("t00"));
+        let id = add(&mut lost, "t12", "A", "X");
+        let context = lost.context.get_mut(&id).unwrap();
+        context.insert("task_lineage".into(), Some("repo-t00".into()));
+        plan_and_store(&mut lost).unwrap();
+        let joined = lost.splits.iter().find(|row| row.trial_id == id);
+        assert_eq!(joined.unwrap().role, lost.splits[0].role, "{seed}");
+    }
+
+    // The records can also show that related tasks were split already.
+    let other = parts.iter().find(|(_, part)| **part != parts["t00"]);
+    let other = other.unwrap().0.as_str();
+    name_lineages(&mut tables, |task| match task {
+        task if task == other => "repo-t00".into(),
+        _ => format!("repo-{task}"),
+    });
+    assert!(refused(&tables).starts_with("split leakage detected: trials 't"));
+}
+
 #[test]
 fn changed_tables_are_noticed() {
     let mut tables = with_outsiders(12, &["O1", "O2", "O3"], 111);
+    name_lineages(&mut tables, |task| format!("repo-{task}"));
     plan_and_store(&mut tables).unwrap();
     let known = tables.trials[0].trial_id.clone();
     let row = |t: &StudyTables, reason: Option<&str>| {
@@ -484,7 +593,9 @@ fn changed_tables_are_noticed() {
     let mut moved = tables.clone();
     let context = moved.context.get_mut(&known).unwrap();
     context.insert("task_lineage".into(), Some("other".into()));
-    assert!(refused(&moved).contains("was split with the group 't00' and now belongs to 'other'"));
+    assert!(
+        refused(&moved).contains("was split with the group 'repo-t00' and now belongs to 'other'")
+    );
 
     let mut relabelled = tables.clone();
     let label = relabelled.labels.iter_mut().find(|l| l.trial_id == used);

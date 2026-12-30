@@ -18,7 +18,7 @@ mod text;
 
 pub use error::{WestfoldError, WestfoldResult};
 pub use factors::{check_factor, FactorStatus, FactorUse};
-pub use groups::{group_of, verify_disjoint_splits};
+pub use groups::{name_groups, verify_disjoint_splits};
 pub use links::{check_fit, link_agents, AgentLinks, FitProblems};
 pub use outsiders::{AgentRoles, AGENT_RESERVED, AGENT_UNKNOWN};
 pub use plan::{

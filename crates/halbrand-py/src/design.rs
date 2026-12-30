@@ -3,8 +3,9 @@
 use std::collections::BTreeMap;
 
 use halbrand_westfold::{
-    analyze_coverage, assign_grouped_splits, check_tables, group_of, plan, verify_disjoint_splits,
-    Context, ObservedSlot, PlanReport, SplitFraction, StudyTables, TrialSplitRow,
+    analyze_coverage, assign_grouped_splits, check_tables, name_groups, plan,
+    verify_disjoint_splits, Context, ObservedSlot, PlanReport, SplitFraction, StudyTables,
+    TrialSplitRow,
 };
 use pyo3::prelude::*;
 use serde_json::json;
@@ -101,11 +102,7 @@ fn group_trials_json(
     group_by: Vec<String>,
 ) -> PyResult<BTreeMap<String, String>> {
     let context: Context = serde_json::from_str(context_json).map_err(to_py_err)?;
-    trials
-        .into_iter()
-        .map(|(trial, block)| {
-            let group = group_of(&trial, &block, context.get(&trial), &group_by);
-            group.map(|group| (trial, group)).map_err(to_py_err)
-        })
-        .collect()
+    let ids: Vec<(&str, &str)> = trials.iter().map(|(t, b)| (&**t, &**b)).collect();
+    let groups = name_groups(&ids, &context, &group_by).map_err(to_py_err)?;
+    Ok(trials.into_iter().map(|(t, _)| t).zip(groups).collect())
 }

@@ -5,21 +5,42 @@ use std::fmt::Write as _;
 
 use crate::error::{WestfoldError, WestfoldResult};
 use crate::splits::{SplitRole, TrialSplitRow};
-use crate::tables::{recorded, ContextFields, Trial};
+use crate::tables::{recorded, Context, ContextFields, Trial};
 
-/// The name of a trial's group: its task lineage, or the values of the `group_by` fields.
+/// Names the group of each (trial, block): its task lineage, or the values of the `group_by`
+/// fields.
 ///
-/// Without a recorded lineage, the block stands for the task.
-pub fn group_of(
+/// A trial without a recorded lineage has the one of its block. If the block has none either, the
+/// block stands for the task.
+pub fn name_groups(
+    trials: &[(&str, &str)],
+    context: &Context,
+    group_by: &[String],
+) -> WestfoldResult<Vec<String>> {
+    if !group_by.is_empty() {
+        let named = trials.iter();
+        return named
+            .map(|(trial, _)| group_by_fields(trial, context.get(*trial), group_by))
+            .collect();
+    }
+    let lineage = |trial: &str| context.get(trial)?.get("task_lineage")?.as_deref();
+    let recorded: BTreeSet<(&str, &str)> = trials
+        .iter()
+        .filter_map(|(trial, block)| Some((*block, lineage(trial)?)))
+        .collect();
+    let of_block: BTreeMap<&str, &str> = recorded.into_iter().collect();
+    let name = |(trial, block): &(&str, &str)| {
+        let known = lineage(trial).or_else(|| of_block.get(block).copied());
+        Ok(known.unwrap_or(block).to_owned())
+    };
+    trials.iter().map(name).collect()
+}
+
+fn group_by_fields(
     trial_id: &str,
-    block_id: &str,
     context: Option<&ContextFields>,
     group_by: &[String],
 ) -> WestfoldResult<String> {
-    if group_by.is_empty() {
-        let lineage = context.and_then(|c| c.get("task_lineage")?.as_deref());
-        return Ok(lineage.unwrap_or(block_id).to_owned());
-    }
     let value = |field: &'_ String| context.and_then(|c| recorded(c, field));
     let missing: Vec<&str> = group_by
         .iter()

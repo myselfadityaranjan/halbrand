@@ -93,7 +93,7 @@ impl StudySplits {
 
     /// Refuses stored splits that Halbrand made from tables or settings that changed since.
     fn stored(tables: &StudyTables, trials: &[Trial]) -> WestfoldResult<Self> {
-        let splits = Self {
+        let mut splits = Self {
             rows: tables.splits.clone(),
             made_with: tables.splits_made_with.clone(),
             changed: false,
@@ -114,13 +114,16 @@ impl StudySplits {
         }
         let agents = splits.agent_roles(trials);
         let by_trial: BTreeMap<&str, &Trial> = trials.iter().map(|t| (t.id, t)).collect();
-        for row in &splits.rows {
+        for row in &mut splits.rows {
             // Trials that were withdrawn keep their row.
             let Some(trial) = by_trial.get(row.trial_id.as_str()) else {
                 continue;
             };
             if let Some(what) = contradiction(row, trial, &agents) {
                 return Err(WestfoldError::TablesChanged { what });
+            }
+            if task_of(row) == trial.block {
+                row.group_id = group_id(trial);
             }
         }
         Ok(splits)
@@ -184,8 +187,7 @@ impl StudySplits {
             parts.insert(row.group_id.clone(), row.role);
         }
         for row in outsiders {
-            let task = row.group_id.strip_suffix(OUTSIDER_GROUP);
-            let task = task.unwrap_or(&row.group_id).to_owned();
+            let task = task_of(row).to_owned();
             parts.entry(task).or_insert(row.role.part());
         }
         parts
@@ -204,12 +206,28 @@ fn names(trials: &[&Trial]) -> String {
 /// Added to the group of outsider trials, because they have other roles than the known ones.
 const OUTSIDER_GROUP: &str = "::outsider";
 
+fn group_id(trial: &Trial) -> String {
+    match trial.outsider() {
+        true => format!("{}{OUTSIDER_GROUP}", trial.group),
+        false => trial.group.clone(),
+    }
+}
+
+/// The group that a row was split with, as `Trial::group` names it.
+fn task_of(row: &TrialSplitRow) -> &str {
+    let group = row.group_id.as_str();
+    match row.role == row.role.for_outsiders() {
+        true => group.strip_suffix(OUTSIDER_GROUP).unwrap_or(group),
+        false => group,
+    }
+}
+
 fn row(trial: &Trial, parts: &BTreeMap<String, SplitRole>, agents: &AgentRoles) -> TrialSplitRow {
     let part = parts[&trial.group];
     if !trial.outsider() {
         return TrialSplitRow {
             trial_id: trial.id.to_owned(),
-            group_id: trial.group.clone(),
+            group_id: group_id(trial),
             role: part,
             excluded_reason: None,
         };
@@ -217,7 +235,7 @@ fn row(trial: &Trial, parts: &BTreeMap<String, SplitRole>, agents: &AgentRoles) 
     let role = part.for_outsiders();
     TrialSplitRow {
         trial_id: trial.id.to_owned(),
-        group_id: format!("{}{OUTSIDER_GROUP}", trial.group),
+        group_id: group_id(trial),
         role,
         excluded_reason: why_excluded(trial.agent, role, agents).map(str::to_owned),
     }
@@ -236,14 +254,9 @@ fn contradiction(row: &TrialSplitRow, trial: &Trial, agents: &AgentRoles) -> Opt
             "trial {id} was split as {was} and is now planned as {now}"
         ));
     }
-    let group = match split_as_outsider {
-        true => row
-            .group_id
-            .strip_suffix(OUTSIDER_GROUP)
-            .unwrap_or(&row.group_id),
-        false => &row.group_id,
-    };
-    if group != trial.group {
+    let group = task_of(row);
+    // The block stands for the task until its lineage is recorded.
+    if group != trial.group && ![group, trial.group.as_str()].contains(&trial.block) {
         return Some(format!(
             "trial {id} was split with the group '{group}' and now belongs to '{}'",
             trial.group
