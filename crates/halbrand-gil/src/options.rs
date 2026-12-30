@@ -41,6 +41,29 @@ impl Default for ExtractOptions {
     }
 }
 
+impl From<&ExtractConfig> for ExtractOptions {
+    /// What `study.toml` leaves out has its default.
+    fn from(config: &ExtractConfig) -> Self {
+        let set = config.clone();
+        let usual = Self::default();
+        Self {
+            vocabulary: set.vocabulary.unwrap_or(usual.vocabulary),
+            bit_target_kind: set.bit_target_kind.unwrap_or(usual.bit_target_kind),
+            min_timing_pairs: set.min_timing_pairs.unwrap_or(usual.min_timing_pairs),
+            min_path_actions: set.min_path_actions.unwrap_or(usual.min_path_actions),
+            scroll_burst_pause_ms: set
+                .scroll_burst_pause_ms
+                .unwrap_or(usual.scroll_burst_pause_ms),
+            allowed_typing_modes: set
+                .allowed_typing_modes
+                .unwrap_or(usual.allowed_typing_modes),
+            allowed_pointer_modes: set
+                .allowed_pointer_modes
+                .unwrap_or(usual.allowed_pointer_modes),
+        }
+    }
+}
+
 impl ExtractOptions {
     /// Refuses what `[extract]` in `study.toml` refuses, by the same rules.
     pub fn validate(&self) -> GilResult<()> {

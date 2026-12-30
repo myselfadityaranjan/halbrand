@@ -1,6 +1,6 @@
 //! Requests as they come in from Python and from the browser.
 
-use halbrand_anor::SourceGranularity;
+use halbrand_anor::{ExtractConfig, SourceGranularity};
 use halbrand_gil::{ExtractOptions, ExtractRequest, Extraction, GilError, TrialEvents, ViewKind};
 use halbrand_ithil::{IthilError, QuarantinePolicy};
 
@@ -146,4 +146,19 @@ fn a_replay_that_fails_says_why() {
         error,
         GilError::Replay(IthilError::NegativeCutoff { cutoff_ms: -1 })
     );
+}
+
+#[test]
+fn what_a_study_leaves_out_has_its_default() {
+    let study = |json: &str| {
+        let config: ExtractConfig = serde_json::from_str(json).unwrap();
+        ExtractOptions::from(&config)
+    };
+    assert_eq!(study("{}"), ExtractOptions::default());
+    let all = r#"{"vocabulary": ["a", "b"], "bit_target_kind": "b", "min_timing_pairs": 1,
+        "min_path_actions": 2, "scroll_burst_pause_ms": 3, "allowed_typing_modes": ["touch"],
+        "allowed_pointer_modes": ["assisted"]}"#;
+    let read: ExtractOptions = serde_json::from_str(all).unwrap();
+    assert_eq!(study(all), read);
+    assert_ne!(read, ExtractOptions::default());
 }

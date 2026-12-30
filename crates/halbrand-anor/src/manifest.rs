@@ -56,8 +56,28 @@ pub struct RunManifest {
     /// How often the bundle was changed. It shows whether a copy of the manifest is current.
     #[serde(default)]
     pub changes: u64,
+    /// Whether the agents were compared on all tasks before some were kept for the test.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub checked_before_split: bool,
+    /// How the traces were read, for a study that was imported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_with: Option<ImportedWith>,
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
+}
+
+fn is_false(flag: &bool) -> bool {
+    !flag
+}
+
+/// The settings of an import, so that anyone can see later how the actions were counted.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ImportedWith {
+    /// Where the path of a file names the harness, the agent and the task.
+    pub layout: String,
+    /// The user's own rules for tools, with the same content as the file that held them.
+    #[serde(default)]
+    pub tools: BTreeMap<String, Value>,
 }
 
 /// One look at the sealed test set.

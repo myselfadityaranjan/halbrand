@@ -1,8 +1,8 @@
 //! How the closed sets of names are spelled in tables and in error messages.
 
 use halbrand_anor::{
-    ClockDomain, InputMode, LabelSource, PhysicalUnit, PlannedRole, QualityFlag, SourceGranularity,
-    TerminalStatus,
+    AssessmentState, ClockDomain, InputMode, LabelSource, PhysicalUnit, PlannedRole, QualityFlag,
+    SourceGranularity, TerminalStatus,
 };
 use halbrand_westfold::SplitRole;
 
@@ -45,6 +45,13 @@ named! {
         Interrupted = "interrupted",
         Failed = "failed",
         NoAction = "no_action",
+    }
+    AssessmentState {
+        Issued = "issued",
+        Abstain = "abstain",
+        Insufficient = "insufficient",
+        Unsupported = "unsupported",
+        Degraded = "degraded",
     }
     ClockDomain {
         ServiceAvailability = "service_availability",
@@ -116,6 +123,7 @@ mod tests {
     fn tables_and_json_use_the_same_names() {
         same_as_in_json::<PlannedRole>();
         same_as_in_json::<TerminalStatus>();
+        same_as_in_json::<AssessmentState>();
         same_as_in_json::<ClockDomain>();
         same_as_in_json::<PhysicalUnit>();
         same_as_in_json::<InputMode>();

@@ -382,6 +382,8 @@ fn manifest_roundtrip_and_sha256_determinism() {
         created_at: None,
         splits_made_with: None,
         test_set_openings: vec![],
+        checked_before_split: false,
+        imported_with: None,
         changes: 0,
         other: BTreeMap::new(),
     };

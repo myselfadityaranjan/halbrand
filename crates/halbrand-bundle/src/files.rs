@@ -127,11 +127,19 @@ impl Files {
         write_durably(&self.path(STUDY), study_toml.as_bytes())?;
         let mut change = self.start(manifest, lock);
         work(&mut change)?;
-        change.commit()
+        change.commit().map(|_| ())
     }
 
     /// Does all of `work`, or none of it if it fails.
     pub(crate) fn change<T>(&self, work: impl FnOnce(&mut Change) -> Result<T>) -> Result<T> {
+        Ok(self.change_and_show(work)?.0)
+    }
+
+    /// Like [`change`](Self::change), but also returns the new manifest.
+    pub(crate) fn change_and_show<T>(
+        &self,
+        work: impl FnOnce(&mut Change) -> Result<T>,
+    ) -> Result<(T, RunManifest)> {
         // Checked first, so that a wrong path does not get a lock file.
         self.manifest()?;
         let lock = self.lock()?;
@@ -140,8 +148,7 @@ impl Files {
             .map_err(BundleError::old_file_left("an earlier"))?;
         let mut change = self.start(manifest, lock);
         let result = work(&mut change)?;
-        change.commit()?;
-        Ok(result)
+        Ok((result, change.commit()?))
     }
 
     fn start(&self, manifest: RunManifest, lock: Lock) -> Change<'_> {
@@ -287,18 +294,24 @@ impl Change<'_> {
         self.written.insert(name.to_owned(), bytes);
     }
 
+    /// The new content of a file, if this change has one for it.
+    pub(crate) fn written(&self, name: &str) -> Option<&[u8]> {
+        self.written.get(name).map(Vec::as_slice)
+    }
+
     pub(crate) fn delete(&mut self, name: &str) {
         self.manifest.artifact_checksums.remove(name);
         self.written.remove(name);
         self.deleted.insert(name.to_owned());
     }
 
-    fn commit(mut self) -> Result<()> {
+    /// Returns the manifest that now holds.
+    fn commit(mut self) -> Result<RunManifest> {
         let files = self.before.files;
         self.manifest.input_snapshot_sha256 = checksum_of_tables(&self.manifest);
         let unchanged = self.manifest == self.before.manifest && files.path(MANIFEST).exists();
         if unchanged && self.written.is_empty() && self.deleted.is_empty() {
-            return Ok(());
+            return Ok(self.manifest);
         }
         self.manifest.changes += 1;
         let manifest =
@@ -317,7 +330,8 @@ impl Change<'_> {
         // has the old one open, is read from where it is until the next change moves it.
         files
             .recover(&self.manifest)
-            .map_err(BundleError::old_file_left("this"))
+            .map_err(BundleError::old_file_left("this"))?;
+        Ok(self.manifest)
     }
 
     /// Everything up to the step that makes the change real, and that step.

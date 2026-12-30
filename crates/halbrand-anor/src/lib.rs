@@ -16,8 +16,8 @@ pub use lineage::{
     ArtifactLineageGraph, ArtifactNode, WithdrawalAuditEntry, WithdrawalImpact, WithdrawalLedger,
 };
 pub use manifest::{
-    sha256_hex, verify_bundle_compatibility, BundleCompatibilitySpec, RunManifest, TestOpening,
-    BUNDLE_FORMAT,
+    sha256_hex, verify_bundle_compatibility, BundleCompatibilitySpec, ImportedWith, RunManifest,
+    TestOpening, BUNDLE_FORMAT,
 };
 pub use schema::{
     shown_field, validate_assignment, validate_assignments, validate_context, validate_identifier,

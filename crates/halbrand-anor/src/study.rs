@@ -190,7 +190,7 @@ impl Default for ContinuityConfig {
     }
 }
 
-/// Data minimization and retention guardrails (Blueprint p. 33).
+/// What a study may record, and for how long it keeps it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PrivacyConfig {
@@ -220,7 +220,7 @@ impl Default for PrivacyConfig {
     }
 }
 
-/// Parsed `study.toml` v1 specification (Blueprint p. 13).
+/// What `study.toml` says.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StudyConfig {
@@ -264,12 +264,26 @@ fn default_seed() -> u64 {
 }
 
 impl StudyConfig {
-    /// The study's cutoffs and the name of the setting that holds them.
-    fn cutoffs(&self) -> (&[i64], &'static str) {
-        if self.cutoffs_steps.is_empty() {
-            (&self.cutoffs_ms, "cutoffs_ms")
+    /// Whether the study counts steps because its traces have no times.
+    pub fn in_steps(&self) -> bool {
+        !self.cutoffs_steps.is_empty()
+    }
+
+    /// Where evidence is cut off, in [`cutoff_unit`](Self::cutoff_unit)s.
+    pub fn cutoffs(&self) -> &[i64] {
+        if self.in_steps() {
+            &self.cutoffs_steps
         } else {
-            (&self.cutoffs_steps, "cutoffs_steps")
+            &self.cutoffs_ms
+        }
+    }
+
+    /// What the cutoffs count: `steps` or `ms`.
+    pub fn cutoff_unit(&self) -> &'static str {
+        if self.in_steps() {
+            "steps"
+        } else {
+            "ms"
         }
     }
 
@@ -320,7 +334,8 @@ impl StudyConfig {
                 detail: "a study needs either cutoffs_ms or cutoffs_steps".to_string(),
             });
         }
-        let (cutoffs, setting) = self.cutoffs();
+        let cutoffs = self.cutoffs();
+        let setting = format!("cutoffs_{}", self.cutoff_unit());
         if cutoffs.iter().any(|&c| c <= 0) {
             return Err(AnorError::MalformedStudy {
                 detail: format!("all {setting} must be strictly positive"),

@@ -7,7 +7,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 /// A whole file: indented by two spaces, with a line break at the end.
-pub(crate) fn file(content: &impl Serialize) -> serde_json::Result<String> {
+pub fn file(content: &impl Serialize) -> serde_json::Result<String> {
     let mut out = String::new();
     write(&mut out, &serde_json::to_value(content)?, Some(0));
     out.push('\n');
@@ -15,7 +15,7 @@ pub(crate) fn file(content: &impl Serialize) -> serde_json::Result<String> {
 }
 
 /// A value on one line.
-pub(crate) fn line(content: &impl Serialize) -> serde_json::Result<String> {
+pub fn line(content: &impl Serialize) -> serde_json::Result<String> {
     let mut out = String::new();
     write(&mut out, &serde_json::to_value(content)?, None);
     Ok(out)
@@ -92,6 +92,13 @@ fn write_text(out: &mut String, text: &str) {
         }
     }
     out.push('"');
+}
+
+/// A number as Python shows it.
+pub(crate) fn float(number: f64) -> String {
+    let mut out = String::new();
+    write_float(&mut out, number);
+    out
 }
 
 /// The shortest text that reads back as the same number, with an exponent where Python has one.

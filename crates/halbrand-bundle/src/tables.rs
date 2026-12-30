@@ -1,5 +1,7 @@
 //! Which columns each table has, and which values they may hold.
 
+use std::collections::BTreeMap;
+
 use halbrand_anor::{
     shown_field, validate_assignment, validate_context, validate_identifier,
     validate_label_targets, validate_label_trust, validate_new_observation,
@@ -307,6 +309,35 @@ impl Record for ContextRecord {
             .text(FACTORS, |r| json::line(&r.factors).ok())
             .columns
     }
+}
+
+/// Every field of a context record as text, by name. A field without a value is `None`.
+///
+/// Numbers and flags look as Python shows them, because stored splits and models hold such texts.
+#[must_use]
+pub fn context_as_text(record: &ContextRecord) -> BTreeMap<String, Option<String>> {
+    let text = |factor: &Factor| match factor {
+        Factor::Flag(true) => "True".to_owned(),
+        Factor::Flag(false) => "False".to_owned(),
+        Factor::Whole(whole) => whole.to_string(),
+        Factor::Number(number) => json::float(*number),
+        Factor::Text(text) => text.clone(),
+    };
+    let fixed = [
+        ("trial_id", record.trial_id.as_str()),
+        ("task_lineage", &record.task_lineage),
+        ("application_family", &record.application_family),
+        ("runner", &record.runner),
+        ("input_mode", record.input_mode.name()),
+        ("condition", &record.condition),
+        ("platform", &record.platform),
+        ("protocol", &record.protocol),
+        ("source_granularity", record.source_granularity.name()),
+    ];
+    let fixed = fixed.map(|(name, value)| (name.to_owned(), Some(value.to_owned())));
+    let factors = record.factors.iter();
+    let factors = factors.map(|(name, value)| (name.clone(), value.as_ref().map(text)));
+    fixed.into_iter().chain(factors).collect()
 }
 
 impl Record for LabelRecord {
