@@ -1,5 +1,5 @@
-import { finite, time } from "./numbers.js";
-import type { InputMode, ObservationRecord } from "./types.js";
+import { movement, time } from "./numbers.js";
+import { INPUT_MODES, type InputMode, type ObservationRecord } from "./types.js";
 
 /** The action names in Halbrand's default vocabulary. */
 export const DEFAULT_ACTIONS: readonly string[] = ["read", "open", "point", "scroll", "wait"];
@@ -60,13 +60,13 @@ export class BrowserSessionCollector {
     occurredMs: number,
     inputMode: InputMode = "mouse_keyboard"
   ): void {
-    const moved = { dx: finite("dx", dx), dy: finite("dy", dy) };
+    const moved = { dx: movement("dx", dx), dy: movement("dy", dy) };
     this.push("pointer_move", occurredMs, inputMode, { unit: "pixels", ...moved });
   }
 
   /** `delta` is positive in one direction and negative in the other. */
   recordScroll(delta: number, occurredMs: number, inputMode: InputMode = "mouse_keyboard"): void {
-    const value = finite("delta", delta);
+    const value = movement("delta", delta);
     this.push("scroll", occurredMs, inputMode, { unit: "scroll_delta", value });
   }
 
@@ -99,6 +99,9 @@ export class BrowserSessionCollector {
     measured: Pick<ObservationRecord, "unit" | "value" | "dx" | "dy">
   ): void {
     const at = Math.round(time("occurredMs", occurredMs));
+    if (!INPUT_MODES.includes(inputMode)) {
+      throw new Error(`inputMode must be one of ${INPUT_MODES.join(", ")}`);
+    }
     // A lost event keeps its number, so that nothing is measured across the place where it was.
     const seq = this.seq++;
     if (this.events.length >= this.maxEvents) {

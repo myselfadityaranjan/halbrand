@@ -27,7 +27,7 @@ It records only action names you listed, relative pointer and scroll movement, a
 
 - `engine.extractFeatures(trials, viewNames, cutoffsMs)` extracts many views, cutoffs and trials in one call.
 - [What each view measures](https://myselfadityaranjan.github.io/halbrand/features/) explains every number.
-- Times and movements must be real numbers. `NaN`, `undefined` and negative times are errors at once, because JSON would quietly turn them into something else.
+- `NaN` and infinite numbers are errors, both when you record and when you pass events to the engine, because JSON would quietly turn them into `null`.
 
 ## Sending events to a server
 
@@ -38,7 +38,7 @@ const batch = collector.takeBatch();
 `takeBatch()` hands over the events in memory and forgets them, so each event is in one batch. Keep a batch until your server has confirmed it, and send it again if it did not.
 
 - Every page load gets a random stream name, so several pages can belong to one trial.
-- The collector keeps at most `maxEvents` events, 100,000 by default. Later ones are lost and counted in `collector.droppedEvents`. Send that number too, and store it as the trial's `dropped_events`.
+- The collector keeps at most `maxEvents` events, 100,000 by default. Later ones are lost and counted in `collector.droppedEvents`. Send that number too, and store it as the trial's `dropped_events`: the features alone do not show that the end of a recording is missing.
 
 ## On the server
 

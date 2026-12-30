@@ -46,9 +46,27 @@ test("a number that is missing or not finite is refused at once", () => {
   }
   assert.throws(() => collector.recordAction("click", -1), /occurredMs must be from 0 to/);
   assert.throws(() => collector.recordAction("click", 2 ** 53), /occurredMs must be from 0 to/);
+  // The server would refuse a trial with a movement this large.
+  for (const bad of [2 ** 53, -(2 ** 53), 1e160]) {
+    assert.throws(() => collector.recordScroll(bad, 5), /delta must be from -9007199254740991 to/);
+    assert.throws(() => collector.recordPointerDelta(bad, 0, 5), /dx must be from -9007199254740991/);
+    assert.throws(() => collector.recordPointerDelta(0, bad, 5), /dy must be from -9007199254740991/);
+  }
 
   // A refused event leaves no hole in the numbering.
   collector.recordAction("click", 5);
+  assert.deepEqual(collector.snapshot().map((e) => e.seq), [0]);
+});
+
+test("an unknown input mode is refused at once and leaves no hole in the numbering", () => {
+  const collector = clicks();
+  for (const bad of ["mouse", "", null, 7]) {
+    const expected = /inputMode must be one of mouse_keyboard, touch, assisted, programmatic, unknown/;
+    assert.throws(() => collector.recordAction("click", 1, bad), expected);
+    assert.throws(() => collector.recordScroll(1, 1, bad), expected);
+    assert.throws(() => collector.recordPointerDelta(1, 1, 1, bad), expected);
+  }
+  collector.recordAction("click", 1);
   assert.deepEqual(collector.snapshot().map((e) => e.seq), [0]);
 });
 
@@ -95,6 +113,13 @@ test("events beyond the limit are counted and leave a hole in the numbering", ()
   collector.recordAction("click", 9);
   assert.deepEqual(collector.takeBatch().map((e) => e.seq), [5]);
   assert.equal(collector.droppedEvents, 3);
+});
+
+test("a collector keeps 100,000 events unless told otherwise", () => {
+  const collector = clicks();
+  for (let i = 0; i < 100_001; i++) collector.recordAction("click", i);
+  assert.equal(collector.droppedEvents, 1);
+  assert.equal(collector.takeBatch().length, 100_000);
 });
 
 test("every page load gets a stream name of its own", () => {

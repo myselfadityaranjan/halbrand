@@ -15,12 +15,15 @@ export type PhysicalUnit =
   | "pixels"
   | "scroll_delta";
 
-export type InputMode =
-  | "mouse_keyboard"
-  | "touch"
-  | "assisted"
-  | "programmatic"
-  | "unknown";
+export const INPUT_MODES = [
+  "mouse_keyboard",
+  "touch",
+  "assisted",
+  "programmatic",
+  "unknown",
+] as const;
+
+export type InputMode = (typeof INPUT_MODES)[number];
 
 export type SourceGranularity = "event_stream" | "summary_only";
 

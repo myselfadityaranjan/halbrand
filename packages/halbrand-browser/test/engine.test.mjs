@@ -75,6 +75,32 @@ test("a cutoff that is not a time is refused, and a fraction hides nothing", () 
   assert.equal(visible(220), 2);
 });
 
+test("a number that JSON cannot hold is refused wherever events are passed in", () => {
+  const recorded = busyPage().snapshot();
+  const clock = { deviceOffsetMs: 0, receivedMs: 2000 };
+  for (const field of ["value", "dx", "dy", "occurred_ms"]) {
+    for (const bad of [NaN, Infinity, -Infinity]) {
+      const events = recorded.with(5, { ...recorded[5], [field]: bad });
+      const trials = [{ trial_id: "t1", observations: events }];
+      const expected = { name: "RangeError", message: `${field} must be a finite number (got ${bad})` };
+      assert.throws(() => engine.extractFeatures(trials, ["scroll_v1"], [2000]), expected);
+      assert.throws(() => engine.replayAndExtract("t1", events, 2000, "scroll_v1"), expected);
+      assert.throws(() => engine.toServerClock(events, clock), expected);
+    }
+  }
+  const options = { min_timing_pairs: NaN };
+  assert.throws(() => engine.descriptorForView("timing_v1", options), /min_timing_pairs must be a finite/);
+});
+
+test("the collector takes every input mode that the engine knows", () => {
+  const modes = engine.descriptorForView("counts_v1").supported_input_modes;
+  assert.equal(modes.length, 5);
+  const collector = new BrowserSessionCollector("t1");
+  for (const mode of modes) collector.recordAction("read", 1, mode);
+  const { view } = engine.replayAndExtract("t1", collector.snapshot(), 9, "counts_v1");
+  assert.equal(view.values.at(-1), 5);
+});
+
 test("the server converts device time and keeps the original", () => {
   const collector = new BrowserSessionCollector("t1", { actions: ["click"] });
   for (const at of [100, 130, 150]) collector.recordAction("click", at);
@@ -91,10 +117,14 @@ test("the server converts device time and keeps the original", () => {
   const convert = (events, deviceOffsetMs, receivedMs) => () =>
     engine.toServerClock(events, { deviceOffsetMs, receivedMs });
   assert.throws(convert(onServer, 0, 2000), /device_monotonic.*convert each event once/);
-  assert.throws(convert(onDevice, -1101, 2000), /before the start of the trial/);
+  assert.throws(convert(onDevice, -1101, 2000), /before the start of the trial.*check the offset/);
   assert.throws(convert(onDevice, NaN, 2000), /deviceOffsetMs must be a finite number/);
   assert.throws(convert(onDevice, 0, undefined), /receivedMs must be a finite number/);
   assert.throws(convert(onDevice, 0, -1), /receivedMs must be from 0/);
+
+  // Fractions are rounded to the nearest millisecond.
+  const arrivals = [1140.4, 1140.6].map((at) => convert(onDevice, 0, at)()[0].available_ms);
+  assert.deepEqual(arrivals, [1140, 1141]);
 });
 
 test("sending a recording again does not degrade the trial", () => {
@@ -108,6 +138,21 @@ test("sending a recording again does not degrade the trial", () => {
   const { replay, view } = engine.replayAndExtract("t1", [...first, ...again], 5000, "path_v1", PATH);
   assert.equal(view.state, "issued");
   assert.equal(view.exact_key, "read>open>read>open");
+  assert.equal(replay.duplicates_deduplicated, 3);
+  assert.deepEqual(replay.quarantined, []);
+});
+
+test("a batch can be sent again with an offset that places its first event before the start", () => {
+  const collector = new BrowserSessionCollector("t1");
+  for (const [i, at] of [2, 50, 90].entries()) collector.recordAction(["read", "open"][i % 2], at);
+  const batch = collector.takeBatch();
+  const received = [
+    ...engine.toServerClock(batch, { deviceOffsetMs: 0, receivedMs: 100 }),
+    ...engine.toServerClock(batch, { deviceOffsetMs: -3, receivedMs: 300 }),
+  ];
+  assert.deepEqual(received.map((e) => e.occurred_ms), [2, 50, 90, 0, 47, 87]);
+  const { replay, view } = engine.replayAndExtract("t1", received, 5000, "path_v1", PATH);
+  assert.equal(view.exact_key, "read>open>read");
   assert.equal(replay.duplicates_deduplicated, 3);
   assert.deepEqual(replay.quarantined, []);
 });

@@ -1,5 +1,5 @@
 import type * as Bindings from "../pkg/halbrand_wasm.js";
-import { finite, time } from "./numbers.js";
+import { finite, time, toJson } from "./numbers.js";
 import type {
   BundleCompatibilitySpec,
   ExtractOptions,
@@ -32,8 +32,7 @@ export class HalbrandBrowserEngine {
    */
   static async load(source?: WasmSource): Promise<HalbrandBrowserEngine> {
     const wasm = await import("../pkg/halbrand_wasm.js");
-    const module_or_path = source as BufferSource | URL | string | undefined;
-    await wasm.default(module_or_path === undefined ? undefined : { module_or_path });
+    await wasm.default({ module_or_path: source as BufferSource | URL | string });
     return new HalbrandBrowserEngine(wasm);
   }
 
@@ -43,7 +42,7 @@ export class HalbrandBrowserEngine {
 
   /** Names, units and meanings of a view's columns, in the order of its values. */
   descriptorForView(viewName: ViewName, options?: ExtractOptions): ViewDescriptor {
-    const settings = options && JSON.stringify(options);
+    const settings = options && toJson(options);
     return JSON.parse(this.wasm.descriptor_for_view_json(viewName, settings)) as ViewDescriptor;
   }
 
@@ -51,10 +50,7 @@ export class HalbrandBrowserEngine {
     expected: BundleCompatibilitySpec,
     actual: BundleCompatibilitySpec
   ): boolean {
-    return this.wasm.verify_bundle_compatibility_json(
-      JSON.stringify(expected),
-      JSON.stringify(actual)
-    );
+    return this.wasm.verify_bundle_compatibility_json(toJson(expected), toJson(actual));
   }
 
   /** Extracts every view at every cutoff, one table for each pair, view by view. */
@@ -65,9 +61,7 @@ export class HalbrandBrowserEngine {
     settings: ExtractionSettings = {}
   ): FeatureTable[] {
     const request = extractRequest(viewNames, cutoffsMs, settings);
-    return JSON.parse(
-      this.wasm.extract_features_json(JSON.stringify(trials), request)
-    ) as FeatureTable[];
+    return JSON.parse(this.wasm.extract_features_json(toJson(trials), request)) as FeatureTable[];
   }
 
   /** Extracts one view of one trial, and returns it with the replay and all events in it. */
@@ -80,9 +74,9 @@ export class HalbrandBrowserEngine {
   ): ReplayExtractResult {
     const trials: TrialEvents[] = [{ trial_id: trialId, observations }];
     const request = extractRequest([viewName], [cutoffMs], settings);
-    const [result] = JSON.parse(
-      this.wasm.replay_and_extract_json(JSON.stringify(trials), request)
-    ) as [ReplayExtractResult];
+    const [result] = JSON.parse(this.wasm.replay_and_extract_json(toJson(trials), request)) as [
+      ReplayExtractResult,
+    ];
     return result;
   }
 
@@ -90,8 +84,9 @@ export class HalbrandBrowserEngine {
    * Converts one received batch of device events to the server's clock. Call it on the server.
    *
    * `receivedMs` is when the batch arrived, and `deviceOffsetMs` is what to add to a device time to
-   * get the server's. Count both from the start of the trial. An event that would then lie after its
-   * own arrival, because the offset is only an estimate, is placed at its arrival.
+   * get the server's. Count both from the start of the trial. The offset is only an estimate, so an
+   * event that would then lie after its own arrival is placed at its arrival, and one that would lie
+   * up to a second before the start of the trial at the start.
    */
   toServerClock(
     records: readonly ObservationRecord[],
@@ -102,7 +97,7 @@ export class HalbrandBrowserEngine {
       received_ms: Math.round(time("receivedMs", clock.receivedMs)),
     };
     return JSON.parse(
-      this.wasm.to_server_clock_json(JSON.stringify(records), JSON.stringify(request))
+      this.wasm.to_server_clock_json(toJson(records), toJson(request))
     ) as ObservationRecord[];
   }
 }
@@ -112,7 +107,7 @@ function extractRequest(
   cutoffsMs: readonly number[],
   settings: ExtractionSettings
 ): string {
-  return JSON.stringify({
+  return toJson({
     views,
     // Events arrive at whole milliseconds, so rounding down changes nothing that is visible.
     cutoffs_ms: cutoffsMs.map((cutoff) => Math.floor(time("cutoffMs", cutoff))),

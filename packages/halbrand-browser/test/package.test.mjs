@@ -1,6 +1,6 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -79,11 +79,12 @@ test("the installed package runs in Node.js as the README shows", () => {
     const { view } = engine.replayAndExtract("t1", collector.snapshot(), 10, "counts_v1");
     process.stdout.write(engine.version() + " " + view.exact_key);
   `;
-  const output = execFileSync(process.execPath, ["--input-type=module", "-e", script], {
+  const { stdout, stderr } = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
     cwd: project,
     encoding: "utf8",
   });
-  assert.equal(output, `${packed.version} read=1,open=0,point=0,scroll=0,wait=0`);
+  assert.equal(stderr, "");
+  assert.equal(stdout, `${packed.version} read=1,open=0,point=0,scroll=0,wait=0`);
 });
 
 test("the types need neither browser nor Node.js types, and catch misspelled names", () => {
