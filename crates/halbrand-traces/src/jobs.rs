@@ -12,7 +12,7 @@ use serde_json::Value;
 use crate::folder::{composed, linked, refuse_if_stopped, Files, Found, ImportError, Run};
 use crate::formats::{read, CONTINUED};
 use crate::json::parse_json;
-use crate::read::{size_of, text_of, text_within};
+use crate::read::{size_of, text_within, File};
 use crate::room::Share;
 use crate::tools::ToolMap;
 use crate::trace::{read_value, Context, Outcome, Trace};
@@ -94,12 +94,12 @@ pub(crate) fn read_jobs(
         .filter_map(|(name, file)| {
             let folder = name.strip_suffix("result.json");
             if let Some(folder) = folder.filter(|f| f.is_empty() || f.ends_with('/')) {
-                return Some((name, read_trial(files, name, folder, &text_of(file), tools)));
+                return Some((name, read_trial(files, name, folder, file, tools)));
             }
             // A trial that was cut off has no result.
             let folder = name.strip_suffix("config.json")?;
             let finished = files.contains_key(&format!("{folder}result.json"));
-            let is_trial = || is_trial(&text_of(file).ok().and_then(|text| parse_json(&text)));
+            let is_trial = || is_trial(&json_of(file, &mut Share::of(size_of(file))));
             (!finished && is_trial()).then_some((name, Entry::Nameless))
         })
         .collect();
@@ -131,19 +131,25 @@ fn is_trial(data: &Option<Value>) -> bool {
     data.as_ref().is_some_and(|d| d.get("trial_name").is_some())
 }
 
-fn read_trial(
-    files: &Files,
-    name: &str,
-    folder: &str,
-    text: &Result<String, String>,
-    tools: &ToolMap,
-) -> Entry {
-    let data = text.as_ref().ok().and_then(|text| parse_json(text));
+fn json_of(file: &File, share: &mut Share) -> Option<Value> {
+    parse_json(&text_within(file, share).ok()?)
+}
+
+/// What a `result.json` says about its trial, or what it is instead.
+fn describe(result: &File) -> Result<Trial, Entry> {
+    let mut share = Share::of(size_of(result));
+    let data = json_of(result, &mut share);
     if data.is_some() && !is_trial(&data) {
-        return Entry::Job;
+        return Err(Entry::Job);
     }
-    let Some(Ok(trial)) = data.map(serde_json::from_value::<Trial>) else {
-        return Entry::Nameless;
+    let trial = data.and_then(|data| serde_json::from_value(data).ok());
+    trial.ok_or(Entry::Nameless)
+}
+
+fn read_trial(files: &Files, name: &str, folder: &str, result: &File, tools: &ToolMap) -> Entry {
+    let trial = match describe(result) {
+        Ok(trial) => trial,
+        Err(entry) => return entry,
     };
     let harness = composed(&trial.agent_info.name);
     let log = read_log(
