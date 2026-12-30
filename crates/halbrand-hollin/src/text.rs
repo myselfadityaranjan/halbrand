@@ -207,8 +207,7 @@ impl EvaluationReport {
     }
 }
 
-/// The lines about models in the Markdown report of a study. Only the selected one is explained,
-/// because the others must not be picked by their test results.
+/// The lines about models in the Markdown report of a study.
 pub fn markdown_lines(report: &EvaluationReport) -> Vec<String> {
     let mut lines = Vec::new();
     for (name, result) in report.in_order() {
@@ -226,10 +225,8 @@ pub fn markdown_lines(report: &EvaluationReport) -> Vec<String> {
             known.silent(),
             count(known.labelled(), "trial")
         ));
-        if name == report.selected_model {
-            let explained = result.explain(as_code).into_iter();
-            lines.extend(explained.map(|line| format!("    - {line}")));
-        }
+        let explained = result.explain(as_code).into_iter();
+        lines.extend(explained.map(|line| format!("    - {line}")));
     }
     lines
 }

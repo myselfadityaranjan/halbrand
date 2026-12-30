@@ -38,7 +38,7 @@ What is known about nine.hb
   test   How good is it? logistic named 125 of 162 trials right and 3 wrong, and was silent on
          34. It named 0 of 18 outsider trials.
 
-Run a step again to see more of it. All warnings: --format md. All numbers: --format json.
+All warnings: --format md. All numbers: --format json.
 
 These agents are made up. The text above is what halbrand report nine.hb prints.
 Next, the same as a page: halbrand report nine.hb --format md
@@ -314,7 +314,7 @@ What is known about small.hb
   test   How good is it? Not usable: report/evaluation.json was made from withdrawn records; run
          that step again.
 
-Run a step again to see more of it. All warnings: --format md. All numbers: --format json.
+All warnings: --format md. All numbers: --format json.
 
 $ halbrand withdraw small.hb fix-01/editor/alpha --reason "asked to" --delete
 Withdrew fix-01/editor/alpha. No step uses it from now on. 4 files (model/majority,
@@ -338,7 +338,7 @@ What is known about small.hb
   fit    Which model? Not run yet.
   test   How good is it? Not run yet.
 
-Run a step again to see more of it. All warnings: --format md. All numbers: --format json.
+All warnings: --format md. All numbers: --format json.
 
 $ halbrand import apart.jsonl --out apart.hb
 Imported 12 tasks into apart.hb
@@ -375,4 +375,53 @@ Warning: the recording setup alone (runner) names the right agent in 100% of run
 Warning: runner is mixed up with the agent: for example, beta never ran with runner = editor
 
 Next: halbrand test apart.hb
+
+$ halbrand import order.jsonl --out order.hb
+Imported 8 tasks into order.hb
+
+  Harness   Agent  Traces  Unreadable  Missing
+  editor    alpha       8           0        0
+  editor    beta        8           0        0
+  terminal  alpha       8           0        0
+  terminal  beta        8           0        0
+
+Warning: Some traces do not say how their run ended, so all of these runs count as complete: 16
+in editor, 16 in terminal. Take out those that the machine or the model's service cut short.
+
+Next: halbrand check order.hb
+
+$ halbrand plan order.hb
+Does every agent have a run of every task in every harness (runner)?
+
+YES, in 5 fit and selection tasks and 2 harnesses.
+
+How the runs are used:
+  Part         Tasks  Agents  Runs  Usable  Missing  Used for
+  fit              4       2    16      16        0  learning to tell agents apart
+  selection        1       2     4       4        0  choosing a model
+  calibration      1       2     4       4        0  deciding when to name an agent
+  test             2       2     8       8        0  the final test
+
+The recording setup alone names the right agent in 50% of runs. Chance is 50%.
+
+Warning: 32 labels are self_declared, not verified: results are only as good as those labels
+
+$ halbrand audit order.hb --target 5
+Could any model name these agents? 20 development trials of known agents in 5 blocks, 0 of
+outsiders.
+Asked for 5 complete blocks, with at most 0 outsiders named and 0 known trials given a wrong
+name.
+
+No listed view passes: no model that reads them could do what was asked.
+  The most that any view reaches is 4 of 5 blocks.
+
+  View             In reach  To name     Known used  Outsiders used  Answer
+  order_v1@5       0 of 5    impossible  20 of 20    0 of 0          does not pass
+    its exact key  4 of 5    impossible  20 of 20    0 of 0          does not pass
+  ... and 14 more rows in the full report
+
+In reach: blocks where some rule names all trials correctly within these limits.
+To name: the fewest outsiders that such a rule names for 5 complete blocks.
+
+Full report: order.hb/report/audit.json
 

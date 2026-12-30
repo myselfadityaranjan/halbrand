@@ -247,13 +247,15 @@ impl AuditReport {
             .map(|(_, name)| name)
     }
 
-    fn rows(&self) -> Vec<[String; 6]> {
+    /// The rows of the table, each with the view that it is about.
+    fn rows(&self) -> Vec<(&str, [String; 6])> {
         let blank = || "-".to_string();
         let mut rows = Vec::new();
         for (name, view) in &self.views {
             let ViewReport::Assessed(found) = view else {
                 let answer = "cannot read these traces".to_string();
-                rows.push([name.clone(), blank(), blank(), blank(), blank(), answer]);
+                let cells = [name.clone(), blank(), blank(), blank(), blank(), answer];
+                rows.push((name.as_str(), cells));
                 continue;
             };
             let evidence = &found.evidence;
@@ -263,7 +265,7 @@ impl AuditReport {
                 evidence.outsiders_usable, evidence.outsiders_assigned
             );
             for (input, report) in reports(view) {
-                let name = match input {
+                let label = match input {
                     InputKind::FeatureVector => name.clone(),
                     InputKind::ExactKey => "  its exact key".to_string(),
                 };
@@ -274,14 +276,15 @@ impl AuditReport {
                         (format!("{reach} of {}", evidence.blocks), self.cost(report))
                     }
                 };
-                rows.push([
-                    name,
+                let cells = [
+                    label,
                     reach,
                     cost,
                     known.clone(),
                     outsiders.clone(),
                     short(&report.answer),
-                ]);
+                ];
+                rows.push((name.as_str(), cells));
             }
         }
         rows
@@ -325,12 +328,11 @@ impl fmt::Display for AuditReport {
             Decision::NoListedViewPasses => self.best(),
             _ => None,
         };
-        let shown = rows
-            .iter()
-            .filter(|row| best.is_none_or(|best| row[0] == best));
+        let shown = rows.iter();
+        let shown = shown.filter(|(view, _)| best.is_none_or(|best| *view == best));
         let shown: Vec<_> = shown.take(MOST_ROWS).collect();
         let mut table = COLUMNS.into_iter().fold(Table::new(), Table::words);
-        shown.iter().for_each(|row| table.row(*row));
+        shown.iter().for_each(|(_, cells)| table.row(cells));
         writeln!(f, "{table}")?;
         if rows.len() > shown.len() {
             let more = count(rows.len() - shown.len(), "more row");

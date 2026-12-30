@@ -49,7 +49,7 @@ What is known about demo.hb
   fit    Which model? Not run yet.
   test   How good is it? Not run yet.
 
-Run a step again to see more of it. All warnings: --format md. All numbers: --format json.
+All warnings: --format md. All numbers: --format json.
 
 $ halbrand demo --traces traces
 Wrote the traces of 480 runs by made-up agents into traces
@@ -97,6 +97,53 @@ CAN'T TELL. The gap between their scores may change, but these tasks do not sett
 Nothing was written. To keep these runs as a study, use halbrand import.
 [exit 3]
 
+$ halbrand demo --traces others --seed 2
+Wrote the traces of 480 runs by made-up agents into others
+
+Next: halbrand check others
+
+$ halbrand check others
+Could the harness explain the differences between these agents?
+
+YES. What sets these agents apart in one harness does not fully carry over to the other.
+  Agents            Harness           Tasks          5 steps  10 steps  20 steps  40 steps
+  twin-a vs twin-b  editor, terminal     60  within      87%       89%       90%       90%
+                                             across      14%       16%       16%       16%
+  -> Compare them within one harness at a time, and say which.
+
+CAN'T TELL. The harness may matter, but these tasks do not settle it.
+  Agents             Harness           Tasks          5 steps  10 steps  20 steps  40 steps
+  careful vs twin-b  editor, terminal     60  within      75%      100%       98%       98%
+                                              across      60%       99%       96%       95%
+  careful vs twin-a  editor, terminal     60  within      75%       99%       99%       99%
+                                              across      65%       96%       95%       95%
+  -> Collect more tasks. There are 60 now. About 620 should settle it.
+
+NO for 3 comparisons (quick vs twin-a in editor and terminal, quick vs twin-b in editor and
+terminal, careful vs quick in editor and terminal). What sets these agents apart holds in both
+harnesses.
+
+And the differences between their scores?
+
+CAN'T TELL. The gap between their scores may change, but these tasks do not settle it.
+  Agents           Harness   Tasks          Scores     Gap      Change (95%)
+  quick vs twin-a  editor       60  0.267 vs 0.667  -0.400            -0.217
+                   terminal         0.383 vs 0.567  -0.183  [-0.455, +0.022]
+  quick vs twin-b  editor       60  0.267 vs 0.600  -0.333            -0.150
+                   terminal         0.383 vs 0.567  -0.183  [-0.362, +0.062]
+  ... and 4 more, listed with --json
+
+Within and across: given one run of each agent on the same task, how often a classifier says
+correctly which is whose. It learned from other tasks, in the same harness (within) or in the
+other one (across). 50% is a coin toss, and less means that the difference points the other way.
+Only the type, order and number of actions count.
+How much the harness itself changes: two runs of the same agent on the same task, one in each
+harness, are told apart 57% to 85% of the time.
+No version is recorded for editor and terminal.
+
+Nothing was written. To keep these runs as a study, use halbrand import.
+[exit 3]
+
 $ halbrand demo --preset companion --out companion.hb
 What is known about companion.hb
 
@@ -109,7 +156,7 @@ What is known about companion.hb
   test   How good is it? logistic named 0 of 80 trials right and 0 wrong, and was silent on 80.
          It named 0 of 40 outsider trials.
 
-Run a step again to see more of it. All warnings: --format md. All numbers: --format json.
+All warnings: --format md. All numbers: --format json.
 
 These agents are made up. The text above is what halbrand report companion.hb prints.
 Next, the same as a page: halbrand report companion.hb --format md
@@ -125,7 +172,7 @@ What is known about nine.hb
   test   How good is it? logistic named 124 of 162 trials right and 4 wrong, and was silent on
          34. It named 0 of 18 outsider trials.
 
-Run a step again to see more of it. All warnings: --format md. All numbers: --format json.
+All warnings: --format md. All numbers: --format json.
 
 These agents are made up. The text above is what halbrand report nine.hb prints.
 Next, the same as a page: halbrand report nine.hb --format md
@@ -148,6 +195,12 @@ $ halbrand report nine.hb --format md
     - Outsiders named: 0% of trials by 1 outsider agent (no interval: that takes at least two independent agents)
 - Model `white_tree`: for comparison only
     - 88 right, 3 wrong, 71 silent, of 162 trials
+    - It may name agents. In calibration it named 57 right and 4 wrong of 108 trials, and 0 of 12 outsider trials by 1 agent.
+    - Named right: 54.3% of all trials (95% interval: 46.3% to 62.2%, from 6 independent groups)
+    - Wrong when it gave a name: 3.3% (95% interval: 0.2% to 14.6%, from 6 independent groups)
+    - Weakest agent: agent-07, named right in 0 of 18 trials
+    - It never gave these names: agent-07 and agent-08
+    - Outsiders named: 0% of trials by 1 outsider agent (no interval: that takes at least two independent agents)
 
 $ halbrand demo
 ! error: demo.hb already holds a study; choose another path

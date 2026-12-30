@@ -1039,9 +1039,10 @@ fn the_text_keeps_apart_what_differs() {
 No listed view passes: no model that reads them could do what was asked.
   The most that any view reaches is 2 of 4 blocks.
 
-  View      In reach  To name     Known used  Outsiders used  Answer
-  half@800  2 of 4    impossible  7 of 8      2 of 3          does not pass
-  ... and 3 more rows in the full report
+  View             In reach  To name     Known used  Outsiders used  Answer
+  half@800         2 of 4    impossible  7 of 8      2 of 3          does not pass
+    its exact key  1 of 4    impossible  7 of 8      2 of 3          does not pass
+  ... and 2 more rows in the full report
 
 No rule can complete 1 of 4 blocks because known trials are missing, failed or have no evidence
 (most often: issued).
@@ -1056,7 +1057,7 @@ No rule can complete 1 of 4 blocks because known trials are missing, failed or h
     let text = report.to_string();
     let line = "The most that any view reaches is 3 of 4 blocks.";
     assert!(text.contains(line), "{text}");
-    let row = "half@800  2 to 3 of 4  2 or more  7 of 8 ";
+    let row = "half@800         2 to 3 of 4  2 or more   7 of 8 ";
     assert!(text.contains(row), "{text}");
 }
 
