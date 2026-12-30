@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-/// About ten seconds on a laptop, and enough for every table of the public SWE-bench study.
+/// About ten seconds on a laptop, and enough for every table of the public SWE-bench study, even if
+/// one known trial in ten may get a wrong name. Hundreds of blocks that compete for few keys can
+/// need more.
 pub const DEFAULT_WORK_LIMIT: u64 = 5_000_000_000;
 
 const STEPS_BETWEEN_LOOKS: u64 = 1 << 20;

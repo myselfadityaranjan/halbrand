@@ -318,6 +318,50 @@ def test_large_dense_tables_are_solved(
     assert point["minimum"] == minimum
 
 
+def long_tailed(seed: int, agents: int, tail: float, shared: float) -> tuple[Groups, Any]:
+    """334 blocks with two trials of each agent, as in a large public study.
+
+    A few keys are common and most occur once. A trial shows a key that all agents use with chance
+    `shared`, and otherwise one of its agent.
+    """
+    rng = random.Random(seed)
+
+    def key(agent: int) -> str:
+        rank = int(rng.paretovariate(tail) * 20 * rng.random())
+        return f"x{rank}" if rng.random() < shared else f"{agent}-{rank}"
+
+    groups = {
+        f"b{i:03d}": [(key(a), f"L{a}") for a in range(agents) for _ in range(2)]
+        for i in range(334)
+    }
+    return groups, {f"o{i:03d}": key(rng.randrange(agents + 1)) for i in range(668)}
+
+
+@pytest.mark.parametrize(
+    ("table", "errors", "possible", "targets"),
+    [
+        (long_tailed(1, 2, 0.5, 0.3), 133, 259, (233, 256)),
+        (long_tailed(7, 3, 0.5, 0.3), 200, 192, (115, 172)),
+        (long_tailed(8, 3, 0.8, 0.1), 100, 274, (246,)),
+    ],
+)
+def test_large_tables_with_many_allowed_mistakes_are_solved(
+    table: tuple[Groups, Any], errors: int, possible: int, targets: tuple[int, ...]
+) -> None:
+    """5 to 10 in 100 known trials may get a wrong name, and agents compete for the keys."""
+    groups, outsiders = table
+    targets = (*targets, possible, possible + 1)
+    expected = integer_program(groups, outsiders, [], errors, targets)
+    assert expected[-2] is not None and expected[-1] is None
+    for target, minimum in zip(targets, expected, strict=True):
+        got = hb.compute_frontier(
+            groups, outsiders, max_known_errors=errors, first_target=target, work_limit=500_000_000
+        )
+        point = got["curve"][target]
+        assert point["status"] == ("impossible" if minimum is None else "exact")
+        assert point["minimum"] == minimum
+
+
 # --- Through Study -----------------------------------------------------------------------
 
 KNOWN = {"A": ("read", "open"), "B": ("open", "read")}

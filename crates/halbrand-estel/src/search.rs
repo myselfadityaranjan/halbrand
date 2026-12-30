@@ -12,11 +12,10 @@ use crate::limits::Meter;
 use crate::reduce::Reduced;
 use crate::relax::{Bound, Node, Pick, Question, Relaxation};
 
-/// Bundles for which both choices are tried before one is chosen to branch on. The averages of
-/// earlier tries say which.
-const TRIALS: usize = 3;
-/// A budget is clearly too small if no more than this many nodes prove it.
-const EASY: usize = 8;
+/// Nodes that are worth spending on any budget.
+const FEW: usize = 8;
+/// How many times more nodes a larger budget may take before a smaller one is tried instead.
+const PATIENCE: usize = 4;
 
 /// What was proved, for each number of groups.
 pub(crate) struct Proof {
@@ -202,20 +201,22 @@ impl<'a, 'm, 'l> Search<'a, 'm, 'l> {
             }
         }
 
-        // While budgets are clearly too small, take longer and longer strides.
+        // Take longer and longer strides while larger budgets are not much harder to rule out.
         self.stop_at = end;
         let mut stride = 1;
+        let mut enough = PATIENCE * FEW;
         while self.proof.is_open(target) {
             let low = self.proof.at_least[target];
             let budget = (low + stride - 1).min(self.proof.at_most[target] - 1);
-            let nodes = if stride > 1 { EASY } else { usize::MAX };
+            let nodes = if stride > 1 { enough } else { usize::MAX };
             let before = self.proof.steps;
             match self.answer(&within(budget), nodes) {
-                Some(true) => stride = 1,
+                Some(true) => stride = (stride / 2).max(1),
                 Some(false) => {
                     self.raise(target, budget + 1);
-                    let easy = self.proof.steps <= before + EASY;
-                    stride = if easy { 2 * stride } else { 1 };
+                    let nodes = self.proof.steps - before;
+                    stride = if nodes <= enough { 2 * stride } else { 1 };
+                    enough = PATIENCE * nodes.max(FEW);
                 }
                 None if stride > 1 && !self.out_of_work() => stride /= 2,
                 None => return,
@@ -312,71 +313,61 @@ impl<'a, 'm, 'l> Search<'a, 'm, 'l> {
                 return Next::Closed;
             };
             let gap = bound.gap(target);
-            let moving = (gap as f64) < 0.9 * last as f64;
+            let moving = (gap as f64) < 0.995 * last as f64;
             last = last.min(gap);
             if tried.progress || moving {
                 continue;
             }
-            if let Some(next) = self.choose(node, question, gap, tried.open) {
+            if let Some(next) = self.choose(node, question, gap, &tried.open) {
                 return next;
             }
         }
     }
 
-    /// Looks one step ahead with the bundles that promise most. None if that decided some.
+    /// Splits the node by the bundle that promises most, going by the bound and by earlier splits.
+    /// None if one half could be closed at once, so that the bundle is decided.
     fn choose(
         &mut self,
         node: &mut Node,
         question: &Question,
         gap: i64,
-        mut open: Vec<(usize, [f64; 2])>,
+        open: &[(usize, [f64; 2])],
     ) -> Option<Next> {
-        // Every choice is worth a little, so that a bundle with one good side still counts.
-        let score = |gains: [f64; 2]| (gains[0] + 0.02) * (gains[1] + 0.02);
-        for (bundle, gains) in &mut open {
-            for (gain, past) in gains.iter_mut().zip(&self.past_gains[*bundle]) {
-                *gain = gain.max(past.mean());
-            }
-        }
-        open.sort_by(|a, b| score(b.1).total_cmp(&score(a.1)));
-        let mut decided = false;
-        let mut best: Option<(f64, usize, Pick)> = None;
-        for (bundle, _) in open.into_iter().take(TRIALS) {
-            let mut gain = |pick: Pick| {
-                let mut trial = node.clone();
-                trial.picks[bundle] = pick;
-                let bound = self.relaxation.look(&mut trial, question, self.meter)?;
-                let gain = (gap - bound.gap(question.target)).max(0);
-                Some(gain as f64 / gap.max(1) as f64)
-            };
-            let gains = [gain(Pick::Unused), gain(Pick::Used)];
-            for (past, gain) in self.past_gains[bundle].iter_mut().zip(gains) {
-                past.add(gain.unwrap_or(1.0));
-            }
-            match gains {
-                [None, None] => return Some(Next::Closed),
-                [Some(_), None] => node.picks[bundle] = Pick::Unused,
-                [None, Some(_)] => node.picks[bundle] = Pick::Used,
-                [Some(without), Some(with)] => {
-                    let score = score([without, with]);
-                    if best.is_none_or(|(most, ..)| score > most) {
-                        let first = if with < without {
-                            Pick::Used
-                        } else {
-                            Pick::Unused
-                        };
-                        best = Some((score, bundle, first));
-                    }
-                }
-            }
-            decided |= node.picks[bundle] != Pick::Open;
-        }
-        match best {
-            _ if decided => None,
-            Some((_, bundle, first)) => Some(Next::Branch { bundle, first }),
+        let promise = |(bundle, gains): &(usize, [f64; 2])| {
+            let past = &self.past_gains[*bundle];
+            // Every choice is worth a little, so that a bundle with one good side still counts.
+            (gains[0].max(past[0].mean()) + 0.02) * (gains[1].max(past[1].mean()) + 0.02)
+        };
+        let best = open.iter().max_by(|a, b| promise(a).total_cmp(&promise(b)));
+        let Some(&(bundle, _)) = best else {
             // Nothing is open, and what is used was already offered as a rule.
-            None => Some(Next::Closed),
+            return Some(Next::Closed);
+        };
+        let mut gain = |pick: Pick| {
+            let mut half = node.clone();
+            half.picks[bundle] = pick;
+            let bound = self.relaxation.look(&mut half, question, self.meter)?;
+            let gain = (gap - bound.gap(question.target)).max(0);
+            Some(gain as f64 / gap.max(1) as f64)
+        };
+        let gains = [gain(Pick::Unused), gain(Pick::Used)];
+        for (past, gain) in self.past_gains[bundle].iter_mut().zip(gains) {
+            past.add(gain.unwrap_or(1.0));
         }
+        match gains {
+            [None, None] => return Some(Next::Closed),
+            [Some(_), None] => node.picks[bundle] = Pick::Unused,
+            [None, Some(_)] => node.picks[bundle] = Pick::Used,
+            [Some(without), Some(with)] => {
+                let first = if with < without {
+                    Pick::Used
+                } else {
+                    Pick::Unused
+                };
+                return Some(Next::Branch { bundle, first });
+            }
+        }
+        None
     }
 
     /// Completes blocks in the order in which the point uses them, and offers the result.
