@@ -386,6 +386,9 @@ dependencies = [
 name = "halbrand-check"
 version = "0.3.0"
 dependencies = [
+ "halbrand-anor",
+ "halbrand-gil",
+ "halbrand-ithil",
  "libm",
  "proptest",
  "rayon",
@@ -426,6 +429,7 @@ name = "halbrand-py"
 version = "0.3.0"
 dependencies = [
  "halbrand-anor",
+ "halbrand-check",
  "halbrand-estel",
  "halbrand-gil",
  "halbrand-ithil",

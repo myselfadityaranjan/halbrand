@@ -316,7 +316,7 @@ fn the_report_fits_on_one_screen_and_says_what_to_do() {
         "Agents  Harness  Tasks          5 steps  10 steps  20 steps  40 steps",
         "A vs B  X, Y        40  within",
         "-> Compare them within one harness at a time, and say which.",
-        "20 more tasks are kept for the sealed test",
+        "20 more tasks are kept for later tests",
     ] {
         assert!(text.contains(part), "{part}\n{text}");
     }

@@ -12,6 +12,9 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
+halbrand-anor.workspace = true
+halbrand-gil.workspace = true
+halbrand-ithil.workspace = true
 libm.workspace = true
 rayon.workspace = true
 serde.workspace = true

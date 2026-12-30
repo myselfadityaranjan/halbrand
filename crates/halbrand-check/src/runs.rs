@@ -14,6 +14,10 @@ pub enum CheckError {
     NoRuns,
     #[error("a check needs at least two agents")]
     OneAgent,
+    #[error("{0}")]
+    Settings(String),
+    #[error("trial '{trial_id}' cannot be read: {detail}")]
+    Trial { trial_id: String, detail: String },
     #[error("run {index} ({agent} in {harness}) does not fit the listed measures: {detail}")]
     Malformed {
         index: usize,

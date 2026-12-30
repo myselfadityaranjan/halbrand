@@ -22,30 +22,25 @@ from typing import Any
 
 import numpy as np
 from run import HARNESSES, HERE, checksums
+from sklearn.linear_model import LogisticRegression
 
 import halbrand as hb
-from halbrand._harness import MIN_TASKS, NOTABLE, _fit, _values
 from halbrand.adapters import import_traces
 
 DRAWS = 5000
 SEED = 2026
-SAYS = {"depends_on_harness": "YES", "holds": "NO", "no_difference": "NO"}
+MIN_TASKS = 30
+NOTABLE = 0.10
+SAYS = {"yes": "YES", "no": "NO", "cannot_tell": "CAN'T TELL"}
 
-# (agent, harness, task) -> one row of numbers per view and cutoff
-Runs = dict[tuple[str, str, str], list[list[float]]]
+# (agent, harness, task) -> cutoff -> one row of numbers per view
+Runs = dict[tuple[str, str, str], dict[int, list[np.ndarray]]]
 
 
 def study(logs: Path, out: Path) -> hb.Study:
-    """Every completed run in a folder of Harbor jobs, all of them open to `halbrand check`."""
+    """Every run in a folder of Harbor jobs, all of them open to `halbrand check`."""
     import_traces(logs, out, layout="harbor")
-    found = hb.Study(out)
-    found.bundle.write_splits(
-        [
-            {"trial_id": a["trial_id"], "group_id": a["block_id"], "role": "fit"}
-            for a in found.bundle.read_assignments()
-        ]
-    )
-    return found
+    return hb.Study(out)
 
 
 def read_runs(found: hb.Study) -> Runs:
@@ -63,11 +58,12 @@ def read_runs(found: hb.Study) -> Runs:
         if a["terminal_status"] == "completed" and events[a["trial_id"]]
     ]
     batch = [{"trial_id": a["trial_id"], "observations": events[a["trial_id"]]} for a in done]
-    views: dict[str, list[list[float]]] = defaultdict(list)
+    seen: dict[str, dict[int, list[np.ndarray]]] = defaultdict(lambda: defaultdict(list))
     for view, cutoff in itertools.product(config["views"], config["cutoffs_steps"]):
         for item in hb.replay_and_extract_batch(batch, cutoff, view, options=config["extract"]):
-            views[item["trial_id"]].append(_values(item["view"]))
-    return {(agent[t], harness[t], a["block_id"]): views[t] for a in done for t in [a["trial_id"]]}
+            values = np.where(item["view"]["validity_mask"], item["view"]["values"], 0.0)
+            seen[item["trial_id"]][cutoff].append(values)
+    return {(agent[t], harness[t], a["block_id"]): seen[t] for a in done for t in [a["trial_id"]]}
 
 
 def complete(runs: Runs, pair: Iterable[str], harnesses: Iterable[str]) -> list[str]:
@@ -76,7 +72,7 @@ def complete(runs: Runs, pair: Iterable[str], harnesses: Iterable[str]) -> list[
     return sorted(t for t in {t for _, _, t in runs} if all((a, h, t) in runs for a, h in slots))
 
 
-def accuracy(
+def told_apart(
     development: Runs,
     sealed: Runs,
     pair: tuple[str, str],
@@ -84,27 +80,52 @@ def accuracy(
     score_in: str,
     tasks: tuple[list[str], list[str]],
 ) -> np.ndarray:
-    """For each sealed task, how often classifiers from the development tasks name the agent."""
+    """Whether classifiers from the development tasks say which run is whose in each sealed task.
+
+    One row per cutoff and one column per task. This is the question that `halbrand check` asks,
+    written a second time and with another library, so that a mistake in one shows in the other.
+    """
     learn, score = tasks
-    hits = []
-    for view in range(len(next(iter(development.values())))):
-        x = [development[a, h, t][view] for h in learn_in for a in pair for t in learn]
-        y = np.tile(np.repeat([0, 1], len(learn)), len(learn_in))
-        asked = [sealed[a, score_in, t][view] for a in pair for t in score]
-        truth = np.repeat([0, 1], len(score))
-        hits.append(_fit(np.array(x), y).predict(np.array(asked)) == truth)
-    return np.mean(hits, axis=0).reshape(2, -1).mean(axis=0)
+
+    def differences(runs: Runs, harness: str, names: list[str], at: tuple[int, int]) -> np.ndarray:
+        cutoff, view = at
+        first, second = ([runs[a, harness, t][cutoff][view] for t in names] for a in pair)
+        return np.array(first) - np.array(second)
+
+    def scale(harness: str, at: tuple[int, int]) -> np.ndarray:
+        size = np.sqrt((differences(development, harness, learn, at) ** 2).mean(axis=0))
+        return np.where(size > 0, size, 1.0)
+
+    example = next(iter(development.values()))
+    right = []
+    for cutoff, views in example.items():
+        votes = np.zeros(len(score))
+        for at in ((cutoff, view) for view in range(len(views))):
+            x = np.concatenate(
+                [differences(development, h, learn, at) / scale(h, at) for h in learn_in]
+            )
+            # Each pair is shown both ways round, and so counts half.
+            model = LogisticRegression(fit_intercept=False, max_iter=5000, tol=1e-8)
+            both, half = np.concatenate([x, -x]), np.full(2 * len(x), 0.5)
+            model.fit(both, np.repeat([1, 0], len(x)), sample_weight=half)
+            votes += model.decision_function(
+                differences(sealed, score_in, score, at) / scale(score_in, at)
+            )
+        right.append((np.sign(votes) + 1) / 2)
+    return np.array(right)
 
 
-def interval(values: np.ndarray) -> list[float]:
+def interval(values: np.ndarray, tests: int = 1) -> list[float]:
+    """Holds for all of `tests` intervals together in 95 of 100 cases."""
     draws = np.random.default_rng(SEED).integers(0, len(values), (DRAWS, len(values)))
-    return [float(q) for q in np.nanquantile(np.nanmean(values[draws], axis=1), [0.025, 0.975])]
+    tail = 0.025 / tests
+    return [float(q) for q in np.quantile(values[draws].mean(axis=1), [tail, 1 - tail])]
 
 
-def outcome(drop: float, low: float, high: float) -> str:
-    if drop >= NOTABLE and low > 0:
+def outcome(drops: list[dict[str, Any]]) -> str:
+    if any(d["drop"] >= NOTABLE and d["interval"][0] > 0 for d in drops):
         return "harness matters"
-    return "no large effect" if high < NOTABLE else "open"
+    return "no large effect" if all(d["interval"][1] < NOTABLE for d in drops) else "open"
 
 
 def score_comparison(
@@ -114,22 +135,31 @@ def score_comparison(
     found = {"development_tasks": len(tasks[0]), "sealed_tasks": len(tasks[1])}
     if min(map(len, tasks)) < MIN_TASKS:
         return {"sealed": "open", **found}
-    same, other = (
+    within, across = (
         np.mean(
-            [accuracy(development, sealed, pair, (learn,), score, tasks) for learn, score in ways],
+            [
+                told_apart(development, sealed, pair, (learn,), score, tasks)
+                for learn, score in ways
+            ],
             axis=0,
         )
         for ways in ([(h, h) for h in harnesses], [harnesses, harnesses[::-1]])
     )
-    low, high = interval(same - other)
-    drop = float((same - other).mean())
+    drops = [
+        {
+            "cutoff": cutoff,
+            "within": float(w.mean()),
+            "across": float(a.mean()),
+            "drop": float((w - a).mean()),
+            "interval": interval(w - a, tests=len(within)),
+        }
+        for cutoff, w, a in zip(next(iter(development.values())), within, across, strict=True)
+    ]
     return {
-        "sealed": outcome(drop, low, high),
+        "sealed": outcome(drops),
         **found,
-        "same_harness": float(same.mean()),
-        "other_harness": float(other.mean()),
-        "drop": drop,
-        "drop_interval": [low, high],
+        "drops": drops,
+        "drop": max(d["drop"] for d in drops),
     }
 
 
@@ -150,7 +180,7 @@ def third_harness(development: Runs, sealed: Runs, rows: list[dict[str, Any]]) -
         if len(others) != 2 or min(map(len, tasks)) < MIN_TASKS:
             continue
         there, both, first, second = (
-            accuracy(development, sealed, tuple(pair), learn_in, left_out, tasks)
+            told_apart(development, sealed, tuple(pair), learn_in, left_out, tasks).mean(axis=0)
             for learn_in in ((left_out,), others, others[:1], others[1:])
         )
         one = (first + second) / 2
@@ -215,9 +245,9 @@ def planned(found: list[dict[str, Any]], models: list[str]) -> list[dict[str, An
     pairs = itertools.combinations(models, 2), itertools.combinations(HARNESSES, 2)
     rows = []
     for agents, harnesses in itertools.product(*pairs):
-        missing = {"agents": list(agents), "harnesses": list(harnesses), "verdict": "no_runs"}
+        missing = {"agents": list(agents), "harnesses": list(harnesses), "answer": "cannot_tell"}
         row = by_what.get((frozenset(agents), frozenset(harnesses)), missing)
-        rows.append({"check": SAYS.get(row["verdict"], "CAN'T TELL"), **row})
+        rows.append({"check": SAYS[row["answer"]], **row})
     return rows
 
 

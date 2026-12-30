@@ -70,7 +70,7 @@ impl Verdict {
                 "What sets these agents apart in one harness does not fully carry over to the other."
             }
             Self::NoRuns => {
-                "At least one of these agents has no completed run with recorded actions."
+                "At least one of these agents has no completed run with a usable record of actions."
             }
             Self::OneHarness => {
                 "These agents have completed runs in only one shared harness, so nothing shows \
@@ -390,8 +390,8 @@ impl Report {
                 f,
                 "Within and across: given one run of each agent on the same task, how often a \
                  classifier says correctly which is whose. It learned from other tasks, in the same \
-                 harness (within) or in the other one (across). 50% is a coin toss. Only the type, \
-                 order and number of actions count.",
+                 harness (within) or in the other one (across). 50% is a coin toss, and less means that \
+                 the difference points the other way. Only the type, order and number of actions count.",
             )?;
         }
         let last = |e: &HarnessEffect| e.told_apart.last().map(|r| r.value);
@@ -438,14 +438,14 @@ impl Report {
             let n = self.tasks_held_back;
             paragraph(
                 f,
-                &format!("{n} more tasks are kept for the sealed test and were not looked at."),
+                &format!("{n} more tasks are kept for later tests and were not looked at."),
             )?;
         }
         if self.without_actions > 0 {
             let n = self.without_actions;
             paragraph(
                 f,
-                &format!("{n} completed runs have no recorded actions and were left out."),
+                &format!("{n} completed runs have no usable record of actions and were left out."),
             )?;
         }
         Ok(())

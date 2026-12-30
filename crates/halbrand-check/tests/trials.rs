@@ -1,0 +1,162 @@
+//! Recorded trials become the runs that they should.
+
+use halbrand_anor::{ObservationRecord, SourceGranularity};
+use halbrand_check::{check, CheckError, Effort, Trial, Trials, Verdict};
+use serde_json::json;
+
+fn events(trial: &str, kinds: &[&str]) -> Vec<ObservationRecord> {
+    let event = |(i, kind): (usize, &&str)| {
+        serde_json::from_value(json!({
+            "trial_id": trial, "stream_id": "s", "seq": i, "event_kind": kind,
+            "occurred_ms": i + 1, "available_ms": i + 1,
+            "clock_domain": "step_order", "unit": "count",
+        }))
+        .unwrap()
+    };
+    kinds.iter().enumerate().map(event).collect()
+}
+
+fn trial(id: &str, agent: &str, harness: &str, task: &str, kinds: &[&str]) -> Trial {
+    Trial {
+        trial_id: id.into(),
+        agent: agent.into(),
+        harness: harness.into(),
+        harness_version: None,
+        task: task.into(),
+        group: task.into(),
+        completed: true,
+        score: None,
+        source_granularity: SourceGranularity::EventStream,
+        observations: events(id, kinds),
+    }
+}
+
+fn study(views: &[&str], trials: Vec<Trial>) -> Trials {
+    Trials {
+        agents: vec!["A".into(), "B".into()],
+        views: views.iter().map(|v| v.to_string()).collect(),
+        cutoffs: vec![1, 3],
+        unit: "steps".into(),
+        extract: serde_json::from_value(json!({"vocabulary": ["read", "edit"]})).unwrap(),
+        trials,
+        tasks_held_back: 0,
+        seed: 1,
+    }
+}
+
+#[test]
+fn every_view_is_measured_at_every_cutoff() {
+    let one = trial("t", "A", "X", "1", &["read", "edit", "read", "read"]);
+    let measured = study(&["counts_v1", "order_v1"], vec![one])
+        .measure()
+        .unwrap();
+    let names: Vec<_> = measured
+        .measures
+        .iter()
+        .map(|m| (m.view.as_str(), m.cutoff))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("counts_v1", 1),
+            ("counts_v1", 3),
+            ("order_v1", 1),
+            ("order_v1", 3)
+        ]
+    );
+    // read, edit, all; then read-read, read-edit, edit-read, edit-edit, pairs.
+    assert_eq!(
+        measured.runs[0].features,
+        [
+            Some(vec![1.0, 0.0, 1.0]),
+            Some(vec![2.0, 1.0, 3.0]),
+            Some(vec![0.0; 5]),
+            Some(vec![0.0, 1.0, 1.0, 0.0, 2.0]),
+        ]
+    );
+}
+
+#[test]
+fn a_trial_without_event_order_has_no_order_views() {
+    let mut one = trial("t", "A", "X", "1", &["read", "edit"]);
+    one.source_granularity = SourceGranularity::SummaryOnly;
+    let measured = study(&["order_v1", "counts_v1"], vec![one])
+        .measure()
+        .unwrap();
+    let there: Vec<bool> = measured.runs[0]
+        .features
+        .iter()
+        .map(Option::is_some)
+        .collect();
+    assert_eq!(there, [false, false, true, true]);
+}
+
+#[test]
+fn trials_without_usable_actions_do_not_count_as_runs() {
+    let mut failed = trial("f", "A", "X", "1", &["read"]);
+    failed.completed = false;
+    failed.score = Some(0.0);
+    let idle = trial("i", "A", "X", "2", &[]);
+    let good = trial("g", "A", "X", "3", &["read"]);
+    let measured = study(&["counts_v1"], vec![failed, idle, good])
+        .measure()
+        .unwrap();
+    let acted: Vec<bool> = measured.runs.iter().map(|r| r.acted()).collect();
+    assert_eq!(acted, [false, false, true]);
+    assert_eq!(measured.runs[0].score, Some(0.0));
+}
+
+#[test]
+fn only_views_that_all_runs_have_are_compared() {
+    let mut trials = Vec::new();
+    for task in 0..12 {
+        for (agent, harness) in [("A", "X"), ("B", "X"), ("A", "Y"), ("B", "Y")] {
+            let id = format!("{task}-{agent}-{harness}");
+            let mut one = trial(
+                &id,
+                agent,
+                harness,
+                &task.to_string(),
+                &["read", "edit", "read"],
+            );
+            if agent == "B" {
+                one.source_granularity = SourceGranularity::SummaryOnly;
+            }
+            trials.push(one);
+        }
+    }
+    let quick = Effort {
+        divisions: 2,
+        resamples: 4,
+    };
+    let compare = |views| {
+        let report = check(study(views, trials.clone()).measure().unwrap(), quick).unwrap();
+        report.comparisons[0].clone()
+    };
+    let both = compare(&["order_v1", "counts_v1"]);
+    assert_eq!(both.steps.len(), 2);
+    assert!(both.steps.iter().all(|s| s.views == ["counts_v1"]));
+    assert_eq!(compare(&["order_v1"]).verdict, Verdict::NoRuns);
+}
+
+#[test]
+fn a_study_that_would_see_nothing_is_refused() {
+    let one = || vec![trial("t", "A", "X", "1", &["click", "type", "click"])];
+    let error = |views, trials| study(views, trials).measure().unwrap_err().to_string();
+    assert_eq!(
+        error(&["counts_v1"], one()),
+        "the action vocabulary (read, edit) matches none of the recorded events (click, type); \
+         list the actions to count under [extract] vocabulary in study.toml"
+    );
+    // Timing does not read the vocabulary.
+    assert!(study(&["timing_v1"], one()).measure().is_ok());
+    assert!(error(&["nonsense"], one()).contains("nonsense"));
+
+    let mut bad = one();
+    bad[0].observations[0].occurred_ms = 5;
+    let found = study(&["timing_v1"], bad).measure().unwrap_err();
+    assert!(
+        matches!(found, CheckError::Trial { ref trial_id, .. } if trial_id == "t"),
+        "{found}"
+    );
+}

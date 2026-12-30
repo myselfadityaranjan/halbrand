@@ -1,0 +1,156 @@
+//! From recorded trials to the runs that a check compares.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use halbrand_anor::{AssessmentState, ObservationRecord, SourceGranularity};
+use halbrand_gil::{extract_view, ExtractOptions, ViewKind};
+use halbrand_ithil::{replay_trial, ReplayConfig};
+use rayon::prelude::*;
+use serde::Deserialize;
+
+use crate::check::Study;
+use crate::runs::{CheckError, Measure, Run};
+
+/// The recorded trials of a study, and what to ask about them.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Trials {
+    /// Every two of these are compared.
+    pub agents: Vec<String>,
+    pub views: Vec<String>,
+    pub cutoffs: Vec<i64>,
+    /// What the cutoffs count, such as "steps" or "ms".
+    pub unit: String,
+    pub extract: ExtractOptions,
+    pub trials: Vec<Trial>,
+    /// Tasks that are kept for a later test and are not among the trials.
+    #[serde(default)]
+    pub tasks_held_back: usize,
+    pub seed: u64,
+}
+
+/// One run of an agent on a task, as it was recorded.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Trial {
+    pub trial_id: String,
+    pub agent: String,
+    pub harness: String,
+    #[serde(default)]
+    pub harness_version: Option<String>,
+    /// Runs are compared with runs of the same task, under the same conditions.
+    pub task: String,
+    /// Tasks that are related to each other share a group, which counts once.
+    pub group: String,
+    /// Whether the run ended normally and all of its events were kept.
+    pub completed: bool,
+    #[serde(default)]
+    pub score: Option<f64>,
+    pub source_granularity: SourceGranularity,
+    pub observations: Vec<ObservationRecord>,
+}
+
+impl Trials {
+    /// Measures every trial with every view at every cutoff.
+    pub fn measure(self) -> Result<Study, CheckError> {
+        let kinds: Vec<ViewKind> = self
+            .views
+            .iter()
+            .map(|view| ViewKind::parse(view).map_err(|e| CheckError::Settings(e.to_string())))
+            .collect::<Result<_, _>>()?;
+        if kinds.iter().any(|kind| kind.uses_vocabulary()) {
+            check_vocabulary(&self.trials, &self.extract.vocabulary)?;
+        }
+        let measures = self.views.iter().flat_map(|view| {
+            self.cutoffs.iter().map(|&cutoff| Measure {
+                view: view.clone(),
+                cutoff,
+            })
+        });
+        let measures = measures.collect();
+        let runs = self.trials.into_par_iter().map(|trial| {
+            let features = features(&trial, &kinds, &self.cutoffs, &self.extract)?;
+            Ok(Run {
+                agent: trial.agent,
+                harness: trial.harness,
+                harness_version: trial.harness_version,
+                task: trial.task,
+                group: trial.group,
+                completed: trial.completed,
+                features,
+                score: trial.score,
+            })
+        });
+        Ok(Study {
+            runs: runs.collect::<Result<_, CheckError>>()?,
+            agents: self.agents,
+            measures,
+            unit: self.unit,
+            tasks_held_back: self.tasks_held_back,
+            seed: self.seed,
+        })
+    }
+}
+
+/// One vector for each view and cutoff, or none where the view needs an order that the trial does
+/// not have. All are none if no view found usable actions, because runs that did nothing look
+/// alike and must not count as agents that act alike.
+fn features(
+    trial: &Trial,
+    kinds: &[ViewKind],
+    cutoffs: &[i64],
+    options: &ExtractOptions,
+) -> Result<Vec<Option<Vec<f64>>>, CheckError> {
+    let mut found = vec![None; kinds.len() * cutoffs.len()];
+    if !trial.completed {
+        return Ok(found);
+    }
+    let refused = |detail: String| CheckError::Trial {
+        trial_id: trial.trial_id.clone(),
+        detail,
+    };
+    let mut acted = false;
+    for (c, &cutoff) in cutoffs.iter().enumerate() {
+        let config = ReplayConfig {
+            source_granularity: trial.source_granularity,
+            ..ReplayConfig::at_cutoff(cutoff)
+        };
+        let replay = replay_trial(&trial.trial_id, &trial.observations, &config)
+            .map_err(|e| refused(e.to_string()))?;
+        for (k, &kind) in kinds.iter().enumerate() {
+            let ordered = trial.source_granularity == SourceGranularity::EventStream;
+            if kind.requires_adjacency() && !ordered {
+                continue;
+            }
+            let view = extract_view(&replay, kind, options).map_err(|e| refused(e.to_string()))?;
+            acted |= view.state == AssessmentState::Issued && view.exact_key.is_some();
+            let known = view.values.iter().zip(&view.validity_mask);
+            let values = known.map(|(value, known)| if *known { *value } else { 0.0 });
+            found[k * cutoffs.len() + c] = Some(values.collect());
+        }
+    }
+    if !acted {
+        found.fill(None);
+    }
+    Ok(found)
+}
+
+/// Views that count listed actions see nothing if none of the recorded ones is listed.
+fn check_vocabulary(trials: &[Trial], vocabulary: &[String]) -> Result<(), CheckError> {
+    let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+    for event in trials.iter().flat_map(|t| &t.observations) {
+        *kinds.entry(event.event_kind.as_str()).or_default() += 1;
+    }
+    if kinds.is_empty() || vocabulary.iter().any(|v| kinds.contains_key(v.as_str())) {
+        return Ok(());
+    }
+    let mut most: Vec<(&str, usize)> = kinds.into_iter().collect();
+    most.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let seen: BTreeSet<&str> = most.iter().take(12).map(|(kind, _)| *kind).collect();
+    Err(CheckError::Settings(format!(
+        "the action vocabulary ({}) matches none of the recorded events ({}); list the actions to \
+         count under [extract] vocabulary in study.toml",
+        vocabulary.join(", "),
+        seen.into_iter().collect::<Vec<_>>().join(", ")
+    )))
+}

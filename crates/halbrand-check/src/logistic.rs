@@ -49,49 +49,44 @@ impl Table {
 pub fn fit(table: &Table, scale: &[f64], weights: &[f64], start: &[f64]) -> Vec<f64> {
     // A column that never differs says nothing.
     let columns: Vec<usize> = (0..table.width).filter(|&j| scale[j] > 0.0).collect();
-    let k = columns.len();
-    let mut rows = Vec::new();
-    let mut row_weights = Vec::new();
+    let mut found = vec![0.0; table.width];
+    if columns.is_empty() {
+        return found;
+    }
+    let mut data = Data {
+        width: columns.len(),
+        rows: Vec::with_capacity(weights.len() * columns.len()),
+        weights: Vec::with_capacity(weights.len()),
+    };
     for (i, &weight) in weights.iter().enumerate().filter(|(_, w)| **w > 0.0) {
         let row = table.row(i);
-        rows.extend(columns.iter().map(|&j| row[j] / scale[j]));
-        row_weights.push(weight);
-    }
-    let mut found = vec![0.0; table.width];
-    if k == 0 {
-        return found;
+        data.rows.extend(columns.iter().map(|&j| row[j] / scale[j]));
+        data.weights.push(weight);
     }
 
     let mut w: Vec<f64> = columns.iter().map(|&j| start[j]).collect();
-    let mut now = loss(&rows, &row_weights, &w);
-    for _ in 0..50 {
-        let mut gradient = w.clone();
-        let mut hessian = vec![0.0; k * k];
-        for (row, weight) in rows.chunks_exact(k).zip(&row_weights) {
-            let wrong = 1.0 / (1.0 + libm::exp(dot(row, &w)));
-            let curve = weight * wrong * (1.0 - wrong);
-            for a in 0..k {
-                gradient[a] -= weight * wrong * row[a];
-                let c = curve * row[a];
-                if c != 0.0 {
-                    for (h, v) in hessian[a * k..=a * k + a].iter_mut().zip(row) {
-                        *h += c * v;
-                    }
-                }
-            }
-        }
-        if gradient.iter().all(|g| g.abs() < 1e-5) {
+    let mut now = data.at(&w);
+    let mut newton: Option<Cholesky> = None;
+    let mut largest = f64::INFINITY;
+    for _ in 0..100 {
+        let gradient = data.gradient(&w, &now);
+        let before = largest;
+        largest = gradient.iter().fold(0.0, |m, g| g.abs().max(m));
+        if largest < 1e-5 {
             break;
         }
-        for a in 0..k {
-            hessian[a * k + a] += 1.0;
-        }
-        let step = solve(hessian, gradient);
+        // The curvature changes little close to the optimum, and finding it is most of the work.
+        let current = match newton.take() {
+            Some(kept) if largest < before / 5.0 => kept,
+            _ => Cholesky::of(data.curvature(&now), data.width),
+        };
+        let step = current.solve(gradient);
+        newton = Some(current);
         let mut size = 1.0;
         loop {
             let next: Vec<f64> = w.iter().zip(&step).map(|(w, s)| w - size * s).collect();
-            let then = loss(&rows, &row_weights, &next);
-            if then <= now || size < 1e-6 {
+            let then = data.at(&next);
+            if then.loss <= now.loss || size < 1e-6 {
                 (w, now) = (next, then);
                 break;
             }
@@ -115,45 +110,178 @@ pub fn margin(row: &[f64], scale: &[f64], w: &[f64]) -> f64 {
     sum
 }
 
-fn loss(rows: &[f64], weights: &[f64], w: &[f64]) -> f64 {
-    let fit: f64 = rows
-        .chunks_exact(w.len())
-        .zip(weights)
-        .map(|(row, weight)| weight * softplus(-dot(row, w)))
-        .sum();
-    fit + 0.5 * dot(w, w)
+/// The scaled rows to learn from.
+struct Data {
+    width: usize,
+    rows: Vec<f64>,
+    weights: Vec<f64>,
 }
 
-/// ln(1 + e^x), without overflow.
-fn softplus(x: f64) -> f64 {
-    x.max(0.0) + libm::log1p(libm::exp(-x.abs()))
+/// How well some weights fit.
+struct Fit {
+    loss: f64,
+    /// For each row, the chance that the model gives to the wrong answer.
+    wrong: Vec<f64>,
 }
 
-fn dot(a: &[f64], b: &[f64]) -> f64 {
-    a.iter().zip(b).map(|(a, b)| a * b).sum()
-}
-
-/// Solves `h x = b` for a positive definite `h`, of which only the lower half is read.
-fn solve(mut h: Vec<f64>, mut b: Vec<f64>) -> Vec<f64> {
-    let k = b.len();
-    for a in 0..k {
-        for c in 0..=a {
-            let done: f64 = (0..c).map(|i| h[a * k + i] * h[c * k + i]).sum();
-            let rest = h[a * k + c] - done;
-            h[a * k + c] = if a == c {
-                rest.sqrt()
+impl Data {
+    fn at(&self, w: &[f64]) -> Fit {
+        let mut loss = 0.5 * dot(w, w);
+        let rows = self.rows.chunks_exact(self.width).zip(&self.weights);
+        let wrong = rows.map(|(row, weight)| {
+            let x = dot(row, w);
+            // Written so that it cannot overflow: ln(1 + e^-x) and 1 / (1 + e^x).
+            let e = libm::exp(-x.abs());
+            loss += weight * ((-x).max(0.0) + libm::log1p(e));
+            if x > 0.0 {
+                e / (1.0 + e)
             } else {
-                rest / h[c * k + c]
-            };
+                1.0 / (1.0 + e)
+            }
+        });
+        let wrong = wrong.collect();
+        Fit { loss, wrong }
+    }
+
+    fn gradient(&self, w: &[f64], fit: &Fit) -> Vec<f64> {
+        let mut gradient = w.to_vec();
+        let rows = self.rows.chunks_exact(self.width).zip(&self.weights);
+        for ((row, weight), wrong) in rows.zip(&fit.wrong) {
+            add(&mut gradient, -weight * wrong, row);
+        }
+        gradient
+    }
+
+    /// The matrix of second derivatives, of which only the lower half is filled.
+    fn curvature(&self, fit: &Fit) -> Vec<f64> {
+        let k = self.width;
+        let mut found = vec![0.0; k * k];
+        let rows = self.rows.chunks_exact(k).zip(&self.weights);
+        for ((row, weight), wrong) in rows.zip(&fit.wrong) {
+            let curve = weight * wrong * (1.0 - wrong);
+            for (a, v) in row.iter().enumerate().filter(|(_, v)| **v != 0.0) {
+                add(&mut found[a * k..=a * k + a], curve * v, row);
+            }
+        }
+        for a in 0..k {
+            found[a * k + a] += 1.0;
+        }
+        found
+    }
+}
+
+/// A positive definite matrix as `L` times its mirror image.
+struct Cholesky {
+    lower: Vec<f64>,
+    width: usize,
+}
+
+impl Cholesky {
+    /// Reads only the lower half.
+    fn of(mut lower: Vec<f64>, width: usize) -> Self {
+        for a in 0..width {
+            let (above, row) = lower.split_at_mut(a * width);
+            for c in 0..a {
+                let other = &above[c * width..];
+                row[c] = (row[c] - dot(&row[..c], &other[..c])) / other[c];
+            }
+            row[a] = (row[a] - dot(&row[..a], &row[..a])).sqrt();
+        }
+        Self { lower, width }
+    }
+
+    fn solve(&self, mut b: Vec<f64>) -> Vec<f64> {
+        let row = |a: usize| &self.lower[a * self.width..=a * self.width + a];
+        for a in 0..self.width {
+            b[a] = (b[a] - dot(&row(a)[..a], &b[..a])) / row(a)[a];
+        }
+        for a in (0..self.width).rev() {
+            b[a] /= row(a)[a];
+            let (before, now) = b.split_at_mut(a);
+            add(before, -now[0], row(a));
+        }
+        b
+    }
+}
+
+/// Adds `factor` times `other` to `to`, as far as `to` goes.
+fn add(to: &mut [f64], factor: f64, other: &[f64]) {
+    for (to, other) in to.iter_mut().zip(other) {
+        *to += factor * other;
+    }
+}
+
+/// Sums in four lanes, always in the same order, so that it is fast and gives the same result on
+/// every machine.
+fn dot(a: &[f64], b: &[f64]) -> f64 {
+    let (a_lanes, b_lanes) = (a.chunks_exact(4), b.chunks_exact(4));
+    let rest = a_lanes.remainder().iter().zip(b_lanes.remainder());
+    let rest: f64 = rest.map(|(a, b)| a * b).sum();
+    let mut lanes = [0.0; 4];
+    for (a, b) in a_lanes.zip(b_lanes) {
+        for i in 0..4 {
+            lanes[i] += a[i] * b[i];
         }
     }
-    for a in 0..k {
-        let done: f64 = (0..a).map(|i| h[a * k + i] * b[i]).sum();
-        b[a] = (b[a] - done) / h[a * k + a];
+    (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]) + rest
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn table(rows: &[[f64; 6]]) -> Table {
+        let first: Vec<&[f64]> = rows.iter().map(|r| &r[..]).collect();
+        let second = vec![&[0.0; 6][..]; rows.len()];
+        Table::differences(&first, &second)
     }
-    for a in (0..k).rev() {
-        let done: f64 = (a + 1..k).map(|i| h[i * k + a] * b[i]).sum();
-        b[a] = (b[a] - done) / h[a * k + a];
+
+    proptest! {
+        #[test]
+        fn the_optimum_is_reached_from_anywhere(
+            rows in prop::collection::vec(prop::array::uniform6(-3i8..4), 1..40),
+            weights in prop::collection::vec(0u8..4, 40),
+            start in prop::array::uniform6(-5.0..5.0),
+        ) {
+            let rows: Vec<[f64; 6]> = rows.iter().map(|r| r.map(f64::from)).collect();
+            let mut weights: Vec<f64> = weights[..rows.len()].iter().map(|w| f64::from(*w)).collect();
+            weights[0] += 1.0;
+            let table = table(&rows);
+            let scale = table.scale(&weights);
+            let near = fit(&table, &scale, &weights, &[0.0; 6]);
+            let far = fit(&table, &scale, &weights, &start);
+            for (a, b) in near.iter().zip(&far) {
+                prop_assert!((a - b).abs() < 1e-4, "{near:?} {far:?}");
+            }
+            // At the optimum, each weight balances what the rows still get wrong.
+            for j in (0..6).filter(|&j| scale[j] > 0.0) {
+                let pull: f64 = rows.iter().zip(&weights).map(|(row, weight)| {
+                    let wrong = 1.0 / (1.0 + margin(row, &scale, &near).exp());
+                    weight * wrong * row[j] / scale[j]
+                }).sum();
+                prop_assert!((pull - near[j]).abs() < 1e-4);
+            }
+        }
     }
-    b
+
+    #[test]
+    fn swapping_the_runs_swaps_the_answer() {
+        let rows = [
+            [1.0, 2.0, 0.0, -1.0, 0.5, 0.0],
+            [2.0, 1.0, 1.0, 0.0, 0.0, 0.0],
+        ];
+        let other = rows.map(|row| row.map(|v| -v));
+        let learn = |rows| {
+            let table = table(rows);
+            fit(&table, &table.scale(&[1.0; 2]), &[1.0; 2], &[0.0; 6])
+        };
+        let (one, two) = (learn(&rows), learn(&other));
+        assert!(
+            one.iter().zip(&two).all(|(a, b)| *a == -*b),
+            "{one:?} {two:?}"
+        );
+        assert_eq!(one[5], 0.0);
+    }
 }
