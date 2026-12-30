@@ -7,6 +7,7 @@ In short:
 - **If the harness does not matter, a false YES is rare.** The check aims for at most 1 study in 40, however many agents the study compares. In our tests, 2.1% of the studies with 10 tasks had one, and fewer than 1% of the larger ones.
 - **It never said NO when the harness mattered**, in 3,240 made-up studies. It can say NO if the harness only weakens a difference.
 - **It often cannot tell.** A NO often takes hundreds of tasks. If the agents are easy to tell apart, fewer can be enough.
+- **Name the groups of related tasks.** Without the names, a false YES can become common.
 
 ## The idea
 
@@ -26,7 +27,7 @@ If what sets the agents apart is about the agents, both work equally well. If it
 3. The classifier sees the first 5, 10, 20 and 40 steps of the two runs. Each of these numbers is a cutoff, and each cutoff gets a result of its own. You can set others in [`study.toml`](settings.md). [Views](features.md) describes what is counted.
 4. The classifier only sees the difference between the two runs. So whatever a harness does to both agents alike cancels out, and so does whatever a task does.
 5. The tasks are divided into five parts. The classifier learns from four of them and is tested on the fifth, until each part was tested once. The check does this for 20 ways to divide the tasks, and takes the mean.
-6. For the uncertainty, the check draws the tasks anew 50 times and learns again each time. If a somewhat larger or smaller uncertainty could change the answer, it goes on to 200 times.
+6. For the uncertainty, the check draws a new random sample of the tasks 50 times, and learns again each time. If a somewhat larger or smaller uncertainty could change the answer, it goes on to 200 times.
 7. One YES among many comparisons could be chance. So the check sets a stricter limit if it makes more comparisons ([Holm's method](https://www.jstor.org/stable/4615733)). A study in which no harness matters should get any YES at most 1 time in 40, for each of the two questions.
 
 A drop counts if it is at least 10 points and chance does not explain it. We fixed these 10 points before the first study on real traces.
@@ -45,6 +46,8 @@ If two agents ran in different versions of a harness, the version could be what 
 
 Say that the agents were in different versions for 40% of the tasks. If only the version mattered, a classifier could be right for all of those and for half of the others. That is 70% of the time. The check only says that a difference holds if the classifier is right more often than that in at least one of the two harnesses. So a few runs in another version change little.
 
+Some traces do not say which version they come from. Such runs are left out of this share. If no run says it, the check treats all of them as one version. The report says for which harnesses and agents no version is recorded.
+
 If both agents ran at least half of their common tasks in two versions of a harness, the check compares the versions with each other like two harnesses. Runs in any other version are then left out. Otherwise the harness counts as one, for example if it was updated during the study.
 
 ## Related tasks
@@ -52,6 +55,8 @@ If both agents ran at least half of their common tasks in two versions of a harn
 If an agent has a habit in one repository only, 50 tasks from there say little more than one. So if the study names the groups of its tasks, each group counts once, however many tasks it has. The classifier never learns from one task of a group and is tested on another.
 
 With few groups there is little to learn from. Fewer than 10 are never enough, and a NO takes far more.
+
+If the tasks are related and the study does not name the groups, the check cannot notice it. Its answers are then [wrong more often](#with-related-tasks).
 
 ## Which tasks it uses
 
@@ -75,9 +80,23 @@ We asked the check about made-up agents whose differences are known. There were 
 All other answers were CAN'T TELL.
 
 - **NO when the harness mattered.** This never happened in the 3,240 studies behind the last two columns. NO means that the drop is below 10 points, not that it is zero. If the difference was half as large in the second harness, 76 of 80 studies with 300 tasks said NO.
-- **CAN'T TELL.** If the harness does not matter, 80% of the studies with 100 tasks still end with this answer. The report says about how many tasks should settle it.
+- **CAN'T TELL.** If the harness does not matter, 80% of the studies with 100 tasks still end with this answer. The report then [asks for a number of tasks](#the-number-of-tasks-that-a-report-asks-for).
 - **A false YES.** The worst kind and size had 7 in 200. We also made 80 studies with 84 comparisons each. One of them had a false YES.
-- **The 95% intervals** held the true drop at least 94% of the time. The exception is a difference that exists in only one harness. There, they are too narrow with many tasks: with 300 of them, they held the true drop 82.5% of the time.
+- **The 95% intervals** contained the true drop at least 94% of the time. The exception is a difference that exists in only one harness. There, they are too narrow with many tasks: with 300 of them, they contained the true drop 82.5% of the time.
+
+### The number of tasks that a report asks for
+
+If the tasks do not settle the question, the report says about how many should. This number assumes that the harness does not matter. To see how good it is, we made 80 studies of each kind below, with 50 tasks each. Each study that ended with CAN'T TELL was made again, with new tasks and as many of them as its report had asked for:
+
+| What is true | The report asked for (median) | Settled with that many tasks |
+| --- | ---: | ---: |
+| The agents are alike | 430 | 77 of 77 |
+| They differ in the same way in both harnesses | 220 | 72 of 76 |
+| They differ in both harnesses, but more in one, and the drop is 6 points | 250 | 18 of 72 |
+| They differ in both harnesses, but more in one, and the drop is 12 points | 250 | 34 of 38 |
+| The difference exists in only one harness, and the drop is 25 points | 430 | 36 of 36 |
+
+So the number is a good guide, except if the harness matters a little. Then it is too low. The next report still says CAN'T TELL, and asks for more tasks.
 
 ### With related tasks
 
@@ -91,6 +110,8 @@ Here we put the tasks into groups, and gave each agent habits of its own in ever
 | 12, uneven | 101 | 0 of 400 | 112 of 400 | 34 of 200 |
 
 So a false YES stays rare if the study names its groups. If it does not, a false YES can become common. The check never said NO when the harness mattered.
+
+The intervals are too narrow here too if a difference exists in only one harness. With 30 or 60 named groups, they contained the true drop in about 8 of 10 studies. Without the names, they did so in only 57% to 78%.
 
 ### On real traces
 

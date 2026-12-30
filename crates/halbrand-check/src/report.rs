@@ -161,8 +161,8 @@ pub struct Comparison {
     pub runs_left_out: [usize; 2],
     pub steps: Vec<AtCutoff>,
     pub verdict: Verdict,
-    /// About how many tasks a study needs to settle an answer that is unclear. This counts the ones
-    /// that a plan would keep for later tests.
+    /// About how many tasks a study needs to settle an answer that is unclear, if the harness does
+    /// not matter. This counts the ones that a plan would keep for later tests.
     pub tasks_needed: Option<usize>,
     /// Whether there would be enough tasks if none were kept for later tests.
     pub enough_with_held_back: bool,
@@ -623,7 +623,8 @@ impl Report {
             _ => ", of which a part is again kept for later tests",
         };
         Some(format!(
-            "Collect more {what}. About {needed} should settle it{kept}."
+            "Collect more {what}. If the harness does not matter, about {needed} should settle \
+             it{kept}."
         ))
     }
 
@@ -1430,7 +1431,7 @@ YES. The gap between the scores of these agents changes with the harness.
             "{text}"
         );
         assert!(text.contains(
-            "  -> Collect more groups of related tasks. About 790 should settle it, of which a"
+            "  -> Collect more groups of related tasks. If the harness does not matter, about 790"
         ));
         assert!(text.contains(
             "\n- The 500 tasks belong to 100 groups of related tasks. Each group counts once.\n"
@@ -1468,8 +1469,8 @@ YES. The gap between the scores of these agents changes with the harness.
         assert_eq!(needed, Some(1180));
         assert_eq!(
             said,
-            "-> Collect more tasks. About 1180 should settle it, of which a part is again kept for \
-             later tests."
+            "-> Collect more tasks. If the harness does not matter, about 1180 should settle it, of \
+             which a part is again kept for later tests."
         );
         // Half a width of 0.08 needs 125.4 tasks, and there are 126 in all, but not 125.
         let enough =
@@ -1478,7 +1479,7 @@ YES. The gap between the scores of these agents changes with the harness.
         assert_eq!(advice(0.08, 100, 26), (Some(160), enough.to_owned()));
         assert!(advice(0.08, 100, 25)
             .1
-            .starts_with("-> Collect more tasks. About 160"));
+            .starts_with("-> Collect more tasks. If the harness does not matter, about 160"));
         // Enough tasks for this are no reason to talk about a plan that nobody made.
         let few = "-> Collect more tasks.";
         assert_eq!(advice(0.05, 100, 0), (None, few.to_owned()));
@@ -1602,8 +1603,8 @@ CAN'T TELL. The harness may matter, but these tasks do not settle it.
                           across      80%
   D vs B  X, Y        20  within      85%
                           across      83%
-  -> Collect more tasks. About 160 should settle it, of which a part is again kept for later
-     tests.
+  -> Collect more tasks. If the harness does not matter, about 160 should settle it, of which a
+     part is again kept for later tests.
 
 NO for 2 comparisons (C vs B in X and Y, F vs B in X and Y). What sets these agents apart holds
 in both harnesses.

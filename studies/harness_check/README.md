@@ -4,6 +4,8 @@ This folder says how often `halbrand check` gives a wrong answer. [How the harne
 
 The program [calibrate.rs](../../crates/halbrand-check/examples/calibrate.rs) makes up agents whose true differences are known. It asks `check` for the answer many times and counts what it gets. It also does this with random samples of the real traces in [swe_bench_harness](../swe_bench_harness/README.md). The counts are in `calibration.json`.
 
+If `check` cannot tell, its report asks for a number of tasks. `needed.json` says how often a new study with that many tasks settled the question.
+
 ## Measure it again
 
 Run this from the root of the repository. [swe_bench_harness](../swe_bench_harness/README.md) says how to download the traces:
@@ -17,9 +19,23 @@ cargo run --release -p halbrand-check --example calibrate -- calibration.json tr
 - It stores every answer at once. If you stop it, the same command goes on where it was.
 - Without `trials.json`, it leaves out the real traces.
 
+This makes `needed.json`. It needs no traces:
+
+```sh
+cargo run --release -p halbrand-check --example calibrate -- needed needed.json
+```
+
 ## What the names mean
 
 - **`made up`** cases have tasks that are not related to each other.
 - **`related`** cases have groups of related tasks. Each agent has habits of its own in every group and every harness.
 - **`named`** says that `check` knew the groups, and `not named` that it did not.
-- **`coverage`** is how often the 95% interval of the drop holds the true drop. It is given for the number of steps where this happens least often. The true drop is the mean over all studies of the same kind and size.
+- **`coverage`** is how often the 95% interval of the drop contains the true drop. It is given for the number of steps where this happens least often. The true drop is the mean over all studies of the same kind and size.
+
+In `needed.json`:
+
+- **`a little more in one harness`** and **`more in one harness`** are cases in which the agents differ in the same way in both harnesses, and in one of them also in how often they search and test.
+- **`drop`** is the mean drop of the new studies, at the number of steps where it is largest. 0.1 is 10 points.
+- **`unclear`** says how many of the first `studies` ended with CAN'T TELL. Each of those was made again.
+- **`asked`** has three numbers of tasks. A tenth, half and nine tenths of the reports asked for no more than these.
+- **`verdicts`** has the answers of the new studies.

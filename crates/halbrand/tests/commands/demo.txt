@@ -12,8 +12,8 @@ CAN'T TELL. The harness may matter, but these tasks do not settle it.
   careful vs twin-b  editor, terminal     40  within      72%       97%       99%       99%
                                               across      42%       89%       94%       94%
   ... and 3 more, listed with --json
-  -> Collect more tasks. About 660 should settle it, of which a part is again kept for later
-     tests.
+  -> Collect more tasks. If the harness does not matter, about 660 should settle it, of which a
+     part is again kept for later tests.
 
 NO for 1 comparison (careful vs quick in editor and terminal). What sets these agents apart
 holds in both harnesses.
@@ -71,7 +71,7 @@ CAN'T TELL. The harness may matter, but these tasks do not settle it.
                                               across      53%       90%       94%       94%
   careful vs twin-a  editor, terminal     60  within      75%       98%       98%       98%
                                               across      63%       97%       98%       97%
-  -> Collect more tasks. About 690 should settle it.
+  -> Collect more tasks. If the harness does not matter, about 690 should settle it.
 
 NO for 3 comparisons (quick vs twin-a in editor and terminal, quick vs twin-b in editor and
 terminal, careful vs quick in editor and terminal). What sets these agents apart holds in both

@@ -174,6 +174,51 @@ def test_what_else_the_page_on_the_check_says() -> None:
     assert "9 of 2,880 samples" in text
 
 
+def test_the_number_of_tasks_that_the_check_asks_for() -> None:
+    needed = measured("harness_check/needed")
+    assert {(n["tasks"], n["studies"]) for n in needed} == {(50, 80)}
+    rows = table("method-check", "### The number of tasks that a report asks for")
+    # From the smallest drop to the largest.
+    needed.sort(key=lambda n: round(n["drop"], 2))
+    for row, found in zip(rows, needed, strict=True):
+        what, asked, settled = row.values()
+        points = re.search(r"the drop is (\d+) points", what)
+        assert abs(int(points[1]) - 100 * found["drop"]) <= 0.5 if points else found["drop"] < 0.01
+        assert int(asked) == found["asked"][1]
+        answered = sum(found["verdicts"].values()) - found["verdicts"].get("unclear", 0)
+        assert settled == f"{answered} of {found['unclear']}", row
+
+
+def test_the_intervals_of_the_check_with_related_tasks() -> None:
+    data = measured("harness_check/calibration")
+    named, unnamed = (
+        {
+            name: size["coverage"]
+            for name, kind in data.items()
+            for size in kind.values()
+            if name.startswith("related") and f"groups {how}: difference in one" in name
+        }
+        for how in ("named", "not named")
+    )
+    many = [found for name, found in named.items() if re.search("30|60", name)]
+    assert sorted(many) == [0.805, 0.82] and len(named) == 4
+    assert (min(unnamed.values()), max(unnamed.values())) == (0.57, 0.78)
+    text = page("method-check")
+    assert "With 30 or 60 named groups, they contained the true drop in about 8 of 10" in text
+    assert "Without the names, they did so in only 57% to 78%." in text
+
+
+def test_a_false_yes_if_nobody_named_the_groups() -> None:
+    data = measured("harness_check/calibration")
+    worst = max(
+        yes(size["verdicts"])
+        for name, kind in data.items()
+        for size in kind.values()
+        if "not named" in name and name.endswith((": alike", ": same difference"))
+    )
+    assert f"it was up to {worst} of 200 made-up studies" in page("harness-check")
+
+
 def test_the_guide_names_every_answer_of_the_check() -> None:
     answers = {"YES": "yes", "CAN'T TELL": "cannot_tell", "NO": "no"}
     listed = {}

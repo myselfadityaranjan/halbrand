@@ -14,6 +14,9 @@
 //! - `harness shuffled`: for each task, a coin decides whether the two harnesses swap names for
 //!   both agents. The agents still differ, but no longer by harness.
 //! - `agents shuffled`: the same with the two agents, so nothing tells them apart any more.
+//!
+//! `cargo run --release -p halbrand-check --example calibrate -- needed OUT.json` asks how good the
+//! number of tasks is that a report asks for if it cannot tell.
 
 #[path = "../tests/made_up/mod.rs"]
 mod made_up;
@@ -44,6 +47,23 @@ struct Found {
     /// number of steps where it does so least often.
     #[serde(skip_serializing_if = "Option::is_none")]
     coverage: Option<f64>,
+}
+
+/// What became of studies that could not tell, once they had as many tasks as the report asked for.
+#[derive(Debug, Serialize)]
+struct Needed {
+    case: &'static str,
+    tasks: usize,
+    /// How much of what sets the agents apart is lost in the other harness, at the number of steps
+    /// where it is most, over all of the new studies.
+    drop: f64,
+    /// Studies that could not tell, of all of them.
+    unclear: usize,
+    studies: u64,
+    /// The number of tasks that a tenth, half, and nine tenths of them stay below.
+    asked: [usize; 3],
+    /// What new studies with that many tasks said.
+    verdicts: BTreeMap<String, usize>,
 }
 
 /// The answers so far, in a file.
@@ -180,11 +200,6 @@ fn ask(studies: impl IndexedParallelIterator<Item = Study>, same_truth: bool) ->
             .remove(0)
     };
     let found: Vec<Comparison> = studies.map(ask).collect();
-    let mut verdicts = BTreeMap::new();
-    for comparison in &found {
-        let name = serde_json::to_value(comparison.verdict).unwrap();
-        *verdicts.entry(name.as_str().unwrap().into()).or_default() += 1;
-    }
     let n = found.len() as f64;
     let coverage = |step: usize| {
         let drops: Vec<Estimate> = found.iter().map(|c| c.steps[step].drop).collect();
@@ -195,9 +210,67 @@ fn ask(studies: impl IndexedParallelIterator<Item = Study>, same_truth: bool) ->
     let steps = 0..found[0].steps.len();
     let coverage = steps.map(coverage).reduce(f64::min);
     Found {
-        verdicts,
+        verdicts: count(&found),
         coverage: coverage.filter(|_| same_truth),
     }
+}
+
+fn count(found: &[Comparison]) -> BTreeMap<String, usize> {
+    let mut verdicts = BTreeMap::new();
+    for comparison in found {
+        let name = serde_json::to_value(comparison.verdict).unwrap();
+        *verdicts.entry(name.as_str().unwrap().into()).or_default() += 1;
+    }
+    verdicts
+}
+
+fn needed(case: &'static str, cells: &[Cell]) -> Needed {
+    let (tasks, studies) = (50, LARGE_STUDIES);
+    let ask = |tasks, seed| {
+        let report = check(study(tasks, cells, seed), Effort::default());
+        report.unwrap().comparisons.remove(0)
+    };
+    let asked = seeds(studies).filter_map(|seed| Some((seed, ask(tasks, seed).tasks_needed?)));
+    let asked: Vec<(u64, usize)> = asked.collect();
+    let again = asked.par_iter();
+    let found: Vec<Comparison> = again.map(|(seed, n)| ask(*n, seed + studies)).collect();
+    let steps = 0..CUTOFFS.len();
+    let drop = |step: usize| found.iter().map(|c| c.steps[step].drop.value).sum::<f64>();
+    let drop = steps.map(drop).fold(f64::MIN, f64::max) / found.len() as f64;
+    let mut sizes: Vec<usize> = asked.into_iter().map(|(_, n)| n).collect();
+    sizes.sort_unstable();
+    let found = Needed {
+        case,
+        tasks,
+        drop: (1000.0 * drop).round() / 1000.0,
+        unclear: sizes.len(),
+        studies,
+        asked: [1, 5, 9].map(|tenths| sizes[(sizes.len() - 1) * tenths / 10]),
+        verdicts: count(&found),
+    };
+    println!("{found:?}");
+    found
+}
+
+/// The agents differ in the same way in both harnesses, and in the second one also by this much in how
+/// often they test and search.
+fn more_in_one_harness(apart: f64) -> Vec<Cell> {
+    let mut second = [READS, EDITS];
+    for (habits, more) in second.iter_mut().zip([apart, -apart]) {
+        habits[4] += more;
+        habits[1] -= more;
+    }
+    two_by_two([READS, EDITS], second)
+}
+
+fn all_needed() -> Vec<Needed> {
+    let shown = ["alike", "same difference", "difference in one harness"];
+    let mut cases = made_up_cases();
+    cases.retain(|(name, _)| shown.contains(name));
+    cases.push(("a little more in one harness", more_in_one_harness(0.3)));
+    cases.push(("more in one harness", more_in_one_harness(0.5)));
+    let found = cases.into_iter();
+    found.map(|(name, cells)| needed(name, &cells)).collect()
 }
 
 fn made_up(answers: &mut Answers) {
@@ -292,6 +365,10 @@ fn seeds(last: u64) -> impl IndexedParallelIterator<Item = u64> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args[0] == "needed" {
+        let text = serde_json::to_string_pretty(&all_needed()).unwrap();
+        return std::fs::write(&args[1], text + "\n").unwrap();
+    }
     let mut answers = Answers::open(PathBuf::from(&args[0]));
     made_up(&mut answers);
     many_comparisons(&mut answers);
