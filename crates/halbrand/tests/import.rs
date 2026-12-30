@@ -240,7 +240,8 @@ fn a_check_says_how_many_repeats_nothing_could_be_compared_with() {
         {
             for run in 1..=runs {
                 let name = format!("traces/{harness}/{agent}/t{task}/{run}.json");
-                let trace = trace(&name, &[command, "ls"], json!({}));
+                let ended = json!({ "exit_status": "LimitsExceeded" });
+                let trace = trace(&name, &[command, "ls"], ended);
                 write(folder.path(), &name, &trace.to_string());
             }
         }

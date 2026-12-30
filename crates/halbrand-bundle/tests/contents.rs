@@ -173,7 +173,7 @@ fn context_reads_as_python_shows_it() {
         ("round", Some(Factor::Number(1.0))),
         ("small", Some(Factor::Number(1e-7))),
         ("large", Some(Factor::Number(1e16))),
-        ("halfway", Some(Factor::Number(0.586_158_752_441_406_25))),
+        ("halfway", Some(Factor::Number(0.586_158_752_441_406_3))),
         ("text", Some(Factor::Text("v1.0".into()))),
     ] {
         record.factors.insert(name.into(), value);
