@@ -6,7 +6,9 @@ use std::sync::atomic::AtomicBool;
 
 use common::{easy_study, trial, trials, A, B};
 use halbrand_anor::{AssessmentState, FeatureView, PhysicalUnit, TerminalStatus};
-use halbrand_hollin::{EstimatorName, FitTrials, GateRules, GateStatus, HollinError, Model, Trial};
+use halbrand_hollin::{
+    EstimatorName, FitTrials, GateRules, GateStatus, HollinError, Model, ModelInput, Trial,
+};
 use halbrand_westfold::SplitRole::{Calibration, Fit, Test};
 use proptest::prelude::*;
 use serde_json::{json, Value};
@@ -308,6 +310,7 @@ fn a_feature_that_never_varies_is_harmless() {
     let model = learn(EstimatorName::Logistic, &study);
     let scaling = &model.to_json()["estimator"]["state"]["preprocessor"];
     assert_eq!(scaling["scales"], json!([1.5, 1.0]));
+    assert_eq!(scaling["expected_spec"]["model_id"], "logistic");
     let probe = trial("probe", Test, "A", &[0.0, 5.0]);
     assert!(scores(&model, &probe)[0] > 0.8);
 }
@@ -359,6 +362,18 @@ fn a_value_that_is_no_number_is_a_gap() {
 fn the_first_of_equally_good_features_is_used() {
     let model = learn(EstimatorName::SingleFeature, &easy_study()).to_json();
     assert_eq!(model["estimator"]["state"]["feature"], "f0");
+}
+
+#[test]
+fn the_feature_that_names_the_most_trials_right_is_used() {
+    // The first feature is wrong about one trial of B, the last about four.
+    let mut study = trials(5, Fit, "A", &[3.0, 3.0, 3.0]);
+    study.extend(trials(1, Fit, "B", &[3.0, 0.0, 3.0]));
+    study.extend(trials(3, Fit, "B", &[0.0, 0.0, 3.0]));
+    study.extend(trials(1, Fit, "B", &[0.0, 0.0, 0.0]));
+    study.extend(trials(5, Calibration, "A", &[3.0, 3.0, 3.0]));
+    let model = learn(EstimatorName::SingleFeature, &study).to_json();
+    assert_eq!(model["estimator"]["state"]["feature"], "f1");
 }
 
 #[test]
@@ -467,6 +482,12 @@ fn malformed_model_files_are_refused() {
         (
             Logistic,
             format!("{state}/classes"),
+            json!(["A", "A"]),
+            "distinct names",
+        ),
+        (
+            Logistic,
+            format!("{state}/classes"),
             json!([]),
             "sorted order",
         ),
@@ -537,6 +558,18 @@ fn a_cell_purity_file_from_before_its_gate_existed_still_names() {
         model.decide(&[&probe]).unwrap()[0].pred_label.as_deref(),
         Some("A")
     );
+}
+
+#[test]
+fn only_cell_purity_reads_the_exact_key() {
+    for name in EstimatorName::ALL {
+        let (input, called) = match name {
+            EstimatorName::CellPurity => (ModelInput::ExactKey, "exact_key"),
+            _ => (ModelInput::FeatureVector, "feature_vector"),
+        };
+        assert_eq!(name.input(), input, "{name}");
+        assert_eq!(input.as_str(), called);
+    }
 }
 
 #[test]

@@ -32,6 +32,8 @@ There was no 0.2 release. Its changes are included here.
 - `halbrand withdraw` removes a trial or participant, and blocks every model and report that used it.
 - `halbrand plan`, `audit`, `fit`, `test` and `compare` print one readable screen. `--json` gives the full report.
 - `halbrand plan` says which runs are missing and [how many tasks each part has](docs/plan.md). It expects every listed agent to run every task in each harness and condition that any trial used, and its exit code covers all four parts. Trials that you add later join the study when `plan` runs again, until the test set was opened.
+- `halbrand plan` also warns if two fields of the recording setup give the agent away together, such as the platform and the harness. `context_shortcut_pairs` lists them.
+- The Rust crate `halbrand-math`: one logistic regression, one random generator and the averages that several steps share.
 - A warning when the recording setup alone gives an agent away, when a part has no usable run of an agent, and when an outsider agent is named more often than the limit allows.
 - The audit shuffles the names of the agents. If shuffled names pass too, it says `bound_is_uninformative`.
 - The audit says `no_usable_evidence` for a view in which no known trial can be used, and an `unresolved` answer says which limit stopped it (`stopped_by`).
@@ -64,7 +66,9 @@ There was no 0.2 release. Its changes are included here.
 - The audit asks first whether your own limit can be kept, which is easier to prove than the exact minimum. Tables in which many blocks share a few keys are now proved too, also with many allowed mistakes, and `solver_work_limit` is 5,000,000,000 by default.
 - Studies with 3 to 5 groups of related tasks always get a fit, a calibration and a test part. Existing splits stay as they are.
 - If several limits of the naming gate are equally good in calibration, the strictest are used. The outsider limit also applies to `cell_purity`.
-- Logistic regression is solved to the optimum, so a newly trained model can differ slightly from one trained before.
+- All steps share one logistic regression, which is solved to the optimum. A newly trained model can differ slightly from one trained before.
+- The seed of `grouped_bootstrap_ci` and of the audit's shuffled names stands for other random numbers than before.
+- `halbrand plan` names a field that gives the agent away only if luck is unlikely for all fields together.
 - Scorecards use the new interval, as `uncertainty.accuracy`.
 - `halbrand.hollin` no longer exports the classes for estimators, the gate and preprocessing. Use `Study.train` and `score_model`.
 - Traces are read by Rust, in the new crate `halbrand-traces`. `halbrand.adapters.read_trace` takes the text of a trace and detects its format.
@@ -96,6 +100,11 @@ There was no 0.2 release. Its changes are included here.
 - A change of a study never writes through a link to a file outside of it.
 - Small files that claim very many rows or very long texts are refused before they fill the memory. [The limits](docs/data-contract.md) are documented.
 - Errors about a table name the file, the row and the field, and never show the value or its control codes.
+- `halbrand check` counts a tied vote as half right. Rounding in the last digit used to decide some of them, so a close answer can change to CAN'T TELL.
+- `analyze_coverage` refuses costs that are not positive, and names that are empty or listed twice. It used to replace the cost by 1.
+- `profile_threshold_gap` refuses negative distances, profiles without a distance, and fewer planned comparisons than measured ones.
+- `study.toml` refuses empty names, a view that is listed twice, and minimums of 0 under `[continuity]`.
+- `brier_calibration` gives `None` as the averages of an empty bin, and not 0.
 - Several problems that could make an audit recommendation, a rejection rate or a withdrawal wrong. [KNOWN_ISSUES.md](KNOWN_ISSUES.md#fixed-on-main) lists each of them.
 
 ## 0.1.0 (2026-12-29)

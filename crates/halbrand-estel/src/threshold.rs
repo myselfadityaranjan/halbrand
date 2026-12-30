@@ -38,9 +38,10 @@ pub struct ProfileGapReport {
 
 /// Compares the best threshold with the best rule of any kind, for each target number of profiles.
 ///
-/// `genuine` holds the whole-number distances of each enrolled profile, one for each condition. A
-/// profile is matched if all of its distances are accepted. `nonmates` holds the distance of each
-/// comparison that should be rejected.
+/// `genuine` holds the distances of each enrolled profile, one for each condition: whole numbers
+/// from 0. A profile is matched if all of its distances are accepted. `nonmates` holds the distance
+/// of each comparison that should be rejected. Those that were planned count as assigned, even if
+/// they have no distance.
 pub fn profile_threshold_gap(
     genuine: &BTreeMap<String, Vec<i64>>,
     nonmates: &BTreeMap<String, i64>,
@@ -51,6 +52,28 @@ pub fn profile_threshold_gap(
 ) -> EstelResult<ProfileGapReport> {
     if genuine.is_empty() || nonmates.is_empty() {
         return empty("nonempty genuine pairs and nonmates required");
+    }
+    let of_profiles = genuine
+        .iter()
+        .flat_map(|(id, of)| of.iter().map(move |d| (id, d)));
+    let mut distances = of_profiles.chain(nonmates);
+    if let Some((id, distance)) = distances.find(|(_, distance)| **distance < 0) {
+        return invalid(format!(
+            "a distance cannot be negative (got {distance} for '{id}')"
+        ));
+    }
+    if let Some((id, _)) = genuine.iter().find(|(_, distances)| distances.is_empty()) {
+        return invalid(format!("profile '{id}' has no distance; leave it out"));
+    }
+    for (name, assigned, eligible) in [
+        ("assigned_pairs", assigned_pairs, genuine.len()),
+        ("assigned_nonmates", assigned_nonmates, nonmates.len()),
+    ] {
+        if assigned < eligible {
+            return invalid(format!(
+                "{name} is {assigned}, but {eligible} of them have a distance"
+            ));
+        }
     }
     if let Some(target) = targets.iter().find(|&&t| t > genuine.len()) {
         return invalid(format!(
@@ -81,12 +104,11 @@ pub fn profile_threshold_gap(
         .copied()
         .collect();
     needed.sort_unstable();
-    let smallest = nonmates.values().chain(genuine.values().flatten()).min();
-    let nobody = smallest.map_or(-1, |&d| d.saturating_sub(1).min(-1));
 
     let mut comparison = Vec::with_capacity(targets.len());
     for &target in targets {
-        let threshold = target.checked_sub(1).map_or(nobody, |k| needed[k]);
+        // A threshold of -1 accepts nobody.
+        let threshold = target.checked_sub(1).map_or(-1, |k| needed[k]);
         let false_matches = nonmates.values().filter(|&&d| d <= threshold).count();
         let (at_least, at_most) = range_at(&table, target, &mut meter);
         // The threshold is itself a rule, so the best rule is never worse.

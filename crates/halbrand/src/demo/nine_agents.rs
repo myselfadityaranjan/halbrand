@@ -1,7 +1,7 @@
 //! Nine agents that each have an order of three actions of their own.
 
 use halbrand_anor::{AssignmentRecord, ClockDomain, PlannedRole, TerminalStatus};
-use halbrand_check::Rng;
+use halbrand_math::Rng;
 
 use super::recorder::{NewTrial, Recorder};
 use super::{study_toml, DemoError, MadeUpStudy};

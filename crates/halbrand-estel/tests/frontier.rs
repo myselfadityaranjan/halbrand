@@ -305,7 +305,13 @@ fn separate(groups: usize, burdened: usize) -> FrontierTable {
 /// Neighbours on a ring share a key, and every key has an outsider. Completing `t` groups in a row
 /// takes `t + 1` keys, and nothing is cheaper.
 fn ring(groups: usize) -> FrontierTable {
+    ring_and_free(groups, 0)
+}
+
+/// A ring, and groups that cost nothing.
+fn ring_and_free(groups: usize, free: usize) -> FrontierTable {
     let key = |i: usize| format!("k{:03}", i % groups);
+    let free = (0..free).map(|i| (format!("free{i:03}"), vec![row(format!("f{i:03}"), "A")]));
     FrontierTable::new(
         (0..groups)
             .map(|i| {
@@ -314,6 +320,7 @@ fn ring(groups: usize) -> FrontierTable {
                     vec![row(key(i), "A"), row(key(i + 1), "A")],
                 )
             })
+            .chain(free)
             .collect(),
         BTreeSet::new(),
         (0..groups)
@@ -346,6 +353,30 @@ fn width_never_changes_the_answer() {
             assert_eq!(report.width, groups);
         }
     }
+}
+
+#[test]
+fn a_table_is_enumerated_only_if_the_work_limit_allows_all_of_it() {
+    use FrontierMethod::{ExactBranchAndBound, GroupUnions, KeySubsets};
+    let method = |groups: usize, keys: usize, work: u64| {
+        let mut rows = Groups::new();
+        for key in 0..keys {
+            let group = rows.entry(format!("g{}", key % groups)).or_default();
+            group.push(row(format!("k{key}"), "A"));
+        }
+        let config = SolverConfig::default();
+        let table = table(rows, &[]);
+        let report = compute_frontier(&table, &config, steps(work)).unwrap();
+        let enumerated = report.method != ExactBranchAndBound;
+        assert!(!enumerated || report.status == FrontierStatus::Exact);
+        report.method
+    };
+    // There are 2^3 sets of groups. Each takes 3 + 3 steps for every 64 keys that there are.
+    assert_eq!(method(3, 70, 96), GroupUnions);
+    assert_eq!(method(3, 70, 95), ExactBranchAndBound);
+    // With as many keys as groups, it tries the keys.
+    assert_eq!(method(3, 4, 1000), GroupUnions);
+    assert_eq!(method(3, 3, 1000), KeySubsets);
 }
 
 #[test]
@@ -493,6 +524,22 @@ fn the_cheapest_group_first_is_not_always_best() {
     }
 }
 
+#[test]
+fn a_key_is_safe_if_one_agent_and_no_outsider_has_it() {
+    let groups = Groups::from([
+        ("1".into(), vec![row("a", "A"), row("both", "B")]),
+        ("2".into(), vec![row("a", "A"), row("b", "B")]),
+        ("3".into(), vec![row("both", "A"), row("seen", "B")]),
+    ]);
+    let found = zero_budget_intersection(&table(groups, &[("o", "seen")]));
+    assert_eq!(found.safe_keys, ["a", "b"]);
+    assert_eq!(found.conflicting_keys, ["both"]);
+    assert_eq!(
+        (found.safe_groups, found.total_groups),
+        (vec!["2".into()], 3)
+    );
+}
+
 /// The East/West example: each harness alone can be named, but never both in one block.
 #[test]
 fn east_west_costs_one_outsider_for_each_block() {
@@ -549,7 +596,8 @@ fn a_table_too_wide_to_enumerate_is_left_open_if_nothing_else_is_allowed() {
     assert_eq!(report.status, FrontierStatus::Unresolved);
     assert_eq!(report.method, FrontierMethod::EnumerationLimit);
     assert_eq!(report.reason, Some(StopReason::EnumerationLimit));
-    assert_eq!(report.curve[0].minimum, Some(0));
+    let nothing = &report.curve[0];
+    assert_eq!((nothing.minimum, nothing.known_errors), (Some(0), Some(0)));
     assert!(report.curve[1..]
         .iter()
         .all(|p| p.range() == Some((0, None))));
@@ -690,6 +738,11 @@ fn the_first_target_is_solved_before_the_rest() {
     let report = compute_frontier(&ring(150), &start_with(70, None), limits).unwrap();
     assert_eq!(report.status, FrontierStatus::Unresolved);
     assert_eq!(report.curve[70].minimum, Some(71));
+
+    // With 40 groups that cost nothing, 110 are as hard as 70 are without them.
+    let table = ring_and_free(150, 40);
+    let report = compute_frontier(&table, &start_with(110, None), limits).unwrap();
+    assert_eq!(report.curve[110].minimum, Some(71));
 }
 
 #[test]

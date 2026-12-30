@@ -303,7 +303,7 @@ fn known_score(known: &[ScoredTrial], withdrawn: usize) -> KnownScore {
         degraded: silent(AssessmentState::Degraded),
         coverage,
         selective_error: share(wrong, issued),
-        passes_coverage_gate: issued > 0 && coverage >= LEAST_COVERAGE,
+        passes_coverage_gate: coverage >= LEAST_COVERAGE,
         per_candidate,
     }
 }
@@ -482,15 +482,12 @@ fn calibration(known: &[ScoredTrial]) -> Option<ScoreCalibration> {
 fn reliability(scores: impl Iterator<Item = (f64, bool)>) -> Option<Reliability> {
     let (probabilities, outcomes): (Vec<f64>, Vec<bool>) = scores.unzip();
     let found = brier_calibration(&probabilities, &outcomes, CALIBRATION_BINS).ok()?;
-    let bins = found.bins.into_iter().map(|bin| {
-        let filled = |value: f64| (bin.support > 0).then_some(value);
-        ReliabilityBin {
-            lower_edge: bin.lower_edge,
-            upper_edge: bin.upper_edge,
-            trials: bin.support,
-            mean_predicted: filled(bin.mean_predicted),
-            observed_frequency: filled(bin.observed_frequency),
-        }
+    let bins = found.bins.into_iter().map(|bin| ReliabilityBin {
+        lower_edge: bin.lower_edge,
+        upper_edge: bin.upper_edge,
+        trials: bin.support,
+        mean_predicted: bin.mean_predicted,
+        observed_frequency: bin.observed_frequency,
     });
     Some(Reliability {
         trials: found.n,

@@ -462,8 +462,8 @@ fn an_agent_whose_name_no_study_can_hold_stops_the_import_and_is_named() {
     let error = import(&folder, &ImportOptions::default()).unwrap_err();
     assert_eq!(
         error.to_string(),
-        "malformed study configuration: each name in candidates must be one line of 1 to 256 \
-         characters, and 'al\\npha' is not"
+        "malformed study configuration: candidates lists 'al\\npha', which is not one line of at \
+         most 256 characters"
     );
     assert!(!folder.path().join("s.hb").exists());
 }

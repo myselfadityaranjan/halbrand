@@ -134,4 +134,6 @@ In the made-up East/West panel ([`examples/east_west_feasibility.py`](https://gi
 
 ## 1-to-1 Verification Lookup-vs.-Threshold Gap
 
-Applying the same exact arithmetic to 1-to-1 enrolled profile comparisons (`profile_threshold_gap`) compares an unconstrained distance lookup (`best_lookup`) against a monotone distance threshold (`threshold_false_matches`). When `best_lookup` already exceeds the false-match cap, retuning a threshold cannot fix the representation; when only the monotone threshold fails, the comparator or shift normalization is the bottleneck.
+`hb.profile_threshold_gap` asks the same question about people who claim an enrolled profile. It compares the best threshold on a distance (`threshold_false_matches`) with the best rule of any kind on the same distances (`best_lookup`). If even the best rule matches too many strangers, no threshold will help, because the distances do not hold enough. If only the threshold does, the way the distance is computed is to blame.
+
+Distances are whole numbers from 0. A profile without a distance is left out of the table and counts only in `assigned_pairs`.

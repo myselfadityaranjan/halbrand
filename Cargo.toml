@@ -14,6 +14,7 @@ members = [
     "crates/halbrand-traces",
     "crates/halbrand-check",
     "crates/halbrand-hollin",
+    "crates/halbrand-math",
 ]
 
 [workspace.package]
@@ -43,6 +44,7 @@ halbrand-estel = { path = "crates/halbrand-estel", version = "0.3.0" }
 halbrand-gil = { path = "crates/halbrand-gil", version = "0.3.0" }
 halbrand-hollin = { path = "crates/halbrand-hollin", version = "0.3.0" }
 halbrand-ithil = { path = "crates/halbrand-ithil", version = "0.3.0" }
+halbrand-math = { path = "crates/halbrand-math", version = "0.3.0" }
 halbrand-traces = { path = "crates/halbrand-traces", version = "0.3.0" }
 halbrand-westfold = { path = "crates/halbrand-westfold", version = "0.3.0" }
 libc = "0.2"
@@ -82,6 +84,9 @@ opt-level = "s"
 
 # These do long calculations in their tests, which takes minutes without optimization.
 [profile.dev.package.halbrand-check]
+opt-level = 3
+
+[profile.dev.package.halbrand-math]
 opt-level = 3
 
 [profile.dev.package.halbrand-estel]

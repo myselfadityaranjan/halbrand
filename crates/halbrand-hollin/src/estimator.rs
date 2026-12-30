@@ -5,12 +5,12 @@ use std::fmt;
 use std::str::FromStr;
 use std::sync::atomic::AtomicBool;
 
+use halbrand_math::{largest, Matrix};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{HollinError, HollinResult};
 use crate::features::{check_finite, Evidence};
 use crate::linear::LinearModel;
-use crate::numeric::{largest, Matrix};
 use crate::tree::Tree;
 
 const MIN_SUPPORT: usize = 5;

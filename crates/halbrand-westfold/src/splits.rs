@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use halbrand_math::mix;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{WestfoldError, WestfoldResult};
@@ -135,33 +136,24 @@ impl SplitFraction {
         })
     }
 
-    fn wants(&self, part: SplitRole) -> bool {
-        let share = match part {
+    fn of(&self, part: SplitRole) -> f64 {
+        match part {
             SplitRole::Fit => self.fit,
             SplitRole::Selection => self.selection,
             SplitRole::Calibration => self.calibration,
             _ => self.test,
-        };
-        share > 0.0
+        }
     }
 }
 
 /// Deterministic, so that a split is the same in every language and on every machine.
-fn splitmix64(x: u64) -> u64 {
-    let x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    let mut z = x;
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^ (z >> 31)
-}
-
 fn stable_group_hash(seed: u64, group_id: &str) -> u64 {
     let hash = group_id
         .bytes()
         .fold(0xcbf2_9ce4_8422_2325 ^ seed, |h: u64, b| {
             (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
         });
-    splitmix64(hash)
+    mix(hash)
 }
 
 /// The groups in an order that depends only on the seed and their names.
@@ -174,14 +166,11 @@ fn shuffled<'a>(groups: impl IntoIterator<Item = &'a str>, seed: u64) -> Vec<&'a
 /// The part of each of `n` groups: every part gets its rounded share, and the test the rest.
 fn rounded_shares(n: usize, fractions: &SplitFraction) -> Vec<SplitRole> {
     let mut parts = Vec::with_capacity(n);
-    for (part, share) in [
-        (SplitRole::Fit, fractions.fit),
-        (SplitRole::Selection, fractions.selection),
-        (SplitRole::Calibration, fractions.calibration),
-    ] {
-        let wanted = (n as f64 * share).round() as usize;
-        parts.extend(std::iter::repeat_n(part, wanted.min(n - parts.len())));
+    for part in [SplitRole::Fit, SplitRole::Selection, SplitRole::Calibration] {
+        let wanted = (n as f64 * fractions.of(part)).round() as usize;
+        parts.extend(std::iter::repeat_n(part, wanted));
     }
+    // Rounding can ask for more groups than there are.
     parts.resize(n, SplitRole::Test);
     parts
 }
@@ -196,7 +185,7 @@ fn fill_needed_parts(parts: &mut [SplitRole], known: &[bool], fractions: &SplitF
             let of_part = parts.iter().zip(known).filter(|(p, k)| **p == part && **k);
             of_part.count()
         };
-        if !fractions.wants(need) || has(need) > 0 {
+        if fractions.of(need) <= 0.0 || has(need) > 0 {
             continue;
         }
         let from = if has(SplitRole::Selection) > 0 {
@@ -298,6 +287,14 @@ pub fn assign_grouped_splits(
     if trials.is_empty() {
         return Err(WestfoldError::InvalidConfig {
             detail: "cannot partition empty trial list".to_string(),
+        });
+    }
+    if trials
+        .iter()
+        .any(|(t, group)| t.is_empty() || group.is_empty())
+    {
+        return Err(WestfoldError::InvalidConfig {
+            detail: "a trial or its group has an empty name".to_string(),
         });
     }
     fractions.validate()?;

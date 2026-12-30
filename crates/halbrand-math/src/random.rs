@@ -1,5 +1,15 @@
 //! Random numbers that are the same on every platform.
 
+/// Turns a number into another one that looks random, always in the same way.
+pub fn mix(number: u64) -> u64 {
+    let mut z = number.wrapping_add(STEP);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+const STEP: u64 = 0x9e37_79b9_7f4a_7c15;
+
 /// Random numbers that are the same on every platform for the same seed. The generator is
 /// SplitMix64 (Vigna, 2015).
 #[derive(Debug, Clone)]
@@ -8,20 +18,16 @@ pub struct Rng(u64);
 impl Rng {
     /// An independent stream for each `stream` of the same seed.
     pub fn new(seed: u64, stream: u64) -> Self {
-        let mut rng = Self(seed);
-        let start = rng.bits() ^ stream;
-        let mut rng = Self(start);
+        let mut rng = Self(mix(seed) ^ stream);
         rng.bits();
         rng
     }
 
     /// 64 random bits.
     pub fn bits(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
+        let number = mix(self.0);
+        self.0 = self.0.wrapping_add(STEP);
+        number
     }
 
     /// A whole number from 0 up to, but not including, `n`.
@@ -59,6 +65,19 @@ mod tests {
             16_408_922_859_458_223_821,
         ];
         assert_eq!(first.map(|_| rng.bits()), first);
+        assert_eq!(mix(1_234_567), first[0]);
+    }
+
+    /// Made-up studies, reports and tests depend on these.
+    #[test]
+    fn a_seed_and_a_stream_always_start_in_the_same_place() {
+        let draw = |seed, stream| {
+            let mut rng = Rng::new(seed, stream);
+            [0; 4].map(|_| rng.below(1000))
+        };
+        assert_eq!(draw(111, 0), [182, 611, 539, 847]);
+        assert_eq!(draw(111, 1), [295, 360, 85, 831]);
+        assert_eq!(draw(112, 0), [228, 17, 405, 653]);
     }
 
     #[test]

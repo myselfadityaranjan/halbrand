@@ -8,7 +8,7 @@ use halbrand_estel::audit::{
     Decision, InputKind, Pass, PlannedTrial, Request, Shows, ShuffleCheck, SolverSettings,
     TrialView, ViewInput, ViewReport,
 };
-use halbrand_estel::{EstelError, Limits, StopReason};
+use halbrand_estel::{EstelError, FrontierMethod, Limits, StopReason};
 use proptest::prelude::*;
 
 const STRICT: Request = Request {
@@ -359,6 +359,17 @@ fn a_study_without_evidence_is_refused_with_the_reason() {
          the reason is 'no_visible_events_at_cutoff'. Check that the observations were written, or choose \
          a later cutoff"
     );
+
+    known.iter_mut().for_each(|trial| trial.label = None);
+    known[1].key = Some("b".to_string());
+    known[2].key = Some("a".to_string());
+    known[3].key = Some("b".to_string());
+    let error = run_with(&one_view(&known, &[]), STRICT, 1_000_000).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "none of the 6 development trials of known agents can be used in any view; most often \
+         the reason is 'no_label'. Write a label for each trial that says which agent made it"
+    );
 }
 
 #[test]
@@ -680,7 +691,7 @@ const HALF: Request = Request {
 fn shuffled_names_may_make_the_same_mistakes() {
     let (known, outsiders) = varied_agents();
     let input = one_view(&known, &outsiders);
-    for (max_known_errors, passed) in [(0, 0), (3, 2), (10, 9)] {
+    for (max_known_errors, passed) in [(0, 0), (8, 4), (10, 6)] {
         let request = Request {
             max_known_errors,
             ..HALF
@@ -753,6 +764,37 @@ fn a_pass_with_unfinished_shuffles_is_not_decided() {
 }
 
 #[test]
+fn tables_wider_than_the_cap_are_searched() {
+    let input = one_view(&steady_agents(10), &[outsider(Some("c"))]);
+    let request = Request {
+        target: 8,
+        ..STRICT
+    };
+    for (width_cap, method) in [
+        (2, FrontierMethod::KeySubsets),
+        (1, FrontierMethod::ExactBranchAndBound),
+    ] {
+        let limits = Limits::default();
+        let report = audit(&input, request, SolverSettings { width_cap, limits }).unwrap();
+        let found = &assessed(&report, 0).exact_key;
+        assert_eq!(found.frontier.method, method, "{width_cap}");
+        assert!(matches!(found.answer, Answer::TestOnFreshData(_)));
+    }
+}
+
+#[test]
+fn a_report_with_a_list_of_views_is_refused() {
+    let report = run(&one_view(&steady_agents(2), &[]), STRICT);
+    let mut json = serde_json::to_value(report).unwrap();
+    json["views"] = serde_json::json!([]);
+    let error = serde_json::from_value::<AuditReport>(json).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "invalid type: sequence, expected an object"
+    );
+}
+
+#[test]
 fn an_audit_that_ran_out_of_time_says_which_limit_to_raise() {
     let (known, outsiders) = varied_agents();
     let limits = Limits {
@@ -769,6 +811,36 @@ fn an_audit_that_ran_out_of_time_says_which_limit_to_raise() {
                     Raise solver_time_limit_s under [audit]";
     assert!(text.contains(expected), "{text}");
     assert!(text.contains("  not decided (time limit)\n"), "{text}");
+}
+
+/// Two views that the solver could not finish, each for a reason of its own.
+#[test]
+fn the_text_says_what_is_still_open() {
+    let (known, outsiders) = varied_agents();
+    let own_key = |key: &str| key.to_string();
+    let views = ["one@800", "two@800"].map(|name| view(name, &known, &outsiders, own_key));
+    let input = study(&known, &outsiders, views.into());
+    let mut report = run_with(&input, HALF, 1).unwrap();
+    let ViewReport::Assessed(second) = &mut report.views[1].1 else {
+        panic!("{report}");
+    };
+    // The key alone gets one block further, and the search has narrowed down the outsiders.
+    second.exact_key.blocks_in_reach.at_most += 1;
+    for found in [&mut second.feature_vector, &mut second.exact_key] {
+        let Answer::Unresolved { stopped_by, .. } = &mut found.answer else {
+            panic!("{:?}", found.answer);
+        };
+        *stopped_by = StopReason::TimeLimit;
+        let point = &mut found.frontier.curve[HALF.target];
+        (point.at_least, point.at_most) = (Some(2), Some(5));
+    }
+    let text = report.to_string();
+    let advice = "Raise solver_work_limit and solver_time_limit_s under [audit]";
+    assert!(text.contains(advice), "{text}");
+    let rows: Vec<&str> = text.lines().filter(|l| l.contains("2 to 5")).collect();
+    assert_eq!(rows.len(), 2, "{text}");
+    assert!(rows[0].starts_with("two@800"), "{text}");
+    assert!(rows[1].starts_with("  its exact key"), "{text}");
 }
 
 #[test]
@@ -915,6 +987,11 @@ fn many_views_are_cut_off_with_a_note() {
     assert!(text.contains("... and 24 more rows in the full report"));
     let answer = "The known agents can be told apart with v@0, v@1, v@2 and 37 more, but no \
                   outsider could be used.";
+    assert!(text.contains(answer), "{text}");
+
+    let input = study(&known, &[], (0..3).map(name).collect());
+    let answer = "The known agents can be told apart with v@0, v@1, v@2, but no";
+    let text = run(&input, STRICT).to_string();
     assert!(text.contains(answer), "{text}");
 }
 

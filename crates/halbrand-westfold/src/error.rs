@@ -9,6 +9,9 @@ pub enum WestfoldError {
     #[error("invalid split configuration: {detail}")]
     InvalidConfig { detail: String },
 
+    #[error("this design cannot be planned: {detail}")]
+    InvalidDesign { detail: String },
+
     #[error("the study has no runs yet; write the assignments first, then plan again")]
     NoTrials,
 

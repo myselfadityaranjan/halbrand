@@ -1,6 +1,6 @@
 //! Random halves of the groups of related tasks.
 
-use crate::rng::Rng;
+use halbrand_math::Rng;
 
 /// So many halves are drawn, unless there are fewer in all.
 const MOST: u64 = 5000;

@@ -16,11 +16,11 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+use halbrand_math::Rng;
 use rayon::prelude::*;
 
 use super::halves::Halves;
 use super::tasks::without_rounding;
-use crate::rng::Rng;
 
 /// How often runs are dealt out. The first time stands for the real runs.
 const DEALS: u64 = 5000;
@@ -239,7 +239,6 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::rng::Rng;
 
     /// Tasks with one column, from the runs of the old and the new version.
     fn tasks(runs: &[(&[f64], &[f64])]) -> Vec<Rows> {
@@ -383,7 +382,7 @@ mod tests {
     fn many_columns_are_allowed_for() {
         // The same column a hundred times is one question. A hundred different ones are many.
         let values = |same: bool| {
-            let mut rng = Rng::new(3, 0);
+            let mut rng = halbrand_math::Rng::new(3, 0);
             let mut task = |group: usize| {
                 let change = |c: usize| match (c, same) {
                     (0, _) | (_, true) => f64::from(group < 11),

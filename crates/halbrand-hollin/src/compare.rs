@@ -429,5 +429,10 @@ mod tests {
                 b: json!(2)
             }
         );
+        // A table that only one side has is one change.
+        let gate = json!({"limit": 0.1});
+        let found = changes(&json!({"gate": gate}), &json!({}));
+        let (a, b) = (gate, Value::Null);
+        assert_eq!(found, BTreeMap::from([("gate".into(), Change { a, b })]));
     }
 }

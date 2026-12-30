@@ -14,6 +14,7 @@ categories.workspace = true
 
 [dependencies]
 halbrand-anor.workspace = true
+halbrand-math.workspace = true
 rayon.workspace = true
 serde.workspace = true
 thiserror.workspace = true

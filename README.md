@@ -155,6 +155,7 @@ flowchart TD
 | `crates/halbrand-bundle` | The only code that writes and reads `.hb` studies. Checks every record, and never leaves a study half written |
 | `crates/halbrand-westfold` | [Plans a study](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/plan.md): which trials belong together, which part each gets, and which runs are missing |
 | `crates/halbrand-estel` | Exact solver for the audit, the audit itself, grouped confidence intervals, CORELS ceiling, 1-to-1 threshold gap & Brier calibration |
+| `crates/halbrand-math` | Logistic regression, random numbers and averages that several steps share |
 | `crates/halbrand-hollin` | Trains models that name agents, decides when they may give a name, tests them on sealed trials and compares runs |
 | `crates/halbrand-py` | PyO3 native extension (`halbrand._core`) with GIL-free Rayon batch execution |
 | `crates/halbrand-wasm` | `wasm-bindgen` WebAssembly target compiling `anor`, `ithil`, and `gil` |

@@ -8,7 +8,7 @@ use common::{add, add_task, crossed, parts, plan_and_store, record, study};
 use halbrand_anor::LabelSource;
 use halbrand_westfold::{
     assign_grouped_splits, check_splits, check_tables, plan, verify_disjoint_splits, Label,
-    MadeWith, SplitFraction, SplitRole, StudySplits, StudyTables, TrialSplitRow, WestfoldError,
+    SplitFraction, SplitRole, StudySplits, StudyTables, TrialSplitRow, WestfoldError,
     AGENT_RESERVED, AGENT_UNKNOWN,
 };
 use proptest::prelude::*;
@@ -110,11 +110,58 @@ fn a_part_without_a_share_stays_empty() {
     };
     let rows = assign_grouped_splits(&trials, only_fit, 1).unwrap();
     assert!(rows.iter().all(|r| r.role == SplitRole::Fit));
-    let wrong = SplitFraction {
-        fit: f64::NAN,
-        ..only_fit
+    for (fit, test) in [(f64::NAN, 0.0), (0.9, 0.0), (1.5, -0.5)] {
+        let wrong = SplitFraction {
+            fit,
+            test,
+            ..only_fit
+        };
+        let error = assign_grouped_splits(&trials, wrong, 1).unwrap_err();
+        assert!(
+            error.to_string().contains("nonnegative and sum to 1.0"),
+            "{error}"
+        );
+    }
+}
+
+/// Rounding alone would leave a part with a small share empty, or hand out more than there is.
+#[test]
+fn every_part_that_a_study_needs_gets_a_group_if_it_has_a_share() {
+    use SplitRole::{Calibration, Fit, Selection, Test};
+    let sizes = |groups: usize, [fit, selection, calibration, test]: [f64; 4]| {
+        let trials: Vec<_> = (0..groups)
+            .map(|i| (format!("t{i}"), format!("g{i}")))
+            .collect();
+        let shares = SplitFraction {
+            fit,
+            selection,
+            calibration,
+            test,
+        };
+        let rows = assign_grouped_splits(&trials, shares, 1).unwrap();
+        [Fit, Selection, Calibration, Test]
+            .map(|part| rows.iter().filter(|r| r.role == part).count())
     };
-    assert!(assign_grouped_splits(&trials, wrong, 1).is_err());
+    assert_eq!(sizes(4, [0.1, 0.0, 0.9, 0.0]), [1, 0, 3, 0]);
+    assert_eq!(sizes(4, [0.9, 0.0, 0.1, 0.0]), [3, 0, 1, 0]);
+    assert_eq!(sizes(4, [0.9, 0.0, 0.0, 0.1]), [3, 0, 0, 1]);
+    assert_eq!(sizes(4, [0.9, 0.1, 0.0, 0.0]), [4, 0, 0, 0]);
+    assert_eq!(sizes(3, [0.5, 0.0, 0.5, 0.0]), [2, 0, 1, 0]);
+    assert_eq!(sizes(10, [0.5, 0.2, 0.1, 0.2]), [5, 2, 1, 2]);
+}
+
+#[test]
+fn trials_and_groups_need_names() {
+    let refused = |trials: &[(&str, &str)]| {
+        let trials: Vec<_> = (trials.iter().map(|(t, g)| (t.to_string(), g.to_string()))).collect();
+        let error = assign_grouped_splits(&trials, SplitFraction::default(), 1).unwrap_err();
+        error.to_string()
+    };
+    let unnamed = "invalid split configuration: a trial or its group has an empty name";
+    assert_eq!(refused(&[("t0", "g0"), ("", "g1")]), unnamed);
+    assert_eq!(refused(&[("t0", "g0"), ("t1", "")]), unnamed);
+    let nothing = "invalid split configuration: cannot partition empty trial list";
+    assert_eq!(refused(&[]), nothing);
 }
 
 /// Tasks that only outsiders ran cannot train, calibrate or test anything on their own.
@@ -816,11 +863,11 @@ fn roles_of_outsider_agents_are_read_from_old_splits() {
         let mut tables = with_outsiders(30, agents, 111);
         plan_and_store(&mut tables).unwrap();
         let mut old = tables.clone();
-        old.splits_made_with = Some(MadeWith {
-            rule: 1,
-            outsider_agents: None,
-            ..tables.splits_made_with.clone().unwrap()
-        });
+        // The first version wrote neither the rule nor the roles.
+        let mut made_with = serde_json::to_value(&tables.splits_made_with).unwrap();
+        let fields = made_with.as_object_mut().unwrap();
+        fields.retain(|field, _| field == "seed" || field == "group_by");
+        old.splits_made_with = serde_json::from_value(made_with).unwrap();
         check_tables(&old).unwrap();
         assert!(!plan(&old).unwrap().splits.changed);
         for t in [&mut tables, &mut old] {

@@ -2,11 +2,11 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use halbrand_math::Matrix;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{HollinError, HollinResult};
 use crate::features::check_finite;
-use crate::numeric::Matrix;
 
 const DEEPEST: usize = 5;
 const SMALLEST_LEAF: usize = 3;
@@ -100,14 +100,6 @@ struct Grower<'a> {
     stop: &'a AtomicBool,
 }
 
-/// The best split of a node, before its children exist.
-struct Candidate {
-    column: usize,
-    threshold: f64,
-    left: Vec<f64>,
-    right: Vec<f64>,
-}
-
 impl Grower<'_> {
     /// Adds a node for these rows and everything below it, and returns its position.
     /// `constant` columns at the front of the draw are known to be the same in all rows.
@@ -127,32 +119,33 @@ impl Grower<'_> {
             return position;
         }
         let (best, constant) = self.best_split(&rows, &counts, constant);
-        let Some(best) = best.filter(|b| self.helps(b, &counts)) else {
+        let Some((column, threshold)) = best else {
             return position;
         };
-        let column = &self.columns[best.column];
+        let values = &self.columns[column];
         let (left, right) = rows
             .into_iter()
-            .partition(|&row| f64::from(column[row]) <= best.threshold);
+            .partition(|&row| f64::from(values[row]) <= threshold);
         let left = self.grow(left, depth + 1, constant);
         let right = self.grow(right, depth + 1, constant);
         self.nodes[position].split = Some(Split {
-            column: best.column,
-            threshold: best.threshold,
+            column,
+            threshold,
             left,
             right,
         });
         position
     }
 
-    /// The split with the purest children, and the number of columns now known to be constant.
+    /// The column and threshold with the purest children, and the number of columns now known to be
+    /// constant.
     fn best_split(
         &mut self,
         rows: &[usize],
         counts: &[f64],
         constant: usize,
-    ) -> (Option<Candidate>, usize) {
-        let mut best: Option<Candidate> = None;
+    ) -> (Option<(usize, f64)>, usize) {
+        let mut best = None;
         let mut best_value = f64::NEG_INFINITY;
         let mut round = self.draw.start(constant);
         while let Some(column) = round.next_column() {
@@ -176,27 +169,13 @@ impl Grower<'_> {
                 let value = -(on_right as f64) * gini(&right) - on_left as f64 * gini(&left);
                 if value > best_value {
                     best_value = value;
-                    best = Some(Candidate {
-                        column,
-                        threshold: f64::from(pair[0].0) / 2.0 + f64::from(pair[1].0) / 2.0,
-                        left: left.clone(),
-                        right,
-                    });
+                    let threshold = f64::from(pair[0].0) / 2.0 + f64::from(pair[1].0) / 2.0;
+                    best = Some((column, threshold));
                 }
             }
         }
         let constant = round.finish();
         (best, constant)
-    }
-
-    /// A split must not leave the children less pure than their parent.
-    fn helps(&self, split: &Candidate, counts: &[f64]) -> bool {
-        let size = |counts: &[f64]| counts.iter().sum::<f64>();
-        let here = size(counts);
-        let gain = gini(counts)
-            - size(&split.right) / here * gini(&split.right)
-            - size(&split.left) / here * gini(&split.left);
-        here / self.labels.len() as f64 * gain + f64::EPSILON >= 0.0
     }
 }
 
@@ -403,20 +382,54 @@ impl TryFrom<TreeFile> for Tree {
 mod tests {
     use super::*;
 
+    fn grow(x: &Matrix, labels: &[usize], classes: usize, seed: u64) -> Tree {
+        Tree::grow(x, labels, classes, seed, &AtomicBool::new(false))
+    }
+
     #[test]
     fn equally_good_splits_are_chosen_as_scikit_learn_chooses_them() {
         let value = |row: usize, column: usize| (row * row + 3 * column * row + column) % 5 / 2;
         let row = |row| (0..4).map(|c| value(row, c) as f64).collect::<Vec<_>>();
         let labels: Vec<usize> = (0..20).map(|row| row * 7 / 3 % 3).collect();
         let x = Matrix::from_rows(4, (0..20).map(row));
-        let go_on = AtomicBool::new(false);
-        let tree = TreeFile::from(Tree::grow(&x, &labels, 3, 2, &go_on));
+        let tree = TreeFile::from(grow(&x, &labels, 3, 2));
         // From DecisionTreeClassifier(max_depth=5, min_samples_leaf=3, random_state=2).
         assert_eq!(tree.feature, [0, 2, 1, -2, -2, -2, 3, -2, -2]);
         assert_eq!(
             tree.threshold,
             [1.0, 1.5, 1.0, -2.0, -2.0, -2.0, 1.0, -2.0, -2.0]
         );
+    }
+
+    /// It has impure nodes at the lowest level on both sides, and some with five rows, which is one
+    /// too few to split.
+    #[test]
+    fn a_deep_tree_is_the_one_that_scikit_learn_grows() {
+        let value =
+            |row: usize, column: usize| (2 * row * row + 3 * column * row + column) % 11 / 2;
+        let row = |row| (0..4).map(|c| value(row, c) as f64).collect::<Vec<_>>();
+        let labels: Vec<usize> = (0..60).map(|r| (r * 7 / 3 + r * r / 5) % 3).collect();
+        let x = Matrix::from_rows(4, (0..60).map(row));
+        let tree = TreeFile::from(grow(&x, &labels, 3, 0));
+        // From DecisionTreeClassifier(max_depth=5, min_samples_leaf=3, random_state=0).
+        assert_eq!(
+            tree.feature,
+            [3, 0, -2, 0, 1, -2, 2, -2, -2, 2, 2, -2, -2, -2, 2, -2, -2]
+        );
+        let thresholds = tree.threshold.iter().filter(|t| **t != NO_COLUMN as f64);
+        assert!(thresholds.eq(&[4.5, 0.5, 3.5, 0.5, 0.5, 2.5, 0.5, 3.5]));
+    }
+
+    #[test]
+    fn the_seed_decides_between_equally_good_splits() {
+        let x = Matrix::from_rows(2, (0..8).map(|row| [f64::from(row); 2]));
+        let labels = [0, 0, 0, 0, 1, 1, 1, 1];
+        let first = |seed| TreeFile::from(grow(&x, &labels, 2, seed)).feature[0];
+        let mut found = (0..20).map(first).collect::<Vec<_>>();
+        assert_eq!(found, (0..20).map(first).collect::<Vec<_>>());
+        found.sort_unstable();
+        found.dedup();
+        assert_eq!(found, [0, 1]);
     }
 
     #[test]
@@ -446,6 +459,50 @@ mod tests {
                 .len()
         };
         assert_eq!((nodes(false), nodes(true)), (3, 1));
+    }
+
+    #[test]
+    fn a_tree_file_must_be_complete() {
+        let stump = || TreeFile {
+            left: vec![1, -1, -1],
+            right: vec![2, -1, -1],
+            feature: vec![0, -2, -2],
+            threshold: vec![0.5, -2.0, -2.0],
+            leaf_shares: vec![vec![0.5, 0.5], vec![1.0, 0.0], vec![0.0, 1.0]],
+        };
+        assert!(Tree::try_from(stump()).is_ok());
+        let refusal = |change: fn(&mut TreeFile)| {
+            let mut file = stump();
+            change(&mut file);
+            let Err(error) = Tree::try_from(file) else {
+                panic!("the file was accepted");
+            };
+            error.to_string()
+        };
+        let shorter: [fn(&mut TreeFile); 5] = [
+            |t| t.right.truncate(2),
+            |t| t.feature.truncate(2),
+            |t| t.threshold.truncate(2),
+            |t| t.leaf_shares.truncate(2),
+            |t| {
+                *t = TreeFile {
+                    left: vec![],
+                    right: vec![],
+                    feature: vec![],
+                    threshold: vec![],
+                    leaf_shares: vec![],
+                }
+            },
+        ];
+        for change in shorter {
+            assert!(refusal(change).contains("empty or its lists differ"));
+        }
+        for one_child in [
+            |t: &mut TreeFile| t.left[0] = -1,
+            |t: &mut TreeFile| t.right[0] = -1,
+        ] {
+            assert!(refusal(one_child).contains("children are out of order"));
+        }
     }
 
     #[test]

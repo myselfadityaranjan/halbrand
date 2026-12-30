@@ -151,6 +151,29 @@ Wrong names: as many in both runs.";
 }
 
 #[test]
+fn compare_says_which_trials_it_left_out() {
+    let study = study();
+    let first = run(&study, fit_request(&study, Logistic)).unwrap().1;
+    let mut fewer = study.clone();
+    let place = |study: &[Trial]| study.iter().position(|t| t.record.role == Test).unwrap();
+    fewer.remove(place(&fewer));
+    let unlabelled = place(&fewer);
+    fewer[unlabelled].record.label = None;
+    let second = run(&fewer, fit_request(&fewer, Logistic)).unwrap().1;
+    let run = |name, report| Run { name, report };
+    let text = |a, b| {
+        compare_runs(&run("one", a), &run("two", b))
+            .unwrap()
+            .to_string()
+    };
+    let found = text(&first, &second);
+    let expected = "10 trials compared, in 10 independent groups. Left out: 1 trial tested in A \
+                    alone. Left out: 1 trial with different labels.\n";
+    assert!(found.contains(expected), "{found}");
+    assert!(!text(&first, &first).contains("Left out"));
+}
+
+#[test]
 fn six_groups_are_enough_to_tell_two_runs_apart() {
     let text = |groups: usize| {
         let mut study = study();
@@ -259,7 +282,13 @@ fn a_model_that_named_only_outsiders_did_give_names() {
     let text = report.to_string();
     assert!(text.contains("It never gave a known agent a name."));
     assert!(text.contains("Outsiders named: 25% of trials"));
-    assert!(!text.contains("It never gave a name."));
+    for wrong in [
+        "It never gave a name.",
+        "It never gave these names",
+        "Weakest agent",
+    ] {
+        assert!(!text.contains(wrong), "{text}");
+    }
 }
 
 #[test]
@@ -288,4 +317,6 @@ fn names_from_a_file_cannot_change_the_terminal() {
     let text = run(&study, request(&study)).unwrap().1.to_string();
     assert!(!text.contains('\u{1b}'));
     assert!(text.contains("platform = \\u{1b}[2Jtablet\\nTested on: everything, unlike"));
+    // No outsider was tested on it.
+    assert!(!text.contains("of 0 outsiders"), "{text}");
 }

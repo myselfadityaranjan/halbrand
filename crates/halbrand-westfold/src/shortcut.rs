@@ -5,9 +5,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use halbrand_math::largest;
+use halbrand_math::logistic::{Flags, Model, Problem};
 use serde::{Deserialize, Serialize};
 
-use crate::logistic::{Model, Rows};
 use crate::tables::Trial;
 
 const FOLDS: usize = 5;
@@ -17,19 +18,21 @@ const SIGNIFICANT: f64 = 0.05;
 /// Names that are unique to a trial or task say nothing about new ones.
 const NOT_SETUP: [&str; 2] = ["trial_id", "task_lineage"];
 
-/// What a classifier gets right that sees only the context records.
+/// How well the context records alone name the agent.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SetupShortcut {
-    /// Measured on tasks that the classifier did not learn from. `None` if there is only one
-    /// task or one agent.
+    /// What a classifier that sees all fields gets right on tasks that it did not learn from.
+    /// `None` if there is only one task or one agent.
     pub accuracy: Option<f64>,
     /// What always naming the most common agent gets right.
     pub chance: Option<f64>,
-    /// Whether the setup is right clearly more often than chance: always, or by at least 10 points
-    /// and in so many tasks that luck would do it less than once in 20 times.
+    /// Whether that is clearly more than chance: at least 10 points more, and either always right
+    /// or better in so many tasks that luck would do it less than once in 20 times.
     pub clear: bool,
     /// The context fields that do so on their own, best first.
     pub fields: Vec<SetupField>,
+    /// The pairs of the remaining fields that do so together, best first.
+    pub pairs: Vec<SetupPair>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -38,88 +41,91 @@ pub struct SetupField {
     pub accuracy: f64,
 }
 
-/// One context field and its value.
-type Token<'a> = (&'a str, Option<&'a str>);
-
-fn setup_of<'a>(run: &Trial<'a>) -> Vec<Token<'a>> {
-    let fields = run.context.into_iter().flatten();
-    fields
-        .map(|(name, value)| (name.as_str(), value.as_deref()))
-        .filter(|(name, _)| !NOT_SETUP.contains(name))
-        .collect()
+/// Two context fields that name the agent together, though neither does on its own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetupPair {
+    pub fields: [String; 2],
+    pub accuracy: f64,
 }
 
-fn only<'a>(rows: &[Vec<Token<'a>>], name: &str) -> Vec<Vec<Token<'a>>> {
-    let of_field = |row: &Vec<Token<'a>>| {
-        let tokens = row.iter().copied();
-        tokens.filter(|(field, _)| *field == name).collect()
-    };
-    rows.iter().map(of_field).collect()
+impl SetupShortcut {
+    /// What the best of these classifiers gets right.
+    pub(crate) fn best_accuracy(&self) -> Option<f64> {
+        let fields = self.fields.iter().map(|f| f.accuracy);
+        let clear = fields.chain(self.pairs.iter().map(|p| p.accuracy));
+        Some(clear.fold(self.accuracy?, f64::max))
+    }
+}
+
+/// The value of one context field in each run, or `None` where it was not recorded.
+type Column<'a> = Vec<Option<Option<&'a str>>>;
+
+/// The context fields that could say something about new runs.
+fn columns<'a>(runs: &[(&Trial<'a>, &str)]) -> BTreeMap<&'a str, Column<'a>> {
+    let mut columns = BTreeMap::new();
+    for (i, (run, _)) in runs.iter().enumerate() {
+        for (name, value) in run.context.into_iter().flatten() {
+            if !NOT_SETUP.contains(&name.as_str()) {
+                let column = columns.entry(name.as_str());
+                column.or_insert_with(|| vec![None; runs.len()])[i] = Some(value.as_deref());
+            }
+        }
+    }
+    columns
 }
 
 /// Asks how well the context records of labelled runs name the agent.
 pub fn setup_shortcut(runs: &[&Trial]) -> SetupShortcut {
     let labelled: Vec<(&Trial, &str)> = runs.iter().filter_map(|t| Some((*t, t.agent?))).collect();
-    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-    for (_, agent) in &labelled {
-        *counts.entry(agent).or_default() += 1;
-    }
-    let Some(most) = counts.values().copied().max() else {
+    let Some(table) = Table::of(&labelled) else {
         return SetupShortcut::default();
     };
-    let names: Vec<&str> = counts.keys().copied().collect();
-    let common = names.iter().position(|a| counts[a] == most).unwrap_or(0);
-    let agents: Vec<usize> = labelled
-        .iter()
-        .filter_map(|(_, agent)| names.binary_search(agent).ok())
-        .collect();
-    let table = Table {
-        folds: folds(&labelled),
-        groups: labelled.iter().map(|(t, _)| t.group.as_str()).collect(),
-        classes: names.len(),
-        common,
-        agents,
+    let columns = columns(&labelled);
+    let everything = |run: usize| {
+        let recorded = columns
+            .iter()
+            .filter_map(move |(name, c)| Some((name, c[run]?)));
+        recorded.collect()
     };
-    let share = |hits: usize| hits as f64 / labelled.len() as f64;
-    let chance = share(most);
-    let clear = |hits: &[bool], tests: usize| {
-        let luck = table.chance_of_luck(hits) * tests as f64;
-        let certain = count(hits) == hits.len() || luck < SIGNIFICANT;
-        share(count(hits)) >= chance + NOTABLE - 1e-9 && certain
-    };
-
-    let everything: Vec<Vec<Token>> = labelled.iter().map(|(t, _)| setup_of(t)).collect();
-    let Some(hits) = table.held_out_hits(&everything) else {
+    let Some(hits) = table.held_out_hits(everything) else {
         return SetupShortcut {
-            chance: Some(chance),
+            chance: Some(table.chance),
             ..SetupShortcut::default()
         };
     };
-    let names: BTreeSet<&str> = everything.iter().flatten().map(|(name, _)| *name).collect();
-    let alone = names
-        .into_iter()
-        .map(|name| (name, only(&everything, name)));
+
     // A field that is only recorded for some runs can give the agent away as well.
-    let varying: Vec<(&str, Vec<Vec<Token>>)> = alone
-        .filter(|(_, rows)| rows.iter().any(|row| *row != rows[0]))
+    let varying = columns.iter().filter(|(_, c)| c.iter().any(|v| *v != c[0]));
+    let mut varying: Vec<Field> = varying
+        .filter_map(|(name, values)| {
+            let hits = table.held_out_hits(|run| values[run].into_iter().collect())?;
+            Some(Field { name, values, hits })
+        })
         .collect();
-    let mut fields: Vec<SetupField> = varying
-        .iter()
-        .filter_map(|(name, rows)| {
-            let hits = table.held_out_hits(rows)?;
-            clear(&hits, varying.len()).then(|| SetupField {
-                field: (*name).to_owned(),
-                accuracy: share(count(&hits)),
-            })
+    let tests = varying.len();
+    let telling = varying.extract_if(.., |field| table.tells(field, tests));
+    let mut fields: Vec<SetupField> = telling
+        .map(|field| SetupField {
+            field: field.name.to_owned(),
+            accuracy: share(&field.hits),
         })
         .collect();
     fields.sort_by(|a, b| b.accuracy.total_cmp(&a.accuracy));
     SetupShortcut {
-        accuracy: Some(share(count(&hits))),
-        chance: Some(chance),
-        clear: clear(&hits, 1),
+        accuracy: Some(share(&hits)),
+        chance: Some(table.chance),
+        clear: table.is_notable(&hits)
+            && (share(&hits) == 1.0 || table.chance_of_luck(&hits) < SIGNIFICANT),
         fields,
+        pairs: table.telling_pairs(&varying),
     }
+}
+
+/// A context field that is not the same in all runs, and which runs it names correctly.
+struct Field<'a> {
+    name: &'a str,
+    values: &'a Column<'a>,
+    hits: Vec<bool>,
 }
 
 struct Table<'a> {
@@ -129,14 +135,78 @@ struct Table<'a> {
     classes: usize,
     /// The most common class.
     common: usize,
+    /// The share of runs that belong to it.
+    chance: f64,
     /// The class of each run.
     agents: Vec<usize>,
 }
 
-impl Table<'_> {
-    /// Which runs are named correctly by a classifier that did not see their task.
-    fn held_out_hits<T: Ord>(&self, tokens: &[Vec<T>]) -> Option<Vec<bool>> {
+impl<'a> Table<'a> {
+    /// `None` without a run.
+    fn of(runs: &'a [(&Trial, &str)]) -> Option<Self> {
+        let names: BTreeSet<&str> = runs.iter().map(|(_, agent)| *agent).collect();
+        let class: BTreeMap<&str, usize> = names.into_iter().zip(0..).collect();
+        let agents: Vec<usize> = runs.iter().map(|(_, agent)| class[agent]).collect();
+        let mut counts = vec![0_usize; class.len()];
+        for agent in &agents {
+            counts[*agent] += 1;
+        }
+        let most = counts.iter().max()?;
+        Some(Self {
+            folds: folds(runs),
+            groups: runs.iter().map(|(run, _)| run.group.as_str()).collect(),
+            classes: counts.len(),
+            common: counts.iter().position(|n| n == most)?,
+            chance: *most as f64 / runs.len() as f64,
+            agents,
+        })
+    }
+
+    fn is_notable(&self, hits: &[bool]) -> bool {
+        share(hits) >= self.chance + NOTABLE - 1e-9
+    }
+
+    /// Whether one of `tests` fields names the agent on its own.
+    fn tells(&self, field: &Field, tests: usize) -> bool {
+        let mut recorded = field.values.iter().zip(&field.hits);
+        let always = recorded.all(|(value, hit)| value.is_none() || *hit);
+        let luck = || self.chance_of_luck(&self.hits_in_order(|run| field.values[run]));
+        self.is_notable(&field.hits) && (always || luck() * (tests as f64) < SIGNIFICANT)
+    }
+
+    /// A classifier that adds fields up misses agents that swap sides: A on a Mac in one harness
+    /// and on Linux in the other, and B the other way round. So each pair of values is a value of
+    /// its own here.
+    fn telling_pairs(&self, fields: &[Field]) -> Vec<SetupPair> {
+        let tests = fields.len() * fields.len().saturating_sub(1) / 2;
+        let telling = |a: &Field, b: &Field| {
+            let values = |run: usize| (a.values[run], b.values[run]);
+            // In the few runs of a small study, one of many pairs is always right by luck.
+            let luck = self.chance_of_luck(&self.hits_in_order(values));
+            if luck * tests as f64 >= SIGNIFICANT {
+                return None;
+            }
+            let hits = self.held_out_hits(|run| vec![values(run)])?;
+            let is_better = share(&hits) > share(&a.hits).max(share(&b.hits));
+            (is_better && self.is_notable(&hits)).then(|| SetupPair {
+                fields: [a.name.to_owned(), b.name.to_owned()],
+                accuracy: share(&hits),
+            })
+        };
+        let mut found = Vec::new();
+        for (i, first) in fields.iter().enumerate() {
+            let pairs = fields[i + 1..].iter();
+            found.extend(pairs.filter_map(|second| telling(first, second)));
+        }
+        found.sort_by(|a, b| b.accuracy.total_cmp(&a.accuracy));
+        found
+    }
+
+    /// Which runs are named correctly by a classifier that did not see their task. `tokens` says
+    /// what it sees of each run.
+    fn held_out_hits<T: Ord>(&self, tokens: impl Fn(usize) -> Vec<T>) -> Option<Vec<bool>> {
         let folds = self.folds.as_ref().filter(|_| self.classes > 1)?;
+        let tokens: Vec<Vec<T>> = (0..folds.len()).map(tokens).collect();
         let distinct: BTreeSet<&T> = tokens.iter().flatten().collect();
         let index: BTreeMap<&T, usize> = distinct.into_iter().zip(0..).collect();
         let rows: Vec<Vec<usize>> = tokens
@@ -145,10 +215,11 @@ impl Table<'_> {
             .collect();
 
         let mut hits = vec![false; rows.len()];
-        for fold in 0..=folds.iter().copied().max()? {
+        for held_out in 0..=folds.iter().copied().max()? {
             let mut learned: BTreeMap<&[usize], Vec<f64>> = BTreeMap::new();
             let mut seen = BTreeSet::new();
-            for (i, row) in rows.iter().enumerate().filter(|(i, _)| folds[*i] != fold) {
+            let teachers = rows.iter().enumerate();
+            for (i, row) in teachers.filter(|(i, _)| folds[*i] != held_out) {
                 let counts = learned
                     .entry(row)
                     .or_insert_with(|| vec![0.0; self.classes]);
@@ -156,25 +227,46 @@ impl Table<'_> {
                 seen.insert(self.agents[i]);
             }
             let classes = Vec::from_iter(seen);
-            let model = (classes.len() > 1).then(|| {
-                let rows: Vec<Rows> = learned
-                    .into_iter()
-                    .map(|(on, counts)| Rows {
-                        on: on.to_vec(),
-                        per_class: classes.iter().map(|class| counts[*class]).collect(),
-                    })
-                    .collect();
-                Model::fit(&rows, index.len(), classes.len())
-            });
+            let model = (classes.len() > 1).then(|| fit(&learned, index.len(), &classes));
+            let only = classes.first().copied().unwrap_or(self.common);
             let mut named: BTreeMap<&[usize], usize> = BTreeMap::new();
-            for (i, row) in rows.iter().enumerate().filter(|(i, _)| folds[*i] == fold) {
-                let guess = *named.entry(row).or_insert_with(|| {
-                    classes[model.as_ref().map_or(0, |model| model.predict(row))]
+            let judged = rows.iter().enumerate();
+            for (i, row) in judged.filter(|(i, _)| folds[*i] == held_out) {
+                let guess = *named.entry(row).or_insert_with(|| match &model {
+                    Some(model) => classes[most_likely(model, row, index.len())],
+                    None => only,
                 });
                 hits[i] = guess == self.agents[i];
             }
         }
         Some(hits)
+    }
+
+    /// Which runs are named correctly if every task is judged by the tasks before it, where a value
+    /// stands for the agent that had it most often.
+    ///
+    /// Held-out tasks have learned from each other, so that luck spreads from one to the next. Here
+    /// each task is a new toss of the coin.
+    fn hits_in_order<T: Ord>(&self, value: impl Fn(usize) -> T) -> Vec<bool> {
+        let mut tasks: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for (run, task) in self.groups.iter().enumerate() {
+            tasks.entry(task).or_default().push(run);
+        }
+        let mut seen: BTreeMap<T, Vec<usize>> = BTreeMap::new();
+        let mut hits = vec![false; self.agents.len()];
+        for runs in tasks.values() {
+            for &run in runs {
+                let guess = seen.get(&value(run)).and_then(|counts| single_most(counts));
+                hits[run] = guess.unwrap_or(self.common) == self.agents[run];
+            }
+            for &run in runs {
+                let counts = seen
+                    .entry(value(run))
+                    .or_insert_with(|| vec![0; self.classes]);
+                counts[self.agents[run]] += 1;
+            }
+        }
+        hits
     }
 
     /// A sign test across tasks: how likely is it that the classifier beats always naming the most
@@ -192,8 +284,45 @@ impl Table<'_> {
     }
 }
 
-fn count(hits: &[bool]) -> usize {
-    hits.iter().filter(|hit| **hit).count()
+/// Learns the agents from what is on in each kind of row, and how often each class had it.
+fn fit(learned: &BTreeMap<&[usize], Vec<f64>>, columns: usize, classes: &[usize]) -> Model {
+    let rows = Flags {
+        columns,
+        on: learned.keys().copied().collect(),
+    };
+    let counts = learned.values();
+    let seen: Vec<f64> = counts
+        .flat_map(|counts| classes.iter().map(|class| counts[*class]))
+        .collect();
+    let problem = Problem {
+        rows: &rows,
+        seen: &seen,
+        classes: classes.len(),
+        intercepts: true,
+        stop: None,
+    };
+    problem.solve().unwrap_or_else(|last| last.closest)
+}
+
+/// The class with the highest score, and the first of them in a tie.
+fn most_likely(model: &Model, on: &[usize], columns: usize) -> usize {
+    let row = Flags {
+        columns,
+        on: vec![on],
+    };
+    largest(&model.scores(&row, 0)).map_or(0, |(class, _)| class)
+}
+
+/// The position of the largest count, unless another one is as large.
+fn single_most(counts: &[usize]) -> Option<usize> {
+    let most = counts.iter().max()?;
+    let mut largest = (0..counts.len()).filter(|&i| counts[i] == *most);
+    let first = largest.next();
+    first.filter(|_| largest.next().is_none())
+}
+
+fn share(hits: &[bool]) -> f64 {
+    hits.iter().filter(|hit| **hit).count() as f64 / hits.len() as f64
 }
 
 /// The chance that at least `k` of `n` coin tosses show heads.

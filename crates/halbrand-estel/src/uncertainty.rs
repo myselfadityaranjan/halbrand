@@ -1,10 +1,10 @@
 //! Intervals for shares, and how well probabilities match what happens.
 
+use halbrand_math::Rng;
 use serde::{Deserialize, Serialize};
 
 use crate::beta::{beta_quantile, t_critical_squared};
 use crate::error::{invalid, EstelResult};
-use crate::rng::Rng;
 
 /// Larger samples are refused, because nobody has them and rounding would spoil the answer.
 const MOST_TRIALS: usize = 1_000_000_000;
@@ -60,9 +60,11 @@ pub struct CalibrationBin {
     pub bin_index: usize,
     pub lower_edge: f64,
     pub upper_edge: f64,
+    /// How many probabilities lie in this range.
     pub support: usize,
-    pub mean_predicted: f64,
-    pub observed_frequency: f64,
+    /// `None` if there are none.
+    pub mean_predicted: Option<f64>,
+    pub observed_frequency: Option<f64>,
 }
 
 /// How far predicted probabilities are from what happened.
@@ -225,7 +227,7 @@ pub fn grouped_bootstrap_ci(
         return invalid("the denominators of the groups must add up to more than 0");
     };
 
-    let mut rng = Rng::new(seed);
+    let mut rng = Rng::new(seed, 0);
     let m = clusters.len();
     let mut estimates: Vec<f64> = (0..n_resamples)
         .filter_map(|_| ratio(&mut (0..m).map(|_| clusters[rng.below(m)])))
@@ -237,12 +239,10 @@ pub fn grouped_bootstrap_ci(
         return invalid("the values of the groups are too large to add up or divide");
     }
     estimates.sort_by(f64::total_cmp);
+    // Alpha lies between 0 and 1, so both places are within the list.
     let count = estimates.len() as f64;
-    let last = estimates.len() - 1;
-    let lower = ((alpha / 2.0 * count).floor() as usize).min(last);
-    let upper = (((1.0 - alpha / 2.0) * count).ceil() as usize)
-        .saturating_sub(1)
-        .min(last);
+    let lower = (alpha / 2.0 * count).floor() as usize;
+    let upper = (((1.0 - alpha / 2.0) * count).ceil() as usize).saturating_sub(1);
 
     Ok(BootstrapCi {
         mean,
@@ -298,14 +298,12 @@ pub fn brier_calibration(
         let lower_edge = (i as f64) / (num_bins as f64);
         let upper_edge = ((i + 1) as f64) / (num_bins as f64);
         let support = bin_count[i];
-        let (mean_predicted, observed_frequency) = if support > 0 {
-            let mp = bin_sum_p[i] / (support as f64);
-            let of = bin_sum_y[i] / (support as f64);
-            ece += ((support as f64) / (n as f64)) * (mp - of).abs();
-            (mp, of)
-        } else {
-            (0.0, 0.0)
-        };
+        let average = |sum: f64| (support > 0).then_some(sum / support as f64);
+        let mean_predicted = average(bin_sum_p[i]);
+        let observed_frequency = average(bin_sum_y[i]);
+        if let (Some(predicted), Some(observed)) = (mean_predicted, observed_frequency) {
+            ece += support as f64 / n as f64 * (predicted - observed).abs();
+        }
         bins.push(CalibrationBin {
             bin_index: i,
             lower_edge,

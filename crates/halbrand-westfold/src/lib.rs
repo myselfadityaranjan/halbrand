@@ -5,7 +5,6 @@ mod error;
 mod factors;
 mod groups;
 mod links;
-mod logistic;
 mod outsiders;
 mod plan;
 mod planner;
@@ -29,7 +28,7 @@ pub use planner::{
     analyze_coverage, CollectionPlan, CoverageStatus, MissingSlot, ObservedSlot,
     RepairRecommendation,
 };
-pub use shortcut::{setup_shortcut, SetupField, SetupShortcut};
+pub use shortcut::{setup_shortcut, SetupField, SetupPair, SetupShortcut};
 pub use splits::{assign_grouped_splits, SplitFraction, SplitRole, TrialSplitRow, SPLIT_RULE};
 pub use study_splits::StudySplits;
 pub use tables::{
