@@ -100,7 +100,10 @@ fn a_fit_needs_every_agent_and_shared_runners() {
     let judge = |cells| check_fit(&agents, runs(cells));
 
     let missing = judge(&[("A", "X", 9), ("B", "X", 9)]);
-    assert!(missing.absent.unwrap().contains(" is left of C, "));
+    assert!(missing
+        .absent
+        .unwrap()
+        .starts_with("there is no usable fit trial of C, "));
     assert_eq!(missing.confounded, None);
 
     let apart = judge(&[("A", "X", 9), ("B", "X", 9), ("C", "Y", 9)]);

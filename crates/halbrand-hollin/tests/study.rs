@@ -9,8 +9,11 @@ use halbrand_hollin::{
     fit_models, recording_digest, why_evaluation_is_stale, EstimatorName, FitRequest, HollinError,
     OutsiderAgent, SealedTest, SelectedBecause, TestRequest, TestSet, Trial, WithdrawnTrial,
 };
-use halbrand_westfold::SplitRole::{
-    Calibration, Fit, OutsiderCalibration, OutsiderDev, OutsiderTest, Selection, Test,
+use halbrand_westfold::{
+    SplitRole::{
+        Calibration, Fit, OutsiderCalibration, OutsiderDev, OutsiderTest, Selection, Test,
+    },
+    Warning, WarningCode,
 };
 use serde_json::{json, Value};
 use EstimatorName::{CellPurity, Logistic, Majority, WhiteTree};
@@ -138,10 +141,11 @@ fn too_few_outsiders_to_check_the_limit_are_warned_about() {
 
 #[test]
 fn missing_trials_are_warned_about_unless_the_study_is_a_negative_control() {
-    let warnings = |negative_control| {
+    let warnings = |negative_control: bool| {
         let mut request = fit_request(&easy_study(), Logistic);
-        request.missing_trials = 2;
-        request.negative_control = negative_control;
+        request.design.missing_trials = 2;
+        request.design.confounded = negative_control.then(|| "no runner is shared".to_owned());
+        request.allow_negative_control = true;
         fit_models(request).unwrap().0.warnings
     };
     assert_eq!(
@@ -152,6 +156,86 @@ fn missing_trials_are_warned_about_unless_the_study_is_a_negative_control() {
         ]
     );
     assert!(warnings(true).is_empty());
+}
+
+/// Two agents under runner X, of which only `shared` fit trials of B ran there.
+fn with_shared_runner(shared: usize) -> Vec<Trial> {
+    let mut study = easy_study();
+    let b = |t: &&mut Trial| t.record.role == Fit && t.record.label.as_deref() == Some("B");
+    for t in study.iter_mut().filter(b).skip(shared) {
+        t.record.context.insert("runner".into(), "Y".into());
+    }
+    study
+}
+
+#[test]
+fn agents_that_share_no_runner_only_train_a_negative_control() {
+    let mut request = fit_request(&with_shared_runner(0), Logistic);
+    let error = fit_models(request.clone()).unwrap_err();
+    let why = "in the usable fit trials, A and B share no runner".to_owned();
+    assert_eq!(error, HollinError::Confounded { why: why.clone() });
+
+    request.allow_negative_control = true;
+    let (report, models) = fit_models(request.clone()).unwrap();
+    assert!(report.negative_control);
+    assert_eq!(report.design_problems.len(), 1);
+    assert_eq!(report.design_problems[0].text, why);
+    assert!(report.warnings.contains(&why));
+    let test = test_request(&with_shared_runner(0), report, &models);
+    let tested = SealedTest::new(test).unwrap().run(FIRST_LOOK).unwrap();
+    assert!(tested.negative_control && tested.warnings.contains(&why));
+
+    // The plan may have said so already, about the study as a whole.
+    let known = Warning {
+        code: WarningCode::NoSharedRunner,
+        text: "A and B share no runner".into(),
+    };
+    request.design.problems = vec![known.clone()];
+    let (report, _) = fit_models(request).unwrap();
+    assert_eq!(report.design_problems, [known]);
+}
+
+#[test]
+fn a_study_that_is_confounded_as_a_whole_only_trains_a_negative_control() {
+    let mut request = fit_request(&easy_study(), Logistic);
+    request.design.confounded = Some("A and B share no runner".into());
+    let error = fit_models(request.clone()).unwrap_err();
+    assert!(matches!(error, HollinError::Confounded { .. }), "{error}");
+    request.allow_negative_control = true;
+    assert!(fit_models(request).unwrap().0.negative_control);
+}
+
+#[test]
+fn a_design_without_a_test_trains_nothing() {
+    let mut request = fit_request(&easy_study(), Logistic);
+    request.allow_negative_control = true;
+    request.design.refused = Some("there is nothing to test on".into());
+    let error = fit_models(request).unwrap_err();
+    assert_eq!(error.to_string(), "there is nothing to test on");
+}
+
+#[test]
+fn agents_that_hardly_share_a_runner_are_warned_about() {
+    let weak = |shared| {
+        let request = fit_request(&with_shared_runner(shared), Logistic);
+        let warnings = fit_models(request).unwrap().0.warnings;
+        warnings.iter().any(|w| w.contains("linked to the others"))
+    };
+    assert!(weak(4));
+    assert!(!weak(5));
+}
+
+#[test]
+fn an_agent_that_cannot_be_learned_stops_the_training() {
+    let mut study = easy_study();
+    for t in &mut study {
+        if t.record.label.as_deref() == Some("B") {
+            t.record.context.clear();
+        }
+    }
+    let error = fit_models(fit_request(&study, Logistic)).unwrap_err();
+    let text = error.to_string();
+    assert!(text.contains("no usable fit trial of B"), "{text}");
 }
 
 #[test]

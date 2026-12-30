@@ -12,7 +12,7 @@ Enables the canonical 5-line workflow:
 from __future__ import annotations
 
 import json
-from collections import Counter, defaultdict
+from collections import defaultdict
 from pathlib import Path
 from typing import Any, Literal
 
@@ -24,22 +24,8 @@ from halbrand._audit import (
     vocabulary_coverage,
     why_unusable,
 )
-from halbrand._bridge import (
-    analyze_coverage,
-    check_trials,
-    descriptor_for_view,
-    extract_features,
-)
-from halbrand._design import (
-    check_factors,
-    check_groups_are_not_split,
-    check_labels_match_candidates,
-    factor_warnings,
-    group_trials,
-    label_warnings,
-    retention_warnings,
-)
-from halbrand._splits import outsider_warnings, split_by_task_and_outsider
+from halbrand._bridge import check_trials, descriptor_for_view, extract_features
+from halbrand._design import check_tables, group_trials, plan_study
 from halbrand.hollin.models import (
     EstimatorName,
     SealedTest,
@@ -47,7 +33,6 @@ from halbrand.hollin.models import (
     check_estimator,
     fit_models,
     recording_digests,
-    setup_shortcut,
 )
 from halbrand.niniel import companion_agent_cohort, nine_agent_benchmark
 from halbrand.storage import RunBundle
@@ -133,6 +118,10 @@ def _active_roles(splits: list[dict[str, Any]]) -> dict[str, str]:
     return {s["trial_id"]: s["role"] for s in splits if s["excluded_reason"] is None}
 
 
+def _texts(problems: list[dict[str, str]]) -> list[str]:
+    return [problem["text"] for problem in problems]
+
+
 def _granularity(context: dict[str, dict[str, Any]], trial_id: str) -> str:
     return context.get(trial_id, {}).get("source_granularity") or "event_stream"
 
@@ -198,122 +187,16 @@ class Study:
         return view, int(ms_str)
 
     def plan(self) -> dict[str, Any]:
-        """Checks crossed-factor coverage and materializes splits by task and outsider agent.
+        """Splits the trials by task and outsider agent, and says what the design cannot show.
 
-        This is also the step that accepts changes to study.toml.
+        Trials that were added since the last plan join the part of their task. This is also the
+        step that accepts changes to study.toml.
         """
         with self.bundle.accepting_study_toml():
             return self._plan()
 
     def _plan(self) -> dict[str, Any]:
-        cfg = self.bundle.read_study_config()
-        incomplete = self.bundle.check_trials()
-        withdrawn = self.bundle.withdrawn_trials()
-        assignments = [a for a in self.bundle.read_assignments() if a["trial_id"] not in withdrawn]
-        context = {c["trial_id"]: c for c in self.bundle.read_context()}
-        labels = {lbl["trial_id"]: lbl["target"] for lbl in self.bundle.read_labels()}
-
-        check_labels_match_candidates(assignments, labels, cfg["candidates"])
-
-        groups = group_trials(assignments, context, cfg["group_by"])
-        split_settings = {"seed": cfg["seed"], "group_by": cfg["group_by"]}
-        if not self.bundle.read_splits() and assignments:
-            self.bundle.write_splits(
-                split_by_task_and_outsider(
-                    [(a, groups[a["trial_id"]]) for a in assignments], labels, seed=cfg["seed"]
-                ),
-                made_with=split_settings,
-            )
-        made_with = self.bundle.read_manifest()["splits_made_with"]
-        if made_with not in (None, split_settings):
-            raise ValueError(
-                f"the splits were made with {made_with}, but study.toml now says "
-                f"{split_settings}; make a new study to split the trials differently"
-            )
-        roles = _active_roles(self.bundle.read_splits())
-        check_groups_are_not_split(assignments, roles, groups)
-
-        # Never inspect sealed test partitions when auditing training/development coverage.
-        dev = [
-            a
-            for a in assignments
-            if a["planned_role"] == "known"
-            and roles.get(a["trial_id"]) in ("fit", "selection")
-            and a["trial_id"] in context
-            and a["trial_id"] in labels
-        ]
-        slots = [
-            {
-                "block_id": a["block_id"],
-                "candidate": labels[a["trial_id"]],
-                "runner": context[a["trial_id"]]["runner"],
-                "condition": context[a["trial_id"]].get("condition", "default"),
-                "completed": a["terminal_status"] == "completed",
-            }
-            for a in dev
-        ]
-        coverage = analyze_coverage(
-            slots,
-            candidates=cfg["candidates"],
-            runners=sorted({s["runner"] for s in slots}) or ["default"],
-            conditions=sorted({s["condition"] for s in slots}) or ["default"],
-        )
-
-        # How well agents can be told apart from the recording setup alone, on unseen tasks.
-        dev_labels = [labels[a["trial_id"]] for a in dev]
-        shortcut = setup_shortcut(
-            [context[a["trial_id"]] for a in dev],
-            dev_labels,
-            [groups[a["trial_id"]] for a in dev],
-        )
-
-        factors = check_factors(
-            cfg["vary"],
-            [
-                {**context[a["trial_id"]], "candidate": labels[a["trial_id"]]}
-                for a in dev
-                if a["terminal_status"] == "completed"
-            ],
-        )
-        outsiders = [a for a in assignments if a["planned_role"] == "outsider"]
-        outsider_agents = {labels[a["trial_id"]] for a in outsiders if a["trial_id"] in labels}
-        report = {
-            "scope": "study_plan",
-            "status": coverage["status"],
-            "assigned_trials": len(assignments),
-            "withdrawn_trials": len(withdrawn),
-            "coverage": coverage,
-            "context_shortcut_accuracy": shortcut,
-            "context_shortcut_chance": max(Counter(dev_labels).values()) / len(dev_labels),
-            "outsiders": {
-                "trials": len(outsiders),
-                "agents": len(outsider_agents),
-                "excluded_trials": sum(a["trial_id"] not in roles for a in outsiders),
-            },
-            "factors": factors,
-            "warnings": [
-                *factor_warnings(factors),
-                *outsider_warnings(
-                    outsiders, labels, roles, expected=cfg["outside_candidate_test"]
-                ),
-                *incomplete,
-                *label_warnings(self.bundle.read_labels()),
-                *retention_warnings(self.bundle.read_manifest()),
-                *self._seen_by_check(),
-            ],
-            "splits_materialized": True,
-        }
-        self.bundle.write_report("plan.json", report, sources=[a["trial_id"] for a in assignments])
-        return report
-
-    def _seen_by_check(self) -> list[str]:
-        """A check before the split has already looked at the tasks that are now kept for a test."""
-        if not self.bundle.read_manifest().get("checked_before_split"):
-            return []
-        return [
-            "`check` ran before the tasks were split, so its answers already used the test tasks; "
-            "for a test nobody has looked at, plan first and check afterwards"
-        ]
+        return plan_study(self.bundle)
 
     def check(self) -> dict[str, Any]:
         """Asks whether a comparison between the candidates could be about their harness.
@@ -331,6 +214,7 @@ class Study:
         """Does the work of `check`, and also returns its report as text."""
         cfg = self.bundle.read_study_config()
         self.bundle.check_trials()
+        check_tables(self.bundle)
         withdrawn = self.bundle.withdrawn_trials()
         labels = {lbl["trial_id"]: lbl["target"] for lbl in self.bundle.read_labels()}
         context = {c["trial_id"]: c for c in self.bundle.read_context()}
@@ -342,7 +226,6 @@ class Study:
             and a["trial_id"] in labels
             and a["trial_id"] in context
         ]
-        check_labels_match_candidates(trials, labels, cfg["candidates"])
         groups = group_trials(trials, context, cfg["group_by"])
         splits = self.bundle.read_splits()
         roles = _active_roles(splits)
@@ -411,9 +294,7 @@ class Study:
         vector, and for models that read the exact key.
         """
         cfg = self.bundle.read_study_config()
-        self.bundle.check_trials()
-        if not self.bundle.read_splits():
-            self._plan()
+        plan_report = self._plan()
 
         # A withdrawn trial still leaves its block incomplete, so it stays in the table with
         # nothing but its place in the design.
@@ -500,7 +381,10 @@ class Study:
             "request": request,
             "views": views,
             "recommendation": recommend(views, **request, has_outsiders=bool(table.outsiders)),
-            "warnings": self.bundle.check_trials(among=dev_ids),
+            "warnings": [
+                *_texts(plan_report["design_problems"]),
+                *self.bundle.check_trials(among=dev_ids),
+            ],
         }
         used = [t for t in dev_ids if t not in withdrawn]
         self.bundle.write_report("audit.json", report, sources=used)
@@ -546,16 +430,7 @@ class Study:
         if challenger:
             check_estimator(challenger)
         cfg = self.bundle.read_study_config()
-        plan_report = self._plan()
-        # Missing trials weaken a study. Agents that share no runner make it unanswerable.
-        confounded = plan_report["status"] == "confounded_no_overlap"
-        if confounded and not allow_negative_control:
-            raise ValueError(
-                "refusing unqualified attribution training: some agents share no runner with the "
-                "others, so a model could learn the runner instead. Collect the missing trials, or "
-                "pass allow_negative_control=True to train a model labelled as a negative control"
-            )
-
+        plan = self._plan()
         view, cutoff = self._primary_view_cutoff()
         withdrawn = self.bundle.withdrawn_trials()
         assignments = [a for a in self.bundle.read_assignments() if a["trial_id"] not in withdrawn]
@@ -580,8 +455,8 @@ class Study:
                 "view": view,
                 "cutoff_ms": cutoff,
                 "cutoff_unit": _cutoff_unit(cfg),
-                "negative_control": confounded,
-                "missing_trials": plan_report["coverage"]["missing_count"],
+                "plan": plan,
+                "allow_negative_control": allow_negative_control,
                 "trials": [{"record": r, "view": features[r["trial_id"]]["view"]} for r in records],
             }
         )
@@ -660,7 +535,7 @@ class Study:
             }
         )
         # Splits can be replaced after planning, so they are checked again.
-        check_groups_are_not_split(assignments, roles, groups)
+        check_tables(self.bundle)
         report = sealed_test.run(self.bundle.record_test_opening(names))
         self.bundle.write_report(
             "evaluation.json", report, sources=[f"model/{name}" for name in names] + ids
@@ -698,12 +573,24 @@ class Study:
             f"- Input Snapshot SHA-256: `{manifest['input_snapshot_sha256'][:16]}...`",
         ]
         lines += [f"- Withheld: {w}" for w in summary["withheld"]]
+
+        def warn(step: dict[str, Any]) -> None:
+            new = (f"- Warning: {w}" for w in step.get("warnings", []))
+            lines.extend(line for line in new if line not in lines)
+
         if summary["plan"]:
             lines.append(
                 f"- Coverage Status: `{summary['plan']['status']}` "
                 f"(missing slots: `{summary['plan']['coverage']['missing_count']}`)"
             )
-            lines += [f"- Warning: {w}" for w in summary["plan"]["warnings"]]
+            accuracy = summary["plan"]["context_shortcut_accuracy"]
+            if accuracy is not None:
+                chance = summary["plan"]["context_shortcut_chance"]
+                lines.append(
+                    f"- Recording setup alone: names the right agent in {accuracy:.0%} of trials "
+                    f"(chance {chance:.0%})"
+                )
+            warn(summary["plan"])
         if summary["check"]:
             lines += [
                 f"- Harness check, {' vs '.join(row['agents'])}: {row['finding']}"
@@ -712,20 +599,19 @@ class Study:
         if summary["audit"]:
             rec = summary["audit"]["recommendation"]
             lines.append(f"- Feasibility Recommendation: `{json.dumps(rec)}`")
-            found = [f"- Warning: {w}" for w in summary["audit"].get("warnings", [])]
-            lines += [line for line in found if line not in lines]
+            warn(summary["audit"])
         if summary["fit"] and summary["fit"]["negative_control"]:
             lines.append(
                 "- This is a negative control: agents share no runner, so a good score may come "
                 "from the runner alone"
             )
         if summary["fit"]:
-            lines += [f"- Warning: {w}" for w in summary["fit"]["warnings"]]
+            warn(summary["fit"])
         if summary["evaluation"]:
             lines.append(
                 f"- Test set opened: {summary['evaluation']['test_set']['times_opened']} time(s)"
             )
-            lines += [f"- Warning: {w}" for w in summary["evaluation"]["warnings"]]
+            warn(summary["evaluation"])
             lines.append(f"- Claim tested: `{summary['evaluation']['claim']}`")
             lines += _core.evaluation_markdown(json.dumps(summary["evaluation"]))
         return "\n".join(lines)

@@ -389,14 +389,15 @@ impl<'py, 'a> Packed<'py, 'a> {
     }
 }
 
-/// The rows of a table as dicts. The two columns that hold JSON are unpacked.
+/// The rows of a table as dicts. The two columns that hold JSON are replaced by what is in them.
 fn rows<'py>(py: Python<'py>, table: &Table) -> PyResult<Bound<'py, PyList>> {
     const FLAGS: &str = "quality_flags_json";
     let flags = Packed::new(py, table, FLAGS)?;
-    let factors = Packed::new(py, table, "factors_json")?;
+    const FACTORS: &str = "factors_json";
+    let factors = Packed::new(py, table, FACTORS)?;
     let columns: Vec<_> = table
         .columns()
-        .filter(|(name, _)| *name != FLAGS)
+        .filter(|(name, _)| ![FLAGS, FACTORS].contains(name))
         .map(|(name, column)| {
             let cells = match column {
                 Column::Text(texts) => {

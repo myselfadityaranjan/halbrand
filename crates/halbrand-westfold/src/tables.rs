@@ -89,6 +89,12 @@ pub struct StudyTables {
     pub splits_made_with: Option<MadeWith>,
     /// Whether any model was scored on the test set.
     pub test_opened: bool,
+    /// Whether `check` compared the agents on all tasks, before some were kept for the test.
+    #[serde(default)]
+    pub checked_before_split: bool,
+    /// In which ways the recordings look incomplete.
+    #[serde(default)]
+    pub incomplete: Vec<String>,
     pub retention: Retention,
 }
 

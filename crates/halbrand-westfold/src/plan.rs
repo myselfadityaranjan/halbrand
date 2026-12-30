@@ -114,10 +114,14 @@ pub enum WarningCode {
     FactorUnused,
     /// Outsider trials cannot show what the study wants to know.
     Outsiders,
+    /// Recordings that look incomplete.
+    EventsMissing,
     /// Labels that nobody verified.
     LabelsNotVerified,
     /// The study is older than its retention period, or does not say how old it is.
     Retention,
+    /// An earlier check already used the tasks that are now kept for the test.
+    TestTasksSeen,
 }
 
 impl WarningCode {
@@ -198,8 +202,11 @@ pub fn plan(tables: &StudyTables) -> WestfoldResult<Plan> {
     );
     let expected = tables.settings.outside_candidate_test;
     warnings.extend(outsider_warnings(&outsiders, &roles, expected));
+    let incomplete = tables.incomplete.iter().cloned();
+    warnings.extend(incomplete.map(|text| warn(WarningCode::EventsMissing, text)));
     warnings.extend(label_warnings(&tables.labels));
     warnings.extend(retention_warning(&tables.retention));
+    warnings.extend(tables.checked_before_split.then(tasks_seen));
 
     let report = PlanReport {
         scope: "study_plan".to_owned(),
@@ -246,9 +253,14 @@ pub fn plan(tables: &StudyTables) -> WestfoldResult<Plan> {
     })
 }
 
-/// Checks that every trial has a part, and that the stored splits still fit the tables.
-pub fn check_splits(tables: &StudyTables) -> WestfoldResult<()> {
-    StudySplits::in_force(tables, &tables.join()?).map(|_| ())
+/// Refuses labels that contradict the candidates. If the study is split, it also makes sure that
+/// every trial has a part, and that the splits still fit the tables.
+pub fn check_tables(tables: &StudyTables) -> WestfoldResult<()> {
+    let trials = tables.join()?;
+    if !tables.splits.is_empty() {
+        StudySplits::in_force(tables, &trials)?;
+    }
+    Ok(())
 }
 
 fn slot(trial: &Trial) -> Option<ObservedSlot> {
@@ -596,6 +608,12 @@ fn label_warnings(labels: &[Label]) -> Vec<Warning> {
             )
         })
         .collect()
+}
+
+fn tasks_seen() -> Warning {
+    let text = "`check` ran before the tasks were split, so its answers already used the test \
+                tasks; for a test nobody has looked at, plan first and check afterwards";
+    warn(WarningCode::TestTasksSeen, text.to_owned())
 }
 
 fn retention_warning(retention: &Retention) -> Option<Warning> {

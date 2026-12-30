@@ -77,21 +77,6 @@ def compute_agent_scorecard(
     return scorecard
 
 
-def setup_shortcut(
-    context: Sequence[Mapping[str, Any]], labels: Sequence[str], groups: Sequence[str]
-) -> float | None:
-    """Share of trials whose agent can be guessed from the recording setup alone.
-
-    It is measured on groups of related trials that were not used to learn the setups. `None`
-    with fewer than two groups or two agents.
-    """
-    rows = [
-        {"context": as_conditions(ctx), "label": label, "group": group}
-        for ctx, label, group in zip(context, labels, groups, strict=True)
-    ]
-    return _core.setup_shortcut_json(json.dumps(rows))
-
-
 def as_conditions(context: Mapping[str, Any]) -> dict[str, str]:
     """A context record as text. A value that was not recorded is empty."""
     return {field: "" if value is None else str(value) for field, value in context.items()}

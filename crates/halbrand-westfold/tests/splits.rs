@@ -6,8 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use common::{add, add_task, crossed, parts, plan_and_store, study};
 use halbrand_westfold::{
-    assign_grouped_splits, check_splits, plan, verify_disjoint_splits, MadeWith, SplitFraction,
-    SplitRole, StudyTables, TrialSplitRow, WestfoldError, AGENT_RESERVED, AGENT_UNKNOWN,
+    assign_grouped_splits, check_tables, plan, verify_disjoint_splits, MadeWith, SplitFraction,
+    SplitRole, StudySplits, StudyTables, TrialSplitRow, WestfoldError, AGENT_RESERVED,
+    AGENT_UNKNOWN,
 };
 use proptest::prelude::*;
 
@@ -270,14 +271,14 @@ fn added_tasks_join_the_study() {
     for task in 20..200 {
         add_task(&mut tables, task);
     }
-    let error = check_splits(&tables).unwrap_err().to_string();
+    let error = check_tables(&tables).unwrap_err().to_string();
     assert!(
         error.starts_with("720 trials (t20/A/X/80, "),
         "{error} should count them"
     );
 
     let second = plan_and_store(&mut tables).unwrap().report;
-    check_splits(&tables).unwrap();
+    check_tables(&tables).unwrap();
     let after = parts(&tables);
     assert!(before.iter().all(|(group, part)| after[group] == *part));
     assert_eq!(sizes(after.into_values()), sizes(split(200, 0)));
@@ -328,11 +329,11 @@ fn nobody_places_trials_in_splits_that_came_from_elsewhere() {
     let mut tables = crossed(12);
     plan_and_store(&mut tables).unwrap();
     tables.splits_made_with = None;
-    check_splits(&tables).unwrap();
+    check_tables(&tables).unwrap();
     assert!(!plan(&tables).unwrap().splits.changed);
     add(&mut tables, "t00", "A", "X");
     let error = plan(&tables).unwrap_err();
-    assert_eq!(error, check_splits(&tables).unwrap_err());
+    assert_eq!(error, check_tables(&tables).unwrap_err());
     let error = error.to_string();
     assert!(
         error.starts_with("1 trial (t00/A/X/48) have no row in the split table"),
@@ -359,7 +360,7 @@ fn withdrawn_trials_keep_their_part() {
 /// Checks that both ways to use stored splits refuse the study.
 fn refused(tables: &StudyTables) -> String {
     let error = plan(tables).unwrap_err();
-    assert_eq!(check_splits(tables).unwrap_err(), error);
+    assert_eq!(check_tables(tables).unwrap_err(), error);
     error.to_string()
 }
 
@@ -416,7 +417,7 @@ fn roles_of_outsider_agents_are_read_from_old_splits() {
             outsider_agents: None,
             ..tables.splits_made_with.clone().unwrap()
         });
-        check_splits(&old).unwrap();
+        check_tables(&old).unwrap();
         assert!(!plan(&old).unwrap().splits.changed);
         for t in [&mut tables, &mut old] {
             add_task(t, 30);
@@ -431,8 +432,10 @@ fn roles_of_outsider_agents_are_read_from_old_splits() {
 
 #[test]
 fn a_study_without_splits_must_be_planned_first() {
-    let error = check_splits(&crossed(3)).unwrap_err();
+    let tables = crossed(3);
+    let error = StudySplits::in_force(&tables, &tables.join().unwrap()).unwrap_err();
     assert_eq!(error, WestfoldError::NotSplit);
+    check_tables(&tables).unwrap();
     assert_eq!(plan(&study()).unwrap_err(), WestfoldError::NoTrials);
 }
 

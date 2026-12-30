@@ -13,7 +13,6 @@ mod linear;
 mod model;
 mod numeric;
 mod scorecard;
-mod shortcut;
 mod slices;
 mod study;
 mod text;
@@ -29,10 +28,9 @@ pub use scorecard::{
     AgentScore, JointSuccess, KnownScore, Outcome, OutsiderScore, PairedSensitivity, Reliability,
     ReliabilityBin, ScoreCalibration, Scorecard, ScoredTrial, Uncertainty, WithdrawnTrial,
 };
-pub use shortcut::{setup_shortcut, SetupRow};
 pub use slices::{KnownCounts, OutsiderCounts, Slice, Slices, WideField};
 pub use study::{
-    fit_models, why_evaluation_is_stale, Cutoff, EvaluationReport, FitReport, FitRequest,
+    fit_models, why_evaluation_is_stale, Cutoff, Design, EvaluationReport, FitReport, FitRequest,
     FittedModel, GateSettings, ModelResult, Prediction, SealedTest, SelectedBecause,
     SelectionResult, Settings, StoredModel, TestRequest, TestSet,
 };

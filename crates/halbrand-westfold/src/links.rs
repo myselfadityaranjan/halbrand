@@ -103,8 +103,9 @@ pub fn check_fit<'a>(
     FitProblems {
         absent: (!links.absent.is_empty()).then(|| {
             format!(
-                "no usable fit trial with a recorded runner is left of {}, so a model could never \
-                 name what it did not see; collect some, or make a study without it",
+                "there is no usable fit trial of {}, and a model cannot name what it never saw; \
+                 collect complete trials with a label and a context record, or make a study \
+                 without it",
                 listed(&links.absent)
             )
         }),

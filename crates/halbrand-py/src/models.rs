@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 
 use halbrand_anor::{FeatureView, ObservationRecord};
 use halbrand_hollin::{
-    compare_runs, fit_models, markdown_lines, recording_digest, setup_shortcut,
+    compare_runs, fit_models, markdown_lines, recording_digest,
     why_evaluation_is_stale as why_stale, EstimatorName, EvaluationReport, FitReport, FitRequest,
-    Model, Run, Scorecard, SealedTest, SetupRow, TestRequest, TestSet,
+    Model, Run, Scorecard, SealedTest, TestRequest, TestSet,
 };
 use pyo3::prelude::*;
 use serde::de::DeserializeOwned;
@@ -25,7 +25,6 @@ pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(compare_runs_json, m)?)?;
     m.add_function(wrap_pyfunction!(score_model_json, m)?)?;
     m.add_function(wrap_pyfunction!(scorecard_json, m)?)?;
-    m.add_function(wrap_pyfunction!(setup_shortcut_json, m)?)?;
     m.add_function(wrap_pyfunction!(recording_digests_json, m)?)?;
     Ok(())
 }
@@ -138,13 +137,6 @@ fn scorecard_json(known_json: &str, outsiders_json: &str) -> PyResult<String> {
         &[],
     );
     serde_json::to_string(&card).map_err(to_py_err)
-}
-
-/// Share of trials whose agent can be guessed from the recording setup alone.
-#[pyfunction]
-fn setup_shortcut_json(py: Python<'_>, rows_json: &str) -> PyResult<Option<f64>> {
-    let rows: Vec<SetupRow> = read(rows_json)?;
-    py.detach(|| setup_shortcut(&rows)).map_err(to_py_err)
 }
 
 /// A fingerprint of each trial's recording, from the trial ID and its observations.

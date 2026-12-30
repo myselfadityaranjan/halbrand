@@ -101,7 +101,7 @@ def test_no_outsiders_is_not_assessed(tmp_path: Path) -> None:
 
 
 def test_calibration_outsiders_are_not_borrowed(tmp_path: Path) -> None:
-    rows = [{**o, "split": "outsider_calibration"} for o in outsiders()]
+    rows = [{**o, "split": "outsider_calibration"} for o in outsiders("b2")]
     audit = make_study(tmp_path / "s.hb", panel() + rows).audit()
     assert audit["dev_outsider_trials"] == 0
     assert audit["recommendation"]["status"] == "outsiders_not_assessed"

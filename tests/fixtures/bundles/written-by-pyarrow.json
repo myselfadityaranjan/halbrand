@@ -163,7 +163,6 @@
    "platform": "",
    "protocol": "",
    "source_granularity": "event_stream",
-   "factors_json": "{\"action_limit\": 5, \"big\": 1180591620717411303424, \"cached\": true, \"note\": null, \"site\": \"eu \\\"west\\\"\", \"temperature\": 0.7}",
    "action_limit": 5,
    "big": 1180591620717411303424,
    "cached": true,
@@ -180,8 +179,7 @@
    "condition": "c",
    "platform": "mac",
    "protocol": "p1",
-   "source_granularity": "summary_only",
-   "factors_json": "{}"
+   "source_granularity": "summary_only"
   }
  ],
  "labels": [
@@ -258,7 +256,8 @@
    "max_known_errors": 0,
    "max_outside_names": 0,
    "solver_width_cap": 16,
-   "solver_time_limit_s": 10
+   "solver_time_limit_s": 60,
+   "solver_work_limit": 2000000000
   },
   "extract": {},
   "gate": {

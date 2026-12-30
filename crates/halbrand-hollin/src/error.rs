@@ -36,6 +36,16 @@ pub enum HollinError {
     )]
     NoFitTrials,
 
+    /// The design of the study rules training out, whatever the data say.
+    #[error("{why}")]
+    UnfitDesign { why: String },
+
+    #[error(
+        "refusing to train: {why}. Collect the missing trials, or allow a negative control \
+         (allow_negative_control) to train a model that is labelled as one"
+    )]
+    Confounded { why: String },
+
     #[error("trial {trial_id} has no label, so it cannot be used for training")]
     NoLabel { trial_id: String },
 
