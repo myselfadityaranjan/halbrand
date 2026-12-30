@@ -1293,6 +1293,126 @@ fn two_files_of_halbrand_with_the_same_run_say_where_to_number_it() {
     }
 }
 
+/// A session of Claude Code.
+fn session(run: &str) -> String {
+    let call = json!({"type": "tool_use", "id": "1", "name": "Bash", "input": {"command": "ls"}});
+    let message = json!({"model": "m", "content": [call]});
+    json!({"type": "assistant", "sessionId": run, "message": message}).to_string()
+}
+
+#[test]
+fn traces_that_do_not_fit_the_layout_are_named_as_such() {
+    let root = folder();
+    write(root.path(), "h3/a/t1.jsonl", session("1"));
+    write(root.path(), "h3/a/t2.jsonl", session("2"));
+    write(root.path(), "h3/a/notes.txt", session("3"));
+    write(root.path(), "h3/a/costs.jsonl", "{\"usd\": 1}\n");
+    let report = plan_default(&root).report;
+    assert_eq!(
+        report.ignored_examples,
+        ["h3/a/costs.jsonl", "h3/a/notes.txt"]
+    );
+    let warning = "2 traces do not fit the layout {harness}/{agent}/{task}.json, so they are not \
+                   in the study, for example h3/a/t1.jsonl. ";
+    let wider = "The layout {harness}/{agent}/{task}.json* fits them too.";
+    assert!(
+        report.warnings.contains(&format!("{warning}{wider}")),
+        "{:?}",
+        report.warnings
+    );
+    let import = plan(&root, "{harness}/{agent}/{task}.json*").unwrap();
+    assert_eq!(
+        import
+            .report
+            .runs
+            .iter()
+            .map(|cell| cell.traces)
+            .sum::<usize>(),
+        10
+    );
+
+    // No small change of the layout fits this one.
+    write(root.path(), "deep/h3/a/t1.json", numbered("deep"));
+    let warnings = plan_default(&root).report.warnings.join("\n");
+    assert!(warnings.contains("3 traces do not fit"), "{warnings}");
+    assert!(
+        warnings.contains("move them out of the folder."),
+        "{warnings}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_run_is_no_trace_outside_the_layout() {
+    let root = folder();
+    fs::create_dir(root.path().join("best")).unwrap();
+    std::os::unix::fs::symlink("../h1/a/t1.json", root.path().join("best/run.json")).unwrap();
+    let found = read(&root).unwrap();
+    assert!(found.outside.traces.is_empty(), "{:?}", found.outside);
+    assert_eq!(found.runs.len(), 8);
+}
+
+#[test]
+fn nothing_that_fits_says_which_layout_would() {
+    let root = TempDir::new().unwrap();
+    write(root.path(), "h/a/t1.jsonl", session("1"));
+    let refused = problem(plan(&root, "{harness}/{agent}/{task}.json"));
+    let hint = "h/a/t1.jsonl is a trace, and --layout '{harness}/{agent}/{task}.json*' fits it";
+    assert!(refused.ends_with(hint), "{refused}");
+}
+
+#[test]
+fn a_path_that_can_be_split_in_several_ways_is_pointed_out() {
+    let root = TempDir::new().unwrap();
+    for agent in ["gpt-5", "opus"] {
+        let run = format!("mini-{agent}/t1.json");
+        write(root.path(), &run, numbered(&run));
+    }
+    let warnings = plan(&root, "{harness}-{agent}/{task}.json")
+        .unwrap()
+        .report
+        .warnings;
+    let warning = "The layout can split 1 path into names in more than one way. For example, \
+                   mini-gpt-5/t1.json was read as the harness 'mini-gpt', the agent '5' and the \
+                   task 't1'. If that is wrong, ";
+    assert!(
+        warnings.iter().any(|w| w.starts_with(warning)),
+        "{warnings:?}"
+    );
+    let clear = plan(&root, "mini-{agent}/{task}.json")
+        .unwrap()
+        .report
+        .warnings;
+    assert!(!clear.join("").contains("can split"), "{clear:?}");
+    // What a file says about its own runs does not depend on its path.
+    let own = TempDir::new().unwrap();
+    write(own.path(), "a-b-c/runs.jsonl", self::own());
+    let found = plan(&own, "{harness}-{agent}/{task}.jsonl").unwrap();
+    assert!(!found.report.warnings.join("").contains("can split"));
+}
+
+#[test]
+fn one_model_from_two_services_is_pointed_out() {
+    let root = TempDir::new().unwrap();
+    for (file, model) in [
+        ("h1/1", "openai/GPT-5"),
+        ("h2/1", "proxy/openai/gpt-5"),
+        ("h2/2", "x/b"),
+    ] {
+        write(root.path(), &format!("{file}.json"), named("t1", model));
+    }
+    let warnings = plan(&root, "{harness}/*.json").unwrap().report.warnings;
+    let warning = "The agents openai/GPT-5 and proxy/openai/gpt-5 seem to be the same model from \
+                   different services, but they count as different agents. If they are the same, \
+                   give them one name with {agent} in the layout.";
+    assert!(warnings.iter().any(|w| w == warning), "{warnings:?}");
+    assert_eq!(
+        warnings.join("").matches("seem to be").count(),
+        1,
+        "{warnings:?}"
+    );
+}
+
 #[test]
 fn a_file_that_names_its_runs_needs_no_names_in_the_layout() {
     let inspect = include_str!("fixtures/inspect.json");

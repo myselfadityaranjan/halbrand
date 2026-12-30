@@ -459,6 +459,8 @@ fn warnings(found: &Found, cells: &BTreeSet<CellKey>, by_task: &ByTask) -> Vec<S
             found.nameless.len()
         ));
     }
+    warnings.extend(outside(found));
+    warnings.extend(ambiguous(found));
     if !found.unused_sections.is_empty() {
         warnings.push(format!(
             "The tools file has rules for {}, but no harness in these traces has such a name, so \
@@ -473,6 +475,7 @@ fn warnings(found: &Found, cells: &BTreeSet<CellKey>, by_task: &ByTask) -> Vec<S
             .filter_map(|harness| mixed_versions(harness, &found.runs)),
     );
     warnings.extend(copies(&found.runs));
+    warnings.extend(same_model(cells));
     warnings.extend(nothing_in_common(&harnesses, by_task));
     warnings.extend(
         cells
@@ -616,6 +619,66 @@ fn most_common(programs: &BTreeMap<&str, usize>) -> String {
     } else {
         format!(", such as {}", names.join(", "))
     }
+}
+
+/// Points out traces that the layout says nothing about.
+fn outside(found: &Found) -> Option<String> {
+    let outside = &found.outside;
+    let example = outside.traces.first()?;
+    let traces = match outside.traces.len() {
+        1 => "1 trace does".to_owned(),
+        count => format!("{count} traces do"),
+    };
+    let advice = match &outside.wider {
+        Some(wider) => format!("The layout {wider} fits them too."),
+        None => "Say with --layout where their path names the harness, the agent and the task, or \
+                 move them out of the folder."
+            .to_owned(),
+    };
+    Some(format!(
+        "{traces} not fit the layout {}, so they are not in the study, for example {example}. \
+         {advice}",
+        outside.layout
+    ))
+}
+
+/// Points out paths that the layout can split in several ways, and how one of them was read.
+fn ambiguous(found: &Found) -> Option<String> {
+    let count = found.ambiguous.len();
+    let run = found
+        .runs
+        .iter()
+        .find(|run| found.ambiguous.contains(&run.file))?;
+    let paths = if count == 1 { "path" } else { "paths" };
+    Some(format!(
+        "The layout can split {count} {paths} into names in more than one way. For example, {} was \
+         read as the harness '{}', the agent '{}' and the task '{}'. If that is wrong, write the \
+         text that is the same in all paths into the layout, or rename the folders.",
+        run.file, run.harness, run.agent, run.task
+    ))
+}
+
+/// Points out agents that differ only in who serves the model, which the part before the last
+/// slash says.
+fn same_model(cells: &BTreeSet<CellKey>) -> Vec<String> {
+    let mut models: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+    for (_, agent) in cells {
+        let model = agent.rsplit('/').next().unwrap_or(agent);
+        models
+            .entry(model.to_lowercase())
+            .or_default()
+            .insert(agent);
+    }
+    let same = models.into_values().filter(|agents| agents.len() > 1);
+    let warnings = same.map(|agents| {
+        format!(
+            "The agents {} seem to be the same model from different services, but they count as \
+             different agents. If they are the same, give them one name with {{agent}} in the \
+             layout.",
+            Vec::from_iter(agents).join(" and ")
+        )
+    });
+    warnings.collect()
 }
 
 /// Points out files that hold the same as another one. The second one is no evidence.

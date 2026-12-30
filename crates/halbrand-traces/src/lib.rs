@@ -19,7 +19,7 @@ mod tools;
 mod trace;
 
 pub use action::{Action, Actions, Calls, Known, ShellUse};
-pub use folder::{read_folder, read_folder_until, Found, ImportError, Run};
+pub use folder::{read_folder, read_folder_until, Found, ImportError, Outside, Run};
 pub use json::parse_json;
 pub use layout::{Layout, Pattern};
 pub use shell::{read_script, shell_action, Script};

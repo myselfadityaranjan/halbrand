@@ -22,6 +22,8 @@ use crate::trace::{read_events, read_traces, Origin, Outcome, Trace};
 
 /// How many lines, or files, are looked at to find out what something is.
 pub(crate) const LOOKED_AT: usize = 10;
+/// The endings that files with traces have.
+const ENDINGS: [&str; 5] = ["json", "jsonl", "ndjson", "traj", "eval"];
 /// How many bytes of a file are read at first to find these lines.
 const START: u64 = 1 << 16;
 
@@ -168,6 +170,10 @@ pub struct Found {
     pub runs: Vec<Run>,
     /// Files that are not traces.
     pub ignored: Vec<String>,
+    /// Traces that the layout says nothing about.
+    pub outside: Outside,
+    /// Files whose path the layout can split into names in more than one way.
+    pub ambiguous: Vec<String>,
     /// Links to files that were read under another name, which is not a second run.
     pub linked: Vec<String>,
     /// Harbor trials without a usable `result.json`, so that nothing says which runs they were.
@@ -176,6 +182,16 @@ pub struct Found {
     pub agents_from_files: bool,
     /// Sections of the tool map that fit no harness here.
     pub unused_sections: Vec<String>,
+}
+
+/// Traces whose path does not fit the layout, so that they are not in the study.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Outside {
+    pub traces: Vec<String>,
+    /// The layout that they do not fit.
+    pub layout: String,
+    /// A layout that fits them too, if a small change is enough.
+    pub wider: Option<String>,
 }
 
 impl Found {
@@ -354,6 +370,25 @@ enum Source {
     Events(Vec<(usize, File)>),
 }
 
+/// What an import does with a file.
+enum Use {
+    Runs(Result<Content, String>),
+    /// It is a trace, but nothing says of which run.
+    Outside,
+    Ignored,
+}
+
+impl Use {
+    /// Whether the path counts, because not every run in the file says everything about itself.
+    fn needs_names(&self) -> bool {
+        match self {
+            Self::Runs(Ok(content)) => content.traces.iter().any(|trace| !trace.origin.complete),
+            Self::Runs(Err(_)) => true,
+            Self::Outside | Self::Ignored => false,
+        }
+    }
+}
+
 /// What one or more files say, with the checksum of their text.
 struct Content {
     traces: Vec<Trace>,
@@ -417,6 +452,20 @@ impl Source {
                     .split_first()
                     .is_some_and(|(first, others)| is_own(first, others, 2))
             })
+    }
+
+    /// Whether the file shows what an agent did.
+    fn is_trace(&self, tools: &ToolMap) -> bool {
+        let can_be = match self {
+            Self::File(Ok(path)) => {
+                let ending = path.extension().and_then(|ending| ending.to_str());
+                ending.is_some_and(|ending| ENDINGS.contains(&ending))
+            }
+            Self::File(Err(_)) => false,
+            Self::Events(_) => true,
+        };
+        let content = can_be.then(|| self.read(tools, None).ok()).flatten();
+        content.is_some_and(|content| content.traces.iter().any(|trace| trace.actions.is_ok()))
     }
 
     /// Whether the file says everything that a layout could say about its runs.
@@ -518,8 +567,14 @@ fn read_paths(
         .map(|(name, source, names, has_runs)| {
             let harness = names.as_ref().and_then(|names| names.get(Name::Harness));
             let harness = harness.map(composed);
-            let content = has_runs.then(|| source.read(tools, harness.as_deref()));
-            (name, names, content)
+            let used = if has_runs {
+                Use::Runs(source.read(tools, harness.as_deref()))
+            } else if source.is_trace(tools) {
+                Use::Outside
+            } else {
+                Use::Ignored
+            };
+            (name, names, used)
         })
         .collect();
     refuse_if_stopped(stop)?;
@@ -530,20 +585,28 @@ fn read_paths(
     };
     found.linked.sort();
     let mut matching = Vec::new();
+    let mut outside = Vec::new();
     let mut seen = HashSet::new();
-    for (file, names, content) in read {
-        if names.is_some() {
+    for (file, names, used) in read {
+        if let Some(names) = &names {
             matching.push(file);
+            if used.needs_names() && pattern.is_ambiguous(file, names) {
+                found.ambiguous.push(file.clone());
+            }
         }
         let names = names.unwrap_or_default();
         let mut advice = match names.get(Name::Run) {
             None => "say with {run} in the layout where the path numbers them",
             Some(_) => "number them differently, because {run} is the same in both paths",
         };
-        let runs = match content {
-            None => Vec::new(),
-            Some(Err(reason)) => vec![broken(file, &names, reason)?],
-            Some(Ok(Content { traces, sha256 })) => traces
+        let runs = match used {
+            Use::Ignored => Vec::new(),
+            Use::Outside => {
+                outside.push(file);
+                continue;
+            }
+            Use::Runs(Err(reason)) => vec![broken(file, &names, reason)?],
+            Use::Runs(Ok(Content { traces, sha256 })) => traces
                 .into_iter()
                 .map(|trace| {
                     let is_named = trace.origin.complete || names.get(Name::Agent).is_some();
@@ -577,6 +640,7 @@ fn read_paths(
             found.runs.push(run);
         }
     }
+    found.outside = outside_of(pattern, &sources, outside, &matching);
     if !found.runs.is_empty() {
         return Ok(found);
     }
@@ -586,6 +650,8 @@ fn read_paths(
     };
     let hint = if has_results {
         ". This looks like a jobs folder of Harbor, which needs --layout harbor".to_owned()
+    } else if let (Some(file), Some(wider)) = (found.outside.traces.first(), &found.outside.wider) {
+        format!(". {file} is a trace, and --layout '{wider}' fits it")
     } else if let Some((file, _)) = named() {
         let folders = "*/".repeat(file.matches('/').count());
         let ending = Path::new(file).extension().unwrap_or_default();
@@ -606,10 +672,38 @@ fn read_paths(
         None => ImportError::NoMatch {
             folder,
             layout,
-            example: found.ignored[0].clone(),
+            example: sources.keys().next().cloned().unwrap_or_default(),
             hint,
         },
     })
+}
+
+/// The traces that the layout does not fit, besides links to files that it fits.
+fn outside_of(
+    pattern: &Pattern,
+    sources: &BTreeMap<String, Source>,
+    traces: Vec<&String>,
+    matching: &[&String],
+) -> Outside {
+    let place = |name: &String| match sources.get(name)?.file()? {
+        Ok(path) => path.canonicalize().ok(),
+        Err(_) => None,
+    };
+    let mut seen: HashSet<PathBuf> = match traces.first() {
+        Some(_) => matching.iter().filter_map(|name| place(name)).collect(),
+        None => HashSet::new(),
+    };
+    let own = traces
+        .into_iter()
+        .filter(|name| place(name).is_none_or(|place| seen.insert(place)));
+    let traces: Vec<String> = own.cloned().collect();
+    let wider = pattern.with_open_end();
+    let fits = !traces.is_empty() && traces.iter().all(|name| wider.names(name).is_some());
+    Outside {
+        traces,
+        layout: pattern.to_string(),
+        wider: fits.then(|| wider.to_string()),
+    }
 }
 
 /// Names a run by its path, and by its file where the path says nothing.
