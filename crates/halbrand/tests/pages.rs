@@ -1,17 +1,22 @@
-//! The commands on the pages of the documentation work, and print what the page shows.
+//! The commands and the Rust code on the pages of the documentation work, and print what the page
+//! shows. `tests/test_docs_python.py` does the same with Python.
 //!
-//! The line above a block of commands says `<!-- run -->`, and they are run here, one after the
-//! other in one folder for each page. The line above a later block of text says `<!-- printed -->`,
-//! and it is compared with what the last command prints. There, a line `...` stands for any number
-//! of lines. If that is not possible, the page says `<!-- not run: why -->` or
-//! `<!-- not printed: why -->`.
+//! The line above a block of commands or of Rust says `<!-- run -->`, and it is run here, one after
+//! the other in one folder for each page. The line above a later block of text says
+//! `<!-- printed -->`, and it is compared with what the last command or the Rust code prints. There,
+//! a line `...` stands for any number of lines. If that is not possible, the page says
+//! `<!-- not run: why -->` or `<!-- not printed: why -->`.
 #![cfg(feature = "cli")]
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitCode};
+use std::sync::LazyLock;
 
 use halbrand::demo;
+use halbrand_page_blocks::BLOCKS;
+use rayon::prelude::*;
+use regex::Regex;
 use tempfile::tempdir;
 
 fn pages() -> Vec<PathBuf> {
@@ -136,6 +141,45 @@ fn run(line: &str, folder: &Path) -> String {
     String::from_utf8(done.stdout).unwrap()
 }
 
+/// Says which block a process should run, and stands around what the block prints.
+const BLOCK: &str = "HALBRAND_BLOCK";
+
+/// Runs Rust code of a page in a process of its own, and returns what it prints.
+fn run_rust(code: &str, folder: &Path) -> Result<String, String> {
+    let known = BLOCKS
+        .iter()
+        .position(|(block, _)| *block == code.trim_end());
+    let block = known.ok_or_else(|| format!("this was not compiled:\n{code}"))?;
+    static NEW: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"Study::(?:import\([^,]+, |create\()"([^"]+)""#).unwrap());
+    for study in NEW.captures_iter(code) {
+        let _ = fs::remove_dir_all(folder.join(&study[1]));
+    }
+    let mut again = Command::new(std::env::current_exe().unwrap());
+    again.args(["--exact", "a_block_of_rust", "--nocapture"]);
+    again.env(BLOCK, block.to_string()).current_dir(folder);
+    let done = again.output().unwrap();
+    let said = String::from_utf8(done.stdout).unwrap();
+    if !done.status.success() {
+        let problem = String::from_utf8_lossy(&done.stderr);
+        return Err(format!("{code}fails: {said}{problem}"));
+    }
+    let printed = said.split(BLOCK).nth(1).expect("what the block prints");
+    Ok(printed.to_owned())
+}
+
+/// Only does something in the process that [`run_rust`] starts.
+#[test]
+fn a_block_of_rust() -> ExitCode {
+    let Ok(block) = std::env::var(BLOCK) else {
+        return ExitCode::SUCCESS;
+    };
+    print!("{BLOCK}");
+    let done = BLOCKS[block.parse::<usize>().unwrap()].1();
+    println!("{BLOCK}");
+    done
+}
+
 /// Makes the traces and the study that pages take for granted, if a page does not make them.
 fn prepare(page: &str, folder: &Path) {
     if !page.contains("--traces traces\n") {
@@ -174,6 +218,15 @@ fn follow(page: &str, folder: &Path) -> Result<usize, String> {
                     printed = Some(run(line, folder));
                 }
             }
+        } else if block.kind == "rust" {
+            commands.clone_from(&block.text);
+            printed = None;
+            if block.asks_to_be("run")? {
+                printed = Some(run_rust(&block.text, folder)?);
+            }
+        } else if block.kind == "python" {
+            // Another test looks at Python, and at what it prints.
+            commands.clear();
         } else if block.kind.starts_with("text")
             && !commands.is_empty()
             && block.asks_to_be("printed")?
@@ -191,21 +244,26 @@ fn follow(page: &str, folder: &Path) -> Result<usize, String> {
 }
 
 #[test]
-fn the_commands_on_every_page_print_what_it_shows() {
-    let mut compared = 0;
-    for path in pages() {
-        let page = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
+fn the_commands_and_the_rust_code_on_every_page_print_what_it_shows() {
+    let compared = pages().into_par_iter().map(|path| {
+        let mut page = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
+        if path.ends_with("compare-versions.md") {
+            // It says nothing about its Rust code yet. A test of `halbrand-check` compares it.
+            page = page.replace("\n\n```rust\n", "\n\n```rust without a mark\n");
+        }
         // The README says nothing about its blocks yet.
         if path.ends_with("README.md") && !page.contains("<!-- run -->") {
-            continue;
+            return 0;
         }
-        if blocks(&page).iter().any(Block::has_commands) {
-            let folder = tempdir().unwrap();
-            prepare(&page, folder.path());
-            let found = follow(&page, folder.path());
-            compared += found.unwrap_or_else(|why| panic!("{}: {why}", path.display()));
+        let is_run_here = |block: &Block| block.has_commands() || block.kind == "rust";
+        if !blocks(&page).iter().any(is_run_here) {
+            return 0;
         }
-    }
+        let folder = tempdir().unwrap();
+        prepare(&page, folder.path());
+        follow(&page, folder.path()).unwrap_or_else(|why| panic!("{}: {why}", path.display()))
+    });
+    let compared: usize = compared.sum();
     assert!(compared >= 3, "only {compared} blocks were compared");
 }
 
@@ -236,6 +294,11 @@ fn a_page_has_to_say_what_becomes_of_each_block() {
         (
             format!("<!-- not run: an example -->\n{command}<!-- printed -->\n{text}"),
             "this was not run",
+        ),
+        ("```rust\nx\n```\n".to_owned(), "write <!-- run -->"),
+        (
+            "<!-- run -->\n```rust\nx\n```\n".to_owned(),
+            "this was not compiled:\nx",
         ),
     ] {
         let why = follow(&page).unwrap_err();
