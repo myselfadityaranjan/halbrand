@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use halbrand_anor::text::first_of;
 use halbrand_anor::{AssignmentRecord, TerminalStatus};
 
 use crate::table::{Column, Table};
@@ -74,9 +75,8 @@ fn warning(trials: &[String], problem: &str, advice: &str) -> Option<String> {
         1 => "1 completed trial has".to_owned(),
         more => format!("{more} completed trials have"),
     };
-    let more = if trials.len() > 3 { ", ..." } else { "" };
-    let examples = trials[..trials.len().min(3)].join(", ");
-    Some(format!("{count} {problem} ({examples}{more}): {advice}"))
+    let examples = first_of(trials.len(), &trials[..trials.len().min(3)]);
+    Some(format!("{count} {problem} ({examples}): {advice}"))
 }
 
 /// The trials that have events, and those with a stream whose first event is missing.

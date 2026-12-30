@@ -1,5 +1,6 @@
 //! What tools count as, and what happens with tools that nobody knows.
 
+use halbrand_anor::is_invisible;
 use halbrand_traces::{read_traces, Action, Actions, Known, ToolMap, UnknownTools};
 use proptest::prelude::*;
 use serde_json::{json, Value};
@@ -389,8 +390,8 @@ proptest! {
     /// What the import prints for unknown tools is a valid file, whatever the tools are called.
     #[test]
     fn the_list_of_tools_can_be_pasted(
-        harness in "[a-z]{1,8}|[ -~é\0-\u{9f}\"'\\\\]{1,12}",
-        names in prop::collection::btree_set("[a-zA-Z_]{1,10}|[ -~é\0-\u{9f}\"'\\\\]{1,12}", 1..6),
+        harness in "[a-z]{1,8}|[ -~é\0-\u{9f}\u{202e}\u{e0041}\"'\\\\]{1,12}",
+        names in prop::collection::btree_set("[a-zA-Z_]{1,10}|[ -~é\0-\u{9f}\u{202e}\u{e0041}\"'\\\\]{1,12}", 1..6),
     ) {
         let calls: Vec<_> = names.iter().map(|name| (name.as_str(), json!({"x": 1}))).collect();
         let text = log(&harness, &calls);
@@ -406,7 +407,7 @@ proptest! {
         let tools = filled.parse::<ToolMap>();
         prop_assert!(tools.is_ok(), "{filled}\n{tools:?}");
         // No name can change what a terminal shows.
-        prop_assert!(!asked.replace('\n', "").contains(char::is_control));
+        prop_assert!(!asked.replace('\n', "").contains(is_invisible));
         let actions = read(&text, &tools.unwrap());
         prop_assert_eq!(actions.shared.len(), names.len());
     }

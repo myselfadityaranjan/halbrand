@@ -13,6 +13,7 @@ use std::process::ExitCode;
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
 use halbrand_anor::text::{printable, printable_lines};
+use halbrand_traces::ImportError;
 use signal_hook::consts::{SIGINT, SIGTERM};
 use signal_hook::flag::{register, register_conditional_shutdown};
 use signal_hook::low_level::exit;
@@ -78,7 +79,11 @@ pub fn run(args: impl IntoIterator<Item = OsString>, stop: &StopSignal) -> u8 {
             STOPPED
         }
         Err(Problem::Failed(why)) => {
-            complain(&format!("error: {}", printable_lines(why.trim_end())));
+            complain(&format!("error: {}", printable(why.trim_end())));
+            FAILED
+        }
+        Err(Problem::UnknownTools(list)) => {
+            complain(&format!("error: {}", printable_lines(&list)));
             FAILED
         }
         Err(Problem::NoCommand) => {
@@ -108,7 +113,10 @@ impl Done {
 #[derive(Debug)]
 enum Problem {
     Stopped,
+    /// It is printed on one line, because names in it could hold line breaks.
     Failed(String),
+    /// Ends with lines to put into a file.
+    UnknownTools(String),
     NoCommand,
 }
 
@@ -116,6 +124,9 @@ impl From<Error> for Problem {
     fn from(error: Error) -> Self {
         match error {
             Error::Stopped => Self::Stopped,
+            Error::Import(ImportError::UnknownTools(tools)) => {
+                Self::UnknownTools(tools.to_string())
+            }
             other => Self::Failed(other.to_string()),
         }
     }

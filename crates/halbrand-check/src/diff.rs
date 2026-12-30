@@ -38,6 +38,7 @@ mod tasks;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use halbrand_anor::text::list_some;
 use serde::{Deserialize, Serialize};
 
 pub use behaviour::{Behaviour, Change, ToldApart, Verdict as BehaviourVerdict};
@@ -50,6 +51,9 @@ use crate::runs::{shown, CheckError, Measure, Run, Shape};
 use crate::trials::Trials;
 use crate::watch::{unwatched, Watch, Work};
 use tasks::Tasks;
+
+/// How many agents an error lists.
+const MOST_NAMES: usize = 10;
 
 /// A loss of 5 points in the solve rate is accepted, unless the caller says otherwise.
 pub const USUAL_MARGIN: f64 = 0.05;

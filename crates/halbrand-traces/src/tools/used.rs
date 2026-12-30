@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use halbrand_anor::text::count;
+use halbrand_anor::text::{count, first_of, is_invisible};
 use serde::{Deserialize, Serialize};
 
 use super::ANY;
@@ -39,11 +39,10 @@ impl ToolUse {
 
     /// The names of some arguments, as the end of a sentence.
     pub(crate) fn hints(&self) -> String {
-        let names: Vec<&str> = self.arguments.iter().map(String::as_str).collect();
-        match names.len() {
-            0 => String::new(),
-            1..=HINTS => format!(", with {}", names.join(", ")),
-            _ => format!(", with {}, ...", names[..HINTS].join(", ")),
+        let first: Vec<&String> = self.arguments.iter().take(HINTS).collect();
+        match first[..] {
+            [] => String::new(),
+            _ => format!(", with {}", first_of(self.arguments.len(), &first)),
         }
     }
 }
@@ -210,7 +209,10 @@ fn key(name: &str) -> String {
     for c in name.chars() {
         match c {
             '"' | '\\' => quoted.extend(['\\', c]),
-            c if c.is_control() => quoted.push_str(&format!("\\u{:04X}", u32::from(c))),
+            c if is_invisible(c) => quoted.push_str(&match u32::from(c) {
+                code @ ..=0xFFFF => format!("\\u{code:04X}"),
+                code => format!("\\U{code:08X}"),
+            }),
             c => quoted.push(c),
         }
     }
