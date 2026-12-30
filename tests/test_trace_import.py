@@ -38,6 +38,22 @@ def test_steps_and_clock_times_never_mix(tmp_path: Path) -> None:
         timed.write_observations([event("t", 0, "read", 100, clock_domain="step_order")])
 
 
+@pytest.mark.parametrize("stored", ["steps", "times"])
+def test_stored_events_must_match_a_changed_cutoff_unit(tmp_path: Path, stored: str) -> None:
+    """Otherwise step 800 would quietly be read as 800 milliseconds, or the reverse."""
+    in_steps = study_toml().replace("cutoffs_ms", "cutoffs_steps")
+    before, after = (in_steps, study_toml()) if stored == "steps" else (study_toml(), in_steps)
+    bundle = RunBundle.init(tmp_path / "s.hb", before)
+    clock = {"clock_domain": "step_order"} if stored == "steps" else {}
+    bundle.write_observations([event("t", 0, "read", 100, **clock)])
+    bundle.study_toml_path.write_text(after)
+    study = hb.Study(bundle.root)
+    with pytest.raises(ValueError, match="step_order"):
+        study.plan()
+    with pytest.raises(ValueError, match="study.toml has changed"):
+        study.audit()
+
+
 @pytest.mark.parametrize("view", ["timing_v1", "typing_v1", "scroll_v1"])
 def test_timing_views_need_real_times(tmp_path: Path, view: str) -> None:
     with pytest.raises(ValueError, match=f"{view} measures time"):
@@ -124,6 +140,13 @@ def test_a_step_cutoff_hides_later_steps(tmp_path: Path) -> None:
         ("", "other"),
         ("cd /repo", "other"),
         ("python -c \"unbalanced", "run"),
+        ("cat a.py  # then we could run; pytest", "read"),
+        ("cat a.py # it's fine; rm b.py", "read"),
+        ("ls;# rm b.py", "read"),
+        ("grep '# TODO; rm x' a.py && cat b.py", "search"),
+        ("echo a\\ #b; pytest", "test"),
+        ("cat a#b.py; pytest", "test"),
+        ('python -c "\n# comment\nimport pytest" && rm a.py', "edit"),
     ],
 )
 def test_shell_commands_map_to_shared_actions(command: str, action: str) -> None:

@@ -7,9 +7,11 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+import pyarrow.parquet as pq
 import pytest
 
 import halbrand as hb
+from halbrand._bridge import sha256_hex
 from halbrand.storage import RunBundle
 from study_factory import event, make_study, study_toml, trial
 
@@ -229,6 +231,84 @@ def test_settings_behind_the_splits_cannot_change_later(
     path.write_text(path.read_text().replace(old, new))
     with pytest.raises(ValueError, match="splits were made with.*new study"):
         study.plan()
+
+
+def test_a_refused_plan_does_not_accept_the_new_settings(tmp_path: Path) -> None:
+    """Coarser groups than the splits were made with would make the error limits look tighter."""
+    study = make_study(
+        tmp_path / "s.hb",
+        crossed(MANY, by_site),
+        write_splits=False,
+        extra='seed = 1\ngroup_by = ["application_family"]\noutside_candidate_test = false',
+    )
+    study.train(challenger=None)
+    path = study.bundle.study_toml_path
+    text = path.read_text()
+    path.write_text(text.replace("application_family", "task_lineage"))
+    with pytest.raises(ValueError, match="splits were made with"):
+        study.plan()
+    with pytest.raises(ValueError, match="study.toml has changed"):
+        study.evaluate()
+    path.write_text(text)
+    study.evaluate()
+
+
+def test_grouping_is_frozen_once_a_model_is_trained(tmp_path: Path) -> None:
+    """Supplied splits can allow several groupings, but the error limits depend on the choice."""
+    blocks = [*FIT, *((f"c{i}", "calibration") for i in range(4)), ("t0", "test")]
+    study = make_study(
+        tmp_path / "s.hb",
+        crossed(blocks, lambda b, a, r: {"application_family": f"site-{b}"}),
+        extra="outside_candidate_test = false",
+    )
+    study.train(challenger=None)
+    path = study.bundle.study_toml_path
+    path.write_text(path.read_text() + '\ngroup_by = ["application_family"]\n')
+    study.plan()
+    with pytest.raises(ValueError, match="group_by in study.toml changed since training"):
+        study.evaluate()
+
+
+def test_different_groups_never_share_a_name(tmp_path: Path) -> None:
+    """The two sites differ, although joining their values with a bar gives the same text."""
+    sites = {"b0": ("shop|eu", "web"), "t0": ("shop", "eu|web")}
+    rows = crossed(
+        [("b0", "fit"), ("t0", "test")],
+        lambda b, a, r: dict(zip(("application_family", "platform"), sites[b], strict=True)),
+    )
+    extra = 'group_by = ["application_family", "platform"]'
+    make_study(tmp_path / "s.hb", rows, extra=extra).plan()
+
+
+def test_bundles_from_before_a_field_was_added_still_open(tmp_path: Path) -> None:
+    study = make_study(tmp_path / "s.hb", crossed(FIT))
+    bundle = study.bundle
+    old = pq.read_table(bundle.context_path).drop_columns(["factors_json"])
+    pq.write_table(old, bundle.context_path)
+    manifest = bundle.read_manifest()
+    checksum = sha256_hex(bundle.context_path.read_bytes())
+    manifest["artifact_checksums"]["context.parquet"] = checksum
+    del manifest["splits_made_with"], manifest["created_at"]
+    bundle.write_manifest(manifest)
+    assert study.plan()["status"] == "crossed"
+
+
+def test_studies_from_before_drops_and_slices_were_recorded_still_work(tmp_path: Path) -> None:
+    study = hb.Study.synthetic(tmp_path / "s.hb", preset="companion")
+    bundle = study.bundle
+    old = pq.read_table(bundle.assignments_path).drop_columns(["dropped_events"])
+    pq.write_table(old, bundle.assignments_path)
+    manifest = bundle.read_manifest()
+    checksum = sha256_hex(bundle.assignments_path.read_bytes())
+    manifest["artifact_checksums"]["assignments.parquet"] = checksum
+    bundle.write_manifest(manifest)
+    study.audit()
+    study.train()
+    evaluation = study.evaluate()
+    for result in evaluation["models"].values():
+        del result["slices"]
+    bundle.write_report("evaluation.json", evaluation)
+    assert "Model `logistic`" in study.report(as_markdown=True)
 
 
 def test_known_trials_must_be_listed_candidates(tmp_path: Path) -> None:
