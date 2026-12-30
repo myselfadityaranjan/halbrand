@@ -1,4 +1,4 @@
-"""Command-line interface for Halbrand (`halbrand plan|audit|fit|test|compare|demo`)."""
+"""Command-line interface for Halbrand."""
 
 from __future__ import annotations
 
@@ -59,6 +59,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_cmp.add_argument("run_b", type=Path)
     p_cmp.add_argument("--json", action="store_true")
 
+    p_out = sub.add_parser("withdraw", help="Stop using a trial or participant's records.")
+    p_out.add_argument("bundle", type=Path, help="Path to .hb run directory.")
+    p_out.add_argument("record", help="Trial ID or participant ID.")
+    p_out.add_argument("--reason", required=True)
+    p_out.add_argument(
+        "--delete",
+        action="store_true",
+        help="Also delete the data, and the models and reports made from it, permanently.",
+    )
+    p_out.add_argument("--json", action="store_true")
+
     p_demo = sub.add_parser("demo", help="Generate and run a complete synthetic study.")
     p_demo.add_argument("--preset", choices=("companion", "nine_agents"), default="companion")
     p_demo.add_argument("--out", type=Path, default=Path("demo.hb"))
@@ -109,6 +120,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         if ns.command == "compare":
             report = compare_runs(ns.run_a, ns.run_b)
             _emit(report, as_json=ns.json, title="COMPARE")
+            return 0
+
+        if ns.command == "withdraw":
+            study = Study(ns.bundle)
+            report = {"impact": study.withdraw(ns.record, ns.reason)}
+            if ns.delete:
+                report["deleted"] = study.delete_withdrawn()
+            _emit(report, as_json=ns.json, title="WITHDRAW")
             return 0
 
         if ns.command == "demo":

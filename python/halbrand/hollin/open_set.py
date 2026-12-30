@@ -10,6 +10,7 @@ import numpy as np
 
 from halbrand._bridge import brier_calibration, grouped_bootstrap_ci, zero_error_upper_bound
 from halbrand.hollin.contracts import AgentEstimator, Margins, ScoringBatch, TrainingBatch
+from halbrand.hollin.scorers import finite_array
 
 # States set before scoring; a trial in one of them is never named.
 SILENT_STATES = ("insufficient", "unsupported", "degraded")
@@ -95,6 +96,33 @@ class OpenSetGate:
         else:
             self.status = "open"
         return self
+
+    def to_state(self) -> dict[str, Any]:
+        reference = None
+        if self.known_centroid_ is not None and self.known_std_ is not None:
+            reference = {"centre": self.known_centroid_.tolist(), "std": self.known_std_.tolist()}
+        return {
+            "status": self.status,
+            "min_top_score": self.min_top_score,
+            "min_margin_gap": self.min_margin_gap,
+            "max_ood_z_distance": self.max_ood_z_distance,
+            "calibration": self.calibration,
+            "reference": reference,
+        }
+
+    @classmethod
+    def from_state(cls, state: dict[str, Any]) -> OpenSetGate:
+        limits = finite_array(
+            [state["min_top_score"], state["min_margin_gap"], state["max_ood_z_distance"]],
+            (3,),
+            "gate thresholds",
+        ).tolist()
+        gate = cls(*limits, status=str(state["status"]), calibration=dict(state["calibration"]))
+        if state["reference"] is not None:
+            shape = (len(state["reference"]["centre"]),)
+            gate.known_centroid_ = finite_array(state["reference"]["centre"], shape, "centre")
+            gate.known_std_ = finite_array(state["reference"]["std"], shape, "std")
+        return gate
 
     def _passes(
         self, margins: Margins, distances: np.ndarray, top_score: float, max_distance: float

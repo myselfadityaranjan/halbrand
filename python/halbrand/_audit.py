@@ -48,7 +48,6 @@ def vocabulary_coverage(
     }
 
 
-
 def _by_count(kinds: Counter[str]) -> list[str]:
     return sorted(kinds, key=lambda k: (-kinds[k], k))
 

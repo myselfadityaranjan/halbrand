@@ -19,6 +19,9 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
+/// Version of the `.hb` layout. Version 1 was v0.1.0, which stored pickled models.
+pub const BUNDLE_FORMAT: u32 = 2;
+
 /// Portable `.hb/manifest.json` describing an immutable study run directory (Blueprint p. 13).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunManifest {
@@ -47,7 +50,7 @@ impl RunManifest {
     /// Parses a manifest from JSON text.
     pub fn from_json(src: &str) -> AnorResult<Self> {
         let m: Self = serde_json::from_str(src).map_err(|e| AnorError::Json(e.to_string()))?;
-        if m.schema_version != 1 {
+        if m.schema_version != BUNDLE_FORMAT {
             return Err(AnorError::UnsupportedStudyVersion {
                 found: m.schema_version,
             });

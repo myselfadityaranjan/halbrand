@@ -17,6 +17,8 @@ Implements the Blueprint pp. 13-14 layout:
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +31,7 @@ from halbrand._bridge import (
     descriptor_for_view,
     ensure_record_permitted,
     parse_study_toml,
+    register_artifacts,
     sha256_hex,
     validate_assignments,
     validate_labels,
@@ -112,8 +115,23 @@ def _empty_ledger() -> dict[str, Any]:
     }
 
 
+_TABLES = {
+    "assignments.parquet": ASSIGNMENTS_SCHEMA,
+    "observations.parquet": OBSERVATIONS_SCHEMA,
+    "context.parquet": CONTEXT_SCHEMA,
+    "labels.parquet": LABELS_SCHEMA,
+    "splits.parquet": SPLITS_SCHEMA,
+}
+_LEDGER = "withdrawal_ledger.json"
+_FORMAT = 2  # 1 was v0.1.0, which stored pickled models and incomplete lineage
+
+
 class RunBundle:
-    """Manages an inspectable `.hb` study bundle directory with strict trust boundaries."""
+    """Reads and writes a `.hb` study directory.
+
+    Every file is recorded with its checksum in `manifest.json` and checked when it is read. That
+    catches accidents and stale files. It does not stop someone who also edits the manifest.
+    """
 
     def __init__(self, path: str | Path) -> None:
         self.root = Path(path)
@@ -171,13 +189,15 @@ class RunBundle:
         """Creates a new `.hb` directory after validating `study.toml` through Rust `anor`."""
         cfg = parse_study_toml(study_toml_text)
         bundle = cls(path)
+        if bundle.manifest_path.exists():
+            raise ValueError(f"{path} already holds a study; choose another path")
         bundle.root.mkdir(parents=True, exist_ok=True)
         bundle.model_dir.mkdir(exist_ok=True)
         bundle.report_dir.mkdir(exist_ok=True)
         bundle.study_toml_path.write_text(study_toml_text, encoding="utf-8")
 
         manifest = {
-            "schema_version": 1,
+            "schema_version": _FORMAT,
             "study_revision": study_revision,
             "study_sha256": sha256_hex(study_toml_text.encode("utf-8")),
             "input_snapshot_sha256": "",
@@ -192,17 +212,95 @@ class RunBundle:
             "allowed_outputs": ["plan", "audit", "model", "report"],
             "view_descriptors": {},
             "artifact_checksums": {},
+            "test_set_openings": [],
         }
         bundle.write_manifest(manifest)
-        if not bundle.ledger_path.exists():
-            bundle.write_ledger(_empty_ledger())
+        bundle.write_ledger(_empty_ledger())
         return bundle
 
     def read_study_config(self) -> dict[str, Any]:
-        return parse_study_toml(self.study_toml_path.read_text(encoding="utf-8"))
+        text = self.study_toml_path.read_text(encoding="utf-8")
+        if sha256_hex(text.encode("utf-8")) != self.read_manifest()["study_sha256"]:
+            raise ValueError("study.toml has changed since the last plan; run plan again to use it")
+        return parse_study_toml(text)
+
+    def record_study_toml(self) -> dict[str, Any]:
+        """Accepts the current study.toml, so later steps can tell if it changes again."""
+        text = self.study_toml_path.read_text(encoding="utf-8")
+        cfg = parse_study_toml(text)
+        manifest = self.read_manifest()
+        manifest["study_sha256"] = sha256_hex(text.encode("utf-8"))
+        manifest["seed"] = cfg["seed"]
+        manifest["retention_days"] = cfg["privacy"]["retention_days"]
+        self.write_manifest(manifest)
+        return cfg
+
+    def _read(self, name: str) -> bytes | None:
+        """Returns a file's bytes after checking them, or None if it was never written."""
+        path = self.root / name
+        recorded = self.read_manifest()["artifact_checksums"].get(name)
+        if recorded is None:
+            if path.exists():
+                raise ValueError(f"{name} is not recorded in manifest.json; write it with Halbrand")
+            return None
+        if not path.exists():
+            raise ValueError(f"{name} is recorded in manifest.json but the file is missing")
+        data = path.read_bytes()
+        if sha256_hex(data) != recorded:
+            raise ValueError(
+                f"{name} does not match its checksum in manifest.json: it was changed or damaged "
+                "after Halbrand wrote it"
+            )
+        return data
+
+    def _write(self, name: str, data: bytes) -> Path:
+        path = self.root / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(data)
+        manifest = self.read_manifest()
+        manifest["artifact_checksums"][name] = sha256_hex(data)
+        self._save_manifest(manifest)
+        return path
+
+    def _delete(self, name: str) -> None:
+        (self.root / name).unlink(missing_ok=True)
+        manifest = self.read_manifest()
+        manifest["artifact_checksums"].pop(name, None)
+        self._save_manifest(manifest)
+
+    def _save_manifest(self, manifest: dict[str, Any]) -> None:
+        checksums = manifest["artifact_checksums"]
+        tables = [f"{name}:{checksums[name]}" for name in sorted(checksums) if name in _TABLES]
+        manifest["input_snapshot_sha256"] = sha256_hex("|".join(tables).encode("utf-8"))
+        self.write_manifest(manifest)
+
+    def _write_table(self, name: str, rows: list[dict[str, Any]]) -> None:
+        sink = pa.BufferOutputStream()
+        pq.write_table(pa.Table.from_pylist(rows, schema=_TABLES[name]), sink)
+        self._write(name, sink.getvalue().to_pybytes())
+
+    def _read_table(self, name: str) -> list[dict[str, Any]]:
+        data = self._read(name)
+        return [] if data is None else pq.read_table(pa.BufferReader(data)).to_pylist()
+
+    def _write_json(self, name: str, payload: Any) -> Path:
+        text = json.dumps(payload, indent=2, sort_keys=True) + "\n"
+        return self._write(name, text.encode("utf-8"))
+
+    def _read_json(self, name: str) -> Any:
+        data = self._read(name)
+        if data is None:
+            raise ValueError(f"{name} has not been written yet")
+        return json.loads(data)
 
     def read_manifest(self) -> dict[str, Any]:
-        return json.loads(self.manifest_path.read_text(encoding="utf-8"))
+        manifest = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+        if manifest["schema_version"] != _FORMAT:
+            raise ValueError(
+                f"{self.root} uses bundle format {manifest['schema_version']}, but this version "
+                f"of Halbrand reads format {_FORMAT}; create the study again from your own records"
+            )
+        return manifest
 
     def write_manifest(self, manifest: dict[str, Any]) -> None:
         self.manifest_path.write_text(
@@ -210,43 +308,110 @@ class RunBundle:
         )
 
     def read_ledger(self) -> dict[str, Any]:
-        if not self.ledger_path.exists():
-            return _empty_ledger()
-        return json.loads(self.ledger_path.read_text(encoding="utf-8"))
+        return self._read_json(_LEDGER)
 
     def write_ledger(self, ledger: dict[str, Any]) -> None:
-        self.ledger_path.write_text(
-            json.dumps(ledger, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-        )
+        self._write_json(_LEDGER, ledger)
 
     def register_lineage(
-        self, artifact_id: str, kind: str, parents: list[str] | None = None
+        self, artifact_id: str, kind: str, parents: Iterable[str] | None = None
     ) -> None:
-        ledger = self.read_ledger()
-        graph = ledger.setdefault("graph", {"nodes": {}, "children": {}})
-        parent_list = list(parents or [])
-        graph["nodes"][artifact_id] = {
-            "artifact_id": artifact_id,
-            "kind": kind,
-            "parents": parent_list,
-            "revoked": False,
-        }
-        for p in parent_list:
-            children = graph["children"].setdefault(p, [])
-            if artifact_id not in children:
-                children.append(artifact_id)
-                children.sort()
-        self.write_ledger(ledger)
+        """Records what an artifact was made from, replacing any earlier record of it."""
+        artifact = (artifact_id, kind, sorted(set(parents or ())))
+        self.write_ledger(register_artifacts(self.read_ledger(), [artifact]))
 
     def revoke_record(self, record_id: str, reason: str) -> dict[str, Any]:
-        """Revokes a trial or participant ID via Rust `anor`, tainting downstream artifacts."""
+        """Withdraws a trial or participant, along with everything made from it."""
         ledger = self.read_ledger()
+        nodes = ledger["graph"]["nodes"]
+        sources = []
+        for a in self.read_assignments():
+            parents = [a["participant_id"]] if a["participant_id"] else []
+            node = nodes.get(a["trial_id"])
+            if node is None or (not node["revoked"] and node["parents"] != parents):
+                sources.append((a["trial_id"], "trial", parents))
+        ledger = register_artifacts(ledger, sources)
+        graph = ledger["graph"]
+        if record_id not in graph["nodes"] and record_id not in graph["children"]:
+            raise ValueError(f"no trial, participant or artifact called '{record_id}'")
         out = apply_withdrawal(ledger, record_id, reason)
         self.write_ledger(out["ledger"])
         return out["impact"]
 
     def ensure_permitted(self, record_or_artifact_id: str) -> bool:
         return ensure_record_permitted(self.read_ledger(), record_or_artifact_id)
+
+    def withdrawn_trials(self) -> set[str]:
+        """Trials that were withdrawn themselves or belong to a withdrawn participant."""
+        ledger = self.read_ledger()
+        withdrawn = set(ledger["revoked_reasons"])
+        withdrawn |= {i for i, node in ledger["graph"]["nodes"].items() if node["revoked"]}
+        return {
+            a["trial_id"]
+            for a in self.read_assignments()
+            if a["trial_id"] in withdrawn or a["participant_id"] in withdrawn
+        }
+
+    def delete_withdrawn(self) -> dict[str, Any]:
+        """Deletes withdrawn trials' data, and the models and reports made from them.
+
+        The assignment and split tables keep a row per trial, so its block still counts as
+        incomplete, but nothing says whose trial it was. This cannot be undone.
+        """
+        gone = self.withdrawn_trials()
+        recorded = self.read_manifest()["artifact_checksums"]
+        nodes = self.read_ledger()["graph"]["nodes"]
+        revoked = [i for i, node in nodes.items() if node["revoked"]]
+        files = {i: name for i in revoked for name in (i, f"{i}.json") if name in recorded}
+
+        redacted = {"participant_id": None, "terminal_status": "interrupted", "reason": "withdrawn"}
+        self._write_table(
+            "assignments.parquet",
+            [{**a, **redacted} if a["trial_id"] in gone else a for a in self.read_assignments()],
+        )
+        for name in ("observations.parquet", "context.parquet", "labels.parquet"):
+            if name in recorded:
+                kept = [r for r in self._read_table(name) if r["trial_id"] not in gone]
+                self._write_table(name, kept)
+        for name in files.values():
+            self._delete(name)
+
+        ledger = self.read_ledger()
+        ledger["audit_log"].append(
+            {
+                "record_id": "*",
+                "reason": "delete_withdrawn",
+                "affected_artifacts": sorted(files),
+                "action": f"deleted_data_of_{len(gone)}_trials",
+            }
+        )
+        self.write_ledger(ledger)
+        return {"trials": len(gone), "artifacts": sorted(files)}
+
+    def write_model(self, name: str, payload: dict[str, Any]) -> str:
+        """Stores a model as JSON and returns its path inside the bundle."""
+        path = f"model/{name}.json"
+        self._write_json(path, payload)
+        return path
+
+    def read_model(self, name: str) -> dict[str, Any]:
+        self.ensure_permitted(f"model/{name}")
+        return self._read_json(f"model/{name}.json")
+
+    def record_test_opening(self, model_names: Iterable[str]) -> dict[str, int]:
+        """Logs one look at the test set, and counts the looks taken for other models."""
+        manifest = self.read_manifest()
+        checksums = manifest["artifact_checksums"]
+        models = {name: checksums[f"model/{name}.json"] for name in model_names}
+        earlier = manifest["test_set_openings"]
+        others = {sha for opening in earlier for sha in opening["models"].values()}
+        opened_at = datetime.now(UTC).isoformat(timespec="seconds")
+        manifest["test_set_openings"] = [*earlier, {"opened_at": opened_at, "models": models}]
+        self.write_manifest(manifest)
+        return {
+            "times_opened": len(earlier) + 1,
+            "other_models_tested_before": len(others - set(models.values())),
+        }
 
     def write_assignments(self, records: list[dict[str, Any]]) -> None:
         rows = [
@@ -263,14 +428,10 @@ class RunBundle:
             for r in records
         ]
         validate_assignments(rows)
-        table = pa.Table.from_pylist(rows, schema=ASSIGNMENTS_SCHEMA)
-        pq.write_table(table, self.assignments_path)
-        self._update_checksum("assignments.parquet", self.assignments_path)
+        self._write_table("assignments.parquet", rows)
 
     def read_assignments(self) -> list[dict[str, Any]]:
-        if not self.assignments_path.exists():
-            return []
-        return pq.read_table(self.assignments_path).to_pylist()
+        return self._read_table("assignments.parquet")
 
     def write_observations(self, records: list[dict[str, Any]]) -> None:
         rows = [
@@ -293,14 +454,10 @@ class RunBundle:
             }
             for r in records
         ]
-        table = pa.Table.from_pylist(rows, schema=OBSERVATIONS_SCHEMA)
-        pq.write_table(table, self.observations_path)
-        self._update_checksum("observations.parquet", self.observations_path)
+        self._write_table("observations.parquet", rows)
 
     def read_observations(self) -> list[dict[str, Any]]:
-        if not self.observations_path.exists():
-            return []
-        raw = pq.read_table(self.observations_path).to_pylist()
+        raw = self._read_table("observations.parquet")
         out = []
         for r in raw:
             flags = json.loads(r.pop("quality_flags_json") or "[]")
@@ -323,14 +480,10 @@ class RunBundle:
             }
             for r in records
         ]
-        table = pa.Table.from_pylist(rows, schema=CONTEXT_SCHEMA)
-        pq.write_table(table, self.context_path)
-        self._update_checksum("context.parquet", self.context_path)
+        self._write_table("context.parquet", rows)
 
     def read_context(self) -> list[dict[str, Any]]:
-        if not self.context_path.exists():
-            return []
-        return pq.read_table(self.context_path).to_pylist()
+        return self._read_table("context.parquet")
 
     def write_labels(
         self, records: list[dict[str, Any]], *, allow_inferred: bool = False
@@ -348,14 +501,10 @@ class RunBundle:
             for r in records
         ]
         validate_labels(normalized, allow_inferred=allow_inferred)
-        table = pa.Table.from_pylist(normalized, schema=LABELS_SCHEMA)
-        pq.write_table(table, self.labels_path)
-        self._update_checksum("labels.parquet", self.labels_path)
+        self._write_table("labels.parquet", normalized)
 
     def read_labels(self) -> list[dict[str, Any]]:
-        if not self.labels_path.exists():
-            return []
-        return pq.read_table(self.labels_path).to_pylist()
+        return self._read_table("labels.parquet")
 
     def write_splits(self, records: list[dict[str, Any]]) -> None:
         verify_disjoint_splits(records)
@@ -368,36 +517,22 @@ class RunBundle:
             }
             for r in records
         ]
-        table = pa.Table.from_pylist(rows, schema=SPLITS_SCHEMA)
-        pq.write_table(table, self.splits_path)
-        self._update_checksum("splits.parquet", self.splits_path)
+        self._write_table("splits.parquet", rows)
 
     def read_splits(self) -> list[dict[str, Any]]:
-        if not self.splits_path.exists():
-            return []
-        return pq.read_table(self.splits_path).to_pylist()
+        return self._read_table("splits.parquet")
 
-    def write_report(self, name: str, payload: dict[str, Any]) -> Path:
-        self.report_dir.mkdir(exist_ok=True)
-        out = self.report_dir / name
-        out.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        self._update_checksum(f"report/{name}", out)
-        return out
+    def write_report(
+        self, name: str, payload: dict[str, Any], *, sources: Iterable[str] = ()
+    ) -> Path:
+        """Stores a report along with the trials and models it was made from."""
+        path = self._write_json(f"report/{name}", payload)
+        self.register_lineage(f"report/{name}", "report", sources)
+        return path
 
     def read_report(self, name: str) -> dict[str, Any]:
-        return json.loads((self.report_dir / name).read_text(encoding="utf-8"))
+        self.ensure_permitted(f"report/{name}")
+        return self._read_json(f"report/{name}")
 
-    def _update_checksum(self, key: str, path: Path) -> None:
-        if not self.manifest_path.exists():
-            return
-        manifest = self.read_manifest()
-        digest = sha256_hex(path.read_bytes())
-        manifest.setdefault("artifact_checksums", {})[key] = digest
-        # Recompute snapshot hash over input tables
-        input_parts = [
-            f"{k}:{manifest['artifact_checksums'][k]}"
-            for k in sorted(manifest["artifact_checksums"])
-            if k.endswith(".parquet")
-        ]
-        manifest["input_snapshot_sha256"] = sha256_hex("|".join(input_parts).encode("utf-8"))
-        self.write_manifest(manifest)
+    def has_report(self, name: str) -> bool:
+        return f"report/{name}" in self.read_manifest()["artifact_checksums"]

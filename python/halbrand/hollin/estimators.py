@@ -16,6 +16,14 @@ from halbrand.hollin.contracts import (
     ScoringBatch,
     TrainingBatch,
 )
+from halbrand.hollin.scorers import LinearScorer, TreeScorer, finite_array
+
+
+def _class_names(state: dict[str, Any]) -> list[str]:
+    names = state["classes"]
+    if not names or len(set(names)) != len(names) or not all(isinstance(n, str) for n in names):
+        raise ValueError("classes must be distinct names")
+    return list(names)
 
 
 class MajorityBaseline:
@@ -44,6 +52,18 @@ class MajorityBaseline:
         scores = np.tile(self.priors_, (n, 1))
         return Margins(classes=list(self.classes_), scores=scores, score_kind="training_prior")
 
+    def to_state(self) -> dict[str, Any]:
+        return {
+            "preprocessor": self.preprocessor.to_state(),
+            "classes": self.classes_,
+            "priors": self.priors_.tolist(),
+        }
+
+    def load_state(self, state: dict[str, Any]) -> None:
+        self.preprocessor.load_state(state["preprocessor"])
+        self.classes_ = _class_names(state)
+        self.priors_ = finite_array(state["priors"], (len(self.classes_),), "priors")
+
 
 class SingleFeatureBaseline:
     """Fits a 1D logistic model per scalar feature on training data alone and selects the best."""
@@ -55,7 +75,7 @@ class SingleFeatureBaseline:
         self.preprocessor = FrozenPreprocessor(model_id=self.name)
         self.best_feature_idx_: int = 0
         self.best_feature_name_: str = ""
-        self.clf_: LogisticRegression | None = None
+        self.model_: LinearScorer | None = None
         self.classes_: list[str] = []
 
     def fit(self, train: TrainingBatch, seed: int = 111) -> SingleFeatureBaseline:
@@ -75,19 +95,35 @@ class SingleFeatureBaseline:
         assert best_clf is not None
         self.best_feature_idx_ = best_j
         self.best_feature_name_ = train.feature_names[best_j]
-        self.clf_ = best_clf
+        self.model_ = LinearScorer.from_sklearn(best_clf)
         self.classes_ = [str(c) for c in best_clf.classes_]
         return self
 
     def score(self, batch: ScoringBatch) -> Margins:
-        assert self.clf_ is not None
+        assert self.model_ is not None
         x = self.preprocessor.transform(batch)
-        probs = self.clf_.predict_proba(x[:, [self.best_feature_idx_]])
         return Margins(
             classes=list(self.classes_),
-            scores=np.asarray(probs, dtype=np.float64),
+            scores=self.model_.probabilities(x[:, [self.best_feature_idx_]]),
             score_kind="single_feature_probability",
         )
+
+    def to_state(self) -> dict[str, Any]:
+        assert self.model_ is not None
+        return {
+            "preprocessor": self.preprocessor.to_state(),
+            "classes": self.classes_,
+            "feature": self.best_feature_name_,
+            "linear": self.model_.to_state(),
+        }
+
+    def load_state(self, state: dict[str, Any]) -> None:
+        self.preprocessor.load_state(state["preprocessor"])
+        self.classes_ = _class_names(state)
+        self.best_feature_name_ = state["feature"]
+        names = self.preprocessor.expected_spec["feature_names"]
+        self.best_feature_idx_ = names.index(self.best_feature_name_)
+        self.model_ = LinearScorer.from_state(state["linear"], 1, len(self.classes_))
 
 
 class CellPurityBaseline:
@@ -151,6 +187,35 @@ class CellPurityBaseline:
                 out.append(("abstain", None, "below_support_or_purity"))
         return out
 
+    def to_state(self) -> dict[str, Any]:
+        return {
+            "preprocessor": self.preprocessor.to_state(),
+            "classes": self.classes_,
+            "min_support": self.min_support,
+            "min_purity": self.min_purity,
+            "cells": [
+                {"key": key, "support": support, "shares": [shares[c] for c in self.classes_]}
+                for key, (_, _, support, shares) in sorted(self.cells_.items())
+            ],
+        }
+
+    def load_state(self, state: dict[str, Any]) -> None:
+        self.preprocessor.load_state(state["preprocessor"])
+        self.classes_ = _class_names(state)
+        self.min_support = int(state["min_support"])
+        self.min_purity = float(state["min_purity"])
+        self.cells_ = {}
+        for cell in state["cells"]:
+            shares = finite_array(cell["shares"], (len(self.classes_),), "shares").tolist()
+            # Classes are sorted, so the first largest share is the winner `fit` would pick.
+            best = max(shares)
+            self.cells_[str(cell["key"])] = (
+                self.classes_[shares.index(best)],
+                best,
+                int(cell["support"]),
+                dict(zip(self.classes_, shares, strict=True)),
+            )
+
     def export_cells(self) -> list[dict[str, Any]]:
         return [
             {"key": k, "label": v[0], "purity": v[1], "support": v[2]}
@@ -167,7 +232,7 @@ class LogisticBaseline:
     def __init__(self, *, regularization: float = 1.0) -> None:
         self.regularization = float(regularization)
         self.preprocessor = FrozenPreprocessor(model_id=self.name)
-        self.clf_: LogisticRegression | None = None
+        self.model_: LinearScorer | None = None
         self.classes_: list[str] = []
 
     def fit(self, train: TrainingBatch, seed: int = 111) -> LogisticBaseline:
@@ -177,19 +242,31 @@ class LogisticBaseline:
             kwargs["C"] = self.regularization
         clf = LogisticRegression(**kwargs)
         clf.fit(x, train.labels)
-        self.clf_ = clf
+        self.model_ = LinearScorer.from_sklearn(clf)
         self.classes_ = [str(c) for c in clf.classes_]
         return self
 
     def score(self, batch: ScoringBatch) -> Margins:
-        assert self.clf_ is not None
-        x = self.preprocessor.transform(batch)
-        probs = self.clf_.predict_proba(x)
+        assert self.model_ is not None
         return Margins(
             classes=list(self.classes_),
-            scores=np.asarray(probs, dtype=np.float64),
+            scores=self.model_.probabilities(self.preprocessor.transform(batch)),
             score_kind="uncalibrated_probability",
         )
+
+    def to_state(self) -> dict[str, Any]:
+        assert self.model_ is not None
+        return {
+            "preprocessor": self.preprocessor.to_state(),
+            "classes": self.classes_,
+            "linear": self.model_.to_state(),
+        }
+
+    def load_state(self, state: dict[str, Any]) -> None:
+        self.preprocessor.load_state(state["preprocessor"])
+        self.classes_ = _class_names(state)
+        n_features = len(self.preprocessor.expected_spec["feature_names"])
+        self.model_ = LinearScorer.from_state(state["linear"], n_features, len(self.classes_))
 
 
 class WhiteTreeChallenger:
@@ -202,7 +279,7 @@ class WhiteTreeChallenger:
         self.max_depth = int(max_depth)
         self.min_samples_leaf = int(min_samples_leaf)
         self.preprocessor = FrozenPreprocessor(model_id=self.name)
-        self.clf_: DecisionTreeClassifier | None = None
+        self.model_: TreeScorer | None = None
         self.classes_: list[str] = []
 
     def fit(self, train: TrainingBatch, seed: int = 111) -> WhiteTreeChallenger:
@@ -213,19 +290,31 @@ class WhiteTreeChallenger:
             random_state=seed,
         )
         clf.fit(x, train.labels)
-        self.clf_ = clf
+        self.model_ = TreeScorer.from_sklearn(clf)
         self.classes_ = [str(c) for c in clf.classes_]
         return self
 
     def score(self, batch: ScoringBatch) -> Margins:
-        assert self.clf_ is not None
-        x = self.preprocessor.transform(batch)
-        probs = self.clf_.predict_proba(x)
+        assert self.model_ is not None
         return Margins(
             classes=list(self.classes_),
-            scores=np.asarray(probs, dtype=np.float64),
+            scores=self.model_.probabilities(self.preprocessor.transform(batch)),
             score_kind="tree_leaf_probability",
         )
+
+    def to_state(self) -> dict[str, Any]:
+        assert self.model_ is not None
+        return {
+            "preprocessor": self.preprocessor.to_state(),
+            "classes": self.classes_,
+            "tree": self.model_.to_state(),
+        }
+
+    def load_state(self, state: dict[str, Any]) -> None:
+        self.preprocessor.load_state(state["preprocessor"])
+        self.classes_ = _class_names(state)
+        n_features = len(self.preprocessor.expected_spec["feature_names"])
+        self.model_ = TreeScorer.from_state(state["tree"], n_features, len(self.classes_))
 
 
 class ContextShortcutDiagnostic:

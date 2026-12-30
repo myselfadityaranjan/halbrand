@@ -253,7 +253,8 @@ def test_evaluate_rejects_changed_extraction_settings(tmp_path: Path) -> None:
     study.train(estimator="logistic", challenger=None)
     path = study.bundle.study_toml_path
     path.write_text(path.read_text().replace(VOCAB, f"{VOCAB}\nmin_path_actions = 3"))
-    with pytest.raises(ValueError, match="extraction settings changed"):
+    study.plan()
+    with pytest.raises(ValueError, match="extract in study.toml changed since training"):
         study.evaluate()
 
 
