@@ -8,6 +8,8 @@ Halbrand's candidate contribution is a unified, reusable pre-training developmen
 
 Individual building blocks—agent attribution, cross-runner transfer checks, active coverage repair, contrast consistency, selective classification with OOD rejection, equivalent-point bounds, Minimum *p*-Union optimization, and 1-to-1 biometric enrollment protocols—each have established prior art credited below.
 
+Recognising agents, even in a harness the classifier has never seen, is not a Halbrand contribution. Say Shibboleth [35] trains on two harnesses, tests on a third, and still names the model almost as well. This does not contradict [Halbrand's study on real traces](https://github.com/myselfadityaranjan/halbrand/blob/main/studies/swe_bench_harness/REPORT.md), where telling two models apart fell to about chance in the other harness. That study trained on one harness and read only the type and order of actions, while [35] sets traps that draw out the model's name and its writing. What carries over depends on the evidence recorded, which is the question Halbrand asks before training.
+
 ## Annotated Reference Index
 
 1. [Known By Their Actions · project results](https://github.com/KabakaWilliam/known_actions#results) — Lugoloobi et al. Project repository supplying task and site comparisons. See also the revised paper [13].
@@ -44,3 +46,5 @@ Individual building blocks—agent attribution, cross-runner transfer checks, ac
 32. [UK NCSC · Measuring biometric performance](https://www.ncsc.gov.uk/collection/biometrics/measuring-performance) — False matches, false nonmatches, and user-burden accounting.
 33. [US12147526B2 · Cross-device biometric verification](https://patents.google.com/patent/US12147526B2/en) — Published technical disclosure of cross-device feature transfer (reviewed for method overlap only).
 34. [Reject option models comprising out-of-distribution detection](https://arxiv.org/abs/2307.05199) — Franc, Prusa, and Paplham. Joint acceptance, rejection, and OOD criteria.
+35. [Say Shibboleth · Fingerprinting the LLMs and Harnesses Behind Agentic Attacks](https://arxiv.org/abs/2611.12386v2) — Pasquini et al., November 2026, v2. Honeypot traps that name the attacker's model (15 candidates) and harness (four). Accuracy is also reported with one harness or one task family held out of training. The authors note that one of their models ran in only one harness, so the two are confounded there, which is the overlap `halbrand check` looks for.
+36. [On the Internet, Nobody Knows You're an LLM Bot](https://arxiv.org/abs/2606.30119) — Fayolle et al., June 2026. Tells six web agents apart from people and from each other using network, TLS, and browser traces of their visits. It identifies the tool rather than the model: changing the model had no significant effect on the TLS fingerprint. Behaviour is left to future work, and no agent or environment is held out of training.
