@@ -20,7 +20,7 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | Issue | What happens | Basis |
 | --- | --- | --- |
 | Most trace formats have not met real files | Only mini-swe-agent 1 and OpenHands (message lists and the first event log) were tried on published traces. The other readers follow source code and documentation, so a real file may be refused or misread. No `.eval` file written by Inspect itself was tried. | From reading |
-| The published studies used older rules | [The first study](studies/swe_bench_harness/REPORT.md) and [the error rates on real traces](docs/harness-check.md#how-often-it-is-wrong) were computed before shell commands were read as they are now. | Reproduced |
+| The published study used older rules | [The first study](studies/swe_bench_harness/REPORT.md) was computed before shell commands were read as they are now. | Reproduced |
 | The six actions are fixed for imported traces | `[extract]` in `study.toml` can name other actions, but `halbrand import` always writes `read`, `search`, `edit`, `run`, `test` and `other`. | From reading |
 | What subagents did is not read | Only the call that started them counts. | From reading |
 | Some tests count as `run` | A script such as `./run_tests.sh` or `python test_foo.py`. | Reproduced |
@@ -33,6 +33,7 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | Issue | What happens | Basis |
 | --- | --- | --- |
 | A lineage can come too late | If a `task_lineage` that is recorded after the first plan shows that related tasks were already split, the study is refused. Record it for at least one trial of each task before the first plan. | Reproduced |
+| Few groups of related tasks settle little | With 12 groups, `check` finds a difference that exists in only one harness in about 1 of 6 studies, and never says NO. | Reproduced |
 | Intervals with a few hopeless groups | If a few tasks are always wrong and the others always right, a 95% interval holds the truth in about 9 of 10 simulated studies, and in 8 of 10 if the tasks also have very different numbers of trials. | Reproduced |
 | A grouping field can be needed early | If a `group_by` field differs between the runs of one task, record it for every trial before the plan. Otherwise nothing says which group a trial belongs to, and the study is refused. | Reproduced |
 | The setup warning needs a few tasks | With 4 tasks it only notices a setup that is always right. With 5 to 7 tasks it missed 116 of 2,400 simulated setups that give the agent away in 8 or 9 of 10 runs. It then often warns without naming the field. | Reproduced |

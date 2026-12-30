@@ -41,6 +41,7 @@ fn study(views: &[&str], trials: Vec<Trial>) -> Trials {
         extract: serde_json::from_value(json!({"vocabulary": ["read", "edit"]})).unwrap(),
         trials,
         tasks_held_back: 0,
+        tasks_in_groups: None,
         seed: 1,
     }
 }
@@ -75,6 +76,7 @@ fn every_view_is_measured_at_every_cutoff() {
             Some(vec![0.0, 1.0, 1.0, 0.0, 2.0]),
         ]
     );
+    assert_eq!(measured.runs[0].lengths, [1, 3, 1, 3]);
 }
 
 #[test]
@@ -107,6 +109,8 @@ fn trials_without_usable_actions_do_not_count_as_runs() {
         .unwrap();
     let acted: Vec<bool> = measured.runs.iter().map(|r| r.acted()).collect();
     assert_eq!(acted, [false, false, true, false]);
+    let lengths = measured.runs.iter().map(|r| r.lengths.len());
+    assert_eq!(lengths.collect::<Vec<_>>(), [0, 0, 2, 0]);
     assert_eq!(measured.runs[0].score, Some(0.0));
 }
 
@@ -181,6 +185,7 @@ fn only_views_that_all_runs_have_are_compared() {
     let quick = Effort {
         divisions: 2,
         resamples: 4,
+        if_clear: 4,
     };
     let compare = |views| {
         let report = check(study(views, trials.clone()).measure().unwrap(), quick).unwrap();

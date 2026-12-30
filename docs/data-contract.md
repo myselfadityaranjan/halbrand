@@ -124,7 +124,7 @@ bundle.write_context(
         "trial_id": run["id"],
         "task_lineage": run["task"],
         "runner": run["harness"],
-        "harness_version": "1.4",  # A field of your own.
+        "harness_version": "1.4",
     }
     for run in runs
 )
@@ -157,7 +157,11 @@ NO. The gap between their scores is about the same in both harnesses.
 Within and across: given one run of each agent on the same task, how often a classifier says
 correctly which is whose. It learned from other tasks, in the same harness (within) or in the
 other one (across). 50% is a coin toss, and less means that the difference points the other way.
-Only the type, order and number of actions count.
+Each number is the mean of both harnesses, and `--json` has both. Only the type, order and
+number of actions count.
+Each task counts as unrelated to the others. If some are related, such as tasks from one
+repository, the answers are too sure. So name their groups, with `{group}` in the layout of an
+import or with `group_by` in study.toml.
 How much the harness itself changes: two runs of the same agent on the same task, one in each
 harness, are told apart 100% of the time.
 
@@ -236,7 +240,7 @@ At most one row for each trial: the conditions it ran under. Features never use 
 | `protocol` | text | no text | The procedure that was followed. |
 | `source_granularity` | one of `event_stream`, `summary_only` | `event_stream` | `summary_only` if the order of the events is not known. Views that need the order cannot use such a trial. |
 
-A row can have fields of your own as well, such as `harness_version`. Each holds a text of at most 128 characters, a whole number of at most 64 bits, a number, true/false or nothing. `vary` and `group_by` in `study.toml` can use them. They are stored together as JSON in the column `factors_json`.
+A row can have more fields, of any name, such as `action_limit`. Each holds a text of at most 128 characters, a whole number of at most 64 bits, a number, true/false or nothing. `vary` and `group_by` in `study.toml` can use them. They are stored together as JSON in the column `factors_json`. Halbrand gives one of them a meaning: `harness_version`, the version of the harness. `check` compares it, so that a difference between two [versions of a harness](harness-check.md#versions-of-a-harness) is not taken for one between agents. Fill it in if you know it.
 
 ### `labels.parquet`
 

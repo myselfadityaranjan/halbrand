@@ -50,7 +50,7 @@
         "no_difference": 72,
         "unclear": 8
       },
-      "coverage": 0.975
+      "coverage": 0.9625
     }
   },
   "made up: alike, harness shifts both": {
@@ -139,7 +139,7 @@
         "depends_on_harness": 78,
         "unclear": 2
       },
-      "coverage": 0.8375
+      "coverage": 0.825
     }
   },
   "made up: half the difference": {
@@ -191,7 +191,7 @@
       "verdicts": {
         "depends_on_harness": 200
       },
-      "coverage": 0.935
+      "coverage": 0.94
     },
     "20": {
       "verdicts": {
@@ -209,19 +209,19 @@
       "verdicts": {
         "depends_on_harness": 200
       },
-      "coverage": 0.95
+      "coverage": 0.945
     },
     "100": {
       "verdicts": {
         "depends_on_harness": 200
       },
-      "coverage": 0.97
+      "coverage": 0.965
     },
     "300": {
       "verdicts": {
         "depends_on_harness": 80
       },
-      "coverage": 0.9625
+      "coverage": 0.95
     }
   },
   "made up: reversed difference, from step 20": {
@@ -237,7 +237,7 @@
         "depends_on_harness": 178,
         "unclear": 22
       },
-      "coverage": 0.95
+      "coverage": 0.94
     },
     "30": {
       "verdicts": {
@@ -256,13 +256,13 @@
       "verdicts": {
         "depends_on_harness": 200
       },
-      "coverage": 0.98
+      "coverage": 0.97
     },
     "300": {
       "verdicts": {
         "depends_on_harness": 80
       },
-      "coverage": 0.975
+      "coverage": 0.9625
     }
   },
   "made up: same difference": {
@@ -396,14 +396,14 @@
       "verdicts": {
         "holds": 80
       },
-      "coverage": 1.0
+      "coverage": 0.9875
     }
   },
   "real traces: agents shuffled": {
     "10": {
       "verdicts": {
-        "depends_on_harness": 4,
-        "unclear": 236
+        "depends_on_harness": 5,
+        "unclear": 235
       }
     },
     "20": {
@@ -414,36 +414,34 @@
     },
     "30": {
       "verdicts": {
-        "depends_on_harness": 2,
-        "no_difference": 2,
-        "unclear": 236
+        "unclear": 240
       }
     },
     "50": {
       "verdicts": {
-        "depends_on_harness": 1,
-        "no_difference": 7,
-        "unclear": 232
+        "no_difference": 9,
+        "unclear": 231
       }
     },
     "100": {
       "verdicts": {
-        "no_difference": 43,
-        "unclear": 197
+        "depends_on_harness": 1,
+        "no_difference": 48,
+        "unclear": 191
       }
     },
     "300": {
       "verdicts": {
-        "no_difference": 210,
-        "unclear": 30
+        "no_difference": 212,
+        "unclear": 28
       }
     }
   },
   "real traces: harness shuffled": {
     "10": {
       "verdicts": {
-        "depends_on_harness": 2,
-        "unclear": 238
+        "depends_on_harness": 1,
+        "unclear": 239
       }
     },
     "20": {
@@ -458,14 +456,15 @@
     },
     "50": {
       "verdicts": {
-        "holds": 5,
-        "unclear": 235
+        "holds": 21,
+        "unclear": 219
       }
     },
     "100": {
       "verdicts": {
-        "holds": 128,
-        "unclear": 112
+        "depends_on_harness": 1,
+        "holds": 143,
+        "unclear": 96
       }
     },
     "300": {
@@ -477,14 +476,14 @@
   "real traces: real": {
     "10": {
       "verdicts": {
-        "depends_on_harness": 149,
-        "unclear": 91
+        "depends_on_harness": 145,
+        "unclear": 95
       }
     },
     "20": {
       "verdicts": {
-        "depends_on_harness": 178,
-        "unclear": 62
+        "depends_on_harness": 173,
+        "unclear": 67
       }
     },
     "30": {
@@ -501,14 +500,295 @@
     },
     "100": {
       "verdicts": {
-        "depends_on_harness": 237,
-        "unclear": 3
+        "depends_on_harness": 238,
+        "unclear": 2
       }
     },
     "300": {
       "verdicts": {
         "depends_on_harness": 240
       }
+    }
+  },
+  "related, 12 groups named: alike": {
+    "60": {
+      "verdicts": {
+        "depends_on_harness": 1,
+        "unclear": 199
+      },
+      "coverage": 0.985
+    }
+  },
+  "related, 12 groups named: difference in one harness": {
+    "60": {
+      "verdicts": {
+        "depends_on_harness": 36,
+        "unclear": 164
+      },
+      "coverage": 0.94
+    }
+  },
+  "related, 12 groups named: reversed difference": {
+    "60": {
+      "verdicts": {
+        "depends_on_harness": 200
+      },
+      "coverage": 0.985
+    }
+  },
+  "related, 12 groups named: same difference": {
+    "60": {
+      "verdicts": {
+        "unclear": 200
+      },
+      "coverage": 1.0
+    }
+  },
+  "related, 12 groups not named: alike": {
+    "60": {
+      "verdicts": {
+        "depends_on_harness": 16,
+        "no_difference": 1,
+        "unclear": 183
+      },
+      "coverage": 0.965
+    }
+  },
+  "related, 12 groups not named: difference in one harness": {
+    "60": {
+      "verdicts": {
+        "depends_on_harness": 123,
+        "unclear": 77
+      },
+      "coverage": 0.78
+    }
+  },
+  "related, 12 groups not named: reversed difference": {
+    "60": {
+      "verdicts": {
+        "depends_on_harness": 200
+      },
+      "coverage": 0.835
+    }
+  },
+  "related, 12 groups not named: same difference": {
+    "60": {
+      "verdicts": {
+        "depends_on_harness": 3,
+        "holds": 10,
+        "unclear": 187
+      },
+      "coverage": 0.985
+    }
+  },
+  "related, 12 uneven groups named: alike": {
+    "101": {
+      "verdicts": {
+        "unclear": 200
+      },
+      "coverage": 0.99
+    }
+  },
+  "related, 12 uneven groups named: difference in one harness": {
+    "101": {
+      "verdicts": {
+        "depends_on_harness": 34,
+        "unclear": 166
+      },
+      "coverage": 0.955
+    }
+  },
+  "related, 12 uneven groups named: reversed difference": {
+    "101": {
+      "verdicts": {
+        "depends_on_harness": 200
+      },
+      "coverage": 0.985
+    }
+  },
+  "related, 12 uneven groups named: same difference": {
+    "101": {
+      "verdicts": {
+        "unclear": 200
+      },
+      "coverage": 1.0
+    }
+  },
+  "related, 12 uneven groups not named: alike": {
+    "101": {
+      "verdicts": {
+        "depends_on_harness": 91,
+        "unclear": 109
+      },
+      "coverage": 0.775
+    }
+  },
+  "related, 12 uneven groups not named: difference in one harness": {
+    "101": {
+      "verdicts": {
+        "depends_on_harness": 164,
+        "unclear": 36
+      },
+      "coverage": 0.57
+    }
+  },
+  "related, 12 uneven groups not named: reversed difference": {
+    "101": {
+      "verdicts": {
+        "depends_on_harness": 200
+      },
+      "coverage": 0.665
+    }
+  },
+  "related, 12 uneven groups not named: same difference": {
+    "101": {
+      "verdicts": {
+        "depends_on_harness": 21,
+        "holds": 31,
+        "unclear": 148
+      },
+      "coverage": 0.895
+    }
+  },
+  "related, 30 groups named: alike": {
+    "150": {
+      "verdicts": {
+        "no_difference": 33,
+        "unclear": 167
+      },
+      "coverage": 0.985
+    }
+  },
+  "related, 30 groups named: difference in one harness": {
+    "150": {
+      "verdicts": {
+        "depends_on_harness": 120,
+        "unclear": 80
+      },
+      "coverage": 0.82
+    }
+  },
+  "related, 30 groups named: reversed difference": {
+    "150": {
+      "verdicts": {
+        "depends_on_harness": 200
+      },
+      "coverage": 0.955
+    }
+  },
+  "related, 30 groups named: same difference": {
+    "150": {
+      "verdicts": {
+        "holds": 29,
+        "unclear": 171
+      },
+      "coverage": 1.0
+    }
+  },
+  "related, 30 groups not named: alike": {
+    "150": {
+      "verdicts": {
+        "depends_on_harness": 4,
+        "no_difference": 29,
+        "unclear": 167
+      },
+      "coverage": 0.97
+    }
+  },
+  "related, 30 groups not named: difference in one harness": {
+    "150": {
+      "verdicts": {
+        "depends_on_harness": 163,
+        "unclear": 37
+      },
+      "coverage": 0.71
+    }
+  },
+  "related, 30 groups not named: reversed difference": {
+    "150": {
+      "verdicts": {
+        "depends_on_harness": 200
+      },
+      "coverage": 0.875
+    }
+  },
+  "related, 30 groups not named: same difference": {
+    "150": {
+      "verdicts": {
+        "holds": 133,
+        "unclear": 67
+      },
+      "coverage": 0.985
+    }
+  },
+  "related, 60 groups named: alike": {
+    "300": {
+      "verdicts": {
+        "depends_on_harness": 1,
+        "no_difference": 147,
+        "unclear": 52
+      },
+      "coverage": 0.985
+    }
+  },
+  "related, 60 groups named: difference in one harness": {
+    "300": {
+      "verdicts": {
+        "depends_on_harness": 146,
+        "unclear": 54
+      },
+      "coverage": 0.805
+    }
+  },
+  "related, 60 groups named: reversed difference": {
+    "300": {
+      "verdicts": {
+        "depends_on_harness": 200
+      },
+      "coverage": 0.94
+    }
+  },
+  "related, 60 groups named: same difference": {
+    "300": {
+      "verdicts": {
+        "holds": 200
+      },
+      "coverage": 1.0
+    }
+  },
+  "related, 60 groups not named: alike": {
+    "300": {
+      "verdicts": {
+        "depends_on_harness": 6,
+        "no_difference": 124,
+        "unclear": 70
+      },
+      "coverage": 0.965
+    }
+  },
+  "related, 60 groups not named: difference in one harness": {
+    "300": {
+      "verdicts": {
+        "depends_on_harness": 178,
+        "unclear": 22
+      },
+      "coverage": 0.65
+    }
+  },
+  "related, 60 groups not named: reversed difference": {
+    "300": {
+      "verdicts": {
+        "depends_on_harness": 200
+      },
+      "coverage": 0.88
+    }
+  },
+  "related, 60 groups not named: same difference": {
+    "300": {
+      "verdicts": {
+        "holds": 200
+      },
+      "coverage": 0.995
     }
   }
 }
