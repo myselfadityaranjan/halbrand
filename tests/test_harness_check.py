@@ -97,8 +97,41 @@ def test_an_agent_without_a_completed_run_is_not_blamed_on_the_harness(
     make_study(tmp_path / "s.hb", rows, extra="outside_candidate_test = false")
     assert main(["check", str(tmp_path / "s.hb")]) == 3
     shown = capsys.readouterr().out
-    assert "CAN'T TELL. At least one of these agents has no completed run." in shown
+    assert "CAN'T TELL. At least one of these agents has no completed run with" in shown
     assert "A: X, Y; B: none" in shown
+
+
+@pytest.mark.parametrize(
+    ("idle_tasks", "verdict", "tasks"), [(60, "no_runs", None), (35, "too_few_tasks", 25)]
+)
+def test_runs_without_recorded_actions_are_no_evidence(
+    tmp_path: Path, idle_tasks: int, verdict: str, tasks: int | None
+) -> None:
+    """Agents that both did nothing look alike, but that must not count as a clean result."""
+    rows = runs(dict.fromkeys(SAME_IN_BOTH, EVEN))
+    for t in rows:
+        if int(t["block"][1:]) < idle_tasks:
+            t["kinds"] = []
+    report = check(tmp_path, rows)
+    [row] = report["comparisons"]
+    assert (row["verdict"], row.get("tasks"), report["clear"]) == (verdict, tasks, False)
+    assert report["without_actions"] == 4 * idle_tasks
+
+
+def test_a_run_without_event_order_only_limits_its_own_comparisons(tmp_path: Path) -> None:
+    """A and B do the same things, in an order that depends on the harness."""
+    forward, backward = ["read", "read", "open", "open"], ["open", "open", "read", "read"]
+    order = {("A", "X"): forward, ("B", "X"): backward, ("A", "Y"): backward, ("B", "Y"): forward}
+    rows = [trial(f"t{i}", *who, kinds) for i in range(40) for who, kinds in order.items()]
+    third = [trial(f"t{i}", "C", harness, forward) for i in range(40) for harness in "XY"]
+    third[0]["context"]["source_granularity"] = "summary_only"
+    found = {
+        tuple(r["agents"]): r
+        for r in check(tmp_path, rows + third, candidates=("A", "B", "C"))["comparisons"]
+    }
+    assert found["A", "B"]["verdict"] == "depends_on_harness"
+    assert {m.split("@")[0] for m in found["A", "B"]["measured_on"]} == {"counts_v1", "order_v1"}
+    assert {m.split("@")[0] for m in found["A", "C"]["measured_on"]} == {"counts_v1"}
 
 
 def test_each_pair_of_agents_and_harnesses_gets_its_own_answer(tmp_path: Path) -> None:

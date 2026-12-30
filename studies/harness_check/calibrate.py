@@ -2,7 +2,8 @@
 
     python studies/harness_check/calibrate.py ~/halbrand-data/swe-bench calibration.json
 
-Uses the traces of ../swe_bench_harness. Each case draws tasks at random and asks for a verdict:
+Uses the traces of ../swe_bench_harness. Each case draws tasks at random, from those where both
+agents did something in both harnesses, and asks for a verdict:
 
 - `real`: the traces as they are. With all tasks, every pair depends on its harness.
 - `harness_shuffled`: for each task, a coin decides whether the two harnesses swap names, for both
@@ -39,12 +40,12 @@ CASES = ("real", "harness_shuffled", "agents_shuffled")
 _shared: dict[str, Any] = {}
 
 
-def _share(features: list[dict[str, Any]], tasks: list[str]) -> None:
+def _share(features: dict[str, dict[str, Any]], tasks: list[str]) -> None:
     _harness.MIN_TASKS = 0  # so that small samples get a verdict too
     _shared.update(features=features, tasks=tasks)
 
 
-def extract(traces: dict[Any, Any]) -> list[dict[str, Any]]:
+def extract(traces: dict[Any, Any]) -> dict[str, dict[str, Any]]:
     same = {
         "stream_id": "main",
         "unit": "count",
@@ -61,20 +62,29 @@ def extract(traces: dict[Any, Any]) -> list[dict[str, Any]]:
         for key, a in traces.items()
     ]
     options = {"vocabulary": list(SHARED_ACTIONS), "bit_target_kind": "read"}
-    return [
-        {
-            item["trial_id"]: {k: item["view"][k] for k in ("values", "validity_mask")}
+    return {
+        f"{view}@{cutoff}": {
+            item["trial_id"]: {k: item["view"][k] for k in ("values", "validity_mask", "state")}
             for item in hb.replay_and_extract_batch(batch, cutoff, view, options=options)
         }
         for view in VIEWS
         for cutoff in CUTOFFS
-    ]
+    }
+
+
+def did_something(trial: str) -> bool:
+    return any(table[trial]["state"] == "issued" for table in _shared["features"].values())
 
 
 def judge(case: str, pair: tuple[str, str], size: int, repeat: int) -> tuple[str, int, str]:
     rng = np.random.default_rng([CASES.index(case), *map(MODELS.index, pair), size, repeat])
     runs, groups = {}, {}
-    for task in rng.choice(_shared["tasks"], size, replace=False):
+    tasks = [
+        t
+        for t in _shared["tasks"]
+        if all(did_something(f"{t}/{a}/{h}") for a, h in itertools.product(pair, HARNESSES))
+    ]
+    for task in rng.choice(tasks, size, replace=False):
         swap = rng.random() < 0.5
         for (i, agent), (j, harness) in itertools.product(enumerate(pair), enumerate(HARNESSES)):
             shown_agent = pair[1 - i] if swap and case == "agents_shuffled" else agent

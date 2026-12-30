@@ -20,9 +20,9 @@ YES. What sets these agents apart in one harness does not carry over to the othe
   Agents                   Harness          Tasks  Within  Across
   gpt-5 vs qwen3-coder     mini, openhands    334     88%     45%
   gpt-5 vs sonnet-4        mini, openhands    334     88%     46%
-  gpt-5 vs kimi-k2         mini, openhands    334     87%     52%
-  kimi-k2 vs sonnet-4      mini, openhands    334     77%     53%
-  kimi-k2 vs qwen3-coder   mini, openhands    334     73%     52%
+  gpt-5 vs kimi-k2         mini, openhands    302     88%     52%
+  kimi-k2 vs sonnet-4      mini, openhands    302     75%     53%
+  kimi-k2 vs qwen3-coder   mini, openhands    302     73%     52%
   qwen3-coder vs sonnet-4  mini, openhands    334     67%     51%
   -> Compare them within one harness at a time, and say which.
 
@@ -37,7 +37,7 @@ Within one harness, the actions of GPT-5 and Qwen3-Coder tell them apart 88% of 
 
 These traces also come from different versions of each harness, depending on the model. So part of what tells two models apart within a harness may be its version.
 
-The Opus 4.5 rows are there because its published OpenHands traces do not record what the agent did. `import` reports that, and `check` then has only one harness to go on.
+The Opus 4.5 rows are there because its published OpenHands traces do not record what the agent did. `import` reports that, and `check` then has only one harness to go on. The Kimi K2 rows have fewer tasks because 32 of its runs did nothing: the harness refused its replies, and it gave up.
 
 ## What each answer means
 
@@ -45,7 +45,7 @@ The Opus 4.5 rows are there because its published OpenHands traces do not record
 | --- | --- | --- | --- |
 | YES | `confounded` | The two agents have no completed runs in the same harness | Run them in the same one |
 | YES | `depends_on_harness` | Accuracy drops by 10 points or more across harnesses, and the 95% interval excludes zero | Compare within one harness, and name it |
-| CAN'T TELL | `no_runs` | One of the agents has no completed run | Find out why its runs failed |
+| CAN'T TELL | `no_runs` | One of the agents has no completed run with recorded actions | Find out why |
 | CAN'T TELL | `one_harness` | They have completed runs in only one shared harness | Name it, or add a second one |
 | CAN'T TELL | `too_few_tasks` | Fewer than 30 independent tasks were run by both agents in both harnesses | Collect more tasks |
 | CAN'T TELL | `unclear` | The interval leaves it open | Collect more tasks |
@@ -57,7 +57,7 @@ The command exits with 0 only if every answer is NO, and with 3 otherwise, so it
 ## How it works
 
 1. Each trace becomes a list of action types: `read`, `search`, `edit`, `run`, `test` or `other`. No text, code, paths or commands are kept.
-2. For each pair of agents, only tasks that both ran in both harnesses are used.
+2. For each pair of agents, only tasks that both ran in both harnesses are used. Runs without any recorded action are left out, and the output says how many.
 3. A classifier learns to tell the two agents apart from the first 5, 10, 20 and 40 steps in one harness. It is tested on other tasks, in the same harness ("within") and in the other one ("across").
 4. The interval comes from resampling whole tasks. Repeated runs and related tasks count once.
 
@@ -69,11 +69,11 @@ We gave the check random samples of real traces where the right answer is known.
 
 | Tasks | Right | Unclear | Wrong |
 | ---: | ---: | ---: | ---: |
-| 10 | 239 | 97 | 24 |
-| 20 | 308 | 44 | 8 |
-| **30** | **331** | **25** | **4** |
-| 50 | 354 | 6 | 0 |
-| 100 | 358 | 2 | 0 |
+| 10 | 230 | 99 | 31 |
+| 20 | 306 | 45 | 9 |
+| **30** | **332** | **21** | **7** |
+| 50 | 355 | 5 | 0 |
+| 100 | 358 | 1 | 1 |
 
 Each row has 360 samples. The 30-task minimum was chosen from this table. The samples overlap and come from four models and two harnesses, so other data may behave differently. The [script and its output](https://github.com/myselfadityaranjan/halbrand/tree/main/studies/harness_check) are in the repository.
 

@@ -392,27 +392,25 @@ class Study:
         options = cfg["extract"]
         if any(uses_vocabulary(view) for view in cfg["views"]):
             vocabulary_coverage((o for t in ids for o in obs_by_trial.get(t, [])), options)
-        no_order = any(_granularity(context, t) == "summary_only" for t in ids)
-        used = [
-            (view, cutoff)
-            for view in cfg["views"]
-            if not (no_order and descriptor_for_view(view, options)["requires_adjacency"])
-            for cutoff in cfg["cutoffs_ms"] or cfg["cutoffs_steps"]
-        ]
-        if not used:
-            raise ValueError("every view needs the order of events, which some trials lack")
-        features = [
-            {
-                t: item["view"]
-                for t, item in _extract_feature_map(
-                    ids, obs_by_trial, cutoff, view, options, context
-                ).items()
-            }
-            for view, cutoff in used
+        ordered = [t for t in ids if _granularity(context, t) != "summary_only"]
+        features = {}
+        for view in cfg["views"]:
+            fitting = ordered if descriptor_for_view(view, options)["requires_adjacency"] else ids
+            for cutoff in cfg["cutoffs_ms"] or cfg["cutoffs_steps"]:
+                found = _extract_feature_map(fitting, obs_by_trial, cutoff, view, options, context)
+                features[f"{view}@{cutoff}"] = {t: item["view"] for t, item in found.items()}
+        # Agents that did nothing look alike, so runs without evidence must not count as a pass.
+        usable = [
+            a
+            for a in trials
+            if any(
+                a["trial_id"] in table and why_unusable(a, table[a["trial_id"]]) is None
+                for table in features.values()
+            )
         ]
         comparisons = check_harness(
-            match_runs(trials, labels, context),
-            group_trials(trials, context, cfg["group_by"]),
+            match_runs(usable, labels, context),
+            group_trials(usable, context, cfg["group_by"]),
             features,
             cfg["candidates"],
             seed=cfg["seed"],
@@ -425,7 +423,7 @@ class Study:
             "verdict": verdict,
             "clear": verdict in CLEAR,
             "comparisons": comparisons,
-            "measured_on": [f"{view}@{cutoff}" for view, cutoff in used],
+            "without_actions": len(trials) - len(usable),
             "cutoff_unit": _cutoff_unit(cfg),
         }
         self.bundle.write_report("check.json", report, sources=ids)

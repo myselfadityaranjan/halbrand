@@ -16,7 +16,7 @@ from sklearn.preprocessing import StandardScaler
 
 # Fixed before the first study on real traces: see rule 4 in studies/swe_bench_harness/PLAN.md.
 NOTABLE = 0.10
-# With fewer, wrong verdicts become common on real traces: see studies/harness_check.
+# With fewer, more verdicts on real traces are wrong or unclear: see studies/harness_check.
 MIN_TASKS = 30
 _FOLDS = 5
 _DRAWS = 5000
@@ -37,8 +37,8 @@ MEANING = {
     ),
     "no_runs": (
         "CAN'T TELL",
-        "At least one of these agents has no completed run.",
-        "Find out why its runs failed. `halbrand import` lists the traces it could not read.",
+        "At least one of these agents has no completed run with recorded actions.",
+        "Find out why. `halbrand import` lists the traces it could not read.",
     ),
     "one_harness": (
         "CAN'T TELL",
@@ -63,6 +63,8 @@ CLEAR = ("no_difference", "holds")
 
 # (agent, harness, what else must match) -> trial
 Runs = Mapping[tuple[str, str, tuple[Any, ...]], str]
+# "view@cutoff" -> trial -> extracted view
+Features = Mapping[str, Mapping[str, dict[str, Any]]]
 
 
 def match_runs(
@@ -82,15 +84,16 @@ def match_runs(
 def check_harness(
     runs: Runs,
     groups: Mapping[str, str],
-    features: list[Mapping[str, dict[str, Any]]],
+    features: Features,
     agents: list[str],
     *,
     seed: int,
 ) -> list[dict[str, Any]]:
     """Compares every pair of agents, once for each pair of harnesses that both of them used.
 
-    `features` holds one table per view and cutoff, from trial to extracted view. `groups` names
-    the related trials that must stay on one side when a classifier is tested.
+    `features` holds one table per view and cutoff, from trial to extracted view. A comparison uses
+    the tables that have all of its trials. `groups` names the related trials that must stay on one
+    side when a classifier is tested.
     """
     used = defaultdict(set)
     for agent, harness, _ in runs:
@@ -123,7 +126,7 @@ def check_harness(
 def _compare(
     runs: Runs,
     groups: Mapping[str, str],
-    features: list[Mapping[str, dict[str, Any]]],
+    features: Features,
     pair: tuple[str, str],
     harnesses: tuple[str, str],
     seed: int,
@@ -137,10 +140,12 @@ def _compare(
     if len(names) < MIN_TASKS:
         return {"verdict": "too_few_tasks", "tasks": len(names), "runs": 4 * len(tasks)}
 
+    needed = {runs[(*s, t)] for s in slots for t in tasks}
+    tables = {name: table for name, table in features.items() if needed <= table.keys()}
     y = np.repeat([0, 1], len(tasks))
     hits: dict[str, list[np.ndarray]] = {"same": [], "other": [], "both": []}
     folds = GroupKFold(_FOLDS, shuffle=True, random_state=seed)
-    for table in features:
+    for table in tables.values():
         x = {
             h: np.array([_values(table[runs[agent, h, t]]) for agent in pair for t in tasks])
             for h in harnesses
@@ -178,6 +183,7 @@ def _compare(
         "same_harness_interval": interval(score["same"]),
         "drop": float(drop.mean()),
         "drop_interval": interval(drop),
+        "measured_on": list(tables),
     }
     return {"verdict": _verdict(result), **result}
 
@@ -227,6 +233,8 @@ def as_text(report: dict[str, Any]) -> str:
     else:
         note = ""
     note += "Only the type and order of actions count here, not which agent solves more tasks."
+    if idle := report["without_actions"]:
+        note += f" {idle} completed runs have no recorded actions and were left out."
     return "\n".join([*lines, "", *textwrap.wrap(note, 96)])
 
 
