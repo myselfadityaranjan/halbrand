@@ -173,18 +173,21 @@ test("two page loads of one trial are both kept, in the order they happened", ()
   assert.equal(view.exact_key, "read>open||open>read>read");
 });
 
-test("a privacy boundary is reported as a gap", () => {
-  const collector = new BrowserSessionCollector("t1");
-  collector.recordAction("read", 1);
-  collector.recordAction("open", 2);
-  collector.recordPrivacyBoundary();
-  collector.recordAction("read", 3);
-  const { replay, view } = engine.replayAndExtract("t1", collector.snapshot(), 9, "path_v1", PATH);
-  assert.equal(view.state, "insufficient");
-  assert.deepEqual(
-    replay.gaps.map(({ expected_seq, reason }) => ({ expected_seq, reason })),
-    [{ expected_seq: 2, reason: "segment_changed" }]
-  );
+test("a privacy boundary is reported as a gap, also before the first event", () => {
+  const kinds = ["read", "open", "read"];
+  for (let cut = 0; cut < kinds.length; cut++) {
+    const collector = new BrowserSessionCollector("t1");
+    kinds.forEach((kind, at) => {
+      if (at === cut) collector.recordPrivacyBoundary();
+      collector.recordAction(kind, at);
+    });
+    const { replay, view } = engine.replayAndExtract("t1", collector.snapshot(), 9, "path_v1", PATH);
+    assert.equal(view.state, "insufficient");
+    assert.deepEqual(
+      replay.gaps.map(({ expected_seq, reason }) => ({ expected_seq, reason })),
+      [{ expected_seq: cut, reason: "privacy_or_collection_boundary" }]
+    );
+  }
 });
 
 test("events lost to the memory limit show as a gap", () => {
