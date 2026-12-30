@@ -117,6 +117,8 @@ def test_a_check_before_the_split_uses_all_tasks_and_the_plan_says_so(tmp_path: 
     after = made.check()
     assert after["scope"] == "development_tasks"
     assert after["comparisons"][0]["tasks"] + after["tasks_held_back"] == 60
+    # The newer check replaced the report, but the tasks were seen all the same.
+    assert any("already used the test tasks" in w for w in made.plan()["warnings"])
 
     planned_first = study(tmp_path / "p.hb", runs(SAME_IN_BOTH), write_splits=False)
     planned_first.plan()

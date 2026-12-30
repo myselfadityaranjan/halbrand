@@ -358,11 +358,7 @@ class Study:
 
     def _seen_by_check(self) -> list[str]:
         """A check before the split has already looked at the tasks that are now kept for a test."""
-        if not self.bundle.has_report("check.json"):
-            return []
-        if self.bundle.read_ledger()["graph"]["nodes"]["report/check.json"]["revoked"]:
-            return []
-        if self.bundle.read_report("check.json")["scope"] != "all_tasks":
+        if not self.bundle.read_manifest().get("checked_before_split"):
             return []
         return [
             "`check` ran before the tasks were split, so its answers already used the test tasks; "
@@ -418,6 +414,10 @@ class Study:
             }
         )
         report = {"scope": "development_tasks" if splits else "all_tasks", **found}
+        if not splits:
+            # The report can be replaced or withdrawn, but the tasks stay seen.
+            manifest = self.bundle.read_manifest()
+            self.bundle.write_manifest({**manifest, "checked_before_split": True})
         self.bundle.write_report("check.json", report, sources=[t["trial_id"] for t in used])
         return report, text
 
