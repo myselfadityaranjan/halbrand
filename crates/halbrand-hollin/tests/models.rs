@@ -482,6 +482,12 @@ fn malformed_model_files_are_refused() {
         (
             Logistic,
             format!("{state}/classes"),
+            json!(["A", "A"]),
+            "distinct names",
+        ),
+        (
+            Logistic,
+            format!("{state}/classes"),
             json!([]),
             "sorted order",
         ),

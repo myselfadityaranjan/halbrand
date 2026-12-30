@@ -8,7 +8,7 @@ use halbrand_estel::audit::{
     Decision, InputKind, Pass, PlannedTrial, Request, Shows, ShuffleCheck, SolverSettings,
     TrialView, ViewInput, ViewReport,
 };
-use halbrand_estel::{EstelError, Limits, StopReason};
+use halbrand_estel::{EstelError, FrontierMethod, Limits, StopReason};
 use proptest::prelude::*;
 
 const STRICT: Request = Request {
@@ -749,6 +749,37 @@ fn a_pass_with_unfinished_shuffles_is_not_decided() {
         Decision::OutsidersNotAssessed {
             views: vec!["unseen@800".to_string()]
         }
+    );
+}
+
+#[test]
+fn tables_wider_than_the_cap_are_searched() {
+    let input = one_view(&steady_agents(10), &[outsider(Some("c"))]);
+    let request = Request {
+        target: 8,
+        ..STRICT
+    };
+    for (width_cap, method) in [
+        (2, FrontierMethod::KeySubsets),
+        (1, FrontierMethod::ExactBranchAndBound),
+    ] {
+        let limits = Limits::default();
+        let report = audit(&input, request, SolverSettings { width_cap, limits }).unwrap();
+        let found = &assessed(&report, 0).exact_key;
+        assert_eq!(found.frontier.method, method, "{width_cap}");
+        assert!(matches!(found.answer, Answer::TestOnFreshData(_)));
+    }
+}
+
+#[test]
+fn a_report_with_a_list_of_views_is_refused() {
+    let report = run(&one_view(&steady_agents(2), &[]), STRICT);
+    let mut json = serde_json::to_value(report).unwrap();
+    json["views"] = serde_json::json!([]);
+    let error = serde_json::from_value::<AuditReport>(json).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "invalid type: sequence, expected an object"
     );
 }
 
