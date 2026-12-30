@@ -11,17 +11,19 @@
 //!    group, but not if one version has many runs, the other has one, and a few runs stand out.
 //!
 //! Both are done many times over, and the question is how often the total change gets as large as the
-//! real one.
+//! real one. With few groups, the second test goes through all ways to turn them around.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
 
 use rayon::prelude::*;
 
+use super::halves::Halves;
 use super::tasks::without_rounding;
 use crate::rng::Rng;
 
-const SHUFFLES: u64 = 4999;
+/// How often runs are dealt out. The first time stands for the real runs.
+const DEALS: u64 = 5000;
 
 /// What was counted in one run. Every run has the same columns.
 pub type Row = Vec<f64>;
@@ -48,8 +50,9 @@ pub struct Chances {
 pub fn chances(tasks: &[Rows], each: usize, seed: u64) -> Chances {
     let table = Table::new(tasks);
     let groups = Groups::new(&table, tasks);
-    let dealt = share_as_large(table.real(), |rng| table.dealt(rng), each, seed);
-    let turned = share_as_large(groups.real(), |rng| groups.turned(rng), each, seed);
+    let dealt = share_as_large(DEALS, |deal| table.dealt(deal, seed), each);
+    let halves = Halves::new(groups.changes.len(), seed);
+    let turned = share_as_large(halves.count(), |n| groups.turned(halves.half(n)), each);
     let both = dealt.each.iter().zip(&turned.each);
     Chances {
         each: both.map(|(a, b)| a.max(*b)).collect(),
@@ -57,32 +60,27 @@ pub fn chances(tasks: &[Rows], each: usize, seed: u64) -> Chances {
     }
 }
 
-/// How often `drawn` changes are as large as the real ones.
-fn share_as_large(
-    real: Vec<f64>,
-    drawn: impl Fn(&mut Rng) -> Vec<f64> + Sync,
-    each: usize,
-    seed: u64,
-) -> Chances {
-    let sizes = |changes: Vec<f64>| -> (Vec<f64>, f64) {
+/// How often changes are as large as the real ones, which are those with the number 0.
+fn share_as_large(count: u64, changes: impl Fn(u64) -> Vec<f64> + Sync, each: usize) -> Chances {
+    let sizes = |number: u64| -> (Vec<f64>, f64) {
+        let changes = changes(number);
         let mut sizes: Vec<f64> = changes.iter().map(|change| change * change).collect();
         let rest = sizes.split_off(each.min(sizes.len()));
         (sizes, rest.iter().sum())
     };
-    let (real, real_rest) = sizes(real);
+    let (real, real_rest) = sizes(0);
     // The same sum can differ in its last digits if it is added up in another order. A usual size
     // is 1.
     let reached = |size: f64, real: f64| u64::from(size >= real - 1e-9 * (1.0 + real));
-    let shuffled = (0..SHUFFLES).into_par_iter().map(|i| {
-        let (sizes, rest) = sizes(drawn(&mut Rng::new(seed, i)));
+    let counted = (0..count).into_par_iter().map(|number| {
+        let (sizes, rest) = sizes(number);
         let largest = sizes.into_iter().fold(0.0, f64::max);
         let each = real.iter().map(|real| reached(largest, *real));
         each.chain([reached(rest, real_rest)]).collect::<Vec<u64>>()
     });
     let sum = |a: Vec<u64>, b: Vec<u64>| a.iter().zip(&b).map(|(a, b)| a + b).collect();
-    let counts = shuffled.reduce(|| vec![0; real.len() + 1], sum);
-    let chance = |count: &u64| (count + 1) as f64 / (SHUFFLES + 1) as f64;
-    let mut each: Vec<f64> = counts.iter().map(chance).collect();
+    let counts = counted.reduce(|| vec![0; real.len() + 1], sum);
+    let mut each: Vec<f64> = counts.iter().map(|n| *n as f64 / count as f64).collect();
     let together = each.pop().unwrap_or(1.0);
     Chances { each, together }
 }
@@ -166,17 +164,16 @@ impl Table {
         fewer.for_each(|run| self.add(run, totals));
     }
 
-    /// The change of each column in all tasks.
-    fn real(&self) -> Vec<f64> {
+    /// The change of each column in all tasks after the runs of each task were dealt out again, or
+    /// the real one for deal 0.
+    fn dealt(&self, deal: u64, seed: u64) -> Vec<f64> {
         let mut totals = vec![0.0; self.width];
-        let tasks = self.tasks.iter();
-        tasks.for_each(|task| self.add_change(task, &mut totals));
-        totals
-    }
-
-    /// The same after the runs of each task were dealt out again.
-    fn dealt(&self, rng: &mut Rng) -> Vec<f64> {
-        let mut totals = vec![0.0; self.width];
+        if deal == 0 {
+            let tasks = self.tasks.iter();
+            tasks.for_each(|task| self.add_change(task, &mut totals));
+            return totals;
+        }
+        let mut rng = Rng::new(seed, deal);
         let mut runs = Vec::new();
         for task in &self.tasks {
             runs.clear();
@@ -222,19 +219,11 @@ impl Groups {
         Self { width, changes }
     }
 
-    fn real(&self) -> Vec<f64> {
-        self.total(|| 1.0)
-    }
-
-    /// The same after the changes of some groups were turned around.
-    fn turned(&self, rng: &mut Rng) -> Vec<f64> {
-        self.total(|| if rng.below(2) == 0 { 1.0 } else { -1.0 })
-    }
-
-    fn total(&self, mut sign: impl FnMut() -> f64) -> Vec<f64> {
+    /// The change of each column after those of one half of the groups were turned around.
+    fn turned(&self, half: impl Iterator<Item = bool>) -> Vec<f64> {
         let mut totals = vec![0.0; self.width];
-        for group in &self.changes {
-            add(group, sign(), &mut totals);
+        for (group, turned) in self.changes.iter().zip(half) {
+            add(group, if turned { -1.0 } else { 1.0 }, &mut totals);
         }
         totals
     }
@@ -277,7 +266,8 @@ mod tests {
     /// The chances if only the changes of groups are turned around.
     fn turned(tasks: &[Rows], each: usize) -> Chances {
         let groups = Groups::new(&Table::new(tasks), tasks);
-        share_as_large(groups.real(), |rng| groups.turned(rng), each, 0)
+        let halves = Halves::new(groups.changes.len(), 0);
+        share_as_large(halves.count(), |n| groups.turned(halves.half(n)), each)
     }
 
     #[test]
@@ -461,15 +451,15 @@ mod tests {
             };
             let table = Table::new(&tasks.iter().enumerate().map(rows).collect::<Vec<_>>());
             let exact = exact(&tasks);
-            let found = |each| share_as_large(table.real(), |rng| table.dealt(rng), each, seed);
-            // Five standard errors of the share among 4999 draws.
+            let found = |each| share_as_large(DEALS, |deal| table.dealt(deal, seed), each);
+            // Five standard errors of the share among 5000 deals.
             prop_assert!((found(1).each[0] - exact).abs() < 0.036);
             prop_assert!((found(0).together - exact).abs() < 0.036);
         }
 
         #[test]
         fn the_chance_is_that_over_all_ways_to_turn_groups_around(
-            changes in prop::collection::vec((0usize..5, -3i8..4), 1..12), seed: u64,
+            changes in prop::collection::vec((0usize..5, -3i8..4), 1..12),
         ) {
             let rows = |(group, change): &(usize, i8)| Rows {
                 group: *group,
@@ -484,11 +474,9 @@ mod tests {
             };
             let reached = (0u32..32).filter(|signs| total(*signs).abs() >= real.abs()).count();
             let rows: Vec<Rows> = changes.iter().map(rows).collect();
-            let groups = Groups::new(&Table::new(&rows), &rows);
-            let found = |each| share_as_large(groups.real(), |rng| groups.turned(rng), each, seed);
             let exact = reached as f64 / 32.0;
-            prop_assert!((found(1).each[0] - exact).abs() < 0.036);
-            prop_assert!((found(0).together - exact).abs() < 0.036);
+            prop_assert_eq!(turned(&rows, 1).each[0], exact);
+            prop_assert_eq!(turned(&rows, 0).together, exact);
         }
     }
 }

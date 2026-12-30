@@ -29,6 +29,7 @@
 mod behaviour;
 mod change;
 mod fair;
+mod halves;
 mod page;
 mod report;
 mod results;
@@ -242,7 +243,7 @@ pub fn compare(versions: Versions, effort: Effort) -> Result<Report, CheckError>
     let comparison = match fair::unfair(sides, &tasks, partial) {
         Some(unfair) => Err(unfair),
         None => {
-            let (results, unknown) = results::results(&tasks, scores, margin, partial);
+            let (results, unknown) = results::results(&tasks, scores, margin, partial, seed);
             Ok(Comparison {
                 results,
                 unknown,

@@ -302,13 +302,16 @@ fn a_run_that_is_missing_is_not_forgotten() {
         "{said}"
     );
     // If there is no answer that they could change, nothing is said about it.
+    let missing = "the new version has 1 missing run. They are left out.";
     let mut few = versions(20, |_| true, |_| true);
     few.new.pop();
+    let said = text(few.clone());
+    assert!(said.contains(missing), "{said}");
+    let runs = few.old.iter_mut().chain(&mut few.new);
+    runs.for_each(|run| run.score = None);
+    assert_eq!(verdict(few.clone()), Verdict::NoScores);
     let said = text(few);
-    assert!(
-        said.contains("the new version has 1 missing run. They are left out."),
-        "{said}"
-    );
+    assert!(said.contains(missing), "{said}");
 
     // The same for runs that ended normally and were never scored.
     let mut unscored = versions(200, |_| true, |_| true);
@@ -613,8 +616,8 @@ fn related_tasks_count_once() {
 
 #[test]
 fn too_few_groups_show_no_change_at_all() {
-    // 30 tasks in each group. Every run costs more and tests twice as often, but with four groups
-    // that could be chance.
+    // 30 tasks in each group. Every run costs more and tests twice as often, but with a few groups
+    // that could be chance: the cost takes seven of them, and the actions take eight.
     let changed = |groups: usize| {
         let mut related = versions(30 * groups, |_| true, |_| true);
         for (i, run) in related.old.iter_mut().chain(&mut related.new).enumerate() {
@@ -625,45 +628,42 @@ fn too_few_groups_show_no_change_at_all() {
         }
         related
     };
-    for groups in 1..5 {
+    for groups in 1..=8 {
         let found = fair(changed(groups));
         let behaviour = found.behaviour.as_ref().unwrap();
-        assert_eq!(behaviour.verdict, BehaviourVerdict::Unclear, "{groups}");
-        let changes = [
-            found.cost.unwrap(),
-            behaviour.length,
-            behaviour.actions["test"],
-        ];
-        assert!(
-            changes.iter().all(|c| !c.real && c.change.is_none()),
-            "{groups}"
-        );
+        let verdict = match groups < 8 {
+            true => BehaviourVerdict::Unclear,
+            false => BehaviourVerdict::Different,
+        };
+        assert_eq!(behaviour.verdict, verdict, "{groups}");
+        for (change, least) in [
+            (found.cost.unwrap(), 7),
+            (behaviour.length, 8),
+            (behaviour.actions["test"], 8),
+        ] {
+            let shown = (change.real, change.change.is_some());
+            assert_eq!(shown, (groups >= least, groups >= least), "{groups}");
+        }
     }
-    // One group of 20 tasks and 20 single ones say no more than four groups, although all of them
-    // changed the same way.
-    let mut uneven = changed(40);
-    uneven.old.truncate(40);
-    uneven.new.truncate(40);
-    for run in uneven.old.iter_mut().chain(&mut uneven.new) {
-        if run.task < "t020".into() {
+    // One group of 20 tasks changed, and 20 single tasks did not. Half of the runs cost more, but
+    // that is a single change.
+    let mut uneven = versions(40, |_| true, |_| true);
+    for (i, run) in uneven.old.iter_mut().chain(&mut uneven.new).enumerate() {
+        let large = i % 40 < 20;
+        run.cost_usd = Some(if large && i >= 40 { 0.3 } else { 0.2 });
+        if large {
             run.group = "large".into();
         }
     }
-    let found = fair(uneven);
-    let (cost, length) = (found.cost.unwrap(), found.behaviour.unwrap().length);
-    assert!(cost.p < 0.001 && !cost.real && !length.real, "{cost:?}");
+    let cost = fair(uneven).cost.unwrap();
+    assert!(cost.p == 1.0 && !cost.real, "{cost:?}");
+    assert_eq!(cost.change.unwrap().low, 0.0);
     let said = text(changed(4));
     assert!(
         said.contains("Cost $0.20 $0.30 +$0.10 (too few groups of related tasks)")
             && said.contains("there are too few groups of related tasks to rule one out.")
             && !said.contains("costs"),
         "{said}"
-    );
-    let found = fair(changed(9));
-    assert!(found.cost.unwrap().real);
-    assert_eq!(
-        found.behaviour.unwrap().verdict,
-        BehaviourVerdict::Different
     );
 }
 
@@ -731,11 +731,20 @@ fn a_changed_harness_is_not_blamed_on_the_agent() {
         said.contains("CAN'T TELL. The harness changed as well: mini went from 1.0 to 2.0."),
         "{said}"
     );
+    // Tasks that only the old version ran do not show that the harness stayed the same.
+    let mut fewer = upgraded.clone();
+    (fewer.partial, fewer.new) = (true, fewer.new.split_off(60));
+    let unfair = report(fewer).comparison.unwrap_err();
+    assert!(
+        matches!(unfair, Unfair::HarnessChanged { .. }),
+        "{unfair:?}"
+    );
     upgraded.with_harness = true;
     let said = text(upgraded);
     assert!(
         said.contains("WORSE. ")
-            && said.contains("mini went from 1.0 to 2.0, so the answer is about"),
+            && said.contains("mini went from 1.0 to 2.0, so the answer is about")
+            && said.contains("Harness: mini. - mini went"),
         "{said}"
     );
 }
@@ -834,6 +843,28 @@ fn repeats_are_compared_in_the_version_of_the_harness_that_both_share() {
     let other = found.unknown.map(|unknown| unknown.other_harness);
     assert_eq!(other.iter().sum::<usize>(), 300);
     assert_eq!(found.unknown.map(|unknown| unknown.missing), [0, 0]);
+
+    // The version with the most pairs of runs counts, and then the one with the most runs. The number
+    // of runs in each says how many the old and the new version have there.
+    let left_out = |ran: [[usize; 2]; 2]| {
+        let mut mixed = versions(0, |_| true, |_| true);
+        for (version, [old, new]) in ["1.0", "2.0"].into_iter().zip(ran) {
+            let runs = |agent, runs| {
+                let one = |task| Run {
+                    harness_version: Some(version.into()),
+                    ..run(agent, task, 1.0)
+                };
+                vec![(0..10).map(one).collect::<Vec<_>>(); runs].concat()
+            };
+            mixed.old.extend(runs("v1", old));
+            mixed.new.extend(runs("v2", new));
+        }
+        fair(mixed).unknown.map(|unknown| unknown.other_harness)
+    };
+    assert_eq!(left_out([[4, 1], [2, 2]]), [40, 10]);
+    assert_eq!(left_out([[2, 2], [4, 1]]), [40, 10]);
+    assert_eq!(left_out([[1, 2], [1, 1]]), [10, 10]);
+    assert_eq!(left_out([[1, 1], [1, 2]]), [10, 10]);
 }
 
 #[test]
@@ -1140,8 +1171,11 @@ fn a_change_of_the_cost_takes_seven_tasks_that_agree() {
             .for_each(|run| run.cost_usd = Some(2.0));
         let cost = fair(costly).cost.unwrap();
         let exact = 2.0 / 2.0_f64.powi(tasks as i32);
-        assert!((cost.p - exact).abs() < 0.01, "{cost:?}");
-        assert_eq!(cost.change.unwrap().low, 1.0);
+        assert!((exact..exact + 0.01).contains(&cost.p), "{cost:?}");
+        assert_eq!(
+            cost.change.map(|change| change.low),
+            cost.real.then_some(1.0)
+        );
         cost.real
     };
     assert_eq!((real(6), real(7)), (false, true));
@@ -1150,8 +1184,9 @@ fn a_change_of_the_cost_takes_seven_tasks_that_agree() {
 #[test]
 fn a_change_of_the_actions_takes_eight_tasks_that_agree() {
     // The chance is 2 in 128 with seven tasks, and this is one of two ways to find a change.
-    let acts = |tasks: usize| {
+    let acts = |tasks: usize, seed: u64| {
         let mut more = versions(tasks, |_| true, |_| true);
+        more.seed = seed;
         for (i, run) in more.old.iter_mut().chain(&mut more.new).enumerate() {
             run.actions = [("read".into(), if i < tasks { 3 } else { 4 })].into();
         }
@@ -1159,8 +1194,11 @@ fn a_change_of_the_actions_takes_eight_tasks_that_agree() {
         assert_eq!(behaviour.actions["read"].real, behaviour.length.real);
         (behaviour.verdict, behaviour.length.real)
     };
-    assert_eq!(acts(7), (BehaviourVerdict::Unclear, false));
-    assert_eq!(acts(8), (BehaviourVerdict::Different, true));
+    // No luck of the shuffles changes that.
+    for seed in 0..200 {
+        assert_eq!(acts(7, seed), (BehaviourVerdict::Unclear, false), "{seed}");
+    }
+    assert_eq!(acts(8, 0), (BehaviourVerdict::Different, true));
 }
 
 #[test]
@@ -1236,6 +1274,21 @@ fn a_few_equal_runs_can_be_chance() {
         (old.cost_usd, new.cost_usd) = (Some(0.1), Some(0.1 + 0.001 * i as f64));
     }
     assert_eq!(report(costly).comparison.err(), None);
+    // Also if nothing but the cost was recorded.
+    let mut only_costs = versions(10, |_| true, |_| true);
+    for (i, run) in only_costs
+        .old
+        .iter_mut()
+        .chain(&mut only_costs.new)
+        .enumerate()
+    {
+        run.cost_usd = Some(0.1 + 0.001 * (i % 10) as f64);
+    }
+    assert_eq!(report(only_costs).comparison.err(), Some(Unfair::SameRuns));
+    // So does a crash that was scored.
+    let mut crashed = repeating(10, 10);
+    crashed.new[3].completed = false;
+    assert_eq!(report(crashed).comparison.err(), None);
     // So does another number of repeats.
     let mut repeated = repeating(10, 10);
     repeated.new.extend(repeated.new.clone());
@@ -1691,6 +1744,38 @@ fn a_few_flaky_tasks_do_not_raise_a_false_alarm() {
         });
         let rates = [same.say(Verdict::Worse), same.say(Verdict::Better)];
         assert!(rates.iter().all(|r| *r < 4.0), "{runs:?}: {rates:?}");
+    }
+}
+
+#[test]
+fn a_few_large_groups_do_not_raise_a_false_alarm() {
+    // Their own change is as large as four times the margin, and up as often as down.
+    let study = Uneven {
+        large: [2, 30],
+        single: 80,
+        apart: 0.2,
+        runs: 3,
+        noise: None,
+    };
+    let scores = Uneven {
+        large: [3, 25],
+        single: 60,
+        runs: 1,
+        noise: Some(0.1),
+        ..study
+    };
+    for study in [study, scores] {
+        let with = |change| move |seed| uneven(study, change, seed);
+        let same = Studies::new(1000, with(0.0));
+        let rates = [
+            same.say(Verdict::Worse),
+            same.say(Verdict::Better),
+            Studies::new(1000, with(-0.05)).say(Verdict::NoWorse),
+        ];
+        assert!(rates.iter().all(|r| *r < 4.0), "{study:?}: {rates:?}");
+        let covered = same.share(|c| c.results.change.low <= 0.0 && 0.0 <= c.results.change.high);
+        assert!(covered > 93.0, "{study:?}: {covered}");
+        assert!(Studies::new(200, with(-0.2)).say(Verdict::Worse) > 70.0);
     }
 }
 
