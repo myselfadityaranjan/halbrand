@@ -2,6 +2,7 @@
 
 use serde_json::{Map, Value};
 
+use super::calls::uses_in;
 use super::Traces;
 use crate::action::Actions;
 use crate::fields::{field, list, object, optional, optional_list, text, text_at};
@@ -27,6 +28,12 @@ pub(super) fn read(data: &Value, context: Context) -> Traces {
     let task = text(field(data, "eval")?, "task")?;
     let version = text_at(data, "/eval/packages/inspect_ai");
     let model = text_at(data, "/eval/model");
+    let solver = text_at(data, "/eval/solver");
+    // The report names the solver as the harness, so the rules of the user can do so too.
+    let context = Context {
+        harness: context.harness.or(solver.as_deref()),
+        ..context
+    };
     let traces = samples.iter().map(|sample| {
         let id = match field(sample, "id")? {
             Value::String(id) => id.clone(),
@@ -39,7 +46,7 @@ pub(super) fn read(data: &Value, context: Context) -> Traces {
         });
         Ok(Trace {
             origin: Origin {
-                harness: text_at(data, "/eval/solver").or_else(|| Some(HARNESS.to_owned())),
+                harness: solver.clone().or_else(|| Some(HARNESS.to_owned())),
                 harness_version: version.clone(),
                 agent: model.clone(),
                 model: model.clone(),
@@ -66,9 +73,14 @@ fn read_sample(sample: &Value, mut recorder: Recorder) -> Result<Actions, TraceE
             continue;
         }
         let calls = optional_list(message, "tool_calls")?;
+        // The model's service ran these calls itself.
+        let uses = uses_in(message, "arguments").collect::<Result<Vec<_>, _>>()?;
         // The format is known here, so a reply without a call means an idle agent.
-        if calls.is_empty() {
+        if calls.is_empty() && uses.is_empty() {
             recorder.request();
+        }
+        for call in uses {
+            recorder.call(call.tool, call.arguments, None);
         }
         for call in calls {
             // Such a call never reached the tool.

@@ -376,14 +376,6 @@ fn messages_that_record_calls_in_an_unknown_form_are_refused() {
     let quoted = "I would run\n```bash\nls\n```";
     let user = json!({"role": "user", "content": "fix it"});
     let call = json!({"name": "bash", "arguments": "{\"command\": \"pytest\"}"});
-    let responses = json!([
-        {"role": "assistant", "content": [{"type": "output_text", "text": quoted}]},
-        {"type": "function_call", "name": "bash", "arguments": "{\"command\": \"pytest\"}"},
-    ]);
-    let ai_sdk = json!([user, {"role": "assistant", "content": [
-        {"type": "text", "text": quoted},
-        {"type": "tool-call", "toolName": "bash", "args": {"command": "pytest"}},
-    ]}]);
     let langchain = json!([
         {"type": "human", "content": "fix it"},
         {"type": "ai", "content": quoted, "additional_kwargs": {"tool_calls": [{"function": call}]}},
@@ -392,17 +384,89 @@ fn messages_that_record_calls_in_an_unknown_form_are_refused() {
         {"text": quoted}, {"functionCall": {"name": "bash", "args": {"command": "pytest"}}},
     ]}]);
     let chat = json!([user, {"role": "assistant", "content": quoted}]);
-    for messages in [
-        responses,
-        ai_sdk,
-        langchain,
-        gemini,
-        chat,
-        json!([]),
-        json!(["x"]),
-    ] {
+    for messages in [langchain, gemini, chat, json!([]), json!(["x"])] {
         let read = actions_in(&json!({"model": "m", "messages": messages}));
         assert_eq!(read, Err(TraceError::NoActions), "{messages}");
+    }
+}
+
+/// The names of the tools in a message list, or the kind of call that it was refused for.
+fn called(messages: &Value) -> Result<Vec<String>, String> {
+    match actions_in(messages) {
+        Ok(actions) => Ok(tools(&actions).into_iter().map(str::to_owned).collect()),
+        Err(TraceError::UnknownCall { name }) => Err(name),
+        Err(other) => panic!("{other} in {messages}"),
+    }
+}
+
+#[test]
+fn calls_that_the_service_of_the_model_ran_count_too() {
+    let part = |kind: &str, id: &str, name: &str| json!({"type": kind, "id": id, "name": name, "input": {"command": "pytest"}});
+    let listed = |id: &str, name: &str| json!({"id": id, "function": {"name": name, "arguments": "{\"command\": \"ls\"}"}});
+    let mixed = json!([
+        {"role": "assistant", "content": [
+            {"type": "thinking", "thinking": "private"},
+            part("server_tool_use", "s1", "web_search"),
+            {"type": "web_search_tool_result", "tool_use_id": "s1", "content": []},
+            part("mcp_tool_use", "m1", "buy"),
+            {"type": "mcp_tool_result", "tool_use_id": "m1", "content": []},
+            part("tool_use", "t1", "Bash"),
+        ]},
+        // The list repeats one of the parts, and not the one that the service ran.
+        {"role": "assistant", "total_calls": 2, "tool_calls": [listed("t2", "Edit")], "content": [
+            part("server_tool_use", "s2", "web_fetch"),
+            part("tool_use", "t2", "Edit"),
+        ]},
+        // Without an id, only the name can tell.
+        {"role": "assistant", "tool_calls": [{"function": {"name": "Read"}}], "content": [
+            part("tool_use", "t3", "Read"),
+        ]},
+    ]);
+    let expected = ["web_search", "buy", "Bash", "web_fetch", "Edit", "Read"];
+    assert_eq!(called(&mixed), Ok(expected.map(str::to_owned).to_vec()));
+}
+
+#[test]
+fn a_trace_with_calls_in_an_unknown_form_is_refused_even_if_it_has_others() {
+    let known = openhands_message("execute_bash", &json!({"command": "ls"}));
+    let part = |part: Value| json!({"role": "assistant", "content": [part]});
+    let arguments = json!({"command": "pytest"});
+    for (name, unknown) in [
+        (
+            "function_call",
+            json!({"type": "function_call", "name": "bash", "arguments": arguments}),
+        ),
+        (
+            "tool-call",
+            part(json!({"type": "tool-call", "toolName": "bash", "args": arguments})),
+        ),
+        (
+            "computer_call",
+            part(json!({"type": "computer_call", "action": {"type": "click"}})),
+        ),
+        (
+            "toolUse",
+            part(json!({"toolUse": {"name": "bash", "input": arguments}})),
+        ),
+        (
+            "functionCall",
+            part(json!({"functionCall": {"name": "bash", "args": arguments}})),
+        ),
+        (
+            "toolCalls",
+            json!({"role": "assistant", "toolCalls": [{"name": "bash"}]}),
+        ),
+        (
+            "tool-invocation",
+            part(json!({"type": "tool-invocation", "toolInvocation": {"toolName": "bash"}})),
+        ),
+    ] {
+        let messages = json!([known, unknown]);
+        assert_eq!(called(&messages), Err(name.to_owned()));
+        assert_eq!(called(&json!([known])).map(|tools| tools.len()), Ok(1));
+        let said = actions_in(&messages).unwrap_err().to_string();
+        assert!(said.contains(&format!("calls as '{name}'")), "{said}");
+        assert!(said.contains("docs/data-contract.md"), "{said}");
     }
 }
 
@@ -741,7 +805,7 @@ fn rows_of_an_openhands_benchmark() {
 }
 
 #[test]
-fn an_error_of_the_machine_or_the_model_cuts_an_openhands_run_short() {
+fn an_outage_cuts_an_openhands_run_short() {
     let history =
         json!([{"kind": "ActionEvent", "tool_name": "terminal", "action": {"kind": "x"}}]);
     let row = |error: &str| {
@@ -763,7 +827,8 @@ fn an_error_of_the_machine_or_the_model_cuts_an_openhands_run_short() {
         "STATUS$ERROR_LLM_OUT_OF_CREDITS",
         "STATUS$ERROR_LLM_SERVICE_UNAVAILABLE",
     ] {
-        let name = error.split(':').next().unwrap();
+        let name = error.trim_start_matches("RuntimeError: ");
+        let name = name.trim_end_matches(": x").trim_end_matches(": gone");
         let expected = format!("the run did not end by itself: {name}");
         assert_eq!(row(error), Err(expected), "{error}");
     }
@@ -787,6 +852,176 @@ fn an_error_of_the_machine_or_the_model_cuts_an_openhands_run_short() {
         failed("LLMServiceUnavailableError"),
         history[0].clone()
     ]));
+}
+
+/// What a run that ended in this way is refused for, or `None` if it counts.
+fn refused(trace: &str) -> Option<String> {
+    let problem = only(trace).actions.err()?.to_string();
+    let reason = problem.strip_prefix("the run did not end by itself: ");
+    Some(reason.unwrap_or(&problem).to_owned())
+}
+
+#[test]
+fn an_outage_cuts_a_run_of_mini_swe_agent_or_swe_agent_short() {
+    let step = json!({"action": "ls", "response": "x"});
+    let status_of_both = |status: &str| {
+        let mini = refused(&mini(status, &[bash("ls")]).to_string());
+        let info = json!({"exit_status": status});
+        let swe = json!({"trajectory": [step], "info": info}).to_string();
+        assert_eq!(refused(&swe), mini, "{status}");
+        mini
+    };
+    for outage in [
+        "APIConnectionError",
+        "APIError",
+        "APITimeoutError",
+        "AuthenticationError",
+        "BadGatewayError",
+        "BudgetExceededError",
+        "InternalServerError",
+        "KeyboardInterrupt",
+        "PermissionDeniedError",
+        "RateLimitError",
+        "RetryError",
+        "ServiceUnavailableError",
+        "Timeout",
+        "exit_api",
+        "exit_environment_error",
+        "exit_error",
+    ] {
+        assert_eq!(status_of_both(outage), text(outage));
+        // SWE-agent hands in what is there after most errors.
+        if outage != "Timeout" {
+            let handed_in = format!("submitted ({outage})");
+            assert_eq!(status_of_both(&handed_in), text(outage));
+        }
+    }
+    for own_doing in [
+        "Submitted",
+        "submitted",
+        "LimitsExceeded",
+        "RepeatedFormatError",
+        "ContextWindowExceededError",
+        "exit_context",
+        "exit_cost",
+        "exit_command_timeout",
+        "exit_format",
+        "submitted (exit_total_execution_time)",
+    ] {
+        assert_eq!(status_of_both(own_doing), None, "{own_doing}");
+    }
+}
+
+/// A line of a session of Claude Code.
+fn said(message: &Value, more: &Value) -> String {
+    let mut line = json!({"type": "assistant", "sessionId": "s", "message": message});
+    let more = more.as_object().unwrap().clone();
+    line.as_object_mut().unwrap().extend(more);
+    line.to_string()
+}
+
+#[test]
+fn an_outage_cuts_a_session_of_claude_code_short() {
+    let id = std::cell::Cell::new(0);
+    let call = || {
+        id.set(id.get() + 1);
+        let part =
+            json!({"type": "tool_use", "id": id.get().to_string(), "name": "LS", "input": {}});
+        said(&json!({"model": "m", "content": [part]}), &json!({}))
+    };
+    let error = |name: Value, text: &str| {
+        let content = json!([{"type": "text", "text": text}]);
+        let message = json!({"model": "<synthetic>", "content": content});
+        said(&message, &json!({"isApiErrorMessage": true, "error": name}))
+    };
+    let session = |lines: &[String]| refused(&lines.join("\n"));
+
+    let limit = error(json!("rate_limit"), "You've hit your session limit");
+    assert_eq!(session(&[call(), limit.clone()]), text("rate_limit"));
+    assert_eq!(session(std::slice::from_ref(&limit)), text("rate_limit"));
+    // Older versions do not name the error, and what they say can hold anything.
+    let unnamed = error(json!(null), "API Error: private");
+    let plain = "an error of the model's service";
+    assert_eq!(session(&[call(), unnamed]), text(plain));
+    let odd = error(json!("private text"), "API Error");
+    assert_eq!(session(&[call(), odd]), text(plain));
+    // The agent went on.
+    assert_eq!(session(&[call(), limit.clone(), call()]), None);
+    // The error was one of a subagent.
+    let of_subagent = limit.replace("\"error\"", "\"isSidechain\": true, \"error\"");
+    assert_eq!(session(&[call(), of_subagent]), None);
+    for own_doing in [
+        error(json!("invalid_request"), "API Error: 400"),
+        error(json!("max_output_tokens"), "API Error"),
+        error(json!(null), "Prompt is too long"),
+        // The harness writes other messages too, such as that no answer was asked for.
+        said(
+            &json!({"model": "<synthetic>", "content": "No response requested."}),
+            &json!({}),
+        ),
+    ] {
+        assert_eq!(session(&[call(), own_doing.clone()]), None, "{own_doing}");
+    }
+}
+
+#[test]
+fn an_outage_cuts_a_session_of_codex_short() {
+    let line = |kind: &str, payload: Value| json!({"type": kind, "payload": payload}).to_string();
+    let event = |payload: Value| line("event_msg", payload);
+    let error = |info: Value| {
+        event(json!({"type": "error", "message": "private", "codex_error_info": info}))
+    };
+    let call = || {
+        let call = json!({"type": "web_search_call", "status": "completed"});
+        line("response_item", call)
+    };
+    let session = |lines: &[String]| {
+        let start = line("session_meta", json!({}));
+        refused(&[&[start], lines].concat().join("\n"))
+    };
+
+    let limit = || error(json!("usage_limit_exceeded"));
+    assert_eq!(session(&[call(), limit()]), text("usage_limit_exceeded"));
+    let done = || event(json!({"type": "task_complete", "last_agent_message": null}));
+    assert_eq!(
+        session(&[call(), limit(), done()]),
+        text("usage_limit_exceeded")
+    );
+    let lost = json!({"response_stream_disconnected": {"http_status_code": null}});
+    let name = text("response_stream_disconnected");
+    assert_eq!(session(&[call(), error(lost.clone())]), name);
+    // Newer versions keep the error only with the end of the turn.
+    for kind in ["task_complete", "turn_complete", "turn_aborted"] {
+        let error = json!({"message": "private", "codex_error_info": lost});
+        let end = event(json!({"type": kind, "error": error}));
+        assert_eq!(session(&[call(), end]), name, "{kind}");
+    }
+    let unnamed = event(json!({"type": "error", "message": "private"}));
+    let plain = "an error of the model's service";
+    assert_eq!(session(&[call(), unnamed]), text(plain));
+    let aborted = |reason: &str| event(json!({"type": "turn_aborted", "reason": reason}));
+    assert_eq!(
+        session(&[call(), aborted("interrupted")]),
+        text("interrupted")
+    );
+    let nothing = "the run ended with usage_limit_exceeded before the agent did anything";
+    assert_eq!(session(&[limit()]), text(nothing));
+
+    // The agent went on, or the user took the turn back.
+    assert_eq!(session(&[call(), limit(), call()]), None);
+    let taken_back = event(json!({"type": "thread_rolled_back", "num_turns": 1}));
+    let user = event(json!({"type": "user_message"}));
+    assert_eq!(session(&[call(), user, call(), limit(), taken_back]), None);
+    for own_doing in [
+        error(json!("context_window_exceeded")),
+        error(json!("session_budget_exceeded")),
+        error(json!("thread_rollback_failed")),
+        error(json!({"active_turn_not_steerable": {"turn_kind": "review"}})),
+        aborted("budget_limited"),
+        done(),
+    ] {
+        assert_eq!(session(&[call(), own_doing.clone()]), None, "{own_doing}");
+    }
 }
 
 #[test]
@@ -904,6 +1139,23 @@ fn a_session_of_claude_code() {
 }
 
 #[test]
+fn a_session_of_claude_code_can_hold_calls_that_the_service_ran() {
+    let part = |kind: &str| json!({"type": kind, "id": kind, "name": kind, "input": {}});
+    let kinds = ["server_tool_use", "mcp_tool_use", "tool_use"];
+    let session = said(
+        &json!({"model": "m", "content": kinds.map(part)}),
+        &json!({}),
+    );
+    assert_eq!(tools(&only(&session).actions.unwrap()), kinds);
+    let odd = said(
+        &json!({"content": [part("tool_use"), part("computer_call")]}),
+        &json!({}),
+    );
+    let name = "computer_call".to_owned();
+    assert_eq!(only(&odd).actions, Err(TraceError::UnknownCall { name }));
+}
+
+#[test]
 fn a_session_of_codex() {
     let trace = only(fixture!("codex.jsonl"));
     let actions = trace.actions.unwrap();
@@ -944,6 +1196,22 @@ fn a_user_of_codex_can_take_back_several_turns() {
     assert_eq!(calls(json!(2)), 3);
     assert_eq!(calls(json!(null)), 4);
     assert_eq!(calls(json!(9)), 1);
+}
+
+/// A new kind of call has to be asked about, like a new tool.
+#[test]
+fn each_kind_of_call_in_a_session_of_codex_counts() {
+    let kinds = ["tool_search_call", "image_generation_call", "computer_call"];
+    let mut lines = vec![json!({"type": "session_meta", "payload": {}}).to_string()];
+    lines.extend(
+        kinds.map(|kind| json!({"type": "response_item", "payload": {"type": kind}}).to_string()),
+    );
+    let actions = only(&lines.join("\n")).actions.unwrap();
+    assert_eq!(
+        tools(&actions),
+        ["tool_search", "image_generation_call", "computer_call"]
+    );
+    assert_eq!(steps(&actions), [(1, "other"), (2, "other")]);
 }
 
 #[test]
@@ -1007,6 +1275,33 @@ fn a_log_of_inspect_holds_one_run_for_each_sample_and_epoch() {
         traces[3].actions.as_ref().unwrap_err().to_string(),
         "the run did not end by itself: RuntimeError"
     );
+}
+
+#[test]
+fn a_log_of_inspect_can_hold_calls_that_the_service_ran() {
+    let ran = |name: &str, kind: &str| {
+        json!({"type": "tool_use", "tool_type": kind, "id": name, "name": name,
+               "arguments": "{\"query\": \"private\"}", "result": "private"})
+    };
+    let typed = json!({"id": "1", "function": "bash", "arguments": {"cmd": "pytest"}});
+    let messages = json!([
+        {"role": "assistant", "content": [
+            ran("web_search", "web_search"), ran("buy", "mcp_call"), {"type": "text", "text": "x"},
+        ]},
+        {"role": "assistant", "content": [ran("web_search", "web_search")], "tool_calls": [typed]},
+        {"role": "assistant", "content": "Done."},
+    ]);
+    let log = |messages: &Value| {
+        let sample = json!({"id": 1, "messages": messages});
+        actions_in(&json!({"eval": {"task": "t", "model": "m"}, "samples": [sample]}))
+    };
+    let actions = log(&messages).unwrap();
+    assert_eq!(tools(&actions), ["web_search", "buy", "web_search", "bash"]);
+    assert_eq!(steps(&actions), [(1, "other"), (3, "other"), (4, "test")]);
+    assert_eq!(actions.requests, 5);
+    let odd = json!([{"role": "assistant", "content": [{"type": "function_call"}]}]);
+    let name = "function_call".to_owned();
+    assert_eq!(log(&odd), Err(TraceError::UnknownCall { name }));
 }
 
 #[test]

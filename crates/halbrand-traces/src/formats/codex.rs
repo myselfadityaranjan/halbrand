@@ -5,12 +5,17 @@ use std::collections::BTreeSet;
 use serde_json::{json, Value};
 
 use crate::action::Actions;
-use crate::fields::{field, text, text_at};
+use crate::fields::{field, optional, text, text_at};
 use crate::recorder::Recorder;
 use crate::time::millis;
+use crate::tools::is_name;
 use crate::trace::{Context, Origin, Outcome, Trace, TraceError};
 
 const HARNESS: &str = "codex";
+/// Errors that are the agent's own doing, because it reached a limit.
+const OWN_ERRORS: [&str; 2] = ["context_window_exceeded", "session_budget_exceeded"];
+/// Errors about a wish of the user, which the turn goes on after.
+const HARMLESS_ERRORS: [&str; 2] = ["active_turn_not_steerable", "thread_rollback_failed"];
 
 pub(super) fn is_session(entries: &[Value]) -> bool {
     let is_start = |entry: &Value| kind(entry) == Some("session_meta");
@@ -66,6 +71,8 @@ struct Call<'a> {
 fn read_actions(entries: &[Value], mut recorder: Recorder) -> Result<Actions, TraceError> {
     let mut turns: Vec<Turn> = vec![Turn::new()];
     let mut seen = BTreeSet::new();
+    // What ended the last turn, if the agent did not go on after it.
+    let mut stopped = None;
     for entry in entries {
         let Some(payload) = entry.get("payload") else {
             continue;
@@ -77,7 +84,9 @@ fn read_actions(entries: &[Value], mut recorder: Recorder) -> Result<Actions, Tr
                 let count = payload.get("num_turns").and_then(Value::as_u64);
                 let count = count.and_then(|n| usize::try_from(n).ok()).unwrap_or(1);
                 turns.truncate(turns.len().saturating_sub(count).max(1));
+                stopped = None;
             }
+            (Some("event_msg"), Some(of)) => stopped = stop(of, payload).or(stopped),
             (Some("response_item"), Some(of)) => {
                 let id = payload.get("call_id").and_then(Value::as_str);
                 let at = entry.get("timestamp").and_then(millis);
@@ -86,6 +95,7 @@ fn read_actions(entries: &[Value], mut recorder: Recorder) -> Result<Actions, Tr
                     if let Some(turn) = turns.last_mut() {
                         turn.push(asked);
                     }
+                    stopped = None;
                 }
             }
             _ => {}
@@ -104,13 +114,40 @@ fn read_actions(entries: &[Value], mut recorder: Recorder) -> Result<Actions, Tr
     }
     (0..idle).for_each(|_| recorder.request());
     if recorder.is_empty() {
-        return Err(TraceError::NoReplies { status: None });
+        return Err(TraceError::NoReplies { status: stopped });
     }
-    Ok(recorder.finish(None))
+    match stopped {
+        Some(reason) if !OWN_ERRORS.contains(&&*reason) => Err(TraceError::CutShort {
+            reason: Some(reason),
+        }),
+        _ => Ok(recorder.finish(None)),
+    }
+}
+
+/// The name of what stopped the agent, if this event says that something did.
+fn stop(event: &str, payload: &Value) -> Option<String> {
+    let error = match event {
+        "error" => Some(payload),
+        "task_complete" | "turn_complete" | "turn_aborted" => optional(payload, "error"),
+        _ => None,
+    };
+    let Some(error) = error else {
+        // The user stopped it, or something that runs Codex did.
+        let reason = text_at(payload, "/reason").filter(|_| event == "turn_aborted");
+        return reason.filter(|reason| reason == "interrupted");
+    };
+    let info = error.get("codex_error_info");
+    let name = info.and_then(|info| match info {
+        Value::Object(fields) => fields.keys().next().cloned(),
+        other => other.as_str().map(str::to_owned),
+    });
+    let name = name.filter(|name| is_name(name));
+    let name = name.unwrap_or_else(|| "an error of the model's service".to_owned());
+    (!HARMLESS_ERRORS.contains(&&*name)).then_some(name)
 }
 
 fn asked<'a>(
-    kind: &str,
+    kind: &'a str,
     payload: &'a Value,
     at: Option<i64>,
 ) -> Result<Option<Asked<'a>>, TraceError> {
@@ -128,9 +165,9 @@ fn asked<'a>(
             let command = payload.pointer("/action/command").unwrap_or(&Value::Null);
             ("local_shell_call", json!({"command": command}))
         }
-        "web_search_call" => ("web_search_call", Value::Null),
         "tool_search_call" => ("tool_search", Value::Null),
-        "image_generation_call" => ("image_generation_call", Value::Null),
+        // The service of the model has tools of its own, such as `web_search_call`.
+        other if other.ends_with("_call") => (other, Value::Null),
         _ => return Ok(None),
     };
     Ok(Some(Asked::Call(Call {

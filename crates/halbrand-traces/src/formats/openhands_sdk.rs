@@ -3,6 +3,7 @@
 use serde_json::Value;
 
 use super::openhands;
+use super::outage::refuse_outage;
 use crate::action::Actions;
 use crate::fields::{optional, text, text_at};
 use crate::recorder::Recorder;
@@ -64,6 +65,6 @@ fn read_actions(events: &[Value], mut recorder: Recorder) -> Result<Actions, Tra
             status: error.as_deref().and_then(status_name),
         });
     }
-    error.as_deref().map_or(Ok(()), openhands::refuse_outage)?;
+    refuse_outage(error.as_deref())?;
     Ok(recorder.finish(None))
 }

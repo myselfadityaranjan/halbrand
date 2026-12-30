@@ -2,7 +2,9 @@
 
 use serde_json::{json, Value};
 
-use crate::fields::{field, list, number_at, optional, optional_list, text, text_at};
+use super::calls::{calls_in, Call};
+use super::outage::refuse_outage;
+use crate::fields::{list, number_at, optional, optional_list, text, text_at};
 use crate::json::parse_json;
 use crate::recorder::Recorder;
 use crate::shell::read_script;
@@ -45,38 +47,35 @@ pub(super) fn read(data: &Value, context: Context) -> Trace {
 
 fn read_actions<'a>(data: &Value, mut recorder: Recorder<'a>) -> Result<Recorder<'a>, TraceError> {
     let steps = list(data, "trajectory")?;
+    let status = text_at(data, "/info/exit_status");
     if steps.is_empty() {
-        let status = text_at(data, "/info/exit_status");
         return Err(TraceError::NoReplies {
             status: status.as_deref().and_then(status_name),
         });
     }
+    refuse_outage(status.as_deref())?;
     let calls = recorded_calls(data)?;
     if calls.is_empty() {
         for step in steps {
             typed_action(text(step, "action")?, &mut recorder);
         }
     } else {
-        for (tool, arguments) in calls {
-            recorder.call(tool, arguments, None);
+        for call in calls {
+            recorder.call(call.tool, call.arguments, None);
         }
     }
     Ok(recorder)
 }
 
 /// The tool calls of the agent, if its model was given the tools as functions.
-fn recorded_calls(data: &Value) -> Result<Vec<(&str, &Value)>, TraceError> {
+fn recorded_calls(data: &Value) -> Result<Vec<Call<'_>>, TraceError> {
     let mut calls = Vec::new();
     for message in optional_list(data, "history")? {
         let is_reply = message.get("role").is_some_and(|role| role == "assistant");
         if !is_reply || optional(message, "is_demo").is_some() {
             continue;
         }
-        for call in optional_list(message, "tool_calls")? {
-            let function = field(call, "function")?;
-            let arguments = function.get("arguments").unwrap_or(&Value::Null);
-            calls.push((text(function, "name")?, arguments));
-        }
+        calls.extend(calls_in(message)?);
     }
     Ok(calls)
 }
