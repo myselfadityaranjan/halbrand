@@ -8,7 +8,7 @@ use halbrand_traces::{
 };
 use pyo3::prelude::*;
 
-use crate::convert::to_json;
+use crate::convert::{argument, to_json};
 use crate::errors::{broken_trace as broken, detached, interruptible, raise};
 
 pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -62,10 +62,12 @@ pub(crate) fn tool_map(path: Option<&Path>) -> PyResult<ToolMap> {
 #[pyfunction]
 fn list_tools(
     py: Python<'_>,
-    folder: PathBuf,
-    layout: &str,
+    folder: &Bound<'_, PyAny>,
+    layout: &Bound<'_, PyAny>,
     tools: Option<PathBuf>,
 ) -> PyResult<String> {
+    let folder: PathBuf = argument("folder", folder)?;
+    let layout: String = argument("layout", layout)?;
     let layout: Layout = layout.parse().map_err(raise)?;
     let tools = tool_map(tools.as_deref())?;
     let stop = AtomicBool::new(false);

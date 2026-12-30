@@ -52,6 +52,16 @@ impl Outcome {
     pub fn is_known(&self) -> bool {
         *self != Self::default()
     }
+
+    /// What is left of it if something other than the agent ended the run. That still cost money,
+    /// but the result says nothing about the agent.
+    pub(crate) fn without_result(self) -> Self {
+        Self {
+            score: None,
+            solved: None,
+            ..self
+        }
+    }
 }
 
 /// Why a trace does not show what the agent did.

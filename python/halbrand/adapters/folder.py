@@ -43,7 +43,7 @@ def import_traces(
     """
     text = _core.import_study(folder, out, layout, set(outsiders), list(cutoffs), tools)
     report: ImportReport = json.loads(text)
-    return {**report, "bundle": str(out)}
+    return {**report, "bundle": str(Path(out))}
 
 
 def list_tools(folder: str | Path, *, layout: str = LAYOUT, tools: str | Path | None = None) -> str:

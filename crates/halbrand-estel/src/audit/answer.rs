@@ -123,17 +123,20 @@ impl Answer {
         for (block, key, _) in evidence.rows(kind, labels) {
             blocks.entry(key).or_default().insert(block);
         }
-        let shuffle = shuffle()?;
-        let pass = Pass {
+        Ok(Self::from_pass(Pass {
             minimum: point.minimum,
             at_most,
             outsiders_usable,
             outsiders_assigned: evidence.outsiders_assigned(),
             keys: keys.len(),
             repeated_keys: keys.iter().filter(|key| blocks[*key].len() > 1).count(),
-            shuffle,
-        };
-        Ok(match shuffle {
+            shuffle: shuffle()?,
+        }))
+    }
+
+    /// What a pass is worth, going by the tables with shuffled names.
+    fn from_pass(pass: Pass) -> Self {
+        match pass.shuffle {
             Some(check) if check.passed > 0 => Self::BoundIsUninformative(pass),
             // An open table might pass, so nobody can say what this pass is worth.
             Some(ShuffleCheck {
@@ -144,7 +147,7 @@ impl Answer {
                 unconfirmed_pass: Some(pass),
             },
             _ => Self::TestOnFreshData(pass),
-        })
+        }
     }
 }
 
@@ -263,4 +266,40 @@ fn useful(estimators: Option<&Vec<String>>, agents: usize) -> Vec<String> {
         .filter(|name| *name != "majority" || agents < 2)
         .cloned()
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pass_counts_only_if_every_shuffled_table_was_finished_and_fails() {
+        for passed in 0..=19 {
+            for undecided in 0..=19 - passed {
+                let pass = Pass {
+                    minimum: Some(0),
+                    at_most: 0,
+                    outsiders_usable: NonZeroUsize::MIN,
+                    outsiders_assigned: 1,
+                    keys: 2,
+                    repeated_keys: 2,
+                    shuffle: Some(ShuffleCheck {
+                        shuffles: 19,
+                        passed,
+                        undecided,
+                        stopped_by: (undecided > 0).then_some(StopReason::TimeLimit),
+                    }),
+                };
+                let expected = match (passed, undecided) {
+                    (0, 0) => Answer::TestOnFreshData(pass.clone()),
+                    (0, _) => Answer::Unresolved {
+                        stopped_by: StopReason::TimeLimit,
+                        unconfirmed_pass: Some(pass.clone()),
+                    },
+                    _ => Answer::BoundIsUninformative(pass.clone()),
+                };
+                assert_eq!(Answer::from_pass(pass), expected);
+            }
+        }
+    }
 }

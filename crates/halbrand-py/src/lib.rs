@@ -16,32 +16,8 @@ mod stats;
 mod study;
 mod traces;
 
-use std::fmt::Display;
-use std::ops::RangeInclusive;
-
 use halbrand_anor::sha256_hex;
-use pyo3::conversion::FromPyObjectOwned;
 use pyo3::prelude::*;
-
-use errors::to_py_err;
-
-/// Reads a whole number, which can be negative or of any size in Python.
-pub(crate) fn whole<'py, T>(
-    name: &str,
-    given: &Bound<'py, PyAny>,
-    range: RangeInclusive<T>,
-) -> PyResult<T>
-where
-    T: FromPyObjectOwned<'py> + PartialOrd + Display,
-{
-    let number = given.extract::<T>().ok();
-    number.filter(|n| range.contains(n)).ok_or_else(|| {
-        let (least, most) = range.into_inner();
-        to_py_err(format!(
-            "{name} is a whole number from {least} to {most} (got {given})"
-        ))
-    })
-}
 
 #[pyfunction]
 fn core_version() -> &'static str {

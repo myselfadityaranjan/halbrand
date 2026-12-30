@@ -55,6 +55,7 @@ Every error of the package is an `hb.HalbrandError`, which is also a `ValueError
 
 | Class | Meaning |
 | --- | --- |
+| `WrongTypeError` | An argument is of a type that cannot be used. It is also a `TypeError`. |
 | `StudyNotFoundError` | The folder is not a study. It is also a `FileNotFoundError`. |
 | `UnreadableStudyError` | A file of the study is missing, was changed by hand, or is of another version. |
 | `NotReadyError` | Another step has to run first, or again. |

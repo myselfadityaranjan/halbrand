@@ -404,9 +404,44 @@ impl Others<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
     use proptest::prelude::*;
 
-    use super::Others;
+    use super::{Others, Relaxation};
+    use crate::limits::{Limits, Meter};
+    use crate::reduce::Reduced;
+    use crate::table::{FrontierTable, Model};
+
+    /// The largest table that is accepted: every group and every outsider needs one key.
+    #[test]
+    fn prices_can_be_added_up_in_the_largest_table() {
+        const MOST: i64 = 10_000_000;
+        let row = ("k".to_string(), "A".to_string());
+        let table = FrontierTable::new(
+            BTreeMap::from([("g".to_string(), vec![row])]),
+            BTreeSet::new(),
+            BTreeMap::from([("o".to_string(), Some("k".to_string()))]),
+        )
+        .unwrap();
+        // Without work the table is not solved here, but left to the search.
+        let no_work = Limits {
+            work: 0,
+            ..Limits::default()
+        };
+        let mut table = Reduced::new(&Model::new(&table, 0), 0, &mut Meter::start(no_work));
+        table.blocks[0].weight = MOST;
+        table.bundles[0].outsiders = MOST;
+        table.never = MOST + 1;
+        let relaxation = Relaxation::new(&table);
+        for times in [0, 1, MOST] {
+            // Outsiders, mistakes and labels are at most paid by every group.
+            let label = relaxation.whole(f64::MAX, times) * times.max(1);
+            let outsiders = relaxation.unit * table.never;
+            let all = (label + label + outsiders).checked_mul(MOST);
+            assert!(all.is_some(), "{label} {outsiders}");
+        }
+    }
 
     proptest! {
         #[test]

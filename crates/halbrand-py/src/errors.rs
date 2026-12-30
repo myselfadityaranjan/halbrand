@@ -29,6 +29,7 @@ mod classes {
     import_exception!(halbrand.errors, UnknownToolsError);
     import_exception!(halbrand.errors, UnreadableStudyError);
     import_exception!(halbrand.errors, WithdrawnError);
+    import_exception!(halbrand.errors, WrongTypeError);
 }
 
 /// How long Ctrl-C can take to be noticed.
@@ -42,6 +43,11 @@ fn shown(error: &impl Display) -> String {
 /// An error that callers have no reason to tell apart from others.
 pub(crate) fn to_py_err(error: impl Display) -> PyErr {
     HalbrandError::new_err(shown(&error))
+}
+
+/// An argument is of a type that cannot be used.
+pub(crate) fn wrong_type(problem: String) -> PyErr {
+    WrongTypeError::new_err(problem)
 }
 
 /// Something is wrong with the text of a trace.

@@ -134,8 +134,8 @@ def core_version() -> str: ...
 def cli(argv: Sequence[str]) -> int: ...
 def panic_on_purpose(message: str) -> None: ...
 def import_study(
-    traces: str | PathLike[str],
     folder: str | PathLike[str],
+    out: str | PathLike[str],
     layout: str,
     outsiders: set[str],
     cutoffs: list[int],

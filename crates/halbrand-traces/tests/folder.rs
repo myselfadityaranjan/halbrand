@@ -873,7 +873,7 @@ fn scored(agent: &str, run: usize, status: &str, score: f64) -> String {
 }
 
 #[test]
-fn the_score_of_a_failed_attempt_does_not_count_beside_a_good_one() {
+fn the_score_of_a_failed_attempt_does_not_count() {
     let root = TempDir::new().unwrap();
     let runs = [
         scored("a", 1, "failed", 0.0),
@@ -883,7 +883,7 @@ fn the_score_of_a_failed_attempt_does_not_count_beside_a_good_one() {
         scored("b", 2, "failed", 0.0),
         scored("c", 1, "completed", 1.0),
         scored("c", 2, "completed", 0.0),
-        // Nothing else says how good this agent is.
+        // Something other than the agent ended its only run, so nothing says how good it is.
         scored("d", 1, "failed", 0.0),
     ];
     write(root.path(), "runs.jsonl", runs.concat());
@@ -903,7 +903,7 @@ fn the_score_of_a_failed_attempt_does_not_count_beside_a_good_one() {
             ("b", true, None),
             ("c", false, Some(1.0)),
             ("c", false, Some(0.0)),
-            ("d", true, Some(0.0)),
+            ("d", true, None),
         ]
     );
 }
@@ -1884,6 +1884,39 @@ fn an_error_after_the_run_does_not_take_its_trace() {
         let is_grading = grading.contains(&run.agent.as_str());
         assert_eq!(run.trace.is_ok(), is_grading, "{}", run.agent);
     }
+}
+
+#[test]
+fn a_run_that_was_cut_short_has_a_cost_but_no_result() {
+    let root = TempDir::new().unwrap();
+    let line = |agent: &str, more: serde_json::Value| {
+        let mut line = json!({"harness": "h", "agent": agent, "task": "t/1"});
+        let fields = line.as_object_mut().unwrap();
+        fields.extend(more.as_object().unwrap().clone());
+        format!("{line}\n")
+    };
+    let end = |status| json!({"status": status, "score": 0, "solved": false, "cost_usd": 0.5});
+    let runs = [
+        line("a", end("completed")),
+        line("b", json!({"action": "read"})),
+        line("b", end("failed")),
+    ];
+    write(root.path(), "runs.jsonl", runs.concat());
+    // This run was not cut short. Its trace only does not say what the agent did.
+    let sample = json!({"id": 1, "messages": [], "scores": {"tests": {"value": "C"}}});
+    let log = json!({"eval": {"task": "t", "model": "c"}, "samples": [sample]});
+    write(root.path(), "h/c/log.json", log.to_string());
+    let trials = plan(&root, "{harness}/{agent}/*.json").unwrap().trials;
+    let outcomes = trials.iter().map(|trial| {
+        let outcome = trial.outcome.unwrap();
+        (outcome.score, outcome.solved, outcome.cost_usd)
+    });
+    let expected = [
+        (Some(0.0), Some(false), Some(0.5)),
+        (None, None, Some(0.5)),
+        (Some(1.0), Some(true), None),
+    ];
+    assert_eq!(outcomes.collect::<Vec<_>>(), expected);
 }
 
 /// One part of a log of Terminus 2. It repeats what the parts before it hold.

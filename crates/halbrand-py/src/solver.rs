@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use halbrand_anor::MAX_SOLVER_WIDTH_CAP;
 use halbrand_estel::{
     compute_frontier, empirical_ceiling, profile_threshold_gap, zero_budget_intersection,
-    EstelResult, First, FrontierTable, Limits, SolverConfig, MAX_ENUM_WIDTH,
+    EstelResult, Examples, First, FrontierTable, Limits, SolverConfig, MAX_ENUM_WIDTH,
 };
 use pyo3::prelude::*;
 use serde::Serialize;
@@ -65,6 +65,7 @@ fn compute_frontier_json(
             target,
             budget: None,
         }),
+        examples: Examples::EveryTarget,
     };
     let work = count("work_limit", work_limit)? as u64;
     let time = time_limit_s

@@ -20,6 +20,19 @@ class HalbrandError(ValueError):
     """
 
 
+class WrongTypeError(HalbrandError, TypeError):
+    """An argument is of a type that cannot be used. The message names the argument.
+
+    >>> import halbrand as hb
+    >>> study = hb.Study.synthetic("demo.hb")
+    >>> try:
+    ...     study.audit(target="ten")
+    ... except hb.WrongTypeError as error:
+    ...     print(error)
+    target is a whole number from 1 to 9223372036854775807 (got 'ten')
+    """
+
+
 class StudyNotFoundError(HalbrandError, FileNotFoundError):
     """The folder is not a study. It may not exist, or hold something else.
 

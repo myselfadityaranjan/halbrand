@@ -292,13 +292,13 @@ pub struct Audit {
     /// The folder of the study
     pub study: PathBuf,
     /// Blocks in which every known run must get its right name (at least 1)
-    #[arg(long, value_name = "N", value_parser = number, allow_negative_numbers = true)]
+    #[arg(long, value_name = "N", value_parser = number::<1>, allow_negative_numbers = true)]
     pub target: Option<usize>,
     /// Outsiders that may be given a name
-    #[arg(long, value_name = "N", value_parser = number, allow_negative_numbers = true)]
+    #[arg(long, value_name = "N", value_parser = number::<0>, allow_negative_numbers = true)]
     pub budget: Option<usize>,
     /// Known runs that may be given a wrong name
-    #[arg(long, value_name = "N", value_parser = number, allow_negative_numbers = true)]
+    #[arg(long, value_name = "N", value_parser = number::<0>, allow_negative_numbers = true)]
     pub max_known_errors: Option<usize>,
     /// Print the full report as JSON
     #[arg(long)]
@@ -400,10 +400,10 @@ fn model_or_none() -> impl TypedValueParser<Value = Challenger> {
 }
 
 /// A number of runs or tasks. No study comes near the largest one.
-fn number(text: &str) -> Result<usize, String> {
+fn number<const LEAST: usize>(text: &str) -> Result<usize, String> {
     const MOST: usize = 1_000_000_000;
-    let number = text.parse().ok().filter(|n| *n <= MOST);
-    number.ok_or_else(|| format!("give a whole number from 0 to {MOST}"))
+    let number = text.parse().ok().filter(|n| (LEAST..=MOST).contains(n));
+    number.ok_or_else(|| format!("give a whole number from {LEAST} to {MOST}"))
 }
 
 fn seed(text: &str) -> Result<u64, String> {

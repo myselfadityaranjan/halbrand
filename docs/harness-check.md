@@ -92,7 +92,23 @@ Name the groups before `halbrand plan`, because they cannot change afterwards. `
 
 With few groups there is little to learn from. Fewer than 10 are never enough, and a NO takes far more.
 
-The command exits with 0 if every answer is NO, with 3 if any is YES, and with 4 otherwise, so it can guard a pipeline. `--json` gives the full numbers, with a 95% interval for each.
+### If the runs have scores
+
+An import keeps the score that a trace records for its run, or whether the run solved its task. Then the check asks a second question: is the gap between the scores of two agents the same in both harnesses?
+
+| Answer | Verdict in `--json` | When | What to do |
+| --- | --- | --- | --- |
+| YES | `changes_with_harness` | The gap differs, and chance does not explain it | Name the harness with every score |
+| CAN'T TELL | `unclear` | The tasks do not settle it | Collect more |
+| NO | `holds` | The 95% interval for the change stays within a tenth of the scale, such as 0.1 for scores between 0 and 1 | Nothing |
+
+- It needs 10 independent tasks that both agents completed with a score in both harnesses. With fewer, the output has no such answer.
+- A run that solved its task counts as 1 and another one as 0, if more runs record this than a score. The check warns if that leaves out any result.
+- Failed runs do not count here either, and neither do runs whose trace cannot be read. Completed runs without any action do count.
+
+### Exit codes
+
+The command exits with 0 if every answer to both questions is NO, with 3 if any is YES, and with 4 otherwise, so it can guard a pipeline. `--json` gives the full numbers, with a 95% interval for each.
 
 ## How it works
 
@@ -101,7 +117,7 @@ The command exits with 0 if every answer is NO, with 3 if any is YES, and with 4
 3. A classifier sees one run of each agent on the same task in the same harness, and says which is whose. It learns from the difference between the two runs. So whatever a harness does to both agents alike cancels out, and so does whatever a task does.
 4. It learns from other tasks in the same harness ("within") or in the other one ("across"), from the first 5, 10, 20 and 40 steps.
 5. For the uncertainty, the check draws the tasks anew 50 times and learns again each time. If a somewhat larger or smaller uncertainty could change the answer, it goes on to 200 times. Repeated runs of a task count once, and so do [related tasks](#related-tasks) if the study names their groups.
-6. One YES among many comparisons could be chance. The limit is set so that a study in which no harness matters gets any YES at most 1 time in 40.
+6. One YES among many comparisons could be chance. The limit is set so that a study in which no harness matters gets any YES at most 1 time in 40, for each of the two questions.
 
 All of this runs in Rust, in the crate `halbrand-check`. The same study always gets the same answer, on every system.
 
@@ -149,6 +165,6 @@ The [script and its output](https://github.com/myselfadityaranjan/halbrand/tree/
 ## What it does not tell you
 
 - **Anything about other harnesses.** A NO covers the two harnesses that were compared. If you want to say something about a model in general, more tasks do not help. Another harness does.
-- **Which agent is better.** It looks at how agents act, not at how many tasks they solve.
+- **Which agent is better.** It says whether the gap between two scores depends on the harness, not whether the gap itself is more than chance.
 - **Why the harness matters.** The prompt, the tools, the step limit or the harness version could each be the cause. A step limit counts, because the number of actions is part of what the classifier sees.
 - **That agents are the same.** `no_difference` covers only the type, order and number of actions.

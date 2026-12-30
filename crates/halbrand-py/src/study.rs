@@ -1,6 +1,5 @@
 //! The steps of a study. Reports go to Python as JSON text.
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use halbrand::{
@@ -11,7 +10,7 @@ use pyo3::prelude::*;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
-use crate::convert::{self, to_json};
+use crate::convert::{argument, count_from, to_json};
 use crate::errors::{detached, interruptible, raise, to_py_err};
 use crate::traces::tool_map;
 
@@ -87,9 +86,9 @@ impl PyStudy {
         max_known_errors: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<String> {
         let options = AuditOptions {
-            target: count("target", target)?,
-            budget: count("budget", budget)?,
-            max_known_errors: count("max_known_errors", max_known_errors)?,
+            target: count("target", 1, target)?,
+            budget: count("budget", 0, budget)?,
+            max_known_errors: count("max_known_errors", 0, max_known_errors)?,
         };
         self.step(py, |study| study.audit(&options))
     }
@@ -98,22 +97,24 @@ impl PyStudy {
     fn fit(
         &self,
         py: Python<'_>,
-        estimator: &str,
-        challenger: Option<&str>,
-        allow_negative_control: bool,
+        estimator: &Bound<'_, PyAny>,
+        challenger: &Bound<'_, PyAny>,
+        allow_negative_control: &Bound<'_, PyAny>,
     ) -> PyResult<String> {
+        let challenger: Option<String> = argument("challenger", challenger)?;
         let options = FitOptions {
-            estimator: named(estimator)?,
-            challenger: challenger.map(named).transpose()?,
-            allow_negative_control,
+            estimator: named(&argument::<String>("estimator", estimator)?)?,
+            challenger: challenger.as_deref().map(named).transpose()?,
+            allow_negative_control: argument("allow_negative_control", allow_negative_control)?,
         };
         self.step(py, |study| study.fit(&options))
     }
 
     #[pyo3(signature = (model))]
-    fn test(&self, py: Python<'_>, model: Option<&str>) -> PyResult<String> {
+    fn test(&self, py: Python<'_>, model: &Bound<'_, PyAny>) -> PyResult<String> {
+        let model: Option<String> = argument("model_name", model)?;
         let options = TestOptions {
-            model: model.map(named).transpose()?,
+            model: model.as_deref().map(named).transpose()?,
         };
         self.step(py, |study| study.test(&options))
     }
@@ -133,22 +134,25 @@ impl PyStudy {
 #[pyfunction]
 fn import_study(
     py: Python<'_>,
-    traces: PathBuf,
-    folder: PathBuf,
-    layout: &str,
-    outsiders: BTreeSet<String>,
-    cutoffs: Vec<i64>,
+    folder: &Bound<'_, PyAny>,
+    out: &Bound<'_, PyAny>,
+    layout: &Bound<'_, PyAny>,
+    outsiders: &Bound<'_, PyAny>,
+    cutoffs: &Bound<'_, PyAny>,
     tools: Option<PathBuf>,
 ) -> PyResult<String> {
+    let folder: PathBuf = argument("folder", folder)?;
+    let out: PathBuf = argument("out", out)?;
+    let layout: String = argument("layout", layout)?;
     let options = ImportOptions {
         layout: layout.parse().map_err(raise)?,
-        outsiders,
-        cutoffs,
+        outsiders: argument("outsiders", outsiders)?,
+        cutoffs: argument("cutoffs", cutoffs)?,
         tools: tool_map(tools.as_deref())?,
         stop: StopSignal::default(),
     };
     let import = || {
-        let (_, report) = Study::import(&traces, &folder, &options).map_err(raise)?;
+        let (_, report) = Study::import(&folder, &out, &options).map_err(raise)?;
         to_json(&report)
     };
     interruptible(py, || options.stop.stop(), import)
@@ -156,13 +160,16 @@ fn import_study(
 
 /// Compares two tested studies.
 #[pyfunction]
-fn compare_studies(py: Python<'_>, a: PathBuf, b: PathBuf) -> PyResult<String> {
+fn compare_studies(py: Python<'_>, a: &Bound<'_, PyAny>, b: &Bound<'_, PyAny>) -> PyResult<String> {
+    let (a, b): (PathBuf, PathBuf) = (argument("run_a", a)?, argument("run_b", b)?);
     detached(py, || to_json(&halbrand::compare(&a, &b).map_err(raise)?))
 }
 
 /// The report of a step as text for a reader.
 #[pyfunction]
-fn report_text(py: Python<'_>, step: &str, report: &str) -> PyResult<String> {
+fn report_text(py: Python<'_>, step: &Bound<'_, PyAny>, report: &str) -> PyResult<String> {
+    let step: String = argument("step", step)?;
+    let step = step.as_str();
     detached(py, || match step {
         "import" => text::<ImportReport>(step, report),
         "plan" => text::<PlanReport>(step, report),
@@ -192,7 +199,8 @@ fn named(estimator: &str) -> PyResult<EstimatorName> {
     estimator.parse().map_err(raise)
 }
 
-fn count(argument: &str, value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<usize>> {
-    let value = value.map(|value| convert::count(argument, value));
+/// Reads how many there are of something, if Python says so.
+fn count(name: &str, least: usize, value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<usize>> {
+    let value = value.map(|value| count_from(least, name, value));
     value.transpose()
 }

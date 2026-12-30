@@ -653,26 +653,70 @@ fn scored(score: impl Fn(&mut Run, bool)) -> Vec<Run> {
     runs
 }
 
+/// The mean scores that a check of these runs compares, and its warnings.
+fn compared(runs: &[Run]) -> (Vec<[[f64; 2]; 2]>, Vec<String>) {
+    let folder = tempdir().unwrap();
+    let study = study(&folder.path().join("s.hb"), STUDY, runs);
+    let check = study.check().unwrap();
+    let scores = check.found.scores.iter();
+    let means = scores.map(|s| s.means.each_ref().map(|m| m.each_ref().map(|e| e.value)));
+    (means.collect(), check.warnings)
+}
+
 #[test]
 fn a_check_compares_the_scores_in_the_outcomes_table() {
-    let means = |runs: &[Run]| {
-        let folder = tempdir().unwrap();
-        let check = study(&folder.path().join("s.hb"), STUDY, runs)
-            .check()
-            .unwrap();
-        let scores = check.found.scores.iter();
-        let means = scores.map(|s| s.means.each_ref().map(|m| m.each_ref().map(|e| e.value)));
-        means.collect::<Vec<_>>()
-    };
-    let solved = means(&scored(|run, solved| run.solved = Some(solved)));
-    assert_eq!(solved, [[[0.8, 0.2], [0.2, 0.2]]]);
+    let solved = compared(&scored(|run, solved| run.solved = Some(solved)));
+    assert_eq!(solved, (vec![[[0.8, 0.2], [0.2, 0.2]]], vec![]));
     // A score says more than whether the task was solved. The two are never mixed.
     let both = scored(|run, solved| {
         run.solved = Some(solved);
         run.score = Some(if solved { 1.0 } else { 0.5 });
     });
-    assert_eq!(means(&both), [[[0.9, 0.6], [0.6, 0.6]]]);
-    assert_eq!(means(&scored(|_, _| {})), [] as [[[f64; 2]; 2]; 0]);
+    assert_eq!(compared(&both), (vec![[[0.9, 0.6], [0.6, 0.6]]], vec![]));
+    assert_eq!(compared(&scored(|_, _| {})), (vec![], vec![]));
+}
+
+#[test]
+fn a_check_says_which_results_it_left_out() {
+    let warning = |scores, solved, used| {
+        format!(
+            "Of 400 runs with a result, {scores} recorded a score and {solved} whether they \
+             solved their task. The two cannot be compared with each other, so only the \
+             {used}"
+        )
+    };
+    // One score does not hide the results of all other runs.
+    let mut runs = scored(|run, solved| run.solved = Some(solved));
+    runs[0].score = Some(0.5);
+    let (means, warnings) = compared(&runs);
+    assert_eq!(means, [[[0.8, 0.2], [0.2, 0.2]]]);
+    assert_eq!(warnings, [warning(1, 400, "latter is compared.")]);
+
+    let by_harness = scored(|run, solved| match run.harness {
+        "X" => run.score = Some(f64::from(u8::from(solved))),
+        _ => run.solved = Some(solved),
+    });
+    let (means, warnings) = compared(&by_harness);
+    assert_eq!(means, [] as [[[f64; 2]; 2]; 0]);
+    assert_eq!(
+        warnings,
+        [warning(
+            200,
+            200,
+            "scores are compared. That leaves out 200 of the runs."
+        )]
+    );
+}
+
+#[test]
+fn the_score_of_a_run_that_did_not_end_normally_does_not_count() {
+    let mut runs = scored(|run, _| run.score = Some(1.0));
+    let of_b_in_y = |run: &&mut Run| (run.agent, run.harness) == ("B", "Y");
+    for run in runs.iter_mut().filter(of_b_in_y).step_by(2) {
+        run.status = TerminalStatus::Failed;
+        run.score = Some(0.0);
+    }
+    assert_eq!(compared(&runs), (vec![[[1.0, 1.0], [1.0, 1.0]]], vec![]));
 }
 
 #[test]
@@ -1409,17 +1453,24 @@ fn outcomes_of_trials_that_a_check_may_not_see_do_not_count() {
         &scored(|run, solved| run.solved = Some(solved)),
     );
     study.plan().unwrap();
-    // Only a test trial has a score, so the others are still judged by whether they were solved.
+    // Every test trial has a score, and only a few of the others say whether they were solved.
     let tables = study.bundle().tables().unwrap();
-    let sealed = tables.splits.iter().find(|s| s.role == SplitRole::Test);
-    let sealed = &sealed.unwrap().trial_id;
-    let outcomes = tables.outcomes.into_iter();
-    let outcomes: Vec<OutcomeRecord> = outcomes
-        .map(|outcome| OutcomeRecord {
-            score: (outcome.trial_id == *sealed).then_some(123.0),
-            ..outcome
-        })
-        .collect();
+    let is_sealed = |id: &str| {
+        let mut splits = tables.splits.iter();
+        splits.any(|split| split.trial_id == id && split.role == SplitRole::Test)
+    };
+    let (sealed, open): (Vec<_>, Vec<_>) = tables
+        .outcomes
+        .iter()
+        .cloned()
+        .partition(|outcome| is_sealed(&outcome.trial_id));
+    let sealed = sealed.into_iter().map(|outcome| OutcomeRecord {
+        score: Some(123.0),
+        solved: None,
+        ..outcome
+    });
+    let outcomes: Vec<_> = sealed.chain(open.into_iter().take(60)).collect();
     study.bundle().write_outcomes(&outcomes).unwrap();
-    assert_eq!(study.check().unwrap().found.scores.len(), 1);
+    let check = study.check().unwrap();
+    assert_eq!((check.found.scores.len(), check.warnings), (1, vec![]));
 }

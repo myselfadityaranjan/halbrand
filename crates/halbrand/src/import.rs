@@ -57,24 +57,30 @@ impl Default for ImportOptions {
 }
 
 impl Study {
-    /// Creates a study in `folder` from every trace in `traces`, and says what was found.
+    /// Creates a study in the folder `out` from every trace in `traces`, and says what was found.
     ///
     /// Each agent is expected on every task, under each harness it was used with. A run without a
-    /// usable trace stays in the study as failed. The study appears in `folder` once it is whole.
+    /// usable trace stays in the study as failed. The study appears in `out` once it is whole. The
+    /// folder must be empty or not exist.
     pub fn import(
         traces: impl AsRef<Path>,
-        folder: impl Into<PathBuf>,
+        out: impl AsRef<Path>,
         options: &ImportOptions,
     ) -> Result<(Self, ImportReport)> {
-        let folder = folder.into();
-        Bundle::check_is_free(&folder)?;
+        // Without a dot or a slash at its end, which would hide the name of the folder.
+        let out: PathBuf = out.as_ref().components().collect();
+        if out.as_os_str().is_empty() {
+            let problem = "out is empty; give the folder of the new study, such as study.hb";
+            return Err(Error::Setting(problem.to_owned()));
+        }
+        Bundle::check_is_free(&out)?;
         let stop = &options.stop;
         let planned = read(traces.as_ref(), options, &Selection::default())?;
-        let unfinished = Unfinished::start(&folder)?;
+        let unfinished = Unfinished::start(&out)?;
         write(&unfinished.study(), &planned, options)?;
         stop.check()?;
-        unfinished.finish(&folder)?;
-        let study = Self::new(Bundle::at(folder), stop.clone());
+        unfinished.finish(&out)?;
+        let study = Self::new(Bundle::at(out), stop.clone());
         Ok((study, planned.report))
     }
 }
@@ -223,6 +229,10 @@ fn real_path(study: &Path) -> Result<PathBuf> {
              path",
             study.display()
         )));
+    }
+    if study.file_name().is_none() {
+        let problem = format!("{} does not end in the name of a folder", study.display());
+        return Err(Error::Setting(problem));
     }
     Ok(study.to_owned())
 }

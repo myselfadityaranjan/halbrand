@@ -88,9 +88,9 @@ pub(crate) struct Model<'a> {
 }
 
 /// What a set of names achieves, counted on the table itself.
-pub(crate) struct Outcome {
+pub(crate) struct Outcome<'a> {
     pub names: Vec<usize>,
-    pub groups_met: Vec<String>,
+    pub groups_met: Vec<&'a str>,
     pub outsiders: usize,
     pub errors: usize,
 }
@@ -160,12 +160,12 @@ impl<'a> Model<'a> {
     }
 
     /// Completes every group it can with the chosen names, and drops the names that did not help.
-    pub fn outcome(&self, chosen: &[bool]) -> Outcome {
+    pub fn outcome(&self, chosen: &[bool]) -> Outcome<'a> {
         let mut used = vec![false; self.names.len()];
         let mut groups_met = Vec::new();
         for group in &self.groups {
             if group.needs.iter().all(|&n| chosen[n]) {
-                groups_met.push(group.id.to_string());
+                groups_met.push(group.id);
                 group.needs.iter().for_each(|&n| used[n] = true);
             }
         }

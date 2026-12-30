@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal, get_args, get_origin, get_type_hints, is_typeddict
 
@@ -38,6 +39,7 @@ PUBLIC = {
     "UnknownToolsError",
     "UnreadableStudyError",
     "WithdrawnError",
+    "WrongTypeError",
     "analyze_coverage",
     "apply_withdrawal",
     "assign_grouped_splits",
@@ -517,6 +519,44 @@ def test_the_usual_exceptions_of_python_catch_them_too(tmp_path: Path) -> None:
     for usual in (ValueError, FileNotFoundError):
         with pytest.raises(usual, match="is not a Halbrand study"):
             hb.Study(tmp_path / "nowhere.hb").check()
+
+
+def test_a_step_names_the_argument_that_it_cannot_use(tmp_path: Path) -> None:
+    study = hb.Study(tmp_path / "s.hb")
+    wrong_type: list[tuple[Callable[..., Any], str, Any]] = [
+        (study.audit, "target", "1"),
+        (study.audit, "budget", 1.5),
+        (study.audit, "max_known_errors", [1]),
+        (study.train, "estimator", None),
+        (study.train, "challenger", 3),
+        (study.train, "allow_negative_control", 1),
+        (study.evaluate, "model_name", ["logistic"]),
+        (partial(hb.import_traces, "x", "y"), "layout", None),
+        (partial(hb.import_traces, "x", "y"), "outsiders", [3]),
+        (partial(hb.import_traces, "x", "y"), "cutoffs", ["5"]),
+        (partial(hb.import_traces, out="y"), "folder", 3),
+        (partial(hb.import_traces, "x"), "out", 3),
+        (hb.list_tools, "folder", None),
+        (partial(hb.list_tools, "x"), "layout", 3),
+        (partial(hb.compare_runs, run_b="x"), "run_a", 3),
+        (partial(hb.compare_runs, "x"), "run_b", None),
+        (partial(hb.report_text, report={}), "step", 3),
+    ]
+    for step, name, value in wrong_type:
+        # Callers may expect the usual exception, or the one of this package.
+        with pytest.raises(TypeError, match=f"^{name}(: | is )") as caught:
+            step(**{name: value})
+        assert isinstance(caught.value, hb.WrongTypeError)
+    out_of_range: list[tuple[Callable[..., Any], str, Any]] = [
+        (study.audit, "target", 2**70),
+        (study.audit, "budget", -(2**70)),
+        (partial(hb.import_traces, "x", "y"), "cutoffs", [5, 2**70]),
+        (partial(hb.Study.synthetic, tmp_path / "d.hb", preset="harness"), "seed", 2**70),
+    ]
+    for step, name, value in out_of_range:
+        with pytest.raises(hb.HalbrandError) as caught_too:
+            step(**{name: value})
+        assert name in str(caught_too.value) and str(caught_too.value).endswith(f"(got {value})")
 
 
 def test_a_model_that_does_not_fit_says_what_it_expected() -> None:
