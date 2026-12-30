@@ -172,7 +172,12 @@ fn kind_of_lines(mut from: impl BufRead + Seek, room: &Room) -> Result<Option<Al
     if !has_lines().map_err(|problem| not_read(&problem))? {
         return Ok(None);
     }
-    match Kind::of(Lines::new(from, room)) {
+    let mut lines = Lines::new(from, room).peekable();
+    // A value over several lines can hold lines that look like those of another format.
+    if let Some(Err(TraceError::LineNotJson { .. })) = lines.peek() {
+        return Ok(None);
+    }
+    match Kind::of(lines) {
         Ok(Kind::Alone(kind)) => Ok(Some(kind)),
         Ok(Kind::Together) | Err(TraceError::NotJson) => Ok(None),
         Err(problem) => Err(problem),
@@ -362,6 +367,30 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn one_value_over_several_lines_is_not_taken_apart() {
+        // The only message has the names of a step in the format of Halbrand.
+        let call = r#"{"id": "1", "function": {"name": "think", "arguments": "{}"}}"#;
+        let more = format!(r#""role": "assistant", "tool_calls": [{call}]"#);
+        let message = OWN.replacen('{', &format!("{{{more}, "), 1);
+        for text in [
+            format!("{{\n\"messages\": [\n{message}\n]}}"),
+            format!("[\n{message}\n]"),
+        ] {
+            let read = traces(text.as_bytes(), text.len()).expect(&text);
+            let actions = read[0].actions.as_ref().expect(&text);
+            assert_eq!(actions.tools, [(1, "think".to_owned())], "{text}");
+        }
+    }
+
+    /// One wrong line does not make it another kind of file.
+    #[test]
+    fn a_broken_first_line_does_not_hide_the_format() {
+        let text = format!("{}\n{OWN}\n{OWN}", &OWN[1..]);
+        let error = traces(text.as_bytes(), text.len()).unwrap_err();
+        assert!(error.contains("line 1"), "{error}");
     }
 
     #[test]
