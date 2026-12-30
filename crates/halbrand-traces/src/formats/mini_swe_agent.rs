@@ -53,6 +53,7 @@ pub(super) fn read(data: &Value, context: Context) -> Trace {
             agent: model.clone(),
             model,
             task: text_at(data, "/instance_id"),
+            says_end: text_at(data, "/info/exit_status").is_some(),
             ..Origin::default()
         },
         actions: read_actions(data, context.recorder(HARNESS)).map(|recorder| {

@@ -53,6 +53,7 @@ pub(super) fn read(data: &Value, context: Context) -> Traces {
                 task: Some(format!("{task}/{id}")),
                 repeat: epoch.filter(|n| *n > 1).map(|n| n.to_string()),
                 complete: false,
+                says_end: true,
             },
             actions,
             outcome: outcome(sample),

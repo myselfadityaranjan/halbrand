@@ -35,6 +35,7 @@ pub(super) fn read(data: &Value, context: Context) -> Trace {
             // Public runs exist whose recorded model is wrong, and the task is not always there,
             // so the path has to say both.
             model: config.and_then(|config| text_at(&config, "/agent/model/name")),
+            says_end: text_at(data, "/info/exit_status").is_some(),
             ..Origin::default()
         },
         actions,

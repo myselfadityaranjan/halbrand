@@ -98,6 +98,7 @@ fn mini_swe_agent_1() {
             agent: text("example/model-a"),
             model: text("example/model-a"),
             task: text("shop-7"),
+            says_end: true,
             ..Origin::default()
         }
     );
@@ -819,6 +820,41 @@ fn rows_of_an_openhands_benchmark() {
     );
     let one_row = fixture!("openhands_rows.jsonl").lines().next().unwrap();
     assert_eq!(only(one_row), traces[0]);
+}
+
+#[test]
+fn some_formats_do_not_say_how_a_run_ended() {
+    let says_end = |text: &str| {
+        let traces = read(text).unwrap();
+        let ends: Vec<_> = traces.iter().map(|trace| trace.origin.says_end).collect();
+        ends
+    };
+    for text in [
+        fixture!("mini_swe_agent_v1.json"),
+        fixture!("mini_swe_agent_v2.json"),
+        fixture!("swe_agent.traj"),
+        fixture!("claude_code.jsonl"),
+        fixture!("codex.jsonl"),
+        fixture!("inspect.json"),
+        fixture!("openhands_rows.jsonl"),
+    ] {
+        assert!(says_end(text).iter().all(|says| *says), "{text}");
+    }
+    let event = json!([{"kind": "ActionEvent", "tool_name": "terminal", "action": {}}]);
+    assert_eq!(says_end(&event.to_string()), [true]);
+    let call = json!({"function": {"name": "execute_bash", "arguments": {"command": "ls"}}});
+    let messages = json!([{"role": "assistant", "tool_calls": [call]}]);
+    let early = json!([{"source": "agent", "action": "run", "args": {"command": "ls"}}]);
+    for text in [
+        &*messages.to_string(),
+        &early.to_string(),
+        fixture!("atif_v1.json"),
+        fixture!("atif_v2.atif.jsonl"),
+        &mini("", &[bash("ls")]).to_string(),
+        &json!({"trajectory": [{"action": "ls", "response": "x"}], "info": {}}).to_string(),
+    ] {
+        assert_eq!(says_end(text), [false], "{text}");
+    }
 }
 
 #[test]

@@ -69,6 +69,7 @@ fn a_program_of_the_project_can_have_the_name_of_another_one() {
             "../echo a",
             "./split a",
             "./cat a",
+            "../cat a",
         ],
     );
     check(Action::Read, &["/bin/cat a", "/opt/env/bin/jq . a"]);
@@ -109,6 +110,7 @@ fn tests_are_recognised_however_they_are_started() {
             "$PYTHON -m pytest",
             "${PYTHON} -m pytest",
             "\"${PYTHON:-/usr/bin/python3}\" -m pytest",
+            "${PY:-python3} -m pytest",
             "X+=1 pytest",
             "cd /repo && PYTHONPATH=. timeout 60 python tests/runtests.py admin",
             "bin/test sympy/core",
@@ -362,7 +364,7 @@ fn inline_python_that_writes_a_file_is_an_edit() {
             &format!("cat <<'PY' | python3\n{program}p.write_bytes(b'')\nPY"),
             "python -c \"open('a.py', 'w').write('x')\"",
             "python -c \"open(os.path.join('a', 'b'), mode='a')\"",
-            "python -c \"open(mode='w', file='a')\"",
+            "python -c \"open(mode='w', file='a.py')\"",
             "ipython -c \"open('a', 'w')\"",
             "python3 -Bc 'with open(\"a.py\", encoding=\"utf-8\", mode=\"r+\") as f: pass'",
             "python -c \"import io; io.open(p, 'wb')\"",
@@ -706,6 +708,7 @@ fn shell_grammar_is_not_taken_for_commands() {
         &[
             "cd /repo && \\\npytest -q",
             "cd /repo && \\\r\npytest -q",
+            "\"/usr/bin/py\\\ntest\" -q",
             "case $1 in a) ls;; esac; pytest",
         ],
     );

@@ -46,6 +46,7 @@ pub(super) fn read(entries: &[Value], context: Context) -> Trace {
             harness_version: version,
             agent: model.clone(),
             model,
+            says_end: true,
             ..Origin::default()
         },
         actions,

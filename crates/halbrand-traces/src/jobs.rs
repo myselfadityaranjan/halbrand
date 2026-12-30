@@ -178,6 +178,7 @@ fn read_trial(
         },
         trace: trace.and_then(|t| t.actions.map_err(|problem| problem.to_string())),
         content_sha256,
+        says_end: true,
         harness,
     }))
 }

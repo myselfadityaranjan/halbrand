@@ -462,6 +462,7 @@ fn warnings(found: &Found, cells: &BTreeSet<CellKey>, by_task: &ByTask) -> Vec<S
             ));
         }
     }
+    warnings.extend(unknown_ends(&found.runs));
     warnings
 }
 
@@ -589,6 +590,25 @@ fn copies(runs: &[Run]) -> Option<String> {
          of its own, so make sure that every file is in the right place.",
         example.join(" and ")
     ))
+}
+
+/// Counts the runs that an outage may have ended without a word about it.
+fn unknown_ends(runs: &[Run]) -> Option<String> {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for run in runs.iter().filter(|run| run.trace.is_ok() && !run.says_end) {
+        *counts.entry(&run.harness).or_default() += 1;
+    }
+    let counts = counts
+        .iter()
+        .map(|(harness, n)| format!("{n} in {harness}"));
+    let counts: Vec<String> = counts.collect();
+    (!counts.is_empty()).then(|| {
+        format!(
+            "Some traces do not say how their run ended, so all of these runs count as complete: \
+             {}. Take out those that the machine or the model's service cut short.",
+            counts.join(", ")
+        )
+    })
 }
 
 /// Points out traces that name another model than their agent.
