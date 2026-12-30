@@ -9,7 +9,7 @@ use std::path::Path;
 use common::{files, trace, traces, write};
 use halbrand::records::LabelSource::SelfDeclared;
 use halbrand::records::{Factor, OutcomeRecord, TerminalStatus};
-use halbrand::{Answer, Error, ImportOptions, Study};
+use halbrand::{diff, Answer, DiffOptions, Error, ImportOptions, Study};
 use halbrand_bundle::BundleError;
 use halbrand_traces::ImportError;
 use serde_json::{json, Value};
@@ -333,6 +333,45 @@ fn the_reward_of_a_run_that_failed_for_outside_reasons_does_not_count() {
     assert_ne!(check.found.answer(), Answer::Yes);
 }
 
+/// The log of an attempt can be broken although its result says a reward. If the agent was tried
+/// again, a folder of such runs must be compared like the study that is made of it.
+#[test]
+fn the_reward_of_a_replaced_attempt_counts_neither_in_a_folder_nor_in_its_study() {
+    let folder = tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    let trial = |agent: &str, task: usize, reward: f64| {
+        harbor(
+            folder.path(),
+            "claude-code",
+            agent,
+            task,
+            reward,
+            Value::Null,
+        );
+        at(&format!("traces/job/claude-code-{agent}-{task}"))
+    };
+    fs::create_dir_all(at("traces/first")).unwrap();
+    for task in 0..40 {
+        trial("v1", task, 1.0);
+        if task < 10 {
+            let attempt = trial("v2", task, 1.0);
+            fs::write(attempt.join("agent/trajectory.json"), "{}").unwrap();
+            fs::rename(attempt, at(&format!("traces/first/{task}"))).unwrap();
+        }
+        trial("v2", task, 1.0);
+    }
+    import(&folder, &from_harbor()).unwrap();
+    let options = DiffOptions {
+        agents: Some(["v1", "v2"].map(String::from)),
+        import: from_harbor(),
+        ..DiffOptions::default()
+    };
+    let compare = |path| diff(at(path), at(path), &options, &|_| ()).unwrap().found;
+    let found = compare("traces");
+    assert_eq!((found.new.runs, found.new.crashed), (50, 10));
+    assert_eq!(found, compare("s.hb"));
+}
+
 #[test]
 fn a_check_repeats_what_the_import_warned_about() {
     let folder = traces(3);
@@ -518,8 +557,8 @@ fn an_agent_whose_name_no_study_can_hold_stops_the_import_and_is_named() {
     let error = import(&folder, &ImportOptions::default()).unwrap_err();
     assert_eq!(
         error.to_string(),
-        "malformed study configuration: candidates lists 'al\\npha', which is not one line of at \
-         most 256 characters"
+        "an agent cannot be named 'al\\npha', because a name is one line of at most 256 characters. \
+         Correct it in the traces"
     );
     assert!(!folder.path().join("s.hb").exists());
 }

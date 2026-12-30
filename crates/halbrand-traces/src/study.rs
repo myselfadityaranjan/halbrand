@@ -114,7 +114,7 @@ type CellKey<'a> = (&'a str, &'a str);
 /// Plans a study in which each agent is expected on every task, under each harness it was used
 /// with. A run without a usable trace stays in the study as failed. The first runs of a task by all
 /// agents form a block, the second ones another, and so on. Usable runs come first, so that a good
-/// run takes the place of an attempt that failed before it, whose score is left out.
+/// run takes the place of an attempt that failed before it.
 ///
 /// Agents in `outsiders` are used only to test for unknown agents.
 pub fn plan_study(
@@ -171,16 +171,13 @@ pub fn plan_study(
     for (task, of_task) in &by_task {
         let repeats = of_task.values().map(|runs| usable(runs)).max().unwrap_or(0);
         for cell in &cells {
-            let runs = of_task.get(cell);
-            let has_usable = runs.is_some_and(|runs| usable(runs) > 0);
             let slot = |number, run| Slot {
                 task: *task,
                 cell: *cell,
                 number,
                 run,
-                has_usable,
             };
-            match runs {
+            match of_task.get(cell) {
                 Some(runs) => {
                     let numbers = numbers(runs, repeats).into_iter().zip(runs);
                     slots.extend(numbers.map(|(number, run)| slot(number, Some(*run))));
@@ -254,6 +251,22 @@ fn refuse_missing_groups(runs: &[Run]) -> Result<(), ImportError> {
     }
 }
 
+/// Forgets how good a failed run was if the agent has a usable run of the same task, because that
+/// one says it.
+pub(crate) fn forget_replaced_results(runs: &mut [Run]) {
+    let replaced: Vec<bool> = {
+        let places = runs.iter().map(|run| (TaskKey::of(run), cell_of(run)));
+        let runs = || runs.iter().zip(places.clone());
+        let usable = runs().filter(|(run, _)| run.trace.is_ok());
+        let usable: BTreeSet<_> = usable.map(|(_, place)| place).collect();
+        let is_replaced = |(run, place): (&Run, _)| run.trace.is_err() && usable.contains(&place);
+        runs().map(is_replaced).collect()
+    };
+    for (run, _) in runs.iter_mut().zip(replaced).filter(|(_, is)| *is) {
+        run.outcome = run.outcome.without_result();
+    }
+}
+
 fn usable(runs: &[&Run]) -> usize {
     runs.iter().filter(|run| run.trace.is_ok()).count()
 }
@@ -288,8 +301,6 @@ struct Slot<'a> {
     /// Which repeat of the task it belongs to, counted from 1.
     number: usize,
     run: Option<&'a Run>,
-    /// Whether the agent has a usable run of the task, this one or another one.
-    has_usable: bool,
 }
 
 impl Slot<'_> {
@@ -308,12 +319,7 @@ impl Slot<'_> {
 
     fn trial(&self, trial_id: String, block_id: String, outsiders: &BTreeSet<String>) -> Trial {
         let actions = self.run.map(|run| run.trace.as_ref());
-        let mut outcome = self.run.map(|run| run.outcome).unwrap_or_default();
-        if self.has_usable && !matches!(actions, Some(Ok(_))) {
-            // The usable run says how good the agent was.
-            outcome.score = None;
-            outcome.solved = None;
-        }
+        let outcome = self.run.map(|run| run.outcome).unwrap_or_default();
         Trial {
             trial_id,
             block_id,

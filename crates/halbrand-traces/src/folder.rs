@@ -16,7 +16,7 @@ use crate::formats::LOOKED_AT;
 use crate::jobs;
 use crate::layout::{Layout, Name, Names, Pattern};
 use crate::read::{is_own_file, look_at, read_event_files, read_file, said, Content, File, Look};
-use crate::study::TaskKey;
+use crate::study::{forget_replaced_results, TaskKey};
 use crate::tools::{tools_used, ToolList, ToolMap, UnknownTools};
 use crate::trace::{Context, Origin, Outcome, Trace, TraceError};
 
@@ -307,6 +307,7 @@ pub fn read_folder_until(
         of_trace.chain(tools.sections_for(&run.harness))
     });
     found.unused_sections = tools.sections_besides(&names.collect());
+    forget_replaced_results(&mut found.runs);
     Ok(found)
 }
 
