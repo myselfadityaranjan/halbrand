@@ -290,6 +290,7 @@ class HarnessComparison(TypedDict):
     tasks: int
     tasks_needed: int | None
     runs: int
+    runs_left_out: NotRequired[list[int]]
     steps: list[AtCutoff]
 
 

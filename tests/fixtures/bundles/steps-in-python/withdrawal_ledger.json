@@ -1,0 +1,611 @@
+{
+  "audit_log": [],
+  "graph": {
+    "children": {
+      "model/logistic": [
+        "report/evaluation.json"
+      ],
+      "model/white_tree": [
+        "report/evaluation.json"
+      ],
+      "t0-A-X": [
+        "model/logistic",
+        "model/white_tree",
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t0-A-Y": [
+        "model/logistic",
+        "model/white_tree",
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t0-B-X": [
+        "model/logistic",
+        "model/white_tree",
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t0-B-Y": [
+        "model/logistic",
+        "model/white_tree",
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t1-A-X": [
+        "report/evaluation.json",
+        "report/plan.json"
+      ],
+      "t1-A-Y": [
+        "report/evaluation.json",
+        "report/plan.json"
+      ],
+      "t1-B-X": [
+        "report/evaluation.json",
+        "report/plan.json"
+      ],
+      "t1-B-Y": [
+        "report/evaluation.json",
+        "report/plan.json"
+      ],
+      "t10-A-X": [
+        "model/logistic",
+        "model/white_tree",
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t10-A-Y": [
+        "model/logistic",
+        "model/white_tree",
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t10-B-X": [
+        "model/logistic",
+        "model/white_tree",
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t10-B-Y": [
+        "model/logistic",
+        "model/white_tree",
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t11-A-X": [
+        "model/logistic",
+        "model/white_tree",
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t11-A-Y": [
+        "model/logistic",
+        "model/white_tree",
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t11-B-X": [
+        "model/logistic",
+        "model/white_tree",
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t11-B-Y": [
+        "model/logistic",
+        "model/white_tree",
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t2-A-X": [
+        "model/logistic",
+        "model/white_tree",
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t2-A-Y": [
+        "model/logistic",
+        "model/white_tree",
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t2-B-X": [
+        "model/logistic",
+        "model/white_tree",
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t2-B-Y": [
+        "model/logistic",
+        "model/white_tree",
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t3-A-X": [
+        "report/evaluation.json",
+        "report/plan.json"
+      ],
+      "t3-A-Y": [
+        "report/evaluation.json",
+        "report/plan.json"
+      ],
+      "t3-B-X": [
+        "report/evaluation.json",
+        "report/plan.json"
+      ],
+      "t3-B-Y": [
+        "report/evaluation.json",
+        "report/plan.json"
+      ],
+      "t4-A-X": [
+        "model/logistic",
+        "model/white_tree",
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t4-A-Y": [
+        "model/logistic",
+        "model/white_tree",
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t4-B-X": [
+        "model/logistic",
+        "model/white_tree",
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t4-B-Y": [
+        "model/logistic",
+        "model/white_tree",
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t5-A-X": [
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t5-A-Y": [
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t5-B-X": [
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t5-B-Y": [
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t6-A-X": [
+        "model/logistic",
+        "model/white_tree",
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t6-A-Y": [
+        "model/logistic",
+        "model/white_tree",
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t6-B-X": [
+        "model/logistic",
+        "model/white_tree",
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t6-B-Y": [
+        "model/logistic",
+        "model/white_tree",
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t7-A-X": [
+        "model/logistic",
+        "model/white_tree",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t7-A-Y": [
+        "model/logistic",
+        "model/white_tree",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t7-B-X": [
+        "model/logistic",
+        "model/white_tree",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t7-B-Y": [
+        "model/logistic",
+        "model/white_tree",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t8-A-X": [
+        "model/logistic",
+        "model/white_tree",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t8-A-Y": [
+        "model/logistic",
+        "model/white_tree",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t8-B-X": [
+        "model/logistic",
+        "model/white_tree",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t8-B-Y": [
+        "model/logistic",
+        "model/white_tree",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t9-A-X": [
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t9-A-Y": [
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t9-B-X": [
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ],
+      "t9-B-Y": [
+        "report/audit.json",
+        "report/check.json",
+        "report/fit.json",
+        "report/plan.json"
+      ]
+    },
+    "nodes": {
+      "model/logistic": {
+        "artifact_id": "model/logistic",
+        "kind": "model",
+        "parents": [
+          "t0-A-X",
+          "t0-A-Y",
+          "t0-B-X",
+          "t0-B-Y",
+          "t10-A-X",
+          "t10-A-Y",
+          "t10-B-X",
+          "t10-B-Y",
+          "t11-A-X",
+          "t11-A-Y",
+          "t11-B-X",
+          "t11-B-Y",
+          "t2-A-X",
+          "t2-A-Y",
+          "t2-B-X",
+          "t2-B-Y",
+          "t4-A-X",
+          "t4-A-Y",
+          "t4-B-X",
+          "t4-B-Y",
+          "t6-A-X",
+          "t6-A-Y",
+          "t6-B-X",
+          "t6-B-Y",
+          "t7-A-X",
+          "t7-A-Y",
+          "t7-B-X",
+          "t7-B-Y",
+          "t8-A-X",
+          "t8-A-Y",
+          "t8-B-X",
+          "t8-B-Y"
+        ],
+        "revoked": false
+      },
+      "model/white_tree": {
+        "artifact_id": "model/white_tree",
+        "kind": "model",
+        "parents": [
+          "t0-A-X",
+          "t0-A-Y",
+          "t0-B-X",
+          "t0-B-Y",
+          "t10-A-X",
+          "t10-A-Y",
+          "t10-B-X",
+          "t10-B-Y",
+          "t11-A-X",
+          "t11-A-Y",
+          "t11-B-X",
+          "t11-B-Y",
+          "t2-A-X",
+          "t2-A-Y",
+          "t2-B-X",
+          "t2-B-Y",
+          "t4-A-X",
+          "t4-A-Y",
+          "t4-B-X",
+          "t4-B-Y",
+          "t6-A-X",
+          "t6-A-Y",
+          "t6-B-X",
+          "t6-B-Y",
+          "t7-A-X",
+          "t7-A-Y",
+          "t7-B-X",
+          "t7-B-Y",
+          "t8-A-X",
+          "t8-A-Y",
+          "t8-B-X",
+          "t8-B-Y"
+        ],
+        "revoked": false
+      },
+      "report/audit.json": {
+        "artifact_id": "report/audit.json",
+        "kind": "report",
+        "parents": [
+          "t0-A-X",
+          "t0-A-Y",
+          "t0-B-X",
+          "t0-B-Y",
+          "t10-A-X",
+          "t10-A-Y",
+          "t10-B-X",
+          "t10-B-Y",
+          "t11-A-X",
+          "t11-A-Y",
+          "t11-B-X",
+          "t11-B-Y",
+          "t2-A-X",
+          "t2-A-Y",
+          "t2-B-X",
+          "t2-B-Y",
+          "t4-A-X",
+          "t4-A-Y",
+          "t4-B-X",
+          "t4-B-Y",
+          "t5-A-X",
+          "t5-A-Y",
+          "t5-B-X",
+          "t5-B-Y",
+          "t6-A-X",
+          "t6-A-Y",
+          "t6-B-X",
+          "t6-B-Y",
+          "t9-A-X",
+          "t9-A-Y",
+          "t9-B-X",
+          "t9-B-Y"
+        ],
+        "revoked": false
+      },
+      "report/check.json": {
+        "artifact_id": "report/check.json",
+        "kind": "report",
+        "parents": [
+          "t0-A-X",
+          "t0-A-Y",
+          "t0-B-X",
+          "t0-B-Y",
+          "t10-A-X",
+          "t10-A-Y",
+          "t10-B-X",
+          "t10-B-Y",
+          "t11-A-X",
+          "t11-A-Y",
+          "t11-B-X",
+          "t11-B-Y",
+          "t2-A-X",
+          "t2-A-Y",
+          "t2-B-X",
+          "t2-B-Y",
+          "t4-A-X",
+          "t4-A-Y",
+          "t4-B-X",
+          "t4-B-Y",
+          "t5-A-X",
+          "t5-A-Y",
+          "t5-B-X",
+          "t5-B-Y",
+          "t6-A-X",
+          "t6-A-Y",
+          "t6-B-X",
+          "t6-B-Y",
+          "t9-A-X",
+          "t9-A-Y",
+          "t9-B-X",
+          "t9-B-Y"
+        ],
+        "revoked": false
+      },
+      "report/evaluation.json": {
+        "artifact_id": "report/evaluation.json",
+        "kind": "report",
+        "parents": [
+          "model/logistic",
+          "model/white_tree",
+          "t1-A-X",
+          "t1-A-Y",
+          "t1-B-X",
+          "t1-B-Y",
+          "t3-A-X",
+          "t3-A-Y",
+          "t3-B-X",
+          "t3-B-Y"
+        ],
+        "revoked": false
+      },
+      "report/fit.json": {
+        "artifact_id": "report/fit.json",
+        "kind": "report",
+        "parents": [
+          "t0-A-X",
+          "t0-A-Y",
+          "t0-B-X",
+          "t0-B-Y",
+          "t10-A-X",
+          "t10-A-Y",
+          "t10-B-X",
+          "t10-B-Y",
+          "t11-A-X",
+          "t11-A-Y",
+          "t11-B-X",
+          "t11-B-Y",
+          "t2-A-X",
+          "t2-A-Y",
+          "t2-B-X",
+          "t2-B-Y",
+          "t4-A-X",
+          "t4-A-Y",
+          "t4-B-X",
+          "t4-B-Y",
+          "t5-A-X",
+          "t5-A-Y",
+          "t5-B-X",
+          "t5-B-Y",
+          "t6-A-X",
+          "t6-A-Y",
+          "t6-B-X",
+          "t6-B-Y",
+          "t7-A-X",
+          "t7-A-Y",
+          "t7-B-X",
+          "t7-B-Y",
+          "t8-A-X",
+          "t8-A-Y",
+          "t8-B-X",
+          "t8-B-Y",
+          "t9-A-X",
+          "t9-A-Y",
+          "t9-B-X",
+          "t9-B-Y"
+        ],
+        "revoked": false
+      },
+      "report/plan.json": {
+        "artifact_id": "report/plan.json",
+        "kind": "report",
+        "parents": [
+          "t0-A-X",
+          "t0-A-Y",
+          "t0-B-X",
+          "t0-B-Y",
+          "t1-A-X",
+          "t1-A-Y",
+          "t1-B-X",
+          "t1-B-Y",
+          "t10-A-X",
+          "t10-A-Y",
+          "t10-B-X",
+          "t10-B-Y",
+          "t11-A-X",
+          "t11-A-Y",
+          "t11-B-X",
+          "t11-B-Y",
+          "t2-A-X",
+          "t2-A-Y",
+          "t2-B-X",
+          "t2-B-Y",
+          "t3-A-X",
+          "t3-A-Y",
+          "t3-B-X",
+          "t3-B-Y",
+          "t4-A-X",
+          "t4-A-Y",
+          "t4-B-X",
+          "t4-B-Y",
+          "t5-A-X",
+          "t5-A-Y",
+          "t5-B-X",
+          "t5-B-Y",
+          "t6-A-X",
+          "t6-A-Y",
+          "t6-B-X",
+          "t6-B-Y",
+          "t7-A-X",
+          "t7-A-Y",
+          "t7-B-X",
+          "t7-B-Y",
+          "t8-A-X",
+          "t8-A-Y",
+          "t8-B-X",
+          "t8-B-Y",
+          "t9-A-X",
+          "t9-A-Y",
+          "t9-B-X",
+          "t9-B-Y"
+        ],
+        "revoked": false
+      }
+    }
+  },
+  "revoked_reasons": {}
+}

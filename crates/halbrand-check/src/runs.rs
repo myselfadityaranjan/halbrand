@@ -242,6 +242,24 @@ impl<'a> Shared<'a> {
         self.tasks.iter().map(|(task, _)| count(task)).sum()
     }
 
+    /// How many runs of each kind are of no such task, although everyone has a run in their group.
+    /// Those are repeats that not everyone has.
+    pub fn left_out(&self, pairs: &[Pair<'a, '_>]) -> [usize; 2] {
+        let groups = |runs: &Tasks<'a>| -> BTreeSet<&'a str> {
+            runs.values().flatten().map(|r| r.group.as_str()).collect()
+        };
+        let mut everyone = pairs.iter().flatten().map(|runs| groups(runs));
+        let first = everyone.next().unwrap_or_default();
+        let shared = everyone.fold(first, |all, more| &all & &more);
+        let used: BTreeSet<&str> = self.tasks.iter().map(|(task, _)| *task).collect();
+        [0, 1].map(|kind| {
+            let tasks = pairs.iter().flat_map(|pair| pair[kind]);
+            let unused = tasks.filter(|(task, _)| !used.contains(*task));
+            let runs = unused.flat_map(|(_, runs)| runs);
+            runs.filter(|r| shared.contains(r.group.as_str())).count()
+        })
+    }
+
     /// Measures that all of these runs have, by number of steps seen.
     pub fn measures(&self, pairs: &[Pair<'a, '_>], measures: &[Measure]) -> Vec<Vec<usize>> {
         let mut by_cutoff: BTreeMap<i64, Vec<usize>> = BTreeMap::new();

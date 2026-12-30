@@ -213,6 +213,7 @@ fn compare(runs: &Runs, agents: [&str; 2], harnesses: &[&str], settings: Setting
             .collect(),
         tasks: 0,
         runs: 0,
+        runs_left_out: [0, 0],
         steps: Vec::new(),
         verdict: Verdict::Unclear,
     };
@@ -221,6 +222,7 @@ fn compare(runs: &Runs, agents: [&str; 2], harnesses: &[&str], settings: Setting
     let shared = Shared::new(&pairs);
     result.tasks = shared.groups;
     result.runs = pairs.iter().map(|p| shared.runs(*p)).sum();
+    result.runs_left_out = shared.left_out(&pairs);
     if shared.groups < MIN_TASKS {
         return result;
     }

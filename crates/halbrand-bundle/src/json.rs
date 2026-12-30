@@ -103,18 +103,24 @@ pub(crate) fn float(number: f64) -> String {
 
 /// The shortest text that reads back as the same number, with an exponent where Python has one.
 fn write_float(out: &mut String, float: f64) {
+    // Two texts can be equally short and equally close. serde_json then picks the one that Python
+    // picks, and `format!` the other one.
+    let text = Value::from(float).to_string();
     let scientific = format!("{float:e}");
-    let (digits, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
-    match exponent.parse::<i32>() {
-        Ok(power) if !(-4..16).contains(&power) => {
-            let sign = if power < 0 { '-' } else { '+' };
-            push(
-                out,
-                format_args!("{digits}e{sign}{:02}", power.unsigned_abs()),
-            );
-        }
-        _ => push(out, format_args!("{float:?}")),
-    }
+    let power = scientific.split_once('e').map(|(_, power)| power.parse());
+    let Some(Ok(power @ (..-4 | 16..))) = power else {
+        return out.push_str(&text);
+    };
+    let digits = text.split('e').next().unwrap_or_default().replace('.', "");
+    let digits = digits.trim_start_matches(['-', '0']);
+    let mut digits = digits.trim_end_matches('0').chars();
+    out.extend((float < 0.0).then_some('-'));
+    out.extend(digits.next());
+    out.extend((!digits.as_str().is_empty()).then_some('.'));
+    out.push_str(digits.as_str());
+    let sign = if power < 0 { '-' } else { '+' };
+    let power = i32::unsigned_abs(power);
+    push(out, format_args!("e{sign}{power:02}"));
 }
 
 fn push(out: &mut String, text: std::fmt::Arguments) {
@@ -158,7 +164,16 @@ mod tests {
             (1e16, "1e+16"),
             (1.25e22, "1.25e+22"),
             (5e-324, "5e-324"),
+            (-2.5e-5, "-2.5e-05"),
+            (-3e300, "-3e+300"),
             (f64::MAX, "1.7976931348623157e+308"),
+            // Two texts are equally close to each of these.
+            (0.586_158_752_441_406_3, "0.5861587524414062"),
+            (30.689_956_665_039_063, "30.689956665039062"),
+            (0.503_456_115_722_656_3, "0.5034561157226562"),
+            (41.0 * 2f64.powi(-22), "9.775161743164062e-06"),
+            // Only one of the two reads back as this number.
+            (2f64.powi(-24), "5.960464477539063e-08"),
         ];
         for (number, text) in numbers {
             assert_eq!(line(&number).unwrap(), text);

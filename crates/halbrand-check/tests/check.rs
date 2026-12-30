@@ -145,6 +145,40 @@ fn repeated_runs_are_all_used_but_do_not_count_as_more_tasks() {
 }
 
 #[test]
+fn a_report_says_which_repeated_runs_had_no_counterpart() {
+    let mut study = study(20, &two_by_two([READS, EDITS], [READS, EDITS]), 3);
+    let once = std::mem::take(&mut study.runs);
+    for run in once {
+        let repeats = if run.agent == "A" { 5 } else { 1 };
+        study.runs.extend((1..=repeats).map(|repeat| Run {
+            task: format!("{} run {repeat}", run.task),
+            ..run.clone()
+        }));
+    }
+    let report = ask(study.clone());
+    let found = &report.comparisons[0];
+    assert_eq!((found.tasks, found.runs), (20, 80));
+    assert_eq!(found.runs_left_out, [160, 0]);
+    let text = report.to_string();
+    let note = "repeated or related\nruns were left out: 160 of A in A vs B (X, Y).\n";
+    assert!(text.ends_with(note), "{text}");
+
+    // B has a second run of one task, but only in one of the harnesses.
+    let first = |r: &&Run| r.agent == "B" && r.harness == "X";
+    let mut second = study.runs.iter().find(first).unwrap().clone();
+    second.task = second.task.replace("run 1", "run 2");
+    study.runs.push(second);
+    // A task that B never ran is not among those that are compared.
+    study.runs.retain(|r| r.agent == "A" || r.group != "t7");
+    let report = ask(study);
+    let found = &report.comparisons[0];
+    assert_eq!((found.tasks, found.runs), (19, 76));
+    assert_eq!(found.runs_left_out, [152, 1]);
+    let read: Report = serde_json::from_str(&serde_json::to_string(&report).unwrap()).unwrap();
+    assert_eq!(read.comparisons[0].runs_left_out, [152, 1]);
+}
+
+#[test]
 fn related_tasks_count_once() {
     let mut families = study(200, &two_by_two([READS, EDITS], [READS, EDITS]), 3);
     for (i, run) in families.runs.iter_mut().enumerate() {

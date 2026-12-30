@@ -1,0 +1,82 @@
+{
+  "assigned_trials": 48,
+  "conditions": [
+    "default"
+  ],
+  "context_shortcut_accuracy": 0.5,
+  "context_shortcut_chance": 0.5,
+  "context_shortcut_fields": [],
+  "coverage": {
+    "blocks": 8,
+    "complete_blocks": 8,
+    "has_cross_runner_overlap": true,
+    "missing_count": 0,
+    "missing_slots": [],
+    "next_block_missing": [],
+    "recommendations": [],
+    "status": "crossed",
+    "warning": null
+  },
+  "design_problems": [],
+  "factors": {
+    "runner": {
+      "missing": {},
+      "status": "crossed",
+      "values": 2
+    }
+  },
+  "outsiders": {
+    "agents": 0,
+    "excluded_trials": 0,
+    "trials": 0
+  },
+  "parts": {
+    "calibration": {
+      "agents": 2,
+      "groups": 2,
+      "missing_trials": 0,
+      "tasks": 2,
+      "trials": 8,
+      "usable_trials": 8
+    },
+    "fit": {
+      "agents": 2,
+      "groups": 6,
+      "missing_trials": 0,
+      "tasks": 6,
+      "trials": 24,
+      "usable_trials": 24
+    },
+    "selection": {
+      "agents": 2,
+      "groups": 2,
+      "missing_trials": 0,
+      "tasks": 2,
+      "trials": 8,
+      "usable_trials": 8
+    },
+    "test": {
+      "agents": 2,
+      "groups": 2,
+      "missing_trials": 0,
+      "tasks": 2,
+      "trials": 8,
+      "usable_trials": 8
+    }
+  },
+  "runners": [
+    "X",
+    "Y"
+  ],
+  "scope": "study_plan",
+  "splits": {
+    "added_trials": 0,
+    "made_by_halbrand": true,
+    "rule": 2
+  },
+  "splits_materialized": true,
+  "status": "crossed",
+  "training_refused": null,
+  "warnings": [],
+  "withdrawn_trials": 0
+}

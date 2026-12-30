@@ -27,7 +27,9 @@ print(hb.report_text("check", report))
 | `study.withdraw(record, reason)` | `halbrand withdraw` | `Withdrawal` | |
 | `hb.compare_runs(a, b)` | `halbrand compare` | `ComparisonReport` | |
 
-`hb.Study("study.hb")` opens a study that is already there. `study.bundle` reads and writes its tables, as [Data Contract](data-contract.md) describes. Ctrl-C stops a step at any time, and the study then stays as it was.
+`hb.Study("study.hb")` opens a study that is already there. `study.bundle` reads and writes its tables, as [Data Contract](data-contract.md) describes.
+
+Ctrl-C stops a step at any time, and the report that was there before stays. Two things can still change. `audit` and `train` plan the study first, and that plan stays, with its splits. And a test that had already begun counts as a look at the test set. If Ctrl-C comes in the last moment, the new report may be there already.
 
 The types are in `halbrand.reports`, so that an editor can complete the keys and mypy can check them:
 

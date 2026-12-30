@@ -30,7 +30,7 @@ impl Study {
     /// Scores the trained models on the sealed test trials.
     ///
     /// The study keeps a record of every such look at the test set, and the report says how many
-    /// there were.
+    /// there were. A test that is stopped after it began counts as well.
     pub fn test(&self, options: &TestOptions) -> Result<EvaluationReport> {
         let mut contents = self.bundle.load()?;
         let fit: FitReport = parsed("fit.json", &self.bundle.read_report("fit.json")?)?;
@@ -81,6 +81,7 @@ impl Study {
             times_opened: opened.times_opened,
             other_models_tested_before: opened.other_models_tested_before,
         })?;
+        self.stop.check()?;
         self.bundle.store(&mut contents, |update| {
             update.report("evaluation.json", &report, &sources)
         })?;

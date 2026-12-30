@@ -1,0 +1,103 @@
+{
+  "estimator": {
+    "name": "logistic",
+    "state": {
+      "classes": [
+        "A",
+        "B"
+      ],
+      "linear": {
+        "intercepts": [
+          -0.019759592638435793
+        ],
+        "weights": [
+          [
+            -0.4567389408191316,
+            0.19015888492820812,
+            0.0,
+            0.0,
+            0.2865172736429046,
+            -0.21904547252686837
+          ]
+        ]
+      },
+      "preprocessor": {
+        "expected_spec": {
+          "candidate_set_version": "v1",
+          "cutoff_ms": 800,
+          "feature_names": [
+            "count_read",
+            "count_open",
+            "count_point",
+            "count_scroll",
+            "count_wait",
+            "total_observed_events"
+          ],
+          "model_id": "logistic",
+          "supported_profiles": [
+            "default"
+          ],
+          "units": [
+            "count",
+            "count",
+            "count",
+            "count",
+            "count",
+            "count"
+          ],
+          "view_name": "counts_v1",
+          "view_revision": "gil-1.2.0"
+        },
+        "medians": [
+          2.0,
+          1.0,
+          0.0,
+          0.0,
+          1.0,
+          4.5
+        ],
+        "scales": [
+          2.0812489572903625,
+          1.1273124382057236,
+          1.0,
+          1.0,
+          0.8887803753208975,
+          2.1984843263788196
+        ]
+      }
+    }
+  },
+  "format": "halbrand-model-1",
+  "gate": {
+    "calibration": {
+      "correct": 6,
+      "known_trials": 8,
+      "outsider_agents": 0,
+      "outsider_trials": 0,
+      "outsiders_named": 0,
+      "wrong": 0
+    },
+    "max_ood_z_distance": 0.8976828468318828,
+    "min_margin_gap": 0.1,
+    "min_top_score": 0.65,
+    "reference": {
+      "centre": [
+        0.22022033055096424,
+        0.2217663812863719,
+        0.0,
+        0.0,
+        0.32816506165694675,
+        0.22742941307367112
+      ],
+      "std": [
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        0.9999999999999999,
+        1.0
+      ]
+    },
+    "status": "open"
+  }
+}
