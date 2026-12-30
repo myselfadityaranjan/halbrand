@@ -335,3 +335,29 @@ fn versions(agents: &[String], runs: &Runs) -> Versions {
     }
     found
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scores_have_the_scale_that_the_study_shows() {
+        let scale = |scores: &[f64]| {
+            let run = |score: &f64| Run {
+                agent: "A".into(),
+                harness: "X".into(),
+                harness_version: None,
+                task: "t".into(),
+                group: "t".into(),
+                completed: true,
+                features: Vec::new(),
+                score: Some(*score),
+            };
+            score_scale(&scores.iter().map(run).collect::<Vec<_>>())
+        };
+        assert_eq!(scale(&[0.2, 0.9]), 1.0);
+        assert_eq!(scale(&[0.0, 62.0, 100.0]), 100.0);
+        assert_eq!(scale(&[-5.0, 3.0]), 8.0);
+        assert_eq!(scale(&[]), 1.0);
+    }
+}

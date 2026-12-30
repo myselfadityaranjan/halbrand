@@ -2,7 +2,9 @@
 
 mod made_up;
 
-use halbrand_check::{check, Answer, CheckError, Effort, Report, ScoreVerdict, Study, Verdict};
+use halbrand_check::{
+    check, Answer, CheckError, Effort, Report, Run, ScoreVerdict, Study, Verdict,
+};
 use made_up::*;
 
 const QUICK: Effort = Effort {
@@ -289,6 +291,32 @@ fn a_run_that_failed_still_has_a_score() {
     assert_eq!((score.gaps[0].value, score.gaps[1].value), (0.0, 1.0));
     assert_eq!(score.verdict, ScoreVerdict::ChangesWithHarness);
     assert_eq!(report.answer(), Answer::Yes);
+}
+
+#[test]
+fn scores_need_ten_tasks_as_well() {
+    let scores = |tasks| with_scores(tasks, [0.5; 4], 1).scores.len();
+    assert_eq!((scores(9), scores(10)), (0, 1));
+}
+
+#[test]
+fn repeated_runs_count_with_their_mean_score() {
+    let mut study = study(20, &two_by_two([NONE, NONE], [NONE, NONE]), 1);
+    let runs = std::mem::take(&mut study.runs);
+    for run in runs {
+        let scores = if run.agent == "A" {
+            vec![1.0, 0.0, 0.5]
+        } else {
+            vec![0.25]
+        };
+        study.runs.extend(scores.into_iter().map(|score| Run {
+            score: Some(score),
+            ..run.clone()
+        }));
+    }
+    let score = &ask(study).scores[0];
+    assert_eq!(score.means.map(|h| h.map(|e| e.value)), [[0.5, 0.25]; 2]);
+    assert_eq!(score.gaps.map(|g| g.value), [0.25; 2]);
 }
 
 #[test]
