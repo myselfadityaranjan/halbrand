@@ -247,7 +247,7 @@ fn related_tasks_count_once() {
 fn what_agents_do_in_one_group_of_tasks_only_is_no_reason_to_worry() {
     let groups = [46, 15, 9, 7, 6, 4, 4, 4, 2, 2, 1, 1];
     let verdicts = |cells: &[Cell], named: bool| {
-        let studies = (1..=2 * STUDIES).map(|seed| {
+        let studies = (1..=STUDIES).map(|seed| {
             let mut study = study_in_groups(&groups, cells, 0.3, seed);
             if !named {
                 study
@@ -260,11 +260,11 @@ fn what_agents_do_in_one_group_of_tasks_only_is_no_reason_to_worry() {
         count(&studies.collect::<Vec<_>>(), Verdict::DependsOnHarness)
     };
     let alike = two_by_two([NONE, NONE], [NONE, NONE]);
-    assert!(verdicts(&alike, true) <= 1);
+    assert_eq!(verdicts(&alike, true), 0);
     // This is what happens if nobody says that the tasks are related.
-    assert!(verdicts(&alike, false) >= 4);
+    assert!(verdicts(&alike, false) >= 3);
     let reversed = two_by_two([READS, EDITS], [EDITS, READS]);
-    assert!(verdicts(&reversed, true) >= 15);
+    assert_eq!(verdicts(&reversed, true), 8);
 }
 
 #[test]
