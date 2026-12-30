@@ -43,7 +43,7 @@ A setting that Halbrand does not know is an error, so a misspelled one is never 
 
 ## Change a setting
 
-Edit `study.toml` in the folder of the study, then run `halbrand plan` again. Until you do, no other step runs.
+Edit `study.toml` in the folder of the study, then run `halbrand plan` again. Until you do, `check`, `audit`, `fit` and `test` refuse to run.
 
 - If a model was trained before, the change can make it out of date. `halbrand report` then leaves out the old test result and names the setting that changed.
 - `seed` and `group_by` decide which tasks go into which part of the study. They cannot change after the first plan. Make a new study instead.
@@ -81,7 +81,7 @@ A list cannot hold the same entry twice or an empty name.
 | `allowed_typing_modes` | list of texts | `["mouse_keyboard"]` | at least 1 of `mouse_keyboard`, `touch`, `assisted`, `programmatic` and `unknown` | Input modes that `typing_v1` accepts. |
 | `allowed_pointer_modes` | list of texts | `["mouse_keyboard","programmatic"]` | at least 1 of `mouse_keyboard`, `touch`, `assisted`, `programmatic` and `unknown` | Input modes that `pointer_v1` accepts. |
 
-A name of an action has 1 to 48 characters: ASCII letters, digits, `-`, `_`, `/` or `.`.
+A name of an action has 1 to 48 characters: ASCII letters, digits, `-`, `_` or `.`.
 
 ## `[audit]`: what the audit asks
 
