@@ -111,6 +111,14 @@ def test_an_audit_sends_every_event_once(tmp_path: Path, monkeypatch: pytest.Mon
     assert len(sent) == len(set(sent)) > 0
 
 
+def test_the_example_in_the_docs_prints_what_it_says(capsys: pytest.CaptureFixture[str]) -> None:
+    page = (Path(__file__).parent.parent / "docs" / "features.md").read_text(encoding="utf-8")
+    code = page.split("```python\n")[1].split("```")[0]
+    printed = page.split("```text\n")[1].split("```")[0]
+    exec(code, {})  # noqa: S102
+    assert capsys.readouterr().out == printed
+
+
 def test_the_core_takes_and_returns_text() -> None:
     raw = _core.extract_features_json("[]", '{"views": ["counts_v1"], "cutoffs_ms": [5]}')
     (table,) = json.loads(raw)

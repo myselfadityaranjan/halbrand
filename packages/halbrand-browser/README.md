@@ -26,6 +26,7 @@ Times here count from when the page was opened, so the cutoff of 5000 is five se
 It records only action names you listed, relative pointer and scroll movement, and times. It never records typed text, keys, form contents, clipboard data, screenshots or URLs. Tell people that you record them, and ask first.
 
 - `engine.extractFeatures(trials, viewNames, cutoffsMs)` extracts many views, cutoffs and trials in one call.
+- [What each view measures](https://myselfadityaranjan.github.io/halbrand/features/) explains every number.
 - Times and movements must be real numbers. `NaN`, `undefined` and negative times are errors at once, because JSON would quietly turn them into something else.
 
 ## Sending events to a server

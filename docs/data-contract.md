@@ -285,16 +285,31 @@ With `outside_candidate_test = true` (the default), a model may name agents only
 
 `[extract]` applies to the audit, training and evaluation alike. `vocabulary` lists the action names that the counts, order and path views use, so set it to the names in your own recordings. Halbrand stops with an error if the vocabulary matches none of the recorded events, and otherwise reports how many it leaves out. Changing any setting after training means training again.
 
-Optional fields: `bit_target_kind`, `min_timing_pairs`, `min_path_actions`, `scroll_burst_pause_ms`, `allowed_typing_modes` and `allowed_pointer_modes`.
+[What each view measures](features.md) explains every number, and [lists all settings](features.md#settings) with their defaults. Settings under which a trial without events would count as evidence are errors, such as `min_path_actions = 0`.
 
 ## Browser Host (`@halbrand/browser`)
 
 !!! warning "Experimental and unpublished"
     This package is not on npm. Build it from the repository to try it.
 
-`crates/halbrand-wasm` compiles `halbrand-anor`, `halbrand-ithil`, and `halbrand-gil` directly to WebAssembly via `wasm-bindgen`. `@halbrand/browser` wraps these bindings in a TypeScript SDK. `HalbrandBrowserEngine.load()` loads them, and `BrowserSessionCollector` records events:
+`crates/halbrand-wasm` compiles the replay and the feature extraction to WebAssembly. `@halbrand/browser` wraps them for TypeScript: `HalbrandBrowserEngine.load()` loads them, and `BrowserSessionCollector` records events.
 
-- Records only the action names you list, relative pointer and scroll movement, privacy boundaries, and times.
-- Never collects typed text, keys, clipboard contents, form values, screenshots, or URLs.
-- Marks times as `device_monotonic`, because a device cannot know when its events reach a server. A study refuses them until the server converts them with `toServerClock`.
-- Checked for identical output against the Python/Rust PyO3 host on the `west_gate` fixture suite across `counts_v1`, `counts_bit_v1`, `order_v1`, and `timing_v1`.
+- It records only the action names you list, relative pointer and scroll movement, privacy boundaries, and times.
+- It never collects typed text, keys, clipboard contents, form values, screenshots, or URLs.
+- It gives the same features as Python, to the last digit. A test compares both on 3,000 random recordings in all views.
+
+### From device time to server time
+
+A device cannot know when its events reach a server, so the recorder marks its times as `device_monotonic`. A study refuses them until the server has converted each batch, with `engine.toServerClock` in JavaScript or in Python:
+
+```python
+events = hb.to_server_clock(batch, device_offset_ms=offset, received_ms=received)
+```
+
+- Both numbers count milliseconds from the start of the trial. `received_ms` is when the batch arrived, and `device_offset_ms` is what to add to a device time to get the server's.
+- The offset is an estimate. An event that would then lie after its own arrival is placed at its arrival.
+- Each event keeps its device time in `device_ms`. Because of that, a batch can safely be sent again: the copies are recognised even if the offset was estimated anew, and the times between events do not depend on how a recording was sent.
+
+### Lost events
+
+The recorder keeps up to `maxEvents` events in memory, 100,000 by default, and counts later ones as `droppedEvents`. Send that number along, and store it as `dropped_events` of the trial. On a server, `BoundedIngestionQueue` in `halbrand-ithil` counts what it had to refuse for each trial.

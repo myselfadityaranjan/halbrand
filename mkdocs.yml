@@ -36,6 +36,7 @@ nav:
   - Overview: index.md
   - Is It the Agent or the Harness?: harness-check.md
   - Concepts & Two-Clock Replay: concepts.md
+  - What Each View Measures: features.md
   - Pre-Training Feasibility Audit: feasibility.md
   - Protocols A & B: protocols.md
   - Data Contract & Browser WASM: data-contract.md
