@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use halbrand_anor::text::with_examples;
-use halbrand_anor::{read_stored_json, sha256_hex, shortened, LONGEST_TEXT};
+use halbrand_anor::{read_stored_json, shortened, LONGEST_TEXT};
 use halbrand_bundle::Contents;
 use halbrand_hollin::{
     Design, EstimatorName, EvaluationReport, FitReport, LeftOutTrial, SealedTest, StoredModel,
@@ -34,20 +34,26 @@ impl Study {
     /// there were.
     pub fn test(&self, options: &TestOptions) -> Result<EvaluationReport> {
         let mut contents = self.bundle.load()?;
-        let fit: FitReport = parsed("fit.json", &self.bundle.read_report("fit.json")?)?;
+        let fit = self.bundle.read_report("fit.json")?;
+        contents.uses("report/fit.json", &fit)?;
+        let fit: FitReport = parsed("fit.json", &fit)?;
         // Runs may have finished, or been lost, since the last plan.
         let plan = check_splits(&tables::of_design(&contents)?)?;
         let names = fit.models.keys().copied();
         let names: Vec<EstimatorName> = names
             .filter(|name| options.model.is_none_or(|chosen| chosen == *name))
             .collect();
-        let (models, made_from) = self.stored_models(&contents, &names)?;
+        let (models, made_from) = self.stored_models(&mut contents, &names)?;
 
         let study = &contents.study;
         let joined = tables::join(&contents)?;
-        let sealed: Vec<&Trial> = joined.iter().filter(|t| t.is_sealed()).collect();
-        let (withdrawn, tested): (Vec<&Trial>, Vec<&Trial>) =
-            sealed.into_iter().partition(|t| t.withdrawn);
+        let first_test = contents.manifest.first_test_trials();
+        let is_in_first = |t: &Trial| first_test.is_some_and(|first| first.contains(t.id()));
+        // One that was left out before it was withdrawn still leaves a gap in the first test.
+        let (withdrawn, tested): (Vec<&Trial>, Vec<&Trial>) = joined
+            .iter()
+            .filter(|t| t.is_sealed() || (t.withdrawn && is_in_first(t)))
+            .partition(|t| t.withdrawn);
         let development = joined
             .iter()
             .filter(|t| !t.withdrawn && t.is_for_training());
@@ -72,8 +78,7 @@ impl Study {
         })?;
         let mut sources = ids(tested.iter().map(|t| t.id()));
         sources.extend(names.iter().map(|name| format!("model/{name}")));
-        let sealed = joined.iter().filter(|trial| trial.is_sealed());
-        let sealed = ids(sealed.map(Trial::id));
+        let sealed = ids(tested.iter().map(|t| t.id()));
         let planned = joined.iter().map(|trial| LeftOutTrial {
             trial_id: trial.id().to_owned(),
             block_id: trial.plan.block_id.clone(),
@@ -88,6 +93,8 @@ impl Study {
         self.bundle.store(&mut contents, |update| {
             plan::store(update, &plan)?;
             let opened = update.open_test(&opened_with, sealed)?;
+            // The report names them.
+            sources.extend(opened.left_out.iter().cloned());
             let report = sealed_test.run(TestSet {
                 times_opened: opened.times_opened,
                 other_models_tested_before: opened.other_models_tested_before,
@@ -104,20 +111,21 @@ impl Study {
     /// The files of some models, and the trials that they were made from.
     fn stored_models(
         &self,
-        contents: &Contents,
+        contents: &mut Contents,
         names: &[EstimatorName],
     ) -> Result<(BTreeMap<EstimatorName, StoredModel>, BTreeSet<String>)> {
         let mut models = BTreeMap::new();
         let mut made_from = BTreeSet::new();
         for &name in names {
             let text = self.bundle.read_model(name.as_str())?;
+            let sha256 = contents.uses(&format!("model/{name}.json"), &text)?;
             let origin = contents.ledger.graph.get(&format!("model/{name}"));
             let origin = origin.filter(|node| !node.parents.is_empty());
             let origin = origin.ok_or_else(|| Error::UnknownOrigin(name.to_string()))?;
             made_from.extend(origin.parents.iter().cloned());
             let model = StoredModel {
                 file: parsed(&format!("model/{name}.json"), &text)?,
-                sha256: sha256_hex(text.as_bytes()),
+                sha256,
             };
             models.insert(name, model);
         }

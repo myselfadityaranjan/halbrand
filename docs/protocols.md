@@ -93,7 +93,7 @@ No test trial is dropped without a count:
 - **Right, wrong, silent.** Shares are of all labelled trials. The error rate is of the names given, and it is empty if there are none.
 - **Unlabelled.** Nobody can say whether a name is right, so these trials are counted on their own.
 - **Withdrawn.** They are counted, take no part in any share, and their block cannot pass.
-- **Left out.** `excluded_reason` in `splits.parquet` takes a trial out of the test. The evaluation says how many there are. If a trial was in the first test and a later one leaves it out, every later evaluation names it and warns, and its block cannot pass. Trials that joined after the first test are named as well.
+- **Left out.** `excluded_reason` in `splits.parquet` takes a trial out of the test. The evaluation says how many there are. If a trial was in the first test and a later one leaves it out, every later evaluation names it and warns, and its block cannot pass. If the trial is withdrawn after that, it counts as withdrawn and is not named any more. Trials that joined after the first test are named as well.
 - **Outsiders.** Named trials are counted in total and for each outsider agent, with the same warning as in step 5.
 - **Blocks.** A block passes if every known trial that was planned for it got the right name.
 - **Pairs.** `paired_sensitivity` compares trials of one block that differ only in the runner, or only in the agent. Repeats are not pairs. Neither are trials with another `condition` or another value of a field in `vary`. Differences in other context fields are not checked, so list everything that you changed on purpose in `vary`.

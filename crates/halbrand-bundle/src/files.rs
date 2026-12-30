@@ -217,12 +217,7 @@ impl Files {
         if fs::symlink_metadata(&path).is_ok_and(|found| !found.is_file()) {
             return Err(BundleError::NotReal(LOCK.to_owned()));
         }
-        let file = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&path)
-            .at(&path)?;
+        let file = disk::open_lock(&path).at(&path)?;
         lock_of(file.try_lock().map(|()| file), &path)
     }
 

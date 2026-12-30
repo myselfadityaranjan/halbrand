@@ -18,6 +18,15 @@ pub(crate) fn make_folder(path: &Path) -> io::Result<()> {
     fs::create_dir_all(path)
 }
 
+/// Opens an empty file that someone may hold, and creates it if it is missing.
+pub(crate) fn open_lock(path: &Path) -> io::Result<File> {
+    if !path.exists() {
+        about_to_change();
+    }
+    let mut options = File::options();
+    options.create(true).truncate(false).write(true).open(path)
+}
+
 /// Writes a file so that it is on the disk, not only on its way there, when this returns.
 pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     about_to_change();

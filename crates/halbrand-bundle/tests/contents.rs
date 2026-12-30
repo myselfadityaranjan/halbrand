@@ -148,6 +148,32 @@ fn results_of_records_that_changed_meanwhile_are_not_stored() {
 }
 
 #[test]
+fn a_result_of_a_file_that_changed_meanwhile_is_not_stored() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    let model = |text: &str| bundle.write_model("m", text, &names(&["t1"])).unwrap();
+    let mut contents = bundle.load().unwrap();
+    let sha256 = contents.uses("model/m.json", "{}\n").unwrap();
+    assert_eq!(sha256, sha256_hex(b"{}\n"));
+    contents.uses("report/r.json", "{}\n").unwrap();
+    // The same bytes are the same file.
+    model("{}\n");
+    store_report(&bundle, &mut contents).unwrap();
+
+    model("{ }\n");
+    let before = files(bundle.root());
+    let stored = store_report(&bundle, &mut contents);
+    assert!(matches!(stored, Err(BundleError::ChangedMeanwhile)));
+    assert_eq!(files(bundle.root()), before);
+
+    // What was read after the contents can be newer than they are.
+    let read = contents.uses("model/m.json", "{ }\n");
+    assert!(matches!(read, Err(BundleError::ChangedMeanwhile)));
+    let read = contents.uses("model/other.json", "{}\n");
+    assert!(matches!(read, Err(BundleError::ChangedMeanwhile)));
+}
+
+#[test]
 fn reports_that_someone_else_stores_meanwhile_do_no_harm() {
     let (_folder, bundle) = empty_study();
     small_study(&bundle);
