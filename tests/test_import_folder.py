@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 from pathlib import Path
@@ -187,6 +188,35 @@ def test_repeated_runs_and_versions_are_kept_apart(folder: Path, tmp_path: Path)
     context = {r["trial_id"]: r for r in hb.Study(tmp_path / "s.hb").bundle.read_context()}
     assert context["t1/mini/alpha/2"]["harness_version"] == "2"
     assert len(context) == 22 + 1  # Nobody ran t3 with beta in mini, which counts once.
+
+
+def test_a_study_with_repeated_runs_can_be_planned_and_checked(tmp_path: Path) -> None:
+    traces = tmp_path / "traces"
+    for task, run in itertools.product(range(12), ("1", "2")):
+        for agent, command in (("alpha", "cat a.py"), ("beta", "pytest")):
+            write(traces, f"openhands/{agent}/{run}/t{task}.json", openhands_trace(command, "ls"))
+            write(traces, f"mini/{agent}/{run}/t{task}.json", mini_trace(command, "ls"))
+    import_traces(traces, tmp_path / "s.hb", layout="{harness}/{agent}/{run}/{task}.json")
+    study = hb.Study(tmp_path / "s.hb")
+    coverage = study.plan()["coverage"]
+    assert (coverage["complete_blocks"], coverage["missing_count"]) == (8, 0)
+    assert study.check()["comparisons"][0]["agents"] == ["alpha", "beta"]
+
+
+def test_a_stopped_import_removes_only_what_it_wrote(
+    folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mine = tmp_path / f".s.hb.{os.getpid()}"
+    write(mine, "notes.txt", "mine")
+
+    def stop(*_: Any, **__: Any) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(RunBundle, "write_labels", stop)
+    with pytest.raises(KeyboardInterrupt):
+        import_traces(folder, tmp_path / "s.hb")
+    assert (mine / "notes.txt").read_text() == "mine"
+    assert {p.name for p in tmp_path.iterdir()} == {"traces", mine.name}
 
 
 def test_a_place_that_holds_files_is_left_alone(folder: Path, tmp_path: Path) -> None:

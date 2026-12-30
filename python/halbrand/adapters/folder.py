@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import json
-import os
-import shutil
 from collections.abc import Iterable, Sequence
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from halbrand import _core
@@ -47,17 +46,14 @@ def import_with_text(
     out = Path(out)
     RunBundle.check_is_free(out)
     found = json.loads(_core.plan_import_json(str(folder), layout, set(outsiders), list(cutoffs)))
+    out.parent.mkdir(parents=True, exist_ok=True)
     # The study appears under its name only when it is complete.
-    unfinished = out.with_name(f".{out.name}.{os.getpid()}")
-    try:
-        _write(RunBundle.init(unfinished, found["study_toml"]), found["trials"])
-        out.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=out.parent, prefix=f".{out.name}.") as unfinished:
+        bundle = RunBundle.init(Path(unfinished) / "study", found["study_toml"])
+        _write(bundle, found["trials"])
         if out.exists():
             out.rmdir()
-        unfinished.rename(out)
-    except BaseException:
-        shutil.rmtree(unfinished, ignore_errors=True)
-        raise
+        bundle.root.rename(out)
     return {"bundle": str(out), **found["report"]}, found["text"]
 
 

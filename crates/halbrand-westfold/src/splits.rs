@@ -13,14 +13,6 @@ pub enum WestfoldError {
         partitions: Vec<String>,
     },
 
-    #[error("duplicate trial slot ({block_id}, {candidate}, {runner}, {condition})")]
-    DuplicateSlot {
-        block_id: String,
-        candidate: String,
-        runner: String,
-        condition: String,
-    },
-
     #[error("invalid split configuration: {detail}")]
     InvalidConfig { detail: String },
 }
