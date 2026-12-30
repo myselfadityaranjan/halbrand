@@ -8,7 +8,7 @@ on:
     tags: ["v*"]
   pull_request:
     paths:
-      - .github/scripts/test_wheel.sh
+      - .github/scripts/**
       - .github/workflows/release.yml
       - Cargo.lock
       - crates/halbrand-py/Cargo.toml
