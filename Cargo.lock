@@ -437,6 +437,7 @@ dependencies = [
 name = "halbrand-anor"
 version = "0.3.0"
 dependencies = [
+ "proptest",
  "serde",
  "serde_json",
  "serde_path_to_error",

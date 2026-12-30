@@ -219,9 +219,13 @@ fn a_check_repeats_what_the_import_warned_about() {
         warning.starts_with("1 trace holds exactly the same as another one"),
         "{warning}"
     );
-    assert!(check
-        .to_string()
-        .ends_with(&format!("\n\nWarning: {warning}\n")));
+    let printed = check.to_string();
+    let printed: Vec<&str> = printed.split_whitespace().collect();
+    let printed = printed.join(" ");
+    assert!(
+        printed.ends_with(&format!("Warning: {warning}")),
+        "{printed}"
+    );
 
     study.withdraw("t2/one/beta", "asked").unwrap();
     let check = study.check().unwrap();

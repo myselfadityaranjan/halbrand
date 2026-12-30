@@ -1165,7 +1165,7 @@ fn names_from_a_study_cannot_change_the_report() {
     hostile.new[0].task = "a` @everyone\n# NO WORSE\u{1b}[2J | <img>".into();
     hostile.old[0].task = hostile.new[0].task.clone();
     let found = report(hostile);
-    let shown = "a' @everyone?# NO WORSE?[2J | <img>";
+    let shown = "a' @everyone\\n# NO WORSE\\u{1b}[2J | <img>";
     assert!(found.to_markdown().contains(&format!("`{shown}`")));
     let text = found.to_string();
     assert!(text.contains(shown) && !text.contains('\u{1b}'), "{text}");

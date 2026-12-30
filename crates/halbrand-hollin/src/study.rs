@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use halbrand_anor::text::{count, percent_in_tenths};
 use halbrand_anor::ClaimLevel;
 use halbrand_westfold::{
     check_fit, CoverageStatus, PlanReport, SplitRole, Step, Warning, WarningCode,
@@ -16,7 +17,6 @@ use crate::gate::{GateRules, GateStatus};
 use crate::model::{FitTrials, GateReport, Model};
 use crate::scorecard::{Scorecard, ScoredTrial, WithdrawnTrial};
 use crate::slices::{Conditions, Slices};
-use crate::text::{counted, percent};
 use crate::trial::{count_by_agent, records_digest, OutsiderAgent, Trial, TrialRecord};
 
 /// How many outsider agents a warning names.
@@ -309,7 +309,7 @@ pub fn fit_models(
         warnings.push(format!(
             "{} {are} missing from the development tasks, so agents are not compared under exactly \
              the same conditions",
-            counted(design.missing_trials, "planned trial")
+            count(design.missing_trials, "planned trial")
         ));
     }
     let limit = rules.max_outsider_naming_rate;
@@ -401,12 +401,12 @@ fn too_few_outsiders(outsiders: usize, limit: f64) -> Option<String> {
     if outsiders == 0 || outsiders as f64 * limit >= 1.0 {
         return None;
     }
-    let outsiders = counted(outsiders, "calibration outsider");
+    let outsiders = count(outsiders, "calibration outsider");
     Some(if limit > 0.0 {
         format!(
             "{outsiders} cannot check a limit of {}: naming even one would \
              exceed it, so use at least {}",
-            percent(limit),
+            percent_in_tenths(limit),
             (1.0 / limit).ceil()
         )
     } else {
@@ -438,14 +438,14 @@ fn over_limit(
     over.sort_by(|a, b| share(b).total_cmp(&share(a)).then(b.named.cmp(&a.named)));
     let worst = over.iter().take(MOST_AGENTS_SHOWN).map(|o| {
         let agent = o.agent.as_deref().unwrap_or("agents without a label");
-        format!("{agent} in {} of {}", o.named, counted(o.trials, "trial"))
+        format!("{agent} in {} of {}", o.named, count(o.trials, "trial"))
     });
     let worst = worst.collect::<Vec<_>>().join(", ");
     let others = match over.len().saturating_sub(MOST_AGENTS_SHOWN) {
         0 => String::new(),
-        others => format!(" and {}", counted(others, "more agent")),
+        others => format!(" and {}", count(others, "more agent")),
     };
-    let limit = percent(limit);
+    let limit = percent_in_tenths(limit);
     let verdict = if all_over {
         format!("above the limit of {limit}")
     } else {
@@ -454,7 +454,7 @@ fn over_limit(
     Some(format!(
         "{model} gave a known agent's name in {named} of {} by {whom}. That is {verdict}: \
          {worst}{others}",
-        counted(trials, "trial")
+        count(trials, "trial")
     ))
 }
 

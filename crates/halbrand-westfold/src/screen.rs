@@ -3,16 +3,16 @@
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 
-use halbrand_anor::printable;
+use halbrand_anor::text::{count, percent, printable, with_examples_in, wrap, wrap_after, Table};
 
 use crate::plan::{PlanReport, WarningCode};
 use crate::planner::{CoverageStatus, MissingSlot};
 use crate::splits::SplitRole;
-use crate::text::{count, percent, some_of};
 
-const WIDTH: usize = 96;
 /// How many kinds of missing runs are listed before the rest is only counted.
 const MOST_ROWS: usize = 10;
+/// How much of a line there is for tasks beside the names of an agent and a harness.
+const TASKS_WIDTH: usize = 62;
 /// What each part of a study is for.
 const PARTS: [(SplitRole, &str); 7] = [
     (SplitRole::Fit, "learning to tell agents apart"),
@@ -109,46 +109,32 @@ impl PlanReport {
         };
 
         let conditions = self.conditions.len() > 1;
-        let row = |agent: &str, harness: &str, condition: &str, tasks: &str| {
-            let condition = conditions.then_some(condition);
-            let cells = [Some(agent), Some(harness), condition, Some(tasks)];
-            let cells = cells.into_iter().flatten();
-            cells.map(|cell| Cell::Text(cell.to_owned())).collect()
-        };
-        let mut rows = vec![row("Agent", "Harness", "Condition", "Missing from")];
-        rows.extend(
-            kinds
-                .iter()
-                .take(MOST_ROWS)
-                .map(|((agent, harness, condition), tasks)| {
-                    let tasks = some_of(tasks.iter().copied(), "task");
-                    row(agent, harness, condition, &tasks)
-                }),
-        );
-        let mut text = format!("What to collect:\n{}", table(&rows));
+        let mut table = Table::new().words("Agent").words("Harness");
+        if conditions {
+            table = table.words("Condition");
+        }
+        table = table.words("Missing from");
+        for ((agent, harness, condition), tasks) in kinds.iter().take(MOST_ROWS) {
+            let condition = conditions.then_some(*condition);
+            let tasks = with_examples_in(TASKS_WIDTH, tasks, "task");
+            let cells = [Some(*agent), Some(*harness), condition, Some(&tasks)];
+            table.row(cells.into_iter().flatten());
+        }
+        let mut text = format!("What to collect:\n{table}");
         if kinds.len() > MOST_ROWS {
             let more = kinds.len() - MOST_ROWS;
             let _ = write!(text, "\n  ... and {more} more, listed with --json");
         }
         let runs: Vec<String> = start.iter().map(one_run).collect();
-        let _ = write!(text, "\n  -> Start with {}.", runs.join(" and "));
+        let start = format!("Start with {}.", runs.join(" and "));
+        let _ = write!(text, "\n{}", wrap_after("  -> ", "     ", &start));
         Some(text)
     }
 
     fn parts_table(&self) -> String {
         // Related tasks count as one piece of evidence, which is worth a column if there are any.
         let related = self.parts.values().any(|p| p.groups != p.tasks);
-        let row = |name: &str, numbers: [String; 6], purpose: &str| {
-            let numbers = numbers.into_iter().enumerate();
-            let mut cells = vec![Cell::Text(name.to_owned())];
-            cells.extend(
-                numbers
-                    .filter(|(i, _)| *i != 1 || related)
-                    .map(|(_, number)| Cell::Number(number)),
-            );
-            cells.push(Cell::Text(purpose.to_owned()));
-            cells
-        };
+        let is_shown = |column: usize| column != 1 || related;
         let headings = [
             "Tasks",
             "Independent",
@@ -157,7 +143,11 @@ impl PlanReport {
             "Usable",
             "Missing",
         ];
-        let mut rows = vec![row("Part", headings.map(str::to_owned), "Used for")];
+        let headings = headings.into_iter().enumerate();
+        let headings = headings.filter(|(i, _)| is_shown(*i));
+        let table = Table::new().words("Part");
+        let table = headings.fold(table, |table, (_, heading)| table.numbers(heading));
+        let mut table = table.words("Used for");
         for (role, purpose) in PARTS {
             if role == role.for_outsiders() && self.outsiders.trials == 0 {
                 continue;
@@ -171,10 +161,15 @@ impl PlanReport {
                 Some(part.usable_trials),
                 part.missing_trials,
             ];
-            let numbers = numbers.map(|n| n.map_or_else(String::new, |n| n.to_string()));
-            rows.push(row(role.as_str(), numbers, purpose));
+            let numbers = numbers.into_iter().enumerate();
+            let numbers = numbers.filter(|(i, _)| is_shown(*i));
+            let numbers = numbers.map(|(_, n)| n.map_or_else(String::new, |n| n.to_string()));
+            let mut cells = vec![role.as_str().to_owned()];
+            cells.extend(numbers);
+            cells.push(purpose.to_owned());
+            table.row(cells);
         }
-        table(&rows)
+        table.to_string()
     }
 
     fn notes(&self) -> Vec<String> {
@@ -222,67 +217,4 @@ fn one_run(slot: &MissingSlot) -> String {
         "{} in {} on {}{condition}",
         slot.candidate, slot.runner, slot.block_id
     ))
-}
-
-enum Cell {
-    Text(String),
-    Number(String),
-}
-
-/// Lines up columns, with numbers on the right.
-fn table(rows: &[Vec<Cell>]) -> String {
-    let rows: Vec<Vec<(String, bool)>> = rows
-        .iter()
-        .map(|row| {
-            let cells = row.iter().map(|cell| match cell {
-                Cell::Text(text) => (printable(text), false),
-                Cell::Number(text) => (printable(text), true),
-            });
-            cells.collect()
-        })
-        .collect();
-    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
-    let widths: Vec<usize> = (0..columns)
-        .map(|i| {
-            let cells = rows.iter().filter_map(|row| row.get(i));
-            cells
-                .map(|(text, _)| text.chars().count())
-                .max()
-                .unwrap_or(0)
-        })
-        .collect();
-    let lines: Vec<String> = rows
-        .iter()
-        .map(|row| {
-            let mut line = String::new();
-            for ((text, right), width) in row.iter().zip(&widths) {
-                let _ = match right {
-                    true => write!(line, "  {text:>width$}"),
-                    false => write!(line, "  {text:<width$}"),
-                };
-            }
-            line.trim_end().to_owned()
-        })
-        .collect();
-    lines.join("\n")
-}
-
-/// Breaks a paragraph into lines that fit on a screen.
-fn wrap(text: &str) -> String {
-    let mut lines = vec![String::new()];
-    for word in printable(text).split_whitespace() {
-        let fits = |line: &&mut String| {
-            line.is_empty() || line.chars().count() + 1 + word.chars().count() <= WIDTH
-        };
-        match lines.last_mut().filter(fits) {
-            Some(line) => {
-                if !line.is_empty() {
-                    line.push(' ');
-                }
-                line.push_str(word);
-            }
-            None => lines.push(word.to_owned()),
-        }
-    }
-    lines.join("\n")
 }

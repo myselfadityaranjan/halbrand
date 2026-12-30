@@ -14,7 +14,6 @@ mod shortcut;
 mod splits;
 mod study_splits;
 mod tables;
-mod text;
 
 pub use error::{WestfoldError, WestfoldResult};
 pub use factors::{check_factor, FactorStatus, FactorUse};

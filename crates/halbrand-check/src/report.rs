@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use halbrand_anor::printable;
+use halbrand_anor::text::{list_some, listed, with_examples, wrap, wrap_after, Table};
 use serde::ser::{SerializeStruct, Serializer};
 use serde::{Deserialize, Serialize};
 
@@ -324,89 +324,187 @@ impl Serialize for Report {
     }
 }
 
-const WIDTH: usize = 96;
 /// Longer lists are left to the full report.
 const MOST_ROWS: usize = 8;
 const MOST_CUTOFFS: usize = 4;
+/// A report with more lines shows fewer rows. The command line adds two of its own to these.
+const SCREEN: usize = 38;
+
+/// A finding, what it is about, and what to do.
+struct Section<'a> {
+    heading: String,
+    about: About<'a>,
+    advice: Option<String>,
+}
+
+/// The rows of a table, from the most to the least telling.
+enum About<'a> {
+    Behaviour(Vec<&'a Comparison>),
+    Scores(Vec<&'a ScoreComparison>),
+}
+
+impl About<'_> {
+    fn rows(&self) -> usize {
+        match self {
+            Self::Behaviour(rows) => rows.len(),
+            Self::Scores(rows) => rows.len(),
+        }
+    }
+}
 
 /// The whole check on one screen, with the most serious findings first.
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(
-            f,
-            "Could the harness explain the differences between these agents?"
-        )?;
-        for verdict in Verdict::ALL {
-            let rows: Vec<&Comparison> = self
-                .comparisons
-                .iter()
-                .filter(|c| c.verdict == verdict)
-                .collect();
-            if rows.is_empty() {
-                continue;
-            }
-            heading(f, verdict.answer(), verdict.finding())?;
-            self.comparisons(f, &rows)?;
-            let needed = rows.iter().filter_map(|c| c.tasks_needed()).max();
-            match (verdict.advice(), needed) {
-                (_, Some(n)) => {
-                    writeln!(f, "  -> Collect more tasks. About {n} should settle it.")?
-                }
-                (Some(advice), None) => writeln!(f, "  -> {advice}")?,
-                (None, None) => {}
-            }
-        }
-        if !self.scores.is_empty() {
-            writeln!(f, "\nAnd the differences between their scores?")?;
-            for verdict in ScoreVerdict::ALL {
-                let rows = self.scores.iter().filter(|s| s.verdict == verdict);
-                let rows: Vec<&ScoreComparison> = rows.collect();
-                if !rows.is_empty() {
-                    heading(f, verdict.answer(), verdict.finding())?;
-                    scores(f, &rows)?;
-                }
-            }
-        }
+        let mut sections = self.behaviour();
+        sections.extend(self.score_gaps());
         let notes = self.notes();
-        if !notes.is_empty() {
-            writeln!(f)?;
+        let rows = sections.iter().map(|section| section.about.rows());
+        let mut shown: Vec<usize> = rows.map(|rows| rows.min(MOST_ROWS)).collect();
+        loop {
+            let text = self.screen(&sections, &shown, &notes);
+            match shown.iter_mut().max() {
+                Some(longest) if *longest > 1 && text.lines().count() > SCREEN => *longest -= 1,
+                _ => return f.write_str(&text),
+            }
         }
-        notes.iter().try_for_each(|note| paragraph(f, note))
     }
 }
 
 impl Report {
-    fn comparisons(&self, f: &mut fmt::Formatter<'_>, rows: &[&Comparison]) -> fmt::Result {
-        let steps = &rows[0].steps;
-        let shown = steps.len().saturating_sub(MOST_CUTOFFS);
-        let mut table = vec![vec!["Agents".to_string(), "Harness".into()]];
+    /// The report with this many rows of each table.
+    fn screen(&self, sections: &[Section], shown: &[usize], notes: &[String]) -> String {
+        let question = "Could the harness explain the differences between these agents?";
+        let mut lines = vec![question.to_owned()];
+        for (section, shown) in sections.iter().zip(shown) {
+            lines.extend([String::new(), section.heading.clone()]);
+            if *shown > 0 {
+                lines.push(match &section.about {
+                    About::Behaviour(rows) => self.rates(rows, *shown).to_string(),
+                    About::Scores(rows) => gaps(&rows[..*shown]).to_string(),
+                });
+            }
+            let more = section.about.rows() - shown;
+            if more > 0 {
+                lines.push(format!("  ... and {more} more, listed with --json"));
+            }
+            let advice = section.advice.iter();
+            lines.extend(advice.map(|advice| wrap_after("  -> ", "     ", advice)));
+        }
+        if !notes.is_empty() {
+            lines.push(String::new());
+        }
+        lines.extend(notes.iter().map(|note| wrap(note)));
+        lines.join("\n") + "\n"
+    }
+
+    fn behaviour(&self) -> Vec<Section<'_>> {
+        let is_fine = |c: &Comparison| c.verdict.answer() == Answer::No;
+        let all_fine = self.comparisons.iter().all(is_fine);
+        let largest_drop = |c: &Comparison| {
+            let drops = c.steps.iter().map(|s| s.drop.value);
+            drops.fold(f64::NEG_INFINITY, f64::max)
+        };
+        let mut sections = Vec::new();
+        for verdict in Verdict::ALL {
+            let rows = self.comparisons.iter().filter(|c| c.verdict == verdict);
+            let mut rows: Vec<&Comparison> = rows.collect();
+            if rows.is_empty() {
+                continue;
+            }
+            rows.sort_by(|a, b| largest_drop(b).total_cmp(&largest_drop(a)));
+            let advice = self.advice(verdict, &rows);
+            let mut heading = heading(verdict.answer(), verdict.finding());
+            if verdict.answer() == Answer::No && !all_fine {
+                let names = rows.iter().map(|c| name(&c.agents, &c.harnesses));
+                heading = fine(&names.collect::<Vec<_>>(), verdict.finding());
+                rows.clear();
+            }
+            sections.push(Section {
+                heading,
+                about: About::Behaviour(rows),
+                advice,
+            });
+        }
+        sections
+    }
+
+    fn advice(&self, verdict: Verdict, rows: &[&Comparison]) -> Option<String> {
+        let needed = rows
+            .iter()
+            .filter_map(|c| Some((c.tasks_needed()?, c.tasks)));
+        let Some((needed, now)) = needed.max() else {
+            return verdict.advice().map(str::to_owned);
+        };
+        let held_back = match self.tasks_held_back {
+            0 => String::new(),
+            n => format!(", not counting the {n} held back"),
+        };
+        Some(format!(
+            "Collect more tasks. There are {now} now{held_back}. About {needed} should settle it."
+        ))
+    }
+
+    fn score_gaps(&self) -> Vec<Section<'_>> {
+        let is_fine = |s: &ScoreComparison| s.verdict.answer() == Answer::No;
+        let all_fine = self.scores.iter().all(is_fine);
+        let mut sections = Vec::new();
+        for verdict in ScoreVerdict::ALL {
+            let rows = self.scores.iter().filter(|s| s.verdict == verdict);
+            let mut rows: Vec<&ScoreComparison> = rows.collect();
+            if rows.is_empty() {
+                continue;
+            }
+            let change = |s: &ScoreComparison| s.change.value.abs();
+            rows.sort_by(|a, b| change(b).total_cmp(&change(a)));
+            let mut heading = heading(verdict.answer(), verdict.finding());
+            if verdict.answer() == Answer::No && !all_fine {
+                let names = rows.iter().map(|s| name(&s.agents, &s.harnesses));
+                heading = fine(&names.collect::<Vec<_>>(), verdict.finding());
+                rows.clear();
+            }
+            if sections.is_empty() {
+                heading.insert_str(0, "And the differences between their scores?\n\n");
+            }
+            sections.push(Section {
+                heading,
+                about: About::Scores(rows),
+                advice: None,
+            });
+        }
+        sections
+    }
+
+    /// How often a classifier tells the agents apart, in the first `shown` rows.
+    fn rates(&self, rows: &[&Comparison], shown: usize) -> Table {
+        let last = |row: &Comparison| row.steps.len().saturating_sub(MOST_CUTOFFS);
+        let mut table = Table::new().words("Agents").words("Harness");
         if rows[0].harnesses.len() > 1 {
-            table[0].push("Tasks".into());
+            table = table.numbers("Tasks");
         }
-        if !steps.is_empty() {
-            table[0].push(String::new());
-            let head = |s: &AtCutoff| format!("{} {}", s.cutoff, self.unit);
-            table[0].extend(steps[shown..].iter().map(head));
+        if let Some(row) = rows.iter().find(|row| !row.steps.is_empty()) {
+            table = table.words("");
+            for step in &row.steps[last(row)..] {
+                table = table.numbers(&format!("{} {}", step.cutoff, self.unit));
+            }
         }
-        for row in rows.iter().take(MOST_ROWS) {
+        for row in &rows[..shown] {
             let mut line = vec![row.agents.join(" vs "), place(row)];
             if row.harnesses.len() > 1 {
                 line.push(row.tasks.to_string());
             }
             if !row.steps.is_empty() {
-                let last = &row.steps[row.steps.len().saturating_sub(MOST_CUTOFFS)..];
+                let last = &row.steps[last(row)..];
                 let rates =
                     |of: fn(&AtCutoff) -> &[Estimate; 2]| last.iter().map(move |s| percent(of(s)));
                 line.push("within".into());
                 line.extend(rates(|s| &s.within));
-                table.push(line);
+                table.row(line);
                 line = vec![String::new(), String::new(), String::new(), "across".into()];
                 line.extend(rates(|s| &s.across));
             }
-            table.push(line);
+            table.row(line);
         }
-        write_table(f, &table)?;
-        more(f, rows.len())
+        table
     }
 
     /// What else a reader should know, one paragraph each.
@@ -434,10 +532,11 @@ impl Report {
                  one in each harness, are told apart {range} of the time."
             ));
         }
+        let mut unknown = Vec::new();
         for (harness, agents) in &self.versions {
             let known: Vec<&Option<String>> = agents.values().flatten().collect();
             if known.iter().all(|v| v.is_none()) {
-                notes.push(format!("The version of {harness} is not recorded."));
+                unknown.push(harness);
             } else if known.iter().any(|v| *v != known[0]) {
                 let of = |(agent, versions): (&String, &Vec<Option<String>>)| {
                     let names = versions
@@ -452,6 +551,10 @@ impl Report {
                     list.join(", ")
                 ));
             }
+        }
+        if !unknown.is_empty() {
+            let unknown = list_some(&unknown, MOST_ROWS);
+            notes.push(format!("No version is recorded for {unknown}."));
         }
         match self.tasks_held_back {
             0 => {}
@@ -472,14 +575,23 @@ impl Report {
     }
 }
 
-fn heading(f: &mut fmt::Formatter<'_>, answer: Answer, finding: &str) -> fmt::Result {
+fn heading(answer: Answer, finding: &str) -> String {
     let answer = match answer {
         Answer::Yes => "YES",
         Answer::CannotTell => "CAN'T TELL",
         Answer::No => "NO",
     };
-    writeln!(f)?;
-    paragraph(f, &format!("{answer}. {finding}"))
+    wrap(&format!("{answer}. {finding}"))
+}
+
+/// What needs nothing done is only counted, if something else does.
+fn fine(comparisons: &[String], finding: &str) -> String {
+    let which = with_examples(comparisons, "comparison");
+    wrap(&format!("NO for {which}. {finding}"))
+}
+
+fn name(agents: &[String; 2], harnesses: &[String]) -> String {
+    format!("{} in {}", agents.join(" vs "), listed(harnesses))
 }
 
 fn place(row: &Comparison) -> String {
@@ -494,24 +606,19 @@ fn place(row: &Comparison) -> String {
     places.collect::<Vec<_>>().join("; ")
 }
 
-fn scores(f: &mut fmt::Formatter<'_>, rows: &[&ScoreComparison]) -> fmt::Result {
-    let head = [
-        "Agents",
-        "Harness",
-        "Tasks",
-        "Scores",
-        "Gap",
-        "Change (95%)",
-    ];
-    let mut table = vec![head.map(String::from).to_vec()];
-    for row in rows.iter().take(MOST_ROWS) {
+fn gaps(rows: &[&ScoreComparison]) -> Table {
+    let mut table = Table::new().words("Agents").words("Harness");
+    for heading in ["Tasks", "Scores", "Gap", "Change (95%)"] {
+        table = table.numbers(heading);
+    }
+    for row in rows {
         let score = |h: usize| {
             let [a, b] = &row.means[h];
             format!("{:.3} vs {:.3}", a.value, b.value)
         };
         let gap = |h: usize| format!("{:+.3}", row.gaps[h].value);
         let change = &row.change;
-        table.push(vec![
+        table.row([
             row.agents.join(" vs "),
             row.harnesses[0].clone(),
             row.tasks.to_string(),
@@ -519,7 +626,7 @@ fn scores(f: &mut fmt::Formatter<'_>, rows: &[&ScoreComparison]) -> fmt::Result 
             gap(0),
             format!("{:+.3}", change.value),
         ]);
-        table.push(vec![
+        table.row([
             String::new(),
             row.harnesses[1].clone(),
             String::new(),
@@ -528,15 +635,7 @@ fn scores(f: &mut fmt::Formatter<'_>, rows: &[&ScoreComparison]) -> fmt::Result 
             format!("[{:+.3}, {:+.3}]", change.low, change.high),
         ]);
     }
-    write_table(f, &table)?;
-    more(f, rows.len())
-}
-
-fn more(f: &mut fmt::Formatter<'_>, rows: usize) -> fmt::Result {
-    match rows.checked_sub(MOST_ROWS) {
-        Some(n) if n > 0 => writeln!(f, "  ... and {n} more, listed with --json"),
-        _ => Ok(()),
-    }
+    table
 }
 
 fn whole(rate: f64) -> i64 {
@@ -546,59 +645,6 @@ fn whole(rate: f64) -> i64 {
 /// The mean over both harnesses.
 fn percent(rates: &[Estimate; 2]) -> String {
     format!("{}%", whole((rates[0].value + rates[1].value) / 2.0))
-}
-
-/// Columns side by side: the first two and any with words to the left, numbers to the right.
-fn write_table(f: &mut fmt::Formatter<'_>, table: &[Vec<String>]) -> fmt::Result {
-    let safe = |line: &Vec<String>| line.iter().map(|cell| printable(cell)).collect();
-    let table: Vec<Vec<String>> = table.iter().map(safe).collect();
-    let columns = table.iter().map(Vec::len).max().unwrap_or(0);
-    let width = |i: usize| {
-        let cells = table.iter().filter_map(|line| line.get(i));
-        cells.map(|c| c.chars().count()).max().unwrap_or(0)
-    };
-    let widths: Vec<usize> = (0..columns).map(width).collect();
-    for line in &table {
-        let mut text = String::from(" ");
-        for (i, (cell, width)) in line.iter().zip(&widths).enumerate() {
-            text.push_str(&match i < 2 || cell == "within" {
-                true => format!(" {cell:<width$} "),
-                false => format!(" {cell:>width$} "),
-            });
-        }
-        writeln!(f, "{}", text.trim_end())?;
-    }
-    Ok(())
-}
-
-pub(crate) fn paragraph(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
-    lines(text, WIDTH)
-        .iter()
-        .try_for_each(|line| writeln!(f, "{line}"))
-}
-
-/// An entry of a list.
-pub(crate) fn entry(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
-    let lines = lines(text, WIDTH - 2);
-    let marks = std::iter::once("-").chain(std::iter::repeat(" "));
-    let mut lines = marks.zip(&lines);
-    lines.try_for_each(|(mark, line)| writeln!(f, "{mark} {line}"))
-}
-
-fn lines(text: &str, width: usize) -> Vec<String> {
-    let mut lines = vec![String::new()];
-    for word in text.split_whitespace().map(printable) {
-        let line = &lines[lines.len() - 1];
-        if !line.is_empty() && line.chars().count() + word.chars().count() >= width {
-            lines.push(String::new());
-        }
-        let last = lines.len() - 1;
-        if !lines[last].is_empty() {
-            lines[last].push(' ');
-        }
-        lines[last].push_str(&word);
-    }
-    lines
 }
 
 #[cfg(test)]
@@ -866,7 +912,7 @@ How much the harness itself changes: two runs of the same agent on the same task
 harness, are told apart 71% to 92% of the time.
 Not all agents ran in the same version of X, which can also set them apart: A 1.0, B 1.0 and not
 recorded.
-The version of Y is not recorded.
+No version is recorded for Y.
 1 more task is kept for later tests and was not looked at.
 1 completed run has no usable record of actions and was left out.
 ";
@@ -929,6 +975,109 @@ whether a difference holds elsewhere.
         };
         assert!(rows(MOST_ROWS).is_empty());
         assert_eq!(rows(10), ["  ... and 2 more, listed with --json"; 2]);
+    }
+
+    /// A comparison of `agent` with B in which the harness makes this much of a difference.
+    fn unclear(agent: &str, drop: f64) -> Comparison {
+        let steps = vec![at([(0.9, 0.05), (0.8, 0.05)], (drop, 0.2), false)];
+        let found = judged(steps, |c| {
+            c.agents[0] = agent.into();
+            c.tasks = 20;
+        });
+        assert_eq!(found.verdict, Verdict::Unclear);
+        found
+    }
+
+    #[test]
+    fn the_most_telling_comparisons_come_first_and_the_fine_ones_are_counted() {
+        let fine = at([(0.9, 0.05), (0.8, 0.05)], (0.0, 0.05), false);
+        let fine = |agent: &str| judged(vec![fine.clone()], |c| c.agents[0] = agent.into());
+        let mut small = score(ScoreVerdict::Unclear);
+        small.agents[0] = "small".into();
+        small.change.value = -0.1;
+        let mut large = score(ScoreVerdict::Unclear);
+        large.agents[0] = "large".into();
+        large.change.value = -0.4;
+        let report = Report {
+            scores: vec![score(ScoreVerdict::Holds), small, large],
+            tasks_held_back: 10,
+            ..report(vec![
+                fine("C"),
+                unclear("D", 0.02),
+                unclear("E", 0.05),
+                fine("F"),
+            ])
+        };
+        let expected = "\
+Could the harness explain the differences between these agents?
+
+CAN'T TELL. The harness may matter, but these tasks do not settle it.
+  Agents  Harness  Tasks          5 steps
+  E vs B  X, Y        20  within      85%
+                          across      80%
+  D vs B  X, Y        20  within      85%
+                          across      83%
+  -> Collect more tasks. There are 20 now, not counting the 10 held back. About 160 should
+     settle it.
+
+NO for 2 comparisons (C vs B in X and Y, F vs B in X and Y). What sets these agents apart holds
+in both harnesses.
+
+And the differences between their scores?
+
+CAN'T TELL. The gap between their scores may change, but these tasks do not settle it.
+  Agents      Harness  Tasks          Scores     Gap      Change (95%)
+  large vs B  X          100  0.750 vs 0.500  +0.250            -0.400
+              Y               0.500 vs 0.625  -0.125  [+0.250, +0.500]
+  small vs B  X          100  0.750 vs 0.500  +0.250            -0.100
+              Y               0.500 vs 0.625  -0.125  [+0.250, +0.500]
+
+NO for 1 comparison (A vs B in X and Y). The gap between their scores is about the same in both
+harnesses.
+";
+        let text = report.to_string();
+        assert!(text.starts_with(expected), "{text}");
+    }
+
+    #[test]
+    fn a_long_table_gives_up_rows_until_the_report_fits_on_the_screen() {
+        let absent = judged(vec![], |c| c.ran_in[1].clear());
+        let mut comparisons = vec![absent; 3];
+        comparisons.extend((0..108).map(|i| unclear(&format!("agent-{i}"), 0.05)));
+        let report = Report {
+            scores: vec![score(ScoreVerdict::Unclear); 6],
+            ..report(comparisons)
+        };
+        let text = report.to_string();
+        assert_eq!(text.lines().count(), SCREEN, "{text}");
+        // All three rows of the short table are there, and as many as fit of the others.
+        assert_eq!(
+            text.matches("  A vs B  X, Y       100").count(),
+            3,
+            "{text}"
+        );
+        let more = text.lines().filter(|l| l.contains("listed with --json"));
+        let more: Vec<&str> = more.collect();
+        let expected = [
+            "  ... and 104 more, listed with --json",
+            "  ... and 3 more, listed with --json",
+        ];
+        assert_eq!(more, expected);
+    }
+
+    #[test]
+    fn harnesses_without_a_version_share_one_line() {
+        let unknown = BTreeMap::from([("A".to_owned(), vec![None])]);
+        let harnesses = ["X", "Y", "Z"].map(|harness| (harness.to_owned(), unknown.clone()));
+        let report = Report {
+            versions: BTreeMap::from(harnesses),
+            ..report(vec![])
+        };
+        let text = report.to_string();
+        assert!(
+            text.ends_with("\n\nNo version is recorded for X, Y and Z.\n"),
+            "{text}"
+        );
     }
 
     #[test]

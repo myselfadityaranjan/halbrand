@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use halbrand_anor::text::count;
 use serde::{Deserialize, Serialize};
 
 use super::ANY;
@@ -102,7 +103,11 @@ impl fmt::Display for ToolList {
                 write!(f, "{start}[{}]", key(&tool.harness))?;
                 section = Some(&tool.harness);
             }
-            let used = format!("{} in {}", many(tool.calls, "call"), many(tool.runs, "run"));
+            let used = format!(
+                "{} in {}",
+                count(tool.calls, "call"),
+                count(tool.runs, "run")
+            );
             let name = key(&tool.tool);
             match &tool.known {
                 Known::FromTrace => {
@@ -193,8 +198,4 @@ fn key(name: &str) -> String {
         }
     }
     quoted + "\""
-}
-
-fn many(count: usize, what: &str) -> String {
-    format!("{count} {what}{}", if count == 1 { "" } else { "s" })
 }

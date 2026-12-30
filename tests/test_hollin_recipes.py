@@ -637,7 +637,7 @@ def test_fit_test_and_compare_print_one_screen_or_everything(
         return capsys.readouterr().out
 
     text = output("fit", path)
-    assert "logistic was asked for first, and no other model did better" in text
+    assert "logistic was asked for first, and no other model did better" in " ".join(text.split())
     assert re.search(r"Model +Right +Wrong +Silent +Outsiders named", text)
     assert json.loads(output("fit", path, "--json"))["selected_because"] == "tied"
     text = output("test", path)

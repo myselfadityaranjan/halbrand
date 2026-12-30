@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use halbrand_anor::text::Table;
 use halbrand_anor::{parse_study_toml, printable, sha256_hex};
 use serde::{Deserialize, Serialize};
 
@@ -693,27 +694,16 @@ fn nothing_in_common(harnesses: &BTreeSet<&str>, by_task: &ByTask) -> Option<Str
 
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut rows =
-            vec![["Harness", "Agent", "Traces", "Unreadable", "Missing"].map(str::to_owned)];
-        rows.extend(self.runs.iter().map(|cell| {
+        let mut table = Table::new().words("Harness").words("Agent");
+        for heading in ["Traces", "Unreadable", "Missing"] {
+            table = table.numbers(heading);
+        }
+        for cell in &self.runs {
             let [traces, unreadable, missing] =
                 [cell.traces, cell.unreadable, cell.missing].map(|n| n.to_string());
-            [
-                printable(&cell.harness),
-                printable(&cell.agent),
-                traces,
-                unreadable,
-                missing,
-            ]
-        }));
-        let width = |i: usize| rows.iter().map(|row| row[i].chars().count()).max();
-        let widths: Vec<usize> = (0..5).filter_map(width).collect();
-        for [harness, agent, counts @ ..] in &rows {
-            write!(f, "\n  {harness:<0$}  {agent:<1$}", widths[0], widths[1])?;
-            for (count, width) in counts.iter().zip(&widths[2..]) {
-                write!(f, "  {count:>width$}")?;
-            }
+            table.row([&cell.harness, &cell.agent, &traces, &unreadable, &missing]);
         }
+        write!(f, "\n{table}")?;
         if !self.unreadable.is_empty() {
             f.write_str("\n\nThese traces cannot be read. They stay in the study as failed runs:")?;
         }

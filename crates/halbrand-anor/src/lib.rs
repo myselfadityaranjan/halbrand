@@ -11,7 +11,7 @@ pub mod lineage;
 pub mod manifest;
 pub mod schema;
 pub mod study;
-mod text;
+pub mod text;
 
 pub use error::{AnorError, AnorResult};
 pub use json::read_json;

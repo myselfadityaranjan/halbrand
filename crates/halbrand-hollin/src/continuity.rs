@@ -9,13 +9,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::num::NonZeroUsize;
 
+use halbrand_anor::text::{count, percent_in_tenths};
 use halbrand_anor::{InputMode, PhysicalUnit};
 use halbrand_estel::{grouped_interval, zero_error_upper_bound};
 use serde::Serialize;
 use thiserror::Error;
 
 use crate::numeric::{mean, median};
-use crate::text::{counted, percent};
 
 /// Turns the median absolute deviation into the standard deviation of a bell curve.
 const TO_DEVIATION: f64 = 1.4826;
@@ -633,9 +633,9 @@ fn too_few_people(people: usize, limit: f64) -> Option<String> {
     Some(format!(
         "with {}, nobody can show that at most {} of strangers match: even without any false match, \
          the 95% interval reaches {}{advice}",
-        counted(people, "enrolled profile"),
-        percent(limit),
-        percent(possible),
+        count(people, "enrolled profile"),
+        percent_in_tenths(limit),
+        percent_in_tenths(possible),
     ))
 }
 

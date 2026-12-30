@@ -3,12 +3,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use halbrand_anor::text::{count, list_some, listed, percent};
 use serde::ser::{SerializeStruct, Serializer};
 use serde::Serialize;
 
 use super::behaviour::{Behaviour, Change, Verdict as Acts};
 use super::fair::Unfair;
-use super::page::{count, listed, name, Page, Part};
+use super::page::{name, Page, Part};
 use super::results::{ChangedTask, Outcome, Range, Results, Unknown, Verdict};
 use super::Version;
 use crate::check::MIN_TASKS;
@@ -251,15 +252,9 @@ impl Results {
             (Outcome::Finished, false) => ("Finished less often", "Finished more often"),
         };
         let line = |label: &str, tasks: &[ChangedTask]| {
-            let mut names: Vec<String> = tasks
-                .iter()
-                .take(MOST_NAMES)
-                .map(|t| name(&t.task))
-                .collect();
-            if tasks.len() > MOST_NAMES {
-                names.push(format!("{} more", tasks.len() - MOST_NAMES));
-            }
-            (!names.is_empty()).then(|| format!("{label} ({}): {}", tasks.len(), listed(&names)))
+            let names: Vec<String> = tasks.iter().map(|t| name(&t.task)).collect();
+            let shown = || list_some(&names, MOST_NAMES);
+            (!names.is_empty()).then(|| format!("{label} ({}): {}", names.len(), shown()))
         };
         let lines = [line(worse, &self.worse), line(better, &self.better)];
         let lines: Vec<String> = lines.into_iter().flatten().collect();
@@ -387,13 +382,13 @@ impl Comparison {
                 value, low, high, ..
             } = seen.rate;
             format!(
-                "After {} {}, a classifier tells which version a run is from {:.0}% of the time \
-                 ({:.0}% to {:.0}%). A guess is right 50% of the time.",
+                "After {} {}, a classifier tells which version a run is from {} of the time ({} to \
+                 {}). A guess is right 50% of the time.",
                 seen.cutoff,
                 self.unit,
-                100.0 * value,
-                100.0 * low.max(0.0),
-                100.0 * high.min(1.0)
+                percent(value),
+                percent(low.max(0.0)),
+                percent(high.min(1.0))
             )
         });
         let strength = strength.unwrap_or_else(|| match found.groups < MIN_TASKS {

@@ -381,7 +381,7 @@ fn incomplete_blocks_say_what_is_missing() {
         ),
         (4, 7, 5)
     );
-    let text = report.to_string();
+    let text = sentences(&report);
     let line = "No rule can complete 3 of 4 blocks because known trials are missing, failed or \
                 have no evidence (most often: slot_not_assigned).";
     assert!(text.contains(line), "{text}");
@@ -437,7 +437,7 @@ fn a_failed_run_does_not_matter_if_a_repeat_worked() {
     let safe = &assessed(&report, 0).exact_key.safe_by_runner["x"];
     assert_eq!(*safe, ["0", "1"]);
     let line = "2 known trials could not be used, but were repeated and the other runs count.";
-    assert!(report.to_string().contains(line), "{report}");
+    assert!(sentences(&report).contains(line), "{report}");
 
     // Without any run that worked, the block is lost.
     let report = repeats([None, None, Some("b"), None]);
@@ -464,7 +464,7 @@ fn a_run_that_one_view_can_use_is_not_called_unusable() {
     let failed = |index| assessed(&report, index).evidence.failed_repeats.len();
     assert_eq!((failed(0), failed(1)), (0, 1));
     assert!(
-        !report.to_string().contains("could not be used"),
+        !sentences(&report).contains("could not be used"),
         "{report}"
     );
 }
@@ -587,9 +587,9 @@ fn a_stopped_solver_decides_nothing() {
             unconfirmed_pass: None
         }
     );
-    let answer = "Not decided for counts@800: the solver reached a limit first.\n  Raise \
+    let answer = "Not decided for counts@800: the solver reached a limit first. Raise \
                   solver_work_limit under [audit] in study.toml.";
-    assert!(report.to_string().contains(answer), "{report}");
+    assert!(sentences(&report).contains(answer), "{report}");
 }
 
 /// 40 blocks in which each agent uses 13 keys of its own, and an outsider for every key.
@@ -656,13 +656,10 @@ fn a_pass_with_unfinished_shuffles_is_not_decided() {
     };
     assert_eq!(pass.shuffle, Some(expected));
     let expected = "Not decided for counts@800: it passes, but 19 of 19 tables with shuffled \
-                    names were not finished.\n  Raise solver_work_limit under [audit]";
-    let text = report.to_string();
+                    names were not finished. Raise solver_work_limit under [audit]";
+    let text = sentences(&report);
     assert!(text.contains(expected), "{text}");
-    assert!(
-        text.contains("  passes, but 19 of 19 tables are open (work limit)\n"),
-        "{text}"
-    );
+    assert!(text.contains(" shuffles open (work limit) "), "{text}");
 
     // Outsiders come first: without them, more work would not help this study.
     let steady = steady_agents(40);
@@ -695,11 +692,11 @@ fn an_audit_that_ran_out_of_time_says_which_limit_to_raise() {
         limits,
     };
     let report = audit(&one_view(&known, &outsiders), HALF, solver).unwrap();
-    let text = report.to_string();
-    let expected = "Not decided for counts@800: the solver reached a limit first.\n  \
+    let text = sentences(&report);
+    let expected = "Not decided for counts@800: the solver reached a limit first. \
                     Raise solver_time_limit_s under [audit]";
     assert!(text.contains(expected), "{text}");
-    assert!(text.contains("  not decided (time limit)\n"), "{text}");
+    assert!(text.contains(" not decided (time limit) "), "{text}");
 }
 
 #[test]
@@ -734,13 +731,14 @@ fn a_view_without_evidence_is_not_a_view_that_fails() {
 No view with evidence passes: no model that reads them could do what was asked.
   The most that any view reaches is 1 of 4 blocks.
 
-View        Blocks in reach  Outsiders to name  Known used  Outsiders used  Answer
-blank@800   -                -                  0 of 8      1 of 1          no usable trial (no_visible_events_at_cutoff)
-counts@800  1 of 4           1                  8 of 8      1 of 1          does not pass
+  View        In reach  To name  Known used  Outsiders used  Answer
+  counts@800  1 of 4    1        8 of 8      1 of 1          does not pass
+  ... and 1 more row in the full report
 
-Nothing is known about blank@800: not one trial of a known agent can be used there.
+Nothing is known about blank@800: not one trial of a known agent can be used there
+(no_visible_events_at_cutoff).
 
-A block is in reach";
+In reach: ";
     assert!(report.to_string().contains(expected), "{report}");
 }
 
@@ -761,7 +759,7 @@ fn advice_never_asks_for_more_blocks_than_can_be_completed() {
             report.recommendation.decision,
             Decision::BoundIsUninformative(_)
         ));
-        assert!(report.to_string().contains(advice), "{report}");
+        assert!(sentences(&report).contains(advice), "{report}");
     }
 }
 
@@ -780,7 +778,7 @@ fn a_view_that_cannot_read_the_traces_is_named() {
     );
     let first = "Could any model name these agents? 4 development trials of known agents in 2 \
                  blocks, 0 of outsiders.";
-    assert!(report.to_string().starts_with(first), "{report}");
+    assert!(sentences(&report).starts_with(first), "{report}");
 }
 
 #[test]
@@ -801,21 +799,24 @@ fn the_text_fits_on_one_screen() {
     input.warnings = vec!["Agent A never ran in harness Y.".to_string()];
     let text = run(&input, request).to_string();
     let expected = "\
-Could any model name these agents? 20 development trials of known agents in 10 blocks, 2 of outsiders.
-Asked for 8 complete blocks, with at most 1 outsider named and 0 known trials given a wrong name.
+Could any model name these agents? 20 development trials of known agents in 10 blocks, 2 of
+outsiders.
+Asked for 8 complete blocks, with at most 1 outsider named and 0 known trials given a wrong
+name.
 
 counts@800 is worth a test on fresh data: some rule that reads its numbers does what was asked.
   It completes 8 of 10 blocks and names 1 of 2 usable outsiders. Models to try: logistic.
   A pass only means that failure is not certain. It does not promise a good model.
-  None of 19 tables with shuffled names passes. Of the 2 keys that the rule names, 2 occur in more than one block.
+  None of 19 tables with shuffled names passes. Of the 2 keys that the rule names, 2 occur in
+  more than one block.
 
-View             Blocks in reach  Outsiders to name  Known used  Outsiders used  Answer
-counts@800       10 of 10         1                  20 of 20    2 of 2          test on fresh data
-order@800        0 of 10          impossible         20 of 20    2 of 2          does not pass
-  its exact key  10 of 10         1                  20 of 20    2 of 2          test on fresh data
+  View             In reach  To name     Known used  Outsiders used  Answer
+  counts@800       10 of 10  1           20 of 20    2 of 2          test on fresh data
+  order@800        0 of 10   impossible  20 of 20    2 of 2          does not pass
+    its exact key  10 of 10  1           20 of 20    2 of 2          test on fresh data
 
-A block is in reach if some rule names all of its trials correctly within these limits.
-Outsiders to name: the fewest for 8 complete blocks.
+In reach: blocks where some rule names all trials correctly within these limits.
+To name: the fewest outsiders that such a rule names for 8 complete blocks.
 
 Warning: Agent A never ran in harness Y.";
     assert_eq!(text, expected);
@@ -826,12 +827,20 @@ fn many_views_are_cut_off_with_a_note() {
     let known = steady_agents(2);
     let name = |i| view(&format!("v@{i}"), &known, &[], |key| key.to_string());
     let input = study(&known, &[], (0..40).map(name).collect());
-    let text = run(&input, STRICT).to_string();
-    assert!(text.lines().count() <= 30, "{text}");
-    assert!(text.contains("... and 24 more rows in the full report"));
+    let report = run(&input, STRICT);
+    let text = report.to_string();
+    assert!(text.lines().count() <= 40, "{text}");
+    assert!(text.lines().all(|line| line.chars().count() <= 100));
+    assert!(text.contains("\n  ... and 24 more rows in the full report\n"));
     let answer = "The known agents can be told apart with v@0, v@1, v@2 and 37 more, but no \
                   outsider could be used.";
-    assert!(text.contains(answer), "{text}");
+    assert!(sentences(&report).contains(answer), "{text}");
+}
+
+/// The text without the places where its lines end.
+fn sentences(report: &AuditReport) -> String {
+    let text = report.to_string();
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Every rule that names some keys, and what it costs.
@@ -993,7 +1002,7 @@ fn a_view_without_evidence_does_not_explain_incomplete_blocks() {
         view("blank@800", &blank, &outsiders, own_key),
         view("counts@800", &known, &outsiders, own_key),
     ];
-    let text = run(&study(&known, &outsiders, views), STRICT).to_string();
+    let text = sentences(&run(&study(&known, &outsiders, views), STRICT));
     let line = "No rule can complete 1 of 4 blocks because known trials are missing, failed or \
                 have no evidence (most often: slot_not_assigned).";
     assert!(text.contains(line), "{text}");

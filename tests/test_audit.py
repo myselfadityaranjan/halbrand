@@ -164,9 +164,9 @@ def test_the_command_prints_one_screen(tmp_path: Path, capsys: pytest.CaptureFix
     assert main(["audit", str(study.root), "--target", "6"]) == 0
     text = capsys.readouterr().out
     lines = text.splitlines()
-    assert len(lines) <= 24 and max(map(len, lines[:-1])) <= 120, text
-    assert lines[3].startswith("order_v1@800 is worth a test on fresh data")
-    assert "test on fresh data" in lines[9]
+    assert len(lines) <= 30 and max(map(len, lines[:-1])) <= 100, text
+    assert "\n\norder_v1@800 is worth a test on fresh data" in text
+    assert "  order_v1@800  6 of 6" in text
     assert lines[-1] == f"Full report: {study.root / 'report' / 'audit.json'}"
 
     assert main(["audit", str(study.root), "--target", "6", "--json"]) == 0

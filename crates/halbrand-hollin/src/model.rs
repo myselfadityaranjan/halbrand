@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use halbrand_anor::text::count;
 use halbrand_anor::{AssessmentState, FeatureView, TerminalStatus};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -17,7 +18,6 @@ use crate::gate::{
 };
 use crate::linear::LinearModel;
 use crate::numeric::largest;
-use crate::text::counted;
 use crate::tree::Tree;
 use crate::trial::Trial;
 
@@ -510,11 +510,11 @@ impl GateReport {
         let outsiders = match outsider_trials {
             0 => ". There were no outsider trials".to_string(),
             trials => {
-                let agents = outsider_agents.map(|n| format!(" by {}", counted(n, "agent")));
+                let agents = outsider_agents.map(|n| format!(" by {}", count(n, "agent")));
                 format!(
                     ", and {} of {}{}",
                     found.outsiders_named,
-                    counted(trials, "outsider trial"),
+                    count(trials, "outsider trial"),
                     agents.unwrap_or_default()
                 )
             }
@@ -528,7 +528,7 @@ impl GateReport {
             "{meaning}. {tried} {} right and {} wrong of {}{outsiders}",
             found.correct,
             found.wrong,
-            counted(known_trials, "trial")
+            count(known_trials, "trial")
         )
     }
 }
