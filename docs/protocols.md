@@ -43,7 +43,7 @@ A trial of a known agent without a label cannot be used. `plan()` warns about th
 
 A model may answer with silence, and it does so until calibration shows that its names can be trusted. This rule is the gate. It names a trial if the best score is high enough, is at least 0.10 above the second best, and the trial is not too far from the fit trials.
 
-Calibration tries fixed limits for the best score (0.50 to 0.90) and for the distance. It drops all limits that name more than `max_outsider_naming_rate` of the calibration outsiders. Among the rest it takes the limits that earn the most, where a wrong name costs twice what a right one earns. If several earn the same, it takes the ones with the fewest outsiders named, then the most right names, and then the strictest limits.
+Calibration tries nine limits for the best score, from 0.50 to 0.90 in steps of 0.05. For the distance it tries 4.5 standard deviations, and the distances within which 90%, 95%, 99% and all of the known calibration trials lie. It drops all limits that name more than `max_outsider_naming_rate` of the calibration outsiders. Among the rest it takes the limits that earn the most, where a wrong name costs twice what a right one earns. If several earn the same, it takes the ones with the fewest outsiders named, then the most right names, and then the strictest limits.
 
 `cell_purity` has nothing to choose. It names a trial if at least 5 fit trials had the same evidence and at least 75% of them were from one agent. The same check applies: if it names too many calibration outsiders, or if its names are not worth more than silence, it stays silent.
 
@@ -73,7 +73,9 @@ Both models are applied to the `selection` and `outsider_dev` trials, with their
 | `only_model` | Only one model was trained. |
 | `chosen_for_test` | You named it yourself with `--model` when you started the test. |
 
-`selection` in `fit.json` counts right, wrong and silent answers, and shows for each outsider agent how many of its trials were named. The gate has not seen these outsiders. If a model names any one of them more often than the limit allows, the report warns you, because the gate does not hold for that agent. The calibration outsiders are checked in the same way, one agent at a time, since the gate itself only looks at all of them together.
+`selection` in `fit.json` counts right, wrong and silent answers, and shows for each outsider agent how many of its trials were named. The gate has not seen these outsiders, so it may not hold for them. The report warns you if a model names more of them than the limit allows, either all together or one agent alone. The calibration outsiders are checked in the same way, since the gate itself only looks at all of them together.
+
+The warning gives the total, lists the three worst agents and counts the others. As long as the total is within the limit, one name from an agent is no reason for a warning, because an agent with a few trials is over the limit after a single name.
 
 ### 6. Test once, on what was planned
 
@@ -84,14 +86,14 @@ Both models are applied to the `selection` and `outsider_dev` trials, with their
 - a recording, a label, the context or a split of the training trials changed,
 - a test trial was used in training, or is related to a trial that was.
 
-`report()` shows an evaluation only while it still describes the study. It leaves the evaluation out, and says why, if the models, the settings, the selected model, the training data or the test data are not the same any more. Data are the recordings, labels, context and splits. If you chose the model yourself for the test, a later selection does not matter. `compare` refuses such a run. Run the test again to see results for the study as it is now. That counts as one more opening of the test set.
+`report()` shows an evaluation only while it still describes the study. It leaves the evaluation out, and says why, if the models, the settings in `study.toml`, the selected model, the training data or the test data are not the same any more. The settings are the ones that shape a model (`candidates`, `extract`, `gate`, `group_by`, `outside_candidate_test`, `primary` and `seed`), and also `claim` and `vary`. An edit of `study.toml` counts at once, even before you run `plan` again. Data are the recordings, labels, context and splits. If you chose the model yourself for the test, a later selection does not matter. `compare` refuses such a run. The message says whether to run `fit` and `test` again or only `test`. That counts as one more opening of the test set.
 
 No test trial is dropped without a count:
 
 - **Right, wrong, silent.** Shares are of all labelled trials. The error rate is of the names given, and it is empty if there are none.
 - **Unlabelled.** Nobody can say whether a name is right, so these trials are counted on their own.
 - **Withdrawn.** They are counted, take no part in any share, and their block cannot pass.
-- **Outsiders.** Named trials are counted in total and for each outsider agent, with a warning for each agent that is named more often than the limit allows.
+- **Outsiders.** Named trials are counted in total and for each outsider agent, with the same warning as in step 5.
 - **Blocks.** A block passes if every known trial that was planned for it got the right name.
 - **Pairs.** `paired_sensitivity` compares trials of one block that differ only in the runner, or only in the agent. Repeats are not pairs. Neither are trials with another `condition` or another value of a field in `vary`. Differences in other context fields are not checked, so list everything that you changed on purpose in `vary`.
 - **Conditions.** `slices` holds the same counts for every recording condition.
@@ -99,9 +101,11 @@ No test trial is dropped without a count:
 
 Intervals treat related trials as one piece of evidence: known trials by `group_by`, outsiders by agent. They use the method of Korn and Graubard, which stays honest with a handful of groups. If all groups agree, each group counts as one trial, so that a perfect small test does not look certain. There is no interval with fewer than two groups.
 
+The intervals assume that the groups are of similar size. If one group is much larger than the others, they can be far too narrow. In simulated tests with 3 to 10 groups, one of them ten times as large as each of the others, a 95% interval held the truth in only 78% to 87% of cases. With one group fifty times as large, it was 9% to 44%. The report warns you if the sizes are so uneven that the trials say no more than about a third as many equal groups would. The same is true of outsider agents with very different numbers of trials.
+
 ### 7. Compare two runs on the trials they share
 
-`compare` takes the selected model of each run. It uses trials with the same ID, the same recording and the same label. The others are counted under `left_out`, `only_in_a` and `only_in_b`. It lists every setting that differs, and says whether both models were trained on the same data and whether a run is a negative control. The p-value asks how often two equally good runs would differ this much, if each group of related trials could as well have come out the other way round.
+`compare` takes the selected model of each run. It uses trials with the same ID, the same recording and the same label. The others are counted under `left_out`, `only_in_a` and `only_in_b`. It lists every setting that differs, `claim` and `vary` included, and says whether both models were trained on the same data and whether a run is a negative control. The p-value asks how often two equally good runs would differ this much, if each group of related trials could as well have come out the other way round.
 
 ## Protocol B: is it still the same person?
 

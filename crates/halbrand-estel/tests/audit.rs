@@ -386,6 +386,20 @@ fn incomplete_blocks_say_what_is_missing() {
 }
 
 #[test]
+fn an_agent_must_have_run_under_every_condition() {
+    let mut known = [steady_agents(2), steady_agents(2)].concat();
+    known.pop();
+    let mut input = one_view(&known, &[outsider(Some("c"))]);
+    for trial in &mut input.known[4..] {
+        trial.condition = "second".to_string();
+    }
+    let report = run(&input, STRICT);
+    let incomplete = &assessed(&report, 0).evidence.incomplete_blocks;
+    assert_eq!(incomplete.len(), 1);
+    assert_eq!(incomplete["1"], ["slot_not_assigned:B/x/second"]);
+}
+
+#[test]
 fn a_trial_that_failed_or_lost_events_is_not_evidence() {
     let known = steady_agents(4);
     let mut input = one_view(&known, &[outsider(Some("c"))]);

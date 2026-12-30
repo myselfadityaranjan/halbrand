@@ -19,6 +19,9 @@ use crate::slices::{Conditions, Slices};
 use crate::text::{counted, percent};
 use crate::trial::{count_by_agent, records_digest, OutsiderAgent, Trial, TrialRecord};
 
+/// How many outsider agents a warning names.
+const MOST_AGENTS_SHOWN: usize = 3;
+
 /// The settings that shape a model. Changing one after training means training again.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
@@ -44,6 +47,17 @@ impl Settings {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct GateSettings {
     pub max_outsider_naming_rate: f64,
+}
+
+/// What a test takes from `study.toml`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct StudySettings {
+    /// These must be the ones that the models were trained with.
+    #[serde(flatten)]
+    pub model: Settings,
+    pub claim: ClaimLevel,
+    /// The context fields that the study changes on purpose.
+    pub vary: Vec<String>,
 }
 
 /// The moment at which trials are judged.
@@ -304,7 +318,7 @@ pub fn fit_models(
         let found = outsiders_named(model, &outsiders)?;
         warnings.extend(over_limit(*name, "calibration outsiders", &found, limit));
         let found = &selection[name].outsider_agents;
-        let whom = "development outsiders, which its gate had not seen,";
+        let whom = "development outsiders, which its gate had not seen";
         warnings.extend(over_limit(*name, whom, found, limit));
     }
     warnings.extend(found.weak);
@@ -400,26 +414,67 @@ fn too_few_outsiders(outsiders: usize, limit: f64) -> Option<String> {
     })
 }
 
-/// Warns if any one outsider agent got a name more often than the limit allows. The share of all
-/// trials together could hide an agent that is always named behind one with more trials.
+/// Warns if outsiders got a name more often than the limit allows, all together or one agent alone.
+/// The share of all trials could hide an agent that is always named behind one with more trials.
 fn over_limit(
     model: EstimatorName,
     whom: &str,
     outsiders: &[OutsiderAgent],
     limit: f64,
 ) -> Option<String> {
-    let over = outsiders.iter();
-    let over = over.filter(|o| o.named as f64 > limit * o.trials as f64);
-    let over = over.map(|o| {
+    let is_over = |named: usize, trials: usize| named as f64 > limit * trials as f64;
+    let named = outsiders.iter().map(|o| o.named).sum();
+    let trials = outsiders.iter().map(|o| o.trials).sum();
+    let all_over = is_over(named, trials);
+    // An agent with a single name is over the limit only if it has too few trials to judge it.
+    let mut over: Vec<&OutsiderAgent> = outsiders
+        .iter()
+        .filter(|o| is_over(o.named, o.trials) && (all_over || o.named > 1))
+        .collect();
+    if over.is_empty() {
+        return None;
+    }
+    let share = |o: &OutsiderAgent| o.named as f64 / o.trials as f64;
+    over.sort_by(|a, b| share(b).total_cmp(&share(a)).then(b.named.cmp(&a.named)));
+    let worst = over.iter().take(MOST_AGENTS_SHOWN).map(|o| {
         let agent = o.agent.as_deref().unwrap_or("agents without a label");
         format!("{agent} in {} of {}", o.named, counted(o.trials, "trial"))
     });
-    let over = over.collect::<Vec<_>>().join(", ");
-    (!over.is_empty()).then(|| {
+    let worst = worst.collect::<Vec<_>>().join(", ");
+    let others = match over.len().saturating_sub(MOST_AGENTS_SHOWN) {
+        0 => String::new(),
+        others => format!(" and {}", counted(others, "more agent")),
+    };
+    let limit = percent(limit);
+    let verdict = if all_over {
+        format!("above the limit of {limit}")
+    } else {
+        format!("within the limit of {limit}, but some agents alone are above it")
+    };
+    Some(format!(
+        "{model} gave a known agent's name in {named} of {} by {whom}. That is {verdict}: \
+         {worst}{others}",
+        counted(trials, "trial")
+    ))
+}
+
+/// Warns if a few groups, or a few agents, hold so many of the trials that an interval is too narrow.
+/// In simulations beyond this limit, 95% intervals mostly held the truth less than 90% of the time.
+fn too_uneven<'a>(whom: &str, kind: &str, units: impl Iterator<Item = &'a str>) -> Option<String> {
+    let mut sizes: BTreeMap<&str, usize> = BTreeMap::new();
+    for unit in units {
+        *sizes.entry(unit).or_default() += 1;
+    }
+    let (count, largest) = (sizes.len(), sizes.values().max()?);
+    let sum = |power| sizes.values().map(|n| (*n as f64).powi(power)).sum::<f64>();
+    // This many groups of equal size would say as much.
+    let equal = sum(1) * sum(1) / sum(2);
+    (equal - 1.0 < (count - 1) as f64 / 3.0).then(|| {
         format!(
-            "{model} gave a known agent's name to {whom} more often than the limit of {} allows: \
-             {over}",
-            percent(limit)
+            "the intervals for {whom} can be far too narrow, because they assume {kind}s of \
+             similar size: one of {} has {largest} of {} test trials",
+            counted(count, kind),
+            sum(1)
         )
     })
 }
@@ -443,7 +498,7 @@ pub struct StoredModel {
 pub struct TestRequest {
     pub fit: FitReport,
     /// The settings of the study as they are now.
-    pub settings: Settings,
+    pub settings: StudySettings,
     /// The plan of the study as it is now.
     #[serde(rename = "plan")]
     pub design: Design,
@@ -451,9 +506,6 @@ pub struct TestRequest {
     pub models: BTreeMap<EstimatorName, StoredModel>,
     /// The model the user asked for, if not the one that was selected in training.
     pub chosen: Option<EstimatorName>,
-    pub claim: ClaimLevel,
-    /// The context fields that the study changes on purpose.
-    pub vary: Vec<String>,
     /// The sealed trials, in the order in which they were planned.
     pub trials: Vec<Trial>,
     pub withdrawn: Vec<WithdrawnTrial>,
@@ -485,7 +537,7 @@ impl SealedTest {
                 });
             }
         }
-        let changed = changes(&json!(fit.settings), &json!(request.settings));
+        let changed = changes(&json!(fit.settings), &json!(request.settings.model));
         if let Some((name, change)) = changed.into_iter().next() {
             return Err(HollinError::SettingChanged {
                 name,
@@ -552,6 +604,11 @@ impl SealedTest {
         warnings.extend(test_set.warning());
         let problems = [&fit.design_problems, &request.design.problems];
         warnings.extend(that_limit(Step::Evaluation, problems));
+        let labelled = known.iter().filter(|t| t.record.label.is_some());
+        let groups = labelled.map(|t| t.record.group_id.as_str());
+        warnings.extend(too_uneven("known agents", "independent group", groups));
+        let agents = outsiders.iter().filter_map(|t| t.record.label.as_deref());
+        warnings.extend(too_uneven("outsiders", "outsider agent", agents));
         if fit.training_records_sha256.is_none() {
             warnings.push(TRAINED_BY_AN_EARLIER_VERSION.to_string());
         }
@@ -575,7 +632,8 @@ impl SealedTest {
         }
         Ok(EvaluationReport {
             scope: "sealed_evaluation_research_only".to_string(),
-            claim: request.claim,
+            claim: request.settings.claim,
+            vary: request.settings.vary.clone(),
             negative_control: fit.negative_control,
             cutoff: fit.cutoff.clone(),
             candidates: fit.settings.candidates.clone(),
@@ -616,6 +674,8 @@ impl TestSet {
 pub struct EvaluationReport {
     pub scope: String,
     pub claim: ClaimLevel,
+    /// Two trials are a pair only if they agree in all of these fields but one.
+    pub vary: Vec<String>,
     pub negative_control: bool,
     #[serde(flatten)]
     pub cutoff: Cutoff,
@@ -691,7 +751,7 @@ fn predict(
 ) -> HollinResult<Vec<Prediction>> {
     let factors = |record: &TrialRecord| -> BTreeMap<String, String> {
         // These two have fields of their own.
-        let others = request.vary.iter();
+        let others = request.settings.vary.iter();
         let others = others.filter(|f| !["runner", "condition"].contains(&f.as_str()));
         others
             .filter_map(|f| Some((f.clone(), record.condition(f)?.to_string())))
@@ -714,7 +774,7 @@ fn predict(
                 best_guess: decision.best_guess,
                 raw_score: Some(decision.raw_score),
             },
-            claim: request.claim,
+            claim: request.settings.claim,
             reason: decision.reason.to_string(),
             recording_sha256: record.recording_sha256.clone(),
         }

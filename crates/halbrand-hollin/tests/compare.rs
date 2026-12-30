@@ -221,12 +221,18 @@ proptest! {
 }
 
 #[test]
-fn a_change_of_claim_is_listed() {
+fn a_change_of_claim_or_of_what_varies_is_listed() {
     let first = evaluate(&study(), Logistic);
     let mut second = first.clone();
     second.claim = ClaimLevel::Runner;
+    second.vary.push("platform".to_string());
     let changed = compare(&first, &second).changed_settings;
-    assert_eq!(changed.into_keys().collect::<Vec<_>>(), ["claim"]);
+    let vary = Change {
+        a: json!(["runner"]),
+        b: json!(["runner", "platform"]),
+    };
+    assert_eq!(changed["vary"], vary);
+    assert_eq!(changed.into_keys().collect::<Vec<_>>(), ["claim", "vary"]);
 }
 
 #[test]
@@ -313,6 +319,12 @@ fn a_change_of_cutoff_is_listed_once() {
     let (_, later) = run(&study, request).unwrap();
     let changed = compare(&evaluate(&study, Logistic), &later).changed_settings;
     assert_eq!(changed.into_keys().collect::<Vec<_>>(), ["cutoff_ms"]);
+
+    let mut request = fit_request(&study, Logistic);
+    request.cutoff.cutoff_unit = "events".to_string();
+    let (_, by_events) = run(&study, request).unwrap();
+    let changed = compare(&evaluate(&study, Logistic), &by_events).changed_settings;
+    assert_eq!(changed.into_keys().collect::<Vec<_>>(), ["cutoff_unit"]);
 }
 
 #[test]
@@ -342,6 +354,22 @@ fn right_and_wrong_names_are_tested_on_their_own() {
     );
     assert_eq!(found.wrong_names.groups_that_differ, 6);
     assert_eq!(found.wrong_names.p_value, 2.0 / 64.0);
+}
+
+#[test]
+fn two_different_wrong_names_are_a_disagreement() {
+    let report = evaluate(&study(), Logistic);
+    let naming = |name: &str| {
+        let mut report = report.clone();
+        let model = report.models.get_mut(&Logistic).unwrap();
+        model.known_predictions[0].scored.pred_label = Some(name.to_string());
+        report
+    };
+    let found = compare(&naming("C"), &naming("D"));
+    assert_eq!((found.counts_a.wrong, found.counts_b.wrong), (1, 1));
+    assert_eq!(found.disagreement_count, 1);
+    let alike = compare(&naming("C"), &naming("C"));
+    assert_eq!(alike.disagreement_count, 0);
 }
 
 #[test]

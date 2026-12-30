@@ -26,7 +26,12 @@ from halbrand._audit import (
     view_shows,
     vocabulary_coverage,
 )
-from halbrand._bridge import check_trials, descriptor_for_view, extract_features
+from halbrand._bridge import (
+    check_trials,
+    descriptor_for_view,
+    extract_features,
+    parse_study_toml,
+)
 from halbrand._design import check_splits, check_tables, group_trials, plan_study
 from halbrand.hollin.models import (
     EstimatorName,
@@ -98,16 +103,6 @@ def _extract_feature_maps(
     return maps
 
 
-# Changing any of these after training would score a model under settings it was not made for.
-_MODEL_SETTINGS = (
-    "candidates",
-    "extract",
-    "gate",
-    "group_by",
-    "outside_candidate_test",
-    "primary",
-    "seed",
-)
 _REPORTS = ("plan", "check", "audit", "fit", "evaluation")
 
 
@@ -451,7 +446,7 @@ class Study:
             {
                 "estimator": estimator,
                 "challenger": challenger,
-                "settings": {key: cfg[key] for key in _MODEL_SETTINGS},
+                "settings": cfg,
                 "view": view,
                 "cutoff_ms": cutoff,
                 "cutoff_unit": _cutoff_unit(cfg),
@@ -497,11 +492,9 @@ class Study:
             {
                 "fit": fit,
                 "plan": plan["report"],
-                "settings": {key: cfg[key] for key in _MODEL_SETTINGS},
+                "settings": cfg,
                 "models": models,
                 "chosen": model_name,
-                "claim": cfg["claim"],
-                "vary": cfg["vary"],
                 "trials": test,
                 "withdrawn": [
                     {"block_id": a["block_id"], "outsider": a["planned_role"] == "outsider"}
@@ -585,7 +578,7 @@ class Study:
             warn(summary["evaluation"])
             lines.append(f"- Claim tested: `{summary['evaluation']['claim']}`")
             lines += _core.evaluation_markdown(json.dumps(summary["evaluation"]))
-        return "\n".join(lines)
+        return "\n".join(_core.printable_line(line) for line in lines)
 
     def withdraw(self, record_id: str, reason: str) -> dict[str, Any]:
         """Stops any use of a trial or participant, and of models and reports made from it.
@@ -617,16 +610,16 @@ def _why_stale(bundle: RunBundle) -> str | None:
     """Why a study's evaluation no longer describes the study, if it does not."""
     trained = bundle.read_ledger()["graph"]["nodes"].get("report/fit.json")
     usable = trained is not None and not trained["revoked"]
-    evaluation = bundle.read_report("evaluation.json")
-    # Earlier versions stored no settings. Their evaluations are refused for that reason.
-    group_by = evaluation.get("settings", {}).get("group_by", [])
     try:
-        data = _StudyData(bundle, group_by)
-    except ValueError as error:
+        # Not `read_study_config`, which refuses any edit that `plan` has not accepted yet.
+        cfg = parse_study_toml(bundle.study_toml_path.read_text(encoding="utf-8"))
+        data = _StudyData(bundle, cfg["group_by"])
+    except (OSError, ValueError) as error:
         return f"report/evaluation.json cannot be checked against the study: {error}"
     stored = {
-        "evaluation": evaluation,
+        "evaluation": bundle.read_report("evaluation.json"),
         "fit": bundle.read_report("fit.json") if usable else None,
+        "settings": cfg,
         "checksums": bundle.read_manifest()["artifact_checksums"],
         "development": data.records(_DEVELOPMENT),
         "test": data.records(_SEALED),

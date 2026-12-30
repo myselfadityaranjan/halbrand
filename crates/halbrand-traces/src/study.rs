@@ -8,13 +8,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::action::{Action, Known};
 use crate::folder::{Found, ImportError, Run};
-use crate::tools::{ToolList, ToolUse, UnknownTools};
+use crate::tools::{ToolUse, UnknownTools};
 use crate::trace::Outcome;
 
 /// The numbers of steps after which a study looks at a run, unless others are asked for.
 pub const CUTOFFS: [i64; 4] = [5, 10, 20, 40];
 /// How many files the report names where it can only give examples.
 const EXAMPLES: usize = 5;
+/// How many planned runs there can be for each run that was found.
+const SPARSEST: usize = 20;
 /// The share of steps, or of shell commands, above which the report warns that it could not tell
 /// what they do.
 const UNCLEAR: f64 = 0.1;
@@ -114,10 +116,11 @@ pub fn plan_study(
     outsiders: &BTreeSet<String>,
     cutoffs: &[i64],
 ) -> Result<Import, ImportError> {
-    let ToolList(tools) = found.tools();
-    if let Some(unknown) = UnknownTools::among(&tools) {
+    let list = found.tools();
+    if let Some(unknown) = UnknownTools::among(&list) {
         return Err(ImportError::UnknownTools(unknown));
     }
+    let tools = list.tools;
     let cells: BTreeSet<CellKey> = found.runs.iter().map(cell_of).collect();
     let agents: BTreeSet<&str> = cells.iter().map(|(_, agent)| *agent).collect();
     let harnesses: BTreeSet<&str> = cells.iter().map(|(harness, _)| *harness).collect();
@@ -149,6 +152,13 @@ pub fn plan_study(
     for run in &found.runs {
         let of_task = by_task.entry(&run.task).or_default();
         of_task.entry(cell_of(run)).or_default().push(run);
+    }
+    if cells.len() * by_task.len() > SPARSEST * found.runs.len() {
+        return Err(ImportError::TooSparse {
+            runs: found.runs.len(),
+            agents: cells.len(),
+            tasks: by_task.len(),
+        });
     }
     let mut slots = Vec::new();
     for (task, of_task) in &by_task {
@@ -415,6 +425,13 @@ fn warnings(found: &Found, cells: &BTreeSet<CellKey>, by_task: &ByTask) -> Vec<S
             "{} Harbor trials have no usable result.json, so nothing says which runs they were and \
              they are not in the study, for example {example}.",
             found.nameless.len()
+        ));
+    }
+    if !found.unused_sections.is_empty() {
+        warnings.push(format!(
+            "The tools file has rules for {}, but no harness in these traces has such a name, so \
+             they were not used.",
+            found.unused_sections.join(", ")
         ));
     }
     let harnesses: BTreeSet<&str> = cells.iter().map(|(harness, _)| *harness).collect();

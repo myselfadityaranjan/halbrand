@@ -23,17 +23,20 @@ test("events carry the device's time, and only names, movement and times", () =>
   assert.deepEqual(collector.snapshot(), [
     { ...common, seq: 0, event_kind: "click", occurred_ms: 100, available_ms: 100, unit: "count", segment_id: 0, input_mode: mouse },
     { ...common, seq: 1, event_kind: "pointer_move", occurred_ms: 150, available_ms: 150, unit: "pixels", dx: 3, dy: -4.5, segment_id: 0, input_mode: "touch" },
-    { ...common, seq: 2, event_kind: "scroll", occurred_ms: 131, available_ms: 131, unit: "scroll_delta", value: 240, segment_id: 1, input_mode: mouse },
+    { ...common, seq: 2, event_kind: "scroll", occurred_ms: 131, available_ms: 131, unit: "scroll_delta", value: 240, segment_id: 1, quality_flags: ["privacy_boundary"], input_mode: mouse },
   ]);
 });
 
-test("every privacy boundary starts a new segment", () => {
+test("every privacy boundary starts a new segment, and marks only the next event", () => {
   const collector = clicks();
-  for (let at = 0; at < 3; at++) {
-    collector.recordAction("click", at);
+  for (let at = 0; at < 6; at += 2) {
     collector.recordPrivacyBoundary();
+    collector.recordAction("click", at);
+    collector.recordAction("click", at + 1);
   }
-  assert.deepEqual(collector.snapshot().map((e) => e.segment_id), [0, 1, 2]);
+  const events = collector.snapshot();
+  assert.deepEqual(events.map((e) => e.segment_id), [1, 1, 2, 2, 3, 3]);
+  assert.deepEqual(events.map((e) => e.quality_flags.length), [1, 0, 1, 0, 1, 0]);
 });
 
 test("only listed actions can be recorded, and the error does not repeat the text", () => {

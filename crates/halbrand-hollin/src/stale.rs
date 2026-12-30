@@ -4,24 +4,30 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 
+use crate::compare::{changes, Change};
 use crate::estimator::EstimatorName;
-use crate::study::{EvaluationReport, FitReport, ModelResult, SelectedBecause};
+use crate::study::{EvaluationReport, FitReport, ModelResult, SelectedBecause, StudySettings};
 use crate::trial::{records_digest, TrialRecord};
 
 /// Why `evaluation.json` must not be shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Stale {
     EarlierVersion,
     NoTraining,
+    /// The models were trained with another value of this setting than `study.toml` has now.
+    ModelSettingChanged(String, Change),
+    /// The training used other data than the study has now.
+    TrainingDataChanged,
     OtherModels,
+    /// The latest training used other settings than the one that was tested.
     OtherSettings,
     /// The latest training used other data than the one that was tested.
     OtherData,
     OtherSelection,
-    /// The data changed after the latest training.
-    TrainingDataChanged,
+    /// The test used another value of this setting than `study.toml` has now.
+    TestSettingChanged(String, Change),
     TestDataChanged,
 }
 
@@ -35,6 +41,17 @@ impl fmt::Display for Stale {
             Self::NoTraining => {
                 "report/evaluation.json belongs to a training whose report is missing or \
                  withheld; run fit and test again"
+            }
+            Self::ModelSettingChanged(name, Change { a, b }) => {
+                return write!(
+                    f,
+                    "report/evaluation.json is out of date: {name} in study.toml changed since \
+                     training, from {a} to {b}; run fit and test again"
+                )
+            }
+            Self::TrainingDataChanged => {
+                "report/evaluation.json is out of date: the training data changed since training \
+                 (recordings, labels, context or splits); run fit and test again"
             }
             Self::OtherModels => {
                 "report/evaluation.json tested other models than the ones that report/fit.json \
@@ -52,13 +69,16 @@ impl fmt::Display for Stale {
                 "report/evaluation.json belongs to an earlier training, which selected its model \
                  in another way; run test again"
             }
-            Self::TrainingDataChanged => {
-                "the training data changed after report/evaluation.json was made (recordings, \
-                 labels, context or splits); run fit and test again"
+            Self::TestSettingChanged(name, Change { a, b }) => {
+                return write!(
+                    f,
+                    "report/evaluation.json is out of date: {name} in study.toml changed since \
+                     the test, from {a} to {b}; run test again"
+                )
             }
             Self::TestDataChanged => {
-                "the test data changed after report/evaluation.json was made (recordings, labels, \
-                 context or splits); run test again"
+                "report/evaluation.json is out of date: the test data changed since the test \
+                 (recordings, labels, context or splits); run test again"
             }
         })
     }
@@ -70,6 +90,8 @@ pub struct StoredEvaluation {
     pub evaluation: Value,
     /// The report of the latest training, or null if there is none that may be used.
     pub fit: Value,
+    /// What `study.toml` says.
+    pub settings: StudySettings,
     /// The checksums of all files of the study, by path.
     pub checksums: BTreeMap<String, String>,
     /// The records of all trials that training could use.
@@ -86,35 +108,54 @@ impl StoredEvaluation {
         let Ok(fit) = serde_json::from_value::<FitReport>(self.fit) else {
             return Some(Stale::NoTraining);
         };
-        // Earlier versions did not write the checksum of a model into `fit.json`.
+
+        // The training must still fit the study, or a new test would be refused as well.
+        let now = &self.settings;
+        if let Some((name, change)) = first_change(json!(fit.settings), json!(now.model)) {
+            return Some(Stale::ModelSettingChanged(name, change));
+        }
+        // Earlier versions did not record the data.
+        let learned_from = &fit.training_records_sha256;
+        let data_now = || records_digest(&self.development);
+        if learned_from.as_ref().is_some_and(|d| *d != data_now()) {
+            return Some(Stale::TrainingDataChanged);
+        }
+
+        // The test must be one of that training.
         let is_current = |(name, result): (&EstimatorName, &ModelResult)| {
             fit.models.get(name).is_some_and(|trained| {
+                // Earlier versions did not write the checksum of a model into `fit.json`.
                 let recorded = trained.sha256.as_ref().unwrap_or(&result.sha256);
                 let on_disk = self.checksums.get(&trained.artifact);
                 [on_disk, Some(recorded)] == [Some(&result.sha256); 2]
             })
         };
-        let selection = (tested.selected_model, tested.selected_because);
-        let learned_from = &tested.training_records_sha256;
         if !tested.models.iter().all(is_current) {
-            Some(Stale::OtherModels)
-        } else if tested.settings != fit.settings {
-            Some(Stale::OtherSettings)
-        } else if *learned_from != fit.training_records_sha256 {
-            Some(Stale::OtherData)
-        } else if selection.1 != Some(SelectedBecause::ChosenForTest)
-            && selection != (fit.selected_model, fit.selected_because)
-        {
-            Some(Stale::OtherSelection)
-        } else if learned_from
-            .as_ref()
-            .is_some_and(|sha256| *sha256 != records_digest(&self.development))
-        {
-            Some(Stale::TrainingDataChanged)
-        } else if tested.test_records_sha256 != records_digest(&self.test) {
-            Some(Stale::TestDataChanged)
-        } else {
-            None
+            return Some(Stale::OtherModels);
         }
+        if tested.settings != fit.settings {
+            return Some(Stale::OtherSettings);
+        }
+        if tested.training_records_sha256 != *learned_from {
+            return Some(Stale::OtherData);
+        }
+        let chosen = tested.selected_because == Some(SelectedBecause::ChosenForTest);
+        let selection = (tested.selected_model, tested.selected_because);
+        if !chosen && selection != (fit.selected_model, fit.selected_because) {
+            return Some(Stale::OtherSelection);
+        }
+
+        // The test must still fit the study.
+        let as_tested = json!({ "claim": tested.claim, "vary": tested.vary });
+        let as_now = json!({ "claim": now.claim, "vary": now.vary });
+        if let Some((name, change)) = first_change(as_tested, as_now) {
+            return Some(Stale::TestSettingChanged(name, change));
+        }
+        let test_data_changed = tested.test_records_sha256 != records_digest(&self.test);
+        test_data_changed.then_some(Stale::TestDataChanged)
     }
+}
+
+fn first_change(before: Value, now: Value) -> Option<(String, Change)> {
+    changes(&before, &now).into_iter().next()
 }

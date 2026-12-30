@@ -1,5 +1,8 @@
 //! The few numeric helpers that the models need.
 
+/// Scores closer than this are tied. Without a real difference, rounding must not pick a winner.
+const TIE: f64 = 1e-6;
+
 /// A table of numbers stored row by row.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Matrix {
@@ -99,17 +102,11 @@ pub fn quantile(sorted: &[f64], q: f64) -> Option<f64> {
     })
 }
 
-/// Position and value of the first largest score. `None` without scores.
+/// The largest score, and the position of the first one that is tied with it. `None` without scores.
 pub fn largest(scores: &[f64]) -> Option<(usize, f64)> {
-    scores.iter().copied().enumerate().reduce(
-        |best, next| {
-            if next.1 > best.1 {
-                next
-            } else {
-                best
-            }
-        },
-    )
+    let top = scores.iter().copied().reduce(f64::max)?;
+    let first = scores.iter().position(|score| *score >= top - TIE)?;
+    Some((first, top))
 }
 
 #[cfg(test)]
@@ -130,6 +127,9 @@ mod tests {
         assert_eq!(quantile(&[7.0], 0.9), Some(7.0));
         assert_eq!(quantile(&[], 0.9), None);
         assert_eq!(largest(&[0.2, 0.4, 0.4]), Some((1, 0.4)));
+        assert_eq!(largest(&[0.2, 0.4, 0.4 + 1e-9]), Some((1, 0.4 + 1e-9)));
+        assert_eq!(largest(&[0.2, 0.4, 0.4001]), Some((2, 0.4001)));
+        assert_eq!(largest(&[]), None);
     }
 
     #[test]

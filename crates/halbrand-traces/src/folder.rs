@@ -117,6 +117,17 @@ pub enum ImportError {
         "a comparison needs at least two agents, but only {found} was found besides the outsiders"
     )]
     OneAgent { found: String },
+    #[error(
+        "there are only {runs} runs for {agents} agents (counted in each harness) and {tasks} \
+         tasks, so almost no two agents ran the same task. Most likely the name of the agent or of \
+         the task is another one in every run, for example because it holds a number or a date. \
+         Give the same agent and the same task the same name everywhere"
+    )]
+    TooSparse {
+        runs: usize,
+        agents: usize,
+        tasks: usize,
+    },
     #[error("cutoffs must be different whole numbers above zero")]
     Cutoffs,
 }
@@ -150,6 +161,8 @@ pub struct Found {
     pub nameless: Vec<String>,
     /// Whether the agents are named after the models in the files, because no path names them.
     pub agents_from_files: bool,
+    /// Sections of the tool map that fit no harness here.
+    pub unused_sections: Vec<String>,
 }
 
 impl Found {
@@ -158,7 +171,10 @@ impl Found {
     pub fn tools(&self) -> ToolList {
         let readable = self.runs.iter();
         let readable = readable.filter_map(|run| Some((&*run.harness, run.trace.as_ref().ok()?)));
-        ToolList(tools_used(readable))
+        ToolList {
+            tools: tools_used(readable),
+            unused_sections: self.unused_sections.clone(),
+        }
     }
 }
 
@@ -175,7 +191,7 @@ pub fn read_folder(folder: &Path, layout: &Layout, tools: &ToolMap) -> Result<Fo
     if files.is_empty() {
         return Err(ImportError::NoFiles { folder: shown });
     }
-    let found = match layout {
+    let mut found = match layout {
         Layout::Paths(pattern) => read_paths(&shown, files, pattern, tools)?,
         Layout::Harbor => jobs::read_jobs(&files, tools),
     };
@@ -185,6 +201,14 @@ pub fn read_folder(folder: &Path, layout: &Layout, tools: &ToolMap) -> Result<Fo
     if found.runs.iter().all(|run| run.trace.is_err()) {
         return Err(none_readable(shown, &found.runs));
     }
+    let names = found.runs.iter().flat_map(|run| {
+        let of_trace = run
+            .trace
+            .iter()
+            .flat_map(|actions| actions.sections.clone());
+        of_trace.chain(tools.sections_for(&run.harness))
+    });
+    found.unused_sections = tools.sections_besides(&names.collect());
     Ok(found)
 }
 
@@ -447,7 +471,7 @@ fn read_paths(
     }
     let named = || {
         let mut some = sources.iter().take(LOOKED_AT);
-        some.find(|(_, source)| matching.is_empty() && source.names_runs(tools))
+        some.find(|(_, source)| source.names_runs(tools))
     };
     let hint = if has_results {
         ". This looks like a jobs folder of Harbor, which needs --layout harbor".to_owned()

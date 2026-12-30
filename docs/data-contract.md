@@ -26,7 +26,7 @@ Every file is a table, TOML or JSON, so opening a bundle does not run code from 
 ### Checks on every read
 
 - **Checksums.** `manifest.json` records a SHA-256 for every file, and each file is checked when it is read. This catches damage, hand edits and mixed-up files. It does not stop someone who also edits the manifest.
-- **`study.toml`.** You can edit it, but the change counts only after you run `plan` again. If the change affects a trained model, train again too.
+- **`study.toml`.** You can edit it, but the change counts only after you run `plan` again. If the change affects a trained model, train again too. Until then, `report()` leaves out the old evaluation and names the setting that changed.
 - **Models.** `fit.json` holds a checksum of each model file and of the training data. `evaluate()` refuses to test anything else, and `report()` leaves out an evaluation that belongs to another training.
 - **Test set.** Every `evaluate()` is logged under `test_set_openings`. Reports say how often the test set was opened, and warn if it was already used to score a different model.
 - **Trials.** `plan`, `check`, `audit`, `train` and `evaluate` stop if a table has rows of a trial that is not in `assignments.parquet`. They also stop if the labels of a trial disagree, or if a trial has two rows of context, splits or outcomes. Such rows can no longer be written, but older studies can have them. `plan` and `audit` warn about completed trials without events, and about events that are not counted from 0.
@@ -323,7 +323,7 @@ halbrand import traces/ --out study.hb
 - By default, files are expected at `harness/agent/task.json`. For anything else, say where the names are, for example `--layout "{agent}_on_{harness}/{task}.traj.json"`. `*` stands for any text within one name.
 - A name that the layout leaves out comes from the file, if its format says it. The import stops if neither says it, or if the path and the file name different tasks.
 - If agents ran a task more than once, `{run}` in the layout says what tells the runs apart, for example `--layout "{harness}/{agent}/run-{run}/{task}.json"`. All of them are kept. Repeats of a task are never counted as more tasks. If a file holds repeats itself, as logs of Inspect do, `{run}` can still number the files.
-- Every agent is expected on every task, under each harness it was used with. A missing or unreadable trace stays in the study as a failed run, and the command names examples.
+- Every agent is expected on every task, under each harness it was used with. A missing or unreadable trace stays in the study as a failed run, and the command names examples. The import stops if there are more than 20 planned runs for each trace, because then the name of the agent or the task is most likely new in every run.
 - The version of the harness is stored for each run if the trace or a `{version}` in the layout says it. The command warns if a harness did not run in one version for all agents.
 - Links are followed and hidden files are skipped. A folder that cannot be opened stops the import, because its runs would be missing without a trace.
 - `--outsider NAME` keeps an agent for testing unknown agents only.
@@ -351,14 +351,31 @@ halbrand import traces/ --out study.hb
 
 - The harness is named after the format if the path does not name it. The agent is then the model that the file records.
 - An `output.jsonl` of OpenHands and a log of Inspect name all of their runs, so the layout needs no names: `halbrand import output.jsonl --layout "*.jsonl" --out study.hb`, or `--layout "*.json"` for a folder of logs.
-- A list of messages can stand alone or in a field `messages`. It is read if the messages of the agent record its tool calls in the form of OpenAI (`tool_calls`, `function_call`) or of Anthropic (`tool_use`). With calls in another form, or with none, it is refused, because commands that the text only quotes may never have run.
+- A list of messages can stand alone or in a field `messages`. It is read if the messages of the agent record its tool calls in the form of OpenAI (`tool_calls`, `function_call`) or of Anthropic (`tool_use`, `server_tool_use`, `mcp_tool_use`). With calls in another form, or with none, it is refused, because commands that the text only quotes may never have run.
 - mini-swe-agent 1 is the exception, because it takes its commands from the text. Its files are known by `trajectory_format`, or by `exit_status` in `info`.
 - For a folder of OpenHands events, the layout ends in the folder: `--layout "{harness}/{agent}/{task}/events"`. The run counts as failed if one of the numbered events is missing or there twice.
-- A run of OpenHands also counts as failed if its `error` names a failure of the machine or of the model's service, such as `AgentRuntimeDisconnectedError` or `RateLimitError`. Any other error, such as a limit or a loop, was the agent's doing, so the run is kept.
+- Inspect names the solver as the harness, such as `react`. Rules for tools can stand under that name.
 - Inspect writes compressed `.eval` files by default. Turn them into text first with `inspect log convert --to json --output-dir logs-json logs/`.
 - What a subagent did is not read, only that it was started.
 - Halbrand reads the order of the actions. Many formats also record the time of each action, but a study does not use it.
 - Scores and costs that a trace records are read too. They do not count in any comparison.
+
+#### Runs that something else ended
+
+A run counts as failed if its trace says that the machine, the model's service or the user ended it. What the agent did until then says little about how it works. A run that hit a limit, filled its context window or got stuck in a loop is kept, because that was the agent's doing.
+
+| Format | A run failed if |
+|---|---|
+| mini-swe-agent, SWE-agent | `exit_status` names such an error, for example `RateLimitError`, `RetryError`, `KeyboardInterrupt`, `exit_api` or `exit_environment_error` |
+| OpenHands, benchmarks and agent SDK | `error`, or the last event, names such an error, for example `AgentRuntimeDisconnectedError` |
+| Claude Code | its last message is an error of the model's service, for example `rate_limit` |
+| Codex | its last turn ended with an error, for example `usage_limit_exceeded`, or was interrupted |
+| Inspect | the sample has an `error` |
+| Harbor, with `--layout harbor` | `result.json` has an exception that was not the agent's doing |
+| Halbrand's own format | `status` is `failed` |
+
+- An error that Halbrand does not know counts as the agent's doing.
+- Lists of messages, the first event log of OpenHands and single logs of Harbor do not say how a run ended. A session of Claude Code does not mark that the user interrupted it, and many versions of Codex leave errors out of the session file. Such a run counts as complete, so take it out yourself if something else ended it.
 
 #### Runs made with Harbor
 
@@ -417,6 +434,7 @@ shell = { shell = "command" }
 
 - Your rules count before those of Halbrand, a full name counts before one with `*`, and a section for a harness counts before `["*"]`.
 - If your harness has the same tools as another one, write `my-harness = "claude-code"` above the first section.
+- A section needs the name that the report or `--list-tools` shows for the harness. The import warns about a section whose name fits no harness in the traces.
 - The report of the import lists the rules that came from your file.
 - If no call has the argument that a rule looks at, the import asks about the tool. If only some lack it, these count as `other`, and the report says how many.
 
@@ -426,7 +444,8 @@ The import warns if more than 10% of an agent's steps count as `other`, because 
 
 - A command that does several things counts as the first of `test`, `edit`, `run`, `search`, `read` that it does. So `cd app && sed -i s/a/b/ x.py && pytest` is a `test`.
 - Wrappers such as `sudo`, `timeout 60`, `uv run` and `bash -lc` are looked through. Python code in the command line or in a here-document counts as `edit` if it writes files.
-- A target or script of a project counts as `test` if a word in its name says so, as in `make unit-tests` or `npm run test:api`. Names that say that something is only prepared, such as `test-deps` or `build-tests`, count as `run`. So does a script such as `./run_tests.sh`.
+- A target or script of a project counts as `test` if a word in its name says so, as in `make unit-tests` or `npm run test:api`. Names that say that something is only prepared, such as `test-deps` or `build-tests`, count as `run`. So does a script such as `./run_tests.sh`, and a program of the project that is started as `./test`.
+- What a build is told to leave out does not count, as in `./gradlew build -x test`. Neither do words for a program of the project, as in `cargo run test`.
 - A program that Halbrand does not know counts for nothing, and a command that starts nothing else is `other`. The report says how many commands start such a program and names some. It warns above 10%.
 
 #### A format you can write yourself

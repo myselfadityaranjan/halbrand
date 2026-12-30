@@ -337,9 +337,10 @@ def test_unknown_tools_stop_the_import_until_a_file_says_what_they_do(
     tools = tmp_path / "tools.toml"
     tools.write_text(listed)
     assert main(["import", str(folder), "--out", str(out), "--tools", str(tools)]) == 2
-    assert "Replace the question mark" in capsys.readouterr().err
+    said = capsys.readouterr().err
+    assert f"the tools file {tools} cannot be used" in said and "Replace the question mark" in said
 
-    tools.write_text(TOOLS)
+    tools.write_text(TOOLS, encoding="utf-16")
     assert main(["import", str(folder), "--out", str(out), "--tools", str(tools)]) == 0
     assert 'openhands: read_mail = "read"' in capsys.readouterr().out
     events = hb.Study(out).bundle.read_observations()

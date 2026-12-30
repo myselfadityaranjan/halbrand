@@ -4,15 +4,22 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
+use super::calls::uses_in;
 use crate::action::Actions;
-use crate::fields::{field, optional, optional_list, text, text_at};
+use crate::fields::{field, message_text, optional, text_at};
 use crate::recorder::Recorder;
 use crate::time::millis;
+use crate::tools::is_name;
 use crate::trace::{Context, Origin, Outcome, Trace, TraceError};
 
 const HARNESS: &str = "claude-code";
 /// The model of messages that the harness wrote itself, such as errors.
 const NO_MODEL: &str = "<synthetic>";
+/// Errors of the model's service that are the agent's own doing: it asked for something that cannot
+/// be answered, such as more text than fits, or its answer was too long.
+const OWN_ERRORS: [&str; 2] = ["invalid_request", "max_output_tokens"];
+/// What older versions, which do not name the error, write when the context window is full.
+const FULL: &str = "Prompt is too long";
 
 pub(super) fn is_session(entries: &[Value]) -> bool {
     let is_message = |entry: &Value| {
@@ -28,17 +35,24 @@ fn kind(entry: &Value) -> Option<&str> {
 
 /// Reads one session. What subagents did is not included, only that they were started.
 pub(super) fn read(entries: &[Value], context: Context) -> Trace {
+    let of_agent = |entry: &&Value| {
+        kind(entry) == Some("assistant") && optional(entry, "isSidechain").is_none()
+    };
+    let last = entries.iter().rfind(of_agent);
     let replies: Vec<&Value> = entries
         .iter()
+        .filter(of_agent)
         .filter(|entry| {
-            let of_subagent = optional(entry, "isSidechain").is_some();
-            let model = entry.pointer("/message/model");
-            kind(entry) == Some("assistant") && !of_subagent && model.is_none_or(|m| m != NO_MODEL)
+            entry
+                .pointer("/message/model")
+                .is_none_or(|m| m != NO_MODEL)
         })
         .collect();
     let version = replies.iter().rev().find_map(|r| text_at(r, "/version"));
     let model = replies.iter().find_map(|r| text_at(r, "/message/model"));
-    let actions = read_actions(&replies, context.recorder(HARNESS)).map(|actions| Actions {
+    let actions = last.map_or(Ok(()), refuse_error);
+    let actions = actions.and_then(|()| read_actions(&replies, context.recorder(HARNESS)));
+    let actions = actions.map(|actions| Actions {
         harness_version: version.clone(),
         ..actions
     });
@@ -55,6 +69,23 @@ pub(super) fn read(entries: &[Value], context: Context) -> Trace {
     }
 }
 
+/// Refuses a session whose last message is an error of the model's service.
+fn refuse_error(last: &Value) -> Result<(), TraceError> {
+    if optional(last, "isApiErrorMessage").is_none() {
+        return Ok(());
+    }
+    let name = text_at(last, "/error").filter(|name| is_name(name));
+    let is_own = name
+        .as_deref()
+        .is_some_and(|name| OWN_ERRORS.contains(&name));
+    if is_own || message_text(field(last, "message")?)?.starts_with(FULL) {
+        return Ok(());
+    }
+    Err(TraceError::CutShort {
+        reason: name.or_else(|| Some("an error of the model's service".to_owned())),
+    })
+}
+
 fn read_actions(entries: &[&Value], mut recorder: Recorder) -> Result<Actions, TraceError> {
     if entries.is_empty() {
         return Err(TraceError::NoReplies { status: None });
@@ -66,15 +97,12 @@ fn read_actions(entries: &[&Value], mut recorder: Recorder) -> Result<Actions, T
         let message = field(entry, "message")?;
         let id = message.get("id").and_then(Value::as_str);
         let at = entry.get("timestamp").and_then(millis);
-        let content = match message.get("content") {
-            Some(Value::String(_)) => &[],
-            _ => optional_list(message, "content")?,
-        };
         let mut called = false;
-        for part in content.iter().filter(|part| kind(part) == Some("tool_use")) {
+        for call in uses_in(message, "input") {
+            let call = call?;
             called = true;
-            if seen_calls.insert(text(part, "id")?) {
-                recorder.call(text(part, "name")?, field(part, "input")?, at);
+            if call.id.is_none_or(|id| seen_calls.insert(id)) {
+                recorder.call(call.tool, call.arguments, at);
             }
         }
         match id {

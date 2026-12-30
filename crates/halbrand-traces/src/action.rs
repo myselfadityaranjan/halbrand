@@ -69,6 +69,9 @@ pub struct Actions {
     pub calls: BTreeMap<String, Calls>,
     #[serde(default)]
     pub shell: ShellUse,
+    /// The names of the sections that a tool map can have for this run.
+    #[serde(skip)]
+    pub sections: Vec<String>,
 }
 
 /// The calls of one tool.

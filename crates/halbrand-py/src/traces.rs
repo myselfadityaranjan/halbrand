@@ -1,7 +1,7 @@
 //! Traces of agents.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use halbrand_traces::{
     plan_study, read_folder, read_traces, shell_action, Layout, ToolMap, UnknownTools,
@@ -26,12 +26,16 @@ fn shell_action_py(command: &str) -> &'static str {
 }
 
 /// Reads a trace of one run in any supported format. `None` means that it is something else.
-/// `tools` is the text of a tool map.
+/// `tools` is the path of a tool map.
 #[pyfunction]
 #[pyo3(signature = (trace, tools=None))]
-fn read_trace_json(py: Python<'_>, trace: &str, tools: Option<&str>) -> PyResult<Option<String>> {
+fn read_trace_json(
+    py: Python<'_>,
+    trace: &str,
+    tools: Option<PathBuf>,
+) -> PyResult<Option<String>> {
     let actions = py.detach(|| {
-        let tools = tool_map(tools)?;
+        let tools = tool_map(tools.as_deref())?;
         let mut traces = read_traces(trace, &tools, None).map_err(|e| e.to_string())?;
         let count = traces.len();
         if count > 1 {
@@ -54,10 +58,9 @@ fn read_trace_json(py: Python<'_>, trace: &str, tools: Option<&str>) -> PyResult
     serde_json::to_string(&actions).map(Some).map_err(to_py_err)
 }
 
-fn tool_map(text: Option<&str>) -> Result<ToolMap, String> {
-    let map = text.map(str::parse).transpose();
-    map.map(Option::unwrap_or_default)
-        .map_err(|problem: halbrand_traces::ToolMapError| problem.to_string())
+fn tool_map(path: Option<&Path>) -> Result<ToolMap, String> {
+    let map = path.map_or_else(|| Ok(ToolMap::default()), ToolMap::from_file);
+    map.map_err(|problem| problem.to_string())
 }
 
 /// Reads a folder of traces and plans a study of them. Nothing is written.
@@ -68,11 +71,11 @@ fn plan_import_json(
     layout: &str,
     outsiders: BTreeSet<String>,
     cutoffs: Vec<i64>,
-    tools: Option<&str>,
+    tools: Option<PathBuf>,
 ) -> PyResult<String> {
     let planned = py.detach(|| {
         let layout: Layout = layout.parse().map_err(|e| format!("{e}"))?;
-        let found = read_folder(&folder, &layout, &tool_map(tools)?);
+        let found = read_folder(&folder, &layout, &tool_map(tools.as_deref())?);
         let planned = found.and_then(|found| plan_study(&found, &outsiders, &cutoffs));
         planned.map_err(|e| e.to_string())
     });
@@ -93,11 +96,12 @@ fn list_tools(
     py: Python<'_>,
     folder: PathBuf,
     layout: &str,
-    tools: Option<&str>,
+    tools: Option<PathBuf>,
 ) -> PyResult<String> {
     let listed = py.detach(|| {
         let layout: Layout = layout.parse().map_err(|e| format!("{e}"))?;
-        let found = read_folder(&folder, &layout, &tool_map(tools)?).map_err(|e| e.to_string())?;
+        let found = read_folder(&folder, &layout, &tool_map(tools.as_deref())?);
+        let found = found.map_err(|e| e.to_string())?;
         Ok(found.tools().to_string())
     });
     listed.map_err(PyValueError::new_err::<String>)

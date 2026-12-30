@@ -108,6 +108,11 @@ fn a_block_without_runs_needs_two() {
     assert_eq!(plan.missing_count, 4);
     let best = &plan.recommendations[0];
     assert_eq!((best.slots.len(), best.total_new_contrasts), (2, 1));
+    // `analyze` counts 1 for each run.
+    assert_eq!(
+        (best.estimated_cost, best.contrasts_per_unit_cost),
+        (2.0, 0.5)
+    );
     assert!(best.completes_missing_factor_overlap);
 }
 

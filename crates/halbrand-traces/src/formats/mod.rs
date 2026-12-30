@@ -2,12 +2,14 @@
 
 mod atif;
 mod atif_v2;
+mod calls;
 mod claude_code;
 mod codex;
 mod inspect;
 mod mini_swe_agent;
 mod openhands;
 mod openhands_sdk;
+mod outage;
 mod own;
 mod swe_agent;
 

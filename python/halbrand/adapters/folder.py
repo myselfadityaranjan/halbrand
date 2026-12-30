@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 from halbrand import _core
-from halbrand.adapters.traces import to_observations, tool_map
+from halbrand.adapters.traces import to_observations
 from halbrand.storage import RunBundle
 
 LAYOUT = "{harness}/{agent}/{task}.json"
@@ -45,7 +45,7 @@ def list_tools(folder: str | Path, *, layout: str = LAYOUT, tools: str | Path | 
 
     Tools that Halbrand does not know have a question mark.
     """
-    return _core.list_tools(str(folder), layout, tool_map(tools))
+    return _core.list_tools(folder, layout, tools)
 
 
 def import_with_text(
@@ -59,9 +59,7 @@ def import_with_text(
     """Does the work of `import_traces`, and also returns its report as text."""
     out = Path(out)
     RunBundle.check_is_free(out)
-    planned = _core.plan_import_json(
-        str(folder), layout, set(outsiders), list(cutoffs), tool_map(tools)
-    )
+    planned = _core.plan_import_json(folder, layout, set(outsiders), list(cutoffs), tools)
     found = json.loads(planned)
     out.parent.mkdir(parents=True, exist_ok=True)
     # The study appears under its name only when it is complete.

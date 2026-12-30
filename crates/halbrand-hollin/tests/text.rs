@@ -103,7 +103,6 @@ logistic
   It may name agents. In calibration it named 16 right and 0 wrong of 16 trials, and 0 of 10 outsider trials by 1 agent.
   Named right: 100% of all trials (95% interval: 73.5% to 100%, from 12 independent groups)
   Wrong when it gave a name: 0% (95% interval: 0% to 26.5%, from 12 independent groups)
-  Weakest agent: A, named right in 6 of 6 trials
   Outsiders named: 25% of trials by 2 outsider agents (95% interval: 0% to 99.4%, from 2 independent agents)
 
 majority (for comparison only)
@@ -112,7 +111,7 @@ majority (for comparison only)
 
 The test set was opened once.
 
-Warning: logistic gave a known agent's name to test outsiders more often than the limit of 10% allows: O3 in 1 of 1 trial";
+Warning: logistic gave a known agent's name in 1 of 4 trials by test outsiders. That is above the limit of 10%: O3 in 1 of 1 trial";
     assert_eq!(report.to_string(), expected);
 
     let lines = markdown_lines(&report);
@@ -170,6 +169,8 @@ fn six_groups_are_enough_to_tell_two_runs_apart() {
     ));
     assert!(text(5)
         .contains("Only 5 independent groups differ, which is too few to tell this from chance."));
+    assert!(text(1)
+        .contains("Only 1 independent group differs, which is too few to tell this from chance."));
 }
 
 #[test]
@@ -203,6 +204,17 @@ fn an_agent_that_is_never_named_is_mentioned() {
         .to_string();
     assert!(text.contains("Weakest agent: C, named right in 0 of 2 trials"));
     assert!(text.contains("It never gave these names: C\n"));
+}
+
+#[test]
+fn a_name_that_was_only_given_wrongly_was_still_given() {
+    let mut study = study();
+    let sealed = study.iter_mut().filter(|t| t.record.role == Test);
+    sealed.for_each(|t| t.view.values.reverse());
+    let report = run(&study, fit_request(&study, Logistic)).unwrap().1;
+    let text = report.to_string();
+    assert!(text.contains("Weakest agent: A, named right in 0 of 6 trials"));
+    assert!(!text.contains("It never gave"));
 }
 
 #[test]
@@ -265,7 +277,7 @@ fn names_from_a_file_cannot_change_the_terminal() {
     for t in &mut study {
         let role = t.record.role;
         let on = if role == Test {
-            "\u{1b}[2Jtablet"
+            "\u{1b}[2Jtablet\nTested on: everything"
         } else {
             "laptop"
         };
@@ -275,5 +287,5 @@ fn names_from_a_file_cannot_change_the_terminal() {
     }
     let text = run(&study, request(&study)).unwrap().1.to_string();
     assert!(!text.contains('\u{1b}'));
-    assert!(text.contains("platform = \\u{1b}[2Jtablet"));
+    assert!(text.contains("platform = \\u{1b}[2Jtablet\\nTested on: everything, unlike"));
 }

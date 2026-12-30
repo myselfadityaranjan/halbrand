@@ -36,7 +36,7 @@ def read_trace(text: str, *, tools: str | Path | None = None) -> Actions | None:
     that says what tools do, for tools that Halbrand does not know. Raises ValueError for a trace
     that does not say what the agent did, and for one with unknown tools.
     """
-    found = _core.read_trace_json(text, tool_map(tools))
+    found = _core.read_trace_json(text, tools)
     if found is None:
         return None
     actions = json.loads(found)
@@ -46,11 +46,6 @@ def read_trace(text: str, *, tools: str | Path | None = None) -> Actions | None:
         requests=actions["requests"],
         harness_version=actions["harness_version"],
     )
-
-
-def tool_map(path: str | Path | None) -> str | None:
-    """The text of a file that says what tools do."""
-    return None if path is None else Path(path).read_text(encoding="utf-8")
 
 
 def to_observations(trial_id: str, actions: Iterable[tuple[int, str]]) -> list[dict[str, Any]]:

@@ -329,6 +329,7 @@ fn settings(report: &EvaluationReport) -> Value {
     for (name, value) in [
         ("model", json!(report.selected_model)),
         ("claim", json!(report.claim)),
+        ("vary", json!(report.vary)),
         ("negative_control", json!(report.negative_control)),
         ("view", json!(report.cutoff.view)),
         ("cutoff_ms", json!(report.cutoff.cutoff_ms)),

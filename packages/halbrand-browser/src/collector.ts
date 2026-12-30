@@ -28,6 +28,7 @@ export class BrowserSessionCollector {
   private events: ObservationRecord[] = [];
   private seq = 0;
   private segmentId = 0;
+  private resumed = false;
   private dropped = 0;
 
   constructor(trialId: string, options: CollectorOptions = {}) {
@@ -73,6 +74,8 @@ export class BrowserSessionCollector {
   /** Call this after a pause in recording, so that nothing is measured across the gap. */
   recordPrivacyBoundary(): void {
     this.segmentId += 1;
+    // Before the first event, nobody could tell from the segment that something is missing.
+    this.resumed = true;
   }
 
   /** Copies of the events in memory, for extracting features on the page. */
@@ -119,9 +122,10 @@ export class BrowserSessionCollector {
       ...measured,
       segment_id: this.segmentId,
       input_mode: inputMode,
-      quality_flags: [],
+      quality_flags: this.resumed ? ["privacy_boundary"] : [],
       revision: 1,
     });
+    this.resumed = false;
   }
 }
 

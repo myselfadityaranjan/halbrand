@@ -2,8 +2,9 @@
 
 mod used;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::path::Path;
 use std::sync::OnceLock;
 
 use serde_json::{Map, Value};
@@ -11,6 +12,7 @@ use thiserror::Error;
 use toml::Table;
 
 use crate::action::Action;
+use crate::folder::{composed, text_of};
 use crate::shell::{python_action, read_script, read_words, Script};
 
 pub(crate) use used::tools_used;
@@ -56,10 +58,12 @@ pub(crate) enum Meaning {
 /// A mistake in a file that says what tools do.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ToolMapError {
-    #[error("the tool map is not valid TOML: {0}")]
+    #[error("the tools file {file} cannot be used: {problem}")]
+    File { file: String, problem: String },
+    #[error("it is not valid TOML: {0}")]
     NotToml(String),
     #[error(
-        "the tool map says [{harness}] {tool} = {found}, which is not an action. Use {}, ignore or \
+        "it says [{harness}] {tool} = {found}, which is not an action. Use {}, ignore or \
          finish",
         Action::ALL.map(Action::as_str).join(", ")
     )]
@@ -69,22 +73,28 @@ pub enum ToolMapError {
         found: String,
     },
     #[error(
-        "the tool map says [{harness}] {tool} = \"?\". Replace the question mark by what the tool \
+        "it says [{harness}] {tool} = \"?\". Replace the question mark by what the tool \
          does: {}, or ignore for planning",
         Action::ALL.map(Action::as_str).join(", ")
     )]
     NotFilledIn { harness: String, tool: String },
-    #[error("the tool map has a rule for [{harness}] {tool} that cannot be used: {problem}")]
+    #[error("its rule for [{harness}] {tool} cannot be used: {problem}")]
     Rule {
         harness: String,
         tool: String,
         problem: String,
     },
     #[error(
-        "the tool map says {harness} = {found}. Write a section [{harness}] with a line for each \
+        "it says {harness} = {found}. Write a section [{harness}] with a line for each \
          tool, or the name of another harness with the same tools in quotes"
     )]
     NotASection { harness: String, found: String },
+    #[error(
+        "it says that {harness} has the tools of {other}, but it has no section [{other}], and \
+         Halbrand knows only the tools of {}",
+        Vec::from_iter(known().names()).join(", ")
+    )]
+    NoSuchHarness { harness: String, other: String },
 }
 
 /// The tools of all harnesses: those that Halbrand knows, and those from a file of the user, which
@@ -110,30 +120,72 @@ impl std::str::FromStr for ToolMap {
     type Err = ToolMapError;
 
     fn from_str(text: &str) -> Result<Self, ToolMapError> {
-        Ok(Self { own: text.parse()? })
+        let own: Sections = text.parse()?;
+        let exists = |name: &str| {
+            own.names()
+                .chain(known().names())
+                .any(|other| other == name)
+        };
+        match own.same.iter().find(|(_, other)| !exists(other)) {
+            Some((harness, other)) => Err(ToolMapError::NoSuchHarness {
+                harness: harness.clone(),
+                other: other.clone(),
+            }),
+            None => Ok(Self { own }),
+        }
     }
 }
 
 impl ToolMap {
+    /// Reads the file of a user, which can have the same encodings as a trace.
+    pub fn from_file(path: &Path) -> Result<Self, ToolMapError> {
+        let map = text_of(&Ok(path.to_owned()))
+            .and_then(|text| text.parse().map_err(|e: ToolMapError| e.to_string()));
+        map.map_err(|problem| ToolMapError::File {
+            file: path.display().to_string(),
+            problem,
+        })
+    }
+
     /// The tools of one run. `harness` is its name in the study, and `table` the name that the
     /// trace itself stands for.
-    pub(crate) fn of<'a>(&'a self, harness: Option<&'a str>, table: &'a str) -> Tools<'a> {
-        let same = |name: &&'a str| {
-            let other = self.own.same.get(*name).or_else(|| known().same.get(*name));
-            other.map(String::as_str)
-        };
-        let names: Vec<&str> = [harness, Some(table)]
-            .into_iter()
-            .flatten()
-            .flat_map(|name| std::iter::successors(Some(name), same).take(LONGEST_CHAIN))
-            .collect();
-        let own = names.iter().filter_map(|name| self.own.tools.get(*name));
+    pub(crate) fn of(&self, harness: Option<&str>, table: &str) -> Tools<'_> {
+        let names = harness.into_iter().chain([table]);
+        let names: Vec<String> = names.flat_map(|name| self.sections_for(name)).collect();
+        let own = names.iter().filter_map(|name| self.own.tools.get(name));
         let own: Vec<_> = own.chain(self.own.tools.get(ANY)).collect();
-        let known = names.iter().filter_map(|name| known().tools.get(*name));
+        let known = names.iter().filter_map(|name| known().tools.get(name));
         Tools {
             from_user: own.len(),
             sections: own.into_iter().chain(known).collect(),
+            names,
         }
+    }
+
+    /// The names of the sections that hold for a harness, with the most important one first.
+    pub(crate) fn sections_for(&self, harness: &str) -> impl Iterator<Item = String> + '_ {
+        let same = |name: &String| {
+            let other = self.own.same.get(name).or_else(|| known().same.get(name));
+            other.cloned()
+        };
+        std::iter::successors(Some(composed(harness)), same).take(LONGEST_CHAIN)
+    }
+
+    /// The sections of the user's file besides those with these names.
+    pub(crate) fn sections_besides(&self, names: &BTreeSet<String>) -> Vec<String> {
+        let own = self.own.names().filter(|name| *name != ANY);
+        own.filter(|name| !names.contains(*name))
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+impl Sections {
+    fn names(&self) -> impl Iterator<Item = &str> {
+        self.tools
+            .keys()
+            .chain(self.same.keys())
+            .map(String::as_str)
     }
 }
 
@@ -144,6 +196,8 @@ pub(crate) struct Tools<'a> {
     sections: Vec<&'a BTreeMap<String, Rule>>,
     /// How many of the sections come from the user's file.
     from_user: usize,
+    /// The names under which there can be a section, whether or not there is one.
+    pub names: Vec<String>,
 }
 
 impl<'a> Tools<'a> {
@@ -272,8 +326,10 @@ impl std::str::FromStr for Sections {
             .map_err(|e: toml::de::Error| ToolMapError::NotToml(e.to_string().trim().to_owned()))?;
         let mut sections = Self::default();
         for (harness, section) in file {
+            // The study writes the names of harnesses in this way too.
+            let harness = composed(&harness);
             match section {
-                toml::Value::String(other) => _ = sections.same.insert(harness, other),
+                toml::Value::String(other) => _ = sections.same.insert(harness, composed(&other)),
                 toml::Value::Table(tools) => {
                     let rules = tools.into_iter().map(|(tool, rule)| {
                         let rule = Parser::new(&harness, &tool).rule(&rule)?;

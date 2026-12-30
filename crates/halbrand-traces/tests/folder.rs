@@ -6,7 +6,8 @@ use std::path::Path;
 
 use halbrand_anor::parse_study_toml;
 use halbrand_traces::{
-    plan_study, read_folder, Failure, Found, Import, ImportError, Known, Layout, ToolMap, CUTOFFS,
+    plan_study, read_folder, Action, Failure, Found, Import, ImportError, Known, Layout, ToolMap,
+    CUTOFFS,
 };
 use proptest::prelude::*;
 use serde_json::json;
@@ -222,7 +223,7 @@ fn one_name_can_be_spelled_with_different_characters() {
     let found = read_folder(root.path(), &Layout::default(), &tools).unwrap();
     let names: Vec<_> = found.runs.iter().map(|r| (&*r.harness, &*r.task)).collect();
     assert_eq!(names, [("\u{e9}", "t1"), ("h", "\u{e9}")]);
-    assert!(found.tools().0.iter().all(|tool| !tool.is_unknown()));
+    assert!(found.tools().tools.iter().all(|tool| !tool.is_unknown()));
 }
 
 #[test]
@@ -292,6 +293,20 @@ fn harnesses_that_share_no_task_are_pointed_out() {
         panic!("one warning")
     };
     assert!(warning.contains("t1.traj in h1 and t1 in h2"), "{warning}");
+}
+
+#[test]
+fn different_numbers_of_repeats_are_pointed_out() {
+    let root = TempDir::new().unwrap();
+    for run in ["a/1/t1", "a/2/t1", "a/1/t2", "b/1/t1", "b/2/t1", "c/1/t1"] {
+        write(root.path(), &format!("h/{run}.json"), trace());
+    }
+    let import = plan(&root, "{harness}/{agent}/{run}/{task}.json").unwrap();
+    // Tasks without a run are in the table already.
+    assert_eq!(
+        import.report.warnings,
+        ["h/a has 1 runs of some tasks and 2 of others."]
+    );
 }
 
 #[test]
@@ -411,6 +426,194 @@ fn an_unknown_tool_stops_the_import_and_is_asked_for() {
     assert_eq!(tool.known, Known::FromUser("\"read\"".into()));
 }
 
+/// A trace with one call of the tool `poke` in each format. One accent is written as two characters.
+fn pokes() -> Vec<(&'static str, String)> {
+    let nothing = json!({});
+    let call = json!({"id": "1", "function": {"name": "poke", "arguments": "{}"}});
+    let part = json!({"type": "tool_use", "id": "1", "name": "poke", "input": nothing});
+    let said = json!({"role": "assistant", "tool_calls": [call]});
+    let agent = json!({"name": "cafe\u{301}", "model_name": "m", "model": {"name": "m"}});
+    let meta = json!({"schema_version": "ATIF-v2.0", "document_type": "trajectories"});
+    let action = json!({"name": "poke", "action_id": "1", "arguments": nothing});
+    let step = json!({"step": 1, "source": "agent", "actions": [action]});
+    let lines = |lines: &[serde_json::Value]| {
+        let lines: Vec<String> = lines.iter().map(ToString::to_string).collect();
+        lines.join("\n")
+    };
+    let event = json!({"kind": "ActionEvent", "tool_name": "poke", "action": {"kind": "x"}});
+    let inspect = |solver: Option<&str>| {
+        let call = json!({"id": "1", "function": "poke", "arguments": nothing});
+        let sample = json!({"id": 1, "messages": [{"role": "assistant", "tool_calls": [call]}]});
+        json!({"eval": {"task": "t", "model": "m", "solver": solver}, "samples": [sample]})
+    };
+    let harbor_call = json!({"function_name": "poke", "arguments": nothing});
+    let harbor_step = json!({"source": "agent", "tool_calls": [harbor_call]});
+    vec![
+        (
+            "own",
+            json!({"harness": "cafe\u{301}", "agent": "AGENT", "task": "t", "tool": "poke"}).to_string(),
+        ),
+        ("inspect", inspect(None).to_string()),
+        ("solver", inspect(Some("react/cafe\u{301}")).to_string()),
+        (
+            "atif_v1",
+            json!({"schema_version": "ATIF-v1.7", "agent": agent, "steps": [harbor_step]})
+                .to_string(),
+        ),
+        (
+            "atif_v2",
+            lines(&[
+                json!({"type": "meta", "meta": meta}),
+                json!({"type": "trajectory", "trajectory_id": "x", "trajectory": {"agent": agent}}),
+                json!({"type": "step", "trajectory_id": "x", "step": step}),
+            ]),
+        ),
+        ("messages", json!([said]).to_string()),
+        ("events", json!([event]).to_string()),
+        (
+            "row",
+            json!({"instance_id": "t", "metadata": {"llm": {"model": "m"}}, "history": [event]})
+                .to_string(),
+        ),
+        (
+            "swe",
+            json!({"trajectory": [{"action": "poke x", "response": "x"}], "info": {}}).to_string(),
+        ),
+        (
+            "swe_calls",
+            json!({"trajectory": [{"action": "", "response": "x"}], "history": [said]}).to_string(),
+        ),
+        (
+            "claude",
+            json!({"type": "assistant", "sessionId": "s", "message": {"model": "m", "content": [part]}})
+                .to_string(),
+        ),
+        (
+            "codex",
+            lines(&[
+                json!({"type": "session_meta", "payload": {}}),
+                json!({"type": "response_item", "payload": {"type": "poke_call"}}),
+            ]),
+        ),
+    ]
+}
+
+#[test]
+fn the_printed_list_of_tools_can_be_filled_in_for_every_format() {
+    for (format, text) in pokes() {
+        let root = TempDir::new().unwrap();
+        for agent in ["a", "b"] {
+            let text = text.replace("AGENT", agent);
+            write(root.path(), &format!("cafe\u{301}/{agent}/t.jsonl"), text);
+        }
+        let task = match format {
+            "inspect" | "solver" => "*",
+            _ => "{task}",
+        };
+        // The path names the harness, or only the file does. A list of messages does not say it.
+        let named_by = ["{harness}", "*"];
+        for harness in &named_by[..if format == "messages" { 1 } else { 2 }] {
+            let layout: Layout = format!("{harness}/{{agent}}/{task}.jsonl").parse().unwrap();
+            let read = |tools: &ToolMap| {
+                let found = read_folder(root.path(), &layout, tools);
+                found.unwrap_or_else(|problem| panic!("{format}: {problem}"))
+            };
+            let list = read(&ToolMap::default()).tools();
+            assert_eq!(list.tools.len(), 1, "{format}");
+            assert!(list.tools[0].is_unknown(), "{format}");
+            let filled_in = list.to_string().replace("\"?\"", "\"read\"");
+            let found = read(&filled_in.parse().unwrap());
+            assert_eq!(found.unused_sections, [""; 0], "{format}");
+            assert_eq!(found.runs.len(), 2, "{format}");
+            for run in &found.runs {
+                let actions = run.trace.as_ref().unwrap();
+                assert_eq!(actions.shared, [(1, Action::Read)], "{format}: {filled_in}");
+            }
+        }
+    }
+}
+
+#[test]
+fn sections_that_fit_no_harness_are_pointed_out() {
+    let root = folder();
+    let read = |tools: &str| {
+        let tools = tools.parse().unwrap();
+        read_folder(root.path(), &Layout::default(), &tools).unwrap()
+    };
+    let import = |tools: &str| plan_study(&read(tools), &BTreeSet::new(), &CUTOFFS);
+    let wrong = "[h1]\nbash = 'read'\n[h3]\nbash = 'read'\n['a\\nb']\nbash = 'read'";
+    assert_eq!(
+        import(&wrong.replace('\'', "\"")).unwrap().report.warnings,
+        ["The tools file has rules for a\nb, h3, but no harness in these traces has such a name, \
+          so they were not used."]
+    );
+    let list = read(&wrong.replace('\'', "\"")).tools().to_string();
+    let end = "\n\n# Not used, because no harness here has this name: \"a\\u000Ab\", h3";
+    assert!(list.ends_with(end), "{list}");
+    assert!(list.parse::<ToolMap>().is_ok(), "{list}");
+    // These are the name in the path, a name for the tools of another harness, that harness, the
+    // name that the file stands for, and any harness.
+    for used in [
+        "[h1]\nbash = 'read'",
+        "h1 = 'x'\n[x]\nbash = 'read'",
+        "h1 = 'opencode'\n[opencode]\nbash = 'read'",
+        "[mini-swe-agent]\nbash = 'read'",
+        "['*']\nbash = 'read'",
+    ] {
+        assert_eq!(import(used).unwrap().report.warnings, [""; 0], "{used}");
+    }
+    // Such a mistake is often why a tool is still unknown.
+    for agent in ["a", "b"] {
+        write(
+            root.path(),
+            &format!("mine/{agent}/t1.json"),
+            chat("poke", &json!({})),
+        );
+    }
+    let asked = import("[mien]\npoke = 'read'").unwrap_err().to_string();
+    let lines = "[mine]\npoke = \"?\"  # 2 calls in 2 runs\n\n\
+                 # Not used, because no harness here has this name: mien\n";
+    assert!(asked.contains(lines), "{asked}");
+}
+
+#[test]
+fn a_harness_without_a_readable_trace_has_its_section_too() {
+    let root = folder();
+    write(root.path(), "h3/a/t1.json", "{");
+    let tools = "[h3]\nbash = 'read'".parse().unwrap();
+    let found = read_folder(root.path(), &Layout::default(), &tools).unwrap();
+    assert_eq!(found.unused_sections, [""; 0]);
+}
+
+#[test]
+fn agents_or_tasks_that_are_new_in_every_run_stop_the_import() {
+    let runs = |agents: usize, tasks: usize, of: &dyn Fn(usize, usize) -> bool| {
+        let all = (0..agents).flat_map(|agent| (0..tasks).map(move |task| (agent, task)));
+        let lines = all
+            .filter(|(agent, task)| of(*agent, *task))
+            .map(|(agent, task)| {
+                json!({"harness": "h", "agent": format!("a{agent}"), "task": format!("t{task}"),
+                   "action": "read"})
+                .to_string()
+            });
+        let root = TempDir::new().unwrap();
+        write(root.path(), "runs.jsonl", Vec::from_iter(lines).join("\n"));
+        plan(&root, "{harness}.jsonl").map(|import| import.trials.len())
+    };
+    assert_eq!(
+        runs(1000, 1000, &|agent, task| agent == task)
+            .unwrap_err()
+            .to_string(),
+        "there are only 1000 runs for 1000 agents (counted in each harness) and 1000 tasks, so \
+         almost no two agents ran the same task. Most likely the name of the agent or of the task \
+         is another one in every run, for example because it holds a number or a date. Give the \
+         same agent and the same task the same name everywhere"
+    );
+    // One run in twenty is enough, and one in twenty-one is not.
+    assert_eq!(runs(20, 20, &|agent, task| agent == task), Ok(400));
+    assert!(runs(21, 21, &|agent, task| agent == task).is_err());
+}
+
 #[test]
 fn calls_that_do_not_say_what_they_do_are_pointed_out() {
     let root = folder();
@@ -468,8 +671,8 @@ fn the_report_says_how_much_could_not_be_told() {
     ] {
         assert!(text.contains(expected), "{text}");
     }
-    // One of eight is more than a tenth, and one of ten is not.
-    for (known, warnings) in [(6, 2), (8, 0)] {
+    // One of nine is more than a tenth. One of ten is not, and neither is one of eleven.
+    for (known, warnings) in [(7, 2), (8, 0), (9, 0)] {
         let texts: Vec<&str> = std::iter::repeat_n("ls", known).chain(["frob x"]).collect();
         write(root.path(), "h1/a/t1.json", trace_of(&texts));
         assert_eq!(plan_default(&root).report.warnings.len(), warnings);
@@ -806,6 +1009,13 @@ fn a_file_that_names_its_runs_needs_no_names_in_the_layout() {
         let found = read_folder(root.path(), &layout, &ToolMap::default()).unwrap();
         assert_eq!(found.runs.len(), 4);
     }
+    // Other files can have the names that the layout asks for.
+    let root = TempDir::new().unwrap();
+    write(root.path(), "h/a/t.json", "{}");
+    write(root.path(), "output.jsonl", rows);
+    let refused = problem(plan(&root, "{harness}/{agent}/{task}.json"));
+    let hint = ". output.jsonl names its runs itself, so --layout '*.jsonl' is enough";
+    assert!(refused.contains(hint), "{refused}");
     // This one does not name its task.
     let root = TempDir::new().unwrap();
     write(root.path(), "a.json", trace());
@@ -960,6 +1170,22 @@ fn harbor_trials_keep_their_reward_and_cost_and_can_have_the_newer_log() {
     assert_eq!((outcome.score, outcome.cost_usd), (None, Some(0.6)));
     let plain = plan_default(&folder());
     assert!(plain.trials.iter().all(|trial| trial.outcome.is_none()));
+}
+
+#[test]
+fn harbor_does_not_always_know_the_model_and_the_version() {
+    let root = TempDir::new().unwrap();
+    let nameless = json!({"agent_info": {"name": "x", "version": "", "model_info": {"name": ""}}});
+    harbor_trial(root.path(), "1", "a", nameless);
+    harbor_trial(root.path(), "2", "a", json!({}));
+    let log = include_str!("fixtures/atif_v1.json");
+    write(root.path(), "job/2/agent/trajectory.json", log);
+    let found = read_folder(root.path(), &Layout::Harbor, &ToolMap::default()).unwrap();
+    let runs = found.runs.iter();
+    let named: Vec<_> = runs
+        .map(|run| (&*run.agent, run.harness_version.as_deref()))
+        .collect();
+    assert_eq!(named, [("unknown", None), ("a", Some("2.1.0"))]);
 }
 
 #[test]

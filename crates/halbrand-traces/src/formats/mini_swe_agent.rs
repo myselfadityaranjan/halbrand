@@ -4,7 +4,8 @@
 use regex::{Regex, RegexBuilder};
 use serde_json::{json, Value};
 
-use super::openhands::calls_in;
+use super::calls::calls_in;
+use super::outage::refuse_outage;
 use crate::fields::{list, message_text, number_at, optional, optional_list, text, text_at};
 use crate::recorder::Recorder;
 use crate::time::millis;
@@ -94,6 +95,7 @@ fn read_actions<'a>(data: &Value, mut recorder: Recorder<'a>) -> Result<Recorder
             status: status.as_deref().and_then(status_name),
         });
     }
+    refuse_outage(status.as_deref())?;
     if is_newer {
         let idle = replies.iter().filter(|reply| reply.commands.is_empty());
         idle.for_each(|_| recorder.request());

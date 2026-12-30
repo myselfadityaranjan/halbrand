@@ -357,6 +357,63 @@ def test_an_evaluation_of_data_that_changed_since_is_withheld(
     assert study.report()["evaluation"] == tested  # type: ignore[index]
 
 
+@pytest.mark.parametrize("accepted", [True, False], ids=["planned again", "only edited"])
+@pytest.mark.parametrize(
+    ("setting", "why"),
+    [
+        (
+            "[gate]\nmax_outsider_naming_rate = 0.5",
+            r"gate\.max_outsider_naming_rate in study\.toml changed since training, from 0\.1 to "
+            r"0\.5; run fit and test again",
+        ),
+        (
+            'claim = "model_release"',
+            "claim in study.toml changed since the test, from .* run test again",
+        ),
+        ('vary = ["runner"]', "vary in study.toml changed since the test, from .* run test again"),
+    ],
+    ids=["limit", "claim", "vary"],
+)
+def test_an_evaluation_under_other_settings_is_withheld(
+    tmp_path: Path, setting: str, why: str, accepted: bool
+) -> None:
+    study = study_at(tmp_path / "a.hb")
+    study.train()
+    tested = study.evaluate()
+    shutil.copytree(tmp_path / "a.hb", tmp_path / "b.hb")
+    path = study.bundle.study_toml_path
+    before = path.read_text()
+    name = setting.split(" = ")[0]
+    kept = [line for line in before.splitlines() if not line.startswith(f"{name} = ")]
+    path.write_text("\n".join([*kept, setting, ""]))
+    if accepted:
+        study.plan()
+    summary = study.report()
+    assert isinstance(summary, dict)
+    assert summary["evaluation"] is None
+    assert re.search(why, summary["withheld"][0])
+    with pytest.raises(ValueError, match=why):
+        hb.compare_runs(tmp_path / "b.hb", tmp_path / "a.hb")
+
+    # Another comment changes no setting, and the old settings are the ones of the test.
+    path.write_text(f"# As it was.\n{before}")
+    assert study.report()["evaluation"] == tested  # type: ignore[index]
+
+
+def test_text_from_a_file_cannot_add_lines_to_a_report(tmp_path: Path) -> None:
+    study = study_at(tmp_path / "s.hb")
+    study.train()
+    study.evaluate()
+    # Recordings cannot hold such text, but a report may come from somewhere else.
+    evaluation = study.bundle.read_report("evaluation.json")
+    evaluation["warnings"].append("\x1b[2Jodd\n- Model `fake`: always right")
+    study.bundle.write_report("evaluation.json", evaluation)
+    markdown = study.report(as_markdown=True)
+    assert isinstance(markdown, str)
+    assert "\x1b" not in markdown and "\n- Model `fake`" not in markdown
+    assert r"\u{1b}[2Jodd\n- Model `fake`: always right" in markdown
+
+
 def test_a_study_that_lost_its_grouping_field_can_still_be_reported(tmp_path: Path) -> None:
     rows = known() + far_outsiders()
     for row in rows:

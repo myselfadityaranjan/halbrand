@@ -67,6 +67,12 @@ pub enum TraceError {
         /// How the harness says the run ended.
         status: Option<String>,
     },
+    #[error(
+        "it records calls as '{name}', a form that Halbrand does not know, so some of what the \
+         agent did would be missing. Write such runs in the format of Halbrand, which is in \
+         docs/data-contract.md"
+    )]
+    UnknownCall { name: String },
     #[error("the run did not end by itself{}", of_reason(.reason.as_deref()))]
     CutShort { reason: Option<String> },
     #[error(

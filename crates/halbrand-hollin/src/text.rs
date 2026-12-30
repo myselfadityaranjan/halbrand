@@ -25,13 +25,14 @@ pub fn counted(count: usize, what: &str) -> String {
     format!("{count} {what}{}", if count == 1 { "" } else { "s" })
 }
 
-/// A name from someone else's file, without characters that could change what a terminal shows.
-fn shown(name: &str) -> String {
+/// Text with names from someone else's file, on one line and without characters that could change
+/// what a terminal shows.
+pub fn printable(text: &str) -> String {
     let escape = |c: char| match c {
         c if c.is_control() => c.escape_default().to_string(),
         c => c.to_string(),
     };
-    name.chars().map(escape).collect()
+    text.chars().map(escape).collect()
 }
 
 /// Writes a table with the first column to the left and all others to the right.
@@ -64,7 +65,7 @@ fn row(cells: [&dyn fmt::Display; 5]) -> Vec<String> {
 fn write_warnings(f: &mut fmt::Formatter<'_>, warnings: &[String]) -> fmt::Result {
     warnings
         .iter()
-        .try_for_each(|w| write!(f, "\n\nWarning: {}", shown(w)))
+        .try_for_each(|w| write!(f, "\n\nWarning: {}", printable(w)))
 }
 
 /// Why this model is the one to report, as the end of a sentence that starts with its name.
@@ -296,10 +297,12 @@ impl ModelResult {
         }
         let recalls = known.per_candidate.iter();
         let weakest = recalls.min_by(|(_, a), (_, b)| a.recall.total_cmp(&b.recall));
-        if let Some((name, agent)) = weakest.filter(|_| known.issued > 0) {
+        let weakest =
+            weakest.filter(|(_, agent)| known.issued > 0 && agent.correct < agent.assigned);
+        if let Some((name, agent)) = weakest {
             lines.push(format!(
                 "Weakest agent: {}, named right in {} of {}",
-                shown(name),
+                printable(name),
                 agent.correct,
                 counted(agent.assigned, "trial")
             ));
@@ -307,7 +310,7 @@ impl ModelResult {
         let agents = known.per_candidate.iter();
         let never: Vec<String> = agents
             .filter(|(_, agent)| agent.times_named == 0)
-            .map(|(name, _)| shown(name))
+            .map(|(name, _)| printable(name))
             .collect();
         if !never.is_empty() && known.issued > 0 {
             lines.push(format!("It never gave these names: {}", never.join(", ")));
@@ -340,7 +343,7 @@ impl ModelResult {
             let sum = |count: fn(&Slice) -> usize| new.iter().map(|s| count(s)).sum::<usize>();
             let mut line = format!(
                 "On {}, unlike every trial it learned from: {} right, {} wrong, {} silent",
-                shown(&conditions),
+                printable(&conditions),
                 sum(|s| s.known.correct),
                 sum(|s| s.known.wrong),
                 sum(|s| s.known.silent)
@@ -371,15 +374,15 @@ fn interval(found: Option<&GroupedInterval>, unit: &str) -> String {
 
 impl fmt::Display for Comparison {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "A: {} with {}", shown(&self.run_a), self.model_a)?;
-        write!(f, "\nB: {} with {}", shown(&self.run_b), self.model_b)?;
+        write!(f, "A: {} with {}", printable(&self.run_a), self.model_a)?;
+        write!(f, "\nB: {} with {}", printable(&self.run_b), self.model_b)?;
         if self.changed_settings.is_empty() {
             f.write_str("\nBoth runs have the same settings.")?;
         }
         for (name, Change { a, b }) in &self.changed_settings {
             let short = |value: &serde_json::Value| match value.as_str() {
-                Some(text) => shown(text),
-                None => shown(&value.to_string()),
+                Some(text) => printable(text),
+                None => printable(&value.to_string()),
             };
             write!(f, "\nChanged: {name}, from {} to {}", short(a), short(b))?;
         }
@@ -484,10 +487,12 @@ fn write_test(
     let more = if a > b { "A" } else { "B" };
     write!(f, "\n{what}: {more} has {} more. ", a.abs_diff(b))?;
     if test.groups_that_differ < FEWEST_GROUPS {
+        let groups = test.groups_that_differ;
+        let differ = if groups == 1 { "differs" } else { "differ" };
         write!(
             f,
-            "Only {} differ, which is too few to tell this from chance.",
-            counted(test.groups_that_differ, "independent group")
+            "Only {} {differ}, which is too few to tell this from chance.",
+            counted(groups, "independent group")
         )
     } else {
         let cases = if test.p_value < 0.001 {
