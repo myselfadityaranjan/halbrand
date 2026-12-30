@@ -458,27 +458,6 @@ fn over_limit(
     ))
 }
 
-/// Warns if a few groups, or a few agents, hold so many of the trials that an interval is too narrow.
-/// In simulations beyond this limit, 95% intervals mostly held the truth less than 90% of the time.
-fn too_uneven<'a>(whom: &str, kind: &str, units: impl Iterator<Item = &'a str>) -> Option<String> {
-    let mut sizes: BTreeMap<&str, usize> = BTreeMap::new();
-    for unit in units {
-        *sizes.entry(unit).or_default() += 1;
-    }
-    let (count, largest) = (sizes.len(), sizes.values().max()?);
-    let sum = |power| sizes.values().map(|n| (*n as f64).powi(power)).sum::<f64>();
-    // This many groups of equal size would say as much.
-    let equal = sum(1) * sum(1) / sum(2);
-    (equal - 1.0 < (count - 1) as f64 / 3.0).then(|| {
-        format!(
-            "the intervals for {whom} can be far too narrow, because they assume {kind}s of \
-             similar size: one of {} has {largest} of {} test trials",
-            counted(count, kind),
-            sum(1)
-        )
-    })
-}
-
 /// How often the test set was opened, this time included.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TestSet {
@@ -604,11 +583,6 @@ impl SealedTest {
         warnings.extend(test_set.warning());
         let problems = [&fit.design_problems, &request.design.problems];
         warnings.extend(that_limit(Step::Evaluation, problems));
-        let labelled = known.iter().filter(|t| t.record.label.is_some());
-        let groups = labelled.map(|t| t.record.group_id.as_str());
-        warnings.extend(too_uneven("known agents", "independent group", groups));
-        let agents = outsiders.iter().filter_map(|t| t.record.label.as_deref());
-        warnings.extend(too_uneven("outsiders", "outsider agent", agents));
         if fit.training_records_sha256.is_none() {
             warnings.push(TRAINED_BY_AN_EARLIER_VERSION.to_string());
         }

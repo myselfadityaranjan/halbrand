@@ -32,7 +32,7 @@ There was no 0.2 release. Its changes are included here.
 - `halbrand compare` shows wrong names, silence, outsiders and changed settings. It says whether both models learned from the same data and whether the difference could be chance.
 - An optional table `outcomes` for the score, success and cost of each trial.
 - [Every table and column](docs/data-contract.md) is documented, with a complete example that builds a study from your own records.
-- `halbrand.grouped_interval`, a confidence interval that holds with few groups of related trials, if the groups have similar sizes.
+- `halbrand.grouped_interval`, a confidence interval that allows for few groups of related trials, and for groups of different sizes.
 - Settings in `study.toml` for the action vocabulary, the naming gate and the grouping of related tasks.
 - The first [study on real traces](studies/swe_bench_harness/REPORT.md).
 - One wheel per system for Python 3.11 and later, including Windows and Python 3.14.

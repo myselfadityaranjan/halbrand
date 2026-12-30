@@ -925,48 +925,6 @@ fn predictions_hold_every_factor_that_the_study_changes() {
     assert_eq!(first.factors, platform);
 }
 
-#[test]
-fn groups_of_very_different_size_are_warned_about() {
-    /// Six tasks with one test trial each, and one with `largest`, which may lack their labels.
-    fn warnings(largest: usize, labelled: bool) -> Vec<String> {
-        let mut study = easy_study();
-        study.retain(|t| t.record.role != Test);
-        study.extend(trials(largest + 6, Test, "A", &A));
-        let sealed = study.iter_mut().filter(|t| t.record.role == Test);
-        for (i, t) in sealed.enumerate() {
-            t.record.group_id = format!("task {}", i.saturating_sub(largest - 1));
-            if i < largest && !labelled {
-                t.record.label = None;
-            }
-        }
-        let (_, report) = run(&study, fit_request(&study, Logistic)).unwrap();
-        report.warnings
-    }
-    assert_eq!(
-        warnings(30, true),
-        [
-            "the intervals for known agents can be far too narrow, because they assume \
-             independent groups of similar size: one of 7 independent groups has 30 of 36 test \
-             trials"
-        ]
-    );
-    // Trials without a label are not part of an interval.
-    assert!(warnings(30, false).is_empty());
-    assert!(warnings(7, true).is_empty() && !warnings(8, true).is_empty());
-}
-
-#[test]
-fn outsider_agents_with_very_different_numbers_of_trials_are_warned_about() {
-    assert_eq!(
-        warnings_about(&[(0, 40), (0, 2), (0, 2)]),
-        [
-            "the intervals for outsiders can be far too narrow, because they assume outsider \
-             agents of similar size: one of 3 outsider agents has 40 of 44 test trials"
-        ]
-    );
-    assert!(warnings_about(&[(0, 4), (0, 2), (0, 2)]).is_empty());
-}
-
 /// The group of the first test trial.
 fn study_group(study: &[Trial]) -> &str {
     let first = study.iter().find(|t| t.record.role == Test).unwrap();

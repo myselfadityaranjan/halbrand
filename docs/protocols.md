@@ -101,7 +101,7 @@ No test trial is dropped without a count:
 
 Intervals treat related trials as one piece of evidence: known trials by `group_by`, outsiders by agent. They use the method of Korn and Graubard, which stays honest with a handful of groups. If all groups agree, each group counts as one trial, so that a perfect small test does not look certain. There is no interval with fewer than two groups.
 
-The intervals assume that the groups are of similar size. If one group is much larger than the others, they can be far too narrow. In simulated tests with 3 to 10 groups, one of them ten times as large as each of the others, a 95% interval held the truth in only 78% to 87% of cases. With one group fifty times as large, it was 9% to 44%. The report warns you if the sizes are so uneven that the trials say no more than about a third as many equal groups would. The same is true of outsider agents with very different numbers of trials.
+A large group next to small ones counts for more than each of them, but not for as much as its size suggests. The interval works with the number of equal groups that would say as much, so it gets wide if one group holds most of the trials. In simulated tests with 3 to 12 groups, one of them up to 200 times as large as each of the others, a 95% interval held the truth in at least 95% of cases. It can still be too narrow if a few groups are all wrong and the rest all right: then it holds in about 9 of 10 studies, and in 8 of 10 if the sizes also differ a lot.
 
 ### 7. Compare two runs on the trials they share
 
