@@ -30,12 +30,20 @@ pub(crate) fn is_own<V: Borrow<Value>>(lines: impl IntoIterator<Item = V>, some:
     })
 }
 
-/// Names one run: harness, agent, task and the number or name of the repeat.
-type Key = (String, String, String, Option<String>);
+/// What the lines of one run have in common.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Key {
+    harness: String,
+    agent: String,
+    task: String,
+    /// The number or name of the repeat.
+    repeat: Option<String>,
+    /// Tasks of two groups are different ones, even if they have the same name.
+    group: Option<String>,
+}
 
 struct Run<'a> {
     first_line: usize,
-    group: Option<String>,
     version: Option<String>,
     recorder: Recorder<'a>,
     steps: Vec<Numbered>,
@@ -71,9 +79,8 @@ pub(super) fn read(
         let place = *places.entry(key.clone()).or_insert_with(|| {
             let run = Run {
                 first_line: line,
-                group: None,
                 version: None,
-                recorder: Recorder::new(context.tools.of(None, &key.0)),
+                recorder: Recorder::new(context.tools.of(None, &key.harness)),
                 steps: Vec::new(),
                 end: None,
             };
@@ -82,13 +89,37 @@ pub(super) fn read(
         });
         fields.add_to(&mut runs[place].1)?;
     }
+    all_say_the_group(&runs, &places)?;
     let traces = runs.into_iter().map(|(key, run)| trace(key, run));
     traces.collect()
 }
 
+/// Refuses a run of which only some lines name the group, because it would become two runs.
+fn all_say_the_group(runs: &[(Key, Run)], places: &BTreeMap<Key, usize>) -> Result<(), TraceError> {
+    // Those without a group come first, and right before the same run with one.
+    let mut keys = places.iter().zip(places.iter().skip(1));
+    let split = keys.find(|((without, _), (with, _))| {
+        let same = Key {
+            group: None,
+            ..(*with).clone()
+        };
+        with.group.is_some() && **without == same
+    });
+    let Some(((_, without), (_, with))) = split else {
+        return Ok(());
+    };
+    let (without, with) = (runs[*without].1.first_line, runs[*with].1.first_line);
+    Err(problem(
+        without,
+        &format!(
+            "this line has no 'group', but line {with} of the same run does. Name it on every line \
+             of the run"
+        ),
+    ))
+}
+
 fn trace(key: Key, mut run: Run) -> Result<Trace, TraceError> {
     in_order(&mut run.steps)?;
-    let (harness, agent, task, repeat) = key;
     let mut recorder = run.recorder;
     if run.steps.is_empty() {
         // The run is known to have ended, so its agent was idle.
@@ -106,12 +137,12 @@ fn trace(key: Key, mut run: Run) -> Result<Trace, TraceError> {
     };
     Ok(Trace {
         origin: Origin {
-            harness: Some(harness),
+            harness: Some(key.harness),
             harness_version: run.version,
-            agent: Some(agent),
-            task: Some(task),
-            group: run.group,
-            repeat,
+            agent: Some(key.agent),
+            task: Some(key.task),
+            group: key.group,
+            repeat: key.repeat,
             model: None,
             complete: true,
             says_end: run.end.is_some(),
@@ -220,7 +251,13 @@ impl<'a> Fields<'a> {
             Some(_) => return Err(self.wrong("run", "a whole number or a name")),
         };
         let [harness, agent, task] = RUN.map(name);
-        Ok((harness?, agent?, task?, repeat))
+        Ok(Key {
+            harness: harness?,
+            agent: agent?,
+            task: task?,
+            repeat,
+            group: self.text("group")?.map(str::to_owned),
+        })
     }
 
     fn add_to(&self, run: &mut Run) -> Result<(), TraceError> {
@@ -234,19 +271,13 @@ impl<'a> Fields<'a> {
                 ),
             ));
         }
-        for (name, known) in [
-            ("group", &mut run.group),
-            ("harness_version", &mut run.version),
-        ] {
-            let Some(text) = self.text(name)? else {
-                continue;
-            };
-            if known.get_or_insert_with(|| text.to_owned()) != text {
+        if let Some(version) = self.text("harness_version")? {
+            if run.version.get_or_insert_with(|| version.to_owned()) != version {
                 let should = format!(
                     "the same in the whole run, which started on line {}",
                     run.first_line
                 );
-                return Err(self.wrong(name, &should));
+                return Err(self.wrong("harness_version", &should));
             }
         }
         let is_step = self.get("action").is_some() || self.get("tool").is_some();

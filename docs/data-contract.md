@@ -517,7 +517,7 @@ Every line names its run:
 |---|---|
 | `harness`, `agent`, `task` | Needed on every line. |
 | `run` | A number or a name that tells repeats of the same task apart. |
-| `group` | Tasks that belong together, such as those of one repository, have the same group. One line of the run is enough. Name it for all runs or for none. |
+| `group` | Tasks that belong together, such as those of one repository, have the same group. Tasks of two groups are different ones, even if they have the same name. Name it on every line or on none. |
 | `harness_version` | One line of the run is enough. |
 
 A line is either one step or the end of a run. A step has these fields:
