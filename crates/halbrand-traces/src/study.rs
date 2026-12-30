@@ -150,19 +150,29 @@ pub fn plan_study(
         let of_task = by_task.entry(&run.task).or_default();
         of_task.entry(cell_of(run)).or_default().push(run);
     }
-    let mut trials = Vec::new();
+    let mut slots = Vec::new();
     for (task, of_task) in &by_task {
         for cell in &cells {
-            let outsider = outsiders.contains(cell.1);
-            match of_task.get(cell) {
-                Some(runs) => {
-                    let numbered = (1..).zip(runs);
-                    trials.extend(numbered.map(|(number, run)| trial(run, number, outsider)));
-                }
-                None => trials.push(missing_trial(task, *cell, outsider)),
-            }
+            let runs: Vec<Option<&Run>> = match of_task.get(cell) {
+                Some(runs) => runs.iter().copied().map(Some).collect(),
+                None => vec![None],
+            };
+            slots.extend((1..).zip(runs).map(|(number, run)| Slot {
+                task,
+                cell: *cell,
+                number,
+                run,
+            }));
         }
     }
+    let trial_names: Vec<_> = slots.iter().map(Slot::trial_name).collect();
+    let block_names: Vec<_> = slots.iter().map(Slot::block_name).collect();
+    let ids = identifiers(&trial_names)
+        .into_iter()
+        .zip(identifiers(&block_names));
+    let trials = slots.iter().zip(ids);
+    let trials = trials.map(|(slot, (trial, block))| slot.trial(trial, block, outsiders));
+    let trials: Vec<Trial> = trials.collect();
     let runs: Vec<Cell> = cells.iter().map(|cell| summary(*cell, &by_task)).collect();
     let mut warnings = warnings(found, &cells, &by_task);
     warnings.extend(runs.iter().flat_map(unclear));
@@ -201,61 +211,92 @@ fn refuse_almost_the_same(what: &'static str, names: &BTreeSet<&str>) -> Result<
     Ok(())
 }
 
-/// `number` says which run of the task it is for this agent in this harness, counted from 1.
-fn trial(run: &Run, number: usize, outsider: bool) -> Trial {
-    let mut id = format!("{}/{}/{}", run.task, run.harness, run.agent);
-    if let Some(repeat) = &run.repeat {
-        id = format!("{id}/{repeat}");
+/// One planned run of an agent on a task.
+struct Slot<'a> {
+    task: &'a str,
+    cell: CellKey<'a>,
+    /// Which run of the task it is for this agent in this harness, counted from 1.
+    number: usize,
+    run: Option<&'a Run>,
+}
+
+impl Slot<'_> {
+    fn trial_name(&self) -> Vec<String> {
+        let repeat = self.run.and_then(|run| run.repeat.as_deref());
+        let parts = [
+            Some(self.task),
+            Some(self.cell.0),
+            Some(self.cell.1),
+            repeat,
+        ];
+        parts.into_iter().flatten().map(str::to_owned).collect()
     }
-    let block = match number {
-        1 => run.task.clone(),
-        _ => format!("{}/{number}", run.task),
-    };
-    Trial {
-        trial_id: identifier(&id),
-        block_id: identifier(&block),
-        outsider,
-        harness: run.harness.clone(),
-        harness_version: run.harness_version.clone(),
-        agent: run.agent.clone(),
-        task: run.task.clone(),
-        failed: run.trace.is_err().then_some(Failure::UnreadableTrace),
-        actions: match &run.trace {
-            Ok(actions) => actions.shared.clone(),
-            Err(_) => Vec::new(),
-        },
-        outcome: Some(run.outcome).filter(Outcome::is_known),
+
+    fn block_name(&self) -> Vec<String> {
+        let number = (self.number > 1).then(|| self.number.to_string());
+        [self.task.to_owned()].into_iter().chain(number).collect()
+    }
+
+    fn trial(&self, trial_id: String, block_id: String, outsiders: &BTreeSet<String>) -> Trial {
+        let actions = self.run.map(|run| run.trace.as_ref());
+        Trial {
+            trial_id,
+            block_id,
+            outsider: outsiders.contains(self.cell.1),
+            harness: self.cell.0.to_owned(),
+            harness_version: self.run.and_then(|run| run.harness_version.clone()),
+            agent: self.cell.1.to_owned(),
+            task: self.task.to_owned(),
+            failed: match actions {
+                None => Some(Failure::NoTrace),
+                Some(Err(_)) => Some(Failure::UnreadableTrace),
+                Some(Ok(_)) => None,
+            },
+            actions: match actions {
+                Some(Ok(actions)) => actions.shared.clone(),
+                _ => Vec::new(),
+            },
+            outcome: self.run.map(|run| run.outcome).filter(Outcome::is_known),
+        }
     }
 }
 
-fn missing_trial(task: &str, (harness, agent): CellKey, outsider: bool) -> Trial {
-    Trial {
-        trial_id: identifier(&format!("{task}/{harness}/{agent}")),
-        block_id: identifier(task),
-        outsider,
-        harness: harness.to_owned(),
-        harness_version: None,
-        agent: agent.to_owned(),
-        task: task.to_owned(),
-        failed: Some(Failure::NoTrace),
-        actions: Vec::new(),
-        outcome: None,
+/// The ids for names that have several parts. Parts can hold a slash themselves, so two names that
+/// would get the same id get a digest of their parts as well.
+fn identifiers(names: &[Vec<String>]) -> Vec<String> {
+    let mut alike: BTreeMap<String, BTreeSet<&[String]>> = BTreeMap::new();
+    for name in names {
+        alike.entry(name.join("/")).or_default().insert(name);
     }
+    let ids = names.iter().map(|name| {
+        let joined = name.join("/");
+        if alike[&joined].len() == 1 {
+            identifier(&joined)
+        } else {
+            with_digest(&joined, &format!("{name:?}"))
+        }
+    });
+    ids.collect()
 }
 
 /// A name as an id, which holds at most 64 plain characters.
 fn identifier(name: &str) -> String {
-    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '-');
-    if !name.is_empty() && name.len() <= 64 && name.chars().all(plain) {
+    if !name.is_empty() && name.len() <= 64 && name.chars().all(is_plain) {
         return name.to_owned();
     }
-    let digest = sha256_hex(name.as_bytes());
-    let start: String = name
-        .chars()
-        .take(51)
-        .map(|c| if plain(c) { c } else { '-' })
-        .collect();
+    with_digest(name, name)
+}
+
+/// The start of a name, and a digest of what makes it unique.
+fn with_digest(name: &str, unique: &str) -> String {
+    let digest = sha256_hex(unique.as_bytes());
+    let start = name.chars().take(51);
+    let start: String = start.map(|c| if is_plain(c) { c } else { '-' }).collect();
     format!("{start}-{}", &digest[..12])
+}
+
+fn is_plain(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '-')
 }
 
 fn study_toml(
@@ -636,4 +677,24 @@ fn shown(name: &str) -> String {
         }
     }
     safe
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn only_the_same_name_gets_the_same_id(names in vec(vec("[a/2]{1,3}", 1..4), 1..20)) {
+            let ids = identifiers(&names);
+            for (name, id) in names.iter().zip(&ids) {
+                for (other, other_id) in names.iter().zip(&ids) {
+                    prop_assert_eq!(name == other, id == other_id, "{:?} {:?}", name, other);
+                }
+            }
+        }
+    }
 }

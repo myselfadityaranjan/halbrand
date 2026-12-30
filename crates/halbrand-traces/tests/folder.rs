@@ -483,6 +483,38 @@ fn what_neither_the_path_nor_the_file_says_stops_the_import() {
 }
 
 #[test]
+fn different_runs_never_get_the_same_id() {
+    let line = |harness: &str, agent: &str, task: &str, run: Option<u32>| {
+        json!({"harness": harness, "agent": agent, "task": task, "run": run, "action": "read"})
+            .to_string()
+    };
+    let lines = [
+        line("h", "a", "t", None),
+        // The second run of one task, and the first run of another task or another agent.
+        line("h", "a", "t", Some(2)),
+        line("h", "a", "t/2", None),
+        line("h", "a/2", "t", None),
+        // Two harnesses whose names end where those of their agents begin.
+        line("h/x", "y", "t", None),
+        line("h", "x/y", "t", None),
+    ];
+    let root = TempDir::new().unwrap();
+    write(root.path(), "runs.jsonl", lines.join("\n"));
+    let trials = plan(&root, "{harness}/{agent}/{task}").unwrap().trials;
+    let ids: BTreeSet<_> = trials.iter().map(|t| &*t.trial_id).collect();
+    assert_eq!(ids.len(), trials.len());
+    let block = |id: &str| &trials.iter().find(|t| t.trial_id == id).unwrap().block_id;
+    // Names that nothing else looks like stay as they are.
+    assert_eq!(block("t/h/a"), "t");
+    let alike = ["t/h/a/2", "t/h/x/y", "t/2/h/a/2"];
+    assert_eq!(alike.map(|id| ids.contains(id)), [false, false, true]);
+    let tasks_of = trials.iter().map(|t| (&t.block_id, &t.task));
+    let blocks: BTreeSet<_> = tasks_of.collect();
+    let names: BTreeSet<_> = trials.iter().map(|t| &t.block_id).collect();
+    assert_eq!((names.len(), blocks.len()), (3, 3));
+}
+
+#[test]
 fn a_path_and_a_file_that_name_different_tasks_stop_the_import() {
     let root = TempDir::new().unwrap();
     for agent in ["one", "two"] {
