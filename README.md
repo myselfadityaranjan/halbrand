@@ -6,7 +6,7 @@
 [![Rust Core](https://img.shields.io/badge/Core-Rust_PyO3_%2B_WASM-orange.svg)](#architecture)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](https://github.com/myselfadityaranjan/halbrand/blob/main/pyproject.toml)
 
-Halbrand reads the traces of AI agents and checks what they can and cannot show. On public traces, the first 20 steps of GPT-5 and Qwen3-Coder tell them apart 98% of the time in one harness. In another harness, the same signs point to the wrong model two times out of three. [See the case](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/harness-check.md).
+Halbrand reads the traces of AI agents and checks what they can and cannot show. On public traces, the first 10 steps of GPT-5 and Qwen3-Coder tell them apart 96% of the time in one harness. In another harness, the same signs point to the wrong model two times out of three. [See the case](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/harness-check.md).
 
 It is also a research framework for recognising agents by their behaviour. Before you train a model, it finds missing comparisons, evidence that arrived too late, related tasks on both sides of a split, and unknown agents that any model would have to misname.
 
@@ -29,7 +29,7 @@ pip install .
 
 The `python3` that comes with macOS is 3.9, which is too old. If you see that version, install a newer Python and use its command instead, such as `python3.13`.
 
-Put your OpenHands or mini-swe-agent traces in a folder as `harness/model/task.json`, and ask:
+Put the traces of your agents in a folder as `harness/model/task.json`, and ask:
 
 ```sh
 halbrand import traces/ --out study.hb
@@ -42,11 +42,11 @@ Could the harness explain the differences between these agents?
 YES. What sets these agents apart in one harness does not fully carry over to the other.
   Agents                Harness          Tasks          5 steps  10 steps  20 steps  40 steps
   gpt-5 vs qwen3-coder  mini, openhands    500  within      91%       96%       98%       99%
-                                                across      34%       20%       33%       86%
+                                                across      40%       31%       49%       90%
   -> Compare them within one harness at a time, and say which.
 ```
 
-If you ran your agents with [Harbor](https://github.com/harbor-framework/harbor), import its jobs folder with `--layout harbor`.
+`import` reads the traces of OpenHands, mini-swe-agent, SWE-agent, Claude Code, Codex and Inspect, and the jobs folder of [Harbor](https://github.com/harbor-framework/harbor) with `--layout harbor`. For any other harness, write [one JSON object per line](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/data-contract.md#a-format-you-can-write-yourself).
 
 [Is it the agent or the harness?](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/harness-check.md) explains every answer, how it is measured and how often it is wrong.
 
@@ -74,7 +74,7 @@ halbrand fit demo.hb --model logistic --challenger white_tree
 halbrand test demo.hb
 ```
 
-For recordings in another format, `halbrand plan study.toml --out run-01.hb` creates an empty bundle that you fill through `halbrand.RunBundle`.
+For recordings that are not traces of actions, such as browser events, `halbrand plan study.toml --out run-01.hb` creates an empty bundle that you fill through `halbrand.RunBundle`.
 
 Underneath those commands, a compiled Rust core (`PyO3` + `Rayon`) executes deterministic two-clock replay, content-free feature extraction, lineage-aware experimental design checks, and exact Minimum *p*-Union feasibility optimization—while the researcher never needs to write Rust.
 
