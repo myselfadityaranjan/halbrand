@@ -29,7 +29,7 @@ impl fmt::Display for PlanReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut sections = vec![
             "Does every agent have a run of every task in every harness (runner)?".to_owned(),
-            wrap(&self.answer()),
+            wrap(&format!("{}{}", self.answer(), self.other_parts())),
         ];
         sections.extend(self.missing_runs());
         sections.push(format!("How the runs are used:\n{}", self.parts_table()));
@@ -72,14 +72,26 @@ impl PlanReport {
         }
     }
 
+    /// What the answer about the fit and selection tasks leaves out.
+    fn other_parts(&self) -> String {
+        match self.sealed_missing_slots.len() {
+            0 => String::new(),
+            n => format!(" The calibration and test tasks lack {}.", count(n, "run")),
+        }
+    }
+
     /// Which runs to collect, by agent and harness.
     fn missing_runs(&self) -> Option<String> {
         let mut kinds: BTreeMap<(&str, &str, &str), Vec<&str>> = BTreeMap::new();
-        for slot in &self.coverage.missing_slots {
+        let development = &self.coverage.missing_slots;
+        for slot in development.iter().chain(&self.sealed_missing_slots) {
             let kind = (&*slot.candidate, &*slot.runner, &*slot.condition);
             kinds.entry(kind).or_default().push(&slot.block_id);
         }
-        let first = self.coverage.recommendations.first()?;
+        let start = match self.coverage.recommendations.first() {
+            Some(best) => &best.slots[..],
+            None => self.sealed_missing_slots.get(..1)?,
+        };
 
         let conditions = self.conditions.len() > 1;
         let row = |agent: &str, harness: &str, condition: &str, tasks: &str| {
@@ -98,15 +110,12 @@ impl PlanReport {
                     row(agent, harness, condition, &tasks)
                 }),
         );
-        let mut text = format!(
-            "What to collect for the fit and selection tasks:\n{}",
-            table(&rows)
-        );
+        let mut text = format!("What to collect:\n{}", table(&rows));
         if kinds.len() > MOST_ROWS {
             let more = kinds.len() - MOST_ROWS;
             let _ = write!(text, "\n  ... and {more} more, listed with --json");
         }
-        let runs: Vec<String> = first.slots.iter().map(one_run).collect();
+        let runs: Vec<String> = start.iter().map(one_run).collect();
         let _ = write!(text, "\n  -> Start with {}.", runs.join(" and "));
         Some(text)
     }

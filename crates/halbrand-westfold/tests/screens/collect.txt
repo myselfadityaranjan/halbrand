@@ -1,10 +1,12 @@
 Does every agent have a run of every task in every harness (runner)?
 
-NOT YET. 6 runs missing, from 6 of 13 fit and selection tasks.
+NOT YET. 6 runs missing, from 6 of 13 fit and selection tasks. The calibration and test tasks
+lack 5 runs.
 
-What to collect for the fit and selection tasks:
+What to collect:
   Agent  Harness  Missing from
-  B      Y        6 tasks (t04, t05, t06, ...)
+  A      X        1 task (t00)
+  B      Y        10 tasks (t04, t05, t06, ...)
   -> Start with B in Y on t04.
 
 How the runs are used:

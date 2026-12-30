@@ -41,15 +41,31 @@ impl StudySplits {
             return Err(WestfoldError::NotSplit);
         }
         let stored = Self::stored(tables, trials)?;
-        let missing = stored.without_a_row(trials);
-        if missing.is_empty() {
-            return stored.checked(trials);
+        match stored.not_placed(tables, trials)?[..] {
+            [] => stored.checked(trials),
+            ref added => Err(WestfoldError::NotPlaced {
+                trials: names(added),
+            }),
         }
-        let trials = some_of(missing.iter().map(|t| t.id), "trial");
-        Err(match stored.made_with {
-            Some(_) => WestfoldError::NotPlaced { trials },
-            None => WestfoldError::NoSuppliedSplit { trials },
-        })
+    }
+
+    /// The trials that have no part yet, unless they can never get one in these splits.
+    fn not_placed<'t, 'a>(
+        &self,
+        tables: &StudyTables,
+        trials: &'t [Trial<'a>],
+    ) -> WestfoldResult<Vec<&'t Trial<'a>>> {
+        let placed: BTreeSet<&str> = self.rows.iter().map(|r| r.trial_id.as_str()).collect();
+        let added: Vec<_> = trials.iter().filter(|t| !placed.contains(t.id)).collect();
+        if added.is_empty() {
+            return Ok(added);
+        }
+        let trials = names(&added);
+        match self.made_with {
+            None => Err(WestfoldError::NoSuppliedSplit { trials }),
+            Some(_) if tables.test_opened => Err(WestfoldError::AddedAfterTest { trials }),
+            Some(_) => Ok(added),
+        }
     }
 
     /// The role of every trial that may be used.
@@ -121,26 +137,11 @@ impl StudySplits {
         })
     }
 
-    fn without_a_row<'t, 'a>(&self, trials: &'t [Trial<'a>]) -> Vec<&'t Trial<'a>> {
-        let placed: BTreeSet<&str> = self.rows.iter().map(|r| r.trial_id.as_str()).collect();
-        trials.iter().filter(|t| !placed.contains(t.id)).collect()
-    }
-
     /// Finds a part for trials that were added, and for outsiders whose agent is now known.
     fn with_the_rest(mut self, tables: &StudyTables, trials: &[Trial]) -> WestfoldResult<Self> {
-        let added = self.without_a_row(trials);
-        let names = || some_of(added.iter().map(|t| t.id), "trial");
-        if self.made_with.is_none() {
-            return match added.is_empty() {
-                true => Ok(self),
-                false => Err(WestfoldError::NoSuppliedSplit { trials: names() }),
-            };
-        }
-        if tables.test_opened {
-            return match added.is_empty() {
-                true => Ok(self),
-                false => Err(WestfoldError::AddedAfterTest { trials: names() }),
-            };
+        let added = self.not_placed(tables, trials)?;
+        if self.made_with.is_none() || tables.test_opened {
+            return Ok(self);
         }
 
         let seed = tables.settings.seed;
@@ -194,6 +195,10 @@ impl StudySplits {
         check_groups_are_not_split(trials, &self.roles())?;
         Ok(self)
     }
+}
+
+fn names(trials: &[&Trial]) -> String {
+    some_of(trials.iter().map(|t| t.id), "trial")
 }
 
 /// Added to the group of outsider trials, because they have other roles than the known ones.

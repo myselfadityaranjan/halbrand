@@ -55,6 +55,60 @@ fn the_missing_corner_is_the_run_to_collect() {
     assert_eq!(first.newly_completed_runner_contrasts, 1);
 }
 
+/// The first run to collect lets agents meet in a new runner. Among equals, the runner with the
+/// fewest runs comes first.
+#[test]
+fn what_to_collect_first_has_a_fixed_order() {
+    let runs = [
+        ("b1", "A", "X"),
+        ("b1", "A", "Y"),
+        ("b1", "B", "Y"),
+        ("b2", "A", "X"),
+        ("b2", "B", "X"),
+        ("b2", "B", "Y"),
+        ("b3", "A", "X"),
+        ("b3", "B", "X"),
+        ("b3", "B", "Y"),
+    ];
+    let order = |runs: &[(&str, &str, &str)]| -> Vec<(String, String, bool)> {
+        let observed: Vec<ObservedSlot> = runs.iter().map(|(b, a, r)| slot(b, a, r)).collect();
+        let found = analyze(&observed).recommendations.into_iter();
+        let first = found.map(|r| (r.slots[0].clone(), r.completes_missing_factor_overlap));
+        first
+            .map(|(s, new)| (s.block_id, s.candidate + &s.runner, new))
+            .collect()
+    };
+    let expected = |rows: &[(&str, &str, bool)]| -> Vec<(String, String, bool)> {
+        let rows = rows.iter();
+        rows.map(|(b, cell, new)| ((*b).into(), (*cell).into(), *new))
+            .collect()
+    };
+    // X has five runs and Y has four, so Y comes first, although b1 lacks a run in X.
+    let all = [
+        ("b2", "AY", false),
+        ("b3", "AY", false),
+        ("b1", "BX", false),
+    ];
+    assert_eq!(order(&runs), expected(&all));
+    // Without b1, agent A was never seen in Y.
+    let new = [("b2", "AY", true), ("b3", "AY", true)];
+    assert_eq!(order(&runs[3..]), expected(&new));
+}
+
+/// No single run completes a comparison in a block that has none, but two runs do.
+#[test]
+fn a_block_without_runs_needs_two() {
+    let failed = ObservedSlot {
+        completed: false,
+        ..slot("b1", "A", "X")
+    };
+    let plan = analyze(&[failed]);
+    assert_eq!(plan.missing_count, 4);
+    let best = &plan.recommendations[0];
+    assert_eq!((best.slots.len(), best.total_new_contrasts), (2, 1));
+    assert!(best.completes_missing_factor_overlap);
+}
+
 #[test]
 fn repeated_runs_count_once() {
     let mut observed = vec![
@@ -119,6 +173,9 @@ fn a_fit_needs_every_agent_and_shared_runners() {
         .weak
         .unwrap()
         .contains("by only 1 usable fit trial under"));
+
+    let few = judge(&[("A", "X", 4), ("B", "X", 9), ("C", "X", 9)]);
+    assert!(few.weak.unwrap().ends_with("collect at least 5"));
 
     let enough = judge(&[("A", "X", 5), ("B", "X", 9), ("B", "Y", 5), ("C", "Y", 9)]);
     assert_eq!(

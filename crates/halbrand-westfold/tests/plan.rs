@@ -5,11 +5,11 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
-use common::{add, add_task, crossed, plan_and_store, record, study};
+use common::{add, add_task, crossed, parts, plan_and_store, record, study};
 use halbrand_anor::{LabelSource, TerminalStatus};
 use halbrand_westfold::{
-    check_factor, plan, setup_shortcut, CoverageStatus, FactorStatus, PlanReport, SplitRole,
-    StudyTables, TrialSplitRow, WarningCode, WestfoldError,
+    check_factor, check_tables, plan, setup_shortcut, CoverageStatus, FactorStatus, PlanReport,
+    SplitRole, StudyTables, TrialSplitRow, WarningCode, WestfoldError,
 };
 use proptest::prelude::*;
 
@@ -45,6 +45,7 @@ fn lose_events(tables: &mut StudyTables, lost: impl Fn(&str) -> bool) {
 fn a_crossed_study_has_nothing_to_warn_about() {
     let report = report(&crossed(30));
     assert_eq!(report.status, CoverageStatus::Crossed);
+    assert!(report.complete);
     assert_eq!(report.warnings, Vec::<String>::new());
     assert_eq!(report.training_refused, None);
     assert_eq!(report.context_shortcut_accuracy, Some(0.5));
@@ -80,6 +81,17 @@ fn runs_without_all_their_events_do_not_link_agents() {
         problems(&report),
         [WarningCode::NoSharedRunner, WarningCode::SetupNamesAgent]
     );
+}
+
+/// Old tables do not say how many events were lost.
+#[test]
+fn runs_that_do_not_mention_lost_events_count() {
+    let mut tables = crossed(12);
+    let expected = report(&tables);
+    for trial in &mut tables.trials {
+        trial.dropped_events = None;
+    }
+    assert_eq!(report(&tables), expected);
 }
 
 #[test]
@@ -186,8 +198,113 @@ fn an_agent_without_a_usable_run_is_named() {
     tables.settings.candidates.push("C".into());
     let report = report(&tables);
     assert_eq!(report.status, CoverageStatus::Collect);
-    assert_eq!(problems(&report), [WarningCode::AgentNeverRan]);
-    assert!(report.warnings[0].starts_with("no usable run of C in the fit and selection tasks"));
+    assert_eq!(problems(&report), [WarningCode::AgentNeverRan; 3]);
+    assert_eq!(
+        report.warnings,
+        [
+            "no usable run of C in the fit and selection tasks, so a model learns nothing about C",
+            "no usable run of C in the calibration tasks, so the calibration says nothing about C",
+            "no usable run of C in the test tasks, so the test says nothing about C",
+        ]
+    );
+}
+
+/// Each step has its own warning, and a run without a context record cannot be compared.
+#[test]
+fn the_step_that_lacks_an_agent_is_named() {
+    let mut tables = crossed(24);
+    plan_and_store(&mut tables).unwrap();
+    for (part, warning) in [
+        (
+            SplitRole::Calibration,
+            "no usable run of B in the calibration tasks, so the calibration says nothing about B",
+        ),
+        (
+            SplitRole::Test,
+            "no usable run of B in the test tasks, so the test says nothing about B",
+        ),
+    ] {
+        let mut tables = tables.clone();
+        let parts = parts(&tables);
+        forget(&mut tables, false, true, |id| {
+            id.contains("/B/") && parts[&id[..3]] == part
+        });
+        let warnings = report(&tables).warnings;
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert_eq!(warnings[0], warning);
+        assert!(warnings[1].contains("without a context record"));
+    }
+}
+
+/// Forgets the label, the context record or both of every run for which `lost` is true.
+fn forget(tables: &mut StudyTables, label: bool, context: bool, lost: impl Fn(&str) -> bool) {
+    if label {
+        tables.labels.retain(|l| !lost(&l.trial_id));
+    }
+    if context {
+        tables.context.retain(|id, _| !lost(id));
+    }
+}
+
+/// Runs that are planned but did not happen yet have no records. Their tasks used to drop out of
+/// the count, so the plan called the study complete.
+#[test]
+fn tasks_without_any_record_are_missing() {
+    for (label, context) in [(true, true), (true, false), (false, true)] {
+        let mut tables = crossed(24);
+        plan_and_store(&mut tables).unwrap();
+        let expected = |part: &[SplitRole]| {
+            let parts = parts(&tables).into_iter();
+            4 * parts
+                .filter(|(task, role)| task.as_str() < "t12" && part.contains(role))
+                .count()
+        };
+        let [fit, selection, calibration, test] = SplitRole::PARTS.map(|part| expected(&[part]));
+        forget(&mut tables, label, context, |id| id < "t12");
+        let report = report(&tables);
+        assert_eq!(report.status, CoverageStatus::Collect);
+        assert!(!report.complete);
+        assert_eq!(report.coverage.blocks, 16);
+        assert_eq!(report.coverage.missing_count, fit + selection);
+        assert_eq!(report.sealed_missing_slots.len(), calibration + test);
+        let missing = |part| report.parts[&part].missing_trials.unwrap();
+        assert_eq!(
+            SplitRole::PARTS.map(missing),
+            [fit, selection, calibration, test]
+        );
+    }
+}
+
+/// The fit and selection tasks are complete, but nothing tests agent B.
+#[test]
+fn runs_that_only_the_sealed_parts_lack_are_missing_too() {
+    let mut tables = crossed(24);
+    plan_and_store(&mut tables).unwrap();
+    let parts = parts(&tables);
+    let sealed = |id: &str| matches!(parts[&id[..3]], SplitRole::Calibration | SplitRole::Test);
+    lose_events(&mut tables, |id| id.contains("/B/") && sealed(id));
+    let report = report(&tables);
+    assert_eq!(report.status, CoverageStatus::Crossed);
+    assert!(!report.complete);
+    assert_eq!(report.sealed_missing_slots.len(), 16);
+    assert!(report
+        .sealed_missing_slots
+        .iter()
+        .all(|slot| slot.candidate == "B"));
+    assert_eq!(problems(&report), [WarningCode::AgentNeverRan; 2]);
+    let screen = report.to_string();
+    assert!(
+        screen.contains(
+            "YES, in 16 fit and selection tasks and 2 harnesses. The calibration and test tasks \
+             lack 16 runs."
+        ),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("\n  B      X        8 tasks (t"),
+        "{screen}"
+    );
+    assert!(screen.contains("\n  -> Start with B in X on t"), "{screen}");
 }
 
 #[test]
@@ -203,12 +320,12 @@ fn runs_without_a_label_or_context_are_counted() {
         report.warnings,
         [
             format!(
-                "1 known trial ({}) without a label: this plan leaves them out",
+                "1 known trial ({}) without a label: this plan counts them as missing",
                 ids[0]
             ),
             format!(
                 "5 known trials ({}, {}, {}, ...) without a context record that names the runner: \
-                 this plan leaves them out",
+                 this plan counts them as missing",
                 ids[1], ids[2], ids[3]
             ),
         ]
@@ -268,7 +385,6 @@ fn a_setup_that_says_little_is_not_a_problem() {
     assert_eq!(report.warnings, Vec::<String>::new());
 }
 
-/// Expected hits come from version 0.2, with scikit-learn 1.10 fitting to a tolerance of 1e-10.
 /// Marks agent B under runner Y in tasks for which `marked` holds, so that nothing else says more.
 fn mark(tables: &mut StudyTables, marked: impl Fn(usize) -> bool) {
     record(tables, "platform", |agent, runner, i| {
@@ -298,15 +414,61 @@ fn a_certain_but_small_advantage_is_not_a_problem() {
     assert_eq!(large.context_shortcut_fields, ["platform"]);
 }
 
+/// Naming B in 24 of 60 tasks is right in 60% of runs, which is 10 points above chance.
+#[test]
+fn ten_points_above_chance_are_worth_a_warning() {
+    for (tasks, fields) in [(23, &[][..]), (24, &["platform"][..])] {
+        let mut tables = crossed(60);
+        mark(&mut tables, |task| task < tasks);
+        assert_eq!(shortcut_fields(&tables), fields, "{tasks} tasks");
+    }
+}
+
 /// The runner varies too, so two fields are tested and luck gets two chances: 2 / 2^5 is more than
-/// 0.05, and 2 / 2^6 is less.
+/// 0.05, and 2 / 2^6 is less. Fields that never change are not tested.
 #[test]
 fn luck_is_counted_for_every_field_that_varies() {
     for (tasks, fields) in [(5, &[][..]), (6, &["platform"][..])] {
         let mut tables = crossed(8);
+        for constant in ["network", "region"] {
+            record(&mut tables, constant, |_, _, _| Some("same".into()));
+        }
         mark(&mut tables, |task| task < tasks);
         assert_eq!(shortcut_fields(&tables), fields, "{tasks} tasks");
     }
+}
+
+/// One field knows agent B under runner X, and the other one under Y. Together they know it always.
+#[test]
+fn the_warning_quotes_what_works_best() {
+    let quoted = |tables: &StudyTables| {
+        let report = report(tables);
+        let text = report.warnings[0].clone();
+        let percent = text.split("agent in ").nth(1).unwrap().split(' ').next();
+        (
+            report.context_shortcut_accuracy.unwrap(),
+            percent.unwrap().to_owned(),
+        )
+    };
+    let mut tables = crossed(30);
+    for (field, at) in [("platform", "X"), ("network", "Y")] {
+        record(&mut tables, field, |agent, runner, _| {
+            Some(format!("{}", (agent, runner) == ("B", at)))
+        });
+    }
+    assert_eq!(quoted(&tables), (1.0, "100%".to_owned()));
+
+    // Fields that say nothing can also mislead the classifier that sees them all.
+    let mut tables = crossed(30);
+    mark(&mut tables, |_| true);
+    for noise in 2..9 {
+        record(&mut tables, &format!("noise{noise}"), |_, _, i| {
+            Some(format!("{}", i * i * noise % 23))
+        });
+    }
+    let (together, percent) = quoted(&tables);
+    assert!(together < 0.70, "{together}");
+    assert_eq!(percent, "75%");
 }
 
 #[test]
@@ -329,6 +491,7 @@ fn names_of_tasks_are_not_part_of_the_setup() {
     assert_eq!(shortcut_fields(&tables), Vec::<String>::new());
 }
 
+/// Expected hits come from version 0.2, with scikit-learn 1.10 fitting to a tolerance of 1e-10.
 #[test]
 fn the_shortcut_is_what_scikit_learn_measures() {
     for (agents, hits, chance) in [(2, 49.0 / 80.0, 0.5), (3, 64.0 / 120.0, 1.0 / 3.0)] {
@@ -535,6 +698,18 @@ fn related_trials_in_two_parts_are_refused() {
         matches!(error, WestfoldError::SplitLeakage { .. }),
         "{error}"
     );
+    assert_eq!(check_tables(&tables).unwrap_err(), error);
+}
+
+#[test]
+fn listed_agents_are_not_expected_on_a_task_that_only_outsiders_ran() {
+    let mut tables = crossed(3);
+    add(&mut tables, "t50", "O", "X");
+    all_in(&mut tables, SplitRole::Fit);
+    let report = report(&tables);
+    let fit = &report.parts[&SplitRole::Fit];
+    assert_eq!((fit.tasks, fit.missing_trials), (4, Some(0)));
+    assert!(report.complete);
 }
 
 #[test]
@@ -566,8 +741,9 @@ fn two_tasks_are_too_few_to_train() {
     assert_eq!(report(&crossed(3)).training_refused, None);
 }
 
+/// The first rule left 4 tasks without a test part. The next task goes there.
 #[test]
-fn old_splits_without_a_test_part_ask_for_a_new_study() {
+fn a_part_that_an_old_rule_left_empty_gets_the_next_task() {
     let mut tables = crossed(4);
     plan_and_store(&mut tables).unwrap();
     for row in &mut tables.splits {
@@ -576,14 +752,59 @@ fn old_splits_without_a_test_part_ask_for_a_new_study() {
         }
     }
     tables.splits_made_with.as_mut().unwrap().rule = 1;
-    let refused = report(&tables).training_refused.unwrap();
-    assert!(
-        refused.contains("An older version of Halbrand made these splits"),
-        "{refused}"
+    assert_eq!(
+        report(&tables).training_refused.unwrap(),
+        "no task is left for test, so a trained model cannot be tested. This study has 4 \
+         independent tasks, but they keep the parts they already have. Let a listed agent run a \
+         new task, which becomes a test task, or make a new study"
     );
+    let supplied = StudyTables {
+        splits_made_with: None,
+        ..tables.clone()
+    };
     // Whoever supplies splits may test somewhere else.
-    tables.splits_made_with = None;
-    assert_eq!(report(&tables).training_refused, None);
+    assert_eq!(report(&supplied).training_refused, None);
+
+    add_task(&mut tables, 4);
+    assert_eq!(
+        plan_and_store(&mut tables).unwrap().report.training_refused,
+        None
+    );
+    assert_eq!(parts(&tables)["t04"], SplitRole::Test);
+}
+
+/// Three tasks are enough, but the only calibration task was withdrawn.
+#[test]
+fn a_part_that_was_withdrawn_is_not_blamed_on_the_number_of_tasks() {
+    let withdraw = |tables: &mut StudyTables, part| {
+        let rows = tables.splits.iter().filter(|row| row.role == part);
+        tables.withdrawn = rows.map(|row| row.trial_id.clone()).collect();
+    };
+    let mut tables = crossed(4);
+    plan_and_store(&mut tables).unwrap();
+    withdraw(&mut tables, SplitRole::Calibration);
+    let refused = |tables: &StudyTables| report(tables).training_refused.unwrap();
+    // The empty part has one warning, and none for each agent that did not run there.
+    assert_eq!(report(&tables).warnings.len(), 1);
+    let advice = "This study has 3 independent tasks, but they keep the parts they already have. ";
+    let new_task = "Let a listed agent run a new task, which becomes a calibration task, or make";
+    assert!(refused(&tables).contains(&format!("{advice}{new_task}")));
+    // Nothing can join any more.
+    tables.test_opened = true;
+    assert!(refused(&tables).ends_with(&format!("{advice}Make a new study")));
+
+    let mut tables = crossed(8);
+    plan_and_store(&mut tables).unwrap();
+    withdraw(&mut tables, SplitRole::Selection);
+    let report = report(&tables);
+    assert_eq!(report.training_refused, None);
+    let advice = "This study has 7 independent tasks, but they keep the parts they already have. \
+                  Add more tasks, or make a new study";
+    assert!(
+        report.warnings[0].ends_with(advice),
+        "{:?}",
+        report.warnings
+    );
 }
 
 // --- Labels, outsiders and age -----------------------------------------------------------------
@@ -675,9 +896,38 @@ fn outsiders_that_nothing_can_use_are_reported() {
     assert_eq!(report.outsiders.excluded_trials, 36);
     assert_eq!(report.warnings.len(), 3);
     assert!(report.warnings[0].starts_with("36 outsider trials have no label"));
-    assert!(report.warnings[1].starts_with("no outsider trial is left for calibration"));
-    assert!(report.warnings[1].contains("36 of 36 are left out"));
-    assert!(report.warnings[2].starts_with("no outsider trial is left for the test"));
+    let calibration = report.warnings[1].as_str();
+    assert!(
+        calibration.starts_with(
+            "no outsider trial can be used for calibration, so a trained model may never name an \
+             agent. Left out, because the agent is unknown or belongs to another part than the \
+             task: 6 trials (t"
+        ),
+        "{calibration}"
+    );
+    assert!(report.warnings[2].starts_with("no outsider trial can be used for test, so nothing"));
+}
+
+/// Three outsider agents, but only on fit tasks: nothing was left out.
+#[test]
+fn outsiders_that_never_ran_a_part_are_not_called_left_out() {
+    let mut tables = crossed(12);
+    tables.settings.outside_candidate_test = true;
+    plan_and_store(&mut tables).unwrap();
+    let parts = parts(&tables);
+    let fit = parts.iter().filter(|(_, part)| **part == SplitRole::Fit);
+    for (task, _) in fit {
+        for agent in ["O1", "O2", "O3"] {
+            add(&mut tables, task, agent, "X");
+        }
+    }
+    assert_eq!(
+        report(&tables).warnings,
+        [
+            "no outsider ran a calibration task, so a trained model may never name an agent",
+            "no outsider ran a test task, so nothing shows what happens with a new agent",
+        ]
+    );
 }
 
 #[test]

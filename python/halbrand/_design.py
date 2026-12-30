@@ -12,12 +12,13 @@ from halbrand.storage import RunBundle
 
 
 def plan_study(bundle: RunBundle) -> dict[str, Any]:
-    """Splits the trials and stores the report. If anything is wrong, nothing is stored."""
+    """Stores the report and the splits. If the study cannot be planned, nothing is stored."""
     plan = json.loads(_core.plan_study_json(_tables(bundle, incomplete=bundle.check_trials())))
-    if plan["splits"] is not None:
-        bundle.write_splits(plan["splits"], made_with=plan["made_with"])
     report: dict[str, Any] = plan["report"]
     bundle.write_report("plan.json", report, sources=plan["trials"])
+    # Splits are final, so they come last: until here, any failure leaves the study as it was.
+    if plan["splits"] is not None:
+        bundle.write_splits(plan["splits"], made_with=plan["made_with"])
     return report
 
 

@@ -12,6 +12,9 @@ pub enum WestfoldError {
     #[error("the study has no runs yet; write the assignments first, then plan again")]
     NoTrials,
 
+    #[error("every run of this study was withdrawn, so nothing is left to plan")]
+    AllWithdrawn,
+
     #[error(
         "no run of a known agent is in the fit or selection part, so there is nothing to compare; \
          plan runs of the agents under candidates as 'known', then plan again"

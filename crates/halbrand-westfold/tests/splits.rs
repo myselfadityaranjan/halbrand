@@ -29,23 +29,47 @@ fn sizes(parts: impl IntoIterator<Item = SplitRole>) -> [usize; 4] {
     sizes
 }
 
+fn letters(parts: impl IntoIterator<Item = SplitRole>) -> String {
+    let letter = |part| match part {
+        SplitRole::Fit => 'F',
+        SplitRole::Selection => 'S',
+        SplitRole::Calibration => 'C',
+        _ => 'T',
+    };
+    parts.into_iter().map(letter).collect()
+}
+
 /// Recorded with version 0.2, whose splits must stay the same for the same seed.
 #[test]
 fn earlier_splits_are_reproduced() {
-    let letters = |groups, seed| -> String {
-        let parts = split(groups, seed).into_iter();
-        parts
-            .map(|part| match part {
-                SplitRole::Fit => 'F',
-                SplitRole::Selection => 'S',
-                SplitRole::Calibration => 'C',
-                _ => 'T',
-            })
-            .collect()
-    };
-    assert_eq!(letters(12, 7), "SFCFSFCFTTFF");
-    assert_eq!(letters(30, 111), "FTSFFFTTFTSSCCFCFFFTFFFFTFSFFC");
-    assert_eq!(letters(6, u64::MAX), "SFFTCF");
+    assert_eq!(letters(split(12, 7)), "SFCFSFCFTTFF");
+    assert_eq!(letters(split(30, 111)), "FTSFFFTTFTSSCCFCFFFTFFFFTFSFFC");
+    assert_eq!(letters(split(6, u64::MAX)), "SFFTCF");
+}
+
+/// The second rule must not change either. A separate program that follows its description gave the
+/// same letters.
+#[test]
+fn small_splits_and_added_tasks_stay_the_same() {
+    for (seed, small, grown) in [
+        (1, ["TCF", "TFFC", "TFFCF"], "FTFFSCSFFTCFFTFCFFFS"),
+        (7, ["CFT", "TFCF", "TFCFF"], "FFSTFCFSFFTCFFSFCTFF"),
+        (111, ["FTC", "FCTF", "FCTFF"], "CFTSFFCTFSFFFFTFCSFF"),
+    ] {
+        assert_eq!([3, 4, 5].map(|n| letters(split(n, seed))), small, "{seed}");
+
+        let mut tables = study();
+        tables.settings.seed = seed;
+        let mut tasks = 0..;
+        for n in [6, 12, 20] {
+            for task in tasks.by_ref().take_while(|task| task + 1 < n) {
+                add_task(&mut tables, task);
+            }
+            add_task(&mut tables, n - 1);
+            plan_and_store(&mut tables).unwrap();
+            assert_eq!(letters(parts(&tables).into_values()), grown[..n], "{seed}");
+        }
+    }
 }
 
 #[test]
@@ -101,6 +125,44 @@ fn needed_parts_get_tasks_that_listed_agents_ran() {
             add(&mut tables, &format!("t{task}"), "O", "X");
         }
         tables.settings.seed = seed;
+        plan_and_store(&mut tables).unwrap();
+        assert_eq!(sizes(parts(&tables).into_values()), [1, 0, 1, 1], "{seed}");
+    }
+}
+
+/// All tasks of listed agents start in the fit part here. The test gets the last of them, and then
+/// the calibration the next, if one is left. The letters come from the separate program as well.
+#[test]
+fn the_test_part_is_filled_before_calibration() {
+    for (tasks, seed, expected) in [
+        (2, 0, "TF"),
+        (2, 3, "FT"),
+        (4, 4, "FCFT"),
+        (4, 5, "TFCF"),
+        (5, 30, "FTFFC"),
+        (5, 49, "FTFFC"),
+    ] {
+        let mut tables = crossed(tasks);
+        for task in 10..38 {
+            add(&mut tables, &format!("t{task}"), "O", "X");
+        }
+        tables.settings.seed = seed;
+        plan_and_store(&mut tables).unwrap();
+        let found = parts(&tables).into_values();
+        assert_eq!(letters(found), expected, "{tasks} tasks, seed {seed}");
+    }
+}
+
+/// A new task that only outsiders ran cannot fill a part that needs a listed agent.
+#[test]
+fn a_new_task_of_outsiders_takes_no_needed_part() {
+    for seed in 0..50 {
+        let mut tables = crossed(1);
+        tables.settings.seed = seed;
+        plan_and_store(&mut tables).unwrap();
+        add(&mut tables, "t50", "O", "X");
+        add_task(&mut tables, 1);
+        add_task(&mut tables, 2);
         plan_and_store(&mut tables).unwrap();
         assert_eq!(sizes(parts(&tables).into_values()), [1, 0, 1, 1], "{seed}");
     }
@@ -356,9 +418,15 @@ fn nothing_joins_after_the_test_set_was_opened() {
     plan_and_store(&mut tables).unwrap();
     tables.test_opened = true;
     assert!(!plan(&tables).unwrap().splits.changed);
+    check_tables(&tables).unwrap();
+    // Planning again would not help, so no step may ask for it.
+    add(&mut tables, "t00", "A", "X");
+    assert!(refused(&tables)
+        .starts_with("1 trial (t00/A/X/84) were added after the test set was opened, so they can"));
     add_task(&mut tables, 12);
-    let error = plan(&tables).unwrap_err().to_string();
-    assert!(error.starts_with("4 trials (t12/A/X/84, t12/A/Y/85, t12/B/X/86, ...) were added after the test set was opened"), "{error}");
+    assert!(refused(&tables).starts_with(
+        "5 trials (t00/A/X/84, t12/A/X/85, t12/A/Y/86, ...) were added after the test set was opened"
+    ));
 }
 
 #[test]
@@ -497,7 +565,15 @@ fn a_study_without_splits_must_be_planned_first() {
     let error = StudySplits::in_force(&tables, &tables.join().unwrap()).unwrap_err();
     assert_eq!(error, WestfoldError::NotSplit);
     check_tables(&tables).unwrap();
-    assert_eq!(plan(&study()).unwrap_err(), WestfoldError::NoTrials);
+}
+
+#[test]
+fn a_study_without_runs_is_not_one_whose_runs_were_withdrawn() {
+    let mut tables = study();
+    assert_eq!(plan(&tables).unwrap_err(), WestfoldError::NoTrials);
+    let id = add(&mut tables, "t00", "A", "X");
+    tables.withdrawn = [id].into();
+    assert_eq!(plan(&tables).unwrap_err(), WestfoldError::AllWithdrawn);
 }
 
 // --- Random studies ----------------------------------------------------------------------------

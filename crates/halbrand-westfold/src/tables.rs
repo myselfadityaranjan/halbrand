@@ -126,6 +126,11 @@ impl<'a> Trial<'a> {
         self.agent.is_some() && self.runner().is_some()
     }
 
+    /// Whether it can be compared with other runs.
+    pub fn comparable(&self) -> bool {
+        self.usable && self.recorded()
+    }
+
     pub fn runner(&self) -> Option<&'a str> {
         self.context?.get("runner")?.as_deref()
     }

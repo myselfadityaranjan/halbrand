@@ -122,6 +122,18 @@ pub fn analyze_coverage(
             detail: "observed slot list cannot be empty".to_string(),
         });
     }
+    coverage_of([], observed, candidates, runners, conditions, unit_cost)
+}
+
+/// The same, but `tasks` count even if nothing was observed about them.
+pub(crate) fn coverage_of<'a>(
+    tasks: impl IntoIterator<Item = &'a str>,
+    observed: &[ObservedSlot],
+    candidates: &[String],
+    runners: &[String],
+    conditions: &[String],
+    unit_cost: f64,
+) -> WestfoldResult<CollectionPlan> {
     if candidates.len() < 2 || runners.is_empty() || conditions.is_empty() {
         return Err(WestfoldError::InvalidConfig {
             detail: "require >=2 candidates, >=1 runner, and >=1 condition".to_string(),
@@ -133,7 +145,10 @@ pub fn analyze_coverage(
     let runner_set: BTreeSet<&str> = runners.iter().map(String::as_str).collect();
     let cond_set: BTreeSet<&str> = conditions.iter().map(String::as_str).collect();
 
-    let mut by_block: BTreeMap<String, BTreeSet<(String, String, String)>> = BTreeMap::new();
+    let mut by_block: BTreeMap<String, BTreeSet<(String, String, String)>> = tasks
+        .into_iter()
+        .map(|task| (task.to_owned(), BTreeSet::new()))
+        .collect();
     let mut runner_counts: BTreeMap<String, usize> =
         runners.iter().map(|r| (r.clone(), 0)).collect();
     let mut candidate_runners: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();

@@ -140,11 +140,9 @@ mod tests {
 
     #[test]
     fn lists_are_written_as_python_writes_them() {
-        // Copied from Python: json.dumps(['a "b"', 'c\\d', 'é\n\t\x7f\x01', '😀, /'])
-        let python = r#"["a \"b\"", "c\\d", "\u00e9\n\t\u007f\u0001", "\ud83d\ude00, /"]"#;
-        assert_eq!(
-            json_list(&["a \"b\"", "c\\d", "é\n\t\u{7f}\u{1}", "😀, /"]),
-            python
-        );
+        // Copied from Python: json.dumps(['a "b"', 'c\\d', 'é\n\r\t\b\f\x7f\x01', '😀, /'])
+        let python = r#"["a \"b\"", "c\\d", "\u00e9\n\r\t\b\f\u007f\u0001", "\ud83d\ude00, /"]"#;
+        let values = ["a \"b\"", "c\\d", "é\n\r\t\u{8}\u{c}\u{7f}\u{1}", "😀, /"];
+        assert_eq!(json_list(&values), python);
     }
 }

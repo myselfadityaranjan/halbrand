@@ -73,7 +73,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_plan = sub.add_parser(
         "plan",
         help="Say which runs are missing, and split the tasks into parts.",
-        description="Exits with 0 if no run is missing, and with 3 if any is.",
+        description="Exits with 0 if no run is missing in any part, and with 3 if any is.",
     )
     p_plan.add_argument("target", type=Path, help="Path to study.toml or existing .hb directory.")
     p_plan.add_argument("--out", type=Path, default=None, help="Output .hb directory for TOML.")
@@ -173,11 +173,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "halbrand.RunBundle, as docs/data-contract.md shows, then run\n"
                     f"  halbrand check {shlex.quote(str(out_dir))}"
                 )
+                complete = True
             else:
                 report = Study(ns.target).plan()
                 text = plan_as_text(report)
+                complete = report["complete"]
             print(json.dumps(report, indent=2, sort_keys=True) if ns.json else text)
-            return 3 if report["status"] in ("collect", "confounded_no_overlap") else 0
+            return 0 if complete else 3
 
         if ns.command == "audit":
             study = Study(ns.bundle)
