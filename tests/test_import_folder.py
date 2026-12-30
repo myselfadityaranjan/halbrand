@@ -37,7 +37,8 @@ def mini_trace(*commands: str) -> dict[str, Any]:
 
 def mini_replies(*replies: str) -> dict[str, Any]:
     messages = [{"role": "assistant", "content": reply} for reply in replies]
-    return {"info": {"exit_status": "LimitsExceeded"}, "messages": messages}
+    info = {"exit_status": "LimitsExceeded"}
+    return {"trajectory_format": "mini-swe-agent-1", "info": info, "messages": messages}
 
 
 def write(root: Path, name: str, content: Any) -> None:
@@ -113,7 +114,7 @@ def test_unreadable_traces_fail_and_other_files_are_ignored(folder: Path, tmp_pa
     ("trace", "reason"),
     [
         ([{"role": "assistant", "tool_calls": [{"id": "1"}]}], "unexpected structure"),
-        ({"info": {"exit_status": "x"}, "messages": ["hello"]}, "unexpected structure"),
+        (mini_replies() | {"messages": ["hello"]}, "unexpected structure"),
         ({"messages": [{"role": "assistant", "content": "```bash\nls\n```"}]}, "no action"),
         ({"messages": [{"role": "assistant", "tool_calls": [{}]}]}, "unexpected structure"),
         ([{"role": "user", "content": "hi"}], "no action"),

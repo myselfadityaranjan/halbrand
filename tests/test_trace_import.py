@@ -194,6 +194,7 @@ def test_openhands_traces_without_commands_are_refused() -> None:
 
 def test_mini_swe_agent_traces() -> None:
     trace = {
+        "trajectory_format": "mini-swe-agent-1",
         "info": {"exit_status": "Submitted"},
         "messages": [
             {"role": "system", "content": "s"},

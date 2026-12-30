@@ -19,7 +19,9 @@ fn trace_of(commands: &[&str]) -> String {
         .iter()
         .map(|command| json!({"role": "assistant", "content": format!("```bash\n{command}\n```")}));
     let replies: Vec<_> = replies.collect();
-    json!({"info": {"exit_status": "LimitsExceeded"}, "messages": replies}).to_string()
+    let info = json!({"exit_status": "LimitsExceeded"});
+    let format = "mini-swe-agent-1";
+    json!({"info": info, "messages": replies, "trajectory_format": format}).to_string()
 }
 
 fn trace() -> String {

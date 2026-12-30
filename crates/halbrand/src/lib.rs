@@ -21,7 +21,7 @@
 //!         let reply = format!("Task {task}.\n```bash\n{command}\n```");
 //!         let trace = serde_json::json!({
 //!             "messages": [{ "role": "assistant", "content": reply }],
-//!             "info": { "exit_status": "LimitsExceeded" },
+//!             "trajectory_format": "mini-swe-agent-1",
 //!         });
 //!         let file = folder.join(format!("traces/{harness}/{agent}/{task}.json"));
 //!         std::fs::create_dir_all(file.parent().unwrap())?;

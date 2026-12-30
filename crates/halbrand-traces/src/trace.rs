@@ -74,7 +74,10 @@ pub enum TraceError {
     LineNotJson { line: usize },
     #[error("it has an unexpected structure: {problem}")]
     Structure { problem: String },
-    #[error("no action in it was recognised, so its format may not be supported")]
+    #[error(
+        "no action in it was recognised, so its format may not be supported. Write such runs in \
+         the format of Halbrand, which is in docs/data-contract.md"
+    )]
     NoActions,
     #[error("{}", no_replies(.status.as_deref()))]
     NoReplies {

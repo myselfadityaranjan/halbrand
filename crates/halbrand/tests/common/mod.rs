@@ -230,7 +230,11 @@ pub fn trace(name: &str, commands: &[&str], info: Value) -> Value {
             "content": format!("THOUGHT: {name}\n\n```bash\n{command}\n```"),
         })
     });
-    json!({ "messages": replies.collect::<Vec<_>>(), "info": info })
+    json!({
+        "trajectory_format": "mini-swe-agent-1",
+        "messages": replies.collect::<Vec<_>>(),
+        "info": info,
+    })
 }
 
 pub fn write(root: &Path, name: &str, text: &str) {
