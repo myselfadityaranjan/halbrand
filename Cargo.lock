@@ -459,7 +459,9 @@ name = "halbrand-estel"
 version = "0.3.0"
 dependencies = [
  "proptest",
+ "rayon",
  "serde",
+ "serde_json",
  "thiserror",
 ]
 

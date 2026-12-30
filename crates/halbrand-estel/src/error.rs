@@ -9,6 +9,24 @@ pub enum EstelError {
 
     #[error("{detail}")]
     InvalidParameter { detail: String },
+
+    #[error(
+        "the audit target is {target} complete blocks, but the development trials have only {blocks}"
+    )]
+    TargetAboveBlocks { target: usize, blocks: usize },
+
+    #[error("no development trial of a known agent was planned, so there is nothing to audit")]
+    NoKnownTrials,
+
+    #[error(
+        "none of the {trials} development trials of known agents can be used in any view; most \
+         often the reason is '{reason}'{advice}"
+    )]
+    NoUsableEvidence {
+        trials: usize,
+        reason: String,
+        advice: &'static str,
+    },
 }
 
 pub(crate) fn invalid<T>(detail: impl Into<String>) -> EstelResult<T> {

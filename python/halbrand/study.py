@@ -18,9 +18,12 @@ from typing import Any, Literal
 
 from halbrand import _core
 from halbrand._audit import (
-    DevelopmentTable,
-    recommend,
+    audit_answer,
+    audit_settings,
+    audit_trials,
+    planned_trial,
     uses_vocabulary,
+    view_shows,
     vocabulary_coverage,
     why_unusable,
 )
@@ -286,14 +289,19 @@ class Study:
         budget: int | None = None,
         max_known_errors: int | None = None,
     ) -> dict[str, Any]:
-        """Finds the fewest outsiders any model must name to complete `target` blocks.
+        """Says whether some rule could name the known agents of the development trials.
 
-        The model may give at most `max_known_errors` known trials a wrong name.
+        The rule must complete `target` blocks, which means that it names every known trial in them
+        correctly. It may name `budget` outsiders and give `max_known_errors` known trials a wrong
+        name. The defaults are in the [audit] section of study.toml.
 
-        Uses development trials only. Each view is solved twice: for models that read the feature
-        vector, and for models that read the exact key.
+        Each view is solved twice: for models that read its numbers, and for models that read its
+        exact key.
         """
         cfg = self.bundle.read_study_config()
+        settings = audit_settings(
+            cfg["audit"], target=target, budget=budget, max_known_errors=max_known_errors
+        )
         plan_report = self._plan()
 
         # A withdrawn trial still leaves its block incomplete, so it stays in the table with
@@ -311,35 +319,21 @@ class Study:
         context = {c["trial_id"]: c for c in self.bundle.read_context()}
 
         # Strictly use development splits (never touch the sealed test or calibration trials).
-        table = DevelopmentTable(
-            known=[
-                a
+        development = {
+            "known": ("fit", "selection"),
+            "outsider": ("outsider_dev", "selection", "fit"),
+        }
+        known, outsiders = (
+            [
+                planned_trial(a, labels, context)
                 for a in assignments
-                if a["planned_role"] == "known"
-                and splits.get(a["trial_id"]) in ("fit", "selection")
-            ],
-            outsiders=[
-                a
-                for a in assignments
-                if a["planned_role"] == "outsider"
-                and splits.get(a["trial_id"]) in ("outsider_dev", "selection", "fit")
-            ],
-            labels=labels,
-            context=context,
-            candidates=cfg["candidates"],
+                if a["planned_role"] == role and splits.get(a["trial_id"]) in roles
+            ]
+            for role, roles in development.items()
         )
-        dev_ids = [a["trial_id"] for a in table.known + table.outsiders]
+        dev_ids = [a["trial_id"] for a in known + outsiders]
         summary_only = [t for t in dev_ids if _granularity(context, t) == "summary_only"]
         options = cfg["extract"]
-        audit_cfg = cfg["audit"]
-        request = {
-            "target": audit_cfg["min_complete_blocks"] if target is None else target,
-            "budget": audit_cfg["max_outside_names"] if budget is None else budget,
-            "max_known_errors": (
-                audit_cfg["max_known_errors"] if max_known_errors is None else max_known_errors
-            ),
-        }
-
         vocabulary = None
         if any(uses_vocabulary(view) for view in cfg["views"]):
             vocabulary = vocabulary_coverage(
@@ -352,40 +346,33 @@ class Study:
         }
         possible = [v for v in cfg["views"] if not (needs_order[v] and summary_only)]
         maps = _extract_feature_maps(dev_ids, obs_by_trial, cutoffs, possible, options, context)
-        views: dict[str, Any] = {}
-        for view_name in cfg["views"]:
+        views = []
+        for view in cfg["views"]:
             for cutoff in cutoffs:
-                if view_name not in possible:
-                    views[f"{view_name}@{cutoff}"] = {
-                        "status": "unsupported",
-                        "reason": f"{len(summary_only)} trials are summary_only (no event order)",
-                    }
-                    continue
-                result = table.assess(
-                    maps[view_name, cutoff],
-                    target=request["target"],
-                    max_known_errors=request["max_known_errors"],
-                    width_cap=audit_cfg["solver_width_cap"],
-                    time_limit_s=audit_cfg["solver_time_limit_s"],
-                )
-                if uses_vocabulary(view_name):
-                    result["evidence"]["vocabulary"] = vocabulary
-                views[f"{view_name}@{cutoff}"] = result
+                if view in possible:
+                    counted = vocabulary if uses_vocabulary(view) else None
+                    shows = view_shows(maps[view, cutoff], counted)
+                else:
+                    reason = f"{len(summary_only)} trials are summary_only (no event order)"
+                    shows = {"nothing": {"reason": reason}}
+                views.append({"name": f"{view}@{cutoff}", "shows": shows})
 
-        report = {
-            "scope": "development_table_only",
-            "primary": cfg["primary"],
-            "cutoff_unit": _cutoff_unit(cfg),
-            "dev_known_trials": len(table.known),
-            "dev_outsider_trials": len(table.outsiders),
-            "request": request,
-            "views": views,
-            "recommendation": recommend(views, **request, has_outsiders=bool(table.outsiders)),
-            "warnings": [
-                *_texts(plan_report["design_problems"]),
-                *self.bundle.check_trials(among=dev_ids),
-            ],
-        }
+        report = audit_trials(
+            {
+                "candidates": cfg["candidates"],
+                "known": known,
+                "outsiders": outsiders,
+                "views": views,
+                "primary": cfg["primary"],
+                "cutoff_unit": _cutoff_unit(cfg),
+                "seed": cfg["seed"],
+                "warnings": [
+                    *_texts(plan_report["design_problems"]),
+                    *self.bundle.check_trials(among=dev_ids),
+                ],
+            },
+            settings,
+        )
         used = [t for t in dev_ids if t not in withdrawn]
         self.bundle.write_report("audit.json", report, sources=used)
         return report
@@ -597,8 +584,7 @@ class Study:
                 for row in summary["check"]["comparisons"]
             ]
         if summary["audit"]:
-            rec = summary["audit"]["recommendation"]
-            lines.append(f"- Feasibility Recommendation: `{json.dumps(rec)}`")
+            lines.append(f"- Feasibility audit: {audit_answer(summary['audit'])}")
             warn(summary["audit"])
         if summary["fit"] and summary["fit"]["negative_control"]:
             lines.append(

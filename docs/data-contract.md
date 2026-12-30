@@ -296,7 +296,8 @@ min_complete_blocks = 1
 max_known_errors = 0
 max_outside_names = 0
 solver_width_cap = 16
-solver_time_limit_s = 10
+solver_work_limit = 2000000000
+solver_time_limit_s = 60
 
 [extract]
 vocabulary = ["read", "open", "point", "scroll", "wait"]

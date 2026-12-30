@@ -3,7 +3,39 @@
 !!! warning "Problems in v0.1.0"
     The v0.1.0 release drops trials with missing evidence, and its keys do not always match the model input. Both are fixed on `main`. See [known issues](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md).
 
-Before fitting any classifier, Halbrand evaluates whether a deterministic rule seeing *only* the declared observation view at `cutoff_ms` can satisfy your accuracy and outsider-error requirements on the development table.
+The audit runs before any training. It asks whether some rule that sees only a view of a trial, up to the cutoff, could name the listed agents well enough without also naming strangers. If no rule can do that on the development trials, no model that reads the same view can either.
+
+```bash
+halbrand audit study.hb --target 20 --budget 2
+```
+
+This asks for 20 blocks in which every trial of a listed agent gets its right name, while at most 2 outsiders are given a name. It prints one screen, and writes the full report to `report/audit.json`. Add `--json` to print the full report instead.
+
+```text
+Could any model name these agents? 24 development trials of known agents in 6 blocks, 1 of outsiders.
+Asked for 6 complete blocks, with at most 0 outsiders named and 0 known trials given a wrong name.
+
+order_v1@800 is worth a test on fresh data: some rule that reads its numbers does what was asked.
+  It completes 6 of 6 blocks and names 0 of 1 usable outsiders. Models to try: logistic, single_feature, white_tree.
+  A pass only means that failure is not certain. It does not promise a good model.
+  None of 19 tables with shuffled names passes. Of the 2 keys that the rule names, 2 occur in more than one block.
+
+View          Blocks in reach  Outsiders to name  Known used  Outsiders used  Answer
+order_v1@800  6 of 6           0                  24 of 24    1 of 1          test on fresh data
+```
+
+## What a Pass Means
+
+A pass means that failure is not certain. It is not a promise that a model will work. [In the first study on real traces](https://github.com/myselfadityaranjan/halbrand/blob/main/studies/swe_bench_harness/REPORT.md), the audit passed 54 of 72 cases and no model worked in any of them.
+
+One reason is that long traces are nearly all different. If every trial has a key of its own, a rule can learn the trials by heart and "name" anything. So the audit asks the same question again after shuffling the names among the trials of each block in the same harness and condition. It does this 19 times, always in the same way for the same `seed`:
+
+- If no shuffled table passes, the names carry information that this view can see. The answer is `test_on_fresh_data`.
+- If any shuffled table passes, the pass says nothing about the agents. The answer is `bound_is_uninformative`.
+
+The report also says how many keys of the rule occur in more than one block. The others can only help if they turn up again.
+
+Choose the target before you look at the answers. If you try many targets, some will pass by luck.
 
 ## Equivalent-Point Ceiling (CORELS Bound)
 
@@ -24,14 +56,25 @@ Fix a development panel, permitted view, and cutoff:
 3. Completing a subset `S` of `k` viable blocks forces every outsider trial in `union_{b in S} E(b)` to receive a name. Conversely, issuing only the keys in `union_{b in S} K(b)` and abstaining everywhere else attains that exact cost with zero wrong known names.
 4. Minimizing `|union_{b in S} E(b)|` over all subsets `S` of size `k` is the **Minimum *p*-Union** problem.
 
-`Study.audit()` solves this exactly in one of two ways:
+The solver is written in Rust and is exact:
 
-- **Enumeration** in Rust (`group_unions` or `key_subsets`) up to `solver_width_cap`, 16 by default.
-- **An integer program** (`hb.solve_frontier`, using SciPy's HiGHS solver) for anything wider. It solves the requested target first, then fills in the rest of the curve until `solver_time_limit_s` runs out. On random tables of 500 blocks, one target took under 3 seconds.
+- **Narrow tables** are solved by trying every combination of blocks or of keys, up to `solver_width_cap`.
+- **Wider tables** are solved by branch and bound. A price is put on each block and each allowed mistake, which turns the question into a minimum cut. That gives a proved lower limit for every target at once, and only the targets where the limit and the best known rule differ are searched.
 
-Points that were not proved in time are `unresolved`. They carry the range that was proved, as `at_least` and `at_most`, and the recommendation uses that range when it settles the question. Halbrand never reports an unproved value as a minimum.
+On 64 tables from public SWE-bench traces, each with 288 blocks, all but one of 18,496 points were proved, and the slowest table took 11 seconds. Tables in which keys and blocks are heavily tangled can be much harder.
 
-`hb.compute_frontier` gives direct access to the Rust solver, which also has an exact branch-and-bound search for use without Python.
+If the solver reaches a limit, the points that it did not prove are `unresolved`. They carry the range that was proved, as `at_least` and `at_most`. The audit uses that range when it settles the question. An unproved value is never reported as a minimum. A point whose two ends meet is `exact`.
+
+| Setting under `[audit]` | Default | Meaning |
+| --- | ---: | --- |
+| `min_complete_blocks` | 1 | The target. It must be at least 1 and at most the number of blocks. |
+| `max_outside_names` | 0 | The budget: outsiders that may be given a name. |
+| `max_known_errors` | 0 | Known trials that may be given a wrong name. |
+| `solver_width_cap` | 16 | Widest table that is solved by trying every combination, at most 20. |
+| `solver_work_limit` | 2000000000 | Steps of work for each table, about 10 seconds. The same limit gives the same answer on every machine. |
+| `solver_time_limit_s` | 60 | Longest time for each table, in case a machine is very slow. If it is reached, the report says so. |
+
+`hb.compute_frontier` gives direct access to the solver.
 
 - **Zero-Budget Intersection Baseline** (`zero_budget_intersection`) for `O(N)` comparison when zero outsider errors are permitted.
 
@@ -48,17 +91,22 @@ Points that were not proved in time are `unresolved`. They carry the range that 
 
 The two can differ. With a single action, `order_v1` has no transitions to count, so every vector is the same while the keys are not.
 
-**Allowed mistakes.** With `max_known_errors = 0`, one trial that looks like another agent blocks every block that shares its key. Raise it to ask how a rule does if it may give that many known trials a wrong name. The proof above covers zero mistakes; the integer program handles the general case directly.
+**Allowed mistakes.** With `max_known_errors = 0`, one trial that looks like another agent blocks every block that shares its key. Raise it to ask how a rule does if it may give that many known trials a wrong name. The proof above covers zero mistakes. The solver handles the general case.
 
-**Recommendation.** `recommendation.status` is one of:
+**Answer.** Each view has an `answer` for both kinds of model, and `recommendation` holds the best one. `status` is one of:
 
 | Status | Meaning |
 | --- | --- |
-| `test_on_fresh_data` | A view meets the target within the budget on this table. `input` and `estimators` say for which models. |
-| `no_listed_view_passes` | Every listed view was solved, and none meets the target. |
-| `outsiders_not_assessed` | The known trials can be separated, but there are no development outsiders to test against. |
+| `test_on_fresh_data` | A rule meets the target within the budget, and rules for shuffled names do not. `input` and `estimators` say for which models. |
+| `bound_is_uninformative` | A rule meets the target within the budget, but so do rules for shuffled names. Collect more blocks, or ask for more of them. |
+| `outsiders_not_assessed` | The known trials can be separated, but no development outsider could be used to test against. |
 | `unresolved` | The solver stopped before it could decide for the listed views. |
+| `no_listed_view_passes` | Every listed view was solved, and none meets the target. A single view says `does_not_pass`. |
 | `unsupported` | No listed view works with this kind of source. |
+
+A pass always lists how many outsiders were assigned and how many could be used. `majority` is not offered if the study lists two or more agents. It gives every trial the same name, so it cannot complete a block.
+
+The audit stops with an error, and the command with exit code 2, if the target is below 1 or above the number of blocks, or if not a single trial of a known agent can be used. The message then names the most common reason.
 
 ## Worked Example: East/West One-Bit Resolution
 

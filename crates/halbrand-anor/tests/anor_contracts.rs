@@ -262,3 +262,38 @@ fn a_manifest_without_its_test_openings_or_of_another_format_is_refused() {
         AnorError::UnsupportedBundleFormat { found: 1, .. }
     ));
 }
+
+#[test]
+fn audit_settings_that_cannot_work_are_refused() {
+    let study = |audit: &str| {
+        let raw = format!(
+            r#"
+version = 1
+recipe = "agent"
+claim = "model_family"
+candidates = ["A", "B"]
+views = ["counts_v1"]
+cutoffs_ms = [800]
+primary = "counts_v1@800"
+
+[audit]
+{audit}
+"#
+        );
+        parse_study_toml(&raw).map_err(|e| e.to_string())
+    };
+    assert!(study("solver_width_cap = 20").is_ok());
+    for width in [21, 64, 70] {
+        let error = study(&format!("solver_width_cap = {width}")).unwrap_err();
+        let expected = format!("solver_width_cap can be at most 20 (got {width})");
+        assert!(error.contains(&expected), "{error}");
+    }
+    let error = study("min_complete_blocks = 0").unwrap_err();
+    assert!(error.contains("at least 1 complete block"), "{error}");
+    assert!(study("solver_work_limit = -1").is_err());
+    assert_eq!(
+        study("").unwrap().audit.solver_work_limit,
+        2_000_000_000,
+        "the default is a count of steps, which is the same on every machine"
+    );
+}

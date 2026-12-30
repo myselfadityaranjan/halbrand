@@ -8,44 +8,58 @@ use crate::schema::{validate_identifier, ClaimLevel, InputMode, RecipeKind};
 /// Default demonstration random seed across Halbrand synthetic studies.
 pub const DEFAULT_SEED: u64 = 111;
 
-/// Pre-training feasibility audit parameters (Blueprint p. 13).
+/// The widest table that may be solved by trying every combination. One more doubles the work.
+pub const MAX_SOLVER_WIDTH_CAP: usize = 20;
+
+/// What the feasibility audit asks, and how hard it tries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct AuditConfig {
-    #[serde(default = "default_min_complete_blocks")]
+    /// Blocks that a model has to name without a mistake.
     pub min_complete_blocks: usize,
-    #[serde(default)]
+    /// Known trials that it may give a wrong name.
     pub max_known_errors: usize,
-    #[serde(default)]
+    /// Outsiders that it may give a name.
     pub max_outside_names: usize,
-    #[serde(default = "default_solver_width_cap")]
+    /// Tables up to this wide are solved by trying every combination, wider ones by a search.
     pub solver_width_cap: usize,
-    /// Longest time to spend on one view and cutoff before reporting what was proved.
-    #[serde(default = "default_solver_time_limit_s")]
+    /// Steps of work for one table. The same steps give the same answer on every machine.
+    pub solver_work_limit: u64,
+    /// Longest time to spend on one table, in case a machine is very slow.
     pub solver_time_limit_s: u64,
-}
-
-fn default_min_complete_blocks() -> usize {
-    1
-}
-
-fn default_solver_time_limit_s() -> u64 {
-    10
-}
-
-fn default_solver_width_cap() -> usize {
-    16
 }
 
 impl Default for AuditConfig {
     fn default() -> Self {
         Self {
-            min_complete_blocks: default_min_complete_blocks(),
+            min_complete_blocks: 1,
             max_known_errors: 0,
             max_outside_names: 0,
-            solver_width_cap: default_solver_width_cap(),
-            solver_time_limit_s: default_solver_time_limit_s(),
+            solver_width_cap: 16,
+            solver_work_limit: 2_000_000_000,
+            solver_time_limit_s: 60,
         }
+    }
+}
+
+impl AuditConfig {
+    /// Says what is wrong with the settings, if anything is.
+    pub fn check(&self) -> Result<(), String> {
+        if self.min_complete_blocks == 0 {
+            return Err(
+                "the audit target must be at least 1 complete block, because every study \
+                 completes 0 (min_complete_blocks is 0)"
+                    .to_string(),
+            );
+        }
+        if self.solver_width_cap > MAX_SOLVER_WIDTH_CAP {
+            return Err(format!(
+                "solver_width_cap can be at most {MAX_SOLVER_WIDTH_CAP} (got {}); wider tables \
+                 are solved by a search that needs no such setting",
+                self.solver_width_cap
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -321,6 +335,8 @@ impl StudyConfig {
             });
         }
         self.extract.validate()?;
+        let audit = self.audit.check();
+        audit.map_err(|detail| AnorError::MalformedStudy { detail })?;
         let limit = self.gate.max_outsider_naming_rate;
         if !(0.0..=1.0).contains(&limit) {
             return Err(AnorError::MalformedStudy {

@@ -32,7 +32,6 @@ from build import (
     Traces,
     build_study,
     read_traces,
-    study_toml,
 )
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import KFold, cross_val_score
@@ -113,8 +112,8 @@ def run_cell(pair: tuple[str, str], vocabulary: str, view: str, cutoff: int) -> 
         budget = math.floor(0.10 * (len(dev) - len(known)))
         tolerance = math.floor(0.05 * len(known))
         points = {
-            "strict": solve(study, pair, vocabulary, view, cutoff, target, budget, 0),
-            "tolerant": solve(study, pair, vocabulary, view, cutoff, target, budget, tolerance),
+            "strict": solve(study, target, budget, 0),
+            "tolerant": solve(study, target, budget, tolerance),
         }
 
         features = Features(study, view, cutoff)
@@ -169,26 +168,12 @@ def run_cell(pair: tuple[str, str], vocabulary: str, view: str, cutoff: int) -> 
         }
 
 
-def solve(
-    study: hb.Study,
-    pair: tuple[str, str],
-    vocabulary: str,
-    view: str,
-    cutoff: int,
-    target: int,
-    budget: int,
-    errors: int,
-) -> dict[str, Any]:
-    """The audit's answer at the target, with more time if a check is still open."""
-    for seconds in (5, 120):
-        toml = study_toml(pair, vocabulary, view, cutoff, solver_seconds=seconds)
-        study.bundle.study_toml_path.write_text(toml, encoding="utf-8")
-        study.plan()
-        audit = study.audit(target=target, budget=budget, max_known_errors=errors)
-        curve = audit["views"][f"{view}@{cutoff}"]["feature_vector"]["frontier"]["curve"]
-        if all(within(curve[target], allowed) is not None for allowed in (0, budget)):
-            break
-    return curve[target]
+def solve(study: hb.Study, target: int, budget: int, errors: int) -> dict[str, Any]:
+    """The audit's answer at the target, for models that read the numbers of the view."""
+    audit = study.audit(target=target, budget=budget, max_known_errors=errors)
+    (view,) = audit["views"].values()
+    point: dict[str, Any] = view["feature_vector"]["frontier"]["curve"][target]
+    return point
 
 
 def run_harness_test(pair: tuple[str, str]) -> dict[str, Any]:

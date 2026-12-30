@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from halbrand._audit import audit_text
 from halbrand._design import plan_as_text
 from halbrand.adapters.folder import LAYOUT, import_with_text, list_tools
 from halbrand.hollin.models import ESTIMATORS, evaluation_text, fit_text
@@ -78,12 +79,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_plan.add_argument("--out", type=Path, default=None, help="Output .hb directory for TOML.")
     p_plan.add_argument("--json", action="store_true")
 
-    p_audit = sub.add_parser("audit", help="Run pre-training exact feasibility audit.")
+    p_audit = sub.add_parser(
+        "audit", help="Say whether any model could name the agents, before training one."
+    )
     p_audit.add_argument("bundle", type=Path, help="Path to .hb run directory.")
-    p_audit.add_argument("--target", type=int, default=None)
-    p_audit.add_argument("--budget", type=int, default=None)
-    p_audit.add_argument("--max-known-errors", type=int, default=None)
-    p_audit.add_argument("--json", action="store_true")
+    p_audit.add_argument(
+        "--target", type=int, metavar="N", help="Blocks to name without a mistake (at least 1)."
+    )
+    p_audit.add_argument(
+        "--budget", type=int, metavar="N", help="Outsiders that may be given a name."
+    )
+    p_audit.add_argument(
+        "--max-known-errors",
+        type=int,
+        metavar="N",
+        help="Known trials that may be given a wrong name.",
+    )
+    p_audit.add_argument("--json", action="store_true", help="Print the full report.")
 
     p_fit = sub.add_parser("fit", help="Train models and choose one, without the test trials.")
     p_fit.add_argument("bundle", type=Path, help="Path to .hb run directory.")
@@ -172,7 +184,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             report = study.audit(
                 target=ns.target, budget=ns.budget, max_known_errors=ns.max_known_errors
             )
-            _emit(report, as_json=ns.json, title="AUDIT")
+            if ns.json:
+                print(json.dumps(report, indent=2, sort_keys=True))
+            else:
+                print(audit_text(report))
+                print(f"\nFull report: {ns.bundle / 'report' / 'audit.json'}")
             return 0
 
         if ns.command == "fit":

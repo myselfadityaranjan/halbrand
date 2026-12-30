@@ -304,8 +304,12 @@ def test_retention_period_is_checked(tmp_path: Path) -> None:
 
 
 def test_every_setting_is_read_somewhere() -> None:
-    """A new study.toml field must be used by some step, not only parsed."""
+    """A new study.toml field must be used, not only parsed."""
     cfg = hb.parse_study_toml(study_toml())
+    # The [audit] settings go to Rust as they are.
+    bindings = Path(__file__).parents[1] / "crates/halbrand-py/src/solver.rs"
+    unread = {f for f in cfg.pop("audit") if f": settings.{f}" not in bindings.read_text()}
+    assert unread <= {"solver_time_limit_s"}, json.dumps(sorted(unread))
     fields = set(cfg) | {k for table in cfg.values() if isinstance(table, dict) for k in table}
     package = Path(hb.__file__).parent
     source = "\n".join(

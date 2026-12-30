@@ -158,6 +158,9 @@ pub fn plan(tables: &StudyTables) -> WestfoldResult<Plan> {
             t.known() && matches!(role, Some(SplitRole::Fit | SplitRole::Selection))
         })
         .collect();
+    if development.is_empty() {
+        return Err(WestfoldError::NoKnownTrials);
+    }
     let comparable: Vec<&Trial> = development.into_iter().filter(|t| t.recorded()).collect();
     if comparable.is_empty() {
         return Err(WestfoldError::NothingToCompare);

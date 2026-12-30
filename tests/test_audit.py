@@ -1,0 +1,175 @@
+"""What `Study.audit` and `halbrand audit` say about studies that are easy to judge by hand."""
+
+from __future__ import annotations
+
+import json
+import random
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+import halbrand as hb
+from halbrand.cli import main
+from study_factory import make_study, trial
+
+KINDS = ("read", "open", "point", "scroll", "wait")
+KNOWN = {"A": ("read", "open"), "B": ("open", "read")}
+
+
+def steady(blocks: int) -> list[dict[str, Any]]:
+    """Each agent always takes the same path, in both harnesses."""
+    return [trial(f"b{i}", a, r, KNOWN[a]) for i in range(blocks) for a in KNOWN for r in "XY"]
+
+
+def stranger(*kinds: str, block: str = "b0", agent: str = "C") -> dict[str, Any]:
+    return trial(block, agent, "X", kinds, split="outsider_dev", outsider=True)
+
+
+def once(blocks: int) -> list[dict[str, Any]]:
+    """Every trial takes a path that nobody takes again."""
+    rng = random.Random(1)
+    paths: set[tuple[str, ...]] = set()
+    while len(paths) < 2 * blocks:
+        paths.add(tuple(rng.choices(KINDS, k=8)))
+    found = sorted(paths)
+    rng.shuffle(found)
+    return [trial(f"b{i}", a, "X", found.pop()) for i in range(blocks) for a in KNOWN]
+
+
+def test_agents_that_differ_are_worth_a_test(tmp_path: Path) -> None:
+    study = make_study(tmp_path / "s.hb", steady(6) + [stranger("wait", "wait")])
+    found = study.audit(target=6)["recommendation"]
+    assert found == {
+        "status": "test_on_fresh_data",
+        "view": "order_v1@800",
+        "input": "feature_vector",
+        "estimators": ["single_feature", "logistic", "white_tree"],
+        "minimum": 0,
+        "at_most": 0,
+        "outsiders_usable": 1,
+        "outsiders_assigned": 1,
+        "keys": 2,
+        "repeated_keys": 2,
+        "shuffle": {"shuffles": 19, "passed": 0, "undecided": 0},
+        "target": 6,
+        "budget": 0,
+        "max_known_errors": 0,
+    }
+
+
+def test_a_pass_that_random_names_reach_too_is_not_a_recommendation(tmp_path: Path) -> None:
+    study = make_study(tmp_path / "s.hb", once(12) + [stranger("wait", "wait")])
+    report = study.audit(target=12)
+    found = report["recommendation"]
+    assert found["status"] == "bound_is_uninformative"
+    assert found["shuffle"] == {"shuffles": 19, "passed": 19, "undecided": 0}
+    assert (found["keys"], found["repeated_keys"]) == (24, 0)
+    assert report == study.audit(target=12), "the shuffles are the same every time"
+
+
+def test_outsiders_that_left_no_evidence_are_not_a_pass(tmp_path: Path) -> None:
+    study = make_study(tmp_path / "s.hb", [*steady(6), stranger(), stranger(agent="D")])
+    report = study.audit(target=6)
+    assert report["recommendation"]["status"] == "outsiders_not_assessed"
+    evidence = report["views"]["order_v1@800"]["evidence"]
+    assert (evidence["outsiders_assigned"], evidence["outsiders_usable"]) == (2, 0)
+
+
+def test_allowed_mistakes_count_without_outsiders(tmp_path: Path) -> None:
+    rows = steady(6)
+    rows[0]["kinds"] = list(KNOWN["B"])
+    study = make_study(tmp_path / "s.hb", rows, views=("path_v1",))
+    assert study.audit(target=5)["recommendation"]["status"] == "no_listed_view_passes"
+    report = study.audit(target=5, max_known_errors=1)
+    assert report["recommendation"]["status"] == "outsiders_not_assessed"
+    assert report["views"]["path_v1@800"]["blocks_in_reach"] == {"at_least": 5, "at_most": 5}
+
+
+@pytest.mark.parametrize(
+    ("request_", "message"),
+    [
+        ({"target": 0}, "at least 1 complete block"),
+        ({"target": -1}, "target cannot be negative"),
+        ({"target": 7}, "target is 7 complete blocks, but the development trials have only 6"),
+        ({"budget": -5}, "budget cannot be negative"),
+        ({"max_known_errors": -3}, "max_known_errors cannot be negative"),
+    ],
+)
+def test_a_request_that_makes_no_sense_is_refused(
+    tmp_path: Path, request_: dict[str, int], message: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    study = make_study(tmp_path / "s.hb", steady(6) + [stranger("wait", "wait")])
+    with pytest.raises(ValueError, match=message):
+        study.audit(**request_)
+    flags = [f"--{k.replace('_', '-')}={v}" for k, v in request_.items()]
+    assert main(["audit", str(study.root), *flags]) == 2
+    assert message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("width", [21, 64, 70])
+def test_a_width_that_enumeration_cannot_finish_is_refused(tmp_path: Path, width: int) -> None:
+    with pytest.raises(ValueError, match=f"at most 20 \\(got {width}\\)"):
+        make_study(
+            tmp_path / "s.hb", steady(2), extra=f"[audit]\nsolver_width_cap = {width}"
+        ).audit()
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"kinds": []}, "'no_visible_events_at_cutoff'. Check that the observations were written"),
+        ({"status": "timed_out"}, "timed_out"),
+    ],
+)
+def test_a_study_without_evidence_is_an_error(
+    tmp_path: Path, change: dict[str, Any], reason: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rows = [{**row, **change} for row in steady(3)]
+    rows.append(stranger("wait", "wait"))
+    study = make_study(tmp_path / "s.hb", rows, views=("counts_v1",))
+    with pytest.raises(ValueError, match="none of the 12 development trials") as error:
+        study.audit()
+    assert reason in str(error.value)
+    assert main(["audit", str(study.root)]) == 2
+    assert reason in capsys.readouterr().err
+
+
+def test_a_study_without_labels_is_an_error(tmp_path: Path) -> None:
+    study = make_study(tmp_path / "s.hb", [{**row, "labelled": False} for row in steady(3)])
+    with pytest.raises(ValueError, match="has both a label and a context record"):
+        study.audit()
+
+
+def test_a_study_without_known_trials_is_an_error(tmp_path: Path) -> None:
+    study = make_study(tmp_path / "s.hb", [stranger("wait", "wait")])
+    with pytest.raises(ValueError, match="no run of a known agent"):
+        study.audit()
+
+
+def test_the_command_prints_one_screen(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    study = make_study(tmp_path / "s.hb", steady(6) + [stranger("wait", "wait")])
+    assert main(["audit", str(study.root), "--target", "6"]) == 0
+    text = capsys.readouterr().out
+    lines = text.splitlines()
+    assert len(lines) <= 24 and max(map(len, lines[:-1])) <= 120, text
+    assert lines[3].startswith("order_v1@800 is worth a test on fresh data")
+    assert "test on fresh data" in lines[9]
+    assert lines[-1] == f"Full report: {study.root / 'report' / 'audit.json'}"
+
+    assert main(["audit", str(study.root), "--target", "6", "--json"]) == 0
+    full = json.loads(capsys.readouterr().out)
+    assert full == study.bundle.read_report("audit.json") == study.audit(target=6)
+
+
+def test_the_study_report_says_the_answer_in_words(tmp_path: Path) -> None:
+    study = make_study(tmp_path / "s.hb", steady(6) + [stranger("wait", "wait")])
+    study.audit(target=6)
+    text = study.report(as_markdown=True)
+    assert "- Feasibility audit: order_v1@800 is worth a test on fresh data" in text
+    assert "{" not in text.split("Feasibility audit:")[1].splitlines()[0]
+
+
+def test_a_report_from_another_version_is_refused() -> None:
+    with pytest.raises(ValueError, match="run the audit again"):
+        hb._core.audit_text('{"scope": "development_table_only"}')

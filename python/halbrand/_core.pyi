@@ -29,6 +29,11 @@ __all__ = [
     "zero_budget_intersection_json",
     "empirical_ceiling_json",
     "profile_threshold_gap_json",
+    "audit_settings_json",
+    "audit_json",
+    "audit_text",
+    "audit_answer",
+    "why_unusable",
     "zero_error_upper_bound_py",
     "clopper_pearson_ci_json",
     "grouped_interval_json",
@@ -166,6 +171,19 @@ def profile_threshold_gap_json(
     assigned_nonmates: int,
     targets: list[int],
 ) -> str: ...
+def audit_settings_json(
+    settings_json: str, target: int | None, budget: int | None, max_known_errors: int | None
+) -> str: ...
+def audit_json(input_json: str, settings_json: str) -> str: ...
+def audit_text(report_json: str) -> str: ...
+def audit_answer(report_json: str) -> str: ...
+def why_unusable(
+    terminal_status: str,
+    dropped_events: int,
+    state: str,
+    reason: str | None,
+    exact_key: str | None,
+) -> str | None: ...
 def zero_error_upper_bound_py(n: int, alpha: float) -> float: ...
 def clopper_pearson_ci_json(k: int, n: int, alpha: float) -> str: ...
 def grouped_interval_json(groups: list[tuple[int, int]], alpha: float) -> str: ...
