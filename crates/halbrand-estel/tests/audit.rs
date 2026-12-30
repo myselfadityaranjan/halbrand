@@ -8,7 +8,7 @@ use halbrand_estel::audit::{
     Decision, InputKind, Pass, PlannedTrial, Request, Shows, ShuffleCheck, SolverSettings,
     TrialView, ViewInput, ViewReport,
 };
-use halbrand_estel::{EstelError, FrontierMethod, Limits, StopReason};
+use halbrand_estel::{EstelError, FrontierMethod, FrontierPointStatus, Limits, StopReason};
 use proptest::prelude::*;
 
 const STRICT: Request = Request {
@@ -198,12 +198,26 @@ fn agents_that_keep_their_keys_are_worth_a_test() {
     let frontier = &assessed(&report, 0).feature_vector.frontier;
     // Two keys are fewer than ten blocks.
     assert_eq!(frontier.width, 2);
-    for point in &frontier.curve {
-        assert_eq!(
-            point.witness.is_some(),
-            point.target == 8,
-            "one example is enough"
-        );
+}
+
+/// Examples for every target would take gigabytes of memory in a study of 1,000 blocks.
+#[test]
+fn an_audit_writes_out_one_example_for_each_table() {
+    let mut known = steady_agents(10);
+    // Block 9 cannot be completed, because A looks like B there.
+    known[18].key = Some("b".to_string());
+    for (target, work) in [(8, 1_000_000), (10, 1_000_000), (8, 0)] {
+        let request = Request { target, ..STRICT };
+        let outsiders = [outsider(Some("a"))];
+        let report = run_with(&one_view(&known, &outsiders), request, work).unwrap();
+        for found in [
+            &assessed(&report, 0).feature_vector,
+            &assessed(&report, 0).exact_key,
+        ] {
+            let curve = found.frontier.curve.iter();
+            let shown = curve.filter(|point| point.witness.is_some());
+            assert!(shown.map(|point| point.target).eq([target]));
+        }
     }
 }
 
@@ -441,11 +455,11 @@ fn a_trial_that_failed_or_lost_events_is_not_evidence() {
     let known = steady_agents(4);
     let mut input = one_view(&known, &[outsider(Some("c"))]);
     input.known[0].terminal_status = "error".to_string();
-    input.known[3].dropped_events = 2;
+    input.known[3].dropped_events = 1;
     let report = run(&input, STRICT);
     let incomplete = &assessed(&report, 0).evidence.incomplete_blocks;
     assert_eq!(incomplete["0"], ["error:k0"]);
-    assert_eq!(incomplete["1"], ["dropped_2_events:k3"]);
+    assert_eq!(incomplete["1"], ["dropped_1_events:k3"]);
     assert_eq!(assessed(&report, 0).exact_key.blocks_in_reach.at_most, 2);
 }
 
@@ -699,6 +713,16 @@ fn shuffled_names_may_make_the_same_mistakes() {
         let check = choice(&run(&input, request)).pass.shuffle.unwrap();
         assert_eq!((check.passed, check.undecided), (passed, 0));
     }
+}
+
+#[test]
+fn a_pass_counts_only_the_keys_that_its_rule_names() {
+    let (known, outsiders) = varied_agents();
+    let report = run(&one_view(&known, &outsiders), HALF);
+    let pass = &choice(&report).pass;
+    // Every one of the 26 keys belongs to an outsider, so the best rule names as few as it can.
+    assert_eq!((pass.minimum, pass.keys), (Some(14), 14));
+    assert_eq!(pass.repeated_keys, 14);
 }
 
 #[test]
@@ -978,6 +1002,64 @@ Warning: Agent A never ran in harness Y.";
     assert_eq!(text, expected);
 }
 
+/// A view that lost the evidence of some trials.
+fn without(mut view: ViewInput, lost: &[&str]) -> ViewInput {
+    if let Shows::Trials { trials, .. } = &mut view.shows {
+        for trial in lost {
+            trials.get_mut(*trial).unwrap().exact_key = None;
+        }
+    }
+    view
+}
+
+#[test]
+fn the_text_keeps_apart_what_differs() {
+    // Two blocks look like an outsider in their key, but only one of them in its numbers.
+    let known = unique_keys(4);
+    let keys = [Some("0-first"), Some("1-first"), None];
+    let outsiders = keys.map(outsider);
+    let numbers = |key: &str| if key == "1-first" { "own" } else { key }.to_string();
+    let mut half = view("half@800", &known, &outsiders, numbers);
+    if let Shows::Trials { trials, .. } = &mut half.shows {
+        trials.get_mut("o1").unwrap().input_key = Some("none".to_string());
+    }
+    let blank = |name| view(name, &known, &outsiders, |_| "same".to_string());
+    // Every view lost block 3, but not every view lost block 2.
+    let views = vec![
+        without(blank("a@800"), &["k4", "k6"]),
+        without(blank("b@800"), &["k4", "k6"]),
+        without(half, &["k6"]),
+    ];
+    let request = Request {
+        target: 4,
+        ..STRICT
+    };
+    let mut report = run(&study(&known, &outsiders, views), request);
+    let expected = "\
+No listed view passes: no model that reads them could do what was asked.
+  The most that any view reaches is 2 of 4 blocks.
+
+  View      In reach  To name     Known used  Outsiders used  Answer
+  half@800  2 of 4    impossible  7 of 8      2 of 3          does not pass
+  ... and 3 more rows in the full report
+
+No rule can complete 1 of 4 blocks because known trials are missing, failed or have no evidence
+(most often: issued).
+";
+    assert!(report.to_string().contains(expected), "{report}");
+
+    // Until it is proved, more may be in reach.
+    let found = &mut assessed_mut(&mut report, 2).feature_vector;
+    found.blocks_in_reach.at_most = 3;
+    found.frontier.curve[4].status = FrontierPointStatus::Unresolved;
+    found.frontier.curve[4].at_least = Some(2);
+    let text = report.to_string();
+    let line = "The most that any view reaches is 3 of 4 blocks.";
+    assert!(text.contains(line), "{text}");
+    let row = "half@800  2 to 3 of 4  2 or more  7 of 8 ";
+    assert!(text.contains(row), "{text}");
+}
+
 #[test]
 fn many_views_are_cut_off_with_a_note() {
     let known = steady_agents(2);
@@ -1201,7 +1283,11 @@ fn an_audit_answers_before_it_knows_the_minimum() {
         let report = run_with(&input, request, 20_000_000).unwrap();
         let found = &assessed(&report, 0).exact_key;
         match (&found.answer, passes) {
-            (Answer::DoesNotPass, false) | (Answer::TestOnFreshData(_), true) => {}
+            (Answer::DoesNotPass, false) => {}
+            (Answer::TestOnFreshData(pass), true) => {
+                assert_eq!(pass.minimum, None);
+                assert!(pass.at_most <= budget);
+            }
             (other, _) => panic!("{budget}: {other:?}"),
         }
         assert_eq!(found.frontier.curve[33].minimum, None);
