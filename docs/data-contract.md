@@ -282,6 +282,7 @@ Halbrand writes this file. `RunBundle.read_manifest()` returns it.
 | `imported_with` | For an imported study: the version of Halbrand, the layout, and the rules from your file for `--tools` |
 | `test_set_openings` | Every look at the test set: when, and with which models |
 | `changes` | How often the study was changed |
+| `written_by` | The version of Halbrand that wrote each model and report |
 | `extractor_versions` | The versions of Halbrand and its feature extraction that created the study |
 | `allowed_outputs`, `view_descriptors` | Kept for older programs |
 

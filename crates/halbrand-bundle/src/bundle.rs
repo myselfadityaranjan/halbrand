@@ -211,6 +211,7 @@ impl Bundle {
                 .into(),
             view_descriptors: BTreeMap::new(),
             artifact_checksums: BTreeMap::new(),
+            written_by: BTreeMap::new(),
             splits_made_with: None,
             test_set_openings: Vec::new(),
             checked_before_split: false,

@@ -290,6 +290,10 @@ impl Change<'_> {
         self.manifest
             .artifact_checksums
             .insert(name.to_owned(), sha);
+        if name.starts_with("report/") || name.starts_with("model/") {
+            let version = env!("CARGO_PKG_VERSION").to_owned();
+            self.manifest.written_by.insert(name.to_owned(), version);
+        }
         self.deleted.remove(name);
         self.written.insert(name.to_owned(), bytes);
     }
@@ -301,6 +305,7 @@ impl Change<'_> {
 
     pub(crate) fn delete(&mut self, name: &str) {
         self.manifest.artifact_checksums.remove(name);
+        self.manifest.written_by.remove(name);
         self.written.remove(name);
         self.deleted.insert(name.to_owned());
     }

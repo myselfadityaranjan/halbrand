@@ -379,6 +379,7 @@ fn manifest_roundtrip_and_sha256_determinism() {
         allowed_outputs: vec!["report".into()],
         view_descriptors: BTreeMap::new(),
         artifact_checksums: BTreeMap::new(),
+        written_by: BTreeMap::new(),
         created_at: None,
         splits_made_with: None,
         test_set_openings: vec![],

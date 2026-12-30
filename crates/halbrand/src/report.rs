@@ -169,6 +169,7 @@ impl StudyReport {
             format!("- Input Snapshot SHA-256: `{snapshot}...`"),
         ];
         lines.extend(self.withheld.iter().map(|why| format!("- Withheld: {why}")));
+        lines.extend(self.other_versions());
         if let Some(plan) = &self.plan {
             lines.push(format!(
                 "- Coverage Status: `{}` (missing slots: `{}`)",
@@ -221,6 +222,28 @@ impl StudyReport {
             lines.extend(markdown_lines(evaluation));
         }
         lines
+    }
+
+    /// Says which of the shown results another version of Halbrand has worked out.
+    fn other_versions(&self) -> Vec<String> {
+        let this = env!("CARGO_PKG_VERSION");
+        let shown = [
+            ("plan.json", "plan", self.plan.is_some()),
+            ("check.json", "check", self.check.is_some()),
+            ("audit.json", "audit", self.audit.is_some()),
+            (FIT, "fit", self.fit.is_some()),
+            (EVALUATION, "test", self.evaluation.is_some()),
+        ];
+        let line = |(file, step, is_shown): (&str, &str, bool)| {
+            let version = self.manifest.written_by.get(&format!("report/{file}"))?;
+            (is_shown && version != this).then(|| {
+                format!(
+                    "- The result of {step} is from Halbrand {version}; run it again for that of \
+                     {this}"
+                )
+            })
+        };
+        shown.into_iter().filter_map(line).collect()
     }
 }
 

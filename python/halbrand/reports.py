@@ -942,6 +942,7 @@ class Manifest(TypedDict):
     splits_made_with: dict[str, Any] | None
     test_set_openings: list[TestOpening]
     changes: int
+    written_by: NotRequired[dict[str, str]]
     checked_before_split: NotRequired[bool]
     imported_with: NotRequired[ImportedWith]
 

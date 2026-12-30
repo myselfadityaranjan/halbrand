@@ -48,6 +48,10 @@ pub struct RunManifest {
     pub view_descriptors: BTreeMap<String, ViewDescriptor>,
     #[serde(default)]
     pub artifact_checksums: BTreeMap<String, String>,
+    /// The version of Halbrand that wrote each model and report. Studies from before this was
+    /// recorded have none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub written_by: BTreeMap<String, String>,
     /// The settings that produced the splits, or `None` if someone supplied the splits.
     #[serde(default)]
     pub splits_made_with: Option<Value>,

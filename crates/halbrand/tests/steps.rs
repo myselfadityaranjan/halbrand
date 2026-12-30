@@ -448,6 +448,49 @@ fn a_report_of_another_version_is_withheld_and_the_others_are_shown() {
 }
 
 #[test]
+fn a_study_knows_which_version_worked_out_each_result() {
+    let (_folder, study) = easy_study();
+    study.audit(&AuditOptions::default()).unwrap();
+    study.fit(&TREE).unwrap();
+    let mut manifest = study.bundle().manifest().unwrap();
+    let files: Vec<&str> = manifest.written_by.keys().map(String::as_str).collect();
+    let expected = [
+        "model/white_tree.json",
+        "report/audit.json",
+        "report/fit.json",
+        "report/plan.json",
+    ];
+    assert_eq!(files, expected);
+    let current = env!("CARGO_PKG_VERSION");
+    assert!(manifest.written_by.values().all(|v| v == current));
+    let page = |study: &Study| study.report().unwrap().to_string();
+    assert!(!page(&study).contains("is from Halbrand"));
+
+    let old = "0.2.9".to_owned();
+    manifest
+        .written_by
+        .insert("report/audit.json".to_owned(), old);
+    study.bundle().write_manifest(manifest).unwrap();
+    let line = format!(
+        "\n- The result of audit is from Halbrand 0.2.9; run it again for that of {current}\n"
+    );
+    assert!(page(&study).contains(&line), "{}", page(&study));
+    study.audit(&AuditOptions::default()).unwrap();
+    assert!(!page(&study).contains("is from Halbrand"));
+
+    // Files that are deleted leave no version behind.
+    let splits = study.bundle().tables().unwrap().splits;
+    let used = splits.iter().find(|row| row.role == SplitRole::Fit);
+    study
+        .bundle()
+        .revoke(&used.unwrap().trial_id, "asked")
+        .unwrap();
+    study.bundle().delete_withdrawn().unwrap();
+    let manifest = study.bundle().manifest().unwrap();
+    assert!(manifest.written_by.is_empty());
+}
+
+#[test]
 fn a_run_compared_with_itself_does_not_differ() {
     let (_folder, study) = easy_study();
     let root = study.bundle().root();

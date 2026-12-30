@@ -147,6 +147,7 @@ fn every_field_of_the_manifest_is_documented() {
     let mut manifest = bundle.manifest().unwrap();
     // These are only there once they say something.
     manifest.checked_before_split = true;
+    manifest.written_by = BTreeMap::from([("report/plan.json".to_owned(), "1.0.0".to_owned())]);
     manifest.imported_with = Some(ImportedWith {
         halbrand: "1.0.0".to_owned(),
         layout: "harbor".to_owned(),
