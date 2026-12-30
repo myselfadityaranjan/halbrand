@@ -121,7 +121,7 @@ def test_a_harbor_job_becomes_a_study(jobs: Path, tmp_path: Path) -> None:
     report = import_traces(jobs, tmp_path / "s.hb", layout="harbor")
     assert report["tasks"] == 2 and report["unreadable"] == {}
     assert {(r["runner"], r["agent"], r["traces"]) for r in report["runs"]} == {
-        (h, a, 2) for h in ("mini-swe-agent", "opencode-v2") for a in ("alpha", "beta")
+        (h, a, 2) for h in ("mini-swe-agent", "opencode-v2") for a in ("maker/alpha", "maker/beta")
     }
     bundle = hb.Study(tmp_path / "s.hb").bundle
     assert set(rows(tmp_path / "s.hb").values()) == {("completed", None)}
@@ -141,10 +141,10 @@ def test_only_runs_that_harbor_or_the_api_broke_count_as_failed(jobs: Path, tmp_
         trial(jobs, "mini-swe-agent", "alpha", task, trace, error)
     report = import_traces(jobs, tmp_path / "s.hb", layout="harbor")
     found = rows(tmp_path / "s.hb")
-    status = {t: found[f"{t}/mini-swe-agent/alpha"][0] for t in ("t3", "t4", "t5", "t6", "t7")}
-    assert status == dict.fromkeys(("t3", "t4"), "completed") | dict.fromkeys(
-        ("t5", "t6", "t7"), "failed"
-    )
+    status = {t: found[f"{t}/mini-swe-agent/maker/alpha"][0] for t in ("t3", "t4")}
+    assert set(status.values()) == {"completed"}
+    status = {t: found[f"{t}/mini-swe-agent/maker/alpha"][0] for t in ("t5", "t6", "t7")}
+    assert set(status.values()) == {"failed"}
     reasons = " ".join(report["unreadable"])
     assert "ApiRateLimitError" in reasons and "EnvironmentStartTimeoutError" in reasons
     assert "no agent/trajectory.json" in reasons
@@ -164,13 +164,21 @@ def test_a_damaged_result_file_leaves_its_run_missing(jobs: Path, tmp_path: Path
     trial(jobs, "opencode-v2", "alpha", "t3", log("opencode-v2", *shell("shell", "ls")))
     report = import_traces(jobs, tmp_path / "s.hb", layout="harbor")
     assert report["ignored_examples"] == [broken.relative_to(jobs).as_posix()]
-    assert rows(tmp_path / "s.hb")["t3/mini-swe-agent/alpha"] == ("failed", "no_trace")
+    assert rows(tmp_path / "s.hb")["t3/mini-swe-agent/maker/alpha"] == ("failed", "no_trace")
+
+
+def test_models_that_share_a_short_name_stay_apart(jobs: Path, tmp_path: Path) -> None:
+    folder = trial(jobs, "opencode-v2", "alpha", "t3", log("opencode-v2", *shell("shell", "ls")))
+    result = (folder / "result.json").read_text()
+    (folder / "result.json").write_text(result.replace("maker/alpha", "other/alpha"))
+    report = import_traces(jobs, tmp_path / "s.hb", layout="harbor")
+    assert {r["agent"] for r in report["runs"]} == {"maker/alpha", "maker/beta", "other/alpha"}
 
 
 def test_two_runs_of_the_same_task_are_refused(jobs: Path, tmp_path: Path) -> None:
     again = log("mini-swe-agent", *shell("bash", "ls"))
     trial(jobs / "again", "mini-swe-agent", "alpha", "org/t1", again)
-    with pytest.raises(ValueError, match="two runs of org/t1 by alpha in mini-swe-agent"):
+    with pytest.raises(ValueError, match="two runs of org/t1 by maker/alpha in mini-swe-agent"):
         import_traces(jobs, tmp_path / "s.hb", layout="harbor")
     assert not (tmp_path / "s.hb").exists()
 
