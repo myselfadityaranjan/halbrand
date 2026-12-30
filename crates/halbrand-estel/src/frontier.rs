@@ -110,7 +110,8 @@ pub struct FrontierPoint {
     /// Proved bounds on `minimum` for an unresolved point.
     pub at_least: Option<usize>,
     pub at_most: Option<usize>,
-    /// Left out where a report only needs the numbers.
+    /// A rule that names `minimum` outsiders, or `at_most` if the minimum was not proved. Left out
+    /// where a report only needs the numbers.
     #[serde(flatten)]
     pub witness: Option<Witness>,
 }
@@ -325,9 +326,10 @@ fn searched(
         names.extend(&free);
         let point = points.exact(target, names);
         match point.minimum {
-            Some(found) if found as i64 > at_least => {
-                FrontierPoint::unresolved(target, at_least as usize, Some(found))
-            }
+            Some(found) if found as i64 > at_least => FrontierPoint {
+                witness: point.witness,
+                ..FrontierPoint::unresolved(target, at_least as usize, Some(found))
+            },
             _ => point,
         }
     });

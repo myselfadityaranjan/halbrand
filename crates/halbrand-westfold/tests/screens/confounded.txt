@@ -1,0 +1,29 @@
+Does every agent have a run of every task in every harness (runner)?
+
+NO: agent-00, agent-01, agent-02, agent-03, agent-04 and agent-05 share no runner with agent-06,
+agent-07, agent-08, agent-09, agent-10 and agent-11, so a difference between them could come
+from the runner. 48 runs missing, from 4 of 4 fit and selection tasks.
+
+What to collect for the fit and selection tasks:
+  Agent     Harness     Missing from
+  agent-00  Y\u{1b}[2J  4 tasks (t0, t1, t3, ...)
+  agent-01  Y\u{1b}[2J  4 tasks (t0, t1, t3, ...)
+  agent-02  Y\u{1b}[2J  4 tasks (t0, t1, t3, ...)
+  agent-03  Y\u{1b}[2J  4 tasks (t0, t1, t3, ...)
+  agent-04  Y\u{1b}[2J  4 tasks (t0, t1, t3, ...)
+  agent-05  Y\u{1b}[2J  4 tasks (t0, t1, t3, ...)
+  agent-06  X           4 tasks (t0, t1, t3, ...)
+  agent-07  X           4 tasks (t0, t1, t3, ...)
+  agent-08  X           4 tasks (t0, t1, t3, ...)
+  agent-09  X           4 tasks (t0, t1, t3, ...)
+  ... and 2 more, listed with --json
+  -> Start with agent-00 in Y\u{1b}[2J on t0.
+
+How the runs are used:
+  Part         Tasks  Agents  Runs  Usable  Missing  Used for
+  fit              3      12    36      36       36  learning to tell agents apart
+  selection        1      12    12      12       12  choosing a model
+  calibration      1      12    12      12       12  deciding when to name an agent
+  test             1      12    12      12       12  the final test
+
+The recording setup alone names the right agent in 17% of runs. Chance is 8%.

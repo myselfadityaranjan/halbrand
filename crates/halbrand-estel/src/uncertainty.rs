@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::beta::{beta_quantile, t_critical_squared};
 use crate::error::{invalid, EstelResult};
+use crate::rng::Rng;
 
 /// Larger samples are refused, because nobody has them and rounding would spoil the answer.
 const MOST_TRIALS: usize = 1_000_000_000;
@@ -185,26 +186,6 @@ pub fn grouped_interval(groups: &[(usize, usize)], alpha: f64) -> EstelResult<Gr
     })
 }
 
-/// A small, fast generator (xorshift64*), so that a seed gives the same numbers everywhere.
-pub(crate) struct Rng64(u64);
-
-impl Rng64 {
-    pub(crate) fn new(seed: u64) -> Self {
-        Self(if seed == 0 { 0x9e3779b97f4a7c15 } else { seed })
-    }
-    fn next_u64(&mut self) -> u64 {
-        let mut x = self.0;
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        self.0 = x;
-        x.wrapping_mul(0x2545f4914f6cdd1d)
-    }
-    pub(crate) fn next_usize(&mut self, bound: usize) -> usize {
-        (self.next_u64() % bound as u64) as usize
-    }
-}
-
 /// The percentile bootstrap of a ratio, from the `(numerator, denominator)` of each group.
 ///
 /// It is too narrow with few groups: at 5 groups a 95% interval holds the truth about three times
@@ -235,10 +216,10 @@ pub fn grouped_bootstrap_ci(
         return invalid("the denominators of the groups must add up to more than 0");
     };
 
-    let mut rng = Rng64::new(seed);
+    let mut rng = Rng::new(seed);
     let m = clusters.len();
     let mut estimates: Vec<f64> = (0..n_resamples)
-        .filter_map(|_| ratio(&mut (0..m).map(|_| clusters[rng.next_usize(m)])))
+        .filter_map(|_| ratio(&mut (0..m).map(|_| clusters[rng.below(m)])))
         .collect();
     if estimates.is_empty() {
         return invalid("no resample had a denominator above 0");

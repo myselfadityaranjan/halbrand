@@ -183,6 +183,10 @@ fn the_bootstrap_draws_whole_groups() {
     let ci = grouped_bootstrap_ci(&clusters, 500, 0.05, 111).unwrap();
     assert_eq!((ci.mean, ci.lower, ci.upper), (0.85, 0.65, 1.0));
     assert_eq!(ci, grouped_bootstrap_ci(&clusters, 500, 0.05, 111).unwrap());
+
+    // Half of all draws from two opposite groups give 0.5, so the middle tenth does.
+    let ci = grouped_bootstrap_ci(&[(0.0, 1.0), (1.0, 1.0)], 500, 0.9, 1).unwrap();
+    assert_eq!((ci.lower, ci.upper), (0.5, 0.5));
 }
 
 #[test]
@@ -241,6 +245,7 @@ fn input_that_makes_no_sense_is_refused() {
     assert!(refused(&[(1.0, 0.0)], 100).contains("add up to more than 0"));
     assert!(refused(&[], 100).contains("add up to more than 0"));
     assert!(refused(&[(1e308, 1.0), (1e308, 1.0)], 100).contains("too large"));
+    assert!(refused(&[(1.7e308, 1.0), (-1.7e308, 1.0)], 100).contains("too large"));
 
     for alpha in [0.0, 1.0, -0.1, f64::NAN] {
         assert!(zero_error_upper_bound(5, alpha).is_err());

@@ -1,0 +1,595 @@
+//! Which part of a study each trial lands in, at first and when trials are added.
+
+mod common;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use common::{add, add_task, crossed, parts, plan_and_store, study};
+use halbrand_westfold::{
+    assign_grouped_splits, check_tables, plan, verify_disjoint_splits, MadeWith, SplitFraction,
+    SplitRole, StudySplits, StudyTables, TrialSplitRow, WestfoldError, AGENT_RESERVED,
+    AGENT_UNKNOWN,
+};
+use proptest::prelude::*;
+
+fn split(groups: usize, seed: u64) -> Vec<SplitRole> {
+    let trials: Vec<(String, String)> = (0..groups)
+        .map(|i| (format!("t{i}"), format!("g{i}")))
+        .collect();
+    let rows = assign_grouped_splits(&trials, SplitFraction::default(), seed).unwrap();
+    rows.into_iter().map(|row| row.role).collect()
+}
+
+fn sizes(parts: impl IntoIterator<Item = SplitRole>) -> [usize; 4] {
+    let mut sizes = [0; 4];
+    for part in parts {
+        let i = SplitRole::PARTS.iter().position(|p| *p == part).unwrap();
+        sizes[i] += 1;
+    }
+    sizes
+}
+
+/// Recorded with version 0.2, whose splits must stay the same for the same seed.
+#[test]
+fn earlier_splits_are_reproduced() {
+    let letters = |groups, seed| -> String {
+        let parts = split(groups, seed).into_iter();
+        parts
+            .map(|part| match part {
+                SplitRole::Fit => 'F',
+                SplitRole::Selection => 'S',
+                SplitRole::Calibration => 'C',
+                _ => 'T',
+            })
+            .collect()
+    };
+    assert_eq!(letters(12, 7), "SFCFSFCFTTFF");
+    assert_eq!(letters(30, 111), "FTSFFFTTFTSSCCFCFFFTFFFFTFSFFC");
+    assert_eq!(letters(6, u64::MAX), "SFFTCF");
+}
+
+#[test]
+fn small_studies_keep_a_task_for_calibration_and_test() {
+    let expected = [
+        [1, 0, 0, 0],
+        [1, 0, 0, 1],
+        [1, 0, 1, 1],
+        [2, 0, 1, 1],
+        [3, 0, 1, 1],
+        [3, 1, 1, 1],
+    ];
+    for (n, expected) in (1..).zip(expected) {
+        assert_eq!(sizes(split(n, 111)), expected, "{n} groups");
+    }
+}
+
+#[test]
+fn six_groups_or_more_get_the_rounded_shares() {
+    for n in 6..600 {
+        let share = |parts: f64| (n as f64 * parts / 30.0).round() as usize;
+        let [fit, selection] = [share(16.0), share(4.0)];
+        let rest = n - fit - 2 * selection;
+        assert_eq!(sizes(split(n, 5)), [fit, selection, selection, rest], "{n}");
+        assert!(rest > 0, "{n} groups have no test part");
+    }
+}
+
+#[test]
+fn a_part_without_a_share_stays_empty() {
+    let trials = vec![("t0".into(), "g0".into()), ("t1".into(), "g1".into())];
+    let only_fit = SplitFraction {
+        fit: 1.0,
+        selection: 0.0,
+        calibration: 0.0,
+        test: 0.0,
+    };
+    let rows = assign_grouped_splits(&trials, only_fit, 1).unwrap();
+    assert!(rows.iter().all(|r| r.role == SplitRole::Fit));
+    let wrong = SplitFraction {
+        fit: f64::NAN,
+        ..only_fit
+    };
+    assert!(assign_grouped_splits(&trials, wrong, 1).is_err());
+}
+
+/// Tasks that only outsiders ran cannot train, calibrate or test anything on their own.
+#[test]
+fn needed_parts_get_tasks_that_listed_agents_ran() {
+    for seed in 0..50 {
+        let mut tables = crossed(3);
+        for task in 10..30 {
+            add(&mut tables, &format!("t{task}"), "O", "X");
+        }
+        tables.settings.seed = seed;
+        plan_and_store(&mut tables).unwrap();
+        assert_eq!(sizes(parts(&tables).into_values()), [1, 0, 1, 1], "{seed}");
+    }
+}
+
+#[test]
+fn needed_parts_without_a_listed_agent_get_the_next_tasks() {
+    for seed in 0..50 {
+        let mut tables = crossed(1);
+        for task in 10..38 {
+            add(&mut tables, &format!("t{task}"), "O", "X");
+        }
+        tables.settings.seed = seed;
+        plan_and_store(&mut tables).unwrap();
+        assert_eq!(sizes(parts(&tables).into_values()), [1, 0, 0, 0], "{seed}");
+        add_task(&mut tables, 1);
+        add_task(&mut tables, 2);
+        plan_and_store(&mut tables).unwrap();
+        assert_eq!(sizes(parts(&tables).into_values()), [1, 0, 1, 1], "{seed}");
+    }
+}
+
+#[test]
+fn a_trial_cannot_be_in_two_splits() {
+    let row = |group: &str| TrialSplitRow {
+        trial_id: "t".into(),
+        group_id: group.into(),
+        role: SplitRole::Fit,
+        excluded_reason: None,
+    };
+    let error = verify_disjoint_splits(&[row("g"), row("g")]).unwrap_err();
+    assert_eq!(
+        error,
+        WestfoldError::TwoSplits {
+            trial_id: "t".into()
+        }
+    );
+}
+
+#[test]
+fn a_group_cannot_be_in_two_splits() {
+    let mut rows = Vec::new();
+    for (i, role) in [SplitRole::Fit, SplitRole::Test].into_iter().enumerate() {
+        rows.push(TrialSplitRow {
+            trial_id: format!("t{i}"),
+            group_id: "g".into(),
+            role,
+            excluded_reason: None,
+        });
+    }
+    let error = verify_disjoint_splits(&rows).unwrap_err().to_string();
+    assert_eq!(
+        error,
+        "split leakage detected: related trials of group 'g' are in fit and test"
+    );
+    rows[1].excluded_reason = Some("left out".into());
+    verify_disjoint_splits(&rows).unwrap();
+}
+
+// --- Outsider agents ---------------------------------------------------------------------------
+
+fn with_outsiders(tasks: usize, agents: &[&str], seed: u64) -> StudyTables {
+    let mut tables = crossed(tasks);
+    tables.settings.seed = seed;
+    for task in 0..tasks {
+        for agent in agents {
+            add(&mut tables, &format!("t{task:02}"), agent, "X");
+        }
+    }
+    tables
+}
+
+fn agent_roles(tables: &StudyTables) -> BTreeMap<String, BTreeSet<SplitRole>> {
+    let made_with = tables.splits_made_with.clone().unwrap();
+    made_with.outsider_agents.unwrap()
+}
+
+/// Recorded with version 0.2.
+#[test]
+fn outsider_agents_keep_their_earlier_roles() {
+    use SplitRole::{OutsiderCalibration as C, OutsiderDev as D, OutsiderTest as T};
+    let roles = |agents: &[&str], seed| -> Vec<Vec<SplitRole>> {
+        let mut tables = with_outsiders(6, agents, seed);
+        plan_and_store(&mut tables).unwrap();
+        let roles = agent_roles(&tables).into_values();
+        roles.map(|r| r.into_iter().collect()).collect()
+    };
+    let all = ["O1", "O2", "O3", "O4", "O5"];
+    assert_eq!(roles(&all[..1], 7), [vec![D, C]]);
+    assert_eq!(roles(&all[..2], 7), [vec![T], vec![D, C]]);
+    assert_eq!(roles(&all[..2], 111), [vec![D, C], vec![T]]);
+    assert_eq!(roles(&all[..3], 111), [[C], [D], [T]]);
+    assert_eq!(roles(&all, 7), [[T], [T], [C], [D], [D]]);
+    assert_eq!(roles(&all, 111), [[T], [C], [T], [D], [D]]);
+}
+
+#[test]
+fn outsiders_are_used_only_where_their_agent_and_task_meet() {
+    let mut tables = with_outsiders(30, &["O1", "O2", "O3"], 111);
+    plan_and_store(&mut tables).unwrap();
+    let (parts, roles) = (parts(&tables), agent_roles(&tables));
+    let agents: BTreeMap<&str, &str> = tables
+        .labels
+        .iter()
+        .map(|l| (l.trial_id.as_str(), l.target.as_str()))
+        .collect();
+    let mut used = 0;
+    for row in &tables.splits {
+        let Some(task) = row.group_id.strip_suffix("::outsider") else {
+            assert_eq!(row.excluded_reason, None);
+            continue;
+        };
+        let expected = match parts[task] {
+            SplitRole::Fit | SplitRole::Selection => SplitRole::OutsiderDev,
+            SplitRole::Calibration => SplitRole::OutsiderCalibration,
+            _ => SplitRole::OutsiderTest,
+        };
+        assert_eq!(row.role, expected);
+        let allowed = roles[agents[row.trial_id.as_str()]].contains(&row.role);
+        used += usize::from(allowed);
+        let reason = (!allowed).then_some(AGENT_RESERVED);
+        assert_eq!(row.excluded_reason.as_deref(), reason);
+    }
+    assert_eq!(used, 30);
+}
+
+/// Planning before the labels exist used to leave out every outsider for good.
+#[test]
+fn outsiders_labelled_after_the_plan_are_placed_then() {
+    let mut in_order = with_outsiders(12, &["O1", "O2", "O3"], 3);
+    let mut late = in_order.clone();
+    late.labels.retain(|l| !l.target.starts_with('O'));
+    let first = plan_and_store(&mut late).unwrap().report;
+    assert_eq!(first.outsiders.excluded_trials, 36);
+    let unknown = |t: &StudyTables| {
+        let reasons = t.splits.iter().filter_map(|s| s.excluded_reason.as_deref());
+        reasons.filter(|r| *r == AGENT_UNKNOWN).count()
+    };
+    assert_eq!(unknown(&late), 36);
+
+    late.labels = in_order.labels.clone();
+    // Version 0.2 did not store the roles of the agents.
+    let mut old = late.clone();
+    old.splits_made_with.as_mut().unwrap().outsider_agents = None;
+    plan_and_store(&mut old).unwrap();
+    let second = plan_and_store(&mut late).unwrap().report;
+    assert_eq!(old.splits, late.splits);
+    plan_and_store(&mut in_order).unwrap();
+    assert_eq!(late.splits, in_order.splits);
+    assert_eq!(second.outsiders.excluded_trials, 24);
+    assert_eq!(second.splits.added_trials, 0);
+}
+
+#[test]
+fn an_agent_that_comes_later_serves_in_one_part_only() {
+    let mut tables = with_outsiders(12, &["O1", "O2", "O3"], 111);
+    plan_and_store(&mut tables).unwrap();
+    add(&mut tables, "t00", "O4", "X");
+    plan_and_store(&mut tables).unwrap();
+    assert_eq!(agent_roles(&tables)["O4"].len(), 1);
+}
+
+#[test]
+fn the_test_agents_stay_unseen_when_outsiders_are_added() {
+    let mut tables = with_outsiders(12, &["O1", "O2"], 111);
+    plan_and_store(&mut tables).unwrap();
+    let before = agent_roles(&tables);
+    for task in 0..12 {
+        for agent in ["O3", "O4", "O5", "O6"] {
+            add(&mut tables, &format!("t{task:02}"), agent, "X");
+        }
+    }
+    plan_and_store(&mut tables).unwrap();
+    let after = agent_roles(&tables);
+    for (agent, roles) in &before {
+        assert_eq!(&after[agent], roles);
+    }
+    let count = |role| after.values().filter(|r| r.contains(&role)).count();
+    let counts = [
+        SplitRole::OutsiderTest,
+        SplitRole::OutsiderDev,
+        SplitRole::OutsiderCalibration,
+    ];
+    // O1 serves twice, so it counts as half an agent before the test.
+    assert_eq!(counts.map(count), [2, 3, 2]);
+    let tested = after.values().filter(|r| r.contains(&counts[0]));
+    assert!(tested.into_iter().all(|roles| roles.len() == 1));
+}
+
+// --- Trials that come later --------------------------------------------------------------------
+
+/// Tasks added after the first plan used to be ignored for ever.
+#[test]
+fn added_tasks_join_the_study() {
+    let mut tables = crossed(20);
+    let first = plan_and_store(&mut tables).unwrap().report;
+    let before = parts(&tables);
+    assert_eq!(first.coverage.blocks, 14);
+    for task in 20..200 {
+        add_task(&mut tables, task);
+    }
+    let error = check_tables(&tables).unwrap_err().to_string();
+    assert!(
+        error.starts_with("720 trials (t20/A/X/80, "),
+        "{error} should count them"
+    );
+
+    let second = plan_and_store(&mut tables).unwrap().report;
+    check_tables(&tables).unwrap();
+    let after = parts(&tables);
+    assert!(before.iter().all(|(group, part)| after[group] == *part));
+    assert_eq!(sizes(after.into_values()), sizes(split(200, 0)));
+    assert_eq!(second.coverage.blocks, 134);
+    assert_eq!(second.splits.added_trials, 720);
+
+    let third = plan(&tables).unwrap();
+    assert!(!third.splits.changed);
+    assert_eq!(third.report, second);
+
+    add_task(&mut tables, 200);
+    let fourth = plan_and_store(&mut tables).unwrap().report;
+    assert_eq!(fourth.splits.added_trials, 724);
+}
+
+#[test]
+fn a_missing_run_that_was_collected_completes_its_task() {
+    let mut tables = crossed(12);
+    let late: Vec<_> = tables.trials.split_off(45);
+    let first = plan_and_store(&mut tables).unwrap().report;
+    tables.trials.extend(late);
+    let second = plan_and_store(&mut tables).unwrap().report;
+    assert_eq!((first.assigned_trials, second.assigned_trials), (45, 48));
+    assert_eq!(second.coverage.missing_count, 0);
+    assert_eq!(tables.splits.len(), 48);
+}
+
+#[test]
+fn a_small_study_grows_the_parts_it_lacks_first() {
+    let mut tables = crossed(1);
+    plan_and_store(&mut tables).unwrap();
+    for (task, expected) in [(1, [1, 0, 0, 1]), (2, [1, 0, 1, 1]), (3, [2, 0, 1, 1])] {
+        add_task(&mut tables, task);
+        plan_and_store(&mut tables).unwrap();
+        assert_eq!(sizes(parts(&tables).into_values()), expected);
+    }
+}
+
+#[test]
+fn nothing_joins_after_the_test_set_was_opened() {
+    let mut tables = with_outsiders(12, &["O1", "O2", "O3"], 111);
+    plan_and_store(&mut tables).unwrap();
+    tables.test_opened = true;
+    assert!(!plan(&tables).unwrap().splits.changed);
+    add_task(&mut tables, 12);
+    let error = plan(&tables).unwrap_err().to_string();
+    assert!(error.starts_with("4 trials (t12/A/X/84, t12/A/Y/85, t12/B/X/86, ...) were added after the test set was opened"), "{error}");
+}
+
+#[test]
+fn nobody_places_trials_in_splits_that_came_from_elsewhere() {
+    let mut tables = crossed(12);
+    plan_and_store(&mut tables).unwrap();
+    tables.splits_made_with = None;
+    check_tables(&tables).unwrap();
+    assert!(!plan(&tables).unwrap().splits.changed);
+    add(&mut tables, "t00", "A", "X");
+    let error = plan(&tables).unwrap_err();
+    assert_eq!(error, check_tables(&tables).unwrap_err());
+    let error = error.to_string();
+    assert!(
+        error.starts_with("1 trial (t00/A/X/48) have no row in the split table"),
+        "{error}"
+    );
+}
+
+#[test]
+fn withdrawn_trials_keep_their_part() {
+    let mut tables = crossed(12);
+    plan_and_store(&mut tables).unwrap();
+    tables.withdrawn = tables.trials[..4]
+        .iter()
+        .map(|t| t.trial_id.clone())
+        .collect();
+    let after = plan(&tables).unwrap();
+    assert!(!after.splits.changed);
+    assert_eq!(after.report.assigned_trials, 44);
+    assert_eq!(after.report.withdrawn_trials, 4);
+}
+
+// --- Tables that no longer fit -----------------------------------------------------------------
+
+/// Checks that both ways to use stored splits refuse the study.
+fn refused(tables: &StudyTables) -> String {
+    let error = plan(tables).unwrap_err();
+    assert_eq!(check_tables(tables).unwrap_err(), error);
+    error.to_string()
+}
+
+#[test]
+fn changed_tables_are_noticed() {
+    let mut tables = with_outsiders(12, &["O1", "O2", "O3"], 111);
+    plan_and_store(&mut tables).unwrap();
+    let known = tables.trials[0].trial_id.clone();
+    let row = |t: &StudyTables, reason: Option<&str>| {
+        let outsiders = t.splits.iter().filter(|s| s.group_id.contains("::"));
+        let mut found = outsiders.filter(|s| s.excluded_reason.as_deref() == reason);
+        found.next().unwrap().trial_id.clone()
+    };
+    let used = row(&tables, None);
+
+    let mut moved = tables.clone();
+    let context = moved.context.get_mut(&known).unwrap();
+    context.insert("task_lineage".into(), Some("other".into()));
+    assert!(refused(&moved).contains("was split with the group 't00' and now belongs to 'other'"));
+
+    let mut relabelled = tables.clone();
+    let label = relabelled.labels.iter_mut().find(|l| l.trial_id == used);
+    let label = label.unwrap();
+    label.target = if label.target == "O1" { "O2" } else { "O1" }.into();
+    assert!(refused(&relabelled).contains(&format!("the label of outsider trial {used} is not")));
+
+    let mut replanned = tables.clone();
+    replanned.settings.candidates.push("O1".into());
+    for trial in &mut replanned.trials {
+        if trial.trial_id.contains("/O1/") {
+            trial.planned_role = halbrand_anor::PlannedRole::Known;
+        }
+    }
+    assert!(refused(&replanned).contains("was split as an outsider and is now planned as a known"));
+
+    let mut reseeded = tables.clone();
+    reseeded.settings.seed = 5;
+    assert_eq!(
+        refused(&reseeded),
+        "the splits were made with seed = 111 and group_by = [], but study.toml now says seed = 5 \
+         and group_by = []; make a new study to split the trials differently"
+    );
+}
+
+/// Studies made before agents' roles were stored can still be used and extended.
+#[test]
+fn roles_of_outsider_agents_are_read_from_old_splits() {
+    for agents in [&["O1"][..], &["O1", "O2"], &["O1", "O2", "O3", "O4"]] {
+        let mut tables = with_outsiders(30, agents, 111);
+        plan_and_store(&mut tables).unwrap();
+        let mut old = tables.clone();
+        old.splits_made_with = Some(MadeWith {
+            rule: 1,
+            outsider_agents: None,
+            ..tables.splits_made_with.clone().unwrap()
+        });
+        check_tables(&old).unwrap();
+        assert!(!plan(&old).unwrap().splits.changed);
+        for t in [&mut tables, &mut old] {
+            add_task(t, 30);
+            add(t, "t30", "O1", "X");
+            plan_and_store(t).unwrap();
+        }
+        assert_eq!(old.splits, tables.splits);
+        assert_eq!(agent_roles(&old), agent_roles(&tables));
+        assert_eq!(old.splits_made_with.unwrap().rule, 1);
+    }
+}
+
+#[test]
+fn a_task_that_only_outsiders_ran_keeps_its_part() {
+    let expected = [
+        (SplitRole::OutsiderDev, SplitRole::Fit),
+        (SplitRole::OutsiderCalibration, SplitRole::Calibration),
+        (SplitRole::OutsiderTest, SplitRole::Test),
+    ];
+    let mut seen = BTreeSet::new();
+    for seed in 0..40 {
+        let mut tables = crossed(20);
+        tables.settings.seed = seed;
+        add(&mut tables, "late", "O", "X");
+        plan_and_store(&mut tables).unwrap();
+        let role = tables.splits.last().unwrap().role;
+        add(&mut tables, "late", "A", "X");
+        add_task(&mut tables, 50);
+        plan_and_store(&mut tables).unwrap();
+        let (_, part) = expected.into_iter().find(|(r, _)| *r == role).unwrap();
+        assert_eq!(parts(&tables)["late"], part, "{seed}");
+        seen.insert(role);
+    }
+    assert_eq!(seen.len(), 3);
+}
+
+#[test]
+fn a_study_without_splits_must_be_planned_first() {
+    let tables = crossed(3);
+    let error = StudySplits::in_force(&tables, &tables.join().unwrap()).unwrap_err();
+    assert_eq!(error, WestfoldError::NotSplit);
+    check_tables(&tables).unwrap();
+    assert_eq!(plan(&study()).unwrap_err(), WestfoldError::NoTrials);
+}
+
+// --- Random studies ----------------------------------------------------------------------------
+
+/// Runs as (task, agent, runner). The first two agents are listed, the others are outsiders.
+fn runs(tasks: usize) -> impl Strategy<Value = Vec<(usize, usize, usize)>> {
+    prop::collection::vec((0..tasks, 0..6usize, 0..2usize), 1..60)
+}
+
+fn add_runs(tables: &mut StudyTables, runs: &[(usize, usize, usize)]) {
+    for (task, agent, runner) in runs {
+        let agent = ["A", "B", "O1", "O2", "O3", "O4"][*agent];
+        add(tables, &format!("t{task:02}"), agent, ["X", "Y"][*runner]);
+    }
+}
+
+/// The task behind the group of a known or an outsider trial.
+fn task_of(group: &str) -> &str {
+    group.strip_suffix("::outsider").unwrap_or(group)
+}
+
+/// Checks the rules of a split one trial at a time, without the code under test.
+fn check_rules(tables: &StudyTables) {
+    let agent_of: BTreeMap<&str, &str> = tables
+        .labels
+        .iter()
+        .map(|l| (l.trial_id.as_str(), l.target.as_str()))
+        .collect();
+    assert_eq!(tables.splits.len(), tables.trials.len());
+    let mut agents: BTreeMap<&str, BTreeSet<SplitRole>> = BTreeMap::new();
+    for a in &tables.splits {
+        if a.excluded_reason.is_none() && a.group_id.ends_with("::outsider") {
+            let agent = agent_of[a.trial_id.as_str()];
+            agents.entry(agent).or_default().insert(a.role);
+        }
+        for b in &tables.splits {
+            let task = |row: &TrialSplitRow| row.trial_id.split('/').next().unwrap().to_owned();
+            if task(a) == task(b) && a.role != b.role {
+                let pair = BTreeSet::from([a.role, b.role]);
+                let allowed = [
+                    [SplitRole::Fit, SplitRole::OutsiderDev],
+                    [SplitRole::Selection, SplitRole::OutsiderDev],
+                    [SplitRole::Calibration, SplitRole::OutsiderCalibration],
+                    [SplitRole::Test, SplitRole::OutsiderTest],
+                ];
+                assert!(
+                    allowed.iter().any(|a| pair == BTreeSet::from(*a)),
+                    "{a:?} {b:?}"
+                );
+            }
+        }
+    }
+    for roles in agents.values() {
+        assert!(!roles.contains(&SplitRole::OutsiderTest) || roles.len() == 1);
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(300))]
+
+    #[test]
+    fn a_study_can_grow_without_moving_a_trial(
+        seed: u64,
+        steps in prop::collection::vec(runs(40), 1..4),
+    ) {
+        let mut tables = study();
+        tables.settings.seed = seed;
+        // Something to compare must come first.
+        add_task(&mut tables, 0);
+        for step in &steps {
+            let before = tables.splits.clone();
+            let old_parts = parts(&tables);
+            add_runs(&mut tables, step);
+            match plan_and_store(&mut tables) {
+                Err(WestfoldError::NothingToCompare) => return Ok(()),
+                planned => { planned.unwrap(); }
+            }
+            check_rules(&tables);
+            prop_assert_eq!(&tables.splits[..before.len()], &before[..]);
+            prop_assert!(!plan(&tables).unwrap().splits.changed);
+
+            // A part takes new tasks only up to its share, unless it had none.
+            let all: BTreeSet<&str> = tables.trials.iter().map(|t| t.block_id.as_str()).collect();
+            let share = sizes(split(all.len(), seed));
+            let (now, had) = (parts(&tables), sizes(old_parts.values().copied()));
+            // A task that only outsiders ran has a part too.
+            let old: BTreeSet<&str> = before.iter().map(|row| task_of(&row.group_id)).collect();
+            let placed = now.iter().filter(|(task, _)| !old.contains(task.as_str()));
+            let got: BTreeSet<SplitRole> = placed.map(|(_, part)| *part).collect();
+            let sizes = sizes(now.into_values());
+            for (i, part) in SplitRole::PARTS.iter().enumerate() {
+                let fits = sizes[i] <= share[i].max(1);
+                prop_assert!(fits || !got.contains(part) || had[i] == 0, "{part:?} {sizes:?}");
+            }
+        }
+    }
+}

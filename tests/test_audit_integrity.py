@@ -101,7 +101,7 @@ def test_no_outsiders_is_not_assessed(tmp_path: Path) -> None:
 
 
 def test_calibration_outsiders_are_not_borrowed(tmp_path: Path) -> None:
-    rows = [{**o, "split": "outsider_calibration"} for o in outsiders()]
+    rows = [{**o, "split": "outsider_calibration"} for o in outsiders("b2")]
     audit = make_study(tmp_path / "s.hb", panel() + rows).audit()
     assert audit["dev_outsider_trials"] == 0
     assert audit["recommendation"]["status"] == "outsiders_not_assessed"
@@ -129,7 +129,8 @@ def test_bound_is_reported_for_what_each_model_sees(tmp_path: Path) -> None:
     assert [p["minimum"] for p in view["frontier"]["curve"]] == [0, 0]
     assert [p["minimum"] for p in view["feature_vector"]["frontier"]["curve"]] == [0, None]
     rec = audit["recommendation"]
-    assert rec["status"] == "test_on_fresh_data"
+    # With one block, the names could be swapped and nobody would notice.
+    assert rec["status"] == "bound_is_uninformative"
     assert rec["input"] == "exact_key"
     assert rec["estimators"] == ["cell_purity"]
 

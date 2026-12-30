@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use halbrand_anor::ClaimLevel;
-use halbrand_westfold::SplitRole;
+use halbrand_westfold::{check_fit, CoverageStatus, PlanReport, SplitRole, Warning, WarningCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -61,11 +61,43 @@ pub struct FitRequest {
     pub settings: Settings,
     #[serde(flatten)]
     pub cutoff: Cutoff,
-    /// Set when agents share no runner, so that a model could learn the runner instead.
-    pub negative_control: bool,
+    /// The plan of the study, or what training needs to know of it.
+    #[serde(rename = "plan")]
+    pub design: Design,
+    /// Train even if a model could learn the runner instead of the agent. The result is then
+    /// labelled as a negative control.
+    pub allow_negative_control: bool,
+    pub trials: Vec<Trial>,
+}
+
+/// What the plan of a study says about training a model on it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(from = "PlanReport")]
+pub struct Design {
+    /// Why agents cannot be told from their runners, if some share no runner with the others.
+    pub confounded: Option<String>,
+    /// Why no model may be trained at all.
+    pub refused: Option<String>,
     /// Planned development trials that were never completed.
     pub missing_trials: usize,
-    pub trials: Vec<Trial>,
+    /// What limits every result of this study.
+    pub problems: Vec<Warning>,
+}
+
+impl From<PlanReport> for Design {
+    fn from(plan: PlanReport) -> Self {
+        let confounded = plan.status == CoverageStatus::ConfoundedNoOverlap;
+        let why = || {
+            let unknown = || "some agents share no runner with the others".to_owned();
+            plan.coverage.warning.unwrap_or_else(unknown)
+        };
+        Self {
+            confounded: confounded.then(why),
+            refused: plan.training_refused,
+            missing_trials: plan.coverage.missing_count,
+            problems: plan.design_problems,
+        }
+    }
 }
 
 /// `fit.json`: which models were trained, how they did before the test, and which one to use.
@@ -87,6 +119,9 @@ pub struct FitReport {
     /// Fingerprint of the trials behind the models. Earlier versions did not record it.
     #[serde(default)]
     pub training_records_sha256: Option<String>,
+    /// What limits every result of this study. Earlier versions did not record it.
+    #[serde(default)]
+    pub design_problems: Vec<Warning>,
     pub warnings: Vec<String>,
 }
 
@@ -140,6 +175,12 @@ pub struct FittedModel {
     pub gate: GateReport,
 }
 
+impl Design {
+    fn names(&self, code: WarningCode) -> bool {
+        self.problems.iter().any(|problem| problem.code == code)
+    }
+}
+
 /// Trains the requested models and selects one, without looking at any test trial.
 pub fn fit_models(
     request: FitRequest,
@@ -149,8 +190,18 @@ pub fn fit_models(
         challenger,
         settings,
         cutoff,
+        mut design,
+        allow_negative_control,
         ..
     } = request;
+    let refuse_unless_allowed = |why: Option<&String>| match why {
+        Some(why) if !allow_negative_control => Err(HollinError::Confounded { why: why.clone() }),
+        _ => Ok(()),
+    };
+    refuse_unless_allowed(design.confounded.as_ref())?;
+    if let Some(why) = design.refused {
+        return Err(HollinError::UnfitDesign { why });
+    }
     let labelled = |t: &&Trial| t.record.is_outsider() || t.record.label.is_some();
     let trials: Vec<&Trial> = request.trials.iter().filter(labelled).collect();
     let usable = |role| -> Vec<&Trial> {
@@ -166,11 +217,28 @@ pub fn fit_models(
     if assigned == 0 {
         return Err(HollinError::NoFitTrials);
     }
-    let fit = usable(SplitRole::Fit);
+    let mut fit = usable(SplitRole::Fit);
     if fit.is_empty() {
         return Err(HollinError::NoFitEvidence {
             view: settings.primary,
         });
+    }
+    // Without its runner, nothing shows whether a trial teaches the agent or the runner.
+    fit.retain(|t| t.record.condition("runner").is_some());
+    // The plan counts trials that are complete. Fewer may have enough evidence at the cutoff.
+    let runs = fit.iter().filter_map(|t| {
+        let agent = t.record.label.as_deref()?;
+        Some((agent, t.record.condition("runner")?))
+    });
+    let found = check_fit(&settings.candidates, runs);
+    if let Some(why) = found.absent {
+        return Err(HollinError::UnfitDesign { why });
+    }
+    refuse_unless_allowed(found.confounded.as_ref())?;
+    let negative_control = design.confounded.is_some() || found.confounded.is_some();
+    let code = WarningCode::NoSharedRunner;
+    if let Some(text) = found.confounded.filter(|_| !design.names(code)) {
+        design.problems.insert(0, Warning { code, text });
     }
     let fit = FitTrials::collect(&fit)?;
     let calibration = usable(SplitRole::Calibration);
@@ -205,11 +273,11 @@ pub fn fit_models(
 
     let (selected_model, selected_because) = select(estimator, &selection);
     let mut warnings = Vec::new();
-    if request.missing_trials > 0 && !request.negative_control {
+    if design.missing_trials > 0 && design.confounded.is_none() {
         warnings.push(format!(
             "{} planned trials are missing from the development tasks, so agents are not compared \
              under exactly the same conditions",
-            request.missing_trials
+            design.missing_trials
         ));
     }
     warnings.extend(too_few_outsiders(
@@ -226,9 +294,11 @@ pub fn fit_models(
             rules,
         )
     }));
+    warnings.extend(found.weak);
+    warnings.extend(design.problems.iter().map(|p| p.text.clone()));
     let report = FitReport {
         scope: "research_only".to_string(),
-        negative_control: request.negative_control,
+        negative_control,
         primary_model: estimator,
         challenger_model: challenger,
         selected_model,
@@ -238,6 +308,7 @@ pub fn fit_models(
         settings,
         models: fitted,
         training_records_sha256: Some(records_digest(request.trials.iter().map(|t| &t.record))),
+        design_problems: design.problems,
         warnings,
     };
     Ok((report, models))
@@ -435,6 +506,7 @@ impl SealedTest {
 
         let mut warnings = conditions.warnings(&fit.settings.group_by);
         warnings.extend(test_set.warning());
+        warnings.extend(fit.design_problems.iter().map(|p| p.text.clone()));
         if fit.training_records_sha256.is_none() {
             warnings.push(TRAINED_BY_AN_EARLIER_VERSION.to_string());
         }

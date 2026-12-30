@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import re
 import shutil
-from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +22,7 @@ from halbrand.hollin import (
     score_model,
     select_continuity_threshold,
 )
-from halbrand.hollin.models import fit_models, setup_shortcut
+from halbrand.hollin.models import fit_models
 from study_factory import make_study, trial
 
 SPLITS = {"fit": 6, "selection": 3, "calibration": 6, "test": 4}
@@ -62,8 +61,27 @@ def random_problem(seed: int) -> tuple[np.ndarray, np.ndarray, list[str]]:
     return values, mask, [f"agent {t}" for t in truth]
 
 
+@pytest.fixture(scope="module")
+def planned(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    """The plan of a study whose design limits nothing."""
+    trials = [
+        trial(f"{split}-{i}", agent, runner, kinds, split=split)
+        for split, count in SPLITS.items()
+        for i in range(count)
+        for agent, kinds in KNOWN.items()
+        for runner in ("X", "Y")
+    ]
+    plan = make_study(tmp_path_factory.mktemp("planned") / "s.hb", trials).plan()
+    assert (plan["status"], plan["design_problems"]) == ("crossed", [])
+    return plan
+
+
 def fit(
-    name: str, values: np.ndarray, mask: np.ndarray, labels: list[str]
+    name: str,
+    values: np.ndarray,
+    mask: np.ndarray,
+    labels: list[str],
+    planned: dict[str, Any],
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     views = [view(f"t{i}", *row) for i, row in enumerate(zip(values, mask, strict=True))]
     request = {
@@ -81,8 +99,8 @@ def fit(
         "view": "counts_v1",
         "cutoff_ms": 800,
         "cutoff_unit": "ms",
-        "negative_control": False,
-        "missing_trials": 0,
+        "plan": planned,
+        "allow_negative_control": False,
         "trials": [
             {
                 "record": {
@@ -93,7 +111,7 @@ def fit(
                     "label": label,
                     "terminal_status": "completed",
                     "dropped_events": 0,
-                    "context": {},
+                    "context": {"runner": "X"},
                     "recording_sha256": "",
                 },
                 "view": v,
@@ -116,9 +134,11 @@ def standardized(model: dict[str, Any], values: np.ndarray, mask: np.ndarray) ->
 
 
 @pytest.mark.parametrize("seed", range(25))
-def test_logistic_regression_agrees_with_scikit_learn_at_its_optimum(seed: int) -> None:
+def test_logistic_regression_agrees_with_scikit_learn_at_its_optimum(
+    seed: int, planned: dict[str, Any]
+) -> None:
     values, mask, labels = random_problem(seed)
-    model, views = fit("logistic", values, mask, labels)
+    model, views = fit("logistic", values, mask, labels, planned)
     x = standardized(model, values, mask)
     oracle = LogisticRegression(tol=1e-10, max_iter=20_000).fit(x, labels)
     agents, scores = score_model(model, views)
@@ -127,9 +147,9 @@ def test_logistic_regression_agrees_with_scikit_learn_at_its_optimum(seed: int) 
 
 
 @pytest.mark.parametrize("seed", range(25))
-def test_the_tree_is_the_one_that_scikit_learn_grows(seed: int) -> None:
+def test_the_tree_is_the_one_that_scikit_learn_grows(seed: int, planned: dict[str, Any]) -> None:
     values, mask, labels = random_problem(seed)
-    model, views = fit("white_tree", values, mask, labels)
+    model, views = fit("white_tree", values, mask, labels, planned)
     x = standardized(model, values, mask)
     oracle = DecisionTreeClassifier(max_depth=5, min_samples_leaf=3, random_state=111)
     oracle.fit(x, labels)
@@ -144,70 +164,6 @@ def test_the_tree_is_the_one_that_scikit_learn_grows(seed: int) -> None:
     np.testing.assert_allclose(
         score_model(model, views)[1], oracle.predict_proba(x), rtol=0, atol=1e-12
     )
-
-
-def folds_of(groups: list[str]) -> list[int]:
-    """Puts the largest group first, and each one into the emptiest fold.
-
-    GroupKFold does the same, but the order of its equal groups depends on the processor.
-    """
-    sizes = Counter(groups)
-    filled = [0] * min(5, len(sizes))
-    folds = {}
-    for group in sorted(sizes, key=lambda g: (sizes[g], g), reverse=True):
-        folds[group] = filled.index(min(filled))
-        filled[folds[group]] += sizes[group]
-    return [folds[g] for g in groups]
-
-
-def shortcut_by_scikit_learn(
-    context: list[dict[str, str]], labels: list[str], groups: list[str]
-) -> float:
-    rows = [{f"{k}={v}" for k, v in c.items()} for c in context]
-    truth, folds, right = np.array(labels), np.array(folds_of(groups)), 0
-    for fold in range(folds.max() + 1):
-        learn, test = np.flatnonzero(folds != fold), np.flatnonzero(folds == fold)
-        names = sorted(set().union(*(rows[i] for i in learn)))
-        encoded = np.array([[float(n in row) for n in names] for row in rows])
-        agents = np.unique(truth[learn])
-        if len(agents) == 1:
-            right += (truth[test] == agents[0]).sum()
-            continue
-        oracle = LogisticRegression(tol=1e-11, max_iter=20_000).fit(encoded[learn], truth[learn])
-        shares = oracle.predict_proba(encoded[test])
-        # Equal shares are a tie, which the first agent wins.
-        first = (shares >= shares.max(axis=1, keepdims=True) - 1e-6).argmax(axis=1)
-        right += (oracle.classes_[first] == truth[test]).sum()
-    return right / len(labels)
-
-
-@pytest.mark.parametrize("seed", range(20))
-def test_the_setup_shortcut_agrees_with_scikit_learn(seed: int) -> None:
-    rng = np.random.default_rng(seed)
-    rows = int(rng.integers(12, 60))
-    labels = [f"agent {i}" for i in rng.integers(0, 3, rows)]
-    labels[:2] = ["agent 0", "agent 1"]
-    follows = rng.random(rows) < 0.6
-    context = [
-        {
-            "runner": label if f else f"r{rng.integers(0, 3)}",
-            "platform": f"p{rng.integers(0, 2)}",
-        }
-        for label, f in zip(labels, follows, strict=True)
-    ]
-    groups = [f"g{i}" for i in rng.integers(0, 7, rows)]
-    groups[:2] = ["g0", "g1"]
-    assert setup_shortcut(context, labels, groups) == pytest.approx(
-        shortcut_by_scikit_learn(context, labels, groups)
-    )
-
-
-def test_the_setup_shortcut_needs_something_to_compare() -> None:
-    context = [{"runner": "X"}, {"runner": "Y"}]
-    assert setup_shortcut(context, ["A", "B"], ["same", "same"]) is None
-    assert setup_shortcut(context, ["A", "A"], ["one", "two"]) is None
-    context, labels = [{"runner": "X"}, {"runner": "Y"}] * 10, ["A", "B"] * 10
-    assert setup_shortcut(context, labels, [f"g{i // 2}" for i in range(20)]) == 1.0
 
 
 def test_estimators_by_input() -> None:

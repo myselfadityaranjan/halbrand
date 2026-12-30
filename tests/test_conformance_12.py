@@ -58,7 +58,7 @@ def test_fault_01_runner_shortcut(tmp_path: Path) -> None:
     assert plan["status"] == "confounded_no_overlap"
     assert plan["coverage"]["missing_count"] > 0
 
-    with pytest.raises(ValueError, match="refusing unqualified attribution training"):
+    with pytest.raises(ValueError, match="refusing to train: A and B share no runner"):
         study.train(estimator="logistic", challenger=None)
 
     # Explicitly labeled negative control is permitted for diagnostic comparison

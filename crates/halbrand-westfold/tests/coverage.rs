@@ -1,0 +1,264 @@
+//! Which runs are missing, which come first, and which agents can be compared at all.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use halbrand_westfold::{
+    analyze_coverage, check_fit, link_agents, CollectionPlan, CoverageStatus, ObservedSlot,
+};
+use proptest::prelude::*;
+
+fn slot(block: &str, candidate: &str, runner: &str) -> ObservedSlot {
+    ObservedSlot {
+        block_id: block.into(),
+        candidate: candidate.into(),
+        runner: runner.into(),
+        condition: "default".into(),
+        completed: true,
+    }
+}
+
+fn names(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
+}
+
+fn analyze(observed: &[ObservedSlot]) -> CollectionPlan {
+    let [agents, runners] = [names(&["A", "B"]), names(&["X", "Y"])];
+    analyze_coverage(observed, &agents, &runners, &names(&["default"]), 1.0).unwrap()
+}
+
+#[test]
+fn agents_in_different_runners_cannot_be_compared() {
+    let plan = analyze(&[slot("b0", "A", "X"), slot("b0", "B", "Y")]);
+    assert_eq!(plan.status, CoverageStatus::ConfoundedNoOverlap);
+    assert!(!plan.has_cross_runner_overlap);
+    assert_eq!(plan.missing_count, 2);
+    assert_eq!(
+        plan.warning.as_deref(),
+        Some("A and B share no runner, so a difference between them could come from the runner")
+    );
+    assert_eq!(plan.next_block_missing.len(), 2);
+    // A in Y, or B in X, completes one comparison of agents and one of runners.
+    assert_eq!(plan.recommendations[0].total_new_contrasts, 2);
+}
+
+#[test]
+fn the_missing_corner_is_the_run_to_collect() {
+    let observed = [("A", "X"), ("A", "Y"), ("B", "X")].map(|(a, r)| slot("b1", a, r));
+    let plan = analyze(&observed);
+    assert_eq!(plan.status, CoverageStatus::Collect);
+    let first = &plan.recommendations[0];
+    assert_eq!(
+        (&*first.slots[0].candidate, &*first.slots[0].runner),
+        ("B", "Y")
+    );
+    assert_eq!(first.newly_completed_agent_contrasts, 1);
+    assert_eq!(first.newly_completed_runner_contrasts, 1);
+}
+
+#[test]
+fn repeated_runs_count_once() {
+    let mut observed = vec![
+        slot("b1", "A", "X"),
+        slot("b1", "B", "X"),
+        slot("b1", "A", "Y"),
+    ];
+    let once = analyze(&observed);
+    observed.push(slot("b1", "A", "X"));
+    // One failed attempt does not undo a successful one.
+    observed.push(ObservedSlot {
+        completed: false,
+        ..slot("b1", "B", "X")
+    });
+    assert_eq!(analyze(&observed), once);
+}
+
+#[test]
+fn nine_agents_in_three_runners_can_be_crossed() {
+    let agents: Vec<String> = (1..=9).map(|i| format!("agent-{i}")).collect();
+    let runners = names(&["r1", "r2", "r3"]);
+    let mut observed = Vec::new();
+    for block in ["b1", "b2", "b3"] {
+        for agent in &agents {
+            observed.extend(runners.iter().map(|runner| slot(block, agent, runner)));
+        }
+    }
+    let plan = analyze_coverage(&observed, &agents, &runners, &names(&["default"]), 1.0).unwrap();
+    assert_eq!(plan.status, CoverageStatus::Crossed);
+    assert_eq!((plan.complete_blocks, plan.missing_count), (3, 0));
+}
+
+// --- What a model could learn wrongly ----------------------------------------------------------
+
+#[test]
+fn a_fit_needs_every_agent_and_shared_runners() {
+    let agents = names(&["A", "B", "C"]);
+    let runs = |cells: &[(&'static str, &'static str, usize)]| -> Vec<(&str, &str)> {
+        let runs = cells.iter();
+        runs.flat_map(|(agent, runner, n)| vec![(*agent, *runner); *n])
+            .collect()
+    };
+    let judge = |cells| check_fit(&agents, runs(cells));
+
+    let missing = judge(&[("A", "X", 9), ("B", "X", 9)]);
+    assert!(missing
+        .absent
+        .unwrap()
+        .starts_with("there is no usable fit trial of C, "));
+    assert_eq!(missing.confounded, None);
+
+    let apart = judge(&[("A", "X", 9), ("B", "X", 9), ("C", "Y", 9)]);
+    assert_eq!(apart.absent, None);
+    let text = "in the usable fit trials, A and B share no runner with C";
+    assert_eq!(apart.confounded.as_deref(), Some(text));
+    assert_eq!(apart.weak, None);
+
+    // C only meets the others in one run of B.
+    let chained = judge(&[("A", "X", 9), ("B", "X", 9), ("B", "Y", 1), ("C", "Y", 9)]);
+    assert_eq!(chained.confounded, None);
+    assert!(chained
+        .weak
+        .unwrap()
+        .contains("by only 1 usable fit trial under"));
+
+    let enough = judge(&[("A", "X", 5), ("B", "X", 9), ("B", "Y", 5), ("C", "Y", 9)]);
+    assert_eq!(
+        (enough.absent, enough.confounded, enough.weak),
+        (None, None, None)
+    );
+}
+
+// --- Random designs against a simple reference -------------------------------------------------
+
+const AGENTS: [&str; 4] = ["A", "B", "C", "D"];
+const RUNNERS: [&str; 3] = ["X", "Y", "Z"];
+const CONDITIONS: [&str; 2] = ["c", "d"];
+
+/// Follows shared runners from agent to agent until nothing new is reached.
+fn reachable(runs: &BTreeSet<(&str, &str)>, start: &str) -> BTreeSet<String> {
+    let mut reached = BTreeSet::from([start.to_owned()]);
+    for _ in 0..AGENTS.len() {
+        for (a, x) in runs {
+            for (b, y) in runs {
+                if x == y && reached.contains(*a) {
+                    reached.insert((*b).to_owned());
+                }
+            }
+        }
+    }
+    reached
+}
+
+/// How many pairs of runs in one block differ in exactly the agent, or in exactly the runner.
+fn comparisons(block: &BTreeSet<(usize, usize, usize)>) -> (usize, usize) {
+    let (mut agents, mut runners) = (0, 0);
+    for a in block {
+        for b in block {
+            agents += usize::from(a.0 < b.0 && a.1 == b.1 && a.2 == b.2);
+            runners += usize::from(a.0 == b.0 && a.1 < b.1 && a.2 == b.2);
+        }
+    }
+    (agents, runners)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(400))]
+
+    #[test]
+    fn coverage_agrees_with_counting_by_hand(
+        runs in prop::collection::vec((0..3usize, 0..4usize, 0..3usize, 0..2usize, prop::bool::weighted(0.8)), 1..40),
+    ) {
+        let observed: Vec<ObservedSlot> = runs.iter().map(|(b, a, r, c, completed)| ObservedSlot {
+            block_id: format!("b{b}"),
+            candidate: AGENTS[*a].into(),
+            runner: RUNNERS[*r].into(),
+            condition: CONDITIONS[*c].into(),
+            completed: *completed,
+        }).collect();
+        let plan = analyze_coverage(
+            &observed, &names(&AGENTS), &names(&RUNNERS), &names(&CONDITIONS), 1.0,
+        ).unwrap();
+
+        let mut blocks: BTreeMap<String, BTreeSet<(usize, usize, usize)>> = BTreeMap::new();
+        for (b, a, r, c, completed) in &runs {
+            let block = blocks.entry(format!("b{b}")).or_default();
+            if *completed {
+                block.insert((*a, *r, *c));
+            }
+        }
+        prop_assert_eq!(plan.blocks, blocks.len());
+        let complete = blocks.values().filter(|done| done.len() == 24).count();
+        prop_assert_eq!(plan.complete_blocks, complete);
+
+        let mut missing = Vec::new();
+        for (block, done) in &blocks {
+            for (a, agent) in AGENTS.iter().enumerate() {
+                for (r, runner) in RUNNERS.iter().enumerate() {
+                    for (c, condition) in CONDITIONS.iter().enumerate() {
+                        if !done.contains(&(a, r, c)) {
+                            missing.push([&**block, agent, runner, condition].map(str::to_owned));
+                        }
+                    }
+                }
+            }
+        }
+        let found: Vec<[String; 4]> = plan.missing_slots.iter().cloned()
+            .map(|s| [s.block_id, s.candidate, s.runner, s.condition]).collect();
+        prop_assert_eq!(plan.missing_count, missing.len());
+        prop_assert_eq!(found, missing);
+
+        let done: BTreeSet<(&str, &str)> = runs.iter().filter(|run| run.4)
+            .map(|(_, a, r, _, _)| (AGENTS[*a], RUNNERS[*r])).collect();
+        let present: BTreeSet<String> = done.iter().map(|(a, _)| (*a).to_owned()).collect();
+        let linked = present.iter().all(|agent| reachable(&done, agent) == present);
+        prop_assert_eq!(plan.has_cross_runner_overlap, linked);
+
+        for r in &plan.recommendations {
+            let block = &blocks[&r.slots[0].block_id];
+            let mut after = block.clone();
+            for s in &r.slots {
+                let at = |all: &[&str], name: &str| all.iter().position(|x| *x == name).unwrap();
+                after.insert((at(&AGENTS, &s.candidate), at(&RUNNERS, &s.runner), at(&CONDITIONS, &s.condition)));
+            }
+            let ((a, b), (c, d)) = (comparisons(block), comparisons(&after));
+            let gained = (r.newly_completed_agent_contrasts, r.newly_completed_runner_contrasts);
+            prop_assert_eq!(gained, (c - a, d - b));
+        }
+        let rank = |r: &halbrand_westfold::RepairRecommendation| {
+            (r.completes_missing_factor_overlap, r.contrasts_per_unit_cost)
+        };
+        prop_assert!(plan.recommendations.windows(2).all(|w| rank(&w[0]) >= rank(&w[1])));
+    }
+
+    #[test]
+    fn links_agree_with_following_them_by_hand(
+        runs in prop::collection::vec((0..4usize, 0..3usize), 0..25),
+    ) {
+        let runs: Vec<(&str, &str)> = runs.iter().map(|(a, r)| (AGENTS[*a], RUNNERS[*r])).collect();
+        let agents = names(&AGENTS);
+        let links = link_agents(&agents, runs.iter().copied());
+
+        let used = |least: usize| -> BTreeSet<(&str, &str)> {
+            let count = |run: &(&str, &str)| runs.iter().filter(|r| *r == run).count();
+            runs.iter().filter(|run| count(run) >= least).copied().collect()
+        };
+        let present: BTreeSet<String> = runs.iter().map(|(a, _)| (*a).to_owned()).collect();
+        let absent: Vec<String> = agents.iter().filter(|a| !present.contains(*a)).cloned().collect();
+        prop_assert_eq!(&links.absent, &absent);
+
+        let mut islands: Vec<Vec<String>> = Vec::new();
+        for agent in &present {
+            let island: Vec<String> = reachable(&used(1), agent).into_iter().collect();
+            if !islands.contains(&island) {
+                islands.push(island);
+            }
+        }
+        prop_assert_eq!(&links.islands, &islands);
+        prop_assert_eq!(links.gap().is_none(), islands.len() < 2);
+
+        let linked = |least| present.iter().all(|agent| reachable(&used(least), agent) == present);
+        let weakest = (1..=runs.len()).rev().find(|least| {
+            used(*least).iter().next().is_some() && linked(*least)
+        });
+        prop_assert_eq!(links.weakest, weakest.unwrap_or(0));
+    }
+}

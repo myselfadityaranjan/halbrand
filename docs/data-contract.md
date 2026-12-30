@@ -12,7 +12,7 @@ run-01.hb/
 ├── observations.parquet    # What the agent did: types and times of actions, no content
 ├── context.parquet         # The conditions of each trial, such as the task and the harness
 ├── labels.parquet          # Which agent made each trial
-├── splits.parquet          # Which trials are for training and which for testing
+├── splits.parquet          # Which trials are for training and which for testing. This never changes
 ├── outcomes.parquet        # Optional: what each trial achieved and cost
 ├── withdrawal_ledger.json  # What each model and report was made from, and what was withdrawn
 ├── model/                  # Trained models (JSON)
@@ -296,7 +296,8 @@ min_complete_blocks = 1
 max_known_errors = 0
 max_outside_names = 0
 solver_width_cap = 16
-solver_time_limit_s = 10
+solver_work_limit = 2000000000
+solver_time_limit_s = 60
 
 [extract]
 vocabulary = ["read", "open", "point", "scroll", "wait"]
@@ -511,10 +512,12 @@ A field with more than 20 values among the test trials is summed up under `wide_
 
 ### Design settings
 
+[Planning a Study](plan.md) explains what `plan()` does with these.
+
 - **`claim`** is stated on every prediction and report. `runner` is not supported yet, and `enrolled_continuity` studies cannot run through `Study`.
 - **`vary`** lists what you changed on purpose. `plan()` checks that every agent ran under every value, and warns if a factor was never recorded, never changed, or moved together with the agent.
 - **`group_by`** defines related trials, `task_lineage` by default. Trials that agree on every listed field stay in one split, and uncertainty is measured across groups. Splits that you supply are checked against it too.
-- **`seed` and `group_by`** cannot change once `plan()` has made the splits. Make a new study instead.
+- **`seed` and `group_by`** cannot change once `plan()` has made the splits. Make a new study instead. A plan that fails makes no splits.
 - **`[privacy] retention_days`** (90 by default) makes `plan()` warn once the study is older than that. Halbrand never deletes a study by itself.
 
 Both `vary` and `group_by` can use any context field. Records passed to `write_context` may carry fields of your own, such as `action_limit`, as short text, numbers or true/false. Other tables reject fields they do not know.

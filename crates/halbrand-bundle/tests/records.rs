@@ -692,7 +692,7 @@ fn errors_never_repeat_private_text() {
     assert!(!bundle.root().join("observations.parquet").exists());
 }
 
-/// Rows that were read hold the stored form of their own fields as well.
+/// Rows that an earlier version returned hold the stored form of their own fields as well.
 #[test]
 fn factors_json_cannot_hide_a_field() {
     let base = [

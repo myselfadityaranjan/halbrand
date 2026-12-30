@@ -10,6 +10,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from halbrand._audit import audit_text
+from halbrand._design import plan_as_text
 from halbrand.adapters.folder import LAYOUT, import_with_text, list_tools
 from halbrand.hollin.models import ESTIMATORS, evaluation_text, fit_text
 from halbrand.study import Study, compare_with_text
@@ -68,17 +70,32 @@ def build_parser() -> argparse.ArgumentParser:
     p_check.add_argument("bundle", type=Path, help="Path to .hb run directory.")
     p_check.add_argument("--json", action="store_true")
 
-    p_plan = sub.add_parser("plan", help="Audit crossed coverage and build lineage splits.")
+    p_plan = sub.add_parser(
+        "plan",
+        help="Say which runs are missing, and split the tasks into parts.",
+        description="Exits with 0 if no run is missing, and with 3 if any is.",
+    )
     p_plan.add_argument("target", type=Path, help="Path to study.toml or existing .hb directory.")
     p_plan.add_argument("--out", type=Path, default=None, help="Output .hb directory for TOML.")
     p_plan.add_argument("--json", action="store_true")
 
-    p_audit = sub.add_parser("audit", help="Run pre-training exact feasibility audit.")
+    p_audit = sub.add_parser(
+        "audit", help="Say whether any model could name the agents, before training one."
+    )
     p_audit.add_argument("bundle", type=Path, help="Path to .hb run directory.")
-    p_audit.add_argument("--target", type=int, default=None)
-    p_audit.add_argument("--budget", type=int, default=None)
-    p_audit.add_argument("--max-known-errors", type=int, default=None)
-    p_audit.add_argument("--json", action="store_true")
+    p_audit.add_argument(
+        "--target", type=int, metavar="N", help="Blocks to name without a mistake (at least 1)."
+    )
+    p_audit.add_argument(
+        "--budget", type=int, metavar="N", help="Outsiders that may be given a name."
+    )
+    p_audit.add_argument(
+        "--max-known-errors",
+        type=int,
+        metavar="N",
+        help="Known trials that may be given a wrong name.",
+    )
+    p_audit.add_argument("--json", action="store_true", help="Print the full report.")
 
     p_fit = sub.add_parser("fit", help="Train models and choose one, without the test trials.")
     p_fit.add_argument("bundle", type=Path, help="Path to .hb run directory.")
@@ -144,25 +161,34 @@ def main(argv: Sequence[str] | None = None) -> int:
         if ns.command == "plan":
             if ns.target.is_file():
                 out_dir = ns.out or ns.target.with_suffix(".hb")
-                study = Study.from_toml(ns.target, out_dir)
+                Study.from_toml(ns.target, out_dir)
                 report = {
                     "status": "initialized",
                     "bundle": str(out_dir),
                     "next": "write its records with halbrand.RunBundle, as docs/data-contract.md "
                     "shows, then run halbrand check",
                 }
+                text = (
+                    f"Created an empty study in {out_dir}. Write its records with "
+                    "halbrand.RunBundle, as docs/data-contract.md shows, then run\n"
+                    f"  halbrand check {shlex.quote(str(out_dir))}"
+                )
             else:
-                study = Study(ns.target)
-                report = study.plan()
-            _emit(report, as_json=ns.json, title="PLAN")
-            return 3 if report.get("status") in ("collect", "confounded_no_overlap") else 0
+                report = Study(ns.target).plan()
+                text = plan_as_text(report)
+            print(json.dumps(report, indent=2, sort_keys=True) if ns.json else text)
+            return 3 if report["status"] in ("collect", "confounded_no_overlap") else 0
 
         if ns.command == "audit":
             study = Study(ns.bundle)
             report = study.audit(
                 target=ns.target, budget=ns.budget, max_known_errors=ns.max_known_errors
             )
-            _emit(report, as_json=ns.json, title="AUDIT")
+            if ns.json:
+                print(json.dumps(report, indent=2, sort_keys=True))
+            else:
+                print(audit_text(report))
+                print(f"\nFull report: {ns.bundle / 'report' / 'audit.json'}")
             return 0
 
         if ns.command == "fit":

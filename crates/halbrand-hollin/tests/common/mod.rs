@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use halbrand_anor::{AssessmentState, ClaimLevel, FeatureView, PhysicalUnit, TerminalStatus};
 use halbrand_hollin::{
-    fit_models, Cutoff, EstimatorName, EvaluationReport, FitReport, FitRequest, GateSettings,
-    HollinResult, Model, SealedTest, Settings, StoredModel, TestRequest, TestSet, Trial,
-    TrialRecord,
+    fit_models, Cutoff, Design, EstimatorName, EvaluationReport, FitReport, FitRequest,
+    GateSettings, HollinResult, Model, SealedTest, Settings, StoredModel, TestRequest, TestSet,
+    Trial, TrialRecord,
 };
 use halbrand_westfold::SplitRole;
 use serde_json::json;
@@ -96,8 +96,8 @@ pub fn fit_request(trials: &[Trial], estimator: EstimatorName) -> FitRequest {
             cutoff_ms: 800,
             cutoff_unit: "ms".to_string(),
         },
-        negative_control: false,
-        missing_trials: 0,
+        design: Design::default(),
+        allow_negative_control: false,
         trials: trials.iter().filter(|t| !is_test(t)).cloned().collect(),
     }
 }

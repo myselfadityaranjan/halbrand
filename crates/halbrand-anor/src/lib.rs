@@ -30,5 +30,5 @@ pub use schema::{
 };
 pub use study::{
     parse_study_toml, AuditConfig, ContinuityConfig, ExtractConfig, PrivacyConfig, StudyConfig,
-    DEFAULT_SEED,
+    DEFAULT_SEED, MAX_SOLVER_WIDTH_CAP,
 };

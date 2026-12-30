@@ -1,0 +1,77 @@
+use thiserror::Error;
+
+pub type WestfoldResult<T> = Result<T, WestfoldError>;
+
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum WestfoldError {
+    #[error("invalid split configuration: {detail}")]
+    InvalidConfig { detail: String },
+
+    #[error("the study has no runs yet; write the assignments first, then plan again")]
+    NoTrials,
+
+    #[error(
+        "no run of a known agent is in the fit or selection part, so there is nothing to compare; \
+         plan runs of the agents under candidates as 'known', then plan again"
+    )]
+    NoKnownTrials,
+
+    #[error(
+        "no run in the fit or selection part has both a label and a context record, so there is \
+         nothing to compare; write the labels and the context, then plan again"
+    )]
+    NothingToCompare,
+
+    #[error(
+        "known trial {trial_id} is labelled '{label}', which is not in candidates; list it there \
+         or plan the trial as an outsider"
+    )]
+    NotACandidate { trial_id: String, label: String },
+
+    #[error("outsider trial {trial_id} is labelled '{label}', which is in candidates")]
+    OutsiderIsCandidate { trial_id: String, label: String },
+
+    #[error(
+        "group_by uses {fields}, but trial {trial_id} has no such value in its context record"
+    )]
+    GroupNotRecorded { fields: String, trial_id: String },
+
+    #[error("trial {trial_id} has more than one row in the split table")]
+    TwoSplits { trial_id: String },
+
+    #[error("split leakage detected: related trials of group '{group_id}' are in {partitions}")]
+    SplitLeakage {
+        group_id: String,
+        partitions: String,
+    },
+
+    #[error(
+        "the splits were made with {made_with}, but study.toml now says {now}; make a new study \
+         to split the trials differently"
+    )]
+    SettingsChanged { made_with: String, now: String },
+
+    #[error(
+        "the splits no longer fit the tables: {what}. Undo that change, or make a new study to \
+         split the trials again"
+    )]
+    TablesChanged { what: String },
+
+    #[error(
+        "{trials} have no row in the split table. Halbrand did not make these splits, so it cannot \
+         place them: add a row for each with write_splits, with an excluded_reason to leave it out"
+    )]
+    NoSuppliedSplit { trials: String },
+
+    #[error("this study has no splits yet; run plan first")]
+    NotSplit,
+
+    #[error("{trials} were added after the splits were made; run plan again to place them")]
+    NotPlaced { trials: String },
+
+    #[error(
+        "{trials} were added after the test set was opened, so they can no longer join this study; \
+         take them out again, or make a new study with all trials"
+    )]
+    AddedAfterTest { trials: String },
+}

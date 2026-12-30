@@ -303,6 +303,26 @@ fn width_never_changes_the_answer() {
 }
 
 #[test]
+fn groups_may_need_many_keys() {
+    // Each group needs 30 keys, and each outsider looks like the last key of a group.
+    let group = |g: usize| (g * 30..(g + 1) * 30).map(|k| row(format!("k{k:03}"), "A"));
+    let groups: Groups = (0..5)
+        .map(|g| (format!("g{g}"), group(g).collect()))
+        .collect();
+    let outsiders = [("o1", "k029"), ("o2", "k149"), ("o3", "k149")];
+    let enumerated = SolverConfig {
+        allow_branch_and_bound: false,
+        ..SolverConfig::default()
+    };
+    for config in [enumerated, search_only(0)] {
+        let table = table(groups.clone(), &outsiders);
+        let report = compute_frontier(&table, &config, Limits::default()).unwrap();
+        let expected = [0, 0, 0, 0, 1, 3].map(Some);
+        assert_eq!(minima(&report), expected);
+    }
+}
+
+#[test]
 fn a_width_limit_that_could_run_for_ever_is_refused() {
     for enum_width_limit in [MAX_ENUM_WIDTH + 1, 64, 100, usize::MAX] {
         let config = SolverConfig {
@@ -327,6 +347,44 @@ fn large_connected_tables_are_solved() {
 }
 
 /// Each key is read as A by `common` groups and as B by one, and one budget covers all mistakes.
+/// 80 groups of three rows. One row in twelve has the wrong label for its key.
+fn contradicting(mut state: u64) -> FrontierTable {
+    let mut below = move |n: u64| {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (state >> 33) % n
+    };
+    let mut groups = Groups::new();
+    for g in 0..80 {
+        let mut any_row = || {
+            let (key, odd) = (below(80), below(12) == 0);
+            row(
+                format!("k{key:02}"),
+                LABELS[usize::from((key % 2 == 0) == odd)],
+            )
+        };
+        groups.insert(format!("g{g:02}"), vec![any_row(), any_row(), any_row()]);
+    }
+    let outsider = |o| (format!("o{o:02}"), Some(format!("k{:02}", below(80))));
+    let outsiders = (0..40).map(outsider).collect();
+    FrontierTable::new(groups, BTreeSet::new(), outsiders).unwrap()
+}
+
+#[test]
+fn contradicting_names_do_not_take_long() {
+    for seed in 1..4 {
+        // This is a tenth of a second. Without good prices it takes ten to a thousand times more.
+        let limits = Limits {
+            work: 20_000_000,
+            time: None,
+            ..Limits::default()
+        };
+        let report = compute_frontier(&contradicting(seed), &search_only(10), limits).unwrap();
+        assert_eq!(report.status, FrontierStatus::Exact, "seed {seed}");
+    }
+}
+
 #[test]
 fn allowed_mistakes_are_spent_where_they_help_most() {
     let mut groups = Groups::new();

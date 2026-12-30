@@ -1,6 +1,6 @@
 [package]
 name = "halbrand-westfold"
-description = "Lineage-grouped dataset partitioning, split-leakage detection, and crossed-factor collection planning for Halbrand."
+description = "Plans a Halbrand study: which runs are missing, which tasks go into which split, and what the design cannot show."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,5 +12,10 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
+halbrand-anor.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+serde_json.workspace = true

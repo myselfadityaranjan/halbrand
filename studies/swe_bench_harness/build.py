@@ -52,9 +52,7 @@ def read_traces(root: Path, *, pilot: bool, workers: int) -> Traces:
     }
 
 
-def study_toml(
-    pair: tuple[str, str], vocabulary: str, view: str, cutoff: int, solver_seconds: int = 5
-) -> str:
+def study_toml(pair: tuple[str, str], vocabulary: str, view: str, cutoff: int) -> str:
     words, second_action = VOCABULARIES[vocabulary]
     return f"""version = 1
 recipe = "agent"
@@ -65,9 +63,6 @@ views = ["{view}"]
 cutoffs_steps = [{cutoff}]
 primary = "{view}@{cutoff}"
 seed = {SEED}
-
-[audit]
-solver_time_limit_s = {solver_seconds}
 
 [extract]
 vocabulary = {json.dumps(list(words))}

@@ -252,7 +252,7 @@ impl Record for ContextRecord {
             let value = factor(&name, value)?;
             record.factors.insert(name.into_owned(), value);
         }
-        // Rows that were read hold this column too, and it says the same as their other fields.
+        // Earlier versions returned this column too, and it says the same as the other fields.
         let repeated = repeated.map(|text| stored_factors(&text).unwrap_or_default());
         let lost = |name: &String| !record.factors.contains_key(name);
         if repeated.is_some_and(|fields| fields.keys().any(lost)) {

@@ -11,7 +11,9 @@ import textwrap
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
+from scipy import optimize
 
 import halbrand as hb
 from study_factory import make_study, trial
@@ -195,8 +197,6 @@ def integer_program(
     groups: Groups, outsiders: dict[str, str | None], incomplete: list[str], errors: int
 ) -> list[int | None]:
     """The same question as an integer program, solved by someone else's code."""
-    optimize = pytest.importorskip("scipy.optimize")
-    numpy = pytest.importorskip("numpy")
     names = sorted({row for rows in groups.values() for row in rows})
     done = sorted(g for g in groups if g not in incomplete)
     known = [row for rows in groups.values() for row in rows]
@@ -216,7 +216,7 @@ def integer_program(
         needed = [0] * len(names) + [-1] * len(done)
         solved = optimize.milp(
             cost,
-            integrality=numpy.ones(len(cost)),
+            integrality=np.ones(len(cost)),
             bounds=optimize.Bounds(0, 1),
             constraints=optimize.LinearConstraint([*rows, needed], ub=[*limits, -target]),
         )
