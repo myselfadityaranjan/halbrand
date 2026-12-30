@@ -2,12 +2,14 @@
 
 mod common;
 
+use std::fs;
 use std::slice::from_ref;
 
 use common::{assignment, context, easy, events, label, run, study, Run, STUDY};
 use halbrand::records::{SplitRole, TrialSplitRow, Trust};
 use halbrand::{Error, EstimatorName, EvaluationReport, FitOptions, Study, TestOptions};
 use halbrand_hollin::{JointSuccess, LeftOutTrial};
+use serde_json::Value;
 use tempfile::{tempdir, TempDir};
 
 /// A study with a trained model, and its splits as someone's own.
@@ -206,9 +208,21 @@ fn a_trial_of_the_first_test_cannot_vanish() {
     assert_eq!(
         error.to_string(),
         format!(
-            "1 trial ({trial}) of the first test have no row in assignments.parquet any more; put \
-             them back, and give them an excluded_reason in splits.parquet to leave them out"
+            "assignments.parquet has no row any more for 1 trial ({trial}) of the first test; put \
+             the rows back, and use excluded_reason in splits.parquet to leave a trial out"
         )
     );
     assert_eq!(common::files(bundle.root()), before);
+}
+
+#[test]
+fn an_odd_name_in_the_list_of_the_first_test_is_shown_as_codes() {
+    let (_folder, study) = trained(&easy(12));
+    test(&study);
+    let path = study.bundle().root().join("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["test_set_openings"][0]["trials"][0] = "odd\u{1b}[2J".into();
+    fs::write(path, manifest.to_string()).unwrap();
+    let error = study.test(&TestOptions::default()).unwrap_err().to_string();
+    assert!(error.contains(r"1 trial (odd\u{1b}[2J)"), "{error}");
 }

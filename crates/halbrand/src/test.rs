@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use halbrand_anor::{read_stored_json, sha256_hex};
+use halbrand_anor::{printable, read_stored_json, sha256_hex};
 use halbrand_bundle::Contents;
 use halbrand_hollin::{
     Design, EstimatorName, EvaluationReport, FitReport, LeftOutTrial, SealedTest, StoredModel,
@@ -143,7 +143,8 @@ fn find(planned: Vec<LeftOutTrial>, wanted: Vec<String>) -> Result<Vec<LeftOutTr
     if gone.is_empty() {
         return Ok(found);
     }
-    let gone = some_of(gone.iter().map(String::as_str), "trial");
+    // Whoever edits the manifest can put any text there.
+    let gone = printable(&some_of(gone.iter().map(String::as_str), "trial"));
     Err(Error::TestTrialsGone(gone))
 }
 

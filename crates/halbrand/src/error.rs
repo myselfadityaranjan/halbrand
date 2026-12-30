@@ -96,8 +96,8 @@ pub enum Error {
 
     /// Trials of the first test have no row any more, so nothing says which block is incomplete.
     #[error(
-        "{0} of the first test have no row in assignments.parquet any more; put them back, and \
-         give them an excluded_reason in splits.parquet to leave them out"
+        "assignments.parquet has no row any more for {0} of the first test; put the rows back, \
+         and use excluded_reason in splits.parquet to leave a trial out"
     )]
     TestTrialsGone(String),
 

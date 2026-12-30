@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from halbrand import _core
-from halbrand.errors import UnreadableStudyError
+from halbrand.errors import HalbrandError, UnreadableStudyError
 from halbrand.reports import Deletion, TestUse, Withdrawal
 
 # One row of a table: the values by the name of their column.
@@ -21,6 +21,14 @@ Record = Mapping[str, Any]
 
 def _json(value: Any) -> str:
     return json.dumps(value, indent=2, sort_keys=True) + "\n"
+
+
+def _plain_json(name: str, value: Any) -> str:
+    try:
+        return json.dumps(value, allow_nan=False)
+    except ValueError as error:
+        problem = "must hold plain JSON values: no NaN, no infinity and nothing that holds itself"
+        raise HalbrandError(f"{name} {problem}") from error
 
 
 def _object(name: str, text: str) -> dict[str, Any]:
@@ -139,7 +147,7 @@ class RunBundle:
         Fails if the study was changed in the meantime, if looks at the test set are missing, or if
         `artifact_checksums` is not the stored one.
         """
-        self._core.write_manifest_json(json.dumps(manifest))
+        self._core.write_manifest_json(_plain_json("manifest", manifest))
 
     def read_ledger(self) -> dict[str, Any]:
         return _object("withdrawal_ledger.json", self._core.ledger_json())
@@ -150,7 +158,7 @@ class RunBundle:
         Fails if a stored entry is missing or different. To replace an entry, call
         `register_lineage`. Withdrawals cannot be undone.
         """
-        self._core.write_ledger_json(json.dumps(ledger))
+        self._core.write_ledger_json(_plain_json("ledger", ledger))
 
     def register_lineage(
         self, artifact_id: str, kind: str, parents: Iterable[str] | None = None
@@ -261,7 +269,7 @@ class RunBundle:
 
         `made_with` holds the settings that produced them, if any did.
         """
-        made_with_json = None if made_with is None else json.dumps(made_with)
+        made_with_json = None if made_with is None else _plain_json("made_with", made_with)
         return self._core.write_splits(records, made_with_json)
 
     def read_splits(self) -> list[dict[str, Any]]:
