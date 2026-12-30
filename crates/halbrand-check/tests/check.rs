@@ -2,7 +2,9 @@
 
 mod made_up;
 
-use halbrand_check::{check, Answer, CheckError, Effort, Report, ScoreVerdict, Study, Verdict};
+use halbrand_check::{
+    check, Answer, CheckError, Effort, Report, Run, ScoreVerdict, Study, Verdict,
+};
 use made_up::*;
 
 const QUICK: Effort = Effort {
@@ -292,6 +294,42 @@ fn a_run_that_failed_still_has_a_score() {
 }
 
 #[test]
+fn scores_need_ten_tasks_as_well() {
+    let scores = |tasks| with_scores(tasks, [0.5; 4], 1).scores.len();
+    assert_eq!((scores(9), scores(10)), (0, 1));
+}
+
+/// Says that every two tasks are related.
+fn in_pairs(mut study: Study) -> Study {
+    for run in &mut study.runs {
+        let task: usize = run.task[1..].parse().unwrap();
+        run.group = format!("pair {}", task / 2);
+    }
+    study
+}
+
+#[test]
+fn repeated_runs_count_with_their_mean_score() {
+    let mut study = in_pairs(study(40, &two_by_two([NONE, NONE], [NONE, NONE]), 1));
+    let runs = std::mem::take(&mut study.runs);
+    for run in runs {
+        let scores = if run.agent == "A" {
+            vec![1.0, 0.0, 0.5]
+        } else {
+            vec![0.25]
+        };
+        study.runs.extend(scores.into_iter().map(|score| Run {
+            score: Some(score),
+            ..run.clone()
+        }));
+    }
+    let score = &ask(study).scores[0];
+    assert_eq!(score.tasks, 20);
+    assert_eq!(score.means.map(|h| h.map(|e| e.value)), [[0.5, 0.25]; 2]);
+    assert_eq!(score.gaps.map(|g| g.value), [0.25; 2]);
+}
+
+#[test]
 fn scores_are_compared_even_if_no_run_shows_what_was_done() {
     let mut study = study(30, &two_by_two([NONE, NONE], [NONE, NONE]), 1);
     for run in &mut study.runs {
@@ -397,4 +435,42 @@ fn the_report_fits_on_one_screen_and_says_what_to_do() {
     ] {
         assert!(text.contains(part), "{part}\n{text}");
     }
+}
+
+#[test]
+fn runs_that_are_the_same_are_a_coin_toss() {
+    let mut same = in_pairs(study(40, &two_by_two([READS, READS], [EDITS, EDITS]), 1));
+    let features = same.runs[0].features.clone();
+    for run in &mut same.runs {
+        run.features.clone_from(&features);
+    }
+    let report = ask(same);
+    assert_eq!(report.comparisons[0].tasks, 20);
+    for step in &report.comparisons[0].steps {
+        let rates = step.within.iter().chain(&step.across);
+        assert!(rates.map(|r| r.value).all(|r| r == 0.5), "{step:?}");
+    }
+}
+
+/// The same study must give the same numbers on every machine and in every later version. Change
+/// them only together with a reason in the changelog.
+#[test]
+fn the_numbers_of_a_study_stay_the_same() {
+    let report = ask(study(30, &two_by_two([READS, NONE], [NONE, EDITS]), 1));
+    let found: Vec<[f64; 6]> = report.comparisons[0]
+        .steps
+        .iter()
+        .map(|s| {
+            let [a, b] = s.within.map(|e| e.value);
+            let [c, d] = s.across.map(|e| e.value);
+            [a, b, c, d, s.drop.value, s.drop.error].map(|v| (v * 1e6).round() / 1e6)
+        })
+        .collect();
+    let expected = [
+        [0.666667, 0.788889, 0.65, 0.627778, 0.088889, 0.10076],
+        [0.611111, 0.788889, 0.666667, 0.688889, 0.022222, 0.091057],
+        [0.722222, 0.783333, 0.716667, 0.75, 0.019444, 0.084647],
+        [0.861111, 0.855556, 0.816667, 0.772222, 0.063889, 0.092618],
+    ];
+    assert_eq!(found, expected);
 }
