@@ -3,7 +3,7 @@
 **Halbrand** is an open-source framework for behavioral agent fingerprinting and biometric continuity research. Its primary responsibility is to test whether an attribution or verification claim is mathematically achievable on your recorded evidence *before* fitting a model.
 
 !!! warning "Alpha software"
-    Halbrand has only been run on synthetic data, and v0.1.0 has [known bugs](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md) that can make an audit recommendation wrong.
+    Halbrand has been tried in only [one study on real traces](https://github.com/myselfadityaranjan/halbrand/blob/main/studies/swe_bench_harness/REPORT.md), and v0.1.0 has [known bugs](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md) that can make an audit recommendation wrong.
 
 ## Why Halbrand Exists
 
