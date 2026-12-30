@@ -251,8 +251,8 @@ fn follow(page: &str, folder: &Path) -> Result<usize, String> {
 fn the_commands_and_the_rust_code_on_every_page_print_what_it_shows() {
     let compared = pages().into_par_iter().map(|path| {
         let mut page = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
-        if path.ends_with("compare-versions.md") {
-            // It says nothing about its Rust code yet. A test of `halbrand-check` compares it.
+        if path.ends_with("compare-versions.md") || path.ends_with("README.md") {
+            // They say nothing about their Rust code yet. Other tests compile it.
             page = page.replace("\n\n```rust\n", "\n\n```rust without a mark\n");
         }
         // The README says nothing about its blocks yet.

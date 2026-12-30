@@ -26,8 +26,14 @@ import halbrand as hb
 from halbrand import cli, reports
 
 ROOT = Path(__file__).parent.parent
-# These say nothing about their Python code yet.
-WITHOUT_MARKS = {"README.md", "docs/index.md", "docs/protocols.md"}
+# These say nothing about their Python code yet. Other tests run the code of the last two.
+WITHOUT_MARKS = {
+    "README.md",
+    "docs/index.md",
+    "docs/protocols.md",
+    "docs/continuity.md",
+    "docs/feasibility.md",
+}
 
 
 @dataclass
@@ -100,8 +106,9 @@ def made_up(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def run_command(line: str, capfd: pytest.CaptureFixture[str]) -> None:
     line, _, file = line.partition(" > ")
     words = line.split()
-    if "--out" in words:
-        shutil.rmtree(words[words.index("--out") + 1], ignore_errors=True)
+    # A page may show how to make what is there already.
+    for option in {"--out", "--traces"} & set(words):
+        shutil.rmtree(words[words.index(option) + 1], ignore_errors=True)
     capfd.readouterr()
     assert cli.main(words[1:]) in (0, 3, 4), line
     if file:
