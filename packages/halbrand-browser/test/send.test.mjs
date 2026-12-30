@@ -72,6 +72,15 @@ test("many events go in pieces, one after the other, and each arrives once", asy
   assert.ok(sizes.every((bytes) => bytes <= 30_000), String(sizes));
 });
 
+test("events that did not fit into memory are in the number of recorded ones", async (t) => {
+  const { collector, record, sent, answer } = start(t);
+  record(5003);
+  assert.equal(collector.droppedEvents, 3);
+  t.mock.timers.tick(1000);
+  await answer(true);
+  assert.deepEqual(sent.map((batch) => batch.recorded_events), [5003, 5003]);
+});
+
 for (const how of ["hidden", "left"]) {
   test(`when the page is ${how}, there is room for more, even beside a slow request`, (t) => {
     const { record, sent, seqs } = start(t);

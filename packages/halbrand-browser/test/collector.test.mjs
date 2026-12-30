@@ -127,6 +127,7 @@ test("a snapshot is refused once events were handed over, because it would lack 
   assert.equal(collector.snapshot().length, 1);
   collector.takeBatch(1);
   assert.throws(() => collector.snapshot(), /^Error: takeBatch\(\) has already handed over some events/);
+  assert.deepEqual(collector.takeBatch(), []);
   collector.recordAction("click", 2);
   assert.throws(() => collector.snapshot(), /keep what takeBatch\(\) returns/);
 });
