@@ -777,6 +777,14 @@ fn ten_points_above_chance_are_worth_a_warning() {
         mark(&mut tables, |task| task < tasks);
         assert_eq!(shortcut_fields(&tables), fields, "{tasks} tasks");
     }
+
+    // From 20% to 30% are ten points too, although 0.2 + 0.1 is a little more than 0.3 in a computer.
+    let mut tables = crossed_by(&["A", "B", "C", "D", "E"], 10);
+    mark(&mut tables, |_| true);
+    let found = shortcut(&tables);
+    assert_eq!(found.chance, Some(0.2));
+    assert_eq!(found.fields.len(), 1, "{found:?}");
+    assert_eq!(found.fields[0].accuracy, 0.3);
 }
 
 /// The first task shows what a value stands for, and each other one is a toss of a coin. The runner
@@ -793,6 +801,26 @@ fn luck_is_counted_for_every_field_that_varies() {
         assert_eq!(shortcut_fields(&tables), fields, "{tasks} tasks");
         // The runner adds nothing to it, so it is not a pair either.
         assert_eq!(shortcut(&tables).pairs, []);
+    }
+}
+
+/// B ran each task three times and A twice. In the first task no value of the platform was seen
+/// before, so the guess is B, as without the platform. The first task then counts for nothing, and
+/// the other six are enough. If the guess were A, it would count against the platform.
+#[test]
+fn a_new_value_stands_for_the_most_common_agent() {
+    for (tasks, fields) in [(6, &[][..]), (7, &["platform"][..])] {
+        let mut tables = study();
+        for task in 0..8 {
+            for (agent, runner) in ["AX", "AY", "BX", "BY", "BY"].map(|run| run.split_at(1)) {
+                add(&mut tables, &format!("t{task:02}"), agent, runner);
+            }
+        }
+        record(&mut tables, "platform", |agent, runner, i| {
+            let named = (agent, runner) == ("A", "Y") && i / 5 < tasks;
+            Some(if named { "special" } else { "common" }.into())
+        });
+        assert_eq!(shortcut_fields(&tables), fields, "{tasks} tasks");
     }
 }
 
