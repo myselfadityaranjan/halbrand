@@ -7,8 +7,7 @@ use halbrand_anor::{
     AssignmentRecord, ContextRecord, LabelRecord, ObservationRecord, OutcomeRecord, RunManifest,
 };
 use halbrand_bundle::{
-    record, AcceptedStudy, Bundle, BundleError, Column, Named, NewStudy, Record, Row, Table, Trust,
-    Value,
+    record, Bundle, BundleError, Column, Named, NewStudy, Record, Row, Table, Trust, Value,
 };
 use halbrand_westfold::TrialSplitRow;
 use pyo3::exceptions::PyTypeError;
@@ -20,8 +19,7 @@ use crate::convert::{read, to_json};
 use crate::errors::{detached, raise, to_py_err};
 
 pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_class::<PyBundle>()?;
-    m.add_class::<PyAcceptedStudy>()
+    m.add_class::<PyBundle>()
 }
 
 /// Works on the files of a study while other Python threads go on. A signal can end the wait for
@@ -42,10 +40,6 @@ fn on_files<T: Send>(
 /// A study in its folder.
 #[pyclass(name = "Bundle", module = "halbrand._core", frozen)]
 struct PyBundle(Bundle);
-
-/// A `study.toml` that was accepted and can still be taken back.
-#[pyclass(name = "AcceptedStudy", module = "halbrand._core", frozen)]
-struct PyAcceptedStudy(AcceptedStudy);
 
 impl PyBundle {
     fn run<T: Send>(
@@ -117,14 +111,6 @@ impl PyBundle {
 
     fn study_json(&self, py: Python<'_>) -> PyResult<String> {
         to_json(&self.run(py, Bundle::study)?)
-    }
-
-    fn accept_study(&self, py: Python<'_>) -> PyResult<PyAcceptedStudy> {
-        self.run(py, Bundle::accept_study).map(PyAcceptedStudy)
-    }
-
-    fn take_back(&self, py: Python<'_>, accepted: &PyAcceptedStudy) -> PyResult<()> {
-        self.run(py, |bundle| bundle.take_back(&accepted.0))
     }
 
     fn ledger_json(&self, py: Python<'_>) -> PyResult<String> {

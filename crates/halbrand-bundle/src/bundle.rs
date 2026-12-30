@@ -60,21 +60,6 @@ pub struct Trust {
     pub self_declared: bool,
 }
 
-/// The values from `study.toml` that later steps go by.
-#[derive(Debug, Clone, PartialEq)]
-struct Accepted {
-    study_sha256: String,
-    seed: u64,
-    retention_days: u32,
-}
-
-/// A newly accepted `study.toml`, and the one before it.
-#[derive(Debug, Clone)]
-pub struct AcceptedStudy {
-    before: Accepted,
-    after: Accepted,
-}
-
 /// What [`Bundle::delete_withdrawn`] deleted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Deleted {
@@ -265,27 +250,6 @@ impl Bundle {
     /// The clock of events that do not name one.
     pub fn usual_clock(&self) -> Result<ClockDomain> {
         Ok(study::usual_clock(&self.study()?))
-    }
-
-    /// Accepts the current `study.toml` for later steps.
-    pub fn accept_study(&self) -> Result<AcceptedStudy> {
-        self.files.change(|change| {
-            let (study, study_sha256) = newest_study(change.before())?;
-            let before = Accepted::of(&change.manifest);
-            accept(change, &study, study_sha256);
-            let after = Accepted::of(&change.manifest);
-            Ok(AcceptedStudy { before, after })
-        })
-    }
-
-    /// Goes back to the `study.toml` before `accepted`, unless another one was accepted since.
-    pub fn take_back(&self, accepted: &AcceptedStudy) -> Result<()> {
-        self.files.change(|change| {
-            if Accepted::of(&change.manifest) == accepted.after {
-                accepted.before.clone().put_into(&mut change.manifest);
-            }
-            Ok(())
-        })
     }
 
     pub fn ledger(&self) -> Result<WithdrawalLedger> {
@@ -557,22 +521,6 @@ impl Bundle {
     }
 }
 
-impl Accepted {
-    fn of(manifest: &RunManifest) -> Self {
-        Self {
-            study_sha256: manifest.study_sha256.clone(),
-            seed: manifest.seed,
-            retention_days: manifest.retention_days,
-        }
-    }
-
-    fn put_into(self, manifest: &mut RunManifest) {
-        manifest.study_sha256 = self.study_sha256;
-        manifest.seed = self.seed;
-        manifest.retention_days = self.retention_days;
-    }
-}
-
 /// The current `study.toml` with its checksum, whether or not a plan accepted it.
 pub(crate) fn newest_study(snapshot: &Snapshot) -> Result<(StudyConfig, String)> {
     let text = snapshot.study_toml()?;
@@ -586,12 +534,9 @@ pub(crate) fn newest_study(snapshot: &Snapshot) -> Result<(StudyConfig, String)>
 
 /// Makes later steps go by this `study.toml`.
 pub(crate) fn accept(change: &mut Change, study: &StudyConfig, study_sha256: String) {
-    let accepted = Accepted {
-        study_sha256,
-        seed: study.seed,
-        retention_days: study.privacy.retention_days,
-    };
-    accepted.put_into(&mut change.manifest);
+    change.manifest.study_sha256 = study_sha256;
+    change.manifest.seed = study.seed;
+    change.manifest.retention_days = study.privacy.retention_days;
 }
 
 pub(crate) fn accepted_study(snapshot: &Snapshot) -> Result<StudyConfig> {

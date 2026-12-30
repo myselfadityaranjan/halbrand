@@ -6,8 +6,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -127,16 +126,6 @@ class RunBundle:
     def read_study_config(self) -> dict[str, Any]:
         """The settings in study.toml, if the last plan accepted the file as it is now."""
         return _object("study.toml", self._core.study_json())
-
-    @contextmanager
-    def accepting_study_toml(self) -> Iterator[None]:
-        """Accepts the current study.toml for later steps, unless the work inside fails."""
-        accepted = self._core.accept_study()
-        try:
-            yield
-        except BaseException:
-            self._core.take_back(accepted)
-            raise
 
     def read_manifest(self) -> dict[str, Any]:
         return _object("manifest.json", self._core.manifest_json())

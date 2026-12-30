@@ -750,36 +750,6 @@ fn a_deletion_removes_no_file_but_models_and_reports() {
 }
 
 #[test]
-fn a_study_toml_counts_once_it_is_accepted() {
-    let (_folder, bundle) = empty_study();
-    let path = bundle.root().join("study.toml");
-    let first = bundle.manifest().unwrap();
-    let edited = format!("{STUDY}seed = 7\n[privacy]\nretention_days = 5\n");
-    fs::write(&path, &edited).unwrap();
-    assert!(matches!(bundle.study(), Err(BundleError::StudyChanged)));
-
-    let accepted = bundle.accept_study().unwrap();
-    assert_eq!(bundle.study().unwrap().seed, 7);
-    let manifest = bundle.manifest().unwrap();
-    assert_eq!((manifest.seed, manifest.retention_days), (7, 5));
-
-    bundle.take_back(&accepted).unwrap();
-    assert!(matches!(bundle.study(), Err(BundleError::StudyChanged)));
-    let manifest = bundle.manifest().unwrap();
-    assert_eq!(
-        (manifest.seed, manifest.retention_days),
-        (first.seed, first.retention_days)
-    );
-
-    // Another program accepted a newer version meanwhile, and that one stays.
-    let accepted = bundle.accept_study().unwrap();
-    fs::write(&path, format!("{STUDY}seed = 8\n")).unwrap();
-    bundle.accept_study().unwrap();
-    bundle.take_back(&accepted).unwrap();
-    assert_eq!(bundle.study().unwrap().seed, 8);
-}
-
-#[test]
 fn line_ends_do_not_change_a_study_toml() {
     let (_folder, bundle) = empty_study();
     let path = bundle.root().join("study.toml");
@@ -795,7 +765,7 @@ fn a_study_cannot_switch_between_steps_and_times() {
     small_study(&bundle);
     let in_steps = STUDY.replace("cutoffs_ms", "cutoffs_steps");
     fs::write(bundle.root().join("study.toml"), &in_steps).unwrap();
-    let error = bundle.accept_study().unwrap_err().to_string();
+    let error = bundle.load_newest().unwrap_err().to_string();
     assert!(error.contains("step_order"), "{error}");
 }
 
