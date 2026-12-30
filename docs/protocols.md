@@ -84,7 +84,7 @@ Both models are applied to the `selection` and `outsider_dev` trials, with their
 - a recording, a label, the context or a split of the training trials changed,
 - a test trial was used in training, or is related to a trial that was.
 
-`report()` shows an evaluation only while it still describes the study. It leaves the evaluation out, and says why, if the models, the settings, the selected model, the training data or the test data are not the same any more. Data are the recordings, labels, context and splits. If you chose the model yourself for the test, a later selection does not matter. `compare` refuses such a run. Run the test again to see results for the study as it is now. That counts as one more opening of the test set.
+`report()` shows an evaluation only while it still describes the study. It leaves the evaluation out, and says why, if the models, the settings in `study.toml`, the selected model, the training data or the test data are not the same any more. The settings are the ones that shape a model (`candidates`, `extract`, `gate`, `group_by`, `outside_candidate_test`, `primary` and `seed`), and also `claim` and `vary`. An edit of `study.toml` counts at once, even before you run `plan` again. Data are the recordings, labels, context and splits. If you chose the model yourself for the test, a later selection does not matter. `compare` refuses such a run. The message says whether to run `fit` and `test` again or only `test`. That counts as one more opening of the test set.
 
 No test trial is dropped without a count:
 
@@ -101,7 +101,7 @@ Intervals treat related trials as one piece of evidence: known trials by `group_
 
 ### 7. Compare two runs on the trials they share
 
-`compare` takes the selected model of each run. It uses trials with the same ID, the same recording and the same label. The others are counted under `left_out`, `only_in_a` and `only_in_b`. It lists every setting that differs, and says whether both models were trained on the same data and whether a run is a negative control. The p-value asks how often two equally good runs would differ this much, if each group of related trials could as well have come out the other way round.
+`compare` takes the selected model of each run. It uses trials with the same ID, the same recording and the same label. The others are counted under `left_out`, `only_in_a` and `only_in_b`. It lists every setting that differs, `claim` and `vary` included, and says whether both models were trained on the same data and whether a run is a negative control. The p-value asks how often two equally good runs would differ this much, if each group of related trials could as well have come out the other way round.
 
 ## Protocol B: is it still the same person?
 

@@ -496,7 +496,7 @@ fn data_that_changed_after_training_is_refused() {
 #[test]
 fn settings_that_changed_after_training_are_refused() {
     let mut request = ready(&easy_study());
-    request.settings.gate.max_outsider_naming_rate = 0.5;
+    request.settings.model.gate.max_outsider_naming_rate = 0.5;
     assert_eq!(
         refusal(request).to_string(),
         "gate.max_outsider_naming_rate in study.toml changed since training, from 0.1 to 0.5; \
@@ -857,7 +857,7 @@ fn predictions_hold_every_factor_that_the_study_changes() {
     let (fit, models) = fit_models(fit_request(&study, Logistic)).unwrap();
     let mut request = test_request(&study, fit, &models);
     // Runner and condition have fields of their own.
-    request.vary = ["runner", "condition", "platform", "never recorded"]
+    request.settings.vary = ["runner", "condition", "platform", "never recorded"]
         .map(str::to_string)
         .to_vec();
     let report = SealedTest::new(request).unwrap().run(FIRST_LOOK).unwrap();

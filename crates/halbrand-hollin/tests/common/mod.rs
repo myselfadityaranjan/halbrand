@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use halbrand_anor::{AssessmentState, ClaimLevel, FeatureView, PhysicalUnit, TerminalStatus};
 use halbrand_hollin::{
     fit_models, Cutoff, Design, EstimatorName, EvaluationReport, FitReport, FitRequest,
-    GateSettings, HollinResult, Model, SealedTest, Settings, StoredModel, TestRequest, TestSet,
-    Trial, TrialRecord,
+    GateSettings, HollinResult, Model, SealedTest, Settings, StoredModel, StudySettings,
+    TestRequest, TestSet, Trial, TrialRecord,
 };
 use halbrand_westfold::SplitRole;
 use serde_json::json;
@@ -121,13 +121,15 @@ pub fn test_request(
         (*name, file)
     });
     TestRequest {
-        settings: fit.settings.clone(),
+        settings: StudySettings {
+            model: fit.settings.clone(),
+            claim: ClaimLevel::ModelFamily,
+            vary: vec!["runner".to_string()],
+        },
         fit,
         design: Design::default(),
         models: stored.collect(),
         chosen: None,
-        claim: ClaimLevel::ModelFamily,
-        vary: vec!["runner".to_string()],
         trials: trials.iter().filter(|t| sealed(t)).cloned().collect(),
         withdrawn: Vec::new(),
         development: trials

@@ -26,7 +26,7 @@ Every file is a table, TOML or JSON, so opening a bundle does not run code from 
 ### Checks on every read
 
 - **Checksums.** `manifest.json` records a SHA-256 for every file, and each file is checked when it is read. This catches damage, hand edits and mixed-up files. It does not stop someone who also edits the manifest.
-- **`study.toml`.** You can edit it, but the change counts only after you run `plan` again. If the change affects a trained model, train again too.
+- **`study.toml`.** You can edit it, but the change counts only after you run `plan` again. If the change affects a trained model, train again too. Until then, `report()` leaves out the old evaluation and names the setting that changed.
 - **Models.** `fit.json` holds a checksum of each model file and of the training data. `evaluate()` refuses to test anything else, and `report()` leaves out an evaluation that belongs to another training.
 - **Test set.** Every `evaluate()` is logged under `test_set_openings`. Reports say how often the test set was opened, and warn if it was already used to score a different model.
 - **Trials.** `plan`, `check`, `audit`, `train` and `evaluate` stop if a table has rows of a trial that is not in `assignments.parquet`. They also stop if the labels of a trial disagree, or if a trial has two rows of context, splits or outcomes. Such rows can no longer be written, but older studies can have them. `plan` and `audit` warn about completed trials without events, and about events that are not counted from 0.

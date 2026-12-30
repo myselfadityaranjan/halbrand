@@ -46,6 +46,17 @@ pub struct GateSettings {
     pub max_outsider_naming_rate: f64,
 }
 
+/// What a test takes from `study.toml`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct StudySettings {
+    /// These must be the ones that the models were trained with.
+    #[serde(flatten)]
+    pub model: Settings,
+    pub claim: ClaimLevel,
+    /// The context fields that the study changes on purpose.
+    pub vary: Vec<String>,
+}
+
 /// The moment at which trials are judged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cutoff {
@@ -443,7 +454,7 @@ pub struct StoredModel {
 pub struct TestRequest {
     pub fit: FitReport,
     /// The settings of the study as they are now.
-    pub settings: Settings,
+    pub settings: StudySettings,
     /// The plan of the study as it is now.
     #[serde(rename = "plan")]
     pub design: Design,
@@ -451,9 +462,6 @@ pub struct TestRequest {
     pub models: BTreeMap<EstimatorName, StoredModel>,
     /// The model the user asked for, if not the one that was selected in training.
     pub chosen: Option<EstimatorName>,
-    pub claim: ClaimLevel,
-    /// The context fields that the study changes on purpose.
-    pub vary: Vec<String>,
     /// The sealed trials, in the order in which they were planned.
     pub trials: Vec<Trial>,
     pub withdrawn: Vec<WithdrawnTrial>,
@@ -485,7 +493,7 @@ impl SealedTest {
                 });
             }
         }
-        let changed = changes(&json!(fit.settings), &json!(request.settings));
+        let changed = changes(&json!(fit.settings), &json!(request.settings.model));
         if let Some((name, change)) = changed.into_iter().next() {
             return Err(HollinError::SettingChanged {
                 name,
@@ -575,7 +583,8 @@ impl SealedTest {
         }
         Ok(EvaluationReport {
             scope: "sealed_evaluation_research_only".to_string(),
-            claim: request.claim,
+            claim: request.settings.claim,
+            vary: request.settings.vary.clone(),
             negative_control: fit.negative_control,
             cutoff: fit.cutoff.clone(),
             candidates: fit.settings.candidates.clone(),
@@ -616,6 +625,8 @@ impl TestSet {
 pub struct EvaluationReport {
     pub scope: String,
     pub claim: ClaimLevel,
+    /// Two trials are a pair only if they agree in all of these fields but one.
+    pub vary: Vec<String>,
     pub negative_control: bool,
     #[serde(flatten)]
     pub cutoff: Cutoff,
@@ -691,7 +702,7 @@ fn predict(
 ) -> HollinResult<Vec<Prediction>> {
     let factors = |record: &TrialRecord| -> BTreeMap<String, String> {
         // These two have fields of their own.
-        let others = request.vary.iter();
+        let others = request.settings.vary.iter();
         let others = others.filter(|f| !["runner", "condition"].contains(&f.as_str()));
         others
             .filter_map(|f| Some((f.clone(), record.condition(f)?.to_string())))
@@ -714,7 +725,7 @@ fn predict(
                 best_guess: decision.best_guess,
                 raw_score: Some(decision.raw_score),
             },
-            claim: request.claim,
+            claim: request.settings.claim,
             reason: decision.reason.to_string(),
             recording_sha256: record.recording_sha256.clone(),
         }

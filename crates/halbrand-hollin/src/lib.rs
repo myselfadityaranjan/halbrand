@@ -36,7 +36,7 @@ pub use stale::{Stale, StoredEvaluation};
 pub use study::{
     fit_models, Cutoff, Design, EvaluationReport, FitReport, FitRequest, FittedModel, GateSettings,
     ModelResult, Prediction, SealedTest, SelectedBecause, SelectionResult, Settings, StoredModel,
-    TestRequest, TestSet,
+    StudySettings, TestRequest, TestSet,
 };
 pub use text::markdown_lines;
 pub use trial::{

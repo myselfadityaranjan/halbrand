@@ -221,12 +221,18 @@ proptest! {
 }
 
 #[test]
-fn a_change_of_claim_is_listed() {
+fn a_change_of_claim_or_of_what_varies_is_listed() {
     let first = evaluate(&study(), Logistic);
     let mut second = first.clone();
     second.claim = ClaimLevel::Runner;
+    second.vary.push("platform".to_string());
     let changed = compare(&first, &second).changed_settings;
-    assert_eq!(changed.into_keys().collect::<Vec<_>>(), ["claim"]);
+    let vary = Change {
+        a: json!(["runner"]),
+        b: json!(["runner", "platform"]),
+    };
+    assert_eq!(changed["vary"], vary);
+    assert_eq!(changed.into_keys().collect::<Vec<_>>(), ["claim", "vary"]);
 }
 
 #[test]
