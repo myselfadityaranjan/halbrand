@@ -1,6 +1,8 @@
 //! Which shared action a shell command counts as.
 
-use halbrand_traces::{shell_action, Action};
+use std::time::{Duration, Instant};
+
+use halbrand_traces::{read_script, shell_action, Action};
 use proptest::prelude::*;
 
 #[track_caller]
@@ -26,7 +28,7 @@ fn commands_count_as_what_they_do() {
         Action::Search,
         &["grep -rn 'def f' src | head -20", "git grep -n foo"],
     );
-    check(Action::Edit, &["rm -f a.py", "git stash", "git"]);
+    check(Action::Edit, &["rm -f a.py", "git stash", "git add -A"]);
     check(
         Action::Run,
         &[
@@ -81,6 +83,173 @@ fn tests_are_recognised_however_they_are_started() {
 }
 
 #[test]
+fn test_runners_of_other_languages_are_known() {
+    check(
+        Action::Test,
+        &[
+            "cargo test --workspace",
+            "cargo +nightly nextest run",
+            "go test ./...",
+            "npm test",
+            "npm --prefix web run test:unit -- --watch",
+            "yarn test",
+            "yarn jest src",
+            "yarn workspace app test",
+            "pnpm --filter app test",
+            "bun test",
+            "deno test",
+            "npx jest",
+            "npx -y vitest run",
+            "node_modules/.bin/mocha",
+            "make -j4 test",
+            "make -C build check",
+            "ctest --output-on-failure",
+            "ninja -C build test",
+            "mvn -q -Dtest=A test",
+            "./mvnw verify",
+            "./gradlew :app:testDebugUnitTest",
+            "gradle clean check",
+            "sbt 'testOnly a.B'",
+            "bundle exec rspec spec/a_spec.rb",
+            "bundle exec rake spec",
+            "bin/rails test",
+            "vendor/bin/phpunit",
+            "composer run test",
+            "dotnet test",
+            "swift test",
+            "mix test",
+            "prove -l t",
+            "bazel test //...",
+            "zig build && zig test a.zig",
+        ],
+    );
+    check(
+        Action::Run,
+        &[
+            "cargo build",
+            "go build ./...",
+            "npm install",
+            "npm run build",
+            "make",
+            "make -C tests all",
+            "mvn test-compile",
+            "g++ a.cc",
+            "rustc a.rs",
+            "java -jar a.jar",
+            "ruby a.rb",
+            "cmake -B build",
+            "apt-get install -y jq",
+            "docker build .",
+        ],
+    );
+}
+
+#[test]
+fn project_tools_are_looked_through() {
+    check(
+        Action::Test,
+        &[
+            "uv run pytest -q",
+            "uv run --with hypothesis -- pytest",
+            "uv run -m pytest",
+            "uv run python -m unittest",
+            "poetry run pytest",
+            "pipenv run python manage.py test",
+            "hatch run test",
+            "hatch run test:unit",
+            "hatch test",
+            "conda run -n testbed pytest a.py",
+            "conda run --no-capture-output -p /env python -m pytest",
+            "cd web && pnpm exec vitest",
+        ],
+    );
+    check(Action::Read, &["poetry run cat a.py"]);
+    check(
+        Action::Run,
+        &[
+            "uv run a.py",
+            "uv run test_script.py",
+            "uv pip install pytest",
+            "poetry run my-tool",
+            "conda install pytest",
+            "npx tsc",
+            "uv",
+        ],
+    );
+}
+
+#[test]
+fn inline_python_that_writes_a_file_is_an_edit() {
+    let program = "from pathlib import Path\np = Path('a.py')\ns = p.read_text()\n";
+    check(
+        Action::Edit,
+        &[
+            &format!("python - <<'PY'\n{program}p.write_text(s.replace('a', 'b'))\nPY"),
+            &format!("cat <<'PY' | python3\n{program}p.write_bytes(b'')\nPY"),
+            "python -c \"open('a.py', 'w').write('x')\"",
+            "python -c \"open(os.path.join('a', 'b'), mode='a')\"",
+            "python3 -Bc 'with open(\"a.py\", encoding=\"utf-8\", mode=\"r+\") as f: pass'",
+            "python -c \"import io; io.open(p, 'wb')\"",
+            "python -c \"Path('a').open('w')\"",
+            "python -c \"import shutil; shutil.copy('a', 'b')\"",
+            "python -c $'import os\\nos.rename(\\'a\\', \\'b\\')'",
+        ],
+    );
+    check(
+        Action::Run,
+        &[
+            &format!("python - <<'PY'\n{program}print(s)\nPY"),
+            "python -c \"open('w')\"",
+            "python -c \"open('a.py', 'r')\"",
+            "python -c \"print(open('a.py').read(), 'w')\"",
+            "python -c \"io.open('w')\"",
+            "python -c \"f([open('a')], 'w')\"",
+            "python -c \"print('x.write_text(1)')  # x.write_text(2)\"",
+            "python -c \"os.remove('a')\"",
+            "python a.py <<'PY'\nopen('a', 'w')\nPY",
+        ],
+    );
+}
+
+#[test]
+fn inline_python_that_runs_tests_is_a_test() {
+    check(
+        Action::Test,
+        &[
+            "python -c \"import sympy; sympy.test('sympy/core')\"",
+            "python -c 'import pytest; pytest.main([\"-q\"])'",
+            "python - <<'PY'\nimport unittest\nunittest.main(argv=['x'])\nPY",
+            "python -c \"TestRunner().run_tests(['app']); open('a', 'w')\"",
+            "python -m coverage run -m pytest",
+        ],
+    );
+    check(
+        Action::Run,
+        &[
+            "python -c 'def run_tests(): pass'",
+            "python -c 'a.test()'",
+            "python -c '\"\"\"\npytest.main()\n\"\"\"'",
+        ],
+    );
+}
+
+#[test]
+fn options_of_python_are_not_its_script() {
+    check(
+        Action::Test,
+        &[
+            "python -W error tests/runtests.py admin",
+            "python -Werror -X dev -m pytest",
+            "python -um pytest",
+        ],
+    );
+    check(
+        Action::Run,
+        &["python -W error a.py", "python - pytest", "python -c"],
+    );
+}
+
+#[test]
 fn files_written_by_any_means_are_edits() {
     check(
         Action::Edit,
@@ -89,31 +258,168 @@ fn files_written_by_any_means_are_edits() {
             "sed -i.bak -e 's/a/b/' a.py",
             "sed --in-place=.bak s/a/b/ a.py",
             "perl -pi -e s/a/b/ a.py",
+            "ruby -i -pe s a.rb",
             "echo hi > note.txt",
             "cat a >> b",
+            "sed -n 1,9p a > b",
+            "grep x a >| b",
+            "grep x a &> b",
+            "grep x a >& b",
+            "git show HEAD:a.py 1>a.py",
+            "for f in a; do cat $f; done > b",
+            "> a.py",
         ],
     );
     check(
         Action::Read,
-        &["sed -n '1,5p' a.py", "sed s/i/x/ a.py", "cat a > /dev/null"],
+        &[
+            "sed -n '1,5p' a.py",
+            "sed s/i/x/ a.py",
+            "cat a > /dev/null",
+            "cat a 2>err.txt",
+            "cat a >&2",
+            "cat a 2>&1",
+            "cat < a",
+            "cat a 2>&-",
+        ],
+    );
+    check(
+        Action::Search,
+        &["grep x a 2>err.log", "[[ a > b ]] && grep x a"],
     );
     check(
         Action::Run,
-        &["python reproduce.py 2>/dev/null | grep Error"],
+        &[
+            "python reproduce.py 2>/dev/null | grep Error",
+            "python a.py > log.txt",
+            "perl -Ilib a.pl",
+            "perl -MFile::Find -e 1",
+        ],
     );
+}
+
+#[test]
+fn a_search_that_changes_what_it_finds_is_an_edit() {
+    check(
+        Action::Edit,
+        &[
+            "find . -name '*.pyc' -delete",
+            "find . -name '*.orig' -exec rm -f {} +",
+            "find . -name '*.py' -exec sed -i s/a/b/ {} \\;",
+            "find . -name '*.py' -exec sh -c 'mv \"$1\" x' _ {} \\; -print",
+            "find . -fprint list.txt",
+        ],
+    );
+    check(
+        Action::Search,
+        &[
+            "find . -name '*.py' -exec grep -l x {} \\;",
+            "find . \\( -name a -o -name b \\) -exec cat {} +",
+        ],
+    );
+    check(Action::Test, &["find tests -name '*.py' -exec pytest {} +"]);
+}
+
+#[test]
+fn git_is_judged_by_its_command_and_not_by_its_options() {
+    check(
+        Action::Read,
+        &[
+            "git -C /repo diff",
+            "git --no-pager log -3",
+            "git -c core.pager=cat show",
+            "git --version",
+            "git",
+            "git stash list",
+            "git config --get user.name",
+            "git apply --stat a.patch",
+        ],
+    );
+    check(
+        Action::Edit,
+        &[
+            "git -C /repo checkout a.py",
+            "git stash pop",
+            "git config user.name x",
+            "git apply a.patch",
+        ],
+    );
+    check(Action::Search, &["git -C /repo grep x"]);
 }
 
 #[test]
 fn wrappers_and_settings_are_looked_through() {
     check(
         Action::Search,
-        &["cd /repo && find . -name '*.py' | xargs grep -l 'x; rm y'"],
+        &[
+            "cd /repo && find . -name '*.py' | xargs grep -l 'x; rm y'",
+            "ls | xargs -I {} grep x {}",
+            "env -u HOME LANG=C grep x a",
+        ],
     );
     check(
         Action::Test,
         &[
             "sudo -E env A=1 timeout -k 5 60s nohup pytest",
+            "sudo -u me pytest",
             "if ! pytest; then",
+            "time -p pytest",
+            "exec pytest",
+        ],
+    );
+    check(Action::Read, &["command -v git", "env"]);
+}
+
+#[test]
+fn scripts_inside_scripts_are_read() {
+    check(
+        Action::Test,
+        &[
+            "bash -lc 'pytest -q'",
+            "bash -o pipefail -c 'pytest | tail'",
+            "sh -c \"cd a && bash -c 'pytest'\"",
+            "eval \"pytest -q\"",
+            "bash <<'EOF'\ncd a\npytest\nEOF",
+            "(cd a && pytest)",
+            "out=$(pytest 2>&1); echo \"$out\"",
+            "echo \"$(pytest \"a b\")\"",
+            "echo `pytest`",
+            "diff <(pytest a) <(pytest b)",
+        ],
+    );
+    check(
+        Action::Search,
+        &[
+            "(grep -r x .)",
+            "{ grep -r x .; }",
+            "line=$(grep -n x a.py | cut -d: -f1)",
+            "f() { grep x a; }; f",
+        ],
+    );
+    check(Action::Read, &["bash -c 'cat a.py'"]);
+    check(Action::Run, &["bash a.sh", "bash", "sh -x a.sh c"]);
+}
+
+#[test]
+fn shell_grammar_is_not_taken_for_commands() {
+    check(
+        Action::Read,
+        &[
+            "case $1 in\n  pytest|rm) cat a;;\n  (grep) ls ;;\nesac",
+            "a=(pytest rm); cat a",
+            "echo $((rm + 1)); cat a",
+            "echo \"$((rm > 1))\"; cat a",
+            "echo ${a:-rm; pytest}; cat a",
+            "[[ $a =~ (rm|pytest) ]] && cat a",
+            "pytest() { cat a; }",
+        ],
+    );
+    check(
+        Action::Test,
+        &[
+            "cd /repo && \\\npytest -q",
+            "cd /repo && \\\r\npytest -q",
+            "case $1 in a) ls;; esac; pytest",
         ],
     );
 }
@@ -126,7 +432,8 @@ fn here_documents_are_data() {
             "cat > a.py <<'EOF'\nimport pytest\ngrep it's\nEOF",
             "cat <<'EOF' > a.py\nx\nEOF\npython a.py",
             "applypatch <<'PATCH'\n*** Begin\nPATCH",
-            "cat <<-\"END\" > a\npytest\n\tEND  \nls",
+            "cat <<-\"END\" > a\npytest\n\tEND\nls",
+            "cat <<\\EOF > a\npytest\nEOF",
         ],
     );
     check(
@@ -136,7 +443,19 @@ fn here_documents_are_data() {
             "python <<EOF\npytest\nEOFX\npytest",
         ],
     );
-    check(Action::Test, &["python - <<X\nprint()\nX\npytest"]);
+    check(
+        Action::Test,
+        &[
+            "python - <<X\nprint()\nX\npytest",
+            "cat <<A <<B\nA\nB\npytest",
+            "cat <<'EOF'\r\nx\r\nEOF\r\npytest\r\n",
+            "git commit -m \"$(cat <<'EOF'\nit's \"x\"\nEOF\n)\" && pytest",
+        ],
+    );
+    check(
+        Action::Read,
+        &["cat <<< pytest", "cat <<EOF\npytest\n EOF\npytest"],
+    );
 }
 
 #[test]
@@ -167,13 +486,114 @@ fn comments_are_ignored() {
 #[test]
 fn broken_quoting_still_counts() {
     check(Action::Run, &["python -c \"unbalanced", "python \\"]);
-    check(Action::Test, &["cat 'a; pytest"]);
+    check(
+        Action::Test,
+        &[
+            "cat 'a; pytest",
+            "echo \"it`s\"; pytest",
+            "cat \"$(echo 'a); pytest",
+        ],
+    );
+    // What stands before the broken part is still read as written.
+    check(Action::Read, &["cat 'a; pytest' \"b"]);
+}
+
+#[test]
+fn unknown_programs_are_named() {
+    let unknown = |script: &str| Vec::from_iter(read_script(script).unknown);
+    assert_eq!(unknown("cd a && frobnicate -x | sort"), ["frobnicate"]);
+    assert_eq!(unknown("b; a; b"), ["a", "b"]);
+    assert_eq!(unknown("bash -c 'x1'; find . -exec x2 {} +"), ["x1", "x2"]);
+    let known =
+        "echo a; cat b; [ -f a ] && ./c; poetry run d; f() { ls; }; f; A=1; for i in 1; do :; done";
+    assert_eq!(unknown(known), [""; 0]);
+    assert_eq!(read_script("frobnicate").action, Action::Other);
+}
+
+/// Time must grow with the length of a script and not with its square.
+#[test]
+fn long_scripts_are_read_quickly() {
+    let n = 200_000;
+    let scripts = [
+        format!("cat <<EOF\n{}", "\n".repeat(n)),
+        format!("cat <<EOF\n{}", " \n".repeat(n)),
+        "cat <<A\n".repeat(n),
+        "(".repeat(n),
+        "$(".repeat(n),
+        "\"$(".repeat(n),
+        "`'".repeat(n),
+        "$'\\'".repeat(n),
+        "[[ ( ".repeat(n),
+        "! ".repeat(n),
+        "eval ".repeat(n),
+        "sudo ".repeat(n),
+        "find -exec ".repeat(n),
+        "${".repeat(n),
+        "a() ".repeat(n),
+        format!("python -c \"{}\"", "open(".repeat(n)),
+        format!("python -c '{}'", "\"\"\" ".repeat(n)),
+    ];
+    for script in scripts {
+        let start = Instant::now();
+        let action = shell_action(&script);
+        let took = start.elapsed();
+        let shown: String = script.chars().take(20).collect();
+        assert!(
+            took < Duration::from_secs(5),
+            "{shown:?} took {took:?} ({action})"
+        );
+    }
+}
+
+/// Scripts made of commands whose action is known, joined and nested in every way.
+fn known_script() -> impl Strategy<Value = (String, Option<Action>)> {
+    let command = prop::sample::select(vec![
+        ("cd a", None),
+        ("cat a.py", Some(Action::Read)),
+        ("grep -n \"x; y\" a.py", Some(Action::Search)),
+        ("python a.py 2>&1", Some(Action::Run)),
+        ("sed -i s/a/b/ a.py", Some(Action::Edit)),
+        ("cat a > b", Some(Action::Edit)),
+        ("cat <<EOF\nrm a; pytest \"\nEOF\n", Some(Action::Read)),
+        ("A=1 pytest -q", Some(Action::Test)),
+    ]);
+    let command = command.prop_map(|(text, action)| (text.to_owned(), action));
+    command.prop_recursive(4, 24, 3, |inner| {
+        let joint = prop::sample::select(vec!["\n", "\n\n# rm a\n"]);
+        let around = prop::sample::select(vec![
+            ("( ", "\n)"),
+            ("{ ", "\n}"),
+            ("if ", "\nthen\n:\nfi"),
+            ("echo $( ", "\n)"),
+            ("echo \"$( ", "\n)\""),
+            ("while true; do ", "\ndone"),
+            ("f() {\n", "\n}"),
+        ]);
+        prop_oneof![
+            (inner.clone(), joint, inner.clone())
+                .prop_map(|((a, x), j, (b, y))| (format!("{a}{j}{b}"), strongest(x, y))),
+            (around, inner).prop_map(|((l, r), (a, x))| (format!("{l}{a}{r}"), x)),
+        ]
+    })
+}
+
+fn strongest(a: Option<Action>, b: Option<Action>) -> Option<Action> {
+    let order = [
+        Some(Action::Test),
+        Some(Action::Edit),
+        Some(Action::Run),
+        Some(Action::Search),
+        Some(Action::Read),
+    ];
+    order.into_iter().find(|x| *x == a || *x == b).flatten()
 }
 
 fn script() -> impl Strategy<Value = String> {
     let word = prop::sample::select(vec![
         "cat", "grep", "sed", "-i", "rm", "python", "-m", "pytest", "timeout", "5", "A=b", "a.py",
-        "<<EOF", "EOF", "'", "\"", "\\", "#", ";", "|", ">", "\n", "é", "\u{a0}", "`", "$(",
+        "<<EOF", "EOF", "'", "\"", "\\", "#", ";", "|", ">", "\n", "é", "\u{a0}", "`", "$(", "$((",
+        ")", "(", "${", "}", "$'", "[[", "]]", "case", "in", "esac", "&", "2>", "<", "=(", "-c",
+        "bash", "eval", "find", "-exec", "uv", "run", "coverage", "git", "make",
     ]);
     let glue = prop::sample::select(vec![" ", "", "\n"]);
     prop::collection::vec((word, glue), 0..16)
@@ -185,6 +605,17 @@ proptest! {
     fn any_text_has_an_action(text in any::<String>(), script in script()) {
         prop_assert!(Action::ALL.contains(&shell_action(&text)));
         prop_assert!(Action::ALL.contains(&shell_action(&script)));
+    }
+
+    #[test]
+    fn nested_scripts_count_like_their_strongest_command((script, action) in known_script()) {
+        let expected = action.unwrap_or(Action::Other);
+        prop_assert_eq!(shell_action(&script), expected, "{}", script);
+        if !script.contains('\'') {
+            let quoted = format!("bash -c '{script}'");
+            prop_assert_eq!(shell_action(&quoted), expected, "{}", quoted);
+        }
+        prop_assert!(read_script(&script).unknown.is_empty());
     }
 
     /// Text inside quotes is an argument, whatever it says.
