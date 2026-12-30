@@ -48,8 +48,8 @@ impl fmt::Display for PlanReport {
 }
 
 impl PlanReport {
-    /// It starts with YES only if the plan is complete.
-    fn answer(&self) -> String {
+    /// Whether every run is there. It starts with YES only if the plan is complete.
+    pub fn answer(&self) -> String {
         let coverage = &self.coverage;
         let tasks = count(coverage.blocks, "fit and selection task");
         let confounded = self.status == CoverageStatus::ConfoundedNoOverlap;

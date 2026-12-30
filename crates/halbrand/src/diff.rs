@@ -193,8 +193,8 @@ impl Side {
                 count(unreadable, "trace")
             )
         });
-        let trials = runs.into_iter().map(|run| halbrand_check::Trial {
-            trial_id: run.file.clone(),
+        let ids = (1..).map(|n| format!("run-{n}"));
+        let trials = ids.zip(runs).map(|(trial_id, run)| halbrand_check::Trial {
             agent: run.agent.clone(),
             harness: run.harness.clone(),
             harness_version: run.harness_version.clone().filter(|v| !v.is_empty()),
@@ -205,9 +205,10 @@ impl Side {
             cost_usd: import::known_cost(run.outcome.cost_usd),
             source_granularity: SourceGranularity::EventStream,
             observations: match &run.trace {
-                Ok(actions) => import::observations(&run.file, &actions.shared).collect(),
+                Ok(actions) => import::observations(&trial_id, &actions.shared).collect(),
                 Err(_) => Vec::new(),
             },
+            trial_id,
         });
         let trials = trials.collect();
         // The settings that an import would give them.

@@ -1,0 +1,419 @@
+//! What each command does, and what it says about it.
+
+use std::fs;
+use std::path::Path;
+
+use halbrand_anor::text::{count, listed, printable, with_examples, wrap};
+use halbrand_bundle::{json_file, Bundle, NewStudy};
+use halbrand_check::diff::Answer as DiffAnswer;
+use halbrand_check::Answer;
+use halbrand_traces::ToolMap;
+use serde::Serialize;
+use serde_json::{json, Value};
+
+use super::args::{self, Command, Format, Reading};
+use super::overview::overview;
+use super::{Done, Problem, CANNOT_TELL, DONE, YES};
+use crate::audit::AuditOptions;
+use crate::check::{check_traces, CheckReport};
+use crate::compare::compare_until;
+use crate::demo::{self, Preset, DEFAULT_SEED};
+use crate::diff::{diff, DiffOptions};
+use crate::error::{writer_of, Error};
+use crate::fit::FitOptions;
+use crate::import::{read_any_traces, ImportOptions, ImportReport, Unfinished};
+use crate::select::Selection;
+use crate::stop::StopSignal;
+use crate::study::{is_study, Study, NOT_STORED};
+use crate::test::TestOptions;
+
+/// The layout of `--json`. It changes when a script could trip over a change.
+const JSON_FORMAT: u32 = 1;
+
+type Result<T = Done> = std::result::Result<T, Problem>;
+
+pub(super) fn run(command: Command, stop: &StopSignal) -> Result {
+    match command {
+        Command::Check(args) if is_study(&args.target) => check_study(args, stop),
+        Command::Check(args) => check_folder(args, stop),
+        Command::Diff(args) => compare_versions(args, stop),
+        Command::Import(args) => import(args, stop),
+        Command::Report(args) => report(&args, stop),
+        Command::Demo(args) => make_demo(&args, stop),
+        Command::New(args) => new(&args.toml, args.out.as_deref(), args.json),
+        Command::Plan(args) => plan(&args, stop),
+        Command::Audit(args) => audit(&args, stop),
+        Command::Fit(args) => fit(&args, stop),
+        Command::Test(args) => test(&args, stop),
+        Command::Compare(args) => compare(&args, stop),
+        Command::Withdraw(args) => withdraw(&args, stop),
+    }
+}
+
+fn failed(why: impl Into<String>) -> Problem {
+    Problem::Failed(why.into())
+}
+
+/// The report as JSON or as text.
+fn show(
+    json: bool,
+    command: &str,
+    report: &impl Serialize,
+    text: impl FnOnce() -> String,
+) -> Result {
+    Ok(Done::new(match json {
+        true => as_json(command, report)?,
+        false => text(),
+    }))
+}
+
+/// A report as one object that says which command it is from.
+fn as_json(command: &str, report: &impl Serialize) -> Result<String> {
+    let unprintable = |error| failed(format!("the report cannot be printed as JSON: {error}"));
+    let mut object = json!({ "format": JSON_FORMAT, "command": command });
+    let report = serde_json::to_value(report).map_err(unprintable)?;
+    if let (Value::Object(object), Value::Object(report)) = (&mut object, report) {
+        object.extend(report);
+    }
+    json_file(&object).map_err(unprintable)
+}
+
+/// A path as it has to be typed in a shell.
+fn typed(path: &Path) -> String {
+    let path = shown(path);
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || "@%+=:,./_-\\".contains(c);
+    if !path.is_empty() && path.chars().all(is_plain) {
+        return path;
+    }
+    format!("'{}'", path.replace('\'', "'\"'\"'"))
+}
+
+fn shown(path: &Path) -> String {
+    printable(&path.display().to_string())
+}
+
+fn how_to_read(reading: Reading, stop: &StopSignal) -> Result<ImportOptions> {
+    let tools = reading.tools.map(|file| ToolMap::from_file(&file));
+    Ok(ImportOptions {
+        layout: reading.layout.unwrap_or_default(),
+        tools: tools.transpose().map_err(Error::from)?.unwrap_or_default(),
+        stop: stop.clone(),
+        ..ImportOptions::default()
+    })
+}
+
+fn check_study(args: args::Check, stop: &StopSignal) -> Result {
+    if args.reading.layout.is_some() || args.reading.tools.is_some() {
+        return Err(failed(format!(
+            "--layout and --tools say how to read a folder of traces, but {} is a study; leave \
+             them out",
+            shown(&args.target)
+        )));
+    }
+    let only = Selection {
+        agents: args.agents,
+        harnesses: args.harnesses,
+    };
+    let report = Study::open_until(&args.target, stop).check_some(&only)?;
+    let done = show(args.json, "check", &report, || {
+        let mut text = report.to_string();
+        if !only.is_everything() {
+            text += "\nThis is about a part of the study, so the report was not stored in it.";
+        }
+        text
+    })?;
+    Ok(done.with_code(code_of(&report)))
+}
+
+/// The report of a check, with what was found in the traces.
+#[derive(Serialize)]
+struct CheckedTraces {
+    #[serde(flatten)]
+    report: CheckReport,
+    import: ImportReport,
+}
+
+fn check_folder(args: args::Check, stop: &StopSignal) -> Result {
+    let only = Selection {
+        agents: args.agents,
+        harnesses: args.harnesses,
+    };
+    let options = how_to_read(args.reading, stop)?;
+    let (report, import) = check_traces(&args.target, &options, &only)?;
+    let code = code_of(&report);
+    let found = CheckedTraces { report, import };
+    let done = show(args.json, "check", &found, || {
+        let unreadable = found.import.unreadable.iter().map(|some| some.traces).sum();
+        let left_out = match unreadable {
+            0 => String::new(),
+            n => format!("{} cannot be read; --json says why. ", count(n, "trace")),
+        };
+        let end = "Nothing was written. To keep these runs as a study, use halbrand import.";
+        format!("{}\n{}", found.report, wrap(&format!("{left_out}{end}")))
+    })?;
+    Ok(done.with_code(code))
+}
+
+fn code_of(report: &CheckReport) -> u8 {
+    match report.found.answer() {
+        Answer::No => DONE,
+        Answer::Yes => YES,
+        Answer::CannotTell => CANNOT_TELL,
+    }
+}
+
+fn compare_versions(args: args::Diff, stop: &StopSignal) -> Result {
+    let agents = match &args.agents[..] {
+        [] => None,
+        [both] => Some([both.clone(), both.clone()]),
+        [old, new] => Some([old.clone(), new.clone()]),
+        _ => {
+            return Err(failed(
+                "--agents takes one name, or the old and the new one",
+            ))
+        }
+    };
+    let chosen = agents.is_some();
+    let options = DiffOptions {
+        agents,
+        margin: args.margin / 100.0,
+        scores: <[f64; 2]>::try_from(args.scores).ok(),
+        partial: args.partial,
+        with_harness: args.with_harness,
+        import: how_to_read(args.reading, stop)?,
+    };
+    let report = diff(&args.old, &args.new, &options).map_err(|error| match error {
+        Error::Check(error) if !chosen && error.to_string().ends_with("; choose one") => {
+            failed(format!("{error} with --agents OLD,NEW"))
+        }
+        other => other.into(),
+    })?;
+    let done = match args.markdown {
+        true => Done::new(report.to_markdown()),
+        false => show(args.json, "diff", &report, || report.to_string())?,
+    };
+    Ok(done.with_code(match report.found.answer() {
+        DiffAnswer::Better | DiffAnswer::NoWorse => DONE,
+        DiffAnswer::Worse => YES,
+        DiffAnswer::CannotTell => CANNOT_TELL,
+    }))
+}
+
+fn import(args: args::Import, stop: &StopSignal) -> Result {
+    let mut options = how_to_read(args.reading, stop)?;
+    options.outsiders = args.outsiders.into_iter().collect();
+    // Without --out, the arguments make sure that the list was asked for.
+    let Some(out) = args.out else {
+        let found = read_any_traces(&args.folder, &options)?;
+        return Ok(Done::new(found.tools().to_string()));
+    };
+    let (_, report) = Study::import(&args.folder, &out, &options)?;
+    let mut fields = serde_json::to_value(&report).unwrap_or_default();
+    fields["bundle"] = json!(out.display().to_string());
+    show(args.json, "import", &fields, || {
+        format!(
+            "Imported {} into {}\n{report}\n\nNext: halbrand check {}",
+            count(report.tasks, "task"),
+            shown(&out),
+            typed(&out)
+        )
+    })
+}
+
+fn report(args: &args::Report, stop: &StopSignal) -> Result {
+    let report = Study::open_until(&args.study, stop).report()?;
+    if args.format == Format::Md {
+        return Ok(Done::new(report.to_string()));
+    }
+    let json = args.json || args.format == Format::Json;
+    show(json, "report", &report, || {
+        overview(&report, &shown(&args.study))
+    })
+}
+
+fn make_demo(args: &args::Demo, stop: &StopSignal) -> Result {
+    if let Some(folder) = &args.traces {
+        let runs = demo::write_traces(args.seed.unwrap_or(DEFAULT_SEED), folder)?;
+        return Ok(Done::new(format!(
+            "Wrote the traces of {} by made-up agents into {}\n\nNext: halbrand check {}",
+            count(runs, "run"),
+            shown(folder),
+            typed(folder)
+        )));
+    }
+    let out = &args.out;
+    Bundle::check_is_free(out).map_err(Error::from)?;
+    let unfinished = Unfinished::start(out)?;
+    let preset = Preset::from(args.preset);
+    demo::write(preset, args.seed, unfinished.study())?;
+    let study = Study::open_until(&unfinished.study(), stop);
+    study.plan()?;
+    let mut screen = String::new();
+    if preset == Preset::Harness {
+        screen = study.check()?.to_string();
+    } else {
+        study.audit(&AuditOptions::default())?;
+        study.fit(&FitOptions::default())?;
+        study.test(&TestOptions::default())?;
+    }
+    let report = study.report()?;
+    unfinished.finish(out)?;
+    show(args.json, "demo", &report, || {
+        let out = typed(out);
+        let (command, next) = match preset {
+            Preset::Harness => (
+                "check",
+                "with traces of your own: halbrand check traces".into(),
+            ),
+            Preset::Companion | Preset::NineAgents => {
+                screen = overview(&report, &out) + "\n";
+                let page = format!("the same as a page: halbrand report {out} --format md");
+                ("report", page)
+            }
+        };
+        format!(
+            "{screen}\nThese agents are made up. The text above is what halbrand {command} {out} \
+             prints.\nNext, {next}"
+        )
+    })
+}
+
+fn new(toml: &Path, out: Option<&Path>, json: bool) -> Result {
+    if !toml.is_file() {
+        return Err(failed(format!("there is no file {}", shown(toml))));
+    }
+    let text = fs::read_to_string(toml).map_err(|e| failed(format!("{}: {e}", shown(toml))))?;
+    let default = toml.with_extension("hb");
+    let out = out.unwrap_or(&default);
+    Study::create(out, &text, NewStudy::default())?;
+    let records = "its records with halbrand.RunBundle, as docs/data-contract.md shows, then run";
+    let report = json!({
+        "status": "initialized",
+        "bundle": out.display().to_string(),
+        "next": format!("write {records} halbrand check"),
+    });
+    show(json, "new", &report, || {
+        format!(
+            "Created an empty study in {}\n\nNext: write {records}\n  halbrand check {}",
+            shown(out),
+            typed(out)
+        )
+    })
+}
+
+fn plan(args: &args::Plan, stop: &StopSignal) -> Result {
+    if args.study.is_file() {
+        super::complain(&format!(
+            "note: the command for this is now: halbrand new {}",
+            typed(&args.study)
+        ));
+        return new(&args.study, args.out.as_deref(), args.json);
+    }
+    if args.out.is_some() {
+        return Err(failed("--out is for a new study; use it with halbrand new"));
+    }
+    let report = Study::open_until(&args.study, stop).plan()?;
+    let done = show(args.json, "plan", &report, || report.to_string())?;
+    Ok(done.with_code(if report.complete { DONE } else { YES }))
+}
+
+fn audit(args: &args::Audit, stop: &StopSignal) -> Result {
+    let options = AuditOptions {
+        target: args.target,
+        budget: args.budget,
+        max_known_errors: args.max_known_errors,
+    };
+    let report = Study::open_until(&args.study, stop).audit(&options)?;
+    show(args.json, "audit", &report, || {
+        let is_stored = !report.warnings.iter().any(|w| w.starts_with(NOT_STORED));
+        let file = shown(&args.study);
+        match is_stored {
+            true => format!("{report}\n\nFull report: {file}/report/audit.json"),
+            false => report.to_string(),
+        }
+    })
+}
+
+fn fit(args: &args::Fit, stop: &StopSignal) -> Result {
+    let options = FitOptions {
+        estimator: args.model,
+        challenger: args.challenger.0,
+        allow_negative_control: args.allow_negative_control,
+    };
+    let report = Study::open_until(&args.study, stop).fit(&options)?;
+    show(args.json, "fit", &report, || {
+        format!("{report}\n\nNext: halbrand test {}", typed(&args.study))
+    })
+}
+
+fn test(args: &args::Test, stop: &StopSignal) -> Result {
+    let options = TestOptions { model: args.model };
+    let report = Study::open_until(&args.study, stop).test(&options)?;
+    show(args.json, "test", &report, || report.to_string())
+}
+
+fn compare(args: &args::Compare, stop: &StopSignal) -> Result {
+    let report = compare_until(&args.first, &args.second, stop)?;
+    show(args.json, "compare", &report, || report.to_string())
+}
+
+fn withdraw(args: &args::Withdraw, stop: &StopSignal) -> Result {
+    let study = Study::open_until(&args.study, stop);
+    let impact = study.withdraw(&args.record, &args.reason)?;
+    let deleted = match args.delete {
+        true => Some(study.delete_withdrawn()?),
+        false => None,
+    };
+    let mut report = json!({ "impact": impact });
+    if let Some(deleted) = &deleted {
+        report["deleted"] = json!({ "trials": deleted.trials, "artifacts": deleted.artifacts });
+    }
+    show(args.json, "withdraw", &report, || {
+        let record = printable(&args.record);
+        let mut said = format!("Withdrew {record}. No step uses it from now on.");
+        let lost = &impact.tainted_artifacts;
+        if !lost.is_empty() {
+            let files = with_examples(lost, "file");
+            said += &format!(" {files} made from it can no longer be used.");
+        }
+        said += &match &deleted {
+            Some(deleted) => format!(
+                " The data of {} and {} made from it are deleted for good.",
+                count(deleted.trials, "withdrawn run"),
+                count(deleted.artifacts.len(), "file")
+            ),
+            None => " Its data is still in the study. The same command with --delete deletes it \
+                     for good."
+                .to_owned(),
+        };
+        let steps = ["plan", "check", "audit", "fit", "test"].into_iter();
+        let again = steps.filter(|step| lost.iter().any(|file| writer_of(file) == Some(step)));
+        let again = Vec::from_iter(again);
+        let mut text = wrap(&said);
+        if !again.is_empty() {
+            let steps = listed(&again);
+            text += &format!("\n\nNext: run {steps} again on {}", shown(&args.study));
+        }
+        text
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_can_be_typed_again() {
+        for (path, expected) in [
+            ("study.hb", "study.hb"),
+            ("a/b-1_2/c.hb", "a/b-1_2/c.hb"),
+            ("with space.hb", "'with space.hb'"),
+            ("it's", "'it'\"'\"'s'"),
+            ("a;rm", "'a;rm'"),
+            ("$HOME", "'$HOME'"),
+            ("", "''"),
+        ] {
+            assert_eq!(typed(Path::new(path)), expected);
+        }
+    }
+}

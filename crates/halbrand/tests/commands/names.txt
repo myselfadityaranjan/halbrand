@@ -1,0 +1,71 @@
+$ halbrand check "odd names.jsonl"
+Could the harness explain the differences between these agents?
+
+CAN'T TELL. Too few independent tasks were run by both agents in both harnesses.
+  Agents                         Harness                   Tasks
+  al\u{202e}pha vs be\u{200b}ta  edi\u{2066}tor, terminal      8
+  -> Run both agents on more of the same tasks in both harnesses.
+
+No version is recorded for edi\u{2066}tor and terminal.
+
+Warning: Some traces do not say how their run ended, so all of these runs count as complete: 16
+in edi\u{2066}tor, 16 in terminal. Take out those that the machine or the model's service cut
+short.
+
+Nothing was written. To keep these runs as a study, use halbrand import.
+[exit 4]
+
+$ halbrand import "odd names.jsonl" --out "odd names.hb"
+Imported 8 tasks into odd names.hb
+
+  Harness         Agent          Traces  Unreadable  Missing
+  edi\u{2066}tor  al\u{202e}pha       8           0        0
+  edi\u{2066}tor  be\u{200b}ta        8           0        0
+  terminal        al\u{202e}pha       8           0        0
+  terminal        be\u{200b}ta        8           0        0
+
+Warning: Some traces do not say how their run ended, so all of these runs count as complete: 16
+in edi\u{2066}tor, 16 in terminal. Take out those that the machine or the model's service cut
+short.
+
+Next: halbrand check 'odd names.hb'
+
+$ halbrand plan "odd names.hb"
+Does every agent have a run of every task in every harness (runner)?
+
+YES, in 5 fit and selection tasks and 2 harnesses.
+
+How the runs are used:
+  Part         Tasks  Agents  Runs  Usable  Missing  Used for
+  fit              4       2    16      16        0  learning to tell agents apart
+  selection        1       2     4       4        0  choosing a model
+  calibration      1       2     4       4        0  deciding when to name an agent
+  test             2       2     8       8        0  the final test
+
+The recording setup alone names the right agent in 50% of runs. Chance is 50%.
+
+Warning: 32 labels are self_declared, not verified: results are only as good as those labels
+
+$ halbrand diff "odd names.jsonl" "odd names.jsonl"
+! error: the old version holds runs of several agents (al\u{202e}pha, be\u{200b}ta); choose one with --agents OLD,NEW
+[exit 2]
+
+$ halbrand diff tiny.jsonl "odd names.jsonl" --agents alpha
+! error: no run has the agent 'alpha'; choose among al\u{202e}pha and be\u{200b}ta
+[exit 2]
+
+$ halbrand check "odd names.jsonl" --agents alpha
+! error: no run has the agent 'alpha'; choose among al\u{202e}pha and be\u{200b}ta
+[exit 2]
+
+$ halbrand import tiny.jsonl --out "it's.hb"
+Imported 5 tasks into it's.hb
+
+  Harness   Agent  Traces  Unreadable  Missing
+  editor    alpha       5           0        0
+  editor    beta        5           0        0
+  terminal  alpha       5           0        0
+  terminal  beta        5           0        0
+
+Next: halbrand check 'it'"'"'s.hb'
+

@@ -92,9 +92,15 @@ pub(crate) fn read(traces: &Path, options: &ImportOptions, only: &Selection) -> 
 
 /// Every run in a folder. All of the tools that the agents used are known.
 pub(crate) fn read_traces(traces: &Path, options: &ImportOptions) -> Result<Found> {
+    let found = read_any_traces(traces, options)?;
+    found.known_tools()?;
+    Ok(found)
+}
+
+/// Every run in a folder, with whatever tools.
+pub(crate) fn read_any_traces(traces: &Path, options: &ImportOptions) -> Result<Found> {
     let stop = options.stop.flag();
     let found = read_folder_until(traces, &options.layout, &options.tools, stop);
-    let found = found.and_then(|found| found.known_tools().map(|_| found));
     found.map_err(|problem| match problem {
         ImportError::Stopped => Error::Stopped,
         other => other.into(),
@@ -124,14 +130,14 @@ pub(crate) fn warnings(bundle: &Bundle) -> Result<Vec<String>> {
 
 /// A folder beside the study in which it is made. Only one import at a time can use it, and the
 /// next one removes what a program left there that was killed.
-struct Unfinished {
+pub(crate) struct Unfinished {
     folder: PathBuf,
     /// Held until the import is done or the program ends.
     _lock: File,
 }
 
 impl Unfinished {
-    fn start(study: &Path) -> Result<Self> {
+    pub fn start(study: &Path) -> Result<Self> {
         let mut name = OsString::from(".");
         name.push(study.file_name().unwrap_or_default());
         name.push(".unfinished");
@@ -162,12 +168,13 @@ impl Unfinished {
         Ok(unfinished)
     }
 
-    fn study(&self) -> PathBuf {
+    /// Where the study is made.
+    pub fn study(&self) -> PathBuf {
         self.folder.join("study")
     }
 
     /// Gives the study its name.
-    fn finish(self, study: &Path) -> Result<()> {
+    pub fn finish(self, study: &Path) -> Result<()> {
         Bundle::check_is_free(study)?;
         if study.exists() {
             fs::remove_dir(study).map_err(at(study))?;

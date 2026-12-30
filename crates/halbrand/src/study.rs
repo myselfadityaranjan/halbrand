@@ -11,6 +11,9 @@ use serde::Serialize;
 use crate::error::Result;
 use crate::stop::StopSignal;
 
+/// How the warning starts that a report is not in the study.
+pub(crate) const NOT_STORED: &str = "This report was not stored";
+
 /// A study in a `.hb` folder, with every step that can be taken with it.
 ///
 /// Each step reads the study at one moment, stores its report in the folder and returns it. If the
@@ -27,6 +30,15 @@ impl Study {
         Self {
             bundle: Bundle::at(folder),
             stop: StopSignal::default(),
+        }
+    }
+
+    /// Like [`open`](Self::open), but a signal that is there already stops the steps.
+    #[cfg(feature = "cli")]
+    pub(crate) fn open_until(folder: &Path, stop: &StopSignal) -> Self {
+        Self {
+            bundle: Bundle::at(folder),
+            stop: stop.clone(),
         }
     }
 
@@ -77,8 +89,7 @@ impl Study {
                 ) =>
             {
                 Ok(Some(format!(
-                    "This report was not stored, because the study cannot be changed: {} is \
-                     read-only.",
+                    "{NOT_STORED}, because the study cannot be changed: {} is read-only.",
                     self.bundle.root().display()
                 )))
             }

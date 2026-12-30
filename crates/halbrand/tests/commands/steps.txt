@@ -1,0 +1,334 @@
+$ halbrand new study.toml
+Created an empty study in study.hb
+
+Next: write its records with halbrand.RunBundle, as docs/data-contract.md shows, then run
+  halbrand check study.hb
+
+$ halbrand plan study.toml --out other.hb
+Created an empty study in other.hb
+
+Next: write its records with halbrand.RunBundle, as docs/data-contract.md shows, then run
+  halbrand check other.hb
+! note: the command for this is now: halbrand new study.toml
+
+$ halbrand new study.toml
+! error: study.hb already holds a study; choose another path
+[exit 2]
+
+$ halbrand new tools.toml --out x.hb
+! error: the study.toml cannot be used: line 1: unknown field `mini`, expected one of `version`, `recipe`, `claim`, `candidates`, `vary`, `group_by`, `views`, `cutoffs_ms`, `cutoffs_steps`, `primary`, `outside_candidate_test`, `seed`, `audit`, `extract`, `gate`, `continuity`, `privacy`
+[exit 2]
+
+$ halbrand new nothere.toml
+! error: there is no file nothere.toml
+[exit 2]
+
+$ halbrand check study.hb
+! error: no development trial has both a label and a context record; write the records of the runs first
+[exit 2]
+
+$ halbrand demo --preset nine-agents --out nine.hb
+What is known about nine.hb
+
+  plan   YES, in 20 fit and selection tasks and 3 harnesses.
+  check  Not run yet.
+  audit  No view with evidence passes: no model that reads them could do what was asked.
+  fit    logistic was chosen on the selection trials, before the test.
+  test   logistic named 125 of 162 trials right and 3 wrong, and was silent on 34. It named 0 of
+         18 outsider trials.
+
+Run a step again to see more of it. All warnings: --format md. All numbers: --format json.
+
+These agents are made up. The text above is what halbrand report nine.hb prints.
+Next, the same as a page: halbrand report nine.hb --format md
+
+$ halbrand plan nine.hb
+Does every agent have a run of every task in every harness (runner)?
+
+YES, in 20 fit and selection tasks and 3 harnesses.
+
+How the runs are used:
+  Part                  Tasks  Agents  Runs  Usable  Missing  Used for
+  fit                      16       9   432     432        0  learning to tell agents apart
+  selection                 4       9   108     108        0  choosing a model
+  calibration               4       9   108     108        0  deciding when to name an agent
+  test                      6       9   162     162        0  the final test
+  outsider_dev             20       1    60      60           choosing a model
+  outsider_calibration      4       1    12      12           deciding when to name nobody
+  outsider_test             6       1    18      18           the final test
+
+The recording setup alone names the right agent in 11% of runs. Chance is 11%.
+180 of 270 outsider runs are left out, because their agent belongs to another part than their
+task.
+
+$ halbrand check nine.hb
+Could the harness explain the differences between these agents?
+
+CAN'T TELL. The harness may matter, but these tasks do not settle it.
+  Agents                Harness             Tasks          450 ms  800 ms
+  agent-01 vs agent-09  runner-1, runner-2     20  within     61%    100%
+                                                   across     54%    100%
+  agent-05 vs agent-09  runner-1, runner-3     20  within     60%    100%
+                                                   across     53%    100%
+  agent-05 vs agent-09  runner-1, runner-2     20  within     61%    100%
+                                                   across     53%    100%
+  agent-03 vs agent-07  runner-1, runner-3     20  within     56%    100%
+                                                   across     50%    100%
+  agent-02 vs agent-09  runner-1, runner-2     20  within     54%    100%
+                                                   across     50%    100%
+  agent-03 vs agent-04  runner-1, runner-3     20  within     54%    100%
+                                                   across     50%    100%
+  agent-02 vs agent-09  runner-1, runner-3     20  within     54%    100%
+                                                   across     50%    100%
+  agent-03 vs agent-07  runner-1, runner-2     20  within     56%    100%
+                                                   across     52%    100%
+  ... and 100 more, listed with --json
+  -> Collect more tasks. There are 20 now, not counting the 10 held back. About 140 should
+     settle it.
+
+Within and across: given one run of each agent on the same task, how often a classifier says
+correctly which is whose. It learned from other tasks, in the same harness (within) or in the
+other one (across). 50% is a coin toss, and less means that the difference points the other way.
+Only the type, order and number of actions count.
+How much the harness itself changes: two runs of the same agent on the same task, one in each
+harness, are told apart 100% of the time.
+No version is recorded for runner-1, runner-2 and runner-3.
+10 more tasks are kept for later tests and were not looked at.
+[exit 4]
+
+$ halbrand audit nine.hb
+Could any model name these agents? 540 development trials of known agents in 20 blocks, 60 of
+outsiders.
+Asked for 1 complete block, with at most 0 outsiders named and 0 known trials given a wrong
+name.
+
+No view with evidence passes: no model that reads them could do what was asked.
+  The most that any view reaches is 0 of 20 blocks.
+
+  View           In reach  To name     Known used  Outsiders used  Answer
+  counts_v1@450  0 of 20   impossible  540 of 540  60 of 60        does not pass
+  ... and 7 more rows in the full report
+
+Nothing is known about path_v1@450: not one trial of a known agent can be used there
+(insufficient_uninterrupted_actions).
+
+In reach: blocks where some rule names all trials correctly within these limits.
+To name: the fewest outsiders that such a rule names for 1 complete block.
+
+Full report: nine.hb/report/audit.json
+
+$ halbrand audit nine.hb --target 6 --budget 1 --max-known-errors 2
+Could any model name these agents? 540 development trials of known agents in 20 blocks, 60 of
+outsiders.
+Asked for 6 complete blocks, with at most 1 outsider named and 2 known trials given a wrong
+name.
+
+No view with evidence passes: no model that reads them could do what was asked.
+  The most that any view reaches is 0 of 20 blocks.
+
+  View           In reach  To name     Known used  Outsiders used  Answer
+  counts_v1@450  0 of 20   impossible  540 of 540  60 of 60        does not pass
+  ... and 7 more rows in the full report
+
+Nothing is known about path_v1@450: not one trial of a known agent can be used there
+(insufficient_uninterrupted_actions).
+
+In reach: blocks where some rule names all trials correctly within these limits.
+To name: the fewest outsiders that such a rule names for 6 complete blocks.
+
+Full report: nine.hb/report/audit.json
+
+$ halbrand fit nine.hb
+Trained on 432 trials, by path_v1 after 800 ms. logistic was chosen on the selection trials,
+before the test.
+
+On the trials for choosing a model:
+
+  Model       Right  Wrong  Silent  Outsiders named
+  logistic       84      4      20          0 of 60
+  white_tree      0      0     108          0 of 60
+
+logistic may name agents. In calibration it named 83 right and 3 wrong of 108 trials, and 0 of
+12 outsider trials by 1 agent.
+white_tree stays silent, because it named too many calibration outsiders.
+
+Next: halbrand test nine.hb
+
+$ halbrand test nine.hb
+logistic was chosen on the selection trials, before the test.
+
+  Model       Right  Wrong  Silent  Outsiders named
+  logistic      125      3      34          0 of 18
+  white_tree      0      0     162          0 of 18
+
+logistic
+  It may name agents. In calibration it named 83 right and 3 wrong of 108 trials, and 0 of 12
+    outsider trials by 1 agent.
+  Named right: 77.2% of all trials (95% interval: 69.9% to 83.4%, from 6 independent groups)
+  Wrong when it gave a name: 2.3% (95% interval: 0.1% to 10.8%, from 6 independent groups)
+  Weakest agent: agent-03, named right in 0 of 18 trials
+  It never gave these names: agent-03
+  Outsiders named: 0% of trials by 1 outsider agent (no interval: that takes at least two
+    independent agents)
+
+white_tree is for comparison only. It stays silent, because it named too many calibration
+outsiders.
+
+The test set was opened 2 times.
+
+$ halbrand test nine.hb --model white_tree
+white_tree was asked for when the test was started.
+
+  Model       Right  Wrong  Silent  Outsiders named
+  white_tree      0      0     162          0 of 18
+
+white_tree
+  It stays silent, because it named too many calibration outsiders.
+  It never gave a name.
+
+The test set was opened 3 times.
+
+Warning: the test set was already used to score 1 other model, so it is no longer unseen;
+confirm on new trials
+
+$ halbrand import small.jsonl --out small.hb
+Imported 12 tasks into small.hb
+
+  Harness   Agent  Traces  Unreadable  Missing
+  editor    alpha      12           0        0
+  editor    beta       12           0        0
+  terminal  alpha      12           0        0
+  terminal  beta       12           0        0
+
+Next: halbrand check small.hb
+
+$ halbrand test small.hb
+! error: report/fit.json has not been written yet; run fit first
+[exit 2]
+
+$ halbrand fit small.hb --model majority --challenger none
+Trained on 24 trials, by order_v1 after 20 steps. majority is the only model that was trained.
+
+On the trials for choosing a model:
+
+  Model     Right  Wrong  Silent  Outsiders named
+  majority      0      0       8           0 of 0
+
+majority stays silent, because no limits give names that are right often enough. Its best limits
+named 0 right and 0 wrong of 8 trials. There were no outsider trials.
+
+Next: halbrand test small.hb
+
+$ halbrand test small.hb
+majority is the only model that was trained.
+
+  Model     Right  Wrong  Silent  Outsiders named
+  majority      0      0       8           0 of 0
+
+majority
+  It stays silent, because no limits give names that are right often enough. Its best limits
+    named 0 right and 0 wrong of 8 trials. There were no outsider trials.
+  It never gave a name.
+
+The test set was opened once.
+
+$ halbrand compare small.hb nine.hb
+A: small.hb with majority
+B: nine.hb with white_tree
+Changed: candidates, from ["alpha","beta"] to
+["agent-01","agent-02","agent-03","agent-04","agent-05","agent-06","agent-07","agent-08","agent-09"]
+Changed: cutoff_ms, from 20 to 800
+Changed: cutoff_unit, from steps to ms
+Changed: extract.bit_target_kind, from read to null
+Changed: extract.vocabulary, from ["read","search","edit","run","test","other"] to null
+Changed: group_by, from [] to ["application_family","task_lineage"]
+Changed: model, from majority to white_tree
+Changed: outside_candidate_test, from false to true
+Changed: vary, from ["runner"] to ["runner","application_family"]
+Changed: view, from order_v1 to path_v1
+The models were trained on different data: their trials, labels, conditions, groups or splits
+are not the same.
+
+0 trials compared, in 0 independent groups. Left out: 8 trials tested in A alone. Left out: 162
+trials tested in B alone. The runs have nothing in common, so neither can be called better.
+
+$ halbrand compare nine.hb nine.hb
+A: nine.hb with white_tree
+B: nine.hb with white_tree
+Both runs have the same settings.
+Both models were trained on the same data.
+
+162 trials compared, in 6 independent groups.
+
+  Run  Right  Wrong  Silent  Outsiders named
+  A        0      0     162          0 of 18
+  B        0      0     162          0 of 18
+
+Named right by both: 0. Only by A: 0. Only by B: 0. By neither: 162.
+Right names: as many in both runs.
+Wrong names: as many in both runs.
+
+$ halbrand withdraw nine.hb nobody --reason "asked to"
+! error: no trial, participant or artifact called 'nobody'
+[exit 2]
+
+$ halbrand withdraw small.hb fix-01/editor/alpha --reason "asked to"
+Withdrew fix-01/editor/alpha. No step uses it from now on. 5 files (model/majority,
+report/evaluation.json, report/fit.json, ...) made from it can no longer be used. Its data is
+still in the study. The same command with --delete deletes it for good.
+
+Next: run plan, fit and test again on small.hb
+
+$ halbrand plan small.hb
+Does every agent have a run of every task in every harness (runner)?
+
+NOT YET. 1 run missing, from 1 of 8 fit and selection tasks.
+
+What to collect:
+  Agent  Harness  Missing from
+  alpha  editor   1 task (fix-01)
+  -> Start with alpha in editor on fix-01.
+
+How the runs are used:
+  Part         Tasks  Agents  Runs  Usable  Missing  Used for
+  fit              6       2    23      23        1  learning to tell agents apart
+  selection        2       2     8       8        0  choosing a model
+  calibration      2       2     8       8        0  deciding when to name an agent
+  test             2       2     8       8        0  the final test
+
+The recording setup alone names the right agent in 48% of runs. Chance is 52%.
+1 withdrawn run left out.
+
+Warning: 48 labels are self_declared, not verified: results are only as good as those labels
+[exit 3]
+
+$ halbrand report small.hb
+What is known about small.hb
+
+  plan   NOT YET. 1 run missing, from 1 of 8 fit and selection tasks.
+  check  Not run yet.
+  audit  Not run yet.
+  fit    Not usable: report/fit.json was made from withdrawn records; run that step again.
+  test   Not usable: report/evaluation.json was made from withdrawn records; run that step
+         again.
+
+Run a step again to see more of it. All warnings: --format md. All numbers: --format json.
+
+$ halbrand withdraw small.hb fix-01/editor/alpha --reason "asked to" --delete
+Withdrew fix-01/editor/alpha. No step uses it from now on. 4 files (model/majority,
+report/evaluation.json, report/fit.json, ...) made from it can no longer be used. The data of 1
+withdrawn run and 4 files made from it are deleted for good.
+
+Next: run fit and test again on small.hb
+
+$ halbrand report small.hb
+What is known about small.hb
+
+  plan   NOT YET. 1 run missing, from 1 of 8 fit and selection tasks.
+  check  Not run yet.
+  audit  Not run yet.
+  fit    Not run yet.
+  test   Not run yet.
+
+Run a step again to see more of it. All warnings: --format md. All numbers: --format json.
+

@@ -48,6 +48,8 @@
 
 mod audit;
 mod check;
+#[cfg(feature = "cli")]
+pub mod cli;
 mod compare;
 pub mod demo;
 mod diff;

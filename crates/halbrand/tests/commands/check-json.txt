@@ -1,0 +1,943 @@
+$ halbrand check small.jsonl --json
+{
+  "answer": "cannot_tell",
+  "command": "check",
+  "comparisons": [
+    {
+      "advice": "Collect more tasks.",
+      "agents": [
+        "alpha",
+        "beta"
+      ],
+      "answer": "cannot_tell",
+      "finding": "The harness may matter, but these tasks do not settle it.",
+      "harnesses": [
+        "editor",
+        "terminal"
+      ],
+      "ran_in": [
+        [
+          "editor",
+          "terminal"
+        ],
+        [
+          "editor",
+          "terminal"
+        ]
+      ],
+      "runs": 48,
+      "steps": [
+        {
+          "across": [
+            {
+              "error": 0.125,
+              "high": 0.744995,
+              "low": 0.255005,
+              "value": 0.5
+            },
+            {
+              "error": 0.125,
+              "high": 0.744995,
+              "low": 0.255005,
+              "value": 0.5
+            }
+          ],
+          "cutoff": 5,
+          "drop": {
+            "error": 0.125,
+            "high": 0.494995,
+            "low": 0.005005,
+            "value": 0.25
+          },
+          "p": 0.022750,
+          "real": false,
+          "views": [
+            "counts_v1",
+            "counts_bit_v1",
+            "order_v1"
+          ],
+          "within": [
+            {
+              "error": 0.125,
+              "high": 1.244995,
+              "low": 0.755005,
+              "value": 1.0
+            },
+            {
+              "error": 0.125,
+              "high": 0.744995,
+              "low": 0.255005,
+              "value": 0.5
+            }
+          ]
+        },
+        {
+          "across": [
+            {
+              "error": 0.125,
+              "high": 0.744995,
+              "low": 0.255005,
+              "value": 0.5
+            },
+            {
+              "error": 0.125,
+              "high": 0.744995,
+              "low": 0.255005,
+              "value": 0.5
+            }
+          ],
+          "cutoff": 10,
+          "drop": {
+            "error": 0.125,
+            "high": 0.494995,
+            "low": 0.005005,
+            "value": 0.25
+          },
+          "p": 0.022750,
+          "real": false,
+          "views": [
+            "counts_v1",
+            "counts_bit_v1",
+            "order_v1"
+          ],
+          "within": [
+            {
+              "error": 0.125,
+              "high": 1.244995,
+              "low": 0.755005,
+              "value": 1.0
+            },
+            {
+              "error": 0.125,
+              "high": 0.744995,
+              "low": 0.255005,
+              "value": 0.5
+            }
+          ]
+        },
+        {
+          "across": [
+            {
+              "error": 0.125,
+              "high": 0.744995,
+              "low": 0.255005,
+              "value": 0.5
+            },
+            {
+              "error": 0.125,
+              "high": 0.744995,
+              "low": 0.255005,
+              "value": 0.5
+            }
+          ],
+          "cutoff": 20,
+          "drop": {
+            "error": 0.125,
+            "high": 0.494995,
+            "low": 0.005005,
+            "value": 0.25
+          },
+          "p": 0.022750,
+          "real": false,
+          "views": [
+            "counts_v1",
+            "counts_bit_v1",
+            "order_v1"
+          ],
+          "within": [
+            {
+              "error": 0.125,
+              "high": 1.244995,
+              "low": 0.755005,
+              "value": 1.0
+            },
+            {
+              "error": 0.125,
+              "high": 0.744995,
+              "low": 0.255005,
+              "value": 0.5
+            }
+          ]
+        },
+        {
+          "across": [
+            {
+              "error": 0.125,
+              "high": 0.744995,
+              "low": 0.255005,
+              "value": 0.5
+            },
+            {
+              "error": 0.125,
+              "high": 0.744995,
+              "low": 0.255005,
+              "value": 0.5
+            }
+          ],
+          "cutoff": 40,
+          "drop": {
+            "error": 0.125,
+            "high": 0.494995,
+            "low": 0.005005,
+            "value": 0.25
+          },
+          "p": 0.022750,
+          "real": false,
+          "views": [
+            "counts_v1",
+            "counts_bit_v1",
+            "order_v1"
+          ],
+          "within": [
+            {
+              "error": 0.125,
+              "high": 1.244995,
+              "low": 0.755005,
+              "value": 1.0
+            },
+            {
+              "error": 0.125,
+              "high": 0.744995,
+              "low": 0.255005,
+              "value": 0.5
+            }
+          ]
+        }
+      ],
+      "tasks": 12,
+      "tasks_needed": 150,
+      "verdict": "unclear",
+      "versions_apart": [
+        false,
+        false
+      ]
+    }
+  ],
+  "cutoff_unit": "steps",
+  "format": 1,
+  "harness_effects": [
+    {
+      "agent": "alpha",
+      "cutoffs": [
+        5,
+        10,
+        20,
+        40
+      ],
+      "harnesses": [
+        "editor",
+        "terminal"
+      ],
+      "tasks": 12,
+      "told_apart": [
+        {
+          "error": 0.125,
+          "high": 1.244995,
+          "low": 0.755005,
+          "value": 1.0
+        },
+        {
+          "error": 0.125,
+          "high": 1.244995,
+          "low": 0.755005,
+          "value": 1.0
+        },
+        {
+          "error": 0.125,
+          "high": 1.244995,
+          "low": 0.755005,
+          "value": 1.0
+        },
+        {
+          "error": 0.125,
+          "high": 1.244995,
+          "low": 0.755005,
+          "value": 1.0
+        }
+      ]
+    },
+    {
+      "agent": "beta",
+      "cutoffs": [
+        5,
+        10,
+        20,
+        40
+      ],
+      "harnesses": [
+        "editor",
+        "terminal"
+      ],
+      "tasks": 12,
+      "told_apart": [
+        {
+          "error": 0.125,
+          "high": 1.244995,
+          "low": 0.755005,
+          "value": 1.0
+        },
+        {
+          "error": 0.125,
+          "high": 1.244995,
+          "low": 0.755005,
+          "value": 1.0
+        },
+        {
+          "error": 0.125,
+          "high": 1.244995,
+          "low": 0.755005,
+          "value": 1.0
+        },
+        {
+          "error": 0.125,
+          "high": 1.244995,
+          "low": 0.755005,
+          "value": 1.0
+        }
+      ]
+    }
+  ],
+  "import": {
+    "ignored_examples": [],
+    "ignored_files": 0,
+    "notes": [],
+    "runs": [
+      {
+        "agent": "alpha",
+        "commands": 0,
+        "harness": "editor",
+        "missing": 0,
+        "other_steps": 0,
+        "steps": 51,
+        "traces": 12,
+        "unclear_commands": 0,
+        "unknown_programs": {},
+        "unreadable": 0,
+        "versions": {
+          "1.4": 12
+        }
+      },
+      {
+        "agent": "beta",
+        "commands": 0,
+        "harness": "editor",
+        "missing": 0,
+        "other_steps": 0,
+        "steps": 39,
+        "traces": 12,
+        "unclear_commands": 0,
+        "unknown_programs": {},
+        "unreadable": 0,
+        "versions": {
+          "1.4": 12
+        }
+      },
+      {
+        "agent": "alpha",
+        "commands": 0,
+        "harness": "terminal",
+        "missing": 0,
+        "other_steps": 0,
+        "steps": 39,
+        "traces": 12,
+        "unclear_commands": 0,
+        "unknown_programs": {},
+        "unreadable": 0,
+        "versions": {
+          "1.4": 12
+        }
+      },
+      {
+        "agent": "beta",
+        "commands": 0,
+        "harness": "terminal",
+        "missing": 0,
+        "other_steps": 0,
+        "steps": 39,
+        "traces": 12,
+        "unclear_commands": 0,
+        "unknown_programs": {},
+        "unreadable": 0,
+        "versions": {
+          "1.4": 12
+        }
+      }
+    ],
+    "tasks": 12,
+    "tools": [
+      {
+        "arguments": [],
+        "calls": 24,
+        "harness": "editor",
+        "incomplete": 0,
+        "known": "from_trace",
+        "problem": null,
+        "runs": 24,
+        "tool": "edit"
+      },
+      {
+        "arguments": [],
+        "calls": 30,
+        "harness": "editor",
+        "incomplete": 0,
+        "known": "from_trace",
+        "problem": null,
+        "runs": 24,
+        "tool": "read"
+      },
+      {
+        "arguments": [],
+        "calls": 12,
+        "harness": "editor",
+        "incomplete": 0,
+        "known": "from_trace",
+        "problem": null,
+        "runs": 12,
+        "tool": "run"
+      },
+      {
+        "arguments": [],
+        "calls": 12,
+        "harness": "editor",
+        "incomplete": 0,
+        "known": "from_trace",
+        "problem": null,
+        "runs": 12,
+        "tool": "search"
+      },
+      {
+        "arguments": [],
+        "calls": 12,
+        "harness": "editor",
+        "incomplete": 0,
+        "known": "from_trace",
+        "problem": null,
+        "runs": 12,
+        "tool": "test"
+      },
+      {
+        "arguments": [],
+        "calls": 24,
+        "harness": "terminal",
+        "incomplete": 0,
+        "known": "from_trace",
+        "problem": null,
+        "runs": 24,
+        "tool": "edit"
+      },
+      {
+        "arguments": [],
+        "calls": 30,
+        "harness": "terminal",
+        "incomplete": 0,
+        "known": "from_trace",
+        "problem": null,
+        "runs": 24,
+        "tool": "read"
+      },
+      {
+        "arguments": [],
+        "calls": 24,
+        "harness": "terminal",
+        "incomplete": 0,
+        "known": "from_trace",
+        "problem": null,
+        "runs": 24,
+        "tool": "test"
+      }
+    ],
+    "unreadable": [],
+    "warnings": []
+  },
+  "scope": "all_tasks",
+  "scores": [
+    {
+      "agents": [
+        "alpha",
+        "beta"
+      ],
+      "change": {
+        "error": 0.276442,
+        "high": 0.541817,
+        "low": -0.541817,
+        "value": 0.0
+      },
+      "gaps": [
+        {
+          "error": 0.140364,
+          "high": 0.275109,
+          "low": -0.275109,
+          "value": 0.0
+        },
+        {
+          "error": 0.276442,
+          "high": 0.541817,
+          "low": -0.541817,
+          "value": 0.0
+        }
+      ],
+      "harnesses": [
+        "editor",
+        "terminal"
+      ],
+      "means": [
+        [
+          {
+            "error": 0.159604,
+            "high": 0.979485,
+            "low": 0.353848,
+            "value": 0.666667
+          },
+          {
+            "error": 0.159604,
+            "high": 0.979485,
+            "low": 0.353848,
+            "value": 0.666667
+          }
+        ],
+        [
+          {
+            "error": 0.159604,
+            "high": 0.979485,
+            "low": 0.353848,
+            "value": 0.666667
+          },
+          {
+            "error": 0.159604,
+            "high": 0.979485,
+            "low": 0.353848,
+            "value": 0.666667
+          }
+        ]
+      ],
+      "p": 1.0,
+      "tasks": 12,
+      "verdict": "unclear"
+    }
+  ],
+  "tasks_held_back": 0,
+  "tests": 5,
+  "versions": {
+    "editor": {
+      "alpha": [
+        "1.4"
+      ],
+      "beta": [
+        "1.4"
+      ]
+    },
+    "terminal": {
+      "alpha": [
+        "1.4"
+      ],
+      "beta": [
+        "1.4"
+      ]
+    }
+  },
+  "warnings": [],
+  "without_actions": 0
+}
+[exit 4]
+
+$ halbrand import small.jsonl --out small.hb
+Imported 12 tasks into small.hb
+
+  Harness   Agent  Traces  Unreadable  Missing
+  editor    alpha      12           0        0
+  editor    beta       12           0        0
+  terminal  alpha      12           0        0
+  terminal  beta       12           0        0
+
+Next: halbrand check small.hb
+
+$ halbrand check small.hb --json
+{
+  "answer": "cannot_tell",
+  "command": "check",
+  "comparisons": [
+    {
+      "advice": "Collect more tasks.",
+      "agents": [
+        "alpha",
+        "beta"
+      ],
+      "answer": "cannot_tell",
+      "finding": "The harness may matter, but these tasks do not settle it.",
+      "harnesses": [
+        "editor",
+        "terminal"
+      ],
+      "ran_in": [
+        [
+          "editor",
+          "terminal"
+        ],
+        [
+          "editor",
+          "terminal"
+        ]
+      ],
+      "runs": 48,
+      "steps": [
+        {
+          "across": [
+            {
+              "error": 0.125,
+              "high": 0.744995,
+              "low": 0.255005,
+              "value": 0.5
+            },
+            {
+              "error": 0.125,
+              "high": 0.744995,
+              "low": 0.255005,
+              "value": 0.5
+            }
+          ],
+          "cutoff": 5,
+          "drop": {
+            "error": 0.125,
+            "high": 0.494995,
+            "low": 0.005005,
+            "value": 0.25
+          },
+          "p": 0.022750,
+          "real": false,
+          "views": [
+            "counts_v1",
+            "counts_bit_v1",
+            "order_v1"
+          ],
+          "within": [
+            {
+              "error": 0.125,
+              "high": 1.244995,
+              "low": 0.755005,
+              "value": 1.0
+            },
+            {
+              "error": 0.125,
+              "high": 0.744995,
+              "low": 0.255005,
+              "value": 0.5
+            }
+          ]
+        },
+        {
+          "across": [
+            {
+              "error": 0.125,
+              "high": 0.744995,
+              "low": 0.255005,
+              "value": 0.5
+            },
+            {
+              "error": 0.125,
+              "high": 0.744995,
+              "low": 0.255005,
+              "value": 0.5
+            }
+          ],
+          "cutoff": 10,
+          "drop": {
+            "error": 0.125,
+            "high": 0.494995,
+            "low": 0.005005,
+            "value": 0.25
+          },
+          "p": 0.022750,
+          "real": false,
+          "views": [
+            "counts_v1",
+            "counts_bit_v1",
+            "order_v1"
+          ],
+          "within": [
+            {
+              "error": 0.125,
+              "high": 1.244995,
+              "low": 0.755005,
+              "value": 1.0
+            },
+            {
+              "error": 0.125,
+              "high": 0.744995,
+              "low": 0.255005,
+              "value": 0.5
+            }
+          ]
+        },
+        {
+          "across": [
+            {
+              "error": 0.125,
+              "high": 0.744995,
+              "low": 0.255005,
+              "value": 0.5
+            },
+            {
+              "error": 0.125,
+              "high": 0.744995,
+              "low": 0.255005,
+              "value": 0.5
+            }
+          ],
+          "cutoff": 20,
+          "drop": {
+            "error": 0.125,
+            "high": 0.494995,
+            "low": 0.005005,
+            "value": 0.25
+          },
+          "p": 0.022750,
+          "real": false,
+          "views": [
+            "counts_v1",
+            "counts_bit_v1",
+            "order_v1"
+          ],
+          "within": [
+            {
+              "error": 0.125,
+              "high": 1.244995,
+              "low": 0.755005,
+              "value": 1.0
+            },
+            {
+              "error": 0.125,
+              "high": 0.744995,
+              "low": 0.255005,
+              "value": 0.5
+            }
+          ]
+        },
+        {
+          "across": [
+            {
+              "error": 0.125,
+              "high": 0.744995,
+              "low": 0.255005,
+              "value": 0.5
+            },
+            {
+              "error": 0.125,
+              "high": 0.744995,
+              "low": 0.255005,
+              "value": 0.5
+            }
+          ],
+          "cutoff": 40,
+          "drop": {
+            "error": 0.125,
+            "high": 0.494995,
+            "low": 0.005005,
+            "value": 0.25
+          },
+          "p": 0.022750,
+          "real": false,
+          "views": [
+            "counts_v1",
+            "counts_bit_v1",
+            "order_v1"
+          ],
+          "within": [
+            {
+              "error": 0.125,
+              "high": 1.244995,
+              "low": 0.755005,
+              "value": 1.0
+            },
+            {
+              "error": 0.125,
+              "high": 0.744995,
+              "low": 0.255005,
+              "value": 0.5
+            }
+          ]
+        }
+      ],
+      "tasks": 12,
+      "tasks_needed": 150,
+      "verdict": "unclear",
+      "versions_apart": [
+        false,
+        false
+      ]
+    }
+  ],
+  "cutoff_unit": "steps",
+  "format": 1,
+  "harness_effects": [
+    {
+      "agent": "alpha",
+      "cutoffs": [
+        5,
+        10,
+        20,
+        40
+      ],
+      "harnesses": [
+        "editor",
+        "terminal"
+      ],
+      "tasks": 12,
+      "told_apart": [
+        {
+          "error": 0.125,
+          "high": 1.244995,
+          "low": 0.755005,
+          "value": 1.0
+        },
+        {
+          "error": 0.125,
+          "high": 1.244995,
+          "low": 0.755005,
+          "value": 1.0
+        },
+        {
+          "error": 0.125,
+          "high": 1.244995,
+          "low": 0.755005,
+          "value": 1.0
+        },
+        {
+          "error": 0.125,
+          "high": 1.244995,
+          "low": 0.755005,
+          "value": 1.0
+        }
+      ]
+    },
+    {
+      "agent": "beta",
+      "cutoffs": [
+        5,
+        10,
+        20,
+        40
+      ],
+      "harnesses": [
+        "editor",
+        "terminal"
+      ],
+      "tasks": 12,
+      "told_apart": [
+        {
+          "error": 0.125,
+          "high": 1.244995,
+          "low": 0.755005,
+          "value": 1.0
+        },
+        {
+          "error": 0.125,
+          "high": 1.244995,
+          "low": 0.755005,
+          "value": 1.0
+        },
+        {
+          "error": 0.125,
+          "high": 1.244995,
+          "low": 0.755005,
+          "value": 1.0
+        },
+        {
+          "error": 0.125,
+          "high": 1.244995,
+          "low": 0.755005,
+          "value": 1.0
+        }
+      ]
+    }
+  ],
+  "scope": "all_tasks",
+  "scores": [
+    {
+      "agents": [
+        "alpha",
+        "beta"
+      ],
+      "change": {
+        "error": 0.276442,
+        "high": 0.541817,
+        "low": -0.541817,
+        "value": 0.0
+      },
+      "gaps": [
+        {
+          "error": 0.140364,
+          "high": 0.275109,
+          "low": -0.275109,
+          "value": 0.0
+        },
+        {
+          "error": 0.276442,
+          "high": 0.541817,
+          "low": -0.541817,
+          "value": 0.0
+        }
+      ],
+      "harnesses": [
+        "editor",
+        "terminal"
+      ],
+      "means": [
+        [
+          {
+            "error": 0.159604,
+            "high": 0.979485,
+            "low": 0.353848,
+            "value": 0.666667
+          },
+          {
+            "error": 0.159604,
+            "high": 0.979485,
+            "low": 0.353848,
+            "value": 0.666667
+          }
+        ],
+        [
+          {
+            "error": 0.159604,
+            "high": 0.979485,
+            "low": 0.353848,
+            "value": 0.666667
+          },
+          {
+            "error": 0.159604,
+            "high": 0.979485,
+            "low": 0.353848,
+            "value": 0.666667
+          }
+        ]
+      ],
+      "p": 1.0,
+      "tasks": 12,
+      "verdict": "unclear"
+    }
+  ],
+  "tasks_held_back": 0,
+  "tests": 5,
+  "versions": {
+    "editor": {
+      "alpha": [
+        "1.4"
+      ],
+      "beta": [
+        "1.4"
+      ]
+    },
+    "terminal": {
+      "alpha": [
+        "1.4"
+      ],
+      "beta": [
+        "1.4"
+      ]
+    }
+  },
+  "warnings": [],
+  "without_actions": 0
+}
+[exit 4]
+

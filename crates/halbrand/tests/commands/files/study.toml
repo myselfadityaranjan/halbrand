@@ -1,0 +1,10 @@
+version = 1
+recipe = "agent"
+claim = "model_family"
+candidates = ["alpha", "beta"]
+views = ["counts_v1", "order_v1"]
+cutoffs_steps = [5, 20]
+primary = "order_v1@20"
+
+[extract]
+vocabulary = ["read", "search", "edit", "run", "test"]

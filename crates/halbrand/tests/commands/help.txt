@@ -1,0 +1,323 @@
+$ halbrand --help
+Find out whether your agent comparison is about the agents or about the harness they ran in.
+
+Usage: halbrand <COMMAND> [OPTIONS]
+
+Compare agents:
+  check     Ask whether the harness could explain the differences between agents
+  diff      Ask whether the new version of an agent is worse than the old one
+  import    Make a study from a folder of traces
+  report    Show what is known about a study so far
+  demo      Make a study whose answers are known, and check it
+
+Recognition studies, which train a model to name agents:
+  new       Make an empty study from a study.toml
+  plan      Say which runs are missing, and split the tasks into parts
+  audit     Say whether any model could name the agents, before training one
+  fit       Train models and choose one, without looking at the test tasks
+  test      Score the trained models on the test tasks
+  compare   Compare two tested studies on the runs that they share
+  withdraw  Stop using the records of a run or a participant
+
+Options:
+  -h, --help     Show this help, or the help of a command: halbrand check --help
+  -V, --version  Show the version
+
+Examples:
+  halbrand demo           Try it without traces of your own
+  halbrand check traces   Traces are expected at harness/agent/task.json
+
+Exit codes:
+  0    Done. For check: every answer is NO. For diff: the new version is not worse
+  2    Something is wrong with the command, the files or the study
+  3    check: the harness matters. diff: the new version is worse. plan: runs are missing
+  4    check and diff cannot tell yet
+  130  Stopped by Ctrl-C
+
+$ halbrand --version
+halbrand {version} (reads and writes studies of format 2)
+
+$ halbrand
+! Find out whether your agent comparison is about the agents or about the harness they ran in.
+! 
+! Usage: halbrand <COMMAND> [OPTIONS]
+! 
+! Compare agents:
+!   check     Ask whether the harness could explain the differences between agents
+!   diff      Ask whether the new version of an agent is worse than the old one
+!   import    Make a study from a folder of traces
+!   report    Show what is known about a study so far
+!   demo      Make a study whose answers are known, and check it
+! 
+! Recognition studies, which train a model to name agents:
+!   new       Make an empty study from a study.toml
+!   plan      Say which runs are missing, and split the tasks into parts
+!   audit     Say whether any model could name the agents, before training one
+!   fit       Train models and choose one, without looking at the test tasks
+!   test      Score the trained models on the test tasks
+!   compare   Compare two tested studies on the runs that they share
+!   withdraw  Stop using the records of a run or a participant
+! 
+! Options:
+!   -h, --help     Show this help, or the help of a command: halbrand check --help
+!   -V, --version  Show the version
+! 
+! Examples:
+!   halbrand demo           Try it without traces of your own
+!   halbrand check traces   Traces are expected at harness/agent/task.json
+! 
+! Exit codes:
+!   0    Done. For check: every answer is NO. For diff: the new version is not worse
+!   2    Something is wrong with the command, the files or the study
+!   3    check: the harness matters. diff: the new version is worse. plan: runs are missing
+!   4    check and diff cannot tell yet
+!   130  Stopped by Ctrl-C
+[exit 2]
+
+$ halbrand check --help
+Ask whether the harness could explain the differences between agents
+
+Usage: halbrand check [OPTIONS] <TRACES|STUDY>
+
+Arguments:
+  <TRACES|STUDY>  A folder of traces, or a study
+
+Options:
+      --agents <A,B>     Look at these agents only
+      --harnesses <X,Y>  Look at these harnesses only
+      --layout <LAYOUT>  Where the path of a file names the harness, the agent and the task.
+                         {run}, {version} and * can be used too. `harbor` stands for a jobs
+                         folder of Harbor [default: {harness}/{agent}/{task}.json]
+      --tools <FILE>     A TOML file that says what tools do that Halbrand does not know
+      --json             Print all numbers as JSON
+  -h, --help             Print help
+
+A folder of traces is checked without writing anything. A study keeps the report.
+
+Exit codes: 0 if every answer is NO, 3 if any is YES, 4 if none is YES but some are open.
+
+Example: halbrand check traces --agents gpt-5,sonnet-4
+
+$ halbrand diff --help
+Ask whether the new version of an agent is worse than the old one
+
+Usage: halbrand diff [OPTIONS] <OLD> <NEW>
+
+Arguments:
+  <OLD>  The runs of the old version: a folder of traces, or a study
+  <NEW>  The runs of the new version: a folder of traces, or a study
+
+Options:
+      --agents <OLD,NEW>           The agent to look at on each side, if there are several. One
+                                   name stands for both sides
+      --margin <POINTS>            The largest loss that you accept, in points of 100 [default:
+                                   5]
+      --scores <LOWEST> <HIGHEST>  The lowest and the highest score that a run can get, if that
+                                   is not from 0 to 1
+      --partial                    Tasks were left out on purpose, so compare only the ones that
+                                   both versions ran
+      --with-harness               The harness changed as well, so judge the agent and its
+                                   harness together
+      --layout <LAYOUT>            Where the path of a file names the harness, the agent and the
+                                   task. {run}, {version} and * can be used too. `harbor` stands
+                                   for a jobs folder of Harbor [default:
+                                   {harness}/{agent}/{task}.json]
+      --tools <FILE>               A TOML file that says what tools do that Halbrand does not
+                                   know
+      --markdown                   Print a report for a pull request
+      --json                       Print all numbers as JSON
+  -h, --help                       Print help
+
+Both versions must have run on the same tasks in the same harness. Nothing is written.
+
+Exit codes: 0 if the new version is better or no worse, 3 if it is worse, 4 if that is open.
+With fewer than about 100 tasks, 4 is common. To stop a script only if it is worse:
+  halbrand diff old new || [ $? -eq 4 ]
+
+Example: halbrand diff traces-main traces-new --margin 5
+
+$ halbrand import --help
+Make a study from a folder of traces
+
+Usage: halbrand import [OPTIONS] <TRACES>
+
+Arguments:
+  <TRACES>  A folder of traces, or one file
+
+Options:
+      --out <STUDY>       The new study
+      --list-tools        Only print the tools in the traces and what each counts as, as a file
+                          for --tools
+      --layout <LAYOUT>   Where the path of a file names the harness, the agent and the task.
+                          {run}, {version} and * can be used too. `harbor` stands for a jobs
+                          folder of Harbor [default: {harness}/{agent}/{task}.json]
+      --tools <FILE>      A TOML file that says what tools do that Halbrand does not know
+      --outsider <AGENT>  An agent that is only used to test for unknown agents. Can be repeated
+      --json              Print all that was found as JSON
+  -h, --help              Print help
+
+Example: halbrand import traces --out study.hb
+
+$ halbrand report --help
+Show what is known about a study so far
+
+Usage: halbrand report [OPTIONS] <STUDY>
+
+Arguments:
+  <STUDY>  The folder of the study
+
+Options:
+      --format <FORMAT>  A short text, a page in Markdown, or all numbers [default: text]
+                         [possible values: text, md, json]
+      --json             The same as --format json
+  -h, --help             Print help
+
+Example: halbrand report study.hb --format md > report.md
+
+$ halbrand demo --help
+Make a study whose answers are known, and check it
+
+Usage: halbrand demo [OPTIONS]
+
+Options:
+      --preset <PRESET>  `harness` shows how to check a comparison. The others show how to train
+                         a model that names agents [default: harness] [possible values: harness,
+                         companion, nine-agents]
+      --out <STUDY>      The new study [default: demo.hb]
+      --traces <FOLDER>  Write a folder of traces instead of a study, to try `check` and
+                         `import`
+      --seed <N>         Another number makes another study
+      --json             Print what is known about the study as JSON
+  -h, --help             Print help
+
+Example: halbrand demo --out demo.hb
+
+$ halbrand new --help
+Make an empty study from a study.toml
+
+Usage: halbrand new [OPTIONS] <STUDY.TOML>
+
+Arguments:
+  <STUDY.TOML>  The description of the study, as docs/data-contract.md explains it
+
+Options:
+      --out <STUDY>  The new study [default: the name of the file, with .hb]
+      --json         Print the result as JSON
+  -h, --help         Print help
+
+Example: halbrand new study.toml --out study.hb
+
+$ halbrand plan --help
+Say which runs are missing, and split the tasks into parts
+
+Usage: halbrand plan [OPTIONS] <STUDY>
+
+Arguments:
+  <STUDY>  The folder of the study
+
+Options:
+      --json  Print the full plan as JSON
+  -h, --help  Print help
+
+Exit codes: 0 if the plan is complete, 3 if anything is missing.
+
+Example: halbrand plan study.hb
+
+$ halbrand audit --help
+Say whether any model could name the agents, before training one
+
+Usage: halbrand audit [OPTIONS] <STUDY>
+
+Arguments:
+  <STUDY>  The folder of the study
+
+Options:
+      --target <N>            Blocks in which every known run must get its right name (at least
+                              1)
+      --budget <N>            Outsiders that may be given a name
+      --max-known-errors <N>  Known runs that may be given a wrong name
+      --json                  Print the full report as JSON
+  -h, --help                  Print help
+
+What is not given comes from [audit] in study.toml.
+
+Example: halbrand audit study.hb --target 20 --budget 2
+
+$ halbrand fit --help
+Train models and choose one, without looking at the test tasks
+
+Usage: halbrand fit [OPTIONS] <STUDY>
+
+Arguments:
+  <STUDY>  The folder of the study
+
+Options:
+      --model <MODEL>           The model to use unless the challenger does better [default:
+                                logistic] [possible values: majority, single_feature,
+                                cell_purity, logistic, white_tree]
+      --challenger <MODEL>      A second model to compare it with, or `none` [default:
+                                white_tree] [possible values: majority, single_feature,
+                                cell_purity, logistic, white_tree, none]
+      --allow-negative-control  Train even if a model could learn the harness instead of the
+                                agent. The result is labelled as such
+      --json                    Print the full report as JSON
+  -h, --help                    Print help
+
+Example: halbrand fit study.hb --model white_tree --challenger none
+
+$ halbrand test --help
+Score the trained models on the test tasks
+
+Usage: halbrand test [OPTIONS] <STUDY>
+
+Arguments:
+  <STUDY>  The folder of the study
+
+Options:
+      --model <MODEL>  Score this model alone, not all that were trained [possible values:
+                       majority, single_feature, cell_purity, logistic, white_tree]
+      --json           Print the full report as JSON
+  -h, --help           Print help
+
+The study counts how often its test tasks were looked at, and every report says so.
+
+Example: halbrand test study.hb
+
+$ halbrand compare --help
+Compare two tested studies on the runs that they share
+
+Usage: halbrand compare [OPTIONS] <FIRST> <SECOND>
+
+Arguments:
+  <FIRST>   A study, after `halbrand test`
+  <SECOND>  Another one
+
+Options:
+      --json  Print the full comparison as JSON
+  -h, --help  Print help
+
+To compare two versions of an agent, use `halbrand diff`.
+
+Example: halbrand compare first.hb second.hb
+
+$ halbrand withdraw --help
+Stop using the records of a run or a participant
+
+Usage: halbrand withdraw [OPTIONS] --reason <REASON> <STUDY> <RECORD>
+
+Arguments:
+  <STUDY>   The folder of the study
+  <RECORD>  The id of a run (trial_id) or of a participant (participant_id)
+
+Options:
+      --reason <REASON>  Why, for the list of withdrawals in the study
+      --delete           Also delete the records, and the models and reports made from them, for
+                         good
+      --json             Print what was withdrawn and deleted as JSON
+  -h, --help             Print help
+
+Reports and models that were made from the records cannot be used any more. Run their steps
+again.
+
+Example: halbrand withdraw study.hb task-7/terminal/agent-a --reason "asked to"
+

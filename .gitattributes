@@ -3,3 +3,6 @@
 
 # Checksums cover every byte of these.
 tests/fixtures/bundles/** -text
+
+# The commands print them byte for byte.
+crates/halbrand/tests/commands/** text eol=lf

@@ -15,6 +15,12 @@ impl StopSignal {
         self.0.store(true, Ordering::Relaxed);
     }
 
+    /// The same signal for a handler of the system.
+    #[cfg(feature = "cli")]
+    pub(crate) fn shared(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.0)
+    }
+
     pub(crate) fn flag(&self) -> &AtomicBool {
         &self.0
     }

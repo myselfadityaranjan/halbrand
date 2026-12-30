@@ -11,7 +11,20 @@ homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[features]
+default = ["cli"]
+# The program `halbrand`, and the module `cli` that Python's command calls too.
+cli = ["dep:clap", "dep:signal-hook"]
+
+[[bin]]
+name = "halbrand"
+path = "src/main.rs"
+required-features = ["cli"]
+# The library has the same name.
+doc = false
+
 [dependencies]
+clap = { workspace = true, optional = true }
 halbrand-anor = { workspace = true }
 halbrand-bundle = { workspace = true }
 halbrand-check = { workspace = true }
@@ -24,8 +37,10 @@ halbrand-westfold = { workspace = true }
 rayon = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+signal-hook = { workspace = true, optional = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
+regex = { workspace = true }
 tempfile = { workspace = true }

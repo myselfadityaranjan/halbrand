@@ -73,7 +73,7 @@ pub enum AnorError {
     #[error("record '{record_id}' has been revoked and cannot be used (reason: {reason})")]
     WithdrawnRecord { record_id: String, reason: String },
 
-    #[error("TOML parse error: {0}")]
+    #[error("the study.toml cannot be used: {0}")]
     TomlParse(String),
 
     #[error("JSON serialization error: {0}")]

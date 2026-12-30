@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use halbrand_anor::text::Table;
+use halbrand_anor::text::{wrap, Table};
 use halbrand_anor::{parse_study_toml, printable, sha256_hex};
 use serde::{Deserialize, Serialize};
 
@@ -723,10 +723,10 @@ impl fmt::Display for Report {
             )?;
         }
         for note in &self.notes {
-            write!(f, "\n\n{}", printable(note))?;
+            write!(f, "\n\n{}", wrap(note))?;
         }
         for warning in &self.warnings {
-            write!(f, "\n\nWarning: {}", printable(warning))?;
+            write!(f, "\n\n{}", wrap(&format!("Warning: {warning}")))?;
         }
         Ok(())
     }

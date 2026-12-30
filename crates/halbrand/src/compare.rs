@@ -11,8 +11,12 @@ use crate::stop::StopSignal;
 
 /// Compares the selected models of two tested studies on the trials that they share.
 pub fn compare(a: impl AsRef<Path>, b: impl AsRef<Path>) -> Result<Comparison> {
-    let (a, b) = (a.as_ref(), b.as_ref());
-    let (report_a, report_b) = (tested(a)?, tested(b)?);
+    compare_until(a.as_ref(), b.as_ref(), &StopSignal::default())
+}
+
+/// Like [`compare`], but can be stopped.
+pub(crate) fn compare_until(a: &Path, b: &Path, stop: &StopSignal) -> Result<Comparison> {
+    let (report_a, report_b) = (tested(a, stop)?, tested(b, stop)?);
     let (name_a, name_b) = (a.display().to_string(), b.display().to_string());
     Ok(compare_runs(
         &Run {
@@ -27,7 +31,7 @@ pub fn compare(a: impl AsRef<Path>, b: impl AsRef<Path>) -> Result<Comparison> {
 }
 
 /// The report of the last test of a study.
-fn tested(folder: &Path) -> Result<EvaluationReport> {
+fn tested(folder: &Path, stop: &StopSignal) -> Result<EvaluationReport> {
     let bundle = Bundle::at(folder);
     let run = || folder.display().to_string();
     // Says why there is no report, if there is none.
@@ -38,6 +42,6 @@ fn tested(folder: &Path) -> Result<EvaluationReport> {
             other => other.into(),
         })?;
     let (contents, stored) = bundle.load_newest_with_reports(&[FIT, EVALUATION])?;
-    let test = latest_test(&contents, &stored, &StopSignal::default())?;
+    let test = latest_test(&contents, &stored, stop)?;
     test.map_err(|why| Error::Stale { run: run(), why })
 }

@@ -59,6 +59,41 @@ fn why_selected(because: Option<SelectedBecause>) -> &'static str {
     }
 }
 
+impl FitReport {
+    /// Which model was chosen, and why.
+    pub fn finding(&self) -> String {
+        let why = why_selected(self.selected_because);
+        format!("{} {why}.", self.selected_model)
+    }
+}
+
+impl EvaluationReport {
+    /// What the selected model did to the test trials.
+    pub fn finding(&self) -> String {
+        let model = self.selected_model;
+        let Some(result) = self.models.get(&model) else {
+            return format!("{model} was selected, but it was not tested.");
+        };
+        let (known, outsiders) = (&result.scorecard.known, &result.scorecard.outsider);
+        let mut finding = format!(
+            "{model} named {} of {} right and {} wrong, and was silent on {}.",
+            known.correct,
+            count(known.labelled(), "trial"),
+            known.wrong,
+            known.silent()
+        );
+        if outsiders.assigned > 0 {
+            let _ = write!(
+                finding,
+                " It named {} of {}.",
+                outsiders.named_wrongly,
+                count(outsiders.assigned, "outsider trial")
+            );
+        }
+        finding
+    }
+}
+
 impl fmt::Display for FitReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let trials = self

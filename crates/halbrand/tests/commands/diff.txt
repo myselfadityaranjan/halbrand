@@ -1,0 +1,200 @@
+$ halbrand diff old.jsonl new.jsonl
+Is the new version of support-bot worse than the old one?
+
+WORSE. The new version solves fewer tasks.
+
+  Per run    Old    New          Change (95% interval)
+  Solved   90.0%  50.0%  -40.0 points (-61.2 to -15.7)
+  Actions    4.5    3.5            -1.0 (-1.0 to -1.0)
+
+- Solved only before (20): fix-01, fix-03, fix-05, fix-07, fix-09 and 15 more
+- Solved only now (4): fix-10, fix-20, fix-30 and fix-40
+
+Does it act differently?
+
+YES. After 40 steps, a classifier tells which version a run is from 100% of the time (93% to
+100%). A guess is right 50% of the time.
+
+  Actions per run  Old  New  Change (95% interval)
+  test             2.0  1.0    -1.0 (-1.0 to -1.0)
+
+- Old: support-bot, 40 runs of 40 tasks. New: support-bot, 40 runs of 40 tasks. Harness: mini
+  1.7.
+- If nothing changed, about 1 comparison in 40 still says WORSE, and about 1 in 40 says YES to
+  the second question.
+[exit 3]
+
+$ halbrand diff old.jsonl new.jsonl --markdown
+### Is the new version of `support-bot` worse than the old one?
+
+**WORSE.** The new version solves fewer tasks.
+
+| Per run | Old | New | Change (95% interval) |
+| --- | ---: | ---: | ---: |
+| Solved | 90.0% | 50.0% | -40.0 points (-61.2 to -15.7) |
+| Actions | 4.5 | 3.5 | -1.0 (-1.0 to -1.0) |
+
+- Solved only before (20): `fix-01`, `fix-03`, `fix-05`, `fix-07`, `fix-09` and 15 more
+- Solved only now (4): `fix-10`, `fix-20`, `fix-30` and `fix-40`
+
+### Does it act differently?
+
+**YES.** After 40 steps, a classifier tells which version a run is from 100% of the time (93% to 100%). A guess is right 50% of the time.
+
+| Actions per run | Old | New | Change (95% interval) |
+| --- | ---: | ---: | ---: |
+| `test` | 2.0 | 1.0 | -1.0 (-1.0 to -1.0) |
+
+- Old: `support-bot`, 40 runs of 40 tasks. New: `support-bot`, 40 runs of 40 tasks. Harness: `mini` `1.7`.
+- If nothing changed, about 1 comparison in 40 still says WORSE, and about 1 in 40 says YES to the second question.
+[exit 3]
+
+$ halbrand diff new.jsonl old.jsonl
+Is the new version of support-bot worse than the old one?
+
+BETTER. The new version solves more tasks.
+
+  Per run    Old    New          Change (95% interval)
+  Solved   50.0%  90.0%  +40.0 points (+15.7 to +61.2)
+  Actions    3.5    4.5            +1.0 (+1.0 to +1.0)
+
+- Solved only before (4): fix-10, fix-20, fix-30 and fix-40
+- Solved only now (20): fix-01, fix-03, fix-05, fix-07, fix-09 and 15 more
+
+Does it act differently?
+
+YES. After 40 steps, a classifier tells which version a run is from 100% of the time (93% to
+100%). A guess is right 50% of the time.
+
+  Actions per run  Old  New  Change (95% interval)
+  test             1.0  2.0    +1.0 (+1.0 to +1.0)
+
+- Old: support-bot, 40 runs of 40 tasks. New: support-bot, 40 runs of 40 tasks. Harness: mini
+  1.7.
+- If nothing changed, about 1 comparison in 40 still says WORSE, and about 1 in 40 says YES to
+  the second question.
+
+$ halbrand diff old.jsonl new.jsonl --margin 90
+Is the new version of support-bot worse than the old one?
+
+NO WORSE. The new version solves fewer tasks, but the loss is smaller than the 90 points that
+you accept.
+
+  Per run    Old    New          Change (95% interval)
+  Solved   90.0%  50.0%  -40.0 points (-61.2 to -15.7)
+  Actions    4.5    3.5            -1.0 (-1.0 to -1.0)
+
+- Solved only before (20): fix-01, fix-03, fix-05, fix-07, fix-09 and 15 more
+- Solved only now (4): fix-10, fix-20, fix-30 and fix-40
+
+Does it act differently?
+
+YES. After 40 steps, a classifier tells which version a run is from 100% of the time (93% to
+100%). A guess is right 50% of the time.
+
+  Actions per run  Old  New  Change (95% interval)
+  test             2.0  1.0    -1.0 (-1.0 to -1.0)
+
+- Old: support-bot, 40 runs of 40 tasks. New: support-bot, 40 runs of 40 tasks. Harness: mini
+  1.7.
+- If nothing changed, about 1 comparison in 40 still says WORSE, and about 1 in 40 says YES to
+  the second question.
+
+$ halbrand diff small.jsonl small.jsonl --agents alpha,beta
+Is the new version (beta) worse than the old one (alpha)?
+
+CAN'T TELL. With 24 tasks in 12 related groups, the new version could be worse by 5 points or
+more, but it could also be as good as the old one.
+-> About 1300 tasks usually tell a loss of 5 points from no loss. New tasks help at least as
+much as repeated runs.
+
+  Per run    Old    New        Change (95% interval)
+  Solved   66.7%  66.7%  0.0 points (-40.6 to +40.6)
+  Actions    3.8    3.2          -0.5 (-0.5 to -0.5)
+  Cost     $0.38  $0.33    -$0.05 (-$0.05 to -$0.05)
+
+- Solved only before (4): fix-02 in terminal, fix-04 in terminal, fix-05 in terminal and fix-11
+  in terminal
+- Solved only now (4): fix-03 in terminal, fix-06 in terminal, fix-08 in terminal and fix-09 in
+  terminal
+
+Does it act differently?
+
+YES. After 40 steps, a classifier tells which version a run is from 75% of the time (51% to
+99%). A guess is right 50% of the time.
+
+  Actions per run   Old   New   Change (95% interval)
+  run              0.00  0.50  +0.50 (+0.50 to +0.50)
+  search           0.50  0.00  -0.50 (-0.50 to -0.50)
+  test              1.0   0.5     -0.5 (-0.5 to -0.5)
+
+- Old: alpha, 24 runs of 12 tasks. New: beta, 24 runs of 12 tasks. Harnesses: editor 1.4 and
+  terminal 1.4.
+- Runs are only compared with runs in the same harness. A task in two harnesses counts as two
+  related tasks.
+- There are 24 tasks in 12 related groups. Each group counts once.
+- A run of the new version costs 13% less.
+- If nothing changed, about 1 comparison in 40 still says WORSE, and about 1 in 40 says YES to
+  the second question.
+[exit 4]
+
+$ halbrand diff small.jsonl small.jsonl --agents alpha
+Is the new version of alpha worse than the old one?
+
+CAN'T TELL. With 24 tasks in 12 related groups, the new version could be worse by 5 points or
+more, but it could also be as good as the old one.
+-> About 320 tasks usually tell a loss of 5 points from no loss. New tasks help at least as much
+as repeated runs.
+
+  Per run    Old    New        Change (95% interval)
+  Solved   66.7%  66.7%  0.0 points (-28.8 to +28.8)
+  Actions    3.8    3.8             0.0 (0.0 to 0.0)
+  Cost     $0.38  $0.38       $0.00 ($0.00 to $0.00)
+
+Does it act differently?
+
+CAN'T TELL. No clear difference was found, but there are too few tasks to rule one out.
+
+- Old: alpha, 24 runs of 12 tasks. New: alpha, 24 runs of 12 tasks. Harnesses: editor 1.4 and
+  terminal 1.4.
+- Every run of the new version looks like a run of the old one. So little was recorded that this
+  can be chance. Check that the new version was run.
+- Runs are only compared with runs in the same harness. A task in two harnesses counts as two
+  related tasks.
+- There are 24 tasks in 12 related groups. Each group counts once.
+- If nothing changed, about 1 comparison in 40 still says WORSE, and about 1 in 40 says YES to
+  the second question.
+[exit 4]
+
+$ halbrand diff small.jsonl small.jsonl
+! error: the old version holds runs of several agents (alpha, beta); choose one with --agents OLD,NEW
+[exit 2]
+
+$ halbrand diff small.jsonl small.jsonl --agents alpha,beta,gamma
+! error: --agents takes one name, or the old and the new one
+[exit 2]
+
+$ halbrand diff small.jsonl small.jsonl --agents alpha,gamma
+! error: no run has the agent 'gamma'; choose among alpha and beta
+[exit 2]
+
+$ halbrand diff old.jsonl new.jsonl --margin 100
+! error: invalid value '100' for '--margin <POINTS>': give a number of points above 0 and below 100; see halbrand diff --help
+[exit 2]
+
+$ halbrand diff old.jsonl new.jsonl --scores 5 10
+! error: run 0 (support-bot in mini) cannot be compared: the score is 1, but scores go from 5 to 10
+[exit 2]
+
+$ halbrand diff old.jsonl new.jsonl --scores 5
+! error: 2 values required for '--scores <LOWEST> <HIGHEST>' but 1 was provided; see halbrand diff --help
+[exit 2]
+
+$ halbrand diff old.jsonl
+! error: the following required arguments were not provided: <NEW>; see halbrand diff --help
+[exit 2]
+
+$ halbrand diff old.jsonl nothere
+! error: there is no folder nothere
+[exit 2]
+

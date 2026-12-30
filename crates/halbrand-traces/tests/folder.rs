@@ -752,11 +752,12 @@ fn the_report_says_how_much_could_not_be_told() {
     assert_eq!((first.commands, first.unclear_commands), (5, 1));
     assert_eq!(first.unknown_programs, [("frob".to_owned(), 1)].into());
     let text = report.to_string();
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     for expected in [
-        "\n\n1 of 11 shell commands (9.1%) start a program that Halbrand does not know, such as \
+        " 1 of 11 shell commands (9.1%) start a program that Halbrand does not know, such as \
          frob. That program does not count.",
-        "\n\nWarning: 20.0% of the steps of a in h1 count as 'other'",
-        "\n\nWarning: 20.0% of the shell commands of a in h1 start a program that Halbrand does \
+        " Warning: 20.0% of the steps of a in h1 count as 'other'",
+        " Warning: 20.0% of the shell commands of a in h1 start a program that Halbrand does \
          not know, such as frob.",
     ] {
         assert!(text.contains(expected), "{text}");
