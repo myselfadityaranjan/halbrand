@@ -487,16 +487,22 @@ def test_an_old_ledger_cannot_undo_what_came_later(tmp_path: Path) -> None:
 
 
 @contextmanager
-def interrupted_while_waiting(study: hb.Study, handler: Any, times: int) -> Iterator[None]:
-    """Another program holds the lock, and this one gets Ctrl-C a few times before it can go on."""
+def interrupted_while_waiting(
+    study: hb.Study, handler: Any, times: int, hold_s: float
+) -> Iterator[None]:
+    """Another program holds the lock, and this one gets Ctrl-C a few times.
+
+    The other one lets go `hold_s` seconds after that, or once this one has stopped waiting.
+    """
     fcntl = pytest.importorskip("fcntl")
     this_thread = threading.get_ident()
+    stopped_waiting = threading.Event()
 
     def interrupt() -> None:
         for _ in range(times):
             time.sleep(0.1)
             signal.pthread_kill(this_thread, signal.SIGINT)
-        time.sleep(0.1)
+        stopped_waiting.wait(hold_s)
         fcntl.flock(lock, fcntl.LOCK_UN)
 
     before = signal.signal(signal.SIGINT, handler)
@@ -507,6 +513,7 @@ def interrupted_while_waiting(study: hb.Study, handler: Any, times: int) -> Iter
         try:
             yield
         finally:
+            stopped_waiting.set()
             other.join()
             signal.signal(signal.SIGINT, before)
 
@@ -514,7 +521,11 @@ def interrupted_while_waiting(study: hb.Study, handler: Any, times: int) -> Iter
 def test_a_signal_does_not_stop_a_program_that_waits(tmp_path: Path) -> None:
     study = crossed(tmp_path / "s.hb")
     seen: list[int] = []
-    with interrupted_while_waiting(study, lambda number, _: seen.append(number), times=2):
+
+    def note(number: int, _: Any) -> None:
+        seen.append(number)
+
+    with interrupted_while_waiting(study, note, times=2, hold_s=0.1):
         study.bundle.write_model("m", {"a": 1}, sources=["b0/A/X"])
     assert seen == [signal.SIGINT] * 2
     assert study.bundle.read_model("m") == {"a": 1}
@@ -523,7 +534,7 @@ def test_a_signal_does_not_stop_a_program_that_waits(tmp_path: Path) -> None:
 def test_ctrl_c_stops_a_program_that_waits(tmp_path: Path) -> None:
     study = crossed(tmp_path / "s.hb")
     with (
-        interrupted_while_waiting(study, signal.default_int_handler, times=1),
+        interrupted_while_waiting(study, signal.default_int_handler, times=1, hold_s=30),
         pytest.raises(KeyboardInterrupt),
     ):
         study.bundle.write_model("m", {"a": 1}, sources=["b0/A/X"])
