@@ -1,0 +1,767 @@
+{
+ "source": {
+  "dataset": "nebius/SWE-rebench-leaderboard",
+  "split": "2026_03",
+  "revision": "34d5a58864acf91613740a09ec5d205228dcfa39",
+  "license": "CC BY 4.0"
+ },
+ "groups": {
+  "pilot": [
+   {
+    "task": "nesquena__hermes-webui-1818",
+    "project": "nesquena/hermes-webui",
+    "created": "2026-05-07",
+    "image": "swerebench/sweb.eval.x86_64.nesquena_1776_hermes-webui-1818@sha256:3dfbacf1f9bae59ad9cee8439f7c6d982cb6fdef72fe9be1c779de253f7734e6",
+    "statement_sha256": "b1c6febbf5c798d36406ba3f7a1fcbf250dfb9c7ebfb9ef23e744e64de8a5e4d"
+   },
+   {
+    "task": "nesquena__hermes-webui-2056",
+    "project": "nesquena/hermes-webui",
+    "created": "2026-05-11",
+    "image": "swerebench/sweb.eval.x86_64.nesquena_1776_hermes-webui-2056@sha256:7404a1ff916987bed0ada9b44bc4e74b1970bc5144efc3817f1e16dc70370b78",
+    "statement_sha256": "0ccf920ad7e71c8f2e6ee755c5252cc27bf23c4b445fb607da873a269fd0ea76"
+   },
+   {
+    "task": "nesquena__hermes-webui-330_interface",
+    "project": "nesquena/hermes-webui",
+    "created": "2026-04-12",
+    "image": "swerebench/sweb.eval.x86_64.nesquena_1776_hermes-webui-330_interface@sha256:a186f0d34c375bc133a49b9cd390d9501627acc4d7b8d4feb262607c29d499d4",
+    "statement_sha256": "ff39cd83cea889374f74307a04b402b6f237b5397274d58200dec24119126d7b"
+   },
+   {
+    "task": "copier-org__copier-2646",
+    "project": "copier-org/copier",
+    "created": "2026-04-30",
+    "image": "swerebench/sweb.eval.x86_64.copier-org_1776_copier-2646@sha256:bb745d823b4f629441f1db4cab88719e352cf430dccabf7e59ad9003b75b6d4c",
+    "statement_sha256": "41d0cde2a478420fe6d6158e5be591ca315cf6c78fd86a1011c30b81ba508711"
+   },
+   {
+    "task": "pypa__twine-1309",
+    "project": "pypa/twine",
+    "created": "2026-04-17",
+    "image": "swerebench/sweb.eval.x86_64.pypa_1776_twine-1309@sha256:0ab70a15a784fc15cfeb1840e0634284c71de499e507a75847a268617668f9d3",
+    "statement_sha256": "7b30129a785cc3b1e1cc0b02801366217e0b2f683dd0f36b138f18a61d4b1e9d"
+   },
+   {
+    "task": "harumiweb__exstruct-113",
+    "project": "harumiWeb/exstruct",
+    "created": "2026-03-21",
+    "image": "swerebench/sweb.eval.x86_64.harumiweb_1776_exstruct-113@sha256:a3234ba6d5ca57a07137b6e70c870111a00d4ca638329745ef65bde1a75c865e",
+    "statement_sha256": "0e985bc7f916867bd0c6857c934c51dbe021e3bcefcb27669bd11de1badc3718"
+   }
+  ],
+  "development": [
+   {
+    "task": "destine-climate-dt__aqua-2768",
+    "project": "DestinE-Climate-DT/AQUA",
+    "created": "2026-03-12",
+    "image": "swerebench/sweb.eval.x86_64.destine-climate-dt_1776_aqua-2768@sha256:27c1cb79a2c9ccedd5929a60ab19891f561da13a3fc9cfbf94ead487a29df038",
+    "statement_sha256": "f4b1ac8a9384264be00aab1ea4af8e0c8854ee905cec64dfd6f06ed5f0db2394"
+   },
+   {
+    "task": "tox-dev__tox-3846",
+    "project": "tox-dev/tox",
+    "created": "2026-03-03",
+    "image": "swerebench/sweb.eval.x86_64.tox-dev_1776_tox-3846@sha256:269a32558d3aeac5f9e9b6fc451302667b83a85f260f0b915babe1838b50b3bc",
+    "statement_sha256": "3c16f4d83170b1c6a73270d70ac1449fb7223038e6745d3a26fbce6d9d1a6ec3"
+   },
+   {
+    "task": "tox-dev__tox-3904",
+    "project": "tox-dev/tox",
+    "created": "2026-03-26",
+    "image": "swerebench/sweb.eval.x86_64.tox-dev_1776_tox-3904@sha256:c07d892532885ac2fc4d26e2014555455c7ce9a6ce32884d0eaa6759ba72a3c7",
+    "statement_sha256": "e2a446e5da15186c82c6ba6eb94d7dfadd1d3881358b5ab360ee6d498c963f9c"
+   },
+   {
+    "task": "tox-dev__tox-3931",
+    "project": "tox-dev/tox",
+    "created": "2026-05-01",
+    "image": "swerebench/sweb.eval.x86_64.tox-dev_1776_tox-3931@sha256:6c44571aa2f3c2e01be2ba54b3330efcb4b5ba0d00983aa4a309d27853804896",
+    "statement_sha256": "87f7f4920a5afb6ad7dfdb5eb309a9dfe87f72c335218612bb94e7853a35ad8f"
+   },
+   {
+    "task": "kubeflow__pipelines-13112",
+    "project": "kubeflow/pipelines",
+    "created": "2026-03-23",
+    "image": "swerebench/sweb.eval.x86_64.kubeflow_1776_pipelines-13112@sha256:842b24c98e1b2c1145b8826b90a95e0634a3520cd523b3d3ae6940201ec2e79a",
+    "statement_sha256": "a4db1f738158febba048d30413e315cd5b6e664697c3fa46477c95759663d12d"
+   },
+   {
+    "task": "youssofal__mtplx-21",
+    "project": "youssofal/MTPLX",
+    "created": "2026-05-07",
+    "image": "swerebench/sweb.eval.x86_64.youssofal_1776_mtplx-21@sha256:32510a901064f5d405f3d4313a4556d924c94e72b2b0993296a43f04de83370e",
+    "statement_sha256": "7219d0cdca1720de11e77c7ee57b1649f089728447947be31e37d6c87fc3d6a2"
+   },
+   {
+    "task": "pdm-project__pdm-3759",
+    "project": "pdm-project/pdm",
+    "created": "2026-04-01",
+    "image": "swerebench/sweb.eval.x86_64.pdm-project_1776_pdm-3759@sha256:7a012a5bfd460d638b74d3de84426cd1fa2141aec3914c4f9171071491f5ac93",
+    "statement_sha256": "6e084017635b180acd0c1b6331aa5a204e2e0241a8ee2a4cc2cdc582f9d43806"
+   },
+   {
+    "task": "pallets__click-3239",
+    "project": "pallets/click",
+    "created": "2026-03-02",
+    "image": "swerebench/sweb.eval.x86_64.pallets_1776_click-3239@sha256:e63b10ca62e0f45c923e76e7f6bc9b50eebda772e7fbaea932697c660011439f",
+    "statement_sha256": "dbd8c73224123048fe6cbf23f9b7459d96075b8e2a19e76968a6b8c62dd30be9"
+   },
+   {
+    "task": "astronomy-commons__lsdb-1349",
+    "project": "astronomy-commons/lsdb",
+    "created": "2026-04-29",
+    "image": "swerebench/sweb.eval.x86_64.astronomy-commons_1776_lsdb-1349@sha256:44300fa3f5ab7ea4c7bb8bb68e60f1faa75f199faf5769d1911d6ee970a71c0c",
+    "statement_sha256": "d9c750832e516dfb9dca02eb6ae7ce730293818b1c9768e8aeee8c15b8eac0ec"
+   },
+   {
+    "task": "agronholm__anyio-1121",
+    "project": "agronholm/anyio",
+    "created": "2026-04-21",
+    "image": "swerebench/sweb.eval.x86_64.agronholm_1776_anyio-1121@sha256:063bb968109c70a3fe617d9d30287a3a43d549eb1091b27a030a9af2a74c2320",
+    "statement_sha256": "193c27036f089a69180642b931abc0204ac5111c177a84fa0666e3f17238ff70"
+   },
+   {
+    "task": "agronholm__anyio-1134",
+    "project": "agronholm/anyio",
+    "created": "2026-05-05",
+    "image": "swerebench/sweb.eval.x86_64.agronholm_1776_anyio-1134@sha256:d7997027864d2bfb32d649e7e544381f5d1b161df8f1682c719d222d66489dc0",
+    "statement_sha256": "7ac987411d8df0baa5896eee7f6237dccd1a67b06610d7d7f1b7a5926b4ba749"
+   },
+   {
+    "task": "sigma67__ytmusicapi-909_interface",
+    "project": "sigma67/ytmusicapi",
+    "created": "2026-04-23",
+    "image": "swerebench/sweb.eval.x86_64.sigma67_1776_ytmusicapi-909_interface@sha256:e86fc82c391bcf08d3166ab51e1a71beab2529cb6641e3af37bbdb4d99f3ee36",
+    "statement_sha256": "7978d8f010b327761db9d9a96ef7bab0e375640d9534650ba7deeecbc695683e"
+   },
+   {
+    "task": "ultraplot__ultraplot-696",
+    "project": "Ultraplot/UltraPlot",
+    "created": "2026-04-16",
+    "image": "swerebench/sweb.eval.x86_64.ultraplot_1776_ultraplot-696@sha256:93adcb08a95ee7fb4a6a7451ca82160730b895e914e7a25353266785f1e51e7d",
+    "statement_sha256": "e12ee3075355c57a0bb32260df8a520fa5a7a0379c5da5ceb835cca6df4b076e"
+   },
+   {
+    "task": "psd-tools__psd-tools-593",
+    "project": "psd-tools/psd-tools",
+    "created": "2026-03-17",
+    "image": "swerebench/sweb.eval.x86_64.psd-tools_1776_psd-tools-593@sha256:eb1277e5cc12e3f6986b35ac1d4e454f4c7679b2bd078d4598db38b2f9fc6838",
+    "statement_sha256": "50aa178e2e948d711d892d25bd08dfb47433d05c442cbe3b9544d71bb7caba6c"
+   },
+   {
+    "task": "deltares__hydrolib-core-1049_interface",
+    "project": "Deltares/HYDROLIB-core",
+    "created": "2026-04-13",
+    "image": "swerebench/sweb.eval.x86_64.deltares_1776_hydrolib-core-1049_interface@sha256:04d3d1ba2f09b9ef8a0d200fc93a18ccdf26e3722ed7853d751720cdb3fc2f07",
+    "statement_sha256": "31d6fe6a788d8b876f532f3208cc6268032bcb168bd3f582852ea0e1b9894664"
+   },
+   {
+    "task": "getmoto__moto-9841",
+    "project": "getmoto/moto",
+    "created": "2026-03-09",
+    "image": "swerebench/sweb.eval.x86_64.getmoto_1776_moto-9841@sha256:25cb9ea1e18acfadbf1a8b4a5746153746cd994e138c01f295d83813ab63a171",
+    "statement_sha256": "15ec984f6cff0c04279f9cdcd95c41174f1d234491f4a5f968ead9e4b8ea565b"
+   },
+   {
+    "task": "getmoto__moto-9903",
+    "project": "getmoto/moto",
+    "created": "2026-03-23",
+    "image": "swerebench/sweb.eval.x86_64.getmoto_1776_moto-9903@sha256:1ed9546bda6fa62086d94a212d9b84bc71d9d9049eafe75cafe63b2a07712e5b",
+    "statement_sha256": "1bd302614722fc96e239dab64a62fe870b829d31878488f55959fa75116e5419"
+   },
+   {
+    "task": "pypsa__pypsa-1653",
+    "project": "PyPSA/PyPSA",
+    "created": "2026-04-13",
+    "image": "swerebench/sweb.eval.x86_64.pypsa_1776_pypsa-1653@sha256:816b556e593792201bdb32055bf05533c037aeb4d2b7cd78702bd691b9e59b26",
+    "statement_sha256": "1ab705fb7143c7f88a37a632e44ec1979f5799ecab2d9d686014445bedf846b5"
+   },
+   {
+    "task": "zauberzeug__nicegui-5858",
+    "project": "zauberzeug/nicegui",
+    "created": "2026-03-09",
+    "image": "swerebench/sweb.eval.x86_64.zauberzeug_1776_nicegui-5858@sha256:0774c1c1d9caf26fc590c840482c262c82a76ccc5150c9dd58501114371bc2d2",
+    "statement_sha256": "7037ab70402ac64e588642695f9bf3a52c1ed002b4de2bb884d4b96cc69263d7"
+   },
+   {
+    "task": "zauberzeug__nicegui-5914",
+    "project": "zauberzeug/nicegui",
+    "created": "2026-03-26",
+    "image": "swerebench/sweb.eval.x86_64.zauberzeug_1776_nicegui-5914@sha256:024b25ca4989cf7eabd6156a29e520229f1f30e1d2bf600df0382ad4b4ac408e",
+    "statement_sha256": "2588b150fa320e3357e6159ca394ac11ef350823a05a7cf1076d78149c650047"
+   },
+   {
+    "task": "python-wheel-build__fromager-1106",
+    "project": "python-wheel-build/fromager",
+    "created": "2026-05-04",
+    "image": "swerebench/sweb.eval.x86_64.python-wheel-build_1776_fromager-1106@sha256:5a80c46c2118e3119855830851f56270b45b809dc032682852595d4901f99453",
+    "statement_sha256": "faafe369d2b01aef9caa4f96ddbf4c406a569b0ee49744faa6494c05eccbabe9"
+   },
+   {
+    "task": "python-wheel-build__fromager-1124",
+    "project": "python-wheel-build/fromager",
+    "created": "2026-05-07",
+    "image": "swerebench/sweb.eval.x86_64.python-wheel-build_1776_fromager-1124@sha256:62103850e36c30400d4fb7861a4cf7688b278cbc3d62c0debeaf5a8026b594d7",
+    "statement_sha256": "9bc92ccdff5e2810042c5b75f3f3ee838a286bf219ab75b9271879d531ba6bc7"
+   },
+   {
+    "task": "cs-si__eodag-2176",
+    "project": "CS-SI/eodag",
+    "created": "2026-05-11",
+    "image": "swerebench/sweb.eval.x86_64.cs-si_1776_eodag-2176@sha256:abdf3c8dd48ac05e351489c400a6b9625beeb2d2eda641b84056151d88cb0dfb",
+    "statement_sha256": "f4256811071739ae7d60220db889431be7dffbef44f2e325c3705b435af2b114"
+   },
+   {
+    "task": "dagster-io__dagster-33605",
+    "project": "dagster-io/dagster",
+    "created": "2026-03-15",
+    "image": "swerebench/sweb.eval.x86_64.dagster-io_1776_dagster-33605@sha256:98a0b69301022cba2ac7520a8ab1891c2a490cf4ec4ba889d6ce36a29f40831b",
+    "statement_sha256": "1fc0b8de1982bc2f30082660a7ef50feab01005d663f780dad4671270e9c0105"
+   },
+   {
+    "task": "apache__iceberg-python-3295",
+    "project": "apache/iceberg-python",
+    "created": "2026-04-28",
+    "image": "swerebench/sweb.eval.x86_64.apache_1776_iceberg-python-3295@sha256:10595208bda942416f6673a2629c9fb66bd5226818bbe62ce1ef99a3bef8e6d1",
+    "statement_sha256": "90e2078c4acec2f6df0fe8072aeeb91a31f2e4c9dec856ae62239077bca99253"
+   },
+   {
+    "task": "itsdnns__docsight-437",
+    "project": "itsDNNS/docsight",
+    "created": "2026-05-06",
+    "image": "swerebench/sweb.eval.x86_64.itsdnns_1776_docsight-437@sha256:2a5f7d8b1131ed2fa4435bf50aa789f871271150ddabc607e000331ba74690be",
+    "statement_sha256": "e9818f01f4ad39c2d0c0e8a0279c1e87dc59d73384b1be35810167e71da3a132"
+   },
+   {
+    "task": "tobymao__sqlglot-7187",
+    "project": "tobymao/sqlglot",
+    "created": "2026-03-02",
+    "image": "swerebench/sweb.eval.x86_64.tobymao_1776_sqlglot-7187@sha256:43c43d77e3bed15361140767e3f3fd84811e0bad5b58f6afcba83f79b8e58303",
+    "statement_sha256": "c5b365d1c8eb66ce15f077f6e6e51b592007ced36b30afdfc23a407d265625e5"
+   },
+   {
+    "task": "tobymao__sqlglot-7457",
+    "project": "tobymao/sqlglot",
+    "created": "2026-04-05",
+    "image": "swerebench/sweb.eval.x86_64.tobymao_1776_sqlglot-7457@sha256:cb6163acbc55a287e669b8e144c75f29e5c1ae5ab0a2f8cf2ee3b908e1c59e89",
+    "statement_sha256": "dd9f2b9674dca9f1797e8e3c9259223ba1b33fd6234a3f1a7b26bf9928842ffc"
+   },
+   {
+    "task": "tobymao__sqlglot-7479",
+    "project": "tobymao/sqlglot",
+    "created": "2026-04-09",
+    "image": "swerebench/sweb.eval.x86_64.tobymao_1776_sqlglot-7479@sha256:73e012bfeb6198988d5567a556ed85639779375f17c58c06103d879427f33036",
+    "statement_sha256": "ffc533a64d0a19dc3976dbe70d30eb913567d90e6282d660e18b35ef116feaab"
+   },
+   {
+    "task": "astronomy-commons__hats-648",
+    "project": "astronomy-commons/hats",
+    "created": "2026-03-06",
+    "image": "swerebench/sweb.eval.x86_64.astronomy-commons_1776_hats-648@sha256:3f4d6c1a9aff8170d74c55ad11a524e0dea6abe7becb558d2aa12ae8f191d439",
+    "statement_sha256": "d2c0af8ee86c95138b498800363c4004d600b7bfa69ffdd691df6601bb94691a"
+   },
+   {
+    "task": "unit8co__darts-3065",
+    "project": "unit8co/darts",
+    "created": "2026-04-10",
+    "image": "swerebench/sweb.eval.x86_64.unit8co_1776_darts-3065@sha256:ce882b8e668e4a6d5452c6612cd5dc9227839f21efc3bde67437603e4d14b7d0",
+    "statement_sha256": "20e27cabc09093b03b24a6c023a0484ca47f9f4f44570ad752d75da2a72b4630"
+   },
+   {
+    "task": "spack__spack-52244",
+    "project": "spack/spack",
+    "created": "2026-04-13",
+    "image": "swerebench/sweb.eval.x86_64.spack_1776_spack-52244@sha256:69ea3673932d1fdaa2f4062d24368ebc69b9b9a734ac847fdc530f0ae0b5b26f",
+    "statement_sha256": "18ba10068e8f898427f92649c8c5092e6968448632d334a524d43169f33bf55e"
+   },
+   {
+    "task": "pgmpy__pgmpy-3137",
+    "project": "pgmpy/pgmpy",
+    "created": "2026-03-22",
+    "image": "swerebench/sweb.eval.x86_64.pgmpy_1776_pgmpy-3137@sha256:59c70ad80ed211d327d106b792c5cebae78ffe35932a7540c5dd1e871cd573c0",
+    "statement_sha256": "ff4e99cf9251ea41a309796a7a89f770a76e863934248e46a9740834b1dba063"
+   },
+   {
+    "task": "hiero-ledger__hiero-sdk-python-1914_interface",
+    "project": "hiero-ledger/hiero-sdk-python",
+    "created": "2026-03-06",
+    "image": "swerebench/sweb.eval.x86_64.hiero-ledger_1776_hiero-sdk-python-1914_interface@sha256:7379c707cc7e9f690d07a08c3abfc1f97b9f70fd283bc2084040a052b79af57f",
+    "statement_sha256": "ffd670c2ee16b9cc31ebe5492b19d2624c027ca7b128591bcf2e75128f038cea"
+   },
+   {
+    "task": "hiero-ledger__hiero-sdk-python-2007_interface",
+    "project": "hiero-ledger/hiero-sdk-python",
+    "created": "2026-03-20",
+    "image": "swerebench/sweb.eval.x86_64.hiero-ledger_1776_hiero-sdk-python-2007_interface@sha256:ede2b4b9b3d858a71f63366698b3635df1ce70ac6406647a92fe02169a4c2e07",
+    "statement_sha256": "da1a43db4ecbcbc380183014d655e9dec701e0c380806fc805dedf51b162ef79"
+   },
+   {
+    "task": "sunpy__sunpy-8548_interface",
+    "project": "sunpy/sunpy",
+    "created": "2026-03-21",
+    "image": "swerebench/sweb.eval.x86_64.sunpy_1776_sunpy-8548_interface@sha256:0337a22656ee2c2ebfcc07ef51d9f8d4fbe09ddcf3b96589f226b5dfe7118393",
+    "statement_sha256": "840256e0401a7cab253bb007593ee6d3fed8ba7cc150f36a6aff27ac1ce31425"
+   },
+   {
+    "task": "microsoft__qcodes-8039",
+    "project": "microsoft/Qcodes",
+    "created": "2026-04-13",
+    "image": "swerebench/sweb.eval.x86_64.microsoft_1776_qcodes-8039@sha256:ce91b642dde511eb1e07e8b2fe846d3d599ec54c9feb9f2eaf6a91c820060f24",
+    "statement_sha256": "93b774672227e60888dd1d9429feaa90a5c8df74bf631752286d430a8e7eb845"
+   },
+   {
+    "task": "aallan__vera-662_interface",
+    "project": "aallan/vera",
+    "created": "2026-05-12",
+    "image": "swerebench/sweb.eval.x86_64.aallan_1776_vera-662_interface@sha256:df4186e7c28e56430996dd8a591560aee41f732092daa3d5804e8b9d7dc8b367",
+    "statement_sha256": "b93e23348493a1b9b0325c98047b20cd391b9706dc2548e538e66d4c72ad9acf"
+   },
+   {
+    "task": "pyinfra-dev__pyinfra-1630",
+    "project": "pyinfra-dev/pyinfra",
+    "created": "2026-03-24",
+    "image": "swerebench/sweb.eval.x86_64.pyinfra-dev_1776_pyinfra-1630@sha256:866ee2ffb5683f7962c13d76eacf3d58042f1642721c2a30aac990e7c54c112e",
+    "statement_sha256": "f093f285c097c569e182ece5c65473d1edcbc01279ce5ee3d9b6e656cb07fc5a"
+   },
+   {
+    "task": "pyinfra-dev__pyinfra-1665",
+    "project": "pyinfra-dev/pyinfra",
+    "created": "2026-04-14",
+    "image": "swerebench/sweb.eval.x86_64.pyinfra-dev_1776_pyinfra-1665@sha256:138a496547f392c77a1d472fd259e3c3fff6dd20bf5cba084335888857f395a3",
+    "statement_sha256": "6db63b001b70674a6cd551c902d802495967cec273296be8357a6e5cf1499493"
+   }
+  ],
+  "sealed": [
+   {
+    "task": "stanfordnlp__dspy-9478_interface",
+    "project": "stanfordnlp/dspy",
+    "created": "2026-03-20",
+    "image": "swerebench/sweb.eval.x86_64.stanfordnlp_1776_dspy-9478_interface@sha256:0f51cbb2664fdd86069c39ef5529021dad3c2d35d8f7a9720221e754e5ceb3ea",
+    "statement_sha256": "1502a69cbe2a865d05bcd9b47d1ba5c3147f079b01c7be91be10e596ca0ec0d4"
+   },
+   {
+    "task": "databricks__dbt-databricks-1428",
+    "project": "databricks/dbt-databricks",
+    "created": "2026-04-27",
+    "image": "swerebench/sweb.eval.x86_64.databricks_1776_dbt-databricks-1428@sha256:6f8a87b157e081ac2f738f239cf8fc99f4d7f3648e781feb8f38e12999ebc734",
+    "statement_sha256": "8113751a47699c2a4204ef8b5756aa8d36550b80d349165e8889c73bcc13e153"
+   },
+   {
+    "task": "geopython__pygeoapi-2338",
+    "project": "geopython/pygeoapi",
+    "created": "2026-05-11",
+    "image": "swerebench/sweb.eval.x86_64.geopython_1776_pygeoapi-2338@sha256:b544e9c9d385026b5bc6984d4dab2dcb6ed227f5b74dd26c562467db38017476",
+    "statement_sha256": "d441a57ea19da81715d3ce2a6cf09c31d017a412ae132a852785c8a228ea7b89"
+   },
+   {
+    "task": "alibaba__opensandbox-426",
+    "project": "alibaba/OpenSandbox",
+    "created": "2026-03-11",
+    "image": "swerebench/sweb.eval.x86_64.alibaba_1776_opensandbox-426@sha256:ef42f236420583d047755c7eb33a873f22690f8874c2a33324b4131ded3af8b2",
+    "statement_sha256": "490a1c89de6c3677a950b6c26d1cbda5cf51b791c5488306812985caf84e0f58"
+   },
+   {
+    "task": "alibaba__opensandbox-816",
+    "project": "alibaba/OpenSandbox",
+    "created": "2026-04-29",
+    "image": "swerebench/sweb.eval.x86_64.alibaba_1776_opensandbox-816@sha256:eb2223e2f7957ad3f8bf3a69946fed4ca7b9abc309ec9c14f388786785d02ea0",
+    "statement_sha256": "2d0a06e6d3d0277d9bff355f199f869a0558e8daf526044b57417b59abf658cf"
+   },
+   {
+    "task": "vprusso__toqito-1484_interface",
+    "project": "vprusso/toqito",
+    "created": "2026-03-19",
+    "image": "swerebench/sweb.eval.x86_64.vprusso_1776_toqito-1484_interface@sha256:bbb57b0dbdece1061a5f280bc442d8dd01442fba5758c1700d468af4f3b8db84",
+    "statement_sha256": "a410a3d66baa1d71e664237db688a187aa9dac1980a276056c6c07076642c11e"
+   },
+   {
+    "task": "vprusso__toqito-1538",
+    "project": "vprusso/toqito",
+    "created": "2026-04-22",
+    "image": "swerebench/sweb.eval.x86_64.vprusso_1776_toqito-1538@sha256:4a79ab796ad10cb18c3d805895977fbf119b16db4a9bd4b815678459846a6b86",
+    "statement_sha256": "6bed37a527c98b2547194f5e3e616c9c122a5fa836dc25c7b43ec013a10083a3"
+   },
+   {
+    "task": "delgan__loguru-1451",
+    "project": "Delgan/loguru",
+    "created": "2026-03-25",
+    "image": "swerebench/sweb.eval.x86_64.delgan_1776_loguru-1451@sha256:181bd51aa34ebe84d749819dfbe9a2d3d215ff8f6406d897d790f876bc5f36db",
+    "statement_sha256": "48a9a0fcc0f13cf437286dc9d970debad6e9e47434de1610f4ff0348503af5bd"
+   },
+   {
+    "task": "koxudaxi__datamodel-code-generator-3046",
+    "project": "koxudaxi/datamodel-code-generator",
+    "created": "2026-03-10",
+    "image": "swerebench/sweb.eval.x86_64.koxudaxi_1776_datamodel-code-generator-3046@sha256:77fe48867b411d845cbfe4b02ab159f3bb81710c1f0047a31b37a7b3548e575a",
+    "statement_sha256": "c0783fb07dde00f9b6b9aa6c626186a976bb543a54dae42eca547245e1165304"
+   },
+   {
+    "task": "koxudaxi__datamodel-code-generator-3070",
+    "project": "koxudaxi/datamodel-code-generator",
+    "created": "2026-04-04",
+    "image": "swerebench/sweb.eval.x86_64.koxudaxi_1776_datamodel-code-generator-3070@sha256:7c1b9b88231ef9aa9a532fa82b498d47e46f8eebdb381f8ed1a415521abbec6e",
+    "statement_sha256": "528738c23d3d0c438680a4fdb6d529721b2460c728fb1aed00fe36c7a8316e30"
+   },
+   {
+    "task": "koxudaxi__datamodel-code-generator-3071",
+    "project": "koxudaxi/datamodel-code-generator",
+    "created": "2026-04-04",
+    "image": "swerebench/sweb.eval.x86_64.koxudaxi_1776_datamodel-code-generator-3071@sha256:6d502a62840d7e04c91858da36e84686a6f210bab2bbd73d3e6f5f6321bc8c3a",
+    "statement_sha256": "a87a3eedd5b0d98bb4665bbc608885f49d1a9fe00aec26be01189b072cf8e2f4"
+   },
+   {
+    "task": "containers__ramalama-2487",
+    "project": "containers/ramalama",
+    "created": "2026-03-05",
+    "image": "swerebench/sweb.eval.x86_64.containers_1776_ramalama-2487@sha256:83c25b0d920972784ad492e74b0b3e9342ece11cc3d4ebe987d0dbc6de066de9",
+    "statement_sha256": "2efb1df599639599ebb5d63c78bd12d2292440f9be6be143348bd0af310e9d70"
+   },
+   {
+    "task": "azure-samples__azure-search-openai-demo-3025",
+    "project": "Azure-Samples/azure-search-openai-demo",
+    "created": "2026-04-06",
+    "image": "swerebench/sweb.eval.x86_64.azure-samples_1776_azure-search-openai-demo-3025@sha256:bce9248023a367a3173d20eaf2a56ad6a54aad45829327933e8d55b942cf041b",
+    "statement_sha256": "81e631a1a6998fb4727f2c3af4e6bac31c57086b7c357d89fd57420f5bde681a"
+   },
+   {
+    "task": "python-scim__scim2-models-139_interface",
+    "project": "python-scim/scim2-models",
+    "created": "2026-04-03",
+    "image": "swerebench/sweb.eval.x86_64.python-scim_1776_scim2-models-139_interface@sha256:5be1e1effdcb99f7cffa80dc9fb14ace2c895039cc6c12451ec3e3d3c705d229",
+    "statement_sha256": "b4ed59212ad9aaf4642a5845c3a96bec9a8f91488bf31966fc518b4e150f555e"
+   },
+   {
+    "task": "cpp-linter__cpp-linter-hooks-206_interface",
+    "project": "cpp-linter/cpp-linter-hooks",
+    "created": "2026-04-05",
+    "image": "swerebench/sweb.eval.x86_64.cpp-linter_1776_cpp-linter-hooks-206_interface@sha256:98ca02972a37398d2bb690785f79a94a07396be022f547d640b27d950d92a179",
+    "statement_sha256": "83a45dbbee7a599cb72bac9500b7ff139a799c4b9a381a8ae62506fbec5ac1d3"
+   },
+   {
+    "task": "graphistry__pygraphistry-1107_interface",
+    "project": "graphistry/pygraphistry",
+    "created": "2026-04-08",
+    "image": "swerebench/sweb.eval.x86_64.graphistry_1776_pygraphistry-1107_interface@sha256:cdcd4a55adec0228cb0b4661e818b60eef63aed78040938b7c2b6ac8b400eb87",
+    "statement_sha256": "c66468d2ff4ac336c7a5e75cf2134f9d6c5a11cc3d8eb24fd10a8d1dbf321a3f"
+   },
+   {
+    "task": "graphistry__pygraphistry-1277",
+    "project": "graphistry/pygraphistry",
+    "created": "2026-05-04",
+    "image": "swerebench/sweb.eval.x86_64.graphistry_1776_pygraphistry-1277@sha256:0a7cd08998007ee1a2fd25d8e7a2479aae78e559853aac1f5c13205fdbaddc33",
+    "statement_sha256": "222fffb8fd2e3e0f957ed9f5f80df10702108e36cedb2731bf5fdd784dcbb60a"
+   },
+   {
+    "task": "pandas-dev__pandas-64796",
+    "project": "pandas-dev/pandas",
+    "created": "2026-03-23",
+    "image": "swerebench/sweb.eval.x86_64.pandas-dev_1776_pandas-64796@sha256:cb14408965bce56e0b95b76b9f1dd7fee0367ffe7d559f0a1ea2223599bc26a6",
+    "statement_sha256": "f1425c040f245ee6f8376e3143fe8bce710ff8344ce8680390145fb178286b17"
+   },
+   {
+    "task": "pandas-dev__pandas-64797",
+    "project": "pandas-dev/pandas",
+    "created": "2026-03-23",
+    "image": "swerebench/sweb.eval.x86_64.pandas-dev_1776_pandas-64797@sha256:336cc8527088755a853128b8fa0d297f4982d04bfb2daef3b5ef4b10b7ee8b5b",
+    "statement_sha256": "a34fad8c381974b4a31479d339684a2111030dea2e0ecbd4674608e71be2ef64"
+   },
+   {
+    "task": "pandas-dev__pandas-64816",
+    "project": "pandas-dev/pandas",
+    "created": "2026-03-24",
+    "image": "swerebench/sweb.eval.x86_64.pandas-dev_1776_pandas-64816@sha256:61b56c1e56c4d07a03cb0ab6d9d1321e944066a4c3e61c64ccc4edc5eeabcdb5",
+    "statement_sha256": "b8b62727f21e5460d25e9f95b0794331b53438c087e73dca75602f27b31e9650"
+   },
+   {
+    "task": "oemof__tespy-921",
+    "project": "oemof/tespy",
+    "created": "2026-03-26",
+    "image": "swerebench/sweb.eval.x86_64.oemof_1776_tespy-921@sha256:089f077576aad46c55fffe9bcae1bc7e44f3963fd624c58c45e8943c9eebab01",
+    "statement_sha256": "83f48e3b2328d647ad8bdf929f5846cc0ec0981cb9f01f988df7c62be8246874"
+   },
+   {
+    "task": "pennylaneai__pennylane-9298",
+    "project": "PennyLaneAI/pennylane",
+    "created": "2026-04-13",
+    "image": "swerebench/sweb.eval.x86_64.pennylaneai_1776_pennylane-9298@sha256:fab072dc01e046ad71303bf9830e6a34b69713644b8822cc16f8231c01e206c9",
+    "statement_sha256": "62a304e316d4f5b6ad2b7a923ed66e3228a74c3db92020c914298951c64026d5"
+   },
+   {
+    "task": "raullenchai__rapid-mlx-227",
+    "project": "raullenchai/Rapid-MLX",
+    "created": "2026-05-05",
+    "image": "swerebench/sweb.eval.x86_64.raullenchai_1776_rapid-mlx-227@sha256:813471001c6124fea572da82a6767c21df0dcd37ba73302c18b60ded3834df6d",
+    "statement_sha256": "3cf78e7b1c79c7ee63cb8f88f22e3795b3e4013dc226d49422cea6a9a25e5dc4"
+   },
+   {
+    "task": "raullenchai__rapid-mlx-228",
+    "project": "raullenchai/Rapid-MLX",
+    "created": "2026-05-05",
+    "image": "swerebench/sweb.eval.x86_64.raullenchai_1776_rapid-mlx-228@sha256:4d04e8b05b4483be4f0c178c29717e5656c1731432bf45c8e5e89c5625989228",
+    "statement_sha256": "fe93e1bfc5d8efdaeeee0ed69735f6ab72f80fb5b2a5e05b6af17f2beb7e0b93"
+   },
+   {
+    "task": "raullenchai__rapid-mlx-289",
+    "project": "raullenchai/Rapid-MLX",
+    "created": "2026-05-07",
+    "image": "swerebench/sweb.eval.x86_64.raullenchai_1776_rapid-mlx-289@sha256:c518273fc729729206db46632ff3ae99052e00d2279aad795302692b4a6e02b0",
+    "statement_sha256": "3ae27ef5d79a458199fe77579d9c2737af36949b5eba763d0b1ef7f02c8a8edf"
+   },
+   {
+    "task": "raullenchai__rapid-mlx-341_interface",
+    "project": "raullenchai/Rapid-MLX",
+    "created": "2026-05-09",
+    "image": "swerebench/sweb.eval.x86_64.raullenchai_1776_rapid-mlx-341_interface@sha256:23b439c47a1a4f6477c806d9e7d692d13c8b852076657cbc1de52e5564a96b0b",
+    "statement_sha256": "b17f5a8294582ca746fab18099d8a6b76c6cc062c4985b28c7e0774fee31dac6"
+   },
+   {
+    "task": "zarr-developers__virtualizarr-979",
+    "project": "zarr-developers/VirtualiZarr",
+    "created": "2026-04-24",
+    "image": "swerebench/sweb.eval.x86_64.zarr-developers_1776_virtualizarr-979@sha256:d8b6d05d6e668a53fb4356aaabaa40d99f7cdfacf2d0e6145e2dc7fcd68fba74",
+    "statement_sha256": "850a4bd16b4d94eceb05987913d87311358409fdd8fbb60824bfee4701ab0f2e"
+   },
+   {
+    "task": "con__nwb2bids-347_interface",
+    "project": "con/nwb2bids",
+    "created": "2026-03-18",
+    "image": "swerebench/sweb.eval.x86_64.con_1776_nwb2bids-347_interface@sha256:69c4cbb9a5bcae8b2ce1c8c0301e0dffa3e636d94211bdaf5858d2d28c2dca4e",
+    "statement_sha256": "d927123610fbb8bbff4579b1423d2582ef82b3afc31bd882d7803b650887f2d5"
+   },
+   {
+    "task": "marshmallow-code__marshmallow-2925_interface",
+    "project": "marshmallow-code/marshmallow",
+    "created": "2026-03-25",
+    "image": "swerebench/sweb.eval.x86_64.marshmallow-code_1776_marshmallow-2925_interface@sha256:967a07ee58cd51e937b4f6575c89d1c37bdc24ba18003914a50bc5d1e7f50589",
+    "statement_sha256": "da0ab4fb78fc96642c9a27a9cb0946aed9ac21b5479d4bf70c2fcb260458b657"
+   },
+   {
+    "task": "scrapy__scrapy-7351_interface",
+    "project": "scrapy/scrapy",
+    "created": "2026-03-24",
+    "image": "swerebench/sweb.eval.x86_64.scrapy_1776_scrapy-7351_interface@sha256:e2dac643fa183d405b22f193717d2a932aa6f0116fec89f3ef7811bb0cdbb8dc",
+    "statement_sha256": "bd8d52b9bd2c72c568f0849b7c8917c0b952db76535030a772cfb0125b62cc81"
+   },
+   {
+    "task": "macbre__sql-metadata-625_interface",
+    "project": "macbre/sql-metadata",
+    "created": "2026-05-07",
+    "image": "swerebench/sweb.eval.x86_64.macbre_1776_sql-metadata-625_interface@sha256:5cece931a26478cd7247ba8ccbcd6c2865aa0437aeed4ac84f23744a9f53ef85",
+    "statement_sha256": "df76c86634511ab8b8b172ade650203d2bdd47a72d07b1055fcfde92b3e68d41"
+   },
+   {
+    "task": "genericmappingtools__pygmt-4463",
+    "project": "GenericMappingTools/pygmt",
+    "created": "2026-03-21",
+    "image": "swerebench/sweb.eval.x86_64.genericmappingtools_1776_pygmt-4463@sha256:cda2d1c6477043c2e8c21e88e57e9faef2edc07d574aff334ce622b7a499fe22",
+    "statement_sha256": "2d4862efc9a03c52d23ccffde6c565e61806378e2ee4b890738144691dc1d7ea"
+   },
+   {
+    "task": "mempalace__mempalace-1004",
+    "project": "MemPalace/mempalace",
+    "created": "2026-04-18",
+    "image": "swerebench/sweb.eval.x86_64.mempalace_1776_mempalace-1004@sha256:c589dcb730f57a262677f9d7b3a2fd9721b524937d0083e446289f30cc0f5654",
+    "statement_sha256": "db1e5c817bc03a280fd24eaad796c8256414475f62d45b977a50e5cc51ec866c"
+   },
+   {
+    "task": "keras-team__keras-22316",
+    "project": "keras-team/keras",
+    "created": "2026-03-01",
+    "image": "swerebench/sweb.eval.x86_64.keras-team_1776_keras-22316@sha256:2a85415e1bcc6b0e03d08d36e0d922d9428d4b4fc0b6299dadf4c36d9f6a6520",
+    "statement_sha256": "19ccbc1e05bc8e92e3a4f0adbc94eb3ee098d7ef27b3c37fdc2061a7cbc855f1"
+   },
+   {
+    "task": "keras-team__keras-22330",
+    "project": "keras-team/keras",
+    "created": "2026-03-02",
+    "image": "swerebench/sweb.eval.x86_64.keras-team_1776_keras-22330@sha256:b06d059502353cd6a7a581133f239b00d4f1441c2a3df4bff078a0d2eee334fe",
+    "statement_sha256": "f1f8ec7f64819d245a2c97173d85c99d061a380628184a26046a69e380e47ec3"
+   },
+   {
+    "task": "keras-team__keras-22642",
+    "project": "keras-team/keras",
+    "created": "2026-04-06",
+    "image": "swerebench/sweb.eval.x86_64.keras-team_1776_keras-22642@sha256:6441ecaa2a206b685e32f0e0ef592147d70494b9a8f2d30a08eb1ba97cac2604",
+    "statement_sha256": "e780ff834139a00d5a3d6026010d78819f3b7308869e57168d5222748829c759"
+   },
+   {
+    "task": "celestoai__smolvm-172",
+    "project": "CelestoAI/SmolVM",
+    "created": "2026-04-18",
+    "image": "swerebench/sweb.eval.x86_64.celestoai_1776_smolvm-172@sha256:1e98e815c22a8283da72a1a607d0417847f8b0a8f5150186f4a384991cf6dcd2",
+    "statement_sha256": "7724c4368314330563276564bb911bec71328094812967bbe8023b0b86c00727"
+   },
+   {
+    "task": "line__line-bot-sdk-python-981_interface",
+    "project": "line/line-bot-sdk-python",
+    "created": "2026-04-01",
+    "image": "swerebench/sweb.eval.x86_64.line_1776_line-bot-sdk-python-981_interface@sha256:11b622466b7f8734ef20f3e5d595b533a8eb11d01f033a7e929c4e1269b4b1d4",
+    "statement_sha256": "ae01809b0f7a08ab816b8aec1d499276a97ea8870462a049af24228ac3261551"
+   },
+   {
+    "task": "idaholab__montepy-933_interface",
+    "project": "idaholab/MontePy",
+    "created": "2026-03-20",
+    "image": "swerebench/sweb.eval.x86_64.idaholab_1776_montepy-933_interface@sha256:d79f83f33b0f25749596dd0038adecb80e9b443300200890dca0f6d23488567c",
+    "statement_sha256": "18f56a6b2c0dd104befdcf7caf0f58fd82cc82d7dc0c96b05a307b064e3b81f1"
+   },
+   {
+    "task": "pipecat-ai__pipecat-4283",
+    "project": "pipecat-ai/pipecat",
+    "created": "2026-04-13",
+    "image": "swerebench/sweb.eval.x86_64.pipecat-ai_1776_pipecat-4283@sha256:a1d83525e3bc633544b04f43643ef6f250504f9ca7d1c811f67adbdb928142cd",
+    "statement_sha256": "be927b70f6fd346d9e68ccd32dc91482ba04f2fe628c766c245faefc20837891"
+   }
+  ],
+  "spare": [
+   {
+    "task": "pypa__build-1027",
+    "project": "pypa/build",
+    "created": "2026-04-10",
+    "image": "swerebench/sweb.eval.x86_64.pypa_1776_build-1027@sha256:740e391fead0b931c80ae2ad4279d20822f385d84c26c4b2c80d70426f9f2250",
+    "statement_sha256": "f69ccc581d8368a4e85bc92a1056bdc2eefbd2a8f88b2e14890b5b356dfc4bd9"
+   },
+   {
+    "task": "schemathesis__schemathesis-3778",
+    "project": "schemathesis/schemathesis",
+    "created": "2026-04-21",
+    "image": "swerebench/sweb.eval.x86_64.schemathesis_1776_schemathesis-3778@sha256:1e68e997325f09328dac5c48eb3ac85c50012f2571bf099fe92e72e346de117a",
+    "statement_sha256": "7392ab897cb80da1d918878caf955eb215e3f90d563416988b830d4ab4a037a0"
+   },
+   {
+    "task": "schemathesis__schemathesis-3933",
+    "project": "schemathesis/schemathesis",
+    "created": "2026-05-04",
+    "image": "swerebench/sweb.eval.x86_64.schemathesis_1776_schemathesis-3933@sha256:d22a0afcdf2a51b0931457ee4cffb1bcbabb57eb27f3ff4787a97f504bb91d74",
+    "statement_sha256": "a4f01be7b860adaa25198fd86e22461e292262d762b6eae90ee8cb3bb9ae26f1"
+   },
+   {
+    "task": "schemathesis__schemathesis-4087",
+    "project": "schemathesis/schemathesis",
+    "created": "2026-05-12",
+    "image": "swerebench/sweb.eval.x86_64.schemathesis_1776_schemathesis-4087@sha256:85fae37fcacb6479d21c3d4dc1c769a5d27884a2dc60d3c8f8c1f7557c97a58f",
+    "statement_sha256": "0c6d76d5d3a4481435609b40ab56abe87dbdb5c5b3a947a3834140f141506fe9"
+   },
+   {
+    "task": "meltano__meltano-9929",
+    "project": "meltano/meltano",
+    "created": "2026-04-04",
+    "image": "swerebench/sweb.eval.x86_64.meltano_1776_meltano-9929@sha256:3ecc39249a32afc5644386f75b81852384aa9dfaf9b306a18195ebb0b8bc17bb",
+    "statement_sha256": "dce2bb4f5e111e1a96e5f3cb467567900465176619baf3b05f60e4642ec5815b"
+   },
+   {
+    "task": "meltano__meltano-9950",
+    "project": "meltano/meltano",
+    "created": "2026-04-10",
+    "image": "swerebench/sweb.eval.x86_64.meltano_1776_meltano-9950@sha256:2ddfef1ea390993bb585cd76a4757de152d9c30ba5f46833ddd1cce7accbf786",
+    "statement_sha256": "cc3472a753d92909f66e4e2aa900b66e09c4a79f6aa6eae276cf17ce9f330db1"
+   },
+   {
+    "task": "sqlfluff__sqlfluff-7615",
+    "project": "sqlfluff/sqlfluff",
+    "created": "2026-03-15",
+    "image": "swerebench/sweb.eval.x86_64.sqlfluff_1776_sqlfluff-7615@sha256:b736f3429143f3e832840e8f3b6e3d9d33f0a737c73582dff690eef75f6eabe1",
+    "statement_sha256": "9e483b7d3bf0d7a08dc8f46058d7eda0bba54db25535d7e9eb4f7b347536f508"
+   },
+   {
+    "task": "sqlfluff__sqlfluff-7617",
+    "project": "sqlfluff/sqlfluff",
+    "created": "2026-03-16",
+    "image": "swerebench/sweb.eval.x86_64.sqlfluff_1776_sqlfluff-7617@sha256:3ef30a4b7bbc707a57b1de77c31d2bf54509e6a12a829153bf7546f87bbe7ff2",
+    "statement_sha256": "4a5a03dbb09fd3e9470aba8217d0287aa00899be82d252104a320884f5187197"
+   },
+   {
+    "task": "sqlfluff__sqlfluff-7622",
+    "project": "sqlfluff/sqlfluff",
+    "created": "2026-03-16",
+    "image": "swerebench/sweb.eval.x86_64.sqlfluff_1776_sqlfluff-7622@sha256:5e919fea583debd492b7ecc353946ca115481fbae94897ae7a7c98c61bafb0ca",
+    "statement_sha256": "f4b4efd027bace71e09da6d31aac8f086b9ae744e269f96aa074286993c87eb6"
+   },
+   {
+    "task": "pycqa__isort-2491",
+    "project": "PyCQA/isort",
+    "created": "2026-03-12",
+    "image": "swerebench/sweb.eval.x86_64.pycqa_1776_isort-2491@sha256:8f6c834300883cb779eb720b8d9af2bd5f5c38c67f615748eb87a2c019851e4b",
+    "statement_sha256": "7a684353aa87cd0852abe83c3e32bc7f456a1a0e52e2f35ef9466c5c02f842f9"
+   },
+   {
+    "task": "hkuds__openharness-217",
+    "project": "HKUDS/OpenHarness",
+    "created": "2026-04-30",
+    "image": "swerebench/sweb.eval.x86_64.hkuds_1776_openharness-217@sha256:ad0997cf2e90f0a31f3e6f8fd5cba18ced7f364ae3a62bd59f4c9e1d88b7678d",
+    "statement_sha256": "5a1163602919f92cffa9aa885f04b1db190c3071b17eff2cf2fc439225841f5a"
+   },
+   {
+    "task": "pallets-eco__wtforms-892_interface",
+    "project": "pallets-eco/wtforms",
+    "created": "2026-05-03",
+    "image": "swerebench/sweb.eval.x86_64.pallets-eco_1776_wtforms-892_interface@sha256:a6acd91ccba5088831d0e70cd22f5129878fd2611d71b45b449b3d05fb90fdd4",
+    "statement_sha256": "daa3055cc220621b12baedb0131d216567da786f53a271db367cd1d53345340f"
+   },
+   {
+    "task": "olofk__fusesoc-776_interface",
+    "project": "olofk/fusesoc",
+    "created": "2026-05-07",
+    "image": "swerebench/sweb.eval.x86_64.olofk_1776_fusesoc-776_interface@sha256:1e971791d4ce192eae296747d46dff477cb2ce2c47e08b2ed9d0108ee5a85ad9",
+    "statement_sha256": "ca341170dd8f950ad525c6edd64492e577929d094fc45ec8d3e9e81b73f2cb53"
+   },
+   {
+    "task": "beever-ai__beever-atlas-102",
+    "project": "Beever-AI/beever-atlas",
+    "created": "2026-04-29",
+    "image": "swerebench/sweb.eval.x86_64.beever-ai_1776_beever-atlas-102@sha256:e4eea111ce131cc84d1cb865f550fc6c5025ebea496e030977be1c93ea5cf0be",
+    "statement_sha256": "85d395654e91f865cf6aa1eb0fd477fb84b276b7e48f739aadf14cbef613a4d1"
+   },
+   {
+    "task": "conan-io__conan-19735_interface",
+    "project": "conan-io/conan",
+    "created": "2026-03-10",
+    "image": "swerebench/sweb.eval.x86_64.conan-io_1776_conan-19735_interface@sha256:564734fbebe544567e2e47bac7362ae68a749ffdaa7401dd273903d3552277fa",
+    "statement_sha256": "3b22c724a5147bee3a2d7f396b0f8c3de0b7218ecd032b5db34301b6189494d4"
+   },
+   {
+    "task": "conan-io__conan-19750",
+    "project": "conan-io/conan",
+    "created": "2026-03-13",
+    "image": "swerebench/sweb.eval.x86_64.conan-io_1776_conan-19750@sha256:4161da9a64b97cb6755a6c4416bb0ad46ae6bf4b255ca2bf9153c4414430152c",
+    "statement_sha256": "cb32e64d72a0fd1f698bd20569bfdc427513161ecacc7856c6ffbf6a225654ce"
+   },
+   {
+    "task": "reframe-hpc__reframe-3660_interface",
+    "project": "reframe-hpc/reframe",
+    "created": "2026-04-27",
+    "image": "swerebench/sweb.eval.x86_64.reframe-hpc_1776_reframe-3660_interface@sha256:355ae30f4e2b801092b01136c226484e180a06c58da51eff1fb1964b6dde10c8",
+    "statement_sha256": "759e23c6ee13d05d612b3811fc895d19f074b3da85ccc141673a1290c9eecd72"
+   },
+   {
+    "task": "agentscope-ai__qwenpaw-3278",
+    "project": "agentscope-ai/QwenPaw",
+    "created": "2026-04-12",
+    "image": "swerebench/sweb.eval.x86_64.agentscope-ai_1776_qwenpaw-3278@sha256:e6935dfe3819e0083542e7a2c9009d2276cf426fb0fe9966569335a93ba25d78",
+    "statement_sha256": "f6816a32169c0d5e72223300146dd3a29cffbd62790457cf5e735af2666ffe8f"
+   },
+   {
+    "task": "ucfopen__canvasapi-716",
+    "project": "ucfopen/canvasapi",
+    "created": "2026-03-31",
+    "image": "swerebench/sweb.eval.x86_64.ucfopen_1776_canvasapi-716@sha256:6eb2cb4155cf4e7a75b451a3c3f7edcc0966d34a945ed99e7d66ef588c9c7e85",
+    "statement_sha256": "b4463fa157fea02b9b7b3ddeb6cc64b1a2dc404096fc483125ee05fa961f89fb"
+   },
+   {
+    "task": "holoviz__param-1117",
+    "project": "holoviz/param",
+    "created": "2026-03-25",
+    "image": "swerebench/sweb.eval.x86_64.holoviz_1776_param-1117@sha256:c10bc0ad51b00c59ed8fa4366ee722c38e83dfaa620a7cc229f78489ccbaf010",
+    "statement_sha256": "4b1604f157870a58aefb6cfe2322250fe5d3a7140c1ca343499da2d86bf467b8"
+   },
+   {
+    "task": "huggingface__huggingface_hub-4056",
+    "project": "huggingface/huggingface_hub",
+    "created": "2026-04-06",
+    "image": "swerebench/sweb.eval.x86_64.huggingface_1776_huggingface_hub-4056@sha256:cbfae263dff792cc7c763057905869c548bf37733352ff999b3d7d4278c87677",
+    "statement_sha256": "0c5e720a0184d26be8497ab2a150b0a15823b8557210f68937aafbdc3a1c4521"
+   }
+  ]
+ }
+}
