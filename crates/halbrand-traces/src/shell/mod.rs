@@ -155,11 +155,14 @@ impl Reader {
             "sed" | "perl" | "ruby" if programs::edits_in_place(name, arguments) => Action::Edit,
             "awk" | "gawk" if arguments.iter().any(|a| a == "inplace") => Action::Edit,
             "find" | "fd" | "fdfind" => return self.find(arguments, depth),
-            "coverage" => coverage(arguments),
+            "coverage" => started(name, arguments),
             _ if programs::is_shell(name) => return self.shell(arguments, input, depth),
             _ if programs::is_python(name) => python(arguments, input),
+            // A program of the project can have the name of another one, as `./test` and `./split`.
+            _ if path.starts_with("./") || path.starts_with("../") => Action::Run,
             _ => match programs::usual(name) {
                 Usual::Unknown if is_script(path) => Action::Run,
+                Usual::Nothing if is_script(path) && !is_installed(path) => Action::Run,
                 usual => return usual,
             },
         };
@@ -274,12 +277,16 @@ fn python(arguments: &[String], input: Option<&str>) -> Action {
 fn python_module(module: &str, arguments: &[String]) -> Action {
     const TESTS: [&str; 4] = ["doctest", "nose", "test", "unittest"];
     let package = module.split('.').next().unwrap_or(module);
-    match package {
-        "coverage" => coverage(arguments),
-        "django" if programs::runs_tests("django-admin", arguments) => Action::Test,
-        _ if TESTS.contains(&package) || programs::runs_tests(package, arguments) => Action::Test,
-        _ => Action::Run,
+    if programs::python_starter(module).is_some() {
+        return started(module, arguments);
     }
+    if TESTS.contains(&package) || programs::runs_tests(package, arguments) {
+        return Action::Test;
+    }
+    if package == "django" && programs::runs_tests("django-admin", arguments) {
+        return Action::Test;
+    }
+    python_script(&(module.replace('.', "/") + ".py"), arguments)
 }
 
 fn python_script(path: &str, arguments: &[String]) -> Action {
@@ -294,28 +301,19 @@ fn python_script(path: &str, arguments: &[String]) -> Action {
     }
 }
 
-/// `coverage run` takes a script or a module as Python does.
-fn coverage(arguments: &[String]) -> Action {
-    const VALUES: [&str; 6] = [
-        "--concurrency",
-        "--context",
-        "--data-file",
-        "--include",
-        "--omit",
-        "--source",
-    ];
-    let Some((verb, rest)) = arguments.split_first() else {
-        return Action::Run;
+/// What Python does if this module starts it, as `coverage run` and `python -m pdb` do. They take a
+/// script or `-m` with a module, as Python does.
+fn started(module: &str, arguments: &[String]) -> Action {
+    let arguments = match arguments.split_first() {
+        Some((verb, rest)) if module == "coverage" && verb == "run" => rest,
+        _ if module == "coverage" => return Action::Run,
+        _ => arguments,
     };
-    if verb != "run" {
-        return Action::Run;
-    }
-    let module = rest.iter().position(|word| word == "-m");
-    let words = module.map_or_else(
-        || programs::without_options(rest, &VALUES),
-        |at| &rest[at..],
-    );
-    python(words, None)
+    let values = programs::python_starter(module).unwrap_or_default();
+    let script = programs::without_options(arguments, values);
+    let options = &arguments[..arguments.len() - script.len()];
+    let module = options.iter().position(|word| word == "-m");
+    python(module.map_or(script, |at| &arguments[at..]), None)
 }
 
 fn stronger(a: Option<Action>, b: Option<Action>) -> Option<Action> {
@@ -329,7 +327,11 @@ fn file_name(path: &str) -> &str {
 
 fn is_script(path: &str) -> bool {
     const ENDINGS: [&str; 8] = [".bash", ".js", ".php", ".pl", ".py", ".rb", ".sh", ".ts"];
-    path.contains('/') || ENDINGS.iter().any(|ending| path.ends_with(ending))
+    path.contains('/') && !path.ends_with('/') || ENDINGS.iter().any(|end| path.ends_with(end))
+}
+
+fn is_installed(path: &str) -> bool {
+    path.starts_with("/bin/") || path.starts_with("/usr/")
 }
 
 fn sets_variable(word: &str) -> bool {

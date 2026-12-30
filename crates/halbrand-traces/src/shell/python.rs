@@ -168,9 +168,7 @@ fn opens_for_writing(tokens: &[Token]) -> bool {
 }
 
 fn is_writing_mode(text: &str) -> bool {
-    text.len() <= 4
-        && text.chars().all(|c| "rwaxbtU+".contains(c))
-        && text.contains(['w', 'a', 'x', '+'])
+    text.chars().all(|c| "rwaxbtU+".contains(c)) && text.contains(['w', 'a', 'x', '+'])
 }
 
 fn tokens(code: &str) -> Vec<Token<'_>> {
@@ -184,7 +182,7 @@ fn tokens(code: &str) -> Vec<Token<'_>> {
         } else if is_name(c) {
             let length = rest.find(|c| !is_name(c)).unwrap_or(rest.len());
             // Letters right before a quote only say what kind of text follows.
-            if length > 2 || !rest[length..].starts_with(['\'', '"']) {
+            if !rest[length..].starts_with(['\'', '"']) {
                 tokens.push(Token::Name(&rest[..length]));
             }
             length

@@ -22,7 +22,7 @@ pub struct Launcher {
     skipped: usize,
 }
 
-type Words = &'static [&'static str];
+pub type Words = &'static [&'static str];
 
 const fn launcher(name: &'static str, verbs: Words, values: Words) -> Launcher {
     Launcher {
@@ -38,14 +38,18 @@ pub const WRAPPERS: [Launcher; 17] = [
     launcher("builtin", &[], &[]),
     launcher("command", &[], &[]),
     launcher("doas", &[], &["-C", "-u"]),
-    launcher("dotenv", &["run"], &["-f"]),
+    launcher("dotenv", &["run"], &["-f", "--file"]),
     launcher("env", &[], &["-u", "-C", "--unset", "--chdir"]),
     launcher("exec", &[], &["-a"]),
-    launcher("ionice", &[], &["-c", "-n"]),
-    launcher("nice", &[], &["-n"]),
+    launcher("ionice", &[], &["-c", "-n", "--class", "--classdata"]),
+    launcher("nice", &[], &["-n", "--adjustment"]),
     launcher("nohup", &[], &[]),
     launcher("setsid", &[], &[]),
-    launcher("stdbuf", &[], &["-i", "-o", "-e"]),
+    launcher(
+        "stdbuf",
+        &[],
+        &["-i", "-o", "-e", "--input", "--output", "--error"],
+    ),
     launcher(
         "sudo",
         &[],
@@ -54,18 +58,33 @@ pub const WRAPPERS: [Launcher; 17] = [
             "--prompt", "--user",
         ],
     ),
-    launcher("time", &[], &["-f", "-o"]),
+    launcher("time", &[], &["-f", "-o", "--format", "--output"]),
     Launcher {
         name: "timeout",
         verbs: &[],
         values: &["-k", "-s", "--kill-after", "--signal"],
         skipped: 1,
     },
-    launcher("watch", &[], &["-n"]),
+    launcher("watch", &[], &["-n", "--interval"]),
     launcher(
         "xargs",
         &[],
-        &["-I", "-n", "-P", "-L", "-d", "-a", "-s", "-E"],
+        &[
+            "-E",
+            "-I",
+            "-L",
+            "-P",
+            "-a",
+            "-d",
+            "-n",
+            "-s",
+            "--arg-file",
+            "--delimiter",
+            "--max-args",
+            "--max-chars",
+            "--max-procs",
+            "--process-slot-var",
+        ],
     ),
     launcher("xvfb-run", &[], &["-e", "-f", "-n", "-p", "-s"]),
 ];
@@ -108,7 +127,7 @@ pub const RUNNERS: [Launcher; 23] = [
         &["run"],
         &["-e", "--environment", "--manifest-path"],
     ),
-    launcher("pnpm", &["dlx", "exec"], &["-C", "--dir", "--filter"]),
+    launcher("pnpm", &["dlx", "exec"], &["-C", "-F", "--dir", "--filter"]),
     launcher(
         "poetry",
         &["run"],
@@ -143,9 +162,6 @@ pub fn launched<'a>(
 /// Skips the options in front, and the word behind each option in `values`.
 pub fn without_options<'a>(mut words: &'a [String], values: &[&str]) -> &'a [String] {
     while let Some((first, after)) = words.split_first() {
-        if first == "--" {
-            return after;
-        }
         if !is_option(first) {
             break;
         }
@@ -197,52 +213,56 @@ const TEST_PROGRAMS: [&str; 34] = [
     "zope-testrunner",
 ];
 
-/// Programs whose first word says what to do, with their words for testing besides `test`.
-const COMMAND_PROGRAMS: [(&str, Words); 39] = [
-    ("anchor", &[]),
-    ("artisan", &[]),
-    ("bazel", &["coverage"]),
-    ("bazelisk", &["coverage"]),
-    ("buck2", &[]),
-    ("bun", &[]),
-    ("cabal", &[]),
-    ("cargo", &["t", "nextest", "tarpaulin", "llvm-cov"]),
-    ("composer", &[]),
-    ("conan", &[]),
-    ("crystal", &["spec"]),
-    ("dart", &[]),
-    ("deno", &[]),
-    ("django-admin", &[]),
-    ("dotnet", &["vstest"]),
-    ("dune", &["runtest"]),
-    ("flutter", &[]),
-    ("forge", &[]),
-    ("go", &[]),
-    ("hardhat", &[]),
-    ("hatch", &[]),
-    ("lerna", &[]),
-    ("manage.py", &[]),
-    ("meson", &[]),
-    ("mix", &[]),
-    ("molecule", &[]),
-    ("nimble", &[]),
-    ("npm", &["t", "tst"]),
-    ("nx", &[]),
-    ("pants", &[]),
-    ("playwright", &[]),
-    ("pnpm", &["t"]),
-    ("poe", &[]),
-    ("rails", &[]),
-    ("stack", &[]),
-    ("swift", &[]),
-    ("turbo", &[]),
-    ("yarn", &[]),
-    ("zig", &[]),
+/// Programs whose first word says what to do. Their words for testing besides `test` come first, and
+/// then the words that can stand before the one that counts, as in `npm run test`.
+///
+/// `run` is not among these if it starts a program of the project, as in `cargo run test`.
+const COMMAND_PROGRAMS: [(&str, Words, Words); 41] = [
+    ("anchor", &[], &["run"]),
+    ("artisan", &[], &[]),
+    ("bazel", &["coverage"], &[]),
+    ("bazelisk", &["coverage"], &[]),
+    ("buck2", &[], &[]),
+    ("bun", &[], &["run"]),
+    ("cabal", &[], &[]),
+    ("cargo", &["t", "nextest", "tarpaulin", "llvm-cov"], &[]),
+    ("composer", &[], &["run", "run-script"]),
+    ("conan", &[], &[]),
+    ("crystal", &["spec"], &[]),
+    ("cypress", &["run"], &[]),
+    ("dart", &[], &[]),
+    ("deno", &[], &["task"]),
+    ("django-admin", &[], &[]),
+    ("dotnet", &["vstest"], &[]),
+    ("dune", &["runtest"], &[]),
+    ("flutter", &[], &[]),
+    ("forge", &[], &[]),
+    ("go", &[], &[]),
+    ("hardhat", &[], &[]),
+    ("hatch", &[], &["run"]),
+    ("lerna", &[], &["run"]),
+    ("manage.py", &[], &[]),
+    ("meson", &[], &[]),
+    ("mix", &[], &[]),
+    ("molecule", &[], &[]),
+    ("ng", &[], &["run"]),
+    ("nimble", &[], &[]),
+    ("npm", &["t", "tst"], &["run", "run-script"]),
+    ("nx", &[], &["run"]),
+    ("pants", &[], &[]),
+    ("playwright", &[], &[]),
+    ("pnpm", &["t"], &["run", "run-script"]),
+    ("poe", &[], &[]),
+    ("rails", &[], &[]),
+    ("react-scripts", &[], &[]),
+    ("stack", &[], &[]),
+    ("swift", &[], &[]),
+    ("yarn", &[], &["run", "workspace", "workspaces", "foreach"]),
+    ("zig", &[], &["build"]),
 ];
 const COMMAND_VALUES: Words = &[
     "-C",
     "-F",
-    "-w",
     "--cwd",
     "--dir",
     "--directory",
@@ -252,11 +272,12 @@ const COMMAND_VALUES: Words = &[
     "--prefix",
     "--project",
     "--settings",
-    "--workspace",
 ];
+/// For `pnpm`, `-w` takes no value.
+const NPM_VALUES: Words = &["-C", "-w", "--prefix", "--workspace"];
 
 /// Programs that take any number of targets, with their targets for testing besides `test`.
-const BUILD_PROGRAMS: [(&str, Words); 17] = [
+const BUILD_PROGRAMS: [(&str, Words); 18] = [
     ("ant", &[]),
     ("gmake", &["check"]),
     ("gradle", &["check"]),
@@ -273,19 +294,23 @@ const BUILD_PROGRAMS: [(&str, Words); 17] = [
     ("rebar3", &["ct", "eunit", "proper"]),
     ("sbt", &[]),
     ("task", &[]),
+    ("turbo", &[]),
     ("xcodebuild", &[]),
 ];
+/// The number after `-j` is not here. It is no target for testing, and it can be left out.
 const BUILD_VALUES: Words = &[
     "-C",
     "-P",
     "-f",
-    "-j",
     "-p",
     "-pl",
     "-project",
     "-scheme",
+    "-x",
     "--directory",
+    "--exclude-task",
     "--file",
+    "--filter",
     "--makefile",
 ];
 
@@ -314,13 +339,6 @@ pub fn runs_tests(name: &str, arguments: &[String]) -> bool {
 }
 
 fn tests(name: &str, arguments: &[String]) -> bool {
-    if name == "cmake" {
-        let is_target = |word: &&String| matches!(word.as_str(), "-t" | "--target");
-        let mut words = arguments.iter().skip_while(|word| !is_target(word));
-        return words
-            .nth(1)
-            .is_some_and(|target| is_test_target(target) || target == "check");
-    }
     if TEST_PROGRAMS.contains(&name) {
         return true;
     }
@@ -330,6 +348,12 @@ fn tests(name: &str, arguments: &[String]) -> bool {
             .iter()
             .filter(|word| is_option(word))
             .any(|word| word.split(':').any(is_test_target));
+    }
+    if matches!(name, "cmake" | "nx") {
+        let is_check = |target| name == "cmake" && target == "check";
+        if targets_in_options(arguments).any(|t| is_test_target(t) || is_check(t)) {
+            return true;
+        }
     }
     if let Some(more) = words_of(&BUILD_PROGRAMS, name) {
         let mut words = arguments;
@@ -341,22 +365,48 @@ fn tests(name: &str, arguments: &[String]) -> bool {
         }
         return false;
     }
-    words_of(&COMMAND_PROGRAMS, name).is_some_and(|more| {
-        let mut words = without_options(arguments, COMMAND_VALUES);
-        if let Some((first, after)) = words.split_first() {
-            let skipped = match first.as_str() {
-                "run" | "run-script" => 0,
-                "workspace" => 1,
-                _ => after.len() + 1,
-            };
-            if let Some(after) = after.get(skipped..) {
-                words = without_options(after, COMMAND_VALUES);
-            }
+    let Some((_, for_testing, before)) = command_program(name) else {
+        return false;
+    };
+    let values = if name == "npm" {
+        NPM_VALUES
+    } else {
+        COMMAND_VALUES
+    };
+    let mut words = without_options(arguments, values);
+    while let Some((word, after)) = words.split_first() {
+        if !before.contains(&word.as_str()) {
+            let is_test = is_test_target(word) || for_testing.contains(&word.as_str());
+            return is_test || tests(word, after);
         }
-        words.split_first().is_some_and(|(word, after)| {
-            is_test_target(word) || more.contains(&word.as_str()) || tests(word, after)
-        })
-    })
+        // The name of the workspace comes next.
+        let skipped = usize::from(word == "workspace").min(after.len());
+        words = without_options(&after[skipped..], values);
+    }
+    false
+}
+
+/// The targets that options name, such as `a` and `b` in `cmake --build . --target a b`.
+fn targets_in_options(arguments: &[String]) -> impl Iterator<Item = &str> {
+    let mut names_targets = false;
+    let named = arguments.iter().map(move |word| {
+        if !is_option(word) {
+            return if names_targets { word } else { "" };
+        }
+        let (option, value) = word.split_once('=').unwrap_or((word, ""));
+        names_targets = matches!(option, "-t" | "--target" | "--targets");
+        if names_targets {
+            value
+        } else {
+            ""
+        }
+    });
+    named.flat_map(|names| names.split(','))
+}
+
+fn command_program(name: &str) -> Option<&'static (&'static str, Words, Words)> {
+    let mut programs = COMMAND_PROGRAMS.iter();
+    programs.find(|(program, ..)| *program == name)
 }
 
 fn words_of(table: &[(&str, Words)], name: &str) -> Option<Words> {
@@ -366,10 +416,12 @@ fn words_of(table: &[(&str, Words)], name: &str) -> Option<Words> {
 
 /// Whether the name of a script or a target says that it runs tests, as in `test:unit`.
 pub fn is_test_target(name: &str) -> bool {
-    const TESTS: [&str; 9] = [
+    const TESTS: [&str; 11] = [
         "doctest",
         "doctests",
         "pytest",
+        "runtest",
+        "runtests",
         "test",
         "testall",
         "tests",
@@ -378,22 +430,28 @@ pub fn is_test_target(name: &str) -> bool {
         "unittests",
     ];
     // What is done for the tests before or after they run, as in `test-deps`.
-    const PREPARATIONS: [&str; 22] = [
+    const PREPARATIONS: [&str; 31] = [
         "assemble",
         "build",
         "classes",
         "clean",
         "compile",
+        "create",
         "data",
         "dependencies",
         "deps",
+        "download",
         "env",
+        "fetch",
         "fixtures",
         "format",
+        "gen",
+        "generate",
         "image",
         "install",
         "jar",
         "lint",
+        "list",
         "prepare",
         "report",
         "requirements",
@@ -401,6 +459,9 @@ pub fn is_test_target(name: &str) -> bool {
         "server",
         "setup",
         "teardown",
+        "typecheck",
+        "types",
+        "update",
     ];
     let name = name.split(' ').next().unwrap_or(name);
     let words = words_in(name);
@@ -481,7 +542,7 @@ fn git_config(arguments: &[String]) -> Action {
 pub fn edits_in_place(name: &str, arguments: &[String]) -> bool {
     // The letters behind these belong to their value.
     let take_values = match name {
-        "sed" => "efl",
+        "sed" => "ef",
         "ruby" => "CEFIKTWerx",
         _ => "CDEFIMefmx",
     };
@@ -496,11 +557,37 @@ pub fn edits_in_place(name: &str, arguments: &[String]) -> bool {
     })
 }
 
+/// Whether this starts Python. Scripts often keep its name in a variable, as in `$PYTHON` and
+/// `${PYTHON:-python3}`.
 pub fn is_python(name: &str) -> bool {
+    let name = name.trim_matches(['$', '{', '}']).to_lowercase();
+    let name = name.rsplit(":-").next().unwrap_or(&name);
     let version = name
         .strip_prefix("python")
         .or_else(|| name.strip_prefix("pypy"));
     name == "ipython" || version.is_some_and(is_version)
+}
+
+/// The options that take a value, for modules of Python that start a script or another module.
+pub fn python_starter(module: &str) -> Option<Words> {
+    const STARTERS: [(&str, Words); 5] = [
+        (
+            "coverage",
+            &[
+                "--concurrency",
+                "--context",
+                "--data-file",
+                "--include",
+                "--omit",
+                "--source",
+            ],
+        ),
+        ("cProfile", &["-o", "-s"]),
+        ("pdb", &["-c"]),
+        ("profile", &["-o", "-s"]),
+        ("trace", &["-C", "-f"]),
+    ];
+    words_of(&STARTERS, module)
 }
 
 fn is_version(text: &str) -> bool {
@@ -577,9 +664,7 @@ pub fn usual(name: &str) -> Usual {
         | "valgrind" | "virtualenv" | "wget" | "xelatex" | "yapf" | "yum" => {
             Usual::Does(Action::Run)
         }
-        _ if words_of(&BUILD_PROGRAMS, name).is_some()
-            || words_of(&COMMAND_PROGRAMS, name).is_some() =>
-        {
+        _ if words_of(&BUILD_PROGRAMS, name).is_some() || command_program(name).is_some() => {
             Usual::Does(Action::Run)
         }
         _ => Usual::Unknown,

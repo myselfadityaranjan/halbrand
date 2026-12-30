@@ -37,12 +37,43 @@ fn commands_count_as_what_they_do() {
             "./build",
             "tool.sh",
             "perl x.pl",
+            "pip3 install x",
         ],
     );
     check(
         Action::Other,
-        &["", "C-c", "cd /repo", "echo hi", "unknown", "FOO=1"],
+        &[
+            "",
+            "C-c",
+            "cd /repo",
+            "echo hi",
+            "echo hi > /dev/stderr",
+            "unknown",
+            "FOO=1",
+            "src/",
+            "sudo -u",
+        ],
     );
+}
+
+#[test]
+fn a_program_of_the_project_can_have_the_name_of_another_one() {
+    check(
+        Action::Run,
+        &[
+            "./test",
+            "cd build && ./test",
+            "./build/test --verbose",
+            "build/bin/date",
+            "/repo/build/test",
+            "../echo a",
+            "./split a",
+            "./cat a",
+        ],
+    );
+    check(Action::Read, &["/bin/cat a", "/opt/env/bin/jq . a"]);
+    check(Action::Search, &["/opt/env/bin/rg x"]);
+    check(Action::Other, &["/bin/echo a", "/usr/bin/printf a"]);
 }
 
 #[test]
@@ -68,11 +99,25 @@ fn tests_are_recognised_however_they_are_started() {
             "`command -v python3` -m pytest",
             "\"$(which python)\" -m pytest",
             "python -m django test app",
+            "python -m manage test app",
+            "python setup.py test",
+            "python -m tests.runtests admin",
+            "python -m cProfile -m pytest",
+            "python -m cProfile -o a.prof -s time tests/runtests.py",
+            "python -m pdb -c continue -m pytest a.py",
+            "python -m trace --count -C out -m unittest",
+            "$PYTHON -m pytest",
+            "${PYTHON} -m pytest",
+            "\"${PYTHON:-/usr/bin/python3}\" -m pytest",
+            "X+=1 pytest",
             "cd /repo && PYTHONPATH=. timeout 60 python tests/runtests.py admin",
             "bin/test sympy/core",
             "python manage.py test app",
             "./manage.py test",
             "coverage run -m pytest",
+            "coverage run --source app --omit x -m pytest",
+            "coverage run --omit x tests/runtests.py",
+            "bash bin/test core",
             "doas -u me pytest",
             "sudo --user me --group us pytest",
             "sudo --user=me pytest",
@@ -85,6 +130,12 @@ fn tests_are_recognised_however_they_are_started() {
             "python -c 'import pytest' test",
             "python manage.py migrate",
             "python -m",
+            "python -m cProfile a.py -m pytest",
+            "python -m app.main test",
+            "$PYTHON a.py",
+            "coverage run a.py -m pytest",
+            "coverage report -m pytest",
+            "coverage run",
         ],
     );
 }
@@ -106,6 +157,20 @@ fn test_runners_of_other_languages_are_known() {
             "bun test",
             "deno test",
             "deno task test",
+            "npm run -s test",
+            "npm -w app test",
+            "pnpm -w test",
+            "pnpm -F app test",
+            "yarn workspace app run test",
+            "yarn workspaces run test",
+            "yarn workspaces foreach -A run test",
+            "ng test --watch=false",
+            "react-scripts test",
+            "npx cypress run",
+            "nx run-many -t test",
+            "nx run-many --targets=lint,test",
+            "nx affected --target test",
+            "turbo run build test",
             "pnpm turbo test",
             "yarn nx test app",
             "poe test",
@@ -115,13 +180,19 @@ fn test_runners_of_other_languages_are_known() {
             "npx -y vitest run",
             "node_modules/.bin/mocha",
             "make -j4 test",
+            "make -j test",
+            "make -j check",
+            "make -j 4 test",
             "make -C build check",
+            "make runtests",
             "ctest --output-on-failure",
             "ninja -C build test",
             "mvn -q -Dtest=A test",
             "./mvnw verify",
             "./gradlew :app:testDebugUnitTest",
             "gradle clean check",
+            "./gradlew test -x lint",
+            "./gradlew -x lint check",
             "sbt 'testOnly a.B'",
             "bundle exec rspec spec/a_spec.rb",
             "bundle exec rake spec",
@@ -134,6 +205,7 @@ fn test_runners_of_other_languages_are_known() {
             "prove -l t",
             "bazel test //...",
             "zig build && zig test a.zig",
+            "zig build -Doptimize=Debug test",
             "node --test tests/",
             "node --require ts-node/register --test",
             "node node_modules/jest/bin/jest.js src",
@@ -142,13 +214,25 @@ fn test_runners_of_other_languages_are_known() {
             "ruby -I lib bin/rails test",
             "cmake --build build --target test",
             "cmake --build build -j 4 -t check",
+            "cmake --build build --target app test -- -k",
         ],
     );
     check(
         Action::Run,
         &[
             "cargo build",
+            "cargo run test",
+            "go run test",
+            "dotnet run test",
             "go build ./...",
+            "./gradlew build -x test",
+            "gradle assemble --exclude-task test",
+            "cypress open",
+            "nx run-many -t build",
+            "nx run-many -t check",
+            "nx run-many --projects test -t build",
+            "yarn workspace",
+            "make -C",
             "npm install",
             "npm run build",
             "make",
@@ -191,6 +275,7 @@ fn a_target_is_judged_by_the_words_in_its_name() {
         "testDebugUnitTest",
         "integrationTest",
         ":app:test",
+        "runtests",
         "build-and-test",
     ] {
         check(
@@ -204,6 +289,12 @@ fn a_target_is_judged_by_the_words_in_its_name() {
         "test-data",
         "test-compile",
         "test-server",
+        "typecheck:tests",
+        "test:types",
+        "generate-tests",
+        "update-test-snapshots",
+        "download-test-data",
+        "list-tests",
         "testClasses",
         "build-tests",
         "compileTestJava",
@@ -271,6 +362,8 @@ fn inline_python_that_writes_a_file_is_an_edit() {
             &format!("cat <<'PY' | python3\n{program}p.write_bytes(b'')\nPY"),
             "python -c \"open('a.py', 'w').write('x')\"",
             "python -c \"open(os.path.join('a', 'b'), mode='a')\"",
+            "python -c \"open(mode='w', file='a')\"",
+            "ipython -c \"open('a', 'w')\"",
             "python3 -Bc 'with open(\"a.py\", encoding=\"utf-8\", mode=\"r+\") as f: pass'",
             "python -c \"import io; io.open(p, 'wb')\"",
             "python -c \"Path('a').open('w')\"",
@@ -364,6 +457,7 @@ fn files_written_by_any_means_are_edits() {
             "ls | xargs sed -Ei 's/a/b/'",
             "perl -pi -e s/a/b/ a.py",
             "ruby -i -pe s a.rb",
+            "awk -i inplace x a",
             "echo hi > note.txt",
             "cat a >> b",
             "sed -n 1,9p a > b",
@@ -404,6 +498,7 @@ fn files_written_by_any_means_are_edits() {
             "perl -Ilib a.pl",
             "perl -MFile::Find -e 1",
             "ruby -rnokogiri a.rb",
+            "ruby -Ilib a.rb",
         ],
     );
 }
@@ -447,7 +542,10 @@ fn git_is_judged_by_its_command_and_not_by_its_options() {
             "git config --get-all remote.origin.fetch main",
             "git config --file a.cfg user.name",
             "git config get user.name",
+            "git apply --check a.patch",
+            "git apply --numstat a.patch",
             "git apply --stat a.patch",
+            "git apply --summary a.patch",
         ],
     );
     check(
@@ -510,6 +608,8 @@ fn wrappers_and_settings_are_looked_through() {
         &[
             "cd /repo && find . -name '*.py' | xargs grep -l 'x; rm y'",
             "ls | xargs -I {} grep x {}",
+            "ls | xargs --max-args 1 --max-procs 4 grep x",
+            "nice --adjustment 5 grep x a",
             "env -u HOME LANG=C grep x a",
         ],
     );
@@ -540,6 +640,9 @@ fn scripts_inside_scripts_are_read() {
         &[
             "bash -lc 'pytest -q'",
             "bash -o pipefail -c 'pytest | tail'",
+            "bash -O extglob -c pytest",
+            "bash --rcfile a --init-file b -c pytest",
+            "bash -c \"py\\\ntest\"",
             "sh -c \"cd a && bash -c 'pytest'\"",
             "eval \"pytest -q\"",
             "bash <<'EOF'\ncd a\npytest\nEOF",
@@ -561,7 +664,11 @@ fn scripts_inside_scripts_are_read() {
     );
     check(
         Action::Read,
-        &["bash -c 'cat a.py'", "eval eval eval eval cat a.py"],
+        &[
+            "bash -c 'cat a.py'",
+            "eval eval eval eval cat a.py",
+            "eval $'cat\\ta'",
+        ],
     );
     check(
         Action::Run,
@@ -570,6 +677,7 @@ fn scripts_inside_scripts_are_read() {
             "bash",
             "sh -x a.sh c",
             "grep -v x <<'EOF' | bash\npytest\nEOF",
+            "cat a <<'EOF' | bash\npytest\nEOF",
         ],
     );
 }
@@ -580,6 +688,7 @@ fn shell_grammar_is_not_taken_for_commands() {
         Action::Read,
         &[
             "case $1 in\n  pytest|rm) cat a;;\n  (grep) ls ;;\nesac",
+            "case $1 in a) ls;& rm) cat a;;& pytest) ls;; esac",
             "a=(pytest rm); cat a",
             "echo $((rm + 1)); cat a",
             "echo \"$((rm > 1))\"; cat a",
@@ -636,6 +745,8 @@ fn doubled_parentheses_hold_a_calculation_or_commands() {
             "echo \"$(for ((i=0; i<3; i++)); do ls; done\ngrep x a\n)\"",
             "for((i = (1 + 2); i < 9; i++)); do grep x a; done",
             "((rm > 1)) && grep x a",
+            "((rm > a_rather_long_name + another_rather_long_name)) && grep x a",
+            "case $1 in a) ls;; esac; cat a | grep x",
             "((ls\n)\ngrep x a\n)",
             "echo $((ls); grep x a)",
         ],
@@ -688,7 +799,11 @@ fn here_documents_are_data() {
     );
     check(
         Action::Read,
-        &["cat <<< pytest", "cat <<EOF\npytest\n EOF\npytest"],
+        &[
+            "cat <<< pytest",
+            "cat <<EOF\npytest\n EOF\npytest",
+            "cat <<-E > /dev/null\n  E\npytest\n\tE\nls",
+        ],
     );
 }
 
@@ -737,6 +852,7 @@ fn unknown_programs_are_named() {
     let unknown = |script: &str| Vec::from_iter(read_script(script).unknown);
     assert_eq!(unknown("cd a && frobnicate -x | sort"), ["frobnicate"]);
     assert_eq!(unknown("b; a; b"), ["a", "b"]);
+    assert_eq!(unknown("C-c; M-x; C-frob"), ["C-frob"]);
     assert_eq!(unknown("bash -c 'x1'; find . -exec x2 {} +"), ["x1", "x2"]);
     let known =
         "echo a; cat b; [ -f a ] && ./c; poetry run d; f() { ls; }; f; A=1; for i in 1; do :; done";
