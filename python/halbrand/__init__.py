@@ -45,6 +45,7 @@ from halbrand.errors import (
     UnknownToolsError,
     UnreadableStudyError,
     WithdrawnError,
+    WrongTypeError,
 )
 from halbrand.storage import RunBundle
 from halbrand.study import Study, compare_runs, report_text
@@ -69,6 +70,7 @@ __all__ = [
     "UnknownToolsError",
     "UnreadableStudyError",
     "WithdrawnError",
+    "WrongTypeError",
     # Single calculations
     "analyze_coverage",
     "apply_withdrawal",

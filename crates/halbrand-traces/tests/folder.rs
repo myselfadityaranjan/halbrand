@@ -873,7 +873,7 @@ fn scored(agent: &str, run: usize, status: &str, score: f64) -> String {
 }
 
 #[test]
-fn the_score_of_a_failed_attempt_does_not_count_beside_a_good_one() {
+fn the_score_of_a_failed_attempt_does_not_count() {
     let root = TempDir::new().unwrap();
     let runs = [
         scored("a", 1, "failed", 0.0),
@@ -883,7 +883,7 @@ fn the_score_of_a_failed_attempt_does_not_count_beside_a_good_one() {
         scored("b", 2, "failed", 0.0),
         scored("c", 1, "completed", 1.0),
         scored("c", 2, "completed", 0.0),
-        // Nothing else says how good this agent is.
+        // Something other than the agent ended its only run, so nothing says how good it is.
         scored("d", 1, "failed", 0.0),
     ];
     write(root.path(), "runs.jsonl", runs.concat());
@@ -903,7 +903,7 @@ fn the_score_of_a_failed_attempt_does_not_count_beside_a_good_one() {
             ("b", true, None),
             ("c", false, Some(1.0)),
             ("c", false, Some(0.0)),
-            ("d", true, Some(0.0)),
+            ("d", true, None),
         ]
     );
 }

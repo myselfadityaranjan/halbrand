@@ -12,8 +12,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 
 use crate::bundle::rows;
+use crate::convert::whole;
 use crate::errors::{self, detached, to_py_err};
-use crate::whole;
 
 pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(write_demo, m)?)?;

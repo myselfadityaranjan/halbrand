@@ -10,8 +10,8 @@ use halbrand_hollin::continuity::{
 };
 use pyo3::prelude::*;
 
+use crate::convert::whole;
 use crate::errors::to_py_err;
-use crate::whole;
 
 pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(continuity_scales, m)?)?;
