@@ -31,6 +31,7 @@ type Result<T> = std::result::Result<T, ContinuityError>;
 
 /// Why samples or settings cannot be used, and what to do about it.
 #[derive(Debug, Error, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum ContinuityError {
     #[error("the samples need at least one feature")]
     NoFeatures,

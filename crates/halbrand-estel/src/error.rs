@@ -3,6 +3,7 @@ use thiserror::Error;
 pub type EstelResult<T> = Result<T, EstelError>;
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum EstelError {
     #[error("{detail}")]
     EmptyInput { detail: String },

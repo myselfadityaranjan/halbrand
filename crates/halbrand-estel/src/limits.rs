@@ -36,6 +36,7 @@ impl Default for Limits<'_> {
 /// Why some points were left unproved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum StopReason {
     /// The table is too wide to enumerate, and the search was not allowed.
     EnumerationLimit,

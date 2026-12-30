@@ -14,6 +14,7 @@ use crate::runs::Run;
 /// Why a comparison would say nothing about the change that was made to the agent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "reason", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Unfair {
     /// Most tasks that both versions ran have no two runs, one of each, in the same harness.
     DifferentHarness {

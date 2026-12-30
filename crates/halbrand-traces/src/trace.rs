@@ -66,6 +66,7 @@ impl Outcome {
 
 /// Why a trace does not show what the agent did.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TraceError {
     #[error("not valid JSON")]
     NotJson,

@@ -11,6 +11,7 @@ use crate::paired::{Row, Side};
 use crate::table::Table;
 
 #[derive(Debug, Error, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CheckError {
     #[error("the check was stopped before it was done")]
     Stopped,

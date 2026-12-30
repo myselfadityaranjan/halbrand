@@ -61,6 +61,7 @@ pub(crate) enum Meaning {
 
 /// A mistake in a file that says what tools do.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ToolMapError {
     #[error("the tools file {file} cannot be used: {problem}")]
     File { file: String, problem: String },

@@ -5,6 +5,7 @@ use crate::splits::SplitRole;
 pub type WestfoldResult<T> = Result<T, WestfoldError>;
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WestfoldError {
     #[error("invalid split configuration: {detail}")]
     InvalidConfig { detail: String },

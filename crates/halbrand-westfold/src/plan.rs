@@ -152,6 +152,7 @@ impl Step {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum WarningCode {
     /// Some agents share no runner with the others.
     NoSharedRunner,

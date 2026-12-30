@@ -14,6 +14,7 @@ pub type IthilResult<T> = Result<T, IthilError>;
 
 /// Why a trial could not be replayed, or a batch of device events not converted.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum IthilError {
     #[error(transparent)]
     Schema(#[from] AnorError),

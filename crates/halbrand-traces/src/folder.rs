@@ -25,6 +25,7 @@ const ENDINGS: [&str; 5] = ["json", "jsonl", "ndjson", "traj", "eval"];
 
 /// Why no study can be made from a folder.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ImportError {
     #[error("the layout uses {named}; it can use {{harness}}, {{agent}}, {{task}}, {{group}}, {{run}}, {{version}} and *")]
     UnknownName { named: String },

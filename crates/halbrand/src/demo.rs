@@ -33,6 +33,7 @@ pub const LARGEST_SEED: u64 = i64::MAX as u64;
 
 /// Why a made-up study could not be made.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum DemoError {
     /// No study has this name.
     #[error("there is no made-up study called '{0}'; there are {names}", names = names())]
