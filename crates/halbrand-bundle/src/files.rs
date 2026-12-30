@@ -184,15 +184,26 @@ impl Files {
             return fs::remove_file(&pending).at(&pending);
         }
         let mut result = Ok(());
+        let mut folders = BTreeSet::new();
         for name in files_below(&pending).at(&pending)? {
+            folders.extend(self.folders_above(&name));
             // A file that cannot be moved does not hold up the others.
             result = result.and(self.put_in_place_or_remove(&name, manifest));
         }
+        // From here on, a power cut must not undo a move.
+        folders.retain(|folder| folder.is_dir());
+        result = result.and(folders.iter().try_for_each(|folder| sync_folder(folder)));
         if result.is_ok() {
             // Only empty folders are left, and they do no harm.
             let _ = fs::remove_dir_all(&pending);
         }
         result
+    }
+
+    /// The folders that lead to a file, up to that of the study.
+    fn folders_above(&self, name: &str) -> Vec<PathBuf> {
+        let above = Path::new(name).ancestors().skip(1);
+        above.map(|folder| self.root.join(folder)).collect()
     }
 
     fn put_in_place_or_remove(&self, name: &str, manifest: &RunManifest) -> Result<()> {
@@ -321,15 +332,17 @@ impl Change<'_> {
             write_durably(&path, bytes)?;
             folders.extend(path.parent().map(Path::to_owned));
         }
-        folders.iter().try_for_each(|folder| sync_folder(folder))?;
         for name in &self.deleted {
             let (from, to) = (files.path(name), files.pending(name));
             make_folder_of(&to)?;
             match fs::rename(&from, &to) {
-                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) if e.kind() == ErrorKind::NotFound => continue,
                 moved => moved.at(&from)?,
             }
+            let both = [&from, &to].into_iter();
+            folders.extend(both.filter_map(|path| path.parent()).map(Path::to_owned));
         }
+        folders.iter().try_for_each(|folder| sync_folder(folder))?;
         write_durably(&new_manifest, manifest.as_bytes())?;
         match files.manifest() {
             Ok(now) if now != self.before.manifest => {
