@@ -237,6 +237,31 @@ fn a_deleted_trial_cannot_come_back() {
     assert_eq!(bundle.withdrawn_trials().unwrap(), names(&["t1"]));
 }
 
+/// Only the ledger still knows such a trial, and it knew whose it was.
+#[test]
+fn a_deletion_forgets_whose_trial_it_was_even_if_no_table_names_the_trial() {
+    let (_folder, bundle) = empty_study();
+    let two = [
+        assignment("t1", Some("person-1")),
+        assignment("t2", Some("person-2")),
+    ];
+    bundle.write_assignments(&two).unwrap();
+    bundle.write_assignments(&two[1..]).unwrap();
+    let parents = |trial: &str| {
+        let ledger = bundle.ledger().unwrap();
+        ledger.graph.get(trial).unwrap().parents.clone()
+    };
+    assert_eq!(parents("t1"), ["person-1"]);
+    bundle.revoke("person-1", "asked").unwrap();
+    let deleted = bundle.delete_withdrawn().unwrap();
+    assert_eq!(deleted.trials, 0);
+    assert_eq!(parents("t1"), [""; 0]);
+    assert!(bundle.ledger().unwrap().is_withdrawn("t1"));
+    let error = bundle.write_assignments(&two).err();
+    assert!(error.is_none(), "{error:?}");
+    assert_eq!(bundle.withdrawn_trials().unwrap(), names(&["t1"]));
+}
+
 #[test]
 fn a_withdrawal_goes_by_the_person_that_the_assignments_name_now() {
     let (_folder, bundle) = empty_study();

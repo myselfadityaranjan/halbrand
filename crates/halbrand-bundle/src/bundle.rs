@@ -353,7 +353,11 @@ impl Bundle {
             let was_tested =
                 openings.any(|o| o.trials.as_ref().is_some_and(|t| !t.is_disjoint(&gone)));
             let anyone = ledger.revoked_reasons.len();
-            ledger.forget(&gone);
+            // The ledger can know whose a trial was that no table names any more.
+            let revoked = ledger.graph.revoked().filter(|node| node.kind == "trial");
+            let mut known = gone.clone();
+            known.extend(revoked.map(|node| node.artifact_id.clone()));
+            ledger.forget(&known);
             ledger.audit_log.push(WithdrawalAuditEntry {
                 record_id: "*".to_owned(),
                 reason: "delete_withdrawn".to_owned(),
