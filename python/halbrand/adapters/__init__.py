@@ -4,6 +4,7 @@ Importers keep the type and order of actions. They never keep text, code, paths 
 """
 
 from halbrand.adapters._shell import shell_action
+from halbrand.adapters.folder import import_traces, read_trace
 from halbrand.adapters.traces import (
     SHARED_ACTIONS,
     Actions,
@@ -15,8 +16,10 @@ from halbrand.adapters.traces import (
 __all__ = [
     "SHARED_ACTIONS",
     "Actions",
+    "import_traces",
     "mini_swe_agent",
     "openhands",
+    "read_trace",
     "shell_action",
     "to_observations",
 ]

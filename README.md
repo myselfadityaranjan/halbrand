@@ -49,7 +49,7 @@ halbrand fit demo.hb --model logistic --challenger white_tree
 halbrand test demo.hb
 ```
 
-There is no import command for your own recordings yet. `halbrand plan study.toml --out run-01.hb` creates an empty bundle that you fill through `halbrand.RunBundle`.
+To use your own OpenHands or mini-swe-agent traces, run `halbrand import traces/ --out run-01.hb` on a folder laid out as `harness/model/task.json`. For other recordings, `halbrand plan study.toml --out run-01.hb` creates an empty bundle that you fill through `halbrand.RunBundle`.
 
 Underneath those commands, a compiled Rust core (`PyO3` + `Rayon`) executes deterministic two-clock replay, content-free feature extraction, lineage-aware experimental design checks, and exact Minimum *p*-Union feasibility optimization—while the researcher never needs to write Rust.
 
