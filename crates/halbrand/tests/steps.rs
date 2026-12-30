@@ -13,10 +13,11 @@ use common::{
 };
 use halbrand::records::{OutcomeRecord, SplitRole, TerminalStatus, Trust};
 use halbrand::{
-    compare, AuditOptions, CheckScope, Error, EstimatorName, FitOptions, NewStudy, Study,
-    TestOptions,
+    compare, AuditOptions, AuditReport, CheckScope, Error, EstimatorName, FitOptions, NewStudy,
+    Study, TestOptions, Verdict,
 };
 use halbrand_bundle::BundleError;
+use halbrand_estel::audit::{EvidenceReport, ViewReport};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
@@ -662,6 +663,92 @@ fn actions_outside_the_vocabulary_are_an_error() {
     ] {
         assert_eq!(error.to_string(), expected);
     }
+}
+
+#[test]
+fn a_check_needs_runs_that_ended_normally() {
+    let mut runs = easy(30);
+    let of_b_in_y = |run: &&mut Run| (run.agent, run.harness) == ("B", "Y");
+    for run in runs.iter_mut().filter(of_b_in_y) {
+        run.status = TerminalStatus::TimedOut;
+    }
+    let folder = tempdir().unwrap();
+    let study = study(&folder.path().join("s.hb"), STUDY, &runs);
+    let verdict = &study.check().unwrap().found.comparisons[0].verdict;
+    assert_eq!(*verdict, Verdict::OneHarness);
+}
+
+#[test]
+fn runs_under_different_conditions_are_not_compared() {
+    let (_folder, study) = easy_study();
+    let tasks = |study: &Study| study.check().unwrap().found.comparisons[0].tasks;
+    assert_eq!(tasks(&study), 30);
+    let mut contexts: Vec<_> = easy(30).iter().map(context).collect();
+    for record in contexts.iter_mut().filter(|c| c.trial_id.contains("/A/")) {
+        record.condition = "low temperature".to_owned();
+    }
+    study.bundle().write_context(&contexts).unwrap();
+    assert_eq!(tasks(&study), 0);
+}
+
+#[test]
+fn an_audit_does_not_look_at_trials_that_are_kept_for_later() {
+    let (_folder, study) = easy_study();
+    let audit = study.audit(&AuditOptions::default()).unwrap();
+    let splits = study.bundle().tables().unwrap().splits;
+    let in_use = splits.iter().filter(|row| row.excluded_reason.is_none());
+    let parts: Vec<SplitRole> = in_use.map(|row| row.role).collect();
+    let count = |wanted: &[SplitRole]| parts.iter().filter(|role| wanted.contains(role)).count();
+    let known = count(&[SplitRole::Fit, SplitRole::Selection]);
+    let outsiders = count(&[SplitRole::OutsiderDev]);
+    assert_eq!(
+        (audit.dev_known_trials, audit.dev_outsider_trials),
+        (known, outsiders)
+    );
+    assert!(outsiders > 0 && count(&[SplitRole::OutsiderCalibration]) > 0);
+}
+
+/// What an audit says about each view.
+fn evidence(audit: &AuditReport) -> Vec<&EvidenceReport> {
+    let views = audit.views.iter().map(|(name, view)| match view {
+        ViewReport::Assessed(found) => &found.evidence,
+        ViewReport::Unsupported { reason } => panic!("{name}: {reason}"),
+    });
+    views.collect()
+}
+
+#[test]
+fn a_withdrawn_trial_leaves_its_task_incomplete_in_an_audit() {
+    let (_folder, study) = easy_study();
+    study.plan().unwrap();
+    let splits = study.bundle().tables().unwrap().splits;
+    let fitted = splits.into_iter().find(|s| s.role == SplitRole::Fit);
+    let gone = fitted.unwrap().trial_id;
+    study.withdraw(&gone, "asked").unwrap();
+    let audit = study.audit(&AuditOptions::default()).unwrap();
+    let why: Vec<&String> = evidence(&audit)[0]
+        .incomplete_blocks
+        .values()
+        .flatten()
+        .collect();
+    assert_eq!(why, [&format!("withdrawn:{gone}")]);
+    // The result was not made from it, so it can be used.
+    assert_same(&study.report().unwrap().audit, &audit);
+}
+
+#[test]
+fn an_audit_says_which_actions_a_view_does_not_count() {
+    let toml = STUDY
+        .replace(r#"["path_v1"]"#, r#"["path_v1", "timing_v1"]"#)
+        .replace(r#""read", "open", "wait""#, r#""read", "open""#);
+    let folder = tempdir().unwrap();
+    let study = study(&folder.path().join("s.hb"), &toml, &easy(30));
+    let audit = study.audit(&AuditOptions::default()).unwrap();
+    let [path, timing] = &evidence(&audit)[..] else {
+        panic!("{:?}", audit.views);
+    };
+    assert_eq!(path.vocabulary.as_ref().unwrap().unlisted_kinds, ["wait"]);
+    assert_eq!(timing.vocabulary, None);
 }
 
 #[test]
