@@ -6,7 +6,7 @@ use crate::estimate::{student, Estimate};
 const LEAST_GROUPS: f64 = 5.0;
 /// In four of five studies, luck moves the mean by less than this many standard errors to one side.
 const FOUR_IN_FIVE: f64 = 0.8416;
-/// How far a few large changes on one side move the interval there: (1 + 2 z^2) / 6 for the 95%
+/// How far a few large changes on one side stretch the interval there: (1 + 2 z^2) / 6 for the 95%
 /// quantile z of the normal distribution (Johnson, 1978).
 const LEAN: f64 = 1.447;
 /// More groups than anyone will ever run.
@@ -74,11 +74,12 @@ impl Changes {
         self.distances(middle).map(|d| d * d).sum::<f64>() / self.count()
     }
 
-    /// How far a few large changes on one side move the interval to that side.
-    fn lean(&self) -> f64 {
+    /// How far a few large changes on one side stretch the interval to that side, times the number of
+    /// groups.
+    fn lean(&self, kind: Kind) -> f64 {
         let power = |n| self.distances(self.mean()).map(|d| d.powi(n)).sum::<f64>();
-        match power(2) {
-            squares if squares > 0.0 => LEAN * power(3) / squares / self.count(),
+        match (kind, power(2)) {
+            (Kind::Graded, squares) if squares > 0.0 => LEAN * power(3) / squares,
             _ => 0.0,
         }
     }
@@ -91,11 +92,9 @@ impl Changes {
             (-range, range)
         } else {
             let (low, high) = limits(kind, value / range, spread / range / range, n, independent);
-            let lean = match kind {
-                Kind::YesNo => 0.0,
-                Kind::Graded => self.lean(),
-            };
-            (low * range + lean, high * range + lean)
+            // The other side stays, because a few changes can lean to one side by chance.
+            let lean = self.lean(kind) / n;
+            (low * range + lean.min(0.0), high * range + lean.max(0.0))
         };
         Estimate {
             value,
@@ -126,21 +125,44 @@ impl Changes {
     /// the changes keep the spread that they have.
     pub fn tasks_needed(&self, range: f64, kind: Kind, margin: f64) -> f64 {
         let (spread, margin) = (self.spread(kind) / range / range, margin / range);
+        let lean = self.lean(kind) / range;
         let after_a_loss = match kind {
             // To solve 5 points less, a version must fail on 5 tasks in 100 at least.
             Kind::YesNo => spread.max(margin),
             Kind::Graded => spread,
         };
-        let share = self.independent() / self.count();
-        let enough = |n: f64| {
+        self.least_tasks(|n, independent| {
             let luck = |spread: f64| FOUR_IN_FIVE * (spread / n).sqrt();
-            let (low, _) = limits(kind, -luck(spread), spread, n, n * share);
+            let (low, _) = limits(kind, -luck(spread), spread, n, independent);
             let value = luck(after_a_loss) - margin;
-            let (_, high) = limits(kind, value, after_a_loss, n, n * share);
-            low > -margin && high < 0.0
+            let (_, high) = limits(kind, value, after_a_loss, n, independent);
+            low + lean.min(0.0) / n > -margin && high + lean.max(0.0) / n < 0.0
+        })
+    }
+
+    /// About how many tasks show that there is a change at all, four times in five, if the true one is
+    /// as large as this one.
+    pub fn tasks_for_this_change(&self, range: f64, kind: Kind) -> f64 {
+        // A gain is as hard to see as a loss of the same size.
+        let (loss, lean) = match self.mean() {
+            mean if mean > 0.0 => (-mean / range, -self.lean(kind) / range),
+            mean => (mean / range, self.lean(kind) / range),
         };
+        let spread = self.spread(kind) / range / range;
+        let around = self.spread(Kind::Graded) / range / range;
+        self.least_tasks(|n, independent| {
+            let value = loss + FOUR_IN_FIVE * (around / n).sqrt();
+            let (_, high) = limits(kind, value, spread, n, independent);
+            high + lean.max(0.0) / n < 0.0
+        })
+    }
+
+    /// The smallest number of tasks that is enough. `enough` gets the number of groups, and how many
+    /// of equal size would say as much.
+    fn least_tasks(&self, enough: impl Fn(f64, f64) -> bool) -> f64 {
+        let share = self.independent() / self.count();
         let mut n = LEAST_GROUPS / share;
-        while !enough(n) && n < MOST_GROUPS {
+        while !enough(n, n * share) && n < MOST_GROUPS {
             n *= 1.02;
         }
         n * self.tasks / self.count()
@@ -304,14 +326,14 @@ mod tests {
     }
 
     #[test]
-    fn a_few_large_losses_move_the_interval_down() {
+    fn a_few_large_losses_stretch_the_interval_down_and_leave_its_upper_end() {
         // Five of 100 tasks lost everything: mean -0.05, variance 0.0475, third moment -0.04275.
-        // The t quantile is 1.98422, and the shift is 1.447 / 100 * 0.04275 / 0.0475.
+        // The t quantile is 1.98422, and 1.447 / 100 * 0.04275 / 0.0475 is added below.
         let mut lost = vec![0.0; 95];
         lost.extend([-1.0; 5]);
         let found = changes(&lost).within(1.0, Graded);
         assert!((found.low + 0.106486).abs() < 1e-5, "{found:?}");
-        assert!((found.high + 0.019560).abs() < 1e-5, "{found:?}");
+        assert!((found.high + 0.006537).abs() < 1e-5, "{found:?}");
     }
 
     #[test]
@@ -362,6 +384,71 @@ mod tests {
         let threes = [1.5, -1.5].repeat(30).into_iter();
         let threes = threes.map(|change| Group { tasks: 3.0, change });
         assert!(near(needed(Changes::new(threes.collect())), 3.0 * one));
+    }
+
+    #[test]
+    fn uneven_groups_need_more_tasks() {
+        // 20 single tasks that go up and down by 1, and a group of 10. That says as much as 7.5
+        // equal groups instead of 21. Groups have 30 / 21 tasks, so the spread is 20 / 21 / that^2.
+        let mut groups: Vec<Group> = [1.0, -1.0].repeat(10).into_iter().map(one_task).collect();
+        groups.push(Group {
+            tasks: 10.0,
+            change: 0.0,
+        });
+        let (size, share) = (30.0 / 21.0, 7.5 / 21.0);
+        let spread = 20.0 / 21.0 / size / size;
+        let enough = |n: f64| {
+            let interval = student(n * share - 1.0) * (spread / (n - 1.0)).sqrt();
+            interval + 0.8416 * (spread / n).sqrt() < 0.5
+        };
+        let found = Changes::new(groups).tasks_needed(1.0, Graded, 0.5) / size;
+        assert!(enough(found) && !enough(found / 1.03), "{found}");
+    }
+
+    #[test]
+    fn a_few_large_changes_need_more_tasks() {
+        // One change in ten is 0.9 up or down: a variance of 0.0729 and a third moment of 0.052488.
+        let enough = |n: f64| {
+            let interval = student(n - 1.0) * (0.0729 / (n - 1.0)).sqrt();
+            let stretch = 1.447 * 0.052488 / 0.0729 / n;
+            0.8416 * (0.0729 / n).sqrt() + interval + stretch < 0.1
+        };
+        for large in [0.9, -0.9] {
+            let mut few = vec![0.0; 54];
+            few.extend([large; 6]);
+            let found = changes(&few).tasks_needed(1.0, Graded, 0.1);
+            assert!(enough(found) && !enough(found / 1.03), "{found}");
+        }
+    }
+
+    #[test]
+    fn a_change_as_large_as_this_one_takes_the_tasks_that_show_it() {
+        // 5 of 50 tasks were won and 20 lost: a mean of -0.3 with a spread of 0.5 around zero and of
+        // 0.41 around the mean.
+        let enough = |n: f64| {
+            let value = -0.3 + 0.8416 * (0.41 / n).sqrt();
+            contradicts(0.0, value, 0.5, n, student(n - 1.0))
+        };
+        let found = flipped(50, 5, 20).tasks_for_this_change(1.0, YesNo);
+        assert!(enough(found) && !enough(found / 1.03), "{found}");
+        assert!(near(
+            found,
+            flipped(50, 20, 5).tasks_for_this_change(1.0, YesNo)
+        ));
+        // (1.99 + 0.8416)^2 * 0.25 / 0.3^2 = 22.3 for other scores, and a bit more with few tasks.
+        let found = changes(&[-0.8, 0.2].repeat(30)).tasks_for_this_change(1.0, Graded);
+        assert!((22.0..26.0).contains(&found), "{found}");
+        // Most tasks lost 0.2 and a few won 0.7: a mean of -0.11, a variance of 0.0729 and a third
+        // moment of 0.052488. The few gains stretch the interval towards zero.
+        let enough = |n: f64| {
+            let interval = student(n - 1.0) * (0.0729 / (n - 1.0)).sqrt();
+            let high = -0.11 + 0.8416 * (0.0729 / n).sqrt() + interval;
+            high + 1.447 * 0.052488 / 0.0729 / n < 0.0
+        };
+        let mut few_gains = vec![-0.2; 54];
+        few_gains.extend([0.7; 6]);
+        let found = changes(&few_gains).tasks_for_this_change(1.0, Graded);
+        assert!(enough(found) && !enough(found / 1.03), "{found}");
     }
 
     #[test]
@@ -435,6 +522,8 @@ mod tests {
                 };
                 Changes::new(groups.iter().map(group).collect())
             };
+            let tasks = |sign| side(sign).tasks_for_this_change(1.0, Graded);
+            prop_assert!(near(tasks(1.0) / tasks(-1.0), 1.0));
             let (a, b) = (side(1.0).within(1.0, Graded), side(-1.0).within(1.0, Graded));
             prop_assert!(near(a.low, -b.high) && near(a.high, -b.low) && near(a.value, -b.value));
             prop_assert!(-1.0 <= a.low && a.low <= a.value && a.value <= a.high && a.high <= 1.0);

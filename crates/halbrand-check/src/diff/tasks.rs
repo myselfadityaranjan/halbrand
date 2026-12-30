@@ -1,7 +1,7 @@
 //! The runs of both versions side by side, task by task.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::change::{Changes, Group};
 use crate::runs::Run;
@@ -10,14 +10,37 @@ use crate::runs::Run;
 #[derive(Debug, Default)]
 pub struct Both<'a> {
     pub group: usize,
+    /// All runs of a task are in the same one.
+    pub harness: &'a str,
+    /// The runs that can be compared.
     pub runs: [Vec<&'a Run>; 2],
+    /// How many other runs there are, in other versions of the harness.
+    pub other_harness: [usize; 2],
 }
 
 impl Both<'_> {
-    /// All runs of a task are in the same one.
-    pub fn harness(&self) -> &str {
-        let first = self.runs.iter().flatten().next();
-        first.map_or("", |run| &run.harness)
+    /// How many runs of the task a version has.
+    pub fn ran(&self, version: usize) -> usize {
+        self.runs[version].len() + self.other_harness[version]
+    }
+
+    /// Keeps the runs in one version of the harness: the one with the most runs of both sides. If
+    /// there is none, no run of this task can be compared.
+    fn keep_one_harness(&mut self) {
+        let mut ran: BTreeMap<Option<&str>, [usize; 2]> = BTreeMap::new();
+        for (v, runs) in self.runs.iter().enumerate() {
+            for run in runs {
+                ran.entry(run.harness_version.as_deref()).or_default()[v] += 1;
+            }
+        }
+        let shared = ran.into_iter().filter(|(_, [old, new])| old.min(new) > &0);
+        let most = shared.max_by_key(|(_, [old, new])| (*old.min(new), old + new));
+        let kept = most.map(|(version, _)| version.map(String::from));
+        for (runs, others) in self.runs.iter_mut().zip(&mut self.other_harness) {
+            let all = runs.len();
+            runs.retain(|run| kept.as_ref() == Some(&run.harness_version));
+            *others = all - runs.len();
+        }
     }
 }
 
@@ -25,18 +48,31 @@ impl Both<'_> {
 pub type Tasks<'a> = BTreeMap<&'a str, Both<'a>>;
 
 /// The runs of a task are sorted by what they hold, so that a report does not depend on the order in
-/// which they were read.
-pub fn by_task<'a>(versions: [&'a [Run]; 2]) -> Tasks<'a> {
+/// which they were read. Unless `with_harness` says that the harness is part of the change, they are
+/// only compared in the same version of it. If a single version of a harness is known, all runs count
+/// as runs in that one.
+pub fn by_task<'a>(versions: [&'a [Run]; 2], with_harness: bool) -> Tasks<'a> {
     let mut tasks = Tasks::new();
+    let mut known: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for (v, runs) in versions.into_iter().enumerate() {
         for run in runs {
-            tasks.entry(&run.task).or_default().runs[v].push(run);
+            let both = tasks.entry(&run.task).or_default();
+            both.harness = &run.harness;
+            both.runs[v].push(run);
+            let known = known.entry(&run.harness).or_default();
+            known.extend(run.harness_version.as_deref());
         }
     }
-    for runs in tasks.values_mut().flat_map(|both| &mut both.runs) {
-        runs.sort_by(|a, b| by_content(a, b));
-    }
     number_groups(&mut tasks);
+    for both in tasks.values_mut() {
+        let shared = both.runs.iter().all(|runs| !runs.is_empty());
+        if shared && !with_harness && known[both.harness].len() > 1 {
+            both.keep_one_harness();
+        }
+        for runs in &mut both.runs {
+            runs.sort_by(|a, b| by_content(a, b));
+        }
+    }
     tasks
 }
 
@@ -210,7 +246,7 @@ mod tests {
         // a and b share a group in the old version, and b and d in the new one.
         let old = [run("a", "1", 0.0), run("b", "1", 0.0), run("c", "2", 0.0)];
         let new = [run("d", "4", 0.0), run("b", "4", 0.0), run("c", "3", 0.0)];
-        let groups: Vec<(&str, usize)> = by_task([&old, &new])
+        let groups: Vec<(&str, usize)> = by_task([&old, &new], false)
             .iter()
             .map(|(task, both)| (*task, both.group))
             .collect();
@@ -227,7 +263,7 @@ mod tests {
             run("b", "b", 1.0),
             run("only new", "c", 1.0),
         ];
-        let tasks = by_task([&old, &new]);
+        let tasks = by_task([&old, &new], false);
         let paired = Paired::new(&tasks, |run| run.score);
         let [old, new] = paired.means();
         assert_eq!((old, paired.tasks().len()), (0.5, 2));

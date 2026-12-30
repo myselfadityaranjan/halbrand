@@ -3,7 +3,7 @@
 use halbrand_check::diff::Versions;
 use halbrand_check::Run;
 
-use super::{measures, plus, run, Dice, Habits, USUAL_STEPS};
+use super::{measures, plus, run, Dice, Habits, NONE, USUAL_STEPS};
 
 /// How likely tasks are to be solved.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -13,6 +13,8 @@ pub struct Success {
     middle: f64,
     /// How much tasks differ, on the same scale.
     spread: f64,
+    /// The share of tasks that are solved by chance, one time in two.
+    flaky: f64,
 }
 
 pub const RARE: Success = success("one in ten", -2.7, 1.2);
@@ -21,17 +23,25 @@ pub const HALF: Success = success("half", 0.0, 1.5);
 pub const SURE: Success = success("half, always the same tasks", 0.0, 6.0);
 pub const COMMON: Success = success("85 in 100", 2.3, 1.5);
 pub const NEARLY_ALL: Success = success("98 in 100", 4.0, 0.5);
+pub const FLAKY: Success = Success {
+    flaky: 0.05,
+    ..success("always, but for 5 flaky tasks in 100", 100.0, 0.0)
+};
 
 const fn success(name: &'static str, middle: f64, spread: f64) -> Success {
     Success {
         name,
         middle,
         spread,
+        flaky: 0.0,
     }
 }
 
 impl Success {
     fn draw(&self, moved: f64, dice: &mut Dice) -> f64 {
+        if self.flaky > 0.0 && dice.roll() < self.flaky {
+            return 0.5;
+        }
         1.0 / (1.0 + (-self.middle - moved - self.spread * dice.normal()).exp())
     }
 }
@@ -176,30 +186,139 @@ pub fn graded(tasks: usize, scores: Scores, change: f64, seed: u64) -> Versions 
     versions
 }
 
+/// How often the versions ran, and how alike these runs are.
+#[derive(Debug, Clone, Copy)]
+pub struct Repeats {
+    pub name: &'static str,
+    /// For each task, by the old and the new version.
+    pub runs: [usize; 2],
+    /// Whether all runs of a version on a task are the same one, as if they came from a cache.
+    pub copies: bool,
+    /// How many tasks belong to each group of related ones.
+    pub related: usize,
+    /// How far the versions differ in each group, by chance and in no direction on average.
+    pub apart: f64,
+}
+
+impl From<[usize; 2]> for Repeats {
+    fn from(runs: [usize; 2]) -> Self {
+        Self {
+            name: "independent runs",
+            runs,
+            copies: false,
+            related: 1,
+            apart: 0.0,
+        }
+    }
+}
+
+impl Repeats {
+    pub fn copies(runs: [usize; 2]) -> Self {
+        Self {
+            name: "repeats are copies",
+            copies: true,
+            ..runs.into()
+        }
+    }
+
+    /// The versions differ in every task, and as often in one way as in the other.
+    pub fn apart_by_task(runs: [usize; 2]) -> Self {
+        Self {
+            name: "each task differs its own way",
+            apart: 0.8,
+            ..runs.into()
+        }
+    }
+
+    pub fn apart_by_group(related: usize) -> Self {
+        Self {
+            name: "each group differs its own way",
+            related,
+            apart: 0.8,
+            ..[1, 1].into()
+        }
+    }
+}
+
 /// Runs with actions and costs, where the new version has other habits. A task changes the habits
-/// of both alike. `repeats` are the runs of each task by the old and the new version.
-pub fn acting(tasks: usize, repeats: [usize; 2], change: Habits, seed: u64) -> Versions {
+/// of both alike.
+pub fn acting(tasks: usize, repeats: impl Into<Repeats>, change: Habits, seed: u64) -> Versions {
+    let Repeats {
+        runs,
+        copies,
+        related,
+        apart,
+        ..
+    } = repeats.into();
     let mut dice = Dice::new(seed);
     let mut versions = Versions {
         measures: measures(),
         seed,
         ..Versions::default()
     };
+    let (mut habit_apart, mut cost_apart) = (NONE, 0.0);
     for task in 0..tasks {
+        if apart > 0.0 && task % related == 0 {
+            habit_apart = std::array::from_fn(|_| apart * dice.normal() / 2.0);
+            cost_apart = apart * dice.normal() / 2.0;
+        }
         let taste: Habits = std::array::from_fn(|_| 0.4 * dice.normal());
         let length = 45.0 * (0.4 * dice.normal()).exp();
-        let habits = [taste, plus(taste, change)];
-        for repeat in 0..repeats[0].max(repeats[1]) {
+        let habits = [
+            plus(taste, habit_apart.map(|x| -x)),
+            plus(plus(taste, change), habit_apart),
+        ];
+        for repeat in 0..runs[0].max(runs[1]) {
             for (v, habits) in habits.into_iter().enumerate() {
-                if repeat >= repeats[v] {
+                let version = match v {
+                    0 => &mut versions.old,
+                    _ => &mut versions.new,
+                };
+                if repeat >= runs[v] {
+                    continue;
+                }
+                if let (true, 1.., Some(first)) = (copies, repeat, version.last()) {
+                    version.push(first.clone());
                     continue;
                 }
                 let steps = (length * (0.3 * dice.normal()).exp()).ceil() as usize;
                 let steps = steps.clamp(5, 4 * USUAL_STEPS);
                 let actions: Vec<usize> = (0..steps).map(|_| dice.usual_action(habits)).collect();
                 let mut run = run(["v1", "v2"][v], "mini", &format!("t{task}"), &actions);
-                run.cost_usd = Some(0.01 * steps as f64 * (0.2 * dice.normal()).exp());
-                [&mut versions.old, &mut versions.new][v].push(run);
+                let cost = 0.2 * dice.normal() + [-cost_apart, cost_apart][v];
+                run.cost_usd = Some(0.01 * steps as f64 * cost.exp());
+                run.group = format!("g{}", task / related);
+                version.push(run);
+            }
+        }
+    }
+    versions
+}
+
+/// Runs of an agent that did not change, where the harness did: its version 2.0 solves 6 tasks in 10
+/// and version 1.0 solves 8. `upgraded` are the shares of the old and the new runs in 2.0.
+pub fn harness_mix(tasks: usize, repeats: usize, upgraded: [f64; 2], seed: u64) -> Versions {
+    let mut dice = Dice::new(seed);
+    let mut versions = Versions {
+        seed,
+        ..Versions::default()
+    };
+    for task in 0..tasks {
+        for _ in 0..repeats {
+            for (v, runs) in [&mut versions.old, &mut versions.new]
+                .into_iter()
+                .enumerate()
+            {
+                let late = dice.roll() < upgraded[v];
+                let solved = dice.roll() < if late { 0.6 } else { 0.8 };
+                runs.push(Run {
+                    agent: ["v1", "v2"][v].into(),
+                    harness: "mini".into(),
+                    harness_version: Some(if late { "2.0" } else { "1.0" }.into()),
+                    task: format!("t{task}"),
+                    score: Some(f64::from(solved)),
+                    ..Run::default()
+                });
             }
         }
     }

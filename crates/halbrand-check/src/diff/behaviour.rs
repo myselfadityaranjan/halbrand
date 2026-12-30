@@ -5,8 +5,8 @@ use std::sync::atomic::AtomicBool;
 
 use serde::Serialize;
 
-use super::shuffles::{chances, Row};
-use super::tasks::{Paired, Tasks};
+use super::shuffles::{chances, Row, Rows};
+use super::tasks::{Pair, Paired, Tasks};
 use crate::check::{Effort, Resampled, MIN_TASKS, NOTABLE};
 use crate::estimate::{real, Estimate};
 use crate::runs::{Measure, Run, Shared};
@@ -29,10 +29,11 @@ pub struct Change {
     pub new: f64,
     /// New minus old, with a 95% interval. None if there are too few tasks for one.
     pub change: Option<Estimate>,
-    /// The chance of a change like this if the versions are alike. For the number of actions, that is
-    /// a change in any kind of action or in all of them.
+    /// The chance of a change like this if nothing changed on average. For the number of actions, that
+    /// is a change in any kind of action or in all of them.
     pub p: f64,
-    /// Whether chance does not explain it, allowing for all tests of the same question.
+    /// Whether chance does not explain it, allowing for all tests of the same question. Never if there
+    /// are too few tasks for an interval.
     pub real: bool,
 }
 
@@ -50,7 +51,7 @@ pub struct Behaviour {
     pub verdict: Verdict,
     pub tasks: usize,
     pub groups: usize,
-    /// The chance of such differences in all features together if the versions are alike.
+    /// The chance of such differences in all features together if nothing changed on average.
     pub p: f64,
     /// Empty if there are fewer than 10 groups of related tasks to learn from.
     pub told_apart: Vec<ToldApart>,
@@ -126,11 +127,11 @@ pub fn behaviour(
 pub fn cost(tasks: &Tasks, seed: u64) -> Option<Change> {
     let paired = Paired::new(tasks, |run| run.cost_usd);
     let rows = |costs: &Vec<f64>| costs.iter().map(|cost| vec![*cost]).collect();
-    let rows: Vec<_> = paired
-        .tasks()
-        .iter()
-        .map(|pair| pair.values.each_ref().map(rows))
-        .collect();
+    let rows = |pair: &Pair| Rows {
+        group: pair.group,
+        runs: pair.values.each_ref().map(rows),
+    };
+    let rows: Vec<Rows> = paired.tasks().iter().map(rows).collect();
     let p = *chances(&rows, 1, seed).each.first()?;
     Some(change(&paired, p, real(&[p])[0]))
 }
@@ -139,7 +140,7 @@ fn change(paired: &Paired, p: f64, real: bool) -> Change {
     let [old, new] = paired.means();
     let change = paired.changes().unlimited();
     // One extreme run can look unlikely and still say little about the mean.
-    let clear = change.is_none_or(|c| c.low > 0.0 || c.high < 0.0);
+    let clear = change.is_some_and(|c| c.low > 0.0 || c.high < 0.0);
     Change {
         tasks: paired.tasks().len(),
         old,
@@ -199,12 +200,13 @@ impl<'a> Measured<'a> {
         kinds
     }
 
-    fn rows(&self, row: impl Fn(&Run) -> Row) -> Vec<[Vec<Row>; 2]> {
+    fn rows(&self, row: impl Fn(&Run) -> Row) -> Vec<Rows> {
         let rows = |runs: &Vec<&Run>| runs.iter().map(|run| row(run)).collect();
-        let tasks = self.shared.tasks.iter();
-        tasks
-            .map(|(task, _)| self.runs.each_ref().map(|runs| rows(&runs[task])))
-            .collect()
+        let tasks = self.shared.tasks.iter().map(|(task, group)| Rows {
+            group: *group,
+            runs: self.runs.each_ref().map(|runs| rows(&runs[task])),
+        });
+        tasks.collect()
     }
 
     /// Everything that was measured in all of the runs.

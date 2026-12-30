@@ -1,16 +1,16 @@
 //! What a comparison found, as data, on one screen, and as Markdown for a pull request.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::ser::{SerializeStruct, Serializer};
 use serde::Serialize;
 
 use super::behaviour::{Behaviour, Change, Verdict as Acts};
-use super::fair::Unfair;
+use super::fair::{in_versions, Unfair};
 use super::page::{count, listed, name, Page, Part};
 use super::results::{ChangedTask, Outcome, Range, Results, Unknown, Verdict};
-use super::Version;
+use super::{HarnessRuns, Version};
 use crate::check::MIN_TASKS;
 use crate::estimate::Estimate;
 
@@ -42,8 +42,9 @@ pub struct Comparison {
     pub behaviour: Option<Behaviour>,
     /// US dollars for each run. None if that is not known for both versions.
     pub cost: Option<Change>,
-    /// The harnesses that ran in other versions than before, with these.
-    pub harness_changes: BTreeMap<String, [Vec<String>; 2]>,
+    /// If the harness is part of the change: every harness that ran in several versions, with the runs
+    /// of the old and the new version in each.
+    pub harness_changes: BTreeMap<String, [Vec<HarnessRuns>; 2]>,
     /// Whether every run of the new version looks like one of the old version, although too little
     /// was recorded to be sure that it is the same.
     pub look_alike: bool,
@@ -134,15 +135,15 @@ impl Report {
 
     /// Every harness, with its versions if they are the same on both sides.
     fn harness(&self) -> String {
-        let shown = |(harness, versions): (&String, &BTreeSet<Option<String>>)| {
-            let known: Option<Vec<String>> =
-                versions.iter().map(|v| v.as_deref().map(name)).collect();
-            match known {
-                Some(known) if self.new.harnesses.get(harness) == Some(versions) => {
-                    format!("{} {}", name(harness), listed(&known))
-                }
-                _ => name(harness),
+        let known = |runs: &Vec<HarnessRuns>| -> Option<Vec<String>> {
+            let versions = runs.iter().map(|of| of.version.as_deref());
+            versions.map(|version| version.map(name)).collect()
+        };
+        let shown = |(harness, runs): (&String, &Vec<HarnessRuns>)| match known(runs) {
+            Some(old) if self.new.harnesses.get(harness).and_then(known).as_ref() == Some(&old) => {
+                format!("{} {}", name(harness), listed(&old))
             }
+            _ => name(harness),
         };
         let mut shown: Vec<String> = self.old.harnesses.iter().map(shown).collect();
         let others = self.new.harnesses.keys();
@@ -288,7 +289,7 @@ impl Comparison {
             ),
             Verdict::MissingResults => {
                 format!(
-                    "The answer depends on runs without a known result: {}.",
+                    "The answer depends on runs that are missing or cannot be compared: {}.",
                     self.missing()
                 )
             }
@@ -304,23 +305,54 @@ impl Comparison {
         let results = &self.results;
         match results.verdict {
             Verdict::Worse | Verdict::Better | Verdict::NoWorse => None,
-            Verdict::Unclear => Some(match results.tasks_needed {
-                Some(tasks) if tasks > results.tasks => format!(
-                    "About {tasks} tasks usually tell a loss of {} from no loss. New tasks help at \
-                     least as much as repeated runs.",
-                    results.size(results.margin)
-                ),
-                _ => "This many tasks are usually enough, so the true change may be a small loss. \
-                      Only many more tasks would show that."
-                    .into(),
-            }),
+            Verdict::Unclear => Some(self.more_tasks()),
             Verdict::MissingResults if self.unknown.iter().any(|u| u.missing > 0) => Some(
                 "Find out why they are missing, and run them again. If they were left out on \
                  purpose, say that the runs are partial."
                     .into(),
             ),
+            Verdict::MissingResults if self.unknown.iter().any(|u| u.other_harness > 0) => Some(
+                "Run both versions in the same version of the harness, or say that the harness is \
+                 part of the change."
+                    .into(),
+            ),
             Verdict::MissingResults => Some("Give every run a score.".into()),
             Verdict::NoScores => Some("Add a score to every run of both versions.".into()),
+        }
+    }
+
+    /// What counts once.
+    fn units(&self) -> &'static str {
+        match self.results.groups < self.results.tasks {
+            true => "groups of related tasks",
+            false => "tasks",
+        }
+    }
+
+    /// How many tasks would settle it.
+    fn more_tasks(&self) -> String {
+        let results = &self.results;
+        let margin = results.size(results.margin);
+        let which = match results.groups < results.tasks {
+            true => "Tasks of new groups help the most.",
+            false => "New tasks help at least as much as repeated runs.",
+        };
+        let seen = if results.change.value < 0.0 {
+            "loss"
+        } else {
+            "gain"
+        };
+        match (results.tasks_for_this_change, results.tasks_needed) {
+            (Some(tasks), Some(needed)) => format!(
+                "If the {seen} is really as large as it looks, about {tasks} tasks usually show it. \
+                 It takes about {needed} to tell a loss of {margin} from no loss. {which}"
+            ),
+            (None, Some(needed)) if needed > results.tasks => format!(
+                "About {needed} tasks usually tell a loss of {margin} from no loss. {which}"
+            ),
+            _ => "This many tasks are usually enough, so the true change may be a small loss. Only \
+                  many more tasks would show that."
+                .into(),
         }
     }
 
@@ -338,11 +370,16 @@ impl Comparison {
     fn missing(&self) -> String {
         let side = |(which, unknown): (&str, &Unknown)| {
             let kinds = [
-                (unknown.missing, "missing run"),
-                (unknown.unscored, "unscored run"),
+                (unknown.missing, "missing run", ""),
+                (unknown.unscored, "unscored run", ""),
+                (
+                    unknown.other_harness,
+                    "run",
+                    " in another version of the harness",
+                ),
             ];
-            let kinds = kinds.into_iter().filter(|(n, _)| *n > 0);
-            let kinds: Vec<String> = kinds.map(|(n, kind)| count(n, kind)).collect();
+            let kinds = kinds.into_iter().filter(|(n, ..)| *n > 0);
+            let kinds: Vec<String> = kinds.map(|(n, kind, more)| count(n, kind) + more).collect();
             (!kinds.is_empty()).then(|| format!("the {which} version has {}", listed(&kinds)))
         };
         let sides = ["old", "new"].into_iter().zip(&self.unknown);
@@ -367,12 +404,33 @@ impl Comparison {
             ],
         ];
         if let Some(behaviour) = &self.behaviour {
-            rows.push(row("Actions".into(), &behaviour.length, "", 1));
+            rows.push(self.row("Actions".into(), &behaviour.length, "", 1));
         }
         if let Some(cost) = &self.cost {
-            rows.push(row("Cost".into(), cost, "$", 2));
+            rows.push(self.row("Cost".into(), cost, "$", 2));
         }
         Part::Table(rows)
+    }
+
+    fn row(&self, label: String, change: &Change, unit: &str, digits: usize) -> Vec<String> {
+        let digits = self::digits(digits, change.old.max(change.new));
+        let level = |x: f64| format!("{unit}{x:.digits$}");
+        let moved = |x: f64| {
+            let text = signed(x, digits);
+            match text.strip_prefix(['+', '-']) {
+                Some(size) => format!("{}{unit}{size}", &text[..1]),
+                None => format!("{unit}{text}"),
+            }
+        };
+        let interval = match &change.change {
+            Some(estimate) => with_interval(estimate, moved),
+            None => format!(
+                "{} (too few {})",
+                moved(change.new - change.old),
+                self.units()
+            ),
+        };
+        vec![label, level(change.old), level(change.new), interval]
     }
 
     fn behaviour(&self, parts: &mut Vec<Part>) {
@@ -397,7 +455,7 @@ impl Comparison {
             )
         });
         let strength = strength.unwrap_or_else(|| match found.groups < MIN_TASKS {
-            true => "There are too few tasks to say how strongly.".into(),
+            true => format!("There are too few {} to say how strongly.", self.units()),
             false => "How strongly is not known, because these runs have no features.".into(),
         });
         let (word, text) = match found.verdict {
@@ -414,8 +472,10 @@ impl Comparison {
             ),
             Acts::Unclear => (
                 "CAN'T TELL",
-                "No clear difference was found, but there are too few tasks to rule one out."
-                    .into(),
+                format!(
+                    "No clear difference was found, but there are too few {} to rule one out.",
+                    self.units()
+                ),
             ),
         };
         parts.push(Part::Answer(word, text));
@@ -441,7 +501,7 @@ impl Comparison {
         let head = ["Actions per run", "Old", "New", "Change (95% interval)"];
         let mut rows = vec![head.map(String::from).to_vec()];
         let shown = changed.iter().take(MOST_ACTIONS);
-        rows.extend(shown.map(|(kind, change)| row(name(kind), change, "", 1)));
+        rows.extend(shown.map(|(kind, change)| self.row(name(kind), change, "", 1)));
         parts.push(Part::Table(rows));
         if changed.len() > MOST_ACTIONS {
             let more = count(changed.len() - MOST_ACTIONS, "other kind");
@@ -451,19 +511,19 @@ impl Comparison {
 
     fn notes(&self, versions: [&Version; 2], notes: &mut Vec<String>) {
         for (harness, [old, new]) in &self.harness_changes {
-            let known =
-                |versions: &[String]| listed(&versions.iter().map(|v| name(v)).collect::<Vec<_>>());
             notes.push(format!(
                 "{} went from {} to {}, so the answer is about that change too.",
                 name(harness),
-                known(old),
-                known(new)
+                in_versions(old),
+                in_versions(new)
             ));
         }
-        if versions
-            .iter()
-            .any(|v| v.harnesses.values().flatten().any(Option::is_none))
-        {
+        if versions.iter().any(|v| {
+            v.harnesses
+                .values()
+                .flatten()
+                .any(|of| of.version.is_none())
+        }) {
             notes.push(
                 "Some runs do not say which version of the harness they ran in. If it changed, the \
                  answer is about that change too."
@@ -497,7 +557,7 @@ impl Comparison {
                      against it."
                 }
             };
-            notes.push(format!("Not all results are known: {missing}. {rest}"));
+            notes.push(format!("Not all runs can be compared: {missing}. {rest}"));
         }
         if versions[0].runs_per_task != versions[1].runs_per_task
             || versions
@@ -552,15 +612,6 @@ impl Comparison {
                 self.tasks()
             ));
         }
-        let changes = self.behaviour.iter().flat_map(|b| b.actions.values());
-        let mut changes = changes.chain(&self.cost);
-        if changes.any(|change| change.real && change.change.is_none()) {
-            notes.push(
-                "A change without an interval is real on these tasks. There are too few unrelated \
-                 ones to say whether it holds for others."
-                    .into(),
-            );
-        }
         let [old, new] = versions.map(|v| v.without_actions);
         if old + new > 0 && self.behaviour.is_some() {
             notes.push(format!(
@@ -610,23 +661,6 @@ impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.page().fmt(f)
     }
-}
-
-fn row(label: String, change: &Change, unit: &str, digits: usize) -> Vec<String> {
-    let digits = self::digits(digits, change.old.max(change.new));
-    let level = |x: f64| format!("{unit}{x:.digits$}");
-    let moved = |x: f64| {
-        let text = signed(x, digits);
-        match text.strip_prefix(['+', '-']) {
-            Some(size) => format!("{}{unit}{size}", &text[..1]),
-            None => format!("{unit}{text}"),
-        }
-    };
-    let interval = match &change.change {
-        Some(estimate) => with_interval(estimate, moved),
-        None => moved(change.new - change.old),
-    };
-    vec![label, level(change.old), level(change.new), interval]
 }
 
 fn with_interval(estimate: &Estimate, show: impl Fn(f64) -> String) -> String {

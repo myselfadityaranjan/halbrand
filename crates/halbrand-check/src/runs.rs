@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use halbrand_anor::is_invisible;
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -22,24 +23,24 @@ pub enum CheckError {
     Version { which: &'static str, detail: String },
     #[error("trial '{trial_id}' cannot be read: {detail}")]
     Trial { trial_id: String, detail: String },
-    #[error("run {index} ({agent} in {harness}) cannot be compared: {detail}")]
-    Malformed {
-        index: usize,
-        agent: String,
-        harness: String,
-        detail: String,
-    },
+    #[error("run {run} cannot be compared: {detail}")]
+    Malformed { run: String, detail: String },
 }
 
-impl CheckError {
-    pub(crate) fn malformed(index: usize, run: &Run, detail: String) -> Self {
-        Self::Malformed {
-            index,
-            agent: run.agent.clone(),
-            harness: run.harness.clone(),
-            detail,
-        }
+/// The longest name that is shown in full.
+const LONGEST_NAME: usize = 60;
+
+/// A name from a study, without anything that could change the text around it.
+pub(crate) fn printable(name: &str) -> String {
+    let safe = |c: char| if is_invisible(c) { '?' } else { c };
+    let mut shown: String = name.chars().take(LONGEST_NAME).map(safe).collect();
+    if name.chars().count() > LONGEST_NAME {
+        shown += "...";
     }
+    if shown.trim().is_empty() {
+        shown = "(no name)".into();
+    }
+    shown
 }
 
 /// One of the tables of features: what was looked at, and how much of each run was seen.
@@ -123,14 +124,8 @@ impl Shape {
         }
     }
 
-    pub fn check(&mut self, index: usize, run: &Run) -> Result<(), CheckError> {
-        match self.problem(run) {
-            Some(detail) => Err(CheckError::malformed(index, run, detail)),
-            None => Ok(()),
-        }
-    }
-
-    fn problem(&mut self, run: &Run) -> Option<String> {
+    /// What is wrong with this run, if anything is.
+    pub fn problem(&mut self, run: &Run) -> Option<String> {
         if run.features.len() != self.widths.len() {
             let (n, wanted) = (run.features.len(), self.widths.len());
             return Some(format!("{n} vectors instead of {wanted}"));
@@ -177,7 +172,11 @@ impl<'a> Runs<'a> {
         let mut shape = Shape::new(measures);
         let mut found: BTreeMap<_, BTreeMap<_, Tasks>> = BTreeMap::new();
         for (index, run) in runs.into_iter().enumerate() {
-            shape.check(index, run)?;
+            if let Some(detail) = shape.problem(run) {
+                let (agent, harness) = (printable(&run.agent), printable(&run.harness));
+                let run = format!("{index} ({agent} in {harness})");
+                return Err(CheckError::Malformed { run, detail });
+            }
             found
                 .entry(run.agent.as_str())
                 .or_default()

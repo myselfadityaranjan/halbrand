@@ -1,12 +1,12 @@
 //! Whether two versions can be compared at all.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde::Serialize;
 
 use super::page::{count, listed, name};
 use super::tasks::{by_content, Both, Tasks};
-use super::Version;
+use super::{HarnessRuns, Version};
 use crate::check::MIN_TASKS;
 use crate::runs::Run;
 
@@ -19,11 +19,12 @@ pub enum Unfair {
         old: Vec<String>,
         new: Vec<String>,
     },
-    /// The harness ran in another version, and nobody said that this is part of the change.
+    /// Most tasks have no two runs in the same version of the harness, and nobody said that this is
+    /// part of the change.
     HarnessChanged {
         harness: String,
-        old: Vec<String>,
-        new: Vec<String>,
+        old: Vec<HarnessRuns>,
+        new: Vec<HarnessRuns>,
     },
     NoSharedTasks,
     /// Fewer than half of all tasks were run by both versions.
@@ -49,8 +50,8 @@ impl Unfair {
                 "The harness changed as well: {} went from {} to {}. Nothing shows whether a \
                  difference comes from the agent or from its harness.",
                 name(harness),
-                names(old),
-                names(new)
+                in_versions(old),
+                in_versions(new)
             ),
             Self::NoSharedTasks => "The two versions have no task in common.".into(),
             Self::DifferentTasks {
@@ -100,14 +101,22 @@ fn names(names: &[String]) -> String {
     listed(&names.iter().map(|n| name(n)).collect::<Vec<_>>())
 }
 
-/// `partial` says that tasks were left out on purpose, and `with_harness` that a new version of the
-/// harness is part of the change.
-pub fn unfair(
-    versions: [&Version; 2],
-    tasks: &Tasks,
-    partial: bool,
-    with_harness: bool,
-) -> Option<Unfair> {
+/// `1.0`, or `1.0 (99 runs) and 2.0 (1 run)`.
+pub fn in_versions(runs: &[HarnessRuns]) -> String {
+    let version = |of: &HarnessRuns| {
+        of.version
+            .as_deref()
+            .map_or("no known version".into(), name)
+    };
+    let shown = |of: &HarnessRuns| match runs.len() {
+        1 => version(of),
+        _ => format!("{} ({})", version(of), count(of.runs, "run")),
+    };
+    listed(&runs.iter().map(shown).collect::<Vec<_>>())
+}
+
+/// `partial` says that tasks were left out on purpose.
+pub fn unfair(versions: [&Version; 2], tasks: &Tasks, partial: bool) -> Option<Unfair> {
     let [old, new] = versions;
     if !old.harnesses.keys().eq(new.harnesses.keys()) {
         let names = |v: &Version| v.harnesses.keys().cloned().collect();
@@ -116,13 +125,20 @@ pub fn unfair(
             new: names(new),
         });
     }
-    if !with_harness {
-        if let Some((harness, [old, new])) = harness_changes(versions).into_iter().next() {
-            return Some(Unfair::HarnessChanged { harness, old, new });
+    for harness in old.harnesses.keys() {
+        let ran = tasks.values().filter(|both| both.harness == harness);
+        let shared = ran.filter(|both| both.ran(0) > 0 && both.ran(1) > 0);
+        let (apart, together): (Vec<_>, Vec<_>) = shared.partition(|both| both.runs[0].is_empty());
+        if apart.len() > together.len() {
+            return Some(Unfair::HarnessChanged {
+                harness: harness.clone(),
+                old: old.harnesses[harness].clone(),
+                new: new.harnesses[harness].clone(),
+            });
         }
     }
-    let run_by = |v: usize| tasks.values().filter(move |both| !both.runs[v].is_empty());
-    let shared = run_by(0).filter(|both| !both.runs[1].is_empty()).count();
+    let run_by = |v: usize| tasks.values().filter(move |both| both.ran(v) > 0);
+    let shared = run_by(0).filter(|both| both.ran(1) > 0).count();
     if shared == 0 {
         return Some(Unfair::NoSharedTasks);
     }
@@ -136,19 +152,16 @@ pub fn unfair(
     (same_runs(tasks) && recognisable(tasks)).then_some(Unfair::SameRuns)
 }
 
-/// The harnesses that are known to have run in other versions, with these.
-pub fn harness_changes([old, new]: [&Version; 2]) -> BTreeMap<String, [Vec<String>; 2]> {
-    let mut found = BTreeMap::new();
-    for (harness, versions) in &old.harnesses {
-        let known = [Some(versions), new.harnesses.get(harness)].map(|versions| {
-            let known: BTreeSet<&String> = versions.into_iter().flatten().flatten().collect();
-            known.into_iter().cloned().collect::<Vec<String>>()
-        });
-        if known.iter().all(|k| !k.is_empty()) && known[0] != known[1] {
-            found.insert(harness.clone(), known);
-        }
-    }
-    found
+/// The harnesses that are known to have run in several versions, with the runs in each.
+pub fn harness_changes([old, new]: [&Version; 2]) -> BTreeMap<String, [Vec<HarnessRuns>; 2]> {
+    let both = old.harnesses.iter().filter_map(|(harness, old)| {
+        let new = new.harnesses.get(harness)?;
+        let mut known = old.iter().chain(new).filter_map(|of| of.version.as_ref());
+        let first = known.next()?;
+        let several = known.any(|version| version != first);
+        several.then(|| (harness.clone(), [old.clone(), new.clone()]))
+    });
+    both.collect()
 }
 
 /// Whether every run of one version looks like a run of the other, on tasks where more than a score
