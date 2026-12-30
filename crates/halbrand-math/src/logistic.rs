@@ -157,14 +157,18 @@ struct Point {
 impl<R: Rows> Problem<'_, R> {
     /// Fits the model.
     pub fn solve(&self) -> Result<Model, Unsettled> {
-        self.solve_from(vec![0.0; own_blocks(self.classes) * self.block()])
+        self.improve(vec![0.0; own_blocks(self.classes) * self.block()])
     }
 
-    /// Fits the model by Newton's method, where conjugate gradients solve each step.
-    ///
-    /// `start` has the blocks of [`Model`], one after the other. A good one saves time and changes
-    /// nothing.
+    /// Fits the model, beginning with these weights and intercepts: the blocks of [`Model`], one
+    /// after the other. A good start saves time, and a bad one changes nothing.
     pub fn solve_from(&self, start: Vec<f64>) -> Result<Model, Unsettled> {
+        // Where the model is certain of wrong answers, the curvature is too small to go on.
+        self.improve(start).or_else(|_| self.solve())
+    }
+
+    /// Newton's method, where conjugate gradients solve each step.
+    fn improve(&self, start: Vec<f64>) -> Result<Model, Unsettled> {
         let mut at = start;
         let model = |at| Model {
             classes: self.classes,
@@ -439,6 +443,26 @@ mod tests {
         assert_blocks(&turned, &[(&expected.map(|w| -w), 0.0)]);
     }
 
+    /// From here, the model gets certain of the wrong answer for one row, where the loss has a slope
+    /// but hardly any curvature.
+    #[test]
+    fn a_bad_start_does_not_matter() {
+        let rows = [[0.0, -1.0, 1.5], [0.0, -1.0, 3.0], [0.0, -2.5, 2.5]];
+        for times in [1.0, 1000.0] {
+            let problem = Problem {
+                rows: &Matrix::from_rows(3, rows),
+                seen: &[1.0, 2.0 * times, 0.0, 2.0 * times, 0.0, 2.0 * times],
+                classes: 2,
+                intercepts: true,
+            };
+            let expected = problem.solve().unwrap();
+            for start in [[0.0, 1.3, -1.0, -1.7], [0.0, 9.0, -9.0, -30.0], [30.0; 4]] {
+                let found = problem.solve_from(start.to_vec()).unwrap();
+                assert_close(&found.blocks, &expected.blocks, 1e-6);
+            }
+        }
+    }
+
     /// Rows that say how often they were used.
     struct Watched<'a>(Flags<'a>, Cell<usize>);
 
@@ -572,7 +596,7 @@ mod tests {
         fn no_other_weights_fit_better(
             (classes, intercepts, rows) in small_problem(),
             moves in prop::collection::vec(-1.0..1.0, 16),
-            start in prop::collection::vec(-3.0..3.0, 16),
+            start in prop::collection::vec(-20.0..20.0, 16),
         ) {
             let x = Matrix::from_rows(3, rows.iter().map(|(x, _)| x));
             let seen: Vec<f64> = rows.iter().flat_map(|(_, seen)| seen.clone()).collect();
