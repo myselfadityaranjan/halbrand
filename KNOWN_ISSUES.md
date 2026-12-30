@@ -24,8 +24,9 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | The six actions are fixed for imported traces | `[extract]` in `study.toml` can name other actions, but `halbrand import` always writes `read`, `search`, `edit`, `run`, `test` and `other`. | From reading |
 | What subagents did is not read | Only the call that started them counts. | From reading |
 | Some tests count as `run` | A script such as `./run_tests.sh` or `python test_foo.py`. | Reproduced |
-| A file with very many small values needs much memory | Parsed values take more room than their text. One file of 95 MB in our own format, made for this purpose, took 10 GB. | Reproduced |
 | Very large single files are refused | This holds for a file, line or sample above 512 MB, or a smaller one with millions of tiny values. Write one file for each run. | Reproduced |
+| The memory limit is an estimate | One file made for this purpose can take about 4 GB. So can one file with a million runs, because each run needs about 4 KB until the study is written. | Reproduced |
+| Packed traces have to be unpacked | Files that gzip packed are named but not read. | Reproduced |
 | `--out` can need the drive of its parent folder | The study is made beside the target and then moved, so an empty mounted drive as the target itself may fail. | From reading |
 
 ## Studies

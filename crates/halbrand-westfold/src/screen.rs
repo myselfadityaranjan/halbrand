@@ -51,7 +51,12 @@ impl PlanReport {
     /// Whether every run is there. It starts with YES only if the plan is complete.
     pub fn answer(&self) -> String {
         let coverage = &self.coverage;
-        let tasks = count(coverage.blocks, "fit and selection task");
+        let mut tasks = count(coverage.blocks, "fit and selection task");
+        if self.has_related_tasks() {
+            let parts = [SplitRole::Fit, SplitRole::Selection].map(|role| self.parts.get(&role));
+            let independent: usize = parts.into_iter().flatten().map(|part| part.groups).sum();
+            let _ = write!(tasks, " ({independent} independent)");
+        }
         let confounded = self.status == CoverageStatus::ConfoundedNoOverlap;
         let only = match &self.runners[..] {
             [only] => Some(only),
@@ -131,9 +136,13 @@ impl PlanReport {
         Some(text)
     }
 
+    /// Whether some tasks count as one piece of evidence together.
+    fn has_related_tasks(&self) -> bool {
+        self.parts.values().any(|part| part.groups != part.tasks)
+    }
+
     fn parts_table(&self) -> String {
-        // Related tasks count as one piece of evidence, which is worth a column if there are any.
-        let related = self.parts.values().any(|p| p.groups != p.tasks);
+        let related = self.has_related_tasks();
         let is_shown = |column: usize| column != 1 || related;
         let headings = [
             "Tasks",
@@ -174,6 +183,12 @@ impl PlanReport {
 
     fn notes(&self) -> Vec<String> {
         let mut notes = Vec::new();
+        if self.has_related_tasks() {
+            notes.push(
+                "A repeat counts as a task here. Independent counts repeats and related tasks once."
+                    .to_owned(),
+            );
+        }
         let mut problems = self.design_problems.iter();
         let warned = problems.any(|p| p.code == WarningCode::SetupNamesAgent);
         if let (Some(accuracy), Some(chance), false) = (

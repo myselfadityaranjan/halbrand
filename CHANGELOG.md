@@ -24,7 +24,8 @@ There was no 0.2 release. Its changes are included here.
 - `halbrand import` keeps the score, result and cost of each run, and `halbrand check` compares the scores. `check` also repeats what the import warned about.
 - `halbrand import` warns if the traces do not say how their runs ended, because failed runs then count like finished ones.
 - `{group}` in `--layout`, and `group` in our own trace format, [name tasks that belong together](docs/data-contract.md#importing-agent-traces), such as those of one repository. `plan` keeps them in one part of the study, and `check` counts them as related.
-- `halbrand import` warns about traces that do not fit the layout, about paths that can be read in more than one way, and about one model under two provider names.
+- `--layout harbor` also reads files in our own format that stand beside the trials.
+- `halbrand import` names every trace that is not in the study, whatever its ending. It also warns about paths that can be read in more than one way, and about one model under two provider names.
 - [Using Halbrand from Python](docs/python.md): `import_traces`, `Study.from_traces`, `report_text`, `python -m halbrand`, a type for every report in `halbrand.reports`, and exact exceptions such as `NotReadyError`. All of them are still a `ValueError`.
 - The Rust crate `halbrand` has every step of a study, from `Study::import` to `Study::test`, and the made-up studies.
 - `manifest.json` says which version wrote each model and report.
@@ -109,6 +110,9 @@ There was no 0.2 release. Its changes are included here.
 - `halbrand check` and `halbrand diff` say which files in a folder are not traces.
 - A report about many agents with long names fits on one screen, and names show invisible characters as codes.
 - SIGTERM stops a command like Ctrl-C does, and leaves no unfinished study behind.
+- Traces of mini-swe-agent 2 and 3 without some of their notes are no longer read as runs without actions.
+- In our own trace format, two tasks with the same name in different groups are different tasks.
+- `halbrand plan` says how many tasks are independent if some of them are repeats or related.
 - The score of a run that something other than the agent ended, such as a lost connection, no longer counts. It could turn the answer of `halbrand check` into YES.
 - An audit of thousands of blocks needs about a tenth of the memory, and keeps its time limit on much larger studies. `halbrand.compute_frontier` stops writing example rules after about a million names.
 - A target of the audit starts at 1, and `halbrand audit --target 0` says so.

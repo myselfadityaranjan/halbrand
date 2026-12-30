@@ -87,9 +87,9 @@ pub enum Command {
 // How to read a folder of traces. With three slashes, this would replace the help of each command.
 #[derive(Debug, Args)]
 pub struct Reading {
-    /// Where the path of a file names the harness, the agent and the task. {run}, {version} and *
-    /// can be used too. `harbor` stands for a jobs folder of Harbor [default:
-    /// {harness}/{agent}/{task}.json]
+    /// Where the path of a file names the harness, the agent and the task. {run}, {version},
+    /// {group} for related tasks, and * can be used too. `harbor` stands for a jobs folder of
+    /// Harbor [default: {harness}/{agent}/{task}.json]
     #[arg(long)]
     pub layout: Option<Layout>,
     /// A TOML file that says what tools do that Halbrand does not know

@@ -86,8 +86,9 @@ Options:
       --agents <A,B>     Look at these agents only
       --harnesses <X,Y>  Look at these harnesses only
       --layout <LAYOUT>  Where the path of a file names the harness, the agent and the task.
-                         {run}, {version} and * can be used too. `harbor` stands for a jobs
-                         folder of Harbor [default: {harness}/{agent}/{task}.json]
+                         {run}, {version}, {group} for related tasks, and * can be used too.
+                         `harbor` stands for a jobs folder of Harbor [default:
+                         {harness}/{agent}/{task}.json]
       --tools <FILE>     A TOML file that says what tools do that Halbrand does not know
       --json             Print all numbers as JSON
   -h, --help             Print help
@@ -119,9 +120,9 @@ Options:
       --with-harness               The harness changed as well, so judge the agent and its
                                    harness together
       --layout <LAYOUT>            Where the path of a file names the harness, the agent and the
-                                   task. {run}, {version} and * can be used too. `harbor` stands
-                                   for a jobs folder of Harbor [default:
-                                   {harness}/{agent}/{task}.json]
+                                   task. {run}, {version}, {group} for related tasks, and * can
+                                   be used too. `harbor` stands for a jobs folder of Harbor
+                                   [default: {harness}/{agent}/{task}.json]
       --tools <FILE>               A TOML file that says what tools do that Halbrand does not
                                    know
       --markdown                   Print a report for a pull request
@@ -149,8 +150,9 @@ Options:
       --list-tools        Only print the tools in the traces and what each counts as, as a file
                           for --tools
       --layout <LAYOUT>   Where the path of a file names the harness, the agent and the task.
-                          {run}, {version} and * can be used too. `harbor` stands for a jobs
-                          folder of Harbor [default: {harness}/{agent}/{task}.json]
+                          {run}, {version}, {group} for related tasks, and * can be used too.
+                          `harbor` stands for a jobs folder of Harbor [default:
+                          {harness}/{agent}/{task}.json]
       --tools <FILE>      A TOML file that says what tools do that Halbrand does not know
       --outsider <AGENT>  An agent that is only used to test for unknown agents. Can be repeated
       --json              Print all that was found as JSON
