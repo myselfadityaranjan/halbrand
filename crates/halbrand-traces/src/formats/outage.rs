@@ -44,3 +44,15 @@ pub(super) fn refuse_outage(ending: Option<&str>) -> Result<(), TraceError> {
         None => Ok(()),
     }
 }
+
+/// The same for the code of an HTTP answer. These say that the model's service refused the key, that
+/// no money was left, that the answer took too long, that there were too many requests, or that the
+/// service itself failed. Any other code can be the agent's doing.
+pub(super) fn refuse_outage_code(ending: Option<&str>) -> Result<(), TraceError> {
+    match ending.and_then(|ending| ending.parse().ok()) {
+        Some(code @ (401 | 402 | 403 | 408 | 429 | 500..=599)) => Err(TraceError::CutShort {
+            reason: Some(format!("HTTP {code}")),
+        }),
+        _ => Ok(()),
+    }
+}

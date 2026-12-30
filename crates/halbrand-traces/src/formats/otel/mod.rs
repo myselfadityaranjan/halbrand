@@ -1,0 +1,321 @@
+//! Traces of OpenTelemetry in OTLP JSON, which many tools can write.
+
+mod names;
+mod runs;
+mod span;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use halbrand_anor::shortened;
+use serde_json::Value;
+
+use self::names::{
+    AGENT_NAME, ANY_TOOLS, CONVERSATION, KINDS, MODEL, NOT_RUN, OPERATION, OPERATIONS, SERVICE,
+    TOOL_CALLS,
+};
+use self::runs::{find_runs, Role, Run};
+use self::span::{read_spans, Span};
+use super::outage::{refuse_outage, refuse_outage_code};
+use super::Traces;
+use crate::action::Actions;
+use crate::recorder::Recorder;
+use crate::spans::{Spans, SHOWN};
+use crate::tools::is_name;
+use crate::trace::{Context, Origin, Outcome, Trace, TraceError};
+
+/// What an export can hold.
+const SIGNALS: [&str; 3] = ["resourceSpans", "resourceLogs", "resourceMetrics"];
+/// How many names of each sort an error shows.
+const NAMES: usize = 5;
+const NANOSECONDS_PER_MS: u64 = 1_000_000;
+
+/// Whether these are the lines of an export, which can hold logs and metrics between the spans.
+pub(super) fn is_export(lines: &[Value]) -> bool {
+    let is_signal = |line: &Value| SIGNALS.iter().any(|signal| line.get(signal).is_some());
+    lines.iter().any(is_signal)
+}
+
+pub(super) fn read(lines: &[Value], context: Context) -> Traces {
+    let mut spans = Vec::new();
+    for line in lines {
+        read_spans(line, &mut spans)?;
+    }
+    if spans.is_empty() {
+        return Err(TraceError::NoSpans);
+    }
+    let roles: Vec<Role> = spans.iter().map(Role::of).collect();
+    let file = File {
+        spans: &spans,
+        roles: &roles,
+        context,
+    };
+    let (mut runs, of_subagents) = find_runs(&spans, &roles);
+    if runs.is_empty() {
+        return Err(match of_subagents {
+            0 => file.no_calls(0..spans.len()),
+            calls => TraceError::OnlySubagents { calls },
+        });
+    }
+    runs.sort_by_cached_key(|run| {
+        let of_run = run.agent.iter().chain(&run.calls);
+        of_run.filter_map(|at| spans[*at].start).min()
+    });
+    let traces = runs.iter().zip(1..).map(|(run, number)| {
+        let mut trace = file.read(run);
+        trace.origin.repeat = (number > 1).then(|| number.to_string());
+        trace
+    });
+    let mut traces: Vec<Trace> = traces.collect();
+    if let Some(first) = traces.first_mut().and_then(|t| t.origin.spans.as_mut()) {
+        let others = lines.iter().filter(|line| line.get(SIGNALS[0]).is_none());
+        first.skipped_lines = others.count();
+        first.calls_of_subagents += of_subagents;
+    }
+    Ok(traces)
+}
+
+/// The spans of a file, and what each of them is.
+struct File<'a> {
+    spans: &'a [Span<'a>],
+    roles: &'a [Role],
+    context: Context<'a>,
+}
+
+impl File<'_> {
+    fn read(&self, run: &Run) -> Trace {
+        let agent = run.agent.map(|at| &self.spans[at]);
+        let all = || agent.into_iter().chain(self.of(&run.spans));
+        let first = |names| all().find_map(|span| span.first(names));
+        let conversation = first(CONVERSATION);
+        let service = all().find_map(|span| span.service);
+        let agents = run.spans.iter().filter(|at| {
+            let role = self.roles[**at];
+            matches!(role, Role::Agent(_))
+        });
+        let mut agents = run.agent.iter().chain(agents);
+        let names = [
+            agents.find_map(|at| self.spans[*at].first(AGENT_NAME)),
+            service.map(|service| (SERVICE, service)),
+            conversation,
+        ];
+        let mut found = Spans {
+            names: names
+                .into_iter()
+                .flatten()
+                .map(|(name, value)| (name.to_owned(), shortened(value, SHOWN)))
+                .collect(),
+            conversation: conversation.map(|(_, id)| id.to_owned()),
+            unknown_operations: self.unknown_operations(run),
+            has_agent: agent.is_some(),
+            lacks_spans: run.lacks_spans,
+            calls_of_subagents: run.of_subagents,
+            calls_outside: run.outside,
+            ..Spans::default()
+        };
+        let actions = self.read_actions(run, &mut found);
+        Trace {
+            origin: Origin {
+                model: first(MODEL).map(|(_, model)| model.to_owned()),
+                // The convention asks for the error that ended the work of an agent. Others leave
+                // it out. An error that is left here is not known.
+                says_end: agent.is_some_and(|agent| {
+                    let operation = agent.text(OPERATION);
+                    let is_of_convention =
+                        operation.is_some_and(|name| name.starts_with("invoke_"));
+                    is_of_convention && agent.error().is_none()
+                }),
+                spans: Some(found),
+                ..Origin::default()
+            },
+            actions,
+            outcome: Outcome::default(),
+        }
+    }
+
+    fn of<'s>(&'s self, places: &'s [usize]) -> impl Iterator<Item = &'s Span<'s>> {
+        places.iter().map(|at| &self.spans[*at])
+    }
+
+    fn read_actions(&self, run: &Run, found: &mut Spans) -> Result<Actions, TraceError> {
+        let agent = run.agent.map(|at| &self.spans[at]);
+        let error = agent.and_then(Span::error);
+        refuse_outage(error)?;
+        refuse_outage_code(error)?;
+        if run.calls.is_empty() {
+            return Err(match run.of_subagents {
+                0 => self.no_calls(run.spans.iter().copied()),
+                calls => TraceError::OnlySubagents { calls },
+            });
+        }
+        let mut calls = Vec::new();
+        for at in &run.calls {
+            let Role::Call(call) = self.roles[*at] else {
+                continue;
+            };
+            let span = &self.spans[*at];
+            let lacks = |what| TraceError::Structure {
+                problem: format!("the span of a tool call has no {what}"),
+            };
+            let tool = span.tool(call).ok_or_else(|| lacks("name of its tool"))?;
+            let start = span.start.ok_or_else(|| lacks("start time"))?;
+            calls.push((start, tool, span, call.tools));
+        }
+        // Spans are written when they end. Those that start together stay as they are in the file.
+        calls.sort_by_key(|(start, ..)| *start);
+
+        let mut tables = calls.iter().map(|(.., tools)| *tools);
+        let table = tables.next().filter(|first| tables.all(|t| t == *first));
+        let Context { tools, harness } = self.context;
+        let tables = [table.unwrap_or(ANY_TOOLS), ANY_TOOLS];
+        let mut recorder = Recorder::new(tools.of(harness, &tables));
+        let mut times = Vec::new();
+        for (start, tool, span, _) in calls {
+            found.lacks_attributes |= span.has_lost_attributes;
+            found.lacks_ends |= span.end.is_none();
+            if span.shows(NOT_RUN.0) {
+                recorder.request();
+                found.calls_not_run += 1;
+                continue;
+            }
+            let arguments = span.arguments();
+            found.calls += 1;
+            found.calls_without_arguments += usize::from(arguments.is_none());
+            found.written_by.extend(
+                span.written_by
+                    .filter(|name| is_name(name))
+                    .map(str::to_owned),
+            );
+            times.push((start, span.end.unwrap_or(start)));
+            let ms = i64::try_from(start / NANOSECONDS_PER_MS).ok();
+            recorder.call(tool, &arguments.map_or(Value::Null, Value::Object), ms);
+        }
+        found.lacks_ends |= agent.is_some_and(|agent| agent.end.is_none());
+        found.lacks_attributes |= agent.is_some_and(|agent| agent.has_lost_attributes);
+        found.overlapping_calls = overlapping(&times);
+        Ok(recorder.finish(None))
+    }
+
+    /// Operations that Halbrand does not know, one of which could be the call of a tool.
+    fn unknown_operations(&self, run: &Run) -> BTreeSet<String> {
+        let others = run.spans.iter().filter(|at| {
+            let role = self.roles[**at];
+            matches!(role, Role::Other)
+        });
+        let names = others.filter_map(|at| self.spans[*at].text(OPERATION));
+        let is_known = |name: &str| {
+            name.contains("memory") || OPERATIONS.iter().any(|(known, _)| *known == name)
+        };
+        let unknown = names.filter(|name| is_name(name) && !is_known(name));
+        unknown.map(str::to_owned).collect()
+    }
+
+    /// Says what these spans are, because none of them is the call of a tool.
+    fn no_calls(&self, places: impl Iterator<Item = usize> + Clone) -> TraceError {
+        let spans = || places.clone().map(|at| &self.spans[at]);
+        let kinds = KINDS
+            .iter()
+            .flat_map(|(kind, _)| spans().filter_map(|span| span.text(kind)));
+        let seen = [
+            (
+                "operations",
+                most_common(spans().filter_map(|span| span.text(OPERATION))),
+            ),
+            ("kinds", most_common(kinds)),
+            // A whole name can be a text that somebody wrote.
+            (
+                "names",
+                most_common(spans().filter_map(|span| span.name.split(' ').next())),
+            ),
+        ];
+        let seen = seen.iter().filter(|(_, names)| !names.is_empty());
+        let seen: Vec<String> = seen
+            .map(|(what, names)| format!("the {what} {}", names.join(", ")))
+            .collect();
+        let known: BTreeSet<&str> = TOOL_CALLS.iter().map(|call| call.read_from).collect();
+        TraceError::NoToolSpans {
+            seen: seen.join(" and "),
+            known: Vec::from_iter(known).join(", "),
+        }
+    }
+}
+
+/// The most common of these names, without texts that are something else.
+fn most_common<'a>(names: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for name in names.filter(|name| is_name(name)) {
+        *counts.entry(name).or_default() += 1;
+    }
+    let mut names: Vec<_> = counts.into_iter().collect();
+    names.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    names
+        .into_iter()
+        .take(NAMES)
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// How many calls ran at the same time as another one, so that nothing says which one the agent
+/// asked for first. The calls are pairs of a start and an end, sorted by their start.
+fn overlapping(calls: &[(u64, u64)]) -> usize {
+    let mut count = 0;
+    let mut group = 0;
+    let mut last = (0, 0);
+    for (start, end) in calls {
+        if group > 0 && (*start < last.1 || *start == last.0) {
+            group += 1;
+            count += if group == 2 { 2 } else { 1 };
+        } else {
+            group = 1;
+        }
+        last = (*start, last.1.max(*end));
+    }
+    count
+}
+
+/// Why a file cannot be read that holds spans in another form.
+pub(super) fn refuse_other_forms(entries: &[Value]) -> Result<(), TraceError> {
+    let is_span = |entry: &Value| {
+        let of_python = entry.pointer("/context/trace_id").is_some();
+        let of_javascript = entry.get("spanId").is_some() || entry.get("_spanContext").is_some();
+        (of_python && entry.get("start_time").is_some())
+            || (of_javascript && entry.get("startTime").is_some())
+    };
+    match entries.iter().any(is_span) {
+        true => Err(other_form(
+            "the output of a console exporter or a span object",
+        )),
+        false => Ok(()),
+    }
+}
+
+/// The same for a text that is not JSON as a whole, such as one object after another.
+pub(super) fn refuse_other_text(text: &str) -> Result<(), TraceError> {
+    let mut values = serde_json::Deserializer::from_str(text).into_iter::<Value>();
+    if let Some(Ok(first)) = values.next() {
+        refuse_other_forms(&[first])?;
+    }
+    // JavaScript shows an object as it stands in code.
+    let mut lines = text.lines().take(100).map(str::trim_start);
+    match lines.any(|line| line.starts_with("traceId: '")) {
+        true => Err(other_form("the output of a console exporter")),
+        false => Ok(()),
+    }
+}
+
+/// Why a file with this start cannot be read if it is a binary export.
+pub(crate) fn refuse_binary(start: &[u8]) -> Result<(), TraceError> {
+    // Protobuf writes the length of a name before it, which JSON cannot hold in this form.
+    let name = b"\x0a\x0cservice.name";
+    match start.windows(name.len()).any(|part| part == name) {
+        true => Err(other_form("OTLP in its binary form")),
+        false => Ok(()),
+    }
+}
+
+fn other_form(what: &'static str) -> TraceError {
+    TraceError::Unsupported {
+        what,
+        instead: "Export the spans of OpenTelemetry as OTLP JSON, for example with the file \
+                  exporter of the collector",
+    }
+}

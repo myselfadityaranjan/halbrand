@@ -7,7 +7,7 @@ use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
 use crate::archive::{is_archive, Archive};
-use crate::formats::{self, is_own, Kind};
+use crate::formats::{self, is_own, refuse_binary, Kind};
 use crate::json::{decode, decode_start, is_utf16, parse_json, parse_line, parse_lines};
 use crate::room::{Held, Room, ROOM};
 use crate::trace::{read_events, Context, Trace, TraceError};
@@ -106,6 +106,7 @@ fn read_within(room: &Room, file: &File, context: Context) -> Result<Content, Tr
     if is_packed(start) {
         return Err("it is packed. Unpack it first".to_owned().into());
     }
+    refuse_binary(start)?;
     if !is_utf16(start) {
         match kind_of_lines(from, room)? {
             Kind::Nothing => return Ok(Content::default()),

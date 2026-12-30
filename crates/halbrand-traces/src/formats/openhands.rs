@@ -80,6 +80,7 @@ pub(super) fn read_row(row: &Value, context: Context) -> Trace {
             repeat: attempt.filter(|n| *n > 1).map(|n| n.to_string()),
             complete: false,
             says_end: true,
+            spans: None,
         },
         actions: actions.map(|actions| Actions {
             harness_version: version,

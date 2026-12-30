@@ -642,6 +642,10 @@ fn pokes() -> Vec<(&'static str, String)> {
     };
     let harbor_call = json!({"function_name": "poke", "arguments": nothing});
     let harbor_step = json!({"source": "agent", "tool_calls": [harbor_call]});
+    let span = json!({"traceId": "a".repeat(32), "spanId": "a".repeat(16), "name": "poke",
+    "startTimeUnixNano": "1", "attributes": [
+        {"key": "codex.tool.phase", "value": {"stringValue": "dispatch"}}
+    ]});
     vec![
         (
             "own",
@@ -689,6 +693,7 @@ fn pokes() -> Vec<(&'static str, String)> {
                 json!({"type": "response_item", "payload": {"type": "poke_call"}}),
             ]),
         ),
+        ("otel", json!({"resourceSpans": [{"scopeSpans": [{"spans": [span]}]}]}).to_string()),
     ]
 }
 
@@ -704,9 +709,10 @@ fn the_printed_list_of_tools_can_be_filled_in_for_every_format() {
             "inspect" | "solver" => "*",
             _ => "{task}",
         };
-        // The path names the harness, or only the file does. A list of messages does not say it.
+        // The path names the harness, or only the file does. Not every format says it.
         let named_by = ["{harness}", "*"];
-        for harness in &named_by[..if format == "messages" { 1 } else { 2 }] {
+        let is_silent = matches!(format, "messages" | "otel");
+        for harness in &named_by[..if is_silent { 1 } else { 2 }] {
             let layout: Layout = format!("{harness}/{{agent}}/{task}.jsonl").parse().unwrap();
             let read = |tools: &ToolMap| {
                 let found = read_folder(root.path(), &layout, tools);

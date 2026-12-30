@@ -7,6 +7,7 @@ use thiserror::Error;
 use crate::action::Actions;
 use crate::formats;
 use crate::recorder::Recorder;
+use crate::spans::Spans;
 use crate::tools::{is_name, ToolMap};
 
 /// One run of an agent, as far as its trace describes it.
@@ -36,6 +37,8 @@ pub struct Origin {
     pub complete: bool,
     /// Whether the trace would say that an outage ended the run.
     pub says_end: bool,
+    /// What else there is to say about a run that was read from spans of OpenTelemetry.
+    pub spans: Option<Spans>,
 }
 
 /// How a run ended, as far as the trace says so.
@@ -92,6 +95,22 @@ pub enum TraceError {
          docs/data-contract.md"
     )]
     UnknownCall { name: String },
+    #[error(
+        "an OpenTelemetry file without spans cannot be read. Export the traces as OTLP JSON, \
+         because logs and metrics do not say what an agent did in which order"
+    )]
+    NoSpans,
+    #[error(
+        "none of its spans is the call of a tool in a form that Halbrand knows. It has {seen}. The \
+         calls of these programs are known: {known}. If yours is newer or another one, please \
+         report what its spans are called"
+    )]
+    NoToolSpans { seen: String, known: String },
+    #[error(
+        "it holds no tool call of the agent itself, only {calls} of subagents. What subagents do \
+         does not count"
+    )]
+    OnlySubagents { calls: usize },
     #[error("the run did not end by itself{}", of_reason(.reason.as_deref()))]
     CutShort { reason: Option<String> },
     #[error(
@@ -137,12 +156,15 @@ impl TraceError {
             | Self::ActionsNotRecorded
             | Self::UnknownVersion { .. }
             | Self::Pattern { .. }
-            | Self::Part { .. } => true,
+            | Self::Part { .. }
+            | Self::OnlySubagents { .. } => true,
             Self::NotJson
             | Self::LineNotJson { .. }
             | Self::NotRead { .. }
             | Self::Structure { .. }
             | Self::NoActions
+            | Self::NoSpans
+            | Self::NoToolSpans { .. }
             | Self::Unsupported { .. }
             | Self::Line { .. } => false,
         }
@@ -178,7 +200,7 @@ pub(crate) struct Context<'a> {
 impl<'a> Context<'a> {
     /// `table` names the harness whose tools the format has.
     pub(crate) fn recorder(self, table: &'a str) -> Recorder<'a> {
-        Recorder::new(self.tools.of(self.harness, table))
+        Recorder::new(self.tools.of(self.harness, &[table]))
     }
 }
 

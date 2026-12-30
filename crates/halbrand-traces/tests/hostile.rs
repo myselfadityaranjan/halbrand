@@ -18,7 +18,7 @@ macro_rules! fixtures {
 }
 
 /// A made-up trace in each format.
-const TRACES: [(&str, &[u8]); 12] = fixtures![
+const TRACES: [(&str, &[u8]); 15] = fixtures![
     "atif_v1.json",
     "atif_v2.atif.jsonl",
     "claude_code.jsonl",
@@ -27,6 +27,9 @@ const TRACES: [(&str, &[u8]); 12] = fixtures![
     "mini_swe_agent_v1.json",
     "mini_swe_agent_v2.json",
     "openhands_rows.jsonl",
+    "otel_claude_code.jsonl",
+    "otel_convention.json",
+    "otel_several.jsonl",
     "swe_agent.traj",
     "swe_agent_harbor.json",
     "swe_agent_typed.traj",
@@ -271,6 +274,24 @@ proptest! {
     }
 }
 
+/// The calls of one run, whose program says as many things about itself, but not its name.
+fn calls_of_one_program(n: usize) -> String {
+    let trace = "1".repeat(32);
+    let call = |id| {
+        format!(
+            "{{\"traceId\": \"{trace}\", \"spanId\": \"{id:016x}\", \"name\": \"ai.toolCall\", \
+             \"startTimeUnixNano\": 1}}"
+        )
+    };
+    let calls: Vec<String> = (1..=n).map(call).collect();
+    format!(
+        "{{\"resourceSpans\": [{{\"resource\": {{\"attributes\": [{}{{}}]}}, \"scopeSpans\": \
+         [{{\"spans\": [{}]}}]}}]}}",
+        "{\"key\": \"a\"},".repeat(n),
+        calls.join(", ")
+    )
+}
+
 /// Time must grow with the size of a file and not with its square.
 #[test]
 fn large_files_are_read_quickly() {
@@ -295,6 +316,9 @@ fn large_files_are_read_quickly() {
         ),
         format!("{{\"messages\": \"{}\"}}", "```bash\\n".repeat(n)),
         "\u{0}".repeat(n),
+        "{\"resourceSpans\": []}\n".repeat(n),
+        format!("{{\"resourceSpans\": [{}{{}}]}}", "{},".repeat(n)),
+        calls_of_one_program(n / 4),
     ];
     for text in files {
         let root = TempDir::new().unwrap();

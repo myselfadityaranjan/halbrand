@@ -76,7 +76,7 @@ pub(super) fn read<V: Borrow<Value>>(
             let run = Run {
                 first_line: line,
                 version: None,
-                recorder: Recorder::new(context.tools.of(None, &key.harness)),
+                recorder: Recorder::new(context.tools.of(None, &[&key.harness])),
                 steps: Vec::new(),
                 end: None,
             };
@@ -142,6 +142,7 @@ fn trace(key: Key, mut run: Run) -> Result<Trace, TraceError> {
             model: None,
             complete: true,
             says_end: run.end.is_some(),
+            spans: None,
         },
         actions,
         outcome: run.end.map(|end| end.outcome).unwrap_or_default(),

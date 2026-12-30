@@ -1,0 +1,261 @@
+//! Reads the spans in OTLP JSON.
+
+use serde_json::{Map, Value};
+
+use super::names::{
+    Form, InEvent, Name, Sign, ToolCall, ARGUMENTS, ARGUMENTS_IN_EVENT, CALL_ID, CUT, ERROR,
+    ERROR_IN_EVENT, HANDOFF, NO_CALL_ID, OPERATION, PACKED, SERVICE, TOOL, TOOL_IN_SPAN,
+};
+use crate::fields::{optional_list, text};
+use crate::json::parse_json;
+use crate::trace::TraceError;
+
+/// How many lists and objects inside each other an argument keeps. No rule looks deeper.
+const DEEPEST_ARGUMENT: usize = 4;
+/// The status of a span that ended with an error.
+const FAILED: u8 = 2;
+
+/// One step of a program that somebody traced.
+pub(super) struct Span<'a> {
+    pub trace: u128,
+    pub id: u64,
+    pub parent: Option<u64>,
+    pub name: &'a str,
+    /// In nanoseconds since 1970.
+    pub start: Option<u64>,
+    pub end: Option<u64>,
+    /// Whether the program left out attributes, because there were too many.
+    pub has_lost_attributes: bool,
+    has_failed: bool,
+    attributes: &'a [Value],
+    events: &'a [Value],
+    /// The program that the span comes from.
+    pub service: Option<&'a str>,
+    /// The library that wrote the span.
+    pub written_by: Option<&'a str>,
+}
+
+/// Reads all spans of one export, which is a file or a line of it.
+pub(super) fn read_spans<'a>(
+    export: &'a Value,
+    spans: &mut Vec<Span<'a>>,
+) -> Result<(), TraceError> {
+    for of_resource in optional_list(export, "resourceSpans")? {
+        let resource = match of_resource.get("resource") {
+            Some(resource) => optional_list(resource, "attributes")?,
+            None => &[],
+        };
+        let service = find(resource, SERVICE).and_then(as_text);
+        for of_scope in optional_list(of_resource, "scopeSpans")? {
+            let written_by = of_scope.pointer("/scope/name").and_then(Value::as_str);
+            for span in optional_list(of_scope, "spans")? {
+                let has_parent = match span.get("parentSpanId") {
+                    None | Some(Value::Null) => false,
+                    Some(parent) => parent != "" && parent != "0000000000000000",
+                };
+                let parent = match has_parent {
+                    true => Some(id(span, "parentSpanId", 16)? as u64),
+                    false => None,
+                };
+                spans.push(Span {
+                    trace: id(span, "traceId", 32)?,
+                    id: id(span, "spanId", 16)? as u64,
+                    parent,
+                    name: span.get("name").and_then(Value::as_str).unwrap_or_default(),
+                    start: above_zero(span, "startTimeUnixNano"),
+                    end: above_zero(span, "endTimeUnixNano"),
+                    has_lost_attributes: above_zero(span, "droppedAttributesCount").is_some(),
+                    has_failed: span
+                        .pointer("/status/code")
+                        .is_some_and(|code| *code == FAILED),
+                    attributes: optional_list(span, "attributes")?,
+                    events: optional_list(span, "events")?,
+                    service,
+                    written_by: written_by.filter(|name| !name.is_empty()),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// An id of so many hexadecimal digits.
+fn id(span: &Value, name: &str, digits: usize) -> Result<u128, TraceError> {
+    let id = text(span, name)?;
+    let is_hex = id.len() == digits && id.bytes().all(|digit| digit.is_ascii_hexdigit());
+    let id = is_hex.then(|| u128::from_str_radix(id, 16).ok()).flatten();
+    id.filter(|id| *id > 0)
+        .ok_or_else(|| TraceError::Structure {
+            problem: format!("a '{name}' does not have {digits} hexadecimal digits"),
+        })
+}
+
+/// A number, which can be text because not every program can hold a large one exactly. Zero stands
+/// for one that is not known.
+fn above_zero(span: &Value, name: &str) -> Option<u64> {
+    let number = match span.get(name)? {
+        Value::String(digits) => digits.parse().ok(),
+        other => other.as_u64(),
+    };
+    number.filter(|number| *number > 0)
+}
+
+/// The value of an attribute in a list of them.
+fn find<'a>(attributes: &'a [Value], name: &str) -> Option<&'a Value> {
+    let is_it = |attribute: &&Value| attribute.get("key").is_some_and(|key| key == name);
+    attributes.iter().find(is_it)?.get("value")
+}
+
+fn as_text(value: &Value) -> Option<&str> {
+    let text = value.get("stringValue")?.as_str()?;
+    (!text.is_empty()).then_some(text)
+}
+
+/// A value of an attribute as the JSON that it stands for.
+fn plain(value: &Value, levels: usize) -> Value {
+    let Some((kind, content)) = value.as_object().and_then(|fields| fields.iter().next()) else {
+        return Value::Null;
+    };
+    let values = || content.get("values").and_then(Value::as_array);
+    match kind.as_str() {
+        "stringValue" | "boolValue" | "intValue" | "doubleValue" => content.clone(),
+        "arrayValue" if levels > 0 => {
+            let values = values().into_iter().flatten();
+            values.map(|value| plain(value, levels - 1)).collect()
+        }
+        "kvlistValue" if levels > 0 => {
+            let fields = values().into_iter().flatten().filter_map(|field| {
+                let name = field.get("key")?.as_str()?;
+                let value = field.get("value").unwrap_or(&Value::Null);
+                Some((name.to_owned(), plain(value, levels - 1)))
+            });
+            Value::Object(fields.collect())
+        }
+        _ => Value::Null,
+    }
+}
+
+/// The fields of an object, or of a text that holds one.
+fn object(value: Value) -> Option<Map<String, Value>> {
+    match value {
+        Value::Object(fields) => Some(fields),
+        Value::String(text) => match parse_json(&text)? {
+            Value::Object(fields) => Some(fields),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+impl<'a> Span<'a> {
+    fn attribute(&self, name: &str) -> Option<&'a Value> {
+        find(self.attributes, name)
+    }
+
+    pub fn text(&self, name: &str) -> Option<&'a str> {
+        self.attribute(name).and_then(as_text)
+    }
+
+    /// The first of these attributes that the span has, and its value.
+    pub fn first(&self, names: &[Name]) -> Option<(&'static str, &'a str)> {
+        let mut names = names.iter();
+        names.find_map(|(name, _)| Some((*name, self.text(name)?)))
+    }
+
+    pub fn shows(&self, sign: Sign) -> bool {
+        let operation = || self.text(OPERATION);
+        match sign {
+            Sign::Operation(value) => operation() == Some(value),
+            Sign::OperationStart(start) => operation().is_some_and(|name| name.starts_with(start)),
+            Sign::Attribute(name, value) => self.text(name) == Some(value),
+            Sign::AttributeOfRoot(name, value) => {
+                self.parent.is_none() && self.text(name) == Some(value)
+            }
+            Sign::Span(name) => self.name == name,
+        }
+    }
+
+    /// The name of the tool that the span is a call of.
+    pub fn tool(&self, call: &ToolCall) -> Option<&'a str> {
+        let named = self.first(TOOL).map(|(_, tool)| tool);
+        let of_span =
+            || Some(self.name).filter(|name| call.is_named_after_tool && !name.is_empty());
+        let in_span = || {
+            let after = self.name.strip_prefix(TOOL_IN_SPAN.0)?;
+            after.split_whitespace().next()
+        };
+        let handoff = || self.name.starts_with(HANDOFF.0).then_some(HANDOFF.0);
+        named.or_else(of_span).or_else(in_span).or_else(handoff)
+    }
+
+    /// The error that the span ended with. It is empty if the span does not name it.
+    pub fn error(&self) -> Option<&'a str> {
+        // The ones before the last did not end it.
+        let in_event = || self.in_events(ERROR_IN_EVENT).last().and_then(as_text);
+        let unnamed = || self.has_failed.then(|| in_event().unwrap_or_default());
+        self.text(ERROR).or_else(unnamed)
+    }
+
+    pub fn call_id(&self) -> Option<&'a str> {
+        let (_, id) = self.first(CALL_ID)?;
+        NO_CALL_ID.iter().all(|(none, _)| *none != id).then_some(id)
+    }
+
+    /// The arguments of a call, unless they are not there, were cut or cannot be read.
+    pub fn arguments(&self) -> Option<Map<String, Value>> {
+        let mut known = ARGUMENTS.iter();
+        let found = known.find_map(|(name, form, _)| Some((*name, *form, self.attribute(name)?)));
+        let Some((name, form, value)) = found else {
+            return self.arguments_in_event();
+        };
+        let mark = self.attribute(&format!("{name}{}", CUT.0));
+        if mark.is_some_and(|mark| plain(mark, 0) != Value::Bool(false)) {
+            return None;
+        }
+        match form {
+            Form::All => {
+                let arguments = object(plain(value, DEEPEST_ARGUMENT))?;
+                unpacked(name, arguments)
+            }
+            Form::AllOrIn(field) => {
+                let mut arguments = object(plain(value, DEEPEST_ARGUMENT))?;
+                match arguments.len() {
+                    1 if arguments.contains_key(field) => object(arguments.remove(field)?),
+                    _ => Some(arguments),
+                }
+            }
+            Form::One(argument, longest) => {
+                let text = as_text(value).filter(|text| text.chars().count() < longest)?;
+                Some(Map::from_iter([(argument.to_owned(), text.into())]))
+            }
+        }
+    }
+
+    fn arguments_in_event(&self) -> Option<Map<String, Value>> {
+        let value = self.in_events(ARGUMENTS_IN_EVENT).next()?;
+        object(plain(value, DEEPEST_ARGUMENT))
+    }
+
+    fn in_events(&self, (event, attribute, _): InEvent) -> impl Iterator<Item = &'a Value> {
+        let events = self.events.iter();
+        let events = events.filter(move |found| found.get("name").is_some_and(|n| n == event));
+        events.filter_map(move |event| {
+            let attributes = event.get("attributes")?.as_array()?;
+            find(attributes, attribute)
+        })
+    }
+}
+
+/// The arguments themselves, if the attribute packs them into another object.
+fn unpacked(attribute: &str, mut arguments: Map<String, Value>) -> Option<Map<String, Value>> {
+    let mut packed = PACKED.iter();
+    let fields = packed.find_map(|(name, mark, fields, _)| {
+        (*name == attribute && arguments.contains_key(*mark)).then_some(*fields)
+    });
+    match fields {
+        None => Some(arguments),
+        Some(fields) => fields
+            .iter()
+            .find_map(|field| object(arguments.remove(*field)?)),
+    }
+}
