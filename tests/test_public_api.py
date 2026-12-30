@@ -407,25 +407,39 @@ def halbrand(*arguments: str, folder: Path) -> subprocess.Popen[str]:
     return subprocess.Popen(command, cwd=folder, stdout=pipe, stderr=pipe, text=True)
 
 
-def test_every_argument_reaches_the_core(tmp_path: Path) -> None:
+LAYOUT = "{agent}/{harness}/{task}.json"
+
+
+@pytest.fixture
+def unusual_traces(tmp_path: Path) -> tuple[Path, Path]:
+    """Traces that only the right arguments can read, and the rules for their tool."""
     call = {"function": {"name": "ask_the_boss", "arguments": '{"question": "why?"}'}}
     for agent in ("alpha", "beta", "gamma"):
         reply = {"role": "assistant", "content": agent, "tool_calls": [call]}
         write(tmp_path / f"traces/{agent}/editor/1.json", json.dumps([reply]))
     rules = tmp_path / "tools.toml"
     rules.write_text('["*"]\nask_the_boss = "read"\n')
+    return tmp_path / "traces", rules
+
+
+def assert_read_as_told(study: hb.Study) -> None:
+    assert study.bundle.read_study_config()["candidates"] == ["alpha", "beta"]
+    assert {row["runner"] for row in study.bundle.read_context()} == {"editor"}
+    assert {row["event_kind"] for row in study.bundle.read_observations()} == {"read"}
+
+
+def test_every_argument_reaches_the_core(tmp_path: Path, unusual_traces: tuple[Path, Path]) -> None:
+    folder, rules = unusual_traces
     imported = hb.Study.from_traces(
-        tmp_path / "traces",
+        folder,
         tmp_path / "imported.hb",
-        layout="{agent}/{harness}/{task}.json",
+        layout=LAYOUT,
         outsiders=["gamma"],
         cutoffs=[3, 7],
         tools=rules,
     )
-    config = imported.bundle.read_study_config()
-    assert (config["candidates"], config["cutoffs_steps"]) == (["alpha", "beta"], [3, 7])
-    assert {row["runner"] for row in imported.bundle.read_context()} == {"editor"}
-    assert {row["event_kind"] for row in imported.bundle.read_observations()} == {"read"}
+    assert_read_as_told(imported)
+    assert imported.bundle.read_study_config()["cutoffs_steps"] == [3, 7]
 
     made = hb.Study.from_toml(
         imported.bundle.study_toml_path,
@@ -440,6 +454,24 @@ def test_every_argument_reaches_the_core(tmp_path: Path) -> None:
     fit = study.train(estimator="logistic", challenger="majority")
     assert set(fit["models"]) == {"logistic", "majority"}
     assert set(study.evaluate(model_name="majority")["models"]) == {"majority"}
+
+
+def test_every_option_reaches_the_study(
+    tmp_path: Path, unusual_traces: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder, rules = map(str, unusual_traces)
+    how = ["--layout", LAYOUT, "--tools", rules]
+    assert cli.main(["import", folder, "--list-tools", *how]) == 0
+    assert 'ask_the_boss = "read"' in capsys.readouterr().out
+    out = str(tmp_path / "imported.hb")
+    assert cli.main(["import", folder, "--out", out, "--outsider", "gamma", *how]) == 0
+    assert_read_as_told(hb.Study(out))
+
+    demo = str(hb.Study.synthetic(tmp_path / "demo.hb").root)
+    assert cli.main(["fit", demo, "--model", "logistic", "--challenger", "majority"]) == 0
+    capsys.readouterr()
+    assert cli.main(["test", demo, "--model", "majority", "--json"]) == 0
+    assert set(json.loads(capsys.readouterr().out)["models"]) == {"majority"}
 
 
 def test_the_package_runs_as_a_program(traces: Path) -> None:
