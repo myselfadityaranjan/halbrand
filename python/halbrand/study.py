@@ -91,7 +91,15 @@ def _extract_feature_map(
 
 
 # Changing any of these after training would score a model under settings it was not made for.
-_MODEL_SETTINGS = ("candidates", "extract", "gate", "outside_candidate_test", "primary", "seed")
+_MODEL_SETTINGS = (
+    "candidates",
+    "extract",
+    "gate",
+    "group_by",
+    "outside_candidate_test",
+    "primary",
+    "seed",
+)
 _REPORTS = ("plan", "audit", "fit", "evaluation")
 
 
@@ -240,8 +248,8 @@ class Study:
 
         This is also the step that accepts changes to study.toml.
         """
-        self.bundle.record_study_toml()
-        return self._plan()
+        with self.bundle.accepting_study_toml():
+            return self._plan()
 
     def _plan(self) -> dict[str, Any]:
         cfg = self.bundle.read_study_config()
@@ -774,7 +782,7 @@ class Study:
                     f"outsiders_named={o['named_wrongly']}/{o['assigned']}, "
                     f"gate={m_data['gate']['status']}"
                 )
-                lines += unfamiliar_lines(m_data["slices"])
+                lines += unfamiliar_lines(m_data.get("slices", {}))
         return "\n".join(lines)
 
     def withdraw(self, record_id: str, reason: str) -> dict[str, Any]:
