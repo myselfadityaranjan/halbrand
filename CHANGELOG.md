@@ -10,9 +10,11 @@ There was no 0.2 release. Its changes are included here.
 
 - `halbrand demo --preset harness` makes a study of four coding agents in two harnesses and runs `halbrand check` on it, so you can see a YES and a NO without traces of your own. [There are other made-up studies to try](docs/demos.md), and `--seed` gives another one of the same kind.
 - `halbrand check` tells whether the harness could explain the differences between agents, on one screen or as JSON. It runs in Rust, in the new crate `halbrand-check`, and [its error rates are measured](docs/harness-check.md#how-often-it-is-wrong).
-- `halbrand import` turns a folder of traces into a study. It reads OpenHands, mini-swe-agent, SWE-agent, Claude Code, Codex, JSON logs of Inspect, and the runs of a [Harbor](https://github.com/harbor-framework/harbor) job with `--layout harbor`.
+- `halbrand import` turns a folder of traces into a study. It reads OpenHands, mini-swe-agent, SWE-agent, Claude Code, Codex, the logs of Inspect (`.eval` or JSON), and the runs of a [Harbor](https://github.com/harbor-framework/harbor) job with `--layout harbor`.
 - `halbrand import` keeps the score, result and cost of each run, and `halbrand check` compares the scores. `check` also repeats what the import warned about.
 - `halbrand import` warns if the traces do not say how their runs ended, because failed runs then count like finished ones.
+- `{group}` in `--layout`, and `group` in our own trace format, [name tasks that belong together](docs/data-contract.md#importing-agent-traces), such as those of one repository. `plan` keeps them in one part of the study, and `check` counts them as related.
+- `halbrand import` warns about traces that do not fit the layout, about paths that can be read in more than one way, and about one model under two provider names.
 - [Using Halbrand from Python](docs/python.md): `import_traces`, `Study.from_traces`, `report_text`, `python -m halbrand`, a type for every report in `halbrand.reports`, and exact exceptions such as `NotReadyError`. All of them are still a `ValueError`.
 - The Rust crate `halbrand` has every step of a study, from `Study::import` to `Study::test`, and the made-up studies.
 - `halbrand_check::diff` in Rust compares two versions of one agent on the same tasks: worse, better, no worse than a margin, or can't tell. It has no command yet. [Its error rates are measured](docs/compare-versions.md#how-often-it-is-wrong).
@@ -60,8 +62,8 @@ There was no 0.2 release. Its changes are included here.
 - Scorecards use the new interval, as `uncertainty.accuracy`.
 - `halbrand.hollin` no longer exports the classes for estimators, the gate and preprocessing. Use `Study.train` and `score_model`.
 - Traces are read by Rust, in the new crate `halbrand-traces`. `halbrand.adapters.read_trace` takes the text of a trace and detects its format.
-- `halbrand import` keeps repeated runs of a task, stores the version of the harness for each run, follows links, and names the files it could not read. It reads the folder in Rust and uses all processor cores.
-- Shell commands are read as a shell reads them. Python code in a command that writes files is an `edit`, code that starts tests is a `test`, and test runners of other languages are known. About 2% of the commands in the public SWE-bench traces count as something else than before, so import older studies again.
+- `halbrand import` keeps repeated runs of a task, stores the version of the harness for each run, follows links, and names the files it could not read. It reads the folder in Rust, uses all processor cores, and reads large files with one run or step per line piece by piece.
+- Shell commands are read as a shell reads them. Python code in a command that writes files is an `edit`, code that starts tests is a `test`, and test runners of other languages are known. A command behind `docker exec`, `ssh`, `su -c`, `tmux send-keys` and similar counts as what it starts. About 2% of the commands in the public SWE-bench traces count as something else than before, so import older studies again.
 - A plan lists at most 100 recommended runs. `missing_count` still counts all that are missing.
 - Repeats of a task form blocks of their own, so agents can have different numbers of repeats.
 - Two different runs never share an id. Only names that would look the same when joined get a new one, such as the second run of `t` and the first run of `t/2`.
@@ -78,6 +80,11 @@ There was no 0.2 release. Its changes are included here.
 ### Fixed
 
 - A count that is negative or too large for the computer, such as `--target` with 20 digits, is refused by name with the allowed range, instead of ending in a traceback.
+- A failed attempt no longer takes the place of a good run of the same agent and task, and its score no longer counts beside that of the good run.
+- A chat log of an unknown harness is refused, instead of being read from the commands that its text quotes.
+- `halbrand import` asks about a tool if most of its calls lack the argument that the built-in rule looks at.
+- `halbrand import` reads our own format in UTF-16, names the mistake if the first line is wrong, and reads traces with huge numbers and very deep values.
+- `halbrand import --out .` works in an empty folder, and `--out` can be a link to one.
 - Several problems that could make an audit recommendation, a rejection rate or a withdrawal wrong. [KNOWN_ISSUES.md](KNOWN_ISSUES.md#fixed-on-main) lists each of them.
 
 ## 0.1.0 (2026-12-29)
