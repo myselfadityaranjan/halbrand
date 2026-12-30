@@ -29,6 +29,11 @@ impl Call<'_> {
 /// would be missing without a word.
 pub(super) fn calls_in(message: &Value) -> Result<Vec<Call<'_>>, TraceError> {
     refuse_unknown_forms(message, &["tool_calls", "function_call"])?;
+    // Gemini has its calls in a list of this name.
+    let parts = message.get("parts").and_then(Value::as_array);
+    for part in parts.into_iter().flatten() {
+        refuse_unknown_forms(part, &[])?;
+    }
     let listed = optional_list(message, "tool_calls")?.iter().map(|call| {
         let id = call.get("id").and_then(Value::as_str);
         function(field(call, "function")?, id)

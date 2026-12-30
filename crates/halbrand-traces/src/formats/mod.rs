@@ -104,11 +104,9 @@ impl Start {
                 return Self { lines, kind };
             }
         }
-        let mut values = lines.iter().flatten().map(|(_, value)| value);
-        let kind = match values.next() {
-            Some(first) if !atif_v2::is_log(first) && own::is_own(first, values, 1) => Kind::Own,
-            _ => Kind::Log,
-        };
+        let values = || lines.iter().flatten().map(|(_, value)| value);
+        let is_own = !values().next().is_some_and(atif_v2::is_log) && is_own(values(), 1);
+        let kind = if is_own { Kind::Own } else { Kind::Log };
         Self { lines, kind }
     }
 

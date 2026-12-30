@@ -9,11 +9,14 @@ use sha2::{Digest as _, Sha256};
 use crate::archive::{is_archive, Archive};
 use crate::formats::{self, Line, Start, LOOKED_AT};
 use crate::json::{decode, decode_start, is_utf16, parse_json, parse_line, parse_lines};
-use crate::room::Share;
+use crate::room::{Share, SMALL};
 use crate::trace::{read_events, read_value, Context, Trace, TraceError};
 
 /// How many bytes of a file are read at first to find out what it is.
 const START: usize = 1 << 16;
+
+/// How a file starts that gzip packed.
+const GZIP: &[u8] = b"\x1F\x8B";
 
 /// The first lines of a file are not looked at if they are longer than this together.
 const MOST_LOOKED_AT: usize = 64 << 20;
@@ -54,18 +57,19 @@ fn open(file: &File) -> Result<std::fs::File, String> {
 }
 
 /// How large a file is. One that cannot be opened needs no room.
-pub(crate) fn size_of(file: &File) -> u64 {
+fn size_of(file: &File) -> u64 {
     let size = |path: &PathBuf| Some(std::fs::metadata(path).ok()?.len());
     file.as_ref().ok().and_then(size).unwrap_or(0)
 }
 
 /// The text of a file, or why there is none.
 pub(crate) fn text_of(file: &File) -> Result<String, String> {
-    text_within(file, &mut Share::of(size_of(file)))
+    text_within(file, &mut Share::new())
 }
 
 /// The text of a file, which counts towards what it shares with others.
 pub(crate) fn text_within(file: &File, share: &mut Share) -> Result<String, String> {
+    share.expect(size_of(file));
     let mut bytes = Vec::new();
     let read = open(file)?.take(share.text() + 1).read_to_end(&mut bytes);
     read.map_err(|problem| not_opened(&said(&problem)))?;
@@ -78,7 +82,6 @@ pub(crate) fn text_within(file: &File, share: &mut Share) -> Result<String, Stri
 
 /// Reads a file in any supported format. The list of traces is empty if it is something else.
 pub(crate) fn read_file(file: &File, context: Context) -> Result<Content, String> {
-    let bytes = size_of(file);
     let mut from = BufReader::with_capacity(START, open(file)?);
     let start = from
         .fill_buf()
@@ -86,15 +89,18 @@ pub(crate) fn read_file(file: &File, context: Context) -> Result<Content, String
     if is_archive(start) {
         return read_archive(open(file)?, context);
     }
+    if start.starts_with(GZIP) {
+        return Err("it is packed with gzip. Unpack it first".to_owned());
+    }
     if is_utf16(start) {
-        let mut share = Share::of(bytes);
+        let mut share = Share::new();
         let text = text_within(file, &mut share)?;
         return Ok(Content {
             traces: formats::read(&text, context).map_err(|problem| problem.to_string())?,
             sha256: hex(Sha256::new_with_prefix(&text)),
         });
     }
-    let mut lines = Lines::new(from, bytes, Share::of(bytes));
+    let mut lines = Lines::new(from, size_of(file), Share::new());
     let traces = lines.read(context)?;
     Ok(Content {
         traces,
@@ -207,6 +213,9 @@ impl<R: BufRead> Lines<R> {
         self.ahead = VecDeque::from([Ok((number, value)), second]);
         let start = Start::of(self);
         self.one_at_a_time = start.stands_alone();
+        if !self.one_at_a_time {
+            self.share.expect(self.size);
+        }
         formats::from_lines(start, self, context)
     }
 
@@ -216,10 +225,8 @@ impl<R: BufRead> Lines<R> {
             if self.one_at_a_time {
                 self.share = Share::with_most(self.most);
             }
-            let mut bytes = Vec::new();
-            let mut from = self.from.by_ref().take(self.share.text() + 1);
-            let read = from.read_until(b'\n', &mut bytes);
-            let text = self.text(read, bytes, 0)?;
+            let read = self.bytes_of_line();
+            let text = self.text(read, 0)?;
             self.number += 1;
             if text.is_empty() {
                 return None;
@@ -230,8 +237,26 @@ impl<R: BufRead> Lines<R> {
         }
     }
 
+    /// Reads up to the end of the line. A long one waits for more room each time that it goes on.
+    fn bytes_of_line(&mut self) -> io::Result<Vec<u8>> {
+        let most = self.share.text() + 1;
+        let mut end = most.min(SMALL);
+        let mut bytes = Vec::new();
+        loop {
+            let wanted = end - bytes.len() as u64;
+            let mut from = self.from.by_ref().take(wanted);
+            let read = from.read_until(b'\n', &mut bytes)? as u64;
+            if read < wanted || bytes.ends_with(b"\n") || end == most {
+                return Ok(bytes);
+            }
+            end = most.min(8 * end);
+            self.share.expect(end.min(self.size));
+        }
+    }
+
     /// Adds everything that is left to the text of the first line.
     fn rest(&mut self, first: String) -> Option<String> {
+        self.share.expect(self.size);
         let mut bytes = first.into_bytes();
         let start = bytes.len();
         bytes.reserve_exact(self.size.min(self.share.text()) as usize);
@@ -240,13 +265,13 @@ impl<R: BufRead> Lines<R> {
             .by_ref()
             .take(self.share.text() + 1)
             .read_to_end(&mut bytes);
-        self.text(read, bytes, start)
+        self.text(read.map(|_| bytes), start)
     }
 
-    /// The text in `bytes`, of which those before `start` were counted before.
-    fn text(&mut self, read: io::Result<usize>, bytes: Vec<u8>, start: usize) -> Option<String> {
-        let read = read.map_err(|problem| not_opened(&said(&problem)));
-        let text = read.and_then(|_| {
+    /// The text in these bytes, of which those before `start` were counted before.
+    fn text(&mut self, bytes: io::Result<Vec<u8>>, start: usize) -> Option<String> {
+        let bytes = bytes.map_err(|problem| not_opened(&said(&problem)));
+        let text = bytes.and_then(|bytes| {
             self.share.spend(&bytes[start..])?;
             self.sha256.update(&bytes[start..]);
             String::from_utf8(bytes).map_err(|_| not_text())
@@ -270,12 +295,56 @@ impl<R: BufRead> Iterator for Lines<R> {
     }
 }
 
+/// What the first bytes of a file look like.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Look {
+    /// An object, a list of them, or a ZIP file, which can hold some.
+    Json,
+    /// A file that gzip packed.
+    Packed,
+    Other,
+}
+
+pub(crate) fn look_at(path: &Path) -> Look {
+    let mut start = Vec::new();
+    let read =
+        std::fs::File::open(path).map(|file| file.take(START as u64).read_to_end(&mut start));
+    if !matches!(read, Ok(Ok(_))) {
+        return Look::Other;
+    }
+    if start.starts_with(GZIP) {
+        return Look::Packed;
+    }
+    let text = decode_start(&start);
+    let text = text.trim_start();
+    let entry = text.strip_prefix('[').map_or(text, str::trim_start);
+    let is_object = |after: &str| after.trim_start().starts_with('"');
+    if is_archive(&start) || entry.strip_prefix('{').is_some_and(is_object) {
+        Look::Json
+    } else {
+        Look::Other
+    }
+}
+
+/// Whether the first lines of a file show that it is in the format of Halbrand, even if something
+/// is wrong with it.
+pub(crate) fn is_own_file(path: &Path) -> bool {
+    let mut share = Share::new();
+    let lines = first_lines(path, &mut share).unwrap_or_default();
+    let values = lines.iter().map_while(|line| {
+        share.spend(line.as_bytes()).ok()?;
+        Some(parse_json(line))
+    });
+    formats::is_own(values.flatten(), 2)
+}
+
 /// The first lines of a file that hold something.
-pub(crate) fn first_lines(path: &Path) -> io::Result<Vec<String>> {
+fn first_lines(path: &Path, share: &mut Share) -> io::Result<Vec<String>> {
     let mut file = std::fs::File::open(path)?;
     let mut bytes = Vec::new();
     let mut more = START as u64;
     loop {
+        share.expect(bytes.len() as u64 + more);
         let read = file.by_ref().take(more).read_to_end(&mut bytes)?;
         let is_whole = (read as u64) < more;
         let text = decode_start(&bytes);
@@ -297,6 +366,11 @@ pub(crate) fn first_lines(path: &Path) -> io::Result<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{self, BufReader, Read};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
+    use std::time::Duration;
+
     use halbrand_anor::sha256_hex;
     use proptest::prelude::*;
 
@@ -358,6 +432,81 @@ mod tests {
             let bytes = [start.as_bytes(), b"\n\xFF\n"].concat();
             assert_eq!(read(&bytes, 1000).unwrap_err(), super::not_text());
         }
+    }
+
+    /// Reads while something else has all the room, and has a look before it gives the room back.
+    fn while_full<T: Send, S>(
+        read: impl FnOnce() -> T + Send,
+        look: impl Fn() -> S,
+    ) -> (bool, S, T) {
+        let all = Share::of(u64::MAX);
+        thread::scope(|scope| {
+            let reader = scope.spawn(read);
+            thread::sleep(Duration::from_millis(100));
+            let (waits, seen) = (!reader.is_finished(), look());
+            drop(all);
+            (waits, seen, reader.join().unwrap())
+        })
+    }
+
+    #[test]
+    fn what_is_read_in_one_piece_waits_for_room() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = |name: &str, text: &[u8]| {
+            let path = folder.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let tools = ToolMap::default();
+        let context = Context {
+            tools: &tools,
+            harness: None,
+        };
+        let utf16: Vec<u8> = "\u{feff}[]"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let log = [LOG; 3].join("\n");
+        for (name, text) in [
+            ("log", log.as_bytes()),
+            ("over lines", b"[\n]"),
+            ("utf-16", &utf16),
+        ] {
+            let path = Ok(file(name, text));
+            let read = || super::read_file(&path, context).is_ok();
+            assert_eq!(while_full(read, || ()), (true, (), true), "{name}");
+        }
+        let path = file("own", OWN.as_bytes());
+        let text = || super::text_of(&Ok(path.clone()));
+        assert_eq!(while_full(text, || ()), (true, (), Ok(OWN.to_owned())));
+        let is_own = || super::is_own_file(&path);
+        assert_eq!(while_full(is_own, || ()), (true, (), true));
+    }
+
+    /// Counts what is taken from a text.
+    struct Counted<'a>(&'a [u8], &'a AtomicUsize);
+
+    impl Read for Counted<'_> {
+        fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+            let read = self.0.read(into)?;
+            self.1.fetch_add(read, Ordering::SeqCst);
+            Ok(read)
+        }
+    }
+
+    #[test]
+    fn a_long_line_is_not_read_before_there_is_room() {
+        let line = OWN.replace("read", &"x".repeat(3 << 20));
+        let text = [OWN, OWN, &line].join("\n");
+        let taken = AtomicUsize::new(0);
+        let from = BufReader::new(Counted(text.as_bytes(), &taken));
+        let mut lines = Lines::new(from, text.len() as u64, Share::new());
+        assert!(lines.next().is_some() && lines.next().is_some());
+        lines.one_at_a_time = true;
+        let before = || taken.load(Ordering::SeqCst);
+        let (waits, before, line) = while_full(|| lines.next(), before);
+        assert!(waits && before <= (1 << 20) + (1 << 14), "{before}");
+        assert_eq!(line.unwrap().unwrap().0, 3);
     }
 
     proptest! {

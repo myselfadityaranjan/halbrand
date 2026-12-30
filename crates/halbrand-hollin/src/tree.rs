@@ -401,6 +401,20 @@ mod tests {
         );
     }
 
+    /// The first column is constant, and the third one is below the first split. How they are drawn
+    /// decides which of the other two is used there.
+    #[test]
+    fn constant_columns_are_skipped_as_scikit_learn_skips_them() {
+        let value = |row: usize, column: usize| (row * row + 3 * column * row + column) % 4 / 2;
+        let row = |row| (0..4).map(|c| value(row, c) as f64).collect::<Vec<_>>();
+        let labels: Vec<usize> = (0..24).map(|r| (r * 7 / 3 + r * r / 5) % 3).collect();
+        let x = Matrix::from_rows(4, (0..24).map(row));
+        let tree = TreeFile::from(grow(&x, &labels, 3, 0));
+        // From DecisionTreeClassifier(max_depth=5, min_samples_leaf=3, random_state=0).
+        assert_eq!(tree.feature, [2, 1, -2, -2, 1, -2, -2]);
+        assert_eq!(tree.threshold, [0.5, 0.5, -2.0, -2.0, 0.5, -2.0, -2.0]);
+    }
+
     /// It has impure nodes at the lowest level on both sides, and some with five rows, which is one
     /// too few to split.
     #[test]

@@ -93,6 +93,41 @@ fn a_block_passes_only_if_every_planned_trial_in_it_does() {
 }
 
 #[test]
+fn a_failed_run_does_not_fail_its_block_if_a_repeat_of_it_is_named_right() {
+    let failed = |block, runner: &str| ScoredTrial {
+        state: Insufficient,
+        runner: Some(runner.into()),
+        ..row(block, "A", None)
+    };
+    let ran = |block, named, runner: &str| ScoredTrial {
+        runner: Some(runner.into()),
+        ..row(block, "A", named)
+    };
+    let rows = [
+        failed("repeated", "one"),
+        ran("repeated", Some("A"), "one"),
+        // The repeat has to be right, and it has to be one of the same run.
+        failed("wrong", "one"),
+        ran("wrong", Some("B"), "one"),
+        failed("silent", "one"),
+        ran("silent", None, "one"),
+        failed("elsewhere", "one"),
+        ran("elsewhere", Some("A"), "two"),
+        failed("other agent", "one"),
+        ScoredTrial {
+            true_label: Some("B".into()),
+            ..ran("other agent", Some("B"), "one")
+        },
+        failed("only", "one"),
+    ];
+    let card = count(&rows, &[]);
+    assert_eq!(card.joint_task_success.blocks, ["repeated"]);
+    assert_eq!(card.joint_task_success.scheduled_blocks, 6);
+    // It is still counted among the trials.
+    assert_eq!((card.known.assigned, card.known.insufficient), (11, 6));
+}
+
+#[test]
 fn a_block_whose_trial_was_left_out_after_the_first_test_cannot_pass() {
     let rows = [
         row("1", "A", Some("A")),
@@ -415,7 +450,12 @@ proptest! {
         for r in &known {
             blocks.entry(&r.block_id).or_default().push(r);
         }
-        let passed: BTreeSet<&str> = blocks.iter().filter(|(_, rows)| rows.iter().all(&right)).map(|(b, _)| *b).collect();
+        let usable = |r: &&&ScoredTrial| r.true_label.is_some() && matches!(r.state, Issued | Abstain);
+        let passes = |rows: &[&ScoredTrial]| rows.iter().all(|r| {
+            let has_repeat = r.true_label.is_some() && rows.iter().filter(usable).any(|other| other.true_label == r.true_label);
+            right(r) || (!usable(&r) && has_repeat)
+        });
+        let passed: BTreeSet<&str> = blocks.iter().filter(|(_, rows)| passes(rows)).map(|(b, _)| *b).collect();
         prop_assert_eq!(card.joint_task_success.blocks.iter().map(String::as_str).collect::<BTreeSet<_>>(), passed);
 
         let o = &card.outsider;

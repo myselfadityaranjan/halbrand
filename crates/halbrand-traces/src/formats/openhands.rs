@@ -1,5 +1,7 @@
 //! The first engine of `OpenHands`: message lists, event logs, and the rows of its benchmarks.
 
+use std::borrow::Borrow;
+
 use serde_json::Value;
 
 use super::calls::{calls_in, function, refuse_unknown_forms, Call};
@@ -13,9 +15,10 @@ use crate::trace::{status_name, Context, Origin, Outcome, Trace, TraceError};
 
 pub(super) const HARNESS: &str = "openhands";
 
-pub(super) fn is_log(entries: &[Value]) -> bool {
+pub(super) fn is_log<V: Borrow<Value>>(entries: &[V]) -> bool {
+    let mut entries = entries.iter().map(Borrow::borrow);
     let is_entry = |e: &Value| e.get("role").is_some() || e.get("action").is_some();
-    entries.iter().all(Value::is_object) && entries.iter().any(is_entry)
+    entries.clone().all(Value::is_object) && entries.any(is_entry)
 }
 
 /// Reads one trajectory, either its message list or its raw event log.
@@ -52,11 +55,11 @@ pub(super) fn read_row(row: &Value, context: Context) -> Trace {
             return openhands_sdk::read(history, context).actions;
         }
         // Older rows pair each action with its result.
-        let events: Vec<Value> = history
+        let events: Vec<&Value> = history
             .iter()
             .flat_map(|entry| match entry {
-                Value::Array(pair) => pair.clone(),
-                other => vec![other.clone()],
+                Value::Array(pair) => pair,
+                other => std::slice::from_ref(other),
             })
             .collect();
         if is_log(&events) {
@@ -92,15 +95,19 @@ pub(super) fn read_row(row: &Value, context: Context) -> Trace {
     }
 }
 
-fn read_actions(entries: &[Value], mut recorder: Recorder) -> Result<Actions, TraceError> {
-    for entry in entries {
+fn read_actions<V: Borrow<Value>>(
+    entries: &[V],
+    mut recorder: Recorder,
+) -> Result<Actions, TraceError> {
+    let entries = || entries.iter().map(Borrow::borrow);
+    for entry in entries() {
         let at = entry.get("timestamp").and_then(millis);
         for call in calls(entry)? {
             recorder.call(call.tool, call.arguments, at);
         }
     }
     if recorder.is_empty() {
-        for entry in entries {
+        for entry in entries() {
             if message_text(entry)?.starts_with("Action: unknown") {
                 return Err(TraceError::ActionsNotRecorded);
             }

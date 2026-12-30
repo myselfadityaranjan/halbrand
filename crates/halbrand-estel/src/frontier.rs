@@ -245,23 +245,14 @@ pub fn within_budget(
     search::within_budget(&reduced, target, budget, &mut meter).ok_or_else(|| meter.reason())
 }
 
-/// Fewest and most outsiders that `target` groups can take, as far as `meter` allows. Without a
-/// lower end the target is out of reach, and without an upper end no way to reach it is known.
-pub(crate) fn range_at(
-    table: &FrontierTable,
-    target: usize,
-    meter: &mut Meter,
-) -> (Option<usize>, Option<usize>) {
+/// Fewest and most outsiders that `target` groups can take, as far as `meter` allows. A number
+/// above all outsiders means that no way to reach the target is known.
+pub(crate) fn range_at(table: &FrontierTable, target: usize, meter: &mut Meter) -> (usize, usize) {
     let model = Model::new(table, 0);
     let reduced = Reduced::new(&model, 0, meter);
     let left = target.saturating_sub(reduced.free);
     let (at_least, at_most) = search::bounds_at(&reduced, left, meter);
-    let known = |bound: i64| {
-        usize::try_from(bound)
-            .ok()
-            .filter(|_| bound < reduced.never)
-    };
-    (known(at_least), known(at_most))
+    (at_least as usize, at_most as usize)
 }
 
 struct Solved {

@@ -112,8 +112,7 @@ pub fn profile_threshold_gap(
         let false_matches = nonmates.values().filter(|&&d| d <= threshold).count();
         let (at_least, at_most) = range_at(&table, target, &mut meter);
         // The threshold is itself a rule, so the best rule is never worse.
-        let at_least = at_least.unwrap_or(0);
-        let at_most = at_most.unwrap_or(false_matches).min(false_matches);
+        let at_most = at_most.min(false_matches);
         let best_lookup = (at_least == at_most).then_some(at_most);
         comparison.push(ProfileGapRow {
             target,

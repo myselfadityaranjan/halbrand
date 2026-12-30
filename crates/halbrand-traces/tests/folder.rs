@@ -215,6 +215,21 @@ fn a_link_to_a_harbor_job_is_not_a_second_run() {
 }
 
 #[test]
+fn runs_that_failed_in_the_same_way_are_no_copies() {
+    let root = folder();
+    let cut_short = numbered("same").replace("LimitsExceeded", "RateLimitError");
+    for run in ["h1/a/t1", "h1/b/t1"] {
+        write(root.path(), &format!("{run}.json"), &cut_short);
+    }
+    let found = read(&root).unwrap();
+    let failed: Vec<_> = found.runs.iter().filter(|run| run.trace.is_err()).collect();
+    assert_eq!(failed.len(), 2);
+    assert_eq!(failed[0].content_sha256, failed[1].content_sha256);
+    let warnings = plan_default(&root).report.warnings.join("\n");
+    assert!(!warnings.contains("exactly the same"), "{warnings}");
+}
+
+#[test]
 fn copies_of_a_trace_are_pointed_out() {
     let root = folder();
     assert!(plan_default(&root).report.warnings.is_empty());
@@ -436,7 +451,7 @@ fn versions_come_from_the_trace_or_the_path() {
 fn names_cannot_change_what_the_terminal_shows() {
     let root = TempDir::new().unwrap();
     let mut trials = Vec::new();
-    for (n, agent) in ["a\u{1b}[31mred", "b\nc"].iter().enumerate() {
+    for (n, agent) in ["a\u{202e}red", "b\u{200b}c"].iter().enumerate() {
         let info = json!({"name": "mini-swe-agent", "model_info": {"name": agent}});
         let result = json!({"trial_name": "x", "task_name": "t", "agent_info": info});
         write(
@@ -459,9 +474,36 @@ fn names_cannot_change_what_the_terminal_shows() {
     }
     let text = plan(&root, "harbor").unwrap().report.to_string();
     assert!(
-        text.contains(r"a\u{1b}[31mred") && text.contains(r"b\nc"),
+        text.contains(r"a\u{202e}red") && text.contains(r"b\u{200b}c"),
         "{text}"
     );
+}
+
+/// No label could have such a name, so the study could not be written.
+#[test]
+fn an_agent_whose_name_is_not_one_short_line_is_refused() {
+    let refused = |name: &str| {
+        let root = TempDir::new().unwrap();
+        for (n, agent) in ["a", name].iter().enumerate() {
+            let line = json!({"harness": "h", "agent": agent, "task": "t", "action": "read"});
+            write(root.path(), &format!("{n}.jsonl"), line.to_string());
+        }
+        plan(&root, "*.jsonl").err().map(|e| e.to_string())
+    };
+    let expected = |name: &str| {
+        Some(format!(
+            "an agent cannot be named '{name}', because a name is one line of at most 256 \
+             characters. Correct it in the traces"
+        ))
+    };
+    assert_eq!(refused("b\nc"), expected(r"b\nc"));
+    assert_eq!(refused("a\u{1b}[31mred"), expected(r"a\u{1b}[31mred"));
+    let long = refused(&"b".repeat(257)).unwrap();
+    assert!(
+        long.starts_with("an agent cannot be named 'bbb") && long.len() < 250,
+        "{long}"
+    );
+    assert_eq!(refused(&"b".repeat(256)), None);
 }
 
 /// Any character in the name of a tool can be written back into the file of the user.
@@ -1350,41 +1392,117 @@ fn session(run: &str) -> String {
 fn traces_that_do_not_fit_the_layout_are_named_as_such() {
     let root = folder();
     write(root.path(), "h3/a/t1.jsonl", session("1"));
-    write(root.path(), "h3/a/t2.jsonl", session("2"));
-    write(root.path(), "h3/a/notes.txt", session("3"));
     write(root.path(), "h3/a/costs.jsonl", "{\"usd\": 1}\n");
+    write(root.path(), "h3/a/notes.txt", "[2026-01-01] {\"usd\": 1}\n");
     let report = plan_default(&root).report;
     assert_eq!(
         report.ignored_examples,
         ["h3/a/costs.jsonl", "h3/a/notes.txt"]
     );
-    let warning = "2 traces do not fit the layout {harness}/{agent}/{task}.json, so they are not \
-                   in the study, for example h3/a/t1.jsonl. ";
-    let wider = "The layout {harness}/{agent}/{task}.json* fits them too.";
-    assert!(
-        report.warnings.contains(&format!("{warning}{wider}")),
-        "{:?}",
-        report.warnings
-    );
-    let import = plan(&root, "{harness}/{agent}/{task}.json*").unwrap();
     assert_eq!(
-        import
-            .report
-            .runs
-            .iter()
-            .map(|cell| cell.traces)
-            .sum::<usize>(),
-        10
+        report.warnings,
+        [
+            "1 file with traces does not fit the layout {harness}/{agent}/{task}.json, so it is \
+             not in the study, for example h3/a/t1.jsonl. The layout {harness}/{agent}/{task}.json* \
+             fits it too."
+        ]
     );
+    write(root.path(), "h3/a/t2.jsonl", session("2"));
+    let warning =
+        "2 files with traces do not fit the layout {harness}/{agent}/{task}.json, so they \
+                   are not in the study, for example h3/a/t1.jsonl. The layout \
+                   {harness}/{agent}/{task}.json* fits them too.";
+    assert_eq!(plan_default(&root).report.warnings, [warning]);
+    let import = plan(&root, "{harness}/{agent}/{task}.json*").unwrap();
+    let traces = import.report.runs.iter().map(|cell| cell.traces);
+    assert_eq!(traces.sum::<usize>(), 10);
 
     // No small change of the layout fits this one.
     write(root.path(), "deep/h3/a/t1.json", numbered("deep"));
     let warnings = plan_default(&root).report.warnings.join("\n");
-    assert!(warnings.contains("3 traces do not fit"), "{warnings}");
     assert!(
-        warnings.contains("move them out of the folder."),
+        warnings.contains("3 files with traces do not"),
         "{warnings}"
     );
+    assert!(
+        warnings.contains("or move them out of the folder."),
+        "{warnings}"
+    );
+}
+
+#[test]
+fn a_trace_outside_the_layout_is_known_by_what_it_holds() {
+    let outside = |name: &str, content: &[u8]| {
+        let root = folder();
+        write(root.path(), name, content);
+        let found = read(&root).unwrap();
+        let runs = found.runs.iter().map(|run| run.file.clone()).collect();
+        let named = [
+            runs,
+            found.outside.traces,
+            found.outside.packed,
+            found.ignored,
+        ];
+        let places: Vec<usize> = (0..4)
+            .filter(|place| named[*place].iter().any(|file| file == name))
+            .collect();
+        assert_eq!(places.len(), 1, "{name}: {named:?}");
+        places[0]
+    };
+    let (run, trace, packed, ignored) = (0, 1, 2, 3);
+    let of_run = numbered("1");
+    for ending in ["", ".txt", ".log", ".JSON", ".json.bak"] {
+        assert_eq!(outside(&format!("x/t{ending}"), of_run.as_bytes()), trace);
+    }
+    let text = ["\n[\n", &of_run, "]"].concat();
+    assert_eq!(outside("x/t.txt", text.as_bytes()), ignored);
+    let list = json!([{"role": "assistant", "tool_calls": [
+        {"function": {"name": "bash", "arguments": "{}"}}
+    ]}]);
+    assert_eq!(outside("x/t.txt", format!("\n {list:#}").as_bytes()), trace);
+
+    // A run that was cut short, or whose actions are hidden, is still a run.
+    for status in ["RateLimitError", "AuthenticationError"] {
+        let cut = of_run.replace("LimitsExceeded", status);
+        assert_ne!(cut, of_run);
+        assert_eq!(outside("x/t.json", cut.as_bytes()), trace, "{status}");
+    }
+    let newer = r#"{"trajectory_format": "mini-swe-agent-9", "messages": []}"#;
+    assert_eq!(outside("x/t.json", newer.as_bytes()), trace);
+
+    // These say which run they are, and others with the same content do not end like that.
+    let own = own();
+    assert_eq!(outside("x/t.JSONL", own.as_bytes()), run);
+    assert_eq!(outside("x/t.txt", own.as_bytes()), trace);
+
+    let gzip = b"\x1F\x8B\x08";
+    assert_eq!(outside("x/t.json.gz", gzip), packed);
+    assert_eq!(outside("x/t.traj.GZ", gzip), packed);
+    assert_eq!(outside("x/t.tar.gz", gzip), ignored);
+    assert_eq!(outside("x/t.json", br#"{"usd": 1}"#), ignored);
+    assert_eq!(outside("x/t.json", br#"{"messages": ["#), ignored);
+    let talk = br#"[{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hi"}]"#;
+    assert_eq!(outside("x/t.json", talk), ignored);
+    assert_eq!(outside("x/t.txt", b""), ignored);
+}
+
+#[test]
+fn a_packed_file_has_to_be_unpacked_first() {
+    let root = folder();
+    write(root.path(), "x/t1.json.gz", b"\x1F\x8B\x08");
+    let one = "1 file is packed with gzip, which Halbrand does not unpack, for example \
+               x/t1.json.gz. Unpack it first if it is a trace.";
+    assert_eq!(plan_default(&root).report.warnings, [one]);
+    write(root.path(), "x/t2.json.gz", b"\x1F\x8B\x08");
+    let two = "2 files are packed with gzip, which Halbrand does not unpack, for example \
+               x/t1.json.gz. Unpack them first if they are traces.";
+    assert_eq!(plan_default(&root).report.warnings, [two]);
+    write(root.path(), "h1/a/t1.json", b"\x1F\x8B\x08");
+    let import = plan_default(&root);
+    let [unreadable] = &import.report.unreadable[..] else {
+        panic!("one reason")
+    };
+    assert_eq!(unreadable.reason, "it is packed with gzip. Unpack it first");
 }
 
 #[cfg(unix)]
@@ -1840,6 +1958,112 @@ fn harbor_trials_keep_their_reward_and_cost_and_can_have_the_newer_log() {
     assert_eq!((outcome.score, outcome.cost_usd), (None, Some(0.6)));
     let plain = plan_default(&folder());
     assert!(plain.trials.iter().all(|trial| trial.outcome.is_none()));
+}
+
+#[test]
+fn what_stands_beside_the_trials_of_harbor_is_read_or_named() {
+    let root = TempDir::new().unwrap();
+    let log = include_str!("fixtures/atif_v1.json");
+    for (name, model) in [("1", "a"), ("2", "b")] {
+        harbor_trial(root.path(), name, model, json!({}));
+        write(
+            root.path(),
+            &format!("job/{name}/agent/trajectory.json"),
+            log,
+        );
+        write(
+            root.path(),
+            &format!("job/{name}/agent/sessions/x.jsonl"),
+            session(name),
+        );
+    }
+    write(root.path(), "job/result.json", "{\"n_total_trials\": 2}");
+    write(root.path(), "job/config.json", "{}");
+    write(root.path(), "job/job.log", "started");
+    // Everything has its place so far.
+    let found = read_folder(root.path(), &Layout::Harbor, &ToolMap::default()).unwrap();
+    assert_eq!(found.ignored, [""; 0]);
+    assert_eq!(found.outside.traces, [""; 0]);
+
+    let line = |agent: &str| {
+        json!({"harness": "mine", "agent": agent, "task": "t1", "action": "read"}).to_string()
+    };
+    write(root.path(), "mine.jsonl", [line("a"), line("b")].join("\n"));
+    write(root.path(), "notes.md", "# Notes");
+    write(root.path(), "job/3/agent/trajectory.json", log);
+    let import = plan(&root, "harbor").unwrap();
+    let cells = import.report.runs.iter();
+    let cells: Vec<_> = cells
+        .map(|cell| (&*cell.harness, &*cell.agent, cell.traces))
+        .collect();
+    let expected = [
+        ("claude-code", "a", 1),
+        ("claude-code", "b", 1),
+        ("mine", "a", 1),
+        ("mine", "b", 1),
+    ];
+    assert_eq!(cells, expected);
+    assert_eq!(import.report.ignored_examples, ["notes.md"]);
+    let warning =
+        "1 file with traces does not fit the layout harbor, so it is not in the study, for \
+                   example job/3/agent/trajectory.json. Harbor writes a result.json for each \
+                   trial, which says what ran. Import a trace without one by itself, with a \
+                   layout that names the harness, the agent and the task.";
+    assert!(
+        import.report.warnings.contains(&warning.to_owned()),
+        "{:?}",
+        import.report.warnings
+    );
+
+    // A trial has the same names as a run in the other file.
+    let same = line("a").replace("mine", "claude-code");
+    write(root.path(), "mine.jsonl", same);
+    let refused = problem(plan(&root, "harbor"));
+    let expected =
+        "there are two runs of t1 by a in claude-code, and mine.jsonl is the second. If \
+                    they are repeats, tell them apart with 'run' in their lines";
+    assert_eq!(refused, expected);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_the_log_of_a_trial_is_no_other_trace() {
+    let root = TempDir::new().unwrap();
+    harbor_trial(root.path(), "1", "a", json!({}));
+    let log = include_str!("fixtures/atif_v1.json");
+    write(root.path(), "job/1/agent/trajectory.json", log);
+    let link = |target: &str, name: &str| {
+        std::os::unix::fs::symlink(target, root.path().join(name)).unwrap();
+    };
+    link("job/1/agent/trajectory.json", "best.json");
+    link("job/1", "latest");
+    let found = read_folder(root.path(), &Layout::Harbor, &ToolMap::default()).unwrap();
+    assert_eq!(found.runs.len(), 1);
+    assert!(found.outside.traces.is_empty(), "{:?}", found.outside);
+    assert_eq!(found.ignored, [""; 0]);
+}
+
+#[test]
+fn a_trial_of_harbor_can_be_imported_by_itself() {
+    let root = TempDir::new().unwrap();
+    harbor_trial(root.path(), "1", "a", json!({}));
+    let trial = root.path().join("job/1");
+    let log = include_str!("fixtures/atif_v1.json");
+    write(&trial, "agent/trajectory.json", log);
+    write(&trial, "agent/sessions/x.jsonl", session("1"));
+    let found = read_folder(&trial, &Layout::Harbor, &ToolMap::default()).unwrap();
+    assert_eq!(found.runs.len(), 1);
+    assert_eq!(found.outside.traces, [""; 0]);
+}
+
+#[test]
+fn a_folder_without_trials_is_no_job_of_harbor() {
+    let root = TempDir::new().unwrap();
+    write(root.path(), "h/a/t1.json", numbered("1"));
+    let refused = problem(plan(&root, "harbor"));
+    let end = "none of its folders has the result.json of a trial. h/a/t1.json is a trace, so say \
+               with --layout where its path names the harness, the agent and the task";
+    assert!(refused.ends_with(end), "{refused}");
 }
 
 #[test]

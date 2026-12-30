@@ -1,12 +1,13 @@
 //! The format of Halbrand itself: one object on each line, for a step or for the end of a run.
 
+use std::borrow::Borrow;
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
 use super::{Line, Traces};
 use crate::action::Action;
-use crate::recorder::Recorder;
+use crate::recorder::{Recorder, Step};
 use crate::time::millis;
 use crate::tools::Meaning;
 use crate::trace::{Context, Origin, Outcome, Trace, TraceError};
@@ -16,45 +17,46 @@ const RUN: [&str; 3] = ["harness", "agent", "task"];
 const STEP: [&str; 5] = ["action", "tool", "arguments", "step", "time"];
 const END: [&str; 5] = ["status", "reason", "score", "solved", "cost_usd"];
 
-/// Whether a file was meant for this format, even if something in its first line is wrong. That
-/// line must have all names of a run, or `some` of them and say what happened. If it does not, one
-/// of the `others` must have all names.
-pub(crate) fn is_own<'a>(
-    first: &Value,
-    others: impl IntoIterator<Item = &'a Value>,
-    some: usize,
-) -> bool {
-    let has = |data: &Value, name: &str| data.get(name).is_some();
-    let names = |data: &Value| RUN.iter().filter(|name| has(data, name)).count();
-    let says = ["action", "tool", "status"]
-        .iter()
-        .any(|name| has(first, name));
-    let is_step = names(first) >= some && says && !has(first, "history");
-    is_step || names(first) == 3 || others.into_iter().any(|line| names(line) == 3)
+/// Whether a file was meant for this format, judged by its first lines, even if something in them
+/// is wrong. One line must have all names of a run, or the first one `some` of them and say what
+/// happened.
+pub(crate) fn is_own<V: Borrow<Value>>(lines: impl IntoIterator<Item = V>, some: usize) -> bool {
+    let mut is_first = true;
+    lines.into_iter().any(|line| {
+        let has = |name: &&str| line.borrow().get(name).is_some();
+        let names = RUN.iter().filter(|name| has(name)).count();
+        let says = std::mem::take(&mut is_first) && ["action", "tool", "status"].iter().any(has);
+        names == 3 || names >= some && says && !has(&"history")
+    })
 }
 
-/// Names one run: harness, agent, task and the number or name of the repeat.
-type Key = (String, String, String, Option<String>);
-
-#[derive(Default)]
-struct Run {
-    first_line: usize,
+/// What the lines of one run have in common.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Key {
+    harness: String,
+    agent: String,
+    task: String,
+    /// The number or name of the repeat.
+    repeat: Option<String>,
+    /// Tasks of two groups are different ones, even if they have the same name.
     group: Option<String>,
+}
+
+struct Run<'a> {
+    first_line: usize,
     version: Option<String>,
-    steps: Vec<Step>,
+    recorder: Recorder<'a>,
+    steps: Vec<Numbered>,
     end: Option<End>,
 }
 
-struct Step {
+/// A step that waits for the others, because its number says where it belongs.
+struct Numbered {
     line: usize,
     number: Option<u64>,
     at: Option<i64>,
-    what: What,
-}
-
-enum What {
-    Action(Action, Option<String>),
-    Tool(String, Value),
+    tool: String,
+    step: Step,
 }
 
 struct End {
@@ -77,33 +79,54 @@ pub(super) fn read(
         let place = *places.entry(key.clone()).or_insert_with(|| {
             let run = Run {
                 first_line: line,
-                ..Run::default()
+                version: None,
+                recorder: Recorder::new(context.tools.of(None, &key.harness)),
+                steps: Vec::new(),
+                end: None,
             };
             runs.push((key, run));
             runs.len() - 1
         });
         fields.add_to(&mut runs[place].1)?;
     }
-    let traces = runs.into_iter().map(|(key, run)| trace(key, run, context));
+    all_say_the_group(&runs, &places)?;
+    let traces = runs.into_iter().map(|(key, run)| trace(key, run));
     traces.collect()
 }
 
-fn trace(key: Key, mut run: Run, context: Context) -> Result<Trace, TraceError> {
-    in_order(&mut run)?;
-    let (harness, agent, task, repeat) = key;
-    let mut recorder = Recorder::new(context.tools.of(None, &harness));
-    for step in &run.steps {
-        match &step.what {
-            What::Tool(tool, arguments) => recorder.call(tool, arguments, step.at),
-            What::Action(action, tool) => {
-                let tool = tool.as_deref().unwrap_or(action.as_str());
-                recorder.explained_call(tool, Meaning::Does(*action), step.at);
-            }
-        }
-    }
+/// Refuses a run of which only some lines name the group, because it would become two runs.
+fn all_say_the_group(runs: &[(Key, Run)], places: &BTreeMap<Key, usize>) -> Result<(), TraceError> {
+    // Those without a group come first, and right before the same run with one.
+    let mut keys = places.iter().zip(places.iter().skip(1));
+    let split = keys.find(|((without, _), (with, _))| {
+        let same = Key {
+            group: None,
+            ..(*with).clone()
+        };
+        with.group.is_some() && **without == same
+    });
+    let Some(((_, without), (_, with))) = split else {
+        return Ok(());
+    };
+    let (without, with) = (runs[*without].1.first_line, runs[*with].1.first_line);
+    Err(problem(
+        without,
+        &format!(
+            "this line has no 'group', but line {with} of the same run does. Name it on every line \
+             of the run"
+        ),
+    ))
+}
+
+fn trace(key: Key, mut run: Run) -> Result<Trace, TraceError> {
+    in_order(&mut run.steps)?;
+    let mut recorder = run.recorder;
     if run.steps.is_empty() {
         // The run is known to have ended, so its agent was idle.
         recorder.request();
+    }
+    for step in run.steps {
+        recorder.add(step.tool, step.step, step.at);
     }
     let cut_short = run.end.as_ref().filter(|end| end.cut_short);
     let actions = match cut_short {
@@ -114,12 +137,12 @@ fn trace(key: Key, mut run: Run, context: Context) -> Result<Trace, TraceError> 
     };
     Ok(Trace {
         origin: Origin {
-            harness: Some(harness),
+            harness: Some(key.harness),
             harness_version: run.version,
-            agent: Some(agent),
-            task: Some(task),
-            group: run.group,
-            repeat,
+            agent: Some(key.agent),
+            task: Some(key.task),
+            group: key.group,
+            repeat: key.repeat,
             model: None,
             complete: true,
             says_end: run.end.is_some(),
@@ -130,26 +153,18 @@ fn trace(key: Key, mut run: Run, context: Context) -> Result<Trace, TraceError> 
 }
 
 /// Sorts the steps by their numbers, if they have any.
-fn in_order(run: &mut Run) -> Result<(), TraceError> {
-    let numbered = run
-        .steps
-        .iter()
-        .filter(|step| step.number.is_some())
-        .count();
-    if numbered == 0 {
+fn in_order(steps: &mut [Numbered]) -> Result<(), TraceError> {
+    if steps.iter().all(|step| step.number.is_none()) {
         return Ok(());
     }
-    if let Some(step) = run.steps.iter().find(|step| step.number.is_none()) {
+    if let Some(step) = steps.iter().find(|step| step.number.is_none()) {
         return Err(problem(
             step.line,
             "this step has no 'step', but others of the same run do. Number all of them or none",
         ));
     }
-    run.steps.sort_by_key(|step| step.number);
-    let twice = run
-        .steps
-        .windows(2)
-        .find(|two| two[0].number == two[1].number);
+    steps.sort_by_key(|step| step.number);
+    let twice = steps.windows(2).find(|two| two[0].number == two[1].number);
     match twice {
         Some([first, second]) => Err(problem(
             first.line.max(second.line),
@@ -236,7 +251,13 @@ impl<'a> Fields<'a> {
             Some(_) => return Err(self.wrong("run", "a whole number or a name")),
         };
         let [harness, agent, task] = RUN.map(name);
-        Ok((harness?, agent?, task?, repeat))
+        Ok(Key {
+            harness: harness?,
+            agent: agent?,
+            task: task?,
+            repeat,
+            group: self.text("group")?.map(str::to_owned),
+        })
     }
 
     fn add_to(&self, run: &mut Run) -> Result<(), TraceError> {
@@ -250,19 +271,13 @@ impl<'a> Fields<'a> {
                 ),
             ));
         }
-        for (name, known) in [
-            ("group", &mut run.group),
-            ("harness_version", &mut run.version),
-        ] {
-            let Some(text) = self.text(name)? else {
-                continue;
-            };
-            if known.get_or_insert_with(|| text.to_owned()) != text {
+        if let Some(version) = self.text("harness_version")? {
+            if run.version.get_or_insert_with(|| version.to_owned()) != version {
                 let should = format!(
                     "the same in the whole run, which started on line {}",
                     run.first_line
                 );
-                return Err(self.wrong(name, &should));
+                return Err(self.wrong("harness_version", &should));
             }
         }
         let is_step = self.get("action").is_some() || self.get("tool").is_some();
@@ -284,35 +299,37 @@ impl<'a> Fields<'a> {
             return Err(problem(self.line, &format!("'{name}' belongs to {kind}")));
         }
         if is_step {
-            run.steps.push(self.step()?);
+            let step = self.step(&mut run.recorder)?;
+            run.steps.push(step);
         } else {
             run.end = Some(self.end()?);
         }
         Ok(())
     }
 
-    fn step(&self) -> Result<Step, TraceError> {
-        let tool = self.text("tool")?.map(str::to_owned);
-        let what = match (self.text("action")?, tool) {
-            (Some(action), tool) => {
-                let known = Action::parse(action);
-                let action = known.ok_or_else(|| {
-                    let names = Action::ALL.map(Action::as_str).join(", ");
-                    self.wrong("action", &format!("one of {names}"))
-                })?;
-                What::Action(action, tool)
-            }
-            (None, Some(tool)) => {
-                What::Tool(tool, self.get("arguments").cloned().unwrap_or_default())
-            }
-            (None, None) => return Err(self.wrong("action", "there")),
-        };
+    fn step(&self, recorder: &mut Recorder) -> Result<Numbered, TraceError> {
         if self
             .get("arguments")
             .is_some_and(|value| !value.is_object())
         {
             return Err(self.wrong("arguments", "an object"));
         }
+        let (tool, step) = match (self.text("action")?, self.text("tool")?) {
+            (Some(action), tool) => {
+                let known = Action::parse(action);
+                let action = known.ok_or_else(|| {
+                    let names = Action::ALL.map(Action::as_str).join(", ");
+                    self.wrong("action", &format!("one of {names}"))
+                })?;
+                let tool = tool.unwrap_or(action.as_str());
+                (tool, recorder.explain(tool, Meaning::Does(action)))
+            }
+            (None, Some(tool)) => {
+                let arguments = self.get("arguments").unwrap_or(&Value::Null);
+                (tool, recorder.read(tool, arguments))
+            }
+            (None, None) => return Err(self.wrong("action", "there")),
+        };
         let number = self.get("step").map(|value| {
             let number = value.as_u64().filter(|n| *n > 0);
             number.ok_or_else(|| self.wrong("step", "a whole number above zero"))
@@ -321,11 +338,12 @@ impl<'a> Fields<'a> {
             let should = "a time such as 2026-01-31T12:00:00Z, or a number of seconds since 1970";
             millis(value).ok_or_else(|| self.wrong("time", should))
         });
-        Ok(Step {
+        Ok(Numbered {
             line: self.line,
             number: number.transpose()?,
             at: at.transpose()?,
-            what,
+            tool: tool.to_owned(),
+            step,
         })
     }
 

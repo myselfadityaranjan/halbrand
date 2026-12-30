@@ -390,8 +390,10 @@ fn is_one_line(text: &str, longest: usize) -> bool {
     text.chars().count() <= longest && !text.chars().any(char::is_control)
 }
 
-/// Whether a record can hold this as the name of an agent or of a field.
-pub(crate) fn is_name(text: &str) -> bool {
+/// Whether a record can hold this as the name of an agent or of a field: one line that is neither
+/// empty nor too long.
+#[must_use]
+pub fn is_name(text: &str) -> bool {
     !text.is_empty() && is_one_line(text, LONGEST_TEXT)
 }
 
