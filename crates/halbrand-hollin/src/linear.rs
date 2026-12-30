@@ -247,3 +247,21 @@ struct Point {
     gradient: Vec<f64>,
     shares: Vec<f64>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rounding_does_not_pick_a_winner() {
+        let winner = |lead: f64| {
+            let model = LinearModel {
+                weights: vec![vec![0.0]; 3],
+                intercepts: vec![0.0, lead, 0.0],
+            };
+            model.predict(&[1.0])
+        };
+        assert_eq!(winner(1e-9), 0);
+        assert_eq!(winner(1e-3), 1);
+    }
+}
