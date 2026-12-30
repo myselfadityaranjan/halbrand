@@ -94,7 +94,7 @@ These events can go into `observations.parquet`. [Build a study from your own re
 
 A web page counts time from when it was opened, and does not know when its events reach your server. So its times are marked `device_monotonic`, and a study refuses them until they are converted.
 
-`to_server_clock` in Python and `engine.toServerClock` in JavaScript do the same. Both take two numbers in milliseconds:
+`to_server_clock` in Python and `toServerClock` of the engine in JavaScript do the same. [The README of the package](https://github.com/myselfadityaranjan/halbrand/blob/main/packages/halbrand-browser/README.md#on-the-server) shows how to load the engine. Both take two numbers in milliseconds:
 
 - `received_ms` is when the batch arrived, counted from the start of the run.
 - `device_offset_ms` is what to add to a time of the device to get the time of the server. The difference between `received_ms` and the page's own clock at the moment of sending is a good estimate. It is too late by the time that the batch was on its way.

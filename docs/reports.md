@@ -68,7 +68,7 @@ In Python, the steps of a [`Study`](python.md) return the same reports as dicts.
 
 ## `halbrand check`
 
-If you check a folder of traces, there is one more field: `import`. It holds an [`ImportReport`](#importreport) without `bundle`, because no study is stored.
+If you check a folder of traces, there is one more field: `import`. It contains an [`ImportReport`](#importreport) without `bundle`, because no study is stored.
 
 ### `CheckReport`
 
@@ -85,8 +85,8 @@ If you check a folder of traces, there is one more field: `import`. It holds an 
 | `cutoff_unit` | text | What the cutoffs count: `steps` or `ms`. |
 | `tasks` | whole number | How many tasks were looked at. If the study has groups of related tasks, each group counts as one task here and everywhere below. |
 | `tasks_held_back` | whole number | Tasks that a plan keeps for later tests, so they were not looked at. |
-| `tasks_in_groups` | whole number or null | How many tasks the groups hold. Null without groups. |
-| `warnings` | list of texts | What could make the answers say less, or something else, than they seem to. |
+| `tasks_in_groups` | whole number or null | How many tasks are in the groups. Null without groups. |
+| `warnings` | list of texts | Reasons to trust the answers less. |
 
 ### `HarnessComparison`
 
@@ -103,8 +103,8 @@ Could the harness explain the difference between two agents?
 | `finding` | text | The verdict as a sentence. |
 | `advice` | text or null | What to do about it. |
 | `tasks` | whole number | Tasks that both agents ran in both harnesses. |
-| `tasks_needed` | whole number or null | About how many tasks would settle an open answer. |
-| `enough_with_held_back` | true or false | Whether the tasks that a plan keeps for later tests would settle it. |
+| `tasks_needed` | whole number or null | If the answer is CAN'T TELL for lack of tasks: about how many tasks should settle it, [if the harness does not matter](method-check.md#the-number-of-tasks-that-a-report-asks-for). |
+| `enough_with_held_back` | true or false | Whether the check would have had enough tasks with those that a plan keeps for later tests. |
 | `runs` | whole number | Runs that were compared. |
 | `runs_left_out` | list of whole numbers, not always there | For each agent, more runs of these tasks that nothing could be compared with. Only there if there are any. |
 | `steps` | list of [`AtCutoff`](#atcutoff) | The numbers behind the answer, one entry for each cutoff. |
@@ -184,7 +184,7 @@ How different the runs of one agent are in two harnesses.
 | `new` | [version](#one-version) | The new version. |
 | `comparison` | [comparison](#the-comparison) or null | What was found. Null if the two versions could not be compared. |
 | `unfair` | [reason](#why-there-is-no-comparison) or null | Why they could not be compared. |
-| `warnings` | list of texts | What could make the answer say less than it seems to. |
+| `warnings` | list of texts | Reasons to trust the answer less. |
 
 ### One version
 
@@ -192,10 +192,10 @@ How different the runs of one agent are in two harnesses.
 | --- | --- | --- |
 | `agent` | text | The agent. |
 | `harnesses` | object of lists of [runs](#runs-in-one-version-of-a-harness) | The harnesses that it ran in, by name. |
-| `tasks` | whole number | Its tasks. |
+| `tasks` | whole number | Its tasks. A task that it ran in several harnesses counts once. |
 | `runs` | whole number | Its runs. |
 | `runs_per_task` | list of whole numbers | The fewest and the most runs of one task in one harness. |
-| `crashed` | whole number | Runs that did not end normally and have no score. They count as failed. |
+| `crashed` | whole number | Runs that did not end normally and have no score. They count as not solved. |
 | `without_actions` | whole number | Runs that ended normally and have no recorded actions. |
 
 ### Runs in one version of a harness
@@ -206,6 +206,8 @@ How different the runs of one agent are in two harnesses.
 | `runs` | whole number | How many runs there are. |
 
 ### The comparison
+
+If the versions ran in several harnesses, each task counts once for each harness in all fields called `tasks` below. Its name then says the harness, for example `task-01 in terminal`. `groups` counts such a task once.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -251,7 +253,7 @@ How different the runs of one agent are in two harnesses.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `task` | text | The task. |
+| `task` | text | The task. If there are several harnesses, also the harness, such as `task-01 in terminal`. |
 | `old` | number | The mean result of the old version. |
 | `new` | number | The mean result of the new version. |
 
@@ -319,7 +321,7 @@ How different the runs of one agent are in two harnesses.
 | `ignored_files` | whole number | How many files in the folder are not traces. |
 | `ignored_examples` | list of texts | Some of these files. |
 | `notes` | list of texts | Good to know, but without an effect on the study. |
-| `warnings` | list of texts | What could make the study say less, or something else, than it seems to. |
+| `warnings` | list of texts | Reasons to trust the study less. |
 
 ### `ImportedRuns`
 
@@ -473,7 +475,7 @@ What a view measures.
 | `splits` | [`SplitOrigin`](#splitorigin) | Who divided the tasks into parts. |
 | `training_refused` | text or null | Why no model may be trained on this study, if that is so. |
 | `warnings` | list of texts | All warnings, including the ones in `design_problems`. |
-| `design_problems` | list of [`DesignProblem`](#designproblem) | The warnings that hold for the results of later steps too. |
+| `design_problems` | list of [`DesignProblem`](#designproblem) | The warnings that also apply to the results of later steps. |
 | `splits_materialized` | true or false | Always `true`. |
 
 ### `CollectionPlan`
@@ -596,11 +598,11 @@ A warning about the study that limits later results.
 
 ### `AuditRecommendation`
 
-What to do next. The fields from `view` on are there if `status` is `test_on_fresh_data` or `bound_is_uninformative`.
+What to do next. [Every answer](feasibility.md#every-answer) explains the values of `status`. The fields from `view` on are there if `status` is `test_on_fresh_data` or `bound_is_uninformative`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `status` | text | `test_on_fresh_data`: train a model on this view, and test it. `bound_is_uninformative`: rules do as well with shuffled names, so ask for more blocks. `outsiders_not_assessed`: no outsider could be used. `unresolved`: the search stopped before it could decide. `no_listed_view_passes`: no rule can do it. `unsupported`: no view fits these recordings. |
+| `status` | text | `test_on_fresh_data`, `bound_is_uninformative`, `outsiders_not_assessed`, `unresolved`, `no_listed_view_passes` or `unsupported`. |
 | `target` | whole number | As in `request`. |
 | `budget` | whole number | As in `request`. |
 | `max_known_errors` | whole number | As in `request`. |
@@ -655,7 +657,7 @@ Whether a rule can do what was asked. Which fields are there depends on `status`
 | --- | --- | --- |
 | `status` | text | `test_on_fresh_data`: a rule can, and not with shuffled names. `bound_is_uninformative`: a rule can, but with shuffled names as well. `outsiders_not_assessed`: no outsider could be used. `unresolved`: the search stopped before it could decide. `does_not_pass`: no rule can. `no_usable_evidence`: no known run could be used. |
 | `stopped_by` | [`StopReason`](#stopreason), not always there | What ended the search, if the answer is `unresolved`. |
-| `unconfirmed_pass` | [`AuditPass`](#auditpass) or null, not always there | What was found, if only the tables with shuffled names are open. |
+| `unconfirmed_pass` | [`AuditPass`](#auditpass) or null, not always there | What was found, if the check with shuffled names is not settled. |
 | `reason` | text, not always there | The most frequent reason why runs could not be used. |
 | `minimum` | whole number or null, not always there | The fewest outsiders that have to be named. Null if only `at_most` was proved. |
 | `at_most` | whole number, not always there | A rule is known that names this many. |
@@ -1248,7 +1250,7 @@ The two studies are called a and b, in the order of the command.
 
 ## Values
 
-Some fields can only hold certain words.
+Some fields only have certain words as their value.
 
 ### `Answer`
 
@@ -1396,12 +1398,14 @@ Some fields can only hold certain words.
 
 ### `GateStatus`
 
+Whether a model [may give a name](protocols.md#when-a-model-may-give-a-name). With any value but `open` and `not_used`, it names nobody.
+
 | Value | Meaning |
 | --- | --- |
 | `open` | The model may give names. |
-| `not_calibrated` | The model was never calibrated. |
+| `not_calibrated` | The model was never calibrated. `fit` always calibrates. |
 | `no_calibration_trials` | No known run for calibration could be used. |
-| `no_calibration_outsiders` | No run of an outsider for calibration could be used. |
+| `no_calibration_outsiders` | No run of an outsider for calibration could be used. To study the listed agents alone, set `outside_candidate_test = false`. |
 | `no_threshold_met_outsider_limit` | Every choice of limits names too many outsiders. |
 | `no_threshold_beats_silence` | Under the limits that name few enough outsiders, its names are not right often enough. |
 | `not_used` | An old `cell_purity` model that was never checked. Train again. |
@@ -1428,11 +1432,11 @@ Some fields can only hold certain words.
 
 | Value | Meaning |
 | --- | --- |
-| `operator_mode` | A person or a program. No study can use it yet. |
-| `runner` | A harness. No study can use it yet. |
+| `operator_mode` | A person or a program. No study can use it. |
+| `runner` | A harness. No study can use it. |
 | `model_family` | A family of models. |
 | `model_release` | One exact release of a model. |
-| `enrolled_continuity` | A person. No study can use it yet. |
+| `enrolled_continuity` | A person. No study can use it. |
 
 ### `AssessmentState`
 

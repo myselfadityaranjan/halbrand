@@ -2,7 +2,7 @@
 
 Every step of a study is a call in Python. Each call returns its report as a dict, and most also store it in the folder of the study.
 
-The examples read the made-up traces that `halbrand demo --traces traces` writes.
+[Install Halbrand first](start.md#1-install-halbrand). The examples read the made-up traces that `halbrand demo --traces traces` writes.
 
 <!-- run -->
 ```python
@@ -18,7 +18,7 @@ print(report["answer"])
 yes
 ```
 
-The answer is `yes`, `no` or `cannot_tell`. [Is it the agent or the harness?](harness-check.md) explains what they mean. `print(hb.report_text("check", report))` prints the text that the command line shows.
+The answer is `yes`, `no` or `cannot_tell`. [Is it the agent or the harness?](harness-check.md) explains what they mean. `print(hb.report_text("check", report))` prints the text that the command line shows. It does the same for `"import"`, `"plan"`, `"audit"`, `"fit"`, `"test"` and `"compare"`. For the overview of a study, use `print(study.report(as_markdown=True))`.
 
 ## Every step
 
@@ -42,9 +42,9 @@ There are four ways to get a study:
 - `hb.Study("study.hb")` opens one that is there.
 - `hb.Study.from_traces("traces", "study.hb")` imports a folder of [traces](import.md).
 - `hb.Study.from_toml("study.toml", "study.hb")` makes an empty one, for [your own records](data-contract.md#build-a-study-from-your-own-records).
-- `hb.Study.synthetic("study.hb")` makes one of the [demos](demos.md).
+- `hb.Study.synthetic("study.hb", preset="harness")` makes the study of `halbrand demo`. Without `preset`, you get `companion`, another of the [made-up studies](demos.md).
 
-`help(hb)` lists every public name, and `help(hb.Study.audit)` shows the arguments of one call and an example.
+`help(hb)` lists every public name. `help(hb.Study)` shows an example, and `help(hb.Study.audit)` the arguments of one call.
 
 If you press Ctrl-C, a step stops and the study stays as it was. If another program is changing the same study, a step waits until that is done. After a second it says so through Python's `logging`, under the name `halbrand`.
 

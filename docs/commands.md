@@ -26,7 +26,7 @@ These are for [recognition studies](recognise.md), which train a model to name a
 
 ## What all commands have in common
 
-- An error is one line on the error output. It starts with `error:` and says what to do.
+- An error goes to the error output. It starts with `error:` and says what to do. Most errors are one line.
 - `--json` prints one JSON object and nothing else. [Reports as JSON](reports.md) explains its fields.
 - Every command ends with 0 if it is done, and with 2 if something is wrong. Some have more [exit codes](pipelines.md#exit-codes).
 - `--help` works after every command.
@@ -51,7 +51,7 @@ Usage: `halbrand check [OPTIONS] <TRACES|STUDY>`
 
 A folder of traces is checked without writing anything. A study keeps the report in `report/check.json`, unless you chose `--agents` or `--harnesses`.
 
-Exit codes: 0 if every answer is NO, 3 if any is YES, 4 if none is YES but some are open.
+Exit codes: 0 if every answer is NO, 3 if any is YES, 4 if none is YES but some are CAN'T TELL.
 
 <!-- run -->
 ```sh
@@ -68,7 +68,7 @@ Usage: `halbrand diff [OPTIONS] <OLD> <NEW>`
 | --- | --- | --- |
 | `<OLD>` | required | The runs of the old version: a folder of traces, or a study. |
 | `<NEW>` | required | The runs of the new version: a folder of traces, or a study. |
-| `--agents <OLD,NEW>` | the only agent | The agent to look at on each side. You need it if a side holds several agents. One name stands for both sides. |
+| `--agents <OLD,NEW>` | the only agent | The agent to look at on each side. You need it if a side has several agents. One name stands for both sides. |
 | `--margin <POINTS>` | `5` | The largest loss that you accept, in points of 100. Above 0 and below 100. |
 | `--scores <LOWEST> <HIGHEST>` | from 0 to 1 | The lowest and the highest score that a run can get. |
 | `--partial` | off | You left out tasks on purpose, so compare only the ones that both versions ran. |
@@ -80,7 +80,7 @@ Usage: `halbrand diff [OPTIONS] <OLD> <NEW>`
 
 The command writes nothing.
 
-Exit codes: 0 if the new version is better or no worse, 3 if it is worse, 4 if that is open.
+Exit codes: 0 if the new version is better or no worse, 3 if it is worse, 4 for CAN'T TELL.
 
 <!-- run -->
 ```sh
@@ -194,9 +194,9 @@ Usage: `halbrand audit [OPTIONS] <STUDY>`
 | Argument or option | Default | Meaning |
 | --- | --- | --- |
 | `<STUDY>` | required | The folder of the study. |
-| `--target <N>` | `min_complete_blocks` in `study.toml` | Blocks in which every known run must get its right name. At least 1. |
+| `--target <N>` | `min_complete_blocks` in `study.toml` | Blocks in which every run of a listed agent must get its right name. At least 1. |
 | `--budget <N>` | `max_outside_names` in `study.toml` | Outsiders that may be given a name. |
-| `--max-known-errors <N>` | `max_known_errors` in `study.toml` | Known runs that may be given a wrong name. |
+| `--max-known-errors <N>` | `max_known_errors` in `study.toml` | Runs of listed agents that may be given a wrong name. |
 | `--json` | off | Print the full report as JSON. |
 
 The study keeps the report in `report/audit.json`.

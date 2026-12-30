@@ -54,8 +54,6 @@ def test_the_tables_name_every_value() -> None:
         (names("concepts", "`claim`"), reports.ClaimLevel),
         (names("plan", "Answer", 1), reports.CoverageStatus),
         (names("protocols", "Model"), reports.EstimatorName),
-        (names("protocols", "Status"), reports.GateStatus),
-        (names("protocols", "Reason"), reports.SelectedBecause),
         (names("feasibility", "Status"), audit),
     ):
         assert sorted(shown) == sorted(get_args(values))

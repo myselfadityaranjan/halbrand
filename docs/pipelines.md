@@ -29,7 +29,7 @@ This workflow runs your agent on the tasks and stores its traces. In a pull requ
 
 Save it as `.github/workflows/agent.yml`, and change two things:
 
-- Replace `./run-agent` by your own command. It must write [traces](import.md) into the folder that it is given, and the traces must have a [result for each run](import.md#add-scores-to-your-runs). Without results, the job nearly always passes, because the report can only say CAN'T TELL.
+- Replace `./run-agent` by your own command. It must write [traces](import.md) into the folder that it is given, and the traces must have a [result for each run](import.md#add-scores-to-your-runs). Without results, the job nearly always passes, because the report then usually says CAN'T TELL.
 - Set `HALBRAND_COMMIT` to a [commit of Halbrand](https://github.com/myselfadityaranjan/halbrand/commits/main), for example the newest one. Another version of Halbrand may give other answers, so change it only on purpose.
 
 The workflow builds Halbrand from its repository, because the published version 0.1.0 has neither `check` nor `diff`.
@@ -194,6 +194,6 @@ halbrand check traces --json > check.json
 - **Not the report.** The same traces and the same commit of Halbrand always give the same report, so you can make it again.
 - **The built program.** Building Halbrand takes a few minutes. The workflows keep it in the cache of GitHub, and build it again if `HALBRAND_COMMIT` changes. A pull request can use what a run on `main` has built.
 
-Traces often hold code, file contents and secrets that an agent has read. Everyone who can read your repository can download its artifacts. If that is a problem, let `./run-agent` write [the format of Halbrand](import.md#a-format-you-can-write-yourself), which only needs the kind of each action.
+Traces often contain code, file contents and secrets that an agent has read. Everyone who can read your repository can download its artifacts. If that is a problem, let `./run-agent` write [the format of Halbrand](import.md#a-format-you-can-write-yourself), which only needs the kind of each action.
 
-A study can take the place of traces in `diff`. It holds [no messages and no code](import.md#what-the-import-writes). `halbrand import` makes one from the runs of two agents or more.
+A study can take the place of traces in `diff`. It contains [no messages and no code](import.md#what-the-import-writes). `halbrand import` makes one from the runs of two agents or more.

@@ -142,7 +142,7 @@ You see this part only if the traces have scores. In `editor`, `careful` scores 
 
 ## 3. Ask about your own traces
 
-To find out whether a difference holds, both agents need runs of the same tasks in at least two harnesses. Put one file for each run into a folder, as `harness/agent/task.json`. The same task needs the same file name everywhere:
+To find out whether the harness explains a difference, both agents need runs of the same tasks in at least two harnesses. Put one file for each run into a folder, as `harness/agent/task.json`. The same task needs the same file name everywhere:
 
 <!-- not printed: a picture of a folder -->
 ```text
@@ -219,7 +219,7 @@ Say with `--layout` where the path names the harness, the agent and the task. Fo
 
 ## 4. Act on the answer
 
-One screen can hold all three answers, each for other pairs of agents. To look at one pair alone, add `--agents`:
+One screen can have all three answers, each for other pairs of agents. To look at one pair alone, add `--agents`:
 
 <!-- run -->
 ```sh
@@ -293,7 +293,7 @@ The old version solved 70.8% of its runs, and the new one 39.2%. The true loss i
 | --- | --- |
 | `there is no folder` | Check the path. The command looks from the folder that you are in. |
 | `matches the layout` | Your files are arranged in another way. [Say how](#your-folders-look-different) with `--layout`. |
-| `a comparison needs at least two agents` | The folder holds one agent only. Name the folder that holds all harnesses. |
+| `a comparison needs at least two agents` | The folder has one agent only. Name the folder that contains all harnesses. |
 | `does not know what some tools in these traces do` | The message ends with lines for a file. Save them as `tools.toml`, replace each `"?"` by what the tool does, and add `--tools tools.toml`. |
 | `none of the ... traces in ... can be read` | The message gives the most common reason. If it says that the format may not be supported, write the traces in [a format of your own](import.md#a-format-you-can-write-yourself). |
 | `but the file says that it is` | The name of the file and its content name two different tasks. Rename the file, or write `*` instead of `{task}` in the layout. |

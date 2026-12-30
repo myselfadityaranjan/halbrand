@@ -6,15 +6,15 @@
 
 ## What the answer means
 
-**It passes: "worth a test on fresh data".** Failure is not certain. That is all. The best rule was built with the names in view, and a model has to find it without them, on new runs. In the [first study on real traces](https://github.com/myselfadityaranjan/halbrand/blob/main/studies/swe_bench_harness/REPORT.md), the audit passed 54 of 72 cases, and no model worked in any of them.
+**It passes: "worth a test on fresh data".** Failure is not certain. That is all. The best rule was built with the names in view, and a model has to find it without them, on new runs. The [first study on real traces](https://github.com/myselfadityaranjan/halbrand/tree/main/studies/swe_bench_harness) tried 72 combinations of agents, view and cutoff. The audit passed 54 of them, and no model worked in any.
 
 **It does not pass.** On these runs, no model that reads this view can do what you asked. But look at what you asked. The audit counts [blocks](concepts.md#block), and a block is only complete if every run of it gets its right name. A model can miss that everywhere and still name most runs. In the study of [nine agents](recognise.md), no view passes, and yet a model later names 125 of 162 runs right and 3 wrong.
 
-**It cannot say anything yet.** A rule does what you asked, but rules for shuffled names do it too. So the pass says nothing about the agents. This is common in long runs, because each of them is different. A rule can then learn every run by heart.
+**It cannot say.** A rule does what you asked, but rules for shuffled names do it too. So the pass says nothing about the agents. This is common in long runs, because each of them is different. A rule can then learn every run by heart. Look at a view with an earlier cutoff, or collect more tasks. In your next study, you can also ask for more blocks.
 
 ## Run it
 
-This example uses [made-up agents](demos.md). `quick` plays the outsider:
+This example uses [made-up agents](demos.md). `quick` plays the outsider. The screen says "trial" for a run, and "known" for a listed agent:
 
 <!-- run -->
 ```sh
@@ -62,6 +62,10 @@ Full report: study.hb/report/audit.json
 - **In reach** is how many blocks some rule completes within your limits.
 - **To name** is the price: how many outsiders the cheapest rule gives a name to if it has to reach your target.
 - **Known used** and **Outsiders used** say how many runs had enough evidence at the cutoff.
+- **Answer** is what the view is good for:
+    - `test on fresh data`: a rule does what you asked, and rules for shuffled names do not.
+    - `does not pass`: no rule does what you asked.
+    - `19 of 19 shuffles pass too`: a rule does what you asked, but so did a rule in each of 19 tries with shuffled names. The view says nothing here.
 - **Of the 119 keys that the rule names, 18 occur in more than one block** warns you. The other 101 keys were seen in one task only. They help a model only if they turn up again.
 
 `--json` prints the full report, which is also stored as `report/audit.json`.

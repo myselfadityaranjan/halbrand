@@ -2,7 +2,7 @@
 
 This page explains what `halbrand fit`, `halbrand test` and `halbrand compare` do: which models there are, when a model may give a name, and what makes the test a fair one. For the steps on a real screen, read [Recognise an agent](recognise.md) first.
 
-## What has to hold before training
+## What a study needs before training
 
 `halbrand fit` refuses to train if the study cannot support a model:
 
@@ -28,43 +28,23 @@ A model learns from the `fit` part alone. Missing numbers are filled with the me
 
 ## When a model may give a name
 
-A model stays silent until the `calibration` part shows that its names can be trusted. After that, it gives a run a name if all three conditions hold:
+A model stays silent until the `calibration` part shows that its names can be trusted. After that, it gives a run a name if three things are true:
 
 1. The score of the best agent is high enough.
 2. It is at least 0.10 above the score of the second best.
 3. The run is not too different from the runs that the model learned from.
 
-Calibration chooses the limits for the first and the third condition. It drops all limits under which too many outsiders get a name: more than 10%, unless `max_outsider_naming_rate` in [`study.toml`](settings.md) says otherwise. From the rest, it takes the limits with the most right names, where each wrong name cancels two right ones. If several are equal, it prefers fewer named outsiders, then more right names, and then the stricter limits.
+Calibration chooses the limits for the first and the third condition. It drops all limits under which too many outsiders get a name: more than 10%, unless `max_outsider_naming_rate` in [`study.toml`](settings.md) says otherwise. For the rest, it counts points: a right name gives one point, and a wrong name takes two away. The limits with the most points win. If they do not have more than 0 points, the model stays silent. If several are equal, fewer named outsiders win, then more right names, and then the stricter limits.
 
-It tries only a few limits: nine for the score, from 0.50 to 0.90, and five for the distance. In the [first study on real traces](https://github.com/myselfadityaranjan/halbrand/blob/main/studies/swe_bench_harness/REPORT.md), no limits were good enough in 66 of 72 cases, so those models stayed silent. A finer search opened more of them, but often named too many outsiders in the test.
+It tries only a few limits: nine for the score, from 0.50 to 0.90, and five for the distance. The [first study on real traces](https://github.com/myselfadityaranjan/halbrand/tree/main/studies/swe_bench_harness) tried 72 combinations of agents, view and cutoff. In 66 of them no limits were good enough, so the model stayed silent. A finer search opened more of them, but often named too many outsiders in the test.
 
-`cell_purity` has no limits to choose. It gives a name if it learned from at least 5 runs with the same key, and at least 75% of them were from one agent. Calibration then decides whether it may speak at all, by the same two rules.
+`cell_purity` has no limits to choose. It gives a name if it learned from at least 5 runs with the same key, and at least 75% of them were from one agent. Calibration then decides whether it may give names at all. It must not name too many outsiders, and it needs more than 0 points.
 
-`gate.status` in the reports says how it ended:
-
-| Status | Meaning |
-| --- | --- |
-| `open` | The model may give names. |
-| `no_threshold_met_outsider_limit` | It names too many outsiders under all limits. |
-| `no_threshold_beats_silence` | Under the limits that name few enough outsiders, its names are not right often enough. |
-| `no_calibration_trials` | There are no usable calibration runs. |
-| `no_calibration_outsiders` | There are no usable calibration outsiders. Set `outside_candidate_test = false` to study the listed agents alone. |
-| `not_calibrated` | The model was never calibrated. `fit` always calibrates. |
-| `not_used` | A `cell_purity` model from an earlier version, which was never checked. Train again. |
-
-With any status but `open` and `not_used`, the model names nobody.
+`gate.status` in the reports says how it ended. With `open`, the model may give names. [The other values](reports.md#gatestatus) say why it may not.
 
 ## Which model is chosen
 
-Both models name the runs of the `selection` part and of the `outsider_dev` runs. The one with more right names wins, where a wrong name again cancels two right ones, and naming an outsider is a wrong name. `selected_because` gives the reason:
-
-| Reason | Meaning |
-| --- | --- |
-| `best_on_selection` | It did better than the other model. |
-| `tied` | Both did equally well, so the one from `--model` is kept. |
-| `no_selection_trials` | No usable selection run of a listed agent exists, so the one from `--model` is kept. |
-| `only_model` | Only one model was trained. |
-| `chosen_for_test` | You named it yourself with `halbrand test --model`. |
+Both models name the runs of the `selection` part and the `outsider_dev` runs. Again, a right name gives one point, and a wrong name takes two away. A name for an outsider is a wrong name. The model with more points is chosen. If both have the same, it is the one from `--model`. `selected_because` in the reports [gives the reason](reports.md#selectedbecause).
 
 `fit` warns if a model names more outsiders than the limit allows, here or in calibration, either in total or for one agent alone.
 
@@ -77,7 +57,7 @@ Both models name the runs of the `selection` part and of the `outsider_dev` runs
 - a recording, a label, the context or the part of a training run changed,
 - a test run was used in training, or is related to a run that was.
 
-Every opening of the test set is counted. A warning appears once another model was scored on it, because you could then choose the model that fits the test by luck. After the first opening, no run can join the study.
+Every opening of the test set is counted. If you score a second model on it, a warning appears: whoever tries many models finds one that fits the test by luck. After the first opening, no run can join the study.
 
 `halbrand report` shows a test only while it still describes the study. If you change a setting or the data, the report leaves the result out and says what to run again.
 
@@ -85,7 +65,7 @@ Every opening of the test set is counted. A warning appears once another model w
 
 **Nothing is dropped without a count.** Right, wrong and silent add up to all runs of listed agents that have a label. The share of wrong names is of the names given. Runs without a label, withdrawn runs and runs that you left out are counted on their own.
 
-**Intervals count groups, not runs.** Runs of one task are related, and so are tasks of one [group](concepts.md#group). A test with 162 runs of 6 tasks has 6 independent groups, and its intervals are wide. Outsiders count by agent. With fewer than two groups there is no interval. The method is the one of Korn and Graubard. If a few groups are always wrong and all others right, a 95% interval is too narrow: it then holds the truth in about 9 of 10 simulated studies, and in 8 of 10 if the groups also differ much in size.
+**Intervals count groups, not runs.** Runs of one task are related, and so are tasks of one [group](concepts.md#group). A test with 162 runs of 6 tasks has 6 independent groups, and its intervals are wide. Outsiders count by agent. With fewer than two groups there is no interval. The method is the one of Korn and Graubard. If a few groups are always wrong and all others right, a 95% interval is too narrow: it then contains the truth in about 9 of 10 simulated studies, and in 8 of 10 if the groups also differ much in size.
 
 `report/evaluation.json` has more than the screen shows:
 

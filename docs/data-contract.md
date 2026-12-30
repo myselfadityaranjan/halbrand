@@ -1,6 +1,6 @@
 # Files of a study
 
-A study is a folder that holds your runs, your settings and every report. This page says how to fill one with your own records, what each file holds, how Halbrand protects the files, and how to delete the records of a person.
+A study is a folder with your runs, your settings and every report. This page says how to fill one with your own records, what each file contains, how Halbrand protects the files, and how to delete the records of a person.
 
 If you have traces of agents, start with [Import your traces](import.md) instead. The import fills all the tables for you.
 
@@ -131,7 +131,7 @@ NO. The gap between their scores is about the same in both harnesses.
 - The harness alone: runs of one agent in two harnesses are told apart 100% of the time.
 ```
 
-- Each `write_` method replaces its whole table and returns the number of rows. It takes any iterable of dicts, so a generator works and you need not hold all events in memory.
+- Each `write_` method replaces its whole table and returns the number of rows. It takes any iterable of dicts, so a generator works and you need not keep all events in memory.
 - Every row is checked before anything is stored. An error names the row, the run and the field, for example `observation 2: occurred_ms must be a whole number (trial 'task-0/agent-a/terminal')`. It never repeats the value, because that could be private.
 - A field that a table does not have is an error, so that you notice a typing mistake. Only the context table takes fields of your own.
 - You can write the tables in any order.
@@ -155,7 +155,7 @@ One row for each run that you planned, whatever became of it.
 | --- | --- | --- | --- |
 | `trial_id` | id | required | Names the run. All other tables use this name. |
 | `block_id` | id | required | Runs that should be compared with each other share a block. This is usually the task. |
-| `planned_role` | one of `known`, `outsider`, `enrolled`, `nonmate` | required | `known` for the agents in `candidates`, and `outsider` for agents that a model must not name. No step of a study can use the other two yet. They are for comparing the sessions of one person. |
+| `planned_role` | one of `known`, `outsider`, `enrolled`, `nonmate` | required | `known` for the agents in `candidates`, and `outsider` for agents that a model must not name. No command uses the other two. They are for comparing the sessions of one person. |
 | `source_revision` | text | `v1` | Which version of your recordings the run came from. For your own use. |
 | `started_ms` | whole number, ms | 0 | When the run started, on any clock you like. For your own use. |
 | `terminal_status` | one of `completed`, `timed_out`, `interrupted`, `failed`, `no_action` | `completed` | How the run ended. Only completed runs are used for training. |
@@ -213,7 +213,7 @@ At most one row for each run: the conditions under which it was made. No feature
 | `protocol` | text | no text | The procedure that was followed. |
 | `source_granularity` | one of `event_stream`, `summary_only` | `event_stream` | `summary_only` if the order of the events is not known. Views that need the order cannot use such a run. |
 
-You can add fields of any name, such as `action_limit`. Each holds a text of at most 128 characters, a whole number of at most 64 bits, a number, true/false or nothing. The settings [`vary` and `group_by`](settings.md#the-study) can name them. The file stores them together as JSON in the column `factors_json`.
+You can add fields of any name, such as `action_limit`. Each is a text of at most 128 characters, a whole number of at most 64 bits, a number, true/false or nothing. The settings [`vary` and `group_by`](settings.md#the-study) can name them. The file stores them together as JSON in the column `factors_json`.
 
 One of these fields has a meaning: `harness_version` is the version of the harness. Fill it in if you know it. `halbrand check` then notices if a difference between two agents could be one between [two versions of a harness](harness-check.md#versions-of-a-harness).
 
@@ -284,7 +284,7 @@ Halbrand writes this file, and `RunBundle.read_manifest()` returns it.
 - **Checksums.** `manifest.json` has a SHA-256 checksum for every file, and each file is compared with it. This finds damage, changes by hand and mixed-up files. It does not stop a person who also changes the manifest.
 - **Rows.** Every step checks the values by the same rules as when you write them. An error names the file, the row and the field. `RunBundle` still returns such a row, so that you can correct it and write the table again.
 - **Runs.** A step stops if a table has a run that is not in `assignments.parquet`, or if a run has two agents or two rows of context.
-- **Sizes.** A small file can claim to hold any amount of data. So there are limits: 10 million observations, 1 million rows in any other table, 64 KiB for one text, 2 GiB for a table, 256 MiB for a JSON file and 1 MiB for `study.toml`. Halbrand does not write more than it reads.
+- **Sizes.** A small file can claim to contain any amount of data. So there are limits: 10 million observations, 1 million rows in any other table, 64 KiB for one text, 2 GiB for a table, 256 MiB for a JSON file and 1 MiB for `study.toml`. Halbrand does not write more than it reads.
 - **Models.** `halbrand test` refuses a model file that was changed since the training.
 
 You can edit `study.toml` by hand. [Change a setting](settings.md#change-a-setting) says what to do after that.
@@ -326,6 +326,6 @@ Some things stay, and the command lists them:
 - `assignments.parquet` keeps the id, block, role and source revision of each run, so that its block still counts as incomplete. The participant, the start time and the reason are gone.
 - `splits.parquet` keeps the group and the role of each run.
 - `manifest.json` keeps the ids of the runs that were in the first test.
-- `withdrawal_ledger.json` keeps every withdrawn id, so that nobody adds the data again. It drops the reasons, because they can hold a name or an address, and the links between runs and participants.
+- `withdrawal_ledger.json` keeps every withdrawn id, so that nobody adds the data again. It drops the reasons, because they can contain a name or an address, and the links between runs and participants.
 
 If only one person withdrew, the withdrawn runs are plainly theirs. So use ids for participants that say nothing about the person.

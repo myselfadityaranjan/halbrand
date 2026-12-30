@@ -228,7 +228,7 @@ If the report cannot tell, it says about how many tasks usually would. There can
 
 We ran a new study with that many tasks each time, 1,000 for each of 133 kinds: one or three runs of each task, three solve rates and three other kinds of scores, true losses of 0, 5, 10, 20 and 40 points, and 10 to 100 tasks at first.
 
-**The first number holds.** With a true loss of 0 or 5 points, the new study gave a verdict 74% to 89% of the time. The exception is scores where one task in 20 loses everything. A study with 10 or 20 tasks often has none of these. It then asks for too few, and the new study gave a verdict only 55% to 83% of the time.
+**The first number is good.** With a true loss of 0 or 5 points, the new study gave a verdict 74% to 89% of the time. The exception is scores where one task in 20 loses everything. A study with 10 or 20 tasks often has none of these. It then asks for too few, and the new study gave a verdict only 55% to 83% of the time.
 
 A small study can only guess the number, though. If 85 tasks in 100 are solved and nothing changed, half of the studies with 20 tasks asked for more than 710, one in ten for 390 or fewer, and one in ten for 1,200 or more. If the true loss is smaller than the margin but not zero, it takes more tasks than the report says.
 

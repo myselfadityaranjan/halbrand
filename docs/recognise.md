@@ -2,7 +2,7 @@
 
 Can you tell which agent made a run by looking only at what it did? This page answers that question for nine agents, from the plan to the final test. It explains every screen, and it shows the mistakes that Halbrand stops or reports on the way.
 
-The nine agents are made up, so the right answers are known, and you need no traces of your own. Real agents are much harder. In the [first study on real traces](https://github.com/myselfadityaranjan/halbrand/blob/main/studies/swe_bench_harness/REPORT.md), with four models in two harnesses, no setup could name them reliably. "No" is a common answer, and a useful one.
+The nine agents are made up, so the right answers are known, and you need no traces of your own. Real agents are much harder. In the [first study on real traces](https://github.com/myselfadityaranjan/halbrand/tree/main/studies/swe_bench_harness), with four models in two harnesses, no model could name them reliably. "No" is a common answer, and a useful one.
 
 ## The nine agents
 
@@ -47,7 +47,11 @@ These agents are made up. The text above is what halbrand report nine.hb prints.
 Next, the same as a page: halbrand report nine.hb --format md
 ```
 
-The demo has already taken every step once, and this is the overview of the results. The rest of this page takes the steps again, one at a time. On the screens, a **trial** is a run, and a **runner** is a harness.
+The demo has already taken every step once, and this is the overview of the results. The rest of this page takes the steps again, one at a time. The screens use a few other words:
+
+- A **trial** is a run, and a **runner** is a harness.
+- A **known** agent is one of the nine that the model may name.
+- The **development** trials are those that a model is made from: the `fit` and `selection` parts, and the outsiders that go with them.
 
 What the study looks at was fixed before the first step, in `nine.hb/study.toml`. These two lines matter most:
 
@@ -288,7 +292,7 @@ Some things are up to you. Halbrand cannot know whether the names in your traces
 
 ## With your own traces
 
-Import them first. Name at least three agents as outsiders, each with an `--outsider` of its own. With only one, as here, no outsider is left for the test, and `plan` says so. Then take the same steps:
+Import them first, and then take the same steps. Name at least three agents as outsiders, each with an `--outsider` of its own. This example names only one, because the [made-up traces](demos.md) have only four agents. Then no outsider is left for the test, and `plan` says so:
 
 <!-- run -->
 ```sh

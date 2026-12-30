@@ -1,11 +1,18 @@
 # @halbrand/browser
 
-Records what happens in a browser without its content, and extracts the same features as the Python package from it. **Experimental, and not on npm.** Build it from the [Halbrand repository](https://github.com/myselfadityaranjan/halbrand):
+Records what happens in a browser without its content, and extracts the same features as the Python package from it. **Experimental, and not on npm.** Build it from the [Halbrand repository](https://github.com/myselfadityaranjan/halbrand). You need Node.js 22, Rust with the target `wasm32-unknown-unknown`, and `wasm-bindgen-cli` 0.2.131:
 
 ```sh
+cd packages/halbrand-browser
 npm ci
-npm run build   # needs Rust with the wasm32-unknown-unknown target, and wasm-bindgen-cli 0.2.131
+npm run build
 npm test
+```
+
+Then install it in your own project:
+
+```sh
+npm install path/to/halbrand/packages/halbrand-browser
 ```
 
 ## In the browser
@@ -55,7 +62,7 @@ const engine = await HalbrandBrowserEngine.load(await readFile(wasm));
 const events = engine.toServerClock(batch, { deviceOffsetMs, receivedMs });
 ```
 
-In Python, `halbrand.to_server_clock` does the same. Convert each batch once, as it arrives. A batch that arrives twice is recognised, even if you estimated the offset anew.
+In Python, `halbrand.to_server_clock` does the same. Convert each batch once, as it arrives. A batch that arrives twice is recognised, even if your second estimate of the offset is another one.
 
 ## Bundlers
 

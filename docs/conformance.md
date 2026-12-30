@@ -1,6 +1,6 @@
 # Conformance
 
-Twelve mistakes can make a study of agents look right when it is wrong. A release of Halbrand must notice each of them.
+Twelve faults can make a study of agents look right when it is wrong. A release of Halbrand must notice each of them.
 
 One test puts all twelve into complete studies, one at a time. It runs each study as a user would, from Python or the command line. Next to most of the faulty studies stands a sound one, which must still work. So Halbrand cannot pass by refusing everything.
 
@@ -19,7 +19,7 @@ One test puts all twelve into complete studies, one at a time. It runs each stud
 | 11 | The recorder lost events | Give the run no name, and say how many events were lost |
 | 12 | A person takes back their data | Block everything made from it, delete it on request, and train again without it |
 
-For studies of agents, fault 8 is a new platform. For [the continuity of a user](continuity.md), only the functions are tested, because this has no steps of its own in a study yet.
+For studies of agents, fault 8 is a new platform. For [the continuity of a user](continuity.md), only the functions are tested, because no command uses them.
 
 ## Run it yourself
 

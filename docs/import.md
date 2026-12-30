@@ -107,10 +107,10 @@ What to know about some of them:
 - **OpenHands agent SDK.** The layout ends in the folder of the events: `--layout "{harness}/{agent}/{task}/events"`. The run counts as failed if one of the numbered events is missing or there twice.
 - **Inspect.** The harness is the name of the solver, such as `react`. If one sample in an `.eval` file is damaged, only that run counts as failed.
 - **A list of messages** can stand alone or in a field `messages`. The messages must record the tool calls in the form of OpenAI (`tool_calls`, `function_call`) or of Anthropic (`tool_use`, `server_tool_use`, `mcp_tool_use`). A file without such calls is refused, because a command that the text only quotes may never have run.
-- **mini-swe-agent 1** writes its commands into the text, so they are read from there. A file is refused if a reply holds a call in another form, or if most replies hold no command.
+- **mini-swe-agent 1** writes its commands into the text, so they are read from there. A file is refused if a reply contains a call in another form, or if most replies contain no command.
 - **Subagents.** Halbrand reads that a subagent was started, but not what it did.
 
-Files can be large. A file whose lines each hold a run or a step can have any size. For any other file, the limit is 512 MB. A file packed with gzip has to be unpacked first.
+Files can be large. A file with a run or a step on each line can have any size. For any other file, the limit is 512 MB. A file packed with gzip has to be unpacked first.
 
 ## Add scores to your runs
 
@@ -230,7 +230,7 @@ shell = { shell = "command" }
 - If your harness has the same tools as another one, write `my-harness = "claude-code"` above the first section.
 - Your rules count before those of Halbrand. A full name counts before one with `*`, and the section of a harness counts before `["*"]`.
 - The name of a section is the name of the harness in the table that the import prints. The command warns if a section fits no harness.
-- If some calls of a tool lack the argument that a rule looks at, they count as `other`, and the command says how many. If most calls lack it, a rule of Halbrand does not hold, and the command asks you about the tool.
+- If some calls of a tool lack the argument that a rule looks at, they count as `other`, and the command says how many. If most calls lack it, a rule of Halbrand does not fit, and the command asks you about the tool.
 
 The command warns if more than 10% of an agent's steps count as `other`. Little is then known about what the agent did.
 
@@ -293,14 +293,14 @@ The end of a run has these:
 | `score`, `solved`, `cost_usd` | How good the result was, as a number and as true or false, and what the run cost. The first two are not kept for a failed run. |
 
 - The end is optional, but write it. Without it, you cannot record a failed run or an agent that did nothing.
-- One file can hold one run or all of them. Lines of different runs can be mixed.
+- One file can contain one run or all of them. Lines of different runs can be mixed.
 - These files name their runs themselves, so `--layout` does not matter for them. They can lie next to traces in other formats.
 - A field with another name is an error, so that you notice a typing mistake. Errors name the line.
 
 ## What the import writes
 
 - The study is written in one go. If you stop the command, nothing is left behind. If it was killed, a folder such as `.study.hb.unfinished` stays, and the next import removes it.
-- The command never writes into a folder that holds files. Choose a new name for each study.
+- The command never writes into a folder that has files in it. Choose a new name for each study.
 - The study contains the type and the order of the actions, the names from the traces and their layout, and the scores and costs. It never contains messages, code, or the arguments of tools and commands.
 - `report/import.json` in the study keeps what the command found, and `halbrand import --json` prints it. It names files, tools, and the programs in shell commands that Halbrand does not know. Read it before you share a study.
 - `--outsider NAME` keeps an agent apart, to test whether a model that names agents [notices an unknown one](recognise.md).
@@ -311,9 +311,9 @@ The end of a run has these:
 |---|---|
 | No file matches the layout | Give a `--layout` that fits the example in the message |
 | There are two runs of a task | Say with `{run}` what tells them apart |
-| Almost no two agents ran the same task | The name of the task or the agent holds a number or a date that is new in every run. Use `*` for that part |
+| Almost no two agents ran the same task | The name of the task or the agent contains a number or a date that is new in every run. Use `*` for that part |
 | Two names differ only in capital letters or spaces | Give them the same name, or clearly different ones |
-| Two files hold exactly the same | A copy is not a run of its own. Check that every file is in the right place |
+| Two files are exactly the same | A copy is not a run of its own. Check that every file is in the right place |
 | No task was run in more than one harness | Change the layout so that the same task gets the same name in every harness |
 | The traces name another model than the agent | Check that the files are in the folder of the right agent |
 | A folder cannot be opened | Correct its permissions. Its runs would be missing without a sign |

@@ -33,6 +33,8 @@ How the runs are used:
 The recording setup alone names the right agent in 67% of runs. Chance is 67%.
 ```
 
+Chance is 67% here because agent A made two thirds of these runs. Always saying "A" is right that often.
+
 | Answer | `status` in `--json` | What to do |
 | --- | --- | --- |
 | YES | `crossed` | Go on with `halbrand audit`. |
@@ -45,13 +47,14 @@ The status looks at the `fit` and `selection` tasks only, because a model is mad
 
 ## Which runs are expected
 
-Every listed agent should run every task under each `runner` and each `condition` that any listed agent used. A harness that was tried on a single task is therefore missing from all the others.
+Every listed agent should run every task in each harness that any listed agent used. A harness that was tried on a single task is therefore missing from all the others. If a task was run more than once in the same way, one usable run is enough.
 
-So use `runner` and `condition` only for things that you can change while the task stays the same. Record anything else in a field of your own. The plan warns if most runners or conditions occur in one task only, and refuses a study that lacks more than 500,000 runs.
+A run can be used if it finished and lost no events. An import takes care of the rest. If you [write the records yourself](data-contract.md#build-a-study-from-your-own-records), four more rules matter:
 
-A run counts if it finished, lost no events, and has a label and a context record. If a task was run more than once in the same way, one usable run is enough.
-
-The answer stays NOT YET while a planned run has no label or no runner, because it could belong to another harness. If that run will never have them, [withdraw](data-contract.md#withdrawing-a-trial-or-participant) it.
+- A run also needs a label, which names the agent, and a context record, which names the harness as `runner`. The answer stays NOT YET while a planned run lacks one of them. If it will never have them, [withdraw](data-contract.md#withdrawing-a-trial-or-participant) the run.
+- A context record can also name a `condition`, such as a step limit. Then every listed agent should run every task under each condition too.
+- Use `runner` and `condition` only for things that you can change while the task stays the same. Record anything else in a field of your own. The plan warns if most runners or conditions occur in one task only.
+- The plan refuses a study that lacks more than 500,000 runs.
 
 ## Which tasks go where
 
@@ -85,7 +88,7 @@ It warns if this beats always naming the most common agent by at least 10 points
 
 ## Plan before you have all runs
 
-You can register every run at the start, and the plan shows what is left. It needs one run of a listed agent with a label and a context record, because such records name the harnesses to compare. You can write them before the run starts.
+This also needs [records of your own](data-contract.md#build-a-study-from-your-own-records). You can register every run at the start, and the plan shows what is left. It needs one run of a listed agent with a label and a context record, because such records name the harnesses to compare. You can write them before the run starts.
 
 Record two things early, because a later record can show that related tasks were already split, and Halbrand then refuses to go on:
 

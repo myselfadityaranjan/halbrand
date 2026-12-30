@@ -12,8 +12,8 @@ All results on real traces come from one public set: about 5,000 runs of coding 
 - **An import knows six actions only:** `read`, `search`, `edit`, `run`, `test` and `other`. For other actions, [build the study from your own records](docs/data-contract.md).
 - **The work of subagents is not read.** Only the call that started them counts. We know this from the code.
 - **Some tests count as `run`.** Halbrand knows the usual commands, such as `pytest` and `npm test`. It does not know what your own script does, such as `./run_tests.sh` or `python test_foo.py`.
-- **A single run of more than 512 MB is refused.** The same holds for a smaller file with many millions of tiny values.
-- **A few files need much memory.** A file of 80 MB that held 40 million numbers took 3.9 GB. An import of one file with a million runs took 4.8 GB.
+- **A single run of more than 512 MB is refused.** So is a smaller file with many millions of tiny values.
+- **A few files need much memory.** A file of 80 MB with 40 million numbers took 3.9 GB. An import of one file with a million runs took 4.8 GB.
 - **Packed files are not read.** Halbrand names files that end in `.gz`. Unpack them first.
 - **`import --out` cannot be the top folder of another drive.** You see `Cross-device link`. Name a new folder on that drive, such as `--out /Volumes/data/study.hb`.
 - **`check` and `diff` read all traces each time.** For the 5,000 public runs (1.1 GB), `check` takes [about 10 seconds on 18 cores](docs/how-it-is-built.md#how-fast-it-is). If you import the traces first, `check` needs about a fifth less.
@@ -25,9 +25,9 @@ All results on real traces come from one public set: about 5,000 runs of coding 
 - **The audit is strict.** It counts a task only if every run of a listed agent on it gets the right name. So it can say that no view passes, while a model still names most runs right. In the demo `nine-agents`, no view passes, and the model names 125 of 162 runs right and 3 wrong.
 - **The audit can stop before it is done.** This happens if hundreds of tasks share few keys. In a made-up study, it looked for the answer for each number of tasks from 0 to 300. After 50 seconds, it had 20 of these 301 answers. The others were `unresolved`, with a proved range for each. A higher `solver_work_limit` lets the audit search longer.
 - **The audit's check with shuffled names depends on luck.** In a study with 8 pairs of runs, 47 of 400 seeds gave `bound_is_uninformative`, and the others did not. Do not change the seed to get another answer.
-- **A model often names nobody on coding traces.** In [the first study](studies/swe_bench_harness/REPORT.md), the naming gate stayed shut in 66 of 72 setups. This gate decides when a model may give a name. It tries nine score limits, from 0.5 to 0.9. A finer search opened it more often, but then the model often named agents that the study did not know.
+- **A model often names nobody on coding traces.** A rule decides when a model may give a name. [The first study](studies/swe_bench_harness/README.md) tried 72 combinations of agents, view and cutoff. In 66 of them, this rule kept the model silent. The rule tries nine score limits, from 0.5 to 0.9. A finer search let more models give names, but then the model often named agents that the study did not know.
 - **A failed run can hide a good one in the test.** If an agent has a failed and a good run of the same task in the same harness, the audit counts the task and `test` does not. So `joint_task_success` can be too low if you repeat failed runs.
-- **An interval can be too narrow if a few groups always fail.** If a few groups are nearly always wrong and the others nearly always right, a 95% interval holds the truth in about 9 of 10 made-up studies. If the groups also differ much in size, it is about 8 of 10.
+- **An interval can be too narrow if a few groups always fail.** If a few groups are nearly always wrong and the others nearly always right, a 95% interval contains the truth in about 9 of 10 made-up studies. If the groups also differ much in size, it is about 8 of 10.
 - **`plan` can miss that the setup gives the agent away.** It always warned if a recorded field named the agent in every run. If the field did so in 9 of 10 runs, `plan` missed it in most made-up studies with 4 tasks, in 22% to 48% with 5 tasks, and in less than 3% with 10 tasks. These studies had 2 agents and 2 harnesses.
 - **`plan` can also warn without a reason.** If the setup had nothing to do with the agent, it still warned in up to 8% of made-up studies.
 - **The first study used older rules for shell commands.** Its [report](studies/swe_bench_harness/REPORT.md) gives other numbers than `check` does today. The conclusions are the same: what sets two models apart in one harness does not fully carry over to the other.
@@ -38,16 +38,16 @@ All results on real traces come from one public set: about 5,000 runs of coding 
 - **A field in `group_by` may be needed for every run.** If it differs between the runs of one task, record it for all of them before you plan.
 - **Model names must differ in more than upper and lower case.** This concerns `RunBundle.write_model` in Python. On most Macs and Windows PCs, `M` and `m` are one file, and reading the first one fails with a checksum error.
 - **A study from a newer version may not open.** If its tables have columns that your version does not know, the steps ask for the version that wrote it. `halbrand withdraw --delete` still works.
-- **Very large whole numbers in your own fields of `manifest.json` are rounded.** This holds for numbers with more than 64 bits. Store them as text.
-- **The report of an import can hold a word from a command.** If Halbrand does not know the program that a command starts, it keeps its name in `report/import.json`. In a broken command, this can be any word, even a password. Read this file before you share a study.
-- **`report --format md` prints names as they are.** A name can hold a link or a picture. Read the page before you post a report on someone else's study. `diff --markdown` is safe, because it prints names as code.
+- **Very large whole numbers in your own fields of `manifest.json` are rounded.** This happens to numbers with more than 64 bits. Store them as text.
+- **The report of an import can contain a word from a command.** If Halbrand does not know the program that a command starts, it keeps its name in `report/import.json`. In a broken command, this can be any word, even a password. Read this file before you share a study.
+- **`report --format md` prints names as they are.** A name can contain a link or a picture. Read the page before you post a report on someone else's study. `diff --markdown` is safe, because it prints names as code.
 - **Some network drives have no file locks.** There, let only one program change a study at a time. We know this from the code.
 - **Deleted data can stay on the drive.** Halbrand deletes the files. It cannot reach free space, snapshots or backups.
 
 ## Packages
 
 - **Halbrand is not on PyPI, npm or crates.io.** [Install it from source](README.md).
-- **The comparison of a person with their own earlier sessions is experimental.** It exists as Python functions only, not as a command, and was tried only on made-up people. [Is it still the same person?](docs/continuity.md).
+- **The comparison of a person with their own earlier sessions is experimental.** It exists as Python functions only, not as a command, and was tried only on made-up people. Read [Is it still the same person?](docs/continuity.md) first.
 - **`@halbrand/browser` is experimental.** Its automatic tests run in Node.js, not in a browser.
 
 ## If you use version 0.1.0

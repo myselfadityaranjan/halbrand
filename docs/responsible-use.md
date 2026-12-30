@@ -4,7 +4,7 @@ Halbrand studies how agents behave. The same methods can be turned on people, or
 
 ## Do not treat a name as proof
 
-A model that names agents can be wrong. In [the first study on real traces](https://github.com/myselfadityaranjan/halbrand/blob/main/studies/swe_bench_harness/REPORT.md), no setup could name coding models reliably. Most of what told two models apart in one harness failed in the other.
+A model that names agents can be wrong. In [the first study on real traces](https://github.com/myselfadityaranjan/halbrand/tree/main/studies/swe_bench_harness), no model could name coding agents reliably. Most of what told two models apart in one harness failed in the other.
 
 Do not accuse, block or punish anyone because of a result from Halbrand.
 
@@ -20,7 +20,7 @@ Do not accuse, block or punish anyone because of a result from Halbrand.
 
 - `halbrand check` looks at the type, order and number of actions. It does not say which agent is better.
 - Name the harnesses, their versions and the tasks when you publish a result. Others can give another answer.
-- An import takes the name of the agent from the trace or its path. Nobody has verified it. If a model was swapped or renamed, Halbrand does not notice.
+- An import takes the name of the agent from the trace or its path. Halbrand warns if a trace names another model than the agent. If the trace itself is wrong or names no model, Halbrand cannot notice it.
 
 ## Check that you may use the traces
 

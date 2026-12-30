@@ -65,13 +65,10 @@ halbrand demo --preset nine-agents --out nine.hb
 
 <!-- printed -->
 ```text
-What is known about nine.hb
-
-  plan   Did every agent run every task? YES, in 20 fit and selection tasks and 3 harnesses.
-  check  Could the harness explain the differences? Not run yet.
+...
   audit  Could any model name the agents? No view with evidence passes: no model that reads them
          could name every trial of 1 block right within the limits.
-  fit    Which model? logistic was chosen on the selection trials, before the test.
+...
   test   How good is it? logistic named 125 of 162 trials right and 3 wrong, and was silent on
          34. It named 0 of 18 outsider trials.
 ...
@@ -103,7 +100,7 @@ What is known about companion.hb
 ...
 ```
 
-Both agents do each action equally often, so counting cannot tell them apart. The order of the actions could: a rule that reads it is right in 80% of the runs. The model stays silent all the same. In calibration, an outsider does in half of its runs exactly what a listed agent does. A model may give a name to at most 10% of the runs of outsiders, so here it may name nobody. [Models and the sealed test](protocols.md) explains this rule.
+Both agents do each action equally often, so counting cannot tell them apart. The order of the actions could: a rule that reads it is right in 80% of the runs. The model stays silent all the same. In calibration, an outsider does exactly what a listed agent does in half of its runs. A model that names this agent would also name the outsider in those runs. The limit is 10% of the runs of outsiders, so this model may name nobody. [Models and the sealed test](protocols.md) explains this rule.
 
 ## Other studies of the same kind
 
@@ -114,7 +111,7 @@ Both agents do each action equally often, so counting cannot tell them apart. Th
 halbrand demo --preset harness --seed 7 --out seven.hb
 ```
 
-A seed is a whole number from 0 to 9223372036854775807. Without `--seed` it is 111. Nothing in `companion` is random, so it refuses a seed.
+A seed is any whole number from 0 on. Without `--seed` it is 111. Nothing in `companion` is random, so it refuses a seed.
 
 ## From Python and Rust
 

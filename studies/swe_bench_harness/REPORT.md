@@ -2,6 +2,13 @@
 
 Run on 2026-12-29 under the rules in [PLAN.md](PLAN.md), which were fixed before any comparison. It uses 3,456 public traces: four models, two harnesses and 432 SWE-bench Verified tasks. The 68 pilot tasks are left out. A second run from the raw traces gave a byte-identical [results.json](results.json). So did a third, after later fixes to the importer and the audit.
 
+Some words in this report:
+
+- A **cell** is one combination of a pair of models, a view and a cutoff. There are 72: six pairs, three views and four cutoffs.
+- The **notebook** check is what an analyst might do without Halbrand. It says yes if a simple classifier tells the two models apart much better than a guess.
+- The **zero-budget** check says yes if enough tasks can be named right without giving any outsider a name. The **exact audit** allows a few outsiders to get one.
+- **Tolerant** means that up to 5% of the runs of known models may get a wrong name.
+
 ## Findings
 
 1. **The harness shortcut is real and large.** A classifier that tells two models apart on one harness falls to about chance on the other. This held for all six pairs of models. ([A later look](#a-later-look-at-the-harness-shortcut) shows that this average hides two things.)
@@ -112,7 +119,7 @@ These numbers were not planned, and they decide nothing. The gate tries only nin
 
 ## Reproduce it
 
-This downloads about 1 GB. The traces state no licence, so they are not included here, and `results.json` holds aggregate numbers only.
+Today's code reads shell commands more exactly, so it gives other numbers than this report. This downloads about 1 GB. The traces state no licence, so they are not included here, and `results.json` holds aggregate numbers only.
 
 ```sh
 pip install numpy scikit-learn

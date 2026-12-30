@@ -176,7 +176,7 @@ If nothing changed, about 1 comparison in 40 still says WORSE. So a check that r
 ## What it cannot tell
 
 - **Why it is worse.** The second answer shows what else changed, not what caused it.
-- **Anything about other tasks.** The answer holds for tasks like yours. If 100 tasks come from three projects, [name the groups](import.md#groups-of-related-tasks). Otherwise you can get a WORSE or a BETTER where CAN'T TELL would be right.
+- **Anything about other tasks.** The answer is about tasks like yours. If 100 tasks come from three projects, [name the groups](import.md#groups-of-related-tasks). Otherwise you can get a WORSE or a BETTER where CAN'T TELL would be right.
 - **Whether it slowly got worse.** Ten changes can each cost 4 points and be NO WORSE. So compare with the last release from time to time, not only with the last version.
 - **What the agents wrote.** Only the kind, order and number of actions count.
 - **That a change is good.** A version can solve the same tasks with worse code.

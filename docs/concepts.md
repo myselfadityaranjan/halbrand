@@ -6,11 +6,11 @@ This page explains the words that all other pages use. After that it says how Ha
 
 ### Agent
 
-What you compare or want to recognise. An agent is often one AI model, but it can also be one version of a program that uses a model.
+What you compare or want to recognise. Most often this is a model, such as GPT-5. It can also be one version of a program that uses a model.
 
 ### Harness
 
-The program that an agent runs in, such as OpenHands or mini-swe-agent. The harness gives the agent its tools, carries out what it asks for, and stops it at a limit. In the files and settings of a study it is called `runner`.
+The program around a model, such as OpenHands or mini-swe-agent. It gives the model its tools and runs what the model asks for. In the files and settings of a study it is called `runner`.
 
 ### Task
 
@@ -22,11 +22,15 @@ One attempt by one agent at one task in one harness. The file that records it is
 
 ### Study
 
-A folder whose name ends in `.hb`. It holds the runs, the settings in `study.toml`, and the reports of every command that you ran on it. [Files of a study](data-contract.md) describes what is inside.
+A folder whose name ends in `.hb`. It contains the runs, the settings in `study.toml`, and the reports of every command that you ran on it. [Files of a study](data-contract.md) describes what is inside.
 
 ### Step
 
 One action of an agent, such as reading a file or running the tests. Steps are counted from the start of the run.
+
+### Event
+
+One entry in the record of a run, with its time. Each step is an event. On a web page, a click or a movement of the pointer is one.
 
 ### Cutoff
 
@@ -42,7 +46,7 @@ What a view sees of one run, written as text. If two runs have the same key, no 
 
 ### Listed agent and outsider
 
-A **listed agent** is one that a model may name. An **outsider** is any other agent. For an outsider, the right answer is no name. A study needs runs by outsiders to find out how often a model names a stranger by mistake.
+A **listed agent** is one that a model may name. Reports also call it a **known** agent. An **outsider** is any other agent. For an outsider, the right answer is no name. A study needs runs by outsiders to find out how often a model gives them a name by mistake.
 
 ### Block
 
@@ -54,7 +58,7 @@ Tasks that belong together, such as those of one repository. They are not indepe
 
 ### Part
 
-The share of the tasks that is used for one purpose. A model learns from the `fit` part. The other parts choose between models (`selection`), decide when a model may give a name (`calibration`) and measure how good it is (`test`). A group is never spread over two parts. [Which tasks go where](plan.md#which-tasks-go-where) has the numbers.
+The share of the tasks that is used for one purpose. A model learns from the `fit` part. The other parts choose between models (`selection`), decide when a model may give a name (`calibration`) and measure how good it is (`test`). Reports call the runs of the `fit` and `selection` parts the **development** runs. A group is never spread over two parts. [Which tasks go where](plan.md#which-tasks-go-where) has the numbers.
 
 ### Sealed test
 
@@ -81,8 +85,8 @@ A model that was trained although the study cannot support it, for example becau
 | `model_family` | Which kind of model was it? | A study |
 | `model_release` | Which exact release was it? | A study |
 | `enrolled_continuity` | Is this still the same person? | [Experimental functions](continuity.md), no study |
-| `operator_mode` | Was it a person or a program? | Nothing yet |
-| `runner` | Which harness was it? | Nothing yet |
+| `operator_mode` | Was it a person or a program? | Nothing |
+| `runner` | Which harness was it? | Nothing |
 
 A study with one of the last three claims is refused.
 
@@ -95,9 +99,9 @@ An event has two times:
 
 The second one decides what a cutoff lets through. Say an agent opens a file after 440 ms, and the event arrives after 460 ms. With a cutoff of 450 ms, Halbrand does not see it. A program that had to answer after 450 ms would not have seen it either. If only the first time counted, a study would promise results that nobody can reach in use.
 
-Many traces record the order of the steps and no times. Both fields then hold the number of the step, and the cutoffs are numbers of steps.
+Many traces record the order of the steps and no times. Both fields then contain the number of the step, and the cutoffs are numbers of steps.
 
-These rules hold for every event:
+These rules apply to every event:
 
 - **It cannot arrive before it happened.** Such a record is refused.
 - **A correction counts from its own arrival.** At an earlier cutoff, the old version is used.

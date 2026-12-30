@@ -102,7 +102,7 @@ pub struct Reading {
 #[command(after_help = "\
 A folder of traces is checked without writing anything. A study keeps the report.
 
-Exit codes: 0 if every answer is NO, 3 if any is YES, 4 if none is YES but some are open.
+Exit codes: 0 if every answer is NO, 3 if any is YES, 4 if none is YES but some are CAN'T TELL.
 
 Example: halbrand check traces --agents gpt-5,sonnet-4")]
 pub struct Check {
@@ -127,7 +127,7 @@ pub struct Check {
 #[command(after_help = "\
 Both versions must have run on the same tasks in the same harness. Nothing is written.
 
-Exit codes: 0 if the new version is better or no worse, 3 if it is worse, 4 if that is open.
+Exit codes: 0 if the new version is better or no worse, 3 if it is worse, 4 for CAN'T TELL.
 With fewer than about 100 tasks, 4 is common. To stop a script only if it is worse:
   halbrand diff old new || [ $? -eq 4 ]
 

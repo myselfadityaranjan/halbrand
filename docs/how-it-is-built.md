@@ -13,12 +13,12 @@ Halbrand is one library in Rust. You can use it in four ways, and all of them ru
 
 - **Everything runs on your computer.** Halbrand has no code that opens a network connection, and it sends nothing to anyone.
 - **Python is a thin layer.** It turns your arguments into Rust values and the answers into Python values. It needs no other Python package. The command `halbrand` of the Python package calls the same Rust code as the program.
-- **The browser package** holds the replay and the features as WebAssembly. The recorder around it is written in TypeScript.
+- **The browser package** contains the replay and the features as WebAssembly. The recorder around it is written in TypeScript.
 - **A study is a folder** with JSON and Parquet files. [Files of a study](data-contract.md) lists them.
 
 The same traces, settings and seed give the same answer each time. Halbrand has its own random numbers for this, which are the same on every computer. The audit stops after a fixed amount of work, so a slow computer gives the same answer as a fast one. A time limit is there only as a last resort.
 
-## The way of a trace
+## What happens to a trace
 
 1. `halbrand-traces` reads the files and keeps the type and order of the actions.
 2. `halbrand-bundle` stores them as a study.
@@ -51,7 +51,7 @@ If you want to train a model that names agents, three more steps follow:
 | `halbrand-wasm` | The bridge to the browser |
 | `halbrand-silvertine` | Benchmarks |
 
-If you use Halbrand from Rust, [depend on `halbrand` alone](rust.md). It has all the steps.
+If you use Halbrand from Rust, [depend on `halbrand`](rust.md). It has all the steps of the program. You need `halbrand-check` too if you want to [compare runs that you read yourself](rust.md#compare-runs-that-you-read-yourself).
 
 The Python code is in `python/halbrand`. The browser package is in `packages/halbrand-browser`.
 
