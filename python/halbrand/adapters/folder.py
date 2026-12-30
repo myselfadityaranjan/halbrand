@@ -64,8 +64,9 @@ def import_traces(
     traces: dict[tuple[str, str, str], Actions | None] = {}
     unreadable: Counter[str] = Counter()
     not_traces = []
-    for path in sorted(p for p in folder.rglob("*") if p.is_file()):
-        name = path.relative_to(folder).as_posix()
+    # Sorted by name, because paths sort differently on Windows.
+    files = {p.relative_to(folder).as_posix(): p for p in folder.rglob("*") if p.is_file()}
+    for name, path in sorted(files.items()):
         where = pattern.fullmatch(name)
         if where is None:
             not_traces.append(name)
