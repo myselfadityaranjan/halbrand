@@ -383,11 +383,12 @@ halbrand import traces/ --out study.hb
 | Claude Code, session files | agent | documentation, and Harbor's source code that reads them |
 | Codex, session files | agent | source code |
 | Inspect, `.eval` files and JSON logs | agent, task | source code |
+| [OpenTelemetry](#traces-of-opentelemetry), OTLP JSON | none | source code and documentation of the programs that write it |
 | [Halbrand's own format](#a-format-you-can-write-yourself) | all | its tests |
 
 "Source code" and "documentation" mean that the reader was written after them and tested with small files made by hand. It has not met files from real runs yet. If one of yours is refused or read wrongly, please report it.
 
-- The harness is named after the format if the path does not name it. The agent is then the model that the file records.
+- The harness is named after the format if the path does not name it. The agent is then the model that the file records. Traces of OpenTelemetry are the exception: the path must name both.
 - Two files can name the same model in two ways, such as `openai/gpt-5` and `azure/gpt-5`. These count as two agents, and the command warns about them.
 - An `output.jsonl` of OpenHands and a log of Inspect name all of their runs, so the layout needs no names: `halbrand import output.jsonl --layout "*.jsonl" --out study.hb`, or `--layout "*.eval"` for a folder of logs.
 - A list of messages can stand alone or in a field `messages`. It is read if the messages of the agent record its tool calls in the form of OpenAI (`tool_calls`, `function_call`) or of Anthropic (`tool_use`, `server_tool_use`, `mcp_tool_use`). With calls in another form, or with none, it is refused, because commands that the text only quotes may never have run.
@@ -412,11 +413,13 @@ A run counts as failed if its trace says that the machine, the model's service o
 | Claude Code | its last message is an error of the model's service, for example `rate_limit` |
 | Codex | its last turn ended with an error, for example `usage_limit_exceeded`, or was interrupted |
 | Inspect | the sample has an `error` |
+| OpenTelemetry | the agent's span ended with such an error, for example `openai.RateLimitError`, or with the HTTP code 401, 402, 403, 408, 429 or 500 to 599 |
 | Harbor, with `--layout harbor` | `result.json` has an exception that was not the agent's doing |
 | Halbrand's own format | `status` is `failed` |
 
 - An error that Halbrand does not know counts as the agent's doing, except in [trials of an older Harbor](#runs-made-with-harbor).
-- Lists of messages, the first event log of OpenHands and single logs of Harbor do not say how a run ended, and neither does a trace without an `exit_status` or a `status`. These runs count as complete. The import warns and says how many there are, so that you can take out those that something else ended.
+- The error of an agent in OpenTelemetry is the `error.type` of its span. If there is none and the status of the span is an error, it is the `exception.type` of its last exception.
+- Lists of messages, the first event log of OpenHands and single logs of Harbor do not say how a run ended, and neither does a trace without an `exit_status` or a `status`. A trace of OpenTelemetry says it only if the operation of the agent's span is `invoke_agent` or similar, and if that span has no error that Halbrand does not know. Runs that do not say it count as complete. The import warns and says how many there are, so that you can take out those that something else ended.
 - A session of Claude Code does not mark that the user interrupted it, and many versions of Codex leave errors out of the session file. The import cannot see this, so check such runs yourself.
 
 #### Runs made with Harbor
@@ -437,6 +440,63 @@ halbrand import jobs/ --layout harbor --out study.hb
 - If a trial has logs in both versions of the format, the older one is read.
 - Files in [Halbrand's own format](#a-format-you-can-write-yourself) can stand beside the trials, and are read as well. The command warns about every other trace that is not in the folder of a trial, such as a log without its `result.json`.
 - A log that goes on in other files is read as a whole. The run counts as failed if one of them is missing. Terminus 2 writes such logs with its setting `linear_history`.
+
+#### Traces of OpenTelemetry
+
+Many programs can send what an agent does as spans of [OpenTelemetry](https://opentelemetry.io). The import reads such spans as OTLP JSON, with one object in the file or one per line. The file exporter of the OpenTelemetry collector writes this form:
+
+```yaml
+receivers:
+  otlp:
+    protocols:
+      http:
+exporters:
+  file:
+    path: traces/my-harness/my-model/task-1.jsonl
+    create_directory: true
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [file]
+```
+
+Spans have no common names for a tool call yet, and the names that exist still change. The import knows those of these programs, in the version that is named here:
+
+| Names read from | A tool call is a span with | Are the arguments of a call recorded? |
+|---|---|---|
+| the GenAI conventions 0.1.0 | `gen_ai.operation.name` = `execute_tool` | only if you ask for it, for example with `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT=SPAN_ONLY` |
+| Claude Code 2.1.349 | the name `claude_code.tool` | only with `OTEL_LOG_TOOL_DETAILS=1` |
+| Codex 0.180.0 | `codex.tool.phase` = `dispatch` | never, so import its session files instead |
+| Gemini CLI 0.74.1 | `gen_ai.operation.name` = `tool_call` | only with its setting `telemetry.traces`, and long ones are cut |
+| OpenHands SDK 1.73.1, through Laminar | `lmnr.span.type` = `TOOL` | yes, but all tools of MCP servers are called `MCPToolAction` |
+| OpenInference of 2026-12-28 | `openinference.span.kind` = `TOOL` | yes |
+| OpenLLMetry 0.64.2 | the convention, or `traceloop.span.kind` = `tool` | yes |
+| LangSmith 0.14.9 | the convention, or `langsmith.span.kind` = `tool` | yes, but they can only be read if they are JSON |
+| AI SDK 7.1.23 | the convention, or the name `ai.toolCall` | yes |
+| Pydantic AI 2.85.0 | the convention, or the name `running tool` | yes |
+| Strands Agents 1.71.0 | the convention | yes |
+| CrewAI 1.15.56 | the convention | yes |
+| Google ADK 2.17.1 | the convention | not since version 2.13 |
+| Copilot Chat of 2026-12-29 | the convention | only with its setting `captureContent`. Without it, commands are there but cut at 256 characters |
+| Microsoft Agent Framework 1.29.0 | the convention | only with `ENABLE_SENSITIVE_DATA` |
+
+No file from any of these programs was available when the reader was written. It follows their source code and documentation, and its tests use small files made by hand. Other programs work too if they keep to the convention. If a file has spans but no call that the import knows, it is refused with a list of what it holds. Please report such a file.
+
+- **Record the arguments.** Without them, a call of a shell says nothing about what the agent did. If most calls of a tool lack them, the import asks what the tool does. Arguments that were cut, hidden or stored elsewhere count as missing.
+- **Name the harness, the agent and the task in the path.** The file does not say which of its names are those, so the import never takes them from there. If the path leaves one out, the import stops and shows what the file says, such as `gen_ai.agent.name`, `service.name` and the conversation.
+- **Write each task of each agent into a file of its own.** The topmost span of an agent is one run, with everything below it. If a trace has none, all of the trace is one run. A file with several runs counts as repeats of the same task, and the import warns about it.
+- A span that only starts agents, such as `invoke_workflow`, is not an agent. All agents right below it belong to one run. The same holds for a span around an agent of the same name, which a program can write when it asks another one for that agent, and for the span that OpenInference puts around each trace of the OpenAI Agents SDK.
+- If a span was lost, what stood below it belongs to the agent at the top of the trace, or to the only agent that is there. If there are several, the calls below it are left out, and the import says how many there are. If a call has lost its agent, an agent below that call is a subagent.
+- A run can go over several files, because the collector starts a new file when one is full. Give all of them the same names, for example with `--layout "{harness}/{agent}/{task}/*.jsonl"`, and they are read as one. Empty files among them are left out. Together they can hold as much as one file.
+- The order of the calls is the order in which they started, whatever the order in the file. For calls that ran at the same time, this may not be the order in which the agent asked for them. The import says how many there are.
+- A call that two libraries recorded, such as the client and the server of MCP, counts once. The agent can call the tool `buy` of a server by a longer name that ends with it, such as `mcp__shop__buy` or `shop.buy`.
+- Calls of subagents are left out, also if a subagent has a trace of its own, as in OpenHands. So are calls that never ran because their arguments were not valid. The report says how many there are.
+- When an agent of the OpenAI Agents SDK hands its work over to another one, this counts as a call of the tool `handoff`, which is sorted as `other`.
+- The import warns about runs that may be incomplete: spans without an end, spans whose parent is not in the file, lost attributes, or no span of the agent.
+- The import warns if the harnesses were traced by different libraries. A difference can then come from the tracing and not from the agents.
+- The built-in rules for the tools of Claude Code, Codex and Gemini CLI hold for their own spans. Those of OpenHands hold if the path names the harness `openhands`. For other programs, name the tools in a [tools file](#tools-that-halbrand-does-not-know). Its section `[otel]` holds for all traces of OpenTelemetry.
+- Logs and metrics are skipped. The binary form of OTLP, the output of console exporters and span objects of JavaScript are refused.
 
 #### Tools that Halbrand does not know
 

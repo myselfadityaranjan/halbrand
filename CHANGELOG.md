@@ -21,6 +21,7 @@ There was no 0.2 release. Its changes are included here.
 - `halbrand check` counts [related tasks](docs/harness-check.md#related-tasks) once if the study names their groups. Otherwise it says that tasks count as unrelated.
 - `check` and `diff` show how far they are if they run in a terminal for more than a second. In Rust, `Study::check_some`, `check_traces` and `diff` report the same.
 - `halbrand import` turns a folder of traces into a study. It reads OpenHands, mini-swe-agent, SWE-agent, Claude Code, Codex, the logs of Inspect (`.eval` or JSON), and the runs of a [Harbor](https://github.com/harbor-framework/harbor) job with `--layout harbor`.
+- `halbrand import` reads [traces of OpenTelemetry](docs/data-contract.md#traces-of-opentelemetry) in OTLP JSON, as Claude Code, Codex, Gemini CLI, OpenHands, Pydantic AI, LangSmith, OpenLLMetry, OpenInference and programs that keep to the GenAI conventions write them. An export that was split into several files is read as one. No file of a real run has been tried yet.
 - `halbrand import` keeps the score, result and cost of each run, and `halbrand check` compares the scores. `check` also repeats what the import warned about.
 - `halbrand import` warns if the traces do not say how their runs ended, because failed runs then count like finished ones.
 - `{group}` in `--layout`, and `group` in our own trace format, [name tasks that belong together](docs/data-contract.md#importing-agent-traces), such as those of one repository. `plan` keeps them in one part of the study, and `check` counts them as related.

@@ -19,10 +19,17 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 
 | Issue | What happens | Basis |
 | --- | --- | --- |
-| Most trace formats have not met real files | Only mini-swe-agent 1 and OpenHands (message lists and the first event log) were tried on published traces. The other readers follow source code and documentation, so a real file may be refused or misread. No `.eval` file written by Inspect itself was tried. | From reading |
+| Most trace formats have not met real files | Only mini-swe-agent 1 and OpenHands (message lists and the first event log) were tried on published traces. The other readers follow source code and documentation, so a real file may be refused or misread. No `.eval` file written by Inspect itself was tried, and no real export of OpenTelemetry from any program. | From reading |
 | The published study used older rules | [The first study](studies/swe_bench_harness/REPORT.md) was computed before shell commands were read as they are now. | Reproduced |
 | The six actions are fixed for imported traces | `[extract]` in `study.toml` can name other actions, but `halbrand import` always writes `read`, `search`, `edit`, `run`, `test` and `other`. | From reading |
 | What subagents did is not read | Only the call that started them counts. | From reading |
+| The names of OpenTelemetry spans still change | A new version of a program can name its spans in another way. If no call is known, the file is refused. If only some are, the others can be missing. The import lists operations that it does not know, but not new names in other attributes. | From reading |
+| Many programs leave the arguments of a call out of OpenTelemetry | The import then asks what tools such as a shell do, and nobody can answer that well. Codex never writes them into spans, so import its session files. | From reading |
+| One OpenTelemetry file can hold one task of one agent only | The names come from the path, so all runs in a file count as repeats of one task. Split other files first. | Reproduced |
+| An agent without a tool call is a failed run in OpenTelemetry | The import cannot tell it from an agent whose calls have names that Halbrand does not know. | Reproduced |
+| Some failures of the model's service go unnoticed in OpenTelemetry | Pydantic AI has one name for every HTTP error, and OpenInference names no error for the OpenAI Agents SDK. These runs count, and the import warns that their traces do not say how the run ended. | From reading |
+| A handoff in OpenTelemetry counts as a call without arguments | The import can warn about it, although nothing is missing. | Reproduced |
+| A traced program that an agent starts can add calls | If it sends its spans into the trace of the agent, the calls of tools in it count as calls of the agent. | Reproduced |
 | Some tests count as `run` | A script such as `./run_tests.sh` or `python test_foo.py`. | Reproduced |
 | Very large single files are refused | This holds for a file, line or sample above 512 MB, or a smaller one with millions of tiny values. Write one file for each run. | Reproduced |
 | The memory limit is an estimate | One file made for this purpose can take about 4 GB. So can one file with a million runs, because each run needs about 4 KB until the study is written. | Reproduced |
