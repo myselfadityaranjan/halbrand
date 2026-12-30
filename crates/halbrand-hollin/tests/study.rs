@@ -185,6 +185,27 @@ fn a_model_that_names_outsiders_loses_to_one_that_does_not() {
 }
 
 #[test]
+fn a_model_with_more_right_names_loses_if_too_many_others_are_wrong() {
+    let mut study = easy_study();
+    // Logistic regression names all of these A. Cell purity never saw their key and stays silent.
+    let mut new = trials(4, Selection, "A", &A);
+    new.extend(trials(3, Selection, "B", &A));
+    for trial in &mut new {
+        trial.view.exact_key = Some("another key".to_string());
+    }
+    study.extend(new);
+    let (report, _) = fit_models(two_models(&study, Logistic, CellPurity)).unwrap();
+    let names = |model| {
+        (
+            report.selection[&model].correct,
+            report.selection[&model].wrong,
+        )
+    };
+    assert_eq!((names(Logistic), names(CellPurity)), ((12, 3), (8, 0)));
+    assert_eq!(report.selected_model, CellPurity);
+}
+
+#[test]
 fn too_few_outsiders_to_check_the_limit_are_warned_about() {
     let warnings = |count, limit| {
         let mut study = easy_study();
