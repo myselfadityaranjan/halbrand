@@ -157,6 +157,22 @@ def test_a_harness_an_agent_never_used_is_not_a_failure(folder: Path, tmp_path: 
     assert len(ids) == 9 and not any("mini/beta" in i for i in ids)
 
 
+def test_names_of_any_length_and_spelling_can_be_imported(folder: Path, tmp_path: Path) -> None:
+    """Ids hold 64 plain characters, but real names of tasks and models can need more."""
+    task, twin = "a-project-with-a-long-name__" + "x" * 60 + "-1", "t 1"
+    for path in list(folder.rglob("t[12].json")):
+        path.rename(path.with_name(f"{task if path.stem == 't1' else twin}.json"))
+    for runner in ("mini", "openhands"):
+        (folder / runner / "alpha").rename(folder / runner / "maker alpha:free")
+    assert import_traces(folder, tmp_path / "s.hb")["tasks"] == 3
+    study = hb.Study(tmp_path / "s.hb")
+    rows = study.bundle.read_assignments()
+    assert len({a["trial_id"] for a in rows}) == 12 and len({a["block_id"] for a in rows}) == 3
+    assert {row["target"] for row in study.bundle.read_labels()} == {"maker alpha:free", "beta"}
+    assert "t3/mini/beta" in {a["trial_id"] for a in rows}
+    assert study.check()["comparisons"][0]["verdict"] == "too_few_tasks"
+
+
 def test_layout_says_where_the_names_are(folder: Path, tmp_path: Path) -> None:
     other = tmp_path / "other"
     for path in folder.rglob("*.json"):
