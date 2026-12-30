@@ -11,16 +11,20 @@ use halbrand_anor::{
     LabelSource, ObservationRecord, OutcomeRecord, PhysicalUnit, PlannedRole, SourceGranularity,
     TerminalStatus,
 };
-use halbrand_bundle::{Bundle, BundleError, NewStudy, StoredReport, Trust};
+use halbrand_bundle::{Bundle, BundleError, NewStudy, Records, StoredReport, Trust};
 use halbrand_traces::{
-    plan_study, read_folder_until, Failure, Import, ImportError, Layout, ToolMap, Trial, CUTOFFS,
+    plan_study, read_folder_until, Action, Failure, Found, Import, ImportError, Layout, ToolMap,
+    Trial, CUTOFFS,
 };
 
 use crate::error::{Error, Result};
+use crate::select::Selection;
 use crate::stop::StopSignal;
 use crate::study::Study;
 
 const REPORT: &str = "import.json";
+/// Why a planned run failed that nobody found a trace of.
+pub(crate) const NO_TRACE: &str = "no_trace";
 
 /// What an import found. Its text form is what `halbrand import` prints.
 pub type ImportReport = halbrand_traces::Report;
@@ -65,17 +69,7 @@ impl Study {
         let folder = folder.into();
         Bundle::check_is_free(&folder)?;
         let stop = &options.stop;
-        let found = read_folder_until(
-            traces.as_ref(),
-            &options.layout,
-            &options.tools,
-            stop.flag(),
-        );
-        let found = found.map_err(|problem| match problem {
-            ImportError::Stopped => Error::Stopped,
-            other => other.into(),
-        })?;
-        let planned = plan_study(&found, &options.outsiders, &options.cutoffs)?;
+        let planned = read(traces.as_ref(), options, &Selection::default())?;
         let unfinished = Unfinished::start(&folder)?;
         write(&unfinished.study(), &planned, options)?;
         stop.check()?;
@@ -86,6 +80,25 @@ impl Study {
         };
         Ok((study, planned.report))
     }
+}
+
+/// The study that an import of some of these traces makes.
+pub(crate) fn read(traces: &Path, options: &ImportOptions, only: &Selection) -> Result<Import> {
+    let mut found = read_traces(traces, options)?;
+    only.check(found.runs.iter().map(|run| (&*run.agent, &*run.harness)))?;
+    found.runs.retain(|run| only.has(&run.agent, &run.harness));
+    Ok(plan_study(&found, &options.outsiders, &options.cutoffs)?)
+}
+
+/// Every run in a folder. All of the tools that the agents used are known.
+pub(crate) fn read_traces(traces: &Path, options: &ImportOptions) -> Result<Found> {
+    let stop = options.stop.flag();
+    let found = read_folder_until(traces, &options.layout, &options.tools, stop);
+    let found = found.and_then(|found| found.known_tools().map(|_| found));
+    found.map_err(|problem| match problem {
+        ImportError::Stopped => Error::Stopped,
+        other => other.into(),
+    })
 }
 
 /// What the import of a study warned about, which holds for every later result as well.
@@ -177,24 +190,20 @@ fn at(path: &Path) -> impl FnOnce(io::Error) -> Error {
 
 fn write(folder: &Path, planned: &Import, options: &ImportOptions) -> Result<()> {
     let bundle = Bundle::create(folder, &planned.study_toml, NewStudy::default())?;
-    let trials = &planned.trials;
-    let assignments: Vec<_> = trials.iter().map(assignment).collect();
-    bundle.write_assignments(&assignments)?;
-    let observations: Vec<_> = trials.iter().flat_map(observations).collect();
-    bundle.write_observations(&observations)?;
-    let context: Vec<_> = trials.iter().map(context).collect();
-    bundle.write_context(&context)?;
-    let labels: Vec<_> = trials.iter().map(label).collect();
+    let records = records(&planned.trials);
+    bundle.write_assignments(&records.assignments)?;
+    bundle.write_observations(&records.observations)?;
+    bundle.write_context(&records.context)?;
     let trust = Trust {
         self_declared: true,
         ..Trust::default()
     };
-    bundle.write_labels(&labels, trust)?;
-    let outcomes: Vec<_> = trials.iter().filter_map(outcome).collect();
-    if !outcomes.is_empty() {
-        bundle.write_outcomes(&outcomes)?;
+    bundle.write_labels(&records.labels, trust)?;
+    if !records.outcomes.is_empty() {
+        bundle.write_outcomes(&records.outcomes)?;
     }
-    let sources = trials.iter().map(|trial| trial.trial_id.clone()).collect();
+    let trials = planned.trials.iter();
+    let sources = trials.map(|trial| trial.trial_id.clone()).collect();
     bundle.store(&mut bundle.load()?, |update| {
         update.imported_with(ImportedWith {
             halbrand: env!("CARGO_PKG_VERSION").to_owned(),
@@ -204,6 +213,19 @@ fn write(folder: &Path, planned: &Import, options: &ImportOptions) -> Result<()>
         update.report(REPORT, &planned.report, &sources)
     })?;
     Ok(())
+}
+
+pub(crate) fn records(trials: &[Trial]) -> Records {
+    Records {
+        assignments: trials.iter().map(assignment).collect(),
+        observations: trials
+            .iter()
+            .flat_map(|trial| observations(&trial.trial_id, &trial.actions))
+            .collect(),
+        context: trials.iter().map(context).collect(),
+        labels: trials.iter().map(label).collect(),
+        outcomes: trials.iter().filter_map(outcome).collect(),
+    }
 }
 
 fn assignment(trial: &Trial) -> AssignmentRecord {
@@ -223,7 +245,7 @@ fn assignment(trial: &Trial) -> AssignmentRecord {
         },
         reason: trial.failed.map(|failure| {
             let reason = match failure {
-                Failure::NoTrace => "no_trace",
+                Failure::NoTrace => NO_TRACE,
                 Failure::UnreadableTrace => "unreadable_trace",
             };
             reason.to_owned()
@@ -234,11 +256,14 @@ fn assignment(trial: &Trial) -> AssignmentRecord {
 }
 
 /// The actions of a trial as events. The number of a step stands in for its time.
-fn observations(trial: &Trial) -> impl Iterator<Item = ObservationRecord> + '_ {
+pub(crate) fn observations<'a>(
+    trial_id: &'a str,
+    actions: &'a [(u32, Action)],
+) -> impl Iterator<Item = ObservationRecord> + 'a {
     (0..)
-        .zip(&trial.actions)
+        .zip(actions)
         .map(|(seq, (step, action))| ObservationRecord {
-            trial_id: trial.trial_id.clone(),
+            trial_id: trial_id.to_owned(),
             stream_id: "main".to_owned(),
             seq,
             event_kind: action.to_string(),
@@ -299,9 +324,13 @@ fn outcome(trial: &Trial) -> Option<OutcomeRecord> {
         trial_id: trial.trial_id.clone(),
         score: outcome.score,
         solved: outcome.solved,
-        // A negative cost stands for one that the harness does not know.
-        cost_usd: outcome.cost_usd.filter(|cost| *cost >= 0.0),
+        cost_usd: known_cost(outcome.cost_usd),
     };
     let is_known = record.score.is_some() || record.solved.is_some() || record.cost_usd.is_some();
     is_known.then_some(record)
+}
+
+/// A negative cost stands for one that the harness does not know.
+pub(crate) fn known_cost(cost_usd: Option<f64>) -> Option<f64> {
+    cost_usd.filter(|cost| *cost >= 0.0)
 }

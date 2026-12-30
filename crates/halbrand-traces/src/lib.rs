@@ -23,6 +23,8 @@ pub use folder::{read_folder, read_folder_until, Found, ImportError, Run};
 pub use json::parse_json;
 pub use layout::{Layout, Pattern};
 pub use shell::{read_script, shell_action, Script};
-pub use study::{plan_study, Cell, Failure, Import, Report, Trial, Unreadable, CUTOFFS};
+pub use study::{
+    plan_study, study_toml, Cell, Failure, Import, Report, Trial, Unreadable, CUTOFFS,
+};
 pub use tools::{Rule, ToolList, ToolMap, ToolMapError, ToolUse, UnknownTools};
 pub use trace::{read_traces, Origin, Outcome, Trace, TraceError};

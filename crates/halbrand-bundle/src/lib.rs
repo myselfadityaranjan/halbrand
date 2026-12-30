@@ -16,7 +16,9 @@ mod tables;
 mod time;
 mod trials;
 
-pub use bundle::{AcceptedStudy, Bundle, Deleted, NewStudy, Observations, Tables, TestUse, Trust};
+pub use bundle::{
+    AcceptedStudy, Bundle, Deleted, NewStudy, Observations, Records, Tables, TestUse, Trust,
+};
 pub use contents::{Contents, Reports, StoredReport, Update};
 pub use error::{BundleError, Result};
 pub use json::{file as json_file, line as json_line};

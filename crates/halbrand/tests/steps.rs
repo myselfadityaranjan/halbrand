@@ -415,7 +415,11 @@ fn a_name_cannot_change_what_a_screen_shows() {
     bundle.write_context(&contexts.collect::<Vec<_>>()).unwrap();
 
     let check = study.check().unwrap().to_string();
-    for name in [r"A\u{202e} vs B", r"X\u{202e}, Y", r"recorded for X\u{202e}"] {
+    for name in [
+        r"A\u{202e} vs B",
+        r"X\u{202e}, Y",
+        r"recorded for X\u{202e}",
+    ] {
         assert!(check.contains(name), "{name}: {check}");
     }
     let screens = [

@@ -8,13 +8,14 @@ use serde::Serialize;
 use serde_json::Value as Json;
 
 use crate::bundle::{
-    accept, accepted_study, artifact_file, ledger, newest_study, read_tables, register,
-    withdrawn_trials, write_table, Bundle, Tables,
+    accept, accepted_study, artifact_file, first_manifest, ledger, newest_study, read_tables,
+    register, withdrawn_trials, write_table, Bundle, NewStudy, Packed, Records, Tables,
 };
 use crate::error::{BundleError, Result};
 use crate::files::{Change, Snapshot};
 use crate::json;
 use crate::record::to_table;
+use crate::study;
 use crate::tables::TABLE_FILES;
 use crate::time;
 use crate::trials::IncompleteTrials;
@@ -34,6 +35,23 @@ pub struct Contents {
 }
 
 impl Contents {
+    /// A new study with these records that has no folder, so nothing can be stored in it.
+    pub fn in_memory(study_toml: &str, records: &Records) -> Result<Self> {
+        let study = study::parse_supported(study_toml)?;
+        let tables = Packed::new(records)?.checked()?;
+        let events = tables.observations.table();
+        let withdrawn = BTreeSet::new();
+        Ok(Self {
+            incomplete: IncompleteTrials::find(&tables.assignments, events, &withdrawn),
+            manifest: first_manifest(&study, study_toml, NewStudy::default()),
+            study,
+            ledger: WithdrawalLedger::new(),
+            tables,
+            withdrawn,
+            study_sha256: study::checksum(study_toml),
+        })
+    }
+
     fn read(snapshot: &Snapshot, study: StudyConfig, study_sha256: String) -> Result<Self> {
         let tables = read_tables(snapshot)?;
         let ledger = ledger(snapshot)?;

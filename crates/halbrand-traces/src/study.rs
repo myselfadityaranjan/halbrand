@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::action::{Action, Known};
 use crate::folder::{Found, ImportError, Run};
-use crate::tools::{ToolUse, UnknownTools};
+use crate::tools::ToolUse;
 use crate::trace::Outcome;
 
 /// The numbers of steps after which a study looks at a run, unless others are asked for.
@@ -117,11 +117,7 @@ pub fn plan_study(
     outsiders: &BTreeSet<String>,
     cutoffs: &[i64],
 ) -> Result<Import, ImportError> {
-    let list = found.tools();
-    if let Some(unknown) = UnknownTools::among(&list) {
-        return Err(ImportError::UnknownTools(unknown));
-    }
-    let tools = list.tools;
+    let tools = found.known_tools()?.tools;
     let cells: BTreeSet<CellKey> = found.runs.iter().map(cell_of).collect();
     let agents: BTreeSet<&str> = cells.iter().map(|(_, agent)| *agent).collect();
     let harnesses: BTreeSet<&str> = cells.iter().map(|(harness, _)| *harness).collect();
@@ -310,7 +306,8 @@ fn is_plain(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '-')
 }
 
-fn study_toml(
+/// The `study.toml` of an imported study with these agents.
+pub fn study_toml(
     candidates: &[&str],
     cutoffs: &[i64],
     has_outsiders: bool,

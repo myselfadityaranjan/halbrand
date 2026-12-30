@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use halbrand_anor::WithdrawalImpact;
 use halbrand_bundle::{Bundle, BundleError, Contents, Deleted, NewStudy};
@@ -85,6 +85,11 @@ impl Study {
             Err(error) => Err(error.into()),
         }
     }
+}
+
+/// Whether a path is meant as a study and not as traces. One that is not there is told by its name.
+pub(crate) fn is_study(path: &Path) -> bool {
+    path.join("manifest.json").exists() || path.extension().is_some_and(|name| name == "hb")
 }
 
 /// The ids of some trials.
