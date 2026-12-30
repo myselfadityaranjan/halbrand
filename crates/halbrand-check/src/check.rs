@@ -1,7 +1,6 @@
 //! Compares every two agents in every two harnesses, and says what follows from it.
 
-use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::{BTreeMap, BTreeSet};
 
 use rayon::prelude::*;
 use serde::Deserialize;
@@ -12,6 +11,7 @@ use crate::report::{
     AtCutoff, Comparison, HarnessEffect, Report, ScoreComparison, ScoreVerdict, Verdict,
 };
 use crate::runs::{CheckError, Measure, Pair, Place, Run, Runs, Shared, Tasks};
+use crate::watch::{unwatched, Watch, Work};
 
 /// A drop of 10 points matters. Fixed before the first study on real traces.
 pub const NOTABLE: f64 = 0.10;
@@ -41,6 +41,14 @@ pub struct Effort {
     pub divisions: usize,
     /// How many studies with other tasks to imitate.
     pub resamples: usize,
+    /// How many of them are enough where they leave no doubt about the answer.
+    pub if_clear: usize,
+}
+
+impl Effort {
+    pub(crate) fn rounds(&self) -> usize {
+        self.divisions + self.resamples
+    }
 }
 
 impl Default for Effort {
@@ -48,6 +56,7 @@ impl Default for Effort {
         Self {
             divisions: 20,
             resamples: 200,
+            if_clear: 50,
         }
     }
 }
@@ -57,23 +66,31 @@ struct Settings<'a> {
     measures: &'a [Measure],
     seed: u64,
     effort: Effort,
-    /// Set from another thread when nobody waits for the result any more.
-    stop: &'a AtomicBool,
+    /// No more tests than this are made.
+    tests: usize,
+    work: &'a Work<'a>,
 }
 
 impl Settings<'_> {
-    fn resample<const N: usize>(&self, sides: &[Side; N], groups: usize) -> Resampled<N> {
-        Resampled::new(sides, groups, self.seed, self.effort, self.stop)
+    fn learn<'s, const N: usize>(
+        &'s self,
+        sides: &'s [Side; N],
+        groups: usize,
+        resamples: usize,
+    ) -> Resampled<'s, N> {
+        let mut rates = Resampled::new(sides, groups, self.seed, self.effort, self.work);
+        rates.resample(resamples);
+        rates
     }
 }
 
 /// Asks for every two agents whether a difference between them could be about their harness.
 pub fn check(study: Study, effort: Effort) -> Result<Report, CheckError> {
-    check_until(study, effort, &AtomicBool::new(false))
+    unwatched(|watch| check_watched(study, effort, watch))
 }
 
-/// Like [`check`], but gives up soon after another thread sets `stop`.
-pub fn check_until(study: Study, effort: Effort, stop: &AtomicBool) -> Result<Report, CheckError> {
+/// Like [`check`], for somebody who may stop it, or wants to know how far it is.
+pub fn check_watched(study: Study, effort: Effort, watch: Watch) -> Result<Report, CheckError> {
     let Study {
         agents,
         measures,
@@ -83,12 +100,6 @@ pub fn check_until(study: Study, effort: Effort, stop: &AtomicBool) -> Result<Re
         seed,
     } = study;
     let (agents, measures) = (&agents[..], &measures[..]);
-    let settings = Settings {
-        measures,
-        seed,
-        effort,
-        stop,
-    };
     if agents.len() < 2 {
         return Err(CheckError::OneAgent);
     }
@@ -99,7 +110,24 @@ pub fn check_until(study: Study, effort: Effort, stop: &AtomicBool) -> Result<Re
         return Err(CheckError::NoRuns);
     }
 
-    let mut comparisons: Vec<Comparison> = questions(agents, &acted)
+    let questions_on_actions = questions(agents, &acted);
+    let effects = agents.iter().flat_map(|agent| {
+        let places = two_of(&acted.places(&[agent])).into_iter();
+        places.map(move |places| (agent, places))
+    });
+    let effects: Vec<(&String, [Place; 2])> = effects.collect();
+    let parts = effort.rounds() * (questions_on_actions.len() + effects.len());
+    let work = Work::new(watch, parts);
+    let cutoffs: BTreeSet<i64> = measures.iter().map(|m| m.cutoff).collect();
+    let settings = Settings {
+        measures,
+        seed,
+        effort,
+        tests: cutoffs.len() * questions_on_actions.len(),
+        work: &work,
+    };
+
+    let mut comparisons: Vec<Comparison> = questions_on_actions
         .into_par_iter()
         .map(|(pair, places)| compare(&acted, pair, &places, settings))
         .collect();
@@ -123,17 +151,14 @@ pub fn check_until(study: Study, effort: Effort, stop: &AtomicBool) -> Result<Re
         score.judge(real, scale);
     }
 
-    let effects = agents.par_iter().flat_map_iter(|agent| {
-        let effect = |places| harness_effect(&acted, agent, places, settings);
-        two_of(&acted.places(&[agent]))
-            .into_iter()
-            .filter_map(effect)
-            .collect::<Vec<_>>()
-    });
-    let harness_effects = effects.collect();
-    if stop.load(Ordering::Relaxed) {
+    let harness_effects = effects
+        .into_par_iter()
+        .filter_map(|(agent, places)| harness_effect(&acted, agent, places, settings))
+        .collect();
+    if work.is_stopped() {
         return Err(CheckError::Stopped);
     }
+    work.all_done();
     Ok(Report {
         harness_effects,
         versions: versions(agents, &acted),
@@ -199,29 +224,41 @@ fn compare(runs: &Runs, agents: [&str; 2], places: &[Place], settings: Settings)
     result.versions_apart = pairs.map(|pair| shared.versions_apart(pair)).to_vec();
     result.tasks = shared.groups;
     result.runs = pairs.iter().map(|p| shared.runs(*p)).sum();
-    if shared.groups < MIN_TASKS {
+    if shared.groups < MIN_TASKS || settings.work.is_stopped() {
         return result;
     }
     let used = shared.measures(&pairs, settings.measures);
     let sides = pairs.map(|pair| shared.side(pair, &used));
-    let rates = settings.resample(&sides, shared.groups);
-    for (i, group) in used.iter().enumerate() {
+    let effort = settings.effort;
+    let mut rates = settings.learn(&sides, shared.groups, effort.if_clear);
+    result.steps = steps(&rates, &used, settings.measures);
+    if result.is_clear(settings.tests) {
+        settings
+            .work
+            .done(effort.resamples.saturating_sub(effort.if_clear));
+    } else {
+        rates.resample(effort.resamples);
+        result.steps = steps(&rates, &used, settings.measures);
+    }
+    result
+}
+
+/// What the rates say for each number of steps seen.
+fn steps(rates: &Resampled<2>, used: &[Vec<usize>], measures: &[Measure]) -> Vec<AtCutoff> {
+    let step = |(i, views): (usize, &Vec<usize>)| {
         let drop = rates.estimate(i, |r| (r[0][0] + r[1][1] - r[1][0] - r[0][1]) / 2.0);
-        result.steps.push(AtCutoff {
-            cutoff: settings.measures[group[0]].cutoff,
-            views: group
-                .iter()
-                .map(|&m| settings.measures[m].view.clone())
-                .collect(),
+        AtCutoff {
+            cutoff: measures[views[0]].cutoff,
+            views: views.iter().map(|&m| measures[m].view.clone()).collect(),
             within: [0, 1].map(|h| rates.estimate(i, |r| r[h][h])),
             across: [0, 1].map(|h| rates.estimate(i, |r| r[1 - h][h])),
             within_mean: Some(rates.estimate(i, |r| (r[0][0] + r[1][1]) / 2.0)),
             p: drop.p_above_zero(),
             drop,
             real: false,
-        });
-    }
-    result
+        }
+    };
+    used.iter().enumerate().map(step).collect()
 }
 
 /// How much of the runs of two agents in one harness is in different versions of it. If they have
@@ -248,12 +285,13 @@ fn harness_effect(
     let there = places.map(|place| runs.of(agent, place));
     let pair: Pair = there.each_ref();
     let shared = Shared::new(&[pair]);
-    if shared.groups < MIN_TASKS {
+    if shared.groups < MIN_TASKS || settings.work.is_stopped() {
         return None;
     }
     let used = shared.measures(&[pair], settings.measures);
     let sides = [shared.side(pair, &used)];
-    let rates = settings.resample(&sides, shared.groups);
+    // No answer depends on it, so a rough interval is enough.
+    let rates = settings.learn(&sides, shared.groups, settings.effort.if_clear);
     Some(HarnessEffect {
         agent: agent.into(),
         harnesses: places.map(|place| place.to_string()),
@@ -269,25 +307,38 @@ fn harness_effect(
 }
 
 /// How often runs are told apart, for many ways to divide the tasks and for other tasks.
-pub(crate) struct Resampled<const N: usize> {
+pub(crate) struct Resampled<'a, const N: usize> {
+    sides: &'a [Side; N],
+    groups: usize,
+    seed: u64,
+    work: &'a Work<'a>,
     divided: Vec<Vec<Rates<N>>>,
     resampled: Vec<Vec<Rates<N>>>,
-    groups: usize,
 }
 
-impl<const N: usize> Resampled<N> {
+impl<'a, const N: usize> Resampled<'a, N> {
     pub(crate) fn new(
-        sides: &[Side; N],
+        sides: &'a [Side; N],
         groups: usize,
         seed: u64,
         effort: Effort,
-        stop: &AtomicBool,
+        work: &'a Work<'a>,
     ) -> Self {
         Self {
-            divided: divided(sides, groups, effort.divisions, seed, stop),
-            resampled: resampled(sides, groups, effort.resamples, seed, stop),
+            sides,
             groups,
+            seed,
+            work,
+            divided: divided(sides, groups, effort.divisions, seed, work),
+            resampled: Vec::new(),
         }
+    }
+
+    /// Imitates more studies with other tasks, until there are this many.
+    pub(crate) fn resample(&mut self, until: usize) {
+        let new = self.resampled.len()..until;
+        let more = resampled(self.sides, self.groups, new, self.seed, self.work);
+        self.resampled.extend(more);
     }
 
     pub(crate) fn estimate(&self, cutoff: usize, number: impl Fn(&Rates<N>) -> f64) -> Estimate {

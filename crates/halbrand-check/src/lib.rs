@@ -10,8 +10,9 @@ mod report;
 mod rng;
 mod runs;
 mod trials;
+mod watch;
 
-pub use check::{check, check_until, Effort, Study, MIN_TASKS, NOTABLE};
+pub use check::{check, check_watched, Effort, Study, MIN_TASKS, NOTABLE};
 pub use estimate::Estimate;
 pub use report::{
     Answer, AtCutoff, Comparison, HarnessEffect, Report, ScoreComparison, ScoreVerdict, Verdict,
@@ -19,3 +20,4 @@ pub use report::{
 pub use rng::Rng;
 pub use runs::{CheckError, Measure, Run};
 pub use trials::{Trial, Trials};
+pub use watch::Watch;

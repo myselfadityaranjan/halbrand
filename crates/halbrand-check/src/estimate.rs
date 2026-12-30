@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 /// 95% intervals, for one number at a time.
 const Z: f64 = 1.959_963_984_540_054;
 /// The chance of calling something real when it is not, for all tests of one question together.
-const ALPHA: f64 = 0.025;
+pub const ALPHA: f64 = 0.025;
 
 /// A number, and how far it would typically move in a study of the same size with other tasks.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -45,6 +45,17 @@ impl Estimate {
         // The error is itself uncertain with few groups (Student's t).
         let widen = student(n - 1.0) / Z;
         Self::new(value, (variance / n).sqrt().max(1.5 / n) * widen)
+    }
+
+    /// The same number with an error that is this many times as large.
+    pub fn with_error(&self, times: f64) -> Self {
+        let near = |end: f64| self.value + times * (end - self.value);
+        Self {
+            value: self.value,
+            error: times * self.error,
+            low: near(self.low),
+            high: near(self.high),
+        }
     }
 
     /// The chance of a value this high if the truth were zero.

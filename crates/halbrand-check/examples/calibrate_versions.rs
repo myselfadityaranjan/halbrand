@@ -28,6 +28,7 @@ const LEARNING_STUDIES: u64 = 100;
 const QUICK: Effort = Effort {
     divisions: 2,
     resamples: 2,
+    if_clear: 2,
 };
 
 #[derive(Serialize)]

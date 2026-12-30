@@ -1,7 +1,6 @@
 //! Whether two versions act differently, how strongly, and in which actions.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::AtomicBool;
 
 use serde::Serialize;
 
@@ -10,6 +9,7 @@ use super::tasks::{Paired, Tasks};
 use crate::check::{Effort, Resampled, MIN_TASKS, NOTABLE};
 use crate::estimate::{real, Estimate};
 use crate::runs::{Measure, Run, Shared};
+use crate::watch::Work;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -72,6 +72,7 @@ pub fn behaviour(
     measures: &[Measure],
     effort: Effort,
     seed: u64,
+    work: &Work,
 ) -> Option<Behaviour> {
     let measured = Measured::new(tasks, measures);
     if measured.shared.tasks.is_empty() {
@@ -86,7 +87,7 @@ pub fn behaviour(
             .chain(kinds.iter().map(|kind| times(run, *kind)));
         counts.chain(measured.features(run)).collect()
     };
-    let chances = chances(&measured.rows(row), 1 + kinds.len(), seed);
+    let chances = chances(&measured.rows(row), 1 + kinds.len(), seed, work);
     let together = chances.together;
     let judged = |of: &dyn Fn(&Run) -> f64, p: f64| {
         let paired = Paired::new(tasks, |run| acted(run).then(|| of(run)));
@@ -99,7 +100,7 @@ pub fn behaviour(
         .map(|(kind, p)| (kind.to_string(), judged(&|run| times(run, *kind), p)))
         .collect();
 
-    let told_apart = measured.told_apart(measures, effort, seed);
+    let told_apart = measured.told_apart(measures, effort, seed, work);
     let alike = |t: &ToldApart| t.rate.high < 0.5 + NOTABLE;
     let least = chances.each.iter().copied().fold(1.0, f64::min);
     let verdict =
@@ -123,7 +124,7 @@ pub fn behaviour(
 }
 
 /// What each run cost, on the tasks where that is known for both versions.
-pub fn cost(tasks: &Tasks, seed: u64) -> Option<Change> {
+pub fn cost(tasks: &Tasks, seed: u64, work: &Work) -> Option<Change> {
     let paired = Paired::new(tasks, |run| run.cost_usd);
     let rows = |costs: &Vec<f64>| costs.iter().map(|cost| vec![*cost]).collect();
     let rows: Vec<_> = paired
@@ -131,7 +132,7 @@ pub fn cost(tasks: &Tasks, seed: u64) -> Option<Change> {
         .iter()
         .map(|pair| pair.values.each_ref().map(rows))
         .collect();
-    let p = *chances(&rows, 1, seed).each.first()?;
+    let p = *chances(&rows, 1, seed, work).each.first()?;
     Some(change(&paired, p, real(&[p])[0]))
 }
 
@@ -215,13 +216,19 @@ impl<'a> Measured<'a> {
             .copied()
     }
 
-    fn told_apart(&self, measures: &[Measure], effort: Effort, seed: u64) -> Vec<ToldApart> {
+    fn told_apart(
+        &self,
+        measures: &[Measure],
+        effort: Effort,
+        seed: u64,
+        work: &Work,
+    ) -> Vec<ToldApart> {
         if self.shared.groups < MIN_TASKS || self.used.is_empty() {
             return Vec::new();
         }
-        let side = self.shared.side(self.runs.each_ref(), &self.used);
-        let never = AtomicBool::new(false);
-        let rates = Resampled::new(&[side], self.shared.groups, seed, effort, &never);
+        let sides = [self.shared.side(self.runs.each_ref(), &self.used)];
+        let mut rates = Resampled::new(&sides, self.shared.groups, seed, effort, work);
+        rates.resample(effort.resamples);
         let at = |(i, views): (usize, &Vec<usize>)| ToldApart {
             cutoff: measures[views[0]].cutoff,
             rate: rates.estimate(i, |r| r[0][0]),

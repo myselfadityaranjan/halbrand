@@ -8,7 +8,7 @@ use serde::ser::{SerializeStruct, Serializer};
 use serde::{Deserialize, Serialize};
 
 use crate::check::{MIN_TASKS, NOTABLE};
-use crate::estimate::Estimate;
+use crate::estimate::{Estimate, ALPHA};
 
 /// Could the harness explain the difference?
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -145,7 +145,46 @@ pub struct Comparison {
     pub verdict: Verdict,
 }
 
+/// 50 resamples give an error that is rarely this many times too large or too small.
+const ERROR_IS_OFF_BY: f64 = 1.5;
+
+impl AtCutoff {
+    /// The same numbers if all errors were this many times as large, and `limit` were the limit for
+    /// a real drop.
+    fn with_errors(&self, times: f64, limit: f64) -> Self {
+        let drop = self.drop.with_error(times);
+        Self {
+            within: self.within.map(|e| e.with_error(times)),
+            across: self.across.map(|e| e.with_error(times)),
+            within_mean: self.within_mean.map(|e| e.with_error(times)),
+            p: drop.p_above_zero(),
+            real: drop.p_above_zero() <= limit,
+            drop,
+            ..self.clone()
+        }
+    }
+}
+
 impl Comparison {
+    /// Whether the errors are known well enough for a yes or a no. More resamples could change them
+    /// a little, and what the other tests of the report find moves the limit for a real drop.
+    pub(crate) fn is_clear(&self, tests: usize) -> bool {
+        let verdict = |times: f64, limit: f64| {
+            let steps = self.steps.iter();
+            let mut other = Self {
+                steps: steps.map(|s| s.with_errors(times, limit)).collect(),
+                ..self.clone()
+            };
+            other.judge();
+            other.verdict
+        };
+        // Every rule for a yes or a no is easier to meet with smaller errors, so what holds at both
+        // ends holds between them.
+        let at_best = verdict(1.0 / ERROR_IS_OFF_BY, ALPHA);
+        let at_worst = verdict(ERROR_IS_OFF_BY, ALPHA / tests.max(1) as f64);
+        at_best == at_worst && at_best.answer() != Answer::CannotTell
+    }
+
     pub(crate) fn judge(&mut self) {
         let steps = &self.steps;
         let apart = |s: &AtCutoff| s.within.iter().all(|w| w.low > 0.5);
@@ -749,6 +788,23 @@ mod tests {
         assert_eq!(verdict(vec![alike(), alike()]), Verdict::NoDifference);
         // They differ only late, and in the same way in both harnesses.
         assert_eq!(verdict(vec![alike(), holds()]), Verdict::Holds);
+    }
+
+    #[test]
+    fn an_answer_is_clear_if_no_error_of_a_usual_size_could_change_it() {
+        let clear = [(0.9, 0.05), (0.8, 0.05)];
+        let is_clear = |step, tests| judged(vec![step], |_| ()).is_clear(tests);
+        // With an interval half as wide again, the drop ends at 9.5 or at 11 points.
+        assert!(is_clear(at(clear, (0.05, 0.03), false), 1));
+        assert!(!is_clear(at(clear, (0.05, 0.04), false), 1));
+        // Then 60 points are still 16 errors, but 15 points are only 1.7.
+        assert!(is_clear(at(clear, (0.6, 0.05), true), 1000));
+        assert!(!is_clear(at(clear, (0.15, 0.12), true), 1));
+        // 3.3 errors are enough for a single test, but not for one of a thousand.
+        assert!(is_clear(at(clear, (0.2, 0.08), true), 1));
+        assert!(!is_clear(at(clear, (0.2, 0.08), true), 1000));
+        // The advice on more tasks needs the best error there is.
+        assert!(!is_clear(at(clear, (0.0, 0.9), false), 1));
     }
 
     #[test]

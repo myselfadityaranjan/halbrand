@@ -165,6 +165,7 @@ fn only_views_that_all_runs_have_are_compared() {
     let quick = Effort {
         divisions: 2,
         resamples: 4,
+        if_clear: 4,
     };
     let compare = |views| {
         let report = check(study(views, trials.clone()).measure().unwrap(), quick).unwrap();

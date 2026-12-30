@@ -2,16 +2,19 @@
 
 mod made_up;
 
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 use halbrand_check::{
-    check, check_until, Answer, CheckError, Effort, Report, Run, ScoreVerdict, Study, Verdict,
+    check, check_watched, Answer, CheckError, Effort, Report, Run, ScoreVerdict, Study, Verdict,
+    Watch,
 };
 use made_up::*;
 
 const QUICK: Effort = Effort {
     divisions: 6,
     resamples: 40,
+    if_clear: 40,
 };
 
 /// How many made-up studies each of these tests looks at.
@@ -594,12 +597,62 @@ fn a_report_can_be_read_back() {
 }
 
 #[test]
-fn a_check_that_nobody_waits_for_stops() {
-    let made_up = study(40, &two_by_two([READS, EDITS], [EDITS, READS]), 1);
+fn a_check_can_be_watched_and_stopped() {
+    let made_up = || study(40, &two_by_two([READS, EDITS], [EDITS, READS]), 1);
+    let said = Mutex::new(Vec::new());
+    let all = |percent| said.lock().unwrap().push(percent);
+    let stop = AtomicBool::new(false);
+    let watch = Watch {
+        stop: &stop,
+        progress: &all,
+    };
+    let report = check_watched(made_up(), QUICK, watch).unwrap();
+    assert_eq!(report, ask(made_up()));
+    let said = said.into_inner().unwrap();
+    assert!(
+        said.len() > 20 && said.is_sorted_by(|a, b| a < b),
+        "{said:?}"
+    );
+    assert_eq!(said.last(), Some(&100));
+
+    // It would take hours, but somebody stops it.
     let endless = Effort {
         divisions: 1_000_000,
-        resamples: 1_000_000,
+        ..QUICK
     };
-    let stopped = check_until(made_up, endless, &AtomicBool::new(true));
-    assert_eq!(stopped, Err(CheckError::Stopped));
+    let stop_early = |_| stop.store(true, Ordering::Relaxed);
+    let watch = Watch {
+        stop: &stop,
+        progress: &stop_early,
+    };
+    assert_eq!(
+        check_watched(made_up(), endless, watch),
+        Err(CheckError::Stopped)
+    );
+}
+
+#[test]
+fn a_clear_answer_takes_fewer_resamples_and_stays_the_same() {
+    let asked = |cells: &[Cell], if_clear| {
+        let effort = Effort {
+            divisions: 6,
+            resamples: 60,
+            if_clear,
+        };
+        check(study(100, cells, 1), effort)
+            .unwrap()
+            .comparisons
+            .remove(0)
+    };
+    let turned = two_by_two([READS, EDITS], [EDITS, READS]);
+    let (quick, thorough) = (asked(&turned, 20), asked(&turned, 60));
+    assert_eq!(quick.verdict, Verdict::DependsOnHarness);
+    assert_eq!(thorough.verdict, quick.verdict);
+    for (a, b) in quick.steps.iter().zip(&thorough.steps) {
+        assert_eq!(a.drop.value, b.drop.value);
+        assert_ne!(a.drop.error, b.drop.error);
+    }
+    let weaker = two_by_two([READS, EDITS], [READS, NONE]);
+    assert_eq!(asked(&weaker, 60).verdict, Verdict::Unclear);
+    assert_eq!(asked(&weaker, 20), asked(&weaker, 60));
 }

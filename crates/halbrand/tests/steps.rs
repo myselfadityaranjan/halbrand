@@ -5,6 +5,7 @@ mod common;
 use std::collections::BTreeSet;
 use std::fmt::Display;
 use std::fs;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -329,6 +330,30 @@ fn a_check_that_is_stopped_halfway_leaves_no_trace() {
         timer.join().unwrap();
     }
     assert!(stopped > 0);
+}
+
+#[test]
+fn a_check_says_how_far_it_is_and_can_be_stopped_there() {
+    let folder = tempdir().unwrap();
+    let root = folder.path().join("s.hb");
+    let study = study(&root, STUDY, &easy(40));
+    let before = files(&root);
+    let stopped = Study::open(&root);
+    let signal = stopped.stop_signal();
+    let halfway = |percent| {
+        if percent >= 50 {
+            signal.stop();
+        }
+    };
+    let error = stopped.check_with_progress(&halfway).unwrap_err();
+    assert!(matches!(error, Error::Stopped), "{error}");
+    assert_eq!(files(&root), before);
+
+    let last = AtomicU8::new(0);
+    let heard = |percent| assert!(last.swap(percent, Ordering::Relaxed) < percent);
+    let report = study.check_with_progress(&heard).unwrap();
+    assert_eq!(last.into_inner(), 100);
+    assert_stored(&study, "check.json", &report);
 }
 
 #[test]

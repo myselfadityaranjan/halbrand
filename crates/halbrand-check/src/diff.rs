@@ -46,6 +46,7 @@ pub use results::{ChangedTask, Outcome, Range, Results, Unknown, Verdict};
 
 use crate::check::{Effort, Study};
 use crate::runs::{CheckError, Measure, Run, Shape};
+use crate::watch::{unwatched, Watch, Work};
 use tasks::Tasks;
 
 /// A loss of 5 points in the solve rate is accepted, unless the caller says otherwise.
@@ -174,6 +175,15 @@ fn problem(run: &Run, scores: Option<[f64; 2]>) -> Option<String> {
 /// Says whether the new version gets worse results than the old one, and whether it acts
 /// differently.
 pub fn compare(versions: Versions, effort: Effort) -> Result<Report, CheckError> {
+    unwatched(|watch| compare_watched(versions, effort, watch))
+}
+
+/// Like [`compare`], for somebody who may stop it, or wants to know how far it is.
+pub fn compare_watched(
+    versions: Versions,
+    effort: Effort,
+    watch: Watch,
+) -> Result<Report, CheckError> {
     let Versions {
         mut old,
         mut new,
@@ -216,6 +226,8 @@ pub fn compare(versions: Versions, effort: Effort) -> Result<Report, CheckError>
     }
     let tasks: Tasks = tasks::by_task([&old, &new]);
     let sides = versions.each_ref();
+    // The actions and the costs are shuffled, and the actions are learned.
+    let work = Work::new(watch, 2 * shuffles::PARTS + effort.rounds());
     let comparison = match fair::unfair(sides, &tasks, partial, with_harness) {
         Some(unfair) => Err(unfair),
         None => {
@@ -223,8 +235,8 @@ pub fn compare(versions: Versions, effort: Effort) -> Result<Report, CheckError>
             Ok(Comparison {
                 results,
                 unknown,
-                behaviour: behaviour::behaviour(&tasks, &measures, effort, seed),
-                cost: behaviour::cost(&tasks, seed),
+                behaviour: behaviour::behaviour(&tasks, &measures, effort, seed, &work),
+                cost: behaviour::cost(&tasks, seed, &work),
                 harness_changes: fair::harness_changes(sides),
                 look_alike: fair::same_runs(&tasks),
                 partial,
@@ -232,6 +244,10 @@ pub fn compare(versions: Versions, effort: Effort) -> Result<Report, CheckError>
             })
         }
     };
+    if work.is_stopped() {
+        return Err(CheckError::Stopped);
+    }
+    work.all_done();
     let [old, new] = versions;
     Ok(Report {
         old,

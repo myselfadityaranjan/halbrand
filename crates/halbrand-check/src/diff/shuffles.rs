@@ -11,8 +11,13 @@ use rayon::prelude::*;
 
 use super::tasks::without_rounding;
 use crate::rng::Rng;
+use crate::watch::Work;
 
 const SHUFFLES: u64 = 4999;
+/// So many shuffles are one part of the work.
+const PER_PART: u64 = 25;
+/// How many parts of the work one call of [`chances`] is.
+pub const PARTS: usize = SHUFFLES.div_ceil(PER_PART) as usize;
 
 /// What was counted in one run. Every run has the same columns.
 pub type Row = Vec<f64>;
@@ -28,8 +33,8 @@ pub struct Chances {
 }
 
 /// `tasks` holds the runs of the old and of the new version. The first `each` columns are judged one
-/// by one.
-pub fn chances(tasks: &[[Vec<Row>; 2]], each: usize, seed: u64) -> Chances {
+/// by one. The result means nothing if the work was stopped.
+pub fn chances(tasks: &[[Vec<Row>; 2]], each: usize, seed: u64, work: &Work) -> Chances {
     let table = Table::new(tasks);
     let sizes = |changes: Vec<f64>| -> (Vec<f64>, f64) {
         let mut sizes: Vec<f64> = changes.iter().map(|change| change * change).collect();
@@ -41,6 +46,12 @@ pub fn chances(tasks: &[[Vec<Row>; 2]], each: usize, seed: u64) -> Chances {
     // is 1.
     let reached = |size: f64, real: f64| u64::from(size >= real - 1e-9 * (1.0 + real));
     let shuffled = (0..SHUFFLES).into_par_iter().map(|i| {
+        if work.is_stopped() {
+            return vec![0; real.len() + 1];
+        }
+        if i.is_multiple_of(PER_PART) {
+            work.done(1);
+        }
         let (sizes, rest) = sizes(table.dealt(&mut Rng::new(seed, i)));
         let largest = sizes.into_iter().fold(0.0, f64::max);
         let each = real.iter().map(|real| reached(largest, *real));
@@ -162,6 +173,11 @@ mod tests {
 
     use super::*;
     use crate::rng::Rng;
+    use crate::watch::unwatched;
+
+    fn likely(tasks: &[[Vec<Row>; 2]], each: usize, seed: u64) -> Chances {
+        unwatched(|watch| chances(tasks, each, seed, &Work::new(watch, PARTS)))
+    }
 
     /// Tasks with one column, from the runs of the old and the new version.
     fn tasks(runs: &[(&[f64], &[f64])]) -> Vec<[Vec<Row>; 2]> {
@@ -174,10 +190,10 @@ mod tests {
     #[test]
     fn ten_changes_in_one_direction_come_up_twice_in_1024() {
         let mut runs = [(&[0.0][..], &[1.0][..]); 10];
-        let p = chances(&tasks(&runs), 1, 0).each[0];
+        let p = likely(&tasks(&runs), 1, 0).each[0];
         assert!((p - 2.0 / 1024.0).abs() < 0.002, "{p}");
         runs[3] = (&[1.0], &[0.0]);
-        let p = chances(&tasks(&runs), 1, 0).each[0];
+        let p = likely(&tasks(&runs), 1, 0).each[0];
         assert!((p - 22.0 / 1024.0).abs() < 0.008, "{p}");
     }
 
@@ -187,7 +203,7 @@ mod tests {
         // If the runs are dealt out again, the new one is 1 in 3 of 5 cases, and otherwise the
         // change is -0.75. So the total gets as large with 0, 7 or 8 such tasks.
         let runs = [(&[0.0, 1.0, 0.0, 1.0][..], &[1.0][..]); 8];
-        let p = chances(&tasks(&runs), 1, 0).each[0];
+        let p = likely(&tasks(&runs), 1, 0).each[0];
         let exact = 0.6_f64.powi(8) + 8.0 * 0.6 * 0.4_f64.powi(7) + 0.4_f64.powi(8);
         assert!((p - exact).abs() < 0.008, "{p} instead of {exact}");
     }
@@ -200,12 +216,12 @@ mod tests {
             each: vec![1.0; each],
             together: 1.0,
         };
-        assert_eq!(chances(&same, 1, 0), certain(1));
-        assert_eq!(chances(&same, 0, 0), certain(0));
+        assert_eq!(likely(&same, 1, 0), certain(1));
+        assert_eq!(likely(&same, 0, 0), certain(0));
         // 0.1 + 0.2 is not 0.3.
         let run: (&[f64], &[f64]) = (&[0.1 + 0.2], &[0.3]);
-        assert_eq!(chances(&tasks(&[run; 12]), 1, 0), certain(1));
-        assert_eq!(chances(&[], 0, 0), certain(0));
+        assert_eq!(likely(&tasks(&[run; 12]), 1, 0), certain(1));
+        assert_eq!(likely(&[], 0, 0), certain(0));
     }
 
     #[test]
@@ -217,7 +233,7 @@ mod tests {
             (&[-1.0, 3.0], &[3.0]),
             (&[-1.0], &[1.0]),
         ];
-        assert_eq!(chances(&tasks(&runs), 1, 0).each, [1.0]);
+        assert_eq!(likely(&tasks(&runs), 1, 0).each, [1.0]);
     }
 
     #[test]
@@ -226,7 +242,7 @@ mod tests {
             let common = if t % 2 == 0 { 500.0 } else { -500.0 };
             [vec![vec![0.0, 0.0]], vec![vec![common, 0.1]]]
         };
-        let found = chances(&(0..20).map(task).collect::<Vec<_>>(), 0, 0);
+        let found = likely(&(0..20).map(task).collect::<Vec<_>>(), 0, 0);
         assert!(found.together < 0.001, "{found:?}");
     }
 
@@ -243,7 +259,7 @@ mod tests {
                 let new: Row = (0..100).map(change).collect();
                 [vec![vec![0.5; 100]], vec![new]]
             };
-            chances(&(0..12).map(&mut task).collect::<Vec<_>>(), 100, 0).each[0]
+            likely(&(0..12).map(&mut task).collect::<Vec<_>>(), 100, 0).each[0]
         };
         // 11 of 12 in one direction: 26 of 4096.
         assert!((values(true) - 26.0 / 4096.0).abs() < 0.005);
@@ -298,8 +314,8 @@ mod tests {
             let table: Vec<_> = tasks.iter().map(|(old, new)| [rows(old), rows(new)]).collect();
             let exact = exact(&tasks);
             // Five standard errors of the share among 4999 draws.
-            prop_assert!((chances(&table, 1, seed).each[0] - exact).abs() < 0.036);
-            prop_assert!((chances(&table, 0, seed).together - exact).abs() < 0.036);
+            prop_assert!((likely(&table, 1, seed).each[0] - exact).abs() < 0.036);
+            prop_assert!((likely(&table, 0, seed).together - exact).abs() < 0.036);
         }
     }
 }

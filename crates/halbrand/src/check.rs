@@ -5,7 +5,7 @@ use std::fmt;
 
 use halbrand_anor::OutcomeRecord;
 use halbrand_bundle::{json_line, BundleError, Contents};
-use halbrand_check::{check_until, Effort, Trials};
+use halbrand_check::{check_watched, Effort, Trials, Watch};
 use halbrand_gil::ExtractOptions;
 use halbrand_westfold::{check_tables, SplitRole};
 use serde::{Deserialize, Serialize};
@@ -57,6 +57,12 @@ impl Study {
     /// A study without splits is checked on all of its tasks. One that keeps tasks for a sealed
     /// test is checked on the others.
     pub fn check(&self) -> Result<CheckReport> {
+        self.check_with_progress(&|_| ())
+    }
+
+    /// Like [`Study::check`], for a check that takes long. `progress` hears how much of it is done,
+    /// in percent, each time that grows.
+    pub fn check_with_progress(&self, progress: &(dyn Fn(u8) + Sync)) -> Result<CheckReport> {
         let mut contents = self.bundle.load()?;
         check_tables(&tables::of_design(&contents)?)?;
         let recorded: Vec<Trial> = tables::join(&contents)?
@@ -75,7 +81,11 @@ impl Study {
         let trials = self.recorded(&contents, &recorded, &used)?;
         let study = trials.measure().map_err(Error::from)?;
         self.stop.check()?;
-        let found = check_until(study, Effort::default(), self.stop.flag())?;
+        let watch = Watch {
+            stop: self.stop.flag(),
+            progress,
+        };
+        let found = check_watched(study, Effort::default(), watch)?;
         let mut report = CheckReport {
             scope: if was_split {
                 CheckScope::DevelopmentTasks
