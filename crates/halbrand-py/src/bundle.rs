@@ -198,8 +198,17 @@ impl PyBundle {
         Ok((found.times_opened, found.other_models_tested_before))
     }
 
-    fn check_trials(&self, py: Python<'_>) -> PyResult<Vec<String>> {
-        self.run(py, Bundle::check_trials)
+    #[pyo3(signature = (among))]
+    fn check_trials(
+        &self,
+        py: Python<'_>,
+        among: Option<BTreeSet<String>>,
+    ) -> PyResult<Vec<String>> {
+        let found = self.run(py, Bundle::check_trials)?;
+        Ok(match among {
+            Some(trials) => found.among(&trials).warnings(),
+            None => found.warnings(),
+        })
     }
 
     fn write_assignments(&self, records: &Bound<'_, PyAny>) -> PyResult<usize> {

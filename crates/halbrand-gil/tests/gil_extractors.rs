@@ -698,10 +698,7 @@ fn settings_under_which_no_view_could_work_are_refused() {
     let changes: [(Change, &str); 9] = [
         (|o| o.vocabulary.clear(), "vocabulary"),
         (|o| o.vocabulary.push("read".into()), "read"),
-        (
-            |o| o.vocabulary.push("two words".into()),
-            "characters permitted",
-        ),
+        (|o| o.vocabulary.push("two words".into()), "ASCII letters"),
         (|o| o.bit_target_kind.clear(), "bit_target_kind"),
         (
             |o| o.min_timing_pairs = 0,

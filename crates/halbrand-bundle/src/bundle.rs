@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use halbrand_anor::{
     validate_identifier, validate_label_trust, AssignmentRecord, ClockDomain, ContextRecord,
-    LabelRecord, ObservationRecord, OutcomeRecord, RunManifest, StudyConfig, TerminalStatus,
-    TestOpening, WithdrawalAuditEntry, WithdrawalImpact, WithdrawalLedger, BUNDLE_FORMAT,
+    LabelRecord, ObservationRecord, OutcomeRecord, RunManifest, StudyConfig, TestOpening,
+    WithdrawalAuditEntry, WithdrawalImpact, WithdrawalLedger, BUNDLE_FORMAT,
 };
 use halbrand_gil::GIL_EXTRACTOR_REVISION;
 use halbrand_westfold::TrialSplitRow;
@@ -19,6 +19,7 @@ use crate::record::{check_each, columns_of, from_table, to_table, Record};
 use crate::study;
 use crate::table::{Column, Table, Texts};
 use crate::time::now;
+use crate::trials::IncompleteTrials;
 
 const LEDGER: &str = "withdrawal_ledger.json";
 
@@ -377,7 +378,7 @@ impl Bundle {
 
     /// Stores a model, given as JSON text, and returns its path inside the bundle.
     pub fn write_model(&self, name: &str, json: &str) -> Result<String> {
-        let file = artifact_file("model", &format!("{name}.json"))?;
+        let file = artifact_file("model", name, ".json")?;
         self.files.change(|change| {
             change.write(&file, json.into());
             Ok(())
@@ -387,7 +388,7 @@ impl Bundle {
 
     /// The JSON text of a model, unless something it learned from was withdrawn.
     pub fn read_model(&self, name: &str) -> Result<String> {
-        let file = artifact_file("model", &format!("{name}.json"))?;
+        let file = artifact_file("model", name, ".json")?;
         self.files.read(|snapshot| {
             ledger(snapshot)?.ensure_permitted(&format!("model/{name}"))?;
             snapshot.text(&file)
@@ -396,7 +397,7 @@ impl Bundle {
 
     /// Stores a report, given as JSON text, with the trials and models it was made from.
     pub fn write_report(&self, name: &str, json: &str, sources: &BTreeSet<String>) -> Result<()> {
-        let file = artifact_file("report", name)?;
+        let file = artifact_file("report", name, "")?;
         self.files.change(|change| {
             change.write(&file, json.into());
             register(change, &file, "report", sources)
@@ -405,7 +406,7 @@ impl Bundle {
 
     /// The JSON text of a report, unless something it was made from was withdrawn.
     pub fn read_report(&self, name: &str) -> Result<String> {
-        let file = artifact_file("report", name)?;
+        let file = artifact_file("report", name, "")?;
         self.files.read(|snapshot| {
             ledger(snapshot)?.ensure_permitted(&file)?;
             snapshot.text(&file)
@@ -515,24 +516,15 @@ impl Bundle {
         })
     }
 
-    /// Fails if a table has rows of trials that nobody assigned, and returns the completed trials
-    /// that have no events, in the order of the assignments. Withdrawn trials do not count.
-    pub fn check_trials(&self) -> Result<Vec<String>> {
+    /// Fails if a table has rows of trials that nobody assigned. Returns the completed trials whose
+    /// events look incomplete. Withdrawn trials do not count.
+    pub fn check_trials(&self) -> Result<IncompleteTrials> {
         self.files.read(|snapshot| {
             let events = check_trials(snapshot)?;
-            let seen: HashSet<&str> = trials_of(&events)
-                .into_iter()
-                .flat_map(Texts::iter)
-                .flatten()
-                .collect();
-            let assignments = read_table::<AssignmentRecord>(snapshot)?;
-            let withdrawn = withdrawn_trials(&ledger(snapshot)?, &assignments)?;
-            let trials = records_of::<AssignmentRecord>(&assignments)?.into_iter();
-            Ok(trials
-                .filter(|t| t.terminal_status == TerminalStatus::Completed)
-                .map(|t| t.trial_id)
-                .filter(|id| !seen.contains(id.as_str()) && !withdrawn.contains(id))
-                .collect())
+            let table = read_table::<AssignmentRecord>(snapshot)?;
+            let withdrawn = withdrawn_trials(&ledger(snapshot)?, &table)?;
+            let assignments = records_of(&table)?;
+            Ok(IncompleteTrials::find(&assignments, &events, &withdrawn))
         })
     }
 }
@@ -579,11 +571,11 @@ fn register(change: &mut Change, id: &str, kind: &str, parents: &BTreeSet<String
 }
 
 /// The path of a model or report inside the bundle.
-fn artifact_file(folder: &str, name: &str) -> Result<String> {
+fn artifact_file(folder: &str, name: &str, ending: &str) -> Result<String> {
     if !is_inside(name) || name.contains('\\') {
         return Err(BundleError::BadName(name.to_owned()));
     }
-    Ok(format!("{folder}/{name}"))
+    Ok(format!("{folder}/{name}{ending}"))
 }
 
 fn read_some<R: Record>(snapshot: &Snapshot, wanted: Option<&[&str]>) -> Result<Table> {
@@ -662,7 +654,7 @@ fn delete_rows<R: Record>(change: &mut Change, trials: &BTreeSet<String>) -> Res
     Ok(())
 }
 
-/// Fails if a table has rows of trials that nobody assigned. Returns the trials of the events.
+/// Fails if a table has rows of trials that nobody assigned. Returns what identifies the events.
 fn check_trials(snapshot: &Snapshot) -> Result<Table> {
     let ids = ["trial_id"];
     let assigned = read_columns::<AssignmentRecord>(snapshot, &ids)?;
@@ -688,23 +680,16 @@ fn check_trials(snapshot: &Snapshot) -> Result<Table> {
             }),
         }
     };
-    let events = read_columns::<ObservationRecord>(snapshot, &ids)?;
+    let events = ["trial_id", "stream_id", "seq"];
+    let events = read_columns::<ObservationRecord>(snapshot, &events)?;
+    let context = read_columns::<ContextRecord>(snapshot, &ids)?;
+    let labels = read_columns::<LabelRecord>(snapshot, &ids)?;
+    let splits = read_columns::<TrialSplitRow>(snapshot, &ids)?;
+    let outcomes = read_columns::<OutcomeRecord>(snapshot, &ids)?;
     check(ObservationRecord::FILE, &events)?;
-    check(
-        ContextRecord::FILE,
-        &read_columns::<ContextRecord>(snapshot, &ids)?,
-    )?;
-    check(
-        LabelRecord::FILE,
-        &read_columns::<LabelRecord>(snapshot, &ids)?,
-    )?;
-    check(
-        TrialSplitRow::FILE,
-        &read_columns::<TrialSplitRow>(snapshot, &ids)?,
-    )?;
-    check(
-        OutcomeRecord::FILE,
-        &read_columns::<OutcomeRecord>(snapshot, &ids)?,
-    )?;
+    check(ContextRecord::FILE, &context)?;
+    check(LabelRecord::FILE, &labels)?;
+    check(TrialSplitRow::FILE, &splits)?;
+    check(OutcomeRecord::FILE, &outcomes)?;
     Ok(events)
 }

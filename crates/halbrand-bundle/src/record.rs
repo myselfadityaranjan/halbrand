@@ -211,28 +211,28 @@ pub fn record<R: Record>(number: usize, mut row: Row) -> Result<R> {
     })
 }
 
+/// The name of a field as an error may show it. Names of columns are not private, but a row that
+/// was put together wrongly can have any text as a name.
+pub(crate) fn shown(name: &str) -> &str {
+    if validate_identifier("name", name, 64).is_ok() {
+        name
+    } else {
+        "a field with an odd name"
+    }
+}
+
 fn no_unknown_fields<R: Record>(row: &Row) -> AnorResult<()> {
     if row.fields.is_empty() {
         return Ok(());
     }
-    let shown = |name: &str| validate_identifier("name", name, 64).is_ok();
-    let mut unknown: Vec<&str> = row
-        .fields
-        .iter()
-        .map(|(name, _)| {
-            if shown(name) {
-                name
-            } else {
-                "a field with an odd name"
-            }
-        })
-        .collect();
+    let mut unknown: Vec<&str> = row.fields.iter().map(|(name, _)| shown(name)).collect();
     unknown.sort_unstable();
-    let known = columns_of::<R>();
-    let known: Vec<_> = known
+    unknown.dedup();
+    let columns = columns_of::<R>();
+    let known = columns
         .iter()
-        .map(|spec| spec.name.trim_end_matches("_json"))
-        .collect();
+        .map(|spec| spec.name.trim_end_matches("_json"));
+    let known: Vec<&str> = known.collect();
     Err(problem(
         &unknown.join(", "),
         format!(

@@ -1,2 +1,5 @@
 # Bash cannot run scripts with Windows line endings.
 *.sh text eol=lf
+
+# Checksums cover every byte of these.
+tests/fixtures/bundles/** -text

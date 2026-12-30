@@ -15,6 +15,11 @@ pub enum GilError {
     #[error("unrecognized view name: '{view}' (the views are {known})")]
     UnknownView { view: String, known: String },
 
+    #[error(
+        "trial '{trial_id}' was given events of another trial; group the events by their trial_id"
+    )]
+    EventsOfAnotherTrial { trial_id: String },
+
     #[error("invalid extractor configuration: {detail}")]
     InvalidConfig { detail: String },
 

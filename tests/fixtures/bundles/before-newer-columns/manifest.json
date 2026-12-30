@@ -1,0 +1,30 @@
+{
+  "allowed_outputs": [
+    "plan",
+    "audit",
+    "model",
+    "report"
+  ],
+  "artifact_checksums": {
+    "assignments.parquet": "0bed7b84b6411be2baff4a11b602428af1fe4824766764cb5240c14a56a29457",
+    "context.parquet": "59bed7f6150848a62abea58b130d10b97f73b63bf59387b466c6fecbd6d40a1f",
+    "labels.parquet": "2a40b443a556cd62e2bd043fcd94fe448a6b531e09d44d55da6427efa3e0f103",
+    "observations.parquet": "71abcf357f0efa22e6eb3a4ccfabcae8b1843af26b2ec9110254b0020fbdf7aa",
+    "splits.parquet": "0f9c53b9b9ae8c17489ad245442b5777aff5a54369567bcf0bb1e66b211e1235",
+    "withdrawal_ledger.json": "e929fe0e8e2d87b03985e10d9b449b612d0b5eb93899dccfd8bff45740f9106e"
+  },
+  "extractor_versions": {
+    "gil": "gil-1.1.0",
+    "halbrand_core": "0.3.0"
+  },
+  "input_snapshot_sha256": "30b14d6b1c7fcea5465896cf428352cc8905e75405869e1d52ef83159a9af12f",
+  "owner": "local-researcher",
+  "retention_days": 90,
+  "schema_version": 2,
+  "scope": "research_only",
+  "seed": 111,
+  "study_revision": "companion-v1",
+  "study_sha256": "172cca5f70b8306078eef0d5d051f46a1a0bd2a3f7f51a5553e02eceb6901a15",
+  "test_set_openings": [],
+  "view_descriptors": {}
+}

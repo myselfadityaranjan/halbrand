@@ -175,13 +175,13 @@ class RunBundle:
         times, others = self._core.record_test_opening(set(model_names))
         return {"times_opened": times, "other_models_tested_before": others}
 
-    def check_trials(self) -> list[str]:
+    def check_trials(self, among: Iterable[str] | None = None) -> list[str]:
         """Compares the tables with each other.
 
-        Fails if one has rows of trials that nobody assigned. Returns the completed trials without
-        any event, which usually means that their observations are missing or have another id.
+        Fails if one has rows of trials that nobody assigned. Returns a warning for each way in
+        which the events of completed trials look incomplete, for all trials or those in `among`.
         """
-        return self._core.check_trials()
+        return self._core.check_trials(None if among is None else set(among))
 
     def write_assignments(self, records: Iterable[Record]) -> int:
         """Stores one row per planned trial, and returns how many there were."""

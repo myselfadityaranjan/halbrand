@@ -207,6 +207,7 @@ class Study:
 
     def _plan(self) -> dict[str, Any]:
         cfg = self.bundle.read_study_config()
+        incomplete = self.bundle.check_trials()
         withdrawn = self.bundle.withdrawn_trials()
         assignments = [a for a in self.bundle.read_assignments() if a["trial_id"] not in withdrawn]
         context = {c["trial_id"]: c for c in self.bundle.read_context()}
@@ -295,6 +296,7 @@ class Study:
                 *outsider_warnings(
                     outsiders, labels, roles, expected=cfg["outside_candidate_test"]
                 ),
+                *incomplete,
                 *label_warnings(self.bundle.read_labels()),
                 *retention_warnings(self.bundle.read_manifest()),
                 *self._seen_by_check(),
@@ -328,6 +330,7 @@ class Study:
     def _check(self) -> tuple[dict[str, Any], str]:
         """Does the work of `check`, and also returns its report as text."""
         cfg = self.bundle.read_study_config()
+        self.bundle.check_trials()
         withdrawn = self.bundle.withdrawn_trials()
         labels = {lbl["trial_id"]: lbl["target"] for lbl in self.bundle.read_labels()}
         context = {c["trial_id"]: c for c in self.bundle.read_context()}
@@ -408,6 +411,7 @@ class Study:
         vector, and for models that read the exact key.
         """
         cfg = self.bundle.read_study_config()
+        self.bundle.check_trials()
         if not self.bundle.read_splits():
             self._plan()
 
@@ -496,6 +500,7 @@ class Study:
             "request": request,
             "views": views,
             "recommendation": recommend(views, **request, has_outsiders=bool(table.outsiders)),
+            "warnings": self.bundle.check_trials(among=dev_ids),
         }
         used = [t for t in dev_ids if t not in withdrawn]
         self.bundle.write_report("audit.json", report, sources=used)
@@ -603,6 +608,7 @@ class Study:
         if model_name:
             check_estimator(model_name)
         cfg = self.bundle.read_study_config()
+        self.bundle.check_trials()
         fit = self.bundle.read_report("fit.json")
         names = [n for n in fit["models"] if model_name in (None, n)]
         models = {
@@ -706,6 +712,8 @@ class Study:
         if summary["audit"]:
             rec = summary["audit"]["recommendation"]
             lines.append(f"- Feasibility Recommendation: `{json.dumps(rec)}`")
+            found = [f"- Warning: {w}" for w in summary["audit"].get("warnings", [])]
+            lines += [line for line in found if line not in lines]
         if summary["fit"] and summary["fit"]["negative_control"]:
             lines.append(
                 "- This is a negative control: agents share no runner, so a good score may come "

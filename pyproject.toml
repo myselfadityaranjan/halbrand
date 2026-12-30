@@ -37,7 +37,6 @@ classifiers = [
 ]
 dependencies = [
     "numpy>=1.26",
-    "pyarrow>=17.0",
     "scikit-learn>=1.6",
     "scipy>=1.11",
 ]
@@ -90,5 +89,5 @@ mypy_path = "python"
 strict = true
 
 [[tool.mypy.overrides]]
-module = ["pyarrow.*", "scipy.*", "sklearn.*"]
+module = ["scipy.*", "sklearn.*"]
 ignore_missing_imports = true

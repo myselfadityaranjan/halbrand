@@ -4,7 +4,7 @@ use halbrand_anor::{
 use halbrand_ithil::{replay_trial, QuarantinePolicy, ReplayConfig, ReplaySummary};
 use serde::{Deserialize, Serialize};
 
-use crate::error::GilResult;
+use crate::error::{GilError, GilResult};
 use crate::extractors::Extractor;
 use crate::options::ExtractOptions;
 use crate::view::ViewKind;
@@ -128,6 +128,12 @@ impl Extraction {
         trial: &TrialEvents,
         extract: impl Fn(&Extractor, &ReplaySummary) -> GilResult<T>,
     ) -> GilResult<Vec<T>> {
+        let own = |event: &ObservationRecord| event.trial_id == trial.trial_id;
+        if !trial.observations.iter().all(own) {
+            return Err(GilError::EventsOfAnotherTrial {
+                trial_id: trial.trial_id.clone(),
+            });
+        }
         let replays = self
             .replays
             .iter()

@@ -13,6 +13,7 @@ mod study;
 mod table;
 mod tables;
 mod time;
+mod trials;
 
 pub use bundle::{AcceptedStudy, Bundle, Deleted, NewStudy, Observations, Tables, TestUse, Trust};
 pub use error::{BundleError, Result};
@@ -21,3 +22,4 @@ pub use record::{columns_of, record, records, Record, Row, Value};
 pub use study::parse_study;
 pub use table::{Column, ColumnSpec, Kind, Table, Texts};
 pub use tables::TABLE_FILES;
+pub use trials::IncompleteTrials;

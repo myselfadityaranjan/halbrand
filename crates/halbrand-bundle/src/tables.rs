@@ -13,7 +13,7 @@ use serde_json::{Map, Value as Json};
 use crate::error::{BundleError, Result};
 use crate::json;
 use crate::names::Named;
-use crate::record::{problem, required, Record, Row, Value};
+use crate::record::{problem, required, shown, Record, Row, Value};
 use crate::table::{Column, ColumnSpec, Kind};
 
 /// The files that hold tables.
@@ -211,12 +211,16 @@ fn factor(name: &str, value: Value) -> AnorResult<Option<Factor>> {
         Value::Missing => return Ok(None),
         Value::Flag(flag) => Factor::Flag(flag),
         Value::Whole(whole) => Factor::Whole(
-            i64::try_from(whole).map_err(|_| problem(name, "is too large; store it as text"))?,
+            i64::try_from(whole)
+                .map_err(|_| problem(shown(name), "is too large; store it as text"))?,
         ),
         Value::Number(number) => Factor::Number(number),
         Value::Text(text) => Factor::Text(text.into_owned()),
         Value::Texts(_) | Value::Other => {
-            return Err(problem(name, "must be a short text, number or true/false"));
+            return Err(problem(
+                shown(name),
+                "must be a short text, number or true/false",
+            ));
         }
     }))
 }
