@@ -308,6 +308,10 @@ test("settings that cannot work are refused", () => {
   assert.throws(start({ send, every: 5 }), {
     message: "sendBatches was given an unknown setting; it knows only: send, everyMs",
   });
+  assert.throws(() => sendBatches("trial-01", { send }), {
+    name: "TypeError",
+    message: 'the first argument of sendBatches must be a collector: new BrowserSessionCollector("trial-01")',
+  });
   // A timer cannot wait longer than this, and would not wait at all.
   const longest = 2 ** 31 - 1;
   for (const bad of [0, -1, 1.5, NaN, "5", Infinity, longest + 1]) {

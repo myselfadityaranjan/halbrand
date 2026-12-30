@@ -1,4 +1,4 @@
-import type { BrowserSessionCollector } from "./collector.js";
+import { checkCollector, type BrowserSessionCollector } from "./collector.js";
 import { followInput, type Listen, type UserInput } from "./input.js";
 import { checkSettings } from "./numbers.js";
 import { recordScrolling } from "./scroll.js";
@@ -33,6 +33,7 @@ export function recordPage(
   collector: BrowserSessionCollector,
   settings: PageSettings = {}
 ): () => void {
+  checkCollector("recordPage", collector);
   checkSettings("recordPage", settings, ["events"]);
   const { events = PAGE_EVENTS } = settings;
   if (!Array.isArray(events) || events.some((name) => !PAGE_EVENTS.includes(name))) {

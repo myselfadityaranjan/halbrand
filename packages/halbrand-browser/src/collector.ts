@@ -161,6 +161,14 @@ export class BrowserSessionCollector {
   }
 }
 
+/** Without this, a wrong argument would only show when the first event comes. */
+export function checkCollector(of: string, given: unknown): void {
+  if (given instanceof BrowserSessionCollector) return;
+  throw new TypeError(
+    `the first argument of ${of} must be a collector: new BrowserSessionCollector("trial-01")`
+  );
+}
+
 /** The names that Halbrand accepts. Checked here, because on the server it would be too late. */
 function identifier(what: string, value: unknown, maxLength: number, signs = "-_."): string {
   const fits = typeof value === "string" && value.length >= 1 && value.length <= maxLength;

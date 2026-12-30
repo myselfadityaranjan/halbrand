@@ -1373,4 +1373,8 @@ test("mistakes are errors that say what to do", async () => {
     "Error: recordPage was given an unknown setting; it knows only: events"
   );
   assert.equal(await error("recordPage(collector)()"), undefined);
+  assert.equal(
+    await error(`recordPage("trial-01")`),
+    'TypeError: the first argument of recordPage must be a collector: new BrowserSessionCollector("trial-01")'
+  );
 });

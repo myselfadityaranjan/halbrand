@@ -1,4 +1,4 @@
-import type { BrowserSessionCollector } from "./collector.js";
+import { checkCollector, type BrowserSessionCollector } from "./collector.js";
 import { checkSettings, wholeFromOne } from "./numbers.js";
 import type { EventBatch, ObservationRecord } from "./types.js";
 
@@ -44,6 +44,7 @@ export function sendBatches(
   collector: BrowserSessionCollector,
   settings: SendSettings
 ): () => Promise<ObservationRecord[]> {
+  checkCollector("sendBatches", collector);
   checkSettings("sendBatches", settings, ["send", "everyMs"]);
   const { send } = settings;
   if (typeof send !== "function") throw new TypeError("send must be a function");
