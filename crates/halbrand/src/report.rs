@@ -2,7 +2,8 @@
 
 use std::fmt;
 
-use halbrand_anor::{printable, RunManifest};
+use halbrand_anor::text::{percent, printable};
+use halbrand_anor::RunManifest;
 use halbrand_bundle::{Contents, Reports, StoredReport};
 use halbrand_estel::AuditReport;
 use halbrand_hollin::{
@@ -179,10 +180,9 @@ impl StudyReport {
             let setup = plan.context_shortcut_accuracy;
             if let Some((accuracy, chance)) = setup.zip(plan.context_shortcut_chance) {
                 lines.push(format!(
-                    "- Recording setup alone: names the right agent in {:.0}% of trials (chance \
-                     {:.0}%)",
-                    accuracy * 100.0,
-                    chance * 100.0
+                    "- Recording setup alone: names the right agent in {} of trials (chance {})",
+                    percent(accuracy),
+                    percent(chance)
                 ));
             }
             warn(&mut lines, &plan.warnings);

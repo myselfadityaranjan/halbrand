@@ -1,0 +1,16 @@
+{"harness": "@octo-org/reviewers ![](https://example.com/seen.png) `now`", "agent": "alpha", "task": "fix-01", "action": "read"}
+{"harness": "@octo-org/reviewers ![](https://example.com/seen.png) `now`", "agent": "alpha", "task": "fix-01", "action": "edit"}
+{"harness": "@octo-org/reviewers ![](https://example.com/seen.png) `now`", "agent": "alpha", "task": "fix-02", "action": "read"}
+{"harness": "@octo-org/reviewers ![](https://example.com/seen.png) `now`", "agent": "alpha", "task": "fix-02", "action": "edit"}
+{"harness": "@octo-org/reviewers ![](https://example.com/seen.png) `now`", "agent": "alpha", "task": "fix-03", "action": "read"}
+{"harness": "@octo-org/reviewers ![](https://example.com/seen.png) `now`", "agent": "alpha", "task": "fix-03", "action": "edit"}
+{"harness": "@octo-org/reviewers ![](https://example.com/seen.png) `now`", "agent": "alpha", "task": "fix-04", "action": "read"}
+{"harness": "@octo-org/reviewers ![](https://example.com/seen.png) `now`", "agent": "alpha", "task": "fix-04", "action": "edit"}
+{"harness": "@octo-org/reviewers ![](https://example.com/seen.png) `now`", "agent": "alpha", "task": "fix-05", "action": "read"}
+{"harness": "@octo-org/reviewers ![](https://example.com/seen.png) `now`", "agent": "alpha", "task": "fix-05", "action": "edit"}
+{"harness": "@octo-org/reviewers ![](https://example.com/seen.png) `now`", "agent": "alpha", "task": "fix-06", "action": "read"}
+{"harness": "@octo-org/reviewers ![](https://example.com/seen.png) `now`", "agent": "alpha", "task": "fix-06", "action": "edit"}
+{"harness": "@octo-org/reviewers ![](https://example.com/seen.png) `now`", "agent": "alpha", "task": "fix-07", "action": "read"}
+{"harness": "@octo-org/reviewers ![](https://example.com/seen.png) `now`", "agent": "alpha", "task": "fix-07", "action": "edit"}
+{"harness": "@octo-org/reviewers ![](https://example.com/seen.png) `now`", "agent": "alpha", "task": "fix-08", "action": "read"}
+{"harness": "@octo-org/reviewers ![](https://example.com/seen.png) `now`", "agent": "alpha", "task": "fix-08", "action": "edit"}

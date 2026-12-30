@@ -84,6 +84,21 @@ fn traces_are_checked_as_if_they_were_imported_first() {
 }
 
 #[test]
+fn a_warning_takes_no_row_from_the_tables() {
+    let folder = tempdir().unwrap();
+    let traces = folder.path().join("traces");
+    write_traces(DEFAULT_SEED, &traces).unwrap();
+    let options = ImportOptions::default();
+    let (mut check, _) = check_traces(&traces, &options, &Selection::default()).unwrap();
+    let without = check.to_string();
+    // It is long enough to have left some out already.
+    assert!(without.contains(" more, listed with --json"), "{without}");
+    check.warnings = vec!["Something is odd.".to_owned(); 9];
+    let warnings = "\nWarning: Something is odd.\n".repeat(9);
+    assert_eq!(check.to_string(), without + &warnings);
+}
+
+#[test]
 fn some_agents_of_a_study_can_be_checked_without_changing_its_report() {
     let folder = tempdir().unwrap();
     let traces = folder.path().join("traces");
@@ -167,7 +182,9 @@ fn write(path: &Path, runs: &[Run]) {
         for action in run.actions {
             lines += &line(json!({ "action": action }));
         }
-        lines += &line(run.end.clone());
+        if !run.end.is_null() {
+            lines += &line(run.end.clone());
+        }
     }
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, lines).unwrap();
@@ -236,6 +253,56 @@ fn traces_and_studies_are_compared_alike() {
         assert_eq!(same.found, traces.found, "{from} and {to}");
     }
     assert_eq!(everything(folder.path()), before);
+}
+
+#[test]
+fn a_folder_gives_the_same_warnings_as_its_study() {
+    let folder = tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    let [mut old, new] = versions();
+    // Nobody knows how these runs ended.
+    for run in &mut old {
+        run.end = Value::Null;
+    }
+    write(&at("old/runs.jsonl"), &old);
+    write(&at("both/runs.jsonl"), &[old, new.clone()].concat());
+    write(&at("new/runs.jsonl"), &new);
+    Study::import(at("both"), at("both.hb"), &ImportOptions::default()).unwrap();
+    let warnings = |from: &str| between(&at(from), &at(from), &agents("v1", "v2")).warnings;
+    let expected = "Some traces do not say how their run ended, so all of these runs count as \
+                    complete: 60 in mini. Take out those that the machine or the model's service \
+                    cut short.";
+    assert_eq!(warnings("both.hb"), [expected]);
+    assert_eq!(warnings("both"), [expected]);
+    // A folder with one agent is too little for a study, but not for this.
+    let apart = between(&at("old"), &at("new"), &DiffOptions::default());
+    assert_eq!(apart.warnings, [expected]);
+}
+
+#[test]
+fn a_folder_of_traces_may_hold_a_manifest_of_another_program() {
+    let folder = tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    let [old, new] = versions();
+    write(&at("old/runs.jsonl"), &old);
+    write(&at("new/runs.jsonl"), &new);
+    fs::write(at("new/manifest.json"), r#"{"name": "web-app"}"#).unwrap();
+    let report = between(&at("old"), &at("new"), &DiffOptions::default());
+    assert_eq!(report.found.answer(), DiffAnswer::Worse);
+    let ignored = format!(
+        "1 file in {} was ignored, because it is not a trace or does not fit the layout: \
+         manifest.json.",
+        at("new").display()
+    );
+    assert_eq!(report.warnings, std::slice::from_ref(&ignored));
+    let same = between(&at("new"), &at("new"), &DiffOptions::default());
+    assert_eq!(same.warnings, [ignored]);
+
+    // A study does not need a name that says so.
+    write(&at("both/runs.jsonl"), &[old, new].concat());
+    Study::import(at("both"), at("study"), &ImportOptions::default()).unwrap();
+    let report = between(&at("study"), &at("study"), &agents("v1", "v2"));
+    assert_eq!(report.found.answer(), DiffAnswer::Worse);
 }
 
 #[test]

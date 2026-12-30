@@ -65,7 +65,9 @@ impl DiffReport {
     pub fn to_markdown(&self) -> String {
         let mut page = self.found.to_markdown().trim_end().to_owned();
         for warning in &self.warnings {
-            page += &format!("\n\n**Warning:** {}", printable(warning));
+            // As code, a name in it can neither notify a person nor load an image.
+            let warning = printable(warning).replace('`', "'");
+            page += &format!("\n\n**Warning:** `{warning}`");
         }
         page + "\n"
     }
@@ -179,6 +181,7 @@ impl Side {
         how: &ImportOptions,
     ) -> Result<Self> {
         let found = import::read_traces(folder, how)?;
+        let report = halbrand_traces::describe(&found)?;
         known("agent", agent, found.runs.iter().map(|run| &*run.agent))?;
         let runs = found.runs.iter();
         let runs: Vec<_> = runs
@@ -213,6 +216,8 @@ impl Side {
         let trials = trials.collect();
         // The settings that an import would give them.
         let toml = halbrand_traces::study_toml(&["old", "new"], &how.cutoffs, false)?;
+        let ignored = import::ignored(folder, &report);
+        let warnings = report.warnings.into_iter();
         Ok(Self {
             trials: Trials {
                 trials,
@@ -220,7 +225,7 @@ impl Side {
             },
             by_score,
             sealed: BTreeSet::new(),
-            warnings: Vec::from_iter(unreadable),
+            warnings: warnings.chain(unreadable).chain(ignored).collect(),
         })
     }
 

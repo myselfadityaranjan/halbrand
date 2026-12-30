@@ -7,7 +7,8 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use halbrand::demo;
-use serde_json::Value;
+use halbrand_check::Rng;
+use serde_json::{json, Value};
 use tempfile::tempdir;
 
 fn halbrand(folder: &Path) -> Command {
@@ -59,6 +60,15 @@ fn a_demo_tells_the_same_as_a_report_of_its_study() {
 }
 
 #[test]
+fn a_demo_shows_what_a_check_of_its_study_prints() {
+    let folder = tempdir().unwrap();
+    let demo = String::from_utf8(run(folder.path(), &["demo"]).stdout).unwrap();
+    let check = String::from_utf8(run(folder.path(), &["check", "demo.hb"]).stdout).unwrap();
+    let rest = demo.strip_prefix(&check).expect(&demo);
+    assert!(rest.starts_with("\nThese agents are made up."), "{rest}");
+}
+
+#[test]
 fn nothing_is_written_when_traces_are_checked() {
     let folder = tempdir().unwrap();
     demo::write_traces(1, &folder.path().join("traces")).unwrap();
@@ -68,6 +78,77 @@ fn nothing_is_written_when_traces_are_checked() {
     );
     assert_eq!(done.status.code(), Some(3));
     assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn a_demo_that_cannot_be_made_leaves_no_folders_behind() {
+    let folder = tempdir().unwrap();
+    let args = "demo --preset companion --seed 3 --out new/sub/study.hb";
+    let done = run(folder.path(), &args.split(' ').collect::<Vec<_>>());
+    assert_eq!(done.status.code(), Some(2), "{done:?}");
+    assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 0);
+}
+
+/// Traces of 5 agents in 4 harnesses, all with long names. Some harnesses change what most of the
+/// agents do.
+fn many_long_names(folder: &Path) {
+    let mut rng = Rng::new(1, 0);
+    for harness in 0..4 {
+        let name = format!("harness-{harness}-of-the-evaluation-team");
+        fs::create_dir_all(folder.join(&name)).unwrap();
+        for agent in 0..5 {
+            let agent_name = format!("agent-{agent}-with-a-long-model-name-{agent}");
+            let mut lines = String::new();
+            for task in 0..24 {
+                let mut line = |more: Value| {
+                    let mut line = json!({
+                        "harness": name, "agent": agent_name, "task": format!("task-{task}"),
+                    });
+                    let more = more.as_object().unwrap().clone();
+                    line.as_object_mut().unwrap().extend(more);
+                    lines += &format!("{line}\n");
+                };
+                for _ in 0..8 {
+                    let usual = (agent * (harness % 2)) % 4;
+                    let action = if rng.chance(0.5) { usual } else { rng.below(4) };
+                    let action = ["read", "search", "edit", "test"][action];
+                    line(json!({ "action": action }));
+                }
+                let solved = rng.below(8) < 2 + agent;
+                line(json!({ "status": "completed", "solved": solved }));
+            }
+            fs::write(
+                folder.join(&name).join(format!("{agent_name}.jsonl")),
+                lines,
+            )
+            .unwrap();
+        }
+    }
+    fs::write(folder.join("notes.txt"), "").unwrap();
+}
+
+#[test]
+fn a_text_about_many_long_names_fits_on_one_screen_too() {
+    let folder = tempdir().unwrap();
+    many_long_names(&folder.path().join("traces"));
+    for (command, code) in [
+        ("check traces", 3),
+        ("import traces --out study.hb", 0),
+        ("check study.hb --harnesses HARNESSES", 3),
+        ("plan study.hb", 0),
+    ] {
+        let harnesses = [0, 1].map(|n| format!("harness-{n}-of-the-evaluation-team"));
+        let command = command.replace("HARNESSES", &harnesses.join(","));
+        let done = run(folder.path(), &command.split(' ').collect::<Vec<_>>());
+        let said = String::from_utf8(done.stdout).unwrap();
+        assert_eq!(done.status.code(), Some(code), "{command}: {said}");
+        let widest = said.lines().map(|line| line.chars().count()).max();
+        assert!(widest.unwrap() <= 100, "{said}");
+        // An import lists every agent in every harness.
+        if !command.starts_with("import") {
+            assert!(said.lines().count() <= 40, "{said}");
+        }
+    }
 }
 
 #[test]

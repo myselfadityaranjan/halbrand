@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use halbrand_anor::text::{count, wrap, wrap_after, Table};
+use halbrand_anor::text::{wrap, wrap_after, Table};
 use halbrand_anor::{parse_study_toml, printable, sha256_hex};
 use serde::{Deserialize, Serialize};
 
@@ -117,7 +117,7 @@ pub fn plan_study(
     outsiders: &BTreeSet<String>,
     cutoffs: &[i64],
 ) -> Result<Import, ImportError> {
-    let tools = found.known_tools()?.tools;
+    let report = describe(found)?;
     let cells: BTreeSet<CellKey> = found.runs.iter().map(cell_of).collect();
     let agents: BTreeSet<&str> = cells.iter().map(|(_, agent)| *agent).collect();
     let harnesses: BTreeSet<&str> = cells.iter().map(|(harness, _)| *harness).collect();
@@ -145,11 +145,7 @@ pub fn plan_study(
         });
     }
 
-    let mut by_task: BTreeMap<&str, BTreeMap<CellKey, Vec<&Run>>> = BTreeMap::new();
-    for run in &found.runs {
-        let of_task = by_task.entry(&run.task).or_default();
-        of_task.entry(cell_of(run)).or_default().push(run);
-    }
+    let by_task = by_task(&found.runs);
     if cells.len() * by_task.len() > SPARSEST * found.runs.len() {
         return Err(ImportError::TooSparse {
             runs: found.runs.len(),
@@ -179,23 +175,30 @@ pub fn plan_study(
         .zip(identifiers(&block_names));
     let trials = slots.iter().zip(ids);
     let trials = trials.map(|(slot, (trial, block))| slot.trial(trial, block, outsiders));
-    let trials: Vec<Trial> = trials.collect();
+    Ok(Import {
+        study_toml: study_toml(&candidates, cutoffs, !outsiders.is_empty())?,
+        trials: trials.collect(),
+        report,
+    })
+}
+
+/// Says what was found in a folder, even if it is too little for a study.
+pub fn describe(found: &Found) -> Result<Report, ImportError> {
+    let tools = found.known_tools()?.tools;
+    let cells: BTreeSet<CellKey> = found.runs.iter().map(cell_of).collect();
+    let by_task = by_task(&found.runs);
     let runs: Vec<Cell> = cells.iter().map(|cell| summary(*cell, &by_task)).collect();
     let mut warnings = warnings(found, &cells, &by_task);
     warnings.extend(runs.iter().flat_map(unclear));
-    Ok(Import {
-        study_toml: study_toml(&candidates, cutoffs, !outsiders.is_empty())?,
-        trials,
-        report: Report {
-            tasks: by_task.len(),
-            notes: notes(found, &runs, &tools),
-            runs,
-            unreadable: unreadable(&found.runs),
-            tools,
-            ignored_files: found.ignored.len(),
-            ignored_examples: found.ignored.iter().take(EXAMPLES).cloned().collect(),
-            warnings,
-        },
+    Ok(Report {
+        tasks: by_task.len(),
+        notes: notes(found, &runs, &tools),
+        runs,
+        unreadable: unreadable(&found.runs),
+        tools,
+        ignored_files: found.ignored.len(),
+        ignored_examples: found.ignored.iter().take(EXAMPLES).cloned().collect(),
+        warnings,
     })
 }
 
@@ -356,6 +359,15 @@ pub fn study_toml(
 }
 
 type ByTask<'a> = BTreeMap<&'a str, BTreeMap<CellKey<'a>, Vec<&'a Run>>>;
+
+fn by_task(runs: &[Run]) -> ByTask<'_> {
+    let mut by_task = ByTask::new();
+    for run in runs {
+        let of_task = by_task.entry(&run.task).or_default();
+        of_task.entry(cell_of(run)).or_default().push(run);
+    }
+    by_task
+}
 
 fn summary(cell: CellKey, by_task: &ByTask) -> Cell {
     let runs = || {
@@ -691,7 +703,7 @@ fn nothing_in_common(harnesses: &BTreeSet<&str>, by_task: &ByTask) -> Option<Str
 
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut table = Table::new().words("Harness").words("Agent");
+        let mut table = Table::new().names("Harness").names("Agent");
         for heading in ["Traces", "Unreadable", "Missing"] {
             table = table.numbers(heading);
         }
@@ -712,10 +724,12 @@ impl fmt::Display for Report {
             write!(f, "\n{}", wrap_after("      ", "      ", &names))?;
         }
         if self.ignored_files > 0 {
-            let ignored = count(self.ignored_files, "file");
             let files = examples(&self.ignored_examples, self.ignored_files);
-            let ignored = format!("Ignored {ignored} without a trace: {files}");
-            write!(f, "\n\n{}", wrap(&ignored))?;
+            let what = match self.ignored_files {
+                1 => "1 file that is not a trace".to_owned(),
+                n => format!("{n} files that are not traces"),
+            };
+            write!(f, "\n\n{}", wrap(&format!("Ignored {what}: {files}")))?;
         }
         for note in &self.notes {
             write!(f, "\n\n{}", wrap(note))?;

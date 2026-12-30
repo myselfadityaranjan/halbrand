@@ -43,12 +43,12 @@ Next, with traces of your own: halbrand check traces
 $ halbrand report demo.hb
 What is known about demo.hb
 
-  plan   YES, in 40 fit and selection tasks and 2 harnesses.
-  check  YES for 1, CAN'T TELL for 4 and NO for 1 of 6 comparisons. Scores: CAN'T TELL for 6 of
-         6 comparisons.
-  audit  Not run yet.
-  fit    Not run yet.
-  test   Not run yet.
+  plan   Did every agent run every task? YES, in 40 fit and selection tasks and 2 harnesses.
+  check  Could the harness explain the differences? YES for 1, CAN'T TELL for 4 and NO for 1 of
+         6 comparisons. Scores: CAN'T TELL for 6 of 6 comparisons.
+  audit  Could any model name the agents? Not run yet.
+  fit    Which model? Not run yet.
+  test   How good is it? Not run yet.
 
 Run a step again to see more of it. All warnings: --format md. All numbers: --format json.
 
@@ -102,13 +102,14 @@ Nothing was written. To keep these runs as a study, use halbrand import.
 $ halbrand demo --preset companion --out companion.hb
 What is known about companion.hb
 
-  plan   YES, in 40 fit and selection tasks and 2 harnesses.
-  check  Not run yet.
-  audit  No view with evidence passes: no model that reads them could do what was asked.
-  fit    logistic was asked for first. It was not chosen on evidence, because there are no
-         usable selection trials of known agents.
-  test   logistic named 0 of 80 trials right and 0 wrong, and was silent on 80. It named 0 of 40
-         outsider trials.
+  plan   Did every agent run every task? YES, in 40 fit and selection tasks and 2 harnesses.
+  check  Could the harness explain the differences? Not run yet.
+  audit  Could any model name the agents? No view with evidence passes: no model that reads them
+         could do what was asked.
+  fit    Which model? logistic was asked for first. It was not chosen on evidence, because there
+         are no usable selection trials of known agents.
+  test   How good is it? logistic named 0 of 80 trials right and 0 wrong, and was silent on 80.
+         It named 0 of 40 outsider trials.
 
 Run a step again to see more of it. All warnings: --format md. All numbers: --format json.
 
@@ -118,12 +119,13 @@ Next, the same as a page: halbrand report companion.hb --format md
 $ halbrand demo --preset nine_agents --seed 7 --out nine.hb
 What is known about nine.hb
 
-  plan   YES, in 20 fit and selection tasks and 3 harnesses.
-  check  Not run yet.
-  audit  No view with evidence passes: no model that reads them could do what was asked.
-  fit    logistic was chosen on the selection trials, before the test.
-  test   logistic named 124 of 162 trials right and 4 wrong, and was silent on 34. It named 0 of
-         18 outsider trials.
+  plan   Did every agent run every task? YES, in 20 fit and selection tasks and 3 harnesses.
+  check  Could the harness explain the differences? Not run yet.
+  audit  Could any model name the agents? No view with evidence passes: no model that reads them
+         could do what was asked.
+  fit    Which model? logistic was chosen on the selection trials, before the test.
+  test   How good is it? logistic named 124 of 162 trials right and 4 wrong, and was silent on
+         34. It named 0 of 18 outsider trials.
 
 Run a step again to see more of it. All warnings: --format md. All numbers: --format json.
 

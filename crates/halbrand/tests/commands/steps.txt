@@ -30,12 +30,13 @@ $ halbrand check study.hb
 $ halbrand demo --preset nine-agents --out nine.hb
 What is known about nine.hb
 
-  plan   YES, in 20 fit and selection tasks and 3 harnesses.
-  check  Not run yet.
-  audit  No view with evidence passes: no model that reads them could do what was asked.
-  fit    logistic was chosen on the selection trials, before the test.
-  test   logistic named 125 of 162 trials right and 3 wrong, and was silent on 34. It named 0 of
-         18 outsider trials.
+  plan   Did every agent run every task? YES, in 20 fit and selection tasks and 3 harnesses.
+  check  Could the harness explain the differences? Not run yet.
+  audit  Could any model name the agents? No view with evidence passes: no model that reads them
+         could do what was asked.
+  fit    Which model? logistic was chosen on the selection trials, before the test.
+  test   How good is it? logistic named 125 of 162 trials right and 3 wrong, and was silent on
+         34. It named 0 of 18 outsider trials.
 
 Run a step again to see more of it. All warnings: --format md. All numbers: --format json.
 
@@ -305,12 +306,14 @@ Warning: 48 labels are self_declared, not verified: results are only as good as 
 $ halbrand report small.hb
 What is known about small.hb
 
-  plan   NOT YET. 1 run missing, from 1 of 8 fit and selection tasks.
-  check  Not run yet.
-  audit  Not run yet.
-  fit    Not usable: report/fit.json was made from withdrawn records; run that step again.
-  test   Not usable: report/evaluation.json was made from withdrawn records; run that step
+  plan   Did every agent run every task? NOT YET. 1 run missing, from 1 of 8 fit and selection
+         tasks.
+  check  Could the harness explain the differences? Not run yet.
+  audit  Could any model name the agents? Not run yet.
+  fit    Which model? Not usable: report/fit.json was made from withdrawn records; run that step
          again.
+  test   How good is it? Not usable: report/evaluation.json was made from withdrawn records; run
+         that step again.
 
 Run a step again to see more of it. All warnings: --format md. All numbers: --format json.
 
@@ -324,11 +327,12 @@ Next: run fit and test again on small.hb
 $ halbrand report small.hb
 What is known about small.hb
 
-  plan   NOT YET. 1 run missing, from 1 of 8 fit and selection tasks.
-  check  Not run yet.
-  audit  Not run yet.
-  fit    Not run yet.
-  test   Not run yet.
+  plan   Did every agent run every task? NOT YET. 1 run missing, from 1 of 8 fit and selection
+         tasks.
+  check  Could the harness explain the differences? Not run yet.
+  audit  Could any model name the agents? Not run yet.
+  fit    Which model? Not run yet.
+  test   How good is it? Not run yet.
 
 Run a step again to see more of it. All warnings: --format md. All numbers: --format json.
 

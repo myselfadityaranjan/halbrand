@@ -98,9 +98,11 @@ impl Study {
     }
 }
 
-/// Whether a path is meant as a study and not as traces. One that is not there is told by its name.
+/// Whether a path is meant as a study and not as traces, by its name or by its files. Other
+/// programs write a `manifest.json` too.
 pub(crate) fn is_study(path: &Path) -> bool {
-    path.join("manifest.json").exists() || path.extension().is_some_and(|name| name == "hb")
+    let has_files = ["manifest.json", "study.toml"].map(|file| path.join(file).exists());
+    path.extension().is_some_and(|name| name == "hb") || has_files == [true, true]
 }
 
 /// The ids of some trials.

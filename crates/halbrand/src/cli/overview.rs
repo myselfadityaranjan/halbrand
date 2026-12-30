@@ -11,31 +11,41 @@ pub(super) fn overview(report: &StudyReport, study: &str) -> String {
     let steps = [
         (
             "plan",
+            "Did every agent run every task?",
             "plan.json",
             report.plan.as_ref().map(|plan| plan.answer()),
         ),
-        ("check", "check.json", report.check.as_ref().map(answers)),
+        (
+            "check",
+            "Could the harness explain the differences?",
+            "check.json",
+            report.check.as_ref().map(answers),
+        ),
         (
             "audit",
+            "Could any model name the agents?",
             "audit.json",
             report.audit.as_ref().map(|audit| audit.answer()),
         ),
         (
             "fit",
+            "Which model?",
             "fit.json",
             report.fit.as_ref().map(|fit| fit.finding()),
         ),
         (
             "test",
+            "How good is it?",
             "evaluation.json",
             report.evaluation.as_ref().map(|test| test.finding()),
         ),
     ];
     let mut lines = vec![format!("What is known about {study}"), String::new()];
-    for (step, file, found) in steps {
+    for (step, question, file, found) in steps {
         let withheld = report.withheld.iter().find(|why| why.contains(file));
         let found = found.or_else(|| withheld.map(|why| format!("Not usable: {why}.")));
         let found = found.unwrap_or_else(|| "Not run yet.".to_owned());
+        let found = format!("{question} {found}");
         lines.push(wrap_after(&format!("  {step:<5}  "), "         ", &found));
     }
     lines.push(String::new());

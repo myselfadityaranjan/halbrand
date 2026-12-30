@@ -1,7 +1,7 @@
 //! What each command does, and what it says about it.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, MAIN_SEPARATOR};
 
 use halbrand_anor::text::{count, listed, printable, with_examples, wrap};
 use halbrand_bundle::{json_file, Bundle, NewStudy};
@@ -22,7 +22,7 @@ use crate::demo::{self, Preset, DEFAULT_SEED};
 use crate::diff::{diff, DiffOptions};
 use crate::error::{writer_of, Error};
 use crate::fit::FitOptions;
-use crate::import::{read_any_traces, ImportOptions, ImportReport, Unfinished};
+use crate::import::{ignored, read_traces, ImportOptions, ImportReport, Unfinished};
 use crate::select::Selection;
 use crate::stop::StopSignal;
 use crate::study::{is_study, Study, NOT_STORED};
@@ -82,7 +82,9 @@ fn as_json(command: &str, report: &impl Serialize) -> Result<String> {
 /// A path as it has to be typed in a shell.
 fn typed(path: &Path) -> String {
     let path = shown(path);
-    let is_plain = |c: char| c.is_ascii_alphanumeric() || "@%+=:,./_-\\".contains(c);
+    // Shells take a backslash for something else, except where it separates folders.
+    let is_plain =
+        |c: char| c.is_ascii_alphanumeric() || "@%+=:,./_-".contains(c) || c == MAIN_SEPARATOR;
     if !path.is_empty() && path.chars().all(is_plain) {
         return path;
     }
@@ -103,25 +105,29 @@ fn how_to_read(reading: Reading, stop: &StopSignal) -> Result<ImportOptions> {
     })
 }
 
-fn check_study(args: args::Check, stop: &StopSignal) -> Result {
-    if args.reading.layout.is_some() || args.reading.tools.is_some() {
-        return Err(failed(format!(
-            "--layout and --tools say how to read a folder of traces, but {} is a study; leave \
-             them out",
-            shown(&args.target)
-        )));
+/// Fails if someone says how to read traces, and there are none.
+fn refuse_for_studies(reading: &Reading, what: &str) -> Result<()> {
+    if reading.layout.is_none() && reading.tools.is_none() {
+        return Ok(());
     }
+    Err(failed(format!(
+        "--layout and --tools say how to read a folder of traces, but {what}; leave them out"
+    )))
+}
+
+fn check_study(args: args::Check, stop: &StopSignal) -> Result {
+    refuse_for_studies(
+        &args.reading,
+        &format!("{} is a study", shown(&args.target)),
+    )?;
     let only = Selection {
         agents: args.agents,
         harnesses: args.harnesses,
     };
     let report = Study::open_until(&args.target, stop).check_some(&only)?;
+    let part = "This is about a part of the study, so the report was not stored in it.";
     let done = show(args.json, "check", &report, || {
-        let mut text = report.to_string();
-        if !only.is_everything() {
-            text += "\nThis is about a part of the study, so the report was not stored in it.";
-        }
-        text
+        report.ending_with((!only.is_everything()).then_some(part))
     })?;
     Ok(done.with_code(code_of(&report)))
 }
@@ -145,12 +151,18 @@ fn check_folder(args: args::Check, stop: &StopSignal) -> Result {
     let found = CheckedTraces { report, import };
     let done = show(args.json, "check", &found, || {
         let unreadable = found.import.unreadable.iter().map(|some| some.traces).sum();
-        let left_out = match unreadable {
-            0 => String::new(),
-            n => format!("{} cannot be read; --json says why. ", count(n, "trace")),
-        };
+        let unreadable = (unreadable > 0).then(|| {
+            format!(
+                "{} cannot be read; --json says why.",
+                count(unreadable, "trace")
+            )
+        });
         let end = "Nothing was written. To keep these runs as a study, use halbrand import.";
-        format!("{}\n{}", found.report, wrap(&format!("{left_out}{end}")))
+        let said = unreadable
+            .into_iter()
+            .chain(ignored(&args.target, &found.import));
+        let said: Vec<String> = said.chain([end.to_owned()]).collect();
+        found.report.ending_with(Some(&said.join(" ")))
     })?;
     Ok(done.with_code(code))
 }
@@ -164,6 +176,9 @@ fn code_of(report: &CheckReport) -> u8 {
 }
 
 fn compare_versions(args: args::Diff, stop: &StopSignal) -> Result {
+    if is_study(&args.old) && is_study(&args.new) {
+        refuse_for_studies(&args.reading, "both versions are studies")?;
+    }
     let agents = match &args.agents[..] {
         [] => None,
         [both] => Some([both.clone(), both.clone()]),
@@ -199,7 +214,7 @@ fn compare_versions(args: args::Diff, stop: &StopSignal) -> Result {
                 Err(Unfair::DifferentTasks { .. }) => "--partial if tasks were left out on purpose",
                 _ => return report.to_string(),
             };
-            format!("{report}\n\nNext: add {option}")
+            format!("{report}\nNext: add {option}")
         })?,
     };
     Ok(done.with_code(match report.found.answer() {
@@ -214,7 +229,7 @@ fn import(args: args::Import, stop: &StopSignal) -> Result {
     options.outsiders = args.outsiders.into_iter().collect();
     // Without --out, the arguments make sure that the list was asked for.
     let Some(out) = args.out else {
-        let found = read_any_traces(&args.folder, &options)?;
+        let found = read_traces(&args.folder, &options)?;
         return Ok(Done::new(found.tools().to_string()));
     };
     let (_, report) = Study::import(&args.folder, &out, &options)?;
@@ -253,9 +268,10 @@ fn make_demo(args: &args::Demo, stop: &StopSignal) -> Result {
     }
     let out = &args.out;
     Bundle::check_is_free(out).map_err(Error::from)?;
-    let unfinished = Unfinished::start(out)?;
     let preset = Preset::from(args.preset);
-    demo::write(preset, args.seed, unfinished.study())?;
+    let made = preset.study(args.seed)?;
+    let unfinished = Unfinished::start(out)?;
+    made.write(unfinished.study()).map_err(Error::from)?;
     let study = Study::open_until(&unfinished.study(), stop);
     study.plan()?;
     let mut screen = String::new();
@@ -482,5 +498,11 @@ mod tests {
         ] {
             assert_eq!(typed(Path::new(path)), expected);
         }
+        let expected = if cfg!(windows) {
+            r"a\b.hb"
+        } else {
+            r"'a\b.hb'"
+        };
+        assert_eq!(typed(Path::new(r"a\b.hb")), expected);
     }
 }

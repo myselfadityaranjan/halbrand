@@ -85,25 +85,35 @@ impl Study {
 /// The study that an import of some of these traces makes.
 pub(crate) fn read(traces: &Path, options: &ImportOptions, only: &Selection) -> Result<Import> {
     let mut found = read_traces(traces, options)?;
+    found.known_tools()?;
     only.check(found.runs.iter().map(|run| (&*run.agent, &*run.harness)))?;
     found.runs.retain(|run| only.has(&run.agent, &run.harness));
     Ok(plan_study(&found, &options.outsiders, &options.cutoffs)?)
 }
 
-/// Every run in a folder. All of the tools that the agents used are known.
+/// Every run in a folder, whether or not it is known what the tools of the agents do.
 pub(crate) fn read_traces(traces: &Path, options: &ImportOptions) -> Result<Found> {
-    let found = read_any_traces(traces, options)?;
-    found.known_tools()?;
-    Ok(found)
-}
-
-/// Every run in a folder, with whatever tools.
-pub(crate) fn read_any_traces(traces: &Path, options: &ImportOptions) -> Result<Found> {
     let stop = options.stop.flag();
     let found = read_folder_until(traces, &options.layout, &options.tools, stop);
     found.map_err(|problem| match problem {
         ImportError::Stopped => Error::Stopped,
         other => other.into(),
+    })
+}
+
+/// Says how many files of a folder were left out. Only an import lists them otherwise.
+pub(crate) fn ignored(folder: &Path, report: &ImportReport) -> Option<String> {
+    let example = report.ignored_examples.first()?;
+    let folder = folder.display();
+    Some(match report.ignored_files {
+        1 => format!(
+            "1 file in {folder} was ignored, because it is not a trace or does not fit the \
+             layout: {example}."
+        ),
+        n => format!(
+            "{n} files in {folder} were ignored, because they are not traces or do not fit the \
+             layout, for example {example}."
+        ),
     })
 }
 

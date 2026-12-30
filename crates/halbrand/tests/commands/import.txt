@@ -232,7 +232,7 @@ These traces cannot be read. They stay in the study as failed runs:
   1 x editor/beta: not valid JSON
       editor/beta/fix-02.json
 
-Ignored 1 file without a trace: notes.txt
+Ignored 1 file that is not a trace: notes.txt
 
 Next: halbrand check mixed.hb
 
@@ -245,7 +245,8 @@ whether a difference holds elsewhere.
   alpha vs beta  editor
   -> Say which harness the comparison is about, or run both agents in a second one.
 
-1 trace cannot be read; --json says why. Nothing was written. To keep these runs as a study, use
+1 trace cannot be read; --json says why. 1 file in mixed was ignored, because it is not a trace
+or does not fit the layout: notes.txt. Nothing was written. To keep these runs as a study, use
 halbrand import.
 [exit 4]
 

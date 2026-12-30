@@ -151,3 +151,7 @@ $ halbrand check nothere.hb
 ! error: nothere.hb is not a Halbrand study: it has no manifest.json
 [exit 2]
 
+$ halbrand check apart.jsonl --agents alpha --harnesses terminal
+! error: these agents have no run in these harnesses; choose others
+[exit 2]
+
