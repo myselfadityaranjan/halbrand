@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+import pytest
+
 import halbrand as hb
 from halbrand.hollin import (
     ContinuityComparison,
@@ -15,6 +17,7 @@ from halbrand.niniel import (
     companion_continuity_cohort,
     east_west_panel,
 )
+from halbrand.storage import RunBundle
 
 
 def test_east_west_frontier_parity_with_blueprint_pp19_21() -> None:
@@ -117,6 +120,55 @@ def test_profile_lookup_vs_threshold_gap_parity_with_blueprint_p22_and_p37() -> 
     assert shifted["mate"]["matches"] == 3
     assert shifted["mate"]["scored"] == 27
     assert shifted["mate"]["insufficient"] == 3
+
+
+def test_runner_shortcut_parity_with_blueprint_p35(tmp_path) -> None:
+    """Trained only on A/X and B/Y, a model learns the runner and fails once runners swap."""
+    cohort = companion_agent_cohort()
+    seen_pairs = ("/A/X", "/B/Y")
+    kept = {
+        s["trial_id"]
+        for s in cohort["splits"]
+        if s["role"] == "test"
+        or (s["role"] in ("fit", "calibration") and s["trial_id"].endswith(seen_pairs))
+    }
+    toml = hb.Study.synthetic(tmp_path / "toml.hb", preset="companion").bundle.study_toml_path
+    text = toml.read_text(encoding="utf-8").replace(
+        "outside_candidate_test = true", "outside_candidate_test = false"
+    )
+    primary = next(line for line in text.splitlines() if line.startswith("primary"))
+    bundle = RunBundle.init(
+        tmp_path / "s.hb", text.replace(primary, 'primary = "counts_v1@800"')
+    )
+    for table in ("assignments", "observations", "context", "labels", "splits"):
+        rows = [r for r in cohort[table] if r["trial_id"] in kept]
+        getattr(bundle, f"write_{table}")(rows)
+    study = hb.Study(bundle.root)
+
+    missing = study.plan()["coverage"]["missing_slots"]
+    assert len(missing) == 80
+    first = {(m["block_id"], m["candidate"], m["runner"]) for m in missing[:2]}
+    assert first == {("fit-00000", "A", "Y"), ("fit-00000", "B", "X")}
+    with pytest.raises(ValueError, match="share no runner"):
+        study.train(challenger=None)
+    study.train(challenger=None, allow_negative_control=True)
+
+    rows = study.evaluate()["models"]["logistic"]["known_predictions"]
+    forced = {r["trial_id"]: r["pred_label"] for r in rows}
+    familiar = {t: guess for t, guess in forced.items() if t.endswith(seen_pairs)}
+    swapped = {t: guess for t, guess in forced.items() if t not in familiar}
+
+    def correct(guesses: dict[str, str]) -> int:
+        return sum(t.split("/")[1] == guess for t, guess in guesses.items())
+
+    assert (correct(familiar), len(familiar)) == (40, 40)
+    assert (correct(swapped), len(swapped)) == (0, 40)
+
+    def changed(old: str, new: str) -> int:
+        return sum(guess != forced[t.replace(old, new)] for t, guess in forced.items() if old in t)
+
+    assert changed("/X", "/Y") == 40  # another runner, same agent
+    assert changed("/A/", "/B/") == 0  # another agent, same runner
 
 
 def test_companion_agent_cohort_parity_with_blueprint_p36(tmp_path) -> None:
