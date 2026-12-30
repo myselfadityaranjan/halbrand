@@ -4,7 +4,7 @@
     python studies/sealed_test/analyse.py sealed DATA        # opens the sealed half, once
 
 The first command refuses to start until the checksums of the sealed logs are committed, and the
-second until the answers of the first are committed too.
+second until the answers of the first are committed too. Both need `pip install numpy scikit-learn`.
 """
 
 from __future__ import annotations

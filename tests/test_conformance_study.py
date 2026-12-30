@@ -1,4 +1,4 @@
-"""The 12 faults of Blueprint p. 40, each injected into a whole study with a positive control."""
+"""The 12 faults of docs/conformance.md, each injected into a study with a positive control."""
 
 from __future__ import annotations
 

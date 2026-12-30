@@ -2,7 +2,7 @@
 
 ## 12-Fault Conformance Suite
 
-Blueprint p. 40 lists 12 faults that a release must catch. `tests/test_conformance_study.py` injects each one into a complete study, through `hb.Study` or the command line, next to a positive control that must pass. `tests/test_conformance_12.py` also checks the functions underneath.
+There are 12 faults that a release must catch. `tests/test_conformance_study.py` injects each one into a complete study, through `hb.Study` or the command line, next to a positive control that must pass. `tests/test_conformance_12.py` also checks the functions underneath.
 
 | # | Injected fault | What the study must do |
 | --- | --- | --- |

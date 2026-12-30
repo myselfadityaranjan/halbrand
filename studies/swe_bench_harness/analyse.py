@@ -2,7 +2,8 @@
 
     python studies/swe_bench_harness/analyse.py ~/halbrand-data/swe-bench results.json
 
-Add --pilot to run the same code on the pilot tasks instead.
+Add --pilot to run the same code on the pilot tasks instead. Both need
+`pip install numpy scikit-learn`.
 """
 
 from __future__ import annotations
