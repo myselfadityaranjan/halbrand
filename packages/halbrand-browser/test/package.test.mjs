@@ -229,7 +229,7 @@ test("the examples of the README compile in a strict TypeScript project", () => 
     `import type { EventBatch } from "@halbrand/browser";\n${typed}${extract}`,
     `import { HalbrandBrowserEngine } from "@halbrand/browser";\n${bundler}`,
   ]) {
-    assert.deepEqual(typeErrors(example, { lib, noUncheckedIndexedAccess: false }), [], example);
+    assert.deepEqual(typeErrors(example, { lib }), [], example);
   }
 });
 

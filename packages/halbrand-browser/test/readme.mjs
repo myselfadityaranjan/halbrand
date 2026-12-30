@@ -18,7 +18,7 @@ export async function exampleServer() {
     export function result() {
       const console = { log() {} };
       ${extract}
-      return { observations, lost, table };
+      return { observations, lost, table: tables[0] };
     }`;
   return run(code);
 }

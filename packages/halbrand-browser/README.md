@@ -37,7 +37,7 @@ const stopSending = sendBatches(collector, {
 
 Do this before your own scripts add listeners to `window`. Such a listener can stop an event, and `recordPage()` does not see it then.
 
-This sends every second, and when the user hides or leaves the page. Events stay in memory until your server answers with a status such as 204. Otherwise they are sent again, at first after a second and then less and less often, up to once a minute.
+This sends every second, and when the user hides or leaves the page. Events stay in memory until your server answers with a status such as 204. Otherwise they are sent again: at first after a second, then less and less often, but at least every 10 seconds. When the browser says that it is online again, it sends at once.
 
 Keep both settings at the end. Without `keepalive`, the browser cancels the last request when the page closes. Without `signal`, a server that never answers blocks everything after that request.
 
@@ -101,10 +101,13 @@ const observations = [...stored.values()];
 const lost = [...recorded.values()].reduce((sum, count) => sum + count, 0) - observations.length;
 
 const trials = [{ trial_id: "trial-01", observations }];
-const [table] = engine.extractFeatures(trials, ["counts_v1"], [60_000], {
+const tables = engine.extractFeatures(trials, ["counts_v1"], [60_000], {
   extractOptions: { vocabulary: ["click", "key_press"] },
 });
-console.log(lost, table.feature_names, table.rows[0].values);
+for (const { feature_names, rows } of tables) {
+  for (const { values } of rows) console.log(feature_names, values);
+}
+console.log(lost);
 ```
 
 - `lost` says how many events never arrived or were refused. Store it as `dropped_events` of the trial, because the features alone do not show that the end of a recording is missing.
@@ -135,9 +138,13 @@ You can also do this on the page, without a server. Then use `collector.snapshot
 - The collector keeps up to 100,000 events that were not sent. Later ones are lost, and `lost` counts them too. `maxEvents` changes the number.
 - Every page, frame and worker has a clock of its own. Give each its own collector, with the same trial name.
 - You cannot give a collector to a frame (`iframe`, `object` or `embed`) from another site. What the user does in it is missing, and `lost` does not count it.
-- The way of the mouse outside the page or through a frame is missing too. `pointer_v1` joins the parts before and after it. If the frame is in a web component with a closed shadow root, the way through it counts as one straight movement.
+- The way of the mouse outside the page, in another tab or through a frame is missing too. `pointer_v1` joins the parts before and after it. If the frame is in a web component with a closed shadow root, the way through it counts as one straight movement.
+- The time that the user spends in another tab or program counts as a pause between two events.
+- While the page holds the mouse, as many games do (pointer lock), its movement is not recorded.
 - When the browser fills in a form by itself, nothing is recorded.
+- A key can make the browser click something else: Enter in a form clicks its button, and an arrow key selects the next radio button. That is recorded as a key press only. Enter on a button itself is a key press and a click.
 - Scrolling sideways is not recorded, only up and down.
+- If the page adds something above what the user sees, the browser moves the scrollbar, so that the user goes on seeing the same. This is not recorded. It is recorded as a scroll by mistake if the page also takes something away below at the same moment, or if the user starts to scroll with a key or a finger just then.
 - Scrolling inside a web component is not recorded if its shadow root is closed. If the page adds a component after it has loaded, scrolling in it is recorded once the user has moved the pointer over it, or has clicked, pressed a key or turned the wheel in it. That first turn can be missing.
 - A program that controls the real mouse or keyboard looks like a person.
 - Browsers say how a click or a pointer movement was made, but not how a key press or a scroll was. These are the most likely answers:
