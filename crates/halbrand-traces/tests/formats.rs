@@ -619,7 +619,7 @@ fn a_trace_with_calls_in_an_unknown_form_is_refused_even_if_it_has_others() {
         assert_eq!(called(&json!([known])).map(|tools| tools.len()), Ok(1));
         let said = actions_in(&messages).unwrap_err().to_string();
         assert!(said.contains(&format!("calls as '{name}'")), "{said}");
-        assert!(said.contains("docs/data-contract.md"), "{said}");
+        assert!(said.contains("docs/import.md"), "{said}");
     }
 }
 

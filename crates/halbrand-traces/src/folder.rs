@@ -72,7 +72,7 @@ pub enum ImportError {
     #[error(
         "{files} files in {folder} match the layout {layout}, but none of them is in a format that \
          Halbrand knows, for example {example}. The formats, and one that you can write yourself, \
-         are in docs/data-contract.md{hint}"
+         are in docs/import.md{hint}"
     )]
     NoTraces {
         folder: String,
