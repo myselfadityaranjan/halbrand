@@ -269,6 +269,27 @@ def test_the_folder_that_you_are_in_can_become_the_study(
     assert sorted(path.name for path in tmp_path.iterdir()) == ["place", "traces"]
 
 
+def test_a_study_can_be_made_in_the_current_folder(
+    folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    here = tmp_path / "here"
+    here.mkdir()
+    monkeypatch.chdir(here)
+    with pytest.raises(hb.HalbrandError, match="^out is empty; give the folder of the new study"):
+        import_traces(folder, "")
+    assert os.listdir(".") == []
+    assert import_traces(folder, ".")["bundle"] == "."
+    assert "manifest.json" in os.listdir(".") and hb.Study(".").plan()["status"] == "collect"
+    assert sorted(os.listdir(tmp_path)) == ["here", "traces"]
+
+
+def test_the_report_has_the_plain_path_of_the_study(folder: Path, tmp_path: Path) -> None:
+    for name in ("a.hb/", "b.hb/.", "./c.hb"):
+        found = import_traces(folder, f"{tmp_path}/{name}")
+        assert found["bundle"] == str(tmp_path / name)
+        assert Path(found["bundle"], "manifest.json").exists()
+
+
 def test_a_harness_an_agent_never_used_is_not_a_failure(folder: Path, tmp_path: Path) -> None:
     for path in (folder / "mini/beta").iterdir():
         path.unlink()

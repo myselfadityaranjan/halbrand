@@ -586,6 +586,53 @@ fn an_import_fills_the_folder_that_a_link_points_to() {
 }
 
 #[test]
+fn the_path_of_a_new_study_can_be_written_in_several_ways() {
+    let folder = traces(1);
+    let import = |out: &str| {
+        let out = match out {
+            "" => out.into(),
+            _ => folder.path().join(out),
+        };
+        let options = ImportOptions::default();
+        Study::import(folder.path().join("traces"), out, &options).map(|(study, _)| study)
+    };
+    for (out, plain) in [("a.hb/", "a.hb"), ("b.hb/.", "b.hb"), ("./c.hb//.", "c.hb")] {
+        let study = import(out).unwrap();
+        assert_eq!(study.bundle().root(), folder.path().join(plain));
+        study.plan().unwrap();
+    }
+    for (out, problem) in [
+        (
+            "",
+            "out is empty; give the folder of the new study, such as study.hb",
+        ),
+        ("no/..", "no/.. does not end in the name of a folder"),
+    ] {
+        let error = import(out).unwrap_err().to_string();
+        assert!(error.ends_with(problem), "{error}");
+    }
+    let expected = ["a.hb", "b.hb", "c.hb", "traces"].map(String::from);
+    assert_eq!(names(folder.path()), expected.into());
+}
+
+/// Someone may be working in it, or have linked to it.
+#[cfg(unix)]
+#[test]
+fn an_import_fills_an_empty_folder_and_does_not_replace_it() {
+    use std::os::unix::fs::MetadataExt;
+    let folder = traces(1);
+    let out = folder.path().join("s.hb");
+    fs::create_dir(&out).unwrap();
+    let before = fs::File::open(&out).unwrap();
+    let study = import(&folder, &ImportOptions::default()).unwrap();
+    study.plan().unwrap();
+    let expected = ["s.hb", "traces"].map(String::from);
+    assert_eq!(names(folder.path()), expected.into());
+    let after = fs::metadata(&out).unwrap();
+    assert_eq!(before.metadata().unwrap().ino(), after.ino());
+}
+
+#[test]
 fn the_same_traces_always_make_the_same_study() {
     let study = |folder: &TempDir| {
         let study = import(folder, &ImportOptions::default()).unwrap();
