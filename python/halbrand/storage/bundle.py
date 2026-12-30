@@ -114,6 +114,9 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+_TIME_VIEWS = ("timing", "typing", "scroll")
+
+
 def _check_supported(cfg: dict[str, Any]) -> dict[str, Any]:
     """Refuses studies that parse but that no step of Halbrand could run."""
     if cfg["recipe"] != "agent":
@@ -128,7 +131,19 @@ def _check_supported(cfg: dict[str, Any]) -> dict[str, Any]:
         )
     for view in cfg["views"]:
         descriptor_for_view(view)
+        if cfg["cutoffs_steps"] and view.startswith(_TIME_VIEWS):
+            raise ValueError(f"{view} measures time, so it needs cutoffs_ms, not cutoffs_steps")
     return cfg
+
+
+def _check_clocks(domains: set[str], cfg: dict[str, Any]) -> None:
+    """Keeps step numbers from being read as milliseconds, and the reverse."""
+    in_steps = bool(cfg["cutoffs_steps"])
+    if any((domain == "step_order") != in_steps for domain in domains):
+        raise ValueError(
+            "events with clock_domain = 'step_order' go with cutoffs_steps in study.toml, and "
+            "events with real times go with cutoffs_ms"
+        )
 
 
 def _reject_unknown_fields(what: str, records: list[dict[str, Any]], known: set[str]) -> None:
@@ -275,6 +290,10 @@ class RunBundle:
         """Accepts the current study.toml for later steps, unless the work inside fails."""
         text = self.study_toml_path.read_text(encoding="utf-8")
         cfg = _check_supported(parse_study_toml(text))
+        stored = self._read("observations.parquet")
+        if stored is not None:
+            clocks = pq.read_table(pa.BufferReader(stored), columns=["clock_domain"])
+            _check_clocks(set(clocks["clock_domain"].unique().to_pylist()), cfg)
         manifest = self.read_manifest()
         accepted = {
             "study_sha256": sha256_hex(text.encode("utf-8")),
@@ -500,6 +519,9 @@ class RunBundle:
                 "device_monotonic times cannot be compared with a server cutoff; convert "
                 "available_ms to server time first, then use clock_domain = 'mapped_cross_clock'"
             )
+        cfg = self.read_study_config()
+        default_clock = "step_order" if cfg["cutoffs_steps"] else "service_availability"
+        _check_clocks({r.get("clock_domain", default_clock) for r in records}, cfg)
         rows = [
             {
                 "trial_id": r["trial_id"],
@@ -508,7 +530,7 @@ class RunBundle:
                 "event_kind": r["event_kind"],
                 "occurred_ms": int(r["occurred_ms"]),
                 "available_ms": int(r["available_ms"]),
-                "clock_domain": r.get("clock_domain", "service_availability"),
+                "clock_domain": r.get("clock_domain", default_clock),
                 "unit": r.get("unit", "count"),
                 "value": r.get("value"),
                 "dx": r.get("dx"),
@@ -554,8 +576,13 @@ class RunBundle:
         return [{**r, **json.loads(r.pop("factors_json") or "{}")} for r in rows]
 
     def write_labels(
-        self, records: list[dict[str, Any]], *, allow_inferred: bool = False
+        self,
+        records: list[dict[str, Any]],
+        *,
+        allow_inferred: bool = False,
+        allow_self_declared: bool = False,
     ) -> None:
+        """Stores which agent made each trial. Labels nobody verified need an explicit opt-in."""
         _reject_unknown_fields("label", records, set(LABELS_SCHEMA.names))
         normalized = [
             {
@@ -569,7 +596,9 @@ class RunBundle:
             }
             for r in records
         ]
-        validate_labels(normalized, allow_inferred=allow_inferred)
+        validate_labels(
+            normalized, allow_inferred=allow_inferred, allow_self_declared=allow_self_declared
+        )
         self._write_table("labels.parquet", normalized)
 
     def read_labels(self) -> list[dict[str, Any]]:

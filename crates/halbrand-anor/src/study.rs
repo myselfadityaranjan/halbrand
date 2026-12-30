@@ -193,7 +193,12 @@ pub struct StudyConfig {
     #[serde(default)]
     pub group_by: Vec<String>,
     pub views: Vec<String>,
+    /// Server times at which evidence is cut off. A study has these or `cutoffs_steps`.
+    #[serde(default)]
     pub cutoffs_ms: Vec<i64>,
+    /// Step numbers after which evidence is cut off, for traces without times.
+    #[serde(default)]
+    pub cutoffs_steps: Vec<i64>,
     pub primary: String,
     #[serde(default = "default_true")]
     pub outside_candidate_test: bool,
@@ -216,11 +221,20 @@ fn default_seed() -> u64 {
 }
 
 impl StudyConfig {
-    /// Parses `primary` into `(view_name, cutoff_ms)`.
+    /// The study's cutoffs and the name of the setting that holds them.
+    fn cutoffs(&self) -> (&[i64], &'static str) {
+        if self.cutoffs_steps.is_empty() {
+            (&self.cutoffs_ms, "cutoffs_ms")
+        } else {
+            (&self.cutoffs_steps, "cutoffs_steps")
+        }
+    }
+
+    /// Parses `primary` into `(view_name, cutoff)`.
     pub fn primary_target(&self) -> AnorResult<(&str, i64)> {
         let Some((view, ms_str)) = self.primary.split_once('@') else {
             return Err(AnorError::MalformedStudy {
-                detail: format!("primary target '{}' must have format '<view>@<cutoff_ms>'", self.primary),
+                detail: format!("primary target '{}' must have format '<view>@<cutoff>'", self.primary),
             });
         };
         let cutoff: i64 = ms_str.parse().map_err(|_| AnorError::MalformedStudy {
@@ -250,22 +264,23 @@ impl StudyConfig {
                 detail: "at least one permitted observation view must be specified".to_string(),
             });
         }
-        if self.cutoffs_ms.is_empty() {
+        if self.cutoffs_ms.is_empty() == self.cutoffs_steps.is_empty() {
             return Err(AnorError::MalformedStudy {
-                detail: "at least one replay cutoff_ms must be specified".to_string(),
+                detail: "a study needs either cutoffs_ms or cutoffs_steps".to_string(),
             });
         }
-        if self.cutoffs_ms.iter().any(|&c| c <= 0) {
+        let (cutoffs, setting) = self.cutoffs();
+        if cutoffs.iter().any(|&c| c <= 0) {
             return Err(AnorError::MalformedStudy {
-                detail: "all cutoffs_ms must be strictly positive".to_string(),
+                detail: format!("all {setting} must be strictly positive"),
             });
         }
-        let mut sorted_cutoffs = self.cutoffs_ms.clone();
+        let mut sorted_cutoffs = cutoffs.to_vec();
         sorted_cutoffs.sort_unstable();
         sorted_cutoffs.dedup();
-        if sorted_cutoffs.len() != self.cutoffs_ms.len() {
+        if sorted_cutoffs.len() != cutoffs.len() {
             return Err(AnorError::MalformedStudy {
-                detail: "cutoffs_ms contains duplicate timestamps".to_string(),
+                detail: format!("{setting} lists a cutoff twice"),
             });
         }
         self.extract.validate()?;
@@ -281,9 +296,9 @@ impl StudyConfig {
                 detail: format!("primary view '{primary_view}' is not listed in views"),
             });
         }
-        if !self.cutoffs_ms.contains(&primary_cutoff) {
+        if !cutoffs.contains(&primary_cutoff) {
             return Err(AnorError::MalformedStudy {
-                detail: format!("primary cutoff {primary_cutoff} is not listed in cutoffs_ms"),
+                detail: format!("primary cutoff {primary_cutoff} is not listed in {setting}"),
             });
         }
         let enrolled = self.recipe == RecipeKind::EnrolledContinuity;

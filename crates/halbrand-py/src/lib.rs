@@ -68,10 +68,14 @@ fn validate_assignments_json(records_json: &str) -> PyResult<bool> {
 }
 
 #[pyfunction]
-fn validate_labels_json(labels_json: &str, allow_inferred: bool) -> PyResult<bool> {
+fn validate_labels_json(
+    labels_json: &str,
+    allow_inferred: bool,
+    allow_self_declared: bool,
+) -> PyResult<bool> {
     let labels: Vec<LabelRecord> = serde_json::from_str(labels_json).map_err(to_py_err)?;
     for lbl in &labels {
-        validate_label_trust(lbl, allow_inferred).map_err(to_py_err)?;
+        validate_label_trust(lbl, allow_inferred, allow_self_declared).map_err(to_py_err)?;
     }
     Ok(true)
 }

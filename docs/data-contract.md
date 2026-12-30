@@ -70,6 +70,28 @@ vocabulary = ["read", "open", "point", "scroll", "wait"]
 max_outsider_naming_rate = 0.10
 ```
 
+### Traces without times
+
+Many public agent traces record the order of actions but not when they happened. Use `cutoffs_steps = [5, 10, 20]` instead of `cutoffs_ms`, and mark events with `clock_domain = "step_order"`. Both time fields then hold the step number. Views that measure time (`timing_v1`, `typing_v1`, `scroll_v1`) are refused, and a study cannot mix steps with real times.
+
+### Importing agent traces
+
+`halbrand.adapters` reads OpenHands traces, as message lists or raw event logs, and mini-swe-agent v1 trajectories:
+
+```python
+import json
+from halbrand.adapters import openhands, to_observations
+
+actions = openhands(json.load(open("trace.json")))
+events = to_observations("task-1/openhands", actions.shared)
+```
+
+- `actions.tools` uses the harness's own tool names. `actions.shared` uses `read`, `search`, `edit`, `run`, `test` and `other`, so that harnesses can be compared.
+- A shell command that does several things counts as the first of `test`, `edit`, `run`, `search`, `read` that it does.
+- Importers keep the type and order of actions, and never text, code, paths or commands.
+- Published traces say which model ran, but you have not verified it. Label them `source = "self_declared"` and pass `allow_self_declared=True` to `write_labels`. `plan()` then warns about them.
+- A trace that does not say what the agent did is refused. The published OpenHands run for Claude Opus 4.5 is one: it records every action as `Action: unknown`.
+
 ### Trials that went wrong
 
 Keep every planned trial in `assignments.parquet`, whatever happened to it. Set `terminal_status` if it did not finish. If the recorder lost events, for example because its queue was full, set `dropped_events` to the number lost. Such trials stay in every total, but they are not trained on and never named.
