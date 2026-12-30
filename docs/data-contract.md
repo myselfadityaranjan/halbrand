@@ -2,20 +2,23 @@
 
 ## Inspectable `.hb` Bundle Format
 
-Halbrand avoids opaque binary codecs in favor of a plain directory (`run-01.hb/`) built on JSON, TOML, and Apache Parquet:
+A study is a plain folder (`run-01.hb/`) with JSON, TOML and Apache Parquet files, which many other programs can read too:
 
 ```text
 run-01.hb/
-├── manifest.json           # Study/snapshot SHA-256 checksums, seed, extractor versions
-├── study.toml              # Validated study.toml v1 specification
-├── assignments.parquet     # One row per planned trial (preserves timeouts & failures)
-├── observations.parquet    # Content-free behavioral events (occurred_ms, available_ms)
-├── context.parquet         # Experimental factors (excluded from default behavioral views)
-├── labels.parquet          # Protected verified labels (self_declared rejected by default)
-├── splits.parquet          # Immutable lineage-disjoint partition roles
+├── manifest.json           # What the study is, and the checksum of every other file
+├── study.toml              # Your settings
+├── assignments.parquet     # One row per planned trial, also for those that failed
+├── observations.parquet    # What the agent did: types and times of actions, no content
+├── context.parquet         # The conditions of each trial, such as the task and the harness
+├── labels.parquet          # Which agent made each trial
+├── splits.parquet          # Which trials are for training and which for testing
+├── outcomes.parquet        # Optional: what each trial achieved and cost
 ├── withdrawal_ledger.json  # What each model and report was made from, and what was withdrawn
-├── model/                  # Frozen estimators, preprocessors, and open-set gates (JSON)
-└── report/                 # plan.json, audit.json, fit.json, evaluation.json
+├── model/                  # Trained models (JSON)
+├── report/                 # plan.json, check.json, audit.json, fit.json, evaluation.json
+├── .lock                   # Lets only one program write at a time
+└── .pending/               # Files of a change that is not finished
 ```
 
 Every file is a table, TOML or JSON, so opening a bundle does not run code from it. Bundles from v0.1.0 stored models as Python pickles and use an older layout. Halbrand refuses to open them, so create those studies again from your own records.
@@ -26,6 +29,13 @@ Every file is a table, TOML or JSON, so opening a bundle does not run code from 
 - **`study.toml`.** You can edit it, but the change counts only after you run `plan` again. If the change affects a trained model, train again too.
 - **Models.** `fit.json` holds a checksum of each model file and of the training data. `evaluate()` refuses to test anything else, and `report()` leaves out an evaluation of other models.
 - **Test set.** Every `evaluate()` is logged under `test_set_openings`. Reports say how often the test set was opened, and warn if it was already used to score a different model.
+- **Trials.** `plan`, `check`, `audit`, `train` and `evaluate` stop if a table has rows of a trial that is not in `assignments.parquet`. `plan` and `audit` warn about completed trials without events, and about events that are not counted from 0.
+
+### Changes are all or nothing
+
+- If a program is stopped while it writes, or the disk is full, the study is still the one from before the change. The next change cleans up what was left.
+- Programs that write at the same time wait for each other. On a file system without locks, such as some network drives, write from one program at a time.
+- If you read `manifest.json` or the ledger with `RunBundle`, change it and write it back, Halbrand refuses it if the study has changed in between. It also refuses a manifest without the earlier `test_set_openings`. Fields that Halbrand does not know are kept.
 
 ### Withdrawing a trial or participant
 
@@ -39,6 +49,230 @@ This takes effect at once:
 - Later steps leave the withdrawn trials out, so training again gives a usable model. Their blocks stay in the audit as incomplete. A test counts them as `withdrawn`, leaves them out of every share, and does not let their blocks pass.
 
 The data stays on disk until you add `--delete`, which permanently removes the withdrawn observations, context and labels, and every model and report made from them. The design tables keep a row per trial, with no participant ID. Copies you made elsewhere are not affected.
+
+## Build a study from your own records
+
+Use this if `halbrand import` cannot read your recordings. You need one `study.toml` and four tables: assignments, observations, context and labels. This example is complete. Replace `runs` with your own log.
+
+```python
+import halbrand as hb
+
+STUDY = """
+version = 1
+recipe = "agent"
+claim = "model_family"
+candidates = ["agent-a", "agent-b"]
+views = ["counts_v1", "order_v1"]
+cutoffs_ms = [1500, 5000]
+primary = "order_v1@5000"
+outside_candidate_test = false
+
+[extract]
+vocabulary = ["read", "search", "edit", "run", "test"]
+"""
+
+# Made-up runs: both agents did 60 tasks in two harnesses. They differ in one harness only.
+habits = {
+    ("agent-a", "terminal"): ["search", "read", "edit", "test"],
+    ("agent-b", "terminal"): ["read", "edit", "run", "test"],
+    ("agent-a", "editor"): ["read", "edit", "test"],
+    ("agent-b", "editor"): ["read", "edit", "test"],
+}
+runs = [
+    {
+        "id": f"task-{task}/{agent}/{harness}",
+        "task": f"task-{task}",
+        "agent": agent,
+        "harness": harness,
+        "actions": actions,
+    }
+    for task in range(60)
+    for (agent, harness), actions in habits.items()
+]
+
+bundle = hb.RunBundle.init("my-study.hb", STUDY)
+bundle.write_assignments(
+    {"trial_id": run["id"], "block_id": run["task"], "planned_role": "known"} for run in runs
+)
+bundle.write_observations(
+    {
+        "trial_id": run["id"],
+        "seq": seq,
+        "event_kind": action,
+        "occurred_ms": 1000 * seq,
+        "available_ms": 1000 * seq + 20,
+    }
+    for run in runs
+    for seq, action in enumerate(run["actions"])
+)
+bundle.write_context(
+    {
+        "trial_id": run["id"],
+        "task_lineage": run["task"],
+        "runner": run["harness"],
+        "harness_version": "1.4",  # A field of your own.
+    }
+    for run in runs
+)
+bundle.write_labels({"trial_id": run["id"], "target": run["agent"]} for run in runs)
+bundle.write_outcomes({"trial_id": run["id"], "solved": True, "cost_usd": 0.12} for run in runs)
+```
+
+Then ask whether the harness could explain the difference between the agents:
+
+```sh
+halbrand check my-study.hb
+```
+
+```text
+Could the harness explain the differences between these agents?
+
+YES. What sets these agents apart in one harness does not fully carry over to the other.
+  Agents              Harness           Tasks          1500 ms  5000 ms
+  agent-a vs agent-b  editor, terminal     60  within      75%      75%
+                                               across      50%      50%
+  -> Compare them within one harness at a time, and say which.
+
+Within and across: given one run of each agent on the same task, how often a classifier says
+correctly which is whose. It learned from other tasks, in the same harness (within) or in the
+other one (across). 50% is a coin toss, and less means that the difference points the other way.
+Only the type, order and number of actions count.
+How much the harness itself changes: two runs of the same agent on the same task, one in each
+harness, are told apart 100% of the time.
+
+```
+
+- Each `write_` method replaces its whole table and returns the number of rows. It takes any iterable of dicts, so you can pass a generator and need not hold all events in memory as dicts.
+- Every row is checked before anything is stored. An error names the row, the trial and the field, for example `observation 2: occurred_ms must be a whole number (trial 'task-0/agent-a/terminal')`. It does not repeat the value, which could be private.
+- Fields that a table does not have are refused, so a misspelled name cannot go unnoticed. Only the context table takes fields of your own.
+- The tables can be written in any order. `plan` makes the splits, and `audit` and `train` run it if you have not.
+
+## Tables and columns
+
+A column marked "required" must be there in every row. For the others, the table says what is stored if you leave them out; "empty" means that the value is not known.
+
+- An **id** has 1 to 64 ASCII letters, digits, `-`, `_`, `/` or `.`.
+- A **text** is one line of at most 256 characters.
+- A **whole number** can also be given as a float without a fraction, such as `225.0`. Text, true/false and `225.9` are refused.
+- A **number** must be finite.
+
+### `assignments.parquet`
+
+One row for each trial you planned, whatever became of it. A trial is one run of one agent on one task.
+
+| Column | Type | If left out | Meaning |
+| --- | --- | --- | --- |
+| `trial_id` | id | required | Names the trial. All other tables use it. |
+| `block_id` | id | required | Trials that should be compared with each other share a block, usually one task. |
+| `planned_role` | one of `known`, `outsider`, `enrolled`, `nonmate` | required | `known` for the agents in `candidates`, `outsider` for agents that a model must not name. The other two are for comparing one person's sessions and cannot run through `Study` yet. |
+| `source_revision` | text | `v1` | Which version of your recordings this came from. For your own records. |
+| `started_ms` | whole number, ms | 0 | When the trial started, on any clock you like. For your own records. |
+| `terminal_status` | one of `completed`, `timed_out`, `interrupted`, `failed`, `no_action` | `completed` | How the trial ended. Only completed trials are used for training. |
+| `reason` | text | empty | Why it ended that way. |
+| `participant_id` | id | empty | Whose trial it was, so that a person can withdraw all of their trials at once. Never used as a feature. |
+| `dropped_events` | whole number | 0 | How many events the recorder lost. |
+
+### `observations.parquet`
+
+One row for each thing the agent did. This table has no place for content: no text, code, paths, commands or addresses.
+
+| Column | Type | If left out | Meaning |
+| --- | --- | --- | --- |
+| `trial_id` | id | required | The trial. |
+| `stream_id` | id | `main` | Tells apart recorders that count their events separately. |
+| `seq` | whole number | required | The place of the event in its stream, counted from 0. A missing number means that an event was lost. |
+| `event_kind` | id of at most 48 characters, without `/` | required | The type of action, such as `read`. List the ones you use under `vocabulary` in `study.toml`. |
+| `occurred_ms` | whole number, ms | required | When it happened, counted from the start of the trial. |
+| `available_ms` | whole number, ms | required | When your service knew about it, on the same scale and not before `occurred_ms`. `cutoffs_ms` is compared with this time. Use `occurred_ms` again if you do not know. |
+| `device_ms` | whole number, ms | empty | When it happened on the device's own clock. `halbrand.to_server_clock` fills it in, so that a recording that is sent twice counts once. It goes with `mapped_cross_clock` only. |
+| `clock_domain` | one of `service_availability`, `mapped_cross_clock`, `step_order`, `device_monotonic` | what `study.toml` needs | Where the times come from. `step_order` is for [step numbers](#traces-without-times), `mapped_cross_clock` for device times converted to server time. A study refuses `device_monotonic`, because such times cannot be compared with a cutoff. |
+| `unit` | one of `count`, `milliseconds`, `ratio`, `dimensionless`, `boolean_flag`, `pixels`, `scroll_delta` | `count` | The unit of `value`. |
+| `value` | number | empty | A measurement that belongs to the event. For `scroll` events, how far. |
+| `dx` | number, pixels | empty | For `pointer_move` events, how far to the right. |
+| `dy` | number, pixels | empty | For `pointer_move` events, how far down. |
+| `segment_id` | whole number | 0 | Counts up when recording starts again. Events of two segments are never read as neighbours. |
+| `input_mode` | one of `mouse_keyboard`, `touch`, `assisted`, `programmatic`, `unknown` | `programmatic` | How the input was made. |
+| `quality_flags` | list of `privacy_boundary`, `privacy_interruption`, `collection_gap`, `segment_reset`, `automated_insert`, `composition_span` | empty list | What the recorder noted, see below. |
+| `revision` | whole number from 1 | 1 | If an event is sent again with a correction, the highest number counts. |
+
+The first four quality flags say that the event does not follow directly on the one before it: something was left out for privacy, recording was paused for privacy, the recorder was not running, or it started a new segment. `automated_insert` marks a `key_press` made by a program, and `composition_span` one made through an input method. Neither is used to measure typing. The list is stored as JSON in the column `quality_flags_json`.
+
+The same event may be there twice, because recorders send some again. [Concepts](concepts.md#two-clock-visibility-contract-ithil) says how that is sorted out.
+
+### `context.parquet`
+
+At most one row for each trial: the conditions it ran under. Features never use them. They serve to group, compare and control.
+
+| Column | Type | If left out | Meaning |
+| --- | --- | --- | --- |
+| `trial_id` | id | required | The trial. |
+| `task_lineage` | text | required | The task, or the family of tasks that come from one source. Trials with the same lineage stay in one split. |
+| `application_family` | text | `default` | The kind of application or project. |
+| `runner` | text | required | The harness that ran the agent. |
+| `input_mode` | one of `mouse_keyboard`, `touch`, `assisted`, `programmatic`, `unknown` | `programmatic` | How the agent gave its input. |
+| `condition` | text | `default` | Which variant of the experiment this was. |
+| `platform` | text | no text | The operating system or device. |
+| `protocol` | text | no text | The procedure that was followed. |
+| `source_granularity` | one of `event_stream`, `summary_only` | `event_stream` | `summary_only` if the order of the events is not known. Views that need the order cannot use such a trial. |
+
+A row can have fields of your own as well, such as `harness_version`. Each holds a text of at most 128 characters, a whole number of at most 64 bits, a number, true/false or nothing. `vary` and `group_by` in `study.toml` can use them. They are stored together as JSON in the column `factors_json`.
+
+### `labels.parquet`
+
+Which agent made each trial. Label outsiders too, so that Halbrand can check that a test uses agents the model has not met.
+
+| Column | Type | If left out | Meaning |
+| --- | --- | --- | --- |
+| `trial_id` | id | required | The trial. |
+| `interval_start_ms` | whole number, ms | 0 | The part of the trial that the label is about. For your own records. |
+| `interval_end_ms` | whole number, ms | 0 | The end of that part, not before its start. For your own records. |
+| `target` | text | required | The agent. For known trials, one of `candidates` in `study.toml`. |
+| `source` | one of `verified_lab`, `self_declared`, `inferred` | `verified_lab` | How you know. `self_declared` needs `allow_self_declared=True`, and `inferred` needs `allow_inferred=True`. `plan` warns about both. |
+| `confidence` | number from 0 to 1 | 1 | How sure you are. For your own records. |
+| `segment_id` | whole number | empty | The segment that the label is about. For your own records. |
+
+A trial can have several labels, one for each part of it, but they must all name the same agent.
+
+### `splits.parquet`
+
+Which trials are for which step. `plan` writes this table. Write it yourself only if your splits are given.
+
+| Column | Type | If left out | Meaning |
+| --- | --- | --- | --- |
+| `trial_id` | id | required | The trial. |
+| `group_id` | text of any length | required | Trials of one group are related and must have the same role. |
+| `role` | one of `fit`, `selection`, `calibration`, `test`, `outsider_dev`, `outsider_calibration`, `outsider_test` | required | The step that may use the trial. `check` and `audit` use `fit`, `selection` and `outsider_dev`. |
+| `excluded_reason` | text | empty | If there is one, no step uses the trial. |
+
+### `outcomes.parquet`
+
+What each trial achieved and cost. This table is optional and has at most one row for each trial. No step uses it yet. It is kept with the study under the same checks, and `--delete` removes the rows of withdrawn trials. `read_outcomes()` returns an empty list for a study without it.
+
+| Column | Type | If left out | Meaning |
+| --- | --- | --- | --- |
+| `trial_id` | id | required | The trial. |
+| `score` | number | empty | The score of the benchmark, where more is better. |
+| `solved` | true/false | empty | Whether the task was solved. |
+| `cost_usd` | number, US dollars | empty | What the run cost. Not negative. |
+
+### `manifest.json`
+
+Halbrand writes this file. `RunBundle.read_manifest()` returns it.
+
+| Field | Meaning |
+| --- | --- |
+| `schema_version` | The version of the bundle format, which is 2 |
+| `study_revision`, `owner`, `scope` | What `RunBundle.init` was given |
+| `created_at` | When the study was created, in UTC |
+| `retention_days`, `seed` | From the accepted `study.toml` |
+| `study_sha256` | The checksum of the accepted `study.toml` |
+| `artifact_checksums` | The checksum of every other file |
+| `input_snapshot_sha256` | One checksum over those of all tables |
+| `splits_made_with` | The settings that made the splits, or nothing if you supplied them |
+| `test_set_openings` | Every look at the test set: when, and with which models |
+| `changes` | How often the study was changed |
+| `extractor_versions` | The versions of Halbrand and its feature extraction that created the study |
+| `allowed_outputs`, `view_descriptors` | Kept for older programs |
 
 ## Example `study.toml` v1
 
@@ -246,7 +480,7 @@ The end of a run has these:
 
 #### In Python
 
-To build a study yourself, read each trace directly:
+To read a trace yourself, for example to [build your own study](#build-a-study-from-your-own-records):
 
 ```python
 from pathlib import Path

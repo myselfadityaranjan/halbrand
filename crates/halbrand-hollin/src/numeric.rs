@@ -50,8 +50,7 @@ pub fn sum(values: &[f64]) -> f64 {
         return sum(&values[..half]) + sum(&values[half..]);
     }
     let mut lanes = [0.0; 8];
-    let chunks = values.chunks_exact(8);
-    let rest = chunks.remainder();
+    let (chunks, rest) = values.as_chunks::<8>();
     for chunk in chunks {
         for (lane, value) in lanes.iter_mut().zip(chunk) {
             *lane += value;

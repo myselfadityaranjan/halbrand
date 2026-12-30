@@ -1,0 +1,53 @@
+{
+  "allowed_outputs": [
+    "plan",
+    "audit",
+    "model",
+    "report"
+  ],
+  "artifact_checksums": {
+    "assignments.parquet": "59dc933a4d7110c759a889bdae7ad7ead761cb680473b9bf50d98d4178a46ed7",
+    "context.parquet": "a48fed9bef62b617b6373f150aa8f5c17750ea1cc3a07b12f6ed9238a41c26f0",
+    "labels.parquet": "69b8422944aa278b9d7e27925a05530c0153d8479e48864c24c302f3cc9bb719",
+    "model/m.json": "d8665122a7da26351f5883a99328fe9e566fb95c7baec3f91db1485ecf2429fd",
+    "model/n.json": "b721dd80ebbd973afd71b621e17a01f7e74472a80c154a9a41ae4a3c50b1c3a7",
+    "observations.parquet": "c06962328f32843980ad872ad86f8f448540e5e9d62b86952145b6c5ac8fe42c",
+    "report/plan.json": "fbe2df5643a855bb1fd906769adbffc2c5895eaf9292ef490eadbb0c9646fe02",
+    "splits.parquet": "2ce455d6825f2f7a2070292bc4922a9683bf1f4ea36478d6ab8af92ae78f0314",
+    "withdrawal_ledger.json": "abf0c549cd663ba0ca03e2a6f7aabc6cc0355d0cfeb87ff0b1ca60b3d28dd00f"
+  },
+  "created_at": "2026-12-30T06:59:26+00:00",
+  "extractor_versions": {
+    "gil": "gil-1.1.0",
+    "halbrand_core": "0.3.0"
+  },
+  "input_snapshot_sha256": "028c256a29625c753f848d4ac918142b797cad0c06671af4fbb4d0fbfeccb348",
+  "owner": "Zo\u00eb",
+  "retention_days": 90,
+  "schema_version": 2,
+  "scope": "research_only",
+  "seed": 111,
+  "splits_made_with": {
+    "group_by": [],
+    "seed": 111,
+    "share": 0.5333333333333333
+  },
+  "study_revision": "rev-07",
+  "study_sha256": "9a2027ba89dbb7baac7a117199cddc56d9d028c2586b6dd76fa469351251c2f1",
+  "test_set_openings": [
+    {
+      "models": {
+        "m": "d8665122a7da26351f5883a99328fe9e566fb95c7baec3f91db1485ecf2429fd"
+      },
+      "opened_at": "2026-12-30T06:59:26+00:00"
+    },
+    {
+      "models": {
+        "m": "d8665122a7da26351f5883a99328fe9e566fb95c7baec3f91db1485ecf2429fd",
+        "n": "b721dd80ebbd973afd71b621e17a01f7e74472a80c154a9a41ae4a3c50b1c3a7"
+      },
+      "opened_at": "2026-12-30T06:59:26+00:00"
+    }
+  ],
+  "view_descriptors": {}
+}

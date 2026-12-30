@@ -1,5 +1,6 @@
 use halbrand_anor::{
-    AssessmentState, ClockDomain, InputMode, ObservationRecord, PhysicalUnit, MAX_EXACT_INTEGER,
+    AssessmentState, ClockDomain, InputMode, ObservationRecord, PhysicalUnit, QualityFlag,
+    MAX_EXACT_INTEGER,
 };
 use halbrand_ithil::{replay_trial, IthilError, QuarantinePolicy, ReplayConfig, ReplaySummary};
 
@@ -108,7 +109,7 @@ fn late_corrections_never_leak_backward_into_earlier_cutoffs() {
 #[test]
 fn sequence_gap_and_privacy_boundary_split_segments() {
     let mut e2 = ev(2, "read", 300, 350);
-    e2.quality_flags.push("privacy_boundary".into());
+    e2.quality_flags.push(QualityFlag::PrivacyBoundary);
     let obs = vec![ev(0, "read", 100, 150), e2, ev(3, "open", 400, 450)];
 
     let summary = replay_trial("t-01", &obs, &ReplayConfig::at_cutoff(500)).unwrap();
@@ -213,19 +214,19 @@ fn every_kind_of_interruption_splits_a_stream_and_is_reported() {
     let boundary = "privacy_or_collection_boundary";
     let cases: [(Change, &str); 4] = [
         (
-            |e| e.quality_flags = vec!["privacy_boundary".into()],
+            |e| e.quality_flags = vec![QualityFlag::PrivacyBoundary],
             boundary,
         ),
         (
-            |e| e.quality_flags = vec!["privacy_interruption".into()],
+            |e| e.quality_flags = vec![QualityFlag::PrivacyInterruption],
             boundary,
         ),
         (
-            |e| e.quality_flags = vec!["collection_gap".into()],
+            |e| e.quality_flags = vec![QualityFlag::CollectionGap],
             boundary,
         ),
         (
-            |e| e.quality_flags = vec!["other".into(), "segment_reset".into()],
+            |e| e.quality_flags = vec![QualityFlag::AutomatedInsert, QualityFlag::SegmentReset],
             boundary,
         ),
     ];
@@ -237,7 +238,7 @@ fn every_kind_of_interruption_splits_a_stream_and_is_reported() {
     }
 
     // A flag that says something else interrupts nothing.
-    let other = with(|e| e.quality_flags = vec!["automated_insert".into()]);
+    let other = with(|e| e.quality_flags = vec![QualityFlag::AutomatedInsert]);
     assert_eq!(runs_and_gaps(&other), (vec![vec![0, 1, 2, 3]], vec![]));
     assert!(!other.has_discontinuity());
 }
@@ -271,7 +272,7 @@ fn a_new_segment_is_reported_as_a_gap() {
 #[test]
 fn a_missing_event_and_a_flag_at_one_place_are_both_reported() {
     let mut flagged = ev(3, "read", 30, 40);
-    flagged.quality_flags = vec!["collection_gap".into()];
+    flagged.quality_flags = vec![QualityFlag::CollectionGap];
     flagged.segment_id = 1;
     let events = [ev(0, "read", 10, 20), flagged];
     let summary = replay_trial("t-01", &events, &ReplayConfig::at_cutoff(100)).unwrap();
@@ -366,7 +367,7 @@ fn copies_must_agree_in_everything_but_their_arrival() {
         |e| e.dy = Some(-3.0),
         |e| e.segment_id = 1,
         |e| e.input_mode = InputMode::Touch,
-        |e| e.quality_flags = vec!["automated_insert".into()],
+        |e| e.quality_flags = vec![QualityFlag::AutomatedInsert],
     ];
     let config = ReplayConfig::at_cutoff(100);
     for (i, change) in changes.into_iter().enumerate() {
@@ -441,26 +442,26 @@ fn many_versions_of_one_event_take_no_longer_than_many_events() {
 fn malformed_records_are_refused_with_a_reason() {
     let too_big = MAX_EXACT_INTEGER + 1;
     let cases: [(Change, &str); 18] = [
-        (|e| e.revision = 0, "revision must be >= 1"),
+        (|e| e.revision = 0, "revision must be at least 1"),
         (|e| e.occurred_ms = -1, "negative timestamp"),
         (|e| e.occurred_ms = 21, "invalid timestamp ordering"),
-        (|e| e.value = Some(f64::NAN), "non-finite"),
-        (|e| e.value = Some(f64::INFINITY), "non-finite"),
-        (|e| e.dx = Some(f64::INFINITY), "non-finite"),
-        (|e| e.dy = Some(f64::NEG_INFINITY), "non-finite"),
+        (|e| e.value = Some(f64::NAN), "must be a finite number"),
+        (|e| e.value = Some(f64::INFINITY), "must be a finite number"),
+        (|e| e.dx = Some(f64::INFINITY), "must be a finite number"),
         (
             |e| e.dx = Some(MAX_EXACT_INTEGER as f64 + 1.0),
             "dx (9.007199254740992e15) must be from -9007199254740991 to 9007199254740991",
         ),
         (|e| e.dy = Some(-1e160), "dy (-1e160) must be from"),
-        (|e| e.stream_id = String::new(), "between 1 and 64"),
-        (|e| e.stream_id = "s".repeat(65), "between 1 and 64"),
-        (|e| e.stream_id = "two words".into(), "characters permitted"),
-        (|e| e.event_kind = "k".repeat(49), "between 1 and 48"),
         (
-            |e| e.event_kind = "caf\u{e9}".into(),
-            "characters permitted",
+            |e| e.dy = Some(f64::NEG_INFINITY),
+            "must be a finite number",
         ),
+        (|e| e.stream_id = String::new(), "1 to 64"),
+        (|e| e.stream_id = "s".repeat(65), "1 to 64"),
+        (|e| e.stream_id = "two words".into(), "ASCII letters"),
+        (|e| e.event_kind = "k".repeat(49), "1 to 48"),
+        (|e| e.event_kind = "caf\u{e9}".into(), "ASCII letters"),
         (
             |e| e.seq = MAX_EXACT_INTEGER as u64 + 1,
             "must be at most 9007199254740991",

@@ -56,8 +56,8 @@ def test_evaluating_a_bundle_never_runs_code_from_it(tmp_path: Path) -> None:
 
 def test_bundles_from_the_first_release_are_refused_with_advice(tmp_path: Path) -> None:
     study = crossed_study(tmp_path / "s.hb")
-    manifest = study.bundle.read_manifest()
-    study.bundle.write_manifest({**manifest, "schema_version": 1})
+    path = study.bundle.manifest_path
+    path.write_text(json.dumps({**study.bundle.read_manifest(), "schema_version": 1}))
     with pytest.raises(ValueError, match="format 1.*create the study again"):
         study.plan()
 
@@ -98,7 +98,7 @@ def test_damaged_files_are_named(tmp_path: Path, name: str, damage: str) -> None
 def test_a_report_that_is_not_an_object_is_refused(tmp_path: Path) -> None:
     """A bundle made by someone else can hold any JSON, with a checksum that fits it."""
     study = crossed_study(tmp_path / "s.hb")
-    study.bundle._write_json("report/plan.json", ["not", "a", "report"])
+    study.bundle.write_report("plan.json", ["not", "a", "report"])  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="report/plan.json does not hold a JSON object"):
         study.bundle.read_report("plan.json")
 

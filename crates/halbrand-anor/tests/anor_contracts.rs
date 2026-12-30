@@ -219,8 +219,13 @@ fn manifest_roundtrip_and_sha256_determinism() {
         allowed_outputs: vec!["report".into()],
         view_descriptors: BTreeMap::new(),
         artifact_checksums: BTreeMap::new(),
+        created_at: None,
+        splits_made_with: None,
+        test_set_openings: vec![],
+        changes: 0,
+        other: BTreeMap::new(),
     };
-    let json = manifest.to_json_pretty().unwrap();
+    let json = serde_json::to_string(&manifest).unwrap();
     let parsed = RunManifest::from_json(&json).unwrap();
     assert_eq!(manifest, parsed);
     assert_eq!(manifest.study_sha256.len(), 64);
@@ -234,4 +239,26 @@ fn a_view_that_was_described_by_an_earlier_version_can_be_read() {
     let view: ViewDescriptor = serde_json::from_str(old).unwrap();
     assert_eq!(view.feature_names, ["count_read"]);
     assert!(view.feature_meanings.is_empty());
+}
+
+#[test]
+fn a_manifest_without_its_test_openings_or_of_another_format_is_refused() {
+    let manifest = |format: u32, openings: &str| {
+        let json = format!(
+            r#"{{"schema_version": {format}, "study_revision": "r", "study_sha256": "",
+                "input_snapshot_sha256": "", "extractor_versions": {{}}, "seed": 1, "scope": "s",
+                "owner": "o", "retention_days": 1, "allowed_outputs": []{openings}}}"#
+        );
+        RunManifest::from_json(&json)
+    };
+    let openings = r#", "test_set_openings": [{"opened_at": "now", "models": {"m": "1"}}]"#;
+    let good = manifest(2, openings).unwrap();
+    assert_eq!(good.test_set_openings[0].models["m"], "1");
+    let error = manifest(2, "").unwrap_err().to_string();
+    assert!(error.contains("test_set_openings"), "{error}");
+    let other = manifest(1, openings).unwrap_err();
+    assert!(matches!(
+        other,
+        AnorError::UnsupportedBundleFormat { found: 1, .. }
+    ));
 }

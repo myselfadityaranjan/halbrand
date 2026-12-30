@@ -1,0 +1,422 @@
+{
+ "assignments": [
+  {
+   "trial_id": "t1",
+   "block_id": "b0",
+   "planned_role": "known",
+   "source_revision": "v1",
+   "started_ms": 1700000000000,
+   "terminal_status": "completed",
+   "reason": null,
+   "participant_id": "person-1",
+   "dropped_events": 0
+  },
+  {
+   "trial_id": "t2",
+   "block_id": "b0",
+   "planned_role": "known",
+   "source_revision": "sha/1f2e",
+   "started_ms": 0,
+   "terminal_status": "timed_out",
+   "reason": "stopped after 10 min",
+   "participant_id": null,
+   "dropped_events": 3
+  },
+  {
+   "trial_id": "t3",
+   "block_id": "b1",
+   "planned_role": "outsider",
+   "source_revision": "v1",
+   "started_ms": 0,
+   "terminal_status": "no_action",
+   "reason": null,
+   "participant_id": "person-2",
+   "dropped_events": 0
+  }
+ ],
+ "observations": [
+  {
+   "trial_id": "t1",
+   "stream_id": "main",
+   "seq": 0,
+   "event_kind": "read",
+   "occurred_ms": 0,
+   "available_ms": 10,
+   "device_ms": null,
+   "clock_domain": "service_availability",
+   "unit": "count",
+   "value": null,
+   "dx": null,
+   "dy": null,
+   "segment_id": 0,
+   "input_mode": "programmatic",
+   "revision": 1,
+   "quality_flags": []
+  },
+  {
+   "trial_id": "t1",
+   "stream_id": "main",
+   "seq": 1,
+   "event_kind": "open",
+   "occurred_ms": 100,
+   "available_ms": 170,
+   "device_ms": null,
+   "clock_domain": "service_availability",
+   "unit": "count",
+   "value": null,
+   "dx": null,
+   "dy": null,
+   "segment_id": 1,
+   "input_mode": "programmatic",
+   "revision": 1,
+   "quality_flags": [
+    "privacy_boundary",
+    "segment_reset"
+   ]
+  },
+  {
+   "trial_id": "t1",
+   "stream_id": "main",
+   "seq": 1,
+   "event_kind": "open",
+   "occurred_ms": 100,
+   "available_ms": 170,
+   "device_ms": null,
+   "clock_domain": "service_availability",
+   "unit": "count",
+   "value": null,
+   "dx": null,
+   "dy": null,
+   "segment_id": 1,
+   "input_mode": "programmatic",
+   "revision": 1,
+   "quality_flags": [
+    "privacy_boundary",
+    "segment_reset"
+   ]
+  },
+  {
+   "trial_id": "t1",
+   "stream_id": "main",
+   "seq": 2,
+   "event_kind": "scroll",
+   "occurred_ms": 200,
+   "available_ms": 210,
+   "device_ms": null,
+   "clock_domain": "mapped_cross_clock",
+   "unit": "scroll_delta",
+   "value": 0.30000000000000004,
+   "dx": -0.1,
+   "dy": 1e+300,
+   "segment_id": 0,
+   "input_mode": "touch",
+   "revision": 4,
+   "quality_flags": []
+  },
+  {
+   "trial_id": "t2",
+   "stream_id": "second",
+   "seq": 18446744073709551615,
+   "event_kind": "pages/open",
+   "occurred_ms": 4611686018427387904,
+   "available_ms": 4611686018427387904,
+   "device_ms": null,
+   "clock_domain": "service_availability",
+   "unit": "count",
+   "value": null,
+   "dx": null,
+   "dy": null,
+   "segment_id": 4294967295,
+   "input_mode": "programmatic",
+   "revision": 4294967295,
+   "quality_flags": []
+  },
+  {
+   "trial_id": "t2",
+   "stream_id": "main",
+   "seq": 5,
+   "event_kind": "some free text",
+   "occurred_ms": -7,
+   "available_ms": -9,
+   "device_ms": null,
+   "clock_domain": "service_availability",
+   "unit": "count",
+   "value": null,
+   "dx": Infinity,
+   "dy": null,
+   "segment_id": 0,
+   "input_mode": "programmatic",
+   "revision": 0,
+   "quality_flags": [
+    "privacy-boundary"
+   ]
+  }
+ ],
+ "context": [
+  {
+   "trial_id": "t1",
+   "task_lineage": "täsk 1",
+   "application_family": "default",
+   "runner": "X",
+   "input_mode": "programmatic",
+   "condition": "default",
+   "platform": "",
+   "protocol": "",
+   "source_granularity": "event_stream",
+   "factors_json": "{\"action_limit\": 5, \"big\": 1180591620717411303424, \"cached\": true, \"note\": null, \"site\": \"eu \\\"west\\\"\", \"temperature\": 0.7}",
+   "action_limit": 5,
+   "big": 1180591620717411303424,
+   "cached": true,
+   "note": null,
+   "site": "eu \"west\"",
+   "temperature": 0.7
+  },
+  {
+   "trial_id": "t2",
+   "task_lineage": "täsk 1",
+   "application_family": "web",
+   "runner": "Y",
+   "input_mode": "touch",
+   "condition": "c",
+   "platform": "mac",
+   "protocol": "p1",
+   "source_granularity": "summary_only",
+   "factors_json": "{}"
+  }
+ ],
+ "labels": [
+  {
+   "trial_id": "t1",
+   "interval_start_ms": 0,
+   "interval_end_ms": 50,
+   "target": "A",
+   "source": "verified_lab",
+   "confidence": 1.0,
+   "segment_id": 0
+  },
+  {
+   "trial_id": "t1",
+   "interval_start_ms": 50,
+   "interval_end_ms": 90,
+   "target": "A",
+   "source": "verified_lab",
+   "confidence": 1.0,
+   "segment_id": 1
+  },
+  {
+   "trial_id": "t2",
+   "interval_start_ms": 0,
+   "interval_end_ms": 0,
+   "target": "B",
+   "source": "self_declared",
+   "confidence": 0.25,
+   "segment_id": null
+  }
+ ],
+ "splits": [
+  {
+   "trial_id": "t1",
+   "group_id": "[\"a\", \"\\u00e9\"]",
+   "role": "fit",
+   "excluded_reason": null
+  },
+  {
+   "trial_id": "t2",
+   "group_id": "g::outsider",
+   "role": "test",
+   "excluded_reason": null
+  },
+  {
+   "trial_id": "t3",
+   "group_id": "g::outsider",
+   "role": "outsider_test",
+   "excluded_reason": "too few"
+  }
+ ],
+ "study": {
+  "version": 1,
+  "recipe": "agent",
+  "claim": "model_family",
+  "candidates": [
+   "A",
+   "B"
+  ],
+  "vary": [],
+  "group_by": [],
+  "views": [
+   "order_v1"
+  ],
+  "cutoffs_ms": [
+   800
+  ],
+  "cutoffs_steps": [],
+  "primary": "order_v1@800",
+  "outside_candidate_test": true,
+  "seed": 111,
+  "audit": {
+   "min_complete_blocks": 1,
+   "max_known_errors": 0,
+   "max_outside_names": 0,
+   "solver_width_cap": 16,
+   "solver_time_limit_s": 10
+  },
+  "extract": {},
+  "gate": {
+   "max_outsider_naming_rate": 0.1
+  },
+  "continuity": null,
+  "privacy": {
+   "retention_days": 90,
+   "allow_network_features": false,
+   "forbid_raw_content": true
+  }
+ },
+ "manifest": {
+  "created_at": "2026-12-30T06:59:26+00:00",
+  "splits_made_with": {
+   "group_by": [],
+   "seed": 111,
+   "share": 0.5333333333333333
+  },
+  "allowed_outputs": [
+   "plan",
+   "audit",
+   "model",
+   "report"
+  ],
+  "artifact_checksums": {
+   "assignments.parquet": "59dc933a4d7110c759a889bdae7ad7ead761cb680473b9bf50d98d4178a46ed7",
+   "context.parquet": "a48fed9bef62b617b6373f150aa8f5c17750ea1cc3a07b12f6ed9238a41c26f0",
+   "labels.parquet": "69b8422944aa278b9d7e27925a05530c0153d8479e48864c24c302f3cc9bb719",
+   "model/m.json": "d8665122a7da26351f5883a99328fe9e566fb95c7baec3f91db1485ecf2429fd",
+   "model/n.json": "b721dd80ebbd973afd71b621e17a01f7e74472a80c154a9a41ae4a3c50b1c3a7",
+   "observations.parquet": "c06962328f32843980ad872ad86f8f448540e5e9d62b86952145b6c5ac8fe42c",
+   "report/plan.json": "fbe2df5643a855bb1fd906769adbffc2c5895eaf9292ef490eadbb0c9646fe02",
+   "splits.parquet": "2ce455d6825f2f7a2070292bc4922a9683bf1f4ea36478d6ab8af92ae78f0314",
+   "withdrawal_ledger.json": "abf0c549cd663ba0ca03e2a6f7aabc6cc0355d0cfeb87ff0b1ca60b3d28dd00f"
+  },
+  "extractor_versions": {
+   "gil": "gil-1.1.0",
+   "halbrand_core": "0.3.0"
+  },
+  "input_snapshot_sha256": "028c256a29625c753f848d4ac918142b797cad0c06671af4fbb4d0fbfeccb348",
+  "owner": "Zoë",
+  "retention_days": 90,
+  "schema_version": 2,
+  "scope": "research_only",
+  "seed": 111,
+  "study_revision": "rev-07",
+  "study_sha256": "9a2027ba89dbb7baac7a117199cddc56d9d028c2586b6dd76fa469351251c2f1",
+  "test_set_openings": [
+   {
+    "models": {
+     "m": "d8665122a7da26351f5883a99328fe9e566fb95c7baec3f91db1485ecf2429fd"
+    },
+    "opened_at": "2026-12-30T06:59:26+00:00"
+   },
+   {
+    "models": {
+     "m": "d8665122a7da26351f5883a99328fe9e566fb95c7baec3f91db1485ecf2429fd",
+     "n": "b721dd80ebbd973afd71b621e17a01f7e74472a80c154a9a41ae4a3c50b1c3a7"
+    },
+    "opened_at": "2026-12-30T06:59:26+00:00"
+   }
+  ],
+  "view_descriptors": {}
+ },
+ "ledger": {
+  "audit_log": [
+   {
+    "action": "delete_views_and_trigger_retraining_review",
+    "affected_artifacts": [
+     "model/m",
+     "t1"
+    ],
+    "reason": "asked",
+    "record_id": "person-1"
+   }
+  ],
+  "graph": {
+   "children": {
+    "person-1": [
+     "t1"
+    ],
+    "person-2": [
+     "t3"
+    ],
+    "t1": [
+     "model/m"
+    ],
+    "t2": [
+     "model/n",
+     "report/plan.json"
+    ]
+   },
+   "nodes": {
+    "model/m": {
+     "artifact_id": "model/m",
+     "kind": "model",
+     "parents": [
+      "t1"
+     ],
+     "revoked": true
+    },
+    "model/n": {
+     "artifact_id": "model/n",
+     "kind": "model",
+     "parents": [
+      "t2"
+     ],
+     "revoked": false
+    },
+    "report/plan.json": {
+     "artifact_id": "report/plan.json",
+     "kind": "report",
+     "parents": [
+      "t2"
+     ],
+     "revoked": false
+    },
+    "t1": {
+     "artifact_id": "t1",
+     "kind": "trial",
+     "parents": [
+      "person-1"
+     ],
+     "revoked": true
+    },
+    "t2": {
+     "artifact_id": "t2",
+     "kind": "trial",
+     "parents": [],
+     "revoked": false
+    },
+    "t3": {
+     "artifact_id": "t3",
+     "kind": "trial",
+     "parents": [
+      "person-2"
+     ],
+     "revoked": false
+    }
+   }
+  },
+  "revoked_reasons": {
+   "person-1": "asked"
+  }
+ },
+ "withdrawn": [
+  "t1"
+ ],
+ "model/m.json": [
+  "refused",
+  "record 'model/m' has been revoked and cannot be used (reason: derived from a revoked source record)"
+ ],
+ "model/n.json": {
+  "weights": []
+ },
+ "report/plan.json": {
+  "share": 0.3333333333333333,
+  "status": "crossed"
+ }
+}

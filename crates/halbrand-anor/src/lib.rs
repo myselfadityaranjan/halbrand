@@ -15,12 +15,18 @@ pub use error::{AnorError, AnorResult};
 pub use lineage::{
     ArtifactLineageGraph, ArtifactNode, WithdrawalAuditEntry, WithdrawalImpact, WithdrawalLedger,
 };
-pub use manifest::{sha256_hex, verify_bundle_compatibility, BundleCompatibilitySpec, RunManifest};
+pub use manifest::{
+    sha256_hex, verify_bundle_compatibility, BundleCompatibilitySpec, RunManifest, TestOpening,
+    BUNDLE_FORMAT,
+};
 pub use schema::{
-    validate_assignments, validate_identifier, validate_label_trust, validate_observation,
-    AssessmentState, AssignmentRecord, ClaimLevel, ClockDomain, ContextRecord, FeatureView,
-    InputMode, LabelRecord, LabelSource, ObservationRecord, PhysicalUnit, PlannedRole, RecipeKind,
-    ScopedAssessment, SourceGranularity, TerminalStatus, ViewDescriptor, MAX_EXACT_INTEGER,
+    validate_assignment, validate_assignments, validate_context, validate_identifier,
+    validate_label_targets, validate_label_trust, validate_new_observation, validate_observation,
+    validate_one_row_per_trial, validate_outcome, validate_text, AssessmentState, AssignmentRecord,
+    ClaimLevel, ClockDomain, ContextRecord, Factor, FeatureView, InputMode, LabelRecord,
+    LabelSource, ObservationRecord, OutcomeRecord, PhysicalUnit, PlannedRole, QualityFlag,
+    RecipeKind, SourceGranularity, TerminalStatus, ViewDescriptor, LONGEST_FACTOR, LONGEST_TEXT,
+    MAX_EXACT_INTEGER,
 };
 pub use study::{
     parse_study_toml, AuditConfig, ContinuityConfig, ExtractConfig, PrivacyConfig, StudyConfig,

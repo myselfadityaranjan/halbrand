@@ -7,11 +7,9 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-import pyarrow.parquet as pq
 import pytest
 
 import halbrand as hb
-from halbrand._bridge import sha256_hex
 from halbrand.storage import RunBundle
 from study_factory import event, make_study, study_toml, trial
 
@@ -278,37 +276,6 @@ def test_different_groups_never_share_a_name(tmp_path: Path) -> None:
     make_study(tmp_path / "s.hb", rows, extra=extra).plan()
 
 
-def test_bundles_from_before_a_field_was_added_still_open(tmp_path: Path) -> None:
-    study = make_study(tmp_path / "s.hb", crossed(FIT))
-    bundle = study.bundle
-    old = pq.read_table(bundle.context_path).drop_columns(["factors_json"])
-    pq.write_table(old, bundle.context_path)
-    manifest = bundle.read_manifest()
-    checksum = sha256_hex(bundle.context_path.read_bytes())
-    manifest["artifact_checksums"]["context.parquet"] = checksum
-    del manifest["splits_made_with"], manifest["created_at"]
-    bundle.write_manifest(manifest)
-    assert study.plan()["status"] == "crossed"
-
-
-def test_studies_from_before_drops_and_slices_were_recorded_still_work(tmp_path: Path) -> None:
-    study = hb.Study.synthetic(tmp_path / "s.hb", preset="companion")
-    bundle = study.bundle
-    old = pq.read_table(bundle.assignments_path).drop_columns(["dropped_events"])
-    pq.write_table(old, bundle.assignments_path)
-    manifest = bundle.read_manifest()
-    checksum = sha256_hex(bundle.assignments_path.read_bytes())
-    manifest["artifact_checksums"]["assignments.parquet"] = checksum
-    bundle.write_manifest(manifest)
-    study.audit()
-    study.train()
-    evaluation = study.evaluate()
-    for result in evaluation["models"].values():
-        del result["slices"]
-    bundle.write_report("evaluation.json", evaluation)
-    assert "Model `logistic`" in study.report(as_markdown=True)
-
-
 def test_known_trials_must_be_listed_candidates(tmp_path: Path) -> None:
     rows = [*crossed(FIT), trial("b0", "Z", "X", PATHS["A"])]
     study = make_study(tmp_path / "s.hb", rows)
@@ -337,7 +304,7 @@ def test_retention_period_is_checked(tmp_path: Path) -> None:
 
 
 def test_every_setting_is_read_somewhere() -> None:
-    """A new study.toml field must be used by the Python package or the models, not only parsed."""
+    """A new study.toml field must be used by some step, not only parsed."""
     cfg = hb.parse_study_toml(study_toml())
     fields = set(cfg) | {k for table in cfg.values() if isinstance(table, dict) for k in table}
     package = Path(hb.__file__).parent
@@ -346,7 +313,10 @@ def test_every_setting_is_read_somewhere() -> None:
     )
     # Checked completely by the Rust parser: these have only one accepted value.
     fixed = {"version", "allow_network_features", "forbid_raw_content", "continuity"}
+    # Used by the Rust code that creates a study and accepts its study.toml.
+    in_rust = {"recipe", "privacy"}
     models = Path(__file__).parents[1] / "crates" / "halbrand-hollin" / "src"
     source += "\n".join(p.read_text() for p in models.glob("*.rs"))
-    unused = {f for f in fields - fixed if f'"{f}"' not in source and f"gate.{f}" not in source}
+    known = fixed | in_rust
+    unused = {f for f in fields - known if f'"{f}"' not in source and f"gate.{f}" not in source}
     assert unused == set(), json.dumps(sorted(unused))

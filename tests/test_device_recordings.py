@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import pyarrow.parquet as pq
 import pytest
 
 import halbrand as hb
@@ -50,24 +49,6 @@ def test_a_study_keeps_a_recording_that_was_sent_twice(tmp_path: Path) -> None:
     assert item["view"]["state"] == "issued"
     assert item["view"]["exact_key"] == "read>read"
     assert item["replay"]["duplicates_deduplicated"] == 4
-
-
-def test_a_study_written_before_device_times_were_kept_can_be_read(tmp_path: Path) -> None:
-    rows = [trial("b0", agent, "X", ["read", "open"]) for agent in ("A", "B")]
-    bundle = make_study(tmp_path / "s.hb", rows).bundle
-    path = bundle.root / "observations.parquet"
-    pq.write_table(pq.read_table(path).drop_columns(["device_ms"]), path)
-    manifest = bundle.read_manifest()
-    manifest["artifact_checksums"][path.name] = hb.sha256_hex(path.read_bytes())
-    bundle.write_manifest(manifest)
-    events = bundle.read_observations()
-    assert len(events) == 4
-    assert all(e.get("device_ms") is None for e in events)
-    mine = [e for e in events if e["trial_id"] == "b0/A/X"]
-    (item,) = hb.replay_and_extract_batch(
-        [{"trial_id": "b0/A/X", "observations": mine}], 800, "path_v1"
-    )
-    assert item["view"]["exact_key"] == "read>open"
 
 
 def test_a_queue_reports_losses_per_trial() -> None:

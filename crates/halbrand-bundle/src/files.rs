@@ -1,0 +1,525 @@
+//! The files of a bundle, and how several of them change at once.
+//!
+//! `manifest.json` lists the checksum of every other file, so replacing it is the one step that
+//! makes a change real. Before that step, new files wait in `.pending` and the bundle reads as it
+//! did. After it, a file that is still in `.pending` is read from there. So a program that stops
+//! at any moment leaves either the old bundle or the new one. The next change tidies up.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
+use std::io::{self, ErrorKind, Write};
+use std::path::{Component, Path, PathBuf};
+
+use halbrand_anor::{sha256_hex, AnorError, RunManifest};
+
+use crate::error::{At, BundleError, Result};
+use crate::json;
+use crate::tables::TABLE_FILES;
+
+pub(crate) const MANIFEST: &str = "manifest.json";
+pub(crate) const STUDY: &str = "study.toml";
+const PENDING: &str = ".pending";
+const LOCK: &str = ".lock";
+
+#[derive(Debug, Clone)]
+pub(crate) struct Files {
+    root: PathBuf,
+}
+
+/// The files that one version of the manifest records.
+pub(crate) struct Snapshot<'a> {
+    files: &'a Files,
+    pub(crate) manifest: RunManifest,
+}
+
+/// A change that has not happened yet. Whoever holds it is the only one who changes the bundle.
+pub(crate) struct Change<'a> {
+    before: Snapshot<'a>,
+    pub(crate) manifest: RunManifest,
+    written: BTreeMap<String, Vec<u8>>,
+    deleted: BTreeSet<String>,
+    _lock: Lock,
+}
+
+/// Held until it is dropped or the program ends. It is `None` on a drive that has no locks.
+struct Lock {
+    _file: Option<File>,
+}
+
+impl Files {
+    pub(crate) fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub(crate) fn path(&self, name: &str) -> PathBuf {
+        self.root.join(name)
+    }
+
+    fn pending(&self, name: &str) -> PathBuf {
+        self.root.join(PENDING).join(name)
+    }
+
+    pub(crate) fn manifest(&self) -> Result<RunManifest> {
+        let path = self.path(MANIFEST);
+        let text = match fs::read_to_string(&path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                return Err(BundleError::NotAStudy(self.root.clone()));
+            }
+            text => text.at(&path)?,
+        };
+        let manifest = RunManifest::from_json(&text).map_err(|error| match error {
+            AnorError::UnsupportedBundleFormat { found, .. } => BundleError::OtherFormat {
+                root: self.root.clone(),
+                found,
+            },
+            other => BundleError::unreadable(MANIFEST, other),
+        })?;
+        match manifest.artifact_checksums.keys().find(|n| !is_inside(n)) {
+            Some(_) => Err(BundleError::unreadable(
+                MANIFEST,
+                "it lists a file that is not in the folder of the study",
+            )),
+            None => Ok(manifest),
+        }
+    }
+
+    /// Reads what belongs together. If someone changes the bundle meanwhile, it starts again.
+    pub(crate) fn read<T>(&self, work: impl Fn(&Snapshot) -> Result<T>) -> Result<T> {
+        let mut manifest = self.manifest()?;
+        loop {
+            let files = self;
+            let snapshot = Snapshot { files, manifest };
+            let result = work(&snapshot);
+            if result.is_ok() {
+                return result;
+            }
+            let now = self.manifest()?;
+            if now == snapshot.manifest {
+                return result;
+            }
+            manifest = now;
+        }
+    }
+
+    /// Creates the first version of a bundle in an empty folder.
+    pub(crate) fn create(
+        &self,
+        manifest: RunManifest,
+        study_toml: &str,
+        work: impl FnOnce(&mut Change) -> Result<()>,
+    ) -> Result<()> {
+        fs::create_dir_all(&self.root).at(&self.root)?;
+        let lock = self.lock()?;
+        if self.path(MANIFEST).exists() {
+            return Err(BundleError::AlreadyAStudy(self.root.clone()));
+        }
+        for folder in ["model", "report"] {
+            let path = self.path(folder);
+            fs::create_dir_all(&path).at(&path)?;
+        }
+        write_durably(&self.path(STUDY), study_toml.as_bytes())?;
+        let mut change = self.start(manifest, lock);
+        work(&mut change)?;
+        change.commit()
+    }
+
+    /// Does all of `work`, or none of it if it fails.
+    pub(crate) fn change<T>(&self, work: impl FnOnce(&mut Change) -> Result<T>) -> Result<T> {
+        // Checked first, so that a wrong path does not get a lock file.
+        self.manifest()?;
+        let lock = self.lock()?;
+        let manifest = self.manifest()?;
+        self.recover(&manifest)?;
+        let mut change = self.start(manifest, lock);
+        let result = work(&mut change)?;
+        change.commit()?;
+        Ok(result)
+    }
+
+    fn start(&self, manifest: RunManifest, lock: Lock) -> Change<'_> {
+        Change {
+            before: Snapshot {
+                files: self,
+                manifest: manifest.clone(),
+            },
+            manifest,
+            written: BTreeMap::new(),
+            deleted: BTreeSet::new(),
+            _lock: lock,
+        }
+    }
+
+    /// Waits until nobody else changes the bundle.
+    fn lock(&self) -> Result<Lock> {
+        let path = self.path(LOCK);
+        let file = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .at(&path)?;
+        match file.lock() {
+            // Some network drives have no locks. `prepare` still notices most other writers there.
+            Err(e) if e.kind() == ErrorKind::Unsupported => Ok(Lock { _file: None }),
+            locked => locked.at(&path).map(|()| Lock { _file: Some(file) }),
+        }
+    }
+
+    /// Finishes a change that stopped after its manifest was in place, or removes the traces of
+    /// one that stopped before.
+    fn recover(&self, manifest: &RunManifest) -> Result<()> {
+        let pending = self.root.join(PENDING);
+        // A link could lead to files that have nothing to do with the study.
+        if pending.is_symlink() {
+            return fs::remove_file(&pending).at(&pending);
+        }
+        for name in files_below(&pending).at(&pending)? {
+            let waiting = self.pending(&name);
+            let bytes = fs::read(&waiting).at(&waiting)?;
+            if manifest.artifact_checksums.get(&name) == Some(&sha256_hex(&bytes)) {
+                self.put_in_place(&name)?;
+            } else {
+                fs::remove_file(&waiting).at(&waiting)?;
+            }
+        }
+        self.remove_pending()
+    }
+
+    /// Fails if a file cannot go to its place, because a folder is there or a file is in the way.
+    fn check_place(&self, name: &str) -> Result<()> {
+        let path = self.path(name);
+        let mut above = path.ancestors().skip(1).take_while(|p| *p != self.root);
+        if path.is_dir() || above.any(Path::is_file) {
+            return Err(BundleError::BadName(name.to_owned()));
+        }
+        Ok(())
+    }
+
+    fn put_in_place(&self, name: &str) -> Result<()> {
+        let (from, to) = (self.pending(name), self.path(name));
+        make_folder_of(&to)?;
+        fs::rename(&from, &to).at(&to)
+    }
+
+    fn remove_pending(&self) -> Result<()> {
+        let pending = self.root.join(PENDING);
+        match fs::remove_dir_all(&pending) {
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(e).at(&pending),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl Snapshot<'_> {
+    pub(crate) fn records(&self, name: &str) -> bool {
+        self.manifest.artifact_checksums.contains_key(name)
+    }
+
+    /// The bytes of a file after checking them, or `None` if it was never written.
+    pub(crate) fn read(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        let path = self.files.path(name);
+        let Some(recorded) = self.manifest.artifact_checksums.get(name) else {
+            if path.exists() {
+                return Err(BundleError::NotRecorded(name.to_owned()));
+            }
+            return Ok(None);
+        };
+        // While another program puts files in place, one can move between two looks.
+        let mut found = false;
+        for place in [path.clone(), self.files.pending(name), path] {
+            match fs::read(&place) {
+                Ok(bytes) if sha256_hex(&bytes) == *recorded => return Ok(Some(bytes)),
+                Ok(_) => found = true,
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) => return Err(e).at(&place),
+            }
+        }
+        let name = name.to_owned();
+        Err(if found {
+            BundleError::Changed(name)
+        } else {
+            BundleError::Missing(name)
+        })
+    }
+
+    pub(crate) fn text(&self, name: &str) -> Result<String> {
+        let bytes = self.read(name)?;
+        let bytes = bytes.ok_or_else(|| BundleError::NotWritten(name.to_owned()))?;
+        String::from_utf8(bytes).map_err(|e| BundleError::unreadable(name, e))
+    }
+
+    /// `study.toml` as it is now, which can be newer than the accepted one.
+    pub(crate) fn study_toml(&self) -> Result<String> {
+        let path = self.files.path(STUDY);
+        fs::read_to_string(&path).at(&path)
+    }
+}
+
+impl Change<'_> {
+    /// The bundle as it was before this change.
+    pub(crate) fn before(&self) -> &Snapshot<'_> {
+        &self.before
+    }
+
+    pub(crate) fn write(&mut self, name: &str, bytes: Vec<u8>) {
+        let sha = sha256_hex(&bytes);
+        self.manifest
+            .artifact_checksums
+            .insert(name.to_owned(), sha);
+        self.deleted.remove(name);
+        self.written.insert(name.to_owned(), bytes);
+    }
+
+    pub(crate) fn delete(&mut self, name: &str) {
+        self.manifest.artifact_checksums.remove(name);
+        self.written.remove(name);
+        self.deleted.insert(name.to_owned());
+    }
+
+    fn commit(mut self) -> Result<()> {
+        let files = self.before.files;
+        self.manifest.input_snapshot_sha256 = checksum_of_tables(&self.manifest);
+        let unchanged = self.manifest == self.before.manifest && files.path(MANIFEST).exists();
+        if unchanged && self.written.is_empty() && self.deleted.is_empty() {
+            return Ok(());
+        }
+        self.manifest.changes += 1;
+        let manifest =
+            json::file(&self.manifest).map_err(|e| BundleError::unreadable(MANIFEST, e))?;
+
+        if let Err(error) = self.prepare(&manifest) {
+            // The manifest that is there decides which of the waiting files are wanted.
+            let stored = files.manifest().unwrap_or(self.before.manifest);
+            files.recover(&stored)?;
+            return Err(error);
+        }
+        // The change is real now. A file that cannot be moved, for example because another program
+        // has the old one open, is read from where it is until the next change moves it.
+        let moved = self.written.keys().try_for_each(|n| files.put_in_place(n));
+        if moved.is_ok() {
+            let _ = files.remove_pending();
+        }
+        Ok(())
+    }
+
+    /// Everything up to the step that makes the change real, and that step.
+    fn prepare(&self, manifest: &str) -> Result<()> {
+        let files = self.before.files;
+        self.written.keys().try_for_each(|n| files.check_place(n))?;
+        let new_manifest = files.pending(MANIFEST);
+        make_folder_of(&new_manifest)?;
+        let mut folders = BTreeSet::new();
+        for (name, bytes) in &self.written {
+            let path = files.pending(name);
+            write_durably(&path, bytes)?;
+            folders.extend(path.parent().map(Path::to_owned));
+        }
+        folders.iter().try_for_each(|folder| sync_folder(folder))?;
+        for name in &self.deleted {
+            let (from, to) = (files.path(name), files.pending(name));
+            make_folder_of(&to)?;
+            match fs::rename(&from, &to) {
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                moved => moved.at(&from)?,
+            }
+        }
+        write_durably(&new_manifest, manifest.as_bytes())?;
+        match files.manifest() {
+            Ok(now) if now != self.before.manifest => {
+                return Err(BundleError::Conflict(MANIFEST));
+            }
+            Err(BundleError::NotAStudy(_)) | Ok(_) => {}
+            Err(other) => return Err(other),
+        }
+        let path = files.path(MANIFEST);
+        fs::rename(&new_manifest, &path).at(&path)?;
+        sync_folder(files.root())
+    }
+}
+
+/// Whether a name is that of a file in the bundle, and not a way out of it.
+pub(crate) fn is_inside(name: &str) -> bool {
+    let parts = Path::new(name).components();
+    !name.is_empty()
+        && parts
+            .into_iter()
+            .all(|part| matches!(part, Component::Normal(_)))
+}
+
+/// The checksum over all tables, which changes when any of them does.
+fn checksum_of_tables(manifest: &RunManifest) -> String {
+    let tables: Vec<String> = manifest
+        .artifact_checksums
+        .iter()
+        .filter(|(name, _)| TABLE_FILES.contains(&name.as_str()))
+        .map(|(name, sha)| format!("{name}:{sha}"))
+        .collect();
+    sha256_hex(tables.join("|").as_bytes())
+}
+
+fn make_folder_of(path: &Path) -> Result<()> {
+    match path.parent() {
+        Some(folder) => fs::create_dir_all(folder).at(folder),
+        None => Ok(()),
+    }
+}
+
+/// Writes a file so that it is on the disk, not only on its way there, when this returns.
+fn write_durably(path: &Path, bytes: &[u8]) -> Result<()> {
+    make_folder_of(path)?;
+    let mut file = File::create(path).at(path)?;
+    file.write_all(bytes).at(path)?;
+    file.sync_all().at(path)
+}
+
+/// Makes sure that a renamed file keeps its new name after a power cut.
+fn sync_folder(folder: &Path) -> Result<()> {
+    // Windows cannot open a folder like a file, and does this by itself.
+    if cfg!(unix) {
+        File::open(folder).and_then(|f| f.sync_all()).at(folder)?;
+    }
+    Ok(())
+}
+
+/// The names of all files in a folder and its subfolders, or none if there is no such folder.
+fn files_below(folder: &Path) -> io::Result<Vec<String>> {
+    let mut names = Vec::new();
+    let entries = match fs::read_dir(folder) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(names),
+        entries => entries?,
+    };
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if entry.file_type()?.is_dir() {
+            let below = files_below(&entry.path())?;
+            names.extend(below.into_iter().map(|file| format!("{name}/{file}")));
+        } else {
+            names.push(name);
+        }
+    }
+    Ok(names)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::fs;
+
+    use tempfile::TempDir;
+
+    use super::{sha256_hex, Files, MANIFEST};
+    use crate::{Bundle, BundleError, NewStudy};
+
+    const STUDY: &str = "version = 1\nrecipe = \"agent\"\nclaim = \"model_family\"\n\
+                         candidates = [\"A\", \"B\"]\nviews = [\"order_v1\"]\n\
+                         cutoffs_ms = [800]\nprimary = \"order_v1@800\"\n";
+
+    fn study() -> (TempDir, Bundle, Files) {
+        let folder = tempfile::tempdir().unwrap();
+        let new = NewStudy {
+            revision: "r",
+            owner: "o",
+            scope: "s",
+        };
+        let bundle = Bundle::create(folder.path().join("s.hb"), STUDY, new).unwrap();
+        let files = Files::new(bundle.root());
+        (folder, bundle, files)
+    }
+
+    #[test]
+    fn reading_starts_again_if_the_study_changed_meanwhile() {
+        let (_folder, bundle, files) = study();
+        let attempts = Cell::new(0);
+        let read = files.read(|snapshot| {
+            attempts.set(attempts.get() + 1);
+            if attempts.get() == 1 {
+                bundle.write_model("m", "{}").unwrap();
+                return Err(BundleError::Changed("a file".to_owned()));
+            }
+            snapshot.text("model/m.json")
+        });
+        assert_eq!((read.unwrap().as_str(), attempts.get()), ("{}", 2));
+
+        // An error that has another reason comes back at once.
+        attempts.set(0);
+        let read = files.read(|_| -> super::Result<()> {
+            attempts.set(attempts.get() + 1);
+            Err(BundleError::Changed("a file".to_owned()))
+        });
+        assert!(matches!(read, Err(BundleError::Changed(_))));
+        assert_eq!(attempts.get(), 1);
+    }
+
+    /// Drives without locks let two programs in at once.
+    #[test]
+    fn a_change_notices_another_one_without_the_help_of_locks() {
+        let (_folder, bundle, files) = study();
+        bundle.write_model("m", "{}").unwrap();
+        let mut other = files.manifest().unwrap();
+        other.owner = "someone else".to_owned();
+        let other = crate::json::file(&other).unwrap();
+        let result = files.change(|change| {
+            change.write("model/m.json", b"[]".to_vec());
+            fs::write(files.path(MANIFEST), &other).unwrap();
+            Ok(())
+        });
+        assert!(matches!(result, Err(BundleError::Conflict(MANIFEST))));
+        assert_eq!(fs::read_to_string(files.path(MANIFEST)).unwrap(), other);
+        assert_eq!(bundle.read_model("m").unwrap(), "{}");
+        assert!(!files.pending("model").exists());
+    }
+
+    #[test]
+    fn a_study_is_created_once() {
+        let (_folder, _bundle, files) = study();
+        let manifest = files.manifest().unwrap();
+        let again = files.create(manifest.clone(), "version = 1", |_| Ok(()));
+        assert!(matches!(again, Err(BundleError::AlreadyAStudy(_))));
+        assert_eq!(files.manifest().unwrap(), manifest);
+        assert_eq!(fs::read_to_string(files.path("study.toml")).unwrap(), STUDY);
+    }
+
+    #[test]
+    fn one_checksum_covers_all_tables_and_nothing_else() {
+        let (_folder, _bundle, files) = study();
+        let change = |names: &[&str]| {
+            let work = |change: &mut super::Change| {
+                names
+                    .iter()
+                    .for_each(|n| change.write(n, n.as_bytes().to_vec()));
+                Ok(())
+            };
+            files.change(work).unwrap();
+            files.manifest().unwrap().input_snapshot_sha256
+        };
+        let line = |name: &str| format!("{name}:{}", sha256_hex(name.as_bytes()));
+        let (labels, splits) = ("labels.parquet", "splits.parquet");
+        assert_eq!(change(&["model/m.json"]), sha256_hex(b""));
+        assert_eq!(change(&[splits]), sha256_hex(line(splits).as_bytes()));
+        let both = format!("{}|{}", line(labels), line(splits));
+        assert_eq!(
+            change(&[labels, "report/r.json"]),
+            sha256_hex(both.as_bytes())
+        );
+    }
+
+    /// Found before the change, because a study with a file that has no place cannot change again.
+    #[test]
+    fn a_file_needs_a_place_of_its_own() {
+        let (_folder, bundle, files) = study();
+        bundle.write_model("m", "{}").unwrap();
+        fs::create_dir(files.path("model/taken.json")).unwrap();
+        for name in ["m.json/below", "taken"] {
+            let error = bundle.write_model(name, "{}").unwrap_err();
+            assert!(matches!(error, BundleError::BadName(_)), "{error}");
+        }
+        bundle.write_model("a/b", "[]").unwrap();
+        assert_eq!(bundle.read_model("a/b").unwrap(), "[]");
+        assert_eq!(bundle.read_model("m").unwrap(), "{}");
+    }
+}

@@ -1,0 +1,120 @@
+use std::io;
+use std::path::{Path, PathBuf};
+
+use halbrand_anor::{AnorError, BUNDLE_FORMAT};
+use thiserror::Error;
+
+pub type Result<T> = std::result::Result<T, BundleError>;
+
+/// Why a bundle could not be created, read or changed. Private content of records is never repeated.
+#[derive(Debug, Error)]
+pub enum BundleError {
+    #[error("{} already holds a study; choose another path", .0.display())]
+    AlreadyAStudy(PathBuf),
+
+    #[error("{} already exists and is not an empty folder", .0.display())]
+    NotEmpty(PathBuf),
+
+    #[error("{} is not a Halbrand study: it has no manifest.json", .0.display())]
+    NotAStudy(PathBuf),
+
+    #[error(
+        "{} uses bundle format {found}, but this version of Halbrand reads format {BUNDLE_FORMAT}; \
+         create the study again from your own records",
+        .root.display()
+    )]
+    OtherFormat { root: PathBuf, found: u32 },
+
+    #[error("{0} is not recorded in manifest.json; write it with Halbrand")]
+    NotRecorded(String),
+
+    #[error("{0} is recorded in manifest.json but the file is missing")]
+    Missing(String),
+
+    #[error(
+        "{0} does not match its checksum in manifest.json: it was changed or damaged after \
+         Halbrand wrote it"
+    )]
+    Changed(String),
+
+    #[error("{0} has not been written yet")]
+    NotWritten(String),
+
+    #[error("{file} cannot be read: {problem}")]
+    Unreadable { file: String, problem: String },
+
+    #[error("'{0}' cannot be the name of a file in a study")]
+    BadName(String),
+
+    #[error("{0} has changed since you read it; read it again and repeat your change")]
+    Conflict(&'static str),
+
+    #[error("the new manifest.json leaves out looks at the test set; that log can only grow")]
+    LostOpenings,
+
+    #[error("study.toml has changed since the last plan; run plan again to use it")]
+    StudyChanged,
+
+    #[error("{0}")]
+    UnsupportedStudy(String),
+
+    #[error("{record} {number}: {problem}")]
+    Record {
+        /// What the record is, such as `observation`.
+        record: &'static str,
+        /// Which one it is, counted from 1.
+        number: usize,
+        problem: AnorError,
+    },
+
+    #[error("{file}: {problem}")]
+    Records { file: &'static str, problem: String },
+
+    #[error(
+        "{file} has rows of {}{}; write the assignments of all trials, or leave these rows out",
+        counted(*.trials),
+        .example.as_ref().map(|id| format!(", such as '{id}'")).unwrap_or_default()
+    )]
+    UnknownTrials {
+        file: &'static str,
+        trials: usize,
+        example: Option<String>,
+    },
+
+    #[error("no trial, participant or artifact called '{0}'")]
+    NothingToWithdraw(String),
+
+    #[error(transparent)]
+    Rule(#[from] AnorError),
+
+    #[error("{}: {error}", .path.display())]
+    Io { path: PathBuf, error: io::Error },
+}
+
+fn counted(trials: usize) -> String {
+    let noun = if trials == 1 { "trial" } else { "trials" };
+    format!("{trials} {noun} not in assignments.parquet")
+}
+
+impl BundleError {
+    pub(crate) fn unreadable(file: &str, problem: impl ToString) -> Self {
+        Self::Unreadable {
+            file: file.to_owned(),
+            problem: problem.to_string(),
+        }
+    }
+}
+
+/// Adds the path to an error of the file system.
+pub(crate) trait At<T> {
+    fn at(self, path: &Path) -> Result<T>;
+}
+
+impl<T> At<T> for io::Result<T> {
+    fn at(self, path: &Path) -> Result<T> {
+        self.map_err(|error| BundleError::Io {
+            path: path.to_owned(),
+            error,
+        })
+    }
+}

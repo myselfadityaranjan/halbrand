@@ -1,0 +1,11 @@
+version = 1
+recipe = "agent"
+claim = "model_family"
+candidates = ["A", "B"]
+vary = ["runner"]
+group_by = ["task_lineage"]
+views = ["counts_v1", "path_v1", "order_v1"]
+cutoffs_ms = [450, 800]
+primary = "path_v1@800"
+outside_candidate_test = true
+seed = 111

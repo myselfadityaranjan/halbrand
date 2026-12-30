@@ -1,9 +1,10 @@
 //! The study file, the records in a bundle and the withdrawal ledger.
 
 use halbrand_anor::{
-    parse_study_toml, validate_assignments, validate_label_trust, verify_bundle_compatibility,
-    AssignmentRecord, BundleCompatibilitySpec, LabelRecord, WithdrawalLedger,
+    validate_assignments, validate_label_trust, verify_bundle_compatibility, AssignmentRecord,
+    BundleCompatibilitySpec, LabelRecord, WithdrawalLedger,
 };
+use halbrand_bundle::parse_study;
 use pyo3::prelude::*;
 
 use crate::to_py_err;
@@ -21,7 +22,7 @@ pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
 #[pyfunction]
 fn parse_study_toml_json(src: &str) -> PyResult<String> {
-    let cfg = parse_study_toml(src).map_err(to_py_err)?;
+    let cfg = parse_study(src).map_err(to_py_err)?;
     serde_json::to_string(&cfg).map_err(to_py_err)
 }
 

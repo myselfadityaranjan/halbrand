@@ -8,7 +8,8 @@
     python studies/sealed_test/run.py seal DATA               # checksums of the sealed logs
 
 DATA is a folder outside the repository. Harbor reads the key from OPENROUTER_API_KEY. The key's own
-credit limit, set on OpenRouter, is what caps the spending.
+credit limit, set on OpenRouter, is what caps the spending. The step `prepare` reads a dataset with
+pyarrow, which Halbrand itself does not need: `pip install pyarrow`.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -13,7 +13,7 @@ pub enum RecipeKind {
     EnrolledContinuity,
 }
 
-/// Five distinct attribution and continuity claim levels (Blueprint p. 10).
+/// What a study says about its subjects, from the way a person used an agent to the exact model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ClaimLevel {
@@ -70,7 +70,7 @@ pub enum PlannedRole {
     Nonmate,
 }
 
-/// Explicit assessment outcome states (Blueprint pp. 27, 32).
+/// Explicit assessment outcome states.
 /// A blank value never implies rejection; silence is always categorized.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -111,6 +111,74 @@ pub enum LabelSource {
     Inferred,
 }
 
+/// What a recorder noted about one event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub enum QualityFlag {
+    /// Something before this event was left out on purpose, to protect someone's privacy.
+    PrivacyBoundary,
+    /// Recording was paused before this event, to protect someone's privacy.
+    PrivacyInterruption,
+    /// The recorder was not running before this event.
+    CollectionGap,
+    /// The recorder started a new segment here.
+    SegmentReset,
+    /// A program typed this, not a person.
+    AutomatedInsert,
+    /// Typed through an input method, so key times mean something else.
+    CompositionSpan,
+}
+
+impl QualityFlag {
+    pub const ALL: [Self; 6] = [
+        Self::PrivacyBoundary,
+        Self::PrivacyInterruption,
+        Self::CollectionGap,
+        Self::SegmentReset,
+        Self::AutomatedInsert,
+        Self::CompositionSpan,
+    ];
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::PrivacyBoundary => "privacy_boundary",
+            Self::PrivacyInterruption => "privacy_interruption",
+            Self::CollectionGap => "collection_gap",
+            Self::SegmentReset => "segment_reset",
+            Self::AutomatedInsert => "automated_insert",
+            Self::CompositionSpan => "composition_span",
+        }
+    }
+
+    /// Whether the events before and after this one cannot be read as one sequence.
+    #[must_use]
+    pub fn is_boundary(self) -> bool {
+        match self {
+            Self::PrivacyBoundary
+            | Self::PrivacyInterruption
+            | Self::CollectionGap
+            | Self::SegmentReset => true,
+            Self::AutomatedInsert | Self::CompositionSpan => false,
+        }
+    }
+}
+
+impl From<QualityFlag> for &'static str {
+    fn from(flag: QualityFlag) -> Self {
+        flag.as_str()
+    }
+}
+
+impl TryFrom<String> for QualityFlag {
+    type Error = AnorError;
+
+    fn try_from(name: String) -> AnorResult<Self> {
+        let found = Self::ALL.into_iter().find(|flag| flag.as_str() == name);
+        found.ok_or(AnorError::UnknownQualityFlag)
+    }
+}
+
 /// One row per planned trial in `assignments.parquet`, including failures and timeouts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssignmentRecord {
@@ -135,6 +203,7 @@ pub struct AssignmentRecord {
 /// Content-free behavioral event keyed by `(trial_id, stream_id, seq)`.
 /// Free-form payloads, typed text, key identities, screenshots, and full URLs are forbidden.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ObservationRecord {
     pub trial_id: String,
     pub stream_id: String,
@@ -159,7 +228,7 @@ pub struct ObservationRecord {
     #[serde(default = "default_input_mode")]
     pub input_mode: InputMode,
     #[serde(default)]
-    pub quality_flags: Vec<String>,
+    pub quality_flags: Vec<QualityFlag>,
     #[serde(default = "default_revision")]
     pub revision: u32,
 }
@@ -172,9 +241,19 @@ fn default_revision() -> u32 {
     1
 }
 
-/// Experimental factors and environment metadata for grouping and controls.
+/// The value of a context field that a study adds itself.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Factor {
+    Flag(bool),
+    Whole(i64),
+    Number(f64),
+    Text(String),
+}
+
+/// The conditions a trial ran under, for grouping and controls.
 /// Excluded from default behavior-only feature views.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ContextRecord {
     pub trial_id: String,
     pub task_lineage: String,
@@ -188,6 +267,9 @@ pub struct ContextRecord {
     pub protocol: String,
     #[serde(default = "default_granularity")]
     pub source_granularity: SourceGranularity,
+    /// Fields the study adds itself. `None` says that the value is not known.
+    #[serde(default)]
+    pub factors: BTreeMap<String, Option<Factor>>,
 }
 
 fn default_granularity() -> SourceGranularity {
@@ -205,6 +287,21 @@ pub struct LabelRecord {
     pub confidence: f64,
     #[serde(default)]
     pub segment_id: Option<u32>,
+}
+
+/// What a trial achieved, kept apart from what the agent did.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutcomeRecord {
+    pub trial_id: String,
+    /// The benchmark's own score, where more is better.
+    #[serde(default)]
+    pub score: Option<f64>,
+    #[serde(default)]
+    pub solved: Option<bool>,
+    /// What the run cost, in US dollars.
+    #[serde(default)]
+    pub cost_usd: Option<f64>,
 }
 
 /// Frozen metadata contract describing a deterministic feature view.
@@ -245,45 +342,57 @@ pub struct FeatureView {
     pub available_at_ms: i64,
 }
 
-/// Scoped assessment payload emitted by Halbrand scorers (Blueprint p. 32).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ScopedAssessment {
-    pub question: ClaimLevel,
-    pub state: AssessmentState,
-    pub reason: String,
-    pub candidate_set: String,
-    pub view: String,
-    pub as_of_ms: i64,
-    pub score_kind: String,
-    pub model: String,
-    #[serde(default)]
-    pub label: Option<String>,
-    #[serde(default)]
-    pub raw_score: Option<f64>,
-    #[serde(default)]
-    pub calibrated_score: Option<f64>,
+/// The most characters a name or note in a record may have.
+pub const LONGEST_TEXT: usize = 256;
+/// The most characters the value of a [`Factor`] may have.
+pub const LONGEST_FACTOR: usize = 128;
+
+fn invalid(field: &str, problem: impl Into<String>, trial_id: Option<&str>) -> AnorError {
+    AnorError::InvalidField {
+        field: field.to_owned(),
+        problem: problem.into(),
+        trial_id: trial_id.map(str::to_owned),
+    }
 }
 
 /// Validates non-identifying ASCII identifiers used for trials, blocks, and streams.
+/// The error does not repeat the value, which could be anything.
 pub fn validate_identifier(field: &str, value: &str, max_len: usize) -> AnorResult<()> {
-    if value.is_empty() || value.len() > max_len {
-        return Err(AnorError::InvalidIdentifier {
-            field: field.to_string(),
-            value: value.to_string(),
-            reason: format!("length must be between 1 and {max_len}"),
-        });
-    }
-    if !value
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'/' || b == b'.')
-    {
-        return Err(AnorError::InvalidIdentifier {
-            field: field.to_string(),
-            value: value.to_string(),
-            reason: "only ASCII alphanumeric, '-', '_', '/', '.' characters permitted".to_string(),
-        });
+    let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'/' | b'.');
+    if value.is_empty() || value.len() > max_len || !value.bytes().all(plain) {
+        let problem = format!("must be 1 to {max_len} ASCII letters, digits, '-', '_', '/' or '.'");
+        return Err(invalid(field, problem, None));
     }
     Ok(())
+}
+
+/// A name or a short note: one line, so that nobody stores a document or a log in it.
+pub fn validate_text(field: &str, value: &str, longest: usize, trial_id: &str) -> AnorResult<()> {
+    if value.chars().count() > longest || value.chars().any(char::is_control) {
+        let problem = format!("must be one line of at most {longest} characters");
+        return Err(invalid(field, problem, Some(trial_id)));
+    }
+    Ok(())
+}
+
+fn validate_name(field: &str, value: &str, trial_id: &str) -> AnorResult<()> {
+    if value.is_empty() {
+        return Err(invalid(field, "cannot be empty", Some(trial_id)));
+    }
+    validate_text(field, value, LONGEST_TEXT, trial_id)
+}
+
+/// Fails at the first trial that has more than one row.
+pub fn validate_one_row_per_trial<'a>(
+    trial_ids: impl IntoIterator<Item = &'a str>,
+) -> AnorResult<()> {
+    let mut seen = HashSet::new();
+    match trial_ids.into_iter().find(|id| !seen.insert(*id)) {
+        Some(trial_id) => Err(AnorError::DuplicateTrialId {
+            trial_id: trial_id.to_owned(),
+        }),
+        None => Ok(()),
+    }
 }
 
 /// Validates an assignment register: rejects duplicate `trial_id`s and invalid identifiers,
@@ -294,23 +403,44 @@ pub fn validate_assignments(records: &[AssignmentRecord]) -> AnorResult<()> {
             detail: "assignment register cannot be empty".to_string(),
         });
     }
-    let mut seen = HashSet::with_capacity(records.len());
-    for rec in records {
-        validate_identifier("trial_id", &rec.trial_id, 64)?;
-        validate_identifier("block_id", &rec.block_id, 64)?;
-        if rec.started_ms < 0 {
-            return Err(AnorError::InvalidSchemaCombination {
-                detail: format!(
-                    "negative started_ms ({}) for trial '{}'",
-                    rec.started_ms, rec.trial_id
-                ),
-            });
-        }
-        if !seen.insert(rec.trial_id.as_str()) {
-            return Err(AnorError::DuplicateTrialId {
-                trial_id: rec.trial_id.clone(),
-            });
-        }
+    records.iter().try_for_each(validate_assignment)?;
+    validate_one_row_per_trial(records.iter().map(|r| r.trial_id.as_str()))
+}
+
+pub fn validate_assignment(record: &AssignmentRecord) -> AnorResult<()> {
+    validate_identifier("trial_id", &record.trial_id, 64)?;
+    let trial = record.trial_id.as_str();
+    let in_trial = |error: AnorError| error.in_trial(trial);
+    validate_identifier("block_id", &record.block_id, 64).map_err(in_trial)?;
+    if let Some(participant) = &record.participant_id {
+        validate_identifier("participant_id", participant, 64).map_err(in_trial)?;
+    }
+    validate_text(
+        "source_revision",
+        &record.source_revision,
+        LONGEST_TEXT,
+        trial,
+    )?;
+    if let Some(reason) = &record.reason {
+        validate_text("reason", reason, LONGEST_TEXT, trial)?;
+    }
+    if record.started_ms < 0 {
+        return Err(invalid("started_ms", "cannot be negative", Some(trial)));
+    }
+    if i64::try_from(record.dropped_events).is_err() {
+        return Err(invalid("dropped_events", "is too large", Some(trial)));
+    }
+    Ok(())
+}
+
+/// Checks an event that is about to be stored. An action has a name without a slash, because paths
+/// and addresses are private.
+pub fn validate_new_observation(obs: &ObservationRecord) -> AnorResult<()> {
+    validate_observation(obs)?;
+    let trial = Some(obs.trial_id.as_str());
+    if obs.event_kind.contains('/') {
+        let problem = "must be the name of an action, so it cannot contain '/'";
+        return Err(invalid("event_kind", problem, trial));
     }
     Ok(())
 }
@@ -322,8 +452,10 @@ pub const MAX_EXACT_INTEGER: i64 = (1 << 53) - 1;
 /// Validates a single behavioral observation record against two-clock and content-free contracts.
 pub fn validate_observation(obs: &ObservationRecord) -> AnorResult<()> {
     validate_identifier("trial_id", &obs.trial_id, 64)?;
-    validate_identifier("stream_id", &obs.stream_id, 64)?;
-    validate_identifier("event_kind", &obs.event_kind, 48)?;
+    let trial = obs.trial_id.as_str();
+    let in_trial = |error: AnorError| error.in_trial(trial);
+    validate_identifier("stream_id", &obs.stream_id, 64).map_err(in_trial)?;
+    validate_identifier("event_kind", &obs.event_kind, 48).map_err(in_trial)?;
     if obs.occurred_ms < 0 || obs.available_ms < 0 {
         return Err(AnorError::NegativeTimestamp {
             trial_id: obs.trial_id.clone(),
@@ -340,59 +472,77 @@ pub fn validate_observation(obs: &ObservationRecord) -> AnorResult<()> {
             available_ms: obs.available_ms,
         });
     }
-    if obs.available_ms > MAX_EXACT_INTEGER || obs.seq > MAX_EXACT_INTEGER as u64 {
-        return Err(AnorError::InvalidSchemaCombination {
-            detail: format!(
-                "available_ms ({}) and seq ({}) must be at most {MAX_EXACT_INTEGER} (trial '{}')",
-                obs.available_ms, obs.seq, obs.trial_id
-            ),
-        });
+    let too_large = |field| {
+        let problem = format!("must be at most {MAX_EXACT_INTEGER}");
+        invalid(field, problem, Some(trial))
+    };
+    if obs.available_ms > MAX_EXACT_INTEGER {
+        return Err(too_large("available_ms"));
+    }
+    if obs.seq > MAX_EXACT_INTEGER as u64 {
+        return Err(too_large("seq"));
     }
     if let Some(device_ms) = obs.device_ms {
         if obs.clock_domain != ClockDomain::MappedCrossClock {
-            return Err(AnorError::InvalidSchemaCombination {
-                detail: format!(
-                    "device_ms goes with clock_domain 'mapped_cross_clock' only (trial '{}' seq {})",
-                    obs.trial_id, obs.seq
-                ),
-            });
+            let problem = "goes with clock_domain 'mapped_cross_clock' only";
+            return Err(invalid("device_ms", problem, Some(trial)));
         }
         if !(0..=MAX_EXACT_INTEGER).contains(&device_ms) {
-            return Err(AnorError::InvalidSchemaCombination {
-                detail: format!(
-                    "device_ms ({device_ms}) must be from 0 to {MAX_EXACT_INTEGER} (trial '{}' seq {})",
-                    obs.trial_id, obs.seq
-                ),
-            });
-        }
-    }
-    for v in [obs.value, obs.dx, obs.dy].into_iter().flatten() {
-        if !v.is_finite() {
-            return Err(AnorError::InvalidSchemaCombination {
-                detail: format!(
-                    "non-finite numeric value in trial '{}' seq {}",
-                    obs.trial_id, obs.seq
-                ),
-            });
-        }
-    }
-    for (name, moved) in [("dx", obs.dx), ("dy", obs.dy)] {
-        if let Some(moved) = moved.filter(|moved| moved.abs() > MAX_EXACT_INTEGER as f64) {
-            return Err(AnorError::InvalidSchemaCombination {
-                detail: format!(
-                    "{name} ({moved:e}) must be from -{MAX_EXACT_INTEGER} to {MAX_EXACT_INTEGER} (trial '{}' seq {})",
-                    obs.trial_id, obs.seq
-                ),
-            });
+            let problem = format!("must be from 0 to {MAX_EXACT_INTEGER}");
+            return Err(invalid("device_ms", problem, Some(trial)));
         }
     }
     if obs.revision == 0 {
-        return Err(AnorError::InvalidSchemaCombination {
-            detail: format!(
-                "observation revision must be >= 1 for trial '{}'",
-                obs.trial_id
-            ),
-        });
+        return Err(invalid("revision", "must be at least 1", Some(trial)));
+    }
+    for (field, value) in [("value", obs.value), ("dx", obs.dx), ("dy", obs.dy)] {
+        validate_number(field, value, trial)?;
+    }
+    for (field, moved) in [("dx", obs.dx), ("dy", obs.dy)] {
+        if let Some(moved) = moved.filter(|moved| moved.abs() > MAX_EXACT_INTEGER as f64) {
+            let problem =
+                format!("({moved:e}) must be from -{MAX_EXACT_INTEGER} to {MAX_EXACT_INTEGER}");
+            return Err(invalid(field, problem, Some(trial)));
+        }
+    }
+    Ok(())
+}
+
+fn validate_number(field: &str, value: Option<f64>, trial_id: &str) -> AnorResult<()> {
+    if value.is_some_and(|v| !v.is_finite()) {
+        return Err(invalid(field, "must be a finite number", Some(trial_id)));
+    }
+    Ok(())
+}
+
+pub fn validate_context(record: &ContextRecord) -> AnorResult<()> {
+    validate_identifier("trial_id", &record.trial_id, 64)?;
+    let trial = record.trial_id.as_str();
+    validate_name("task_lineage", &record.task_lineage, trial)?;
+    validate_name("runner", &record.runner, trial)?;
+    for (field, value) in [
+        ("application_family", &record.application_family),
+        ("condition", &record.condition),
+        ("platform", &record.platform),
+        ("protocol", &record.protocol),
+    ] {
+        validate_text(field, value, LONGEST_TEXT, trial)?;
+    }
+    for (name, value) in &record.factors {
+        validate_name("the name of a field", name, trial)?;
+        match value {
+            Some(Factor::Text(text)) => {
+                if validate_text(name, text, LONGEST_FACTOR, trial).is_err() {
+                    let problem = format!(
+                        "must be a short text, number or true/false: one line of at most \
+                         {LONGEST_FACTOR} characters"
+                    );
+                    return Err(invalid(name, problem, Some(trial)));
+                }
+            }
+            Some(Factor::Number(number)) => validate_number(name, Some(*number), trial)?,
+            Some(Factor::Flag(_) | Factor::Whole(_)) | None => {}
+        }
     }
     Ok(())
 }
@@ -404,21 +554,18 @@ pub fn validate_label_trust(
     allow_self_declared: bool,
 ) -> AnorResult<()> {
     validate_identifier("trial_id", &label.trial_id, 64)?;
+    let trial = label.trial_id.as_str();
+    validate_name("target", &label.target, trial)?;
+    if label.interval_start_ms < 0 {
+        let problem = "cannot be negative";
+        return Err(invalid("interval_start_ms", problem, Some(trial)));
+    }
     if label.interval_end_ms < label.interval_start_ms {
-        return Err(AnorError::InvalidSchemaCombination {
-            detail: format!(
-                "label interval_end_ms ({}) < interval_start_ms ({}) for trial '{}'",
-                label.interval_end_ms, label.interval_start_ms, label.trial_id
-            ),
-        });
+        let problem = "cannot be before interval_start_ms";
+        return Err(invalid("interval_end_ms", problem, Some(trial)));
     }
     if !(0.0..=1.0).contains(&label.confidence) {
-        return Err(AnorError::InvalidSchemaCombination {
-            detail: format!(
-                "label confidence {} out of [0, 1] for trial '{}'",
-                label.confidence, label.trial_id
-            ),
-        });
+        return Err(invalid("confidence", "must be from 0 to 1", Some(trial)));
     }
     match label.source {
         LabelSource::VerifiedLab => Ok(()),
@@ -429,4 +576,35 @@ pub fn validate_label_trust(
             source_kind: format!("{other:?}"),
         }),
     }
+}
+
+/// Fails if the labels of one trial disagree, or if one of them is there twice. A trial may have
+/// several labels, one for each part of it.
+pub fn validate_label_targets(labels: &[LabelRecord]) -> AnorResult<()> {
+    let mut targets = HashMap::new();
+    let mut parts = HashSet::new();
+    for label in labels {
+        let trial_id = label.trial_id.as_str();
+        if *targets.entry(trial_id).or_insert(&label.target) != &label.target {
+            let problem = "differs between the labels of one trial";
+            return Err(invalid("target", problem, Some(trial_id)));
+        }
+        let part = (label.interval_start_ms, label.interval_end_ms);
+        if !parts.insert((trial_id, part, label.segment_id)) {
+            let problem = "has two labels for the same interval and segment";
+            return Err(invalid("trial_id", problem, Some(trial_id)));
+        }
+    }
+    Ok(())
+}
+
+pub fn validate_outcome(record: &OutcomeRecord) -> AnorResult<()> {
+    validate_identifier("trial_id", &record.trial_id, 64)?;
+    let trial = record.trial_id.as_str();
+    validate_number("score", record.score, trial)?;
+    validate_number("cost_usd", record.cost_usd, trial)?;
+    if record.cost_usd.is_some_and(|cost| cost < 0.0) {
+        return Err(invalid("cost_usd", "cannot be negative", Some(trial)));
+    }
+    Ok(())
 }

@@ -1,0 +1,7 @@
+version = 1
+recipe = "agent"
+claim = "model_family"
+candidates = ["A", "B"]
+views = ["order_v1"]
+cutoffs_ms = [800]
+primary = "order_v1@800"

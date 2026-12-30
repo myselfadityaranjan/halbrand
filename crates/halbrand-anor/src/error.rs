@@ -1,5 +1,7 @@
 use thiserror::Error;
 
+use crate::schema::QualityFlag;
+
 /// Canonical result alias for `halbrand-anor`.
 pub type AnorResult<T> = Result<T, AnorError>;
 
@@ -7,15 +9,19 @@ pub type AnorResult<T> = Result<T, AnorError>;
 /// bundle compatibility checks, and record withdrawal enforcement.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum AnorError {
-    #[error("duplicate trial_id detected in assignment register: '{trial_id}'")]
+    #[error("duplicate trial_id '{trial_id}': there must be one row for each trial")]
     DuplicateTrialId { trial_id: String },
 
-    #[error("invalid identifier for field '{field}': '{value}' ({reason})")]
-    InvalidIdentifier {
+    /// The value is left out, because it could be private.
+    #[error("{field} {problem}{}", of_trial(.trial_id.as_deref()))]
+    InvalidField {
         field: String,
-        value: String,
-        reason: String,
+        problem: String,
+        trial_id: Option<String>,
     },
+
+    #[error("quality_flags may hold only {}", quality_flags())]
+    UnknownQualityFlag,
 
     #[error("invalid timestamp ordering for trial '{trial_id}' seq {seq}: occurred_ms ({occurred_ms}) > available_ms ({available_ms})")]
     InvalidTimestampOrder {
@@ -73,6 +79,25 @@ pub enum AnorError {
     #[error("JSON serialization error: {0}")]
     Json(String),
 
-    #[error("I/O error: {0}")]
-    Io(String),
+    #[error("bundle format {found} is not format {expected}")]
+    UnsupportedBundleFormat { found: u32, expected: u32 },
+}
+
+impl AnorError {
+    /// Says which trial a problem with a field belongs to.
+    #[must_use]
+    pub fn in_trial(mut self, trial: &str) -> Self {
+        if let Self::InvalidField { trial_id, .. } = &mut self {
+            *trial_id = Some(trial.to_owned());
+        }
+        self
+    }
+}
+
+fn of_trial(trial_id: Option<&str>) -> String {
+    trial_id.map_or_else(String::new, |id| format!(" (trial '{id}')"))
+}
+
+fn quality_flags() -> String {
+    QualityFlag::ALL.map(QualityFlag::as_str).join(", ")
 }

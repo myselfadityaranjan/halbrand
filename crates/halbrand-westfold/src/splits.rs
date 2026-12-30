@@ -13,6 +13,9 @@ pub enum WestfoldError {
         partitions: Vec<String>,
     },
 
+    #[error("trial {trial_id} has more than one row in the split table")]
+    TwoSplits { trial_id: String },
+
     #[error("invalid split configuration: {detail}")]
     InvalidConfig { detail: String },
 }
@@ -150,11 +153,17 @@ pub fn assign_grouped_splits(
     Ok(out)
 }
 
-/// Verifies that no `group_id` (task lineage, clone, sibling window, or participant)
-/// crosses partition boundaries (Blueprint Fault 02).
+/// Verifies that every trial has one row, and that no `group_id` (task lineage, clone, sibling
+/// window, or participant) crosses partition boundaries.
 pub fn verify_disjoint_splits(rows: &[TrialSplitRow]) -> WestfoldResult<()> {
+    let mut seen = BTreeSet::new();
     let mut group_roles: BTreeMap<&str, BTreeSet<SplitRole>> = BTreeMap::new();
     for row in rows {
+        if !seen.insert(row.trial_id.as_str()) {
+            return Err(WestfoldError::TwoSplits {
+                trial_id: row.trial_id.clone(),
+            });
+        }
         if row.excluded_reason.is_some() {
             continue;
         }

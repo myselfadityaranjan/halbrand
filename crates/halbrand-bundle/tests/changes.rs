@@ -1,0 +1,608 @@
+//! What a study looks like while and after someone changes it.
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+use std::sync::Barrier;
+use std::thread;
+
+use common::{
+    assignment, empty_study, files, label, lay_out, names, new_study, observation, small_study,
+    STUDY,
+};
+use halbrand_anor::{
+    AssignmentRecord, LabelRecord, ObservationRecord, TerminalStatus, WithdrawalLedger,
+};
+use halbrand_bundle::{Bundle, BundleError, NewStudy, Trust};
+use halbrand_westfold::SplitRole;
+use serde_json::{json, Value};
+
+type Contents = BTreeMap<String, Vec<u8>>;
+
+/// Reads everything there is to read.
+fn everything(root: &Path) -> Vec<String> {
+    let bundle = Bundle::at(root);
+    let tables = bundle.tables().unwrap();
+    let events = tables
+        .observations
+        .trials()
+        .map(|t| tables.observations.of_trial(t).unwrap());
+    let events: Vec<_> = events.collect();
+    let mut out = vec![
+        format!("{:?}", tables.assignments),
+        format!("{events:?}"),
+        format!("{:?} {:?}", tables.context, tables.labels),
+        format!("{:?} {:?}", tables.splits, tables.outcomes),
+        format!("{:?}", bundle.manifest().unwrap()),
+        format!("{:?}", bundle.ledger().unwrap()),
+    ];
+    for name in bundle.manifest().unwrap().artifact_checksums.keys() {
+        if let Some(report) = name.strip_prefix("report/") {
+            out.push(format!(
+                "{:?}",
+                bundle.read_report(report).map_err(|e| e.to_string())
+            ));
+        }
+        if let Some(model) = name
+            .strip_prefix("model/")
+            .and_then(|m| m.strip_suffix(".json"))
+        {
+            out.push(format!(
+                "{:?}",
+                bundle.read_model(model).map_err(|e| e.to_string())
+            ));
+        }
+    }
+    out
+}
+
+/// Every state that a change from `old` to `new` goes through, in order. The number says how many
+/// of them still count as the old study.
+fn states_between(old: &Contents, new: &Contents) -> (usize, Vec<Contents>) {
+    let manifest = "manifest.json";
+    let written: Vec<&String> = new
+        .iter()
+        .filter(|(name, bytes)| *name != manifest && old.get(*name) != Some(bytes))
+        .map(|(name, _)| name)
+        .collect();
+    let deleted: Vec<&String> = old.keys().filter(|name| !new.contains_key(*name)).collect();
+
+    let mut now = old.clone();
+    let mut states = vec![now.clone()];
+    for name in &written {
+        let half = new[*name][..new[*name].len() / 2].to_vec();
+        now.insert(format!(".pending/{name}"), half);
+        states.push(now.clone());
+        now.insert(format!(".pending/{name}"), new[*name].clone());
+        states.push(now.clone());
+    }
+    for name in &deleted {
+        let bytes = now.remove(*name).unwrap();
+        now.insert(format!(".pending/{name}"), bytes);
+        states.push(now.clone());
+    }
+    now.insert(format!(".pending/{manifest}"), new[manifest].clone());
+    states.push(now.clone());
+    let still_old = states.len();
+
+    let bytes = now.remove(&format!(".pending/{manifest}")).unwrap();
+    now.insert(manifest.to_owned(), bytes);
+    states.push(now.clone());
+    for name in &written {
+        let bytes = now.remove(&format!(".pending/{name}")).unwrap();
+        now.insert((*name).clone(), bytes);
+        states.push(now.clone());
+    }
+    for name in &deleted {
+        now.remove(&format!(".pending/{name}"));
+        states.push(now.clone());
+    }
+    assert_eq!(&now, new);
+    (still_old, states)
+}
+
+/// Stops a change after each of its steps, and checks what is left.
+fn stop_everywhere(change: impl Fn(&Bundle)) {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("s.hb");
+    small_study(&new_study(&root));
+    Bundle::at(&root).revoke("person-1", "asked").unwrap();
+    let old = files(&root);
+    let read_old = everything(&root);
+    change(&Bundle::at(&root));
+    let new = files(&root);
+    let read_new = everything(&root);
+    assert_ne!(read_old, read_new);
+
+    let (still_old, states) = states_between(&old, &new);
+    for (step, state) in states.iter().enumerate() {
+        lay_out(&root, state);
+        let (expected, left) = if step < still_old {
+            (&read_old, &old)
+        } else {
+            (&read_new, &new)
+        };
+        assert_eq!(&everything(&root), expected, "stopped at step {step}");
+
+        // The next change tidies up, and does not lose anything.
+        let bundle = Bundle::at(&root);
+        bundle
+            .write_report("next.json", "{}\n", &names(&[]))
+            .unwrap();
+        let mut after = files(&root);
+        for name in [
+            "report/next.json",
+            "manifest.json",
+            "withdrawal_ledger.json",
+        ] {
+            assert!(after.remove(name).is_some());
+        }
+        let mut left = left.clone();
+        left.remove("manifest.json");
+        left.remove("withdrawal_ledger.json");
+        assert_eq!(after, left, "tidied up after step {step}");
+    }
+}
+
+#[test]
+fn a_stopped_write_leaves_the_old_table_or_the_new_one() {
+    stop_everywhere(|bundle| {
+        let events = [observation("t2", 0), observation("t2", 5)];
+        bundle.write_observations(&events).unwrap();
+    });
+}
+
+#[test]
+fn a_stopped_report_never_loses_what_it_was_made_from() {
+    stop_everywhere(|bundle| {
+        bundle
+            .write_report("new.json", "{\"a\": 1}\n", &names(&["t2"]))
+            .unwrap();
+    });
+}
+
+#[test]
+fn a_stopped_deletion_deletes_everything_or_nothing() {
+    stop_everywhere(|bundle| {
+        let deleted = bundle.delete_withdrawn().unwrap();
+        assert_eq!(
+            (deleted.trials, deleted.artifacts),
+            (1, vec!["model/m".to_owned()])
+        );
+    });
+}
+
+#[test]
+fn a_failed_change_changes_nothing() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    let before = files(bundle.root());
+    // The model of a test opening has to exist, and that is only noticed halfway.
+    let error = bundle
+        .record_test_opening(&names(&["m", "unknown"]))
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "model/unknown.json has not been written yet"
+    );
+    assert!(bundle.revoke("nobody", "typo").is_err());
+    assert_eq!(files(bundle.root()), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_write_that_the_disk_refuses_changes_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    bundle.revoke("person-1", "asked").unwrap();
+    let before = files(bundle.root());
+    let refuse = |folder: &str, change: &dyn Fn() -> Option<BundleError>| {
+        let folder = bundle.root().join(folder);
+        let allow = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+        allow(0o500);
+        // The administrator may write everywhere, so there is nothing to see.
+        let refused = fs::write(folder.join("probe"), "").is_err();
+        let error = if refused { change() } else { None };
+        allow(0o700);
+        if refused {
+            assert!(matches!(error, Some(BundleError::Io { .. })), "{error:?}");
+            assert_eq!(files(bundle.root()), before);
+        }
+    };
+    refuse("", &|| bundle.write_model("m", "{\"new\": 1}\n").err());
+    // The tables are written before it turns out that the model cannot be deleted.
+    refuse("model", &|| bundle.delete_withdrawn().err());
+}
+
+#[test]
+fn programs_that_write_at_the_same_time_wait_for_each_other() {
+    const WRITERS: usize = 6;
+    const TIMES: usize = 8;
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    let started = Barrier::new(WRITERS);
+    thread::scope(|scope| {
+        for writer in 0..WRITERS {
+            let (bundle, started) = (&bundle, &started);
+            scope.spawn(move || {
+                started.wait();
+                for i in 0..TIMES {
+                    let source = names(&[&format!("source-{writer}-{i}")]);
+                    let name = format!("r-{writer}-{i}.json");
+                    bundle.write_report(&name, "{}\n", &source).unwrap();
+                    bundle.record_test_opening(&names(&["m"])).unwrap();
+                }
+            });
+        }
+    });
+    let manifest = bundle.manifest().unwrap();
+    assert_eq!(manifest.test_set_openings.len(), WRITERS * TIMES);
+    let ledger = bundle.ledger().unwrap();
+    for writer in 0..WRITERS {
+        for i in 0..TIMES {
+            let name = format!("r-{writer}-{i}.json");
+            assert_eq!(bundle.read_report(&name).unwrap(), "{}\n");
+            let node = ledger.graph.get(&format!("report/{name}")).unwrap();
+            assert_eq!(node.parents, [format!("source-{writer}-{i}")]);
+        }
+    }
+}
+
+#[test]
+fn a_reader_never_sees_half_a_change() {
+    let (_folder, bundle) = empty_study();
+    let trials = [assignment("t1", None)];
+    bundle.write_assignments(&trials).unwrap();
+    let version = |n: u64| -> Vec<ObservationRecord> {
+        (0..200 + n).map(|seq| observation("t1", seq)).collect()
+    };
+    bundle.write_observations(&version(0)).unwrap();
+    thread::scope(|scope| {
+        let writer = scope.spawn(|| {
+            for n in 1..40 {
+                bundle.write_observations(&version(n)).unwrap();
+            }
+        });
+        let mut reads = 0;
+        while !writer.is_finished() || reads == 0 {
+            let events = bundle.records::<ObservationRecord>().unwrap();
+            let n = u64::try_from(events.len()).unwrap() - 200;
+            assert_eq!(events, version(n));
+            reads += 1;
+        }
+    });
+}
+
+#[test]
+fn an_old_copy_of_the_manifest_cannot_undo_a_change() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    let mut old = bundle.manifest().unwrap();
+    bundle.record_test_opening(&names(&["m"])).unwrap();
+    old.owner = "someone else".into();
+    let error = bundle.write_manifest(old).unwrap_err().to_string();
+    assert_eq!(
+        error,
+        "manifest.json has changed since you read it; read it again and repeat your change"
+    );
+
+    let mut now = bundle.manifest().unwrap();
+    now.owner = "someone else".into();
+    bundle.write_manifest(now.clone()).unwrap();
+    assert_eq!(bundle.manifest().unwrap().owner, "someone else");
+
+    let mut without = bundle.manifest().unwrap();
+    without.test_set_openings.clear();
+    let error = bundle.write_manifest(without).unwrap_err();
+    assert!(matches!(error, BundleError::LostOpenings));
+    assert_eq!(
+        bundle.manifest().unwrap().test_set_openings,
+        now.test_set_openings
+    );
+}
+
+#[test]
+fn an_old_copy_of_the_ledger_cannot_undo_a_withdrawal() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    let mut old = bundle.ledger().unwrap();
+    bundle.revoke("person-1", "asked").unwrap();
+    old.register("model/x", "model", vec!["t2".into()]);
+    for forgetful in [old, WithdrawalLedger::new()] {
+        let error = bundle.write_ledger(&forgetful).unwrap_err();
+        assert!(matches!(
+            error,
+            BundleError::Conflict("withdrawal_ledger.json")
+        ));
+    }
+    let mut now = bundle.ledger().unwrap();
+    now.register("model/x", "model", vec!["t1".into()]);
+    bundle.write_ledger(&now).unwrap();
+    assert!(bundle.ensure_permitted("model/x").is_err());
+}
+
+#[test]
+fn a_manifest_keeps_fields_that_this_version_does_not_know() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    bundle.record_test_opening(&names(&["m"])).unwrap();
+    let path = bundle.root().join("manifest.json");
+    let mut stored: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    stored["from_the_future"] = json!({"a": [1, 2.5, null], "b": "é"});
+    stored["test_set_openings"][0]["reason"] = json!("curiosity");
+    fs::write(&path, stored.to_string()).unwrap();
+
+    bundle.write_model("n", "{}\n").unwrap();
+    let mut after: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(after["changes"], stored["changes"].as_u64().unwrap() + 1);
+    assert!(after["artifact_checksums"]["model/n.json"].is_string());
+    after["changes"] = stored["changes"].clone();
+    after["artifact_checksums"] = stored["artifact_checksums"].clone();
+    assert_eq!(after, stored);
+}
+
+#[test]
+fn a_new_study_never_replaces_anything() {
+    let folder = tempfile::tempdir().unwrap();
+    let new = NewStudy {
+        revision: "r",
+        owner: "o",
+        scope: "s",
+    };
+    let root = folder.path().join("deep/down/s.hb");
+    Bundle::create(&root, STUDY, new).unwrap();
+    let before = files(&root);
+    let error = Bundle::create(&root, STUDY, new).unwrap_err();
+    assert!(matches!(error, BundleError::AlreadyAStudy(_)));
+    assert_eq!(files(&root), before);
+
+    let taken = folder.path().join("taken");
+    fs::create_dir(&taken).unwrap();
+    fs::write(taken.join("notes.txt"), "mine").unwrap();
+    for place in [&taken, &taken.join("notes.txt")] {
+        let error = Bundle::create(place, STUDY, new).unwrap_err();
+        assert!(matches!(error, BundleError::NotEmpty(_)), "{error}");
+    }
+    assert_eq!(files(&taken).len(), 1);
+
+    let error = Bundle::create(folder.path().join("bad"), "version = 2", new).unwrap_err();
+    assert!(matches!(error, BundleError::Rule(_)));
+    assert!(!folder.path().join("bad").exists());
+}
+
+#[test]
+fn only_one_of_two_programs_creates_a_study() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("s.hb");
+    let started = Barrier::new(4);
+    let created: usize = thread::scope(|scope| {
+        let programs: Vec<_> = (0..4)
+            .map(|i| {
+                let (root, started) = (&root, &started);
+                scope.spawn(move || {
+                    let owner = format!("owner-{i}");
+                    let new = NewStudy {
+                        revision: "r",
+                        owner: &owner,
+                        scope: "s",
+                    };
+                    started.wait();
+                    usize::from(Bundle::create(root, STUDY, new).is_ok())
+                })
+            })
+            .collect();
+        programs.into_iter().map(|p| p.join().unwrap()).sum()
+    });
+    assert_eq!(created, 1);
+    Bundle::at(&root).ledger().unwrap();
+}
+
+#[test]
+fn a_folder_that_is_no_study_stays_as_it_is() {
+    let folder = tempfile::tempdir().unwrap();
+    let bundle = Bundle::at(folder.path());
+    let error = bundle
+        .write_labels(&[label("t", "A")], Trust::default())
+        .unwrap_err();
+    assert!(matches!(error, BundleError::NotAStudy(_)));
+    assert!(files(folder.path()).is_empty());
+    assert!(!folder.path().join(".lock").exists());
+}
+
+#[test]
+fn a_study_cannot_name_files_outside_its_folder() {
+    let (folder, bundle) = empty_study();
+    small_study(&bundle);
+    let outside = folder.path().join("precious.json");
+    fs::write(&outside, "{}").unwrap();
+    for name in ["../precious", "/etc/hosts", "", "a\\..\\b"] {
+        let error = bundle.write_model(name, "{}").unwrap_err();
+        assert!(matches!(error, BundleError::BadName(_)), "{name}: {error}");
+    }
+
+    let path = bundle.root().join("manifest.json");
+    let mut stored: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    stored["artifact_checksums"]["../precious.json"] = json!("0");
+    fs::write(&path, stored.to_string()).unwrap();
+    let error = bundle.delete_withdrawn().unwrap_err().to_string();
+    assert!(error.contains("not in the folder of the study"), "{error}");
+    assert_eq!(fs::read(&outside).unwrap(), b"{}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_among_the_waiting_files_is_not_followed() {
+    let (folder, bundle) = empty_study();
+    let outside = folder.path().join("mine");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("notes.txt"), "mine").unwrap();
+    std::os::unix::fs::symlink(&outside, bundle.root().join(".pending")).unwrap();
+    bundle.write_model("m", "{}\n").unwrap();
+    assert_eq!(fs::read(outside.join("notes.txt")).unwrap(), b"mine");
+    assert_eq!(bundle.read_model("m").unwrap(), "{}\n");
+}
+
+#[test]
+fn a_study_toml_counts_once_it_is_accepted() {
+    let (_folder, bundle) = empty_study();
+    let path = bundle.root().join("study.toml");
+    let first = bundle.manifest().unwrap();
+    let edited = format!("{STUDY}seed = 7\n[privacy]\nretention_days = 5\n");
+    fs::write(&path, &edited).unwrap();
+    assert!(matches!(bundle.study(), Err(BundleError::StudyChanged)));
+
+    let accepted = bundle.accept_study().unwrap();
+    assert_eq!(bundle.study().unwrap().seed, 7);
+    let manifest = bundle.manifest().unwrap();
+    assert_eq!((manifest.seed, manifest.retention_days), (7, 5));
+
+    bundle.take_back(&accepted).unwrap();
+    assert!(matches!(bundle.study(), Err(BundleError::StudyChanged)));
+    let manifest = bundle.manifest().unwrap();
+    assert_eq!(
+        (manifest.seed, manifest.retention_days),
+        (first.seed, first.retention_days)
+    );
+
+    // Another program accepted a newer version meanwhile, and that one stays.
+    let accepted = bundle.accept_study().unwrap();
+    fs::write(&path, format!("{STUDY}seed = 8\n")).unwrap();
+    bundle.accept_study().unwrap();
+    bundle.take_back(&accepted).unwrap();
+    assert_eq!(bundle.study().unwrap().seed, 8);
+}
+
+#[test]
+fn line_ends_do_not_change_a_study_toml() {
+    let (_folder, bundle) = empty_study();
+    let path = bundle.root().join("study.toml");
+    for ends in ["\r\n", "\n"] {
+        fs::write(&path, STUDY.replace('\n', ends)).unwrap();
+        assert_eq!(bundle.study().unwrap().primary, "order_v1@800");
+    }
+}
+
+#[test]
+fn a_study_cannot_switch_between_steps_and_times() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    let in_steps = STUDY.replace("cutoffs_ms", "cutoffs_steps");
+    fs::write(bundle.root().join("study.toml"), &in_steps).unwrap();
+    let error = bundle.accept_study().unwrap_err().to_string();
+    assert!(error.contains("step_order"), "{error}");
+}
+
+#[test]
+fn a_withdrawal_blocks_what_was_made_from_it() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    bundle.revoke("person-1", "asked").unwrap();
+    assert!(bundle
+        .read_model("m")
+        .unwrap_err()
+        .to_string()
+        .contains("revoked"));
+    assert_eq!(bundle.read_report("r.json").unwrap(), "{}\n");
+    let impact = bundle.revoke("t2", "asked").unwrap();
+    assert_eq!(impact.tainted_artifacts, ["report/r.json"]);
+    assert!(bundle
+        .read_report("r.json")
+        .unwrap_err()
+        .to_string()
+        .contains("revoked"));
+    assert!(bundle.has_report("r.json").unwrap());
+}
+
+#[test]
+fn splits_keep_the_settings_that_made_them() {
+    let (_folder, bundle) = empty_study();
+    let rows = [common::split("t1", "g", SplitRole::Fit)];
+    for made_with in [Some(json!({"seed": 7, "group_by": ["platform"]})), None] {
+        bundle.write_splits(&rows, made_with.clone()).unwrap();
+        assert_eq!(bundle.manifest().unwrap().splits_made_with, made_with);
+    }
+}
+
+#[test]
+fn a_study_that_cannot_run_is_refused_with_a_reason() {
+    for (old, new, reason) in [
+        ("order_v1", "nonsense_v9", "nonsense_v9"),
+        (
+            "\"model_family\"",
+            "\"runner\"",
+            "claim = 'runner' is not supported",
+        ),
+        (
+            "order_v1",
+            "timing_v1",
+            "timing_v1 measures time, so it needs cutoffs_ms",
+        ),
+    ] {
+        let mut study = STUDY.replace(old, new);
+        if new == "timing_v1" {
+            study = study.replace("cutoffs_ms", "cutoffs_steps");
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let new = NewStudy {
+            revision: "r",
+            owner: "o",
+            scope: "s",
+        };
+        let error = Bundle::create(folder.path(), &study, new).unwrap_err();
+        assert!(error.to_string().contains(reason), "{error}");
+    }
+}
+
+#[test]
+fn deleting_withdrawn_trials_leaves_no_trace_of_the_person() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    let outcome = |trial: &str| halbrand_anor::OutcomeRecord {
+        trial_id: trial.into(),
+        score: Some(0.5),
+        solved: None,
+        cost_usd: None,
+    };
+    bundle
+        .write_outcomes(&[outcome("t1"), outcome("t2")])
+        .unwrap();
+    bundle.revoke("person-1", "asked").unwrap();
+    assert_eq!(bundle.withdrawn_trials().unwrap(), names(&["t1"]));
+    bundle.delete_withdrawn().unwrap();
+
+    let tables = bundle.tables().unwrap();
+    let gone = AssignmentRecord {
+        terminal_status: TerminalStatus::Interrupted,
+        reason: Some("withdrawn".into()),
+        ..assignment("t1", None)
+    };
+    assert_eq!(
+        tables.assignments,
+        [gone, assignment("t2", Some("person-2"))]
+    );
+    assert_eq!(tables.observations.trials().collect::<Vec<_>>(), ["t2"]);
+    assert_eq!(tables.context, [common::context("t2")]);
+    assert_eq!(tables.labels, [label("t2", "B")]);
+    assert_eq!(tables.outcomes, [outcome("t2")]);
+    for (name, bytes) in files(bundle.root()) {
+        let mentions = bytes.windows(8).any(|w| w == b"person-1");
+        // The ledger still says who withdrew, so that nobody adds the data again.
+        assert_eq!(mentions, name == "withdrawal_ledger.json", "{name}");
+    }
+}
+
+#[test]
+fn a_label_table_that_was_never_written_is_empty() {
+    let (_folder, bundle) = empty_study();
+    assert_eq!(bundle.records::<LabelRecord>().unwrap(), []);
+    // A file that Halbrand did not write is not a table.
+    fs::write(bundle.root().join("labels.parquet"), "x").unwrap();
+    let error = bundle.records::<LabelRecord>().unwrap_err().to_string();
+    assert_eq!(
+        error,
+        "labels.parquet is not recorded in manifest.json; write it with Halbrand"
+    );
+}

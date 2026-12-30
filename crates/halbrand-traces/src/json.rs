@@ -30,10 +30,9 @@ pub(crate) fn parse_lines(
 /// The text in a file, which is UTF-8 unless a mark at its start says that it is UTF-16.
 pub(crate) fn decode(bytes: Vec<u8>) -> Option<String> {
     let units = |of: fn([u8; 2]) -> u16| {
-        let pairs = bytes[2..].chunks_exact(2);
-        let whole = pairs.remainder().is_empty();
-        let units: Vec<u16> = pairs.map(|pair| of([pair[0], pair[1]])).collect();
-        String::from_utf16(&units).ok().filter(|_| whole)
+        let (pairs, half) = bytes[2..].as_chunks::<2>();
+        let units: Vec<u16> = pairs.iter().copied().map(of).collect();
+        String::from_utf16(&units).ok().filter(|_| half.is_empty())
     };
     match bytes[..] {
         [0xEF, 0xBB, 0xBF, ..] => String::from_utf8(bytes[3..].to_vec()).ok(),

@@ -196,13 +196,6 @@ fn replay_order(a: &ObservationRecord, b: &ObservationRecord) -> Ordering {
         .then_with(|| bits(a).cmp(&bits(b)))
 }
 
-fn is_boundary_flag(flag: &str) -> bool {
-    matches!(
-        flag,
-        "privacy_boundary" | "privacy_interruption" | "collection_gap" | "segment_reset"
-    )
-}
-
 /// Replays a trial as of `config.cutoff_ms`.
 ///
 /// 1. Leaves out every record with `available_ms > cutoff_ms`, even if the event happened earlier.
@@ -338,7 +331,7 @@ fn split_stream(
             _ => {}
         }
         // A recorder marks an interruption with a flag or by starting a new segment.
-        if event.quality_flags.iter().any(|f| is_boundary_flag(f)) {
+        if event.quality_flags.iter().any(|f| f.is_boundary()) {
             add_gap(event.seq, "privacy_or_collection_boundary");
         } else if previous.is_some_and(|earlier| earlier.segment_id != event.segment_id) {
             add_gap(event.seq, "segment_changed");

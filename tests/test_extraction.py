@@ -88,7 +88,7 @@ def test_numbers_are_read_and_written_exactly() -> None:
 
 
 def test_the_first_bad_trial_is_the_one_named() -> None:
-    trials = [recording(f"t{i}", ["read"], revision=int(i < 300)) for i in range(600)]
+    trials = [recording(f"t{i}", ["read"], available_ms=200 * (i < 300)) for i in range(600)]
     for _ in range(5):
         with pytest.raises(ValueError, match="'t300'"):
             hb.extract_features(trials, ["counts_v1"], [400])

@@ -1,7 +1,6 @@
-use halbrand_anor::FeatureView;
 use halbrand_anor::{
-    AssessmentState, ClockDomain, InputMode, ObservationRecord, PhysicalUnit, SourceGranularity,
-    MAX_EXACT_INTEGER,
+    AssessmentState, ClockDomain, FeatureView, InputMode, ObservationRecord, PhysicalUnit,
+    QualityFlag, SourceGranularity, MAX_EXACT_INTEGER,
 };
 use halbrand_gil::{descriptor_for_view, extract_view, ExtractOptions, GilError, ViewKind};
 use halbrand_ithil::{replay_trial, ReplayConfig};
@@ -173,10 +172,10 @@ fn pointer_scroll_timing_and_typing_extractors_enforce_guards() {
     assert!((vs.values[0] - 0.5).abs() < 1e-9);
 
     // Typing: assisted mode is unsupported; human keyboard mode computes median gap
-    let mk_key = |seq, t, mode, flags: Vec<&str>| {
+    let mk_key = |seq, t, mode, flags: Vec<QualityFlag>| {
         let mut e = action(seq, "key_press", t);
         e.input_mode = mode;
-        e.quality_flags = flags.into_iter().map(String::from).collect();
+        e.quality_flags = flags;
         e
     };
     let r_assisted = replay_trial(
@@ -439,19 +438,19 @@ fn inserted_text_and_other_modes_interrupt_typing() {
     assert_eq!(seen(&typed), (vec![Some(100.0), Some(4.0)], ISSUED, None));
     assert_eq!(typed.exact_key.as_deref(), Some("key_med=100|n=4"));
 
-    for flag in ["automated_insert", "composition_span"] {
+    for flag in [QualityFlag::AutomatedInsert, QualityFlag::CompositionSpan] {
         let mut events = keys(&times);
-        events[2].quality_flags = vec![flag.into()];
+        events[2].quality_flags = vec![flag];
         // Only 0 to 100 and 250 to 400 are left.
         assert_eq!(
             view(&events, ViewKind::TypingV1).values,
             [125.0, 2.0],
-            "{flag}"
+            "{flag:?}"
         );
 
         // Nothing but inserted text is a lack of evidence, not an unsupported device.
         for event in &mut events {
-            event.quality_flags = vec![flag.into()];
+            event.quality_flags = vec![flag];
         }
         let reason = Some("valid_key_pairs_0_below_min_2");
         let found = view(&events, ViewKind::TypingV1);
@@ -596,7 +595,7 @@ fn a_new_segment_and_a_privacy_flag_have_the_same_effect() {
         .collect();
     for cut in 1..recording.len() {
         let mut flagged = recording.clone();
-        flagged[cut].quality_flags = vec!["privacy_boundary".into()];
+        flagged[cut].quality_flags = vec![QualityFlag::PrivacyBoundary];
         let mut split = recording.clone();
         split[cut..].iter_mut().for_each(|e| e.segment_id = 1);
         for kind in ViewKind::ALL {
@@ -647,7 +646,7 @@ fn the_second_action_is_known_only_if_the_start_is_whole() {
         "1"
     );
     let mut flagged = start.clone();
-    flagged[1].quality_flags = vec!["collection_gap".into()];
+    flagged[1].quality_flags = vec![QualityFlag::CollectionGap];
     assert_eq!(bit(&flagged), "?");
 
     // Nothing says which of two streams acted first.
@@ -699,10 +698,7 @@ fn settings_under_which_no_view_could_work_are_refused() {
     let changes: [(Change, &str); 9] = [
         (|o| o.vocabulary.clear(), "vocabulary"),
         (|o| o.vocabulary.push("read".into()), "read"),
-        (
-            |o| o.vocabulary.push("two words".into()),
-            "characters permitted",
-        ),
+        (|o| o.vocabulary.push("two words".into()), "ASCII letters"),
         (|o| o.bit_target_kind.clear(), "bit_target_kind"),
         (
             |o| o.min_timing_pairs = 0,

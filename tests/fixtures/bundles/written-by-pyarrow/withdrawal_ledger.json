@@ -1,0 +1,81 @@
+{
+  "audit_log": [
+    {
+      "action": "delete_views_and_trigger_retraining_review",
+      "affected_artifacts": [
+        "model/m",
+        "t1"
+      ],
+      "reason": "asked",
+      "record_id": "person-1"
+    }
+  ],
+  "graph": {
+    "children": {
+      "person-1": [
+        "t1"
+      ],
+      "person-2": [
+        "t3"
+      ],
+      "t1": [
+        "model/m"
+      ],
+      "t2": [
+        "model/n",
+        "report/plan.json"
+      ]
+    },
+    "nodes": {
+      "model/m": {
+        "artifact_id": "model/m",
+        "kind": "model",
+        "parents": [
+          "t1"
+        ],
+        "revoked": true
+      },
+      "model/n": {
+        "artifact_id": "model/n",
+        "kind": "model",
+        "parents": [
+          "t2"
+        ],
+        "revoked": false
+      },
+      "report/plan.json": {
+        "artifact_id": "report/plan.json",
+        "kind": "report",
+        "parents": [
+          "t2"
+        ],
+        "revoked": false
+      },
+      "t1": {
+        "artifact_id": "t1",
+        "kind": "trial",
+        "parents": [
+          "person-1"
+        ],
+        "revoked": true
+      },
+      "t2": {
+        "artifact_id": "t2",
+        "kind": "trial",
+        "parents": [],
+        "revoked": false
+      },
+      "t3": {
+        "artifact_id": "t3",
+        "kind": "trial",
+        "parents": [
+          "person-2"
+        ],
+        "revoked": false
+      }
+    }
+  },
+  "revoked_reasons": {
+    "person-1": "asked"
+  }
+}

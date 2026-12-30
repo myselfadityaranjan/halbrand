@@ -145,7 +145,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             if ns.target.is_file():
                 out_dir = ns.out or ns.target.with_suffix(".hb")
                 study = Study.from_toml(ns.target, out_dir)
-                report = {"status": "initialized", "bundle": str(out_dir)}
+                report = {
+                    "status": "initialized",
+                    "bundle": str(out_dir),
+                    "next": "write its records with halbrand.RunBundle, as docs/data-contract.md "
+                    "shows, then run halbrand check",
+                }
             else:
                 study = Study(ns.target)
                 report = study.plan()

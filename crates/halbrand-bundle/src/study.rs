@@ -1,0 +1,97 @@
+//! What `study.toml` says, and whether Halbrand can run it.
+
+use halbrand_anor::{
+    parse_study_toml, sha256_hex, ClaimLevel, ClockDomain, ObservationRecord, RecipeKind,
+    StudyConfig,
+};
+use halbrand_gil::ViewKind;
+
+use crate::error::{BundleError, Result};
+use crate::names::Named;
+
+fn unsupported(why: impl ToString) -> BundleError {
+    BundleError::UnsupportedStudy(why.to_string())
+}
+
+/// Reads `study.toml` and checks that every view in it exists.
+pub fn parse_study(text: &str) -> Result<StudyConfig> {
+    let study = parse_study_toml(text)?;
+    for view in &study.views {
+        ViewKind::parse(view).map_err(unsupported)?;
+    }
+    Ok(study)
+}
+
+/// Reads `study.toml` and refuses what parses but could not run.
+pub(crate) fn parse_supported(text: &str) -> Result<StudyConfig> {
+    let study = parse_study(text)?;
+    if study.recipe == RecipeKind::EnrolledContinuity {
+        return Err(unsupported(
+            "recipe = 'enrolled_continuity' cannot run as a study yet; compare enrolled profiles \
+             directly with halbrand.hollin.RobustContinuityComparator",
+        ));
+    }
+    if study.claim == ClaimLevel::Runner {
+        return Err(unsupported(
+            "claim = 'runner' is not supported: coverage and training assume that every listed \
+             candidate runs on several runners",
+        ));
+    }
+    if in_steps(&study) {
+        for view in &study.views {
+            if ViewKind::parse(view).is_ok_and(ViewKind::measures_time) {
+                return Err(unsupported(format!(
+                    "{view} measures time, so it needs cutoffs_ms, not cutoffs_steps"
+                )));
+            }
+        }
+    }
+    Ok(study)
+}
+
+fn in_steps(study: &StudyConfig) -> bool {
+    !study.cutoffs_steps.is_empty()
+}
+
+/// The clock of events that do not name one.
+pub(crate) fn usual_clock(study: &StudyConfig) -> ClockDomain {
+    if in_steps(study) {
+        ClockDomain::StepOrder
+    } else {
+        ClockDomain::ServiceAvailability
+    }
+}
+
+/// Keeps step numbers from being read as milliseconds, and the reverse.
+pub(crate) fn check_clocks<'a>(
+    clocks: impl IntoIterator<Item = Option<&'a str>>,
+    study: &StudyConfig,
+) -> Result<()> {
+    let in_steps = in_steps(study);
+    let is_step = |clock: Option<&str>| clock == Some(ClockDomain::StepOrder.name());
+    if clocks.into_iter().any(|clock| is_step(clock) != in_steps) {
+        return Err(unsupported(
+            "events with clock_domain = 'step_order' go with cutoffs_steps in study.toml, and \
+             events with real times go with cutoffs_ms",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_new_clocks(events: &[ObservationRecord], study: &StudyConfig) -> Result<()> {
+    if events
+        .iter()
+        .any(|e| e.clock_domain == ClockDomain::DeviceMonotonic)
+    {
+        return Err(unsupported(
+            "device_monotonic times cannot be compared with a server cutoff; convert each batch \
+             with halbrand.to_server_clock, which marks it as 'mapped_cross_clock'",
+        ));
+    }
+    check_clocks(events.iter().map(|e| Some(e.clock_domain.name())), study)
+}
+
+/// The checksum of `study.toml`, which is the same however the file ends its lines.
+pub(crate) fn checksum(text: &str) -> String {
+    sha256_hex(text.replace("\r\n", "\n").replace('\r', "\n").as_bytes())
+}
