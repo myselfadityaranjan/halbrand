@@ -179,6 +179,10 @@ def test_companion_agent_cohort_parity_with_blueprint_p36(tmp_path) -> None:
     assert audit["views"]["path_v1@800"]["ceiling"]["best_forced_correct"] == 128
     assert audit["views"]["path_v1@800"]["ceiling"]["unavoidable_errors"] == 32
 
+    # It names half of the outsiders, which takes a looser limit than the usual 10%.
+    toml = study.bundle.study_toml_path
+    toml.write_text(toml.read_text() + "\n[gate]\nmax_outsider_naming_rate = 0.5\n")
+    study.plan()
     study.train(estimator="cell_purity", challenger=None)
     ev = study.evaluate(model_name="cell_purity")
     sc = ev["models"]["cell_purity"]["scorecard"]

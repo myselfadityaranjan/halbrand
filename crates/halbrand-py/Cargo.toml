@@ -21,6 +21,7 @@ halbrand-anor.workspace = true
 halbrand-check.workspace = true
 halbrand-ithil.workspace = true
 halbrand-gil.workspace = true
+halbrand-hollin.workspace = true
 halbrand-westfold.workspace = true
 halbrand-estel.workspace = true
 halbrand-traces.workspace = true

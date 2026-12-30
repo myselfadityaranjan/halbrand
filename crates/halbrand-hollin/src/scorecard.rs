@@ -1,0 +1,471 @@
+//! Counts what a model did to the sealed trials, without losing any of them.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use halbrand_anor::AssessmentState;
+use halbrand_estel::{brier_calibration, zero_error_upper_bound};
+use serde::{Deserialize, Serialize};
+
+use crate::interval::{share_interval, Interval};
+use crate::trial::{count_by_agent, OutsiderAgent};
+
+/// A model that names fewer trials than this is not useful, however rarely it is wrong.
+const LEAST_COVERAGE: f64 = 0.05;
+const CALIBRATION_BINS: usize = 5;
+
+/// What a model said about one trial, next to the truth.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScoredTrial {
+    pub trial_id: String,
+    pub block_id: String,
+    /// Related trials share a group. Without one, the block is used.
+    #[serde(default)]
+    pub group_id: Option<String>,
+    /// `None` if nobody recorded which agent it was.
+    pub true_label: Option<String>,
+    #[serde(default)]
+    pub runner: Option<String>,
+    #[serde(default)]
+    pub condition: Option<String>,
+    pub state: AssessmentState,
+    pub pred_label: Option<String>,
+    /// The agent with the best score, even if the model did not name it.
+    #[serde(default)]
+    pub best_guess: Option<String>,
+    #[serde(default)]
+    pub raw_score: Option<f64>,
+}
+
+/// How a trial of a known agent turned out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Correct,
+    Wrong,
+    Silent,
+    /// Without a label, nobody can say whether a name would be right.
+    Unlabelled,
+}
+
+impl ScoredTrial {
+    pub fn is_named(&self) -> bool {
+        self.state == AssessmentState::Issued && self.pred_label.is_some()
+    }
+
+    /// The name it got. All kinds of silence are alike.
+    pub fn name(&self) -> Option<&str> {
+        self.pred_label.as_deref().filter(|_| self.is_named())
+    }
+
+    pub fn outcome(&self) -> Outcome {
+        match (&self.true_label, self.is_named()) {
+            (None, _) => Outcome::Unlabelled,
+            (Some(_), false) => Outcome::Silent,
+            (truth, true) if *truth == self.pred_label => Outcome::Correct,
+            _ => Outcome::Wrong,
+        }
+    }
+
+    pub fn group(&self) -> &str {
+        self.group_id.as_deref().unwrap_or(&self.block_id)
+    }
+}
+
+/// Test trials that were withdrawn after planning. Nothing about them is kept but their place.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WithdrawnTrial {
+    pub block_id: String,
+    pub outsider: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Scorecard {
+    pub known: KnownScore,
+    pub joint_task_success: JointSuccess,
+    pub outsider: OutsiderScore,
+    pub paired_sensitivity: PairedSensitivity,
+    pub uncertainty: Uncertainty,
+    pub calibration: Option<ScoreCalibration>,
+}
+
+/// Trials of listed agents. `assigned` is the sum of all outcomes and of `unlabelled`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KnownScore {
+    pub assigned: usize,
+    /// Trials taken out of the study after planning. They are not part of `assigned`.
+    pub withdrawn: usize,
+    pub unlabelled: usize,
+    pub issued: usize,
+    pub correct: usize,
+    pub wrong: usize,
+    pub abstain: usize,
+    pub insufficient: usize,
+    pub unsupported: usize,
+    pub degraded: usize,
+    /// Share of labelled trials that got a name.
+    pub coverage: f64,
+    /// Share of names that were wrong. `None` without names.
+    pub selective_error: Option<f64>,
+    pub passes_coverage_gate: bool,
+    pub per_candidate: BTreeMap<String, AgentScore>,
+}
+
+impl KnownScore {
+    pub fn labelled(&self) -> usize {
+        self.assigned - self.unlabelled
+    }
+
+    pub fn silent(&self) -> usize {
+        self.abstain + self.insufficient + self.unsupported + self.degraded
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AgentScore {
+    pub assigned: usize,
+    pub correct: usize,
+    pub wrong: usize,
+    pub recall: f64,
+    /// How often a known trial got this agent's name, rightly or not.
+    pub times_named: usize,
+}
+
+/// Task blocks in which every planned trial was named, and named right.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JointSuccess {
+    pub scheduled_blocks: usize,
+    pub passed_blocks: usize,
+    pub rate: f64,
+    pub blocks: Vec<String>,
+}
+
+/// Trials of agents that no model was trained on. Any name for them is wrong.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OutsiderScore {
+    pub assigned: usize,
+    pub withdrawn: usize,
+    /// How many different agents they come from. The agent is the unit of evidence.
+    pub agents: usize,
+    /// Trials with enough evidence to be named.
+    pub eligible: usize,
+    pub named_wrongly: usize,
+    pub abstain: usize,
+    pub insufficient: usize,
+    pub unsupported: usize,
+    pub degraded: usize,
+    pub naming_rate_assigned: Option<f64>,
+    pub naming_rate_eligible: Option<f64>,
+    pub by_agent: Vec<OutsiderAgent>,
+}
+
+/// How often the answer changes when only the runner, or only the agent, is different.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairedSensitivity {
+    /// Trials of one block with the same agent and condition on two runners.
+    pub runner_pairs: usize,
+    pub change_runner_all_state: usize,
+    pub change_runner_both_issued: usize,
+    /// Trials of one block with the same runner and condition by two agents.
+    pub agent_pairs: usize,
+    pub change_agent_all_state: usize,
+    pub change_agent_both_issued: usize,
+}
+
+/// How sure the shares are, given that trials of one group are related.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Uncertainty {
+    pub blocks: usize,
+    pub blocks_with_answers: usize,
+    pub independent_groups: usize,
+    pub groups_with_answers: usize,
+    /// Share of labelled trials that were named right.
+    pub accuracy: Option<Interval>,
+    /// Share of names that were wrong.
+    pub selective_error: Option<Interval>,
+    /// Share of outsider trials that were named, grouped by the agent behind them.
+    pub outsider_naming: Option<Interval>,
+    /// With no wrong name, the largest error rate that is still plausible.
+    pub zero_error_95_upper_limit: Option<f64>,
+}
+
+/// Whether a score of, say, 0.8 is right in 80% of cases.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScoreCalibration {
+    /// Every labelled trial with enough evidence, whether or not it was named.
+    pub all_scored: Reliability,
+    /// Only the trials that were named, which are the easier ones.
+    pub named_only: Option<Reliability>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Reliability {
+    pub trials: usize,
+    pub brier_loss: f64,
+    pub expected_calibration_error: f64,
+    pub bins: Vec<ReliabilityBin>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReliabilityBin {
+    pub lower_edge: f64,
+    pub upper_edge: f64,
+    pub trials: usize,
+    /// `None` when no trial has a score in this range.
+    pub mean_predicted: Option<f64>,
+    pub observed_frequency: Option<f64>,
+}
+
+impl Scorecard {
+    pub fn count(
+        known: &[ScoredTrial],
+        outsiders: &[ScoredTrial],
+        withdrawn: &[WithdrawnTrial],
+        seed: u64,
+    ) -> Self {
+        let withdrawn_outsiders = withdrawn.iter().filter(|w| w.outsider).count();
+        let withdrawn_known: Vec<&str> = withdrawn
+            .iter()
+            .filter(|w| !w.outsider)
+            .map(|w| w.block_id.as_str())
+            .collect();
+        Self {
+            known: known_score(known, withdrawn_known.len()),
+            joint_task_success: joint_success(known, &withdrawn_known),
+            outsider: outsider_score(outsiders, withdrawn_outsiders),
+            paired_sensitivity: paired_sensitivity(known),
+            uncertainty: uncertainty(known, outsiders, seed),
+            calibration: calibration(known),
+        }
+    }
+}
+
+fn share(part: usize, whole: usize) -> Option<f64> {
+    (whole > 0).then_some(part as f64 / whole as f64)
+}
+
+fn known_score(known: &[ScoredTrial], withdrawn: usize) -> KnownScore {
+    let count = |outcome| known.iter().filter(|t| t.outcome() == outcome).count();
+    let silent = |state| {
+        let trials = known.iter().filter(|t| t.outcome() == Outcome::Silent);
+        trials.filter(|t| t.state == state).count()
+    };
+    let mut per_candidate: BTreeMap<String, AgentScore> = BTreeMap::new();
+    for trial in known {
+        let Some(label) = &trial.true_label else {
+            continue;
+        };
+        let agent = per_candidate.entry(label.clone()).or_default();
+        agent.assigned += 1;
+        agent.correct += usize::from(trial.outcome() == Outcome::Correct);
+        agent.wrong += usize::from(trial.outcome() == Outcome::Wrong);
+    }
+    for (name, agent) in &mut per_candidate {
+        agent.recall = share(agent.correct, agent.assigned).unwrap_or(0.0);
+        let named = known
+            .iter()
+            .filter(|t| t.is_named() && t.true_label.is_some());
+        agent.times_named = named
+            .filter(|t| t.pred_label.as_ref() == Some(name))
+            .count();
+    }
+    let unlabelled = count(Outcome::Unlabelled);
+    let (correct, wrong) = (count(Outcome::Correct), count(Outcome::Wrong));
+    let issued = correct + wrong;
+    let coverage = share(issued, known.len() - unlabelled).unwrap_or(0.0);
+    KnownScore {
+        assigned: known.len(),
+        withdrawn,
+        unlabelled,
+        issued,
+        correct,
+        wrong,
+        abstain: silent(AssessmentState::Abstain),
+        insufficient: silent(AssessmentState::Insufficient),
+        unsupported: silent(AssessmentState::Unsupported),
+        degraded: silent(AssessmentState::Degraded),
+        coverage,
+        selective_error: share(wrong, issued),
+        passes_coverage_gate: issued > 0 && coverage >= LEAST_COVERAGE,
+        per_candidate,
+    }
+}
+
+fn joint_success(known: &[ScoredTrial], withdrawn_blocks: &[&str]) -> JointSuccess {
+    let mut blocks: BTreeMap<&str, bool> = BTreeMap::new();
+    for trial in known {
+        let passed = blocks.entry(&trial.block_id).or_insert(true);
+        *passed &= trial.outcome() == Outcome::Correct;
+    }
+    for block in withdrawn_blocks {
+        blocks.insert(block, false);
+    }
+    let passed = blocks.iter().filter(|(_, passed)| **passed);
+    let passed: Vec<String> = passed.map(|(block, _)| block.to_string()).collect();
+    JointSuccess {
+        scheduled_blocks: blocks.len(),
+        passed_blocks: passed.len(),
+        rate: share(passed.len(), blocks.len()).unwrap_or(0.0),
+        blocks: passed,
+    }
+}
+
+fn outsider_score(outsiders: &[ScoredTrial], withdrawn: usize) -> OutsiderScore {
+    let count = |state| outsiders.iter().filter(|t| t.state == state).count();
+    let (insufficient, unsupported, degraded) = (
+        count(AssessmentState::Insufficient),
+        count(AssessmentState::Unsupported),
+        count(AssessmentState::Degraded),
+    );
+    let assigned = outsiders.len();
+    let eligible = assigned - insufficient - unsupported - degraded;
+    let named = outsiders.iter().filter(|t| t.is_named()).count();
+    let by_agent = outsiders_by_agent(outsiders);
+    OutsiderScore {
+        assigned,
+        withdrawn,
+        agents: by_agent.iter().filter(|a| a.agent.is_some()).count(),
+        eligible,
+        named_wrongly: named,
+        abstain: count(AssessmentState::Abstain),
+        insufficient,
+        unsupported,
+        degraded,
+        naming_rate_assigned: share(named, assigned),
+        naming_rate_eligible: share(named, eligible),
+        by_agent,
+    }
+}
+
+fn outsiders_by_agent(outsiders: &[ScoredTrial]) -> Vec<OutsiderAgent> {
+    count_by_agent(
+        outsiders
+            .iter()
+            .map(|t| (t.true_label.as_deref(), t.is_named())),
+    )
+}
+
+fn paired_sensitivity(known: &[ScoredTrial]) -> PairedSensitivity {
+    let mut blocks: BTreeMap<&str, Vec<&ScoredTrial>> = BTreeMap::new();
+    for trial in known.iter().filter(|t| t.true_label.is_some()) {
+        blocks.entry(&trial.block_id).or_default().push(trial);
+    }
+    let mut found = PairedSensitivity::default();
+    for trials in blocks.values() {
+        for (i, a) in trials.iter().enumerate() {
+            for b in &trials[i + 1..] {
+                if a.condition != b.condition {
+                    continue;
+                }
+                let changed = (a.state, &a.pred_label) != (b.state, &b.pred_label);
+                let renamed = a.is_named() && b.is_named() && a.pred_label != b.pred_label;
+                match (a.true_label == b.true_label, a.runner == b.runner) {
+                    (true, false) => {
+                        found.runner_pairs += 1;
+                        found.change_runner_all_state += usize::from(changed);
+                        found.change_runner_both_issued += usize::from(renamed);
+                    }
+                    (false, true) => {
+                        found.agent_pairs += 1;
+                        found.change_agent_all_state += usize::from(changed);
+                        found.change_agent_both_issued += usize::from(renamed);
+                    }
+                    // Repeats, or trials that differ in more than one way.
+                    (true, true) | (false, false) => {}
+                }
+            }
+        }
+    }
+    found
+}
+
+fn uncertainty(known: &[ScoredTrial], outsiders: &[ScoredTrial], seed: u64) -> Uncertainty {
+    let mut groups: BTreeMap<&str, (usize, usize, usize)> = BTreeMap::new();
+    for trial in known {
+        let (labelled, correct, wrong) = groups.entry(trial.group()).or_default();
+        match trial.outcome() {
+            Outcome::Correct => *correct += 1,
+            Outcome::Wrong => *wrong += 1,
+            Outcome::Silent => {}
+            Outcome::Unlabelled => continue,
+        }
+        *labelled += 1;
+    }
+    let judged = groups.values().filter(|(labelled, _, _)| *labelled > 0);
+    let accuracy: Vec<_> = judged
+        .map(|(labelled, correct, _)| (*correct, *labelled))
+        .collect();
+    // A group without a single answer says nothing about how often answers are wrong.
+    let answers = groups
+        .values()
+        .map(|(_, correct, wrong)| (*wrong, correct + wrong));
+    let errors: Vec<_> = answers.filter(|(_, answers)| *answers > 0).collect();
+    let naming: Vec<_> = outsiders_by_agent(outsiders)
+        .into_iter()
+        .filter(|a| a.agent.is_some())
+        .map(|a| (a.named, a.trials))
+        .collect();
+
+    let blocks = |trials: &mut dyn Iterator<Item = &ScoredTrial>| {
+        trials
+            .map(|t| t.block_id.as_str())
+            .collect::<BTreeSet<_>>()
+            .len()
+    };
+    let is_answer = |t: &&ScoredTrial| matches!(t.outcome(), Outcome::Correct | Outcome::Wrong);
+    let no_errors = errors.iter().all(|(wrong, _)| *wrong == 0);
+    Uncertainty {
+        blocks: blocks(&mut known.iter()),
+        blocks_with_answers: blocks(&mut known.iter().filter(is_answer)),
+        independent_groups: groups.len(),
+        groups_with_answers: errors.len(),
+        accuracy: share_interval(&accuracy, seed),
+        selective_error: share_interval(&errors, seed),
+        outsider_naming: share_interval(&naming, seed),
+        zero_error_95_upper_limit: no_errors
+            .then(|| zero_error_upper_bound(errors.len(), 0.05).ok())
+            .flatten(),
+    }
+}
+
+fn calibration(known: &[ScoredTrial]) -> Option<ScoreCalibration> {
+    let scored = known.iter().filter(|t| {
+        t.true_label.is_some()
+            && matches!(t.state, AssessmentState::Issued | AssessmentState::Abstain)
+    });
+    // Rows from outside may lack the best guess, but a given name was always the best one.
+    let scored: Vec<(f64, bool, bool)> = scored
+        .filter_map(|t| {
+            let guess = t.best_guess.as_ref().or(t.pred_label.as_ref())?;
+            Some((
+                t.raw_score?,
+                Some(guess) == t.true_label.as_ref(),
+                t.is_named(),
+            ))
+        })
+        .collect();
+    let named = scored.iter().filter(|(_, _, named)| *named);
+    Some(ScoreCalibration {
+        all_scored: reliability(scored.iter().map(|(p, right, _)| (*p, *right)))?,
+        named_only: reliability(named.map(|(p, right, _)| (*p, *right))),
+    })
+}
+
+fn reliability(scores: impl Iterator<Item = (f64, bool)>) -> Option<Reliability> {
+    let (probabilities, outcomes): (Vec<f64>, Vec<bool>) = scores.unzip();
+    let found = brier_calibration(&probabilities, &outcomes, CALIBRATION_BINS).ok()?;
+    let bins = found.bins.into_iter().map(|bin| {
+        let filled = |value: f64| (bin.support > 0).then_some(value);
+        ReliabilityBin {
+            lower_edge: bin.lower_edge,
+            upper_edge: bin.upper_edge,
+            trials: bin.support,
+            mean_predicted: filled(bin.mean_predicted),
+            observed_frequency: filled(bin.observed_frequency),
+        }
+    });
+    Some(Reliability {
+        trials: found.n,
+        brier_loss: found.brier_loss,
+        expected_calibration_error: found.expected_calibration_error,
+        bins: bins.collect(),
+    })
+}

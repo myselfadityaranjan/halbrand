@@ -1,39 +1,112 @@
-# Research Protocols (`hollin`)
+# Research protocols
 
-Halbrand enforces separate data contracts, estimators, calibration procedures, and scorecards for its two research recipes inside `python/halbrand/hollin/`.
+Halbrand has two recipes, each with its own rules. Protocol A asks which agent made a recording. Protocol B asks whether a later session fits one enrolled profile.
 
-## Protocol A: Open-Set Agent Attribution
+## Protocol A: which agent was it?
 
-1. **Crossed Experimental Design (`westfold`)**: Require candidates to overlap across runners and conditions inside matched task blocks. Only completed trials count as collected. The status is `confounded_no_overlap` when some candidates share no runner with the rest, even through a chain of others. Diagonal designs (`A/X, B/Y`) are refused for unqualified attribution unless `allow_negative_control=True` is explicitly set.
-2. **Lineage-Disjoint Partitions**: Task clones, retries, and sibling windows stay grouped inside a single partition (`fit`, `selection`, `calibration`, `test`). Models learn from `fit`, are compared on `selection`, and get their thresholds from `calibration` alone.
-3. **Unfamiliar Outsiders**: `plan()` also splits outsiders by the agent behind them, so the agents in the final test were never used before it. This needs at least three outsider agents. With two, development and calibration share one. With one, none is left for the test. An outsider trial whose task and agent fall in different splits is excluded, and `plan()` reports how many were.
-4. **Training-Only Frozen Preprocessing**: `FrozenPreprocessor` fits median imputation and scaling solely on `fit` rows and enforces Rust `anor` positional column-order checks before every transform.
-5. **Built-In Baselines & Challenger**:
-   - `majority` — training prior baseline
-   - `single_feature` — best single scalar feature chosen on training rows
-   - `context_only_diagnostic` — predicts labels from environment metadata alone to flag experimental shortcuts
-   - `cell_purity` — exact-key empirical lookup with `min_support` and `min_purity`
-   - `logistic` — regularized L2 logistic regression
-   - `white_tree` — regularized decision-tree challenger (`WhiteTreeChallenger`)
-6. **Open-Set Calibration (`OpenSetGate`)**: Chooses the top-score and distance thresholds on the `calibration` partition. The gate starts closed, and a closed gate abstains on every trial. `gate.status` in the fit report is one of:
+`Study.train()`, `Study.evaluate()` and `hb.compare_runs()` follow these steps, and so do `halbrand fit`, `halbrand test` and `halbrand compare`. The code is in the Rust crate `halbrand-hollin`.
 
-    | Status | Meaning |
-    | --- | --- |
-    | `open` | A threshold keeps outsider naming within the limit and earns more than silence. |
-    | `no_calibration_trials` | There are no usable calibration trials. |
-    | `no_calibration_outsiders` | There are no usable calibration outsiders. Set `outside_candidate_test = false` to study only the listed agents. |
-    | `no_threshold_met_outsider_limit` | Every threshold names too many outsiders. |
-    | `no_threshold_beats_silence` | Names would be wrong too often. A wrong name costs twice what a right one earns. |
+### 1. Compare agents under the same conditions
 
-    `cell_purity` is a lookup baseline and does not use the gate.
-7. **Denominator-Preserving Scorecard**: Reports `known_coverage`, `selective_error` (`None` when zero names are issued), per-candidate recall, joint block success, assigned and eligible outsider naming rates, paired runner/agent factor switches, block-grouped bootstrap CIs, an upper error limit based only on blocks with answers, and proper Brier calibration loss.
+Every agent must share runners and conditions with the others inside the same tasks. Only completed trials count as collected. If some agents share no runner with the rest, even through a chain of others, the plan says `confounded_no_overlap` and training is refused. With `allow_negative_control=True` you can train anyway, and every report is then marked as a negative control.
 
-## Protocol B: 1-to-1 Enrolled Continuity
+`plan()` also reports `context_shortcut_accuracy`: how often the agent can be guessed from the recording setup alone, on tasks that were not used to learn it. A high share means that agents and setups are mixed up.
+
+### 2. Keep related trials together
+
+Copies, retries and other trials of one task stay in one split. Each split has one purpose:
+
+| Split | Purpose |
+| --- | --- |
+| `fit` | Models learn from these trials. |
+| `calibration`, `outsider_calibration` | They decide when a model may name an agent. |
+| `selection`, `outsider_dev` | They choose between models. |
+| `test`, `outsider_test` | They are sealed until `evaluate()`. |
+
+Outsiders are trials of agents that the model does not know. They are also split by the agent behind them, so the outsiders in the test are new. This needs at least three outsider agents. With two, development and calibration share one. With one, none is left for the test. An outsider trial whose task and agent fall in different splits is excluded, and `plan()` says how many were.
+
+### 3. Learn from the fit trials alone
+
+Gaps in the features are filled with the median, and each feature is scaled by its spread. Both come from the fit trials. A trial whose features have another order, unit or cutoff than in training is refused.
+
+| Model | How it scores an agent |
+| --- | --- |
+| `majority` | By the agent's share of the fit trials. It is a baseline that ignores the evidence. |
+| `single_feature` | By logistic regression on the one feature that separates the fit trials best. |
+| `cell_purity` | By the agent's share among fit trials with exactly the same evidence. |
+| `logistic` | By logistic regression on all features, with an L2 penalty. |
+| `white_tree` | By a decision tree with at most five levels and at least three trials in each leaf. |
+
+### 4. Name an agent only when calibration supports it
+
+A model may answer with silence, and it does so until calibration shows that its names can be trusted. This rule is the gate. It names a trial if the best score is high enough, is at least 0.10 above the second best, and the trial is not too far from the fit trials.
+
+Calibration tries fixed limits for the best score (0.50 to 0.90) and for the distance. It drops all limits that name more than `max_outsider_naming_rate` of the calibration outsiders. Among the rest it takes the limits that earn the most, where a wrong name costs twice what a right one earns. If several earn the same, it takes the ones with the fewest outsiders named, then the most right names, and then the strictest limits.
+
+`cell_purity` has nothing to choose. It names a trial if at least 5 fit trials had the same evidence and at least 75% of them were from one agent. The same check applies: if it names too many calibration outsiders, or if its names are not worth more than silence, it stays silent.
+
+`gate.status` in the reports is one of:
+
+| Status | Meaning |
+| --- | --- |
+| `open` | The model may name agents. |
+| `not_calibrated` | The model was never calibrated. `train()` always calibrates. |
+| `no_calibration_trials` | There are no usable calibration trials. |
+| `no_calibration_outsiders` | There are no usable calibration outsiders. Set `outside_candidate_test = false` to study only the listed agents. |
+| `no_threshold_met_outsider_limit` | Every choice of limits names too many outsiders. |
+| `no_threshold_beats_silence` | No limits give names that are right often enough. |
+| `not_used` | A `cell_purity` model from an earlier version, which was never checked. Train again. |
+
+A model with any status but `open` and `not_used` names nobody.
+
+### 5. Select one model before the test
+
+Both models are applied to the `selection` and `outsider_dev` trials, with their gates as calibrated. The one whose right names minus twice its wrong names is larger is selected, and naming an outsider is a wrong name. `selected_because` says how it came about:
+
+| Reason | Meaning |
+| --- | --- |
+| `best_on_selection` | It did better than the other model. |
+| `tied` | Both did equally well, so the one you asked for first is kept. |
+| `no_selection_trials` | There were no trials of known agents to choose on, so the one you asked for first is kept. |
+| `only_model` | Only one model was trained. |
+| `chosen_for_test` | You named it yourself with `--model` when you started the test. |
+
+`selection` in `fit.json` counts right, wrong and silent answers, and shows for each outsider agent how many of its trials were named. The gate has not seen these outsiders. If a model names more of them than the limit allows, the report warns you, because the gate does not hold for new agents.
+
+### 6. Test once, on what was planned
+
+`evaluate()` stops before it looks at any result if
+
+- a setting changed since training,
+- a model file is not the one that `fit.json` describes,
+- a recording, a label, the context or a split of the training trials changed,
+- a test trial was used in training, or is related to a trial that was.
+
+`report()` leaves out an evaluation that tested other models than the ones in `fit.json`, and says so.
+
+No test trial is dropped without a count:
+
+- **Right, wrong, silent.** Shares are of all labelled trials. The error rate is of the names given, and it is empty if there are none.
+- **Unlabelled.** Nobody can say whether a name is right, so these trials are counted on their own.
+- **Withdrawn.** They are counted, take no part in any share, and their block cannot pass.
+- **Outsiders.** Named trials are counted in total and for each outsider agent.
+- **Blocks.** A block passes if every known trial that was planned for it got the right name.
+- **Pairs.** `paired_sensitivity` compares trials of one block that differ only in the runner, or only in the agent. Repeats and trials under another condition are not pairs.
+- **Conditions.** `slices` holds the same counts for every recording condition.
+- **Scores.** `calibration` says whether a score of 0.8 is right in 80% of cases, for all scored trials and for the named ones alone.
+
+Intervals treat related trials as one piece of evidence: known trials by `group_by`, outsiders by agent. There is no interval with fewer than two groups. With fewer than 20 the text calls it rough, because it is then narrower than it should be. If all groups agree, each group counts as one trial, so that a perfect small test does not look certain.
+
+### 7. Compare two runs on the trials they share
+
+`compare` takes the selected model of each run. It uses trials with the same ID, the same recording and the same label. The others are counted under `left_out`, `only_in_a` and `only_in_b`. It lists every setting that differs. The p-value asks how often two equally good runs would differ this much, if each group of related trials could as well have come out the other way round.
+
+## Protocol B: is it still the same person?
 
 !!! warning "Experimental"
     Protocol B is a set of library functions tested on synthetic profiles. It is not available from `hb.Study` or the CLI, and it has never been run on data from real people.
 
-1. **Disjoint-Person Separation**: Population scale floors are fitted only on development participants; never search across unrelated enrolled people.
-2. **Temporal Direction**: Enrollment templates (`EnrolledReference`) are constructed strictly from earlier sessions; later sessions serve as probes.
-3. **Robust Scaled Distance (`RobustContinuityComparator`)**: Computes weighted scaled Manhattan distance across valid overlapping features, emitting `unsupported` on incompatible input modes/units and `insufficient` when sample counts or feature overlap fall below thresholds.
-4. **Frozen Operating Point**: `select_continuity_threshold` maximizes genuine matches under a declared development false-match limit (preferring stricter thresholds on ties) and evaluates familiar and device-shifted cohorts separately with full denominator accounting.
+1. **Other people set the scales.** `fit_population` learns how much each feature varies from development participants, never from the enrolled person.
+2. **Earlier sessions make the profile.** `enroll` builds it from earlier sessions, and later sessions are the probes. A probe is compared with one claimed profile, never searched for among many.
+3. **Not every probe can be compared.** The result is `unsupported` if the probe was recorded with another input mode than the profile, or has other units or features. It is `insufficient` if there are too few samples or too few features in common.
+4. **The threshold is chosen before the test.** `select_continuity_threshold` matches as many genuine probes as it can within a limit on false matches, and takes the strictest threshold in a tie. Familiar and changed devices are reported on their own, with all probes counted.

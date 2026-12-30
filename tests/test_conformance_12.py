@@ -6,17 +6,14 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
-import numpy as np
 import pytest
 
 import halbrand as hb
 from halbrand.hollin import (
     ContinuityComparison,
-    ScoringBatch,
-    TrainingBatch,
-    WhiteTreeChallenger,
     compute_agent_scorecard,
     evaluate_continuity_cohort,
+    score_model,
     select_continuity_threshold,
 )
 from halbrand.niniel import (
@@ -308,40 +305,26 @@ def test_fault_09_dropped_attempts_reconciled(tmp_path: Path) -> None:
     assert missing_traces[0]["reason"] == "browser_navigation_timeout"
 
 
-def test_fault_10_model_mismatch_reordered_columns() -> None:
+def test_fault_10_model_mismatch_reordered_columns(tmp_path: Path) -> None:
     """10 Model mismatch: swapped columns with equal array shape fail prior to inference."""
     compat = json.loads((WEST_GATE / "schema_compat.json").read_text(encoding="utf-8"))
     assert hb.verify_bundle_compatibility(compat["expected"], compat["valid_actual"]) is True
     with pytest.raises(ValueError, match="column order mismatch"):
         hb.verify_bundle_compatibility(compat["expected"], compat["swapped_columns_actual"])
 
-    # Also verify inside hollin WhiteTreeChallenger scoring path
-    x = np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 0.1], [0.1, 1.0]])
-    train = TrainingBatch(
-        values=x,
-        validity_mask=np.ones_like(x, dtype=bool),
-        labels=["A", "B", "A", "B"],
-        feature_names=["col_a", "col_b"],
-        units=["count", "count"],
-        exact_keys=["a", "b", "a", "b"],
-        view_name="counts_v1",
-        view_revision="gil-1.0.0",
-        cutoff_ms=800,
-    )
-    wt = WhiteTreeChallenger().fit(train, seed=111)
-    bad_batch = ScoringBatch(
-        values=x,
-        validity_mask=np.ones_like(x, dtype=bool),
-        feature_names=["col_b", "col_a"],
-        units=["count", "count"],
-        exact_keys=["a", "b", "a", "b"],
-        states=["issued"] * 4,
-        view_name="counts_v1",
-        view_revision="gil-1.0.0",
-        cutoff_ms=800,
-    )
+    # A trained model refuses the same columns in another order.
+    study = hb.Study.synthetic(tmp_path / "s.hb", preset="companion")
+    study.train(estimator="white_tree", challenger=None)
+    observations = [o for o in study.bundle.read_observations() if o["trial_id"].startswith("test")]
+    trial_id = observations[0]["trial_id"]
+    recorded = [o for o in observations if o["trial_id"] == trial_id]
+    view = hb.replay_and_extract_batch(
+        [{"trial_id": trial_id, "observations": recorded}], 800, "path_v1"
+    )[0]["view"]
+    model = study.bundle.read_model("white_tree")
+    assert score_model(model, [view])[0] == ["A", "B"]
     with pytest.raises(ValueError, match="column order mismatch"):
-        wt.score(bad_batch)
+        score_model(model, [{**view, "feature_names": view["feature_names"][::-1]}])
 
 
 def test_fault_11_runtime_overload_bounded_queue() -> None:

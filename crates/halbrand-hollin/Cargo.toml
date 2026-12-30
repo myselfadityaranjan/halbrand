@@ -1,0 +1,23 @@
+[package]
+name = "halbrand-hollin"
+description = "Trains models that name agents by their behaviour, decides when they may give a name, and scores them on sealed trials, for Halbrand."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+halbrand-anor.workspace = true
+halbrand-estel.workspace = true
+halbrand-westfold.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

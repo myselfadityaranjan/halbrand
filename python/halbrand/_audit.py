@@ -12,7 +12,7 @@ from halbrand._bridge import (
     zero_budget_intersection,
 )
 from halbrand._solver import solve_frontier
-from halbrand.hollin import estimators_for_input
+from halbrand.hollin.models import estimators_for_input
 
 # What a model reads: the numeric vector, or the readable key itself.
 FEATURE_VECTOR = "feature_vector"

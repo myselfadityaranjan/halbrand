@@ -24,6 +24,7 @@ Every file is a table, TOML or JSON, so opening a bundle does not run code from 
 
 - **Checksums.** `manifest.json` records a SHA-256 for every file, and each file is checked when it is read. This catches damage, hand edits and mixed-up files. It does not stop someone who also edits the manifest.
 - **`study.toml`.** You can edit it, but the change counts only after you run `plan` again. If the change affects a trained model, train again too.
+- **Models.** `fit.json` holds a checksum of each model file and of the training data. `evaluate()` refuses to test anything else, and `report()` leaves out an evaluation of other models.
 - **Test set.** Every `evaluate()` is logged under `test_set_openings`. Reports say how often the test set was opened, and warn if it was already used to score a different model.
 
 ### Withdrawing a trial or participant
@@ -35,7 +36,7 @@ halbrand withdraw run-01.hb PARTICIPANT_OR_TRIAL_ID --reason "consent withdrawn"
 This takes effect at once:
 
 - Models, gates and reports that used the records are blocked. That includes calibration and selection trials, not only the ones a model was fitted on.
-- Later steps leave the withdrawn trials out, so training again gives a usable model. Their blocks stay in the audit as incomplete.
+- Later steps leave the withdrawn trials out, so training again gives a usable model. Their blocks stay in the audit as incomplete. A test counts them as `withdrawn`, leaves them out of every share, and does not let their blocks pass.
 
 The data stays on disk until you add `--delete`, which permanently removes the withdrawn observations, context and labels, and every model and report made from them. The design tables keep a row per trial, with no participant ID. Copies you made elsewhere are not affected.
 
@@ -267,7 +268,12 @@ Keep every planned trial in `assignments.parquet`, whatever happened to it. Set 
 
 ### Results by condition
 
-`evaluate()` breaks results down by every context field that differs between test trials, under `slices`. Each value says whether the model saw it in training, so a drop on a new platform or runner is not hidden by the average.
+`evaluate()` breaks results down by every context field that differs among the fit and test trials, under `slices`. A drop on a new platform or runner is then not hidden by the average. Each value has the counts of right, wrong, silent and unlabelled trials, the outsiders named, and two flags:
+
+- `seen_in_fit`: the model learned from trials with this value.
+- `seen_in_calibration`: its limits were chosen on trials with this value.
+
+A field with more than 20 values among the test trials is summed up under `wide_fields`, once for the values seen in the fit trials and once for all others. The report warns about test trials whose value no fit trial had, except for the fields in `group_by`, which differ by design.
 
 ### Design settings
 
@@ -279,7 +285,7 @@ Keep every planned trial in `assignments.parquet`, whatever happened to it. Set 
 
 Both `vary` and `group_by` can use any context field. Records passed to `write_context` may carry fields of your own, such as `action_limit`, as short text, numbers or true/false. Other tables reject fields they do not know.
 
-With `outside_candidate_test = true` (the default), a model may name agents only after calibration on outsiders. `max_outsider_naming_rate` is the largest share of calibration outsiders that may be given a known name.
+With `outside_candidate_test = true` (the default), a model may name agents only after calibration on outsiders. `max_outsider_naming_rate` is the largest share of calibration outsiders that may be given a known name. It applies to every model. [Protocol A](protocols.md#4-name-an-agent-only-when-calibration-supports-it) explains how the limits are chosen.
 
 ### Extraction settings
 

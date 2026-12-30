@@ -20,8 +20,8 @@ import analyse
 import numpy as np
 from build import CUTOFFS, VIEWS, build_study, read_traces
 
-from halbrand.hollin.model_files import load_model
-from halbrand.study import _extract_feature_map, _to_scoring_batch
+from halbrand.hollin import score_model
+from halbrand.study import _extract_feature_map
 
 
 def outcome(named: np.ndarray, right: np.ndarray, known: np.ndarray) -> dict[str, Any]:
@@ -72,18 +72,17 @@ def run_cell(pair: tuple[str, str], view: str, cutoff: int) -> dict[str, Any]:
         )
         splits = [s for s in study.bundle.read_splits() if s["excluded_reason"] is None]
 
-        def scored(model: Any, roles: tuple[str, str]) -> tuple[np.ndarray, ...]:
+        def scored(model: dict[str, Any], roles: tuple[str, str]) -> tuple[np.ndarray, ...]:
             trials = [s["trial_id"] for s in splits if s["role"] in roles]
-            batch = _to_scoring_batch(trials, features, view_name=view, cutoff_ms=cutoff)
-            margins = model.score(batch)
-            guess = [margins.classes[int(i)] for i in np.argmax(margins.scores, axis=1)]
+            agents, scores = score_model(model, [features[t]["view"] for t in trials])
+            guess = [agents[int(i)] for i in np.argmax(scores, axis=1)]
             right = np.array([g == labels[t] for g, t in zip(guess, trials, strict=True)])
             known = np.array([labels[t] in pair for t in trials])
-            return np.max(margins.scores, axis=1), right, known
+            return np.max(scores, axis=1), right, known
 
         cell: dict[str, Any] = {"pair": list(pair), "view": view, "cutoff": cutoff}
         for name in ("logistic", "white_tree"):
-            model, _ = load_model(study.bundle.read_model(name))
+            model = study.bundle.read_model(name)
             threshold = best_threshold(*scored(model, ("calibration", "outsider_calibration")))
             scores, right, known = scored(model, ("test", "outsider_test"))
             peeked = [outcome(scores >= t, right, known) for t in np.unique(scores)]

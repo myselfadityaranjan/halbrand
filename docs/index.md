@@ -35,7 +35,7 @@ Underneath Python, a compiled Rust core (`PyO3` + `Rayon`) handles schema valida
 
 | Layer | Implementation | Responsibility |
 | --- | --- | --- |
-| Core Engine | Rust (`anor`, `ithil`, `gil`, `westfold`, `estel`) | Data contracts, two-clock replay, feature extraction, lineage splits, exact feasibility optimization, uncertainty bounds |
-| Python Host | Python + PyO3 (`halbrand._core`, `hollin`, `niniel`, `storage`) | `.hb` Parquet bundles, isolated model training, open-set calibration, Protocol B continuity, CLI |
+| Core Engine | Rust (`anor`, `ithil`, `gil`, `westfold`, `estel`, `hollin`) | Data contracts, two-clock replay, feature extraction, lineage splits, exact feasibility optimization, uncertainty bounds, models and their sealed test |
+| Python Host | Python + PyO3 (`halbrand._core`, `hollin`, `niniel`, `storage`) | `.hb` Parquet bundles, the `Study` API, Protocol B continuity, CLI |
 | Browser Host | TypeScript + WebAssembly (`halbrand-wasm`, `@halbrand/browser`) | Content-free browser event collection and feature extraction from the same Rust code (experimental) |
 | Benchmarks | Rust Criterion (`silvertine`) | Replay, extraction, and Minimum *p*-Union throughput profiling |

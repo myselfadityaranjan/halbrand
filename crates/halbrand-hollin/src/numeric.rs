@@ -1,0 +1,164 @@
+//! The few numeric helpers that the models need.
+
+/// A table of numbers stored row by row.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Matrix {
+    columns: usize,
+    values: Vec<f64>,
+}
+
+impl Matrix {
+    /// Builds a table from rows that all have `columns` values.
+    pub fn from_rows<R: AsRef<[f64]>>(columns: usize, rows: impl IntoIterator<Item = R>) -> Self {
+        let mut values = Vec::new();
+        for row in rows {
+            debug_assert_eq!(row.as_ref().len(), columns);
+            values.extend_from_slice(row.as_ref());
+        }
+        Self { columns, values }
+    }
+
+    pub fn columns(&self) -> usize {
+        self.columns
+    }
+
+    pub fn rows(&self) -> impl ExactSizeIterator<Item = &[f64]> + Clone {
+        // A table without columns has no rows worth visiting.
+        self.values.chunks_exact(self.columns.max(1))
+    }
+
+    pub fn column(&self, index: usize) -> impl Iterator<Item = f64> + Clone + '_ {
+        self.values
+            .iter()
+            .skip(index)
+            .step_by(self.columns.max(1))
+            .copied()
+    }
+}
+
+/// Adds in the same order as NumPy, so that limits saved by earlier versions, which used NumPy,
+/// still match the distances computed here to the last bit.
+pub fn sum(values: &[f64]) -> f64 {
+    const BLOCK: usize = 128;
+    let n = values.len();
+    if n < 8 {
+        return values.iter().sum();
+    }
+    if n > BLOCK {
+        let half = n / 2;
+        let half = half - half % 8;
+        return sum(&values[..half]) + sum(&values[half..]);
+    }
+    let mut lanes = [0.0; 8];
+    let chunks = values.chunks_exact(8);
+    let rest = chunks.remainder();
+    for chunk in chunks {
+        for (lane, value) in lanes.iter_mut().zip(chunk) {
+            *lane += value;
+        }
+    }
+    let [a, b, c, d, e, f, g, h] = lanes;
+    let total = ((a + b) + (c + d)) + ((e + f) + (g + h));
+    rest.iter().fold(total, |acc, v| acc + v)
+}
+
+pub fn mean(values: &[f64]) -> f64 {
+    sum(values) / values.len() as f64
+}
+
+/// Standard deviation of a whole population, not of a sample from it.
+pub fn deviation(values: &[f64]) -> f64 {
+    let centre = mean(values);
+    let squares: Vec<f64> = values.iter().map(|v| (v - centre) * (v - centre)).collect();
+    mean(&squares).sqrt()
+}
+
+/// The middle value, or the mean of the two middle values. `None` without values.
+pub fn median(values: &[f64]) -> Option<f64> {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let middle = sorted.len() / 2;
+    match sorted.len() {
+        0 => None,
+        n if n % 2 == 1 => Some(sorted[middle]),
+        _ => Some((sorted[middle - 1] + sorted[middle]) / 2.0),
+    }
+}
+
+/// The value below which a share `q` of the sorted values lies, interpolated between neighbours.
+pub fn quantile(sorted: &[f64], q: f64) -> Option<f64> {
+    let last = sorted.len().checked_sub(1)?;
+    let position = last as f64 * q;
+    let below = position.floor() as usize;
+    let (low, high) = (sorted[below], sorted[(below + 1).min(last)]);
+    let along = position - below as f64;
+    // Measuring from the nearer neighbour keeps the ends exact.
+    Some(if along < 0.5 {
+        low + (high - low) * along
+    } else {
+        high - (high - low) * (1.0 - along)
+    })
+}
+
+/// Position and value of the first largest score. `None` without scores.
+pub fn largest(scores: &[f64]) -> Option<(usize, f64)> {
+    scores.iter().copied().enumerate().reduce(
+        |best, next| {
+            if next.1 > best.1 {
+                next
+            } else {
+                best
+            }
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    #[test]
+    fn known_values() {
+        assert_eq!(mean(&[1.0, 2.0, 6.0]), 3.0);
+        assert_eq!(deviation(&[2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]), 2.0);
+        assert_eq!(median(&[3.0, 1.0, 2.0]), Some(2.0));
+        assert_eq!(median(&[4.0, 1.0, 2.0, 3.0]), Some(2.5));
+        assert_eq!(median(&[]), None);
+        assert_eq!(quantile(&[0.0, 10.0], 0.25), Some(2.5));
+        assert_eq!(quantile(&[0.0, 10.0, 20.0], 0.9), Some(18.0));
+        assert_eq!(quantile(&[7.0], 0.9), Some(7.0));
+        assert_eq!(quantile(&[], 0.9), None);
+        assert_eq!(largest(&[0.2, 0.4, 0.4]), Some((1, 0.4)));
+    }
+
+    #[test]
+    fn a_sum_adds_in_numpys_order() {
+        // From left to right, this harmonic series adds up to 6.282663880299502.
+        let values: Vec<f64> = (1..=300).map(|i| 1.0 / f64::from(i)).collect();
+        assert_eq!(sum(&values), 6.282663880299504);
+        let table = Matrix::from_rows(2, [[1.0, 2.0], [3.0, 4.0]]);
+        assert_eq!(table.column(1).collect::<Vec<_>>(), [2.0, 4.0]);
+        assert_eq!(table.rows().len(), 2);
+    }
+
+    proptest! {
+        #[test]
+        fn a_sum_is_close_to_adding_one_by_one(values in prop::collection::vec(-1e3..1e3f64, 0..600)) {
+            let plain: f64 = values.iter().sum();
+            prop_assert!((sum(&values) - plain).abs() < 1e-8);
+        }
+
+        #[test]
+        fn quantiles_stay_between_their_neighbours(
+            mut values in prop::collection::vec(-1e3..1e3f64, 1..50), q in 0.0..=1.0f64,
+        ) {
+            values.sort_by(f64::total_cmp);
+            let found = quantile(&values, q).unwrap();
+            let below = values.iter().filter(|v| **v < found).count();
+            prop_assert!(values[0] <= found && found <= values[values.len() - 1]);
+            prop_assert!(below as f64 <= (values.len() - 1) as f64 * q + 1.0);
+        }
+    }
+}

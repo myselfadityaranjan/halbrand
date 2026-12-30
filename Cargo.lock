@@ -418,6 +418,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "halbrand-hollin"
+version = "0.3.0"
+dependencies = [
+ "halbrand-anor",
+ "halbrand-estel",
+ "halbrand-westfold",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "halbrand-ithil"
 version = "0.3.0"
 dependencies = [
@@ -435,6 +448,7 @@ dependencies = [
  "halbrand-check",
  "halbrand-estel",
  "halbrand-gil",
+ "halbrand-hollin",
  "halbrand-ithil",
  "halbrand-traces",
  "halbrand-westfold",

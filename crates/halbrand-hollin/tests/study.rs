@@ -1,0 +1,666 @@
+//! From fit trials to a sealed test: selection, checks before the test, and warnings.
+
+mod common;
+
+use common::{
+    easy_study, fit_request, run, settings, test_request, trial, trials, A, B, BETWEEN, FIRST_LOOK,
+};
+use halbrand_hollin::{
+    fit_models, recording_digest, why_evaluation_is_stale, EstimatorName, FitRequest, HollinError,
+    OutsiderAgent, SealedTest, SelectedBecause, TestRequest, TestSet, Trial, WithdrawnTrial,
+};
+use halbrand_westfold::SplitRole::{
+    Calibration, Fit, OutsiderCalibration, OutsiderDev, OutsiderTest, Selection, Test,
+};
+use serde_json::{json, Value};
+use EstimatorName::{CellPurity, Logistic, Majority, WhiteTree};
+
+fn two_models(study: &[Trial], first: EstimatorName, second: EstimatorName) -> FitRequest {
+    FitRequest {
+        challenger: Some(second),
+        ..fit_request(study, first)
+    }
+}
+
+/// A trained study, ready to be tested.
+fn ready(study: &[Trial]) -> TestRequest {
+    let (fit, models) = fit_models(fit_request(study, Logistic)).unwrap();
+    test_request(study, fit, &models)
+}
+
+fn refusal(request: TestRequest) -> HollinError {
+    match SealedTest::new(request) {
+        Ok(_) => panic!("the test should have been refused"),
+        Err(error) => error,
+    }
+}
+
+// --- Selection ---------------------------------------------------------------------------------
+
+#[test]
+fn the_model_with_the_best_names_on_selection_trials_is_selected() {
+    let study = easy_study();
+    let (report, _) = fit_models(two_models(&study, Majority, WhiteTree)).unwrap();
+    assert_eq!(report.selected_model, WhiteTree);
+    assert_eq!(
+        report.selected_because,
+        Some(SelectedBecause::BestOnSelection)
+    );
+    let found = &report.selection[&WhiteTree];
+    assert_eq!(
+        (found.known_trials, found.correct, found.wrong, found.silent),
+        (8, 8, 0, 0)
+    );
+    assert_eq!(report.selection[&Majority].silent, 8);
+}
+
+#[test]
+fn the_reason_for_a_selection_is_stated() {
+    let study = easy_study();
+    let because = |request| fit_models(request).unwrap().0.selected_because;
+    assert_eq!(
+        because(fit_request(&study, Logistic)),
+        Some(SelectedBecause::OnlyModel)
+    );
+    let tied = two_models(&study, Logistic, WhiteTree);
+    assert_eq!(because(tied), Some(SelectedBecause::Tied));
+    let blind: Vec<Trial> = study
+        .into_iter()
+        .filter(|t| t.record.role != Selection)
+        .collect();
+    let without = two_models(&blind, Logistic, WhiteTree);
+    assert_eq!(because(without), Some(SelectedBecause::NoSelectionTrials));
+}
+
+#[test]
+fn outsiders_named_in_development_are_counted_by_agent_and_warned_about() {
+    let mut study = easy_study();
+    study.extend(trials(10, OutsiderCalibration, "far", &BETWEEN));
+    study.extend(trials(6, OutsiderDev, "like A", &A));
+    study.extend(trials(4, OutsiderDev, "unlike any", &BETWEEN));
+    let (report, _) = fit_models(fit_request(&study, Logistic)).unwrap();
+
+    let found = &report.selection[&Logistic];
+    assert_eq!(
+        (found.wrong, found.outsiders_named, found.outsider_trials),
+        (0, 6, 10)
+    );
+    let agent = |agent: &str, trials, named| OutsiderAgent {
+        agent: Some(agent.to_string()),
+        trials,
+        named,
+    };
+    assert_eq!(
+        found.outsider_agents,
+        [agent("like A", 6, 6), agent("unlike any", 4, 0)]
+    );
+    assert_eq!(
+        report.warnings,
+        ["logistic gave a known agent's name to 6 of 10 development outsiders, which its gate had \
+          not seen: that is 60%, above the limit of 10%"]
+    );
+}
+
+#[test]
+fn a_model_that_names_outsiders_loses_to_one_that_does_not() {
+    let mut study = easy_study();
+    // Features alone cannot tell these outsiders from A, but their exact key can.
+    let mut near = trials(4, OutsiderDev, "O", &A);
+    near.iter_mut()
+        .for_each(|t| t.view.exact_key = Some("another key".to_string()));
+    study.extend(near);
+    let (report, _) = fit_models(two_models(&study, Logistic, CellPurity)).unwrap();
+    assert_eq!(report.selection[&Logistic].outsiders_named, 4);
+    assert_eq!(report.selected_model, CellPurity);
+}
+
+#[test]
+fn too_few_outsiders_to_check_the_limit_are_warned_about() {
+    let warnings = |count, limit| {
+        let mut study = easy_study();
+        study.extend(trials(count, OutsiderCalibration, "O", &BETWEEN));
+        let mut request = fit_request(&study, Logistic);
+        request.settings.gate.max_outsider_naming_rate = limit;
+        fit_models(request).unwrap().0.warnings
+    };
+    assert_eq!(
+        warnings(4, 0.10),
+        ["4 calibration outsiders cannot check a limit of 10%: naming even one would exceed it, so \
+          use at least 10"]
+    );
+    assert_eq!(
+        warnings(3, 0.0),
+        ["a limit of 0% was only checked on 3 calibration outsiders"]
+    );
+    assert!(warnings(10, 0.10).is_empty());
+    assert!(warnings(0, 0.10).is_empty());
+}
+
+#[test]
+fn missing_trials_are_warned_about_unless_the_study_is_a_negative_control() {
+    let warnings = |negative_control| {
+        let mut request = fit_request(&easy_study(), Logistic);
+        request.missing_trials = 2;
+        request.negative_control = negative_control;
+        fit_models(request).unwrap().0.warnings
+    };
+    assert_eq!(
+        warnings(false),
+        [
+            "2 planned trials are missing from the development tasks, so agents are not compared \
+          under exactly the same conditions"
+        ]
+    );
+    assert!(warnings(true).is_empty());
+}
+
+#[test]
+fn outsiders_count_even_without_a_name() {
+    let mut study = easy_study();
+    study.extend(trials(10, OutsiderCalibration, "?", &A));
+    for t in &mut study {
+        if t.record.is_outsider() {
+            t.record.label = None;
+        }
+    }
+    let (report, _) = fit_models(fit_request(&study, Logistic)).unwrap();
+    let calibration = &report.models[&Logistic].gate.calibration;
+    assert_eq!(calibration.outsider_trials, 10);
+    assert_eq!(calibration.outsider_agents, Some(0));
+}
+
+#[test]
+fn trials_without_evidence_or_label_do_not_train() {
+    let mut study = easy_study();
+    let mut failed = trial("failed", Fit, "B", &A);
+    failed.record.dropped_events = 1;
+    let mut nameless = trial("nameless", Fit, "?", &A);
+    nameless.record.label = None;
+    study.extend([failed, nameless]);
+    let (report, models) = fit_models(fit_request(&study, Logistic)).unwrap();
+    let trained = &report.models[&Logistic];
+    assert_eq!((trained.fit_trials, trained.fit_trials_unusable), (20, 1));
+    assert_eq!(models[&Logistic].agents(), ["A", "B"]);
+}
+
+#[test]
+fn training_needs_fit_trials_with_evidence() {
+    let none: Vec<Trial> = easy_study()
+        .into_iter()
+        .filter(|t| t.record.role != Fit)
+        .collect();
+    let error = fit_models(fit_request(&none, Logistic)).unwrap_err();
+    assert_eq!(error, HollinError::NoFitTrials);
+    let mut silent = easy_study();
+    silent.iter_mut().for_each(|t| t.record.dropped_events = 1);
+    let error = fit_models(fit_request(&silent, Logistic)).unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("no fit trial has enough evidence for counts_v1@800"));
+}
+
+// --- Checks before the test --------------------------------------------------------------------
+
+#[test]
+fn a_model_from_another_training_is_refused() {
+    let mut request = ready(&easy_study());
+    let stored = request.models.get_mut(&Logistic).unwrap();
+    stored.sha256 = "checksum of another file".to_string();
+    assert_eq!(
+        refusal(request).to_string(),
+        "model/logistic.json is not the model that report/fit.json describes; train again"
+    );
+}
+
+#[test]
+fn data_that_changed_after_training_is_refused() {
+    let study = easy_study();
+    type Edit = fn(&mut TestRequest);
+    let edits: [Edit; 6] = [
+        |r| r.development[0].label = Some("B".to_string()),
+        |r| r.development[0].role = Selection,
+        |r| r.development[0].group_id = "another group".to_string(),
+        |r| r.development[0].recording_sha256 = "another recording".to_string(),
+        |r| {
+            let context = &mut r.development[0].context;
+            context.insert("runner".to_string(), "Y".to_string());
+        },
+        |r| {
+            r.development.pop();
+        },
+    ];
+    for edit in edits {
+        let mut request = ready(&study);
+        edit(&mut request);
+        assert_eq!(refusal(request), HollinError::TrainingDataChanged);
+    }
+    let mut reordered = ready(&study);
+    reordered.development.reverse();
+    assert!(SealedTest::new(reordered).is_ok());
+}
+
+#[test]
+fn settings_that_changed_after_training_are_refused() {
+    let mut request = ready(&easy_study());
+    request.settings.gate.max_outsider_naming_rate = 0.5;
+    assert_eq!(
+        refusal(request).to_string(),
+        "gate.max_outsider_naming_rate in study.toml changed since training, from 0.1 to 0.5; \
+         train again"
+    );
+}
+
+#[test]
+fn test_trials_that_shaped_a_model_are_refused() {
+    let mut request = ready(&easy_study());
+    let first = request.trials[0].record.trial_id.clone();
+    request.made_from.insert(first);
+    assert_eq!(
+        refusal(request),
+        HollinError::TestTrialsReused { reused: 1 }
+    );
+}
+
+#[test]
+fn a_test_needs_known_trials_and_a_trained_model() {
+    let mut request = ready(&easy_study());
+    request.trials = trials(3, OutsiderTest, "O", &A);
+    assert_eq!(refusal(request), HollinError::NoTestTrials);
+    let mut request = ready(&easy_study());
+    request.models.clear();
+    assert!(matches!(refusal(request), HollinError::NotTrained { .. }));
+    let mut request = ready(&easy_study());
+    request.chosen = Some(WhiteTree);
+    assert_eq!(
+        refusal(request).to_string(),
+        "no model called 'white_tree' was trained; run fit first, or choose one of: logistic"
+    );
+}
+
+// --- The test ----------------------------------------------------------------------------------
+
+#[test]
+fn unlabelled_trials_are_neither_right_nor_wrong_nor_outsiders() {
+    let mut study = easy_study();
+    for t in study.iter_mut().filter(|t| t.record.role == Test).take(2) {
+        t.record.label = None;
+    }
+    let (_, report) = run(&study, fit_request(&study, Logistic)).unwrap();
+    let result = &report.models[&Logistic];
+    let known = &result.scorecard.known;
+    assert_eq!((known.assigned, known.unlabelled), (12, 2));
+    assert_eq!((known.correct, known.wrong), (10, 0));
+    assert_eq!((known.coverage, known.selective_error), (1.0, Some(0.0)));
+    assert_eq!(known.per_candidate.keys().collect::<Vec<_>>(), ["A", "B"]);
+    assert_eq!(result.scorecard.outsider.assigned, 0);
+    assert_eq!(
+        json!(result.known_predictions[0])["true_label"],
+        Value::Null
+    );
+}
+
+#[test]
+fn withdrawn_trials_are_counted_and_leave_their_block_incomplete() {
+    let mut study = easy_study();
+    for t in study.iter_mut().filter(|t| t.record.role == Test) {
+        t.record.block_id = "one block".to_string();
+    }
+    let mut request = ready(&study);
+    let gone = request.trials.remove(0);
+    request.withdrawn = vec![
+        WithdrawnTrial {
+            block_id: gone.record.block_id,
+            outsider: false,
+        },
+        WithdrawnTrial {
+            block_id: "elsewhere".to_string(),
+            outsider: true,
+        },
+    ];
+    let report = SealedTest::new(request).unwrap().run(FIRST_LOOK).unwrap();
+    let card = &report.models[&Logistic].scorecard;
+    assert_eq!(
+        (
+            card.known.assigned,
+            card.known.withdrawn,
+            card.known.correct
+        ),
+        (11, 1, 11)
+    );
+    assert_eq!(card.outsider.withdrawn, 1);
+    let blocks = &card.joint_task_success;
+    assert_eq!((blocks.scheduled_blocks, blocks.passed_blocks), (1, 0));
+}
+
+#[test]
+fn conditions_that_training_never_met_are_warned_about() {
+    let mut study = easy_study();
+    for t in &mut study {
+        let on = if t.record.role == Test {
+            "tablet"
+        } else {
+            "laptop"
+        };
+        t.record
+            .context
+            .insert("platform".to_string(), on.to_string());
+        t.record
+            .context
+            .insert("task_lineage".to_string(), t.record.trial_id.clone());
+        t.record
+            .context
+            .insert("site".to_string(), format!("site of {on}"));
+    }
+    let mut request = fit_request(&study, Logistic);
+    request.settings.group_by = vec!["site".to_string()];
+    let (_, report) = run(&study, request).unwrap();
+    assert_eq!(
+        report.warnings,
+        ["12 of 12 test trials ran on platform = tablet, unlike every trial the model learned from"]
+    );
+    let slices = &report.models[&Logistic].conditions.slices;
+    // Every test trial has the same platform, and it still shows, because training had another.
+    assert_eq!(slices.keys().collect::<Vec<_>>(), ["platform", "site"]);
+    let tablet = &slices["platform"]["tablet"];
+    assert!(!tablet.seen_in_fit && !tablet.seen_in_calibration);
+    assert_eq!((tablet.known.correct, tablet.groups), (12, 12));
+}
+
+#[test]
+fn a_trial_that_was_too_poor_to_learn_from_does_not_make_a_condition_familiar() {
+    let mut study = easy_study();
+    for t in study.iter_mut().filter(|t| t.record.role == Test) {
+        let context = &mut t.record.context;
+        context.insert("platform".to_string(), "tablet".to_string());
+    }
+    let mut lossy = trial("lossy", Fit, "A", &A);
+    lossy.record.dropped_events = 1;
+    let context = &mut lossy.record.context;
+    context.insert("platform".to_string(), "tablet".to_string());
+    study.push(lossy);
+    let (_, report) = run(&study, fit_request(&study, Logistic)).unwrap();
+    let tablet = &report.models[&Logistic].conditions.slices["platform"]["tablet"];
+    assert!(!tablet.seen_in_fit);
+}
+
+#[test]
+fn how_evidence_was_stored_is_not_a_condition() {
+    let mut study = easy_study();
+    for (i, t) in study.iter_mut().enumerate() {
+        let context = &mut t.record.context;
+        for field in ["trial_id", "task_lineage", "source_granularity"] {
+            context.insert(field.to_string(), format!("{i}"));
+        }
+    }
+    let (_, report) = run(&study, fit_request(&study, Logistic)).unwrap();
+    let conditions = &report.models[&Logistic].conditions;
+    assert!(conditions.slices.is_empty() && conditions.wide_fields.is_empty());
+    assert!(report.warnings.is_empty());
+}
+
+#[test]
+fn a_condition_that_only_outsiders_met_in_calibration_counts_as_calibration() {
+    let mut study = easy_study();
+    study.extend(trials(10, OutsiderCalibration, "O", &BETWEEN));
+    for t in &mut study {
+        let on = match t.record.role {
+            OutsiderCalibration | Test => "tablet",
+            _ => "laptop",
+        };
+        let context = &mut t.record.context;
+        context.insert("platform".to_string(), on.to_string());
+    }
+    let (_, report) = run(&study, fit_request(&study, Logistic)).unwrap();
+    let tablet = &report.models[&Logistic].conditions.slices["platform"]["tablet"];
+    assert!(!tablet.seen_in_fit && tablet.seen_in_calibration);
+}
+
+#[test]
+fn a_warning_lists_a_few_new_values_and_counts_many() {
+    let warning = |values: usize| {
+        let mut study = easy_study();
+        let sealed = study.iter_mut().filter(|t| t.record.role == Test);
+        for (i, t) in sealed.enumerate() {
+            let site = format!("s{}", i % values);
+            t.record.context.insert("site".to_string(), site);
+        }
+        run(&study, fit_request(&study, Logistic))
+            .unwrap()
+            .1
+            .warnings
+    };
+    assert!(warning(2)[0].contains("ran on site = s0 or s1, unlike"));
+    assert!(warning(5)[0].contains("ran on 5 values of site, unlike"));
+}
+
+#[test]
+fn a_condition_that_only_calibration_met_is_not_called_seen_in_fit() {
+    let mut study = easy_study();
+    for t in &mut study {
+        let on = if t.record.role == Fit {
+            "laptop"
+        } else {
+            "tablet"
+        };
+        t.record
+            .context
+            .insert("platform".to_string(), on.to_string());
+    }
+    let (_, report) = run(&study, fit_request(&study, Logistic)).unwrap();
+    let tablet = &report.models[&Logistic].conditions.slices["platform"]["tablet"];
+    assert!(!tablet.seen_in_fit && tablet.seen_in_calibration);
+    assert_eq!(report.warnings.len(), 1);
+}
+
+#[test]
+fn twenty_values_are_still_listed() {
+    let fields = |values: usize| {
+        let mut study = easy_study();
+        study.extend(trials(8, Test, "A", &[3.0, 1.0]));
+        for (i, t) in study
+            .iter_mut()
+            .filter(|t| t.record.role == Test)
+            .enumerate()
+        {
+            let customer = format!("c{}", i % values);
+            t.record.context.insert("customer".to_string(), customer);
+        }
+        let (_, report) = run(&study, fit_request(&study, Logistic)).unwrap();
+        let found = report.models[&Logistic].conditions.clone();
+        (found.slices.len(), found.wide_fields.len())
+    };
+    // The study has 20 test trials.
+    assert_eq!(fields(20), (1, 0));
+}
+
+#[test]
+fn a_field_with_many_values_is_summed_up() {
+    let mut study = easy_study();
+    for (i, t) in study.iter_mut().enumerate() {
+        t.record
+            .context
+            .insert("customer".to_string(), format!("c{}", i % 30));
+    }
+    study.extend((0..20).map(|i| {
+        let mut t = trial(&format!("extra {i}"), Test, "A", &A);
+        t.record
+            .context
+            .insert("customer".to_string(), format!("new {i}"));
+        t
+    }));
+    let (_, report) = run(&study, fit_request(&study, Logistic)).unwrap();
+    let conditions = &report.models[&Logistic].conditions;
+    assert!(!conditions.slices.contains_key("customer"));
+    let wide = &conditions.wide_fields["customer"];
+    let (seen, new) = (
+        wide.seen_in_fit.as_ref().unwrap(),
+        wide.not_seen_in_fit.as_ref().unwrap(),
+    );
+    assert!(seen.seen_in_fit && !new.seen_in_fit);
+    assert_eq!(seen.known.assigned + new.known.assigned, 32);
+    assert!(new.known.assigned >= 20);
+}
+
+#[test]
+fn naming_too_many_test_outsiders_is_warned_about() {
+    let mut study = easy_study();
+    study.extend(trials(5, OutsiderTest, "O", &A));
+    let (_, report) = run(&study, fit_request(&study, Logistic)).unwrap();
+    assert_eq!(
+        report.warnings,
+        [
+            "logistic gave a known agent's name to 5 of 5 test outsiders: that is 100%, above the \
+          limit of 10%"
+        ]
+    );
+    assert_eq!(report.models[&Logistic].scorecard.outsider.agents, 1);
+}
+
+#[test]
+fn predictions_say_under_which_conditions_a_trial_ran() {
+    let mut study = easy_study();
+    for t in &mut study {
+        let context = &mut t.record.context;
+        context.insert("condition".to_string(), "low".to_string());
+    }
+    let (_, report) = run(&study, fit_request(&study, Logistic)).unwrap();
+    let first = &report.models[&Logistic].known_predictions[0];
+    assert_eq!(first.scored.runner.as_deref(), Some("X"));
+    assert_eq!(first.scored.condition.as_deref(), Some("low"));
+    assert_eq!(first.scored.group(), study_group(&study));
+}
+
+/// The group of the first test trial.
+fn study_group(study: &[Trial]) -> &str {
+    let first = study.iter().find(|t| t.record.role == Test).unwrap();
+    &first.record.group_id
+}
+
+#[test]
+fn a_test_set_that_was_used_before_is_warned_about() {
+    let look = |others| {
+        let opened = TestSet {
+            times_opened: 3,
+            other_models_tested_before: others,
+        };
+        SealedTest::new(ready(&easy_study()))
+            .unwrap()
+            .run(opened)
+            .unwrap()
+            .warnings
+    };
+    assert!(look(0).is_empty());
+    assert!(look(1)[0].contains("score 1 other model, so"));
+    assert!(look(2)[0].contains("score 2 other models, so"));
+}
+
+#[test]
+fn a_model_that_was_asked_for_is_not_called_selected_on_evidence() {
+    let study = easy_study();
+    let (fit, models) = fit_models(two_models(&study, Majority, WhiteTree)).unwrap();
+    let mut request = test_request(&study, fit, &models);
+    request.chosen = Some(Majority);
+    let report = SealedTest::new(request).unwrap().run(FIRST_LOOK).unwrap();
+    assert_eq!(report.selected_model, Majority);
+    assert_eq!(
+        report.selected_because,
+        Some(SelectedBecause::ChosenForTest)
+    );
+}
+
+// --- Files from other times --------------------------------------------------------------------
+
+#[test]
+fn a_fit_report_from_before_checksums_can_still_be_tested() {
+    let mut request = ready(&easy_study());
+    let mut old = json!(request.fit);
+    let fields = old.as_object_mut().unwrap();
+    fields.remove("training_records_sha256");
+    fields.remove("selected_because");
+    old["models"]["logistic"]
+        .as_object_mut()
+        .unwrap()
+        .remove("sha256");
+    old["models"]["logistic"]["gate"] = json!({ "status": "not_used" });
+    old["selection"]["logistic"] = json!({ "correct": 8, "wrong": 0 });
+    request.fit = serde_json::from_value(old).unwrap();
+    let report = SealedTest::new(request).unwrap().run(FIRST_LOOK).unwrap();
+    assert_eq!(report.models[&Logistic].scorecard.known.correct, 12);
+    assert_eq!(report.warnings.len(), 1);
+    assert!(report.warnings[0].contains("trained by an earlier version of Halbrand"));
+}
+
+#[test]
+fn an_old_cell_purity_model_is_tested_with_a_warning() {
+    let study = easy_study();
+    let (fit, models) = fit_models(fit_request(&study, CellPurity)).unwrap();
+    let mut request = test_request(&study, fit, &models);
+    let file = &mut request.models.get_mut(&CellPurity).unwrap().file;
+    file["gate"] = json!({
+        "status": "not_calibrated", "min_top_score": 0.55, "min_margin_gap": 0.1,
+        "max_ood_z_distance": 4.5, "calibration": {}, "reference": null,
+    });
+    let report = SealedTest::new(request).unwrap().run(FIRST_LOOK).unwrap();
+    assert_eq!(report.models[&CellPurity].scorecard.known.correct, 12);
+    assert_eq!(report.warnings.len(), 1);
+    assert!(report.warnings[0].contains("never checked how many outsiders it names"));
+}
+
+#[test]
+fn an_evaluation_of_other_models_is_stale() {
+    let study = easy_study();
+    let (fit, models) = fit_models(two_models(&study, Logistic, WhiteTree)).unwrap();
+    let request = test_request(&study, fit, &models);
+    let fit = json!(request.fit);
+    let evaluation = json!(SealedTest::new(request).unwrap().run(FIRST_LOOK).unwrap());
+    assert_eq!(why_evaluation_is_stale(&fit, &evaluation), None);
+
+    let mut newer = fit.clone();
+    newer["models"]["logistic"]["sha256"] = json!("checksum of a newer model");
+    let why = why_evaluation_is_stale(&newer, &evaluation).unwrap();
+    assert!(why.contains("tested other models"));
+    let mut gone = fit.clone();
+    gone["models"] = json!({});
+    assert!(why_evaluation_is_stale(&gone, &evaluation).is_some());
+    let mut old = evaluation.clone();
+    old.as_object_mut().unwrap().remove("settings");
+    let mut nameless = evaluation.clone();
+    nameless["models"]["logistic"]["sha256"] = Value::Null;
+    for from_before in [old, nameless] {
+        let why = why_evaluation_is_stale(&fit, &from_before).unwrap();
+        assert!(why.contains("earlier version"));
+    }
+}
+
+#[test]
+fn a_recording_keeps_its_fingerprint_when_rows_move_or_arrive_twice() {
+    let event = |seq: u64, kind: &str, available: i64| {
+        serde_json::from_value(json!({
+            "trial_id": "t", "stream_id": "main", "seq": seq, "event_kind": kind,
+            "occurred_ms": 10, "available_ms": available, "unit": "count",
+            "clock_domain": "service_availability",
+        }))
+        .unwrap()
+    };
+    let digest = |rows: &[_]| recording_digest(rows);
+    let clean = digest(&[event(0, "read", 15), event(1, "open", 25)]);
+    let messy = [
+        event(1, "open", 25),
+        event(0, "read", 900),
+        event(0, "read", 15),
+    ];
+    assert_eq!(digest(&messy), clean);
+    assert_ne!(digest(&[event(0, "read", 15), event(1, "edit", 25)]), clean);
+    assert_ne!(digest(&[event(0, "read", 16), event(1, "open", 25)]), clean);
+    assert_ne!(digest(&[event(0, "read", 15)]), clean);
+}
+
+#[test]
+fn both_agents_and_settings_reach_the_report() {
+    let mut study = easy_study();
+    study.extend(trials(8, Calibration, "B", &B));
+    let (fit, report) = run(&study, fit_request(&study, Logistic)).unwrap();
+    assert_eq!(report.settings, settings());
+    assert_eq!(report.candidates, ["A", "B"]);
+    assert_eq!(fit.models[&Logistic].calibration_trials, 24);
+}

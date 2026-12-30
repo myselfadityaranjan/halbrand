@@ -2,6 +2,7 @@
 
 mod check;
 mod design;
+mod models;
 mod records;
 mod replay;
 mod solver;
@@ -32,6 +33,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(sha256_hex_bytes, m)?)?;
     check::add_to(m)?;
     design::add_to(m)?;
+    models::add_to(m)?;
     records::add_to(m)?;
     replay::add_to(m)?;
     solver::add_to(m)?;
