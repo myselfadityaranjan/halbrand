@@ -257,7 +257,10 @@ def test_completed_trials_without_events_are_reported(tmp_path: Path) -> None:
 
     events = study.bundle.read_observations()
     study.bundle.write_observations(e for e in events if e["trial_id"] not in ("b0/A/X", "b4/A/X"))
-    advice = "write their observations, or give them the terminal_status no_action"
+    advice = (
+        "either observations are missing, or the agent did nothing, which the "
+        "terminal_status no_action says"
+    )
     everywhere = f"2 completed trials have no events (b0/A/X, b4/A/X): {advice}"
     assert everywhere in study.plan()["warnings"]
     # The audit looks at development trials only, and b4 is in the test set.
@@ -457,7 +460,8 @@ def test_the_example_in_the_documentation_works(
     assert capsys.readouterr().out == output
 
     study = hb.Study("my-study.hb")
-    assert study.plan()["warnings"] == []
+    [warning] = study.plan()["warnings"]
+    assert "`check` ran before the tasks were split" in warning
     assert len(study.bundle.read_observations()) == 60 * (4 + 4 + 3 + 3)
     assert {row["harness_version"] for row in study.bundle.read_context()} == {"1.4"}
     assert len(study.bundle.read_outcomes()) == 240

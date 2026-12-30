@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d82638984c9a0b546d92b4bfa2f05cefe8de0c598c014ede7e15fbe0f62fdf0e # shrinks to records = [ObservationRecord { trial_id: "A", stream_id: "OT__Y_4___3MnO0AHc99_Te_Pa2S", seq: 3651660563360521, event_kind: "vzs-F_Ph-INmv-0_LF-1.-f.bSM4mcB", occurred_ms: 1405876461419976, available_ms: 7734215673112912, device_ms: None, clock_domain: ServiceAvailability, unit: Pixels, value: None, dx: Some(-0.0), dy: Some(-1.5405942809319693e226), segment_id: 3131368720, input_mode: Programmatic, quality_flags: [SegmentReset], revision: 3178070778 }]

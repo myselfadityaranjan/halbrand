@@ -189,6 +189,16 @@ impl Files {
         self.remove_pending()
     }
 
+    /// Fails if a file cannot go to its place, because a folder is there or a file is in the way.
+    fn check_place(&self, name: &str) -> Result<()> {
+        let path = self.path(name);
+        let mut above = path.ancestors().skip(1).take_while(|p| *p != self.root);
+        if path.is_dir() || above.any(Path::is_file) {
+            return Err(BundleError::BadName(name.to_owned()));
+        }
+        Ok(())
+    }
+
     fn put_in_place(&self, name: &str) -> Result<()> {
         let (from, to) = (self.pending(name), self.path(name));
         make_folder_of(&to)?;
@@ -299,6 +309,7 @@ impl Change<'_> {
     /// Everything up to the step that makes the change real, and that step.
     fn prepare(&self, manifest: &str) -> Result<()> {
         let files = self.before.files;
+        self.written.keys().try_for_each(|n| files.check_place(n))?;
         let new_manifest = files.pending(MANIFEST);
         make_folder_of(&new_manifest)?;
         let mut folders = BTreeSet::new();
@@ -392,4 +403,123 @@ fn files_below(folder: &Path) -> io::Result<Vec<String>> {
         }
     }
     Ok(names)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::fs;
+
+    use tempfile::TempDir;
+
+    use super::{sha256_hex, Files, MANIFEST};
+    use crate::{Bundle, BundleError, NewStudy};
+
+    const STUDY: &str = "version = 1\nrecipe = \"agent\"\nclaim = \"model_family\"\n\
+                         candidates = [\"A\", \"B\"]\nviews = [\"order_v1\"]\n\
+                         cutoffs_ms = [800]\nprimary = \"order_v1@800\"\n";
+
+    fn study() -> (TempDir, Bundle, Files) {
+        let folder = tempfile::tempdir().unwrap();
+        let new = NewStudy {
+            revision: "r",
+            owner: "o",
+            scope: "s",
+        };
+        let bundle = Bundle::create(folder.path().join("s.hb"), STUDY, new).unwrap();
+        let files = Files::new(bundle.root());
+        (folder, bundle, files)
+    }
+
+    #[test]
+    fn reading_starts_again_if_the_study_changed_meanwhile() {
+        let (_folder, bundle, files) = study();
+        let attempts = Cell::new(0);
+        let read = files.read(|snapshot| {
+            attempts.set(attempts.get() + 1);
+            if attempts.get() == 1 {
+                bundle.write_model("m", "{}").unwrap();
+                return Err(BundleError::Changed("a file".to_owned()));
+            }
+            snapshot.text("model/m.json")
+        });
+        assert_eq!((read.unwrap().as_str(), attempts.get()), ("{}", 2));
+
+        // An error that has another reason comes back at once.
+        attempts.set(0);
+        let read = files.read(|_| -> super::Result<()> {
+            attempts.set(attempts.get() + 1);
+            Err(BundleError::Changed("a file".to_owned()))
+        });
+        assert!(matches!(read, Err(BundleError::Changed(_))));
+        assert_eq!(attempts.get(), 1);
+    }
+
+    /// Drives without locks let two programs in at once.
+    #[test]
+    fn a_change_notices_another_one_without_the_help_of_locks() {
+        let (_folder, bundle, files) = study();
+        bundle.write_model("m", "{}").unwrap();
+        let mut other = files.manifest().unwrap();
+        other.owner = "someone else".to_owned();
+        let other = crate::json::file(&other).unwrap();
+        let result = files.change(|change| {
+            change.write("model/m.json", b"[]".to_vec());
+            fs::write(files.path(MANIFEST), &other).unwrap();
+            Ok(())
+        });
+        assert!(matches!(result, Err(BundleError::Conflict(MANIFEST))));
+        assert_eq!(fs::read_to_string(files.path(MANIFEST)).unwrap(), other);
+        assert_eq!(bundle.read_model("m").unwrap(), "{}");
+        assert!(!files.pending("model").exists());
+    }
+
+    #[test]
+    fn a_study_is_created_once() {
+        let (_folder, _bundle, files) = study();
+        let manifest = files.manifest().unwrap();
+        let again = files.create(manifest.clone(), "version = 1", |_| Ok(()));
+        assert!(matches!(again, Err(BundleError::AlreadyAStudy(_))));
+        assert_eq!(files.manifest().unwrap(), manifest);
+        assert_eq!(fs::read_to_string(files.path("study.toml")).unwrap(), STUDY);
+    }
+
+    #[test]
+    fn one_checksum_covers_all_tables_and_nothing_else() {
+        let (_folder, _bundle, files) = study();
+        let change = |names: &[&str]| {
+            let work = |change: &mut super::Change| {
+                names
+                    .iter()
+                    .for_each(|n| change.write(n, n.as_bytes().to_vec()));
+                Ok(())
+            };
+            files.change(work).unwrap();
+            files.manifest().unwrap().input_snapshot_sha256
+        };
+        let line = |name: &str| format!("{name}:{}", sha256_hex(name.as_bytes()));
+        let (labels, splits) = ("labels.parquet", "splits.parquet");
+        assert_eq!(change(&["model/m.json"]), sha256_hex(b""));
+        assert_eq!(change(&[splits]), sha256_hex(line(splits).as_bytes()));
+        let both = format!("{}|{}", line(labels), line(splits));
+        assert_eq!(
+            change(&[labels, "report/r.json"]),
+            sha256_hex(both.as_bytes())
+        );
+    }
+
+    /// Found before the change, because a study with a file that has no place cannot change again.
+    #[test]
+    fn a_file_needs_a_place_of_its_own() {
+        let (_folder, bundle, files) = study();
+        bundle.write_model("m", "{}").unwrap();
+        fs::create_dir(files.path("model/taken.json")).unwrap();
+        for name in ["m.json/below", "taken"] {
+            let error = bundle.write_model(name, "{}").unwrap_err();
+            assert!(matches!(error, BundleError::BadName(_)), "{error}");
+        }
+        bundle.write_model("a/b", "[]").unwrap();
+        assert_eq!(bundle.read_model("a/b").unwrap(), "[]");
+        assert_eq!(bundle.read_model("m").unwrap(), "{}");
+    }
 }

@@ -442,26 +442,26 @@ fn many_versions_of_one_event_take_no_longer_than_many_events() {
 fn malformed_records_are_refused_with_a_reason() {
     let too_big = MAX_EXACT_INTEGER + 1;
     let cases: [(Change, &str); 18] = [
-        (|e| e.revision = 0, "revision must be >= 1"),
+        (|e| e.revision = 0, "revision must be at least 1"),
         (|e| e.occurred_ms = -1, "negative timestamp"),
         (|e| e.occurred_ms = 21, "invalid timestamp ordering"),
-        (|e| e.value = Some(f64::NAN), "non-finite"),
-        (|e| e.value = Some(f64::INFINITY), "non-finite"),
-        (|e| e.dx = Some(f64::INFINITY), "non-finite"),
-        (|e| e.dy = Some(f64::NEG_INFINITY), "non-finite"),
+        (|e| e.value = Some(f64::NAN), "must be a finite number"),
+        (|e| e.value = Some(f64::INFINITY), "must be a finite number"),
+        (|e| e.dx = Some(f64::INFINITY), "must be a finite number"),
         (
             |e| e.dx = Some(MAX_EXACT_INTEGER as f64 + 1.0),
             "dx (9.007199254740992e15) must be from -9007199254740991 to 9007199254740991",
         ),
         (|e| e.dy = Some(-1e160), "dy (-1e160) must be from"),
-        (|e| e.stream_id = String::new(), "between 1 and 64"),
-        (|e| e.stream_id = "s".repeat(65), "between 1 and 64"),
-        (|e| e.stream_id = "two words".into(), "characters permitted"),
-        (|e| e.event_kind = "k".repeat(49), "between 1 and 48"),
         (
-            |e| e.event_kind = "caf\u{e9}".into(),
-            "characters permitted",
+            |e| e.dy = Some(f64::NEG_INFINITY),
+            "must be a finite number",
         ),
+        (|e| e.stream_id = String::new(), "1 to 64"),
+        (|e| e.stream_id = "s".repeat(65), "1 to 64"),
+        (|e| e.stream_id = "two words".into(), "ASCII letters"),
+        (|e| e.event_kind = "k".repeat(49), "1 to 48"),
+        (|e| e.event_kind = "caf\u{e9}".into(), "ASCII letters"),
         (
             |e| e.seq = MAX_EXACT_INTEGER as u64 + 1,
             "must be at most 9007199254740991",

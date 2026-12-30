@@ -16,6 +16,7 @@ use halbrand_anor::{
     AssignmentRecord, LabelRecord, ObservationRecord, TerminalStatus, WithdrawalLedger,
 };
 use halbrand_bundle::{Bundle, BundleError, NewStudy, Trust};
+use halbrand_westfold::SplitRole;
 use serde_json::{json, Value};
 
 type Contents = BTreeMap<String, Vec<u8>>;
@@ -196,20 +197,24 @@ fn a_write_that_the_disk_refuses_changes_nothing() {
     use std::os::unix::fs::PermissionsExt;
     let (_folder, bundle) = empty_study();
     small_study(&bundle);
-    let before = everything(bundle.root());
-    let allow = |mode| {
-        let mode = fs::Permissions::from_mode(mode);
-        fs::set_permissions(bundle.root(), mode).unwrap();
+    bundle.revoke("person-1", "asked").unwrap();
+    let before = files(bundle.root());
+    let refuse = |folder: &str, change: &dyn Fn() -> Option<BundleError>| {
+        let folder = bundle.root().join(folder);
+        let allow = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+        allow(0o500);
+        // The administrator may write everywhere, so there is nothing to see.
+        let refused = fs::write(folder.join("probe"), "").is_err();
+        let error = if refused { change() } else { None };
+        allow(0o700);
+        if refused {
+            assert!(matches!(error, Some(BundleError::Io { .. })), "{error:?}");
+            assert_eq!(files(bundle.root()), before);
+        }
     };
-    allow(0o500);
-    // The administrator may write everywhere, so there is nothing to see.
-    let refused = fs::write(bundle.root().join("probe"), "").is_err();
-    let result = bundle.write_model("m", "{\"new\": 1}\n");
-    allow(0o700);
-    if refused {
-        assert!(matches!(result, Err(BundleError::Io { .. })), "{result:?}");
-        assert_eq!(everything(bundle.root()), before);
-    }
+    refuse("", &|| bundle.write_model("m", "{\"new\": 1}\n").err());
+    // The tables are written before it turns out that the model cannot be deleted.
+    refuse("model", &|| bundle.delete_withdrawn().err());
 }
 
 #[test]
@@ -488,6 +493,67 @@ fn a_study_cannot_switch_between_steps_and_times() {
     fs::write(bundle.root().join("study.toml"), &in_steps).unwrap();
     let error = bundle.accept_study().unwrap_err().to_string();
     assert!(error.contains("step_order"), "{error}");
+}
+
+#[test]
+fn a_withdrawal_blocks_what_was_made_from_it() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    bundle.revoke("person-1", "asked").unwrap();
+    assert!(bundle
+        .read_model("m")
+        .unwrap_err()
+        .to_string()
+        .contains("revoked"));
+    assert_eq!(bundle.read_report("r.json").unwrap(), "{}\n");
+    let impact = bundle.revoke("t2", "asked").unwrap();
+    assert_eq!(impact.tainted_artifacts, ["report/r.json"]);
+    assert!(bundle
+        .read_report("r.json")
+        .unwrap_err()
+        .to_string()
+        .contains("revoked"));
+    assert!(bundle.has_report("r.json").unwrap());
+}
+
+#[test]
+fn splits_keep_the_settings_that_made_them() {
+    let (_folder, bundle) = empty_study();
+    let rows = [common::split("t1", "g", SplitRole::Fit)];
+    for made_with in [Some(json!({"seed": 7, "group_by": ["platform"]})), None] {
+        bundle.write_splits(&rows, made_with.clone()).unwrap();
+        assert_eq!(bundle.manifest().unwrap().splits_made_with, made_with);
+    }
+}
+
+#[test]
+fn a_study_that_cannot_run_is_refused_with_a_reason() {
+    for (old, new, reason) in [
+        ("order_v1", "nonsense_v9", "nonsense_v9"),
+        (
+            "\"model_family\"",
+            "\"runner\"",
+            "claim = 'runner' is not supported",
+        ),
+        (
+            "order_v1",
+            "timing_v1",
+            "timing_v1 measures time, so it needs cutoffs_ms",
+        ),
+    ] {
+        let mut study = STUDY.replace(old, new);
+        if new == "timing_v1" {
+            study = study.replace("cutoffs_ms", "cutoffs_steps");
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let new = NewStudy {
+            revision: "r",
+            owner: "o",
+            scope: "s",
+        };
+        let error = Bundle::create(folder.path(), &study, new).unwrap_err();
+        assert!(error.to_string().contains(reason), "{error}");
+    }
 }
 
 #[test]

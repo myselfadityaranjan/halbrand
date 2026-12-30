@@ -6,11 +6,12 @@ use std::fs;
 use std::path::Path;
 
 use halbrand_anor::{
-    AssignmentRecord, ClockDomain, ContextRecord, InputMode, LabelRecord, LabelSource,
+    sha256_hex, AssignmentRecord, ClockDomain, ContextRecord, InputMode, LabelRecord, LabelSource,
     ObservationRecord, PhysicalUnit, PlannedRole, SourceGranularity, TerminalStatus,
 };
 use halbrand_bundle::{Bundle, NewStudy, Trust};
 use halbrand_westfold::{SplitRole, TrialSplitRow};
+use serde_json::Value;
 use tempfile::TempDir;
 
 pub const STUDY: &str = r#"version = 1
@@ -169,4 +170,12 @@ pub fn lay_out(folder: &Path, files: &BTreeMap<String, Vec<u8>>) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, bytes).unwrap();
     }
+}
+
+/// Makes the manifest say that a file is supposed to be as it is.
+pub fn record_checksum(bundle: &Bundle, name: &str, bytes: &[u8]) {
+    let path = bundle.root().join("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["artifact_checksums"][name] = sha256_hex(bytes).into();
+    fs::write(&path, manifest.to_string()).unwrap();
 }

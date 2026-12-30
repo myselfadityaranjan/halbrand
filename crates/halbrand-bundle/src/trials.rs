@@ -53,7 +53,8 @@ impl IncompleteTrials {
             warning(
                 &self.without_events,
                 "no events",
-                "write their observations, or give them the terminal_status no_action",
+                "either observations are missing, or the agent did nothing, which the \
+                 terminal_status no_action says",
             ),
             warning(
                 &self.without_start,

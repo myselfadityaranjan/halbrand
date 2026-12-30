@@ -15,9 +15,9 @@ const PAGE: &str = include_str!(concat!(
 
 /// The rows of the table under the heading of a file, without the two at its top.
 fn documented(file: &str) -> Vec<Vec<&'static str>> {
-    let heading = format!("### `{file}`\n");
-    let (_, section) = PAGE.split_once(&heading).expect("every file has a heading");
-    let table = section.lines().skip_while(|line| !line.starts_with('|'));
+    let heading = format!("### `{file}`");
+    let section = PAGE.lines().skip_while(|line| *line != heading);
+    let table = section.skip_while(|line| !line.starts_with('|'));
     let table = table.take_while(|line| line.starts_with('|')).skip(2);
     let cells = |line: &'static str| {
         let line = line.trim_matches('|');

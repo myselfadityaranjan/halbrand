@@ -240,3 +240,25 @@ fn a_view_that_was_described_by_an_earlier_version_can_be_read() {
     assert_eq!(view.feature_names, ["count_read"]);
     assert!(view.feature_meanings.is_empty());
 }
+
+#[test]
+fn a_manifest_without_its_test_openings_or_of_another_format_is_refused() {
+    let manifest = |format: u32, openings: &str| {
+        let json = format!(
+            r#"{{"schema_version": {format}, "study_revision": "r", "study_sha256": "",
+                "input_snapshot_sha256": "", "extractor_versions": {{}}, "seed": 1, "scope": "s",
+                "owner": "o", "retention_days": 1, "allowed_outputs": []{openings}}}"#
+        );
+        RunManifest::from_json(&json)
+    };
+    let openings = r#", "test_set_openings": [{"opened_at": "now", "models": {"m": "1"}}]"#;
+    let good = manifest(2, openings).unwrap();
+    assert_eq!(good.test_set_openings[0].models["m"], "1");
+    let error = manifest(2, "").unwrap_err().to_string();
+    assert!(error.contains("test_set_openings"), "{error}");
+    let other = manifest(1, openings).unwrap_err();
+    assert!(matches!(
+        other,
+        AnorError::UnsupportedBundleFormat { found: 1, .. }
+    ));
+}

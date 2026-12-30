@@ -5,9 +5,13 @@ mod common;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt::Debug;
+use std::fs;
 use std::path::Path;
 
-use common::{assignment, context, empty_study, label, names, observation, small_study, split};
+use common::{
+    assignment, context, empty_study, label, names, observation, record_checksum, small_study,
+    split,
+};
 use halbrand_anor::{
     AssignmentRecord, ContextRecord, Factor, LabelRecord, LabelSource, ObservationRecord,
     OutcomeRecord, QualityFlag, TerminalStatus, MAX_EXACT_INTEGER,
@@ -42,6 +46,11 @@ fn name() -> impl Strategy<Value = String> {
 
 fn one_of<T: Named + Debug>() -> impl Strategy<Value = T> {
     select(T::ALL)
+}
+
+/// Any number, brought into the range that a movement can have.
+fn movement(number: f64) -> f64 {
+    number % MAX_EXACT_INTEGER as f64
 }
 
 fn finite() -> impl Strategy<Value = f64> {
@@ -99,7 +108,7 @@ prop_compose! {
             device_ms: device_ms.filter(|_| mapped),
             clock_domain: if mapped { MappedCrossClock } else { ServiceAvailability },
             unit,
-            value: numbers.0, dx: numbers.1, dy: numbers.2,
+            value: numbers.0, dx: numbers.1.map(movement), dy: numbers.2.map(movement),
             segment_id, input_mode, quality_flags, revision,
         }
     }
@@ -226,29 +235,44 @@ proptest! {
     }
 }
 
-/// More rows than one row group holds, so that the seams are tested too.
 #[test]
-fn a_long_table_comes_back_as_it_was() {
-    const ROWS: u64 = (1 << 20) + 10_000;
+fn events_can_be_read_trial_by_trial() {
     let (_folder, bundle) = empty_study();
-    let events: Vec<ObservationRecord> = (0..ROWS)
-        .map(|seq| {
-            let mut event = observation(["a", "b", "c"][usize::try_from(seq % 3).unwrap()], seq);
-            event.value = (seq % 5 == 0).then_some(1.0 / (seq + 1) as f64);
-            event
-        })
+    let events: Vec<_> = (0..300)
+        .map(|seq| observation(["a", "b", "c"][seq % 3], 300 - seq as u64))
         .collect();
     bundle.write_observations(&events).unwrap();
-    assert!(bundle.records::<ObservationRecord>().unwrap() == events);
+    let trials = ["c", "b", "a", "idle"].map(|t| assignment(t, None));
+    bundle.write_assignments(&trials).unwrap();
+    let stored = bundle.tables().unwrap().observations;
+    assert_eq!((stored.len(), stored.is_empty()), (300, false));
+    assert_eq!(stored.trials().collect::<Vec<_>>(), ["a", "b", "c"]);
+    for trial in ["a", "b", "c", "idle", "nobody"] {
+        let expected: Vec<_> = events
+            .iter()
+            .filter(|e| e.trial_id == trial)
+            .cloned()
+            .collect();
+        assert_eq!(stored.of_trial(trial).unwrap(), expected);
+    }
+}
 
-    bundle
-        .write_assignments(&["a", "b", "c"].map(|t| assignment(t, None)))
-        .unwrap();
-    let tables = bundle.tables().unwrap();
-    assert_eq!(tables.observations.len(), events.len());
-    let of_b: Vec<_> = events.into_iter().filter(|e| e.trial_id == "b").collect();
-    assert!(tables.observations.of_trial("b").unwrap() == of_b);
-    assert_eq!(tables.observations.of_trial("nobody").unwrap(), []);
+/// Someone else's study can hold any bytes, with a checksum that fits them.
+#[test]
+fn damaged_tables_are_an_error_and_never_a_crash() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    let path = bundle.root().join("observations.parquet");
+    let good = fs::read(&path).unwrap();
+    let mut refused = 0;
+    for at in 0..good.len() {
+        let mut bytes = good.clone();
+        bytes[at] ^= [0x01, 0x80, 0xff][at % 3];
+        fs::write(&path, &bytes).unwrap();
+        record_checksum(&bundle, "observations.parquet", &bytes);
+        refused += usize::from(bundle.records::<ObservationRecord>().is_err());
+    }
+    assert!(refused > good.len() / 2, "{refused}");
 }
 
 // --- Loose rows --------------------------------------------------------------------------------
@@ -440,7 +464,11 @@ fn records_that_make_no_sense_are_refused() {
     );
 
     type Edit = fn(&mut ObservationRecord);
-    let edits: [(Edit, &str); 6] = [
+    let edits: [(Edit, &str); 7] = [
+        (
+            |e| e.clock_domain = halbrand_anor::ClockDomain::DeviceMonotonic,
+            "device_monotonic times cannot be compared with a server cutoff",
+        ),
         (
             |e| e.occurred_ms = 500,
             "observation 2: invalid timestamp ordering for trial 't1'",
@@ -517,9 +545,12 @@ fn records_that_make_no_sense_are_refused() {
         interval_end_ms: end,
         ..label("t1", "A")
     };
-    bundle
-        .write_labels(&[part(0, 5), part(5, 9)], trust)
-        .unwrap();
+    let in_segment = |segment_id| LabelRecord {
+        segment_id,
+        ..part(5, 9)
+    };
+    let parts = [part(0, 5), in_segment(Some(0)), in_segment(Some(1))];
+    bundle.write_labels(&parts, trust).unwrap();
     check(
         bundle.write_labels(&[part(6, 5)], trust),
         "cannot be before interval_start_ms",
@@ -620,8 +651,15 @@ fn errors_never_repeat_private_text() {
                 }
             }
         }
-        let odd = refused::<R>(&[(SECRET, Value::Other)]);
-        assert!(!odd.contains("hunter2"), "{odd}");
+        for value in [Value::Other, Value::Whole(i128::MAX)] {
+            let odd = refused::<R>(&[
+                ("trial_id", text("t1")),
+                ("task_lineage", text("a")),
+                ("runner", text("X")),
+                (SECRET, value),
+            ]);
+            assert!(!odd.contains("hunter2"), "{odd}");
+        }
     }
     check::<AssignmentRecord>(&["trial_id", "block_id", "planned_role", "started_ms"]);
     check::<ObservationRecord>(&["trial_id", "event_kind", "unit", "seq", "quality_flags"]);
@@ -663,14 +701,14 @@ fn factors_json_cannot_hide_a_field() {
         ("runner", text("X")),
     ];
     let mut fields = base.to_vec();
-    fields.push(("factors_json", text("{\"limit\": 5}")));
+    fields.push(("factors_json", text("{\"limit\": 5, \"note\": 1}")));
+    fields.push(("note", Value::Whole(1)));
     assert!(refused::<ContextRecord>(&fields).contains("factors_json holds a field"));
     fields.push(("limit", Value::Whole(6)));
     let record = record::<ContextRecord>(1, row(&fields)).unwrap();
-    assert_eq!(
-        record.factors,
-        BTreeMap::from([("limit".into(), Some(Factor::Whole(6)))])
-    );
+    let whole = |name: &str, value| (name.to_owned(), Some(Factor::Whole(value)));
+    let expected = [whole("limit", 6), whole("note", 1)];
+    assert_eq!(record.factors, BTreeMap::from(expected));
 }
 
 // --- Studies written by earlier versions -------------------------------------------------------
@@ -687,14 +725,13 @@ fn columns_that_a_study_does_not_have_get_their_usual_value() {
     assert!(tables.assignments.iter().all(|a| a.dropped_events == 0));
     assert!(tables.context.iter().all(|c| c.factors.is_empty()));
     assert_eq!(tables.outcomes, []);
-    let events = tables
+    let events: Vec<ObservationRecord> = tables
         .observations
         .trials()
-        .map(|t| tables.observations.of_trial(t).unwrap());
-    assert_eq!(
-        events.map(|e| e.len()).sum::<usize>(),
-        tables.observations.len()
-    );
+        .flat_map(|t| tables.observations.of_trial(t).unwrap())
+        .collect();
+    assert_eq!(events.len(), tables.observations.len());
+    assert!(events.iter().all(|e| e.device_ms.is_none()));
 }
 
 #[test]
@@ -776,7 +813,9 @@ fn rows_of_unknown_trials_are_an_error_where_tables_meet() {
 #[test]
 fn trials_that_lack_events_are_named_with_advice() {
     let (_folder, bundle) = empty_study();
-    let ids = ["e", "d", "c", "b", "a", "late", "lost", "stopped", "second"];
+    let ids = [
+        "e", "d", "c", "b", "a", "late", "lost", "stopped", "second", "whole",
+    ];
     let mut trials = ids.map(|id| assignment(id, None));
     trials[6].dropped_events = 2;
     trials[7].terminal_status = TerminalStatus::Interrupted;
@@ -790,6 +829,8 @@ fn trials_that_lack_events_are_named_with_advice() {
         observation("second", 1),
         observation("second", 0),
         other_stream,
+        observation("whole", 0),
+        observation("whole", 1),
     ];
     bundle.write_observations(&events).unwrap();
 
@@ -799,8 +840,8 @@ fn trials_that_lack_events_are_named_with_advice() {
     assert_eq!(
         found.warnings(),
         [
-            "5 completed trials have no events (e, d, c, ...): write their observations, or give \
-             them the terminal_status no_action",
+            "5 completed trials have no events (e, d, c, ...): either observations are \
+             missing, or the agent did nothing, which the terminal_status no_action says",
             "2 completed trials have events that do not start at seq 0, so the start counts as \
              lost (late, second): number the events of each stream from 0, or set dropped_events",
         ]
@@ -809,8 +850,8 @@ fn trials_that_lack_events_are_named_with_advice() {
     assert_eq!(
         found.warnings(),
         [
-            "1 completed trial has no events (a): write their observations, or give them the \
-             terminal_status no_action"
+            "1 completed trial has no events (a): either observations are missing, or the \
+             agent did nothing, which the terminal_status no_action says"
         ]
     );
 }

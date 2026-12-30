@@ -17,6 +17,8 @@ use parquet::schema::parser::parse_message_type;
 use crate::error::{BundleError, Result};
 use crate::record::Value;
 
+/// The column that every table has.
+const KEY: &str = "trial_id";
 /// Rows that are stored together. A reader needs memory for this many at a time.
 const ROW_GROUP: usize = 1 << 20;
 /// Rows that are converted at a time.
@@ -294,7 +296,8 @@ impl Table {
     }
 
     /// Reads a Parquet file. Columns that it lacks are filled with missing values, because older
-    /// versions stored fewer. `wanted` limits which columns are read; the others stay missing.
+    /// versions stored fewer. `wanted` limits which columns are read; the others stay missing. The
+    /// trials are always read, because a file can claim any number of rows without having them.
     pub(crate) fn from_parquet(
         file: &str,
         bytes: Vec<u8>,
@@ -321,6 +324,10 @@ impl Table {
             }
             places.push(place);
         }
+        if !places.iter().any(|&place| specs[place].name == KEY) {
+            let problem = format!("it has no column '{KEY}'");
+            return Err(BundleError::unreadable(file, problem));
+        }
         let mut table = Self {
             columns: specs.iter().map(|s| (*s, Column::empty(s.kind))).collect(),
             rows: 0,
@@ -331,7 +338,8 @@ impl Table {
                 .map_err(|e| BundleError::unreadable(file, e))?;
             for (i, &place) in places.iter().enumerate() {
                 let (spec, column) = &mut table.columns[place];
-                if wanted.is_some_and(|wanted| !wanted.contains(&spec.name)) {
+                let skip = |wanted: &[&str]| spec.name != KEY && !wanted.contains(&spec.name);
+                if wanted.is_some_and(skip) {
                     continue;
                 }
                 let optional = group.metadata().column(i).column_descr().max_def_level() > 0;
@@ -474,4 +482,129 @@ fn read_values<T: DataType>(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Column, ColumnSpec, Kind, Table, BATCH, ROW_GROUP};
+
+    fn column(name: &'static str, kind: Kind, column: Column) -> (ColumnSpec, Column) {
+        (ColumnSpec { name, kind }, column)
+    }
+
+    fn texts(texts: [Option<&str>; 3]) -> Column {
+        Column::Text(texts.into_iter().collect())
+    }
+
+    fn table() -> Table {
+        let columns = vec![
+            column("trial_id", Kind::Text, texts([Some("a"), None, Some("")])),
+            column(
+                "whole",
+                Kind::Int64,
+                Column::Int64(vec![Some(i64::MIN), None, Some(1)]),
+            ),
+            column(
+                "large",
+                Kind::UInt64,
+                Column::UInt64(vec![Some(u64::MAX), Some(0), None]),
+            ),
+            column(
+                "small",
+                Kind::UInt32,
+                Column::UInt32(vec![None, Some(u32::MAX), Some(7)]),
+            ),
+            column(
+                "number",
+                Kind::Float,
+                Column::Float(vec![Some(-0.5), None, Some(1e300)]),
+            ),
+            column(
+                "flag",
+                Kind::Bool,
+                Column::Bool(vec![Some(true), Some(false), None]),
+            ),
+        ];
+        Table::new(3, columns)
+    }
+
+    fn specs(table: &Table) -> Vec<ColumnSpec> {
+        table.columns.iter().map(|(spec, _)| *spec).collect()
+    }
+
+    fn read(bytes: Vec<u8>, specs: &[ColumnSpec]) -> Result<Table, String> {
+        Table::from_parquet("t.parquet", bytes, specs, None).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn every_kind_of_value_comes_back() {
+        let table = table();
+        let bytes = table.to_parquet("t.parquet").unwrap();
+        assert_eq!(read(bytes.clone(), &specs(&table)).unwrap(), table);
+
+        let some = Table::from_parquet("t.parquet", bytes, &specs(&table), Some(&["flag"]));
+        let some = some.unwrap();
+        for name in ["trial_id", "flag"] {
+            assert_eq!(some.column(name), table.column(name));
+        }
+        assert_eq!(some.column("whole"), Some(&Column::Int64(vec![None; 3])));
+        assert_eq!(some.column("small"), Some(&Column::UInt32(vec![None; 3])));
+    }
+
+    #[test]
+    fn a_table_can_be_longer_than_one_group_of_rows() {
+        let rows = ROW_GROUP + BATCH + 1;
+        let trials = (0..rows).map(|row| (row % 7 != 0).then(|| ["a", "b", "c"][row / 3 % 3]));
+        let numbers = (0..rows as u64).map(|row| (row % 5 != 0).then_some(row * row));
+        let columns = vec![
+            column("trial_id", Kind::Text, Column::Text(trials.collect())),
+            column("large", Kind::UInt64, Column::UInt64(numbers.collect())),
+        ];
+        let table = Table::new(rows, columns);
+        let bytes = table.to_parquet("t.parquet").unwrap();
+        assert!(read(bytes, &specs(&table)).unwrap() == table);
+    }
+
+    #[test]
+    fn a_table_without_rows_keeps_its_columns() {
+        let mut table = table();
+        table.keep(&[false; 3]);
+        assert!(table.is_empty());
+        let bytes = table.to_parquet("t.parquet").unwrap();
+        assert_eq!(read(bytes, &specs(&table)).unwrap(), table);
+    }
+
+    #[test]
+    fn files_with_other_columns() {
+        let table = table();
+        let bytes = table.to_parquet("t.parquet").unwrap();
+        let mut newer = specs(&table);
+        newer.push(ColumnSpec {
+            name: "later",
+            kind: Kind::Float,
+        });
+        let filled = read(bytes.clone(), &newer).unwrap();
+        assert_eq!(filled.column("later"), Some(&Column::Float(vec![None; 3])));
+        assert_eq!(filled.column("large"), table.column("large"));
+
+        let older = &specs(&table)[..5];
+        let error = read(bytes.clone(), older).unwrap_err();
+        assert!(error.contains("does not know its column 'flag'"), "{error}");
+
+        let mut other = specs(&table);
+        other[2].kind = Kind::Text;
+        let error = read(bytes, &other).unwrap_err();
+        assert!(
+            error.contains("column 'large' does not hold Text"),
+            "{error}"
+        );
+
+        let without = Table::new(3, table.columns[1..].to_vec());
+        let bytes = without.to_parquet("t.parquet").unwrap();
+        let error = read(bytes, &specs(&table)).unwrap_err();
+        assert!(error.contains("it has no column 'trial_id'"), "{error}");
+
+        let error = read(b"not a table".to_vec(), &specs(&table)).unwrap_err();
+        assert!(error.starts_with("t.parquet"), "{error}");
+    }
 }
