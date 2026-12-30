@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use halbrand_anor::text::listed;
+use halbrand_anor::LONGEST_TEXT;
 use rayon::prelude::*;
 use thiserror::Error;
 use unicode_normalization::UnicodeNormalization;
@@ -120,6 +121,11 @@ pub enum ImportError {
          every run or of none. A task that is related to no other one is a group of its own"
     )]
     NoGroup { with: String, without: String },
+    #[error(
+        "an agent cannot be named '{name}', because a name is one line of at most {LONGEST_TEXT} \
+         characters. Correct it in the traces"
+    )]
+    OddAgent { name: String },
     #[error("no traces of outsider {missing}; found {found}")]
     NoOutsider { missing: String, found: String },
     #[error(

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use halbrand_anor::text::{wrap, wrap_after, Table};
-use halbrand_anor::{printable, sha256_hex, StudyConfig};
+use halbrand_anor::{is_name, printable, sha256_hex, shortened, StudyConfig};
 use serde::{Deserialize, Serialize};
 
 use crate::action::{Action, Known};
@@ -132,6 +132,11 @@ pub fn plan_study(
     let groups: BTreeSet<&str> = groups.collect();
     refuse_almost_the_same("groups", &groups)?;
     refuse_missing_groups(&found.runs)?;
+    if let Some(odd) = agents.iter().find(|name| !is_name(name)) {
+        return Err(ImportError::OddAgent {
+            name: shortened(odd, 80),
+        });
+    }
     let missing: Vec<&str> = outsiders
         .iter()
         .map(String::as_str)

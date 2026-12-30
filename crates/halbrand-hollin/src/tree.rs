@@ -409,7 +409,7 @@ mod tests {
         let row = |row| (0..4).map(|c| value(row, c) as f64).collect::<Vec<_>>();
         let labels: Vec<usize> = (0..24).map(|r| (r * 7 / 3 + r * r / 5) % 3).collect();
         let x = Matrix::from_rows(4, (0..24).map(row));
-        let tree = TreeFile::from(Tree::grow(&x, &labels, 3, 0));
+        let tree = TreeFile::from(grow(&x, &labels, 3, 0));
         // From DecisionTreeClassifier(max_depth=5, min_samples_leaf=3, random_state=0).
         assert_eq!(tree.feature, [2, 1, -2, -2, 1, -2, -2]);
         assert_eq!(tree.threshold, [0.5, 0.5, -2.0, -2.0, 0.5, -2.0, -2.0]);

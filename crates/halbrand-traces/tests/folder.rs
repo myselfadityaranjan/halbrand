@@ -451,7 +451,7 @@ fn versions_come_from_the_trace_or_the_path() {
 fn names_cannot_change_what_the_terminal_shows() {
     let root = TempDir::new().unwrap();
     let mut trials = Vec::new();
-    for (n, agent) in ["a\u{1b}[31mred", "b\nc"].iter().enumerate() {
+    for (n, agent) in ["a\u{202e}red", "b\u{200b}c"].iter().enumerate() {
         let info = json!({"name": "mini-swe-agent", "model_info": {"name": agent}});
         let result = json!({"trial_name": "x", "task_name": "t", "agent_info": info});
         write(
@@ -474,9 +474,36 @@ fn names_cannot_change_what_the_terminal_shows() {
     }
     let text = plan(&root, "harbor").unwrap().report.to_string();
     assert!(
-        text.contains(r"a\u{1b}[31mred") && text.contains(r"b\nc"),
+        text.contains(r"a\u{202e}red") && text.contains(r"b\u{200b}c"),
         "{text}"
     );
+}
+
+/// No label could have such a name, so the study could not be written.
+#[test]
+fn an_agent_whose_name_is_not_one_short_line_is_refused() {
+    let refused = |name: &str| {
+        let root = TempDir::new().unwrap();
+        for (n, agent) in ["a", name].iter().enumerate() {
+            let line = json!({"harness": "h", "agent": agent, "task": "t", "action": "read"});
+            write(root.path(), &format!("{n}.jsonl"), line.to_string());
+        }
+        plan(&root, "*.jsonl").err().map(|e| e.to_string())
+    };
+    let expected = |name: &str| {
+        Some(format!(
+            "an agent cannot be named '{name}', because a name is one line of at most 256 \
+             characters. Correct it in the traces"
+        ))
+    };
+    assert_eq!(refused("b\nc"), expected(r"b\nc"));
+    assert_eq!(refused("a\u{1b}[31mred"), expected(r"a\u{1b}[31mred"));
+    let long = refused(&"b".repeat(257)).unwrap();
+    assert!(
+        long.starts_with("an agent cannot be named 'bbb") && long.len() < 250,
+        "{long}"
+    );
+    assert_eq!(refused(&"b".repeat(256)), None);
 }
 
 /// Any character in the name of a tool can be written back into the file of the user.

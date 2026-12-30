@@ -112,6 +112,7 @@ There was no 0.2 release. Its changes are included here.
 - SIGTERM stops a command like Ctrl-C does, and leaves no unfinished study behind.
 - Traces of mini-swe-agent 2 and 3 without some of their notes are no longer read as runs without actions.
 - In our own trace format, two tasks with the same name in different groups are different tasks.
+- `halbrand import` refuses an agent whose name no label could have before it writes anything.
 - `halbrand plan` says how many tasks are independent if some of them are repeats or related.
 - The score of a run that something other than the agent ended, such as a lost connection, no longer counts. It could turn the answer of `halbrand check` into YES.
 - An audit of thousands of blocks needs about a tenth of the memory, and keeps its time limit on much larger studies. `halbrand.compute_frontier` stops writing example rules after about a million names.
