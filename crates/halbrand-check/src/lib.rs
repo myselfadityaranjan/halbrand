@@ -1,6 +1,9 @@
 //! Tells whether a comparison between AI agents could be about the harness they ran in, and whether
 //! a new version of an agent is worse than the old one ([`diff`]).
 
+// Whoever gets a value from here can also name its type.
+#![warn(unnameable_types)]
+
 mod check;
 pub mod diff;
 mod estimate;
