@@ -60,9 +60,11 @@ pub struct CalibrationBin {
     pub bin_index: usize,
     pub lower_edge: f64,
     pub upper_edge: f64,
+    /// How many probabilities lie in this range.
     pub support: usize,
-    pub mean_predicted: f64,
-    pub observed_frequency: f64,
+    /// `None` if there are none.
+    pub mean_predicted: Option<f64>,
+    pub observed_frequency: Option<f64>,
 }
 
 /// How far predicted probabilities are from what happened.
@@ -298,14 +300,12 @@ pub fn brier_calibration(
         let lower_edge = (i as f64) / (num_bins as f64);
         let upper_edge = ((i + 1) as f64) / (num_bins as f64);
         let support = bin_count[i];
-        let (mean_predicted, observed_frequency) = if support > 0 {
-            let mp = bin_sum_p[i] / (support as f64);
-            let of = bin_sum_y[i] / (support as f64);
-            ece += ((support as f64) / (n as f64)) * (mp - of).abs();
-            (mp, of)
-        } else {
-            (0.0, 0.0)
-        };
+        let average = |sum: f64| (support > 0).then(|| sum / support as f64);
+        let mean_predicted = average(bin_sum_p[i]);
+        let observed_frequency = average(bin_sum_y[i]);
+        if let (Some(predicted), Some(observed)) = (mean_predicted, observed_frequency) {
+            ece += support as f64 / n as f64 * (predicted - observed).abs();
+        }
         bins.push(CalibrationBin {
             bin_index: i,
             lower_edge,

@@ -37,7 +37,7 @@ A trial of a known agent without a label cannot be used. `plan()` warns about th
 | `single_feature` | By logistic regression on the one feature that separates the fit trials best. |
 | `cell_purity` | By the agent's share among fit trials with exactly the same evidence. |
 | `logistic` | By logistic regression on all features, with an L2 penalty. |
-| `white_tree` | By a decision tree with at most five levels and at least three trials in each leaf. |
+| `white_tree` | By a decision tree with at most five levels and at least three trials in each leaf. If two splits are equally good, `seed` decides. In a small study, another seed can therefore give some trials another name. |
 
 ### 4. Name an agent only when calibration supports it
 

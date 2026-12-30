@@ -1062,8 +1062,8 @@ class CalibrationBin(TypedDict):
     lower_edge: float
     upper_edge: float
     support: int
-    mean_predicted: float
-    observed_frequency: float
+    mean_predicted: float | None
+    observed_frequency: float | None
 
 
 class CalibrationReport(TypedDict):

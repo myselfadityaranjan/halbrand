@@ -406,6 +406,18 @@ mod tests {
     }
 
     #[test]
+    fn the_seed_decides_between_equally_good_splits() {
+        let x = Matrix::from_rows(2, (0..8).map(|row| [f64::from(row); 2]));
+        let labels = [0, 0, 0, 0, 1, 1, 1, 1];
+        let first = |seed| TreeFile::from(Tree::grow(&x, &labels, 2, seed)).feature[0];
+        let mut found = (0..20).map(first).collect::<Vec<_>>();
+        assert_eq!(found, (0..20).map(first).collect::<Vec<_>>());
+        found.sort_unstable();
+        found.dedup();
+        assert_eq!(found, [0, 1]);
+    }
+
+    #[test]
     fn a_feature_is_compared_in_single_precision() {
         // 0.7 in single precision is a little less than 0.7.
         let threshold = f64::from(0.7_f32);
