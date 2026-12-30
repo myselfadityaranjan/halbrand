@@ -68,6 +68,14 @@ impl ViewKind {
         }
     }
 
+    /// Whether the view only sees the actions listed in the vocabulary.
+    pub fn uses_vocabulary(self) -> bool {
+        matches!(
+            self,
+            Self::CountsV1 | Self::CountsBitV1 | Self::OrderV1 | Self::PathV1
+        )
+    }
+
     pub fn requires_adjacency(self) -> bool {
         matches!(
             self,

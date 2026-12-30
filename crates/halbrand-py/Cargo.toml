@@ -18,6 +18,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 halbrand-anor.workspace = true
+halbrand-check.workspace = true
 halbrand-ithil.workspace = true
 halbrand-gil.workspace = true
 halbrand-westfold.workspace = true

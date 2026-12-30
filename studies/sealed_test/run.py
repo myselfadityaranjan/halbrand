@@ -316,8 +316,8 @@ def start(data: Path, groups: list[str], models: list[str], go: bool) -> None:
             if not set(own) - {*RETRIED, CRASHED}:
                 raise SystemExit(
                     f"Stopped: no run of {harness} worked in {task} ({dict(own)}). Look into it "
-                    f"before going on. To try the task again, move {folder} away. If its container "
-                    "cannot start at all, PLAN.md allows a spare task instead."
+                    f"before going on. To try the task again, move {folder} out of {data}. If its "
+                    "container cannot start at all, PLAN.md allows a spare task instead."
                 )
 
 

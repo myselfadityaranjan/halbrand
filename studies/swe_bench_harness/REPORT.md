@@ -4,7 +4,7 @@ Run on 2026-12-29 under the rules in [PLAN.md](PLAN.md), which were fixed before
 
 ## Findings
 
-1. **The harness shortcut is real and large.** A classifier that tells two models apart on one harness falls to about chance on the other. This held for all six pairs of models.
+1. **The harness shortcut is real and large.** A classifier that tells two models apart on one harness falls to about chance on the other. This held for all six pairs of models. ([A later look](#a-later-look-at-the-harness-shortcut) shows that this average hides two things.)
 2. **No setup worked.** In none of the 72 cells could a trained model name known agents reliably while leaving outsiders unnamed.
 3. **The exact audit has not earned the headline.** It disagreed with the simpler zero-budget check in 9 of 72 cells. Since no cell worked, the study cannot say which of the two was right.
 
@@ -35,6 +35,32 @@ Accuracy at telling two models apart on the same 86 test tasks, where 50% is cha
 | Kimi K2, Qwen3-Coder | 74% | 52% | 70% | 22 points (19 to 25) |
 
 The same-harness score was higher in all 72 combinations of pair, view and cutoff, and never by less than 9 points. Training on both harnesses recovers most of the loss, which is what Halbrand's coverage plan asks for.
+
+### A later look at the harness shortcut
+
+Added on 2026-12-30, after the results above. They followed the plan, but the plan's measure has two flaws:
+
+- **It averages over cutoffs.** Compared at each cutoff, accuracy in the other harness is often well below chance at the start of a run, and partly recovers by its end. "About chance" is the average of the two.
+- **It mixes in the shift that a harness causes for everyone.** If a harness makes both models read more, a fixed threshold learned in the other harness fails, even if the models still differ in the same way.
+
+`halbrand check` now compares two runs of the same task in the same harness, which cancels that shift, and reports each cutoff. With all the tasks that both models ran in both harnesses, the conclusion stands for all six pairs, and these are the numbers behind it:
+
+| Models | | 5 steps | 10 steps | 20 steps | 40 steps |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Sonnet 4, GPT-5 | Same harness | 90% | 95% | 99% | 99% |
+| | Other harness | 28% | 20% | 28% | 88% |
+| Sonnet 4, Kimi K2 | Same harness | 85% | 88% | 88% | 86% |
+| | Other harness | 51% | 64% | 51% | 50% |
+| Sonnet 4, Qwen3-Coder | Same harness | 79% | 77% | 77% | 79% |
+| | Other harness | 72% | 52% | 50% | 64% |
+| GPT-5, Kimi K2 | Same harness | 96% | 96% | 97% | 98% |
+| | Other harness | 31% | 34% | 43% | 82% |
+| GPT-5, Qwen3-Coder | Same harness | 91% | 96% | 98% | 99% |
+| | Other harness | 34% | 20% | 33% | 86% |
+| Kimi K2, Qwen3-Coder | Same harness | 81% | 87% | 86% | 87% |
+| | Other harness | 62% | 55% | 72% | 77% |
+
+These use the 500 tasks, or 446 with Kimi K2, whose other runs did nothing. They are not a sealed test, because the traces had been studied before.
 
 ## The checks
 

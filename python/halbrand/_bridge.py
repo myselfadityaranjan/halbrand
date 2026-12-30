@@ -88,6 +88,12 @@ def replay_bounded_queue(
     return _object(raw)
 
 
+def check_trials(study: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """Asks whether the harness could explain the differences between agents, in JSON and text."""
+    report, text = _core.check_trials_json(json.dumps(study))
+    return _object(report), text
+
+
 def analyze_coverage(
     observed: list[dict[str, Any]],
     candidates: list[str],

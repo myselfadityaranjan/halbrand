@@ -10,7 +10,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from halbrand._harness import as_text
 from halbrand.adapters.folder import LAYOUT, import_with_text
 from halbrand.study import Study, compare_runs
 
@@ -51,7 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_check = sub.add_parser(
         "check",
         help="Ask whether the harness could explain the differences between agents.",
-        description="Exits with 0 if every comparison is clear, and with 3 if any is not.",
+        description="Exits with 0 if every answer is NO, 3 if any is YES, and 4 otherwise.",
     )
     p_check.add_argument("bundle", type=Path, help="Path to .hb run directory.")
     p_check.add_argument("--json", action="store_true")
@@ -122,9 +121,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
 
         if ns.command == "check":
-            report = Study(ns.bundle).check()
-            print(json.dumps(report, indent=2, sort_keys=True) if ns.json else as_text(report))
-            return 0 if report["clear"] else 3
+            report, text = Study(ns.bundle)._check()
+            print(json.dumps(report, indent=2, sort_keys=True) if ns.json else text)
+            return {"no": 0, "yes": 3, "cannot_tell": 4}[report["answer"]]
 
         if ns.command == "plan":
             if ns.target.is_file():

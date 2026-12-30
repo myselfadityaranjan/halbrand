@@ -1,0 +1,141 @@
+//! How often two agents' runs of the same task can be told apart, inside a harness and across two.
+
+use rayon::prelude::*;
+
+use crate::logistic::{fit, margin, Table};
+use crate::rng::Rng;
+
+const FOLDS: usize = 5;
+
+/// Pairs of runs of the same tasks. Each row holds the first run's features minus the second's.
+pub struct Side {
+    /// For each number of steps seen, one table per view. Its views decide together.
+    cutoffs: Vec<Vec<Table>>,
+    /// What a classifier learns from all rows of each table.
+    starts: Vec<Vec<Vec<f64>>>,
+    rows: Vec<Row>,
+}
+
+impl Side {
+    pub fn new(cutoffs: Vec<Vec<Table>>, rows: Vec<Row>) -> Self {
+        let weights: Vec<f64> = rows.iter().map(|r| r.fit_weight).collect();
+        let start = |t: &Table| fit(t, &t.scale(&weights), &weights, &vec![0.0; t.width()]);
+        let starts = cutoffs
+            .iter()
+            .map(|views| views.iter().map(start).collect());
+        Self {
+            starts: starts.collect(),
+            cutoffs,
+            rows,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Row {
+    /// The group of related tasks. A group is never split between learning and testing.
+    pub group: usize,
+    /// A task counts once when learning, however many runs it has.
+    pub fit_weight: f64,
+    /// A group counts once in the result, however many tasks it has.
+    pub score_weight: f64,
+}
+
+/// How often a classifier says correctly which run is whose: `[learned in side][tested in side]`.
+/// It is always tested on other tasks than it learned from.
+pub type Rates<const N: usize> = [[f64; N]; N];
+
+/// One result per number of steps seen, for each of several ways to divide the tasks into parts.
+pub fn divided<const N: usize>(
+    sides: &[Side; N],
+    groups: usize,
+    times: usize,
+    seed: u64,
+) -> Vec<Vec<Rates<N>>> {
+    let all = vec![1.0; groups];
+    (0..times)
+        .into_par_iter()
+        .map(|i| rates(sides, &all, &mut Rng::new(seed, i as u64)))
+        .collect()
+}
+
+/// The same for studies with other tasks: draws groups again and learns anew each time.
+pub fn resampled<const N: usize>(
+    sides: &[Side; N],
+    groups: usize,
+    times: usize,
+    seed: u64,
+) -> Vec<Vec<Rates<N>>> {
+    (0..times)
+        .into_par_iter()
+        .map(|i| {
+            let mut rng = Rng::new(seed, (1 << 32) | i as u64);
+            let mut counts = vec![0.0; groups];
+            for _ in 0..groups {
+                counts[rng.below(groups)] += 1.0;
+            }
+            rates(sides, &counts, &mut rng)
+        })
+        .collect()
+}
+
+fn rates<const N: usize>(sides: &[Side; N], counts: &[f64], rng: &mut Rng) -> Vec<Rates<N>> {
+    let mut drawn: Vec<usize> = (0..counts.len()).filter(|&g| counts[g] > 0.0).collect();
+    rng.shuffle(&mut drawn);
+    let mut fold = vec![FOLDS; counts.len()];
+    for (i, &group) in drawn.iter().enumerate() {
+        fold[group] = i % FOLDS;
+    }
+
+    let mut right = vec![[[0.0; N]; N]; sides[0].cutoffs.len()];
+    for f in 0..FOLDS {
+        let learn: [Vec<f64>; N] = std::array::from_fn(|s| {
+            let weight = |r: &Row| match fold[r.group] == f {
+                true => 0.0,
+                false => counts[r.group] * r.fit_weight,
+            };
+            sides[s].rows.iter().map(weight).collect()
+        });
+        for (c, right) in right.iter_mut().enumerate() {
+            // Columns are scaled within the side they are used in, so that a harness which
+            // stretches all numbers changes nothing.
+            let scales: [Vec<Vec<f64>>; N] = std::array::from_fn(|s| {
+                let views = sides[s].cutoffs[c].iter();
+                views.map(|t| t.scale(&learn[s])).collect()
+            });
+            let fitted: [Vec<Vec<f64>>; N] = std::array::from_fn(|s| {
+                let views = sides[s].cutoffs[c].iter().zip(&scales[s]);
+                let views = views.zip(&sides[s].starts[c]);
+                views
+                    .map(|((t, scale), start)| fit(t, scale, &learn[s], start))
+                    .collect()
+            });
+            for (tested, side) in sides.iter().enumerate() {
+                let held_out = side.rows.iter().enumerate();
+                for (i, row) in held_out.filter(|(_, r)| fold[r.group] == f) {
+                    let weight = counts[row.group] * row.score_weight;
+                    for (learned, models) in fitted.iter().enumerate() {
+                        let views = side.cutoffs[c].iter().zip(&scales[tested]).zip(models);
+                        let vote: f64 = views.map(|((t, s), w)| margin(t.row(i), s, w)).sum();
+                        right[learned][tested] += weight * hit(vote);
+                    }
+                }
+            }
+        }
+    }
+    let total: f64 = counts.iter().sum();
+    for value in right.iter_mut().flatten().flatten() {
+        *value /= total;
+    }
+    right
+}
+
+fn hit(vote: f64) -> f64 {
+    if vote > 0.0 {
+        1.0
+    } else if vote < 0.0 {
+        0.0
+    } else {
+        0.5
+    }
+}

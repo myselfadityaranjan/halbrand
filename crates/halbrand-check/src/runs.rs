@@ -1,0 +1,227 @@
+//! The runs of a study, and which of them can be compared.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Deserialize;
+use thiserror::Error;
+
+use crate::logistic::Table;
+use crate::paired::{Row, Side};
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum CheckError {
+    #[error("there are no completed runs with recorded actions to check")]
+    NoRuns,
+    #[error("a check needs at least two agents")]
+    OneAgent,
+    #[error("{0}")]
+    Settings(String),
+    #[error("trial '{trial_id}' cannot be read: {detail}")]
+    Trial { trial_id: String, detail: String },
+    #[error("run {index} ({agent} in {harness}) does not fit the listed measures: {detail}")]
+    Malformed {
+        index: usize,
+        agent: String,
+        harness: String,
+        detail: String,
+    },
+}
+
+/// One of the tables of features: what was looked at, and how much of each run was seen.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Measure {
+    pub view: String,
+    pub cutoff: i64,
+}
+
+/// One run of an agent on a task.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Run {
+    pub agent: String,
+    pub harness: String,
+    #[serde(default)]
+    pub harness_version: Option<String>,
+    /// Runs are compared with runs of the same task, under the same conditions.
+    pub task: String,
+    /// Tasks that are related to each other share a group, which counts once.
+    pub group: String,
+    #[serde(default = "yes")]
+    pub completed: bool,
+    /// One vector for each measure, or none where the measure does not apply to this run. A run
+    /// without any vector has no recorded actions.
+    pub features: Vec<Option<Vec<f64>>>,
+    /// How well the run did, if that is known.
+    #[serde(default)]
+    pub score: Option<f64>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Run {
+    pub fn acted(&self) -> bool {
+        self.features.iter().any(Option::is_some)
+    }
+}
+
+/// All runs of one agent in one harness, by task.
+pub type Tasks<'a> = BTreeMap<&'a str, Vec<&'a Run>>;
+
+/// The runs of a study by agent and harness.
+pub struct Runs<'a>(BTreeMap<&'a str, BTreeMap<&'a str, Tasks<'a>>>);
+
+impl<'a> Runs<'a> {
+    pub fn new(
+        runs: impl IntoIterator<Item = &'a Run>,
+        measures: &[Measure],
+    ) -> Result<Self, CheckError> {
+        let mut widths = vec![None; measures.len()];
+        let mut found: BTreeMap<_, BTreeMap<_, Tasks>> = BTreeMap::new();
+        for (index, run) in runs.into_iter().enumerate() {
+            let bad = |detail: String| CheckError::Malformed {
+                index,
+                agent: run.agent.clone(),
+                harness: run.harness.clone(),
+                detail,
+            };
+            if run.features.len() != measures.len() {
+                let (n, wanted) = (run.features.len(), measures.len());
+                return Err(bad(format!("{n} vectors instead of {wanted}")));
+            }
+            for (features, width) in run.features.iter().zip(&mut widths) {
+                let Some(features) = features else { continue };
+                if *width.get_or_insert(features.len()) != features.len() {
+                    return Err(bad("a vector has another length than before".into()));
+                }
+                if !features.iter().all(|v| v.is_finite()) {
+                    return Err(bad("a value is not a number".into()));
+                }
+            }
+            if run.score.is_some_and(|s| !s.is_finite()) {
+                return Err(bad("the score is not a number".into()));
+            }
+            found
+                .entry(run.agent.as_str())
+                .or_default()
+                .entry(run.harness.as_str())
+                .or_default()
+                .entry(run.task.as_str())
+                .or_default()
+                .push(run);
+        }
+        Ok(Self(found))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn of(&self, agent: &str, harness: &str) -> &Tasks<'a> {
+        &self.0[agent][harness]
+    }
+
+    pub fn harnesses(&self, agent: &str) -> BTreeSet<&'a str> {
+        let runs = self.0.get(agent).into_iter();
+        runs.flat_map(|harnesses| harnesses.keys().copied())
+            .collect()
+    }
+
+    /// The versions an agent ran in, and whether some runs do not say.
+    pub fn versions(&self, agent: &str, harness: &str) -> BTreeSet<Option<&'a str>> {
+        let runs = self.of(agent, harness).values().flatten();
+        runs.map(|r| r.harness_version.as_deref()).collect()
+    }
+}
+
+/// Runs of two kinds on the same tasks, such as two agents in one harness.
+pub type Pair<'a, 'b> = [&'b Tasks<'a>; 2];
+
+/// Tasks that every one of these pairs has run, with a number for the group each belongs to.
+pub struct Shared<'a> {
+    pub tasks: Vec<(&'a str, usize)>,
+    pub groups: usize,
+}
+
+impl<'a> Shared<'a> {
+    pub fn new(pairs: &[Pair<'a, '_>]) -> Self {
+        let first = pairs[0][0];
+        let everywhere = |task: &str| pairs.iter().flatten().all(|t| t.contains_key(task));
+        let mut numbers = BTreeMap::new();
+        let mut tasks = Vec::new();
+        for (task, runs) in first.iter().filter(|(task, _)| everywhere(task)) {
+            let next = numbers.len();
+            let group = *numbers.entry(runs[0].group.as_str()).or_insert(next);
+            tasks.push((*task, group));
+        }
+        Self {
+            tasks,
+            groups: numbers.len(),
+        }
+    }
+
+    /// How many runs of a pair belong to these tasks.
+    pub fn runs(&self, pair: Pair<'a, '_>) -> usize {
+        let count = |t: &&str| pair[0][*t].len() + pair[1][*t].len();
+        self.tasks.iter().map(|(task, _)| count(task)).sum()
+    }
+
+    /// Measures that all of these runs have, by number of steps seen.
+    pub fn measures(&self, pairs: &[Pair<'a, '_>], measures: &[Measure]) -> Vec<Vec<usize>> {
+        let mut by_cutoff: BTreeMap<i64, Vec<usize>> = BTreeMap::new();
+        for (m, measure) in measures.iter().enumerate() {
+            let has = |run: &&Run| run.features[m].is_some();
+            let mut tasks = self.tasks.iter();
+            if tasks.all(|(t, _)| pairs.iter().flatten().all(|runs| runs[t].iter().all(has))) {
+                by_cutoff.entry(measure.cutoff).or_default().push(m);
+            }
+        }
+        by_cutoff.into_values().collect()
+    }
+
+    /// Compares every run of the first kind with every run of the second kind of the same task.
+    pub fn side(&self, pair: Pair<'a, '_>, measures: &[Vec<usize>]) -> Side {
+        let mut tasks_in = vec![0usize; self.groups];
+        for (_, group) in &self.tasks {
+            tasks_in[*group] += 1;
+        }
+        let (mut firsts, mut seconds, mut rows) = (Vec::new(), Vec::new(), Vec::new());
+        for &(task, group) in &self.tasks {
+            let (ours, theirs) = (&pair[0][task], &pair[1][task]);
+            let weight = 1.0 / (ours.len() * theirs.len()) as f64;
+            for first in ours {
+                for second in theirs {
+                    firsts.push(*first);
+                    seconds.push(*second);
+                    rows.push(Row {
+                        group,
+                        fit_weight: weight,
+                        score_weight: weight / tasks_in[group] as f64,
+                    });
+                }
+            }
+        }
+        let table = |&m: &usize| {
+            let of = |runs: &[&'a Run]| -> Vec<&'a [f64]> {
+                runs.iter()
+                    .filter_map(|r| r.features[m].as_deref())
+                    .collect()
+            };
+            Table::differences(&of(&firsts), &of(&seconds))
+        };
+        let cutoffs = measures.iter().map(|c| c.iter().map(table).collect());
+        Side::new(cutoffs.collect(), rows)
+    }
+
+    /// One value for each group: the mean over its tasks.
+    pub fn per_group(&self, value: impl Fn(&str) -> f64) -> Vec<f64> {
+        let mut sums = vec![(0.0, 0.0); self.groups];
+        for (task, group) in &self.tasks {
+            let sum = &mut sums[*group];
+            *sum = (sum.0 + value(task), sum.1 + 1.0);
+        }
+        sums.into_iter().map(|(sum, n)| sum / n).collect()
+    }
+}

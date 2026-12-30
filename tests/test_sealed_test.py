@@ -9,6 +9,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
 STUDY = Path(__file__).parent.parent / "studies" / "sealed_test"
@@ -284,10 +285,9 @@ def test_comparisons_without_runs_still_count() -> None:
     """A harness with no usable runs must not make the test easier to pass."""
     models, two = list(run.MODELS), ["mini-swe-agent", "openhands-sdk"]
     seen = [
-        {"agents": [models[0], other], "harnesses": two, "verdict": "depends_on_harness"}
-        for other in models[1:]
+        {"agents": [models[0], other], "harnesses": two, "answer": "yes"} for other in models[1:]
     ]
-    alone = {"agents": models[:2], "harnesses": two[:1], "verdict": "confounded"}
+    alone = {"agents": models[:2], "harnesses": two[:1], "answer": "yes"}
     rows = analyse.planned([*seen, alone], models)
     assert len(rows) == 18 and len(analyse.planned(seen, models[1:])) == 9
     assert [r["check"] for r in rows].count("YES") == 3
@@ -306,9 +306,73 @@ def test_the_third_harness_rule() -> None:
 
 
 def test_the_sealed_outcome() -> None:
-    assert analyse.outcome(0.10, 0.01, 0.2) == MATTERS
-    assert analyse.outcome(0.05, 0.01, 0.09) == SMALL
-    assert analyse.outcome(0.12, -0.01, 0.2) == analyse.outcome(0.05, 0.01, 0.1) == OPEN
+    def says(*drops: tuple[float, float, float]) -> str:
+        return analyse.outcome([{"drop": d, "interval": [low, high]} for d, low, high in drops])
+
+    assert says((0.10, 0.01, 0.2)) == MATTERS
+    assert says((0.05, 0.01, 0.09)) == SMALL
+    assert says((0.12, -0.01, 0.2)) == says((0.05, 0.01, 0.1)) == OPEN
+    # One cutoff is enough to matter, and all of them are needed to rule it out.
+    assert says((0.0, -0.05, 0.05), (0.10, 0.01, 0.2)) == MATTERS
+    assert says((0.0, -0.05, 0.05), (0.05, 0.01, 0.1)) == OPEN
+
+
+def test_the_sealed_score_knows_what_carries_over() -> None:
+    """A reads and B edits. The second harness makes both do much more of everything, which changes
+    nothing between them. In the third it is the other way round."""
+    rng = np.random.default_rng(1)
+
+    def runs(prefix: str) -> analyse.Runs:
+        return {
+            (agent, harness, f"{prefix}{task}"): {
+                cutoff: [rng.normal([sign, -sign], 1.0) * scale + more] for cutoff in (5, 10)
+            }
+            for agent, side in (("A", 1), ("B", -1))
+            for harness, sign, scale, more in (
+                ("X", side, 1, 0),
+                ("Y", side, 9, 40),
+                ("Z", -side, 1, 0),
+            )
+            for task in range(60)
+        }
+
+    development, sealed = runs("d"), runs("s")
+    same = analyse.score_comparison(development, sealed, ("A", "B"), ("X", "Y"))
+    turned = analyse.score_comparison(development, sealed, ("A", "B"), ("X", "Z"))
+    assert same["drop"] < 0.05 and same["drops"][0]["within"] > 0.9
+    assert (turned["sealed"], turned["drops"][1]["across"] < 0.1) == (MATTERS, True)
+
+
+def test_a_second_run_of_a_task_is_refused(tmp_path: Path) -> None:
+    """Otherwise a folder that was set aside for a second try could replace the real run."""
+    call = {
+        "tool_call_id": "1",
+        "function_name": "bash_command",
+        "arguments": {"command": "cat a.py"},
+    }
+    log = {
+        "schema_version": "ATIF-v1.7",
+        "agent": {"name": "mini-swe-agent", "version": "3"},
+        "steps": [{"step_id": 1, "source": "agent", "message": "", "tool_calls": [call]}],
+    }
+
+    def write(name: str, model: str) -> None:
+        folder = tmp_path / "runs" / "t1" / name
+        (folder / "agent").mkdir(parents=True)
+        info = {"name": "mini-swe-agent", "version": "3", "model_info": {"name": model}}
+        result = {"trial_name": name, "task_name": "t1", "agent_info": info, "exception_info": None}
+        (folder / "result.json").write_text(json.dumps(result))
+        (folder / "agent" / "trajectory.json").write_text(json.dumps(log))
+
+    def read(out: str) -> analyse.Runs:
+        return analyse.read_runs(analyse.study(tmp_path / "runs", tmp_path / out))
+
+    write("first", "m")
+    write("other", "n")
+    assert len(read("one.hb")) == 2
+    write("second", "m")
+    with pytest.raises(SystemExit, match="more than one run of t1 by m in mini-swe-agent"):
+        read("two.hb")
 
 
 def test_a_half_finished_test_cannot_be_sealed(

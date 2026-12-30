@@ -14,7 +14,7 @@ In the [first study on real traces](https://github.com/myselfadityaranjan/halbra
 
 ## Say what a result covers
 
-- `halbrand check` looks at the type and order of actions. It does not say which agent is better.
+- `halbrand check` looks at the type, order and number of actions. It does not say which agent is better.
 - A label marked `self_declared` is only what the trace claimed. A renamed or swapped model would go unnoticed.
 - Name the harnesses, their versions and the tasks when you publish a result. A different set can give a different answer.
 

@@ -1,28 +1,29 @@
 # Sealed test plan: does `halbrand check` hold up on new agents?
 
-**Draft, 29 December 2026.** Nothing has been bought, downloaded or run. The plan becomes binding when it is committed, before the first paid run. Later changes are listed at the end.
+**Draft, 29 December 2026.** Nothing has been bought, and no real model has been run. The plan becomes binding when it is committed, before the first paid run. Later changes are listed at the end.
 
 ## In short
 
 - **Test:** 4 new models, each in 3 harnesses, on 80 new tasks. That is 960 runs, plus a pilot of 72.
 - **Cost:** about $57 is likely, fees included, and $95.20 is the most that can be spent. The first payment is $10.80, and the rest waits for the pilot.
 - **Answer:** whether the harness effect from the [first study](../swe_bench_harness/REPORT.md) is real, and whether `halbrand check` can be trusted on agents it has never seen.
+- **Weak spot:** 40 + 40 tasks can confirm a large effect, but cannot show that there is none. [Decide about that](#why-40-and-40) before paying for the main test.
 
 ## Why a new test
 
 In the first study, a classifier that told two models apart in one harness fell to about chance in the other, for all six pairs. Two things weaken that result:
 
 1. **Harness versions differed between models.** Part of the effect may come from the version. Here every model runs on the same pinned versions.
-2. **The check was tuned on those same traces.** Its 30-task minimum was chosen from them. It needs a test on data it has not seen.
+2. **The check was developed on those same traces.** It needs a test on data it has not seen.
 
 ## Questions and decision rules
 
 A **comparison** is one pair of models in one pair of harnesses. Four models and three harnesses give 18.
 
-For each comparison, `halbrand check` gives its answer from 40 development tasks. Classifiers trained on those tasks are then scored on 40 sealed tasks. The settings are those of the check today: three views, four cutoffs, logistic regression and 95% intervals over tasks. The sealed result is one of:
+For each comparison, `halbrand check` gives its answer from 40 development tasks. Classifiers trained on those tasks are then scored on 40 sealed tasks. They answer the check's own question: of two runs of the same task in the same harness, which one is whose? They use the check's three views and four cutoffs, but [analyse.py](analyse.py) is a separate program with another library, so that a mistake in one shows in the other. The intervals are over tasks, and all four cutoffs of a comparison hold together 95% of the time. The sealed result is one of:
 
-- **Harness matters:** accuracy drops by 10 points or more in the other harness, and the interval excludes zero.
-- **No large effect:** the whole interval is below 10 points.
+- **Harness matters:** at some cutoff, accuracy drops by 10 points or more in the other harness, and the interval excludes zero.
+- **No large effect:** at every cutoff, the whole interval is below 10 points.
 - **Open:** anything else.
 
 | Question | Rule | What changes |
@@ -38,7 +39,7 @@ For each comparison, `halbrand check` gives its answer from 40 development tasks
 
 In question 2, YES contradicts "no large effect", and NO contradicts "harness matters". A comparison is settled if the check says YES or NO and the sealed result is not open. So a check that only ever says CAN'T TELL cannot pass.
 
-Question 3 takes each pair of models and each harness in turn as the one left out. It keeps the cases where the harness matters between the one left out and at least one of the other two, and averages over them. The gap is how much accuracy is lost by training in one other harness instead of the one left out. The interval is over tasks. With no such case, the question stays unanswered. [Say Shibboleth](https://arxiv.org/abs/2611.12386v2) found that training on two harnesses did carry over to a third, using names and writing. This asks the same of action types and order alone.
+Question 3 takes each pair of models and each harness in turn as the one left out. It keeps the cases where the harness matters between the one left out and at least one of the other two, and averages over them. The gap is how much accuracy is lost by training in one other harness instead of the one left out. Accuracy is averaged over the cutoffs here, and the interval is over tasks. With no such case, the question stays unanswered. [Say Shibboleth](https://arxiv.org/abs/2611.12386v2) found that training on two harnesses did carry over to a third, using names and writing. This asks the same of action types and order alone.
 
 **What I expect:** the harness will still matter in most comparisons, but by less than the 16 to 44 points seen before, because part of that was probably the version.
 
@@ -63,15 +64,21 @@ Prices are per million tokens, read from OpenRouter on the date above. They are 
 
 mini-swe-agent and OpenHands never tell the agent about a limit. OpenCode does, in the request for its last allowed reply. That is reply 45, which comes after the 40 steps that are read.
 
-**Why 40 and 40.** I simulated this design on the first study's traces, with 72 tries per setting:
+### Why 40 and 40
 
-| Harness effect in the simulation | Check and sealed result agree | Contradict | At least one is open |
-| --- | ---: | ---: | ---: |
-| As large as before (29 points) | 71 | 0 | 1 |
-| Moderate (11 points) | 39 | 2 | 31 |
-| None | 72 | 0 | 0 |
+I simulated this design on the first study's traces with [power.py](power.py), with 72 tries per setting. To weaken the harness effect, the two harness names were swapped for both agents in some of the tasks.
 
-With only 32 development tasks, contradictions were just as rare, so losing up to 8 tasks is tolerable. The weak spot is a moderate effect, which would often stay open.
+| Harness effect in the simulation | Largest drop at any cutoff | Check and sealed result agree | Contradict | At least one is open |
+| --- | ---: | ---: | ---: | ---: |
+| As large as before | 47 points | 62 | 0 | 10 |
+| Moderate | 12 points | 2 | 0 | 70 |
+| None | 1 point | 0 | 0 | 72 |
+
+So this design can confirm a large effect, but it cannot show that there is none, and a moderate effect stays open. If the effect did not repeat, all three questions would probably end without an answer.
+
+More tasks settle it. With 100 + 100 tasks, 5 of 18 tries without an effect were settled, and with 200 + 200 all 18 were. Those with a large effect were all settled at both sizes. A moderate effect stayed open in half of them even at 200 + 200. No try gave a contradiction.
+
+**To decide before paying for the main test:** keep 4 models and 3 harnesses, or spend the same money on fewer models and harnesses with more tasks. For example, 2 models in 2 harnesses on 240 tasks is also 960 runs, but it gives 1 comparison instead of 18 and needs more tasks than the 110 in this set. The pilot is useful either way.
 
 ## Cost
 
@@ -116,7 +123,7 @@ Each API key gets a hard limit equal to its credit, with automatic top-up off. A
 
 **Keeping it sealed.** Sealed logs go to their own folder. Until step 5, only the number of runs, their cost and whether they finished are read. SHA-256 sums of the logs are committed before step 4.
 
-**Failed runs.** A run is repeated, at most twice, only if the container or the API failed, never because of what the agent did. A run that something outside cut off is made again: the credit limit, a wrong key or setting, or a stop by hand. A task is replaced by a spare only if its container does not start before any model has run on it. A comparison with fewer than 30 complete development tasks is reported as CAN'T TELL, and one with fewer than 30 complete sealed tasks as open.
+**Failed runs.** A run is repeated, at most twice, only if the container or the API failed, never because of what the agent did. A run that something outside cut off is made again: the credit limit, a wrong key or setting, or a stop by hand. A task is replaced by a spare only if its container does not start before any model has run on it. A comparison with fewer than 30 complete development or sealed tasks is reported as open.
 
 ## What it needs
 
@@ -159,3 +166,7 @@ All before any paid run, on 29 and 30 December 2026:
   - The test now also stops when every run of one harness crashes in a task. Before, it stopped only when all 12 runs failed.
 - OpenCode's web tools are refused when used, but the model still sees them listed.
 - The scripts settled some details: which tasks are spares, the one-hour limit, no session title in OpenCode, and which cut-off runs are made again.
+- **`halbrand check` was rebuilt, and the analysis with it.** The old check could say YES when a harness changed both agents alike, and NO when the agents differed in only one harness. Its intervals were also too narrow. [How often it is wrong now](../../docs/harness-check.md#how-often-it-is-wrong) is measured on made-up agents. For this test, that changes three things:
+  - The sealed classifiers compare two runs of the same task, instead of judging one run at a time.
+  - Each cutoff is judged on its own, instead of the average over all of them.
+  - The simulation of the design was repeated. The old one promised a clear answer in all 72 tries without an effect, because the old check averaged over the cutoffs and its intervals were too narrow. The new one gives none.
