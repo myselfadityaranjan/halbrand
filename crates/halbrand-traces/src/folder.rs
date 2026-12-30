@@ -471,7 +471,7 @@ fn read_paths(
     }
     let named = || {
         let mut some = sources.iter().take(LOOKED_AT);
-        some.find(|(_, source)| matching.is_empty() && source.names_runs(tools))
+        some.find(|(_, source)| source.names_runs(tools))
     };
     let hint = if has_results {
         ". This looks like a jobs folder of Harbor, which needs --layout harbor".to_owned()

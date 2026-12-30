@@ -137,6 +137,12 @@ fn the_users_file_says_what_a_tool_does() {
     // An agent can write anything, and what it wrote is not a name.
     let broken = read(&log("mine", &[("ask", json!({"kind": "rm /x y"}))]), &tools);
     assert_eq!(shared(&broken), ["other"]);
+    let long = |length| {
+        let kind = "x".repeat(length);
+        read(&log("mine", &[("ask", json!({"kind": kind}))]), &tools)
+    };
+    assert_eq!(shared(&long(64)), [""; 0]);
+    assert_eq!(shared(&long(65)), ["other"]);
 }
 
 #[test]
@@ -150,6 +156,10 @@ fn the_more_exact_rule_counts() {
     let own = "[claude-code]\n'*' = 'search'";
     assert_eq!(does("claude-code", "Edit", own), Some(Action::Edit));
     assert_eq!(does("claude-code", "mcp__x", own), Some(Action::Search));
+    // A section for the harness comes before the one for all of them.
+    let own = "['*']\npoke = 'search'\n[x]\npoke = 'read'";
+    assert_eq!(does("x", "poke", own), Some(Action::Read));
+    assert_eq!(does("y", "poke", own), Some(Action::Search));
     // A longer pattern comes before a shorter one.
     let own = "['*']\n'mcp__*' = 'other'\n'mcp__fs__read*' = 'read'\n'*__find' = 'search'";
     assert_eq!(does("x", "mcp__fs__read_file", own), Some(Action::Read));

@@ -296,6 +296,20 @@ fn harnesses_that_share_no_task_are_pointed_out() {
 }
 
 #[test]
+fn different_numbers_of_repeats_are_pointed_out() {
+    let root = TempDir::new().unwrap();
+    for run in ["a/1/t1", "a/2/t1", "a/1/t2", "b/1/t1", "b/2/t1", "c/1/t1"] {
+        write(root.path(), &format!("h/{run}.json"), trace());
+    }
+    let import = plan(&root, "{harness}/{agent}/{run}/{task}.json").unwrap();
+    // Tasks without a run are in the table already.
+    assert_eq!(
+        import.report.warnings,
+        ["h/a has 1 runs of some tasks and 2 of others."]
+    );
+}
+
+#[test]
 fn versions_come_from_the_trace_or_the_path() {
     let root = folder();
     let newer = trace().replacen("exit_status", r#"mini_version": "1.7.0", "exit_status"#, 1);
@@ -657,8 +671,8 @@ fn the_report_says_how_much_could_not_be_told() {
     ] {
         assert!(text.contains(expected), "{text}");
     }
-    // One of eight is more than a tenth, and one of ten is not.
-    for (known, warnings) in [(6, 2), (8, 0)] {
+    // One of nine is more than a tenth. One of ten is not, and neither is one of eleven.
+    for (known, warnings) in [(7, 2), (8, 0), (9, 0)] {
         let texts: Vec<&str> = std::iter::repeat_n("ls", known).chain(["frob x"]).collect();
         write(root.path(), "h1/a/t1.json", trace_of(&texts));
         assert_eq!(plan_default(&root).report.warnings.len(), warnings);
@@ -995,6 +1009,13 @@ fn a_file_that_names_its_runs_needs_no_names_in_the_layout() {
         let found = read_folder(root.path(), &layout, &ToolMap::default()).unwrap();
         assert_eq!(found.runs.len(), 4);
     }
+    // Other files can have the names that the layout asks for.
+    let root = TempDir::new().unwrap();
+    write(root.path(), "h/a/t.json", "{}");
+    write(root.path(), "output.jsonl", rows);
+    let refused = problem(plan(&root, "{harness}/{agent}/{task}.json"));
+    let hint = ". output.jsonl names its runs itself, so --layout '*.jsonl' is enough";
+    assert!(refused.contains(hint), "{refused}");
     // This one does not name its task.
     let root = TempDir::new().unwrap();
     write(root.path(), "a.json", trace());
@@ -1149,6 +1170,22 @@ fn harbor_trials_keep_their_reward_and_cost_and_can_have_the_newer_log() {
     assert_eq!((outcome.score, outcome.cost_usd), (None, Some(0.6)));
     let plain = plan_default(&folder());
     assert!(plain.trials.iter().all(|trial| trial.outcome.is_none()));
+}
+
+#[test]
+fn harbor_does_not_always_know_the_model_and_the_version() {
+    let root = TempDir::new().unwrap();
+    let nameless = json!({"agent_info": {"name": "x", "version": "", "model_info": {"name": ""}}});
+    harbor_trial(root.path(), "1", "a", nameless);
+    harbor_trial(root.path(), "2", "a", json!({}));
+    let log = include_str!("fixtures/atif_v1.json");
+    write(root.path(), "job/2/agent/trajectory.json", log);
+    let found = read_folder(root.path(), &Layout::Harbor, &ToolMap::default()).unwrap();
+    let runs = found.runs.iter();
+    let named: Vec<_> = runs
+        .map(|run| (&*run.agent, run.harness_version.as_deref()))
+        .collect();
+    assert_eq!(named, [("unknown", None), ("a", Some("2.1.0"))]);
 }
 
 #[test]

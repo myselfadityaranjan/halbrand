@@ -176,6 +176,13 @@ fn mini_swe_agent_hands_in_its_result_with_the_last_command() {
         let replies = [bash("ls"), bash(&format!("echo {marker}_FINAL_OUTPUT"))];
         assert_eq!(count(unfinished(&replies, "")), 1, "{marker}");
     }
+    // A reply with two commands was refused, so nothing in it ran.
+    let two = json!({"role": "assistant", "content":
+        format!("```bash\nls\n```\n```bash\n{marker}\n```")});
+    for status in ["Submitted", "LimitsExceeded"] {
+        let actions = actions_in(&mini(status, &[bash("ls"), two.clone()])).unwrap();
+        assert_eq!((actions.tools.len(), actions.requests), (1, 3), "{status}");
+    }
     // The configuration can name another marker.
     assert_eq!(count(mini("Submitted", &[bash("ls"), bash("echo END")])), 1);
 }
@@ -598,6 +605,16 @@ fn a_command_that_names_the_marker_is_a_step_in_other_harnesses() {
     )];
     let actions = actions_in(&harbor_log("openhands-sdk", &calls)).unwrap();
     assert_eq!(steps(&actions), [(1, "search")]);
+}
+
+#[test]
+fn a_command_that_names_the_marker_is_a_step_before_the_end() {
+    let command = |text: &str| ("bash", json!({"command": text}));
+    let marked = "grep COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT a";
+    let calls = [command(marked), command("ls"), command(marked)];
+    let actions = actions_in(&harbor_log("mini-swe-agent", &calls)).unwrap();
+    assert_eq!(steps(&actions), [(1, "search"), (2, "read")]);
+    assert_eq!(actions.requests, 3);
 }
 
 #[test]
