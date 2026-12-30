@@ -98,10 +98,13 @@ pub(crate) struct Outcome {
 impl<'a> Model<'a> {
     pub fn new(table: &'a FrontierTable, max_known_errors: usize) -> Self {
         let labels = table.labels();
-        let errors = |&(key, label): &(&str, &str)| -> usize {
-            let seen = &labels[key];
-            seen.values().sum::<usize>() - seen[label]
-        };
+        // Many groups can share a key, so its rows are counted once.
+        let rows_with: BTreeMap<&str, usize> = labels
+            .iter()
+            .map(|(key, seen)| (*key, seen.values().sum()))
+            .collect();
+        let errors =
+            |&(key, label): &(&str, &str)| -> usize { rows_with[key] - labels[key][label] };
         let mut needs: Vec<(&str, BTreeSet<(&str, &str)>)> = Vec::new();
         let mut blocked_groups = Vec::new();
         for (id, rows) in &table.groups {
