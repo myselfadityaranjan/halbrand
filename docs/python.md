@@ -2,6 +2,8 @@
 
 Every step of a study is a call in Python. Each call returns its report as a dict, and most also store it in the folder of the study.
 
+The examples read the made-up traces that `halbrand demo --traces traces` writes.
+
 <!-- run -->
 ```python
 import halbrand as hb

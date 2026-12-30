@@ -8,6 +8,7 @@
 //! `<!-- not run: why -->` or `<!-- not printed: why -->`.
 #![cfg(feature = "cli")]
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -268,6 +269,54 @@ fn the_commands_and_the_rust_code_on_every_page_print_what_it_shows() {
     });
     let compared: usize = compared.sum();
     assert!(compared >= 3, "only {compared} blocks were compared");
+}
+
+/// The steps in `rust.md`: whether they belong to a study, their names and those of their arguments.
+type Steps = BTreeSet<(bool, String, Vec<String>)>;
+
+#[test]
+fn the_page_about_rust_lists_every_step() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let page = fs::read_to_string(root.join("../../docs/rust.md")).unwrap();
+    let row =
+        Regex::new(r"(?m)^\| `(study\.|Study::)?(\w+)\((.*?)\)` \| `halbrand (\w+).*` \|\r?$");
+    let row = row.unwrap();
+    let listed: Steps = row
+        .captures_iter(&page)
+        .map(|step| {
+            let help = run(&format!("halbrand {} --help", &step[4]), root);
+            assert!(help.contains("Usage: "), "{help}");
+            let arguments = step[3].split(", ").filter(|name| !name.is_empty());
+            let arguments = arguments.map(str::to_owned).collect();
+            (step.get(1).is_some(), step[2].to_owned(), arguments)
+        })
+        .collect();
+
+    let function = Regex::new(r"(?s)^(\w+)\((.*)\) -> Result<").unwrap();
+    let argument = Regex::new(r"(\w+): ").unwrap();
+    let step = |code: &str, of_study| {
+        let signature = code.split(" {\n").next().unwrap();
+        let found = function.captures(signature)?;
+        let arguments = argument.captures_iter(&found[2]);
+        let arguments = arguments.map(|name| name[1].to_owned()).collect();
+        Some((of_study, found[1].to_owned(), arguments))
+    };
+    let mut there = Steps::new();
+    for file in fs::read_dir(root.join("src")).unwrap() {
+        let file = file.unwrap().path();
+        if file.is_dir() || file.ends_with("main.rs") || file.ends_with("demo.rs") {
+            continue;
+        }
+        let code = fs::read_to_string(&file).unwrap().replace("\r\n", "\n");
+        for methods in code.split("\nimpl Study {").skip(1) {
+            let methods = methods.split("\n}").next().unwrap();
+            let methods = methods.split("\n    pub fn ").skip(1);
+            there.extend(methods.filter_map(|method| step(method, true)));
+        }
+        let functions = code.split("\npub fn ").skip(1);
+        there.extend(functions.filter_map(|function| step(function, false)));
+    }
+    assert_eq!(listed, there);
 }
 
 #[test]
