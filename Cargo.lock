@@ -425,6 +425,7 @@ dependencies = [
  "halbrand-ithil",
  "halbrand-traces",
  "halbrand-westfold",
+ "proptest",
  "serde",
  "serde_json",
  "tempfile",
@@ -524,6 +525,7 @@ dependencies = [
 name = "halbrand-py"
 version = "0.3.0"
 dependencies = [
+ "halbrand",
  "halbrand-anor",
  "halbrand-bundle",
  "halbrand-check",

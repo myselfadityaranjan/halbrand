@@ -2,6 +2,7 @@
 
 mod bundle;
 mod check;
+mod demo;
 mod design;
 mod models;
 mod records;
@@ -34,6 +35,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(sha256_hex_bytes, m)?)?;
     bundle::add_to(m)?;
     check::add_to(m)?;
+    demo::add_to(m)?;
     design::add_to(m)?;
     models::add_to(m)?;
     records::add_to(m)?;

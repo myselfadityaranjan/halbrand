@@ -258,7 +258,7 @@ pub(crate) fn check_each<R: Record>(
 }
 
 /// Checks records before they are stored, and lays them out as a table.
-pub(crate) fn to_table<R: Record>(records: &[R]) -> Result<Table> {
+pub fn to_table<R: Record>(records: &[R]) -> Result<Table> {
     check_each(records, R::check)?;
     R::check_together(records).map_err(|problem| BundleError::Records {
         file: R::FILE,

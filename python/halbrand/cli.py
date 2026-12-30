@@ -127,8 +127,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_out.add_argument("--json", action="store_true")
 
-    p_demo = sub.add_parser("demo", help="Generate and run a complete synthetic study.")
-    p_demo.add_argument("--preset", choices=("companion", "nine_agents"), default="companion")
+    p_demo = sub.add_parser("demo", help="Make a study whose answers are known, and run it.")
+    p_demo.add_argument(
+        "--preset",
+        choices=("harness", "companion", "nine_agents"),
+        default="companion",
+        help='"harness" shows halbrand check, and the others the way to a sealed test',
+    )
+    p_demo.add_argument("--seed", type=int, help="another seed makes another study")
     p_demo.add_argument("--out", type=Path, default=Path("demo.hb"))
     p_demo.add_argument("--json", action="store_true")
 
@@ -227,8 +233,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
 
         if ns.command == "demo":
-            study = Study.synthetic(ns.out, preset=ns.preset)
+            study = Study.synthetic(ns.out, preset=ns.preset, seed=ns.seed)
             study.plan()
+            if ns.preset == "harness":
+                report, text = study._check()
+                print(json.dumps(report, indent=2, sort_keys=True) if ns.json else text)
+                return 0
             study.audit()
             study.train()
             study.evaluate()

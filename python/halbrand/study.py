@@ -41,7 +41,6 @@ from halbrand.hollin.models import (
     fit_models,
     recording_digests,
 )
-from halbrand.niniel import companion_agent_cohort, nine_agent_benchmark
 from halbrand.storage import RunBundle
 
 
@@ -207,27 +206,16 @@ class Study:
         cls,
         out_dir: str | Path,
         *,
-        preset: Literal["companion", "nine_agents"] = "companion",
-        seed: int = 111,
+        preset: Literal["harness", "companion", "nine_agents"] = "companion",
+        seed: int | None = None,
     ) -> Study:
-        """Bootstraps a complete synthetic `.hb` study bundle ready for audit/train/evaluate."""
-        if preset == "companion":
-            data = companion_agent_cohort()
-            bundle = RunBundle.init(out_dir, data["study_toml"], study_revision="companion-v1")
-            bundle.write_assignments(data["assignments"])
-            bundle.write_observations(data["observations"])
-            bundle.write_context(data["context"])
-            bundle.write_labels(data["labels"])
-            bundle.write_splits(data["splits"])
-        elif preset == "nine_agents":
-            data = nine_agent_benchmark(seed=seed)
-            bundle = RunBundle.init(out_dir, data["study_toml"], study_revision="niniel-9agent-v1")
-            bundle.write_assignments(data["assignments"])
-            bundle.write_observations(data["observations"])
-            bundle.write_context(data["context"])
-            bundle.write_labels(data["labels"])
-        else:
-            raise ValueError(f"unknown synthetic preset '{preset}'")
+        """Writes a made-up study whose answers are known into a new or empty folder.
+
+        "harness" has coding agents in two harnesses, for `check`. "companion" and "nine_agents"
+        have what a sealed test needs. Another `seed` gives another study, but nothing in
+        "companion" is random, so it takes none.
+        """
+        _core.write_demo(out_dir, preset, seed)
         return cls(out_dir)
 
     def _primary_view_cutoff(self) -> tuple[str, int]:

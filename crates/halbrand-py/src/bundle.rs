@@ -24,7 +24,7 @@ pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyAcceptedStudy>()
 }
 
-fn raise(error: BundleError) -> PyErr {
+pub(crate) fn raise(error: BundleError) -> PyErr {
     match error {
         BundleError::NotAStudy(_) => PyFileNotFoundError::new_err(error.to_string()),
         // Python has a class of its own for each common problem with a file.
@@ -403,7 +403,7 @@ impl<'py, 'a> Packed<'py, 'a> {
 }
 
 /// The rows of a table as dicts. The two columns that hold JSON are replaced by what is in them.
-fn rows<'py>(py: Python<'py>, table: &Table) -> PyResult<Bound<'py, PyList>> {
+pub(crate) fn rows<'py>(py: Python<'py>, table: &Table) -> PyResult<Bound<'py, PyList>> {
     const FLAGS: &str = "quality_flags_json";
     let flags = Packed::new(py, table, FLAGS)?;
     const FACTORS: &str = "factors_json";

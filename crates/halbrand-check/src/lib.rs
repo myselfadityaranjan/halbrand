@@ -16,5 +16,6 @@ pub use estimate::Estimate;
 pub use report::{
     Answer, AtCutoff, Comparison, HarnessEffect, Report, ScoreComparison, ScoreVerdict, Verdict,
 };
+pub use rng::Rng;
 pub use runs::{CheckError, Measure, Run};
 pub use trials::{Trial, Trials};

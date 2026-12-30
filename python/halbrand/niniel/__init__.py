@@ -1,4 +1,4 @@
-"""`niniel` — Deterministic synthetic profiles, benchmark cohorts, and study templates."""
+"""Made-up studies whose answers are known, to try Halbrand and to test it."""
 
 from halbrand.niniel.cohorts import (
     DEFAULT_SEED,
@@ -7,7 +7,9 @@ from halbrand.niniel.cohorts import (
     east_west_panel,
     experiment_preset,
     grey_havens_archive,
+    harness_study,
     nine_agent_benchmark,
+    write_harness_traces,
 )
 
 __all__ = [
@@ -17,5 +19,7 @@ __all__ = [
     "east_west_panel",
     "experiment_preset",
     "grey_havens_archive",
+    "harness_study",
     "nine_agent_benchmark",
+    "write_harness_traces",
 ]
