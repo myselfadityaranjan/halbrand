@@ -1,0 +1,132 @@
+//! Numbers with their uncertainty, and the rules for reading many of them at once.
+
+use serde::Serialize;
+
+/// 95% intervals, for one number at a time.
+const Z: f64 = 1.959_963_984_540_054;
+/// The chance of calling something real when it is not, for all tests of a report together.
+const ALPHA: f64 = 0.025;
+
+/// A number, and how far it would typically move in a study of the same size with other tasks.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Estimate {
+    pub value: f64,
+    pub error: f64,
+    pub low: f64,
+    pub high: f64,
+}
+
+impl Estimate {
+    pub fn new(value: f64, error: f64) -> Self {
+        Self {
+            value,
+            error,
+            low: value - Z * error,
+            high: value + Z * error,
+        }
+    }
+
+    /// `divided` and `resampled` hold the same number for other divisions and for other tasks.
+    pub fn from_resamples(divided: &[f64], resampled: &[f64], groups: usize) -> Self {
+        let (value, division) = mean_and_variance(divided);
+        // Each resample is divided once, so it also moves with the division. The value is a mean
+        // over many divisions, so most of that part does not apply to it.
+        let tasks = (mean_and_variance(resampled).1 - division).max(0.0);
+        // Seeing nothing go wrong in n tasks still leaves room for about 3 in n.
+        let least = 1.5 / groups as f64;
+        let error = (tasks + division / divided.len() as f64).sqrt();
+        Self::new(value, error.max(least))
+    }
+
+    /// The mean of one value per group of related tasks.
+    pub fn from_groups(values: &[f64]) -> Self {
+        let n = values.len() as f64;
+        let (value, variance) = mean_and_variance(values);
+        // The error is itself uncertain with few groups (Student's t).
+        let widen = student(n - 1.0) / Z;
+        Self::new(value, (variance / n).sqrt().max(1.5 / n) * widen)
+    }
+
+    /// The chance of a value this high if the truth were zero.
+    pub fn p_above_zero(&self) -> f64 {
+        0.5 * libm::erfc(self.value / self.error / std::f64::consts::SQRT_2)
+    }
+
+    /// The chance of a value this far from zero, in its direction, if the truth were zero.
+    pub fn p_not_zero(&self) -> f64 {
+        Self {
+            value: self.value.abs(),
+            ..*self
+        }
+        .p_above_zero()
+    }
+}
+
+/// Which of these tests are real findings, so that one false finding among all of them stays rare
+/// (Holm's method).
+pub fn real(p: &[f64]) -> Vec<bool> {
+    let mut order: Vec<usize> = (0..p.len()).collect();
+    order.sort_by(|&a, &b| p[a].total_cmp(&p[b]));
+    let mut found = vec![false; p.len()];
+    for (i, &test) in order.iter().enumerate() {
+        if p[test] > ALPHA / (p.len() - i) as f64 {
+            break;
+        }
+        found[test] = true;
+    }
+    found
+}
+
+fn mean_and_variance(values: &[f64]) -> (f64, f64) {
+    let n = values.len() as f64;
+    let mean = values.iter().sum::<f64>() / n;
+    let squares: f64 = values.iter().map(|v| (v - mean) * (v - mean)).sum();
+    (mean, squares / (n - 1.0))
+}
+
+/// The 97.5% point of Student's t, to three decimals from 9 degrees of freedom (Cornish-Fisher).
+fn student(freedom: f64) -> f64 {
+    let z3 = Z * Z * Z;
+    let z5 = z3 * Z * Z;
+    let z7 = z5 * Z * Z;
+    Z + (z3 + Z) / (4.0 * freedom)
+        + (5.0 * z5 + 16.0 * z3 + 3.0 * Z) / (96.0 * freedom * freedom)
+        + (3.0 * z7 + 19.0 * z5 + 17.0 * z3 - 15.0 * Z) / (384.0 * freedom * freedom * freedom)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn student_matches_the_published_table() {
+        for (freedom, published) in [(9.0, 2.262), (15.0, 2.131), (30.0, 2.042), (100.0, 1.984)] {
+            assert!((student(freedom) - published).abs() < 1e-3, "{freedom}");
+        }
+    }
+
+    #[test]
+    fn holm_stops_at_the_first_test_that_fails() {
+        // Limits for four tests: 0.00625, 0.00833, 0.0125, 0.025.
+        assert_eq!(
+            real(&[0.02, 0.001, 0.013, 0.008]),
+            [false, true, false, true]
+        );
+        assert_eq!(real(&[0.02]), [true]);
+        assert_eq!(real(&[]), [false; 0]);
+    }
+
+    #[test]
+    fn a_mean_of_groups_has_the_textbook_interval() {
+        // mean 5.5, sd 3.0277, t(9) = 2.262
+        let e = Estimate::from_groups(&(1..=10).map(f64::from).collect::<Vec<_>>());
+        assert!((e.value - 5.5).abs() < 1e-12);
+        assert!((e.low - 3.334).abs() < 1e-3 && (e.high - 7.666).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_perfect_small_study_is_not_certain() {
+        let e = Estimate::from_resamples(&[1.0; 20], &[1.0; 200], 30);
+        assert!((e.high - e.low - 0.196).abs() < 1e-3);
+    }
+}
