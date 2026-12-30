@@ -123,9 +123,9 @@ fn every_mistake_in_a_study_file_is_named() {
         ),
         (
             r#"candidates = ["", "B"]"#,
-            "each name in candidates must be one line of 1 to 256 characters",
+            "each name in candidates must be one line of 1 to 256 characters, and '' is not",
         ),
-        (r#"candidates = ["A\nB", "B"]"#, "each name in candidates"),
+        (r#"candidates = ["A\nB", "B"]"#, r"and 'A\nB' is not"),
         (r#"vary = [""]"#, "each name in vary"),
         (r#"group_by = ["a\tb"]"#, "each name in group_by"),
         (r#"group_by = ["x", "y", "x"]"#, "group_by lists 'x' twice"),

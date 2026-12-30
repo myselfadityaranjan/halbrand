@@ -394,6 +394,23 @@ fn an_odd_harness_version_does_not_stop_an_import() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn an_agent_whose_name_no_study_can_hold_stops_the_import_and_is_named() {
+    let folder = traces(2);
+    for harness in ["one", "two"] {
+        let harness = folder.path().join("traces").join(harness);
+        fs::rename(harness.join("alpha"), harness.join("al\npha")).unwrap();
+    }
+    let error = import(&folder, &ImportOptions::default()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "malformed study configuration: each name in candidates must be one line of 1 to 256 \
+         characters, and 'al\\npha' is not"
+    );
+    assert!(!folder.path().join("s.hb").exists());
+}
+
 #[test]
 fn an_import_never_writes_over_anything() {
     // It says so before it reads the traces, which can take long. Here there are none.
