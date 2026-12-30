@@ -1,7 +1,7 @@
 Does every agent have a run of every task in every harness (runner)?
 
-NOT YET. 6 runs missing, from 6 of 13 fit and selection tasks. The calibration and test tasks
-lack 5 runs.
+NOT YET. 6 runs missing, from 6 of 13 fit and selection tasks (7 independent). The calibration
+and test tasks lack 5 runs.
 
 What to collect:
   Agent  Harness  Missing from
@@ -16,6 +16,7 @@ How the runs are used:
   calibration      2            1       2     6       6        2  deciding when to name an agent
   test             6            3       2    21      21        3  the final test
 
+A repeat counts as a task here. Independent counts repeats and related tasks once.
 4 runs joined after the first plan. No earlier run changed its part.
 1 withdrawn run left out.
 
