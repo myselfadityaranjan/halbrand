@@ -333,6 +333,7 @@ halbrand import traces/ --out study.hb
 - By default, files are expected at `harness/agent/task.json`. For anything else, say where the names are, for example `--layout "{agent}_on_{harness}/{task}.traj.json"`. `*` stands for any text within one name. A name takes as much of the path as it can. If the layout can split a path in more than one way, the command warns and shows how it read one.
 - A name that the layout leaves out comes from the file, if its format says it. The import stops if neither says it, or if the path and the file name different tasks.
 - If agents ran a task more than once, `{run}` in the layout says what tells the runs apart, for example `--layout "{harness}/{agent}/run-{run}/{task}.json"`. All of them are kept, and `check` never counts them as more tasks. If a file holds repeats itself, as logs of Inspect do, `{run}` can still number the files.
+- `{group}` in the layout names tasks that belong together, such as those of one repository, for example `--layout "{harness}/{agent}/{group}/{task}.json"`, or `{group}__{task}` for names such as `django__django-11099`. Each trial keeps its group as the context field `group`, and the import writes `group_by = ["group"]` into `study.toml`. So the tasks of a group stay in one part of the study and count as related. Tasks of two groups are different ones, even if they have the same name. The import stops if only some of the runs name a group.
 - A failed run that was tried again does not count against the good one: agents are compared by their usable runs, first with first and second with second. The command says how many failed runs have a good one beside them.
 - Every agent is expected on every task, under each harness it was used with. A missing or unreadable trace stays in the study as a failed run, and the command names examples. The import stops if there are more than 20 planned runs for each trace, because then the name of the agent or the task is most likely new in every run.
 - The version of the harness is stored for each run if the trace or a `{version}` in the layout says it. The command warns if a harness did not run in one version for all agents.
@@ -493,6 +494,7 @@ Every line names its run:
 |---|---|
 | `harness`, `agent`, `task` | Needed on every line. |
 | `run` | A number or a name that tells repeats of the same task apart. |
+| `group` | Tasks that belong together, such as those of one repository, have the same group. One line of the run is enough. Name it for all runs or for none. |
 | `harness_version` | One line of the run is enough. |
 
 A line is either one step or the end of a run. A step has these fields:

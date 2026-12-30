@@ -25,6 +25,8 @@ pub struct Origin {
     pub harness_version: Option<String>,
     pub agent: Option<String>,
     pub task: Option<String>,
+    /// The tasks that this one belongs to, such as those of one repository.
+    pub group: Option<String>,
     /// What tells repeated runs of the same task apart.
     pub repeat: Option<String>,
     /// The model that the harness recorded. It can be another name for the agent, and in some

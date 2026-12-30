@@ -1361,6 +1361,188 @@ fn nothing_that_fits_says_which_layout_would() {
     assert!(refused.ends_with(hint), "{refused}");
 }
 
+/// Two agents on the tasks 1 and 2 of one repository and on task 2 of another one.
+fn grouped() -> TempDir {
+    let root = TempDir::new().unwrap();
+    for agent in ["a", "b"] {
+        for task in ["django/1", "django/2", "flask/2"] {
+            let run = format!("h/{agent}/{task}");
+            write(root.path(), &format!("{run}.json"), numbered(&run));
+        }
+    }
+    root
+}
+
+const GROUPED: &str = "{harness}/{agent}/{group}/{task}.json";
+
+#[test]
+fn tasks_can_belong_to_groups() {
+    let root = grouped();
+    fs::remove_file(root.path().join("h/b/django/2.json")).unwrap();
+    write(root.path(), "h/b/flask/2.json", "broken");
+    let import = plan(&root, GROUPED).unwrap();
+    let trials: Vec<_> = import
+        .trials
+        .iter()
+        .map(|t| {
+            (
+                &*t.trial_id,
+                &*t.block_id,
+                &*t.task,
+                t.group.as_deref(),
+                t.failed,
+            )
+        })
+        .collect();
+    let (django, flask) = (Some("django"), Some("flask"));
+    assert_eq!(
+        trials,
+        [
+            ("django/1/h/a", "django/1", "django/1", django, None),
+            ("django/1/h/b", "django/1", "django/1", django, None),
+            ("django/2/h/a", "django/2", "django/2", django, None),
+            (
+                "django/2/h/b",
+                "django/2",
+                "django/2",
+                django,
+                Some(Failure::NoTrace)
+            ),
+            ("flask/2/h/a", "flask/2", "flask/2", flask, None),
+            (
+                "flask/2/h/b",
+                "flask/2",
+                "flask/2",
+                flask,
+                Some(Failure::UnreadableTrace)
+            ),
+        ]
+    );
+    let study = parse_study_toml(&import.study_toml).unwrap();
+    assert_eq!(study.group_by, ["group"]);
+    assert_eq!(import.report.tasks, 3);
+    let note = "Groups of related tasks: 2. The tasks of one group count as related. Tasks of two \
+                groups are different ones even if they have the same name, such as 2 in django and \
+                in flask.";
+    assert_eq!(import.report.notes, [note]);
+}
+
+#[test]
+fn tasks_without_groups_are_not_related() {
+    let import = plan_default(&folder());
+    let study = parse_study_toml(&import.study_toml).unwrap();
+    assert!(study.group_by.is_empty() && !import.study_toml.contains("group_by"));
+    assert!(import.trials.iter().all(|trial| trial.group.is_none()));
+    assert!(import.report.notes.is_empty(), "{:?}", import.report.notes);
+}
+
+#[test]
+fn the_name_of_a_task_can_start_with_its_group() {
+    let root = TempDir::new().unwrap();
+    for agent in ["a", "b"] {
+        for task in ["scikit-learn__scikit-learn-10", "django__django-7"] {
+            let run = format!("h/{agent}/{task}");
+            write(root.path(), &format!("{run}.json"), numbered(&run));
+        }
+    }
+    // Some files say the whole name.
+    let whole = trace().replacen('{', "{\"instance_id\": \"django__django-7\", ", 1);
+    write(root.path(), "h/a/django__django-7.json", &whole);
+    let import = plan(&root, "{harness}/{agent}/{group}__{task}.json").unwrap();
+    let blocks: BTreeSet<_> = import.trials.iter().map(|t| &*t.block_id).collect();
+    let expected = ["django/django-7", "scikit-learn/scikit-learn-10"];
+    assert_eq!(blocks, expected.into());
+    assert_eq!(import.report.warnings, [""; 0]);
+    let note = "Groups of related tasks: 2. The tasks of one group count as related.";
+    assert_eq!(import.report.notes, [note]);
+}
+
+#[test]
+fn a_file_can_say_the_group_in_the_name_of_its_task() {
+    for (in_file, fits) in [
+        ("django__7", true),
+        ("django/7", true),
+        ("django7", true),
+        ("7", true),
+        ("django", false),
+        ("flask__7", false),
+        ("django__17", false),
+        ("django_x_7", false),
+        ("django__7a", false),
+    ] {
+        let root = TempDir::new().unwrap();
+        for agent in ["a", "b"] {
+            let name = format!("{{\"instance_id\": \"{in_file}\", ");
+            let text = numbered(agent).replacen('{', &name, 1);
+            write(root.path(), &format!("h/{agent}/django/7.json"), text);
+        }
+        match plan(&root, GROUPED) {
+            Ok(import) => assert!(fits && import.trials[0].task == "django/7", "{in_file}"),
+            Err(ImportError::OtherTask { in_file: said, .. }) => {
+                assert!(!fits && said == in_file, "{in_file}");
+            }
+            Err(problem) => panic!("{in_file}: {problem}"),
+        }
+    }
+}
+
+#[test]
+fn a_group_that_can_be_split_off_in_several_ways_is_pointed_out() {
+    let root = TempDir::new().unwrap();
+    for agent in ["a", "b"] {
+        let run = format!("h/{agent}/scikit-learn-10");
+        write(root.path(), &format!("{run}.json"), numbered(&run));
+    }
+    let import = plan(&root, "{harness}/{agent}/{group}-{task}.json").unwrap();
+    let warning = "h/a/scikit-learn-10.json was read as the harness 'h', the agent 'a' and the \
+                   task 'scikit-learn/10'.";
+    let [warned] = &import.report.warnings[..] else {
+        panic!("{:?}", import.report.warnings)
+    };
+    assert!(warned.contains(warning), "{warned}");
+}
+
+#[test]
+fn a_run_without_a_group_among_others_is_refused() {
+    let root = grouped();
+    let own = |group: serde_json::Value| json!({"harness": "k", "agent": "a", "task": "1", "group": group, "action": "read"});
+    write(root.path(), "own.jsonl", own(json!(null)).to_string());
+    assert_eq!(
+        problem(plan(&root, GROUPED)),
+        "h/a/django/1.json says which group its task belongs to, but own.jsonl does not. Name the \
+         group of every run or of none. A task that is related to no other one is a group of its \
+         own"
+    );
+    write(root.path(), "own.jsonl", own(json!("Django")).to_string());
+    let refused = problem(plan(&root, GROUPED));
+    assert!(
+        refused.starts_with("the groups 'Django' and 'django' differ only in"),
+        "{refused}"
+    );
+    write(root.path(), "own.jsonl", own(json!("django")).to_string());
+    let import = plan(&root, GROUPED).unwrap();
+    let ran = import
+        .trials
+        .iter()
+        .filter(|trial| trial.block_id == "django/1");
+    let ran: Vec<_> = ran.map(|t| (&*t.harness, &*t.agent)).collect();
+    assert_eq!(ran, [("h", "a"), ("h", "b"), ("k", "a")]);
+}
+
+#[test]
+fn a_group_that_looks_the_same_is_the_same() {
+    let root = TempDir::new().unwrap();
+    // The letter is one character, or an e with an accent.
+    for (agent, group) in [("a", "caf\u{e9}"), ("b", "cafe\u{301}")] {
+        let run = json!({
+            "harness": "h", "agent": agent, "task": "1", "group": group, "action": "read",
+        });
+        write(root.path(), &format!("{agent}.jsonl"), run.to_string());
+    }
+    let import = plan_default(&root);
+    assert_eq!((import.report.tasks, import.trials.len()), (1, 2));
+}
+
 #[test]
 fn a_path_that_can_be_split_in_several_ways_is_pointed_out() {
     let root = TempDir::new().unwrap();

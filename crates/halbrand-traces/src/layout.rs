@@ -46,15 +46,17 @@ pub(crate) enum Name {
     Task,
     Run,
     Version,
+    Group,
 }
 
 impl Name {
-    const ALL: [(&'static str, Self); 5] = [
+    const ALL: [(&'static str, Self); 6] = [
         ("harness", Self::Harness),
         ("agent", Self::Agent),
         ("task", Self::Task),
         ("run", Self::Run),
         ("version", Self::Version),
+        ("group", Self::Group),
     ];
     pub(crate) const REQUIRED: [Self; 3] = [Self::Harness, Self::Agent, Self::Task];
 
@@ -252,10 +254,10 @@ mod tests {
             found(&["h", "a_on_b", "t"])
         );
 
-        let all = "{harness}-{version}/{agent}/*/{task}/run*{run}.json";
+        let all = "{harness}-{version}/{agent}/*/{group}__{task}/run*{run}.json";
         assert_eq!(
-            read(all, "h-1.2/a/x/t/run-3.json"),
-            found(&["h", "a", "t", "3", "1.2"])
+            read(all, "h-1.2/a/x/g__t/run-3.json"),
+            found(&["h", "a", "t", "3", "1.2", "g"])
         );
     }
 

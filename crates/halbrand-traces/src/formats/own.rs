@@ -39,6 +39,7 @@ type Key = (String, String, String, Option<String>);
 #[derive(Default)]
 struct Run {
     first_line: usize,
+    group: Option<String>,
     version: Option<String>,
     steps: Vec<Step>,
     end: Option<End>,
@@ -117,6 +118,7 @@ fn trace(key: Key, mut run: Run, context: Context) -> Result<Trace, TraceError> 
             harness_version: run.version,
             agent: Some(agent),
             task: Some(task),
+            group: run.group,
             repeat,
             model: None,
             complete: true,
@@ -181,7 +183,7 @@ impl<'a> Fields<'a> {
         };
         let known = || {
             RUN.iter()
-                .chain(&["run", "harness_version"])
+                .chain(&["group", "run", "harness_version"])
                 .chain(&STEP)
                 .chain(&END)
         };
@@ -248,16 +250,19 @@ impl<'a> Fields<'a> {
                 ),
             ));
         }
-        if let Some(version) = self.text("harness_version")? {
-            let known = run.version.get_or_insert_with(|| version.to_owned());
-            if known != version {
-                return Err(self.wrong(
-                    "harness_version",
-                    &format!(
-                        "the same in the whole run, which started on line {}",
-                        run.first_line
-                    ),
-                ));
+        for (name, known) in [
+            ("group", &mut run.group),
+            ("harness_version", &mut run.version),
+        ] {
+            let Some(text) = self.text(name)? else {
+                continue;
+            };
+            if known.get_or_insert_with(|| text.to_owned()) != text {
+                let should = format!(
+                    "the same in the whole run, which started on line {}",
+                    run.first_line
+                );
+                return Err(self.wrong(name, &should));
             }
         }
         let is_step = self.get("action").is_some() || self.get("tool").is_some();

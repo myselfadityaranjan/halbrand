@@ -146,6 +146,7 @@ impl Log {
             agent: self.model.clone(),
             model: self.model.clone(),
             task: Some(format!("{}/{id}", self.task)),
+            group: None,
             repeat: epoch.filter(|n| *n > 1).map(|n| n.to_string()),
             complete: false,
             says_end: true,

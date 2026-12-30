@@ -40,7 +40,10 @@ pub struct Trial {
     pub harness: String,
     pub harness_version: Option<String>,
     pub agent: String,
+    /// The name of the task, which starts with its group if it has one.
     pub task: String,
+    /// The tasks that this one belongs to, such as those of one repository.
+    pub group: Option<String>,
     /// Why the run has no usable trace.
     pub failed: Option<Failure>,
     /// What the agent did, as (step number, action) pairs.
@@ -127,6 +130,10 @@ pub fn plan_study(
     let harnesses: BTreeSet<&str> = cells.iter().map(|(harness, _)| *harness).collect();
     refuse_almost_the_same("harnesses", &harnesses)?;
     refuse_almost_the_same("agents", &agents)?;
+    let groups = found.runs.iter().filter_map(|run| run.group.as_deref());
+    let groups: BTreeSet<&str> = groups.collect();
+    refuse_almost_the_same("groups", &groups)?;
+    refuse_missing_groups(&found.runs)?;
     let missing: Vec<&str> = outsiders
         .iter()
         .map(String::as_str)
@@ -149,9 +156,9 @@ pub fn plan_study(
         });
     }
 
-    let mut by_task: BTreeMap<&str, BTreeMap<CellKey, Vec<&Run>>> = BTreeMap::new();
+    let mut by_task = ByTask::new();
     for run in &found.runs {
-        let of_task = by_task.entry(&run.task).or_default();
+        let of_task = by_task.entry(TaskKey::of(run)).or_default();
         of_task.entry(cell_of(run)).or_default().push(run);
     }
     if cells.len() * by_task.len() > SPARSEST * found.runs.len() {
@@ -166,7 +173,7 @@ pub fn plan_study(
         let repeats = of_task.values().map(|runs| usable(runs)).max().unwrap_or(0);
         for cell in &cells {
             let slot = |number, run| Slot {
-                task,
+                task: *task,
                 cell: *cell,
                 number,
                 run,
@@ -192,7 +199,7 @@ pub fn plan_study(
     let mut warnings = warnings(found, &cells, &by_task);
     warnings.extend(runs.iter().flat_map(unclear));
     Ok(Import {
-        study_toml: study_toml(&candidates, cutoffs, !outsiders.is_empty())?,
+        study_toml: study_toml(&candidates, cutoffs, outsiders, &groups)?,
         trials,
         report: Report {
             tasks: by_task.len(),
@@ -226,6 +233,18 @@ fn refuse_almost_the_same(what: &'static str, names: &BTreeSet<&str>) -> Result<
     Ok(())
 }
 
+/// If one harness names groups and another one does not, the same task would be two tasks.
+fn refuse_missing_groups(runs: &[Run]) -> Result<(), ImportError> {
+    let file = |has_group| runs.iter().find(|run| run.group.is_some() == has_group);
+    match (file(true), file(false)) {
+        (Some(with), Some(without)) => Err(ImportError::NoGroup {
+            with: with.file.clone(),
+            without: without.file.clone(),
+        }),
+        _ => Ok(()),
+    }
+}
+
 fn usable(runs: &[&Run]) -> usize {
     runs.iter().filter(|run| run.trace.is_ok()).count()
 }
@@ -255,7 +274,7 @@ fn numbers(runs: &[&Run], repeats: usize) -> Vec<usize> {
 
 /// One planned run of an agent on a task.
 struct Slot<'a> {
-    task: &'a str,
+    task: TaskKey<'a>,
     cell: CellKey<'a>,
     /// Which repeat of the task it belongs to, counted from 1.
     number: usize,
@@ -264,19 +283,16 @@ struct Slot<'a> {
 
 impl Slot<'_> {
     fn trial_name(&self) -> Vec<String> {
-        let repeat = self.run.and_then(|run| run.repeat.as_deref());
-        let parts = [
-            Some(self.task),
-            Some(self.cell.0),
-            Some(self.cell.1),
-            repeat,
-        ];
-        parts.into_iter().flatten().map(str::to_owned).collect()
+        let mut parts = self.task.parts();
+        parts.extend([self.cell.0, self.cell.1]);
+        parts.extend(self.run.and_then(|run| run.repeat.as_deref()));
+        parts.into_iter().map(str::to_owned).collect()
     }
 
     fn block_name(&self) -> Vec<String> {
         let number = (self.number > 1).then(|| self.number.to_string());
-        [self.task.to_owned()].into_iter().chain(number).collect()
+        let task = self.task.parts().into_iter().map(str::to_owned);
+        task.chain(number).collect()
     }
 
     fn trial(&self, trial_id: String, block_id: String, outsiders: &BTreeSet<String>) -> Trial {
@@ -288,7 +304,8 @@ impl Slot<'_> {
             harness: self.cell.0.to_owned(),
             harness_version: self.run.and_then(|run| run.harness_version.clone()),
             agent: self.cell.1.to_owned(),
-            task: self.task.to_owned(),
+            task: self.task.to_string(),
+            group: self.task.group.map(str::to_owned),
             failed: match actions {
                 None => Some(Failure::NoTrace),
                 Some(Err(_)) => Some(Failure::UnreadableTrace),
@@ -344,7 +361,8 @@ fn is_plain(c: char) -> bool {
 fn study_toml(
     candidates: &[&str],
     cutoffs: &[i64],
-    has_outsiders: bool,
+    outsiders: &BTreeSet<String>,
+    groups: &BTreeSet<&str>,
 ) -> Result<String, ImportError> {
     #[derive(Serialize)]
     struct Study<'a> {
@@ -353,6 +371,8 @@ fn study_toml(
         claim: &'a str,
         candidates: &'a [&'a str],
         vary: [&'a str; 1],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        group_by: Option<[&'a str; 1]>,
         views: [&'a str; 3],
         cutoffs_steps: Vec<i64>,
         primary: String,
@@ -375,10 +395,11 @@ fn study_toml(
         claim: "model_family",
         candidates,
         vary: ["runner"],
+        group_by: (!groups.is_empty()).then_some(["group"]),
         views: ["counts_v1", "counts_bit_v1", "order_v1"],
         primary: format!("order_v1@{}", sorted[sorted.len() / 2]),
         cutoffs_steps: sorted,
-        outside_candidate_test: has_outsiders,
+        outside_candidate_test: !outsiders.is_empty(),
         extract: Extract {
             vocabulary: Action::ALL,
             bit_target_kind: Action::Read.as_str(),
@@ -389,7 +410,33 @@ fn study_toml(
     Ok(text)
 }
 
-type ByTask<'a> = BTreeMap<&'a str, BTreeMap<CellKey<'a>, Vec<&'a Run>>>;
+/// A task, whose name only has to be unique in its group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct TaskKey<'a> {
+    group: Option<&'a str>,
+    name: &'a str,
+}
+
+impl<'a> TaskKey<'a> {
+    fn of(run: &'a Run) -> Self {
+        Self {
+            group: run.group.as_deref(),
+            name: &run.task,
+        }
+    }
+
+    fn parts(self) -> Vec<&'a str> {
+        self.group.into_iter().chain([self.name]).collect()
+    }
+}
+
+impl fmt::Display for TaskKey<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.parts().join("/"))
+    }
+}
+
+type ByTask<'a> = BTreeMap<TaskKey<'a>, BTreeMap<CellKey<'a>, Vec<&'a Run>>>;
 
 fn summary(cell: CellKey, by_task: &ByTask) -> Cell {
     let runs = || {
@@ -518,6 +565,7 @@ fn notes(found: &Found, by_task: &ByTask, runs: &[Cell], tools: &[ToolUse]) -> V
         ));
     }
     notes.extend(replaced(by_task));
+    notes.extend(groups(by_task));
     let from_user = tools.iter().filter_map(|tool| match &tool.known {
         Known::FromUser(rule) => Some(format!("{}: {} = {rule}", tool.harness, tool.tool)),
         _ => None,
@@ -571,6 +619,26 @@ fn replaced(by_task: &ByTask) -> Option<String> {
     };
     Some(format!(
         "{failed} a usable run of the same agent and task to count instead, for example {example}."
+    ))
+}
+
+/// Says how many groups of tasks there are, and whether a name stands for several tasks.
+fn groups(by_task: &ByTask) -> Option<String> {
+    let mut of_name: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for task in by_task.keys() {
+        of_name.entry(task.name).or_default().push(task.group?);
+    }
+    let count = of_name.values().flatten().collect::<BTreeSet<_>>().len();
+    let several = of_name.iter().find_map(|(name, groups)| match groups[..] {
+        [one, other, ..] => Some(format!(
+            " Tasks of two groups are different ones even if they have the same name, such as \
+             {name} in {one} and in {other}."
+        )),
+        _ => None,
+    });
+    Some(format!(
+        "Groups of related tasks: {count}. The tasks of one group count as related.{}",
+        several.unwrap_or_default()
     ))
 }
 
@@ -654,7 +722,10 @@ fn ambiguous(found: &Found) -> Option<String> {
         "The layout can split {count} {paths} into names in more than one way. For example, {} was \
          read as the harness '{}', the agent '{}' and the task '{}'. If that is wrong, write the \
          text that is the same in all paths into the layout, or rename the folders.",
-        run.file, run.harness, run.agent, run.task
+        run.file,
+        run.harness,
+        run.agent,
+        TaskKey::of(run)
     ))
 }
 

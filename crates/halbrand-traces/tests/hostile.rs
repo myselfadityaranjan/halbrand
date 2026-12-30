@@ -236,7 +236,7 @@ proptest! {
 
     #[test]
     fn no_layout_breaks_the_search(
-        layout in "(\\{(harness|agent|task|run|version|x)\\}|[*/._a{}-]|harbor){0,8}",
+        layout in "(\\{(harness|agent|task|group|run|version|x)\\}|[*/._a{}-]|harbor){0,8}",
         paths in prop::collection::vec("([ab._-]{1,4}/){0,3}[ab]{1,3}\\.json", 1..4),
     ) {
         if let Ok(layout) = layout.parse::<Layout>() {

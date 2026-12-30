@@ -161,6 +161,7 @@ fn read_trial(
     };
     let cost_of_log = trace.as_ref().ok().and_then(|t| t.outcome.cost_usd);
     Entry::Run(Box::new(Run {
+        group: None,
         harness_version: trial.agent_info.version.filter(|v| !v.is_empty()),
         agent: model
             .filter(|m| !m.is_empty())

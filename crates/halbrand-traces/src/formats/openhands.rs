@@ -73,6 +73,7 @@ pub(super) fn read_row(row: &Value, context: Context) -> Trace {
             agent: model.clone(),
             model,
             task: text_at(row, "/instance_id"),
+            group: None,
             repeat: attempt.filter(|n| *n > 1).map(|n| n.to_string()),
             complete: false,
             says_end: true,

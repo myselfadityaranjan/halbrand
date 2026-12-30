@@ -7,9 +7,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use halbrand_anor::{
-    AssignmentRecord, ClockDomain, ContextRecord, Factor, ImportedWith, InputMode, LabelRecord,
-    LabelSource, ObservationRecord, OutcomeRecord, PhysicalUnit, PlannedRole, SourceGranularity,
-    TerminalStatus,
+    sha256_hex, AssignmentRecord, ClockDomain, ContextRecord, Factor, ImportedWith, InputMode,
+    LabelRecord, LabelSource, ObservationRecord, OutcomeRecord, PhysicalUnit, PlannedRole,
+    SourceGranularity, TerminalStatus, LONGEST_FACTOR, LONGEST_TEXT,
 };
 use halbrand_bundle::{Bundle, BundleError, NewStudy, StoredReport, Trust};
 use halbrand_traces::{
@@ -285,14 +285,18 @@ fn observations(trial: &Trial) -> impl Iterator<Item = ObservationRecord> + '_ {
 }
 
 fn context(trial: &Trial) -> ContextRecord {
-    let version = trial
-        .harness_version
-        .as_ref()
-        .filter(|text| !text.is_empty());
-    let version = version.map(|text| ("harness_version".to_owned(), text.clone()));
+    let factors = [
+        ("harness_version", &trial.harness_version),
+        ("group", &trial.group),
+    ];
+    let factors = factors.into_iter().filter_map(|(name, text)| {
+        let text = text.as_ref().filter(|text| !text.is_empty())?;
+        let text = one_line(text, LONGEST_FACTOR);
+        Some((name.to_owned(), Some(Factor::Text(text))))
+    });
     ContextRecord {
         trial_id: trial.trial_id.clone(),
-        task_lineage: trial.task.clone(),
+        task_lineage: one_line(&trial.task, LONGEST_TEXT),
         application_family: "default".to_owned(),
         runner: trial.harness.clone(),
         input_mode: InputMode::Programmatic,
@@ -300,11 +304,22 @@ fn context(trial: &Trial) -> ContextRecord {
         platform: String::new(),
         protocol: String::new(),
         source_granularity: SourceGranularity::EventStream,
-        factors: version
-            .into_iter()
-            .map(|(name, text)| (name, Some(Factor::Text(text))))
-            .collect(),
+        factors: factors.collect(),
     }
+}
+
+/// A text as a record can hold it. If it does not fit, it gets a digest, so that two texts that
+/// differ stay different.
+fn one_line(text: &str, longest: usize) -> String {
+    if text.chars().count() <= longest && !text.chars().any(char::is_control) {
+        return text.to_owned();
+    }
+    let digest = &sha256_hex(text.as_bytes())[..12];
+    let start = text.chars().take(longest - digest.len() - 1);
+    let start: String = start
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    format!("{start}-{digest}")
 }
 
 fn label(trial: &Trial) -> LabelRecord {

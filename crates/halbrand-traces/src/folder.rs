@@ -24,7 +24,7 @@ const ENDINGS: [&str; 5] = ["json", "jsonl", "ndjson", "traj", "eval"];
 /// Why no study can be made from a folder.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ImportError {
-    #[error("the layout uses {named}; it can use {{harness}}, {{agent}}, {{task}}, {{run}}, {{version}} and *")]
+    #[error("the layout uses {named}; it can use {{harness}}, {{agent}}, {{task}}, {{group}}, {{run}}, {{version}} and *")]
     UnknownName { named: String },
     #[error(
         "the layout must say where {missing} is in the path, because {file} does not say it{hint}"
@@ -112,6 +112,11 @@ pub enum ImportError {
         one: String,
         other: String,
     },
+    #[error(
+        "{with} says which group its task belongs to, but {without} does not. Name the group of \
+         every run or of none. A task that is related to no other one is a group of its own"
+    )]
+    NoGroup { with: String, without: String },
     #[error("no traces of outsider {missing}; found {found}")]
     NoOutsider { missing: String, found: String },
     #[error(
@@ -145,6 +150,8 @@ pub struct Run {
     /// The model that the trace names, which should fit the name of the agent.
     pub model: Option<String>,
     pub task: String,
+    /// The tasks that this one belongs to. Tasks of two groups differ, even if their names do not.
+    pub group: Option<String>,
     /// What tells repeated runs of the same task apart.
     pub repeat: Option<String>,
     /// The file that describes the run, relative to the folder.
@@ -538,6 +545,7 @@ fn read_paths(
             let key = (
                 run.harness.clone(),
                 run.agent.clone(),
+                run.group.clone(),
                 run.task.clone(),
                 run.repeat.clone(),
             );
@@ -626,8 +634,9 @@ fn run(file: &str, names: &Names, trace: Trace, sha256: &str) -> Result<Run, Imp
     let names = if origin.complete { &empty } else { names };
     let in_path = |name| names.get(name).map(composed);
     let in_file = |name: &Option<String>| name.as_deref().map(composed);
+    let group = in_path(Name::Group).or_else(|| in_file(&origin.group));
     if let (Some(in_path), Some(in_file)) = (in_path(Name::Task), in_file(&origin.task)) {
-        if in_path != in_file {
+        if in_path != in_file && !joins(&in_file, group.as_deref(), &in_path) {
             return Err(ImportError::OtherTask {
                 file: file.to_owned(),
                 in_path,
@@ -662,6 +671,7 @@ fn run(file: &str, names: &Names, trace: Trace, sha256: &str) -> Result<Run, Imp
         agent,
         model: origin.model,
         task,
+        group,
         // The path can number the files, and each file its own runs.
         repeat: match (in_path(Name::Run), origin.repeat) {
             (Some(of_file), Some(in_file)) => Some(format!("{of_file}/{in_file}")),
@@ -673,6 +683,14 @@ fn run(file: &str, names: &Names, trace: Trace, sha256: &str) -> Result<Run, Imp
         outcome: trace.outcome,
         content_sha256: Some(sha256.to_owned()),
     })
+}
+
+/// Whether a name is that of a task with its group in front, such as `django__django-11099` for
+/// the task `django-11099` of the group `django`.
+fn joins(name: &str, group: Option<&str>, task: &str) -> bool {
+    let rest = group.and_then(|group| name.strip_prefix(group));
+    let between = rest.and_then(|rest| rest.strip_suffix(task));
+    between.is_some_and(|text| !text.contains(char::is_alphanumeric))
 }
 
 /// A file that cannot be read is one failed run, if its path says which one.
@@ -690,6 +708,7 @@ fn broken(file: &str, names: &Names, reason: String) -> Result<Run, ImportError>
         agent,
         model: None,
         task,
+        group: name(Name::Group),
         repeat: name(Name::Run),
         file: file.to_owned(),
         trace: Err(reason),
