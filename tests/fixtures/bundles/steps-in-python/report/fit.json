@@ -1,0 +1,95 @@
+{
+  "challenger_model": "white_tree",
+  "cutoff_ms": 800,
+  "cutoff_unit": "ms",
+  "design_problems": [],
+  "models": {
+    "logistic": {
+      "artifact": "model/logistic.json",
+      "calibration_trials": 8,
+      "fit_trials": 24,
+      "fit_trials_unusable": 0,
+      "gate": {
+        "calibration": {
+          "correct": 6,
+          "known_trials": 8,
+          "outsider_agents": 0,
+          "outsider_trials": 0,
+          "outsiders_named": 0,
+          "wrong": 0
+        },
+        "max_ood_z_distance": 0.8976828468318828,
+        "min_margin_gap": 0.1,
+        "min_top_score": 0.65,
+        "status": "open"
+      },
+      "sha256": "34857a0175b8a7fc75eb656d0bfd68ceaf2f0b04022892ff4e2655eb072dca20"
+    },
+    "white_tree": {
+      "artifact": "model/white_tree.json",
+      "calibration_trials": 8,
+      "fit_trials": 24,
+      "fit_trials_unusable": 0,
+      "gate": {
+        "calibration": {
+          "correct": 6,
+          "known_trials": 8,
+          "outsider_agents": 0,
+          "outsider_trials": 0,
+          "outsiders_named": 0,
+          "wrong": 2
+        },
+        "max_ood_z_distance": 0.8976828468318828,
+        "min_margin_gap": 0.1,
+        "min_top_score": 0.8,
+        "status": "open"
+      },
+      "sha256": "a8cd96a19e596dec74e633d144f97868f19b8f98ff98c3cbdb0702a4476d5c95"
+    }
+  },
+  "negative_control": false,
+  "primary_model": "logistic",
+  "scope": "research_only",
+  "selected_because": "best_on_selection",
+  "selected_model": "white_tree",
+  "selection": {
+    "logistic": {
+      "correct": 0,
+      "known_trials": 8,
+      "outsider_agents": [],
+      "outsider_trials": 0,
+      "outsiders_named": 0,
+      "silent": 8,
+      "wrong": 0
+    },
+    "white_tree": {
+      "correct": 3,
+      "known_trials": 8,
+      "outsider_agents": [],
+      "outsider_trials": 0,
+      "outsiders_named": 0,
+      "silent": 4,
+      "wrong": 1
+    }
+  },
+  "settings": {
+    "candidates": [
+      "A",
+      "B"
+    ],
+    "extract": {},
+    "gate": {
+      "max_outsider_naming_rate": 0.1
+    },
+    "group_by": [
+      "temperature"
+    ],
+    "outside_candidate_test": false,
+    "primary": "counts_v1@800",
+    "seed": 111
+  },
+  "training_records_sha256": "c0ec8b254999d0d04beee11579fd619c2290b331e7ab613575ac6d1c5b32113d",
+  "unlabelled_trials": {},
+  "view": "counts_v1",
+  "warnings": []
+}

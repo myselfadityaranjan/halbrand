@@ -173,6 +173,7 @@ fn context_reads_as_python_shows_it() {
         ("round", Some(Factor::Number(1.0))),
         ("small", Some(Factor::Number(1e-7))),
         ("large", Some(Factor::Number(1e16))),
+        ("halfway", Some(Factor::Number(0.586_158_752_441_406_25))),
         ("text", Some(Factor::Text("v1.0".into()))),
     ] {
         record.factors.insert(name.into(), value);
@@ -186,6 +187,7 @@ fn context_reads_as_python_shows_it() {
         ("round", Some("1.0")),
         ("small", Some("1e-07")),
         ("large", Some("1e+16")),
+        ("halfway", Some("0.5861587524414062")),
         ("text", Some("v1.0")),
         ("trial_id", Some("t1")),
         ("input_mode", Some("programmatic")),
@@ -195,7 +197,7 @@ fn context_reads_as_python_shows_it() {
     for (name, value) in expected {
         assert_eq!(text[name].as_deref(), value, "{name}");
     }
-    assert_eq!(text.len(), 17);
+    assert_eq!(text.len(), 18);
 }
 
 #[test]

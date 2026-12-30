@@ -1,0 +1,420 @@
+{
+  "cutoff_unit": "ms",
+  "dev_known_trials": 32,
+  "dev_outsider_trials": 0,
+  "primary": "counts_v1@800",
+  "recommendation": {
+    "budget": 0,
+    "max_known_errors": 0,
+    "status": "outsiders_not_assessed",
+    "target": 1,
+    "views": [
+      "counts_v1@800"
+    ]
+  },
+  "request": {
+    "budget": 0,
+    "max_known_errors": 0,
+    "target": 1
+  },
+  "scope": "development_table_only",
+  "views": {
+    "counts_v1@800": {
+      "answer": {
+        "outsiders_assigned": 0,
+        "status": "outsiders_not_assessed"
+      },
+      "blocks_in_reach": {
+        "at_least": 3,
+        "at_most": 3
+      },
+      "ceiling": {
+        "best_forced_correct": 30,
+        "conflicting_keys": [
+          "read=1,open=0,point=0,scroll=0,wait=2",
+          "read=1,open=1,point=0,scroll=0,wait=1"
+        ],
+        "distinct_keys": 26,
+        "n": 32,
+        "singleton_keys": 22,
+        "unavoidable_errors": 2
+      },
+      "evidence": {
+        "blocks": 8,
+        "incomplete_blocks": {},
+        "known_assigned": 32,
+        "known_usable": 32,
+        "outsiders_assigned": 0,
+        "outsiders_usable": 0,
+        "vocabulary": {
+          "listed_events": 195,
+          "unlisted_events": 0,
+          "unlisted_kinds": []
+        }
+      },
+      "feature_vector": {
+        "answer": {
+          "outsiders_assigned": 0,
+          "status": "outsiders_not_assessed"
+        },
+        "blocks_in_reach": {
+          "at_least": 3,
+          "at_most": 3
+        },
+        "ceiling": {
+          "best_forced_correct": 30,
+          "conflicting_keys": [
+            "1,0,0,0,2,3",
+            "1,1,0,0,1,3"
+          ],
+          "distinct_keys": 26,
+          "n": 32,
+          "singleton_keys": 22,
+          "unavoidable_errors": 2
+        },
+        "frontier": {
+          "blocked_groups": [
+            "t0",
+            "t10",
+            "t2",
+            "t4",
+            "t6"
+          ],
+          "conflicting_keys": [
+            "1,0,0,0,2,3",
+            "1,1,0,0,1,3"
+          ],
+          "curve": [
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": 0,
+              "minimum": 0,
+              "status": "exact",
+              "target": 0
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "groups_met": [
+                "t11",
+                "t5",
+                "t9"
+              ],
+              "known_errors": 0,
+              "minimum": 0,
+              "outside_rows_named": [],
+              "required_keys": [
+                "1,2,0,0,1,4",
+                "2,1,0,0,3,6",
+                "2,2,0,0,1,5",
+                "2,2,0,0,3,7",
+                "2,3,0,0,1,6",
+                "3,0,0,0,0,3",
+                "3,1,0,0,2,6",
+                "3,2,0,0,1,6",
+                "4,1,0,0,3,8",
+                "4,3,0,0,2,9",
+                "5,2,0,0,2,9",
+                "6,2,0,0,1,9"
+              ],
+              "status": "exact",
+              "target": 1
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": 0,
+              "minimum": 0,
+              "status": "exact",
+              "target": 2
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": 0,
+              "minimum": 0,
+              "status": "exact",
+              "target": 3
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 4
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 5
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 6
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 7
+            },
+            {
+              "at_least": null,
+              "at_most": null,
+              "known_errors": null,
+              "minimum": null,
+              "status": "impossible",
+              "target": 8
+            }
+          ],
+          "groups": 8,
+          "incomplete_groups": [],
+          "max_known_errors": 0,
+          "method": "group_unions",
+          "negative_rows": 0,
+          "reason": null,
+          "status": "exact",
+          "subsets_examined": 8,
+          "width": 3
+        },
+        "safe_by_runner": {
+          "X": [
+            "t0",
+            "t10",
+            "t11",
+            "t5",
+            "t9"
+          ],
+          "Y": [
+            "t11",
+            "t2",
+            "t4",
+            "t5",
+            "t9"
+          ]
+        },
+        "zero_budget_intersection": {
+          "conflicting_keys": [
+            "1,0,0,0,2,3",
+            "1,1,0,0,1,3"
+          ],
+          "safe_groups": [
+            "t11",
+            "t5",
+            "t9"
+          ],
+          "safe_keys": [
+            "0,1,0,0,2,3",
+            "0,3,0,0,0,3",
+            "1,2,0,0,1,4",
+            "1,4,0,0,0,5",
+            "2,0,0,0,3,5",
+            "2,1,0,0,0,3",
+            "2,1,0,0,3,6",
+            "2,2,0,0,1,5",
+            "2,2,0,0,2,6",
+            "2,2,0,0,3,7",
+            "2,3,0,0,1,6",
+            "3,0,0,0,0,3",
+            "3,0,0,0,2,5",
+            "3,1,0,0,1,5",
+            "3,1,0,0,2,6",
+            "3,2,0,0,1,6",
+            "4,1,0,0,1,6",
+            "4,1,0,0,3,8",
+            "4,3,0,0,2,9",
+            "5,2,0,0,2,9",
+            "6,1,0,0,0,7",
+            "6,2,0,0,1,9",
+            "7,1,0,0,1,9",
+            "8,0,0,0,1,9"
+          ],
+          "total_groups": 8
+        }
+      },
+      "frontier": {
+        "blocked_groups": [
+          "t0",
+          "t10",
+          "t2",
+          "t4",
+          "t6"
+        ],
+        "conflicting_keys": [
+          "read=1,open=0,point=0,scroll=0,wait=2",
+          "read=1,open=1,point=0,scroll=0,wait=1"
+        ],
+        "curve": [
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": 0,
+            "minimum": 0,
+            "status": "exact",
+            "target": 0
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "groups_met": [
+              "t11",
+              "t5",
+              "t9"
+            ],
+            "known_errors": 0,
+            "minimum": 0,
+            "outside_rows_named": [],
+            "required_keys": [
+              "read=1,open=2,point=0,scroll=0,wait=1",
+              "read=2,open=1,point=0,scroll=0,wait=3",
+              "read=2,open=2,point=0,scroll=0,wait=1",
+              "read=2,open=2,point=0,scroll=0,wait=3",
+              "read=2,open=3,point=0,scroll=0,wait=1",
+              "read=3,open=0,point=0,scroll=0,wait=0",
+              "read=3,open=1,point=0,scroll=0,wait=2",
+              "read=3,open=2,point=0,scroll=0,wait=1",
+              "read=4,open=1,point=0,scroll=0,wait=3",
+              "read=4,open=3,point=0,scroll=0,wait=2",
+              "read=5,open=2,point=0,scroll=0,wait=2",
+              "read=6,open=2,point=0,scroll=0,wait=1"
+            ],
+            "status": "exact",
+            "target": 1
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": 0,
+            "minimum": 0,
+            "status": "exact",
+            "target": 2
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": 0,
+            "minimum": 0,
+            "status": "exact",
+            "target": 3
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 4
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 5
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 6
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 7
+          },
+          {
+            "at_least": null,
+            "at_most": null,
+            "known_errors": null,
+            "minimum": null,
+            "status": "impossible",
+            "target": 8
+          }
+        ],
+        "groups": 8,
+        "incomplete_groups": [],
+        "max_known_errors": 0,
+        "method": "group_unions",
+        "negative_rows": 0,
+        "reason": null,
+        "status": "exact",
+        "subsets_examined": 8,
+        "width": 3
+      },
+      "safe_by_runner": {
+        "X": [
+          "t0",
+          "t10",
+          "t11",
+          "t5",
+          "t9"
+        ],
+        "Y": [
+          "t11",
+          "t2",
+          "t4",
+          "t5",
+          "t9"
+        ]
+      },
+      "status": "assessed",
+      "zero_budget_intersection": {
+        "conflicting_keys": [
+          "read=1,open=0,point=0,scroll=0,wait=2",
+          "read=1,open=1,point=0,scroll=0,wait=1"
+        ],
+        "safe_groups": [
+          "t11",
+          "t5",
+          "t9"
+        ],
+        "safe_keys": [
+          "read=0,open=1,point=0,scroll=0,wait=2",
+          "read=0,open=3,point=0,scroll=0,wait=0",
+          "read=1,open=2,point=0,scroll=0,wait=1",
+          "read=1,open=4,point=0,scroll=0,wait=0",
+          "read=2,open=0,point=0,scroll=0,wait=3",
+          "read=2,open=1,point=0,scroll=0,wait=0",
+          "read=2,open=1,point=0,scroll=0,wait=3",
+          "read=2,open=2,point=0,scroll=0,wait=1",
+          "read=2,open=2,point=0,scroll=0,wait=2",
+          "read=2,open=2,point=0,scroll=0,wait=3",
+          "read=2,open=3,point=0,scroll=0,wait=1",
+          "read=3,open=0,point=0,scroll=0,wait=0",
+          "read=3,open=0,point=0,scroll=0,wait=2",
+          "read=3,open=1,point=0,scroll=0,wait=1",
+          "read=3,open=1,point=0,scroll=0,wait=2",
+          "read=3,open=2,point=0,scroll=0,wait=1",
+          "read=4,open=1,point=0,scroll=0,wait=1",
+          "read=4,open=1,point=0,scroll=0,wait=3",
+          "read=4,open=3,point=0,scroll=0,wait=2",
+          "read=5,open=2,point=0,scroll=0,wait=2",
+          "read=6,open=1,point=0,scroll=0,wait=0",
+          "read=6,open=2,point=0,scroll=0,wait=1",
+          "read=7,open=1,point=0,scroll=0,wait=1",
+          "read=8,open=0,point=0,scroll=0,wait=1"
+        ],
+        "total_groups": 8
+      }
+    }
+  },
+  "warnings": []
+}

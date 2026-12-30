@@ -5,6 +5,7 @@ mod common;
 use std::collections::BTreeSet;
 use std::fmt::Display;
 use std::fs;
+use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
@@ -43,6 +44,14 @@ fn assert_stored<T: Serialize + DeserializeOwned + Display>(study: &Study, name:
     assert_eq!(json, serde_json::to_value(report).unwrap(), "{name}");
     let read: T = serde_json::from_str(&stored).unwrap();
     assert_same(&Some(read), report);
+}
+
+fn copy(from: &Path, to: &Path) {
+    for (name, content) in files(from) {
+        let file = to.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
+    }
 }
 
 fn assert_same<T: Serialize + Display>(found: &Option<T>, expected: &T) {
@@ -103,6 +112,30 @@ fn a_study_goes_from_its_records_to_the_final_test() {
     assert_same(&report.audit, &audit);
     assert_same(&report.fit, &fit);
     assert_same(&report.evaluation, &again);
+}
+
+/// Its tasks are grouped by a number, and the splits and models hold the text of that number.
+#[test]
+fn a_study_from_the_time_when_the_steps_were_in_python_can_go_on() {
+    let old = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/bundles/steps-in-python"
+    );
+    let folder = tempdir().unwrap();
+    let path = folder.path().join("s.hb");
+    copy(Path::new(old), &path);
+    let study = Study::open(&path);
+    let splits = study.bundle().tables().unwrap().splits;
+
+    let test = study.test(&TestOptions::default()).unwrap();
+    assert_eq!(test.test_set.times_opened, 2);
+    study.plan().unwrap();
+    study.check().unwrap();
+    study.audit(&AuditOptions::default()).unwrap();
+    assert!(study.report().unwrap().evaluation.is_some());
+    study.fit(&FitOptions::default()).unwrap();
+    study.test(&TestOptions::default()).unwrap();
+    assert_eq!(study.bundle().tables().unwrap().splits, splits);
 }
 
 #[test]

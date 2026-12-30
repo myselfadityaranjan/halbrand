@@ -1,0 +1,62 @@
+{
+  "answer": "cannot_tell",
+  "comparisons": [
+    {
+      "advice": "Run both agents on more of the same tasks in both harnesses.",
+      "agents": [
+        "A",
+        "B"
+      ],
+      "answer": "cannot_tell",
+      "finding": "Too few independent tasks were run by both agents in both harnesses.",
+      "harnesses": [
+        "X",
+        "Y"
+      ],
+      "ran_in": [
+        [
+          "X",
+          "Y"
+        ],
+        [
+          "X",
+          "Y"
+        ]
+      ],
+      "runs": 32,
+      "steps": [],
+      "tasks": 8,
+      "tasks_needed": null,
+      "verdict": "too_few_tasks",
+      "versions_apart": [
+        false,
+        false
+      ]
+    }
+  ],
+  "cutoff_unit": "ms",
+  "harness_effects": [],
+  "scope": "development_tasks",
+  "scores": [],
+  "tasks_held_back": 4,
+  "tests": 0,
+  "versions": {
+    "X": {
+      "A": [
+        null
+      ],
+      "B": [
+        null
+      ]
+    },
+    "Y": {
+      "A": [
+        null
+      ],
+      "B": [
+        null
+      ]
+    }
+  },
+  "without_actions": 0
+}

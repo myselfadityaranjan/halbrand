@@ -17,7 +17,8 @@ use halbrand_anor::{
     OutcomeRecord, QualityFlag, TerminalStatus, MAX_EXACT_INTEGER,
 };
 use halbrand_bundle::{
-    columns_of, record, records, Bundle, BundleError, Column, Named, Record, Row, Trust, Value,
+    columns_of, json_file, record, records, Bundle, BundleError, Column, Named, Record, Row, Trust,
+    Value,
 };
 use halbrand_westfold::{SplitRole, TrialSplitRow};
 use proptest::collection::{btree_map, vec};
@@ -806,6 +807,20 @@ fn a_study_written_with_pyarrow_has_the_same_records() {
         error,
         "observation 6: dx must be a finite number (trial 't2')"
     );
+}
+
+#[test]
+fn the_files_of_an_old_study_would_be_written_again_byte_for_byte() {
+    let study = old_study("steps-in-python");
+    let manifest = study.manifest().unwrap();
+    let files = manifest.artifact_checksums.keys();
+    let files: Vec<&String> = files.filter(|name| name.ends_with(".json")).collect();
+    assert_eq!(files.len(), 8);
+    for file in files {
+        let text = fs::read_to_string(study.root().join(file)).unwrap();
+        let content: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(json_file(&content).unwrap(), text, "{file}");
+    }
 }
 
 // --- Tables together ---------------------------------------------------------------------------

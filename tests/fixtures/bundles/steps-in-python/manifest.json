@@ -1,0 +1,56 @@
+{
+  "allowed_outputs": [
+    "plan",
+    "audit",
+    "model",
+    "report"
+  ],
+  "artifact_checksums": {
+    "assignments.parquet": "1bd558bd9c14c6cd5431494863d548953496bb0a57c21ca8e89ea41a7b607919",
+    "context.parquet": "95e47b3164fcd68f7539be4bf26ea196e3175cbb05857a73328b7e88467faa19",
+    "labels.parquet": "e929d017ffb423b3bfcc1dee1b68f855f939a42f6ba21a7d187059848c9f02a3",
+    "model/logistic.json": "34857a0175b8a7fc75eb656d0bfd68ceaf2f0b04022892ff4e2655eb072dca20",
+    "model/white_tree.json": "a8cd96a19e596dec74e633d144f97868f19b8f98ff98c3cbdb0702a4476d5c95",
+    "observations.parquet": "fb267243588fab30e0c5e264f2f2ed910444ad4d8e328aa0eaa652e6c4c830d0",
+    "report/audit.json": "454db8c6b08435f281cdbb3a4d8c7e300591a6d14850671270e6620bf0cfeda9",
+    "report/check.json": "46b8604ac0fd4c69b476137a02b03e84e7fb1078c74673defb12a8bc97a30175",
+    "report/evaluation.json": "4b60b60fce11cb2672390e231bfad6a1b76b3804a983154eb4ea8a38e97a0974",
+    "report/fit.json": "1a4f8b32fd947638582783d07138d3fb3a59b50c6733f3d0b09cd2d907a83072",
+    "report/plan.json": "fbb542e63634ea2ed7692d88db59b5b7315e59fb5f7b4dcc3a052778939a2fb4",
+    "splits.parquet": "7e6e05cf4eb60080cf1d9dee724397f51b9dc6808e6804b017125a7084b72a2b",
+    "withdrawal_ledger.json": "1c6ff9b2db2b828fc832debb03b09da156eb80ce77a9d09683a1843b807041b7"
+  },
+  "changes": 18,
+  "created_at": "2026-12-30T13:11:55+00:00",
+  "extractor_versions": {
+    "gil": "gil-1.2.0",
+    "halbrand_core": "0.3.0"
+  },
+  "input_snapshot_sha256": "22d123284aff896c52341fb2cb24d3090087e08dae20f17857efaddbc172f929",
+  "owner": "someone",
+  "retention_days": 36500,
+  "schema_version": 2,
+  "scope": "research_only",
+  "seed": 111,
+  "splits_made_with": {
+    "added_trials": 0,
+    "group_by": [
+      "temperature"
+    ],
+    "outsider_agents": {},
+    "rule": 2,
+    "seed": 111
+  },
+  "study_revision": "r1",
+  "study_sha256": "87a3f2fc27de999232524ba7506dec553e2f6562d1ff585494daf930133a9cc1",
+  "test_set_openings": [
+    {
+      "models": {
+        "logistic": "34857a0175b8a7fc75eb656d0bfd68ceaf2f0b04022892ff4e2655eb072dca20",
+        "white_tree": "a8cd96a19e596dec74e633d144f97868f19b8f98ff98c3cbdb0702a4476d5c95"
+      },
+      "opened_at": "2026-12-30T13:11:56+00:00"
+    }
+  ],
+  "view_descriptors": {}
+}

@@ -1,0 +1,12 @@
+version = 1
+recipe = "agent"
+claim = "model_family"
+candidates = ["A", "B"]
+views = ["counts_v1"]
+cutoffs_ms = [800]
+primary = "counts_v1@800"
+group_by = ["temperature"]
+vary = ["runner"]
+outside_candidate_test = false
+[privacy]
+retention_days = 36500
