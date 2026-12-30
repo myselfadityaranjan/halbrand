@@ -453,7 +453,7 @@ def test_an_old_ledger_cannot_undo_what_came_later(tmp_path: Path) -> None:
         with pytest.raises(ValueError, match="lacks or changes entries of the stored one"):
             study.bundle.write_ledger(old)
     assert study.bundle.withdrawn_trials() == {"b0/A/X"}
-    with pytest.raises(ValueError, match="revoked"):
+    with pytest.raises(ValueError, match="was withdrawn; run fit again"):
         study.bundle.read_model("logistic")
 
 

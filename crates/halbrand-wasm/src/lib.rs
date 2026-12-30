@@ -3,7 +3,9 @@
 //! Requests and results are the same JSON as in the Python module, so both return the same text for
 //! the same recording.
 
-use halbrand_anor::{verify_bundle_compatibility, BundleCompatibilitySpec, ObservationRecord};
+use halbrand_anor::{
+    read_json, verify_bundle_compatibility, BundleCompatibilitySpec, ObservationRecord,
+};
 use halbrand_gil::{
     descriptor_for_view, ExtractOptions, ExtractRequest, Extraction, GilResult, TrialEvents,
     ViewKind,
@@ -21,7 +23,7 @@ pub fn wasm_version() -> String {
 #[wasm_bindgen]
 pub fn descriptor_for_view_json(view_name: &str, options_json: Option<String>) -> JsResult<String> {
     let options: ExtractOptions = match options_json {
-        Some(raw) => serde_json::from_str(&raw)?,
+        Some(raw) => read_json("options", &raw)?,
         None => ExtractOptions::default(),
     };
     let descriptor = descriptor_for_view(ViewKind::parse(view_name)?, &options)?;
@@ -30,8 +32,8 @@ pub fn descriptor_for_view_json(view_name: &str, options_json: Option<String>) -
 
 #[wasm_bindgen]
 pub fn verify_bundle_compatibility_json(expected_json: &str, actual_json: &str) -> JsResult<bool> {
-    let expected: BundleCompatibilitySpec = serde_json::from_str(expected_json)?;
-    let actual: BundleCompatibilitySpec = serde_json::from_str(actual_json)?;
+    let expected: BundleCompatibilitySpec = read_json("expected", expected_json)?;
+    let actual: BundleCompatibilitySpec = read_json("actual", actual_json)?;
     verify_bundle_compatibility(&expected, &actual)?;
     Ok(true)
 }
@@ -59,15 +61,15 @@ pub fn replay_and_extract_json(trials_json: &str, request_json: &str) -> JsResul
 }
 
 fn read_request(trials_json: &str, request_json: &str) -> JsResult<(Extraction, Vec<TrialEvents>)> {
-    let request: ExtractRequest = serde_json::from_str(request_json)?;
+    let request: ExtractRequest = read_json("request", request_json)?;
     let extraction = Extraction::new(&request)?;
-    Ok((extraction, serde_json::from_str(trials_json)?))
+    Ok((extraction, read_json("trials", trials_json)?))
 }
 
 /// Converts one received batch of device events to the server's clock.
 #[wasm_bindgen]
 pub fn to_server_clock_json(records_json: &str, clock_json: &str) -> JsResult<String> {
-    let records: Vec<ObservationRecord> = serde_json::from_str(records_json)?;
-    let clock: BatchClock = serde_json::from_str(clock_json)?;
+    let records: Vec<ObservationRecord> = read_json("records", records_json)?;
+    let clock: BatchClock = read_json("clock", clock_json)?;
     Ok(serde_json::to_string(&to_server_clock(records, clock)?)?)
 }

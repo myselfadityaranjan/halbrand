@@ -8,7 +8,8 @@ use halbrand_traces::{
 };
 use pyo3::prelude::*;
 
-use crate::errors::{broken_trace as broken, detached, interruptible, raise, to_py_err};
+use crate::convert::to_json;
+use crate::errors::{broken_trace as broken, detached, interruptible, raise};
 
 pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(shell_action_py, m)?)?;
@@ -48,7 +49,7 @@ fn read_trace_json(
         if let Some(unknown) = UnknownTools::in_trace(&trace.origin, &actions) {
             return Err(raise(ImportError::UnknownTools(unknown)));
         }
-        serde_json::to_string(&actions).map(Some).map_err(to_py_err)
+        to_json(&actions).map(Some)
     })
 }
 

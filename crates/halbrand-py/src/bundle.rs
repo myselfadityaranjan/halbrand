@@ -16,6 +16,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyMapping, PyString, PyTuple};
 use pyo3::IntoPyObjectExt;
 
+use crate::convert::{read, to_json};
 use crate::errors::{detached, raise, to_py_err};
 
 pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -131,7 +132,7 @@ impl PyBundle {
     }
 
     fn write_ledger_json(&self, py: Python<'_>, ledger: &str) -> PyResult<()> {
-        let ledger = serde_json::from_str(ledger).map_err(to_py_err)?;
+        let ledger = read("ledger", ledger)?;
         self.run(py, |bundle| bundle.write_ledger(&ledger))
     }
 
@@ -246,8 +247,8 @@ impl PyBundle {
         records: &Bound<'_, PyAny>,
         made_with_json: Option<&str>,
     ) -> PyResult<usize> {
-        let made_with = made_with_json.map(serde_json::from_str).transpose();
-        let made_with = made_with.map_err(to_py_err)?;
+        let made_with = made_with_json.map(|json| read("made_with", json));
+        let made_with = made_with.transpose()?;
         self.write::<TrialSplitRow>(records, None, |bundle, splits| {
             bundle.write_splits(splits, made_with.clone())
         })
@@ -280,10 +281,6 @@ impl PyBundle {
     fn read_outcomes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
         self.read::<OutcomeRecord>(py)
     }
-}
-
-fn to_json(value: &impl serde::Serialize) -> PyResult<String> {
-    serde_json::to_string(value).map_err(to_py_err)
 }
 
 /// Turns a dict into a record. `clock` is the clock of events that do not name one.

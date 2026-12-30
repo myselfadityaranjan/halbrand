@@ -7,6 +7,7 @@ use halbrand_estel::{
 use pyo3::prelude::*;
 use serde::Serialize;
 
+use crate::convert::{count, to_json};
 use crate::errors::{detached, to_py_err};
 
 pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -19,7 +20,8 @@ pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 #[pyfunction]
-fn zero_error_upper_bound_py(py: Python<'_>, n: usize, alpha: f64) -> PyResult<f64> {
+fn zero_error_upper_bound_py(py: Python<'_>, n: i64, alpha: f64) -> PyResult<f64> {
+    let n = count("n", n)?;
     detached(py, || zero_error_upper_bound(n, alpha).map_err(to_py_err))
 }
 
@@ -28,22 +30,21 @@ fn as_json<T: Serialize>(
     py: Python<'_>,
     work: impl FnOnce() -> EstelResult<T> + Send,
 ) -> PyResult<String> {
-    detached(py, || {
-        serde_json::to_string(&work().map_err(to_py_err)?).map_err(to_py_err)
-    })
+    detached(py, || to_json(&work().map_err(to_py_err)?))
 }
 
 #[pyfunction]
-fn clopper_pearson_ci_json(py: Python<'_>, k: usize, n: usize, alpha: f64) -> PyResult<String> {
+fn clopper_pearson_ci_json(py: Python<'_>, k: i64, n: i64, alpha: f64) -> PyResult<String> {
+    let (k, n) = (count("k", k)?, count("n", n)?);
     as_json(py, || clopper_pearson_ci(k, n, alpha))
 }
 
 #[pyfunction]
-fn grouped_interval_json(
-    py: Python<'_>,
-    groups: Vec<(usize, usize)>,
-    alpha: f64,
-) -> PyResult<String> {
+fn grouped_interval_json(py: Python<'_>, groups: Vec<(i64, i64)>, alpha: f64) -> PyResult<String> {
+    let groups = groups
+        .into_iter()
+        .map(|(successes, trials)| Ok((count("successes", successes)?, count("trials", trials)?)));
+    let groups: Vec<(usize, usize)> = groups.collect::<PyResult<_>>()?;
     as_json(py, || grouped_interval(&groups, alpha))
 }
 
@@ -52,10 +53,11 @@ fn grouped_interval_json(
 fn grouped_bootstrap_ci_json(
     py: Python<'_>,
     clusters: Vec<(f64, f64)>,
-    n_resamples: usize,
+    n_resamples: i64,
     alpha: f64,
     seed: u64,
 ) -> PyResult<String> {
+    let n_resamples = count("n_resamples", n_resamples)?;
     as_json(py, || {
         grouped_bootstrap_ci(&clusters, n_resamples, alpha, seed)
     })
@@ -67,7 +69,8 @@ fn brier_calibration_json(
     py: Python<'_>,
     probs: Vec<f64>,
     outcomes: Vec<bool>,
-    num_bins: usize,
+    num_bins: i64,
 ) -> PyResult<String> {
+    let num_bins = count("num_bins", num_bins)?;
     as_json(py, || brier_calibration(&probs, &outcomes, num_bins))
 }

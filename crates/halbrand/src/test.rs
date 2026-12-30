@@ -33,9 +33,9 @@ impl Study {
     /// there were.
     pub fn test(&self, options: &TestOptions) -> Result<EvaluationReport> {
         let mut contents = self.bundle.load()?;
+        let fit: FitReport = parsed("fit.json", &self.bundle.read_report("fit.json")?)?;
         // Runs may have finished, or been lost, since the last plan.
         let plan = check_splits(&tables::of_design(&contents)?)?;
-        let fit: FitReport = parsed("fit.json", &self.bundle.read_report("fit.json")?)?;
         let names = fit.models.keys().copied();
         let names: Vec<EstimatorName> = names
             .filter(|name| options.model.is_none_or(|chosen| chosen == *name))

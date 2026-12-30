@@ -6,7 +6,8 @@ use halbrand_westfold::{
 };
 use pyo3::prelude::*;
 
-use crate::errors::{detached, raise, to_py_err};
+use crate::convert::{read, to_json};
+use crate::errors::{detached, raise};
 
 pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(analyze_coverage_json, m)?)?;
@@ -26,9 +27,9 @@ fn analyze_coverage_json(
     unit_cost: f64,
 ) -> PyResult<String> {
     detached(py, || {
-        let observed: Vec<ObservedSlot> = serde_json::from_str(observed_json).map_err(to_py_err)?;
+        let observed: Vec<ObservedSlot> = read("observed", observed_json)?;
         let plan = analyze_coverage(&observed, &candidates, &runners, &conditions, unit_cost);
-        serde_json::to_string(&plan.map_err(raise)?).map_err(to_py_err)
+        to_json(&plan.map_err(raise)?)
     })
 }
 
@@ -51,14 +52,14 @@ fn assign_grouped_splits_json(
     };
     detached(py, || {
         let rows = assign_grouped_splits(&trials, frac, seed).map_err(raise)?;
-        serde_json::to_string(&rows).map_err(to_py_err)
+        to_json(&rows)
     })
 }
 
 #[pyfunction]
 fn verify_disjoint_splits_json(py: Python<'_>, rows_json: &str) -> PyResult<bool> {
     detached(py, || {
-        let rows: Vec<TrialSplitRow> = serde_json::from_str(rows_json).map_err(to_py_err)?;
+        let rows: Vec<TrialSplitRow> = read("rows", rows_json)?;
         verify_disjoint_splits(&rows).map_err(raise)?;
         Ok(true)
     })

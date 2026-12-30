@@ -1,5 +1,6 @@
 //! Why a step of a study failed.
 
+use halbrand_anor::AnorError;
 use halbrand_bundle::BundleError;
 use halbrand_check::CheckError;
 use halbrand_estel::EstelError;
@@ -18,7 +19,25 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 pub enum Error {
     /// The files of the study cannot be read or changed, or do not fit together.
     #[error(transparent)]
-    Study(#[from] BundleError),
+    Study(BundleError),
+
+    /// Another step has to run before this one.
+    #[error("{file} has not been written yet; run {step} first")]
+    StepFirst {
+        /// What the other step writes.
+        file: String,
+        /// Its name.
+        step: &'static str,
+    },
+
+    /// What another step wrote was made from a trial that was withdrawn since.
+    #[error("{file} cannot be used, because a trial that it used was withdrawn; run {step} again")]
+    Revoked {
+        /// What the other step wrote.
+        file: String,
+        /// Its name.
+        step: &'static str,
+    },
 
     /// No study can be made from a folder of traces.
     #[error(transparent)]
@@ -79,6 +98,10 @@ pub enum Error {
     #[error("{0}")]
     Outdated(String),
 
+    /// One of two runs was never tested.
+    #[error("cannot compare {0}: it was not tested yet; run test on it first")]
+    NotTested(String),
+
     /// The test of one of two runs does not belong to its latest training.
     #[error("cannot compare {run}: {why}")]
     Stale {
@@ -91,6 +114,40 @@ pub enum Error {
     /// Someone asked the step to stop.
     #[error("the step was stopped before it was done, so its report was not stored")]
     Stopped,
+}
+
+impl From<BundleError> for Error {
+    fn from(error: BundleError) -> Self {
+        match error {
+            BundleError::NotWritten(file) => match writer_of(&file) {
+                Some(step) => Self::StepFirst { file, step },
+                None => Self::Study(BundleError::NotWritten(file)),
+            },
+            BundleError::Rule(AnorError::WithdrawnRecord { record_id, reason }) => {
+                match writer_of(&record_id) {
+                    Some(step) => Self::Revoked {
+                        file: record_id,
+                        step,
+                    },
+                    None => Self::Study(AnorError::WithdrawnRecord { record_id, reason }.into()),
+                }
+            }
+            other => Self::Study(other),
+        }
+    }
+}
+
+/// The step that writes a file of a study.
+fn writer_of(file: &str) -> Option<&'static str> {
+    Some(match file {
+        "report/plan.json" => "plan",
+        "report/check.json" => "check",
+        "report/audit.json" => "audit",
+        "report/evaluation.json" => "test",
+        "report/fit.json" => "fit",
+        other if other.starts_with("model/") => "fit",
+        _ => return None,
+    })
 }
 
 impl From<CheckError> for Error {

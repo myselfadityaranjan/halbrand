@@ -429,10 +429,10 @@ def test_a_study_that_lost_its_grouping_field_can_still_be_reported(tmp_path: Pa
 
 def test_a_missing_or_revoked_report_says_which_step_to_run(tmp_path: Path) -> None:
     study = study_at(tmp_path / "s.hb")
-    with pytest.raises(ValueError, match=r"report/fit\.json has not been written yet"):
+    with pytest.raises(ValueError, match=r"fit\.json has not been written yet; run fit first"):
         study.evaluate()
     study.train()
-    with pytest.raises(ValueError, match=r"report/evaluation\.json has not been written yet"):
+    with pytest.raises(ValueError, match="it was not tested yet; run test on it first"):
         hb.compare_runs(tmp_path / "s.hb", tmp_path / "s.hb")
     study.evaluate()
     study.withdraw("selection-0/A/X", "consent withdrawn")

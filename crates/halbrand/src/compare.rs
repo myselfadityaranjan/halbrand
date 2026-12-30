@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use halbrand_bundle::Bundle;
+use halbrand_bundle::{Bundle, BundleError};
 use halbrand_hollin::{compare_runs, Comparison, EvaluationReport, Run};
 
 use crate::error::{Error, Result};
@@ -29,12 +29,15 @@ pub fn compare(a: impl AsRef<Path>, b: impl AsRef<Path>) -> Result<Comparison> {
 /// The report of the last test of a study.
 fn tested(folder: &Path) -> Result<EvaluationReport> {
     let bundle = Bundle::at(folder);
+    let run = || folder.display().to_string();
     // Says why there is no report, if there is none.
-    bundle.read_report(EVALUATION)?;
+    bundle
+        .read_report(EVALUATION)
+        .map_err(|error| match error {
+            BundleError::NotWritten(_) => Error::NotTested(run()),
+            other => other.into(),
+        })?;
     let (contents, stored) = bundle.load_newest_with_reports(&[FIT, EVALUATION])?;
     let test = latest_test(&contents, &stored, &StopSignal::default())?;
-    test.map_err(|why| Error::Stale {
-        run: folder.display().to_string(),
-        why,
-    })
+    test.map_err(|why| Error::Stale { run: run(), why })
 }

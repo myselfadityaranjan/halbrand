@@ -53,9 +53,12 @@ pub(crate) fn raise(error: impl Into<Error>) -> PyErr {
         Error::Import(ImportError::UnknownTools(_)) => UnknownToolsError::new_err(text),
         Error::Import(_) => TracesError::new_err(text),
         Error::Models(error) => of_models(&error, text),
-        Error::UnknownOrigin(_) | Error::Outdated(_) | Error::Stale { .. } => {
-            NotReadyError::new_err(text)
-        }
+        Error::Revoked { .. } => WithdrawnError::new_err(text),
+        Error::StepFirst { .. }
+        | Error::NotTested(_)
+        | Error::UnknownOrigin(_)
+        | Error::Outdated(_)
+        | Error::Stale { .. } => NotReadyError::new_err(text),
         _ => HalbrandError::new_err(text),
     }
 }

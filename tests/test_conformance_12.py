@@ -371,5 +371,5 @@ def test_fault_12_withdrawal_lineage_taints_and_blocks(tmp_path: Path) -> None:
     assert "model/logistic" in impact["tainted_artifacts"]
     assert impact["audit_entry"]["action"] == "delete_views_and_trigger_retraining_review"
 
-    with pytest.raises(ValueError, match="revoked"):
+    with pytest.raises(ValueError, match="was withdrawn; run fit again"):
         study.evaluate(model_name="logistic")

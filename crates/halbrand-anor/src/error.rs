@@ -79,6 +79,9 @@ pub enum AnorError {
     #[error("JSON serialization error: {0}")]
     Json(String),
 
+    #[error("{place}: {problem}")]
+    BadArgument { place: String, problem: String },
+
     #[error("bundle format {found} is not format {expected}")]
     UnsupportedBundleFormat { found: u32, expected: u32 },
 }

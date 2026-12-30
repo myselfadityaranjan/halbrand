@@ -10,6 +10,7 @@ use pyo3::prelude::*;
 use rayon::prelude::*;
 use serde::Serialize;
 
+use crate::convert::{count, read, to_json};
 use crate::errors::{detached, raise, to_py_err};
 
 pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -31,11 +32,11 @@ fn descriptor_for_view_json(
     detached(py, || {
         let kind = ViewKind::parse(view).map_err(raise)?;
         let options: ExtractOptions = match options_json {
-            Some(raw) => serde_json::from_str(raw).map_err(to_py_err)?,
+            Some(raw) => read("options", raw)?,
             None => ExtractOptions::default(),
         };
         let descriptor = descriptor_for_view(kind, &options).map_err(raise)?;
-        serde_json::to_string(&descriptor).map_err(to_py_err)
+        to_json(&descriptor)
     })
 }
 
@@ -49,7 +50,7 @@ fn extract_features_json(
     detached(py, || {
         let (extraction, trials) = read_request(trials_json, request_json)?;
         let rows = for_each_trial(&trials, |trial| extraction.rows(trial))?;
-        serde_json::to_string(&extraction.tables(rows)).map_err(to_py_err)
+        to_json(&extraction.tables(rows))
     })
 }
 
@@ -63,14 +64,14 @@ fn replay_and_extract_json(
     detached(py, || {
         let (extraction, trials) = read_request(trials_json, request_json)?;
         let found = for_each_trial(&trials, |trial| extraction.with_replays(trial))?;
-        serde_json::to_string(&found.concat()).map_err(to_py_err)
+        to_json(&found.concat())
     })
 }
 
 fn read_request(trials_json: &str, request_json: &str) -> PyResult<(Extraction, Vec<TrialEvents>)> {
-    let request: ExtractRequest = serde_json::from_str(request_json).map_err(to_py_err)?;
+    let request: ExtractRequest = read("request", request_json)?;
     let extraction = Extraction::new(&request).map_err(raise)?;
-    let trials = serde_json::from_str(trials_json).map_err(to_py_err)?;
+    let trials = read("trials", trials_json)?;
     Ok((extraction, trials))
 }
 
@@ -87,11 +88,10 @@ fn for_each_trial<T: Send>(
 #[pyfunction]
 fn to_server_clock_json(py: Python<'_>, records_json: &str, clock_json: &str) -> PyResult<String> {
     detached(py, || {
-        let records: Vec<ObservationRecord> =
-            serde_json::from_str(records_json).map_err(to_py_err)?;
-        let clock: BatchClock = serde_json::from_str(clock_json).map_err(to_py_err)?;
+        let records: Vec<ObservationRecord> = read("records", records_json)?;
+        let clock: BatchClock = read("clock", clock_json)?;
         let converted = to_server_clock(records, clock).map_err(to_py_err)?;
-        serde_json::to_string(&converted).map_err(to_py_err)
+        to_json(&converted)
     })
 }
 
@@ -100,7 +100,7 @@ fn replay_bounded_queue_json(
     py: Python<'_>,
     trial_id: &str,
     observations_json: &str,
-    capacity: usize,
+    capacity: i64,
     cutoff_ms: i64,
 ) -> PyResult<String> {
     #[derive(Serialize)]
@@ -108,9 +108,9 @@ fn replay_bounded_queue_json(
         ingestion: halbrand_ithil::IngestionReport,
         replay: halbrand_ithil::ReplaySummary,
     }
+    let capacity = count("capacity", capacity)?;
     detached(py, || {
-        let observations: Vec<ObservationRecord> =
-            serde_json::from_str(observations_json).map_err(to_py_err)?;
+        let observations: Vec<ObservationRecord> = read("observations", observations_json)?;
         let mut queue = BoundedIngestionQueue::new(capacity);
         queue.push_batch(observations);
         let output = Output {
@@ -119,6 +119,6 @@ fn replay_bounded_queue_json(
                 .replay_trial_checked(trial_id, &ReplayConfig::at_cutoff(cutoff_ms))
                 .map_err(to_py_err)?,
         };
-        serde_json::to_string(&output).map_err(to_py_err)
+        to_json(&output)
     })
 }

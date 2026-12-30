@@ -3,6 +3,7 @@
 mod bundle;
 mod check;
 mod continuity;
+mod convert;
 mod demo;
 mod design;
 mod errors;

@@ -2,7 +2,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use halbrand_anor::MAX_SOLVER_WIDTH_CAP;
 use halbrand_estel::{
@@ -12,6 +11,7 @@ use halbrand_estel::{
 use pyo3::prelude::*;
 use serde::Serialize;
 
+use crate::convert::{count, read, seconds, to_json};
 use crate::errors::{interruptible, raise, to_py_err};
 
 pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -31,22 +31,8 @@ fn solved<T: Serialize>(
     solve: impl FnOnce(&AtomicBool) -> EstelResult<T> + Send,
 ) -> PyResult<String> {
     let cancel = AtomicBool::new(false);
-    let solve = || serde_json::to_string(&solve(&cancel).map_err(raise)?).map_err(to_py_err);
+    let solve = || to_json(&solve(&cancel).map_err(raise)?);
     interruptible(py, || cancel.store(true, Ordering::Relaxed), solve)
-}
-
-/// A number that Python may have given as a negative one.
-pub(crate) fn count(name: &str, value: i64) -> PyResult<usize> {
-    usize::try_from(value)
-        .map_err(|_| to_py_err(format!("{name} cannot be negative (got {value})")))
-}
-
-fn seconds(name: &str, value: Option<f64>) -> PyResult<Option<Duration>> {
-    let read = |s| {
-        Duration::try_from_secs_f64(s)
-            .map_err(|_| to_py_err(format!("{name} must be 0 or more seconds (got {s})")))
-    };
-    value.map(read).transpose()
 }
 
 #[pyfunction]
@@ -65,9 +51,9 @@ fn compute_frontier_json(
     time_limit_s: Option<f64>,
 ) -> PyResult<String> {
     let table = FrontierTable::new(
-        serde_json::from_str(groups_json).map_err(to_py_err)?,
+        read("groups", groups_json)?,
         incomplete_groups.into_iter().collect(),
-        serde_json::from_str(outsiders_json).map_err(to_py_err)?,
+        read("outsiders", outsiders_json)?,
     )
     .map_err(to_py_err)?;
     let config = SolverConfig {
@@ -77,7 +63,9 @@ fn compute_frontier_json(
         first_target: first_target.map(|t| count("first_target", t)).transpose()?,
     };
     let work = count("work_limit", work_limit)? as u64;
-    let time = seconds("time_limit_s", time_limit_s)?;
+    let time = time_limit_s
+        .map(|s| seconds("time_limit_s", s))
+        .transpose()?;
     solved(py, |cancel| {
         let cancel = Some(cancel);
         compute_frontier(&table, &config, Limits { work, time, cancel })
@@ -92,11 +80,10 @@ fn zero_budget_intersection_json(
     outsiders_json: &str,
     incomplete_groups: Vec<String>,
 ) -> PyResult<String> {
-    let outsiders: BTreeMap<String, String> =
-        serde_json::from_str(outsiders_json).map_err(to_py_err)?;
+    let outsiders: BTreeMap<String, String> = read("outsiders", outsiders_json)?;
     let outsiders = outsiders.into_iter().map(|(id, key)| (id, Some(key)));
     let table = FrontierTable::new(
-        serde_json::from_str(groups_json).map_err(to_py_err)?,
+        read("groups", groups_json)?,
         incomplete_groups.into_iter().collect::<BTreeSet<_>>(),
         outsiders.collect(),
     )
@@ -114,13 +101,14 @@ fn profile_threshold_gap_json(
     py: Python<'_>,
     genuine_json: &str,
     nonmates_json: &str,
-    assigned_pairs: usize,
-    assigned_nonmates: usize,
+    assigned_pairs: i64,
+    assigned_nonmates: i64,
     targets: Vec<i64>,
 ) -> PyResult<String> {
-    let genuine: BTreeMap<String, Vec<i64>> =
-        serde_json::from_str(genuine_json).map_err(to_py_err)?;
-    let nonmates: BTreeMap<String, i64> = serde_json::from_str(nonmates_json).map_err(to_py_err)?;
+    let genuine: BTreeMap<String, Vec<i64>> = read("genuine", genuine_json)?;
+    let nonmates: BTreeMap<String, i64> = read("nonmates", nonmates_json)?;
+    let assigned_pairs = count("assigned_pairs", assigned_pairs)?;
+    let assigned_nonmates = count("assigned_nonmates", assigned_nonmates)?;
     let targets = targets
         .into_iter()
         .map(|t| count("a target", t))

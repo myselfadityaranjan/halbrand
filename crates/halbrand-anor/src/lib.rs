@@ -6,12 +6,14 @@
 //! and scoped identity references.
 
 pub mod error;
+mod json;
 pub mod lineage;
 pub mod manifest;
 pub mod schema;
 pub mod study;
 
 pub use error::{AnorError, AnorResult};
+pub use json::read_json;
 pub use lineage::{
     ArtifactLineageGraph, ArtifactNode, WithdrawalAuditEntry, WithdrawalImpact, WithdrawalLedger,
 };

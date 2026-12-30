@@ -112,6 +112,106 @@ fn a_step_that_needs_the_splits_plans_first() {
 }
 
 #[test]
+fn a_plan_that_fails_leaves_nothing_behind() {
+    let runs = easy(30);
+    let folder = tempdir().unwrap();
+    let path = folder.path().join("s.hb");
+    let study = Study::create(&path, STUDY, NewStudy::default()).unwrap();
+    let bundle = study.bundle();
+    let assignments: Vec<_> = runs.iter().map(assignment).collect();
+    bundle.write_assignments(&assignments).unwrap();
+    let observations: Vec<_> = runs.iter().flat_map(events).collect();
+    bundle.write_observations(&observations).unwrap();
+    let contexts: Vec<_> = runs.iter().map(context).collect();
+    bundle.write_context(&contexts).unwrap();
+
+    // Without labels no step has an answer, however often someone asks.
+    let before = files(&path);
+    for _ in 0..2 {
+        let plan = study.plan().unwrap_err().to_string();
+        assert!(plan.contains("label"), "{plan}");
+        let audit = study.audit(&AuditOptions::default()).unwrap_err();
+        assert_eq!(audit.to_string(), plan);
+        assert_eq!(files(&path), before);
+    }
+
+    // Once they are there, the study is the same as one that had them from the start.
+    let labels: Vec<_> = runs.iter().map(label).collect();
+    bundle.write_labels(&labels, Trust::default()).unwrap();
+    let (_other, whole) = easy_study();
+    assert_same(&Some(study.plan().unwrap()), &whole.plan().unwrap());
+}
+
+#[test]
+fn tasks_that_are_added_after_a_plan_count_too() {
+    let (_folder, study) = easy_study();
+    study.plan().unwrap();
+    let tasks = |study: &Study| study.check().unwrap().found.comparisons[0].tasks;
+    assert_eq!(tasks(&study), 20);
+
+    let runs = easy(90);
+    let bundle = study.bundle();
+    let assignments: Vec<_> = runs.iter().map(assignment).collect();
+    bundle.write_assignments(&assignments).unwrap();
+    let observations: Vec<_> = runs.iter().flat_map(events).collect();
+    bundle.write_observations(&observations).unwrap();
+    let contexts: Vec<_> = runs.iter().map(context).collect();
+    bundle.write_context(&contexts).unwrap();
+    let labels: Vec<_> = runs.iter().map(label).collect();
+    bundle.write_labels(&labels, Trust::default()).unwrap();
+    let error = study.check().unwrap_err().to_string();
+    assert!(error.contains("600 trials"), "{error}");
+    assert!(error.contains("plan"), "{error}");
+    assert_eq!(study.plan().unwrap().coverage.blocks, 60);
+    assert_eq!(tasks(&study), 60);
+}
+
+#[test]
+fn a_test_of_an_older_model_is_not_shown() {
+    let (_folder, study) = easy_study();
+    study.fit(&TREE).unwrap();
+    study.test(&TestOptions::default()).unwrap();
+    assert!(study.report().unwrap().evaluation.is_some());
+
+    // With the names of the two agents swapped, the same steps make another model.
+    let swapped = easy(30).into_iter().map(|mut run| {
+        run.actions = match run.agent {
+            "A" => vec!["open", "read"],
+            "B" => vec!["read", "open"],
+            _ => run.actions,
+        };
+        run
+    });
+    let observations: Vec<_> = swapped.flat_map(|run| events(&run)).collect();
+    study.bundle().write_observations(&observations).unwrap();
+    study.fit(&TREE).unwrap();
+    let report = study.report().unwrap();
+    assert!(report.evaluation.is_none());
+    let [withheld] = &report.withheld[..] else {
+        panic!("{:?}", report.withheld);
+    };
+    assert!(withheld.contains("evaluation"), "{withheld}");
+    study.test(&TestOptions::default()).unwrap();
+    assert!(study.report().unwrap().evaluation.is_some());
+}
+
+#[test]
+fn every_step_takes_a_large_seed() {
+    for seed in [u64::from(u32::MAX) + 1, i64::MAX as u64] {
+        let folder = tempdir().unwrap();
+        let toml = STUDY.replace("version = 1", &format!("version = 1\nseed = {seed}"));
+        let study = study(&folder.path().join("s.hb"), &toml, &easy(30));
+        study.plan().unwrap();
+        study.check().unwrap();
+        study.audit(&AuditOptions::default()).unwrap();
+        study.fit(&TREE).unwrap();
+        study.test(&TestOptions::default()).unwrap();
+        let page = study.report().unwrap().to_string();
+        assert!(page.contains(&format!("Seed: `{seed}`")), "{page}");
+    }
+}
+
+#[test]
 fn every_step_stops_when_it_is_asked_to_and_stores_nothing() {
     let (_folder, study) = easy_study();
     study.plan().unwrap();
@@ -256,7 +356,7 @@ fn withdrawn_trials_are_left_out_of_every_step() {
         .withheld
         .contains(&"report/fit.json was made from withdrawn records; run that step again".into()));
     let error = study.test(&TestOptions::default()).unwrap_err().to_string();
-    assert!(error.contains("revoked"), "{error}");
+    assert!(error.contains("was withdrawn; run fit again"), "{error}");
 
     let plan = study.plan().unwrap();
     assert_eq!(plan.withdrawn_trials, 1);
@@ -301,7 +401,7 @@ fn a_model_that_was_made_from_a_withdrawn_trial_is_never_used() {
     let parents: BTreeSet<String> = parents.into_iter().collect();
     bundle.register("model/white_tree", "model", &parents).ok();
     let error = study.test(&TestOptions::default()).unwrap_err().to_string();
-    assert!(error.contains("revoked"), "{error}");
+    assert!(error.contains("was withdrawn; run fit again"), "{error}");
     assert_eq!(bundle.manifest().unwrap().test_set_openings, []);
 }
 
@@ -351,8 +451,12 @@ fn a_report_of_another_version_is_withheld_and_the_others_are_shown() {
 fn a_run_compared_with_itself_does_not_differ() {
     let (_folder, study) = easy_study();
     let root = study.bundle().root();
-    let error = compare(root, root).unwrap_err().to_string();
-    assert!(error.contains("evaluation.json"), "{error}");
+    let error = compare(root, root).unwrap_err();
+    let run = root.display();
+    assert_eq!(
+        error.to_string(),
+        format!("cannot compare {run}: it was not tested yet; run test on it first")
+    );
     study.fit(&TREE).unwrap();
     study.test(&TestOptions::default()).unwrap();
     let same = compare(root, root).unwrap();
@@ -373,6 +477,30 @@ fn a_run_compared_with_itself_does_not_differ() {
         matches!(&error, Error::Stale { run, .. } if *run == same.run_a),
         "{error}"
     );
+}
+
+#[test]
+fn a_step_that_needs_another_one_names_it() {
+    let (_folder, study) = easy_study();
+    let error = study.test(&TestOptions::default()).unwrap_err();
+    let expected = "report/fit.json has not been written yet; run fit first";
+    assert_eq!(error.to_string(), expected);
+    for (file, step) in [
+        ("report/plan.json", "plan"),
+        ("report/check.json", "check"),
+        ("report/audit.json", "audit"),
+        ("report/fit.json", "fit"),
+        ("report/evaluation.json", "test"),
+        ("model/white_tree.json", "fit"),
+    ] {
+        let missing = Error::from(BundleError::NotWritten(file.to_owned()));
+        assert!(
+            matches!(&missing, Error::StepFirst { step: named, .. } if *named == step),
+            "{missing}"
+        );
+    }
+    let own = Error::from(BundleError::NotWritten("report/own.json".to_owned()));
+    assert_eq!(own.to_string(), "report/own.json has not been written yet");
 }
 
 #[test]

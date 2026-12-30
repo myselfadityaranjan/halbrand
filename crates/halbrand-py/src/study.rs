@@ -11,6 +11,7 @@ use pyo3::prelude::*;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
+use crate::convert::{self, to_json};
 use crate::errors::{detached, interruptible, raise, to_py_err};
 use crate::traces::tool_map;
 
@@ -169,16 +170,11 @@ fn text<R: DeserializeOwned + ToString>(step: &str, report: &str) -> PyResult<St
     Ok(report.to_string())
 }
 
-fn to_json(value: &impl Serialize) -> PyResult<String> {
-    serde_json::to_string(value).map_err(to_py_err)
-}
-
 fn named(estimator: &str) -> PyResult<EstimatorName> {
     estimator.parse().map_err(raise)
 }
 
-/// A number that Python may have given as a negative one.
-fn count(name: &str, value: Option<i64>) -> PyResult<Option<usize>> {
-    let value = value.map(|value| crate::solver::count(name, value));
+fn count(argument: &str, value: Option<i64>) -> PyResult<Option<usize>> {
+    let value = value.map(|value| convert::count(argument, value));
     value.transpose()
 }
