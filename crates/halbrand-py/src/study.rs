@@ -63,9 +63,9 @@ impl PyStudy {
     fn audit(
         &self,
         py: Python<'_>,
-        target: Option<i64>,
-        budget: Option<i64>,
-        max_known_errors: Option<i64>,
+        target: Option<&Bound<'_, PyAny>>,
+        budget: Option<&Bound<'_, PyAny>>,
+        max_known_errors: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<String> {
         let options = AuditOptions {
             target: count("target", target)?,
@@ -174,7 +174,7 @@ fn named(estimator: &str) -> PyResult<EstimatorName> {
     estimator.parse().map_err(raise)
 }
 
-fn count(argument: &str, value: Option<i64>) -> PyResult<Option<usize>> {
+fn count(argument: &str, value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<usize>> {
     let value = value.map(|value| convert::count(argument, value));
     value.transpose()
 }

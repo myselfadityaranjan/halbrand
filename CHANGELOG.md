@@ -53,7 +53,7 @@ There was no 0.2 release. Its changes are included here.
 - Every record is checked when it is written. Errors name the trial and the field, and never repeat the value.
 - A write that fails or is stopped leaves the study as it was, and programs that write at the same time wait for each other.
 - Audits of any size are solved exactly, with the same answer on every machine. `solver_work_limit` replaces the time limit in most cases, `solver_width_cap` can be at most 20, and `compute_frontier` replaces `solve_frontier`.
-- The audit asks first whether your own limit can be kept, which is easier to prove than the exact minimum. Tables in which many blocks share a few keys are now proved too, and `solver_work_limit` is 5,000,000,000 by default.
+- The audit asks first whether your own limit can be kept, which is easier to prove than the exact minimum. Tables in which many blocks share a few keys are now proved too, also with many allowed mistakes, and `solver_work_limit` is 5,000,000,000 by default.
 - Studies with 3 to 5 groups of related tasks always get a fit, a calibration and a test part. Existing splits stay as they are.
 - If several limits of the naming gate are equally good in calibration, the strictest are used. The outsider limit also applies to `cell_purity`.
 - Logistic regression is solved to the optimum, so a newly trained model can differ slightly from one trained before.
@@ -77,6 +77,7 @@ There was no 0.2 release. Its changes are included here.
 
 ### Fixed
 
+- A count that is negative or too large for the computer, such as `--target` with 20 digits, is refused by name with the allowed range, instead of ending in a traceback.
 - Several problems that could make an audit recommendation, a rejection rate or a withdrawal wrong. [KNOWN_ISSUES.md](KNOWN_ISSUES.md#fixed-on-main) lists each of them.
 
 ## 0.1.0 (2026-12-29)

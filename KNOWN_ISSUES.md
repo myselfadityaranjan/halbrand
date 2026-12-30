@@ -11,7 +11,7 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | Issue | What happens | Basis |
 | --- | --- | --- |
 | A complete block is a strict test | A block counts only if every known trial in it is named correctly. With many agents per block, a few odd trials rule out most blocks even when a model gets most names right. | Reproduced |
-| Tangled tables may stay open | If 200 blocks or more share few keys, the solver can reach its work limit. The points it did not prove are `unresolved`, with a proved range. | Reproduced |
+| Tangled tables may stay open | If hundreds of blocks compete for few keys, above all with many allowed mistakes, the solver can reach its work limit. The points it did not prove are `unresolved`, with a proved range. | Reproduced |
 | The naming gate searches coarsely | It tries nine score thresholds, none above 0.9. On real coding traces it stayed shut in 66 of 72 setups. A finer search opened more, but often named too many unseen outsiders. | Reproduced |
 
 ## Importing traces
@@ -66,7 +66,7 @@ These still affect the v0.1.0 release.
 - **The `companion` demo skipped stages.** Both demos now include calibration trials and separate outsider agents for each split.
 - **Replay depended on input order.** The same records now always give the same result, and a resent event keeps its first arrival instead of being treated as a conflict.
 - **A malformed late record could break an earlier cutoff.** Records that have not arrived yet are now ignored completely.
-- **Large studies were not solved.** Audits of any realistic size are now solved. An unfinished solve keeps the points it proved, and gives a proven range for the others.
+- **Large studies were not solved.** All 64 tables of the public SWE-bench study, with 288 blocks each, are now proved in seconds, and so are 32 tables with 334 blocks and up to 10 in 100 allowed mistakes. An unfinished solve keeps the points it proved, and gives a proven range for the others.
 - **A large `solver_width_cap` gave wrong answers.** With 64 or more, a target that can be met was reported as impossible and `exact`. More than 20 is now refused. If you raised this setting, run the audit again.
 - **A pass could mean nothing.** If nearly every trial is different, shuffled names pass the audit too. The audit now checks this and says so.
 - **Outsiders without evidence counted as a pass.** Such a view is now `outsiders_not_assessed`.
