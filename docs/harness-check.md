@@ -95,6 +95,8 @@ The command exits with 0 if every answer is NO, with 3 if any is YES, and with 4
 
 All of this runs in Rust, in the crate `halbrand-check`. The same study always gets the same answer, on every system.
 
+The work is shared by all processor cores. The real case above takes about 10 seconds of processor time. Ten agents in three harnesses on 500 tasks, which makes 135 comparisons, take about 170 seconds, so half a minute on six free cores. Ctrl-C stops a check within about a second, and the study then stays as it was.
+
 ## Which tasks it uses
 
 A study that you just imported is checked on all of its tasks. If you want to train a model later and test it on tasks that nobody has looked at, run `halbrand plan` first. `check` then uses only the development tasks and says how many it left alone. If they are too few, it says how many tasks the whole study needs, or that the ones left alone would have been enough. If you check first, `plan`, `fit` and `test` warn that the test tasks have been seen.
