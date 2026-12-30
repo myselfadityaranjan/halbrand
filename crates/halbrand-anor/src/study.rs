@@ -99,7 +99,7 @@ impl ExtractConfig {
             }
             let mut seen = HashSet::new();
             for token in vocabulary {
-                validate_identifier("extract.vocabulary", token, 48)?;
+                validate_identifier(&format!("'{token}' in extract.vocabulary"), token, 48)?;
                 if !seen.insert(token.as_str()) {
                     return Err(AnorError::MalformedStudy {
                         detail: format!("extract.vocabulary lists '{token}' more than once"),

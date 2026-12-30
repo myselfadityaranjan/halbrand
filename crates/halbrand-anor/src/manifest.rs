@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::error::{AnorError, AnorResult};
@@ -22,44 +23,74 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 /// Version of the `.hb` layout. Version 1 was v0.1.0, which stored pickled models.
 pub const BUNDLE_FORMAT: u32 = 2;
 
-/// Portable `.hb/manifest.json` describing an immutable study run directory (Blueprint p. 13).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// `manifest.json` of a `.hb` study: what the study is, and the checksum of every file in it.
+///
+/// This is the only definition of the file. Fields that this version does not know end up in
+/// `other` and are written back, so rewriting a manifest never loses any.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RunManifest {
     pub schema_version: u32,
     pub study_revision: String,
+    /// Checksum of the `study.toml` that the last plan accepted.
     pub study_sha256: String,
+    /// Checksum over the checksums of all tables.
     pub input_snapshot_sha256: String,
     pub extractor_versions: BTreeMap<String, String>,
     pub seed: u64,
     pub scope: String,
     pub owner: String,
+    /// When the study was created. Studies from before this was recorded have none.
+    #[serde(default)]
+    pub created_at: Option<String>,
     pub retention_days: u32,
     pub allowed_outputs: Vec<String>,
     #[serde(default)]
     pub view_descriptors: BTreeMap<String, ViewDescriptor>,
     #[serde(default)]
     pub artifact_checksums: BTreeMap<String, String>,
+    /// The settings that produced the splits, or `None` if someone supplied the splits.
+    #[serde(default)]
+    pub splits_made_with: Option<Value>,
+    /// Every look at the test set. It is required, so that nobody can lose it by leaving it out.
+    pub test_set_openings: Vec<TestOpening>,
+    /// How often the bundle was changed. It shows whether a copy of the manifest is current.
+    #[serde(default)]
+    pub changes: u64,
+    #[serde(flatten)]
+    pub other: BTreeMap<String, Value>,
+}
+
+/// One look at the sealed test set.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TestOpening {
+    pub opened_at: String,
+    /// The models that were scored, by name, with the checksums of their files.
+    pub models: BTreeMap<String, String>,
+    #[serde(flatten)]
+    pub other: BTreeMap<String, Value>,
 }
 
 impl RunManifest {
-    /// Serializes the manifest to canonical pretty JSON.
-    pub fn to_json_pretty(&self) -> AnorResult<String> {
-        serde_json::to_string_pretty(self).map_err(|e| AnorError::Json(e.to_string()))
-    }
-
     /// Parses a manifest from JSON text.
     pub fn from_json(src: &str) -> AnorResult<Self> {
-        let m: Self = serde_json::from_str(src).map_err(|e| AnorError::Json(e.to_string()))?;
-        if m.schema_version != BUNDLE_FORMAT {
-            return Err(AnorError::UnsupportedStudyVersion {
-                found: m.schema_version,
+        #[derive(Deserialize)]
+        struct Format {
+            schema_version: u32,
+        }
+        let json = |e: serde_json::Error| AnorError::Json(e.to_string());
+        // Other formats have other fields, so this has to be known before reading the rest.
+        let format: Format = serde_json::from_str(src).map_err(json)?;
+        if format.schema_version != BUNDLE_FORMAT {
+            return Err(AnorError::UnsupportedBundleFormat {
+                found: format.schema_version,
+                expected: BUNDLE_FORMAT,
             });
         }
-        Ok(m)
+        serde_json::from_str(src).map_err(json)
     }
 }
 
-/// Frozen compatibility specification carried alongside a trained model bundle (Blueprint pp. 26, 32, 40).
+/// What a trained model expects of the features it scores.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BundleCompatibilitySpec {
     pub model_id: String,
@@ -73,8 +104,7 @@ pub struct BundleCompatibilitySpec {
 }
 
 /// Verifies strict feature-order, unit, revision, cutoff, and candidate-set compatibility
-/// before inference. Reordering two columns while preserving array shape fails explicitly
-/// (Blueprint Fault 10).
+/// before inference. Two columns that changed places are refused, although the shape is the same.
 pub fn verify_bundle_compatibility(
     expected: &BundleCompatibilitySpec,
     actual: &BundleCompatibilitySpec,

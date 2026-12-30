@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use halbrand_anor::{
-    AssessmentState, FeatureView, InputMode, ObservationRecord, SourceGranularity, ViewDescriptor,
+    AssessmentState, FeatureView, InputMode, ObservationRecord, QualityFlag, SourceGranularity,
+    ViewDescriptor,
 };
 use halbrand_ithil::{ReplaySegment, ReplaySummary};
 
@@ -452,10 +453,12 @@ fn typing(replay: &ReplaySummary, options: &ExtractOptions) -> Found {
     for run in runs(replay) {
         let mut previous: Option<&ObservationRecord> = None;
         for event in run.events.iter().filter(|e| e.event_kind == "key_press") {
-            let not_typed = event
-                .quality_flags
-                .iter()
-                .any(|f| f == "automated_insert" || f == "composition_span");
+            let not_typed = event.quality_flags.iter().any(|flag| {
+                matches!(
+                    flag,
+                    QualityFlag::AutomatedInsert | QualityFlag::CompositionSpan
+                )
+            });
             let other_mode = !options.allowed_typing_modes.contains(&event.input_mode);
             if not_typed || other_mode {
                 other_mode_seen |= !not_typed;

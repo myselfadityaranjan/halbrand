@@ -214,11 +214,10 @@ fn add(to: &mut [f64], factor: f64, other: &[f64]) {
 /// Sums in four lanes, always in the same order, so that it is fast and gives the same result on
 /// every machine.
 fn dot(a: &[f64], b: &[f64]) -> f64 {
-    let (a_lanes, b_lanes) = (a.chunks_exact(4), b.chunks_exact(4));
-    let rest = a_lanes.remainder().iter().zip(b_lanes.remainder());
-    let rest: f64 = rest.map(|(a, b)| a * b).sum();
+    let ((a_lanes, a_rest), (b_lanes, b_rest)) = (a.as_chunks::<4>(), b.as_chunks::<4>());
+    let rest: f64 = a_rest.iter().zip(b_rest).map(|(a, b)| a * b).sum();
     let mut lanes = [0.0; 4];
-    for (a, b) in a_lanes.zip(b_lanes) {
+    for (a, b) in a_lanes.iter().zip(b_lanes) {
         for i in 0..4 {
             lanes[i] += a[i] * b[i];
         }

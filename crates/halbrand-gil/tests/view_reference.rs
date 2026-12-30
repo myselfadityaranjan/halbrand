@@ -2,7 +2,7 @@
 
 use halbrand_anor::{
     AssessmentState, ClockDomain, FeatureView, InputMode, ObservationRecord, PhysicalUnit,
-    MAX_EXACT_INTEGER,
+    QualityFlag, MAX_EXACT_INTEGER,
 };
 use halbrand_gil::{
     extract_view, ExtractOptions, ExtractRequest, Extraction, TrialEvents, ViewKind,
@@ -44,9 +44,9 @@ fn happening() -> impl Strategy<Value = ObservationRecord> {
         weighted(0.9, number()),
     );
     let flag = select(vec![
-        "automated_insert",
-        "composition_span",
-        "collection_gap",
+        QualityFlag::AutomatedInsert,
+        QualityFlag::CompositionSpan,
+        QualityFlag::CollectionGap,
     ]);
     (kind, mode, numbers, weighted(0.08, flag)).prop_map(
         |(kind, input_mode, (value, dx, dy), flag)| ObservationRecord {
@@ -64,7 +64,7 @@ fn happening() -> impl Strategy<Value = ObservationRecord> {
             dy,
             segment_id: 0,
             input_mode,
-            quality_flags: flag.into_iter().map(String::from).collect(),
+            quality_flags: flag.into_iter().collect(),
             revision: 1,
         },
     )
@@ -204,9 +204,9 @@ fn reference(replay: &ReplaySummary, view: ViewKind, options: &ExtractOptions) -
         ViewKind::TypingV1 => {
             let keys: Vec<Run> = runs.iter().map(|run| of_kind(run, "key_press")).collect();
             let inserted = |e: &ObservationRecord| {
-                e.quality_flags
-                    .iter()
-                    .any(|f| ["automated_insert", "composition_span"].contains(&f.as_str()))
+                e.quality_flags.iter().any(|f| {
+                    [QualityFlag::AutomatedInsert, QualityFlag::CompositionSpan].contains(f)
+                })
             };
             let other =
                 |e: &ObservationRecord| !options.allowed_typing_modes.contains(&e.input_mode);

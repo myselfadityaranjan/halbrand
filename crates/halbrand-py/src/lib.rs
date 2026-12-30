@@ -1,5 +1,6 @@
 //! `halbrand-py`: the extension module `halbrand._core`, through which Python reaches the Rust core.
 
+mod bundle;
 mod check;
 mod design;
 mod models;
@@ -31,6 +32,7 @@ fn sha256_hex_bytes(data: &[u8]) -> String {
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(core_version, m)?)?;
     m.add_function(wrap_pyfunction!(sha256_hex_bytes, m)?)?;
+    bundle::add_to(m)?;
     check::add_to(m)?;
     design::add_to(m)?;
     models::add_to(m)?;

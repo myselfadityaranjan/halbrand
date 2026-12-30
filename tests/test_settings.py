@@ -337,7 +337,7 @@ def test_retention_period_is_checked(tmp_path: Path) -> None:
 
 
 def test_every_setting_is_read_somewhere() -> None:
-    """A new study.toml field must be used by the Python package or the models, not only parsed."""
+    """A new study.toml field must be used by some step, not only parsed."""
     cfg = hb.parse_study_toml(study_toml())
     fields = set(cfg) | {k for table in cfg.values() if isinstance(table, dict) for k in table}
     package = Path(hb.__file__).parent
@@ -346,7 +346,10 @@ def test_every_setting_is_read_somewhere() -> None:
     )
     # Checked completely by the Rust parser: these have only one accepted value.
     fixed = {"version", "allow_network_features", "forbid_raw_content", "continuity"}
+    # Used by the Rust code that creates a study and accepts its study.toml.
+    in_rust = {"recipe", "privacy"}
     models = Path(__file__).parents[1] / "crates" / "halbrand-hollin" / "src"
     source += "\n".join(p.read_text() for p in models.glob("*.rs"))
-    unused = {f for f in fields - fixed if f'"{f}"' not in source and f"gate.{f}" not in source}
+    known = fixed | in_rust
+    unused = {f for f in fields - known if f'"{f}"' not in source and f"gate.{f}" not in source}
     assert unused == set(), json.dumps(sorted(unused))

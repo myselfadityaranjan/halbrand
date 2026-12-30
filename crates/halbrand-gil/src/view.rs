@@ -71,6 +71,11 @@ impl ViewKind {
     pub fn requires_adjacency(self) -> bool {
         self != Self::CountsV1
     }
+
+    /// Whether the view needs real times, which a study with numbered steps does not have.
+    pub fn measures_time(self) -> bool {
+        matches!(self, Self::TimingV1 | Self::ScrollV1 | Self::TypingV1)
+    }
 }
 
 impl TryFrom<String> for ViewKind {

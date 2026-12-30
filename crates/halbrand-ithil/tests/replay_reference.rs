@@ -2,27 +2,29 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use halbrand_anor::{AssessmentState, ClockDomain, InputMode, ObservationRecord, PhysicalUnit};
+use halbrand_anor::{
+    AssessmentState, ClockDomain, InputMode, ObservationRecord, PhysicalUnit, QualityFlag,
+};
 use halbrand_ithil::{replay_trial, IthilError, QuarantinePolicy, ReplayConfig, ReplaySummary};
 use proptest::option::weighted;
 use proptest::prelude::*;
 use proptest::sample::select;
 
-const INTERRUPTIONS: [&str; 4] = [
-    "privacy_boundary",
-    "privacy_interruption",
-    "collection_gap",
-    "segment_reset",
+const INTERRUPTIONS: [QualityFlag; 4] = [
+    QualityFlag::PrivacyBoundary,
+    QualityFlag::PrivacyInterruption,
+    QualityFlag::CollectionGap,
+    QualityFlag::SegmentReset,
 ];
 
 /// Few values for everything, so that copies, conflicts and gaps are common.
 fn record() -> impl Strategy<Value = ObservationRecord> {
     let flag = select(vec![
-        "privacy_boundary",
-        "privacy_interruption",
-        "collection_gap",
-        "segment_reset",
-        "automated_insert",
+        QualityFlag::PrivacyBoundary,
+        QualityFlag::PrivacyInterruption,
+        QualityFlag::CollectionGap,
+        QualityFlag::SegmentReset,
+        QualityFlag::AutomatedInsert,
     ]);
     (
         (select(vec!["main", "side"]), 0..7u64, 1..4u32),
@@ -49,7 +51,7 @@ fn record() -> impl Strategy<Value = ObservationRecord> {
                 dy: None,
                 segment_id: segment.unwrap_or(0),
                 input_mode: InputMode::MouseKeyboard,
-                quality_flags: flag.into_iter().map(String::from).collect(),
+                quality_flags: flag.into_iter().collect(),
                 revision: place.2,
             },
         )
@@ -145,7 +147,7 @@ fn reference(records: &[ObservationRecord], config: &ReplayConfig) -> Expected {
             }
             let flagged = INTERRUPTIONS
                 .iter()
-                .any(|flag| event.quality_flags.contains(&flag.to_string()));
+                .any(|flag| event.quality_flags.contains(flag));
             if flagged {
                 gaps.push((stream.into(), seq, seq, "privacy_or_collection_boundary"));
             } else if last

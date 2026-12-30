@@ -1,6 +1,6 @@
 [package]
 name = "halbrand-py"
-description = "PyO3 native Python extension exposing the Rust Halbrand core (anor, ithil, gil, westfold, estel, traces) with Rayon batch parallelism."
+description = "PyO3 native Python extension exposing the Rust Halbrand core (anor, bundle, ithil, gil, westfold, estel, traces) with Rayon batch parallelism."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -18,6 +18,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 halbrand-anor.workspace = true
+halbrand-bundle.workspace = true
 halbrand-check.workspace = true
 halbrand-ithil.workspace = true
 halbrand-gil.workspace = true

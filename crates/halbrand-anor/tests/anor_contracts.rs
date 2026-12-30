@@ -219,8 +219,13 @@ fn manifest_roundtrip_and_sha256_determinism() {
         allowed_outputs: vec!["report".into()],
         view_descriptors: BTreeMap::new(),
         artifact_checksums: BTreeMap::new(),
+        created_at: None,
+        splits_made_with: None,
+        test_set_openings: vec![],
+        changes: 0,
+        other: BTreeMap::new(),
     };
-    let json = manifest.to_json_pretty().unwrap();
+    let json = serde_json::to_string(&manifest).unwrap();
     let parsed = RunManifest::from_json(&json).unwrap();
     assert_eq!(manifest, parsed);
     assert_eq!(manifest.study_sha256.len(), 64);

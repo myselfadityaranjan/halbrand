@@ -40,7 +40,7 @@ There was no 0.2 release. Its changes are included here.
 - Some features are corrected, so the extractor revision is `gil-1.2.0` and models must be trained again.
 - Settings under which a trial without events would count as evidence are errors, and so is a pointer movement above 2^53 - 1.
 - scikit-learn 1.6 is the oldest supported version.
-- Building from source needs Rust 1.85 or newer, because its dependencies do.
+- Building from source needs Rust 1.89 or newer.
 
 ### Fixed
 

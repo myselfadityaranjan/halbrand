@@ -1,5 +1,6 @@
 use halbrand_anor::{
-    AssessmentState, ClockDomain, InputMode, ObservationRecord, PhysicalUnit, MAX_EXACT_INTEGER,
+    AssessmentState, ClockDomain, InputMode, ObservationRecord, PhysicalUnit, QualityFlag,
+    MAX_EXACT_INTEGER,
 };
 use halbrand_ithil::{replay_trial, IthilError, QuarantinePolicy, ReplayConfig, ReplaySummary};
 
@@ -108,7 +109,7 @@ fn late_corrections_never_leak_backward_into_earlier_cutoffs() {
 #[test]
 fn sequence_gap_and_privacy_boundary_split_segments() {
     let mut e2 = ev(2, "read", 300, 350);
-    e2.quality_flags.push("privacy_boundary".into());
+    e2.quality_flags.push(QualityFlag::PrivacyBoundary);
     let obs = vec![ev(0, "read", 100, 150), e2, ev(3, "open", 400, 450)];
 
     let summary = replay_trial("t-01", &obs, &ReplayConfig::at_cutoff(500)).unwrap();
@@ -213,19 +214,19 @@ fn every_kind_of_interruption_splits_a_stream_and_is_reported() {
     let boundary = "privacy_or_collection_boundary";
     let cases: [(Change, &str); 4] = [
         (
-            |e| e.quality_flags = vec!["privacy_boundary".into()],
+            |e| e.quality_flags = vec![QualityFlag::PrivacyBoundary],
             boundary,
         ),
         (
-            |e| e.quality_flags = vec!["privacy_interruption".into()],
+            |e| e.quality_flags = vec![QualityFlag::PrivacyInterruption],
             boundary,
         ),
         (
-            |e| e.quality_flags = vec!["collection_gap".into()],
+            |e| e.quality_flags = vec![QualityFlag::CollectionGap],
             boundary,
         ),
         (
-            |e| e.quality_flags = vec!["other".into(), "segment_reset".into()],
+            |e| e.quality_flags = vec![QualityFlag::AutomatedInsert, QualityFlag::SegmentReset],
             boundary,
         ),
     ];
@@ -237,7 +238,7 @@ fn every_kind_of_interruption_splits_a_stream_and_is_reported() {
     }
 
     // A flag that says something else interrupts nothing.
-    let other = with(|e| e.quality_flags = vec!["automated_insert".into()]);
+    let other = with(|e| e.quality_flags = vec![QualityFlag::AutomatedInsert]);
     assert_eq!(runs_and_gaps(&other), (vec![vec![0, 1, 2, 3]], vec![]));
     assert!(!other.has_discontinuity());
 }
@@ -271,7 +272,7 @@ fn a_new_segment_is_reported_as_a_gap() {
 #[test]
 fn a_missing_event_and_a_flag_at_one_place_are_both_reported() {
     let mut flagged = ev(3, "read", 30, 40);
-    flagged.quality_flags = vec!["collection_gap".into()];
+    flagged.quality_flags = vec![QualityFlag::CollectionGap];
     flagged.segment_id = 1;
     let events = [ev(0, "read", 10, 20), flagged];
     let summary = replay_trial("t-01", &events, &ReplayConfig::at_cutoff(100)).unwrap();
@@ -366,7 +367,7 @@ fn copies_must_agree_in_everything_but_their_arrival() {
         |e| e.dy = Some(-3.0),
         |e| e.segment_id = 1,
         |e| e.input_mode = InputMode::Touch,
-        |e| e.quality_flags = vec!["automated_insert".into()],
+        |e| e.quality_flags = vec![QualityFlag::AutomatedInsert],
     ];
     let config = ReplayConfig::at_cutoff(100);
     for (i, change) in changes.into_iter().enumerate() {

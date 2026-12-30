@@ -6,6 +6,7 @@ use crate::error::{AnorError, AnorResult};
 
 /// A node in the Halbrand artifact dependency DAG (source records -> views -> splits -> models -> reports).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ArtifactNode {
     pub artifact_id: String,
     pub kind: String,
@@ -16,6 +17,7 @@ pub struct ArtifactNode {
 
 /// Immutable audit trail record emitted when a source trial or participant withdraws consent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WithdrawalAuditEntry {
     pub record_id: String,
     pub reason: String,
@@ -23,7 +25,7 @@ pub struct WithdrawalAuditEntry {
     pub action: String,
 }
 
-/// Result of traversing the lineage graph after revoking a source record (Blueprint Fault 12).
+/// Everything that was made from a record that someone withdrew.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WithdrawalImpact {
     pub record_id: String,
@@ -33,7 +35,8 @@ pub struct WithdrawalImpact {
 }
 
 /// Directed acyclic lineage graph tracking descendants of every source trial and participant.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ArtifactLineageGraph {
     nodes: BTreeMap<String, ArtifactNode>,
     children: BTreeMap<String, BTreeSet<String>>,
@@ -123,10 +126,22 @@ impl ArtifactLineageGraph {
     pub fn get(&self, artifact_id: &str) -> Option<&ArtifactNode> {
         self.nodes.get(artifact_id)
     }
+
+    /// Whether anything is known about `id`, if only that something was made from it.
+    #[must_use]
+    pub fn mentions(&self, id: &str) -> bool {
+        self.nodes.contains_key(id) || self.children.contains_key(id)
+    }
+
+    /// Every revoked record and artifact, in order of its id.
+    pub fn revoked(&self) -> impl Iterator<Item = &ArtifactNode> {
+        self.nodes.values().filter(|node| node.revoked)
+    }
 }
 
-/// Ledger enforcing consent withdrawal and deletion/retraining review (Blueprint pp. 33, 40).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// What every artifact was made from, and which records were withdrawn.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WithdrawalLedger {
     pub graph: ArtifactLineageGraph,
     pub revoked_reasons: BTreeMap<String, String>,
@@ -182,6 +197,12 @@ impl WithdrawalLedger {
             requires_retraining,
             audit_entry,
         }
+    }
+
+    /// Whether a record was withdrawn, by itself or through something it was made from.
+    #[must_use]
+    pub fn is_withdrawn(&self, id: &str) -> bool {
+        self.revoked_reasons.contains_key(id) || self.graph.is_revoked(id)
     }
 
     /// Guard checked prior to scoring, enrollment, or training ingestion.
