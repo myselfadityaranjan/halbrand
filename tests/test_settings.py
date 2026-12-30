@@ -45,11 +45,37 @@ FIT = [(f"b{i}", "fit") for i in range(4)]
         ("[continuity]\nmin_samples = 3", "continuity"),
         ("group_by = ['runner', 'runner']", "group_by.*twice"),
         ("vary = ['runner', 'runner']", "vary.*twice"),
+        ("vary = ['']", "vary lists an empty name"),
     ],
 )
 def test_settings_that_cannot_work_are_rejected(extra: str, message: str) -> None:
     with pytest.raises(ValueError, match=message):
         hb.parse_study_toml(study_toml(extra=extra))
+
+
+RUNS = [{"block_id": "task-1", "candidate": "A", "runner": "x"}]
+GAP: dict[str, Any] = {"assigned_pairs": 1, "assigned_nonmates": 1, "targets": [1]}
+
+
+@pytest.mark.parametrize(
+    ("call", "message"),
+    [
+        (lambda: hb.analyze_coverage(RUNS, ["A", "B"], ["x"], unit_cost=0), "unit_cost must be"),
+        (lambda: hb.analyze_coverage(RUNS, ["A", "B"], ["x"], unit_cost=-2), "unit_cost must be"),
+        (lambda: hb.analyze_coverage(RUNS, ["A", "B", "B"], ["x"]), "candidates lists 'B' twice"),
+        (lambda: hb.analyze_coverage(RUNS, ["A", "B"], ["x", ""]), "runners lists an empty name"),
+        (lambda: hb.assign_grouped_splits([("run-1", "")]), "has an empty name"),
+        (lambda: hb.profile_threshold_gap({"a": [-1]}, {"b": 2}, **GAP), "cannot be negative"),
+        (lambda: hb.profile_threshold_gap({"a": []}, {"b": 2}, **GAP), "'a' has no distance"),
+        (
+            lambda: hb.profile_threshold_gap({"a": [1], "c": [1]}, {"b": 2}, **GAP),
+            "assigned_pairs is 1, but 2 of them",
+        ),
+    ],
+)
+def test_functions_refuse_what_makes_no_sense(call: Any, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        call()
 
 
 def test_claim_must_match_the_recipe() -> None:

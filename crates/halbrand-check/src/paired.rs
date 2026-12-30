@@ -2,10 +2,10 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use halbrand_math::{Rng, TIE};
 use rayon::prelude::*;
 
-use crate::logistic::{fit, margin, Table};
-use crate::rng::Rng;
+use crate::table::{fit, margin, Table};
 
 const FOLDS: usize = 5;
 /// Resamples draw their random numbers from this stream on, and divisions from 0 on.
@@ -150,12 +150,24 @@ fn rates<const N: usize>(sides: &[Side; N], counts: &[f64], rng: &mut Rng) -> Ve
     right
 }
 
+/// Whether the first run was named, or half of that in a tie.
 fn hit(vote: f64) -> f64 {
-    if vote > 0.0 {
+    if vote > TIE {
         1.0
-    } else if vote < 0.0 {
+    } else if vote < -TIE {
         0.0
     } else {
         0.5
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rounding_does_not_decide_a_tie() {
+        let votes = [1e-3, 1e-9, 0.0, -1e-9, -1e-3];
+        assert_eq!(votes.map(hit), [1.0, 0.5, 0.5, 0.5, 0.0]);
     }
 }

@@ -1,9 +1,9 @@
 use halbrand_anor::{
     parse_study_toml, sha256_hex, validate_assignments, validate_label_trust, validate_observation,
     verify_bundle_compatibility, AnorError, AssignmentRecord, BundleCompatibilitySpec, ClaimLevel,
-    ClockDomain, InputMode, LabelRecord, LabelSource, ObservationRecord, PhysicalUnit, PlannedRole,
-    QualityFlag, RecipeKind, RunManifest, TerminalStatus, ViewDescriptor, WithdrawalLedger,
-    DEFAULT_SEED,
+    ClockDomain, ContinuityConfig, InputMode, LabelRecord, LabelSource, ObservationRecord,
+    PhysicalUnit, PlannedRole, QualityFlag, RecipeKind, RunManifest, TerminalStatus,
+    ViewDescriptor, WithdrawalLedger, DEFAULT_SEED,
 };
 use std::collections::BTreeMap;
 
@@ -33,6 +33,42 @@ max_outside_names = 0
     assert_eq!(cfg.seed, DEFAULT_SEED);
     assert_eq!(cfg.seed, 111);
     assert_eq!(cfg.primary_target().unwrap(), ("path_v1", 1500));
+}
+
+#[test]
+fn settings_that_are_left_out_have_the_documented_values() {
+    let study =
+        parse_study_toml(&with(STUDY, "[privacy]\nallow_network_features = false")).unwrap();
+    assert!(study.outside_candidate_test && study.privacy.forbid_raw_content);
+    assert_eq!(study.privacy.retention_days, 90);
+    assert_eq!(study.privacy, parse_study_toml(STUDY).unwrap().privacy);
+    assert_eq!(
+        (study.cutoffs(), study.cutoff_unit()),
+        (&[500, 800][..], "ms")
+    );
+
+    let own = with(STUDY, r#"recipe = "enrolled_continuity""#);
+    let own = with(&own, r#"claim = "enrolled_continuity""#);
+    let continuity = parse_study_toml(&with(&own, "[continuity]"))
+        .unwrap()
+        .continuity
+        .unwrap();
+    assert_eq!(
+        (continuity.min_samples, continuity.min_feature_overlap),
+        (3, 1)
+    );
+    assert_eq!(continuity.dev_false_match_limit, 0.05);
+    assert_eq!(continuity, ContinuityConfig::default());
+}
+
+#[test]
+fn a_study_can_count_steps() {
+    let steps = STUDY.replace("cutoffs_ms = [500, 800]", "cutoffs_steps = [5, 800]");
+    let steps = parse_study_toml(&steps).unwrap();
+    assert_eq!(
+        (steps.cutoffs(), steps.cutoff_unit()),
+        (&[5, 800][..], "steps")
+    );
 }
 
 #[test]
@@ -83,7 +119,24 @@ fn every_mistake_in_a_study_file_is_named() {
     let continuity = r#"recipe = "enrolled_continuity""#;
     let cases = [
         (r#"candidates = ["A"]"#, "at least two declared candidates"),
-        (r#"candidates = ["A", "B", "A"]"#, "duplicate entries"),
+        (
+            r#"candidates = ["A", "B", "A"]"#,
+            "candidates lists 'A' twice",
+        ),
+        (
+            r#"candidates = ["A", ""]"#,
+            "candidates lists an empty name",
+        ),
+        (
+            r#"candidates = ["A", "B\nC"]"#,
+            "candidates lists a name that",
+        ),
+        (
+            r#"views = ["counts_v1", "counts_v1"]"#,
+            "views lists 'counts_v1' twice",
+        ),
+        (r#"vary = [""]"#, "vary lists an empty name"),
+        (r#"group_by = ["x", ""]"#, "group_by lists an empty name"),
         ("views = []", "at least one permitted observation view"),
         (
             "cutoffs_ms = []",
@@ -198,6 +251,13 @@ fn every_mistake_in_a_study_file_is_named() {
 
     let continuity = with(&with(STUDY, continuity), r#"claim = "enrolled_continuity""#);
     parse_study_toml(&continuity).unwrap();
+    for setting in ["min_samples", "min_feature_overlap"] {
+        let with_least = |least| with(&continuity, &format!("[continuity]\n{setting} = {least}"));
+        parse_study_toml(&with_least(1)).unwrap();
+        let error = parse_study_toml(&with_least(0)).expect_err(setting);
+        let expected = format!("continuity.{setting} must be at least 1");
+        assert!(error.to_string().contains(&expected), "{error}");
+    }
     for limit in ["-0.1", "1.1", "nan"] {
         let line = format!("[continuity]\ndev_false_match_limit = {limit}");
         let error = parse_study_toml(&with(&continuity, &line)).expect_err(limit);
@@ -206,6 +266,17 @@ fn every_mistake_in_a_study_file_is_named() {
             "{error}"
         );
     }
+}
+
+/// A name in a study file may be as long as the same name in a label, and no longer.
+#[test]
+fn names_of_agents_may_be_as_long_as_in_a_label() {
+    let study =
+        |name: &str| parse_study_toml(&with(STUDY, &format!("candidates = [\"A\", {name:?}]")));
+    study(&"\u{e9}".repeat(256)).unwrap();
+    let error = study(&"x".repeat(257)).unwrap_err().to_string();
+    let expected = "candidates lists a name that is not one line of at most 256 characters";
+    assert!(error.contains(expected), "{error}");
 }
 
 /// The study with `line` in place of the line that sets the same thing, or at its end.

@@ -98,8 +98,10 @@ A plan also refuses to go on if a trial's group changed after it was placed, or 
 
 ## When the setup gives the agent away
 
-If one agent always ran on a Mac and the other on Linux, a model can tell them apart without looking at what they did. The plan therefore trains a small classifier on the context records alone and tests it on tasks that it has not seen.
+If one agent always ran on a Mac and the other on Linux, a model can tell them apart without looking at what they did. The plan therefore trains small classifiers on the context records alone and tests them on tasks that they have not seen. One classifier sees all fields, and each field and each pair of fields has one of its own.
 
-It warns if this classifier beats always naming the most common agent by at least 10 points, and is either right every time or better in so many tasks that luck would do that less than once in 20 times. The warning names the fields that give the agent away on their own.
+A pair can say what neither field says alone. If agent A ran on a Mac in one harness and on Linux in the other, and agent B the other way round, then platform and harness together name the agent every time. Combinations of three or more fields are not looked for one by one.
+
+It warns if a classifier beats always naming the most common agent by at least 10 points, and luck does not explain it. For all fields together and for a single field, being right in every run that records them is enough. Otherwise, and always for a pair, the classifier must be better in so many tasks that luck would do that less than once in 20 times. The more fields or pairs there are to try, the more tasks that takes. The warning names the fields that give the agent away on their own, and then the pairs of other fields that do so together, such as `platform with runner`.
 
 This warning, and those about agents that share no runner or never ran under a value listed in `vary`, hold for every result of the study. So the audit, the fit, the evaluation and the report repeat them. The same is true if an agent has no usable run to learn from. If it has none in the calibration tasks, the fit and the evaluation say so, and if it has none in the test tasks, the evaluation does. The evaluation looks at the runs as they are when it starts, and stores the plan again.

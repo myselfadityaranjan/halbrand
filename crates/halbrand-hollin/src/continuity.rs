@@ -11,10 +11,10 @@ use std::num::NonZeroUsize;
 
 use halbrand_anor::{InputMode, PhysicalUnit};
 use halbrand_estel::{grouped_interval, zero_error_upper_bound};
+use halbrand_math::{mean, median};
 use serde::Serialize;
 use thiserror::Error;
 
-use crate::numeric::{mean, median};
 use crate::text::{counted, percent};
 
 /// Turns the median absolute deviation into the standard deviation of a bell curve.
@@ -35,6 +35,10 @@ type Result<T> = std::result::Result<T, ContinuityError>;
 pub enum ContinuityError {
     #[error("the samples need at least one feature")]
     NoFeatures,
+    #[error("a feature has an empty name")]
+    UnnamedFeature,
+    #[error("an enrolled person has an empty name (reference_id)")]
+    UnnamedPerson,
     #[error("the feature '{0}' is listed twice")]
     FeatureTwice(String),
     #[error("sample {number} has {found} values, but there are {expected} features")]
@@ -112,6 +116,9 @@ fn same_names(a: &[Feature], b: &[Feature]) -> bool {
 fn check_features(features: &[Feature]) -> Result<()> {
     if features.is_empty() {
         return Err(ContinuityError::NoFeatures);
+    }
+    if features.iter().any(|f| f.name.is_empty()) {
+        return Err(ContinuityError::UnnamedFeature);
     }
     let mut seen = BTreeSet::new();
     match features.iter().find(|f| !seen.insert(&f.name)) {
@@ -550,6 +557,9 @@ impl Comparison {
         genuine: bool,
         distance: std::result::Result<f64, Missing>,
     ) -> Result<Self> {
+        if claimed.is_empty() {
+            return Err(ContinuityError::UnnamedPerson);
+        }
         if let Ok(distance) = distance {
             check_distance(distance)?;
         }

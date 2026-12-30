@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use halbrand_math::Rng;
 use rayon::prelude::*;
 
 use super::answer::ShuffleCheck;
@@ -15,7 +16,6 @@ use super::{InputKind, Request};
 use crate::error::EstelResult;
 use crate::frontier::within_budget;
 use crate::limits::{Limits, StopReason};
-use crate::rng::Rng;
 
 /// If names meant nothing, the right ones would beat all of 19 shuffles 1 time in 20.
 const SHUFFLES: usize = 19;
@@ -40,7 +40,7 @@ impl<'a> Shuffles<'a> {
         if cells.is_empty() {
             return Self { labels: Vec::new() };
         }
-        let mut rng = Rng::new(seed);
+        let mut rng = Rng::new(seed, 0);
         let labels = (0..SHUFFLES).map(|_| {
             let mut labels: Vec<_> = (0..known.len()).map(label).collect();
             for trials in cells.values() {

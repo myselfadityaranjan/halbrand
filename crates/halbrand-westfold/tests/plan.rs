@@ -9,8 +9,8 @@ use common::{add, add_task, crossed, parts, plan_and_store, record, study};
 use halbrand_anor::{LabelSource, TerminalStatus};
 use halbrand_westfold::{
     check_factor, check_splits, check_tables, plan, setup_shortcut, CoverageStatus, FactorStatus,
-    LeftOut, MissingSlot, PlanReport, SplitRole, Step, StudyTables, TrialSplitRow, WarningCode,
-    WestfoldError,
+    LeftOut, MissingSlot, PlanReport, SetupShortcut, SplitRole, Step, StudyTables, TrialSplitRow,
+    WarningCode, WestfoldError,
 };
 use proptest::prelude::*;
 
@@ -736,10 +736,14 @@ fn mark(tables: &mut StudyTables, marked: impl Fn(usize) -> bool) {
     });
 }
 
-fn shortcut_fields(tables: &StudyTables) -> Vec<String> {
+fn shortcut(tables: &StudyTables) -> SetupShortcut {
     let trials = tables.join().unwrap();
-    let shortcut = setup_shortcut(&trials.iter().collect::<Vec<_>>());
-    shortcut.fields.into_iter().map(|f| f.field).collect()
+    setup_shortcut(&trials.iter().collect::<Vec<_>>())
+}
+
+fn shortcut_fields(tables: &StudyTables) -> Vec<String> {
+    let fields = shortcut(tables).fields.into_iter();
+    fields.map(|f| f.field).collect()
 }
 
 #[test]
@@ -767,17 +771,20 @@ fn ten_points_above_chance_are_worth_a_warning() {
     }
 }
 
-/// The runner varies too, so two fields are tested and luck gets two chances: 2 / 2^5 is more than
-/// 0.05, and 2 / 2^6 is less. Fields that never change are not tested.
+/// The first task shows what a value stands for, and each other one is a toss of a coin. The runner
+/// varies too, so two fields are tested and luck gets two chances: 2 / 2^5 is more than 0.05, and
+/// 2 / 2^6 is less. Fields that never change are not tested.
 #[test]
 fn luck_is_counted_for_every_field_that_varies() {
-    for (tasks, fields) in [(5, &[][..]), (6, &["platform"][..])] {
+    for (tasks, fields) in [(6, &[][..]), (7, &["platform"][..])] {
         let mut tables = crossed(8);
         for constant in ["network", "region"] {
             record(&mut tables, constant, |_, _, _| Some("same".into()));
         }
         mark(&mut tables, |task| task < tasks);
         assert_eq!(shortcut_fields(&tables), fields, "{tasks} tasks");
+        // The runner adds nothing to it, so it is not a pair either.
+        assert_eq!(shortcut(&tables).pairs, []);
     }
 }
 
@@ -809,9 +816,9 @@ fn the_warning_quotes_what_works_best() {
             Some(format!("{}", i * i * noise % 23))
         });
     }
-    let (together, percent) = quoted(&tables);
-    assert!(together < 0.70, "{together}");
-    assert_eq!(percent, "75%");
+    let together = shortcut(&tables).accuracy;
+    assert!(together.unwrap() < 0.70, "{together:?}");
+    assert_eq!(quoted(&tables), (0.75, "75%".to_owned()));
 }
 
 /// Nine fields that each say next to nothing: one agent has five of them switched on, the other
@@ -836,11 +843,172 @@ fn fields_can_give_the_agent_away_together() {
     );
 }
 
+/// Agent A ran on a Mac under runner X and on Linux under Y, and agent B the other way round.
+fn swap_sides(tables: &mut StudyTables, field: &str) {
+    record(tables, field, |agent, runner, _| {
+        let mac = (agent == "A") == (runner == "X");
+        Some(if mac { "mac" } else { "linux" }.into())
+    });
+}
+
+#[test]
+fn two_fields_can_give_the_agent_away_that_say_nothing_alone() {
+    let mut tables = crossed(30);
+    swap_sides(&mut tables, "platform");
+    let found = report(&tables);
+    assert_eq!(found.status, CoverageStatus::Crossed);
+    assert_eq!(found.context_shortcut_accuracy, Some(1.0));
+    assert_eq!(found.context_shortcut_fields, Vec::<String>::new());
+    assert_eq!(found.context_shortcut_pairs, [["platform", "runner"]]);
+    assert_eq!(problems(&found), [WarningCode::SetupNamesAgent]);
+    assert_eq!(
+        found.warnings,
+        [
+            "the recording setup alone (platform with runner) names the right agent in 100% of \
+             runs, and chance is 50%: a model could learn the setup instead of the agent"
+        ]
+    );
+
+    // A field that tells everything on its own needs no partner.
+    record(&mut tables, "version", |agent, _, _| Some(agent.into()));
+    let found = report(&tables);
+    assert_eq!(found.context_shortcut_fields, ["version"]);
+    assert_eq!(found.context_shortcut_pairs, [["platform", "runner"]]);
+    let expected = "the recording setup alone (version, platform with runner) names";
+    assert!(
+        found.warnings[0].starts_with(expected),
+        "{}",
+        found.warnings[0]
+    );
+}
+
+#[test]
+fn a_warning_names_three_pairs_and_counts_the_rest() {
+    for (fields, expected) in [
+        (3, "(f0 with runner, f1 with runner, f2 with runner)"),
+        (
+            4,
+            "(f0 with runner, f1 with runner, f2 with runner, 1 more pair)",
+        ),
+        (
+            5,
+            "(f0 with runner, f1 with runner, f2 with runner, 2 more pairs)",
+        ),
+    ] {
+        let mut tables = crossed(30);
+        for field in 0..fields {
+            swap_sides(&mut tables, &format!("f{field}"));
+        }
+        let report = report(&tables);
+        assert_eq!(report.context_shortcut_pairs.len(), fields);
+        let warning = &report.warnings[0];
+        assert!(
+            warning.contains(&format!("alone {expected} names")),
+            "{warning}"
+        );
+    }
+}
+
+/// One pair is right in all of 5 tasks after the first by luck once in 32 times. With a third field
+/// there are three pairs, so that 3 / 2^5 is more than 0.05, and 3 / 2^6 is less.
+#[test]
+fn luck_is_counted_for_every_pair() {
+    for (noise, tasks, clear) in [
+        (false, 5, false),
+        (false, 6, true),
+        (true, 6, false),
+        (true, 7, true),
+    ] {
+        let mut tables = crossed(tasks);
+        swap_sides(&mut tables, "platform");
+        if noise {
+            record(&mut tables, "noise", |_, _, i| {
+                Some((i * i % 7 % 2).to_string())
+            });
+        }
+        assert_eq!(
+            !shortcut(&tables).pairs.is_empty(),
+            clear,
+            "{noise} {tasks}"
+        );
+    }
+}
+
+/// In 10 of 100 tasks, the pair names every agent. That is no luck, but it matters little.
+#[test]
+fn a_pair_has_to_be_ten_points_above_chance_too() {
+    let sides = |tasks: usize| {
+        let mut tables = crossed(100);
+        record(&mut tables, "platform", |agent, runner, i| {
+            let mac = (agent == "A") == (runner == "X");
+            let known = i / 4 % 10 < tasks;
+            Some(
+                if !known {
+                    "other"
+                } else if mac {
+                    "mac"
+                } else {
+                    "linux"
+                }
+                .into(),
+            )
+        });
+        shortcut(&tables).pairs
+    };
+    assert_eq!(sides(1), []);
+    assert_eq!(sides(2).len(), 1);
+}
+
+/// Six fields that have nothing to do with the agent make 21 pairs with the runner.
+#[test]
+fn noise_is_rarely_taken_for_a_shortcut() {
+    let mut rng = halbrand_math::Rng::new(5, 0);
+    let (mut fields, mut pairs) = (0, 0);
+    for _ in 0..200 {
+        let mut tables = crossed(12);
+        for field in 0..6 {
+            let values: Vec<usize> = (0..48).map(|_| rng.below(2 + field % 3)).collect();
+            record(&mut tables, &format!("f{field}"), |_, _, i| {
+                Some(values[i].to_string())
+            });
+        }
+        let found = shortcut(&tables);
+        fields += usize::from(!found.fields.is_empty());
+        pairs += usize::from(!found.pairs.is_empty());
+    }
+    // Luck may do either in 1 of 20 studies, so in 10 of these.
+    assert!(fields <= 10 && pairs <= 10, "{fields} {pairs}");
+}
+
 #[test]
 fn a_setup_that_is_always_right_needs_no_statistics() {
     let mut tables = crossed(3);
     record(&mut tables, "platform", |agent, _, _| Some(agent.into()));
     assert_eq!(shortcut_fields(&tables), ["platform"]);
+    assert!(shortcut(&tables).clear);
+}
+
+/// Almost always right in 4 tasks could be luck, and in 8 tasks it could not.
+#[test]
+fn a_setup_that_is_wrong_once_needs_enough_tasks() {
+    for (tasks, clear) in [(4, false), (8, true)] {
+        let mut tables = crossed(tasks);
+        record(&mut tables, "platform", |agent, _, i| {
+            Some(if i == 0 { "B" } else { agent }.into())
+        });
+        let found = shortcut(&tables);
+        assert!(found.accuracy.unwrap() > 0.9, "{found:?}");
+        assert_eq!(found.clear, clear, "{tasks} tasks");
+    }
+}
+
+#[test]
+fn a_single_agent_cannot_be_given_away() {
+    let mut tables = crossed(8);
+    tables.labels.retain(|label| label.target == "A");
+    let found = shortcut(&tables);
+    assert_eq!((found.accuracy, found.chance), (None, Some(1.0)));
+    assert!(!found.clear);
 }
 
 #[test]
@@ -893,10 +1061,8 @@ fn the_shortcut_is_what_scikit_learn_measures() {
         record(&mut tables, "task_lineage", |_, _, i| {
             Some(format!("t{:02}", i / runs % 9))
         });
-        let trials = tables.join().unwrap();
-        let shortcut = setup_shortcut(&trials.iter().collect::<Vec<_>>());
-        assert_eq!(shortcut.accuracy, Some(hits));
-        assert_eq!(shortcut.chance, Some(chance));
+        let found = shortcut(&tables);
+        assert_eq!((found.accuracy, found.chance), (Some(hits), Some(chance)));
     }
 }
 
@@ -1605,6 +1771,53 @@ fn the_screen_of_a_confounded_study() {
     }
     let screen = report(&tables).to_string();
     assert_eq!(screen, include_str!("screens/confounded.txt").trim_end());
+}
+
+/// In a study with several conditions, a missing run is one of a condition.
+#[test]
+fn the_screen_names_the_condition_of_a_missing_run() {
+    let mut tables = study();
+    for task in 0..12 {
+        for condition in ["easy", "hard"] {
+            for (agent, runner) in [("A", "X"), ("A", "Y"), ("B", "X"), ("B", "Y")] {
+                let id = add(&mut tables, &format!("t{task:02}"), agent, runner);
+                let context = tables.context.get_mut(&id).unwrap();
+                context.insert("condition".into(), Some(condition.into()));
+            }
+        }
+    }
+    tables.trials.remove(3);
+    let screen = report(&tables).to_string();
+    let rows =
+        "\n  Agent  Harness  Condition  Missing from\n  B      Y        easy       1 task (t00)";
+    assert!(screen.contains(rows), "{screen}");
+}
+
+/// Eleven kinds of missing runs do not fit on the screen, and ten do.
+#[test]
+fn the_screen_says_how_many_kinds_of_missing_runs_it_left_out() {
+    let missing = |agents: usize| {
+        let mut tables = study();
+        tables.settings.candidates = (0..agents).map(|i| format!("agent-{i:02}")).collect();
+        for task in 0..12 {
+            for agent in 0..agents {
+                add(
+                    &mut tables,
+                    &format!("t{task:02}"),
+                    &format!("agent-{agent:02}"),
+                    "X",
+                );
+            }
+        }
+        add(&mut tables, "t00", "agent-00", "Y");
+        report(&tables).to_string()
+    };
+    assert!(missing(11).contains("\n  ... and 1 more, listed with --json\n"));
+    let ten = missing(10);
+    assert!(
+        ten.contains("agent-09") && !ten.contains("more, listed"),
+        "{ten}"
+    );
 }
 
 #[test]

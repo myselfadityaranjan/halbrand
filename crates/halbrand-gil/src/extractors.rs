@@ -5,6 +5,7 @@ use halbrand_anor::{
     ViewDescriptor,
 };
 use halbrand_ithil::{ReplaySegment, ReplaySummary};
+use halbrand_math::median;
 
 use crate::batch::FeatureRow;
 use crate::error::{GilError, GilResult};
@@ -169,16 +170,6 @@ fn gap_ms(from: &ObservationRecord, to: &ObservationRecord) -> Option<i64> {
     (gap >= 0).then_some(gap)
 }
 
-fn median(mut values: Vec<i64>) -> Option<f64> {
-    values.sort_unstable();
-    let middle = values.len() / 2;
-    let upper = *values.get(middle)? as f64;
-    if values.len() % 2 == 1 {
-        return Some(upper);
-    }
-    Some(0.5 * (values[middle - 1] as f64 + upper))
-}
-
 fn counts(replay: &ReplaySummary, options: &ExtractOptions) -> Found {
     let mut by_kind: BTreeMap<&str, usize> = BTreeMap::new();
     for event in runs(replay).flat_map(|r| &r.events) {
@@ -334,12 +325,12 @@ fn path(replay: &ReplaySummary, options: &ExtractOptions) -> Found {
 }
 
 fn timing(replay: &ReplaySummary, options: &ExtractOptions) -> Found {
-    let gaps: Vec<i64> = runs(replay)
+    let gaps: Vec<f64> = runs(replay)
         .flat_map(|run| run.events.windows(2))
-        .filter_map(|pair| gap_ms(&pair[0], &pair[1]))
+        .filter_map(|pair| Some(gap_ms(&pair[0], &pair[1])? as f64))
         .collect();
     let n = gaps.len();
-    let median = median(gaps).filter(|_| n >= options.min_timing_pairs);
+    let median = median(&gaps).filter(|_| n >= options.min_timing_pairs);
     let minimum = options.min_timing_pairs;
     Found {
         columns: vec![median, Some(n as f64)],
@@ -449,7 +440,7 @@ fn scroll(replay: &ReplaySummary, options: &ExtractOptions, modes: &[InputMode])
 
 fn typing(replay: &ReplaySummary, options: &ExtractOptions) -> Found {
     let mut other_mode_seen = false;
-    let mut gaps: Vec<i64> = Vec::new();
+    let mut gaps: Vec<f64> = Vec::new();
     for run in runs(replay) {
         let mut previous: Option<&ObservationRecord> = None;
         for event in run.events.iter().filter(|e| e.event_kind == "key_press") {
@@ -465,14 +456,15 @@ fn typing(replay: &ReplaySummary, options: &ExtractOptions) -> Found {
                 previous = None;
                 continue;
             }
-            gaps.extend(previous.and_then(|earlier| gap_ms(earlier, event)));
+            let gap = previous.and_then(|earlier| gap_ms(earlier, event));
+            gaps.extend(gap.map(|gap| gap as f64));
             previous = Some(event);
         }
     }
 
     let n = gaps.len();
     let minimum = options.min_timing_pairs;
-    let median = median(gaps).filter(|_| n >= minimum);
+    let median = median(&gaps).filter(|_| n >= minimum);
     Found {
         columns: vec![median, Some(n as f64)],
         key: match median {

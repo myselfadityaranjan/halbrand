@@ -1,10 +1,10 @@
 //! Decision trees, grown exactly as scikit-learn grows them for the same seed.
 
+use halbrand_math::Matrix;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{HollinError, HollinResult};
 use crate::features::check_finite;
-use crate::numeric::Matrix;
 
 const DEEPEST: usize = 5;
 const SMALLEST_LEAF: usize = 3;
@@ -403,6 +403,18 @@ mod tests {
             tree.threshold,
             [1.0, 1.5, 1.0, -2.0, -2.0, -2.0, 1.0, -2.0, -2.0]
         );
+    }
+
+    #[test]
+    fn the_seed_decides_between_equally_good_splits() {
+        let x = Matrix::from_rows(2, (0..8).map(|row| [f64::from(row); 2]));
+        let labels = [0, 0, 0, 0, 1, 1, 1, 1];
+        let first = |seed| TreeFile::from(Tree::grow(&x, &labels, 2, seed)).feature[0];
+        let mut found = (0..20).map(first).collect::<Vec<_>>();
+        assert_eq!(found, (0..20).map(first).collect::<Vec<_>>());
+        found.sort_unstable();
+        found.dedup();
+        assert_eq!(found, [0, 1]);
     }
 
     #[test]

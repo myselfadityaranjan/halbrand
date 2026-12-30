@@ -223,6 +223,11 @@ fn calibration_compares_probabilities_with_outcomes() {
     assert_close(report.expected_calibration_error, 0.15);
     let support: Vec<usize> = report.bins.iter().map(|b| b.support).collect();
     assert_eq!(support, [1, 1, 0, 0, 2]);
+    let predicted: Vec<_> = report.bins.iter().map(|b| b.mean_predicted).collect();
+    assert_eq!(predicted[..4], [Some(0.1), Some(0.2), None, None]);
+    assert_close(predicted[4].unwrap(), 0.85);
+    let observed: Vec<_> = report.bins.iter().map(|b| b.observed_frequency).collect();
+    assert_eq!(observed, [Some(0.0), Some(0.0), None, None, Some(1.0)]);
 }
 
 #[test]

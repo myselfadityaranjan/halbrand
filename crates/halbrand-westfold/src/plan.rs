@@ -56,6 +56,8 @@ pub struct PlanReport {
     pub context_shortcut_chance: Option<f64>,
     /// The context fields that give the agent away on their own.
     pub context_shortcut_fields: Vec<String>,
+    /// The pairs of other context fields that give it away together.
+    pub context_shortcut_pairs: Vec<[String; 2]>,
     pub parts: BTreeMap<SplitRole, Part>,
     pub outsiders: Outsiders,
     pub factors: BTreeMap<String, FactorUse>,
@@ -315,9 +317,10 @@ fn plan_with(
         unrecorded_trials,
         runners: design.runners.to_vec(),
         conditions: design.conditions.to_vec(),
-        context_shortcut_accuracy: shortcut.accuracy,
+        context_shortcut_accuracy: shortcut.best_accuracy(),
         context_shortcut_chance: shortcut.chance,
         context_shortcut_fields: shortcut.fields.into_iter().map(|f| f.field).collect(),
+        context_shortcut_pairs: shortcut.pairs.into_iter().map(|p| p.fields).collect(),
         parts,
         outsiders: Outsiders {
             trials: outsiders.len(),
@@ -470,19 +473,21 @@ fn not_linked(coverage: &CollectionPlan, fit: &AgentLinks) -> Option<Warning> {
     Some(problem(WarningCode::NoSharedRunner, text, &Step::ALL))
 }
 
+/// How many pairs of fields a warning names.
+const MOST_PAIRS: usize = 3;
+
 fn shortcut_warning(shortcut: &SetupShortcut) -> Option<Warning> {
-    let (accuracy, chance) = (shortcut.accuracy?, shortcut.chance?);
-    if !shortcut.clear && shortcut.fields.is_empty() {
-        return None;
+    let (accuracy, chance) = (shortcut.best_accuracy()?, shortcut.chance?);
+    let fields = shortcut.fields.iter().map(|f| f.field.clone());
+    let pairs = shortcut.pairs.iter().map(|p| p.fields.join(" with "));
+    let mut which: Vec<String> = fields.chain(pairs.take(MOST_PAIRS)).collect();
+    if let Some(more @ 1..) = shortcut.pairs.len().checked_sub(MOST_PAIRS) {
+        which.push(count(more, "more pair"));
     }
-    let mut accuracy = accuracy;
-    let which = match &shortcut.fields[..] {
-        [] => String::new(),
-        [best, ..] => {
-            accuracy = accuracy.max(best.accuracy);
-            let names: Vec<&str> = shortcut.fields.iter().map(|f| f.field.as_str()).collect();
-            format!(" ({})", names.join(", "))
-        }
+    let which = match (&which[..], shortcut.clear) {
+        ([], false) => return None,
+        ([], true) => String::new(),
+        (names, _) => format!(" ({})", names.join(", ")),
     };
     Some(problem(
         WarningCode::SetupNamesAgent,

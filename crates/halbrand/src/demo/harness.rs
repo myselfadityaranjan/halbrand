@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use halbrand_anor::{ClockDomain, OutcomeRecord, PlannedRole};
-use halbrand_check::Rng;
+use halbrand_math::Rng;
 use halbrand_traces::Action;
 use serde_json::json;
 

@@ -4,6 +4,7 @@ use halbrand_anor::{
 };
 use halbrand_gil::{descriptor_for_view, extract_view, ExtractOptions, GilError, ViewKind};
 use halbrand_ithil::{replay_trial, ReplayConfig};
+use serde_json::json;
 
 fn action(seq: u64, kind: &str, t: i64) -> ObservationRecord {
     ObservationRecord {
@@ -329,7 +330,7 @@ fn a_scroll_burst_lasts_up_to_the_pause_and_never_runs_backwards() {
 
 #[test]
 fn a_scroll_that_moved_nothing_is_skipped() {
-    let events = scrolls(&[(0, 10.0), (300, 0.0), (400, -10.0), (600, 1e-13)]);
+    let events = scrolls(&[(0, 10.0), (300, 0.0), (400, -10.0), (600, 1e-12)]);
     let found = view(&events, ViewKind::ScrollV1);
     assert_eq!(seen(&found), (vec![Some(1.0), Some(1.0)], ISSUED, None));
     assert_eq!(found.exact_key.as_deref(), Some("rev=1|pairs=1"));
@@ -777,6 +778,18 @@ fn descriptors_list_the_input_modes_that_each_view_accepts() {
         let descriptor = descriptor_for_view(kind, &options).unwrap();
         assert_eq!(descriptor.supported_input_modes, expected, "{kind:?}");
     }
+}
+
+#[test]
+fn some_views_need_real_times_and_some_the_vocabulary() {
+    let those_that = |rule: fn(ViewKind) -> bool| {
+        let views = ViewKind::ALL.into_iter().filter(|kind| rule(*kind));
+        serde_json::to_value(views.collect::<Vec<_>>()).unwrap()
+    };
+    let timed = ["timing_v1", "scroll_v1", "typing_v1"];
+    assert_eq!(those_that(ViewKind::measures_time), json!(timed));
+    let listed = ["counts_v1", "counts_bit_v1", "order_v1", "path_v1"];
+    assert_eq!(those_that(ViewKind::uses_vocabulary), json!(listed));
 }
 
 #[test]

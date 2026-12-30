@@ -31,14 +31,14 @@ fn gap(
 proptest! {
     #[test]
     fn matches_every_rule_and_every_threshold(
-        genuine in prop::collection::vec(prop::collection::vec(-3i64..5, 1..4), 1..7),
-        nonmates in prop::collection::vec(-3i64..5, 1..7),
+        genuine in prop::collection::vec(prop::collection::vec(0i64..8, 1..4), 1..7),
+        nonmates in prop::collection::vec(0i64..8, 1..7),
     ) {
         let targets: Vec<usize> = (0..=genuine.len()).collect();
         let report = gap(&genuine, &nonmates, &targets, Limits::default()).unwrap();
         for (target, row) in report.comparison.iter().enumerate() {
             // A rule is any set of accepted distances.
-            let rules = (0u32..1 << 8).map(|set| move |d: &i64| set >> (d + 3) & 1 == 1);
+            let rules = (0u32..1 << 8).map(|set| move |d: &i64| set >> d & 1 == 1);
             let best = rules
                 .filter(|accepts| {
                     genuine.iter().filter(|p| p.iter().all(accepts)).count() >= target
@@ -48,7 +48,7 @@ proptest! {
             prop_assert_eq!(row.best_lookup, best);
 
             let matched = |cut: i64| genuine.iter().filter(|p| p.iter().all(|&d| d <= cut)).count();
-            let cut = (-4i64..5).find(|&cut| matched(cut) >= target).unwrap();
+            let cut = (-1i64..8).find(|&cut| matched(cut) >= target).unwrap();
             let wrong = nonmates.iter().filter(|&&d| d <= cut).count();
             prop_assert_eq!((row.threshold_pairs, row.threshold_false_matches), (matched(cut), wrong));
             prop_assert_eq!(row.threshold_penalty, Some(wrong - best.unwrap()));
@@ -85,9 +85,51 @@ fn an_unproved_rule_is_a_range() {
 }
 
 #[test]
-fn too_many_profiles_are_refused_with_both_numbers() {
-    let error = gap(&[vec![1], vec![2]], &[3], &[1, 3], Limits::default()).unwrap_err();
-    assert_eq!(error, "the target is 3 profiles, but only 2 are enrolled");
-    assert!(gap(&[], &[3], &[], Limits::default()).is_err());
-    assert!(gap(&[vec![1]], &[], &[1], Limits::default()).is_err());
+fn numbers_that_make_no_sense_are_refused() {
+    let refused = |genuine: &[Vec<i64>], nonmates: &[i64], target| {
+        gap(genuine, nonmates, &[1, target], Limits::default()).unwrap_err()
+    };
+    assert_eq!(
+        refused(&[vec![1], vec![2]], &[3], 3),
+        "the target is 3 profiles, but only 2 are enrolled"
+    );
+    assert_eq!(
+        refused(&[vec![1], vec![0, -1]], &[3], 1),
+        "a distance cannot be negative (got -1 for 'p001')"
+    );
+    assert_eq!(
+        refused(&[vec![0]], &[0, -2], 1),
+        "a distance cannot be negative (got -2 for 'n001')"
+    );
+    assert_eq!(
+        refused(&[vec![1], vec![]], &[3], 1),
+        "profile 'p001' has no distance; leave it out"
+    );
+    let nothing = "nonempty genuine pairs and nonmates required";
+    assert_eq!(refused(&[], &[3], 1), nothing);
+    assert_eq!(refused(&[vec![1]], &[], 1), nothing);
+}
+
+/// A profile or a stranger may lack a distance, but none can have one that was never assigned.
+#[test]
+fn no_more_can_be_measured_than_were_assigned() {
+    let genuine = BTreeMap::from([("a".to_owned(), vec![1]), ("b".to_owned(), vec![2])]);
+    let nonmates = BTreeMap::from([("c".to_owned(), 1), ("d".to_owned(), 2)]);
+    let gap = |pairs, strangers| {
+        let limits = Limits::default();
+        profile_threshold_gap(&genuine, &nonmates, pairs, strangers, &[1], limits)
+    };
+    let error = |pairs, strangers| gap(pairs, strangers).unwrap_err().to_string();
+    assert_eq!(
+        error(1, 2),
+        "assigned_pairs is 1, but 2 of them have a distance"
+    );
+    assert_eq!(
+        error(2, 1),
+        "assigned_nonmates is 1, but 2 of them have a distance"
+    );
+    let report = gap(3, 5).unwrap();
+    assert_eq!((report.eligible_pairs, report.assigned_pairs), (2, 3));
+    assert_eq!((report.eligible_nonmates, report.assigned_nonmates), (2, 5));
+    assert!(gap(2, 2).is_ok());
 }

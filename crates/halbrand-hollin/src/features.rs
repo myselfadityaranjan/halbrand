@@ -1,10 +1,10 @@
 //! Feature vectors as one table, and the scaling learned from the fit trials.
 
 use halbrand_anor::{verify_bundle_compatibility, BundleCompatibilitySpec, FeatureView};
+use halbrand_math::{deviation, median, Matrix};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{HollinError, HollinResult};
-use crate::numeric::{deviation, median, Matrix};
 
 /// A column that varies less than this is left unscaled.
 const SMALLEST_SCALE: f64 = 1e-8;

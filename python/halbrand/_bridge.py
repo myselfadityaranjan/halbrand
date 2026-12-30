@@ -503,6 +503,8 @@ def brier_calibration(
 ) -> CalibrationReport:
     """How well probabilities match how often the thing happened.
 
+    A bin without probabilities has `None` for its two averages.
+
     >>> import halbrand as hb
     >>> round(hb.brier_calibration([0.9, 0.2], [True, False])["brier_loss"], 3)
     0.025

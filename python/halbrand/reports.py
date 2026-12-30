@@ -239,6 +239,7 @@ class PlanReport(TypedDict):
     context_shortcut_accuracy: float | None
     context_shortcut_chance: float | None
     context_shortcut_fields: list[str]
+    context_shortcut_pairs: list[list[str]]
     parts: dict[SplitRole, Part]
     outsiders: Outsiders
     factors: dict[str, FactorUse]
@@ -1092,8 +1093,8 @@ class CalibrationBin(TypedDict):
     lower_edge: float
     upper_edge: float
     support: int
-    mean_predicted: float
-    observed_frequency: float
+    mean_predicted: float | None
+    observed_frequency: float | None
 
 
 class CalibrationReport(TypedDict):

@@ -12,7 +12,6 @@ mod features;
 mod gate;
 mod linear;
 mod model;
-mod numeric;
 mod scorecard;
 mod slices;
 mod stale;
