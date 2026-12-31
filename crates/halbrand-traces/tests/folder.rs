@@ -643,11 +643,12 @@ fn pokes() -> Vec<(&'static str, String)> {
     let harbor_call = json!({"function_name": "poke", "arguments": nothing});
     let harbor_step = json!({"source": "agent", "tool_calls": [harbor_call]});
     let span = json!({"traceId": "a".repeat(32), "spanId": "a".repeat(16), "name": "poke",
-    "startTimeUnixNano": "1", "attributes": [
+    "startTimeUnixNano": "1", "endTimeUnixNano": "2", "parentSpanId": "b".repeat(16),
+    "attributes": [
         {"key": "codex.tool.phase", "value": {"stringValue": "dispatch"}}
     ]});
-    let question = json!({"traceId": "a".repeat(32), "spanId": "b".repeat(16),
-        "name": "run_sampling_request", "startTimeUnixNano": "1"});
+    let turn = json!({"traceId": "a".repeat(32), "spanId": "b".repeat(16),
+        "name": "session_task.turn", "startTimeUnixNano": "1", "endTimeUnixNano": "2"});
     vec![
         (
             "own",
@@ -695,7 +696,7 @@ fn pokes() -> Vec<(&'static str, String)> {
                 json!({"type": "response_item", "payload": {"type": "poke_call"}}),
             ]),
         ),
-        ("otel", json!({"resourceSpans": [{"scopeSpans": [{"spans": [span, question]}]}]}).to_string()),
+        ("otel", json!({"resourceSpans": [{"scopeSpans": [{"spans": [span, turn]}]}]}).to_string()),
     ]
 }
 

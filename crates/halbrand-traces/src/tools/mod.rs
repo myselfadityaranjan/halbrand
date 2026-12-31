@@ -44,6 +44,14 @@ pub enum Rule {
     },
 }
 
+/// What the only argument of a call is called if the trace does not say it. A rule looks at an
+/// argument that every call has, so this is the one.
+pub(crate) const UNNAMED: &str = "";
+
+fn argument<'a>(arguments: &'a Map<String, Value>, name: &str) -> Option<&'a Value> {
+    arguments.get(name).or_else(|| arguments.get(UNNAMED))
+}
+
 /// What one call means, now that its arguments are known.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Meaning {
@@ -244,7 +252,7 @@ impl<'a> Tools<'a> {
         let Rule::By { argument, values } = rule else {
             return (tool.to_owned(), rule.read(arguments));
         };
-        let value = arguments.get(argument).and_then(Value::as_str);
+        let value = self::argument(arguments, argument).and_then(Value::as_str);
         let Some(value) = value.filter(|value| is_name(value)) else {
             return (tool.to_owned(), Meaning::Missing);
         };
@@ -277,7 +285,7 @@ impl Rule {
                 if typed.is_some_and(is_true) {
                     return Meaning::Typed;
                 }
-                match names.iter().find_map(|name| arguments.get(name)) {
+                match names.iter().find_map(|name| argument(arguments, name)) {
                     Some(Value::String(script)) => Meaning::Shell(read_script(script)),
                     Some(Value::Array(words)) => {
                         let words = words.iter().filter_map(Value::as_str);
@@ -287,7 +295,7 @@ impl Rule {
                     _ => Meaning::Missing,
                 }
             }
-            Self::Python { argument } => match arguments.get(argument) {
+            Self::Python { argument: name } => match argument(arguments, name) {
                 Some(Value::String(code)) => Meaning::Does(python_action(code)),
                 _ => Meaning::Missing,
             },
