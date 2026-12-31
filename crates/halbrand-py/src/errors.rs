@@ -12,6 +12,7 @@ use halbrand_anor::{printable_lines, AnorError};
 use halbrand_bundle::BundleError;
 use halbrand_hollin::HollinError;
 use halbrand_traces::ImportError;
+use halbrand_westfold::WestfoldError;
 use pyo3::exceptions::PyOSError;
 use pyo3::prelude::*;
 
@@ -65,7 +66,8 @@ pub(crate) fn raise(error: impl Into<Error>) -> PyErr {
         Error::Import(_) => TracesError::new_err(text),
         Error::Models(error) => of_models(&error, text),
         Error::Revoked { .. } => WithdrawnError::new_err(text),
-        Error::StepFirst { .. }
+        Error::Design(WestfoldError::NotSplit | WestfoldError::NotPlaced { .. })
+        | Error::StepFirst { .. }
         | Error::NotTested(_)
         | Error::UnknownOrigin(_)
         | Error::Outdated(_)
