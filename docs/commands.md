@@ -33,6 +33,7 @@ These are for [recognition studies](recognise.md), which train a model to name a
 - A study is a folder whose name ends in `.hb`. [Files of a study](data-contract.md) says what is in it.
 - If you stop a command with Ctrl-C, the study stays as it was before.
 - If another program is changing the same study, the command waits. After a second it says so.
+- In a terminal, `check` and `diff` show how far they are if they take longer than a second.
 
 ## `halbrand check`
 
@@ -78,7 +79,7 @@ Usage: `halbrand diff [OPTIONS] <OLD> <NEW>`
 | `--markdown` | off | Print a report for a pull request. Not together with `--json`. |
 | `--json` | off | Print all numbers as JSON. |
 
-The command writes nothing.
+The command writes nothing. [Tasks that a study keeps for its sealed test](compare-versions.md#compare-two-versions) are left out.
 
 Exit codes: 0 if the new version is better or no worse, 3 if it is worse, 4 for CAN'T TELL.
 

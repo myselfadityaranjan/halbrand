@@ -295,9 +295,10 @@ The old version solved 70.8% of its runs, and the new one 39.2%. The true loss i
 | --- | --- |
 | `there is no folder` | Check the path. The command looks from the folder that you are in. |
 | `matches the layout` | First check that you named the folder that contains the harnesses, and not one of the folders in it. If you did, your files are arranged in another way. [Say how](#your-folders-look-different) with `--layout`. |
-| `a comparison needs at least two agents` | The folder has one agent only, and `check` and `import` need two. To compare two versions of one agent, use `halbrand diff OLD NEW`. |
+| `needs at least two agents` | The folder has one agent only, and `check` and `import` need two. To compare two versions of one agent, use `halbrand diff OLD NEW`. |
 | `does not know what some tools in these traces do` | The message ends with lines for a file. Save them as `tools.toml`, replace each `"?"` by what the tool does, and add `--tools tools.toml`. |
-| `none of the ... traces in ... can be read` | The message gives the most common reason. If it says that the format may not be supported, write the traces in [a format of your own](import.md#a-format-you-can-write-yourself). |
+| `none of the traces in ... can be read` | The message gives the most common reason, and says in how many of the traces it was found. If it is that no action was recognised, write the traces in [a format of your own](import.md#a-format-you-can-write-yourself). |
+| `in no format that Halbrand knows` | Write the traces in a format of your own, too. If they come from a program [in the list of formats](import.md#formats), please tell us. |
 | `but the file says that it is` | The path and the content of the file name two different tasks. Compare your layout with [these examples](import.md#if-your-files-are-laid-out-differently). If it is right, rename the file. If every file says its task, you can also write `*` instead of `{task}`. |
 | `holds runs of several agents` | `diff` compares one agent on each side. Choose them with `--agents OLD,NEW`. |
 | `already holds a study` | Add `--out` with a new name. If you do not need the old study, you can also delete its folder. |

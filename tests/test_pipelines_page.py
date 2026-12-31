@@ -139,6 +139,7 @@ def write_versions(folder: Path, files: list[str], solved: dict[str, list[str]])
             trace.parent.mkdir(parents=True, exist_ok=True)
             look = {"role": "assistant", "content": "I look.\n```bash\nls\n```"}
             content = {
+                "trajectory_format": "mini-swe-agent-1",
                 "info": {"exit_status": "Submitted"},
                 "messages": [look] * (1 + number % 7),
             }

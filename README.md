@@ -70,6 +70,7 @@ Halbrand reads the traces of:
 
 - Claude Code, Codex, Inspect, mini-swe-agent, OpenHands and SWE-agent
 - the jobs folder of [Harbor](https://github.com/harbor-framework/harbor), with `--layout harbor`
+- many other programs, through [OpenTelemetry](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/import.md#traces-of-opentelemetry) in OTLP JSON
 - any other harness, if you write [one JSON object per line](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/import.md#a-format-you-can-write-yourself)
 
 [Import your traces](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/import.md) covers other folders and formats.

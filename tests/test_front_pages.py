@@ -17,7 +17,11 @@ README = (ROOT / "README.md").read_text("utf-8")
 START = (ROOT / "docs/start.md").read_text("utf-8")
 
 COMMAND = {"role": "assistant", "content": "I look.\n```bash\nls\n```"}
-TRACE = {"info": {"exit_status": "Submitted"}, "messages": [COMMAND]}
+TRACE = {
+    "trajectory_format": "mini-swe-agent-1",
+    "info": {"exit_status": "Submitted"},
+    "messages": [COMMAND],
+}
 CALL = {"id": "1", "type": "function", "function": {"name": "frobnicate", "arguments": "{}"}}
 UNKNOWN_TOOL = [{"role": "assistant", "content": "", "tool_calls": [CALL]}]
 NO_ACTION = [{"role": "assistant", "content": "I look."}]
@@ -100,6 +104,7 @@ def test_the_errors_on_the_first_page_are_real(
         write_trace(f"flat/{agent}/t1.json")
         write_trace(f"unknown/h/{agent}/t1.json", UNKNOWN_TOOL)
         write_trace(f"silent/h/{agent}/t1.json", NO_ACTION)
+        write_trace(f"odd/h/{agent}/t1.json", {"log": "I look."})
     write_trace("single/h/a/t1.json")
     write_trace("renamed/h/a/t2.json", {**TRACE, "instance_id": "t1"})
 
@@ -109,6 +114,7 @@ def test_the_errors_on_the_first_page_are_real(
         "check single",
         "check unknown",
         "check silent",
+        "check odd",
         "check renamed",
         "diff traces traces",
         "import traces --out study.hb",

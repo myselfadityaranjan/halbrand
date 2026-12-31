@@ -489,8 +489,8 @@ def grouped_interval(groups: list[tuple[int, int]], alpha: float = 0.05) -> Grou
     It holds the truth about as often as it says, with few groups and with groups of different
     sizes. The exception is a share that a few hopeless groups among nearly perfect ones decide.
     There a 95% interval can hold in as few as 7 of 10 studies, or 6 of 10 if the sizes differ a
-    lot too. It has width even when every trial is a success. `effective_trials` is the number of unrelated
-    trials that would say as much.
+    lot too. It has width even when every trial is a success. `effective_trials` is the number of
+    unrelated trials that would say as much.
 
     >>> import halbrand as hb
     >>> interval = hb.grouped_interval([(3, 4), (4, 4), (2, 4)])

@@ -15,7 +15,7 @@ You need:
 
 - Rust, the newest stable version, with the target `wasm32-unknown-unknown`
 - Python 3.11 or newer (the `python3` that comes with macOS is older)
-- Node.js 22 or newer
+- Node.js 22.3 or newer, and Chrome for the tests in a browser
 - wasm-bindgen-cli 0.2.131, exactly this version
 
 ```sh
@@ -44,13 +44,14 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --exclude halbrand-py --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
 cargo check --locked -p halbrand --no-default-features
+cargo check --locked --manifest-path fuzz/Cargo.toml
 ```
 
 The browser package:
 
 ```sh
 cargo check --locked -p halbrand-anor -p halbrand-ithil -p halbrand-gil -p halbrand-traces -p halbrand-wasm --target wasm32-unknown-unknown
-(cd packages/halbrand-browser && npm run build && npm test)
+(cd packages/halbrand-browser && npm run build && npm test && npm run test:browser)
 ```
 
 Python and the documentation. Build the browser package before `pytest`, because one test compares the two:
@@ -103,7 +104,7 @@ Tests run the code in `README.md` and `docs/`, and compare what it prints with t
 - A JSON or TOML block with a title, such as ` ```toml title="tools.toml" `, is written into the folder under that name.
 - Python blocks share their variables. Each Rust block stands alone, and can go without `fn main()` if it is short. It can use the crates `halbrand` and `serde_json`.
 - Only `halbrand` can be run as a command, and it must not end with exit code 2.
-- No test runs JavaScript. Mark it as not run.
+- JavaScript on these pages is not run. Mark it as not run. The tests of the browser package run the examples of its own README.
 
 Commands and Rust are run by `crates/halbrand/tests/pages.rs`, and Python by `tests/test_docs_python.py`:
 

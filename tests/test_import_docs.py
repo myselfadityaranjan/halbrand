@@ -23,7 +23,7 @@ def example(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     blocks = re.findall(
         r'^```\w+ title="([\w.]+)"\n(.*?)^```$', DOCS.read_text(encoding="utf-8"), re.M | re.S
     )
-    assert {name for name, _ in blocks} == {"runs.jsonl", "tools.toml"}
+    assert {name for name, _ in blocks} == {"collector.yaml", "runs.jsonl", "tools.toml"}
     for name, text in blocks:
         (tmp_path / name).write_text(text, encoding="utf-8")
     monkeypatch.chdir(tmp_path)
