@@ -1,6 +1,6 @@
 //! `westfold` plans a study: which runs are missing, which tasks go into which part, and what the
 
-#![warn(unnameable_types)]
+#![warn(missing_docs, unnameable_types)]
 
 //! design cannot show.
 

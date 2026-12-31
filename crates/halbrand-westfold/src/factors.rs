@@ -6,18 +6,24 @@ use serde::{Deserialize, Serialize};
 
 use crate::tables::Trial;
 
+/// What the runs say about a field in `vary`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FactorStatus {
+    /// No run has the field.
     NotRecorded,
+    /// All runs have the same value.
     Constant,
+    /// Every agent ran under every value.
     Crossed,
+    /// Some agent never ran under some value.
     NotCrossed,
 }
 
 /// How the runs used one factor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FactorUse {
+    /// What the runs say about the field.
     pub status: FactorStatus,
     /// How many different values were recorded.
     pub values: usize,

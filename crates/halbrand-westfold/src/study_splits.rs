@@ -17,6 +17,7 @@ use halbrand_anor::text::with_examples;
 /// The splits of a study after a plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StudySplits {
+    /// One row for each run.
     pub rows: Vec<TrialSplitRow>,
     /// `None` if somebody else made the splits.
     pub made_with: Option<MadeWith>,

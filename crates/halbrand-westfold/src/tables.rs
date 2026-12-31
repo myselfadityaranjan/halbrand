@@ -13,11 +13,13 @@ use crate::splits::TrialSplitRow;
 /// The settings in `study.toml` that the design depends on.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
+    /// The agents that are compared.
     pub candidates: Vec<String>,
     /// Context fields that were changed on purpose.
     pub vary: Vec<String>,
     /// Context fields that define related trials. Empty means the task lineage.
     pub group_by: Vec<String>,
+    /// Decides everything that is left to chance.
     pub seed: u64,
     /// Whether the study is meant to test unlisted agents.
     pub outside_candidate_test: bool,
@@ -26,9 +28,13 @@ pub struct Settings {
 /// One planned trial.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlannedTrial {
+    /// The run.
     pub trial_id: String,
+    /// Its task.
     pub block_id: String,
+    /// Whether its agent is listed.
     pub planned_role: PlannedRole,
+    /// How it ended.
     pub terminal_status: TerminalStatus,
     /// Events that the recorder lost. Old tables do not say.
     #[serde(default)]
@@ -41,10 +47,14 @@ pub type ContextFields = BTreeMap<String, Option<String>>;
 /// Context records by trial.
 pub type Context = BTreeMap<String, ContextFields>;
 
+/// Which agent made a run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Label {
+    /// The run.
     pub trial_id: String,
+    /// The agent.
     pub target: String,
+    /// How someone knows.
     pub source: LabelSource,
     /// False if whoever wrote the label had doubts about it.
     pub is_sure: bool,
@@ -53,7 +63,9 @@ pub struct Label {
 /// What Halbrand made the stored splits with. Splits from elsewhere have none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MadeWith {
+    /// The setting `seed` at that time.
     pub seed: u64,
+    /// The setting `group_by` at that time.
     pub group_by: Vec<String>,
     /// The version of the splitting rule.
     #[serde(default = "first_rule")]
@@ -70,8 +82,10 @@ fn first_rule() -> u32 {
     1
 }
 
+/// How old a study is, and how old it may get.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Retention {
+    /// The setting `retention_days`.
     pub days: u32,
     /// Old studies do not say when they were created.
     #[serde(default)]
@@ -81,13 +95,19 @@ pub struct Retention {
 /// Everything that a plan depends on.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct StudyTables {
+    /// The settings.
     pub settings: Settings,
+    /// Every run that was planned.
     pub trials: Vec<PlannedTrial>,
+    /// The runs that were withdrawn.
     pub withdrawn: BTreeSet<String>,
+    /// The circumstances of each run.
     pub context: Context,
+    /// Which agent made each run.
     pub labels: Vec<Label>,
     /// Empty if the study was not split yet.
     pub splits: Vec<TrialSplitRow>,
+    /// What Halbrand made the splits with. `None` if there are none, or if you made them.
     pub splits_made_with: Option<MadeWith>,
     /// Whether any model was scored on the test set.
     pub test_opened: bool,
@@ -97,28 +117,36 @@ pub struct StudyTables {
     /// In which ways the recordings look incomplete.
     #[serde(default)]
     pub incomplete: Vec<String>,
+    /// How old the study is, and how old it may get.
     pub retention: Retention,
 }
 
 /// A trial that was not withdrawn, with everything the tables say about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Trial<'a> {
+    /// Its name.
     pub id: &'a str,
+    /// Its task.
     pub block: &'a str,
+    /// Whether its agent is listed.
     pub planned: PlannedRole,
     /// It finished and no event was lost. Nothing learns from the other trials.
     pub usable: bool,
+    /// The agent that made it, if there is a label.
     pub agent: Option<&'a str>,
+    /// Its circumstances, if they were recorded.
     pub context: Option<&'a ContextFields>,
     /// Trials of one group must stay on one side of a split.
     pub group: String,
 }
 
 impl<'a> Trial<'a> {
+    /// Whether its agent is one of those that are compared.
     pub fn known(&self) -> bool {
         self.planned == PlannedRole::Known
     }
 
+    /// Whether its agent is one that a model must not name.
     pub fn outsider(&self) -> bool {
         self.planned == PlannedRole::Outsider
     }
@@ -133,15 +161,18 @@ impl<'a> Trial<'a> {
         self.usable && self.recorded()
     }
 
+    /// The harness, if it was recorded.
     pub fn runner(&self) -> Option<&'a str> {
         self.context?.get("runner")?.as_deref()
     }
 
+    /// The condition, which is `default` if none was recorded.
     pub fn condition(&self) -> &'a str {
         let condition = self.context.and_then(|c| c.get("condition")?.as_deref());
         condition.unwrap_or("default")
     }
 
+    /// The value of a context field, unless it is missing or empty.
     pub fn field(&self, name: &str) -> Option<&'a str> {
         recorded(self.context?, name)
     }

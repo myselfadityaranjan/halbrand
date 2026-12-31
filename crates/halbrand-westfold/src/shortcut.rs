@@ -38,16 +38,21 @@ pub struct SetupShortcut {
     pub pairs_need_tasks: Option<usize>,
 }
 
+/// A context field that names the agent on its own.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SetupField {
+    /// The field.
     pub field: String,
+    /// How often it names the right agent, from 0 to 1.
     pub accuracy: f64,
 }
 
 /// Two context fields that name the agent together, clearly better than each of them alone.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SetupPair {
+    /// The fields.
     pub fields: [String; 2],
+    /// How often they name the right agent, from 0 to 1.
     pub accuracy: f64,
 }
 
