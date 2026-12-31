@@ -11,7 +11,8 @@ use serde::Deserialize;
 use crate::estimate::{real, Estimate};
 use crate::paired::{divided, resampled, Rates, Side};
 use crate::questions::{
-    left_out, not_compared, places_of, questions, without_scores, Place, Question, Scores,
+    between_versions, left_out, missing_in_versions, not_compared, places_of, questions,
+    without_scores, Place, Question, Scores,
 };
 use crate::report::{
     Answer, AtCutoff, Comparison, HarnessEffect, LengthAlone, LostRuns, OutlyingScore, Report,
@@ -134,7 +135,8 @@ pub fn check_watched(study: Study, effort: Effort, watch: Watch) -> Result<Repor
     }
 
     let is_stopped = || watch.stop.load(Ordering::Relaxed);
-    let asked = questions(agents, &acted, is_stopped);
+    let updates = between_versions(agents, &[&acted], is_stopped);
+    let asked = questions(agents, &acted, &updates, is_stopped);
     let effects = agents.iter().flat_map(|agent| {
         let places = places_of(agent, &acted).into_iter();
         places.map(move |places| (agent, places))
@@ -164,8 +166,9 @@ pub fn check_watched(study: Study, effort: Effort, watch: Watch) -> Result<Repor
     judge(&mut comparisons);
     let started = Runs::unchecked(&runs);
     let mut scores: Vec<(Question, ScoreComparison)> = Vec::new();
-    let mut too_few_scores = without_scores(agents, &started, &scored);
-    for question in questions(agents, &scored, is_stopped) {
+    let updates = between_versions(agents, &[&started, &acted, &scored], is_stopped);
+    let mut too_few_scores = without_scores(agents, &started, &updates, &scored);
+    for question in questions(agents, &scored, &updates, is_stopped) {
         match compare_scores(&question, &started, &scored) {
             Some(found) => scores.push((question, found)),
             None if question.is_worth(Answer::CannotTell) => too_few_scores.push(question),
@@ -225,7 +228,7 @@ pub fn check_watched(study: Study, effort: Effort, watch: Watch) -> Result<Repor
         not_compared: not_compared(left),
         without_actions,
         why_without_actions,
-        lost_runs: lost_runs(&runs),
+        lost_runs: lost_runs(&runs, &missing_in_versions(&updates, &started)),
         outlying_scores,
         too_few_scores,
         unit,
@@ -629,12 +632,13 @@ fn most_frequent<'a>(reasons: impl Iterator<Item = &'a Option<String>>) -> Optio
 }
 
 /// The runs of each agent in each harness that failed, have no score or are missing, where there are
-/// any. Those with the most come first.
-fn lost_runs(runs: &[Run]) -> Vec<LostRuns> {
+/// any. Those with the most come first. `in_versions` says how many are missing on a task because an
+/// agent was not used with one version of the harness.
+fn lost_runs(runs: &[Run], in_versions: &BTreeMap<([&str; 2], &str), usize>) -> Vec<LostRuns> {
     let mut places: BTreeMap<[&str; 2], LostRuns> = BTreeMap::new();
-    let mut on_task: BTreeMap<&str, ByPlace> = BTreeMap::new();
+    let mut on_tasks: BTreeMap<&str, BTreeMap<&str, ByPlace>> = BTreeMap::new();
     let scored = runs.iter().filter(|run| run.score.is_some());
-    let scored: BTreeSet<&str> = scored.map(|run| run.task.as_str()).collect();
+    let scored: BTreeSet<&str> = scored.map(Run::whole_task).collect();
     for run in runs {
         let place = [run.agent.as_str(), &run.harness];
         let found = places.entry(place).or_insert_with(|| LostRuns {
@@ -645,23 +649,29 @@ fn lost_runs(runs: &[Run]) -> Vec<LostRuns> {
             unscored: 0,
             missing: 0,
         });
-        let is_unscored = run.score.is_none() && scored.contains(run.task.as_str());
+        let is_unscored = run.score.is_none() && scored.contains(run.whole_task());
         found.runs += 1;
         found.failed += usize::from(!run.completed);
         found.unscored += usize::from(run.completed && is_unscored);
-        let on_task = on_task.entry(&run.task).or_default();
-        on_task.entry(place).or_default().push(run);
+        let rounds = on_tasks.entry(run.whole_task()).or_default();
+        let on_round = rounds.entry(&run.task).or_default();
+        on_round.entry(place).or_default().push(run);
     }
     // An agent that was never used with a harness is not missing there.
     for (place, found) in &mut places {
-        found.missing = on_task.values().map(|runs| missing(runs, *place)).sum();
+        let on_task = |(task, rounds): (&&str, &BTreeMap<&str, ByPlace>)| {
+            let in_harness: usize = rounds.values().map(|runs| missing(runs, *place)).sum();
+            let in_versions = in_versions.get(&(*place, *task));
+            in_harness.max(in_versions.copied().unwrap_or(0))
+        };
+        found.missing = on_tasks.iter().map(on_task).sum();
     }
     let mut found: Vec<LostRuns> = places.into_values().filter(|f| f.lost() > 0).collect();
     found.sort_by_key(|f| Reverse(f.lost()));
     found
 }
 
-/// The runs on a task by agent and harness.
+/// The runs in one round of a task by agent and harness.
 type ByPlace<'a> = BTreeMap<[&'a str; 2], Vec<&'a Run>>;
 
 /// How many runs an agent lacks in a harness. It ran the task more often in another harness, and

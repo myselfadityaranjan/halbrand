@@ -15,6 +15,8 @@ use crate::runs::{repeats, Pair, Run, Runs, Shared, Tasks};
 pub struct Place<'a> {
     harness: &'a str,
     versions: Versions<'a>,
+    /// Whether all rounds of a task count together.
+    whole_tasks: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -30,23 +32,53 @@ enum Versions<'a> {
 
 impl<'a> Place<'a> {
     fn new(harness: &'a str, versions: Versions<'a>) -> Self {
-        Self { harness, versions }
+        Self {
+            harness,
+            versions,
+            whole_tasks: false,
+        }
     }
 
     fn all(harness: &'a str) -> Self {
         Self::new(harness, Versions::All)
     }
 
+    /// Versions of a harness that are compared with each other, and not with another harness.
+    fn updated(harness: &'a str, versions: Versions<'a>) -> Self {
+        Self {
+            whole_tasks: true,
+            ..Self::new(harness, versions)
+        }
+    }
+
     /// The runs of an agent in this place, by task.
     pub fn runs(&self, all: &Runs<'a>, agent: &str) -> Tasks<'a> {
-        let mut tasks = all.of(agent, self.harness).clone();
-        if let Versions::One(version) = self.versions {
-            for runs in tasks.values_mut() {
-                runs.retain(|run| all.version(run) == Some(version));
-            }
-            tasks.retain(|_, runs| !runs.is_empty());
+        let mut tasks = self.in_any_version(all, agent).clone();
+        for runs in tasks.values_mut() {
+            runs.retain(|run| self.holds(run, all));
         }
+        tasks.retain(|_, runs| !runs.is_empty());
         tasks
+    }
+
+    fn has_runs(&self, all: &Runs<'a>, agent: &str) -> bool {
+        let mut runs = self.in_any_version(all, agent).values().flatten();
+        runs.any(|run| self.holds(run, all))
+    }
+
+    /// The runs of an agent in this harness, by task.
+    fn in_any_version<'r>(&self, all: &'r Runs<'a>, agent: &str) -> &'r Tasks<'a> {
+        match self.whole_tasks {
+            true => all.of_whole_tasks(agent, self.harness),
+            false => all.of(agent, self.harness),
+        }
+    }
+
+    fn holds(&self, run: &'a Run, all: &Runs<'a>) -> bool {
+        match self.versions {
+            Versions::One(version) => all.version(run) == Some(version),
+            _ => true,
+        }
     }
 
     /// Whether a run of an agent in this harness belongs here. One without a score could belong
@@ -91,7 +123,7 @@ impl fmt::Display for Place<'_> {
 const NOT_RECORDED: &str = "(version not recorded)";
 
 /// Could the harness explain a difference between these agents?
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Question<'a> {
     pub agents: [&'a str; 2],
     /// Two places to compare, or fewer if the agents do not share two.
@@ -136,10 +168,15 @@ impl<'a> Question<'a> {
         }
     }
 
-    /// The same question for all versions.
+    /// The same question for all versions. If it is about two of one harness, only that one is left.
     pub fn in_all_versions(&self) -> Self {
-        let places = self.places.iter().map(|place| Place::all(place.harness));
-        Self::new(self.agents, places)
+        let places = self.places.iter().map(|place| Place {
+            versions: Versions::All,
+            ..place.clone()
+        });
+        let mut whole = Self::new(self.agents, places);
+        whole.places.dedup();
+        whole
     }
 
     /// The runs of both agents in each place.
@@ -175,11 +212,6 @@ impl<'a> Question<'a> {
         scored: &Runs<'a>,
         if_lost: Option<[[f64; 2]; 2]>,
     ) -> Scores<'a> {
-        let there = self.places.iter().flat_map(|place| {
-            let of = |agent| all.of(agent, place.harness).keys().copied();
-            self.agents.into_iter().flat_map(of)
-        });
-        let tasks: BTreeSet<&str> = there.collect();
         let on_task = |task| {
             let cells = self.cells(task, all, scored);
             let is_known = |cell: &&Cell| cell.runs.iter().any(|run| run.score.is_some());
@@ -194,30 +226,56 @@ impl<'a> Question<'a> {
             let mut runs = cells.as_flattened().iter().flat_map(|cell| &cell.runs);
             Some((task, (runs.next()?.group.as_str(), [[a?, b?], [c?, d?]])))
         };
-        tasks.into_iter().filter_map(on_task).collect()
+        self.tasks_there(all)
+            .into_iter()
+            .filter_map(on_task)
+            .collect()
+    }
+
+    /// All tasks that one of the agents ran in one of the harnesses.
+    fn tasks_there(&self, all: &Runs<'a>) -> BTreeSet<&'a str> {
+        let there = self.places.iter().flat_map(|place| {
+            let of = |agent| place.in_any_version(all, agent).keys().copied();
+            self.agents.into_iter().flat_map(of)
+        });
+        there.collect()
     }
 
     /// The runs on a task by place and then by agent. Some are missing if an agent ran the task more
-    /// often in the other place, and the other agent did in this one.
+    /// often in the other place, and the other agent did in this one. But an agent that ran it as
+    /// often in this harness as the other one lacks nothing. Its runs were in other versions.
     fn cells(&self, task: &str, all: &Runs<'a>, scored: &Runs<'a>) -> [[Cell<'a>; 2]; 2] {
-        let in_harness = |h: usize, a: usize| {
-            let runs = all.of(self.agents[a], self.places[h].harness).get(task);
-            runs.into_iter().flatten().copied()
+        let in_harness = |h: usize, a: usize| -> Vec<&Run> {
+            let runs = self.places[h].in_any_version(all, self.agents[a]).get(task);
+            runs.cloned().unwrap_or_default()
         };
         let runs = [0, 1].map(|h| {
-            [0, 1].map(|a| -> Vec<&Run> {
-                let runs = in_harness(h, a);
-                runs.filter(|run| self.places[h].could_hold(run, a, scored))
-                    .collect()
+            [0, 1].map(|a| -> (Vec<&Run>, Vec<&Run>) {
+                let runs = in_harness(h, a).into_iter();
+                runs.partition(|run| self.places[h].could_hold(run, a, scored))
             })
         });
-        let expected = |h: usize, a: usize| repeats(&runs[1 - h][a]).min(repeats(&runs[h][1 - a]));
+        let missing = |h: usize, a: usize| {
+            let (here, in_other_versions) = &runs[h][a];
+            let expected = repeats(&runs[1 - h][a].0).min(repeats(&runs[h][1 - a].0));
+            let in_harness = repeats(&in_harness(h, 1 - a));
+            expected
+                .min(in_harness.saturating_sub(repeats(in_other_versions)))
+                .saturating_sub(here.len())
+        };
         [0, 1].map(|h| {
             [0, 1].map(|a| Cell {
-                runs: runs[h][a].clone(),
-                missing: expected(h, a).saturating_sub(in_harness(h, a).count()),
+                runs: runs[h][a].0.clone(),
+                missing: missing(h, a),
             })
         })
+    }
+
+    /// Whether each agent has runs in each of the places.
+    fn has_runs(&self, runs: &Runs<'a>) -> Vec<bool> {
+        let places = self.places.iter();
+        let has_runs = places.flat_map(|place| self.agents.map(|a| place.has_runs(runs, a)));
+        has_runs.collect()
     }
 
     /// Whether a report should have this answer to it.
@@ -231,21 +289,89 @@ impl<'a> Question<'a> {
     }
 }
 
-/// Every two agents, once for each two harnesses that both of them used. The list ends early if
-/// nobody waits for it any more.
+/// The questions that compare two versions of a harness, by the two agents and the harness.
+pub type Updates<'a> = BTreeMap<([&'a str; 2], &'a str), Vec<Question<'a>>>;
+
+/// Compares two versions of a harness with each other, like two harnesses, if two agents ran most
+/// tasks in both. It is enough if that is true `among` some of the runs, because the others may lack
+/// what the question is about.
+pub fn between_versions<'a>(
+    agents: &'a [String],
+    among: &[&Runs<'a>],
+    is_stopped: impl Fn() -> bool,
+) -> Updates<'a> {
+    let mut found = Updates::new();
+    for pair in pairs_of(agents).into_iter().take_while(|_| !is_stopped()) {
+        for runs in among {
+            for harness in shared_harnesses(runs, pair) {
+                let versions: &mut Vec<Question> = found.entry((pair, harness)).or_default();
+                for two in run_again(runs, pair, harness) {
+                    let places = two.map(|v| Place::updated(harness, Versions::One(v)));
+                    if versions.iter().all(|known| known.places != places) {
+                        versions.push(Question::new(pair, places));
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+/// How many runs each agent lacks in the versions of a harness that are compared with each other, by
+/// agent, harness and task.
+pub fn missing_in_versions<'a>(
+    updates: &Updates<'a>,
+    runs: &Runs<'a>,
+) -> BTreeMap<([&'a str; 2], &'a str), usize> {
+    let mut found: BTreeMap<_, BTreeMap<&Versions, usize>> = BTreeMap::new();
+    for question in updates.values().flatten() {
+        for task in question.tasks_there(runs) {
+            let cells = question.cells(task, runs, runs);
+            for (place, cells) in question.places.iter().zip(cells) {
+                for (agent, cell) in question.agents.into_iter().zip(cells) {
+                    let on_task = found.entry(([agent, place.harness], task)).or_default();
+                    let missing = on_task.entry(&place.versions).or_default();
+                    *missing = cell.missing.max(*missing);
+                }
+            }
+        }
+    }
+    let found = found.into_iter();
+    found
+        .map(|(key, versions)| (key, versions.into_values().sum()))
+        .collect()
+}
+
+fn pairs_of(agents: &[String]) -> Vec<[&str; 2]> {
+    two_of(&agents.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+fn shared_harnesses<'a>(runs: &Runs<'a>, agents: [&str; 2]) -> Vec<&'a str> {
+    let [first, second] = agents.map(|agent| runs.harnesses(agent));
+    (&first & &second).into_iter().collect()
+}
+
+/// Every two agents, once for each two harnesses that both of them used, and once for each two
+/// versions of a harness among the `updates`. The list ends early if nobody waits for it any more.
 pub fn questions<'a>(
     agents: &'a [String],
     runs: &Runs<'a>,
+    updates: &Updates<'a>,
     is_stopped: impl Fn() -> bool,
 ) -> Vec<Question<'a>> {
-    let names: Vec<&str> = agents.iter().map(String::as_str).collect();
     let mut all = Vec::new();
-    for pair in two_of(&names).into_iter().take_while(|_| !is_stopped()) {
-        let shared = &runs.harnesses(pair[0]) & &runs.harnesses(pair[1]);
-        let shared: Vec<&str> = shared.into_iter().collect();
+    for pair in pairs_of(agents).into_iter().take_while(|_| !is_stopped()) {
+        let shared = shared_harnesses(runs, pair);
         let mut found = Vec::new();
         for harness in &shared {
-            found.extend(between_versions(runs, pair, harness, shared.len() == 1));
+            let versions = updates.get(&(pair, *harness)).into_iter().flatten();
+            let versions = versions.filter(|question| !question.has_runs(runs).contains(&false));
+            let versions: Vec<Question> = versions.cloned().collect();
+            let left = match shared.len() == 1 && !versions.is_empty() {
+                true => in_other_versions(runs, pair, harness, &versions),
+                false => Vec::new(),
+            };
+            found.extend(versions.into_iter().chain(left));
         }
         for harnesses in two_of(&shared) {
             found.extend(between_harnesses(runs, pair, harnesses));
@@ -258,39 +384,32 @@ pub fn questions<'a>(
     all
 }
 
-/// Every two agents, once for each two harnesses that both of them used, if some of their runs
-/// there have a score, but one agent has none in one of the harnesses.
+/// Every two agents, once for each two harnesses or versions that both of them used, if some of their
+/// runs there have a score, but one agent has none in one of the two.
 pub fn without_scores<'a>(
     agents: &'a [String],
     runs: &Runs<'a>,
+    updates: &Updates<'a>,
     scored: &Runs<'a>,
 ) -> Vec<Question<'a>> {
-    let names: Vec<&str> = agents.iter().map(String::as_str).collect();
-    let mut found = Vec::new();
-    for pair in two_of(&names) {
-        let there = |runs: &Runs<'a>| pair.map(|agent| runs.harnesses(agent));
-        let ([a, b], scored) = (there(runs), there(scored));
-        let shared: Vec<&str> = (&a & &b).into_iter().collect();
-        found.extend(two_of(&shared).into_iter().filter_map(|harnesses| {
-            let has_scores =
-                |harness: &&str| scored.each_ref().map(|there| there.contains(harness));
-            let has_scores = harnesses.each_ref().map(has_scores);
-            let is_some = has_scores.as_flattened().contains(&true);
-            let is_all = !has_scores.as_flattened().contains(&false);
-            (is_some && !is_all).then(|| Question::new(pair, harnesses.map(Place::all)))
-        }));
-    }
-    found
+    let harnesses = pairs_of(agents).into_iter().flat_map(|pair| {
+        let harnesses = two_of(&shared_harnesses(runs, pair)).into_iter();
+        harnesses.map(move |two| Question::new(pair, two.map(Place::all)))
+    });
+    let all = updates.values().flatten().cloned().chain(harnesses);
+    all.filter(|question| {
+        let has_scores = question.has_runs(scored);
+        has_scores.contains(&true) && has_scores.contains(&false)
+    })
+    .collect()
 }
 
 /// Every two harnesses that one agent used, and every two versions of one.
 pub fn places_of<'a>(agent: &'a str, runs: &Runs<'a>) -> Vec<[Place<'a>; 2]> {
     let harnesses: Vec<&str> = runs.harnesses(agent).into_iter().collect();
     let versions = harnesses.iter().flat_map(|harness| {
-        let there = runs.of(agent, harness);
-        let parts = by_version([there; 2], there.keys().copied(), runs);
-        let pairs = run_again(&parts, there.len()).into_iter();
-        pairs.map(|pair| pair.map(|v| Place::new(harness, Versions::One(v))))
+        let pairs = run_again(runs, [agent; 2], harness).into_iter();
+        pairs.map(|pair| pair.map(|v| Place::updated(harness, Versions::One(v))))
     });
     let whole = two_of(&harnesses).into_iter();
     versions
@@ -371,16 +490,31 @@ fn by_versions<'a>(
     parts.map(|(v, part)| (named(v), part)).collect()
 }
 
-/// Every two versions in which at least half of all tasks ran.
-fn run_again<'a>(parts: &BTreeMap<Versions<'a>, Part>, all: usize) -> Vec<[&'a str; 2]> {
+/// Every two versions of a harness in which two agents ran at least half of their common tasks. If more
+/// than a tenth of these ran in both, those on which an agent lacks a run do not count.
+fn run_again<'a>(runs: &Runs<'a>, agents: [&'a str; 2], harness: &'a str) -> Vec<[&'a str; 2]> {
+    let there = agents.map(|agent| runs.of_whole_tasks(agent, harness));
+    let shared = there[0].keys().filter(|task| there[1].contains_key(*task));
+    let shared: Vec<&str> = shared.copied().collect();
+    let parts = by_version(there, shared.iter().copied(), runs);
     let versions = parts.iter().filter_map(|(versions, part)| match versions {
         Versions::One(version) => Some((*version, part)),
         _ => None,
     });
     let mut pairs = two_of(&versions.collect::<Vec<_>>());
-    pairs.retain(|[(_, a), (_, b)]| {
+    pairs.retain(|[(v, a), (w, b)]| {
         let both = a.iter().filter(|task| b.binary_search(task).is_ok());
-        2 * both.count() >= all
+        let both: BTreeSet<&str> = both.map(|task| shared[*task]).collect();
+        let places = [v, w].map(|v| Place::updated(harness, Versions::One(v)));
+        let question = Question::new(agents, places);
+        let lacks_a_run = |task: &&&str| {
+            let cells = question.cells(task, runs, runs);
+            !both.contains(**task) && cells.as_flattened().iter().any(|cell| cell.missing > 0)
+        };
+        let is_half = |all: usize| 2 * both.len() >= all;
+        is_half(shared.len())
+            || both.len() as f64 > NOTABLE * shared.len() as f64
+                && is_half(shared.len() - shared.iter().filter(lacks_a_run).count())
     });
     pairs.into_iter().map(|pair| pair.map(|(v, _)| v)).collect()
 }
@@ -400,42 +534,34 @@ fn names<'a>(shared: &Shared<'a>, part: &[usize]) -> Option<BTreeSet<&'a str>> {
     Some(part.iter().map(|task| shared.tasks[*task].0).collect())
 }
 
-/// Compares the versions of one harness with each other, if the agents ran most tasks in both. If
-/// there is no other harness, what this leaves out is a question of its own.
-fn between_versions<'a>(
+/// What two agents did in their only harness, except in the versions that are `compared` with each
+/// other.
+fn in_other_versions<'a>(
     runs: &Runs<'a>,
     agents: [&'a str; 2],
     harness: &'a str,
-    is_only_one: bool,
+    compared: &[Question<'a>],
 ) -> Vec<Question<'a>> {
-    let there = agents.map(|agent| runs.of(agent, harness).clone());
+    let there = agents.map(|agent| runs.of_whole_tasks(agent, harness).clone());
     let shared = Shared::new(std::slice::from_ref(&there));
     let tasks = shared.tasks.iter().map(|(task, _)| *task);
     let parts = by_version(there.each_ref(), tasks, runs);
-    let pairs = run_again(&parts, shared.tasks.len());
-    let place = |version| Place::new(harness, Versions::One(version));
-    let mut all: Vec<Question> = pairs
-        .iter()
-        .map(|pair| Question::new(agents, pair.map(place)))
-        .collect();
-    if is_only_one && !pairs.is_empty() {
-        let is_compared = |versions: &Versions| {
-            let mut compared = pairs.iter().flatten();
-            compared.any(|v| *versions == Versions::One(v))
-        };
-        let (compared, mut left): (BTreeMap<_, _>, BTreeMap<_, _>) =
-            parts.into_iter().partition(|(v, _)| is_compared(v));
-        left.retain(|_, part| is_large(&shared, part));
-        let rest = others(&shared, compared.values().chain(left.values()));
-        if is_large(&shared, &rest) {
-            left.insert(Versions::Others, rest);
-        }
-        all.extend(left.into_iter().map(|(versions, part)| Question {
-            tasks: names(&shared, &part),
-            ..Question::new(agents, [Place::new(harness, versions)])
-        }));
+    let is_compared = |versions: &Versions| {
+        let mut places = compared.iter().flat_map(|question| &question.places);
+        places.any(|place| place.versions == *versions)
+    };
+    let (compared, mut left): (BTreeMap<_, _>, BTreeMap<_, _>) =
+        parts.into_iter().partition(|(v, _)| is_compared(v));
+    left.retain(|_, part| is_large(&shared, part));
+    let rest = others(&shared, compared.values().chain(left.values()));
+    if is_large(&shared, &rest) {
+        left.insert(Versions::Others, rest);
     }
-    all
+    let left = left.into_iter().map(|(versions, part)| Question {
+        tasks: names(&shared, &part),
+        ..Question::new(agents, [Place::updated(harness, versions)])
+    });
+    left.collect()
 }
 
 /// Compares two harnesses. Versions with more than a tenth of the tasks are looked at one by one,
@@ -515,12 +641,13 @@ pub fn left_out<'q, 'a: 'q>(
     runs: &Runs<'a>,
     questions: impl Iterator<Item = &'q Question<'a>>,
 ) -> LeftOut<'a> {
-    let mut compared: BTreeMap<_, BTreeSet<*const Run>> = BTreeMap::new();
+    let mut compared: BTreeMap<_, (Question, BTreeSet<*const Run>)> = BTreeMap::new();
     for question in questions {
         let ([a, b], places) = (question.agents, &question.places);
         if let (Some(x), Some(y)) = (places.first(), places.last()) {
             let runs = common_runs(&question.runs(runs)).into_iter();
-            let compared = compared.entry([a, b, x.harness, y.harness]).or_default();
+            let compared = compared.entry([a, b, x.harness, y.harness]);
+            let (_, compared) = compared.or_insert_with(|| (question.in_all_versions(), [].into()));
             compared.extend(runs.map(ptr::from_ref));
         }
     }
@@ -531,10 +658,7 @@ pub fn left_out<'q, 'a: 'q>(
         .collect();
     // With a second harness, it is said there what has no comparison.
     compared.retain(|[a, b, x, y], _| x != y || !across.contains(&[*a, *b]));
-    let found = compared.into_iter().map(|(key, compared)| {
-        let [a, b, x, y] = key;
-        let harnesses = BTreeSet::from([x, y]);
-        let whole = Question::new([a, b], harnesses.into_iter().map(Place::all));
+    let found = compared.into_iter().map(|(key, (whole, compared))| {
         let left = common_runs(&whole.runs(runs)).into_iter();
         let left = left.map(|run| (ptr::from_ref(run), run));
         let left = left.filter(|(run, _)| !compared.contains(run));
@@ -662,7 +786,8 @@ mod tests {
             let runs = runs_in(&versions);
             let agents = ["A", "B"].map(String::from);
             let runs = Runs::new(&runs, &[]).unwrap();
-            let asked = questions(&agents, &runs, || false);
+            let updates = between_versions(&agents, &[&runs], || false);
+            let asked = questions(&agents, &runs, &updates, || false);
             let is_between = |question: &&Question| {
                 let places: Vec<&str> = question.places.iter().map(|p| p.harness).collect();
                 places == ["X", "Y"]
@@ -737,7 +862,7 @@ mod tests {
         let asked_before_stop = |pairs: usize| {
             let looked = Cell::new(0);
             let is_stopped = || looked.replace(looked.get() + 1) == pairs;
-            questions(&agents, &runs, is_stopped).len()
+            questions(&agents, &runs, &Updates::new(), is_stopped).len()
         };
         assert_eq!([0, 1, 2, 9].map(asked_before_stop), [0, 1, 2, 3]);
     }
@@ -750,7 +875,8 @@ mod tests {
             let runs = runs_in(&twice.chain(others).collect::<Vec<_>>());
             let runs = Runs::unchecked(&runs);
             let agents = ["A", "B"].map(String::from);
-            let asked = questions(&agents, &runs, || false).into_iter();
+            let updates = between_versions(&agents, &[&runs], || false);
+            let asked = questions(&agents, &runs, &updates, || false).into_iter();
             asked
                 .map(|question| {
                     let places: Vec<String> = question

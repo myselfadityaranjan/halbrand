@@ -91,7 +91,8 @@ impl Study {
         progress: &(dyn Fn(u8) + Sync),
     ) -> Result<CheckReport> {
         let mut contents = self.bundle.load()?;
-        let checked = check_contents(&contents, only, &self.stop, progress)?;
+        let is_imported = contents.manifest.imported_with.is_some();
+        let checked = check_contents(&contents, is_imported, only, &self.stop, progress)?;
         let mut report = CheckReport {
             scope: checked.scope,
             found: checked.found,
@@ -126,7 +127,7 @@ pub fn check_traces(
         other => other,
     })?;
     let contents = Contents::in_memory(&import.study_toml, &import::records(&import.trials))?;
-    let checked = check_contents(&contents, only, &options.stop, progress)?;
+    let checked = check_contents(&contents, true, only, &options.stop, progress)?;
     let report = CheckReport {
         scope: checked.scope,
         found: checked.found,
@@ -148,8 +149,10 @@ struct Checked {
     warnings: Vec<String>,
 }
 
+/// In an imported study, repeated runs of a task are in blocks of their own.
 fn check_contents(
     contents: &Contents,
+    is_imported: bool,
     only: &Selection,
     stop: &StopSignal,
     progress: &(dyn Fn(u8) + Sync),
@@ -179,6 +182,8 @@ fn check_contents(
     };
     for (run, trial) in trials.trials.iter_mut().zip(&used) {
         run.score = score(trial);
+        let task = trial.context.filter(|_| is_imported);
+        run.repeat_of = task.map(|context| context.task_lineage.clone());
         // Nothing says that a run failed if only its trace is missing.
         run.completed |= is_missing(trial);
     }
@@ -266,6 +271,7 @@ pub(crate) fn as_trials(contents: &Contents, used: &[&Trial], stop: &StopSignal)
                 file: "assignments.parquet".to_owned(),
                 problem: e.to_string(),
             })?,
+            repeat_of: None,
             group: trial.group.clone().unwrap_or_default(),
             completed: trial.is_complete(),
             score: None,

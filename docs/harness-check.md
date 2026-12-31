@@ -153,7 +153,7 @@ agent-a in mini. If the agent or the harness made them fail, the answers may be 
 The report also counts two other kinds of runs in this way:
 
 - **Completed runs without a score**, if another run of the same task has one.
-- **Missing runs.** An agent has no run of a task in one harness, or fewer than you would expect: it ran the task more often in another harness, and another agent did in this one.
+- **Missing runs.** An agent has no run of a task in one harness, or fewer than you would expect: it ran the task more often in another harness, and another agent did in this one. Two versions of a harness that both agents used for most tasks count like two harnesses.
 
 For scores, the check also asks how far these runs could move the answer. It gives each of them the lowest or the highest score of the two agents, whichever changes the gap more. If a NO does not survive this, it becomes CAN'T TELL (`missing_scores`). This never makes a YES. A failed run counts here even if it was tried again, because nobody knows how good the lost attempt was.
 

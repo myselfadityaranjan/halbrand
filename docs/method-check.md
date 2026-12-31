@@ -57,13 +57,15 @@ The interval is never narrower than chance allows for small studies. Say that al
 - completed runs without a score
 - missing runs, if an agent ran a task more often in the other harness, and the other agent did in this one. Failed runs that were tried again do not make it more often
 
+If two versions of one harness are compared, they count like two harnesses. But nothing is missing if an agent ran the task as often in this harness as the other agent did. Then its runs were only in other versions.
+
 It asks twice. The change is the gap between the agents in the first harness, minus the gap in the second. So it is highest if the lost runs of the first agent in the first harness and of the second agent in the second harness had the highest score of the two agents, and all other lost runs the lowest. It is lowest if it is the other way round. If one of the two intervals goes beyond a tenth of the range, the answer is CAN'T TELL (`missing_scores`). A YES never comes from this.
 
 This is the worst case. If each agent has lost 1 run in 100 in each harness, the two changes are 4 points apart. If it is 1 in 20, they are 20 points apart, and there is no NO. The rule cannot foresee a score that is lower or higher than all known ones.
 
 A run that does not say its version could belong to any version of its harness, so it counts in each of them.
 
-**Too few scores.** If two agents ran in the same two harnesses, and some of these runs have a score, the question is asked. If fewer than 10 tasks have a score from both agents in both harnesses, the answer is CAN'T TELL.
+**Too few scores.** If two agents ran in the same two harnesses, or most of their tasks in the same two versions of one, and some of these runs have a score, the question is asked. If fewer than 10 tasks have a score from both agents in both harnesses, the answer is CAN'T TELL.
 
 **How often a YES is wrong.** The t distribution fits scores with many values well. With scores of 0 and 1 and few tasks, it is a little off. We made 20,000 studies of each of 96 kinds, with 2 to 8 agents in 2 to 4 harnesses. Every agent solved every task by a coin toss. The check aims for a false YES in at most 2.5% of the studies, or 1 in 40. This is the highest share that we found:
 
@@ -95,7 +97,9 @@ Some runs do not say how long they were. They count as runs that may go on. The 
 
 ## Repeated runs
 
-If agents ran a task several times, their first runs of it are compared with each other, then their second runs, and so on. An import sorts the runs by their number or name, whatever order your files have. Failed runs come last, so that a good run takes their place. If the agents ran a task in the same two versions of a harness, the runs in each version are counted from 1. So the first run in one version can be compared with the first one in the other.
+If agents ran a task several times, their first runs of it are compared with each other, then their second runs, and so on. An import sorts the runs by their number or name, whatever order your files have. Failed runs come last, so that a good run takes their place.
+
+If a harness was updated between the first and the second runs, the first runs are all in one version and the second ones in the other. So when the check compares two versions of one harness, it takes all runs of a task in a version together.
 
 The report says how many repeats had no counterpart. All repeats of a task together count once.
 
@@ -107,7 +111,7 @@ If two agents ran in different versions of a harness, the version could be what 
 
 Say that the agents were in different versions for 40% of the tasks. If only the version mattered, a classifier could be right for all of those and for half of the others. That is 70% of the time. The check only says that a difference holds if the classifier is clearly right more often than that in at least one of the two harnesses. So a few runs in another version change little.
 
-If both agents ran at least half of their common tasks in two versions of a harness, the check also compares these versions with each other, like two harnesses.
+If both agents ran at least half of their common tasks in two versions of a harness, the check also compares these versions with each other, like two harnesses. For the question about scores, a run counts here even if it failed or has no score. Tasks on which a run is [missing](#scores) do not count, as long as both agents ran more than a tenth of all tasks in both versions. So lost runs cannot make this comparison disappear.
 
 ### A harness that was updated during the study
 

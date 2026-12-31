@@ -23,6 +23,7 @@ fn trial(id: &str, agent: &str, harness: &str, task: &str, kinds: &[&str]) -> Tr
         harness: harness.into(),
         harness_version: None,
         task: task.into(),
+        repeat_of: None,
         group: task.into(),
         completed: true,
         score: None,

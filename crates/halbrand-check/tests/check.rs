@@ -1199,6 +1199,95 @@ fn a_repeat_that_only_one_agent_lacks_in_one_harness_is_missing() {
         .all(|lost| lost.missing == 0));
 }
 
+/// The same runs in two versions of one harness. Each agent ran each task first in one version, and
+/// then again in the other.
+fn as_versions(mut study: Study) -> Study {
+    for run in &mut study.runs {
+        run.harness_version = Some(if run.harness == "X" { "1" } else { "2" }.into());
+        if run.harness == "Y" {
+            run.repeat_of = Some(run.task.clone());
+            run.task += " again";
+        }
+        run.harness = "H".into();
+    }
+    study
+}
+
+#[test]
+fn runs_lost_in_one_version_count_like_those_lost_in_one_harness() {
+    let found = |study: Study| {
+        let mut report = ask(study);
+        for scores in &mut report.scores {
+            scores.harnesses = Default::default();
+        }
+        let too_few: Vec<usize> = report.too_few_scores.iter().map(|few| few.tasks).collect();
+        let lost = report.lost_runs.iter();
+        let lost = lost.map(|lost| [lost.failed, lost.unscored, lost.missing]);
+        let lost: Vec<[usize; 3]> = lost.collect();
+        (report.answer(), report.scores, too_few, lost)
+    };
+    let no_score = |run: &mut Run| run.score = None;
+    let remove = |run: &mut Run| run.agent.clear();
+    // Of 200 tasks, this many keep the run that the others lose. With 5, there are too few.
+    for (cell, kept) in (0..4).flat_map(|cell| [(cell, 180), (cell, 60), (cell, 5)]) {
+        for lose in [fail, no_score, remove] {
+            let mut study = scored(200, ALIKE, 1);
+            let of_cell = study.runs.iter_mut().skip(cell).step_by(4);
+            of_cell.skip(kept).for_each(lose);
+            study.runs.retain(|run| !run.agent.is_empty());
+            let is_too_few_to_compare = kept == 5 && study.runs.len() < 800;
+            let harnesses = found(study.clone());
+            assert_eq!(harnesses.0, Answer::CannotTell);
+            let lost: usize = harnesses.3.iter().flatten().sum();
+            assert_eq!(lost, 200 - kept);
+            let versions = found(as_versions(study));
+            match is_too_few_to_compare {
+                true => assert_eq!(versions.0, Answer::CannotTell),
+                false => assert_eq!(versions, harnesses, "{cell} {kept}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn nothing_is_missing_if_each_run_was_in_any_version() {
+    // Three agents ran each task four times in each harness. X was updated now and then.
+    let mut study = scored(200, [0.97; 4], 1);
+    let of_c = study.runs.iter().filter(|run| run.agent == "A").cloned();
+    let of_c: Vec<Run> = of_c
+        .map(|run| Run {
+            agent: "C".into(),
+            ..run
+        })
+        .collect();
+    study.runs.extend(of_c);
+    study.agents.push("C".into());
+    let once = std::mem::take(&mut study.runs);
+    let mut dice = Dice::new(1);
+    for (run, round) in once
+        .iter()
+        .flat_map(|run| (1..=4).map(move |round| (run, round)))
+    {
+        let version = if dice.roll() < 0.5 { "1" } else { "2" };
+        study.runs.push(Run {
+            harness_version: (run.harness == "X").then(|| version.into()),
+            task: format!("{} round {round}", run.task),
+            repeat_of: Some(run.task.clone()),
+            ..run.clone()
+        });
+    }
+    let report = ask(study);
+    assert_eq!(report.lost_runs, []);
+    let is_between_versions = |s: &&halbrand_check::ScoreComparison| s.harnesses == ["X 1", "X 2"];
+    let versions: Vec<_> = report.scores.iter().filter(is_between_versions).collect();
+    assert_eq!(versions.len(), 3);
+    let mut changes = report
+        .scores
+        .iter()
+        .map(|s| (s.change, s.change_with_lost_runs));
+    assert!(changes.all(|(change, with_lost)| with_lost == [change; 2]));
+}
+
 #[test]
 fn a_no_about_a_version_allows_for_the_runs_that_could_be_in_it() {
     // The second half ran in another version of X. There, A lost every fourth run.
@@ -1366,8 +1455,8 @@ fn lost_runs_are_counted_by_agent_and_harness() {
              one: 3 of 30 of B in X. If that has to do with how good they were, the answers about \
              scores may be wrong.",
             "Some runs are missing: 15 of 30 of B in Y. The agent ran the same tasks more often in \
-             another harness, and another agent did in this one. If that has to do with how good \
-             the runs were, the answers may be wrong.",
+             another harness or version, and another agent did in this one. If that has to do with \
+             how good the runs were, the answers may be wrong.",
         ]
     );
     // Without any score, none is missing. Nor is an agent missing where it was never used.
@@ -1446,6 +1535,33 @@ fn an_odd_score_is_seen_beside_the_scores_that_it_is_compared_with() {
     let odd: Vec<_> = odd.map(|s| (&*s.agent, &*s.harness, s.score)).collect();
     // From the farthest on, and each of them once.
     assert_eq!(odd, [("A", "Y", -30.0), ("B", "X", 20.0)]);
+}
+
+#[test]
+fn odd_scores_are_listed_by_their_largest_distance() {
+    // A is compared with B in X and Y, and then with C in X and Z. The scores of C go up to 3, so that
+    // 20 is less odd beside them.
+    let mut study = scored(100, [0.5; 4], 1);
+    let copy = |run: &Run, agent: &str, harness: &str, score: Option<f64>| Run {
+        agent: agent.into(),
+        harness: harness.into(),
+        score,
+        ..run.clone()
+    };
+    let of_a = study.runs.iter().step_by(4).enumerate();
+    let more = of_a.flat_map(|(i, run)| {
+        let of_c = Some((i % 4) as f64);
+        let in_z = copy(run, "A", "Z", run.score);
+        [in_z, copy(run, "C", "X", of_c), copy(run, "C", "Z", of_c)]
+    });
+    let more: Vec<Run> = more.collect();
+    study.runs.extend(more);
+    study.agents.push("C".into());
+    study.runs[0].score = Some(20.0);
+    study.runs[1].score = Some(15.0);
+    let odd = ask(study).outlying_scores.into_iter();
+    let odd: Vec<_> = odd.map(|odd| (odd.agent, odd.score)).collect();
+    assert_eq!(odd, [("A".to_string(), 20.0), ("B".to_string(), 15.0)]);
 }
 
 #[test]

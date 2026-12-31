@@ -255,6 +255,7 @@ impl Side {
             harness: run.harness.clone(),
             harness_version: import::factor(&run.harness_version),
             task: import::lineage(&run.task_name()),
+            repeat_of: None,
             group: import::factor(&run.group).unwrap_or_else(|| run.task_name()),
             completed: run.trace.is_ok(),
             score: None,

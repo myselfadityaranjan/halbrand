@@ -422,7 +422,8 @@ class LostRuns(TypedDict):
 
     Of all `runs` there, `failed` ones failed or are incomplete, and `unscored` ones are completed
     and have no score, although another run of the task has one. `missing` ones are not among them:
-    the agent ran the same tasks more often in another harness, and another agent did in this one.
+    the agent ran the same tasks more often in another harness or version, and another agent did in
+    this one.
     """
 
     agent: str

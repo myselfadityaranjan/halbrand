@@ -701,8 +701,8 @@ pub struct LostRuns {
     pub failed: usize,
     /// How many of them are completed and have no score, although another run of the task has one.
     pub unscored: usize,
-    /// How many are missing: the agent ran the same tasks more often in another harness, and another
-    /// agent did in this one.
+    /// How many are missing: the agent ran the same tasks more often in another harness or version,
+    /// and another agent did in this one.
     pub missing: usize,
 }
 
@@ -817,8 +817,8 @@ impl Report {
         let missing = lost(|f| [f.missing, f.runs + f.missing]).map(|missing| {
             format!(
                 "Some runs are missing: {missing}. The agent ran the same tasks more often in another \
-                 harness, and another agent did in this one. If that has to do with how good the \
-                 runs were, the answers may be wrong."
+                 harness or version, and another agent did in this one. If that has to do with how \
+                 good the runs were, the answers may be wrong."
             )
         });
         let outlying = self.outlying_scores.iter();

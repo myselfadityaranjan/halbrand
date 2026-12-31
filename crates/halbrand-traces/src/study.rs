@@ -149,8 +149,7 @@ type CellKey<'a> = (&'a str, &'a str);
 /// Plans a study in which each agent is expected on every task, under each harness it was used
 /// with. A run without a usable trace stays in the study as failed. The first runs of a task by all
 /// agents form a block, the second ones another, and so on. Usable runs come first, so that a good
-/// run takes the place of an attempt that failed before it. The first runs in two versions of a
-/// harness share a block, so that the versions can be compared on the same tasks.
+/// run takes the place of an attempt that failed before it.
 ///
 /// Agents in `outsiders` are used only to test for unknown agents.
 pub fn plan_study(
@@ -208,7 +207,7 @@ pub fn plan_study(
     }
     let mut slots = Vec::new();
     for (task, of_task) in &by_task {
-        let numbers = numbers(of_task);
+        let repeats = of_task.values().map(|runs| usable(runs)).max().unwrap_or(0);
         for cell in &cells {
             let slot = |number, run| Slot {
                 task: *task,
@@ -218,8 +217,8 @@ pub fn plan_study(
             };
             match of_task.get(cell) {
                 Some(runs) => {
-                    let numbers = numbers[cell].iter().zip(runs);
-                    slots.extend(numbers.map(|(number, run)| slot(*number, Some(*run))));
+                    let numbers = numbers(runs, repeats).into_iter().zip(runs);
+                    slots.extend(numbers.map(|(number, run)| slot(number, Some(*run))));
                 }
                 None => slots.push(slot(1, None)),
             }
@@ -298,60 +297,27 @@ fn usable(runs: &[&Run]) -> usize {
     runs.iter().filter(|run| run.trace.is_ok()).count()
 }
 
-/// Which repeat of the task each of its runs is, counted from 1.
+/// Which repeat of its task each of these runs is, counted from 1. No agent has more usable runs of
+/// the task than `repeats`.
 ///
-/// A failed run is a repeat of its own only if another agent has a usable run to set against it.
-/// Otherwise it was tried again, or has to be, and it stays with the first.
-fn numbers<'a>(of_task: &OfTask<'a>) -> BTreeMap<CellKey<'a>, Vec<usize>> {
-    let mut in_version: BTreeMap<_, BTreeSet<&str>> = BTreeMap::new();
-    let mut in_any_version: BTreeMap<_, BTreeSet<&str>> = BTreeMap::new();
-    for run in of_task.values().flatten() {
-        let version = (&run.harness, &run.harness_version);
-        in_version.entry(version).or_default().insert(&run.agent);
-        if run.trace.is_err() && run.harness_version.is_none() {
-            let agents = in_any_version.entry(&run.harness).or_default();
-            agents.insert(&run.agent);
-        }
-    }
-    let is_shared = |run: &Run| {
-        let agents = in_version.get(&(&run.harness, &run.harness_version));
-        let agents = agents.into_iter().chain(in_any_version.get(&run.harness));
-        agents.flatten().any(|agent| *agent != run.agent)
-    };
-    let of_cells = of_task.iter();
-    let mut numbers: BTreeMap<CellKey, Vec<usize>> = of_cells
-        .map(|(cell, runs)| (*cell, numbers_in_cell(runs, is_shared)))
-        .collect();
-    let runs = || of_task.values().flatten();
-    let of_runs = numbers.values().flatten().zip(runs());
-    let of_usable = of_runs.filter_map(|(number, run)| run.trace.is_ok().then_some(*number));
-    let repeats = of_usable.max().unwrap_or(0);
-    let too_high = numbers.values_mut().flatten().filter(|n| **n > repeats);
-    too_high.for_each(|number| *number = 1);
-    numbers
-}
-
-/// The numbers of the runs of one agent in one harness. They start from 1 in each version that
-/// another agent has a run in too, or could have one in. The other runs come after those. In both,
-/// usable runs come first.
-fn numbers_in_cell(runs: &[&Run], is_shared: impl Fn(&Run) -> bool) -> Vec<usize> {
-    let is_shared = |at: &usize| is_shared(runs[*at]);
-    let mut order: Vec<usize> = (0..runs.len()).collect();
-    order.sort_by_key(|at| (runs[*at].trace.is_err(), !is_shared(at)));
-    let mut numbers = vec![0; runs.len()];
-    let mut in_version: BTreeMap<_, usize> = BTreeMap::new();
-    let mut highest = 0;
-    for at in order {
-        numbers[at] = if is_shared(&at) {
-            let count = in_version.entry(&runs[at].harness_version).or_default();
-            *count += 1;
-            *count
+/// Usable runs come first. A failed one is a repeat of its own only if another agent has a usable
+/// run to set against it. Otherwise it was tried again, or has to be, and it stays with the first.
+fn numbers(runs: &[&Run], repeats: usize) -> Vec<usize> {
+    let (mut good, mut failed) = (0, usable(runs));
+    let numbers = runs.iter().map(|run| {
+        let next = if run.trace.is_ok() {
+            &mut good
         } else {
-            highest + 1
+            &mut failed
         };
-        highest = highest.max(numbers[at]);
-    }
-    numbers
+        *next += 1;
+        if *next > repeats {
+            1
+        } else {
+            *next
+        }
+    });
+    numbers.collect()
 }
 
 /// One planned run of an agent on a task.
@@ -520,8 +486,7 @@ impl fmt::Display for TaskKey<'_> {
     }
 }
 
-type OfTask<'a> = BTreeMap<CellKey<'a>, Vec<&'a Run>>;
-type ByTask<'a> = BTreeMap<TaskKey<'a>, OfTask<'a>>;
+type ByTask<'a> = BTreeMap<TaskKey<'a>, BTreeMap<CellKey<'a>, Vec<&'a Run>>>;
 
 /// The runs of each agent in each harness, by task. Repeats are in the order of their names, whatever
 /// order the files have.

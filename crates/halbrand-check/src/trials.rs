@@ -52,6 +52,10 @@ pub struct Trial {
     pub harness_version: Option<String>,
     /// Runs are compared with runs of the same task, under the same conditions.
     pub task: String,
+    /// The whole task, if `task` stands for one round of it, such as the second run of each agent.
+    /// Two versions of a harness are compared on whole tasks, because they can have different rounds.
+    #[serde(default)]
+    pub repeat_of: Option<String>,
     /// Tasks that are related to each other share a group, which counts once.
     pub group: String,
     /// Whether the run ended normally and all of its events were kept.
@@ -109,6 +113,7 @@ impl Trials {
                     harness: trial.harness,
                     harness_version: trial.harness_version,
                     task: trial.task,
+                    repeat_of: trial.repeat_of,
                     group: trial.group,
                     completed: trial.completed,
                     features,

@@ -91,6 +91,10 @@ pub struct Run {
     pub harness_version: Option<String>,
     /// Runs are compared with runs of the same task, under the same conditions.
     pub task: String,
+    /// The whole task, if `task` stands for one round of it, such as the second run of each agent.
+    /// Two versions of a harness are compared on whole tasks, because they can have different rounds.
+    #[serde(default)]
+    pub repeat_of: Option<String>,
     /// Tasks that are related to each other share a group, which counts once.
     pub group: String,
     /// Whether the run ended normally and all of its events were kept.
@@ -130,6 +134,7 @@ impl Default for Run {
             harness: String::new(),
             harness_version: None,
             task: String::new(),
+            repeat_of: None,
             group: String::new(),
             completed: true,
             features: Vec::new(),
@@ -151,6 +156,11 @@ impl Run {
     /// The version of the harness, or none if the run does not say it.
     pub fn version(&self) -> Option<&str> {
         self.harness_version.as_deref()
+    }
+
+    /// The task with all of its rounds.
+    pub fn whole_task(&self) -> &str {
+        self.repeat_of.as_deref().unwrap_or(&self.task)
     }
 
     /// How many actions the whole run did, if that is known.
@@ -227,9 +237,21 @@ impl Shape {
 /// All runs of one agent in one harness, by task.
 pub type Tasks<'a> = BTreeMap<&'a str, Vec<&'a Run>>;
 
+/// The runs of one agent in one harness, by round of each task and by whole task.
+#[derive(Default)]
+struct There<'a> {
+    rounds: Tasks<'a>,
+    whole_tasks: Tasks<'a>,
+}
+
+static NOWHERE: There = There {
+    rounds: Tasks::new(),
+    whole_tasks: Tasks::new(),
+};
+
 /// The runs of a study by agent and harness.
 pub struct Runs<'a> {
-    found: BTreeMap<&'a str, BTreeMap<&'a str, Tasks<'a>>>,
+    found: BTreeMap<&'a str, BTreeMap<&'a str, There<'a>>>,
     /// Every version that an agent names in a harness.
     versions: BTreeMap<[&'a str; 2], BTreeSet<&'a str>>,
 }
@@ -261,14 +283,11 @@ impl<'a> Runs<'a> {
         for run in runs {
             let versions = all.versions.entry([&run.agent, &run.harness]).or_default();
             versions.extend(run.version());
-            all.found
-                .entry(run.agent.as_str())
-                .or_default()
-                .entry(run.harness.as_str())
-                .or_default()
-                .entry(run.task.as_str())
-                .or_default()
-                .push(run);
+            let there = all.found.entry(&run.agent).or_default();
+            let there = there.entry(&run.harness).or_default();
+            there.rounds.entry(&run.task).or_default().push(run);
+            let whole_task = there.whole_tasks.entry(run.whole_task()).or_default();
+            whole_task.push(run);
         }
         all
     }
@@ -277,9 +296,19 @@ impl<'a> Runs<'a> {
         self.found.is_empty()
     }
 
-    /// The runs of an agent in one harness, by task.
+    fn there(&self, agent: &str, harness: &str) -> &There<'a> {
+        let harnesses = self.found.get(agent);
+        harnesses.and_then(|h| h.get(harness)).unwrap_or(&NOWHERE)
+    }
+
+    /// The runs of an agent in one harness, by task. Each round of a task counts as one.
     pub fn of(&self, agent: &str, harness: &str) -> &Tasks<'a> {
-        &self.found[agent][harness]
+        &self.there(agent, harness).rounds
+    }
+
+    /// The same with all rounds of a task together.
+    pub fn of_whole_tasks(&self, agent: &str, harness: &str) -> &Tasks<'a> {
+        &self.there(agent, harness).whole_tasks
     }
 
     pub fn harnesses(&self, agent: &str) -> BTreeSet<&'a str> {
