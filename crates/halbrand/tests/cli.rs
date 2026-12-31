@@ -309,7 +309,8 @@ mod unix {
 
     #[test]
     fn a_second_signal_ends_a_command_at_once() {
-        for signal in ["-INT", "-TERM"] {
+        // Two equal ones can arrive as one.
+        for [first, second] in [["-INT", "-TERM"], ["-TERM", "-INT"]] {
             let folder = tempdir().unwrap();
             fs::create_dir(folder.path().join("traces")).unwrap();
             let pipe = folder.path().join("tools.toml");
@@ -328,17 +329,17 @@ mod unix {
             thread::spawn(move || opened.send(OpenOptions::new().write(true).open(pipe)));
             let open = wait.recv_timeout(PATIENCE);
             let open = open.expect("the command did not read the file").unwrap();
-            send(signal, child.id());
+            send(first, child.id());
             sleep(Duration::from_millis(200));
             assert_eq!(child.try_wait().unwrap(), None);
-            send(signal, child.id());
+            send(second, child.id());
             let start = Instant::now();
             while child.try_wait().unwrap().is_none() {
-                assert!(start.elapsed() < PATIENCE, "{signal}");
+                assert!(start.elapsed() < PATIENCE, "{second}");
                 sleep(Duration::from_millis(2));
             }
             let done = child.wait_with_output().unwrap();
-            assert_eq!(done.status.code(), Some(130), "{signal}");
+            assert_eq!(done.status.code(), Some(130), "{second}");
             assert!(done.stdout.is_empty() && done.stderr.is_empty(), "{done:?}");
             drop(open);
         }
