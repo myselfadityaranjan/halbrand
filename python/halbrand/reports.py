@@ -20,11 +20,12 @@ Verdict = Literal[
     "too_few_tasks",
     "versions_differ",
     "mixed_versions",
+    "runs_go_on",
     "unclear",
     "no_difference",
     "holds",
 ]
-ScoreVerdict = Literal["changes_with_harness", "unclear", "holds"]
+ScoreVerdict = Literal["changes_with_harness", "unclear", "failed_runs", "holds"]
 CoverageStatus = Literal["crossed", "collect", "confounded_no_overlap"]
 FactorStatus = Literal["not_recorded", "constant", "crossed", "not_crossed"]
 SplitRole = Literal[
@@ -328,6 +329,18 @@ class AtCutoff(TypedDict):
     length_alone: LengthAlone | None
 
 
+class WholeRuns(TypedDict):
+    """The whole runs of two agents, of which many go on after the last cutoff.
+
+    `mean_actions` is the mean number of actions of a run, by harness and then by agent. Nine of ten
+    runs have at most `nine_in_ten` actions.
+    """
+
+    mean_actions: list[list[float]]
+    nine_in_ten: int
+    length_alone: LengthAlone
+
+
 class HarnessComparison(TypedDict):
     """Whether the harness could explain the difference between two agents.
 
@@ -336,7 +349,9 @@ class HarnessComparison(TypedDict):
     tasks both agents have to run to settle an unclear answer if the harness does not matter. It
     counts the ones that they do not finish and the ones that a plan keeps for later tests, and the
     study may already have that many. `enough_with_held_back` says that the kept ones should settle
-    an unclear answer, or would be enough to check at all where there are too few.
+    an unclear answer, or would be enough to check at all where there are too few. `whole_runs` is
+    None if at most a tenth of the runs go on after the last cutoff, or if some run does not say how
+    long it was.
     """
 
     agents: list[str]
@@ -353,6 +368,7 @@ class HarnessComparison(TypedDict):
     runs: int
     runs_left_out: NotRequired[list[int]]
     steps: list[AtCutoff]
+    whole_runs: WholeRuns | None
 
 
 class ScoreComparison(TypedDict):
@@ -390,11 +406,25 @@ class NotCompared(TypedDict):
     runs: dict[str, int]
 
 
+class FailedRuns(TypedDict):
+    """Runs of one agent in one harness that failed or are incomplete.
+
+    `runs` is the number of all its runs there.
+    """
+
+    agent: str
+    harness: str
+    failed: int
+    runs: int
+
+
 class CheckReport(TypedDict):
     """What `Study.check` returns.
 
     If the study names groups of related tasks, each group counts as one task in `tasks` and
     everywhere else, and `tasks_in_groups` is the number of tasks in these groups.
+    `why_without_actions` is the most common reason why completed runs have no usable actions. It is
+    None if there are no such runs, or if most of them have no recorded actions.
     """
 
     scope: Literal["all_tasks", "development_tasks"]
@@ -406,6 +436,8 @@ class CheckReport(TypedDict):
     not_compared: list[NotCompared]
     tests: int
     without_actions: int
+    why_without_actions: str | None
+    failed_runs: list[FailedRuns]
     cutoff_unit: str
     tasks: int
     tasks_held_back: int

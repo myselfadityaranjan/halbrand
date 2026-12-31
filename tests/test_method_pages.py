@@ -167,6 +167,28 @@ def test_the_answers_of_the_check_if_a_harness_is_updated() -> None:
     assert f"said NO in {sum(c.get('no', 0) for c in counts)} of them." in text
 
 
+def test_the_answers_of_the_check_with_long_runs() -> None:
+    data = measured("harness_check/calibration")
+    rows = table("method-check", "### With long runs")
+    kinds = {
+        "Both are equally long": "equally long",
+        "One agent's are longer in both harnesses": "one agent longer",
+        "One agent's are longer in one harness": "one agent longer in one harness",
+        "In each harness, another agent's are longer": "in each harness another agent longer",
+    }
+    habits = {"Alike": "alike", "Different, but the same in both harnesses": "same difference"}
+    seen = set()
+    for row in rows:
+        what, lengths, tasks, *shown = row.values()
+        case = f"long runs, {kinds[lengths]}: {habits[what]}"
+        counts = data[case][tasks]["verdicts"]
+        studies = sum(counts.values())
+        taken = counts.get("runs_go_on", 0)
+        assert shown == [f"{n} of {studies}" for n in (no(counts), taken, yes(counts))], row
+        seen.add((case, tasks))
+    assert len(rows) == len(seen) == 16
+
+
 def test_what_else_the_page_on_the_check_says() -> None:
     text = page("method-check")
     data = measured("harness_check/calibration")

@@ -134,6 +134,6 @@ def test_the_first_page_quotes_the_answers_of_the_check() -> None:
     texts = re.sub(r"\\\n\s*", "", source)
     advice = START.split("## 4. Act on the answer")[1].split("## 5.")[0]
     quotes = re.findall(r'\*\*"(.+?)"\*\*', advice)
-    assert len(quotes) == 5
+    assert len(quotes) == 6
     for quote in quotes:
-        assert f'"{quote}' in texts, quote
+        assert f'"{quote.replace("40 steps", "{seen}")}' in texts, quote

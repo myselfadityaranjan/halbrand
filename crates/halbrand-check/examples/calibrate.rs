@@ -8,8 +8,9 @@
 //! Asks for verdicts on made-up agents whose differences are known. Some of their tasks are
 //! related: in each group, the agents have habits that no other group shows. `named` says that the
 //! study names these groups. In others, one harness is updated during the study, once or 14 times,
-//! and the difference between the agents stays, is lost or turns around in the end. In the last
-//! kind, only the version of the harnesses decides how an agent acts.
+//! and the difference between the agents stays, is lost or turns around in the end. In one kind,
+//! only the version of the harnesses decides how an agent acts. In the last ones, most runs go on
+//! after the last cutoff.
 //!
 //! If a study is given as trials, it also asks about random samples of its tasks:
 //!
@@ -391,6 +392,33 @@ fn add_reports(answers: &mut Answers, name: &str, study: impl Fn(usize, u64) -> 
     }
 }
 
+/// Most runs go on after the last cutoff, at 40 steps. Half of them have more than 60, or more than
+/// 120 where they are longer.
+fn long_runs(answers: &mut Answers) {
+    let is_b = |cell: &Cell| cell.agent == "B";
+    let in_x = |cell: &Cell| cell.harness == "X";
+    let longer: [(&str, &(dyn Fn(&Cell) -> bool + Sync)); 4] = [
+        ("equally long", &|_| false),
+        ("one agent longer", &is_b),
+        ("one agent longer in one harness", &|c| is_b(c) && in_x(c)),
+        ("in each harness another agent longer", &|c| {
+            is_b(c) == in_x(c)
+        }),
+    ];
+    for (name, habits) in [("alike", [NONE; 2]), ("same difference", [READS, EDITS])] {
+        let cells = two_by_two(habits, habits);
+        for (lengths, is_longer) in longer {
+            for (tasks, last) in [(100, STUDIES), (300, LARGE_STUDIES)] {
+                answers.add(&format!("long runs, {lengths}: {name}"), tasks, || {
+                    let median = |cell: &Cell| if is_longer(cell) { 120.0 } else { 60.0 };
+                    let study = |seed| study_with_lengths(tasks, &cells, seed, median);
+                    ask(seeds(last).map(study), true)
+                });
+            }
+        }
+    }
+}
+
 /// Eight agents that act alike in three harnesses make 84 comparisons, and 336 tests.
 fn many_comparisons(answers: &mut Answers) {
     let names = ["a", "b", "c", "d", "e", "f", "g", "h"];
@@ -452,6 +480,7 @@ fn main() {
     made_up(&mut answers);
     many_comparisons(&mut answers);
     versions(&mut answers);
+    long_runs(&mut answers);
     if let Some(path) = args.get(1) {
         let trials = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         real_traces(&mut answers, trials);

@@ -204,6 +204,17 @@ def updated_study(root: Path) -> hb.Study:
     return make_study(root, trials)
 
 
+def long_study(root: Path) -> hb.Study:
+    """All runs go on after the only cutoff, and those of the first task failed."""
+    trials = [
+        trial(f"t{task}", agent, runner, [kind] * 20, status="completed" if task else "failed")
+        for task in range(12)
+        for agent, kind in (("A", "read"), ("B", "open"))
+        for runner in ("x", "y")
+    ]
+    return make_study(root, trials)
+
+
 def reports_of_steps(folder: Path, traces: Path) -> Iterator[tuple[Any, Any]]:
     """The type and the content of what the steps say about a few different studies."""
     write(traces / "harness-1/agent-a/40.json", "{")
@@ -222,6 +233,7 @@ def reports_of_steps(folder: Path, traces: Path) -> Iterator[tuple[Any, Any]]:
     yield reports.TestUse, tested.bundle.record_test_opening(["logistic"])
     yield reports.AuditReport, stopped_audit(folder)
     yield reports.CheckReport, updated_study(folder / "updated.hb").check()
+    yield reports.CheckReport, long_study(folder / "long.hb").check()
     studies = [
         hb.Study.synthetic(folder / "companion.hb"),
         hb.Study.synthetic(folder / "nine.hb", preset="nine_agents"),

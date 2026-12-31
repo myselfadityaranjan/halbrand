@@ -100,8 +100,8 @@ After 5 steps, `across` is lower than `within` here too. But with 40 tasks, that
 <!-- printed -->
 ```text
 ...
-NO for 1 comparison (careful vs quick in editor and terminal). What sets these agents apart
-holds in both harnesses.
+NO for 1 comparison (careful vs quick in editor and terminal). What sets them apart in their
+first 40 steps holds in both harnesses.
 ...
 ```
 
@@ -232,7 +232,7 @@ halbrand check traces --agents careful,quick
 ```text
 Could the harness explain the differences between these agents?
 
-NO. What sets these agents apart holds in both harnesses.
+NO. What sets them apart in their first 40 steps holds in both harnesses.
   Agents            Harness           Tasks          5 steps  10 steps  20 steps  40 steps
   careful vs quick  editor, terminal     60  within     100%      100%      100%      100%
                                              across     100%      100%      100%      100%
@@ -252,9 +252,9 @@ To compare the agents within one harness, put its traces into a folder of their 
 
 ### After NO
 
-You can say that the difference between the two agents holds in both harnesses. Name the two harnesses, because a NO says nothing about a third one. A NO also does not mean that the harness has no effect at all. It means that the drop is less than 10 points at every cutoff.
+You can say that the difference between the two agents holds in both harnesses. Name the two harnesses, because a NO says nothing about a third one. A NO also does not mean that the harness has no effect at all. It means that the drop is less than 10 points at every cutoff, here in the first 40 steps.
 
-If the answer is **"These agents act too much alike to tell apart"**, any difference is too small to matter here: a classifier is right less than 60% of the time. This covers only the type, order and number of their actions.
+If the answer is **"In their first 40 steps, these agents act too much alike to tell apart"**, any difference is too small to matter here: a classifier is right less than 60% of the time. This covers only the type, order and number of their actions.
 
 ### After CAN'T TELL
 
@@ -262,6 +262,7 @@ This is not a weak YES or a weak NO. The first sentence says what is missing, fo
 
 - **"Too few independent tasks were run by both agents in both harnesses."** Run both agents on more tasks. It takes at least 10, and often 100 to 300 to settle the question. If you named groups of related tasks, add tasks from other groups, because each group counts once.
 - **"The harness may matter, but these tasks do not settle it."** Collect more tasks. The number in the last line is a first guess, for the case that the harness does not matter. If it matters a little, [it takes more](method-check.md#the-number-of-tasks-that-a-report-asks-for), and the next report says so. If that is too many for you, report the question as open.
+- **"In their first 40 steps, the harness does not seem to matter. But many runs go on after that"**. The check looked at the start of long runs only. Run it again with a [later cutoff](harness-check.md#runs-that-go-on-after-the-last-cutoff). The last line says which one.
 
 A YES or a CAN'T TELL can also have another reason, such as two agents that never ran in the same harness. [Is it the agent or the harness?](harness-check.md#what-to-do-after-each-answer) lists every answer and what to do.
 

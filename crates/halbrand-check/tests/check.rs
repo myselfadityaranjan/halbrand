@@ -116,31 +116,22 @@ fn a_fixed_opening_is_said_with_the_steps_that_it_hides() {
     );
 }
 
-/// Two agents that act alike, in runs of about 120 steps. `longer` says how many times as long
-/// the runs of an agent in a harness are.
-fn of_length(tasks: usize, longer: fn(&Cell) -> f64) -> Study {
-    let dice = Mutex::new(Dice::new(9));
-    let cells = two_by_two([NONE, NONE], [NONE, NONE]);
-    study_where(tasks, &cells, 1, |cell, actions| {
-        let mut dice = dice.lock().unwrap();
-        let length = 120.0 * longer(cell) * (0.5 * dice.normal()).exp();
-        let habits = |_| dice.usual_action(NONE);
-        *actions = (0..length as usize).map(habits).collect();
-    })
-}
-
 #[test]
 fn what_happens_after_the_last_cutoff_can_take_a_no_away() {
-    let whole_runs = |study| ask(study).comparisons.remove(0);
-    let equal = whole_runs(of_length(400, |_| 1.0));
+    let whole_runs = |median: fn(&Cell) -> f64| {
+        let alike = two_by_two([NONE; 2], [NONE; 2]);
+        ask(study_with_lengths(400, &alike, 9, median))
+            .comparisons
+            .remove(0)
+    };
+    let equal = whole_runs(|_| 120.0);
     assert_eq!(equal.verdict, Verdict::NoDifference);
     let equal = equal.whole_runs.unwrap();
     for mean in equal.mean_actions.as_flattened() {
         assert!((120.0..150.0).contains(mean), "{mean}");
     }
 
-    let one_is_longer = |cell: &Cell| if cell.agent == "B" { 3.0 } else { 1.0 };
-    let found = whole_runs(of_length(400, one_is_longer));
+    let found = whole_runs(|cell| if cell.agent == "B" { 360.0 } else { 120.0 });
     assert_eq!(found.verdict, Verdict::RunsGoOn);
     let long = found.whole_runs.unwrap();
     assert!(long.length_alone.within.iter().all(|w| w.value > 0.85));

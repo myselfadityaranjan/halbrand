@@ -1,4 +1,134 @@
 {
+  "long runs, equally long: alike": {
+    "100": {
+      "verdicts": {
+        "no_difference": 39,
+        "unclear": 161
+      },
+      "coverage": 0.975
+    },
+    "300": {
+      "verdicts": {
+        "no_difference": 72,
+        "unclear": 8
+      },
+      "coverage": 0.9625
+    }
+  },
+  "long runs, equally long: same difference": {
+    "100": {
+      "verdicts": {
+        "holds": 78,
+        "runs_go_on": 2,
+        "unclear": 120
+      },
+      "coverage": 1.0
+    },
+    "300": {
+      "verdicts": {
+        "holds": 80
+      },
+      "coverage": 1.0
+    }
+  },
+  "long runs, in each harness another agent longer: alike": {
+    "100": {
+      "verdicts": {
+        "depends_on_harness": 88,
+        "runs_go_on": 2,
+        "unclear": 110
+      },
+      "coverage": 0.97
+    },
+    "300": {
+      "verdicts": {
+        "depends_on_harness": 80
+      },
+      "coverage": 0.975
+    }
+  },
+  "long runs, in each harness another agent longer: same difference": {
+    "100": {
+      "verdicts": {
+        "runs_go_on": 71,
+        "unclear": 129
+      },
+      "coverage": 0.995
+    },
+    "300": {
+      "verdicts": {
+        "runs_go_on": 80
+      },
+      "coverage": 0.975
+    }
+  },
+  "long runs, one agent longer in one harness: alike": {
+    "100": {
+      "verdicts": {
+        "depends_on_harness": 1,
+        "runs_go_on": 9,
+        "unclear": 190
+      },
+      "coverage": 0.985
+    },
+    "300": {
+      "verdicts": {
+        "depends_on_harness": 5,
+        "runs_go_on": 24,
+        "unclear": 51
+      },
+      "coverage": 0.975
+    }
+  },
+  "long runs, one agent longer in one harness: same difference": {
+    "100": {
+      "verdicts": {
+        "holds": 3,
+        "runs_go_on": 75,
+        "unclear": 122
+      },
+      "coverage": 0.995
+    },
+    "300": {
+      "verdicts": {
+        "holds": 1,
+        "runs_go_on": 79
+      },
+      "coverage": 1.0
+    }
+  },
+  "long runs, one agent longer: alike": {
+    "100": {
+      "verdicts": {
+        "runs_go_on": 2,
+        "unclear": 198
+      },
+      "coverage": 0.985
+    },
+    "300": {
+      "verdicts": {
+        "holds": 9,
+        "runs_go_on": 2,
+        "unclear": 69
+      },
+      "coverage": 0.975
+    }
+  },
+  "long runs, one agent longer: same difference": {
+    "100": {
+      "verdicts": {
+        "holds": 79,
+        "unclear": 121
+      },
+      "coverage": 0.995
+    },
+    "300": {
+      "verdicts": {
+        "holds": 80
+      },
+      "coverage": 1.0
+    }
+  },
   "made up: 8 agents alike in 3 harnesses, 84 comparisons": {
     "30": {
       "verdicts": {

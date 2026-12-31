@@ -6,7 +6,8 @@ In short:
 
 - **If the harness does not matter, a false YES is rare.** The check aims for at most 1 study in 40, however many agents the study compares. In our tests, 2.1% of the studies with 10 tasks had one, and fewer than 1% of the larger ones.
 - **It never said NO when a difference was lost or turned around in the other harness**, in 3,240 made-up studies. If the harness only makes a difference smaller, it often says NO. A NO means that the drop is less than 10 points, not that it is zero.
-- **It often cannot tell.** A NO takes at least 30 tasks, and often hundreds. If the agents are easy to tell apart, fewer can be enough.
+- **It often cannot tell.** A NO takes at least 30 tasks, and often hundreds.
+- **It looks at the start of each run.** A NO covers the first 40 steps, unless you set other cutoffs. [The length of the whole runs](#runs-that-go-on-after-the-last-cutoff) must agree with it.
 - **Do not update a harness during a study.** Each version is looked at on its own, so the answer is more often CAN'T TELL.
 - **Name the groups of related tasks.** Without the names, a false YES can become common.
 
@@ -24,18 +25,44 @@ If what sets the agents apart is about the agents, both work equally well. If it
 ## Step by step
 
 1. Each run becomes a list of [actions](import.md#tools-that-halbrand-does-not-know): `read`, `search`, `edit`, `run`, `test` or `other`. Text, code, paths and commands are not kept.
-2. For each two agents and each two harnesses, the check takes the tasks that both agents ran in both harnesses. Failed runs and runs without usable actions are left out. The report says how many runs had no usable actions.
+2. For each two agents and each two harnesses, the check takes the tasks that both agents ran in both harnesses. Failed runs, incomplete runs and runs without usable actions are left out. The report counts them, and says which agents and harnesses the failed ones belong to.
 3. The classifier sees the first 5, 10, 20 and 40 steps of the two runs. Each of these numbers is a cutoff, and each cutoff gets a result of its own. You can set others in [`study.toml`](settings.md). [Views](features.md) describes what is counted.
 4. The classifier only sees the difference between the two runs. So whatever a harness does to both agents alike cancels out, and so does whatever a task does.
 5. The tasks are divided into five parts. The classifier learns from four of them and is tested on the fifth, until each part was tested once. The check does this for 20 ways to divide the tasks, and takes the mean.
 6. For the uncertainty, the check draws a new random sample of the tasks 50 times, and learns again each time. If the answer is a close one, it draws more samples, 200 in all.
-7. One YES among many comparisons could be chance. So the check sets a stricter limit if it makes more comparisons ([Holm's method](https://www.jstor.org/stable/4615733)). A study in which no harness matters should get any YES at most 1 time in 40. This holds for the question about actions, and again for the question about scores.
+7. The chance of such a drop comes from Student's t distribution. With few tasks, the uncertainty is itself only a guess, and this distribution allows for that. The usual normal curve does not, and it would call a few lucky tasks a clear sign.
+8. One YES among many comparisons could be chance. So the check sets a stricter limit if it makes more comparisons ([Holm's method](https://www.jstor.org/stable/4615733)). A study in which no harness matters should get any YES at most 1 time in 40. This holds for the question about actions, and again for the question about scores.
 
 A drop counts if it is at least 10 points and chance does not explain it. We fixed these 10 points before the first study on real traces.
 
-The question about scores needs no classifier. For each task, the check takes the gap between the scores of the two agents in one harness and subtracts the gap in the other. The answer comes from the mean over all tasks and its 95% interval.
+A NO takes at least 30 independent tasks. With fewer, a few unusual tasks can hide a difference.
+
+## Scores
+
+The question about scores needs no classifier. For each task, the check takes the gap between the scores of the two agents in one harness and subtracts the gap in the other. The mean over all tasks is the change.
+
+- **YES** if chance does not explain the change. This too comes from Student's t distribution, with a stricter limit for more comparisons.
+- **NO** if there are at least 30 tasks and the 95% interval of the change stays within a tenth of the range of the scores. The range goes from the lowest to the highest score in the study, so the unit of the scores does not matter. If all scores are equal, it is 1.
+- **CAN'T TELL** otherwise.
+
+The interval is never narrower than chance allows for small studies. Say that all of 50 tasks had the same gap in both harnesses. Still, a few other tasks could have another one. So the uncertainty is at least 1.5 divided by the number of tasks, as a share of the range.
+
+**Failed runs.** The check takes all scores that it knows. Before it says NO, it asks again, and gives an agent the lowest score of the study for each task on which all its runs failed without a score. If the interval then goes beyond a tenth of the range, the answer is CAN'T TELL. A YES never comes from this.
 
 The same study always gets the same answer, on every system.
+
+## Runs that go on after the last cutoff
+
+Agents can act alike in their first 40 steps and differ later. If more than a tenth of the runs go on after the last cutoff, the check gives a NO only if the lengths of the whole runs agree with it. It asks a classifier that sees nothing but the number of actions of each whole run. One of these must be true:
+
+- It is right less than 60% of the time in each harness. So the lengths hardly differ.
+- The agents differ in both harnesses, and the length sets them apart in the same way in both: the 95% interval of the drop stays below 10 points.
+
+If neither is true, the answer is CAN'T TELL (`runs_go_on`). This rule never makes a YES.
+
+For the first point, the check uses the plain number and not its interval. The interval would be stricter, but with 100 tasks it would take away almost half of the right NOs. [The measurements](#with-long-runs) show what the rule finds and what it costs.
+
+If some run does not say how long it was, the check cannot ask this. A NO then covers the steps up to the last cutoff and nothing more.
 
 ## Repeated runs
 
@@ -98,6 +125,8 @@ We asked the check about made-up agents whose differences are known. There were 
 
 All other answers were CAN'T TELL.
 
+These studies were made before the check had three of its rules: a NO takes 30 tasks, the chance comes from Student's t distribution, and the lengths of whole runs must agree with a NO. With these rules, there is no NO with 20 tasks, and with 10 or 20 tasks both a false YES and a right YES are a little rarer. The same is true of the next tables, except for the one [with long runs](#with-long-runs).
+
 - **A wrong NO.** This never happened in the 3,240 studies behind the last two columns. If the difference was half as large in the second harness, 76 of 80 studies with 300 tasks said NO, because such a drop can be below 10 points.
 - **CAN'T TELL.** If the harness does not matter, 80% of the studies with 100 tasks still end with this answer. The report then [asks for a number of tasks](#the-number-of-tasks-that-a-report-asks-for). If the study already has that many and one of the agents did not run them all, the report says so.
 - **A false YES.** The worst kind and size had 7 in 200. We also made 80 studies with 84 comparisons each. One of them had a false YES.
@@ -156,6 +185,35 @@ All other answers were CAN'T TELL, except for 2 false YES in the 1,400 studies i
 - **A right YES is rarer too**, because each version has fewer tasks and the check makes more comparisons.
 
 In 280 more studies, the two agents ran in different versions of both harnesses for 91% of the tasks, and only the version decided how they act. The check said NO in 4 of them.
+
+### With long runs
+
+Here most runs go on after the last cutoff, at 40 steps. Half of them have more than 60 steps, or more than 120 where they are longer. The agents are alike in all other ways. There were 200 studies of each kind with 100 tasks, and 80 with 300 tasks:
+
+| What the agents do | Their runs | Tasks | NO | NO, but the lengths speak against it: CAN'T TELL | YES |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Alike | Both are equally long | 100 | 39 of 200 | 0 of 200 | 0 of 200 |
+| Alike | Both are equally long | 300 | 72 of 80 | 0 of 80 | 0 of 80 |
+| Alike | One agent's are longer in both harnesses | 100 | 0 of 200 | 2 of 200 | 0 of 200 |
+| Alike | One agent's are longer in both harnesses | 300 | 9 of 80 | 2 of 80 | 0 of 80 |
+| Alike | One agent's are longer in one harness | 100 | 0 of 200 | 9 of 200 | 1 of 200 |
+| Alike | One agent's are longer in one harness | 300 | 0 of 80 | 24 of 80 | 5 of 80 |
+| Alike | In each harness, another agent's are longer | 100 | 0 of 200 | 2 of 200 | 88 of 200 |
+| Alike | In each harness, another agent's are longer | 300 | 0 of 80 | 0 of 80 | 80 of 80 |
+| Different, but the same in both harnesses | Both are equally long | 100 | 78 of 200 | 2 of 200 | 0 of 200 |
+| Different, but the same in both harnesses | Both are equally long | 300 | 80 of 80 | 0 of 80 | 0 of 80 |
+| Different, but the same in both harnesses | One agent's are longer in both harnesses | 100 | 79 of 200 | 0 of 200 | 0 of 200 |
+| Different, but the same in both harnesses | One agent's are longer in both harnesses | 300 | 80 of 80 | 0 of 80 | 0 of 80 |
+| Different, but the same in both harnesses | One agent's are longer in one harness | 100 | 3 of 200 | 75 of 200 | 0 of 200 |
+| Different, but the same in both harnesses | One agent's are longer in one harness | 300 | 1 of 80 | 79 of 80 | 0 of 80 |
+| Different, but the same in both harnesses | In each harness, another agent's are longer | 100 | 0 of 200 | 71 of 200 | 0 of 200 |
+| Different, but the same in both harnesses | In each harness, another agent's are longer | 300 | 0 of 80 | 80 of 80 | 0 of 80 |
+
+All other answers were CAN'T TELL for lack of tasks.
+
+- **It costs few right answers.** Where the runs are equally long, the rule took away 2 of 271 right NOs.
+- **It finds what the first 40 steps do not show.** Where only one harness makes the runs of an agent longer, or each harness makes another agent's runs longer, a NO would be wrong. The rule took away nearly all of these.
+- **A YES here is right.** Shorter runs of some agents end before step 40, so the cutoffs see the difference as well.
 
 ### On real traces
 

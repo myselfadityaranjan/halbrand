@@ -69,9 +69,10 @@ Each number of steps is a [cutoff](concepts.md#cutoff): the check looks at a run
 | CAN'T TELL (`too_few_tasks`) | Fewer than 10 independent tasks were run by both agents in both harnesses | Run both agents on more tasks. If you named groups, take tasks from other groups, because each group counts once |
 | CAN'T TELL (`versions_differ`) | The difference holds, but the versions of the harnesses could explain it as well | Run them in the same version of at least one harness, and [record it](import.md#versions-of-a-harness) |
 | CAN'T TELL (`mixed_versions`) | A harness ran in several versions, each with too few tasks to look at on its own | Run both agents on all tasks in one version of each harness |
+| CAN'T TELL (`runs_go_on`) | Up to the last cutoff, the answer would be NO. But many runs go on after it, and their lengths speak against a NO | [Use a later cutoff](#runs-that-go-on-after-the-last-cutoff) |
 | CAN'T TELL (`unclear`) | The tasks do not settle it | Run more tasks. The report says [about how many](method-check.md#the-number-of-tasks-that-a-report-asks-for), if the harness does not matter |
-| NO (`no_difference`) | At every cutoff, the agents are told apart less than 60% of the time | Say that they act alike in the type, order and number of actions. Do not say that they are the same |
-| NO (`holds`) | They are told apart in both harnesses, and "across" is less than 10 points below "within" at every cutoff | Report the difference, and name both harnesses |
+| NO (`no_difference`) | At every cutoff, the agents are told apart less than 60% of the time | Say that they act alike in the type, order and number of their first actions, and up to which cutoff. Do not say that they are the same |
+| NO (`holds`) | They are told apart in both harnesses, and "across" is less than 10 points below "within" at every cutoff | Report the difference, name both harnesses, and say up to which cutoff you looked |
 
 The words in code are the `verdict` in the output of `--json`. The [exit code](pipelines.md#exit-codes) of the command says the same to a script.
 
@@ -97,11 +98,57 @@ In mini-swe-agent, Qwen3-Coder solves 9 fewer tasks in 100 than Sonnet 4. In Ope
 | --- | --- | --- |
 | YES (`changes_with_harness`) | The gap differs, and chance does not explain it | Name the harness with every score |
 | CAN'T TELL (`unclear`) | The tasks do not settle it | Run more tasks |
-| NO (`holds`) | The 95% interval for the change stays within a tenth of the scale, such as 0.1 for scores between 0 and 1 | Report the gap, and name both harnesses |
+| CAN'T TELL (`failed_runs`) | The answer would be NO, but only as long as the failed runs are left out | [Find out why they failed](#failed-runs), and run them again |
+| NO (`holds`) | The 95% interval for the change stays within a tenth of the range of the scores, such as 0.1 for scores from 0 to 1 | Report the gap, and name both harnesses |
 
-- This takes 10 independent tasks on which both agents have a score in both harnesses. With fewer, the report does not ask the question.
+- This takes 10 independent tasks on which both agents have a score in both harnesses, and a NO takes 30. With fewer than 10, the report does not ask the question.
+- The range goes from the lowest to the highest score in the study. So the answer is the same whether you write 0.7 or 70%.
 - A score counts even if the agent ran out of time, did nothing or left no readable trace. Only a run that [something else ended](import.md#runs-that-something-else-ended) has no score.
 - If some runs have a score and others only say whether the task was solved, the check uses the one that more runs have. Solved counts as 1, and not solved as 0.
+
+## What the check does not see
+
+### Runs that go on after the last cutoff
+
+The check looks at the first 40 steps of each run, or up to the last cutoff that you set. Two agents can start alike and work differently later.
+
+If more than a tenth of the runs go on after the last cutoff, the check also looks at the number of actions of the whole runs. The answer is a NO only if these numbers agree with it. If not, it is CAN'T TELL (`runs_go_on`), with the mean numbers and what to do:
+
+<!-- not printed: these made-up traces are not in the repository -->
+```text
+CAN'T TELL. In their first 40 steps, the harness does not seem to matter. But many runs go on
+after that, and their lengths tell these agents apart in at least one harness.
+  Agents              Harness          Tasks          5 steps  10 steps  20 steps  40 steps
+  agent-a vs agent-b  mini, openhands    300  within      49%       53%       50%       52%
+                                              across      49%       48%       50%       52%
+  agent-a vs agent-b: The mean number of actions of a whole run is 50 vs 199 in mini and 200 vs
+  50 in openhands.
+  -> Look at more of each run, with a later cutoff in study.toml. Write `cutoffs_steps = [5, 10,
+     20, 40, 220]` there, or read the traces with `--cutoffs 5,10,20,40,220`.
+```
+
+To look at more of each run, name a later cutoff:
+
+- For a folder of traces, use `--cutoffs 5,10,20,40,220` with `check` or `import`.
+- For a study, change `cutoffs_steps` in its [`study.toml`](settings.md#change-a-setting).
+
+A NO never says anything about actions after the last cutoff, except how many there were. The report names the cutoff in every NO.
+
+### Failed runs
+
+A run failed if [something other than the agent ended it](import.md#runs-that-something-else-ended), such as the machine or the service of the model. The check leaves out its actions, because a run that was cut short says little about its agent. The same is true of a run that lost events.
+
+This can hide a difference. If an agent only fails on hard tasks in one harness, the other runs look better than the agent is. So the report has a warning that counts these runs by agent and harness:
+
+<!-- not printed: these made-up traces are not in the repository -->
+```text
+Warning: Failed and incomplete runs are left out, except for known scores: 663 of 1500 of
+agent-a in mini. If the agent or the harness made them fail, the answers may be wrong.
+```
+
+For scores, the check also asks what the answer would be if every failed run had the lowest score of the study. If a NO does not survive this, it becomes CAN'T TELL (`failed_runs`). This never makes a YES. A failed run that was tried again does not matter here, because the good run counts.
+
+For actions, the check cannot know what a failed run would have done. If many runs failed, find out why before you trust the answer.
 
 ## Read a YES more closely
 
@@ -135,4 +182,4 @@ If the harness does not matter, a false YES comes up in about 1 study in 40, or 
 - **Anything about other harnesses.** A NO covers the two harnesses that were compared. If you want to say something about a model in general, add a harness, not more tasks.
 - **Which agent is better.** The check says whether the gap between two scores depends on the harness, not whether the gap itself is more than chance.
 - **Why the harness matters.** The prompt, the tools, the step limit or the version could each be the cause.
-- **That two agents are the same.** `no_difference` covers only the type, order and number of actions.
+- **That two agents are the same.** `no_difference` covers only the type, order and number of actions up to the last cutoff.

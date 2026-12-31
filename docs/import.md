@@ -178,7 +178,7 @@ A run that hit a limit, filled its context window or got stuck in a loop is not 
 
 An error that Halbrand does not know counts as the agent's doing, except in [older versions of Harbor](#runs-made-with-harbor).
 
-A failed run stays in the study, with its cost and without its score. `check` leaves it out. `diff` counts it as not solved, because the new version may be the cause. The score of every other run counts, even if its trace is missing or damaged.
+A failed run stays in the study, with its cost and without its score. `check` leaves it out, [counts it by agent and harness, and says what it could change](harness-check.md#failed-runs). `diff` counts it as not solved, because the new version may be the cause. The score of every other run counts, even if its trace is missing or damaged.
 
 In OpenTelemetry, the error is the `error.type` of the agent's span. If there is none and the status of the span is an error, it is the `exception.type` of its last exception. If a run has several agents, only the last ones count, after which no other agent started, and the spans around them.
 

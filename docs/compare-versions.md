@@ -132,6 +132,10 @@ A different way of working is not a fault. It tells you where to look if the res
 
 A YES is about the average over all tasks. If the new version tests more on some tasks and less on others, and both cancel out, that is no change here. Failed runs and runs without recorded actions are left out of this answer.
 
+If one version has many more runs of each task than the other, a YES can also come up although the average is the same: [in up to 15% of made-up studies](method-diff.md#two-cases-with-more-false-alarms) with 10 runs against one. So run both versions about equally often.
+
+**One very expensive run can be missing.** The intervals for the cost and the number of actions assume that no rare run costs many times more than the others. If 2 of 100 runs run away, a study with 50 tasks may contain none of them. In [such studies](method-diff.md#two-cases-with-more-false-alarms), about 1 in 9 showed a saving that is not there. So look at the most expensive runs before you report a saving.
+
 ## When there is no fair comparison
 
 The report then starts with CAN'T TELL and gives no numbers:

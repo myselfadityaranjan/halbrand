@@ -82,7 +82,9 @@ If you check a folder of traces, there is one more field: `import`. It contains 
 | `versions` | object of objects of lists of texts and nulls | The versions that each agent ran in, by harness and then by agent. Null stands for runs that do not say it. |
 | `not_compared` | list of [`NotCompared`](#notcompared) | Runs of two agents on the same tasks that are in no comparison, because of their versions. |
 | `tests` | whole number | How many tests the answers allow for. |
-| `without_actions` | whole number | Completed runs that were left out, because they have no recorded actions. |
+| `without_actions` | whole number | Completed runs that were left out, because they have no usable actions. |
+| `why_without_actions` | text or null | The most common reason for that. Null if there are no such runs, or if most of them have no recorded actions at all. |
+| `failed_runs` | list of [`FailedRuns`](#failedruns) | Where runs were left out because they failed or are incomplete. Empty if there are none. |
 | `cutoff_unit` | text | What the cutoffs count: `steps` or `ms`. |
 | `tasks` | whole number | How many tasks were looked at. If the study has groups of related tasks, each group counts as one task here and everywhere below. |
 | `tasks_held_back` | whole number | Tasks that a plan keeps for later tests, so they were not looked at. |
@@ -109,6 +111,7 @@ Could the harness explain the difference between two agents?
 | `runs` | whole number | Runs that were compared. |
 | `runs_left_out` | list of whole numbers, not always there | For each agent, how many other runs of these tasks were left out, because the other agent had no run to compare them with. The field is left out if there are none. |
 | `steps` | list of [`AtCutoff`](#atcutoff) | The numbers behind the answer, one entry for each cutoff. |
+| `whole_runs` | [`WholeRuns`](#wholeruns) or null | How long the runs are in all. Null if at most a tenth of them go on after the last cutoff, or if some run does not say how long it was. |
 
 ### `AtCutoff`
 
@@ -135,6 +138,16 @@ The same numbers for a classifier that only counts actions.
 | `within` | list of [`Estimate`](#estimate) | As above. |
 | `across` | list of [`Estimate`](#estimate) | As above. |
 | `drop` | [`Estimate`](#estimate) | As above. |
+
+### `WholeRuns`
+
+The whole runs of two agents, of which many go on after the last cutoff.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `mean_actions` | list of lists of numbers | The mean number of actions of a run, by harness and then by agent. |
+| `nine_in_ten` | whole number | Nine of ten runs have at most this many actions. |
+| `length_alone` | [`LengthAlone`](#lengthalone) | What a classifier finds out from the number of actions of the whole runs. |
 
 ### `Estimate`
 
@@ -183,6 +196,17 @@ Runs of two agents on the same tasks that are in no comparison, because too few 
 | `agents` | list of texts | The two agents. |
 | `harnesses` | list of texts | The harnesses. |
 | `runs` | object of whole numbers | How many runs there are in each version. |
+
+### `FailedRuns`
+
+Runs of one agent in one harness that failed or are incomplete, so that their actions do not count.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `agent` | text | The agent. |
+| `harness` | text | The harness. |
+| `failed` | whole number | How many of its runs there failed or are incomplete. |
+| `runs` | whole number | All its runs there. |
 
 ## `halbrand diff`
 
@@ -1316,6 +1340,7 @@ Some fields only have certain words as their value.
 | `too_few_tasks` | Both ran fewer than 10 of the same independent tasks in both harnesses. |
 | `versions_differ` | What sets them apart holds in both harnesses, but different versions of these could also explain it. |
 | `mixed_versions` | A harness ran in several versions, each with too few tasks to look at on its own. |
+| `runs_go_on` | Up to the last cutoff, the harness does not seem to matter. But many runs go on after it, and their lengths speak against a NO. |
 | `unclear` | The harness may matter, but these tasks do not settle it. |
 | `no_difference` | The agents act too much alike to tell apart. The answer is no. |
 | `holds` | What sets them apart holds in both harnesses. The answer is no. |
@@ -1326,6 +1351,7 @@ Some fields only have certain words as their value.
 | --- | --- |
 | `changes_with_harness` | The gap changes with the harness. |
 | `unclear` | These tasks do not settle it. |
+| `failed_runs` | The gap is about the same only as long as the failed runs are left out. |
 | `holds` | The gap is about the same in both harnesses. |
 
 ### `CoverageStatus`

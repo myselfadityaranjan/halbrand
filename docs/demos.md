@@ -38,8 +38,8 @@ YES. What sets these agents apart in one harness does not fully carry over to th
 
 ...
 
-NO for 1 comparison (careful vs quick in editor and terminal). What sets these agents apart
-holds in both harnesses.
+NO for 1 comparison (careful vs quick in editor and terminal). What sets them apart in their
+first 40 steps holds in both harnesses.
 ...
 ```
 
