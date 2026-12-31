@@ -551,6 +551,27 @@ fn stopping_the_options_also_stops_the_study_that_was_imported_with_them() {
 }
 
 #[test]
+fn a_stop_reaches_what_is_still_used_although_the_study_in_between_is_gone() {
+    let folder = traces(3);
+    let at = |name: &str| folder.path().join(name);
+    let top = ImportOptions::default();
+    let (between, _) = Study::import(at("traces"), at("a.hb"), &top).unwrap();
+    let below = ImportOptions {
+        stop: between.stop_signal(),
+        ..ImportOptions::default()
+    };
+    let (study, _) = Study::import(at("traces"), at("b.hb"), &below).unwrap();
+    let bundle = between.bundle().clone();
+    drop((between, below));
+    study.plan().unwrap();
+    bundle.write_outcomes(&[]).unwrap();
+    top.stop.stop();
+    assert!(matches!(study.plan(), Err(Error::Stopped)));
+    let written = bundle.write_outcomes(&[]);
+    assert!(matches!(written, Err(BundleError::Stopped)));
+}
+
+#[test]
 fn a_failed_import_leaves_nothing_behind() {
     let folder = traces(1);
     let bad = json!({ "messages": [{ "role": "assistant", "tool_calls": [

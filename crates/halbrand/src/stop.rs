@@ -1,52 +1,62 @@
 //! Stops a step from another thread.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use crate::error::{Error, Result};
 
 /// Stops steps from another thread. A step that is stopped stores no report. Every clone of a
 /// signal is the same signal.
 #[derive(Debug, Clone, Default)]
-pub struct StopSignal(Arc<Shared>);
-
-#[derive(Debug, Default)]
-struct Shared {
+pub struct StopSignal {
     is_stopped: Arc<AtomicBool>,
-    /// Signals that stop with this one, but not the other way round.
-    children: Mutex<Vec<Weak<Shared>>>,
+    below: Flags,
+    /// The `below` of every signal that this one stops with.
+    above: Vec<Flags>,
 }
 
-impl Shared {
-    fn stop(&self) {
-        self.is_stopped.store(true, Ordering::Relaxed);
-        let children = self.children.lock();
-        let children = children.unwrap_or_else(PoisonError::into_inner);
-        for child in children.iter().filter_map(Weak::upgrade) {
-            child.stop();
-        }
+/// The flags of all signals that stop with another one. None depends on a signal in between, which
+/// can be gone.
+#[derive(Debug, Clone, Default)]
+struct Flags(Arc<Mutex<Vec<Weak<AtomicBool>>>>);
+
+impl Flags {
+    fn lock(&self) -> MutexGuard<'_, Vec<Weak<AtomicBool>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn add(&self, flag: &Arc<AtomicBool>) {
+        let mut flags = self.lock();
+        flags.retain(|flag| flag.strong_count() > 0);
+        flags.push(Arc::downgrade(flag));
     }
 }
 
 impl StopSignal {
     /// Makes the running step, and every later one, fail with [`Error::Stopped`].
     pub fn stop(&self) {
-        self.0.stop();
+        self.is_stopped.store(true, Ordering::Relaxed);
+        for flag in self.below.lock().iter().filter_map(Weak::upgrade) {
+            flag.store(true, Ordering::Relaxed);
+        }
     }
 
     /// A signal that this one stops too, and that stops nothing else.
     pub(crate) fn child(&self) -> Self {
-        let children = self.0.children.lock();
-        let mut children = children.unwrap_or_else(PoisonError::into_inner);
-        children.retain(|child| child.strong_count() > 0);
-        // Read under the lock, so that a stop at this moment is not missed.
-        let is_stopped = AtomicBool::new(self.check().is_err());
-        let child = Arc::new(Shared {
-            is_stopped: Arc::new(is_stopped),
-            children: Mutex::default(),
-        });
-        children.push(Arc::downgrade(&child));
-        Self(child)
+        let mut above = self.above.clone();
+        above.push(self.below.clone());
+        let child = Self {
+            above,
+            ..Self::default()
+        };
+        for flags in &child.above {
+            flags.add(&child.is_stopped);
+        }
+        // Looked at last, so that a stop at this moment is not missed.
+        if self.check().is_err() {
+            child.stop();
+        }
+        child
     }
 
     /// The flag of this signal for a handler of the system. It does not reach the children.
@@ -56,7 +66,7 @@ impl StopSignal {
     }
 
     pub(crate) fn flag(&self) -> &Arc<AtomicBool> {
-        &self.0.is_stopped
+        &self.is_stopped
     }
 
     /// Fails if the step should stop.
@@ -72,6 +82,7 @@ impl StopSignal {
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::Ordering;
+    use std::{iter, thread};
 
     use super::StopSignal;
 
@@ -107,8 +118,27 @@ mod tests {
         for _ in 0..100 {
             signal.child();
         }
-        assert!(signal.0.children.lock().unwrap().len() <= 2);
+        assert!(signal.below.lock().len() <= 2);
         signal.stop();
         assert!(kept.check().is_err());
+    }
+
+    #[test]
+    fn a_stop_reaches_a_child_that_is_made_at_the_same_moment() {
+        for _ in 0..200 {
+            let signal = StopSignal::default();
+            let is_running = |child: &StopSignal| child.check().is_ok();
+            let make = || iter::repeat_with(|| signal.child()).take_while(is_running);
+            let children = thread::scope(|scope| {
+                // Several threads wait for each other, so that each needs more time for a child.
+                let makers = [(); 4].map(|()| scope.spawn(|| make().collect::<Vec<_>>()));
+                while signal.below.lock().is_empty() {
+                    thread::yield_now();
+                }
+                signal.stop();
+                makers.map(|maker| maker.join().unwrap())
+            });
+            assert!(!children.iter().flatten().any(is_running));
+        }
     }
 }
