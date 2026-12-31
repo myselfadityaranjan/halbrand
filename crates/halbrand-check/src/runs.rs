@@ -118,6 +118,11 @@ impl Run {
 /// still exact enough to compare.
 const LARGEST: f64 = 1e15;
 
+pub fn too_large(what: &str, value: f64) -> Option<String> {
+    let large = value.abs() > LARGEST;
+    large.then(|| format!("{what} is {value:e}, which is too large to compare"))
+}
+
 /// What every run of a study must look like.
 pub struct Shape {
     /// The length of the vectors of each measure, once one was seen.
@@ -156,10 +161,6 @@ impl Shape {
         if run.cost_usd.is_some_and(|c| !c.is_finite() || c < 0.0) {
             return Some("the cost is not a number of zero or more".into());
         }
-        let too_large = |what: &str, value: f64| {
-            let large = value.abs() > LARGEST;
-            large.then(|| format!("{what} is {value:e}, which is too large to compare"))
-        };
         let mut vectors = run.features.iter().flatten().flatten();
         let mut actions = run.actions.values();
         (vectors.find_map(|value| too_large("a value", *value)))

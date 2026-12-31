@@ -29,10 +29,11 @@ pub fn read_stored_json<T: DeserializeOwned>(json: &str) -> AnorResult<T> {
     }
     let mut json = serde_json::Deserializer::from_str(json);
     let value = serde_path_to_error::deserialize(&mut json).map_err(|error| {
-        let place = shortened(&error.path().to_string(), LONGEST_PLACE);
+        let place = place("", error.path());
+        let place = shortened(place.trim_start_matches('.'), LONGEST_PLACE);
         let (line, problem) = (error.inner().line(), stored_json_problem(error.inner()));
         AnorError::Json(match place.as_str() {
-            "" | "." | "?" => format!("line {line}: {problem}"),
+            "" => format!("line {line}: {problem}"),
             place => format!("line {line}, at {place}: {problem}"),
         })
     })?;
@@ -131,19 +132,21 @@ mod tests {
         assert_eq!(problem("{}"), "line 1: the field 'names' is missing");
         assert_eq!(
             problem("{\"names\": {\"secret"),
-            "line 1, at names.?: this is not valid JSON"
+            "line 1, at names: this is not valid JSON"
         );
         assert_eq!(
             problem("{\"names\": {}} secret"),
             "line 1: there is text after the end"
         );
-        let hostile = format!("{{\"names\": {{\"\\u001b[2J{}\": 1}}}}", "x".repeat(999));
-        let problem = problem(&hostile);
-        assert!(
-            problem.starts_with("line 1, at names.\\u{1b}[2Jxxx"),
-            "{problem}"
+        // A file can hold any text as a name, and the name of a model or a file helps to find it.
+        assert_eq!(
+            problem("{\"names\": {\"\\u001b[2J a secret\": 1}}"),
+            format!("line 1, at names.a field with an odd name: {wrong}")
         );
-        assert!(problem.len() < 200, "{problem}");
+        assert_eq!(
+            problem("{\"names\": {\"model/tree.json\": 1}}"),
+            format!("line 1, at names.model/tree.json: {wrong}")
+        );
         assert!(read_stored_json::<Stored>("{\"names\": {\"a\": [1]}}\n").is_ok());
     }
 

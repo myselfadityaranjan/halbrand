@@ -83,6 +83,115 @@ fn traces_are_checked_as_if_they_were_imported_first() {
     assert_eq!(some, imported(&traces, &folder.path().join("two.hb")));
 }
 
+/// A mini-swe-agent trace of some commands. `name` makes it differ from others.
+fn mini(name: &str, version: Option<&str>, commands: &[&str]) -> String {
+    let replies = commands.iter().map(
+        |command| json!({ "role": "assistant", "content": format!("```bash\n{command}\n```") }),
+    );
+    let replies: Vec<Value> = replies.collect();
+    let info = json!({
+        "exit_status": "Submitted",
+        "submission": "",
+        "mini_version": version,
+        "model_stats": { "api_calls": commands.len(), "instance_cost": 0.0 },
+    });
+    json!({ "name": name, "info": info, "messages": replies }).to_string()
+}
+
+/// `careful` and `quick` ran in the editor and the terminal, and `lone` only in the shell. `careful`
+/// was there as well.
+fn uneven(folder: &Path) {
+    let places = [
+        ("editor", "careful"),
+        ("editor", "quick"),
+        ("terminal", "careful"),
+        ("terminal", "quick"),
+        ("shell", "careful"),
+        ("shell", "lone"),
+    ];
+    for (harness, agent) in places {
+        // Nobody else ran the last two tasks of `lone`.
+        let tasks = if agent == "lone" { 4..12 } else { 0..10 };
+        for task in tasks {
+            let name = format!("{harness}/{agent}/{task:02}.json");
+            let commands: &[&str] = match agent {
+                "careful" => &["cat a.py", "pytest", "cat b.py"],
+                _ if task % 3 == 0 => &["sed -i s/a/b/ a.py"],
+                _ => &["sed -i s/a/b/ a.py", "pytest"],
+            };
+            let version = (agent != "lone").then_some(if agent == "quick" { "2" } else { "1" });
+            let content = match name.as_str() {
+                "terminal/quick/03.json" => "{".to_owned(),
+                // Two files that hold the same.
+                "editor/quick/04.json" | "shell/lone/04.json" => mini("copy", version, commands),
+                "shell/careful/04.json" => {
+                    mini("copy", Some("2"), &["sed -i s/a/b/ a.py", "pytest"])
+                }
+                _ => mini(&name, version, commands),
+            };
+            let file = folder.join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, content).unwrap();
+        }
+    }
+}
+
+/// Every choice from a list, from none of it to all.
+fn choices(all: &[&str]) -> Vec<Vec<String>> {
+    let is_in = |choice: usize, i: usize| choice >> i & 1 == 1;
+    let choose = |choice| {
+        let chosen = all.iter().enumerate().filter(|(i, _)| is_in(choice, *i));
+        chosen.map(|(_, name)| (*name).to_owned()).collect()
+    };
+    (0..1 << all.len()).map(choose).collect()
+}
+
+#[test]
+fn any_part_of_a_folder_is_checked_like_that_part_of_its_study() {
+    let folder = tempdir().unwrap();
+    let traces = folder.path().join("traces");
+    uneven(&traces);
+    let options = ImportOptions::default();
+    let (study, report) = Study::import(&traces, folder.path().join("s.hb"), &options).unwrap();
+    assert!(report.warnings.len() > 3, "{:?}", report.warnings);
+    let check = |agents: &[String], harnesses: &[String]| {
+        let only = Selection {
+            agents: agents.to_vec(),
+            harnesses: harnesses.to_vec(),
+        };
+        let of_study = study
+            .check_some(&only, &|_| ())
+            .map_err(|error| error.to_string());
+        let of_traces = check_traces(&traces, &options, &only, &|_| ());
+        let of_traces = of_traces.map(|(check, _)| check).map_err(|e| e.to_string());
+        assert_eq!(of_traces, of_study, "{only:?}");
+        of_study
+    };
+    let mut refused = BTreeSet::new();
+    for agents in choices(&["careful", "quick", "lone"]) {
+        for harnesses in choices(&["editor", "terminal", "shell"]) {
+            refused.extend(check(&agents, &harnesses).err());
+        }
+    }
+    let nowhere = |agent: &str, places: &str| {
+        format!(
+            "the agent '{agent}' has no run in the chosen harnesses, only in {places}; choose others"
+        )
+    };
+    let expected = [
+        "a check needs at least two agents".to_owned(),
+        nowhere("lone", "shell"),
+        nowhere("quick", "editor and terminal"),
+    ];
+    assert_eq!(refused, BTreeSet::from(expected));
+
+    // Nobody asked about `lone`, and it did not run there.
+    let both = check(&[], &names(&["editor", "terminal"])).unwrap();
+    let compared = both.found.comparisons.iter();
+    let compared: Vec<_> = compared.map(|c| c.agents.clone()).collect();
+    assert_eq!(compared, [["careful", "quick"]]);
+}
+
 #[test]
 fn a_warning_takes_no_row_from_the_tables() {
     let folder = tempdir().unwrap();
@@ -353,6 +462,21 @@ fn warnings_are_only_about_the_agents_that_are_compared() {
     assert_eq!(warnings, [""; 0]);
     let (check, _) = check_traces(at("all"), &options, &some, &|_| ()).unwrap();
     assert_eq!(check.warnings, [""; 0]);
+}
+
+#[test]
+fn a_folder_can_be_written_in_two_ways() {
+    let folder = tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    write(&at("all/runs.jsonl"), &third_is_odd());
+    fs::write(at("all/notes.txt"), "to do").unwrap();
+    let both = agents("v1", "third");
+    let report = between(&at("all"), &at("all"), &both);
+    let ignored = |warning: &&String| warning.contains("1 file in ");
+    assert_eq!(report.warnings.iter().filter(ignored).count(), 1);
+    let versions = |warning: &String| warning.starts_with("mini did not run in the same version");
+    assert!(report.warnings.iter().any(versions), "{report}");
+    assert_eq!(between(&at("all"), &at("all/../all"), &both), report);
 }
 
 #[test]

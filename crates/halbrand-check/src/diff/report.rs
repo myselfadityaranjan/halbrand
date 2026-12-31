@@ -202,7 +202,7 @@ impl Results {
     /// `82.0%`, or `0.713` for scores.
     fn level(&self, value: f64) -> String {
         match self.outcome {
-            Outcome::Score => format!("{value:.*}", self.digits()),
+            Outcome::Score => number(value, self.digits()),
             _ => format!("{:.1}%", 100.0 * value),
         }
     }
@@ -217,14 +217,14 @@ impl Results {
 
     /// `5 points`, or `0.05` for scores.
     fn size(&self, change: f64) -> String {
-        let number = |value: f64| {
-            let text = format!("{value:.*}", self.digits());
-            let short = text.trim_end_matches('0').trim_end_matches('.');
-            short.to_owned()
+        let short = |value: f64| {
+            let text = number(value, self.digits());
+            let (value, power) = text.split_at(text.find('e').unwrap_or(text.len()));
+            value.trim_end_matches('0').trim_end_matches('.').to_owned() + power
         };
         match self.outcome {
-            Outcome::Score => number(change),
-            _ => format!("{} points", number(100.0 * change)),
+            Outcome::Score => short(change),
+            _ => format!("{} points", short(100.0 * change)),
         }
     }
 
@@ -410,7 +410,7 @@ impl Comparison {
 
     fn row(&self, label: String, change: &Change, unit: &str, digits: usize) -> Vec<String> {
         let digits = self::digits(digits, change.old.max(change.new));
-        let level = |x: f64| format!("{unit}{x:.digits$}");
+        let level = |x: f64| format!("{unit}{}", number(x, digits));
         let moved = |x: f64| {
             let text = signed(x, digits);
             match text.strip_prefix(['+', '-']) {
@@ -685,12 +685,20 @@ fn digits(least: usize, number: f64) -> usize {
     least.max(below.count())
 }
 
+/// `1.3`, or `1.300e12` for a number that is too long for a table.
+fn number(value: f64, digits: usize) -> String {
+    match value.abs() < 1e9 {
+        true => format!("{value:.digits$}"),
+        false => format!("{value:.3e}"),
+    }
+}
+
 /// `+1.3`, `-0.4`, or `0.0` for anything that rounds to zero.
 fn signed(value: f64, digits: usize) -> String {
-    let text = format!("{value:+.digits$}");
-    if text.contains(|c: char| c.is_ascii_digit() && c != '0') {
-        text
-    } else {
-        text[1..].into()
+    let size = number(value.abs(), digits);
+    match size.contains(|c: char| c.is_ascii_digit() && c != '0') {
+        true if value < 0.0 => format!("-{size}"),
+        true => format!("+{size}"),
+        false => size,
     }
 }

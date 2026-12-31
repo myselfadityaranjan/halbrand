@@ -14,7 +14,9 @@ Run both versions on the same tasks in the same harness, and name both folders o
 halbrand diff traces-old traces-new
 ```
 
-Nothing is written. If a folder holds several agents, `--agents OLD,NEW` chooses one for each side. You can try that on [made-up agents](demos.md), as if `quick` were the new version of `careful`:
+Nothing is written. Tasks that a study keeps for its sealed test are left out. A study without a [plan](plan.md) keeps none, so all of its tasks are compared. If you want to test a model on it later, run `halbrand plan` first.
+
+If a folder holds several agents, `--agents OLD,NEW` chooses one for each side. You can try that on [made-up agents](demos.md), as if `quick` were the new version of `careful`:
 
 <!-- run -->
 ```sh

@@ -60,15 +60,7 @@ $ halbrand check "odd names.jsonl" --agents alpha
 [exit 2]
 
 $ halbrand check "line breaks.jsonl" --agents gamma
-! error: no run has the agent 'gamma'; choose among alpha\n::error::x and beta
-[exit 2]
-
-$ halbrand check "line breaks.jsonl" --harnesses shell
-! error: no run has the harness 'shell'; choose among edi\ntor and terminal
-[exit 2]
-
-$ halbrand check "line breaks.jsonl" --agents beta
-! error: a check needs at least two agents
+! error: an agent cannot be named 'alpha\n::error::x', because a name is one line of at most 256 characters, some of them visible. Correct it in the traces
 [exit 2]
 
 $ halbrand diff "line breaks.jsonl" "line breaks.jsonl"

@@ -399,3 +399,17 @@ $ halbrand diff tiny.hb tiny.hb --agents alpha,beta --layout "{harness}/{agent}/
 ! error: --layout and --tools say how to read a folder of traces, but both versions are studies; leave them out
 [exit 2]
 
+$ halbrand diff tiny.hb unknown-tools.jsonl --agents alpha --tools tools.toml
+Is the new version of alpha worse than the old one?
+
+CAN'T TELL. Most tasks did not run in the same harness, so any difference could come from the
+harness: the old version ran in editor and terminal and the new one in mini.
+-> Run both versions in the same harness.
+
+- Old: alpha, 10 runs of 5 tasks. New: alpha, 2 runs of 2 tasks. Harnesses: editor, terminal and
+  mini.
+
+Warning: Some traces do not say how their run ended, so all of these runs count as complete: 2
+in mini. Take out those that the machine or the model's service cut short.
+[exit 4]
+

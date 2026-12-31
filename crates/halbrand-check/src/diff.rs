@@ -46,7 +46,7 @@ pub use report::{Answer, Comparison, Report};
 pub use results::{ChangedTask, Outcome, Range, Results, Unknown, Verdict};
 
 use crate::check::{Effort, Study};
-use crate::runs::{shown, CheckError, Measure, Run, Shape};
+use crate::runs::{shown, too_large, CheckError, Measure, Run, Shape};
 use crate::trials::Trials;
 use crate::watch::{unwatched, Watch, Work};
 use tasks::Tasks;
@@ -234,6 +234,10 @@ pub fn compare_watched(
             "the margin is a share of the range of scores, so it must be between 0 and 1, not \
              {margin}"
         )));
+    }
+    let mut ends = scores.into_iter().flatten();
+    if let Some(problem) = ends.find_map(|end| too_large("one end of the range of scores", end)) {
+        return Err(CheckError::Settings(problem));
     }
     if scores.is_some_and(|[lowest, highest]| !(highest - lowest).is_finite() || lowest >= highest)
     {

@@ -22,6 +22,7 @@ use halbrand::{
 };
 use halbrand_anor::sha256_hex;
 use halbrand_bundle::BundleError;
+use halbrand_check::Answer;
 use halbrand_estel::audit::{Decision, EvidenceReport, ViewReport};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -639,6 +640,83 @@ fn a_check_without_usable_runs_says_what_is_wrong_with_them() {
     let screen = report.to_string();
     let words: Vec<&str> = screen.split_whitespace().collect();
     assert!(words.join(" ").contains(advice), "{screen}");
+}
+
+#[test]
+fn a_check_of_some_agents_counts_only_their_own_tasks() {
+    let mut runs = Vec::new();
+    for task in 0..60 {
+        // The two pairs have no task in common.
+        let pair = if task < 30 { ["A", "B"] } else { ["C", "D"] };
+        for (agent, actions) in pair.into_iter().zip([["read", "open"], ["open", "read"]]) {
+            for harness in ["X", "Y"] {
+                runs.push(run(format!("t{task}"), agent, harness, &actions));
+            }
+        }
+    }
+    let toml = STUDY.replace(r#"["A", "B"]"#, r#"["A", "B", "C", "D"]"#);
+    let folder = tempdir().unwrap();
+    let study = study(&folder.path().join("s.hb"), &toml, &runs);
+    study.plan().unwrap();
+    let kept = |agents: &[&str]| {
+        let splits = study.bundle().tables().unwrap().splits;
+        let kept = splits.iter().filter(|split| {
+            let is_kept = matches!(split.role, SplitRole::Calibration | SplitRole::Test);
+            is_kept && agents.iter().any(|agent| split.trial_id.contains(agent))
+        });
+        kept.map(|split| &split.group_id)
+            .collect::<BTreeSet<_>>()
+            .len()
+    };
+    let checked = |agents: &[&str]| {
+        let only = Selection {
+            agents: agents.iter().map(|agent| (*agent).to_owned()).collect(),
+            harnesses: Vec::new(),
+        };
+        study
+            .check_some(&only, &|_| ())
+            .unwrap()
+            .found
+            .tasks_held_back
+    };
+    let [first, second] = [["A", "B"], ["C", "D"]].map(|pair| kept(&pair));
+    assert!(first > 0 && second > 0 && first + second < 30);
+    assert_eq!(checked(&["A", "B"]), first);
+    assert_eq!(checked(&["C", "D"]), second);
+    assert_eq!(checked(&[]), first + second);
+
+    // Someone left a task out of the splits, so it is not kept for anything.
+    let mut splits = study.bundle().tables().unwrap().splits;
+    let test = splits.iter().find(|split| split.role == SplitRole::Test);
+    let left_out = test.unwrap().group_id.clone();
+    for split in splits.iter_mut().filter(|s| s.group_id == left_out) {
+        split.excluded_reason = Some("the task was changed".to_owned());
+    }
+    study.bundle().write_splits(&splits, None).unwrap();
+    assert_eq!(checked(&[]), first + second - 1);
+}
+
+#[test]
+fn an_agent_that_never_ran_is_not_left_out_with_a_harness() {
+    let runs: Vec<Run> = easy(20).into_iter().filter(|run| !run.outsider).collect();
+    let toml = STUDY.replace(r#"["A", "B"]"#, r#"["A", "B", "C"]"#);
+    let folder = tempdir().unwrap();
+    let study = study(&folder.path().join("s.hb"), &toml, &runs);
+    for harnesses in [&[][..], &["X"], &["X", "Y"]] {
+        let only = Selection {
+            agents: Vec::new(),
+            harnesses: harnesses.iter().map(|name| (*name).to_owned()).collect(),
+        };
+        let found = study.check_some(&only, &|_| ()).unwrap().found;
+        let pairs: BTreeSet<String> = found
+            .comparisons
+            .iter()
+            .map(|c| c.agents.concat())
+            .collect();
+        let expected = ["AB", "AC", "BC"].map(str::to_owned);
+        assert_eq!(pairs, BTreeSet::from(expected), "{harnesses:?}");
+        assert_eq!(found.answer(), Answer::CannotTell);
+    }
 }
 
 /// Four tasks in five are solved by A in X, and one in five by everyone else.

@@ -112,7 +112,7 @@ pub struct Check {
     /// Look at these agents only
     #[arg(long, value_name = "A,B", value_delimiter = ',')]
     pub agents: Vec<String>,
-    /// Look at these harnesses only
+    /// Look at these harnesses only, and at the agents that ran there
     #[arg(long, value_name = "X,Y", value_delimiter = ',')]
     pub harnesses: Vec<String>,
     #[command(flatten)]
@@ -126,6 +126,8 @@ pub struct Check {
 #[derive(Debug, Args)]
 #[command(after_help = "\
 Both versions must have run on the same tasks in the same harness. Nothing is written.
+Tasks that a study keeps for its sealed test are left out. A study without a plan keeps none,
+so run halbrand plan first if you want to test a model on it later.
 
 Exit codes: 0 if the new version is better or no worse, 3 if it is worse, 4 if that is open.
 With fewer than about 100 tasks, 4 is common. To stop a script only if it is worse:

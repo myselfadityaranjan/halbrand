@@ -14,7 +14,7 @@ const MOST_NAMES: usize = 10;
 pub struct Selection {
     /// The agents to look at.
     pub agents: Vec<String>,
-    /// The harnesses to look at.
+    /// The harnesses to look at, and with them the agents that ran there.
     pub harnesses: Vec<String>,
 }
 
@@ -33,25 +33,44 @@ impl Selection {
         self.has_agent(agent) && (harnesses.is_empty() || harnesses.iter().any(|h| h == harness))
     }
 
-    /// Fails if a name is wrong, or if nothing is left. `runs` are the agent and the harness of
-    /// every run.
+    /// Whether an agent is looked at. One that only ran in other harnesses is left out with them.
+    /// `runs` are the agent and the harness of every run.
+    pub(crate) fn keeps<'a>(
+        &self,
+        agent: &str,
+        runs: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) -> bool {
+        let mut own = runs.into_iter().filter(|(a, _)| *a == agent).peekable();
+        self.has_agent(agent) && (own.peek().is_none() || own.any(|(a, h)| self.has(a, h)))
+    }
+
+    /// Fails if there are no runs, if a name is wrong, or if one of the named agents has no run in
+    /// the chosen harnesses.
     pub(crate) fn check<'a>(
         &self,
         runs: impl IntoIterator<Item = (&'a str, &'a str)>,
     ) -> Result<()> {
         let runs: BTreeSet<(&str, &str)> = runs.into_iter().collect();
+        if runs.is_empty() {
+            return Err(Error::NothingToCheck);
+        }
         known("agent", &self.agents, runs.iter().map(|(agent, _)| *agent))?;
         known(
             "harness",
             &self.harnesses,
             runs.iter().map(|(_, harness)| *harness),
         )?;
-        if !self.is_everything() && !runs.iter().any(|(agent, harness)| self.has(agent, harness)) {
-            return Err(Error::Setting(
-                "these agents have no run in these harnesses; choose others".to_owned(),
-            ));
-        }
-        Ok(())
+        let is_left_out = |agent: &&String| !self.keeps(agent, runs.iter().copied());
+        let Some(agent) = self.agents.iter().find(is_left_out) else {
+            return Ok(());
+        };
+        let elsewhere = runs.iter().filter(|(a, _)| a == agent);
+        let elsewhere: Vec<&str> = elsewhere.map(|(_, harness)| *harness).collect();
+        Err(Error::Setting(format!(
+            "the agent '{}' has no run in the chosen harnesses, only in {}; choose others",
+            printable(agent),
+            list_some(&elsewhere, MOST_NAMES)
+        )))
     }
 }
 

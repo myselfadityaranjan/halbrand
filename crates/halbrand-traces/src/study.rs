@@ -130,10 +130,13 @@ impl Report {
     /// The warnings, but of those about some of the runs only the ones about chosen runs.
     pub fn warnings_about(&self, is_chosen: impl Fn(&Cell) -> bool) -> Vec<String> {
         let about_runs = warnings_about_runs(&self.runs.iter().collect::<Vec<_>>());
-        let general = self.warnings.iter().filter(|w| !about_runs.contains(w));
+        let Some(general) = self.warnings.strip_suffix(&*about_runs) else {
+            // Another version of Halbrand wrote the report, and knew more or less about the runs.
+            return self.warnings.clone();
+        };
         let chosen: Vec<&Cell> = self.runs.iter().filter(|cell| is_chosen(cell)).collect();
         let chosen = warnings_about_runs(&chosen);
-        general.cloned().chain(chosen).collect()
+        [general, &chosen].concat()
     }
 }
 
