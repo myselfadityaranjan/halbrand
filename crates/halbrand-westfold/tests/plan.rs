@@ -1240,6 +1240,8 @@ fn luck_is_counted_for_every_pair() {
     ] {
         let mut tables = crossed(tasks);
         swap_sides(&mut tables, "platform");
+        // It never changes, so it makes no pair.
+        record(&mut tables, "region", |_, _, _| Some("same".into()));
         if noise {
             record(&mut tables, "noise", |_, _, i| {
                 Some((i * i % 7 % 2).to_string())

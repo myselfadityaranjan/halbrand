@@ -8,7 +8,7 @@ use halbrand_math::{Rng, TIE};
 /// How many runs get another agent, over all shuffles for one field. In a small study only a few
 /// results are possible, and more shuffles tell them apart.
 const RUNS_TO_SHUFFLE: usize = 1_000_000;
-/// At least so many shuffles are as good as the real agents, for a field at the limit.
+/// How many shuffles at least are as good as the real agents, for a field at the limit.
 const AS_GOOD_AT_THE_LIMIT: f64 = 5.0;
 
 /// Swaps the agents of each task at random. If a field has nothing to do with the agents, it goes
@@ -204,6 +204,17 @@ mod tests {
             };
             prop_assert_eq!(swaps.matter_to(&values), all.iter().any(changes));
         }
+    }
+
+    /// In a study of 1,000 runs, 1,000 shuffles are not enough to be sure at a limit of 1 in 2,048.
+    #[test]
+    fn a_low_limit_gets_more_shuffles() {
+        let names: Vec<String> = (0..500).map(|group| format!("g{group}")).collect();
+        let groups: Vec<&str> = names.iter().flat_map(|name| [name.as_str(); 2]).collect();
+        let agents: Vec<usize> = (0..1000).map(|run| run % 2).collect();
+        let swaps = Swaps::new(&groups, &agents, 2);
+        // Five times 2,048 shuffles, and none is as good.
+        assert_eq!(swaps.luck(&agents, 1.0 / 2048.0), 1.0 / 10_241.0);
     }
 
     /// Agent 0 ran five groups and agent 1 five others. All ten can swap: two of 252 ways are as
