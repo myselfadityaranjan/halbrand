@@ -336,12 +336,15 @@ fn every_step_stops_when_it_is_asked_to_and_stores_nothing() {
     let root = study.bundle().root().to_owned();
     let before = files(&root);
     type Step = fn(&Study) -> Result<(), Error>;
-    let steps: [(&str, Step); 5] = [
+    let steps: [(&str, Step); 8] = [
         ("plan", |s| s.plan().map(drop)),
         ("check", |s| s.check().map(drop)),
         ("audit", |s| s.audit(&AuditOptions::default()).map(drop)),
         ("fit", |s| s.fit(&TREE).map(drop)),
+        ("report", |s| s.report().map(drop)),
         ("test", |s| s.test(&TestOptions::default()).map(drop)),
+        ("withdraw", |s| s.withdraw("t0/A/X", "asked").map(drop)),
+        ("delete", |s| s.delete_withdrawn().map(drop)),
     ];
     for (name, step) in steps {
         let study = Study::open(&root);
