@@ -1412,6 +1412,56 @@ fn a_lost_span_changes_only_what_stands_below_it() {
 }
 
 #[test]
+fn agents_below_a_lost_span_are_one_run_unless_something_else_started_them() {
+    let tool = |id, parent| call(id, parent, (id, id), &format!("t{id}"), json!({}));
+    let steps = |spans: &[Value]| {
+        let traces = read(&export(spans)).unwrap();
+        let runs = traces.iter().map(|trace| steps_of(trace).join(" "));
+        runs.collect::<Vec<_>>()
+    };
+    let one = ["1 t3 2 t5"];
+    let two = ["1 t3", "1 t5"];
+    // The conversation can stand in the span of the agent or in one below it.
+    let chat = |parent, name: &str, conversation: &str| {
+        let fields = json!({"gen_ai.operation.name": "chat", name: conversation});
+        span(parent + 10, parent, "chat", (parent, parent), fields)
+    };
+    let below = |parent, talks: &[Value]| {
+        let of_first = [agent(2, parent, (0, 50)), tool(3, 2)];
+        let of_second = [agent(4, parent, (51, 99)), tool(5, 4)];
+        [&of_first, &of_second, talks].concat()
+    };
+    let id = "gen_ai.conversation.id";
+    assert_eq!(steps(&below(71, &[])), one);
+    assert_eq!(steps(&below(71, &[chat(2, id, "x")])), one);
+    let same = [chat(2, id, "x"), chat(4, "session.id", "x")];
+    assert_eq!(steps(&below(71, &same)), one);
+    let different = [chat(2, id, "x"), chat(4, id, "y")];
+    assert_eq!(steps(&below(71, &different)), two);
+    // The same if what stands around them is there, or if the trace started somewhere else.
+    let root = span(1, 0, "GET /", (0, 99), json!({}));
+    assert_eq!(steps(&below(1, &[root.clone()])), two);
+    assert_eq!(steps(&below(71, &[root])), two);
+    // The flags say nothing about the parent, that it is of the same program or of another one.
+    for (flags, expected) in [(1, &one[..]), (0x101, &one), (0x301, &two)] {
+        let spans = below(71, &[]).into_iter();
+        let spans: Vec<Value> = spans.map(|span| with(span, "flags", flags)).collect();
+        assert_eq!(steps(&spans), expected, "{flags}");
+    }
+    // An outage ends only the run that it was in.
+    let fields = json!({"gen_ai.operation.name": "invoke_agent", id: "y",
+        "error.type": "openai.RateLimitError"});
+    let failed = [span(4, 71, "invoke_agent", (51, 99), fields), tool(5, 4)];
+    let first = below(71, &[chat(2, id, "x")]);
+    let traces = read(&export(&[&first[..2], &first[4..], &failed].concat())).unwrap();
+    assert_eq!(steps_of(&traces[0]), ["1 t3"]);
+    assert!(matches!(
+        traces[1].actions,
+        Err(TraceError::CutShort { .. })
+    ));
+}
+
+#[test]
 fn spans_without_an_end_or_with_lost_attributes_are_noticed() {
     let of = |agent: Value, tool: Value| {
         let trace = only(&export(&[agent, tool]));

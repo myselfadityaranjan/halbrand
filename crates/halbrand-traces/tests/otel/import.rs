@@ -737,7 +737,7 @@ fn runs_that_may_be_incomplete_are_in_the_report() {
         warnings[1..],
         [
             format!("{start} 1 lack spans that others name as their parent."),
-            "OpenTelemetry traces without the span of an agent around their tool calls: 1, for \
+            "OpenTelemetry traces without one span of an agent around all of their tool calls: 1, for \
              example h/a/t.jsonl. All tool calls in such a trace count as one run. Some programs \
              never write that span. Others write it when the agent ends, and then the run may be \
              incomplete."

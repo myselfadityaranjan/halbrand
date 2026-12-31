@@ -1,11 +1,11 @@
 //! Finds the runs of agents among the spans of a file, and which calls each of them made.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::mem;
 
 use super::names::{
-    Agent, Sign, AGENTS, CHAINS, MCP_CALLS, MODEL_CALLS, NO_TOOLS, NO_TOOL_CALLS, OF_SUBAGENT,
-    REPEATED_CALLS, STARTS_SUBAGENT, TOOL_CALLS, TRACE_OF_SUBAGENT,
+    Agent, Sign, AGENTS, CHAINS, CONVERSATION, MCP_CALLS, MODEL_CALLS, NO_TOOLS, NO_TOOL_CALLS,
+    OF_SUBAGENT, REPEATED_CALLS, STARTS_SUBAGENT, TOOL_CALLS, TRACE_OF_SUBAGENT,
 };
 use super::span::Span;
 
@@ -251,13 +251,10 @@ pub(super) fn find_runs<'a>(spans: &[Span<'a>]) -> Found<'a> {
         let mut spans = trace.iter().map(|at| &spans[*at]);
         spans.any(|span| span.first(TRACE_OF_SUBAGENT).is_some())
     };
-    let lost_parent = |at: usize| match parents[at] {
-        Parent::Missing(None) => spans[at].parent,
-        _ => None,
-    };
+    let are_of_crew = |runs: &[Run]| are_of_lost_crew(runs, spans, &parents);
     let (mut runs, mut of_subagents, mut outside) = (Vec::new(), 0, 0);
     for trace in &traces {
-        let (of_trace, beside) = runs_in(trace, &roles, &places, lost_parent);
+        let (of_trace, beside) = runs_in(trace, &roles, &places, are_of_crew);
         if is_of_subagent(trace) {
             let calls = of_trace
                 .iter()
@@ -367,24 +364,40 @@ fn runs_in(
     trace: &[usize],
     roles: &[Role],
     places: &[Place],
-    lost_parent: impl Fn(usize) -> Option<u64>,
+    are_of_crew: impl Fn(&[Run]) -> bool,
 ) -> (Vec<Run>, usize) {
     let is_top = |at: &usize| places[*at].top == Some(*at);
     let tops: Vec<usize> = trace.iter().copied().filter(is_top).collect();
     let (runs, outside) = runs_of(&tops, trace, roles, places);
     // As in a graph whose own span was never written.
     let calls_are_beside = outside > 0 && runs.iter().all(|run| run.calls.is_empty());
-    // As in a crew whose own span was never written.
-    let mut around: Vec<Option<u64>> = tops.iter().map(|top| lost_parent(*top)).collect();
-    around.dedup();
-    let is_lost_crew = tops.len() > 1 && matches!(around[..], [Some(_)]);
-    if calls_are_beside || is_lost_crew {
+    if calls_are_beside || are_of_crew(&runs) {
         let whole = runs_of(&[], trace, roles, places);
         if !whole.0.is_empty() {
             return whole;
         }
     }
     (runs, outside)
+}
+
+/// Whether these are the agents of a crew whose own span was never written, so that all of them
+/// stand right below the same lost span. If that one is of another program, or if the agents name
+/// different conversations, each of them is a run that something else started.
+fn are_of_lost_crew(runs: &[Run], spans: &[Span], parents: &[Parent]) -> bool {
+    let lost_parent = |run: &Run| {
+        let agent = run.agent?;
+        let is_lost = matches!(parents[agent], Parent::Missing(None));
+        let parent = spans[agent].parent;
+        parent.filter(|_| is_lost && !spans[agent].has_remote_parent)
+    };
+    let conversation = |run: &Run| {
+        let mut spans = run.spans.iter().map(|at| &spans[*at]);
+        spans.find_map(|span| Some(span.first(CONVERSATION)?.1))
+    };
+    let around: HashSet<Option<u64>> = runs.iter().map(lost_parent).collect();
+    let have_one_parent = runs.len() > 1 && around.len() == 1 && !around.contains(&None);
+    let conversations = || HashSet::<&str>::from_iter(runs.iter().filter_map(conversation));
+    have_one_parent && conversations().len() < 2
 }
 
 /// The runs of these agents. If there are none, everything in the trace is one run.

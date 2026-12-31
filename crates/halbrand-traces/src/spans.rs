@@ -27,7 +27,7 @@ pub struct Spans {
     pub written_by: BTreeSet<String>,
     /// Kinds of work that Halbrand does not know.
     pub unknown_operations: BTreeSet<String>,
-    /// Whether the span of an agent stands around the run. Otherwise, it is all that a trace holds.
+    /// Whether one span of an agent stands around the run. Otherwise, it is all that a trace holds.
     pub has_agent: bool,
     /// Whether spans are missing that others name as their parent.
     pub lacks_spans: bool,
@@ -79,7 +79,7 @@ pub struct SpanCounts {
     pub lacking_ends: usize,
     pub lacking_attributes: usize,
     pub incomplete_example: Option<String>,
-    /// Runs without a span of the agent, and the file of one of them.
+    /// Runs without one span of an agent around them, and the file of one of them.
     pub without_agent: usize,
     pub without_agent_example: Option<String>,
     /// Files with several runs, and one of them.
@@ -304,7 +304,7 @@ fn incomplete(counts: &Counts) -> Option<String> {
 fn without_agent(counts: &Counts) -> Option<String> {
     let example = example(counts, |counts| counts.without_agent_example.as_ref())?;
     Some(format!(
-        "OpenTelemetry traces without the span of an agent around their tool calls: {}, for \
+        "OpenTelemetry traces without one span of an agent around all of their tool calls: {}, for \
          example {example}. All tool calls in such a trace count as one run. Some programs never \
          write that span. Others write it when the agent ends, and then the run may be incomplete.",
         sum(counts, |counts| counts.without_agent)

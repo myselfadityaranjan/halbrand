@@ -17,12 +17,16 @@ const DEEPEST_ARGUMENT: usize = 3;
 const FAILED: u8 = 2;
 /// The kind of a span that a server wrote.
 const SERVER: u8 = 2;
+/// The flag of a span whose parent is known to be in another program.
+const REMOTE_PARENT: u64 = 0x200;
 
 /// One step of a program that somebody traced.
 pub(super) struct Span<'a> {
     pub trace: u128,
     pub id: u64,
     pub parent: Option<u64>,
+    /// Whether the parent is known to be a span of another program.
+    pub has_remote_parent: bool,
     pub name: &'a str,
     /// In nanoseconds since 1970.
     pub start: Option<u64>,
@@ -66,6 +70,10 @@ pub(super) fn read_spans<'a>(
                     trace: id(span, "traceId", 32)?,
                     id: id(span, "spanId", 16)? as u64,
                     parent,
+                    has_remote_parent: span
+                        .get("flags")
+                        .and_then(Value::as_u64)
+                        .is_some_and(|flags| flags & REMOTE_PARENT != 0),
                     name: span.get("name").and_then(Value::as_str).unwrap_or_default(),
                     start: above_zero(span, "startTimeUnixNano"),
                     end: above_zero(span, "endTimeUnixNano"),
