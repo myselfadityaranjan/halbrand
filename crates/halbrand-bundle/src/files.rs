@@ -67,18 +67,21 @@ impl Most {
     /// Says what is wrong with the content. This only counts what separates the values, before
     /// anything is made of them, so it also counts a comma that is part of a text.
     fn check_content(&self, bytes: &[u8]) -> std::result::Result<(), String> {
-        let count = |marks: &[u8]| bytes.iter().filter(|byte| marks.contains(byte)).count();
-        match &self.json {
-            Some(most) if count(b",") > most.values => {
-                Err(beyond(&format!("has more than {} values", most.values)))
-            }
-            Some(most) if count(b"[{") > most.groups => {
-                let groups = most.groups;
-                Err(beyond(&format!("has more than {groups} lists and objects")))
-            }
-            _ => Ok(()),
+        let Some(MostJson { values, groups }) = self.json else {
+            return Ok(());
+        };
+        if count(bytes, |byte| byte == b',') > values {
+            return Err(beyond(&format!("has more than {values} values")));
         }
+        if count(bytes, |byte| matches!(byte, b'[' | b'{')) > groups {
+            return Err(beyond(&format!("has more than {groups} lists and objects")));
+        }
+        Ok(())
     }
+}
+
+fn count(bytes: &[u8], is_wanted: impl Fn(u8) -> bool) -> usize {
+    bytes.iter().filter(|byte| is_wanted(**byte)).count()
 }
 
 /// How often a change looks whether another program is done with the bundle.
