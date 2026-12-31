@@ -142,7 +142,7 @@ Some runs do not say how long they were, for example because their events contra
 
 A run failed if [something other than the agent ended it](import.md#runs-that-something-else-ended), such as the machine or the service of the model. The check leaves out its actions, because a run that was cut short says little about its agent. The same is true of a run that lost events.
 
-This can hide a difference. If an agent only fails on hard tasks in one harness, the other runs look better than the agent is. So the report has a warning that counts these runs by agent and harness:
+This can hide a difference, or show one that is not there. If an agent only fails on hard tasks in one harness, the other runs look better than the agent is. So the report has a warning that counts these runs by agent and harness:
 
 <!-- not printed: these made-up traces are not in the repository -->
 ```text
@@ -156,6 +156,8 @@ The report also counts two other kinds of runs in this way:
 - **Missing runs.** An agent has no run of a task in one harness, or fewer than you would expect: it ran the task more often in another harness, and another agent did in this one. Two versions of a harness that both agents used for most tasks count like two harnesses.
 
 For scores, the check also asks how far these runs could move the answer. It gives each of them the lowest or the highest score of the two agents, whichever changes the gap more. If a NO does not survive this, it becomes CAN'T TELL (`missing_scores`). This never makes a YES. A failed run counts here even if it was tried again, because nobody knows how good the lost attempt was.
+
+There is no such rule for a YES. It is about the scores that are known, and it can come from the lost runs alone. In made-up studies with 300 tasks, two agents were equally good, and one of them failed in one harness in 20% of the runs that did not solve their task. Then [8.4% of the studies](method-check.md#with-failed-runs) had a false YES. If 70% of these runs failed, 90% had one.
 
 So a NO about scores takes nearly complete scores. If one agent has no score for 10 of 100 runs in one harness, that alone can move the change by up to 10 points, and a NO allows for less than that.
 
@@ -188,7 +190,7 @@ This matters in the real cases above. Their 500 tasks come from 12 repositories.
 
 ## How often it is wrong
 
-If the harness does not matter, a false YES comes up in about 1 study in 40, or fewer. For scores that only say solved or not solved, it is up to 1 in 25 if there are fewer than 20 tasks. This is only true if the tasks are unrelated or you named their groups. Without the names, up to 91 of 200 made-up studies got a false YES. [How the harness check works](method-check.md#how-often-it-is-wrong) has the measurements.
+If the harness does not matter, a false YES comes up in about 1 study in 40, or fewer. For scores that only say solved or not solved, it is up to 1 in 25 if there are fewer than 20 tasks. This is only true if the tasks are unrelated or you named their groups, and if runs do not [fail because of their result](#runs-that-failed-or-have-no-score). Without the names, up to 91 of 200 made-up studies got a false YES. [How the harness check works](method-check.md#how-often-it-is-wrong) has the measurements.
 
 ## What it does not tell you
 

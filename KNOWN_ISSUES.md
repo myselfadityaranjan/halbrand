@@ -27,6 +27,7 @@ All results on real traces come from one public set: about 4,500 readable runs o
 ## Answers
 
 - **Few groups of related tasks settle little.** With 12 groups, `check` noticed a difference that exists in only one harness in 36 of 200 made-up studies. It never said NO. Use tasks from more groups.
+- **Failed runs can give a false YES about scores.** If one agent fails in one harness mostly on tasks that it cannot solve, its other runs look too good there. `check` counts such runs and warns, but still says YES. [We measured how often](docs/method-check.md#with-failed-runs).
 - **Uneven groups make uneven parts.** `plan` never splits a group. The public runs cover 500 tasks from 12 repositories, and one repository has 231 of them. Grouped by repository, 403 tasks went into the fit part and 9 into the test. Look at the table that `plan` prints before you train.
 - **The audit is strict.** It can say that no view passes, while a model still names most runs right. [The page on the audit](docs/feasibility.md#what-the-answer-means) says why. In the demo `nine-agents`, no view passes, and the model names 125 of 162 runs right and 3 wrong.
 - **The audit can stop before it is done.** This happens if hundreds of tasks share few keys. In a made-up study, it looked for the answer for each number of tasks from 0 to 300. After 5 seconds, it had done its fixed amount of work and had 24 of these 301 answers. The others were `unresolved`, with a proved range for each. A higher `solver_work_limit` lets the audit search longer.

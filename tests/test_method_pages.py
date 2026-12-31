@@ -189,6 +189,59 @@ def test_the_answers_of_the_check_with_long_runs() -> None:
     assert len(rows) == len(seen) == 16
 
 
+def test_the_error_rates_of_the_check_about_scores() -> None:
+    chance = "scores by chance: "
+    shares = {
+        (name.removeprefix(chance), int(tasks)): 100 * size["verdicts"].get("yes", 0) / 20_000
+        for name, kind in measured("harness_check/calibration").items()
+        for tasks, size in kind.items()
+        if name.startswith(chance) and sum(size["verdicts"].values()) == 20_000
+    }
+    text = page("method-check")
+    assert f"20,000 studies of each of {len(shares)} kinds, with 2 to 10 agents in 2 to 4" in text
+    rows = table("method-check", "This is the highest share that we found:")
+    ends = [re.findall(r"\d+", row["Tasks"]) for row in rows]
+    assert [int(ends[0][0]), int(ends[-1][-1])] == [10, 50] and "and 10 to 50 tasks" in text
+    seen = 0
+    for row, tasks in zip(rows, ends, strict=True):
+        _, *shown = row.values()
+        found: list[list[float]] = [[], []]
+        for (kind, size), share in shares.items():
+            if int(tasks[0]) <= size <= int(tasks[-1]):
+                found[kind != "2 agents in 2 harnesses"].append(share)
+        assert all(same(cell, max(kind)) for cell, kind in zip(shown, found, strict=True)), row
+        seen += sum(map(len, found))
+    assert seen == len(shares)
+    assert max(shares.values()) <= 100 / 25
+
+
+def test_the_answers_of_the_check_if_runs_fail() -> None:
+    data = measured("harness_check/calibration")
+    rows = table("method-check", "### With failed runs")
+    assert len(rows) == 12
+    for row in rows:
+        tasks, fail, *shown = row.values()
+        share = fail.replace("none", "0%")
+        stays, changes = (
+            data[f"scores, {share} of the unsolved runs in one cell fail: the gap {what}"][tasks]
+            for what in ("stays", "changes")
+        )
+        found = [
+            size["verdicts"].get(verdict, 0)
+            for size in (stays, changes)
+            for verdict in ("changes_with_harness", "holds")
+        ]
+        assert found[3] == 0
+        for cell, count in zip(shown, found, strict=True):
+            assert same(cell, count / 200), row
+    text = page("method-check")
+    assert f"took back {changes['verdicts']['missing_scores']:,} wrong NOs" in text
+    complete = data["scores, 0% of the unsolved runs in one cell fail: the gap stays"]
+    assert same("82%", complete["1000"]["verdicts"]["holds"] / 200)
+    assert "82% of the studies with 1,000 tasks said NO" in text
+    assert complete["300"]["verdicts"]["holds"] < 20
+
+
 def test_what_else_the_page_on_the_check_says() -> None:
     text = page("method-check")
     data = measured("harness_check/calibration")

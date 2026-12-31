@@ -8,6 +8,7 @@ In short:
 - **It never said NO when a difference was lost or turned around in the other harness**, in 3,240 made-up studies. If the harness only makes a difference smaller, it often says NO. A NO means that the drop is less than 10 points, not that it is zero.
 - **It often cannot tell.** A NO takes at least 30 tasks, and often hundreds.
 - **It looks at the start of each run.** A NO covers the first 40 steps, unless you set other cutoffs. [The length of the whole runs](#runs-that-go-on-after-the-last-cutoff) must agree with it.
+- **Failed runs can make a YES wrong.** If the runs of one agent fail mostly on tasks that it cannot solve, the others look better than the agent is. The report counts these runs, but the check cannot correct for them. [We measured what they do](#with-failed-runs).
 - **Do not update a harness during a study.** Each version is looked at on its own, so the answer is more often CAN'T TELL.
 - **Name the groups of related tasks.** Without the names, a false YES can become common.
 
@@ -67,16 +68,18 @@ A run that does not say its version could belong to any version of its harness, 
 
 **Too few scores.** If two agents ran in the same two harnesses, or most of their tasks in the same two versions of one, and some of these runs have a score, the question is asked. If fewer than 10 tasks have a score from both agents in both harnesses or versions, the answer is CAN'T TELL.
 
-**How often a YES is wrong.** The t distribution fits scores with many values well. With scores of 0 and 1 and few tasks, it is a little off. We made 20,000 studies of each of 96 kinds, with 2 to 8 agents in 2 to 4 harnesses. Every agent solved every task by a coin toss. The check aims for a false YES in at most 2.5% of the studies, or 1 in 40. This is the highest share that we found:
+**How often a YES is wrong.** The t distribution fits scores with many values well. With scores of 0 and 1 and few tasks, it is a little off. We made 20,000 studies of each of 108 kinds, with 2 to 10 agents in 2 to 4 harnesses and 10 to 50 tasks. Every agent solved every task by a coin toss. The check aims for a false YES in at most 2.5% of the studies, or 1 in 40. This is the highest share that we found:
 
 | Tasks | 2 agents in 2 harnesses | More agents or harnesses |
 | --- | ---: | ---: |
-| 10 | 3.3% (exact) | 3.5% |
-| 12 to 17 | 2.4% | 4.0% |
-| 18 to 25 | 2.8% | 3.0% |
-| 30 or 50 | 2.6% | 2.7% |
+| 10 | 3.3% | 3.5% |
+| 12 to 17 | 2.5% | 3.8% |
+| 18 to 25 | 2.7% | 3.0% |
+| 30 or 50 | 2.4% | 2.6% |
 
 So with fewer than 20 tasks, a false YES can come up in 1 study of 25. A stricter limit would avoid this, but it would also miss many right YES. If a YES about such scores matters to you, run more tasks.
+
+**How many tasks a NO takes.** Scores that only say solved or not solved need many tasks. If two agents solved 65% of the tasks in both harnesses, 82% of the studies with 1,000 tasks said NO. With 300 tasks, fewer than 1 in 1,000 did.
 
 The same study always gets the same answer, on every system.
 
@@ -249,6 +252,34 @@ All other answers were CAN'T TELL for lack of tasks.
 - **It costs few right answers.** Where the runs are equally long, the rule took away 12 of 271 right NOs.
 - **It finds what the first 40 steps do not show.** Where only one harness makes the runs of an agent longer, or each harness makes another agent's runs longer, a NO would be wrong. The rule took away nearly all of these.
 - **A YES here is right.** Shorter runs of some agents end before step 40, so the cutoffs see the difference as well.
+
+### With failed runs
+
+A run can fail because of its result. Say that a harness often breaks down when an agent is stuck. Then the runs that are left look better than the agent is.
+
+Here two agents ran in two harnesses and solved 65% of the tasks. In one harness, some of the runs in which the first agent does not solve its task fail, and have no score. In the last two columns, this agent solves only 35% there, so the gap between the agents really changes. There were 20,000 studies of each kind, about scores only:
+
+| Tasks | Of the unsolved runs of this agent, so many fail | The gap stays: false YES | The gap stays: right NO | The gap changes: right YES | The gap changes: wrong NO |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | none | 2.4% | 0% | 80% | 0% |
+| 100 | 5% | 2.6% | 0% | 75% | 0% |
+| 100 | 20% | 4.4% | 0% | 55% | 0% |
+| 100 | 70% | 41% | 0% | 2.5% | 0% |
+| 300 | none | 2.5% | 0.1% | 100% | 0% |
+| 300 | 5% | 2.7% | 0% | 100% | 0% |
+| 300 | 20% | 8.4% | 0% | 97% | 0% |
+| 300 | 70% | 90% | 0% | 2.6% | 0% |
+| 1000 | none | 2.4% | 82% | 100% | 0% |
+| 1000 | 5% | 3.6% | 69% | 100% | 0% |
+| 1000 | 20% | 25% | 9.0% | 100% | 0% |
+| 1000 | 70% | 100% | 0% | 2.7% | 0% |
+
+All other answers were CAN'T TELL.
+
+- **A wrong NO never came up**, because the check asks what the lost runs could change. In the last row, this took back 7,255 wrong NOs.
+- **A false YES can become common, and more tasks make it worse.** If 70% of the unsolved runs fail, the agent seems to solve 86% of the tasks instead of 65%. The check sees a real change in the scores that it has. It cannot see that the change comes from the lost runs.
+
+So if the report warns about failed runs, find out why they failed before you trust a YES. The same is true of the question about actions, for which we did not measure it.
 
 ### On real traces
 
