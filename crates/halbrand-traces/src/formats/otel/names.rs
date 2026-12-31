@@ -199,11 +199,13 @@ pub(super) const STARTS_SUBAGENT: &[(Sign, &[&str], &str)] = &[(
     CLAUDE_CODE,
 )];
 
+/// No tool and no library has a longer name than this many bytes. Such a text can stand above any
+/// number of spans, so it is not compared with what they say.
+pub(super) const LONGEST_NAME: usize = 1024;
+
 pub(super) const OPERATION: &str = "gen_ai.operation.name";
-/// The operations whose meaning is known, besides those of agents.
+/// The operations whose meaning is known, besides those of agents and calls.
 pub(super) const OPERATIONS: &[Name] = &[
-    ("execute_tool", CONVENTION),
-    ("tool_call", GEMINI),
     ("chat", CONVENTION),
     ("generate_content", CONVENTION),
     ("text_completion", CONVENTION),

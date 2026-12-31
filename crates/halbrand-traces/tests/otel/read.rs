@@ -578,6 +578,7 @@ fn a_call_that_two_libraries_saw_counts_once() {
         ("shop_http_get", "HTTPGet"),
         ("mcp__shop__gr__e", "größe"),
         ("mcp__shop__größe", "Größe"),
+        ("mcp__shop__ÜBERSICHT", "übersicht"),
         ("mcp__shop__検索", "検索"),
     ] {
         assert_eq!(pair((name, json!({})), (tool, mcp(tool))), 1, "{tool}");
@@ -1916,22 +1917,29 @@ fn operations_that_nobody_knows_are_named_once() {
     ];
     spans.extend(names.iter().zip(3..).map(|(name, id)| of(id, name)));
     let trace = only(&export(&spans));
-    let unknown = &spans_of(&trace).unknown_operations;
-    assert_eq!(unknown, &BTreeSet::from(["use_tool".to_owned()]));
+    // What a program wrote as a whole text is not shown.
+    let expected = ["one that is no plain name", "use_tool"].map(str::to_owned);
+    assert_eq!(
+        spans_of(&trace).unknown_operations,
+        BTreeSet::from(expected)
+    );
 }
 
 #[test]
-fn only_plain_names_of_libraries_are_kept() {
+fn names_of_libraries_are_kept_in_short() {
     let of = |library: &str, id| written_by(library, &[call(id, 1, (id, id), "a", json!({}))]);
     let lines = [
         export(&[agent(1, 0, (0, 9))]),
         of("some.library", 2),
-        of("a secret text", 3),
+        of(&format!("@some/{}", "x".repeat(1000)), 3),
+        // This is no name.
+        of(&"x".repeat(2000), 4),
     ];
     let trace = only(&lines.join("\n"));
-    assert_eq!(steps_of(&trace).len(), 2);
-    let libraries = &spans_of(&trace).written_by;
-    assert_eq!(libraries, &BTreeSet::from(["some.library".to_owned()]));
+    assert_eq!(steps_of(&trace).len(), 3);
+    let shortened = format!("@some/{}...", "x".repeat(54));
+    let expected = BTreeSet::from([shortened, "some.library".to_owned()]);
+    assert_eq!(spans_of(&trace).written_by, expected);
 }
 
 #[test]
@@ -2107,6 +2115,26 @@ fn large_exports_are_read_quickly() {
         let top = span(1, 0, top, (0, 1), Value::Object(many.clone()));
         calls.chain([top]).collect()
     };
+    // Names that all of these are compared with. No program has such names.
+    let long = 20_000_000;
+    let over_mcp = json!({"mcp.method.name": "tools/call"});
+    let over_mcp = (3..MANY).map(|id| call(id, 2, (id, id), "read_file", over_mcp.clone()));
+    let below_long = |letter: &str| {
+        let outer = call(2, 1, (1, 2), &letter.repeat(long), json!({}));
+        Vec::from_iter(over_mcp.clone().chain([agent(1, 0, (0, 1)), outer]))
+    };
+    let same_library = (1..MANY).map(|id| call(id, id - 1, (id, id), "read_file", json!({})));
+    let same_library = written_by(&"x".repeat(long), &Vec::from_iter(same_library));
+    for text in [
+        one_by_one(below_long("x")),
+        one_by_one(below_long("_")),
+        same_library,
+    ] {
+        let start = Instant::now();
+        assert_eq!(read(&text).unwrap().len(), 1);
+        let took = start.elapsed();
+        assert!(took < Duration::from_secs(20), "{took:?}");
+    }
     for (spans, runs) in [
         (deep.chain([agent(1, 0, (0, 1))]).collect(), 1),
         (wide.chain([agent(1, 0, (0, 1))]).collect(), 1),

@@ -4,9 +4,9 @@ use std::collections::{HashMap, HashSet};
 use std::mem;
 
 use super::names::{
-    Agent, Name, Sign, AGENTS, CHAINS, CONVERSATION, MCP_CALLS, MODEL_CALLS, NO_TOOLS,
-    NO_TOOL_CALLS, OF_SUBAGENT, OPERATION, OPERATIONS, REPEATED_CALLS, STARTS_SUBAGENT, TOOL_CALLS,
-    TRACE_OF_SUBAGENT,
+    Agent, Name, Sign, AGENTS, CHAINS, CONVERSATION, LONGEST_NAME, MCP_CALLS, MODEL_CALLS,
+    NO_TOOLS, NO_TOOL_CALLS, OF_SUBAGENT, OPERATION, OPERATIONS, REPEATED_CALLS, STARTS_SUBAGENT,
+    TOOL_CALLS, TRACE_OF_SUBAGENT,
 };
 use super::span::Span;
 
@@ -179,7 +179,6 @@ impl Place {
                     nearest: Some(at),
                     outer: self.nearest,
                     is_in_agent: agent == Agent::Agent,
-                    is_in_call: false,
                     is_of_subagent,
                     ..self
                 }
@@ -480,6 +479,9 @@ fn runs_of(tops: &[usize], trace: &[usize], roles: &[Role], places: &[Place]) ->
 /// rest: `admin.tools.list` becomes `admin_tools_list`, and `getUser` becomes `get_user`. Some also
 /// take out every letter that is not of ASCII.
 fn is_tool_over_mcp(name: &str, tool: &str) -> bool {
+    if name.len() > LONGEST_NAME {
+        return false;
+    }
     let is_ascii = name.is_ascii();
     let is_plain = |c: &char| c.is_alphanumeric() && (c.is_ascii() || !is_ascii);
     let mut name = name.chars().rev();

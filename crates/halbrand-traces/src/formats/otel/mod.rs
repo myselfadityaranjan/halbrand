@@ -216,11 +216,8 @@ impl File<'_> {
             found.calls += 1;
             found.nested_calls += usize::from(call.is_nested);
             found.calls_without_arguments += usize::from(arguments.is_none());
-            found.written_by.extend(
-                span.written_by
-                    .filter(|name| is_name(name))
-                    .map(str::to_owned),
-            );
+            let library = span.written_by.map(|name| shortened(name, SHOWN));
+            found.written_by.extend(library);
             times.push((start, span.end.unwrap_or(start)));
             let ms = i64::try_from(start / NANOSECONDS_PER_MS).ok();
             recorder.call(tool, &arguments.map_or(Value::Null, Value::Object), ms);
@@ -242,10 +239,12 @@ impl File<'_> {
     /// Operations that Halbrand does not know, one of which could be the call of a tool.
     fn unknown_operations(&self) -> BTreeSet<String> {
         let unknown = self.roles.iter().filter_map(|role| match role {
-            Role::Unknown(name) if is_name(name) => Some((*name).to_owned()),
+            Role::Unknown(name) if is_name(name) => Some(*name),
+            // It can be a text that somebody wrote.
+            Role::Unknown(_) => Some("one that is no plain name"),
             _ => None,
         });
-        unknown.collect()
+        unknown.map(str::to_owned).collect()
     }
 
     /// Says who made the calls instead of an agent with these spans, or what the spans are if there

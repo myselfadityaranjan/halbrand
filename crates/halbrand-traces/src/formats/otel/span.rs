@@ -4,7 +4,8 @@ use serde_json::{Map, Value};
 
 use super::names::{
     Form, InEvent, Name, Sign, ToolCall, ARGUMENTS, ARGUMENTS_IN_EVENT, CALL_ID, CUT, ERROR,
-    ERROR_IN_EVENT, HANDOFF, NO_CALL_ID, OPERATION, PACKED, SERVICE, TOOL, TOOL_IN_SPAN,
+    ERROR_IN_EVENT, HANDOFF, LONGEST_NAME, NO_CALL_ID, OPERATION, PACKED, SERVICE, TOOL,
+    TOOL_IN_SPAN,
 };
 use crate::fields::{optional, optional_list, text};
 use crate::json::parse_json;
@@ -57,6 +58,7 @@ pub(super) fn read_spans<'a>(
         let service = find(resource, SERVICE).and_then(as_text);
         for of_scope in optional_list(of_resource, "scopeSpans")? {
             let written_by = of_scope.pointer("/scope/name").and_then(Value::as_str);
+            let written_by = written_by.filter(|name| (1..=LONGEST_NAME).contains(&name.len()));
             for span in optional_list(of_scope, "spans")? {
                 let has_parent = match span.get("parentSpanId") {
                     None | Some(Value::Null) => false,
@@ -86,7 +88,7 @@ pub(super) fn read_spans<'a>(
                     attributes: optional_list(span, "attributes")?,
                     events: optional_list(span, "events")?,
                     service,
-                    written_by: written_by.filter(|name| !name.is_empty()),
+                    written_by,
                 });
             }
         }

@@ -615,6 +615,15 @@ fn what_the_spans_leave_open_is_in_the_report() {
              of them is the call of a tool, that call is missing in the study. Please report it."
         ]
     );
+    let hidden = with_calls(&[
+        read_file(2, (1, 2)),
+        odd(3, "use my tool"),
+        odd(4, "\u{5de5}"),
+    ]);
+    let start =
+        "Halbrand does not know these values of gen_ai.operation.name: one that is no plain \
+                 name. If";
+    assert!(hidden[0].starts_with(start), "{hidden:?}");
     let many = (0..30_000).map(|id| odd(id + 3, &format!("do{id:05}")));
     let many = with_calls(&Vec::from_iter(many.chain([read_file(2, (1, 2))])));
     let first = "gen_ai.operation.name: do00000, do00001, do00002, do00003, do00004 and 29995 more";
@@ -679,6 +688,25 @@ fn calls_beside_agents_are_in_the_report_if_the_first_run_failed() {
     let warnings = report.warnings.iter();
     let warnings = warnings.filter(|warning| warning.starts_with(outside));
     assert_eq!(warnings.count(), 1);
+}
+
+#[test]
+fn unknown_operations_are_in_the_report_if_the_first_run_failed() {
+    let odd = span(
+        1,
+        0,
+        "x",
+        (0, 1),
+        json!({"gen_ai.operation.name": "use_tool"}),
+    );
+    let good = run(1).into_iter().map(|span| in_trace(span, 2));
+    let spans: Vec<Value> = [odd].into_iter().chain(good).collect();
+    let warnings = remarks(&[("h/a/t.jsonl", export(&spans))]);
+    let start = "Halbrand does not know these values of gen_ai.operation.name: use_tool.";
+    assert!(
+        warnings.iter().any(|text| text.starts_with(start)),
+        "{warnings:?}"
+    );
 }
 
 #[test]
@@ -821,6 +849,12 @@ fn harnesses_that_were_traced_by_different_libraries_are_pointed_out() {
              not from the agents."
         ]
     );
+    // Packages of JavaScript have such names, and nothing says that others are a single word.
+    for (one, other) in [("@x/langchain", "@y/langchain"), ("my tracer", "my.tracer")] {
+        let warnings = warnings([one, one, other]);
+        let named = format!("different libraries: {one} (h) and {other} (i).");
+        assert!(warnings[0].contains(&named), "{warnings:?}");
+    }
 }
 
 #[test]
