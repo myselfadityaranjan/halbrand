@@ -1,6 +1,6 @@
 # Known issues
 
-This page lists problems and limits that you may meet in Halbrand 0.3.0, the version on `main`. We tried each one on 30 December 2026. The few that we only know from reading the code say so.
+This page lists problems and limits that you may meet in Halbrand 0.3.0, the version on `main`. We tried each one on 30 or 31 December 2026. The few that we only know from reading the code say so.
 
 If you use the release 0.1.0, read [the last section](#if-you-use-version-010) first.
 
@@ -8,21 +8,38 @@ All results on real traces come from one public set: about 4,500 readable runs o
 
 ## Reading traces
 
-- **Most formats were never tried on files from real runs.** We tried only mini-swe-agent 1 and OpenHands (lists of messages, and its first event log) on published traces. We wrote the import of the others from source code and documentation. It may refuse a real file or read it wrongly. We had no `.eval` file that Inspect itself wrote, and no traces of OpenTelemetry from any program. If this happens to you, please [tell us](https://github.com/myselfadityaranjan/halbrand/issues/new/choose).
+- **Most formats were never tried on files from real runs.** We tried only mini-swe-agent 1 and OpenHands (lists of messages, and its first event log) on published traces. We wrote the import of the others from source code and documentation. It may refuse a real file or read it wrongly. We had no `.eval` file that Inspect itself wrote. The only traces of OpenTelemetry that we had come from programs in which a script answered in place of a model. If this happens to you, please [tell us](https://github.com/myselfadityaranjan/halbrand/issues/new/choose).
 - **An import knows six actions only:** `read`, `search`, `edit`, `run`, `test` and `other`. For other actions, [build the study from your own records](docs/data-contract.md).
 - **Some published OpenHands runs do not say what the agent did.** Every action in them is recorded as `Action: unknown`. Halbrand refuses these files. In the public set, this is one of the five agents in OpenHands, with 489 traces.
 - **The work of subagents is not read.** Only the call that started them counts. We know this from the code.
-- **The names in traces of OpenTelemetry still change.** If a new version of a program gives its spans other names, Halbrand refuses the file or misses some calls. The import lists operations that it does not know, but it does not notice new names in other places. We know this from the code.
-- **In OpenTelemetry, an agent that called no tool counts as a failed run.** Halbrand cannot tell it from an agent whose calls have names that it does not know.
-- **In OpenTelemetry, some failures of the model's service go unnoticed.** Pydantic AI has one name for every HTTP error, and OpenInference names no error for the OpenAI Agents SDK. These runs count as complete. The import warns that their traces do not say how the run ended. We know this from the code.
-- **In OpenTelemetry, other programs can add calls.** If a program that the agent starts sends its spans into the trace of the agent, its calls count as calls of the agent. The import warns about them.
-- **In OpenTelemetry, a handoff counts as a call without arguments.** The import can warn about it, although nothing is missing.
 - **Some tests count as `run`.** Halbrand knows the usual commands, such as `pytest` and `npm test`. It does not know what your own script does, such as `./run_tests.sh` or `python test_foo.py`.
 - **A single run of more than 512 MB is refused.** So is a smaller file with many millions of tiny values.
-- **A few files need much memory.** A file of 38 MB with 4.8 million small objects took 3.4 GB. An import of one file with a million runs took 5.3 GB.
+- **A few files need much memory.** A file of 38 MB with 4.8 million small objects took 3.4 GB. An import of 200,000 runs in Halbrand's own format took 1.1 GB, and one of 100,000 small runs from OpenTelemetry took 2 GB.
 - **Packed files are not read.** Halbrand names files that end in `.gz`. Unpack them first.
 - **`import --out` cannot be the top folder of another drive.** You see `Cross-device link`. Name a new folder on that drive, such as `--out /Volumes/data/study.hb`.
 - **`check` and `diff` read all traces each time.** For the 5,000 public runs (1.1 GB), `check` takes [about 6 seconds with 5 threads](docs/how-it-is-built.md#how-fast-it-is). If you import the traces first, `check` needs about a fifth less.
+
+## Traces of OpenTelemetry
+
+Halbrand uses a run only if its spans show which calls the agent made. [What is refused](docs/opentelemetry.md#what-is-refused) lists the reasons and what to do. These problems remain:
+
+- **Many real files may be refused.** A run is not used if it was stopped, if one of its spans may be missing, or if several libraries, programs or servers recorded its calls and the spans do not show which of them belong together. All complete runs of [Codex and Gemini CLI](docs/opentelemetry.md#codex-and-gemini-cli) are refused.
+- **What a library leaves out can look like a difference between harnesses.** Some record no handoffs, some lack the arguments of certain calls, one does not show which calls a subagent made, and one misses most calls of CrewAI. The import does not notice all of this. [Choose a library](docs/opentelemetry.md#choose-a-library) says what we found.
+- **Calls that never ran can count.** If an agent calls a tool with arguments that are not valid, some programs record a call and others do not. Halbrand can [leave it out](docs/opentelemetry.md#which-calls-count) only if the spans say that it never ran. A harness whose spans do not say so then seems to make more calls.
+- **Some lost spans leave no sign.** The run then counts without the calls in them. This happens in these cases:
+  - The span of a call was lost, and nothing stands below it.
+  - The span of an agent ended before its last calls, and these were lost.
+  - An agent lost all of its own questions and calls and has another agent inside it. It then looks like a span that only started the other one.
+  - Several agents worked together, and the program was stopped between two of them. The ones that had ended look like a complete run. The import warns that the span above them is missing.
+  - A session of Codex was stopped right after one of its turns. The turns that had ended count as a complete run.
+  - A thread lost the context of the trace, and its spans name neither the group of agents nor its conversation. Its agent then looks like a run of its own.
+  - A run without the span of an agent ended before its first call, and its trace also holds another run. If that one has the span of an agent, the import does not mention the lost run.
+- **Some subagents look like runs.** This happens if a subagent has a trace of its own. Halbrand notices it only for OpenHands, because it does not read links between spans. It also happens if every span above the subagent was lost. The import warns about a missing span, unless the span of the subagent says that another program asked for it.
+- **Some calls that were recorded twice count twice.** This happens if two libraries recorded them beside each other under different names. If two libraries wrote the span of the same agent beside each other, it counts as two runs. So does a run whose questions and calls a gateway wrote into a second trace. Leave out the spans of the gateway then.
+- **The names of the spans still change.** If a new version of a program gives its spans other names, Halbrand refuses the file or misses some calls. The import lists operations that it does not know, but it does not notice new names in other places. We know this from the code.
+- **An agent that called no tool counts as a failed run.** Halbrand cannot tell it from an agent whose calls have names that it does not know. The same happens if a program only asked for a title and wrote the span of an agent around the question.
+- **Some failures of the model's service go unnoticed.** Many programs do not say in the span of the agent that the service failed. When a service answered with the HTTP code 429, the runs of the OpenAI Agents SDK, Microsoft Agent Framework, Strands Agents, Agno and OpenHands counted as complete. So did those in the spans that LangSmith and CrewAI itself write. With Pydantic AI, this happens after a code 500. The import warns that these traces do not say how the run ended.
+- **A handoff in the OpenAI Agents SDK counts as a call without arguments**, if OpenInference recorded it. The import can warn about it, although nothing is missing.
 
 ## Answers
 
@@ -32,7 +49,7 @@ All results on real traces come from one public set: about 4,500 readable runs o
 - **The audit can stop before it is done.** This happens if hundreds of tasks share few keys. In a made-up study, it looked for the answer for each number of tasks from 0 to 300. After 5 seconds, it had done its fixed amount of work and had 24 of these 301 answers. The others were `unresolved`, with a proved range for each. A higher `solver_work_limit` lets the audit search longer.
 - **The audit's check with shuffled names depends on luck.** In a study with 8 pairs of runs, 47 of 400 seeds gave `bound_is_uninformative`, and the others did not. Do not change the seed to get another answer.
 - **A model often names nobody on coding traces.** A rule decides when a model may give a name. [The first study](studies/swe_bench_harness/README.md) tried 72 combinations of agents, view and cutoff. In 66 of them, this rule kept the model silent. The rule tries nine score limits, from 0.5 to 0.9. A finer search let more models give names, but then the model often named outsiders.
-- **An interval can be too narrow if a few groups nearly always fail.** We made up studies with 6 to 30 groups. Between 1 in 30 and 1 in 5 groups are wrong in 98% of their runs, and the others are right in 98%. A 95% interval should contain the truth in 95 of 100 studies. In the worst case, it did so in only 70 with 10 runs in each group, and in only 35 with 60 runs. Almost all of the other studies had no bad group by chance, and an interval cannot know that there are some. If a study had at least one, the interval contained the truth in at least 97 of 100 studies, or 83 if the groups differed much in size.
+- **An interval can be too narrow if a few groups nearly always fail.** We made up studies with 6 to 30 groups. Between 1 in 30 and 1 in 5 groups are wrong in 98% of their runs, and the others are right in 98%. A 95% interval should contain the truth in 95 of 100 studies. In the worst case, it did so in only 70 with 10 runs in each group, and in only 34 with 60 runs. Almost all of the other studies had no bad group by chance, and an interval cannot know that there are some. If a study had at least one, the interval contained the truth in at least 97 of 100 studies. That fell to 83 with groups of 1 to 60 runs, and to 72 with groups of 1 to 231 runs.
 - **`plan` can miss that the setup gives the agent away.** It always warned if a recorded field named the agent in every run. If the field did so in 9 of 10 runs, `plan` missed it in about 80% of made-up studies with 4 tasks in `fit` and `selection`, in 24% to 44% with 5 tasks, and in less than 2% with 10 tasks. These studies had 2 agents and 2 harnesses.
 - **`plan` can also warn without a reason.** If the setup had nothing to do with the agent, it still warned in up to 11% of made-up studies with 4 or more tasks. With 2 or 3 tasks and many such fields, it warned much more often, because a field can then easily name every agent right by chance.
 - **The first study used older rules for shell commands.** Its [report](studies/swe_bench_harness/REPORT.md) gives other numbers than `check` does today. The conclusions are the same: what sets two models apart in one harness does not fully carry over to the other.

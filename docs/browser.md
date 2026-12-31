@@ -32,16 +32,31 @@ const stopSending = sendBatches(collector, {
       body: JSON.stringify(batch),
       keepalive: true,
       signal: AbortSignal.timeout(10_000),
+      referrerPolicy: "strict-origin",
+      redirect: "error",
     }),
 });
 ```
 
 - **`recordPage(collector)`** records until you call the function that it returns. Call it before your own scripts add listeners to `window`, because these could hide events from it. To record only some events, name them: `{ events: ["click", "scroll"] }`. The names are `click`, `key_press`, `pointer_move` and `scroll`.
 - **`sendBatches(collector, { send })`** calls `send` with a batch every second, and when the user hides or leaves the page. It keeps the events until your server answers that it has them. Otherwise it sends them again.
-- **`keepalive` and `signal`** must stay. Without the first, the browser cancels the last request when the page closes. Without the second, a server that never answers blocks everything after that request.
-- **To stop**, call `stopRecording()` and then `await stopSending()`. The second returns the events that your server did not confirm.
+- **The last four settings of `fetch()`** must stay:
+    - Without `keepalive`, the browser cancels the last request when the page closes.
+    - Without `signal`, a server that never answers blocks everything after that request.
+    - Without `referrerPolicy`, the browser tells your server the full address of the page with every request, and many servers write it into their logs. With it, it only names the site.
+    - Without `redirect`, events are lost if your server redirects to another page, such as a login page, because the answer of that page counts as a yes. With it, every redirect is a failure, also one with status 307 or 308, which would have worked. So give `fetch()` the final address.
+- **To stop**, call `stopRecording()` and then `await stopSending()`. The second sends the rest. If that fails, it tries again, and gives up when your server has confirmed nothing for 10 seconds. It returns the events that your server did not confirm. Call it again to go on trying. Between two calls, nothing is sent.
 
-If the page is not enough, call the collector yourself, for example `collector.recordAction("add_to_cart", performance.now())`. `time` is in milliseconds on the page's own clock, such as `event.timeStamp`:
+If the page is not enough, call the collector yourself, for example when somebody clicks on an element `button` of your page:
+
+<!-- not run: it needs a web page; the tests of the package run the example of its README -->
+```js
+button.addEventListener("click", (event) => {
+  collector.recordAction("add_to_cart", event.timeStamp);
+});
+```
+
+`time` is in milliseconds on the page's own clock. Take `event.timeStamp`, as `recordPage()` does. Use `performance.now()` only for an action without an event, such as the end of a download. On a busy page it is later than the click, and the events would be in the wrong order. These are all the calls:
 
 | Call | What it records |
 | --- | --- |
@@ -154,9 +169,9 @@ print(sum(recorded.values()) - len(stored), "events are missing")
 
 Store that number as [`dropped_events`](data-contract.md#assignmentsparquet) of the run. The features alone do not show that the end of a recording is missing. A run with lost events is not used for training and never gets a name.
 
-If no batch arrives after an event was recorded, nothing shows that it was lost.
+If no batch arrives after an event was recorded, nothing shows that it was lost. If `stopSending()` returns events and you give up, tell your server the number `collector.recordedEvents` for `collector.streamId` in another way, for example with your own message that the run has ended. Do not add the number of returned events to the missing ones, because they can be among them already.
 
-If your server is written in Rust, `BoundedIngestionQueue` in the crate `halbrand-ithil` can hold the events that wait to be stored. It counts for each run what it had to refuse.
+If your server is written in Rust, it can use `BoundedIngestionQueue`. This holds the events that wait to be stored, and counts for each run what it had to refuse. [How Halbrand is built](how-it-is-built.md#the-crates) says in which crate it is.
 
 ## The same numbers as in Python
 

@@ -9,7 +9,7 @@ use sha2::{Digest as _, Sha256};
 use crate::archive::{is_archive, Archive};
 use crate::formats::{self, is_export_start, is_own, refuse_binary, Kind};
 use crate::json::{decode, decode_start, is_utf16, parse_json, parse_line, parse_lines};
-use crate::room::{Held, Room, ROOM};
+use crate::room::{shared_room, Held, Room, LARGEST};
 use crate::trace::{read_events, Context, Trace, TraceError};
 
 /// How many bytes of a file are read at first to find out what it is.
@@ -47,6 +47,10 @@ fn not_text() -> String {
     "it is not text in UTF-8 or UTF-16".to_owned()
 }
 
+fn packed() -> String {
+    "it is packed. Unpack it first".to_owned()
+}
+
 fn is_packed(start: &[u8]) -> bool {
     PACKED.iter().any(|mark| start.starts_with(mark))
 }
@@ -71,12 +75,15 @@ fn with_room_for(size: u64) -> Vec<u8> {
 /// The text of a file, or why there is none.
 pub(crate) fn text_of(file: &File) -> Result<String, String> {
     // A file that is larger than this is refused afterwards.
-    let most = ROOM.largest + 1;
+    let most = LARGEST + 1;
     let mut bytes = with_room_for(size_of(file).min(most));
     let read = open(file)?.take(most).read_to_end(&mut bytes);
     read.map_err(|problem| not_read(&problem))?;
     if is_archive(&bytes) {
         return Err("it is a ZIP file".to_owned());
+    }
+    if is_packed(&bytes) {
+        return Err(packed());
     }
     decode(bytes).ok_or_else(not_text)
 }
@@ -94,12 +101,12 @@ pub(crate) fn texts_of(
 ) -> Result<Held<'static, Vec<String>>, String> {
     let size = files.iter().map(|file| size_of(file)).sum();
     let text = |(at, file): (usize, &&File)| text_of(file).map_err(|problem| in_file(at, problem));
-    ROOM.read(size, || files.iter().enumerate().map(text).collect())
+    shared_room().read(size, || files.iter().enumerate().map(text).collect())
 }
 
 /// Reads a file in any supported format. The list of traces is empty if it is something else.
 pub(crate) fn read_file(file: &File, context: Context) -> Result<Content, TraceError> {
-    read_within(&ROOM, file, context)
+    read_within(shared_room(), file, context)
 }
 
 fn read_within(room: &Room, file: &File, context: Context) -> Result<Content, TraceError> {
@@ -109,7 +116,7 @@ fn read_within(room: &Room, file: &File, context: Context) -> Result<Content, Tr
         return read_archive(from.into_inner(), context);
     }
     if is_packed(start) {
-        return Err("it is packed. Unpack it first".to_owned().into());
+        return Err(packed().into());
     }
     refuse_binary(start)?;
     if !is_utf16(start) {
@@ -333,12 +340,12 @@ pub(crate) fn is_own_file(path: &Path) -> bool {
         return false;
     };
     if from.fill_buf().is_ok_and(is_utf16) {
-        return text_in(&ROOM, &file).is_ok_and(|held| {
+        return text_in(shared_room(), &file).is_ok_and(|held| {
             let [text] = &held.value;
             is_own(parse_lines(text, 1))
         });
     }
-    is_own(Lines::new(from, &ROOM))
+    is_own(Lines::new(from, shared_room()))
 }
 
 #[cfg(test)]
@@ -359,7 +366,7 @@ mod tests {
     };
     use crate::formats;
     use crate::json::parse_json;
-    use crate::room::{memory_of, too_large, waits, Room, FREE, ROOM};
+    use crate::room::{memory_of, shared_room, too_large, waits, Room, FREE};
     use crate::tools::ToolMap;
     use crate::trace::{Context, Trace, TraceError};
 
@@ -471,8 +478,11 @@ mod tests {
         let over_lines = format!("[\n{blank}]").into_bytes();
         for bytes in [&own, &log, &over_lines, &utf16] {
             let (_kept, file) = file(bytes);
-            assert_eq!(waits(|| read(&ROOM, &file).is_ok()), (true, true));
-            assert_eq!(waits(|| text_in(&ROOM, &file).is_ok()), (true, true));
+            assert_eq!(waits(|| read(shared_room(), &file).is_ok()), (true, true));
+            assert_eq!(
+                waits(|| text_in(shared_room(), &file).is_ok()),
+                (true, true)
+            );
         }
         for bytes in [&own, &utf16] {
             let (kept, _) = file(bytes);
@@ -499,7 +509,7 @@ mod tests {
         let text = "x".repeat(100_000);
         let (_kept, file) = file(text.as_bytes());
         assert_eq!(text_of(&file).unwrap().capacity(), text.len());
-        let mut lines = Lines::new(open(&file).unwrap(), &ROOM);
+        let mut lines = Lines::new(open(&file).unwrap(), shared_room());
         let line = lines.line().unwrap().unwrap();
         assert_eq!(line.value[0].capacity(), text.len());
     }

@@ -6,7 +6,7 @@ In short:
 
 - **If the harness does not matter, a false YES is rare.** The check aims for at most 1 study in 40, however many agents the study compares. In our tests, 2.1% of the studies with 10 tasks had one, and fewer than 1% of the larger ones.
 - **It never said NO when a difference was lost or turned around in the other harness**, in 3,240 made-up studies. If the harness only makes a difference smaller, it often says NO. A NO means that the drop is less than 10 points, not that it is zero.
-- **It often cannot tell.** A NO takes at least 30 tasks, and often hundreds. If the agents are easy to tell apart, fewer can be enough.
+- **It often cannot tell.** A NO often takes hundreds of tasks. If the agents are easy to tell apart, 30 can be enough. With fewer, a NO is very rare.
 - **Do not update a harness during a study.** Each version is looked at on its own, so the answer is more often CAN'T TELL.
 - **Name the groups of related tasks.** Without the names, a false YES can become common.
 
@@ -55,7 +55,7 @@ If both agents ran at least half of their common tasks in two versions of a harn
 
 What sets two agents apart can hold in one version and be lost in the next. The mean over all tasks would hide that. So the check sorts the tasks by the versions that they ran in:
 
-- **Each version with more than a tenth of the tasks has its own row**, such as `X 1.0, Y` and `X 1.1, Y`. If the agents never ran in the same version, the row names both: `X 1.0 vs 2.0, Y`. A row with fewer than 30 tasks can be a YES, but never a NO.
+- **Each version with more than a tenth of the tasks has its own row**, such as `X 1.0, Y` and `X 1.1, Y`. If the agents never ran in the same version, the row names both: `X 1.0 vs 2.0, Y`. A row with fewer than 30 tasks can be a YES, but hardly ever a NO.
 - **All smaller versions share one row** if they have more than a tenth of the tasks together. This row is never a NO, because a version that changes something could hide among the others.
 - **All tasks together** have a row only if its answer is YES. The same is true of a small version with at least 10 tasks.
 
@@ -73,7 +73,7 @@ If no run of the study says its version, the report only warns about it. If you 
 
 If an agent has a habit in one repository only, 50 tasks from there say little more than one. So if the study names the groups of its tasks, each group counts once, however many tasks it has. The classifier never learns from one task of a group and is tested on another.
 
-With few groups there is little to learn from. Fewer than 10 are never enough, and a NO takes at least 30.
+With few groups there is little to learn from. Fewer than 10 are never enough, and a NO nearly always takes at least 30.
 
 If the tasks are related and the study does not name the groups, the check cannot notice it. Its answers are then [wrong more often](#with-related-tasks).
 

@@ -366,10 +366,12 @@ fn fits(pattern: &str, name: &str) -> bool {
 /// The tools that Halbrand knows by itself.
 fn known() -> &'static Sections {
     static KNOWN: OnceLock<Sections> = OnceLock::new();
-    KNOWN.get_or_init(|| {
+    KNOWN.get().unwrap_or_else(|| {
         let known = include_str!("known.toml").parse();
         debug_assert!(known.is_ok(), "{known:?}");
-        known.unwrap_or_default()
+        // A process that is forked while another thread is in here waits for it for ever, so the
+        // slow part comes first.
+        KNOWN.get_or_init(|| known.unwrap_or_default())
     })
 }
 

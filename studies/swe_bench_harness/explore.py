@@ -21,7 +21,7 @@ import numpy as np
 from build import CUTOFFS, VIEWS, build_study, read_traces
 
 import halbrand as hb
-from halbrand.hollin import score_model
+from halbrand.models import score_model
 
 
 def outcome(named: np.ndarray, right: np.ndarray, known: np.ndarray) -> dict[str, Any]:

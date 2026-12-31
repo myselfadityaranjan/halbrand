@@ -1,5 +1,5 @@
 site_name: Halbrand
-site_description: Behavioral agent fingerprinting and biometric continuity framework in Rust, Python, and WebAssembly.
+site_description: Find out whether a comparison between AI agents is about the agents or about the harness they ran in.
 site_url: https://myselfadityaranjan.github.io/halbrand/
 repo_url: https://github.com/myselfadityaranjan/halbrand
 repo_name: myselfadityaranjan/halbrand
@@ -43,6 +43,7 @@ nav:
       - Is it the agent or the harness?: harness-check.md
       - Is the new version worse?: compare-versions.md
       - Import your traces: import.md
+      - Traces of OpenTelemetry: opentelemetry.md
       - Check agents in CI: pipelines.md
       - Recognise an agent: recognise.md
       - Plan a study: plan.md

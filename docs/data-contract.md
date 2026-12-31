@@ -283,7 +283,7 @@ Halbrand writes this file, and `RunBundle.read_manifest()` returns it.
 
 ## What is checked when a file is read
 
-- **Checksums.** `manifest.json` has a SHA-256 checksum for every file, and each file is compared with it. This finds damage, changes by hand and mixed-up files. It does not stop a person who also changes the manifest.
+- **Checksums.** `manifest.json` has a SHA-256 checksum of every other file, and each of them is compared with it. This finds damage, changes by hand and mixed-up files. It does not stop a person who also changes the manifest.
 - **Rows.** Every command checks the values by the same rules as when you write them. An error names the file, the row and the field. `RunBundle` still returns such a row, so that you can correct it and write the table again.
 - **Runs.** A command stops if a row names no run, or one that is not in `assignments.parquet`. It also stops if a run has labels for two agents, or two rows of assignments, context, splits or outcomes. `plan`, `check` and `audit` warn about completed runs without events, and about streams whose `seq` does not start at 0.
 - **Sizes.** A small file can claim to contain any amount of data. So there are limits: 10 million observations, 1 million rows in any other table, 64 KiB for one text, 2 GiB for a table, 256 MiB for a JSON file and 1 MiB for `study.toml`. [More limits](#more-limits) are below. Halbrand does not write more than it reads.
@@ -300,8 +300,8 @@ You only reach these with very large studies, or with files that were made to ne
 | All texts of `observations.parquet` together | 2 GiB. A text counts for every row that has it |
 | All texts of any other table together | 512 MiB, counted in the same way |
 | All fields of your own in `context.parquet` together | 2 million |
-| A JSON file | 10 million values, in 2 million lists and objects |
-| `withdrawal_ledger.json` | 4 million values |
+| A JSON file | 10 million values in 2 million lists and objects |
+| `withdrawal_ledger.json` | 10 million values in 4 million lists and objects |
 | `manifest.json` | 64 MiB, and 1 million values in 10,000 lists and objects |
 
 A study that reaches one of these limits can take 5 GB of memory.

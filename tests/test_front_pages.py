@@ -10,7 +10,7 @@ import pytest
 
 import halbrand as hb
 from halbrand.cli import main
-from halbrand.niniel import write_harness_traces
+from halbrand.demo import write_harness_traces
 
 ROOT = Path(__file__).parent.parent
 README = (ROOT / "README.md").read_text("utf-8")

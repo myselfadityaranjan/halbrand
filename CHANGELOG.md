@@ -16,7 +16,7 @@ There was no version 0.2.
 
 **Your own traces**
 
-- `halbrand import` makes a study from a folder of traces. It reads OpenHands, mini-swe-agent, SWE-agent, Claude Code, Codex, Inspect, and the jobs of Harbor. It also reads [traces of OpenTelemetry](docs/import.md#traces-of-opentelemetry) in OTLP JSON, which many other programs can write. For any other harness, there is [a small format that you can write yourself](docs/import.md#a-format-you-can-write-yourself).
+- `halbrand import` makes a study from a folder of traces. It reads OpenHands, mini-swe-agent, SWE-agent, Claude Code, Codex, Inspect, and the jobs of Harbor. It also reads [traces of OpenTelemetry](docs/opentelemetry.md) in OTLP JSON, which many other programs can write. It uses a run of these only if the spans show which calls the agent made, and says why it refuses the others. For any other harness, there is [a small format that you can write yourself](docs/import.md#a-format-you-can-write-yourself).
 - An import keeps the type and order of the actions, and the score and cost of each run. It keeps no messages, no code and no arguments of commands.
 - An import warns about what could mislead you, such as traces that do not say how their run ended, copies of a trace, or files that do not fit the layout.
 - If a trace uses a tool that Halbrand does not know, the import stops and asks what the tool does. `--list-tools` and `--tools` let you answer in a file.
@@ -48,7 +48,11 @@ There was no version 0.2.
 | `Study.audit`, `train` and `evaluate` have no `extract_options`. | Write these options under `[extract]` in `study.toml`. |
 | `compute_frontier` has no `bnb_width_limit` and `bnb_node_budget`. | Use `work_limit` and `time_limit_s`. |
 | `RunBundle.write_model` needs `sources`. | Give the ids of the runs that the model was made from. |
-| `halbrand.hollin` no longer has classes for models, the naming gate and preprocessing. | Use `Study.train` and `score_model`. |
+| The Python module `halbrand.hollin` is now `halbrand.models` and `halbrand.continuity`. | Import `compute_agent_scorecard` from `halbrand.models`, and everything about the continuity of a user from `halbrand.continuity`. |
+| The Python module `halbrand.niniel` is now `halbrand.demo`. | Change the import. The functions have the same names. |
+| The classes for models, the naming gate and preprocessing are gone. | Use `Study.train`, and `score_model` from `halbrand.models`. |
+| The function `paired_factor_switches` is gone. | Use `compute_agent_scorecard` from `halbrand.models`. Its report has the same counts under `paired_sensitivity`. |
+| `core_version`, `sha256_hex`, `apply_withdrawal`, `ensure_record_permitted`, `verify_bundle_compatibility` and `replay_bounded_queue` are no longer in `halbrand`. | Use `halbrand.__version__`, `hashlib.sha256` and `Study.withdraw`. Halbrand makes the other checks itself. |
 | The functions for the continuity of a user need the names and units of the features, and the person of each sample. | See [Is it still the same person?](docs/continuity.md) |
 | `write_labels` refuses labels of the kind `self_declared`. | If you trust the names in your traces, pass `allow_self_declared=True`. |
 | numpy, pyarrow, scipy and scikit-learn are no longer installed with Halbrand. | Install them yourself if your own code needs them. |
@@ -83,7 +87,7 @@ Each of these could make a result of 0.1.0 wrong.
 **Studies**
 
 - A withdrawal did not reach every model and report. It now does, and `--delete` also removes the records.
-- A changed or damaged file was not noticed. Every file is now checked when it is read.
+- A changed or damaged file was not noticed. Every file but `manifest.json` is now compared with its checksum when it is read.
 - A command that was stopped could leave a broken study. A command now stores everything or nothing.
 - Free text, impossible times and labels that contradict each other were stored. They are now refused.
 - `vary`, `group_by`, `claim` and `retention_days` had no effect.

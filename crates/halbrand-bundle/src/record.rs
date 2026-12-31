@@ -227,7 +227,7 @@ pub trait Record: Sized {
 
 /// The most fields that a study can add to one table. Each takes far more memory than space on the
 /// disk, and a small file can have the same ones in every row.
-const MOST_OWN_FIELDS: usize = 2_000_000;
+pub(crate) const MOST_OWN_FIELDS: usize = 2_000_000;
 
 /// Counts the fields that a study added, for one table.
 pub(crate) struct OwnFields(usize);

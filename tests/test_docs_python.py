@@ -14,6 +14,8 @@ from __future__ import annotations
 import inspect
 import re
 import shutil
+import subprocess
+import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import takewhile
@@ -147,6 +149,17 @@ def test_the_python_code_on_every_page_prints_what_it_shows(
             assert shows(block.text, printed), f"{code}prints this now:\n{printed}"
 
 
+def test_a_type_checker_finds_nothing_in_the_code_of_a_page(tmp_path: Path) -> None:
+    """It notices a page that forgets a result which can be missing."""
+    for name in pages():
+        found = blocks((ROOT / name).read_text("utf-8"))
+        code = [one.text for one in found if (one.kind, one.above) == ("python", "<!-- run -->")]
+        (tmp_path / f"{re.sub(r'[^a-zA-Z]', '_', name)}.py").write_text("".join(code), "utf-8")
+    command = [sys.executable, "-m", "mypy", "--config-file=", "."]
+    done = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
 def test_python_md_lists_every_step_and_error(capfd: pytest.CaptureFixture[str]) -> None:
     page = (ROOT / "docs/python.md").read_text("utf-8")
     call, report = r"`(hb|study)\.(\w+)\((.*?)\)`", r"\[`(\w+)`\]\(reports.md#(\w+)\)"
@@ -170,6 +183,42 @@ def test_python_md_lists_every_step_and_error(capfd: pytest.CaptureFixture[str])
         assert command.split()[-1] in capfd.readouterr().out
     errors = set(re.findall(r"^\| `(\w+Error)` \|", page, re.M))
     assert errors == {name for name in hb.__all__ if name.endswith("Error")} - {"HalbrandError"}
+    also = re.findall(r"^\| `(\w+)` \| .* It is also an? `(\w+)`\. \|$", page, re.M)
+    bases = {(name, base) for name in errors for base in getattr(hb, name).__bases__}
+    assert set(also) == {(n, base.__name__) for n, base in bases if base.__module__ == "builtins"}
+
+
+def test_the_text_below_an_example_repeats_its_numbers() -> None:
+    page = (ROOT / "docs/python.md").read_text("utf-8")
+    [(right, wrong)] = re.findall(r"On runner = terminal, .*: (\d+) right, (\d+) wrong", page)
+    assert f"named the agent of {right} runs correctly" in page
+    assert f"and gave {wrong} wrong names" in page
+
+    page = (ROOT / "docs/start.md").read_text("utf-8")
+    twins = re.search(r"^  twin-a vs twin-b .* within +(\d+)%.*\n +across +(\d+)%", page, re.M)
+    assert twins
+    within, across = map(int, twins.groups())
+    assert f"easy to tell apart: {within}% after 5 steps." in page
+    assert f"right only {across}% of the time" in page
+    assert f"If both rows were {within}%" in page
+    assert f"From {within}% to {across}% is a drop of {within - across} points." in page
+
+    page = (ROOT / "docs/feasibility.md").read_text("utf-8")
+    [shuffles] = re.findall(r"^  None of (\d+) tables with shuffled names passes\.", page, re.M)
+    assert f"each of {shuffles} tries with shuffled names" in page
+    assert f"It does this {shuffles} times" in page
+    assert f"the {shuffles} shuffled tables share" in page
+
+
+def test_every_call_of_help_in_the_text_works() -> None:
+    text = "".join(page.read_text("utf-8") for page in (ROOT / "docs").glob("*.md"))
+    calls = re.findall(r"`(help\(.+?\))`", text)
+    assert calls
+    # A new Python has loaded only what `import halbrand` loads.
+    code = "\n".join(["import halbrand as hb", *calls])
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
+    assert "No Python documentation found" not in done.stdout
 
 
 def test_a_page_has_to_say_what_becomes_of_each_block() -> None:

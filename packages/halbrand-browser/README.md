@@ -31,6 +31,8 @@ const stopSending = sendBatches(collector, {
       body: JSON.stringify(batch),
       keepalive: true,
       signal: AbortSignal.timeout(10_000),
+      referrerPolicy: "strict-origin",
+      redirect: "error",
     }),
 });
 ```
@@ -39,21 +41,39 @@ Do this before your own scripts add listeners to `window`. Such a listener can s
 
 This sends every second, and when the user hides or leaves the page. Events stay in memory until your server answers with a status such as 204. Otherwise they are sent again: at first after a second, then less and less often, but at least every 10 seconds. When the browser says that it is online again, it sends at once.
 
-Keep both settings at the end. Without `keepalive`, the browser cancels the last request when the page closes. Without `signal`, a server that never answers blocks everything after that request.
+Keep the last four settings:
 
-If the trial ends while the page is still open, stop both. You get back the events that the server did not confirm:
+- Without `keepalive`, the browser cancels the last request when the page closes.
+- Without `signal`, a server that never answers blocks everything after that request.
+- Without `referrerPolicy`, the browser tells your server the full address of the page with every request, and many servers write it into their logs. With it, it only names the site.
+- Without `redirect`, events are lost if your server redirects to another page, such as a login page, because the answer of that page counts as a yes. With it, every redirect is a failure, also one with status 307 or 308, which would have worked. So give `fetch()` the final address.
+
+If the trial ends while the page is still open, stop both:
 
 ```js
 stopRecording();
-const unconfirmed = await stopSending();
+let unconfirmed = await stopSending();
+while (unconfirmed.length > 0 && confirm("The recording was not sent. Try again?")) {
+  unconfirmed = await stopSending();
+}
 ```
 
-To record actions of your own, name them first. Use no names that contain something private:
+`stopSending()` sends the rest. If that fails, it tries again, and gives up when your server has confirmed nothing for 10 seconds. Then it waits for the last request to end, which can take 10 seconds more. If the user hides the page while it waits, it sends once more, and takes longer.
+
+You get back the events that the server did not confirm. Call it again to go on trying. Between two calls, nothing is sent, not even when the user leaves the page.
+
+If you give up, tell your server how many events there were. Send it `collector.streamId` and `collector.recordedEvents`, for example with your own message that the trial has ended, and put the number into `recorded` [there](#2-receive-it-on-the-server). Then `lost` is right. Do not add `unconfirmed.length` to `lost`, because it can contain these events already.
+
+To record actions of your own, name them first. Use no names that contain something private. Here, `button` is an element of your page:
 
 ```js
 const collector = new BrowserSessionCollector("trial-01", { actions: ["add_to_cart"] });
-collector.recordAction("add_to_cart", performance.now());
+button.addEventListener("click", (event) => {
+  collector.recordAction("add_to_cart", event.timeStamp);
+});
 ```
+
+Give each action the time of its event, as `recordPage()` does. Use `performance.now()` only for an action without an event, such as the end of a download. While the page is busy, a click waits for its turn, and `performance.now()` is then later than the click. The events would be in the wrong order, and [`timing_v1`](https://myselfadityaranjan.github.io/halbrand/features/) would leave out some of the times between them.
 
 ## 2. Receive it on the server
 
@@ -146,13 +166,14 @@ The server must hand out two folders of the package, side by side: `dist` with t
 
 ## Limits
 
-- Browsers let a closing page send 64 KiB, in all its requests together. That is about 200 events, and fewer if other scripts on the page send something at that moment. If more are waiting, for example after a time without a connection, the rest is lost. `lost` counts them. If nothing arrives after that moment, because the browser crashed or the connection was gone, `lost` cannot include the last events.
+- Browsers let a closing page send 64 KiB, in all its requests together. That is about 200 events, and fewer if other scripts on the page send something at that moment. If more are waiting, for example after a time without a connection, the rest is lost. `lost` counts them. If nothing arrives after that moment, for example because the browser crashed or the connection was gone, `lost` cannot include the last events.
 - The collector keeps up to 100,000 events that were not sent. Later ones are lost, and `lost` counts them too. `maxEvents` changes the number.
 - Every page, frame and worker has a clock of its own. Give each its own collector, with the same trial name.
 - You cannot give a collector to a frame (`iframe`, `object` or `embed`) from another site. What the user does in it is missing, and `lost` does not count it.
 - The way of the mouse outside the page, in another tab or through a frame is missing too. `pointer_v1` joins the parts before and after it. If the frame is in a web component with a closed shadow root, the way through it counts as one straight movement.
 - The time that the user spends in another tab or program counts as a pause between two events.
 - While the page holds the mouse, as many games do (pointer lock), its movement is not recorded.
+- Only clicks with the main button are recorded, not those with the middle or the right one. `lost` does not count these.
 - When the browser fills in a form by itself, nothing is recorded.
 - A key can make the browser click something else: Enter in a form clicks its button, and an arrow key selects the next radio button. That is recorded as a key press only. Enter on a button itself is a key press and a click.
 - Scrolling sideways is not recorded, only up and down.

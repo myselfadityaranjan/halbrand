@@ -907,8 +907,8 @@ fn a_study_that_cannot_run_is_refused_with_a_reason() {
         (
             "\"agent\"\nclaim = \"model_family\"",
             "\"enrolled_continuity\"\nclaim = \"enrolled_continuity\"",
-            "cannot run as a study yet; in Python, halbrand.hollin.RobustContinuityComparator \
-             compares enrolled profiles directly",
+            "cannot run as a study yet; compare enrolled profiles directly with \
+             halbrand.continuity in Python",
         ),
         (
             "order_v1",

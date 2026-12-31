@@ -256,7 +256,7 @@ halbrand check traces --json > check.json
 
 | Field | Meaning |
 | --- | --- |
-| `format` | The version of this output, now 1 |
+| `format` | The version of this output |
 | `command` | `diff` or `check` |
 | `answer` | For `diff`: `worse`, `better`, `no_worse` or `cannot_tell`. For `check`: `yes`, `no` or `cannot_tell` |
 | `warnings` | Reasons to trust the answer less |

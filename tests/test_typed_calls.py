@@ -6,7 +6,7 @@ from dataclasses import asdict
 import numpy as np
 import pytest
 
-from halbrand.hollin import EnrolledReference, RobustContinuityComparator
+from halbrand.continuity import EnrolledReference, RobustContinuityComparator
 
 NAMES, UNITS = ("key_gap", "path"), ("milliseconds", "ratio")
 

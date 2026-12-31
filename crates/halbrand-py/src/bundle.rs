@@ -1,7 +1,7 @@
 //! Studies in their `.hb` folders.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use halbrand_anor::{
     AssignmentRecord, ContextRecord, LabelRecord, ObservationRecord, OutcomeRecord, RunManifest,
@@ -60,6 +60,11 @@ impl PyBundle {
     #[new]
     fn new(root: PathBuf) -> Self {
         Self(root)
+    }
+
+    /// Lets Python copy it, and send it to another process.
+    fn __getnewargs__(&self) -> (&Path,) {
+        (&self.0,)
     }
 
     #[staticmethod]
