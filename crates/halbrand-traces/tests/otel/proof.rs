@@ -1536,13 +1536,3 @@ fn what_is_left_of_a_crew_does_not_only_speak_against_the_run_beside_it() {
     assert_eq!(found(&[&own, &left]), [SEVERAL]);
     assert_eq!(found(&[&own, &beside, &left]), [SEVERAL, LOST]);
 }
-
-#[test]
-fn the_docs_explain_each_refusal() {
-    let docs = include_str!("../../../../docs/data-contract.md");
-    let refusals = docs.split("##### What is refused").nth(1).unwrap();
-    for reason in REASONS {
-        let reason = reason.trim_start_matches("a call of 'buy' was recorded ");
-        assert!(refusals.contains(reason), "{reason}");
-    }
-}

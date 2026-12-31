@@ -1,4 +1,4 @@
-"""Models that name agents (Protocol A) and the experimental continuity recipe (Protocol B)."""
+"""Models that name agents, and experimental functions that compare a person with themselves."""
 
 from halbrand.hollin.continuity import (
     ContinuityComparison,

@@ -1,4 +1,4 @@
-"""Protocol B as Python users call it. The Rust tests cover the arithmetic."""
+"""Comparing the sessions of a person as Python users do it. The Rust tests cover the arithmetic."""
 
 import copy
 import pickle

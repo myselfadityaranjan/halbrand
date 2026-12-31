@@ -109,7 +109,7 @@ impl Verdict {
             }
             Self::TooFewTasks => {
                 "Run both agents on more independent tasks in both harnesses. A check takes at \
-                 least 10, and a NO at least 30."
+                 least 10, and a NO nearly always 30 or more."
             }
             Self::VersionsDiffer => {
                 "Run them in the same version of at least one harness, and record it."
@@ -177,9 +177,10 @@ pub struct Comparison {
     pub runs_left_out: [usize; 2],
     pub steps: Vec<AtCutoff>,
     pub verdict: Verdict,
-    /// About how many tasks both agents have to run to settle an answer that is unclear. This counts
-    /// the ones that a plan would keep for later tests, and the ones that an agent does not finish.
-    /// The study may already have that many, if one of the agents did not run them all.
+    /// About how many tasks both agents have to run to settle an answer that is unclear, if the
+    /// harness does not matter. This counts the ones that a plan would keep for later tests, and the
+    /// ones that an agent does not finish. The study may already have that many, if one of the agents
+    /// did not run them all.
     pub tasks_needed: Option<usize>,
     /// Whether the tasks that are kept for later tests should settle an unclear answer, or would be
     /// enough to check at all where there are too few.
@@ -365,8 +366,8 @@ impl Comparison {
         match (self.verdict, self.enough_with_held_back) {
             (Verdict::TooFewTasks, true) => Some(
                 "Run both agents on more independent tasks in both harnesses. With the ones that \
-                 are kept for later tests, there would be enough to check, but a NO takes at \
-                 least 30.",
+                 are kept for later tests, there would be enough to check, but a NO nearly \
+                 always takes at least 30.",
             ),
             (_, true) => Some(
                 "The tasks that are kept for later tests should be enough. To use them, make the \
@@ -730,7 +731,9 @@ impl Report {
                  {needed} of the same ones{kept}."
             ));
         }
-        Some(format!("{advice} About {needed} should settle it{kept}."))
+        Some(format!(
+            "{advice} If the harness does not matter, about {needed} should settle it{kept}."
+        ))
     }
 
     /// Whether the study says of some tasks that they are related. A group can also be one task.
@@ -937,9 +940,9 @@ impl Report {
                 false => {
                     "Within and across: how often a classifier says correctly which of two runs of \
                      a task is whose, if it learned from other tasks in the same harness (within) \
-                     or in the other (across). 50% is a coin toss, and less points the other way. \
-                     It sees only the type, order and number of actions. Each number is the mean \
-                     of both harnesses, and `--json` has both."
+                     or in the other (across). 50% is a coin toss. Below 50%, it swaps the \
+                     two. It sees only the type, order and number of actions. Each number is the \
+                     mean of both harnesses, and `--json` has both."
                 }
             };
             notes.push(note.to_owned());
@@ -1529,7 +1532,7 @@ YES. The gap between the scores of these agents changes with the harness.
 
 - Within and across: how often a classifier says correctly which of two runs of a task is whose,
   if it learned from other tasks in the same harness (within) or in the other (across). 50% is a
-  coin toss, and less points the other way. It sees only the type, order and number of actions.
+  coin toss. Below 50%, it swaps the two. It sees only the type, order and number of actions.
   Each number is the mean of both harnesses, and `--json` has both.
 - If some tasks are related, such as tasks from one repository, the answers are too sure. Name
   their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.
@@ -1709,7 +1712,7 @@ YES. The gap between the scores of these agents changes with the harness.
             "{text}"
         );
         assert!(text.contains(
-            "  -> Collect more groups of related tasks. About 790 should settle it, of which a"
+            "  -> Collect more groups of related tasks. If the harness does not matter, about 790"
         ));
         assert!(text.contains(
             "\n- The 500 tasks belong to 100 groups of related tasks. Each group counts once.\n"
@@ -1771,13 +1774,16 @@ YES. The gap between the scores of these agents changes with the harness.
         assert_eq!(needed, Some(1180));
         assert_eq!(
             said,
-            "-> Collect more tasks. About 1180 should settle it, of which a part is again kept for \
-             later tests."
+            "-> Collect more tasks. If the harness does not matter, about 1180 should settle it, of \
+             which a part is again kept for later tests."
         );
         // If an agent finished only 40 of them, it will not finish all of the new ones either.
         let (needed, said) = advice_after_a_plan((0.05, 0.2), 40, 0);
         assert_eq!(needed, Some(790));
-        assert_eq!(said, "-> Collect more tasks. About 790 should settle it.");
+        assert_eq!(
+            said,
+            "-> Collect more tasks. If the harness does not matter, about 790 should settle it."
+        );
     }
 
     #[test]
@@ -1814,7 +1820,8 @@ YES. The gap between the scores of these agents changes with the harness.
         // 13 x 7.84 = 102 tasks are more than there are.
         let (needed, said) = advice(&[(13, 0.2)], 0);
         assert_eq!(needed, [Some(110)]);
-        let more = "-> Collect more tasks. About 110 should settle it.";
+        let more =
+            "-> Collect more tasks. If the harness does not matter, about 110 should settle it.";
         assert_eq!(said, more);
         // One advice for several comparisons is for the one that needs the most.
         let (needed, said) = advice(&[(10, 0.2), (13, 0.2)], 0);
@@ -1834,9 +1841,11 @@ YES. The gap between the scores of these agents changes with the harness.
         // 0.0716, and that is too wide to show four times in five that there is no drop.
         let said = |drop, held_back| advice_after_a_plan(drop, 100, held_back).1;
         assert_eq!(said((0.028, 0.08), 26), enough);
-        assert!(said((0.028, 0.08), 25).starts_with("-> Collect more tasks. About 160"));
+        assert!(said((0.028, 0.08), 25)
+            .starts_with("-> Collect more tasks. If the harness does not matter, about 160"));
         // Here, the drop would still reach 10 points.
-        assert!(said((0.029, 0.08), 26).starts_with("-> Collect more tasks. About 160"));
+        assert!(said((0.029, 0.08), 26)
+            .starts_with("-> Collect more tasks. If the harness does not matter, about 160"));
         // Enough tasks for this are no reason to talk about a plan that nobody made.
         assert_eq!(said((0.05, 0.05), 0), "-> Collect more tasks.");
     }
@@ -1848,14 +1857,15 @@ YES. The gap between the scores of these agents changes with the harness.
         assert_eq!(
             said,
             "-> Run both agents on more tasks in both harnesses. With the ones that are kept for \
-             later tests, there would be enough to check, but a NO takes at least 30."
+             later tests, there would be enough to check, but a NO nearly always takes at least \
+             30."
         );
         // 9 of 100 seen and 11% more make 9.99.
         let (_, said) = advice_after_a_plan((0.0, 0.0), 9, 11);
         assert_eq!(
             said,
             "-> Run both agents on more tasks in both harnesses. A check takes at least 10, and a \
-             NO at least 30."
+             NO nearly always 30 or more."
         );
     }
 
@@ -1864,7 +1874,7 @@ YES. The gap between the scores of these agents changes with the harness.
         let clear = [(0.9, 0.05), (0.8, 0.05)];
         let open = |half| judged(vec![at(clear, (0.0, half), false)], |_| ());
         let said = remarks(&report(vec![open(0.15), open(0.2), open(0.12)]));
-        assert!(said.ends_with("About 790 should settle it."), "{said}");
+        assert!(said.ends_with("about 790 should settle it."), "{said}");
     }
 
     #[test]
@@ -2058,8 +2068,8 @@ CAN'T TELL. The harness may matter, but these tasks do not settle it.
                           across      80%
   D vs B  X, Y        20  within      85%
                           across      83%
-  -> Collect more tasks. About 790 should settle it, of which a part is again kept for later
-     tests.
+  -> Collect more tasks. If the harness does not matter, about 790 should settle it, of which a
+     part is again kept for later tests.
 
 NO for 2 comparisons (C vs B in X and Y, F vs B in X and Y). What sets these agents apart holds
 in both harnesses.

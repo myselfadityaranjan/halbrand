@@ -95,7 +95,7 @@ Options:
 
 A folder of traces is checked without writing anything. A study keeps the report.
 
-Exit codes: 0 if every answer is NO, 3 if any is YES, 4 if none is YES but some are open.
+Exit codes: 0 if every answer is NO, 3 if any is YES, 4 if none is YES but some are CAN'T TELL.
 
 Example: halbrand check traces --agents gpt-5,sonnet-4
 
@@ -133,7 +133,7 @@ Both versions must have run on the same tasks in the same harness. Nothing is wr
 Tasks that a study keeps for its sealed test are left out. A study without a plan keeps none,
 so run halbrand plan first if you want to test a model on it later.
 
-Exit codes: 0 if the new version is better or no worse, 3 if it is worse, 4 if that is open.
+Exit codes: 0 if the new version is better or no worse, 3 if it is worse, 4 for CAN'T TELL.
 With fewer than about 100 tasks, 4 is common. To stop a script only if it is worse:
   halbrand diff old new || [ $? -eq 4 ]
 
@@ -156,7 +156,8 @@ Options:
                           `harbor` stands for a jobs folder of Harbor [default:
                           {harness}/{agent}/{task}.json]
       --tools <FILE>      A TOML file that says what tools do that Halbrand does not know
-      --outsider <AGENT>  An agent that is only used to test for unknown agents. Can be repeated
+      --outsider <AGENT>  An agent that a model must not name, to test for outsiders. Can be
+                          repeated
       --json              Print all that was found as JSON
   -h, --help              Print help
 
@@ -202,7 +203,7 @@ Make an empty study from a study.toml
 Usage: halbrand new [OPTIONS] <STUDY.TOML>
 
 Arguments:
-  <STUDY.TOML>  The description of the study, as docs/data-contract.md explains it
+  <STUDY.TOML>  The description of the study, as docs/settings.md explains it
 
 Options:
       --out <STUDY>  The new study [default: the name of the file, with .hb]
@@ -315,8 +316,8 @@ Arguments:
 
 Options:
       --reason <REASON>  Why, for the list of withdrawals in the study
-      --delete           Also delete the records, and the models and reports made from them, for
-                         good
+      --delete           Also delete the records, and the models and reports made from them,
+                         permanently
       --json             Print what was withdrawn and deleted as JSON
   -h, --help             Print help
 

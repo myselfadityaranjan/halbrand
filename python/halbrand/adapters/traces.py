@@ -32,7 +32,7 @@ class Actions:
 def read_trace(text: str, *, tools: str | Path | None = None) -> Actions | None:
     """Reads the content of a trace file of one run, or returns None if it is something else.
 
-    The format is detected; docs/data-contract.md lists the formats. `tools` is the path of a file
+    The format is detected; docs/import.md lists the formats. `tools` is the path of a file
     that says what tools do, for tools that Halbrand does not know. Raises ValueError for a trace
     that does not say what the agent did, and for one with unknown tools.
     """

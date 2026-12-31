@@ -2,7 +2,7 @@ name: Release
 
 # Builds and tests every package. Pull requests that change the packaging stop there.
 # A version tag also puts the files on a draft GitHub release, and publishes them to PyPI if the
-# repository variable PUBLISH_TO_PYPI is "true". See "Releasing" in CONTRIBUTING.md.
+# repository variable PUBLISH_TO_PYPI is "true". See "Make a release" in CONTRIBUTING.md.
 on:
   push:
     tags: ["v*"]

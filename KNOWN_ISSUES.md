@@ -1,133 +1,79 @@
 # Known issues
 
-The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` move to [the last section](#fixed-on-main) until the next release. Apart from [one study of public coding-agent traces](studies/swe_bench_harness/REPORT.md), every result so far comes from synthetic data.
+This page lists problems and limits that you may meet in Halbrand 0.3.0, the version on `main`. We tried each one on 30 or 31 December 2026. The few that we only know from reading the code say so.
 
-**Do not rely on an audit recommendation, a rejection rate or a consent-withdrawal result from v0.1.0.** With v0.1.0, only open `.hb` bundles that you created yourself: evaluating one can run code hidden inside it.
+If you use the release 0.1.0, read [the last section](#if-you-use-version-010) first.
 
-"Reproduced" means the behaviour was triggered against the compiled v0.1.0 core. "From reading" means it was found in the source and has not been triggered yet.
+All results on real traces come from one public set: about 4,500 readable runs of coding agents on the tasks of SWE-bench Verified. Everything else was measured on made-up data.
 
-## The audit
+## Reading traces
 
-| Issue | What happens | Basis |
-| --- | --- | --- |
-| A complete block is a strict test | A block counts only if every known trial in it is named correctly. With many agents per block, a few odd trials rule out most blocks even when a model gets most names right. | Reproduced |
-| Tangled tables may stay open | If hundreds of blocks compete for few keys, above all with many allowed mistakes, the solver can reach its work limit. The points it did not prove are `unresolved`, with a proved range. | Reproduced |
-| The check with shuffled names is itself a matter of luck | On a study of 8 pairs of runs, 47 of 400 seeds said `bound_is_uninformative` and the others did not. Do not change the seed to get another answer. | Reproduced |
-| The naming gate searches coarsely | It tries nine score thresholds, none above 0.9. On real coding traces it stayed shut in 66 of 72 setups. A finer search opened more, but often named too many unseen outsiders. | Reproduced |
+- **Most formats were never tried on files from real runs.** We tried only mini-swe-agent 1 and OpenHands (lists of messages, and its first event log) on published traces. We wrote the import of the others from source code and documentation. It may refuse a real file or read it wrongly. We had no `.eval` file that Inspect itself wrote. The only traces of OpenTelemetry that we had come from programs in which a script answered in place of a model. If this happens to you, please [tell us](https://github.com/myselfadityaranjan/halbrand/issues/new/choose).
+- **An import knows six actions only:** `read`, `search`, `edit`, `run`, `test` and `other`. For other actions, [build the study from your own records](docs/data-contract.md).
+- **Some published OpenHands runs do not say what the agent did.** Every action in them is recorded as `Action: unknown`. Halbrand refuses these files. In the public set, this is one of the five agents in OpenHands, with 489 traces.
+- **The work of subagents is not read.** Only the call that started them counts. We know this from the code.
+- **Some tests count as `run`.** Halbrand knows the usual commands, such as `pytest` and `npm test`. It does not know what your own script does, such as `./run_tests.sh` or `python test_foo.py`.
+- **A single run of more than 512 MB is refused.** So is a smaller file with many millions of tiny values.
+- **A few files need much memory.** A file of 38 MB with 4.8 million small objects took 3.4 GB. An import of 200,000 runs in Halbrand's own format took 1.1 GB, and one of 100,000 small runs from OpenTelemetry took 2 GB.
+- **Packed files are not read.** Halbrand names files that end in `.gz`. Unpack them first.
+- **`import --out` cannot be the top folder of another drive.** You see `Cross-device link`. Name a new folder on that drive, such as `--out /Volumes/data/study.hb`.
+- **`check` and `diff` read all traces each time.** For the 5,000 public runs (1.1 GB), `check` takes [about 6 seconds with 5 threads](docs/how-it-is-built.md#how-fast-it-is). If you import the traces first, `check` needs about a fifth less.
 
-## Importing traces
+## Traces of OpenTelemetry
 
-| Issue | What happens | Basis |
-| --- | --- | --- |
-| Most trace formats have not met real files | Only mini-swe-agent 1 and OpenHands (message lists and the first event log) were tried on published traces. The other readers follow source code and documentation, so a real file may be refused or misread. No `.eval` file written by Inspect itself was tried, and no real export of OpenTelemetry from any program. | From reading |
-| The published study used older rules | [The first study](studies/swe_bench_harness/REPORT.md) was computed before shell commands were read as they are now. | Reproduced |
-| The six actions are fixed for imported traces | `[extract]` in `study.toml` can name other actions, but `halbrand import` always writes `read`, `search`, `edit`, `run`, `test` and `other`. | From reading |
-| What subagents did is not read | Only the call that started them counts. | From reading |
-| The names of OpenTelemetry spans still change | A new version of a program can name its spans in another way. If no call is known, the file is refused. If only some are, the others can be missing. The import lists operations that it does not know, but not new names in other attributes. | From reading |
-| Many programs leave the arguments of a call out of OpenTelemetry | The import then asks what tools such as a shell do, and nobody can answer that well. Codex never writes them into spans, so import its session files. | From reading |
-| One OpenTelemetry file can hold one task of one agent only | The names come from the path, so all runs in a file count as repeats of one task. Split other files first. | Reproduced |
-| An agent without a tool call is a failed run in OpenTelemetry | The import cannot tell it from an agent whose calls have names that Halbrand does not know. This holds also if a program only asked for a title with the span of an agent around it. | Reproduced |
-| Some failures of the model's service go unnoticed in OpenTelemetry | Pydantic AI has one name for every HTTP error, and OpenInference names no error for the OpenAI Agents SDK. These runs count, and the import warns that their traces do not say how the run ended. | From reading |
-| A handoff in OpenTelemetry counts as a call without arguments | The import can warn about it, although nothing is missing. | Reproduced |
-| Some lost spans of OpenTelemetry leave no sign | A run then counts without these calls. This happens if the span of a call is lost, nothing stands below it, and the agent's own span is there. It also happens if a crew was stopped between two of its agents, or a session of Codex between two of its turns: the agents that had ended look like a complete run. If a thread of a crew loses the context of the trace, and its spans name neither the crew nor a conversation that others have at the same time, its agent looks like a run of its own. If the span of an agent ends before its last calls, and these are lost, nothing shows it. The import warns if the span above an agent is missing. It also happens if an agent lost all of its own questions and calls and has another agent inside it: it then looks like one that only started the other. If a run in a trace beside others ended before its first call, the import does not count it. | Reproduced |
-| Some subagents look like runs in OpenTelemetry | This happens if a subagent has a trace of its own that does not say so, which the import knows only for OpenHands. Links between spans (`links`) are not read. It also happens if every span above the subagent is lost. The import warns if the span above an agent is missing, but not if another program asked for that agent, because most services have no trace of who asked. | Reproduced |
-| Calls that were recorded twice in OpenTelemetry can count twice | The import refuses a run if two libraries recorded calls of the same tool at the same time, or a client of MCP one that can be the call beside it. It cannot notice this if they give the tool different names. If two libraries wrote the span of the same agent side by side, and not one inside the other, it counts as two runs. If a gateway writes the questions and the calls of an agent into a trace of its own, that trace looks like a second run. Leave the spans of the gateway out then. | Reproduced |
-| Many exports of OpenTelemetry can be refused | A run counts only if its spans show which calls its agent made. This refuses jobs that were stopped or that lose spans, exporters that leave out the spans of HTTP requests, servers and clients of MCP whose spans are not linked to the calls of the agent, agents whose calls are recorded by several programs, or by a service without a `service.instance.id` that answered several requests, turns of one conversation that went on at the same time, graphs of LangGraph whose steps are not marked as agents if a job started several in one trace, crews whose threads lose the context of the trace, and agents that hand over to an agent inside them. [The data contract](docs/data-contract.md#what-is-refused) says what to do. | Reproduced |
-| Some tests count as `run` | A script such as `./run_tests.sh` or `python test_foo.py`. | Reproduced |
-| Very large single files are refused | This holds for a file, line or sample above 512 MB, or a smaller one with millions of tiny values. Write one file for each run. | Reproduced |
-| The memory limit is an estimate | One file made for this purpose can take about 4 GB. One file with a million runs can take about 9 GB, because each run needs about 9 KB until the study is written. | Reproduced |
-| Packed traces have to be unpacked | Files that gzip packed are named but not read. | Reproduced |
-| `--out` can need the drive of its parent folder | The study is made beside the target and then moved, so an empty mounted drive as the target itself may fail. | From reading |
+Halbrand uses a run only if its spans show which calls the agent made. [What is refused](docs/opentelemetry.md#what-is-refused) lists the reasons and what to do. These problems remain:
+
+- **Many real files may be refused.** A run is not used if it was stopped, if one of its spans may be missing, or if several libraries, programs or servers recorded its calls and the spans do not show which of them belong together. All complete runs of [Codex and Gemini CLI](docs/opentelemetry.md#codex-and-gemini-cli) are refused.
+- **What a library leaves out can look like a difference between harnesses.** Some record no handoffs, some lack the arguments of certain calls, one does not show which calls a subagent made, and one misses most calls of CrewAI. The import does not notice all of this. [Choose a library](docs/opentelemetry.md#choose-a-library) says what we found.
+- **Calls that never ran can count.** If an agent calls a tool with arguments that are not valid, some programs record a call and others do not. Halbrand can [leave it out](docs/opentelemetry.md#which-calls-count) only if the spans say that it never ran. A harness whose spans do not say so then seems to make more calls.
+- **Some lost spans leave no sign.** The run then counts without the calls in them. This happens in these cases:
+  - The span of a call was lost, and nothing stands below it.
+  - The span of an agent ended before its last calls, and these were lost.
+  - An agent lost all of its own questions and calls and has another agent inside it. It then looks like a span that only started the other one.
+  - Several agents worked together, and the program was stopped between two of them. The ones that had ended look like a complete run. The import warns that the span above them is missing.
+  - A session of Codex was stopped right after one of its turns. The turns that had ended count as a complete run.
+  - A thread lost the context of the trace, and its spans name neither the group of agents nor its conversation. Its agent then looks like a run of its own.
+  - A run without the span of an agent ended before its first call, and its trace also holds another run. If that one has the span of an agent, the import does not mention the lost run.
+- **Some subagents look like runs.** This happens if a subagent has a trace of its own. Halbrand notices it only for OpenHands, because it does not read links between spans. It also happens if every span above the subagent was lost. The import warns about a missing span, unless the span of the subagent says that another program asked for it.
+- **Some calls that were recorded twice count twice.** This happens if two libraries recorded them beside each other under different names. If two libraries wrote the span of the same agent beside each other, it counts as two runs. So does a run whose questions and calls a gateway wrote into a second trace. Leave out the spans of the gateway then.
+- **The names of the spans still change.** If a new version of a program gives its spans other names, Halbrand refuses the file or misses some calls. The import lists operations that it does not know, but it does not notice new names in other places. We know this from the code.
+- **An agent that called no tool counts as a failed run.** Halbrand cannot tell it from an agent whose calls have names that it does not know. The same happens if a program only asked for a title and wrote the span of an agent around the question.
+- **Some failures of the model's service go unnoticed.** Many programs do not say in the span of the agent that the service failed. When a service answered with the HTTP code 429, the runs of the OpenAI Agents SDK, Microsoft Agent Framework, Strands Agents, Agno and OpenHands counted as complete. So did those in the spans that LangSmith and CrewAI itself write. With Pydantic AI, this happens after a code 500. The import warns that these traces do not say how the run ended.
+- **A handoff in the OpenAI Agents SDK counts as a call without arguments**, if OpenInference recorded it. The import can warn about it, although nothing is missing.
+
+## Answers
+
+- **Few groups of related tasks settle little.** With 12 groups, `check` noticed a difference that exists in only one harness in 36 of 200 made-up studies. It never said NO. Use tasks from more groups.
+- **Uneven groups make uneven parts.** `plan` never splits a group. The public runs cover 500 tasks from 12 repositories, and one repository has 231 of them. Grouped by repository, 403 tasks went into the fit part and 9 into the test. Look at the table that `plan` prints before you train.
+- **The audit is strict.** It can say that no view passes, while a model still names most runs right. [The page on the audit](docs/feasibility.md#what-the-answer-means) says why. In the demo `nine-agents`, no view passes, and the model names 125 of 162 runs right and 3 wrong.
+- **The audit can stop before it is done.** This happens if hundreds of tasks share few keys. In a made-up study, it looked for the answer for each number of tasks from 0 to 300. After 5 seconds, it had done its fixed amount of work and had 24 of these 301 answers. The others were `unresolved`, with a proved range for each. A higher `solver_work_limit` lets the audit search longer.
+- **The audit's check with shuffled names depends on luck.** In a study with 8 pairs of runs, 47 of 400 seeds gave `bound_is_uninformative`, and the others did not. Do not change the seed to get another answer.
+- **A model often names nobody on coding traces.** A rule decides when a model may give a name. [The first study](studies/swe_bench_harness/README.md) tried 72 combinations of agents, view and cutoff. In 66 of them, this rule kept the model silent. The rule tries nine score limits, from 0.5 to 0.9. A finer search let more models give names, but then the model often named outsiders.
+- **An interval can be too narrow if a few groups nearly always fail.** We made up studies with 6 to 30 groups. Between 1 in 30 and 1 in 5 groups are wrong in 98% of their runs, and the others are right in 98%. A 95% interval should contain the truth in 95 of 100 studies. In the worst case, it did so in only 70 with 10 runs in each group, and in only 34 with 60 runs. Almost all of the other studies had no bad group by chance, and an interval cannot know that there are some. If a study had at least one, the interval contained the truth in at least 97 of 100 studies. That fell to 83 with groups of 1 to 60 runs, and to 72 with groups of 1 to 231 runs.
+- **`plan` can miss that the setup gives the agent away.** It always warned if a recorded field named the agent in every run. If the field did so in 9 of 10 runs, `plan` missed it in about 80% of made-up studies with 4 tasks in `fit` and `selection`, in 24% to 44% with 5 tasks, and in less than 2% with 10 tasks. These studies had 2 agents and 2 harnesses.
+- **`plan` can also warn without a reason.** If the setup had nothing to do with the agent, it still warned in up to 11% of made-up studies with 4 or more tasks. With 2 or 3 tasks and many such fields, it warned much more often, because a field can then easily name every agent right by chance.
+- **The first study used older rules for shell commands.** Its [report](studies/swe_bench_harness/REPORT.md) gives other numbers than `check` does today. The conclusions are the same: what sets two models apart in one harness does not fully carry over to the other.
 
 ## Studies
 
-| Issue | What happens | Basis |
-| --- | --- | --- |
-| A lineage can come too late | If a `task_lineage` that is recorded after the first plan shows that related tasks were already split, the study is refused. Record it for at least one trial of each task before the first plan. | Reproduced |
-| Few groups of related tasks settle little | With 12 groups, `check` finds a difference that exists in only one harness in about 1 of 6 studies, and never says NO. | Reproduced |
-| Intervals with a few hopeless groups | If a few tasks are always wrong and the others always right, a 95% interval holds the truth in about 9 of 10 simulated studies, and in 8 of 10 if the tasks also have very different numbers of trials. | Reproduced |
-| A grouping field can be needed early | If a `group_by` field differs between the runs of one task, record it for every trial before the plan. Otherwise nothing says which group a trial belongs to, and the study is refused. | Reproduced |
-| The setup warning needs a few tasks | With 4 tasks it only notices a setup that is always right. With 5 to 7 tasks it missed 116 of 2,400 simulated setups that give the agent away in 8 or 9 of 10 runs. It then often warns without naming the field. | Reproduced |
-| The setup warning can be wrong | If the setup has nothing to do with the agent, it still warns in up to 6% of simulated studies, and in 8% if the runs of an agent on one task share their values. | Reproduced |
-| Drives without file locks | On some network drives, two programs that change a study at the same moment can still collide. Write from one program at a time there. | From reading |
-| Model names that differ in case only | On most Macs and Windows PCs, `M` and `m` share one file, and reading the first one gives a checksum error. | Reproduced |
-| A study from a newer version cannot be opened | If its tables have columns that this version does not know, every step asks for a newer version. Only `halbrand withdraw --delete` works, and it keeps those columns. | Reproduced |
-| Large numbers in unknown fields are rounded | This holds for whole numbers with more than 64 bits in fields of `manifest.json` that Halbrand does not know. Store them as text. | Reproduced |
-| Deleted data can remain on the drive | Halbrand removes the files, but it cannot clean free space, snapshots or backups. | From reading |
-| `halbrand check` and `halbrand diff` read all traces each time | A folder of 5,000 public runs (1.1 GB) takes about 10 seconds. Import it once if you ask often. | Reproduced |
+- **Name related tasks before the first plan.** If you record a `task_lineage` later, and it joins tasks that are already in different parts, `plan`, `check`, `audit`, `fit` and `test` refuse the study. Then you need a new study.
+- **A field in `group_by` may be needed for every run.** If it differs between the runs of one task, record it for all of them before you plan.
+- **Model names must differ in more than upper and lower case.** This concerns `RunBundle.write_model` in Python. On most Macs and Windows PCs, `M` and `m` are one file, and reading the first one fails with a checksum error.
+- **A study from a newer version may not open.** If its tables have columns that your version does not know, the commands ask for the version that wrote it. `halbrand withdraw --delete` still works.
+- **Very large whole numbers in your own fields of `manifest.json` are rounded.** This happens to numbers with more than 64 bits. Store them as text.
+- **The report of an import can contain a word from a command.** If Halbrand does not know the program that a command starts, it keeps its name in `report/import.json`. In a broken command, this can be any word, even a password. Read this file before you share a study.
+- **Some network drives have no file locks.** There, let only one program change a study at a time. We know this from the code.
+- **Deleted data can stay on the drive.** Halbrand deletes the files. It cannot reach free space, snapshots or backups.
 
-## Tests, benchmarks and packaging
+## Packages
 
-| Issue | What happens | Basis |
-| --- | --- | --- |
-| Not on PyPI, npm or crates.io | Install from source, as shown in the README. | Reproduced |
-| Protocol B is experimental | Comparing a person with their own earlier sessions is available as functions only, not through `Study` or the command line. It was only tried on made-up people. | From reading |
-| `@halbrand/browser` is experimental | It has been tried by hand in one browser (Chrome), without a bundler and with Vite and esbuild. Its automatic tests run in Node.js. It is not on npm. | Reproduced |
+- **Halbrand is not on PyPI, npm or crates.io.** [Install it from source](README.md).
+- **The comparison of a person with their own earlier sessions is experimental.** It exists as Python functions only, not as a command, and was tried only on made-up people. Read [Is it still the same person?](docs/continuity.md) first.
+- **`@halbrand/browser` is experimental.** It was tried in Chrome only, and touch and pen were simulated. Its [README](packages/halbrand-browser/README.md#limits) lists what it does not see.
 
-## Fixed on `main`
+## If you use version 0.1.0
 
-These still affect the v0.1.0 release.
+Use `main` instead if you can. If you cannot:
 
-- **Missing evidence was dropped from the audit.** A block with a missing, failed, unlabelled or unassigned known trial now stays in the total and is never credited.
-- **The audit key did not match the model input.** The audit now solves each view for the exact feature vector and for the readable key, and says which models each result covers. `counts_v1` keys include unlisted events, and `timing_v1`, `pointer_v1`, `scroll_v1` and `typing_v1` keys are no longer rounded.
-- **An unfinished solve was reported as `no_listed_view_passes`.** It is now `unresolved`. A study without development outsiders is `outsiders_not_assessed`.
-- **The action vocabulary was fixed.** Set it under `[extract]` in `study.toml`. A vocabulary that matches no recorded event is an error.
-- **`Study` ignored `summary_only` sources.** Views that need event order are now `unsupported` in the audit and refused in training.
-- **The rejection gate failed open.** A gate without enough calibration evidence, or without an acceptable threshold, now abstains on every trial and says why. The outsider limit is set under `[gate]` in `study.toml`.
-- **Outsiders were not split by the agent behind them.** Test outsiders are now agents that were not used earlier, and `plan()` warns when there are too few.
-- **Selection trials were used for calibration.** They now only choose between models.
-- **Failed trials counted as collected, and were trained on.** Coverage counts completed trials only, and training skips trials without usable evidence.
-- **Runner overlap was misjudged.** Two agents with two runners each, but none in common, passed as overlapping. Coverage now looks for shared runners.
-- **Error limits ignored silence.** The upper error limit now counts only blocks with at least one answer.
-- **The context diagnostic scored its own training rows.** It is now measured on held-out tasks and reported next to chance.
-- **The `companion` demo skipped stages.** Both demos now include calibration trials and separate outsider agents for each split.
-- **Replay depended on input order.** The same records now always give the same result, and a resent event keeps its first arrival instead of being treated as a conflict.
-- **A malformed late record could break an earlier cutoff.** Records that have not arrived yet are now ignored completely.
-- **Large studies were not solved.** All 64 tables of the public SWE-bench study, with 288 blocks each, are now proved in seconds, and so are 32 tables with 334 blocks and up to 10 in 100 allowed mistakes. An unfinished solve keeps the points it proved, and gives a proven range for the others.
-- **A large `solver_width_cap` gave wrong answers.** With 64 or more, a target that can be met was reported as impossible and `exact`. More than 20 is now refused. If you raised this setting, run the audit again.
-- **A pass could mean nothing.** If nearly every trial is different, shuffled names pass the audit too. The audit now checks this and says so.
-- **Outsiders without evidence counted as a pass.** Such a view is now `outsiders_not_assessed`.
-- **A target of 0 was recommended.** Targets below 1 or above the number of blocks are now refused.
-- **Confidence intervals were too narrow with few groups.** Scorecards now use an interval that allows for few groups and for groups of different sizes.
-- **`max_known_errors` had no effect.** The audit now honours it.
-- **Solver benchmarks measured nothing.** They now time solvable problems and check their size.
-- **Models were stored with `pickle`.** They are now JSON. The bundle format changed with this, so v0.1.0 bundles must be created again.
-- **Checksums were not verified.** Every file is now checked when it is read, and edits to `study.toml` count only after `plan` runs again.
-- **Withdrawal was incomplete.** Withdrawing any trial or participant now blocks every model and report that used it, and later steps leave the records out. `halbrand withdraw --delete` also removes them.
-- **One missing trial blocked training.** Training is now refused only when agents share no runner. Missing trials give a warning, and a forced run is labelled a negative control in its reports.
-- **Looks at the test set were not counted.** Every evaluation is logged, with a warning once a different model has been scored on the same test set.
-- **Some settings had no effect.** `vary`, `group_by`, `claim` and `retention_days` now do what the docs say. Unknown settings, and settings that cannot work, are errors.
-- **Trials added after the first plan were ignored.** They now join the study when `plan` runs again. Every step refuses trials that have no part yet.
-- **A plan that failed still fixed the splits.** It now stores everything or nothing.
-- **Studies with 4 or 5 groups got no test part.** From 3 groups on, fit, calibration and test each get one.
-- **Agents without a common runner could pass as comparable.** Runs that lost events or lack records now count as missing, and training checks the trials that it really uses.
-- **The report did not say which model was selected.** It now puts that model first and gives the reason.
-- **`cell_purity` ignored the outsider limit.** It now stays silent if it names too many calibration outsiders.
-- **A test could mix old and new files.** It is now refused if the models, the training data or the splits changed since training. A report leaves out a test that belongs to an earlier training.
-- **Trials without a label counted as wrong names.** They are now counted on their own.
-- **Withdrawing a test trial could improve the result.** Withdrawn trials are now counted, and their block cannot pass.
-- **Runs with different recordings could be compared.** Only trials with the same recording and label are now used.
-- **A generator stored nothing.** `write_observations` and `write_labels` now take any iterable, and return how many rows they stored.
-- **Bad records were stored.** Free text, unknown flags, negative or fractional times, and contradictory labels or context are now refused when they are written.
-- **Events of unknown trials were ignored.** Every step now stops and names them.
-- **A stopped write could leave a broken study.** A change now happens completely or not at all.
-- **An old copy of the ledger could hide what a model was made from.** `write_ledger` now refuses it.
-- **Related trials could cross a split unnoticed.** Splits you supply are now checked against the recorded task lineage or `group_by`, not only against their own group names.
-- **Unexpected fields were dropped without warning.** Tables now reject them, and known trials must be labelled with a listed candidate.
-- **Device time could be used as server time in a study.** Events marked `device_monotonic` are now refused until they are converted.
-- **The browser package could not be used as published.** It had no way to load its own WebAssembly, labelled device time as server time, and could record neither scrolling nor action names such as `click`.
-- **Sending a browser recording twice degraded the trial.** Events keep the time of the device, and copies are recognised by it.
-- **Python and the browser could differ in the last digit.** `pointer_v1` now uses only arithmetic that every platform rounds the same way.
-- **Some features measured across places where something was missing.** Scrolls after a clock ran backwards, pointer paths across other input modes, and the second action of a trial with several streams are no longer counted. A new `segment_id` is reported as a gap.
-- **Settings of 0 turned empty trials into evidence.** `min_timing_pairs` and `min_path_actions` must be at least 1.
-- **Losing events of one trial degraded others.** The bounded queue now counts losses for each trial.
-- **Conformance tests mostly bypassed `Study`.** All 12 faults are now injected into complete studies.
-- **`Study` could not be told about lost events.** Set `dropped_events` on a trial. It is then degraded and never named.
-- **Results on unfamiliar conditions were averaged away.** Test results are now also reported per runner, platform and other recorded condition.
-- **Halbrand could not be installed on Python 3.14.** The Rust bindings stopped at 3.13. CI now installs the wheel on Linux, macOS and Windows with Python 3.11 and 3.14.
-- **One failed repeat ruled out a whole task.** The audit now completes a block if every agent has a usable run in every harness and condition, and lists the runs that failed.
-- **Protocol B refused many genuine people.** Every scale was at least 1, whatever the unit, so ratios barely counted. Each unit now has its own smallest scale, and one person with many samples no longer sets the scales for everybody.
-- **Protocol B compared what cannot be compared.** Swapped features, values that are not numbers and profiles made before the scales were learned got a distance. They are now refused or count as missing.
-- **A seed for the `companion` study was ignored.** It is now an error.
-- **Hidden characters in names could change what a report shows.** An agent or harness with such a name could turn text around on the screen. Every screen now shows these characters as codes.
-- **Negative counts gave an unclear `OverflowError`.** The error now names the argument and the value.
+- **Do not rely on its audit, on how often its models give outsiders a name, or on its withdrawals.** Each of these can be wrong. [The changelog](CHANGELOG.md) lists what was fixed since.
+- **Open only `.hb` studies that you made yourself.** Version 0.1.0 stores models as Python pickles, and evaluating a study can run code that someone hid in it.

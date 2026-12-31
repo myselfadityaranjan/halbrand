@@ -1,0 +1,81 @@
+[
+  {
+    "case": "alike",
+    "tasks": 50,
+    "drop": 0.004,
+    "unclear": 77,
+    "studies": 80,
+    "asked": [
+      370,
+      430,
+      510
+    ],
+    "verdicts": {
+      "no_difference": 77
+    }
+  },
+  {
+    "case": "same difference",
+    "tasks": 50,
+    "drop": 0.001,
+    "unclear": 76,
+    "studies": 80,
+    "asked": [
+      180,
+      220,
+      300
+    ],
+    "verdicts": {
+      "holds": 72,
+      "unclear": 4
+    }
+  },
+  {
+    "case": "difference in one harness",
+    "tasks": 50,
+    "drop": 0.246,
+    "unclear": 36,
+    "studies": 80,
+    "asked": [
+      350,
+      430,
+      510
+    ],
+    "verdicts": {
+      "depends_on_harness": 36
+    }
+  },
+  {
+    "case": "a little more in one harness",
+    "tasks": 50,
+    "drop": 0.064,
+    "unclear": 72,
+    "studies": 80,
+    "asked": [
+      180,
+      250,
+      310
+    ],
+    "verdicts": {
+      "depends_on_harness": 11,
+      "holds": 7,
+      "unclear": 54
+    }
+  },
+  {
+    "case": "more in one harness",
+    "tasks": 50,
+    "drop": 0.122,
+    "unclear": 38,
+    "studies": 80,
+    "asked": [
+      190,
+      250,
+      320
+    ],
+    "verdicts": {
+      "depends_on_harness": 34,
+      "unclear": 4
+    }
+  }
+]

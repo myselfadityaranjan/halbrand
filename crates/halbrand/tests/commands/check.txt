@@ -21,7 +21,7 @@ CAN'T TELL. The gap between their scores may change, but these tasks do not sett
 
 - Within and across: how often a classifier says correctly which of two runs of a task is whose,
   if it learned from other tasks in the same harness (within) or in the other (across). 50% is a
-  coin toss, and less points the other way. It sees only the type, order and number of actions.
+  coin toss. Below 50%, it swaps the two. It sees only the type, order and number of actions.
   Each number is the mean of both harnesses, and `--json` has both.
 - If some tasks are related, such as tasks from one repository, the answers are too sure. Name
   their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.
@@ -52,7 +52,7 @@ CAN'T TELL. The harness may matter, but these tasks do not settle it.
   Agents         Harness           Tasks          5 steps  10 steps  20 steps  40 steps
   alpha vs beta  editor, terminal     12  within      75%       75%       75%       75%
                                           across      50%       50%       50%       50%
-  -> Collect more tasks. About 150 should settle it.
+  -> Collect more tasks. If the harness does not matter, about 150 should settle it.
 
 And the differences between their scores?
 
@@ -63,7 +63,7 @@ CAN'T TELL. The gap between their scores may change, but these tasks do not sett
 
 - Within and across: how often a classifier says correctly which of two runs of a task is whose,
   if it learned from other tasks in the same harness (within) or in the other (across). 50% is a
-  coin toss, and less points the other way. It sees only the type, order and number of actions.
+  coin toss. Below 50%, it swaps the two. It sees only the type, order and number of actions.
   Each number is the mean of both harnesses, and `--json` has both.
 - If some tasks are related, such as tasks from one repository, the answers are too sure. Name
   their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.
@@ -90,7 +90,7 @@ CAN'T TELL. The harness may matter, but these tasks do not settle it.
   Agents         Harness           Tasks          5 steps  10 steps  20 steps  40 steps
   alpha vs beta  editor, terminal     12  within      75%       75%       75%       75%
                                           across      50%       50%       50%       50%
-  -> Collect more tasks. About 150 should settle it.
+  -> Collect more tasks. If the harness does not matter, about 150 should settle it.
 
 And the differences between their scores?
 
@@ -101,7 +101,7 @@ CAN'T TELL. The gap between their scores may change, but these tasks do not sett
 
 - Within and across: how often a classifier says correctly which of two runs of a task is whose,
   if it learned from other tasks in the same harness (within) or in the other (across). 50% is a
-  coin toss, and less points the other way. It sees only the type, order and number of actions.
+  coin toss. Below 50%, it swaps the two. It sees only the type, order and number of actions.
   Each number is the mean of both harnesses, and `--json` has both.
 - If some tasks are related, such as tasks from one repository, the answers are too sure. Name
   their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.

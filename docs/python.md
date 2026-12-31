@@ -1,81 +1,154 @@
-# Using Halbrand from Python
+# Use Halbrand from Python
 
-Every step of a study is a call in Python. Each step returns its report as a dict, and stores the same report in the folder of the study.
+Python has a call for nearly every command. Each call returns its report as a dict, and most also store it in the folder of the study.
 
+[Install Halbrand first](start.md#1-install-halbrand). The examples read the made-up traces that `halbrand demo --traces traces` writes.
+
+<!-- run -->
 ```python
 import halbrand as hb
 
-study = hb.Study.from_traces("traces", "study.hb")
+study = hb.Study.from_traces("traces", "python.hb")
 report = study.check()
 print(report["answer"])
-print(hb.report_text("check", report))
 ```
 
-`report["answer"]` is `"yes"`, `"no"` or `"cannot_tell"`. [Is it the agent or the harness?](harness-check.md) explains what they mean. `report_text` gives the text that the command line prints.
+<!-- printed -->
+```text
+yes
+```
 
-## Steps
+The answer is `yes`, `no` or `cannot_tell`. [Is it the agent or the harness?](harness-check.md) explains what they mean. `print(hb.report_text("check", report))` prints the text that the command line shows. It does the same for `"import"`, `"plan"`, `"audit"`, `"fit"`, `"test"` and `"compare"`. For the overview of a study, use `print(study.report(as_markdown=True))`.
 
-| In Python | On the command line | What you get | File in `report/` |
-| --- | --- | --- | --- |
-| `hb.import_traces(folder, out)` | `halbrand import` | `ImportReport` | `import.json` |
-| `study.plan()` | `halbrand plan` | `PlanReport` | `plan.json` |
-| `study.check()` | `halbrand check` | `CheckReport` | `check.json` |
-| `study.audit()` | `halbrand audit` | `AuditReport` | `audit.json` |
-| `study.train()` | `halbrand fit` | `FitReport` | `fit.json` |
-| `study.evaluate()` | `halbrand test` | `EvaluationReport` | `evaluation.json` |
-| `study.report()` | `halbrand report` | `StudyReport` | |
-| `study.withdraw(record, reason)` | `halbrand withdraw` | `Withdrawal` | |
-| `hb.compare_runs(a, b)` | `halbrand compare` | `ComparisonReport` | |
+## Every command
 
-`hb.Study("study.hb")` opens a study that is already there. `study.bundle` reads and writes its tables, as [Data Contract](data-contract.md) describes.
+`plan`, `audit`, `train` and `evaluate` are for a study that trains a model to name agents. [Recognise an agent](recognise.md) explains them in this order.
 
-Ctrl-C stops a step at any time, and the study then stays as it was. If it comes in the last moment, the step may be done already.
+| In Python | On the command line | What you get |
+| --- | --- | --- |
+| `hb.import_traces(folder, out)` | `halbrand import` | [`ImportReport`](reports.md#importreport) |
+| `study.check()` | `halbrand check` | [`CheckReport`](reports.md#checkreport) |
+| `study.plan()` | `halbrand plan` | [`PlanReport`](reports.md#planreport) |
+| `study.audit()` | `halbrand audit` | [`AuditReport`](reports.md#auditreport) |
+| `study.train()` | `halbrand fit` | [`FitReport`](reports.md#fitreport) |
+| `study.evaluate()` | `halbrand test` | [`EvaluationReport`](reports.md#evaluationreport) |
+| `study.report()` | `halbrand report` | [`StudyReport`](reports.md#studyreport) |
+| `study.withdraw(record, reason)` | `halbrand withdraw` | [`Withdrawal`](reports.md#withdrawal) |
+| `study.delete_withdrawn()` | `halbrand withdraw --delete` | [`Deletion`](reports.md#deletion) |
+| `hb.compare_runs("a.hb", "b.hb")` | `halbrand compare` | [`ComparisonReport`](reports.md#comparisonreport) |
 
-If another program is changing the same study, a step waits until it is done. After a second it says so through Python's `logging`, under the name `halbrand`. Python prints that on the error output unless you set up logging yourself. Ctrl-C ends the wait.
+`halbrand diff`, which compares two versions of an agent, has no call in Python. Run the command with `--json` and read [its fields](reports.md#halbrand-diff).
 
-The types are in `halbrand.reports`, so that an editor can complete the keys and mypy can check them:
+There are four ways to get a study:
 
+- `hb.Study("study.hb")` opens one that is there.
+- `hb.Study.from_traces("traces", "study.hb")` imports a folder of [traces](import.md).
+- `hb.Study.from_toml("study.toml", "study.hb")` makes an empty one, for [your own records](data-contract.md#build-a-study-from-your-own-records).
+- `hb.Study.synthetic("study.hb", preset="harness")` makes the study of `halbrand demo`. Without `preset`, you get `companion`, another of the [made-up studies](demos.md).
+
+`help(hb)` lists every public name. `help(hb.Study)` shows an example, and `help(hb.Study.audit)` the arguments of one call.
+
+If you press Ctrl-C, a call stops. If it was nearly done, its result can still be in the study. If another program is changing the same study, a call waits until that is done. After a second it says so through Python's `logging`, under the name `halbrand`.
+
+## Types for your editor
+
+The reports have types in `halbrand.reports`. With them, an editor can complete the keys, and mypy can check them:
+
+<!-- run -->
 ```python
 from halbrand.reports import CheckReport
 
 
 def pairs_to_watch(report: CheckReport) -> list[str]:
     pairs = report["comparisons"]
-    return [" vs ".join(pair["agents"]) for pair in pairs if pair["answer"] != "no"]
+    return [" vs ".join(pair["agents"]) for pair in pairs if pair["answer"] == "yes"]
 
 
 print(pairs_to_watch(report))
 ```
 
-`help(hb)` lists every public name. Each has an example.
+<!-- printed -->
+```text
+['twin-a vs twin-b']
+```
 
 ## When something goes wrong
 
-Every error of the package is an `hb.HalbrandError`, which is also a `ValueError`. The message says what is wrong and what to do. Catch a class below if your program should react to one kind only:
+If Halbrand refuses something, the error is an `hb.HalbrandError`, which is also a `ValueError`. The message says what is wrong and what to do. Python's own errors stay as they are, such as `PermissionError` for a file that you may not open, or `TypeError` for a folder that is not a path.
+
+<!-- run -->
+```python
+try:
+    study.evaluate()
+except hb.NotReadyError as error:
+    print(error)
+```
+
+<!-- printed -->
+```text
+report/fit.json has not been written yet; run fit first
+```
+
+Catch one of these classes if your program should react to one kind of error only:
 
 | Class | Meaning |
 | --- | --- |
 | `WrongTypeError` | An argument is of a type that cannot be used. It is also a `TypeError`. |
 | `StudyNotFoundError` | The folder is not a study. It is also a `FileNotFoundError`. |
 | `UnreadableStudyError` | A file of the study is missing, was changed by hand, or is of another version. |
-| `NotReadyError` | Another step has to run first, or again. |
+| `NotReadyError` | Another command has to run first, or again. |
 | `WithdrawnError` | The record was withdrawn, or the model was made from one that was. |
 | `TracesError` | No study can be made from these traces. |
 | `UnknownToolsError` | A `TracesError`: the traces use tools that Halbrand does not know. |
 | `InternalError` | Halbrand has a bug. Please report it. |
 
-A file that cannot be opened or written gives the usual exceptions of Python, such as `PermissionError`.
+## Features for a model of your own
+
+`hb.extract_features` returns the numbers that Halbrand's own models read. With the agent and the [part](concepts.md#part) of each run, they are all that another library needs:
+
+<!-- run -->
+```python
+from collections import defaultdict
+
+study.plan()
+steps = defaultdict(list)
+for step in study.bundle.read_observations():
+    steps[step["trial_id"]].append(step)
+
+[table] = hb.extract_features(
+    [{"trial_id": run, "observations": found} for run, found in steps.items()],
+    views=["counts_v1"],
+    cutoffs_ms=[10],
+    options=study.bundle.read_study_config()["extract"],
+)
+
+agent = {row["trial_id"]: row["target"] for row in study.bundle.read_labels()}
+part = {row["trial_id"]: row["role"] for row in study.bundle.read_splits()}
+rows = [row for row in table["rows"] if part[row["trial_id"]] == "fit"]
+x = [row["values"] for row in rows]
+y = [agent[row["trial_id"]] for row in rows]
+print(len(x), "runs with", len(table["feature_names"]), "features")
+```
+
+<!-- printed -->
+```text
+256 runs with 7 features
+```
+
+- `table["feature_names"]` names the columns. [What each view measures](features.md) explains them.
+- An imported study counts steps, so `cutoffs_ms=[10]` means the first 10 steps here.
+- Look at the runs of the part `test` once, at the very end. Only `study.evaluate()` keeps count of how often that happened.
 
 ## Train in one harness and test in another
 
-`plan` puts whole tasks into the parts of a study, with all of their runs. To hold a harness out, leave its runs out of every part but the test, and leave the other harness out of the test:
+`plan` puts whole tasks into the parts of a study, with all of their runs. To keep one harness for the test, leave its runs out of every other part, and leave the other harness out of the test:
 
+<!-- run -->
 ```python
-study.plan()
 harness = {row["trial_id"]: row["runner"] for row in study.bundle.read_context()}
 splits = study.bundle.read_splits()
 for row in splits:
-    held_out = harness[row["trial_id"]] == "harness-2"
+    held_out = harness[row["trial_id"]] == "terminal"
     if held_out != (row["role"] in ("test", "outsider_test")):
         row["excluded_reason"] = "belongs to the other harness"
 study.bundle.write_splits(splits)
@@ -84,29 +157,11 @@ study.train()
 print(hb.report_text("test", study.evaluate()))
 ```
 
-The evaluation then says that the model never learned from this harness. Splits that you wrote yourself are never changed by a later `plan`.
-
-## Features of each run, for a model of your own
-
-`hb.extract_features` returns the numbers that Halbrand's own models read. Together with the part of each run, they are all that another library needs:
-
-```python
-from collections import defaultdict
-
-events = defaultdict(list)
-for event in study.bundle.read_observations():
-    events[event["trial_id"]].append(event)
-[table] = hb.extract_features(
-    [{"trial_id": run, "observations": found} for run, found in events.items()],
-    views=["counts_v1"],
-    cutoffs_ms=[10],
-    options=study.bundle.read_study_config()["extract"],
-)
-agent = {row["trial_id"]: row["target"] for row in study.bundle.read_labels()}
-part = {row["trial_id"]: row["role"] for row in splits if not row["excluded_reason"]}
-rows = [row for row in table["rows"] if part.get(row["trial_id"]) == "fit"]
-x = [row["values"] for row in rows]
-y = [agent[row["trial_id"]] for row in rows]
+<!-- printed -->
+```text
+...
+  On runner = terminal, unlike every trial it learned from: 12 right, 9 wrong, 27 silent
+...
 ```
 
-`table["feature_names"]` names the columns, and [What each view measures](features.md) explains them. In a study with `cutoffs_steps`, such as an import, the cutoff counts steps. Look at the test runs once, at the very end: only `study.evaluate()` keeps count of how often that happened.
+The model named the agent of 12 runs correctly in a harness that it had never seen, and gave 9 wrong names. A later `plan` does not change splits that you wrote yourself.

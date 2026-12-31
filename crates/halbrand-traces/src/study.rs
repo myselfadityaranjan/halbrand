@@ -120,7 +120,7 @@ pub struct Cell {
     pub spans: Option<SpanCounts>,
 }
 
-/// Traces of one agent in one harness that cannot be read for the same reason.
+/// Traces of one agent in one harness that cannot be used for the same reason.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unreadable {
     pub harness: String,
@@ -189,9 +189,12 @@ pub fn plan_study(
         .filter(|agent| !outsiders.contains(*agent))
         .collect();
     if candidates.len() < 2 {
-        return Err(ImportError::OneAgent {
-            found: candidates.first().copied().unwrap_or("none").to_owned(),
-        });
+        let found = match candidates.first() {
+            Some(only) if outsiders.is_empty() => format!("only {only} was found"),
+            Some(only) => format!("only {only} was found besides the outsiders"),
+            None => "every agent that was found is an outsider".to_owned(),
+        };
+        return Err(ImportError::OneAgent { found });
     }
 
     let by_task = by_task(&found.runs);
@@ -999,7 +1002,7 @@ impl fmt::Display for Report {
         }
         write!(f, "\n{table}")?;
         if !self.unreadable.is_empty() {
-            f.write_str("\n\nThese traces cannot be read. They stay in the study as failed runs:")?;
+            f.write_str("\n\nThese runs count as failed, and stay in the study:")?;
         }
         for found in &self.unreadable {
             let cell = printable(&format!("{}/{}", found.harness, found.agent));

@@ -165,12 +165,13 @@ impl Source<'_> {
         self.agent.is_none_or(|wanted| wanted == agent)
     }
 
-    fn unreadable(&self, traces: usize) -> Option<String> {
-        (traces > 0).then(|| {
+    fn unreadable(&self, runs: usize) -> Option<String> {
+        (runs > 0).then(|| {
             format!(
-                "{} of the {} version cannot be read. A run without a readable trace counts as \
-                 failed, unless its score is known.",
-                count(traces, "trace"),
+                "{} of the {} version cannot be used, because the trace cannot be read or \
+                 something other than the agent ended the run. Such a run counts as failed, unless \
+                 its score is known.",
+                count(runs, "run"),
                 self.which
             )
         })

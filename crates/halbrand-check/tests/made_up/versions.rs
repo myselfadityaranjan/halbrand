@@ -202,17 +202,23 @@ pub struct Uneven {
 }
 
 pub fn uneven(study: Uneven, change: f64, seed: u64) -> Versions {
+    let [large, size] = study.large;
+    let mut sizes = vec![size; large];
+    sizes.resize(large + study.single, 1);
+    in_groups(&sizes, study, change, seed)
+}
+
+/// The same with groups of these sizes, whatever `study` says about them.
+pub fn in_groups(sizes: &[usize], study: Uneven, change: f64, seed: u64) -> Versions {
     let mut dice = Dice::new(seed);
     let mut runs = [Vec::new(), Vec::new()];
-    let [large, size] = study.large;
-    let sizes = std::iter::repeat_n(size, large).chain(std::iter::repeat_n(1, study.single));
-    for (group, size) in sizes.enumerate() {
+    for (group, size) in sizes.iter().enumerate() {
         let own = if dice.roll() < 0.5 {
             study.apart
         } else {
             -study.apart
         };
-        for task in 0..size {
+        for task in 0..*size {
             for (v, mean) in [0.6, 0.6 + change + own].into_iter().enumerate() {
                 runs[v].extend((0..study.runs).map(|_| Run {
                     agent: ["v1", "v2"][v].into(),

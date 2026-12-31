@@ -85,6 +85,12 @@ test("no example is left out by the tests", () => {
   assert.match(bundler, /^ *import wasm from "@halbrand\/browser\/halbrand_wasm_bg.wasm";$/m);
 });
 
+test("the documentation tells a page without a bundler the same", () => {
+  const [map] = readme.match(/^```html$.*?^```$/ms);
+  assert.ok(map.includes(`"/node_modules/${manifest.name}/${manifest.main.slice(2)}"`), map);
+  assert.ok(read("../../../docs/browser.md").includes(map));
+});
+
 test("errors point to a heading that the README has", async () => {
   await assert.rejects(HalbrandBrowserEngine.load("nowhere:"), (error) => {
     const [, heading] = error.message.match(/README .* under '(.+)'$/);

@@ -392,7 +392,7 @@ impl fmt::Display for Comparison {
             (false, false) => None,
             (true, false) => Some("A is a negative control"),
             (false, true) => Some("B is a negative control"),
-            (true, true) => Some("Both runs are negative controls"),
+            (true, true) => Some("Both models are negative controls"),
         };
         if let Some(control) = control {
             line(&format!(
@@ -418,7 +418,7 @@ impl fmt::Display for Comparison {
             (left_out.unlabelled, "without a label"),
             (
                 left_out.known_in_one_run_only,
-                "of agents that only one run knows",
+                "of agents that only one model knows",
             ),
         ] {
             if n > 0 {
@@ -426,19 +426,21 @@ impl fmt::Display for Comparison {
             }
         }
         if self.compared_trials == 0 {
-            compared.push_str(" The runs have nothing in common, so neither can be called better.");
+            compared.push_str(
+                " The studies have nothing in common, so neither model can be called better.",
+            );
             return write!(f, "\n{}", wrap(&compared));
         }
         write!(f, "\n{}", wrap(&compared))?;
 
-        let mut table = results("Run");
-        for (run, counts, named) in [
+        let mut table = results("Study");
+        for (study, counts, named) in [
             ("A", &self.counts_a, self.outsiders.named_a),
             ("B", &self.counts_b, self.outsiders.named_b),
         ] {
             let names = [counts.correct, counts.wrong, counts.silent];
             let outsiders = [named, self.outsiders.compared_trials];
-            add(&mut table, run, names, outsiders);
+            add(&mut table, study, names, outsiders);
         }
         write!(f, "\n\n{table}")?;
         let named = format!(
@@ -468,7 +470,7 @@ fn words(value: &serde_json::Value) -> String {
 
 fn tested(what: &str, a: usize, b: usize, test: PairedTest) -> String {
     if a == b {
-        return format!("{what}: as many in both runs.");
+        return format!("{what}: as many by both models.");
     }
     let more = if a > b { "A" } else { "B" };
     let more = format!("{what}: {more} has {} more.", a.abs_diff(b));
@@ -485,6 +487,6 @@ fn tested(what: &str, a: usize, b: usize, test: PairedTest) -> String {
         } else {
             percent_in_tenths(test.p_value)
         };
-        format!("{more} Two equally good runs would differ this much in {cases} of cases.")
+        format!("{more} Two equally good models would differ this much in {cases} of cases.")
     }
 }

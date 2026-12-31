@@ -44,6 +44,8 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 halbrand-bundle = { workspace = true, features = ["for-tests"] }
+# The Rust code on the pages of the documentation.
+halbrand-page-blocks = { path = "tests/page_blocks" }
 proptest = { workspace = true }
 regex = { workspace = true }
 tempfile = { workspace = true }

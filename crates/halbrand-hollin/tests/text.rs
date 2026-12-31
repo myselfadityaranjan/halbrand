@@ -48,8 +48,9 @@ On the trials for choosing a model:
   majority      0      0       8          0 of 10
   logistic      8      0       0          0 of 10
 
-majority stays silent, because no limits give names that are right often enough. Its best limits
-named 0 right and 0 wrong of 16 trials, and 0 of 10 outsider trials by 1 agent.
+majority stays silent, because no limits hold back outsiders and still give names that are right
+often enough. Its best limits named 0 right and 0 wrong of 16 trials, and 0 of 10 outsider
+trials by 1 agent.
 logistic may name agents. In calibration it named 16 right and 0 wrong of 16 trials, and 0 of 10
 outsider trials by 1 agent.";
     assert_eq!(report.to_string(), expected);
@@ -116,9 +117,9 @@ logistic
   Outsiders named: 25% of trials by 2 outsider agents (95% interval: 0% to 99.4%, from 2
     independent agents)
 
-majority is for comparison only. It stays silent, because no limits give names that are right
-often enough. Its best limits named 0 right and 0 wrong of 16 trials, and 0 of 10 outsider
-trials by 1 agent.
+majority is for comparison only. It stays silent, because no limits hold back outsiders and
+still give names that are right often enough. Its best limits named 0 right and 0 wrong of 16
+trials, and 0 of 10 outsider trials by 1 agent.
 
 The test set was opened once.
 
@@ -152,14 +153,14 @@ Both models were trained on the same data.
 
 12 trials compared, in 12 independent groups.
 
-  Run  Right  Wrong  Silent  Outsiders named
-  A       12      0       0           1 of 4
-  B        0      0      12           0 of 4
+  Study  Right  Wrong  Silent  Outsiders named
+  A         12      0       0           1 of 4
+  B          0      0      12           0 of 4
 
 Named right by both: 0. Only by A: 12. Only by B: 0. By neither: 0.
-Right names: A has 12 more. Two equally good runs would differ this much in less than 0.1% of
+Right names: A has 12 more. Two equally good models would differ this much in less than 0.1% of
 cases.
-Wrong names: as many in both runs.";
+Wrong names: as many by both models.";
     assert_eq!(found.to_string(), expected);
 }
 
@@ -202,7 +203,7 @@ fn six_groups_are_enough_to_tell_two_runs_apart() {
         sentences(&found)
     };
     assert!(text(6).contains(
-        "Right names: B has 12 more. Two equally good runs would differ this much in 3.1% of cases."
+        "Right names: B has 12 more. Two equally good models would differ this much in 3.1% of cases."
     ));
     assert!(text(5)
         .contains("Only 5 independent groups differ, which is too few to tell this from chance."));

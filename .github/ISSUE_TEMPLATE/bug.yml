@@ -20,7 +20,7 @@ body:
     id: version
     attributes:
       label: Halbrand version
-      description: Run `python -c "import halbrand; print(halbrand.core_version())"`. If you installed from source, add the commit.
+      description: Run `halbrand --version`. If you installed from source, add the commit.
     validations:
       required: true
   - type: input

@@ -41,7 +41,7 @@ What is known about nine.hb
   plan   Did every agent run every task? YES, in 20 fit and selection tasks and 3 harnesses.
   check  Could the harness explain the differences? Not run yet.
   audit  Could any model name the agents? No view with evidence passes: no model that reads them
-         could do what was asked.
+         could name every trial of 1 block right within the limits.
   fit    Which model? logistic was chosen on the selection trials, before the test.
   test   How good is it? logistic named 125 of 162 trials right and 3 wrong, and was silent on
          34. It named 0 of 18 outsider trials.
@@ -92,12 +92,12 @@ CAN'T TELL. The harness may matter, but these tasks do not settle it.
   agent-03 vs agent-07  runner-1, runner-2     20  within     56%    100%
                                                    across     52%    100%
   ... and 100 more, listed with --json
-  -> Collect more tasks. About 200 should settle it, of which a part is again kept for later
-     tests.
+  -> Collect more tasks. If the harness does not matter, about 200 should settle it, of which a
+     part is again kept for later tests.
 
 - Within and across: how often a classifier says correctly which of two runs of a task is whose,
   if it learned from other tasks in the same harness (within) or in the other (across). 50% is a
-  coin toss, and less points the other way. It sees only the type, order and number of actions.
+  coin toss. Below 50%, it swaps the two. It sees only the type, order and number of actions.
   Each number is the mean of both harnesses, and `--json` has both.
 - The harness alone: runs of one agent in two harnesses are told apart 100% of the time.
 - No version is recorded for runner-1, runner-2 and runner-3.
@@ -110,7 +110,8 @@ outsiders.
 Asked for 1 complete block, with at most 0 outsiders named and 0 known trials given a wrong
 name.
 
-No view with evidence passes: no model that reads them could do what was asked.
+No view with evidence passes: no model that reads them could name every trial of 1 block right
+within the limits.
   The most that any view reaches is 0 of 20 blocks.
 
   View           In reach  To name     Known used  Outsiders used  Answer
@@ -131,7 +132,8 @@ outsiders.
 Asked for 6 complete blocks, with at most 1 outsider named and 2 known trials given a wrong
 name.
 
-No view with evidence passes: no model that reads them could do what was asked.
+No view with evidence passes: no model that reads them could name every trial of 6 blocks right
+within the limits.
   The most that any view reaches is 0 of 20 blocks.
 
   View           In reach  To name     Known used  Outsiders used  Answer
@@ -222,8 +224,9 @@ On the trials for choosing a model:
   Model     Right  Wrong  Silent  Outsiders named
   majority      0      0       8           0 of 0
 
-majority stays silent, because no limits give names that are right often enough. Its best limits
-named 0 right and 0 wrong of 8 trials. There were no outsider trials.
+majority stays silent, because no limits hold back outsiders and still give names that are right
+often enough. Its best limits named 0 right and 0 wrong of 8 trials. There were no outsider
+trials.
 
 Next: halbrand test small.hb
 
@@ -234,8 +237,9 @@ majority is the only model that was trained.
   majority      0      0       8           0 of 0
 
 majority
-  It stays silent, because no limits give names that are right often enough. Its best limits
-    named 0 right and 0 wrong of 8 trials. There were no outsider trials.
+  It stays silent, because no limits hold back outsiders and still give names that are right
+    often enough. Its best limits named 0 right and 0 wrong of 8 trials. There were no outsider
+    trials.
   It never gave a name.
 
 The test set was opened once.
@@ -258,7 +262,8 @@ The models were trained on different data: their trials, labels, conditions, gro
 are not the same.
 
 0 trials compared, in 0 independent groups. Left out: 8 trials tested in A alone. Left out: 162
-trials tested in B alone. The runs have nothing in common, so neither can be called better.
+trials tested in B alone. The studies have nothing in common, so neither model can be called
+better.
 
 $ halbrand compare nine.hb nine.hb
 A: nine.hb with white_tree
@@ -268,13 +273,13 @@ Both models were trained on the same data.
 
 162 trials compared, in 6 independent groups.
 
-  Run  Right  Wrong  Silent  Outsiders named
-  A        0      0     162          0 of 18
-  B        0      0     162          0 of 18
+  Study  Right  Wrong  Silent  Outsiders named
+  A          0      0     162          0 of 18
+  B          0      0     162          0 of 18
 
 Named right by both: 0. Only by A: 0. Only by B: 0. By neither: 162.
-Right names: as many in both runs.
-Wrong names: as many in both runs.
+Right names: as many by both models.
+Wrong names: as many by both models.
 
 $ halbrand withdraw nine.hb nobody --reason "asked to"
 ! error: no trial, participant or artifact called 'nobody'
@@ -283,7 +288,7 @@ $ halbrand withdraw nine.hb nobody --reason "asked to"
 $ halbrand withdraw small.hb fix-01/editor/alpha --reason "asked to"
 Withdrew fix-01/editor/alpha. No step uses it from now on. 5 files (model/majority,
 report/evaluation.json, report/fit.json, ...) made from it can no longer be used. Its data is
-still in the study. The same command with --delete deletes it for good.
+still in the study. The same command with --delete deletes it permanently.
 
 Next: run plan, fit and test again on small.hb
 
@@ -327,7 +332,7 @@ All warnings: --format md. All numbers: --format json.
 $ halbrand withdraw small.hb fix-01/editor/alpha --reason "asked to" --delete
 Withdrew fix-01/editor/alpha. No step uses it from now on. 4 files (model/majority,
 report/evaluation.json, report/fit.json, ...) made from it can no longer be used. The data of 1
-withdrawn run and 4 files made from it are deleted for good.
+withdrawn run and 4 files made from it are deleted permanently.
 - assignments.parquet keeps the ID, block, role and source revision of the deleted trial, so
   that the block still counts as incomplete
 - splits.parquet keeps the group and the role of the deleted trial
@@ -369,8 +374,9 @@ On the trials for choosing a model:
   Model     Right  Wrong  Silent  Outsiders named
   majority      0      0       4           0 of 0
 
-majority stays silent, because no limits give names that are right often enough. Its best limits
-named 0 right and 0 wrong of 4 trials. There were no outsider trials.
+majority stays silent, because no limits hold back outsiders and still give names that are right
+often enough. Its best limits named 0 right and 0 wrong of 4 trials. There were no outsider
+trials.
 
 This is a negative control: some agents share no runner with the others, so a good score may
 come from the runner alone.
@@ -420,7 +426,8 @@ outsiders.
 Asked for 5 complete blocks, with at most 0 outsiders named and 0 known trials given a wrong
 name.
 
-No listed view passes: no model that reads them could do what was asked.
+No listed view passes: no model that reads them could name every trial of 5 blocks right within
+the limits.
   The most that any view reaches is 4 of 5 blocks.
 
   View             In reach  To name     Known used  Outsiders used  Answer

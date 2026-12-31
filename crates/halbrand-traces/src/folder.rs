@@ -81,7 +81,7 @@ pub enum ImportError {
     },
     #[error(
         "{} the layout {layout}, but in no format that Halbrand knows, for example {example}. The \
-         formats, and one that you can write yourself, are in docs/data-contract.md{hint}",
+         formats, and one that you can write yourself, are in docs/import.md{hint}",
         counted(*.files, &format!("file in {folder} fits"), &format!("files in {folder} fit"))
     )]
     NoTraces {
@@ -137,9 +137,7 @@ pub enum ImportError {
     OddAgent { name: String },
     #[error("no traces of outsider {missing}; found {found}")]
     NoOutsider { missing: String, found: String },
-    #[error(
-        "a comparison needs at least two agents, but only {found} was found besides the outsiders"
-    )]
+    #[error("a comparison needs at least two agents, but {found}")]
     OneAgent { found: String },
     #[error(
         "there are only {runs} runs for {agents} agents (counted in each harness) and {tasks} \

@@ -1,20 +1,27 @@
-# Pre-Training Feasibility Audit (`estel`)
+# The audit: could any model do it?
 
-!!! warning "Problems in v0.1.0"
-    The v0.1.0 release drops trials with missing evidence, and its keys do not always match the model input. Both are fixed on `main`. See [known issues](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md).
+`halbrand audit` tells you whether it is worth training a model at all. It trains nothing. It takes the runs that you have, up to a [cutoff](concepts.md#cutoff), and works out the best that any rule could do with them. If even the best rule fails, a better model will not help. You need another [view](concepts.md#view), a later cutoff, or an easier question.
 
-The audit runs before any training. It asks whether some rule that sees only a view of a trial, up to the cutoff, could name the listed agents well enough without also naming strangers. If no rule can do that on the development trials, no model that reads the same view can either.
+[Recognise an agent](recognise.md) shows the audit as one step of a whole study.
 
-You can try it on [made-up agents](demos.md). Here, `quick` plays the stranger:
+## What the answer means
+
+**It passes: "worth a test on fresh data".** Failure is not certain. That is all. The best rule knows the right name of every run that it was made for. A model has to give the right names to new runs, without knowing them. The [first study on real traces](https://github.com/myselfadityaranjan/halbrand/tree/main/studies/swe_bench_harness) tried 72 combinations of agents, view and cutoff. The audit passed 54 of them, and no model worked in any.
+
+**It does not pass.** On these runs, no model that reads this view can do what you asked. But look at what you asked. The audit counts [blocks](concepts.md#block), and a block is only complete if every run of it gets its right name. A model can miss that everywhere and still name most runs. In the study of [nine agents](recognise.md), no view passes, and yet a model later names 125 of 162 runs right and 3 wrong.
+
+**It cannot say.** A rule does what you asked, but rules for shuffled names do it too. So the pass says nothing about the agents. This is common in long runs, because each of them is different. A rule can then learn every run by heart. Look at a view with an earlier cutoff, or collect more tasks. In your next study, you can also ask for more blocks.
+
+## Run it
+
+This example uses [made-up agents](demos.md). `quick` plays the outsider. The screen says "trial" for a run, and "known" for a listed agent. If you have the folder `traces` already, leave out the first command:
 
 <!-- run -->
 ```sh
 halbrand demo --traces traces
-halbrand import traces --outsider quick --out study.hb
-halbrand audit study.hb --target 20 --budget 2
+halbrand import traces --outsider quick --out audit.hb
+halbrand audit audit.hb --target 20 --budget 2
 ```
-
-This asks for 20 blocks in which every trial of a listed agent gets its right name, while at most 2 outsiders are given a name. It prints one screen, and writes the full report to `report/audit.json`. Add `--json` to print the full report instead.
 
 <!-- printed -->
 ```text
@@ -48,121 +55,126 @@ order_v1@10 is worth a test on fresh data: some rule that reads its numbers does
 In reach: blocks where some rule names all trials correctly within these limits.
 To name: the fewest outsiders that such a rule names for 20 complete blocks.
 
-Full report: study.hb/report/audit.json
+Full report: audit.hb/report/audit.json
 ```
 
-## What a Pass Means
+- **View** is what the rule may see. Most models read the numbers of a view. The line **its exact key** is about models that read the full text of the actions, and appears if its answer differs.
+- **In reach** is how many blocks some rule completes within your limits.
+- **To name** is the price: how many outsiders the cheapest rule gives a name to if it has to reach your target.
+- **Known used** and **Outsiders used** say how many runs had enough evidence at the cutoff.
+- **Answer** is what the view is good for:
+    - `test on fresh data`: a rule does what you asked, and rules for shuffled names do not.
+    - `does not pass`: no rule does what you asked.
+    - `19 of 19 shuffles pass too`: a rule does what you asked, but so did a rule in each of 19 tries with shuffled names. The view says nothing here.
+- **Of the 119 keys that the rule names, 18 occur in more than one block** warns you. The other 101 keys were seen in one task only. They help a model only if they turn up again.
 
-A pass means that failure is not certain. It is not a promise that a model will work. [In the first study on real traces](https://github.com/myselfadityaranjan/halbrand/blob/main/studies/swe_bench_harness/REPORT.md), the audit passed 54 of 72 cases and no model worked in any of them.
+`--json` prints the full report, which is also stored as `report/audit.json`.
 
-One reason is that long traces are nearly all different. If every trial has a key of its own, a rule can learn the trials by heart and "name" anything. So the audit asks the same question again after shuffling the names among the trials of each block in the same harness and condition. It does this 19 times, always in the same way for the same `seed`:
+## Ask for what you need
 
-- If no shuffled table passes, the names carry information that this view can see. The answer is `test_on_fresh_data`.
-- If any shuffled table passes, the pass says nothing about the agents. The answer is `bound_is_uninformative`.
-- If none passes but some were not finished, the answer is `unresolved`.
-
-The report also says how many keys of the rule occur in more than one block. The others can only help if they turn up again.
-
-Choose the target before you look at the answers. If you try many targets, some will pass by luck.
-
-## Equivalent-Point Ceiling (CORELS Bound)
-
-Grouping rows by exact visible feature key `x`, any deterministic forced rule can get at most `sum_x max_y count(x, y)` rows right. `empirical_ceiling` reports `best_forced_correct`, `unavoidable_errors`, `singleton_keys`, and `conflicting_keys`.
-
-## Exact Minimum *p*-Union Frontier
-
-Fix a development panel, permitted view, and cutoff:
-
-- Every matched task block `b` requires all known `(candidate, runner)` slots to be named correctly.
-- Wrong known names are forbidden anywhere in the table, unless `max_known_errors` allows some; abstention is permitted.
-- Every outsider trial receiving a known name costs `1`.
-
-### Proof Sketch
-
-1. Any visible key `k` observed under two distinct known labels must abstain; every block requiring `k` is impossible to complete.
-2. Each remaining viable block `b` requires a fixed set of visible keys `K(b)` to emit their unique known labels, exposing the set of outsider trial IDs `E(b) = { o : key(o) in K(b) }`.
-3. Completing a subset `S` of `k` viable blocks forces every outsider trial in `union_{b in S} E(b)` to receive a name. Conversely, issuing only the keys in `union_{b in S} K(b)` and abstaining everywhere else attains that exact cost with zero wrong known names.
-4. Minimizing `|union_{b in S} E(b)|` over all subsets `S` of size `k` is the **Minimum *p*-Union** problem.
-
-The solver is written in Rust and is exact:
-
-- **Narrow tables** are solved by trying every combination of blocks or of keys, up to `solver_width_cap`.
-- **Wider tables** are solved by branch and bound. The solver asks whether some rule stays within a given number of outsiders, and proves for each number that it is too small or finds a rule. For the proof, every key shares its outsiders among the blocks that need it. No rule can be cheaper than the blocks with the smallest shares. If agents compete for a key, naming it has a price of its own, because a rule can give it to only one of them. Allowed mistakes have a price for the same reason: there are only so many.
-
-On 64 tables from public SWE-bench traces, each with 288 blocks, all 18,496 points were proved in 4 seconds together, and the slowest table took 0.6 seconds. The question is harder if 5 or 10 in 100 known trials may get a wrong name. On 32 such tables, with 334 blocks and 2 or 3 agents, all 10,720 points were proved in 21 seconds together, and the slowest table took 5 seconds.
-
-Hundreds of blocks that compete for few keys are the hard case, above all with many allowed mistakes. Some targets then stay open at the default limit, and more work helps only slowly.
-
-Memory grows with the size of the study. An audit of 2,000 blocks with 16,000 trials of known agents, 2,000 outsiders and 12 views took about 530 MB, of which Python and the input took 260 MB.
-
-If the solver reaches a limit, the points that it did not prove are `unresolved`. They carry the range that was proved, as `at_least` and `at_most`. The audit uses that range when it settles the question. An unproved value is never reported as a minimum. A point whose two ends meet is `exact`.
-
-| Setting under `[audit]` | Default | Meaning |
-| --- | ---: | --- |
-| `min_complete_blocks` | 1 | The target. It must be at least 1 and at most the number of blocks. |
-| `max_outside_names` | 0 | The budget: outsiders that may be given a name. |
-| `max_known_errors` | 0 | Known trials that may be given a wrong name. |
-| `solver_width_cap` | 16 | Widest table that is solved by trying every combination, at most 20. |
-| `solver_work_limit` | 5000000000 | Steps of work for each table, about 10 seconds. The same limit gives the same answer on every machine. |
-| `solver_time_limit_s` | 60 | Longest time for each table, in case a machine is very slow. If it is reached, the report says so. |
-
-The 19 tables with shuffled names share one more limit of the same size, so each of them gets a nineteenth of the steps and of the time.
-
-`hb.compute_frontier` gives direct access to the solver. Each solved point comes with an example of a rule: `groups_met`, `required_keys` and `outside_rows_named`. One for every target can be far longer than the table, so together they hold about a million names at most. In large tables, such as 1,000 blocks that all look different, only the first points and `first_target` have one. The audit only writes the example for its own target.
-
-- **Zero-Budget Intersection Baseline** (`zero_budget_intersection`) for `O(N)` comparison when zero outsider errors are permitted.
-
-## What `Study.audit()` Reports
-
-**Missing evidence.** A block needs at least one usable run of every agent in every harness and condition. A run is not usable if it failed, lost events or has too little evidence at the cutoff. A block without such a run, or with a run that has no label, stays in the total but can never be completed. `evidence.incomplete_blocks` lists the reasons. Its other rows still count: giving their key the wrong name is still an error.
-
-**Repeated runs.** If an agent ran a task several times, every usable run needs its right name, and the runs that are not usable are left out. `evidence.failed_repeats` lists them.
-
-**Outsiders.** An outsider without usable evidence can never be named, so it costs nothing and stays in the total.
-
-**What the model reads.** The bound only holds for models that see exactly what the key describes, so each view is solved twice:
-
-| Result | Key | Models |
+| Option | The question | Default |
 | --- | --- | --- |
-| `views[...]["feature_vector"]` | Every value and validity flag in the vector | `logistic`, `white_tree`, `single_feature`, `majority` |
-| `views[...]` (top level) | The readable `exact_key`, such as the full action sequence | `cell_purity` |
+| `--target` | How many blocks must be complete? | 1 |
+| `--budget` | How many outsiders may be given a name? | 0 |
+| `--max-known-errors` | How many runs of listed agents may be given a wrong name? | 0 |
 
-The two can differ. With a single action, `order_v1` has no transitions to count, so every vector is the same while the keys are not.
+With no wrong name allowed, a single odd run can spoil every block that shares its key. So set `--max-known-errors` to a number that you could live with. The same limits can be stored in [`study.toml`](settings.md).
 
-**Allowed mistakes.** With `max_known_errors = 0`, one trial that looks like another agent blocks every block that shares its key. Raise it to ask how a rule does if it may give that many known trials a wrong name. The proof above covers zero mistakes. The solver handles the general case.
+Choose the numbers before you look at the answer. If you try many, some will pass by chance.
 
-**Answer.** Each view has an `answer` for both kinds of model, and `recommendation` holds the best one. `status` is one of:
+## Every answer
+
+`recommendation.status` in the report has the best answer of all views:
 
 | Status | Meaning |
 | --- | --- |
-| `test_on_fresh_data` | A rule meets the target within the budget, and rules for shuffled names do not. `input` and `estimators` say for which models. |
-| `bound_is_uninformative` | A rule meets the target within the budget, but so do rules for shuffled names. Collect more tasks. If more blocks are in reach, you can also ask for more of them, but choose the number before you look at new data. |
-| `outsiders_not_assessed` | The known trials can be separated, but no development outsider could be used to test against. |
-| `unresolved` | The solver stopped before it could decide for the listed views. The answer of a view says what stopped it (`stopped_by`). If the view passes and only shuffled tables were not finished, it also holds the `pass`. |
-| `no_listed_view_passes` | Every listed view with evidence was solved, and none meets the target. A single view says `does_not_pass`. |
-| `unsupported` | No listed view works with this kind of source. |
+| `test_on_fresh_data` | A rule does what you asked, and rules for shuffled names do not. `estimators` names the models to try. |
+| `bound_is_uninformative` | A rule does what you asked, but so do rules for shuffled names. Collect more tasks, or ask for more blocks in your next study. |
+| `outsiders_not_assessed` | The listed agents can be told apart, but no outsider could be used to test against. |
+| `unresolved` | The search stopped at a limit before it could decide. `stopped_by` says which one. |
+| `no_listed_view_passes` | Every view with evidence was solved, and none does what you asked. |
+| `unsupported` | No view works with this kind of recording. |
 
-A view in which not one trial of a known agent can be used says `no_usable_evidence`, with the most common `reason`. Nothing was solved there, so it neither passes nor fails. The recommendation names such views under `views_without_evidence`, whatever its status is.
+A single view can also say `does_not_pass`, or `no_usable_evidence` if not one run of a listed agent could be used. The second is neither a pass nor a failure.
 
-A pass always lists how many outsiders were assigned and how many could be used. `majority` is not offered if the study lists two or more agents. It gives every trial the same name, so it cannot complete a block.
+The [exit code](pipelines.md#exit-codes) does not depend on the answer. You get an error if there is no answer, for example because the target is above the number of blocks, or because no run can be used with any view.
 
-The audit stops with an error, and the command with exit code 2, if the target is below 1 or above the number of blocks, or if not a single trial of a known agent can be used. The message then names the most common reason.
+## How it works
 
-## Worked Example: East/West One-Bit Resolution
+The audit reads the `fit` and `selection` runs of the listed agents, and the `outsider_dev` runs. It never looks at the test.
 
-In the made-up East/West panel ([`examples/east_west_feasibility.py`](https://github.com/myselfadityaranjan/halbrand/blob/main/examples/east_west_feasibility.py)), each runner independently completes one task at `450 ms` with zero outsider errors, but on *different* tasks. Completing even 1 task jointly across both runners costs at least 1 false outsider name:
+**Runs with the same key get the same answer.** A rule sees nothing but the [key](concepts.md#key) of a run. So it has to give every run with this key the same name, or none. If two agents share a key, one of them is named wrongly or both stay without a name. If an outsider shares it, the outsider gets the name too.
 
-| View & Cutoff | Target `k = 0` | Target `k = 1` | Target `k = 2` |
-| --- | ---: | ---: | ---: |
-| `counts_v1 @ 450 ms` | 0 | 1 | 2 |
-| `counts_bit_v1 @ 450 ms` | 0 | 1 | 2 |
-| `order_v1 @ 450 ms` | 0 | 1 | 2 |
-| `counts_v1 @ 800 ms` | 0 | 1 | 2 |
-| `counts_bit_v1 @ 800 ms` | 0 | **0** | **0** |
-| `order_v1 @ 800 ms` | 0 | **0** | **0** |
+**Each view is solved twice**, because models read different things:
 
-## 1-to-1 Verification Lookup-vs.-Threshold Gap
+| Key | Models that read it | In the report |
+| --- | --- | --- |
+| The numbers of the view | `logistic`, `white_tree`, `single_feature` | `feature_vector` |
+| The full text of the actions | `cell_purity` | the top level of the view |
 
-`hb.profile_threshold_gap` asks the same question about people who claim an enrolled profile. It compares the best threshold on a distance (`threshold_false_matches`) with the best rule of any kind on the same distances (`best_lookup`). If even the best rule matches too many strangers, no threshold will help, because the distances do not hold enough. If only the threshold does, the way the distance is computed is to blame.
+**Missing runs are not forgotten.** A block needs a usable run of every listed agent in every harness. Without one it can never be complete, but it stays in the total. A run cannot be used if it failed, lost events, or had done too little at the cutoff. If an agent ran a task several times, every usable run needs its right name. `evidence` in the report lists the reasons.
 
-Distances are whole numbers from 0. A profile without a distance is left out of the table and counts only in `assigned_pairs`.
+**Shuffled names are the control.** The audit shuffles the names among the runs of each block, within the same harness and condition, and solves the table again. It does this 19 times, always in the same way for the same `seed`. One shuffled table that passes is enough to make the answer `bound_is_uninformative`. This check is itself a matter of luck to some degree, so do not change the seed to get another answer.
+
+## How long it takes
+
+An audit of 334 tasks from public traces, with 2,004 runs of three listed agents and 668 of an outsider, takes about 1 second of processor time and 240 MB on a computer with an Apple M5 Max. With 200 wrong names allowed, the same audit takes about 35 seconds of processor time and 260 MB.
+
+Tables in which hundreds of blocks compete for few keys are the hard case. Each table has a limit for the work and one for the time, and the 19 shuffled tables share one more limit of the same size. [Settings](settings.md) lists them. If a limit is reached, the audit reports the range that it has proved, as `at_least` and `at_most`. It never shows an unproved number as a minimum.
+
+## Why the answer is exact
+
+This part is for readers who want to check the method. First take the case without wrong names:
+
+1. If two agents share a key, no rule may name it. Every block that needs this key is impossible.
+2. Every other block *b* needs a fixed set of keys *K(b)*, each with one right name. These keys give a name to a fixed set of outsiders *E(b)*.
+3. To complete a set of blocks *S*, a rule has to name all their keys, and so all outsiders in the union of their sets *E(b)*. A rule that names these keys and nothing else pays exactly this price.
+4. So the cheapest way to complete *k* blocks is the choice of *k* blocks whose union of outsiders is smallest.
+
+The last step is known as the minimum *p*-union problem. Small tables are solved by trying every combination. Larger ones are solved by a search that leaves out a branch only if it proves that nothing in it can be cheaper.
+
+If wrong names are allowed, a rule may also name a key that two agents share. It then pays for the runs of the other agent out of `--max-known-errors`. The same search handles both prices.
+
+## A worked example: East and West
+
+Agents A and B and an outsider C each did three things on two tasks, in the harnesses X and Y. How often must C be given a name, whatever the rule? These are the counts for 0, 1 and 2 complete tasks:
+
+| What the rule sees | Only X | Only Y | Both |
+| --- | --- | --- | --- |
+| `counts_v1` at 450 ms | 0, 0, 1 | 0, 0, 1 | 0, 1, 2 |
+| `order_v1` at 450 ms | 0, 0, 1 | 0, 0, 1 | 0, 1, 2 |
+| `counts_v1` at 800 ms | 0, 0, 1 | 0, 0, 1 | 0, 1, 2 |
+| `order_v1` at 800 ms | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 |
+
+After 450 ms, one task can be completed for free in each harness. But it is not the same task in both. So a study of one harness looks fine, and no rule works in both without naming the outsider at least once. After 800 ms, the order of the actions tells all three apart, and counting them still does not.
+
+[`examples/east_west_feasibility.py`](https://github.com/myselfadityaranjan/halbrand/blob/main/examples/east_west_feasibility.py) computes this table.
+
+## In Python
+
+These functions solve tables of your own, without a study:
+
+| Function | What it finds |
+| --- | --- |
+| `hb.compute_frontier` | The fewest outsiders that must be named, for each number of complete blocks |
+| `hb.zero_budget_intersection` | The blocks that can be completed without naming any outsider |
+| `hb.empirical_ceiling` | The most runs that can be named right if every run must get a name |
+
+<!-- run -->
+```python
+import halbrand as hb
+
+tasks = {
+    "task-1": [("key-1", "A"), ("key-2", "B")],
+    "task-2": [("key-1", "A"), ("key-3", "B")],
+}
+report = hb.compute_frontier(tasks, {"outsider-1": "key-2"})
+print([point["minimum"] for point in report["curve"]])
+```
+
+<!-- printed -->
+```text
+[0, 0, 1]
+```
+
+One task is free, because `task-2` does not need `key-2`. Both together cost one outsider.

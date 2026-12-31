@@ -163,9 +163,9 @@ class ToolUse(TypedDict):
 
 
 class ImportReport(TypedDict):
-    """What `import_traces` found."""
+    """What `import_traces` found. `halbrand check` reads traces without a `bundle`."""
 
-    bundle: str
+    bundle: NotRequired[str]
     tasks: int
     runs: list[ImportedRuns]
     unreadable: list[UnreadableTraces]
@@ -333,10 +333,10 @@ class HarnessComparison(TypedDict):
 
     `versions_apart` says for each harness how much of the comparison is between runs in different
     versions of it, from 0 to 1, or None if that is not known. `tasks_needed` is about how many
-    tasks both agents have to run. It counts the ones that they do not finish and the ones that a
-    plan keeps for later tests, and the study may already have that many. `enough_with_held_back`
-    says that the kept ones should settle an unclear answer, or would be enough to check at all
-    where there are too few.
+    tasks both agents have to run to settle an unclear answer if the harness does not matter. It
+    counts the ones that they do not finish and the ones that a plan keeps for later tests, and the
+    study may already have that many. `enough_with_held_back` says that the kept ones should settle
+    an unclear answer, or would be enough to check at all where there are too few.
     """
 
     agents: list[str]
@@ -492,7 +492,8 @@ class CeilingReport(TypedDict):
 class FrontierPoint(TypedDict):
     """The fewest outsiders that a rule must name to complete `target` blocks.
 
-    The last three keys are there if such a rule was found.
+    The last three keys are there for the `target` that was asked for. They show one such rule, and
+    are empty if none is known.
     """
 
     target: int

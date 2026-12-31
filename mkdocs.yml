@@ -32,18 +32,39 @@ markdown_extensions:
       anchor_linenums: true
   - tables
 
+validation:
+  links:
+    anchors: warn
+
 nav:
-  - Overview: index.md
-  - Is It the Agent or the Harness?: harness-check.md
-  - Is the New Version Worse?: compare-versions.md
-  - Made-Up Studies to Try: demos.md
-  - Planning a Study: plan.md
-  - Using Halbrand from Python: python.md
-  - Concepts & Two-Clock Replay: concepts.md
-  - What Each View Measures: features.md
-  - Pre-Training Feasibility Audit: feasibility.md
-  - Protocols A & B: protocols.md
-  - Data Contract & Browser WASM: data-contract.md
-  - Conformance & Benchmarks: conformance.md
-  - Responsible Use: responsible-use.md
-  - Prior Art & References: PRIOR_ART.md
+  - Home: index.md
+  - Get started: start.md
+  - Guides:
+      - Is it the agent or the harness?: harness-check.md
+      - Is the new version worse?: compare-versions.md
+      - Import your traces: import.md
+      - Traces of OpenTelemetry: opentelemetry.md
+      - Check agents in CI: pipelines.md
+      - Recognise an agent: recognise.md
+      - Plan a study: plan.md
+      - Made-up studies to try: demos.md
+  - Reference:
+      - Commands: commands.md
+      - Python: python.md
+      - Rust: rust.md
+      - Settings of a study: settings.md
+      - Reports as JSON: reports.md
+      - Files of a study: data-contract.md
+      - Views: features.md
+      - Browser recorder: browser.md
+  - How it works:
+      - Concepts: concepts.md
+      - The harness check: method-check.md
+      - The comparison of versions: method-diff.md
+      - The audit: feasibility.md
+      - Models and the sealed test: protocols.md
+      - Is it still the same person?: continuity.md
+      - How Halbrand is built: how-it-is-built.md
+      - Conformance: conformance.md
+      - Prior art: PRIOR_ART.md
+  - Responsible use: responsible-use.md

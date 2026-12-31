@@ -1379,7 +1379,7 @@ test("a frame needs a collector of its own, because it has its own events and cl
 
 test("a worker can extract features while the page goes on", async () => {
   const worker = `
-    import { HalbrandBrowserEngine } from "\${location.origin}/package/dist/index.js";
+    import { HalbrandBrowserEngine } from "\${location.origin}/node_modules/@halbrand/browser/dist/index.js";
     const engine = await HalbrandBrowserEngine.load();
     onmessage = ({ data }) =>
       postMessage(engine.replayAndExtract("t1", data, 1e6, "timing_v1").view.values);

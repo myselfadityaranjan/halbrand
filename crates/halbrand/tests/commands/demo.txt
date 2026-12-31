@@ -14,8 +14,8 @@ CAN'T TELL. The harness may matter, but these tasks do not settle it.
   careful vs twin-a  editor, terminal     40  within      76%       98%      100%      100%
                                               across      55%       98%       99%       99%
   ... and 2 more, listed with --json
-  -> Collect more tasks. About 660 should settle it, of which a part is again kept for later
-     tests.
+  -> Collect more tasks. If the harness does not matter, about 660 should settle it, of which a
+     part is again kept for later tests.
 
 NO for 1 comparison (careful vs quick in editor and terminal). What sets these agents apart
 holds in both harnesses.
@@ -71,7 +71,7 @@ CAN'T TELL. The harness may matter, but these tasks do not settle it.
                                               across      53%       90%       94%       94%
   careful vs twin-a  editor, terminal     60  within      75%       98%       98%       98%
                                               across      63%       97%       98%       97%
-  -> Collect more tasks. About 690 should settle it.
+  -> Collect more tasks. If the harness does not matter, about 690 should settle it.
 
 NO for 3 comparisons (quick vs twin-a in editor and terminal, ...). What sets these agents apart
 holds in both harnesses.
@@ -118,7 +118,7 @@ CAN'T TELL. The harness may matter, but these tasks do not settle it.
                                               across      60%       99%       96%       95%
   careful vs twin-a  editor, terminal     60  within      75%       99%       99%       99%
                                               across      65%       96%       95%       95%
-  -> Collect more tasks. About 620 should settle it.
+  -> Collect more tasks. If the harness does not matter, about 620 should settle it.
 
 NO for 3 comparisons (quick vs twin-a in editor and terminal, ...). What sets these agents apart
 holds in both harnesses.
@@ -151,7 +151,7 @@ What is known about companion.hb
   plan   Did every agent run every task? YES, in 40 fit and selection tasks and 2 harnesses.
   check  Could the harness explain the differences? Not run yet.
   audit  Could any model name the agents? No view with evidence passes: no model that reads them
-         could do what was asked.
+         could name every trial of 1 block right within the limits.
   fit    Which model? logistic was asked for first. It was not chosen on evidence, because there
          are no usable selection trials of known agents.
   test   How good is it? logistic named 0 of 80 trials right and 0 wrong, and was silent on 80.
@@ -168,7 +168,7 @@ What is known about nine.hb
   plan   Did every agent run every task? YES, in 20 fit and selection tasks and 3 harnesses.
   check  Could the harness explain the differences? Not run yet.
   audit  Could any model name the agents? No view with evidence passes: no model that reads them
-         could do what was asked.
+         could name every trial of 1 block right within the limits.
   fit    Which model? logistic was chosen on the selection trials, before the test.
   test   How good is it? logistic named 124 of 162 trials right and 4 wrong, and was silent on
          34. It named 0 of 18 outsider trials.
@@ -184,7 +184,7 @@ $ halbrand report nine.hb --format md
 - Input Snapshot SHA-256: `{sha256}...`
 - Coverage Status: `crossed` (missing slots: `0`)
 - Recording setup alone: names the right agent in 11% of trials (chance 11%)
-- Feasibility audit: No view with evidence passes: no model that reads them could do what was asked.
+- Feasibility audit: No view with evidence passes: no model that reads them could name every trial of 1 block right within the limits.
 - Test set opened: 1 time(s)
 - Claim tested: `model_family`
 - Model `logistic`: this model was chosen on the selection trials, before the test

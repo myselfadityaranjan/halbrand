@@ -36,7 +36,7 @@ pub type ImportReport = halbrand_traces::Report;
 pub struct ImportOptions {
     /// Where the path of a file names the harness, the agent and the task.
     pub layout: Layout,
-    /// Agents that are only used to test for unknown agents.
+    /// Agents that a model must not name. They only test whether it stays silent about outsiders.
     pub outsiders: BTreeSet<String>,
     /// The numbers of steps after which the study looks at a run.
     pub cutoffs: Vec<i64>,

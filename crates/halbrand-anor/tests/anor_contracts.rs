@@ -198,6 +198,14 @@ fn every_mistake_in_a_study_file_is_named() {
             r#"extract.vocabulary = ["read", "read"]"#,
             "extract.vocabulary[1] is listed twice",
         ),
+        (
+            r#"extract.vocabulary = ["read", "a/b"]"#,
+            "extract.vocabulary[1] has a '/', but no event",
+        ),
+        (
+            r#"extract.bit_target_kind = "a/b""#,
+            "extract.bit_target_kind has a '/', but no event",
+        ),
         ("[extract]\nmin_path_actions = 0", "must be at least 1"),
         (
             "[extract]\nscroll_burst_pause_ms = -1",
