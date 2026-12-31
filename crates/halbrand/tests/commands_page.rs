@@ -1,10 +1,10 @@
 //! `docs/commands.md` must list the commands, options, defaults and exit codes that exist, and
-//! `docs/pipelines.md` all exit codes in one table.
+//! `docs/pipelines.md` all exit codes in one table. No page may name an option that does not exist.
 #![cfg(feature = "cli")]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use halbrand::demo::DEFAULT_SEED;
@@ -208,6 +208,69 @@ fn options_that_exclude_each_other_are_named() {
             }
         }
     }
+}
+
+/// Options of git, gh and cargo that a page names without the program.
+const OF_OTHERS: [&str; 4] = ["--branch", "--edit-last", "--release", "--workflow"];
+
+/// The text of a page without its blocks of code. Other tests run those.
+fn without_blocks(page: &str) -> String {
+    let mut in_block = false;
+    let mut text = String::new();
+    for line in page.lines() {
+        if line.trim_start().starts_with("```") {
+            in_block = !in_block;
+        } else if !in_block {
+            text += line;
+            text.push('\n');
+        }
+    }
+    text
+}
+
+#[test]
+fn every_option_in_the_text_of_a_page_exists() {
+    let options = |command: &str| -> BTreeSet<String> {
+        let help = help(command);
+        let names = arguments(&help).into_iter().map(|argument| argument.name);
+        let names = names.flat_map(|name| name.split(' ').map(str::to_owned).collect::<Vec<_>>());
+        let options = names.filter(|word| word.starts_with("--"));
+        options.chain(["--help".to_owned()]).collect()
+    };
+    let commands: BTreeMap<String, BTreeSet<String>> = commands()
+        .into_iter()
+        .map(|command| (command.clone(), options(&command)))
+        .collect();
+    let mut any: BTreeSet<String> = commands.values().flatten().cloned().collect();
+    any.extend(options(""));
+    any.extend(OF_OTHERS.map(str::to_owned));
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let docs = fs::read_dir(root.join("docs")).unwrap();
+    let mut pages: Vec<PathBuf> = docs.map(|file| file.unwrap().path()).collect();
+    pages.retain(|path| path.extension().is_some_and(|name| name == "md"));
+    pages.extend(["README.md", "KNOWN_ISSUES.md", "CHANGELOG.md"].map(|name| root.join(name)));
+    let mut found = 0;
+    for page in pages {
+        let text = without_blocks(&fs::read_to_string(&page).unwrap());
+        for code in quoted(&text) {
+            let mut words = code.split_whitespace().peekable();
+            words.next_if_eq(&"halbrand");
+            let options = match words.peek() {
+                Some(word) if word.starts_with("--") => &any,
+                Some(word) => match commands.get(*word) {
+                    Some(options) => options,
+                    None => continue,
+                },
+                None => continue,
+            };
+            for option in words.filter(|word| word.starts_with("--")) {
+                assert!(options.contains(option), "{}: `{code}`", page.display());
+                found += 1;
+            }
+        }
+    }
+    assert!(found > 100, "only {found} options");
 }
 
 /// The exit codes that a sentence of the help or the page names.
