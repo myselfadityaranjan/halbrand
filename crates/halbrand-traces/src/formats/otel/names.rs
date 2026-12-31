@@ -34,6 +34,8 @@ pub(super) enum Sign {
     Attribute(&'static str, &'static str),
     /// The same for a span that has no parent.
     AttributeOfRoot(&'static str, &'static str),
+    /// The same for a span without an operation.
+    AttributeAlone(&'static str, &'static str),
     /// The name of the span.
     Span(&'static str),
 }
@@ -99,17 +101,27 @@ pub(super) const NO_TOOL_CALLS: &[Name] = &[
 /// Names that stand for several calls, each of which has a span of its own.
 pub(super) const NO_TOOLS: &[Name] = &[("(merged tools)", GOOGLE)];
 
-/// Spans that repeat the call of the tool around them.
-pub(super) const REPEATED_CALLS: &[Name] = &[("MCPToolExecutor.call_tool", OPENHANDS)];
-/// What the span of a call over MCP has, on the side of the client and of the server.
-pub(super) const MCP_CALL: Sign = Sign::Attribute("mcp.method.name", "tools/call");
+/// Spans that repeat the call right around them, whatever they call the tool.
+pub(super) const REPEATED_CALLS: &[(Sign, &str)] = &[
+    (Sign::Span("MCPToolExecutor.call_tool"), OPENHANDS),
+    (Sign::Span("execute mcp tool"), CREWAI),
+];
+/// Spans of a call over MCP, from the client or the server, which repeat a call of the same tool
+/// right around them.
+pub(super) const MCP_CALLS: &[(Sign, &str)] = &[
+    (Sign::Attribute("mcp.method.name", "tools/call"), CONVENTION),
+    (
+        Sign::AttributeAlone("traceloop.span.kind", "tool"),
+        OPENLLMETRY,
+    ),
+];
 
 /// What a span says about who works below it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Agent {
     /// It only starts agents, which all belong to the same run.
     Runner,
-    /// It is an agent. Another agent below it is its subagent.
+    /// It is an agent. Another agent below it is its subagent, if it called a tool itself.
     Agent,
 }
 
@@ -153,12 +165,6 @@ pub(super) const AGENTS: &[(Sign, Agent, &str)] = &[
     ),
 ];
 
-/// What an agent has that only stands around others, if it has no name.
-pub(super) const UNNAMED_RUNNER: (Sign, &str) = (
-    Sign::AttributeOfRoot("openinference.span.kind", "AGENT"),
-    OPENINFERENCE,
-);
-
 /// An attribute that only the calls of a subagent have.
 pub(super) const OF_SUBAGENT: &[Name] = &[("agent_id", CLAUDE_CODE)];
 /// An attribute that only the traces of subagents have, if these have traces of their own.
@@ -192,6 +198,11 @@ pub(super) const OPERATIONS: &[Name] = &[
     ("system_prompt", GEMINI),
     ("schedule_tool_calls", GEMINI),
     ("agent_step", AI_SDK),
+    ("rerank", AI_SDK),
+    ("decide", AI_SDK),
+    ("extract", AI_SDK),
+    ("execute_event_loop_cycle", STRANDS),
+    ("execute_task", CREWAI),
     ("execute_hook", COPILOT),
     ("chain", LANGSMITH),
     ("parser", LANGSMITH),

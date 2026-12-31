@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use super::names::{
-    Agent, ToolCall, AGENTS, AGENT_NAME, MCP_CALL, NO_TOOLS, NO_TOOL_CALLS, OF_SUBAGENT,
-    REPEATED_CALLS, STARTS_SUBAGENT, TOOL_CALLS, TRACE_OF_SUBAGENT, UNNAMED_RUNNER,
+    Agent, Sign, AGENTS, MCP_CALLS, NO_TOOLS, NO_TOOL_CALLS, OF_SUBAGENT, REPEATED_CALLS,
+    STARTS_SUBAGENT, TOOL_CALLS, TRACE_OF_SUBAGENT,
 };
 use super::span::Span;
 
@@ -27,26 +27,82 @@ pub(super) struct Run {
 
 /// What a span is, as far as it matters for a run.
 #[derive(Clone, Copy)]
-pub(super) enum Role {
+pub(super) enum Role<'a> {
     Agent(Agent),
-    Call(&'static ToolCall),
+    Call(Call<'a>),
     Other,
 }
 
-impl Role {
-    pub fn of(span: &Span) -> Self {
+/// The call of a tool, with all that is compared with other spans. A span can have any number of
+/// attributes, so nobody should look for them once more for each span below it.
+#[derive(Clone, Copy)]
+pub(super) struct Call<'a> {
+    /// The name of the tool, if the span has it.
+    pub tool: Option<&'a str>,
+    /// The harness whose tools these are.
+    pub tools: &'static str,
+    id: Option<&'a str>,
+    repeats: Repeats,
+    is_of_subagent: bool,
+    /// Whether what stands below it is the work of a subagent.
+    starts_subagent: bool,
+}
+
+/// Whether a call can be the one right around it once more, as another library saw it.
+#[derive(Clone, Copy)]
+enum Repeats {
+    Always,
+    IfSameTool,
+    IfSameId,
+}
+
+impl<'a> Role<'a> {
+    pub fn of(span: &Span<'a>) -> Self {
         let is_named = |names: &[(&str, &str)], name| names.iter().any(|(known, _)| *known == name);
-        let call = TOOL_CALLS.iter().find(|call| span.shows(call.sign));
-        let is_call = |call: &&ToolCall| {
-            let tool = span.tool(call).unwrap_or_default();
-            !is_named(NO_TOOL_CALLS, span.name) && !is_named(NO_TOOLS, tool)
+        let shows_any = |signs: &[(Sign, &str)]| signs.iter().any(|(sign, _)| span.shows(*sign));
+        let Some(row) = TOOL_CALLS.iter().find(|row| span.shows(row.sign)) else {
+            let mut agents = AGENTS.iter();
+            let agent = agents.find(|(sign, ..)| span.shows(*sign));
+            return agent.map_or(Self::Other, |(_, agent, _)| Self::Agent(*agent));
         };
-        if let Some(call) = call {
-            return Some(call).filter(is_call).map_or(Self::Other, Self::Call);
+        let tool = span.tool(row);
+        if is_named(NO_TOOL_CALLS, span.name) || tool.is_some_and(|tool| is_named(NO_TOOLS, tool)) {
+            return Self::Other;
         }
-        let mut agents = AGENTS.iter();
-        let agent = agents.find(|(sign, ..)| span.shows(*sign));
-        agent.map_or(Self::Other, |(_, agent, _)| Self::Agent(*agent))
+        let mut starting = STARTS_SUBAGENT.iter();
+        Self::Call(Call {
+            tool,
+            tools: row.tools,
+            id: span.call_id(),
+            repeats: if shows_any(REPEATED_CALLS) {
+                Repeats::Always
+            } else if shows_any(MCP_CALLS) {
+                Repeats::IfSameTool
+            } else {
+                Repeats::IfSameId
+            },
+            is_of_subagent: span.first(OF_SUBAGENT).is_some(),
+            starts_subagent: starting.any(|(sign, tools, _)| {
+                span.shows(*sign) && tool.is_some_and(|tool| tools.contains(&tool))
+            }),
+        })
+    }
+}
+
+impl Call<'_> {
+    /// Whether this call inside another one is the same call once more.
+    fn repeats(&self, outer: &Self) -> bool {
+        let has_same_id = self.id.is_some() && self.id == outer.id;
+        let is_same_tool = || {
+            let tools = outer.tool.zip(self.tool);
+            tools.is_some_and(|(outer, tool)| is_tool_over_mcp(outer, tool))
+        };
+        has_same_id
+            || match self.repeats {
+                Repeats::Always => true,
+                Repeats::IfSameTool => is_same_tool(),
+                Repeats::IfSameId => false,
+            }
     }
 }
 
@@ -69,26 +125,25 @@ struct Place {
 
 impl Place {
     /// The place of a span below this one.
-    fn below(self, at: usize, span: &Span, role: Role) -> Self {
+    fn below(self, at: usize, role: Role) -> Self {
         match role {
             Role::Agent(agent) => {
-                // Below a call of an agent whose own span is missing, there are only its helpers.
-                let is_of_missing = self.is_cut_off && self.nearest.is_some();
-                let is_top = self.top.is_none() && !is_of_missing;
+                let is_of_subagent = self.is_of_subagent || self.is_in_agent;
                 Self {
-                    top: self.top.or(is_top.then_some(at)),
+                    top: self.top.or((!is_of_subagent).then_some(at)),
                     nearest: Some(at),
                     outer: self.nearest,
                     is_in_agent: agent == Agent::Agent,
-                    is_of_subagent: (self.is_of_subagent || self.is_in_agent) && !is_top,
+                    is_of_subagent,
                     ..self
                 }
             }
-            Role::Call(_) => Self {
+            // Only an agent calls a tool, also if its own span is not there.
+            Role::Call(call) => Self {
                 nearest: Some(at),
                 outer: self.nearest,
                 is_in_agent: true,
-                is_of_subagent: self.is_of_subagent || span.first(OF_SUBAGENT).is_some(),
+                is_of_subagent: self.is_of_subagent || call.is_of_subagent,
                 ..self
             },
             Role::Other => Self {
@@ -99,13 +154,10 @@ impl Place {
     }
 
     /// The same for what a call leads to, which can be the work of a subagent.
-    fn within(self, span: &Span, role: Role) -> Self {
-        let Role::Call(call) = role else { return self };
-        let starts_agent = STARTS_SUBAGENT.iter().any(|(sign, tools, _)| {
-            span.shows(*sign) && span.tool(call).is_some_and(|tool| tools.contains(&tool))
-        });
+    fn within(self, role: Role) -> Self {
+        let starts_subagent = matches!(role, Role::Call(call) if call.starts_subagent);
         Self {
-            is_of_subagent: self.is_of_subagent || starts_agent,
+            is_of_subagent: self.is_of_subagent || starts_subagent,
             ..self
         }
     }
@@ -123,7 +175,8 @@ enum Parent {
 
 /// Finds the runs in all traces, in the order in which their traces begin in the file, and how many
 /// calls were made in traces of subagents, which are no runs. In each trace, the topmost span of an
-/// agent is a run with everything below it. Without such a span, all calls of the trace are one run.
+/// agent is a run with everything below it, unless it stands below a call. Without such a span, all
+/// calls of the trace are one run.
 pub(super) fn find_runs(spans: &[Span], roles: &[Role]) -> (Vec<Run>, usize) {
     // Of a span that is there several times, the first one that has ended counts.
     let mut at_id: HashMap<(u128, u64), usize> = HashMap::new();
@@ -158,36 +211,28 @@ pub(super) fn find_runs(spans: &[Span], roles: &[Role]) -> (Vec<Run>, usize) {
         },
     });
     let parents: Vec<Parent> = parents.collect();
-    let roles = with_runners(spans, roles, &places(spans, roles, &parents));
-    let places = places(spans, &roles, &parents);
+    let roles = with_runners(roles, &places(roles, &parents));
+    let places = places(&roles, &parents);
 
     let is_of_subagent = |trace: &Vec<usize>| {
         let mut spans = trace.iter().map(|at| &spans[*at]);
         spans.any(|span| span.first(TRACE_OF_SUBAGENT).is_some())
     };
     let (of_subagents, own): (Vec<_>, Vec<_>) = traces.into_iter().partition(is_of_subagent);
-    let runs_in = |trace: Vec<usize>| runs_in(&trace, spans, &roles, &places);
+    let runs_in = |trace: Vec<usize>| runs_in(&trace, &roles, &places);
     let of_subagents = of_subagents.into_iter().flat_map(runs_in);
     let of_subagents = of_subagents.map(|run| run.calls.len() + run.of_subagents + run.outside);
     let of_subagents = of_subagents.sum();
     (own.into_iter().flat_map(runs_in).collect(), of_subagents)
 }
 
-/// Turns the agents into runners that called no tool and only stand around the agent itself, such
-/// as the span of the program that asked for it.
-fn with_runners(spans: &[Span], roles: &[Role], places: &[Place]) -> Vec<Role> {
-    let is_around = |outer: usize, at: usize| {
-        let name = |at: usize| spans[at].first(AGENT_NAME).map(|(_, name)| name);
-        let is_same = match name(outer) {
-            Some(outer) => name(at) == Some(outer),
-            None => spans[outer].shows(UNNAMED_RUNNER.0),
-        };
-        is_same && matches!(roles[at], Role::Agent(_))
-    };
+/// Turns the agents into runners that called no tool and only stand around other agents, such as a
+/// crew, a pipeline or the span of the program that asked for the agent.
+fn with_runners<'a>(roles: &[Role<'a>], places: &[Place]) -> Vec<Role<'a>> {
     let mut only_around: HashMap<usize, bool> = HashMap::new();
-    for (at, place) in places.iter().enumerate() {
+    for (role, place) in roles.iter().zip(places) {
         if let Some(outer) = place.outer {
-            *only_around.entry(outer).or_insert(true) &= is_around(outer, at);
+            *only_around.entry(outer).or_insert(true) &= matches!(role, Role::Agent(_));
         }
     }
     let roles = roles.iter().enumerate().map(|(at, role)| match role {
@@ -198,17 +243,17 @@ fn with_runners(spans: &[Span], roles: &[Role], places: &[Place]) -> Vec<Role> {
 }
 
 /// Follows the parents of each span, without going any way twice.
-fn places(spans: &[Span], roles: &[Role], parents: &[Parent]) -> Vec<Place> {
-    let mut places: Vec<Option<Place>> = vec![None; spans.len()];
-    let mut was_on_way = vec![false; spans.len()];
-    for start in 0..spans.len() {
+fn places(roles: &[Role], parents: &[Parent]) -> Vec<Place> {
+    let mut places: Vec<Option<Place>> = vec![None; roles.len()];
+    let mut was_on_way = vec![false; roles.len()];
+    for start in 0..roles.len() {
         let mut way = Vec::new();
         let mut next = Parent::Span(start);
         let mut place = loop {
             match next {
                 Parent::Nothing => break Place::default(),
                 Parent::Span(at) => match places[at] {
-                    Some(place) => break place.within(&spans[at], roles[at]),
+                    Some(place) => break place.within(roles[at]),
                     None if !was_on_way[at] => {
                         was_on_way[at] = true;
                         way.push(at);
@@ -219,8 +264,8 @@ fn places(spans: &[Span], roles: &[Role], parents: &[Parent]) -> Vec<Place> {
                 },
                 Parent::Missing(root) => {
                     let of_root = root.map(|root| {
-                        let (span, role) = (&spans[root], roles[root]);
-                        Place::default().below(root, span, role).within(span, role)
+                        let role = roles[root];
+                        Place::default().below(root, role).within(role)
                     });
                     break Place {
                         nearest: None,
@@ -231,25 +276,19 @@ fn places(spans: &[Span], roles: &[Role], parents: &[Parent]) -> Vec<Place> {
             }
         };
         for at in way.into_iter().rev() {
-            let of_span = place.below(at, &spans[at], roles[at]);
+            let of_span = place.below(at, roles[at]);
             places[at] = Some(of_span);
-            place = of_span.within(&spans[at], roles[at]);
+            place = of_span.within(roles[at]);
         }
     }
     places.into_iter().map(Option::unwrap_or_default).collect()
 }
 
 /// The runs in one trace.
-fn runs_in(trace: &[usize], spans: &[Span], roles: &[Role], places: &[Place]) -> Vec<Run> {
-    let is_call = |at: usize| {
-        let Role::Call(call) = roles[at] else {
-            return false;
-        };
-        let is_repeat = |outer: usize| match roles[outer] {
-            Role::Call(around) => repeats((&spans[outer], around), (&spans[at], call)),
-            _ => false,
-        };
-        !places[at].outer.is_some_and(is_repeat)
+fn runs_in(trace: &[usize], roles: &[Role], places: &[Place]) -> Vec<Run> {
+    let is_call = |at: usize| match (roles[at], places[at].outer.map(|outer| roles[outer])) {
+        (Role::Call(call), Some(Role::Call(outer))) => !call.repeats(&outer),
+        (role, _) => matches!(role, Role::Call(_)),
     };
     let is_top = |at: &usize| places[*at].top == Some(*at);
     let tops: Vec<usize> = trace.iter().copied().filter(is_top).collect();
@@ -286,20 +325,6 @@ fn runs_in(trace: &[usize], spans: &[Span], roles: &[Role], places: &[Place]) ->
     // Something else was traced.
     runs.retain(|run| run.agent.is_some() || !run.calls.is_empty() || run.of_subagents > 0);
     runs
-}
-
-/// Whether a call inside another one is the same call once more, as another library saw it.
-fn repeats(outer: (&Span, &ToolCall), inner: (&Span, &ToolCall)) -> bool {
-    let id = inner.0.call_id();
-    let has_same_id = id.is_some() && id == outer.0.call_id();
-    let is_same_tool = || match (outer.0.tool(outer.1), inner.0.tool(inner.1)) {
-        (Some(outer), Some(inner)) => is_tool_over_mcp(outer, inner),
-        _ => false,
-    };
-    let mut repeated = REPEATED_CALLS.iter();
-    has_same_id
-        || (inner.0.shows(MCP_CALL) && is_same_tool())
-        || repeated.any(|(name, _)| *name == inner.0.name)
 }
 
 /// Whether an agent calls a tool of an MCP server by this name, which can have that of the server

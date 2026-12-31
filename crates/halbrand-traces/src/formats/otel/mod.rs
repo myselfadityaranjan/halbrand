@@ -87,7 +87,7 @@ pub(crate) fn read(lines: &[Value], context: Context) -> Traces {
 /// The spans of a file, and what each of them is.
 struct File<'a> {
     spans: &'a [Span<'a>],
-    roles: &'a [Role],
+    roles: &'a [Role<'a>],
     context: Context<'a>,
 }
 
@@ -166,7 +166,7 @@ impl File<'_> {
             let lacks = |what| TraceError::Structure {
                 problem: format!("the span of a tool call has no {what}"),
             };
-            let tool = span.tool(call).ok_or_else(|| lacks("name of its tool"))?;
+            let tool = call.tool.ok_or_else(|| lacks("name of its tool"))?;
             let start = span.start.ok_or_else(|| lacks("start time"))?;
             calls.push((start, tool, span, call.tools));
         }

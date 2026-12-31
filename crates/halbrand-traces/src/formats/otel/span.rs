@@ -10,8 +10,9 @@ use crate::fields::{optional_list, text};
 use crate::json::parse_json;
 use crate::trace::TraceError;
 
-/// How many lists and objects inside each other an argument keeps. No rule looks deeper.
-const DEEPEST_ARGUMENT: usize = 4;
+/// How many lists and objects inside each other are read: what packs the arguments, the arguments
+/// and a list in one of them. No rule looks deeper.
+const DEEPEST_ARGUMENT: usize = 3;
 /// The status of a span that ended with an error.
 const FAILED: u8 = 2;
 
@@ -170,6 +171,9 @@ impl<'a> Span<'a> {
             Sign::Attribute(name, value) => self.text(name) == Some(value),
             Sign::AttributeOfRoot(name, value) => {
                 self.parent.is_none() && self.text(name) == Some(value)
+            }
+            Sign::AttributeAlone(name, value) => {
+                operation().is_none() && self.text(name) == Some(value)
             }
             Sign::Span(name) => self.name == name,
         }

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use halbrand_traces::{read_traces, Actions, Spans, ToolMap, Trace, TraceError};
 use proptest::prelude::*;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::build::{agent, call, export, in_trace, named, span, with};
 
@@ -282,6 +282,42 @@ fn several_runs_of_other_programs_in_one_file() {
     assert_eq!(names(&traces[3])[0], ("gen_ai.agent.name", "coder"));
     let cut = traces.iter().map(|t| spans_of(t).calls_without_arguments);
     assert!(cut.eq([0, 0, 0, 0, 0, 1]));
+    let mut unknown = traces.iter().flat_map(|t| &spans_of(t).unknown_operations);
+    assert_eq!(unknown.next(), None);
+}
+
+/// Each file has several runs, and these are the steps of each of them.
+fn assert_steps(text: &str, expected: &[&[&str]]) {
+    let traces = read(text).unwrap();
+    let found: Vec<Vec<String>> = traces.iter().map(steps_of).collect();
+    assert_eq!(found, expected);
+    for spans in traces.iter().map(spans_of) {
+        assert_eq!(spans.unknown_operations, BTreeSet::new());
+        assert_eq!((spans.calls_of_subagents, spans.calls_outside), (0, 0));
+        assert_eq!(spans.calls_without_arguments, 0);
+    }
+}
+
+#[test]
+fn a_call_over_mcp_counts_once_with_and_without_the_span_of_the_server() {
+    let crewai: &[&str] = &["1 tracker_create_issue", "2 shell test"];
+    let langgraph: &[&str] = &["1 create_issue other", "2 shell test"];
+    assert_steps(
+        fixture!("otel_mcp.jsonl"),
+        &[crewai, crewai, langgraph, langgraph],
+    );
+}
+
+#[test]
+fn a_crew_and_a_pipeline_are_one_run_with_all_their_agents() {
+    let text = fixture!("otel_pipelines.jsonl");
+    assert_steps(
+        text,
+        &[
+            &["1 shell read", "2 shell test"],
+            &["1 shell edit", "2 shell read"],
+        ],
+    );
 }
 
 #[test]
@@ -380,6 +416,8 @@ fn arguments_are_read_or_missing_but_never_guessed() {
     known(json!({key: test}));
     known(json!({key: test.to_string()}));
     known(json!({key: {"command": ["bash", "-lc", "pytest"]}}));
+    // A list inside of what packs them is as deep as it gets.
+    known(json!({"lmnr.span.input": {"action": {"command": ["bash", "-lc", "pytest"]}}}));
     known(json!({"tool_input": test.to_string()}));
     known(json!({"full_command": "pytest"}));
     known(json!({"full_command": "pytest", "full_command_truncated": false}));
@@ -476,6 +514,25 @@ fn a_call_that_two_libraries_saw_counts_once() {
         assert_eq!(pair((name, json!({})), ("buy", mcp("buy"))), 2, "{name}");
     }
     assert_eq!(pair(("buy", json!({})), ("buy", json!({}))), 2);
+    // OpenLLMetry marks no call over MCP, but these spans have no operation.
+    let traced = |outer: &str, more: Value| {
+        let mut fields = json!({"traceloop.span.kind": "tool", "traceloop.entity.name": "buy"});
+        let more = more.as_object().unwrap().clone();
+        fields.as_object_mut().unwrap().extend(more);
+        let inner = span(3, 2, "buy.tool", (2, 3), fields);
+        counted(&[call(2, 1, (1, 4), outer, json!({})), inner])
+    };
+    assert_eq!(traced("buy", json!({})), 1);
+    assert_eq!(traced("shop_buy", json!({})), 1);
+    assert_eq!(traced("run_code", json!({})), 2);
+    let named = json!({"gen_ai.operation.name": "execute_tool"});
+    assert_eq!(traced("buy", named), 2);
+    // Of CrewAI, the name of the span says enough.
+    let inner = json!({"gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "buy now"});
+    let inner = |name| span(3, 2, name, (2, 3), inner.clone());
+    let outer = call(2, 1, (1, 4), "shop_buy_now", json!({}));
+    assert_eq!(counted(&[outer.clone(), inner("execute mcp tool")]), 1);
+    assert_eq!(counted(&[outer, inner("call tool")]), 2);
     // Each of these can hold the id.
     for name in [
         "gen_ai.tool.call.id",
@@ -594,9 +651,13 @@ fn what_a_sub_agent_does_is_not_a_step_of_the_agent() {
         (own.unwrap_or(0), spans.calls_of_subagents)
     };
     let tool = |id, parent| call(id, parent, (id, id), "read_file", json!({}));
-    let helper = |id, parent| named(id, parent, (0, 9), "helper");
     // Handed over by the agent, or called as a tool.
-    let below = [agent(1, 0, (0, 9)), tool(2, 1), helper(3, 1), tool(4, 3)];
+    let below = [
+        agent(1, 0, (0, 9)),
+        tool(2, 1),
+        named(3, 1, (0, 9), "helper"),
+        tool(4, 3),
+    ];
     assert_eq!(calls(&below), (1, 1));
     let as_tool = [
         agent(1, 0, (0, 9)),
@@ -640,12 +701,24 @@ fn what_a_sub_agent_does_is_not_a_step_of_the_agent() {
         tool(4, 3),
     ];
     assert_eq!(calls(&of_runner), (1, 1));
-    let none = [agent(1, 0, (0, 9)), helper(3, 1), tool(4, 3), tool(5, 3)];
-    assert_eq!(calls(&none), (0, 2));
-    assert_eq!(
-        only(&export(&none)).actions,
-        Err(TraceError::OnlySubagents { calls: 2 })
-    );
+    // The same below a call whose agent has no span, or has lost it.
+    let of_nobody = [tool(1, 0), agent(2, 1, (0, 9)), tool(3, 2), tool(4, 0)];
+    assert_eq!(calls(&of_nobody), (2, 1));
+    let deeper = [
+        tool(1, 0),
+        operation(2, 1, "invoke_workflow"),
+        agent(3, 2, (0, 9)),
+        tool(4, 3),
+    ];
+    assert_eq!(calls(&deeper), (1, 1));
+    let below_lost = [tool(1, 0), agent(3, 2, (0, 9)), tool(4, 3)];
+    assert_eq!(calls(&below_lost), (1, 1));
+    // Beside an agent, such a call belongs to nobody, and what stands below it to no run.
+    let beside = [&of_nobody[..], &[agent(5, 0, (0, 9)), tool(6, 5)]].concat();
+    let trace = only(&export(&beside));
+    assert_eq!(steps_of(&trace), ["1 read_file read"]);
+    assert_eq!(spans_of(&trace).calls_outside, 2);
+    assert_eq!(spans_of(&trace).calls_of_subagents, 1);
 }
 
 #[test]
@@ -693,7 +766,7 @@ fn every_program_marks_its_agents_in_its_own_way() {
 }
 
 #[test]
-fn an_agent_right_around_itself_is_one_agent() {
+fn an_agent_that_only_stands_around_others_makes_one_run_with_them() {
     let tool = |id, parent| call(id, parent, (id, id), "a", json!({}));
     let counted = |spans: &[Value]| {
         let trace = only(&export(spans));
@@ -712,42 +785,31 @@ fn an_agent_right_around_itself_is_one_agent() {
         tool(6, 5),
     ];
     assert_eq!(counted(&same), (2, 0));
-    let helper = named(3, 1, (0, 9), "helper");
-    assert_eq!(counted(&[top.clone(), helper.clone(), tool(4, 3)]), (0, 1));
-    // An agent that did something itself, or that started another one too, is no copy.
-    let worked = [top.clone(), tool(2, 1), agent(3, 1, (0, 9)), tool(4, 3)];
-    assert_eq!(counted(&worked), (1, 1));
-    let both = [top, agent(2, 1, (0, 9)), tool(5, 2), helper, tool(4, 3)];
-    assert_eq!(counted(&both), (0, 2));
+    // The names do not matter, nor how many agents there are and how deep they stand.
+    let crew = [
+        top.clone(),
+        named(2, 1, (0, 4), "task"),
+        named(3, 2, (0, 4), "writer"),
+        tool(4, 3),
+        named(5, 1, (5, 9), "reviewer"),
+        tool(6, 5),
+    ];
+    assert_eq!(counted(&crew), (2, 0));
+    // An agent that called a tool itself has subagents.
+    let worked = [&crew[..], &[tool(7, 1)]].concat();
+    assert_eq!(counted(&worked), (1, 2));
+    let deeper = [&crew[..], &[tool(7, 2)]].concat();
+    assert_eq!(counted(&deeper), (2, 1));
 
     // OpenInference puts such a span around a whole trace, which it leaves without a name.
-    let around = |fields: Value| {
-        let mut around = json!({"openinference.span.kind": "AGENT"});
-        let fields = fields.as_object().unwrap().clone();
-        around.as_object_mut().unwrap().extend(fields);
-        span(1, 0, "x", (0, 9), around)
-    };
-    let inside = [
-        agent(2, 1, (0, 9)),
-        tool(3, 2),
-        named(4, 1, (0, 9), "b"),
-        tool(5, 4),
-    ];
-    let of = |top: Value, more: &[Value]| counted(&[&[top], &inside[..], more].concat());
-    assert_eq!(of(around(json!({})), &[]), (2, 0));
-    assert_eq!(of(around(json!({})), &[tool(6, 1)]), (1, 2));
-    assert_eq!(of(around(json!({"agent.name": "a"})), &[]), (0, 2));
-    assert_eq!(of(around(json!({"graph.node.id": "a"})), &[]), (0, 2));
-    let below = with(around(json!({})), "parentSpanId", "0000000000000009");
-    assert_eq!(of(below, &[span(9, 0, "GET", (0, 9), json!({}))]), (0, 2));
-    let unnamed = span(
+    let around = span(
         1,
         0,
         "x",
         (0, 9),
-        json!({"gen_ai.operation.name": "invoke_agent"}),
+        json!({"openinference.span.kind": "AGENT"}),
     );
-    assert_eq!(of(unnamed, &[]), (0, 2));
+    assert_eq!(counted(&[&[around], &crew[1..]].concat()), (2, 0));
 }
 
 #[test]
@@ -823,6 +885,13 @@ fn sub_agents_of_claude_code_have_no_span_of_their_own() {
         counted(&[marked.clone(), own]),
         (vec!["1 Edit edit".to_owned()], 1)
     );
+    // In another program, tools of these names start nothing.
+    let other = [
+        agent(1, 0, (0, 9)),
+        call(2, 1, (1, 4), "Task", json!({})),
+        call(3, 2, (2, 3), "a", json!({})),
+    ];
+    assert_eq!(steps_of(&only(&export(&other))), ["1 Task", "2 a"]);
     // The spans above may never have been written.
     let lost = with(marked, "parentSpanId", "0000000000000009");
     assert_eq!(
@@ -1227,6 +1296,11 @@ fn operations_that_nobody_knows_are_named_once() {
         "system_prompt",
         "schedule_tool_calls",
         "agent_step",
+        "rerank",
+        "decide",
+        "extract",
+        "execute_event_loop_cycle",
+        "execute_task",
         "execute_hook",
         "chain",
         "parser",
@@ -1388,11 +1462,23 @@ fn large_exports_are_read_quickly() {
         let parent = (id + 1) % MANY;
         call(id + 1, parent + 1, (id, id), "read_file", json!({}))
     });
+    // Each of these stands below a span with as many attributes, or below one that was lost.
+    let many = (0..MANY).map(|at| (format!("a{at}"), json!(1)));
+    let many: Map<String, Value> = many.chain([("tool_name".into(), json!("Agent"))]).collect();
+    let below = |parent, top: &str| {
+        let calls = (3..MANY).map(move |id| call(id, parent, (id, id), "read_file", json!({})));
+        let top = span(1, 0, top, (0, 1), Value::Object(many.clone()));
+        calls.chain([top]).collect()
+    };
     for (spans, runs) in [
         (deep.chain([agent(1, 0, (0, 1))]).collect(), 1),
         (wide.chain([agent(1, 0, (0, 1))]).collect(), 1),
         (agents.collect::<Vec<_>>(), MANY as usize - 2),
         (circle.collect(), 1),
+        (below(1, "agent run"), 1),
+        (below(1, "claude_code.tool"), 1),
+        (below(2, "agent run"), 1),
+        (below(2, "claude_code.tool"), 1),
     ] {
         let text = one_by_one(spans);
         let start = Instant::now();
@@ -1423,7 +1509,6 @@ fn the_docs_name_every_program_with_the_version_that_was_read() {
 struct Step {
     parent: Option<usize>,
     kind: Kind,
-    name: &'static str,
     is_lost: bool,
     start: u64,
     lasts: u64,
@@ -1447,13 +1532,11 @@ fn step(before: usize) -> impl Strategy<Value = Step> {
     let kinds = kinds.map(|(weight, kind)| (weight, Just(kind)));
     let kind = prop::strategy::Union::new_weighted(kinds.to_vec());
     let parent = prop::option::weighted(0.8, any::<prop::sample::Index>());
-    let name = prop::sample::select(vec!["a", "b"]);
     let is_lost = prop::bool::weighted(0.15);
-    (parent, kind, name, is_lost, 0..20_u64, 0..4_u64).prop_map(
-        move |(parent, kind, name, is_lost, start, lasts)| Step {
+    (parent, kind, is_lost, 0..20_u64, 0..4_u64).prop_map(
+        move |(parent, kind, is_lost, start, lasts)| Step {
             parent: parent.filter(|_| before > 0).map(|at| at.index(before)),
             kind,
-            name,
             is_lost,
             start,
             lasts,
@@ -1499,7 +1582,7 @@ impl Reference {
         (way, is_cut)
     }
 
-    /// Whether what stands right inside an agent is that agent once more, and nothing else.
+    /// Whether what stands right inside an agent are other agents, and nothing else.
     fn is_only_around(&self, agent: usize) -> bool {
         let is_known = |at: &usize| self.is_agent(*at) || self.is(*at, Kind::Call);
         let is_inside = |at: &usize| {
@@ -1507,9 +1590,7 @@ impl Reference {
             is_known(at) && way[1..].iter().copied().find(is_known) == Some(agent)
         };
         let inside: Vec<usize> = self.kept.iter().copied().filter(is_inside).collect();
-        let is_same =
-            |at: &usize| self.is_agent(*at) && self.steps[*at].name == self.steps[agent].name;
-        !inside.is_empty() && inside.iter().all(is_same)
+        !inside.is_empty() && inside.iter().all(|at| self.is_agent(*at))
     }
 
     /// Whether this span is a call, or an agent that did not only start others.
@@ -1517,26 +1598,22 @@ impl Reference {
         self.is(at, Kind::Call) || (self.is(at, Kind::Agent) && !self.is_only_around(at))
     }
 
-    /// The topmost agent of a span, and whether a subagent did the work.
+    /// The topmost agent of a span, if no call stands above it, and whether a subagent did the
+    /// work.
     fn owner(&self, at: usize) -> (Option<usize>, bool) {
         let (mut way, is_cut) = self.way_up(at);
         if is_cut {
             let is_root = |at: &usize| self.steps[*at].parent.is_none();
             let roots: Vec<usize> = self.kept.iter().copied().filter(is_root).collect();
             let root = Some(&roots[..]).filter(|roots| roots.len() == 1);
-            let root = root.map(|roots| roots[0]);
-            // The agent that called the topmost one is missing.
-            let top = way.iter().rposition(|at| self.is_agent(*at));
-            let is_call = |at: &usize| self.is(*at, Kind::Call);
-            let is_called = top.is_some_and(|top| way[top + 1..].iter().any(is_call));
-            if is_called && !root.is_some_and(|root| self.is_agent(root)) {
-                return (None, true);
-            }
-            way.extend(root);
+            way.extend(root.map(|roots| roots[0]));
         }
         let Some(top) = way.iter().rposition(|at| self.is_agent(*at)) else {
             return (None, false);
         };
+        if way[top + 1..].iter().any(|at| self.is(*at, Kind::Call)) {
+            return (None, true);
+        }
         let is_below_work = |at: usize| way[at + 1..=top].iter().any(|at| self.works(*at));
         let is_helped = (0..top).any(|at| self.is_agent(way[at]) && is_below_work(at));
         (Some(way[top]), is_helped)
@@ -1610,10 +1687,9 @@ proptest! {
             let parent = step.parent.map_or(0, |parent| parent as u64 + 1);
             let times = (step.start, step.start + step.lasts);
             match step.kind {
-                Kind::Agent => named(id, parent, times, step.name),
+                Kind::Agent => agent(id, parent, times),
                 Kind::Runner => {
-                    let fields = json!({"gen_ai.operation.name": "invoke_workflow",
-                        "gen_ai.agent.name": step.name});
+                    let fields = json!({"gen_ai.operation.name": "invoke_workflow"});
                     span(id, parent, "x", times, fields)
                 }
                 Kind::Call => call(id, parent, times, &format!("t{at}"), json!({})),
