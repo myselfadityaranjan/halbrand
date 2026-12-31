@@ -939,6 +939,40 @@ fn a_call_in_which_a_model_chose_other_calls_starts_a_sub_agent() {
 }
 
 #[test]
+fn calls_that_ran_below_another_call_are_nested_also_across_a_lost_span() {
+    let tool = |id, parent| call(id, parent, (id, id), &format!("t{id}"), json!({}));
+    let step = |id, parent| span(id, parent, "step", (0, 50), json!({}));
+    let nested = |spans: &[Value]| {
+        let trace = only(&export(spans));
+        let spans = spans_of(&trace);
+        (spans.nested_calls, spans.calls)
+    };
+    let top = agent(1, 0, (0, 99));
+    let below = [step(3, 2), tool(4, 3), tool(5, 3)];
+    assert_eq!(nested(&[&[tool(2, 0)], &below[..]].concat()), (2, 3));
+    assert_eq!(
+        nested(&[&[top.clone(), tool(2, 1)], &below[..]].concat()),
+        (2, 3)
+    );
+    // Without the step, they still stand below the first span of the trace.
+    assert_eq!(nested(&[&[tool(2, 0)], &below[1..]].concat()), (2, 3));
+    assert_eq!(
+        nested(&[&[top.clone(), tool(2, 1)], &below[1..]].concat()),
+        (0, 3)
+    );
+    assert_eq!(
+        nested(&[&[step(1, 0), tool(2, 1)], &below[1..]].concat()),
+        (0, 3)
+    );
+    // One that never ran is no step.
+    let invalid = json!({"pydantic_ai.tool.failure_stage": "validation"});
+    let invalid = [4, 5].map(|id| call(id, 2, (id, id), "a", invalid.clone()));
+    let spans = [&[top, tool(2, 1)], &invalid[..]].concat();
+    assert_eq!(nested(&spans), (0, 1));
+    assert_eq!(spans_of(&only(&export(&spans))).calls_not_run, 2);
+}
+
+#[test]
 fn every_program_marks_its_agents_in_its_own_way() {
     let operation = "gen_ai.operation.name";
     let kind = "openinference.span.kind";
@@ -2138,8 +2172,8 @@ fn steps_of_trace() -> impl Strategy<Value = Vec<Step>> {
 }
 
 /// The calls of a run in order, how many its subagents made, how many ran at the same time as
-/// another one, and whether an agent stands around it.
-type Found = (Vec<String>, usize, usize, bool);
+/// another one or stand below one, and whether an agent stands around it.
+type Found = (Vec<String>, usize, [usize; 2], bool);
 
 /// A slow and simple way to say whose work each span of a trace is.
 struct Reference {
@@ -2190,6 +2224,14 @@ impl Reference {
         (way, is_cut)
     }
 
+    /// The spans from this one up. Across one that is missing, the only first span comes next.
+    fn way_to_root(&self, at: usize) -> Vec<usize> {
+        let (mut way, is_cut) = self.way_up(at);
+        let roots = self.roots();
+        way.extend(roots.first().filter(|_| is_cut && roots.len() == 1));
+        way
+    }
+
     /// Whether what stands right inside an agent are other agents, but no calls.
     fn is_only_around(&self, agent: usize) -> bool {
         let inside = self.inside(agent);
@@ -2212,11 +2254,7 @@ impl Reference {
     /// The topmost agent of a span, if no call stands above it, and whether a subagent did the
     /// work.
     fn owner(&self, at: usize) -> (Option<usize>, bool) {
-        let (mut way, is_cut) = self.way_up(at);
-        if is_cut {
-            let roots = self.roots();
-            way.extend(roots.first().filter(|_| roots.len() == 1));
-        }
+        let way = self.way_to_root(at);
         let is_chosen = way[1..].iter().any(|at| self.starts_agent(*at));
         let Some(top) = way.iter().rposition(|at| self.is_agent(*at)) else {
             return (None, is_chosen);
@@ -2227,6 +2265,14 @@ impl Reference {
         let is_below_work = |at: usize| way[at + 1..=top].iter().any(|at| self.works(*at));
         let is_helped = (0..top).any(|at| self.is_agent(way[at]) && is_below_work(at));
         (Some(way[top]), is_helped || is_chosen)
+    }
+
+    /// Whether what stands around this span is another call, and no agent.
+    fn is_nested(&self, at: usize) -> bool {
+        let way = self.way_to_root(at);
+        let is_around = |at: &&usize| self.is_agent(**at) || self.is(**at, Kind::Call);
+        let around = way[1..].iter().find(is_around);
+        around.is_some_and(|at| self.is(*at, Kind::Call))
     }
 
     /// The runs, and how many calls were made by nobody.
@@ -2302,8 +2348,9 @@ impl Reference {
                 })
             });
             let overlaps = overlaps.count();
+            let nested = own.iter().filter(|at| self.is_nested(**at)).count();
             let own = own.iter().map(|at| format!("t{at}")).collect();
-            (own, helped, overlaps, agent.is_some())
+            (own, helped, [overlaps, nested], agent.is_some())
         });
         (runs.collect(), outside)
     }
@@ -2357,7 +2404,8 @@ proptest! {
             let own = trace.actions.iter().flat_map(|actions| &actions.tools);
             let own: Vec<String> = own.map(|(_, tool)| tool.clone()).collect();
             let spans = spans_of(trace);
-            (own, spans.calls_of_subagents, spans.overlapping_calls, spans.has_agent)
+            let together = [spans.overlapping_calls, spans.nested_calls];
+            (own, spans.calls_of_subagents, together, spans.has_agent)
         });
         let mut found: Vec<_> = found.collect();
         found.sort();

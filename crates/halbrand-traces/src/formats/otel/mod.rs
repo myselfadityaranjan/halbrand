@@ -125,7 +125,6 @@ impl File<'_> {
             conversation: conversation.map(|(_, id)| id.to_owned()),
             has_agent: agent.is_some(),
             lacks_spans: run.lacks_spans,
-            nested_calls: run.nested_calls,
             calls_of_subagents: run.of_subagents,
             ..Spans::default()
         };
@@ -194,18 +193,18 @@ impl File<'_> {
             };
             let tool = call.tool.ok_or_else(|| lacks("name of its tool"))?;
             let start = span.start.ok_or_else(|| lacks("usable start time"))?;
-            calls.push((start, tool, span, call.tools));
+            calls.push((start, tool, span, call));
         }
         // Spans are written when they end. Those that start together stay as they are in the file.
         calls.sort_by_key(|(start, ..)| *start);
 
-        let mut tables = calls.iter().map(|(.., tools)| *tools);
+        let mut tables = calls.iter().map(|(.., call)| call.tools);
         let table = tables.next().filter(|first| tables.all(|t| t == *first));
         let Context { tools, harness } = self.context;
         let tables = [table.unwrap_or(ANY_TOOLS), ANY_TOOLS];
         let mut recorder = Recorder::new(tools.of(harness, &tables));
         let mut times = Vec::new();
-        for (start, tool, span, _) in calls {
+        for (start, tool, span, call) in calls {
             found.lacks_attributes |= span.has_lost_attributes;
             found.lacks_ends |= span.end.is_none();
             if span.shows(NOT_RUN.0) {
@@ -215,6 +214,7 @@ impl File<'_> {
             }
             let arguments = span.arguments();
             found.calls += 1;
+            found.nested_calls += usize::from(call.is_nested);
             found.calls_without_arguments += usize::from(arguments.is_none());
             found.written_by.extend(
                 span.written_by

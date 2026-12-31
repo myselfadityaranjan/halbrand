@@ -29,8 +29,6 @@ pub(super) struct Run {
     pub agent: Option<usize>,
     /// The calls that the agent made itself, in the order of the file.
     pub calls: Vec<usize>,
-    /// How many of them stand below another call.
-    pub nested_calls: usize,
     /// How many calls its subagents made.
     pub of_subagents: usize,
     /// Whether spans of its trace are missing, because others name them as their parent.
@@ -62,6 +60,8 @@ pub(super) struct Call<'a> {
     pub tool: Option<&'a str>,
     /// The harness whose tools these are.
     pub tools: &'static str,
+    /// Whether it stands below another call, with no agent in between. That depends on its place.
+    pub is_nested: bool,
     id: Option<&'a str>,
     written_by: Option<&'a str>,
     repeats: Repeats,
@@ -107,6 +107,7 @@ impl<'a> Role<'a> {
         Self::Call(Call {
             tool,
             tools: row.tools,
+            is_nested: false,
             id: span.call_id(),
             written_by: span.written_by,
             repeats: if shows_any(REPEATED_CALLS) {
@@ -158,6 +159,9 @@ struct Place {
     outer: Option<usize>,
     /// Whether an agent that starts below would be a subagent.
     is_in_agent: bool,
+    /// Whether a call that starts below would be nested. This and the one above also hold across a
+    /// lost span.
+    is_in_call: bool,
     /// Whether this span belongs to a subagent.
     is_of_subagent: bool,
     /// Whether a span above is missing.
@@ -175,6 +179,7 @@ impl Place {
                     nearest: Some(at),
                     outer: self.nearest,
                     is_in_agent: agent == Agent::Agent,
+                    is_in_call: false,
                     is_of_subagent,
                     ..self
                 }
@@ -184,6 +189,7 @@ impl Place {
                 nearest: Some(at),
                 outer: self.nearest,
                 is_in_agent: true,
+                is_in_call: true,
                 is_of_subagent: self.is_of_subagent || call.is_of_subagent,
                 ..self
             },
@@ -316,8 +322,8 @@ fn settled<'a>(roles: &[Role<'a>], parents: &[Parent]) -> Vec<Role<'a>> {
     roles.collect()
 }
 
-/// Follows the parents of each span, without going any way twice. What a chain is depends on its
-/// place, so it gets its role here.
+/// Follows the parents of each span, without going any way twice. What a chain or a call is depends
+/// on its place, so it gets the rest of its role here.
 fn places(roles: &mut [Role], parents: &[Parent]) -> Vec<Place> {
     let mut places: Vec<Option<Place>> = vec![None; roles.len()];
     let mut was_on_way = vec![false; roles.len()];
@@ -351,13 +357,13 @@ fn places(roles: &mut [Role], parents: &[Parent]) -> Vec<Place> {
             }
         };
         for at in way.into_iter().rev() {
-            if let Role::Chain = roles[at] {
-                let is_agent = |at: usize| matches!(roles[at], Role::Agent(_));
-                roles[at] = match place.nearest.is_some_and(is_agent) {
-                    // It is a step of that agent.
-                    true => Role::Other,
-                    false => Role::Agent(Agent::Runner),
-                };
+            let is_agent = |at: usize| matches!(roles[at], Role::Agent(_));
+            match roles[at] {
+                // It is a step of that agent.
+                Role::Chain if place.nearest.is_some_and(is_agent) => roles[at] = Role::Other,
+                Role::Chain => roles[at] = Role::Agent(Agent::Runner),
+                Role::Call(ref mut call) => call.is_nested = place.is_in_call,
+                _ => {}
             }
             let of_span = place.below(at, roles[at]);
             places[at] = Some(of_span);
@@ -410,13 +416,9 @@ fn are_of_lost_crew(runs: &[Run], spans: &[Span], parents: &[Parent]) -> bool {
 
 /// The runs of these agents. If there are none, everything in the trace is one run.
 fn runs_of(tops: &[usize], trace: &[usize], roles: &[Role], places: &[Place]) -> (Vec<Run>, usize) {
-    let outer_call = |at: usize| match roles[places[at].outer?] {
-        Role::Call(call) => Some(call),
-        _ => None,
-    };
-    let is_call = |at: usize| match roles[at] {
-        Role::Call(call) => outer_call(at).is_none_or(|outer| !call.repeats(&outer)),
-        _ => false,
+    let is_call = |at: usize| match (roles[at], places[at].outer.map(|outer| roles[outer])) {
+        (Role::Call(call), Some(Role::Call(outer))) => !call.repeats(&outer),
+        (role, _) => matches!(role, Role::Call(_)),
     };
     let number: HashMap<usize, usize> = tops.iter().copied().zip(0..).collect();
     let agents = match tops.is_empty() {
@@ -447,7 +449,6 @@ fn runs_of(tops: &[usize], trace: &[usize], roles: &[Role], places: &[Place]) ->
                 runs[run].spans.push(at);
                 if is_call(at) {
                     runs[run].calls.push(at);
-                    runs[run].nested_calls += usize::from(outer_call(at).is_some());
                 }
             }
             None => outside += usize::from(is_call(at)),
