@@ -142,7 +142,7 @@ The report then starts with CAN'T TELL and gives no numbers:
 | `harness_changed` | For most tasks, the two versions did not run in the same version of the harness | Run both in the same version, or use `--with-harness` if the harness is part of the change |
 | `no_shared_tasks` | No task was run by both | Use the same tasks, with the same names |
 | `different_tasks` | Fewer than half of all tasks were run by both | Use the same tasks, or `--partial` if you chose them on purpose |
-| `same_runs` | Every run of the new version looks exactly like an old one | Check which runs were read |
+| `same_runs` | The runs of both versions look exactly the same | Check which runs were read |
 
 If only a few runs were made in another version of the harness, the comparison goes ahead. Those runs count as missing.
 

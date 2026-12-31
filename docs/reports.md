@@ -228,7 +228,7 @@ If the versions ran in several harnesses, each task counts once for each harness
 | `cost` | [change](#a-change) or null | The cost of a run in US dollars. Null if it is not known for both. |
 | `harness_changes` | object of lists of lists of [runs](#runs-in-one-version-of-a-harness) | With `--with-harness`: each harness that ran in several versions, with the runs of the old and of the new version of the agent. |
 | `other_harnesses` | object of lists of whole numbers | How many runs of the old and of the new version were left out, by harness, because the versions have no task in common there. |
-| `look_alike` | true or false | Whether every new run looks like an old one, although too little was recorded to be sure. |
+| `look_alike` | true or false | Whether the runs of both versions look exactly the same, although too little was recorded to be sure that they are. |
 | `partial` | true or false | Whether you gave `--partial`. |
 | `unit` | text | What the cutoffs count: `steps` or `ms`. |
 
@@ -310,7 +310,7 @@ If the versions ran in several harnesses, each task counts once for each harness
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `reason` | text | `different_harness`: most tasks have no old and new run in the same harness. `harness_changed`: most have none in the same version of it. `no_shared_tasks`: the versions ran different tasks. `different_tasks`: fewer than half of all tasks were run by both. `same_runs`: every run of one version is also there as a run of the other. |
+| `reason` | text | `different_harness`: most tasks have no old and new run in the same harness. `harness_changed`: most have none in the same version of it. `no_shared_tasks`: the versions ran different tasks. `different_tasks`: fewer than half of all tasks were run by both. `same_runs`: the runs of both versions look exactly the same. |
 | `harness` | text, not always there | The harness that changed. |
 | `old` | list of texts or list of [runs](#runs-in-one-version-of-a-harness), not always there | The harnesses of the old version, or its runs in each version of the harness that changed. |
 | `new` | list of texts or list of [runs](#runs-in-one-version-of-a-harness), not always there | The same for the new version. |
@@ -444,7 +444,7 @@ The content of `manifest.json`, which [Files of a study](data-contract.md) descr
 | `retention_days` | whole number | The setting `retention_days`. |
 | `allowed_outputs` | list of texts | Kept for older programs. |
 | `view_descriptors` | object of [`ViewDescriptor`](#viewdescriptor) | Kept for older programs. |
-| `artifact_checksums` | object of texts | The checksum of every file, by its name. |
+| `artifact_checksums` | object of texts | The checksum of every other file, by its name. |
 | `splits_made_with` | object of anything or null | The settings that divided the tasks into parts. Null if you did that yourself, or if there is no plan yet. |
 | `test_set_openings` | list of [`TestOpening`](#testopening) | Every look at the test runs. |
 | `changes` | whole number | How often the study was changed. |

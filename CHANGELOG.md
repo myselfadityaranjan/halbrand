@@ -83,7 +83,7 @@ Each of these could make a result of 0.1.0 wrong.
 **Studies**
 
 - A withdrawal did not reach every model and report. It now does, and `--delete` also removes the records.
-- A changed or damaged file was not noticed. Every file is now checked when it is read.
+- A changed or damaged file was not noticed. Every file but `manifest.json` is now compared with its checksum when it is read.
 - A command that was stopped could leave a broken study. A command now stores everything or nothing.
 - Free text, impossible times and labels that contradict each other were stored. They are now refused.
 - `vary`, `group_by`, `claim` and `retention_days` had no effect.

@@ -41,7 +41,7 @@ Chance is 67% here because agent A made two thirds of these runs. Always saying 
 | NOT YET | `collect` | Collect the runs in the list, and [add them to the study](#when-you-add-runs). You can train without them, with a warning. |
 | NO | `confounded_no_overlap` | Run the agents in the same harness. Some agents share none with the others, not even through a third agent, so a difference between them could come from the harness. `halbrand fit` refuses. |
 
-The status looks at the `fit` and `selection` tasks only, because a model is made from those. The command exits with 0 if no run is missing in any part, with 3 if one is, and with 2 if the study cannot be planned.
+The status looks at the `fit` and `selection` tasks only, because a model is made from those. The [exit code](pipelines.md#exit-codes) says whether anything is missing in any part.
 
 `--json` prints the full report, which is also stored as `report/plan.json`. `halbrand audit` and `halbrand fit` make a new plan by themselves.
 
@@ -51,7 +51,7 @@ Every listed agent should run every task in each harness that any listed agent u
 
 A run can be used if it finished and lost no events. An import takes care of the rest. If you [write the records yourself](data-contract.md#build-a-study-from-your-own-records), four more rules matter:
 
-- A run also needs a label, which names the agent, and a context record, which names the harness as `runner`. The answer stays NOT YET while a planned run lacks one of them. If it will never have them, [withdraw](data-contract.md#withdrawing-a-trial-or-participant) the run.
+- A run also needs a label, which names the agent, and a context record, which names the harness as `runner`. The answer stays NOT YET while a planned run lacks one of them. If it will never have them, [withdraw](data-contract.md#withdrawing-a-trial-or-participant) the run. Then run the task again, unless the agent has another usable run of it in this harness.
 - A context record can also name a `condition`, such as a step limit. Then every listed agent should run every task under each condition too.
 - Use `runner` and `condition` only for things that you can change while the task stays the same. Record anything else in a field of your own. The plan warns if most runners or conditions occur in one task only.
 - The plan refuses a study that lacks more than 500,000 runs.
