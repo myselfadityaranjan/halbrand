@@ -1,11 +1,10 @@
 //! Reads the traces that AI agents leave behind and keeps only what they did, in which order.
-
-#![warn(missing_docs, unnameable_types)]
-
 //!
 //! Every harness names its tools in its own way. This crate turns each step of a trace into one of
 //! six shared [`Action`]s, so that agents can be compared across harnesses. No text, code, path or
 //! command is kept.
+
+#![warn(missing_docs, unnameable_types)]
 
 mod action;
 mod archive;

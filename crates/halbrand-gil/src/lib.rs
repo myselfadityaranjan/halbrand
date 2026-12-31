@@ -1,11 +1,10 @@
 //! `gil`: turns a replayed trial into numbers that describe behaviour, never content.
-
-#![warn(missing_docs, unnameable_types)]
-
 //!
 //! Each view is a pure function of the replay. The same code runs in Python and in the browser, and
 //! it uses only arithmetic that every platform rounds the same way, so both get the same numbers to
 //! the last digit. What each number means is written in `docs/features.md`.
+
+#![warn(missing_docs, unnameable_types)]
 
 mod batch;
 mod error;

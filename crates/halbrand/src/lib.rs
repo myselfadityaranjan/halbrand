@@ -1,7 +1,4 @@
 //! Find out whether a comparison between AI agents is about the agents or about the harness they
-
-#![warn(unnameable_types)]
-
 //! ran in.
 //!
 //! A [`Study`] is a folder with the recorded runs of some agents on shared tasks. This makes one
@@ -51,6 +48,8 @@
 //!
 //! What a function takes or returns is at the top of this crate. What is inside it is in one of four
 //! modules: [`reports`], [`records`], [`settings`] and [`errors`].
+
+#![warn(missing_docs, unnameable_types)]
 
 mod audit;
 mod check;

@@ -1,8 +1,7 @@
 //! `westfold` plans a study: which runs are missing, which tasks go into which part, and what the
+//! design cannot show.
 
 #![warn(missing_docs, unnameable_types)]
-
-//! design cannot show.
 
 mod error;
 mod factors;

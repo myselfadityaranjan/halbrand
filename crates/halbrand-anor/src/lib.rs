@@ -1,10 +1,9 @@
 //! The settings, records and file formats that all parts of Halbrand share.
-
-#![warn(missing_docs, unnameable_types)]
-
 //!
 //! What an agent did, the conditions it ran under and which agent it was are separate records, so
 //! that no model can see its own answer. Everything here also works in the browser.
+
+#![warn(missing_docs, unnameable_types)]
 
 mod error;
 mod json;

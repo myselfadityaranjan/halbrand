@@ -1,8 +1,7 @@
 //! `estel`: what a table of traces can and cannot support, before any model is trained, and
+//! intervals for what a model then does.
 
 #![warn(missing_docs, unnameable_types)]
-
-//! intervals for what a model then does.
 
 pub mod audit;
 mod beta;

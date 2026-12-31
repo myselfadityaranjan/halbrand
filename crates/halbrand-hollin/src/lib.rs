@@ -1,11 +1,10 @@
 //! Models that name agents by their behaviour, and the rules for believing them.
-
-#![warn(missing_docs, unnameable_types)]
-
 //!
 //! A model learns from the `fit` trials. Its gate is calibrated on other trials and stays closed
 //! unless naming is worth more than silence and unknown agents are rarely named. Models are
 //! compared on `selection` trials and scored once on the sealed `test` trials.
+
+#![warn(missing_docs, unnameable_types)]
 
 mod compare;
 pub mod continuity;
