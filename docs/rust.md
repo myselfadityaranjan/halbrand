@@ -253,7 +253,7 @@ bundle.write_labels(&[LabelRecord::new(run, "careful")], Trust::default())?;
 
 ## When something goes wrong
 
-Every call returns a `halbrand::Error` if something is wrong. Its message says what to do. Only `halbrand::demo` has an error of its own, `DemoError`. Match on a variant if your program should react to one kind of error only. Some variants hold a more exact error from `halbrand::errors`, such as `Error::Import(ImportError::NoFolder { .. })`:
+Every step of a `Study` and every function at the top of `halbrand` returns a `halbrand::Error` if something is wrong. Its message says what to do. Match on a variant if your program should react to one kind of error only. Some variants hold a more exact error from `halbrand::errors`, such as `Error::Import(ImportError::NoFolder { .. })`:
 
 <!-- run -->
 ```rust
@@ -271,6 +271,8 @@ match study.test(&TestOptions::default()) {
 ```text
 run fit first
 ```
+
+Some calls return such an exact error themselves. What you do with `study.bundle()` returns a `BundleError`. Making a `Layout` or a `ToolMap` returns an `ImportError` or a `ToolMapError`. The operator `?` turns each of these into a `halbrand::Error`. Only `halbrand::demo` has an error that is no part of it, `DemoError`.
 
 ## Stop a call
 
