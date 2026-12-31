@@ -2339,6 +2339,42 @@ fn harbor_trials_keep_their_reward_and_cost_and_can_have_the_newer_log() {
 }
 
 #[test]
+fn a_log_of_spans_in_a_trial_of_harbor_has_the_same_warnings_as_elsewhere() {
+    let root = TempDir::new().unwrap();
+    for (name, model) in [("1", "a"), ("2", "b")] {
+        harbor_trial(root.path(), name, model, json!({}));
+        let spans = include_str!("fixtures/otel_claude_code.jsonl");
+        write(
+            root.path(),
+            &format!("job/{name}/agent/trajectory.json"),
+            spans,
+        );
+    }
+    let report = plan(&root, "harbor").unwrap().report;
+    let left_out = "Tool calls of subagents in OpenTelemetry traces are left out";
+    let warnings = report.warnings.iter();
+    let warnings = warnings.filter(|warning| warning.starts_with(left_out));
+    assert_eq!(warnings.count(), 1, "{:?}", report.warnings);
+}
+
+#[test]
+fn only_a_file_that_cannot_be_read_may_be_no_run_of_its_own() {
+    let refused = |second: &str| {
+        let root = TempDir::new().unwrap();
+        write(root.path(), "h/a/1/t.json", trace());
+        write(root.path(), "h/a/2/t.json", second);
+        problem(plan(&root, "{harness}/{agent}/*/{task}.json"))
+    };
+    let unread = "h/a/2/t.json cannot be read, so it may be no run of its own";
+    assert!(refused("{").contains(unread));
+    // The file of a run that was cut short is still about a run.
+    let cut_short = trace().replace("LimitsExceeded", "RateLimitError");
+    let refused = refused(&cut_short);
+    assert!(refused.contains("h/a/2/t.json is the second"), "{refused}");
+    assert!(!refused.contains("cannot be read"), "{refused}");
+}
+
+#[test]
 fn what_stands_beside_the_trials_of_harbor_is_read_or_named() {
     let root = TempDir::new().unwrap();
     let log = include_str!("fixtures/atif_v1.json");
