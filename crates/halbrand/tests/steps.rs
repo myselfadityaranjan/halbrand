@@ -7,6 +7,7 @@ use std::fmt::Display;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::mpsc::channel;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -384,6 +385,25 @@ fn a_step_that_waits_for_another_program_can_be_stopped() {
         assert!(matches!(error, Error::Stopped), "{error}");
         assert_eq!(files(&root), before);
     }
+}
+
+#[test]
+fn a_program_can_hear_that_a_step_has_to_wait() {
+    let (_folder, study) = easy_study();
+    let root = study.bundle().root().to_owned();
+    let (sender, heard) = channel();
+    let study = study.on_wait(move |text| sender.send(text.to_owned()).unwrap());
+    let lock = fs::File::create(root.join(".lock")).unwrap();
+    lock.lock().unwrap();
+    thread::scope(|scope| {
+        let step = scope.spawn(|| study.plan());
+        let said = heard.recv().unwrap();
+        let root = root.display();
+        let expected = format!("another program is changing {root}; waiting until it is done");
+        drop(lock);
+        assert_eq!(said, expected);
+        step.join().unwrap().unwrap();
+    });
 }
 
 #[test]

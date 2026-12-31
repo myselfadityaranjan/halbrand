@@ -6,6 +6,7 @@ use std::fmt::Debug;
 use std::fs::{self, File};
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::path::Path;
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Barrier, Mutex};
@@ -408,6 +409,40 @@ fn a_change_says_once_that_it_has_to_wait() {
     let expected = format!("another program is changing {root}; waiting until it is done");
     assert_eq!(*said.lock().unwrap(), [expected]);
     assert_eq!(bundle.read_report("r.json").unwrap(), "[]");
+}
+
+/// Only a whole process shows what reaches its error output, so the test starts itself again.
+#[test]
+fn a_change_without_a_listener_waits_in_silence() {
+    const AGAIN: &str = "HALBRAND_TEST_WAITS_IN_SILENCE";
+    if std::env::var_os(AGAIN).is_some() {
+        return wait_without_and_with_a_listener();
+    }
+    let mut again = Command::new(std::env::current_exe().unwrap());
+    again.args(["--exact", "a_change_without_a_listener_waits_in_silence"]);
+    let done = again.arg("--nocapture").env(AGAIN, "1").output().unwrap();
+    let said = String::from_utf8(done.stdout).unwrap();
+    assert!(said.contains("1 passed"), "{said}");
+    assert!(!said.contains("another program"), "{said}");
+    assert_eq!(String::from_utf8(done.stderr).unwrap(), "");
+}
+
+fn wait_without_and_with_a_listener() {
+    let (_folder, bundle) = empty_study();
+    let held = hold(&bundle);
+    let (sender, heard) = channel();
+    let listening = bundle
+        .clone()
+        .on_wait(move |text| sender.send(text.to_owned()).unwrap());
+    let write = |bundle: &Bundle| bundle.write_report("r.json", "{}", &names(&[])).unwrap();
+    thread::scope(|scope| {
+        scope.spawn(|| write(&bundle));
+        scope.spawn(|| write(&listening));
+        heard.recv().unwrap();
+        // The other one would say it by now too.
+        thread::sleep(Duration::from_millis(500));
+        drop(held);
+    });
 }
 
 #[test]

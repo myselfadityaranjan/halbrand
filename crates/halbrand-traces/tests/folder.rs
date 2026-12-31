@@ -449,10 +449,14 @@ fn harnesses_that_share_no_task_are_pointed_out() {
         write(root.path(), &format!("h1/{agent}/t1.traj.json"), &runs[0]);
         write(root.path(), &format!("h2/{agent}/t1.json"), &runs[1]);
     }
-    let [warning] = &plan_default(&root).report.warnings[..] else {
-        panic!("one warning")
-    };
-    assert!(warning.contains("t1.traj in h1 and t1 in h2"), "{warning}");
+    assert_eq!(
+        plan_default(&root).report.warnings,
+        [
+            "No task was run in more than one harness, so the harnesses cannot be compared: for \
+             example t1.traj in h1 and t1 in h2. If these are the same task, change the layout \
+             (--layout on the command line) so that they get the same name."
+        ]
+    );
 }
 
 #[test]
