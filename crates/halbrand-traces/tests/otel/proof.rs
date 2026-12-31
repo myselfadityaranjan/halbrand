@@ -426,6 +426,15 @@ fn steps_of_one_conversation_are_one_run() {
     }
     let marked = and(root.clone(), "gen_ai.operation.name", "invoke_agent");
     assert_eq!(found(marked), ["a b"]);
+    // The steps can be spans that say nothing about an agent.
+    let mut plain = steps.clone();
+    for step in [0, 3] {
+        plain[step]["attributes"] = json!([]);
+    }
+    assert_eq!(
+        runs(&export(&[&[root.clone()][..], &plain].concat())),
+        [STEPS]
+    );
     // A step inside another one is a part of that one.
     let below = |span: &Value, parent| with(span.clone(), "parentSpanId", id(parent));
     let mut inner = steps.clone();
@@ -809,6 +818,15 @@ fn a_missing_span_is_looked_for_in_every_run_that_went_on() {
     assert_eq!(found(20), [LOST, LOST]);
     assert_eq!(found(50), [LOST, "a"]);
     assert_eq!(found(95), ["a", "a"]);
+    // The first span below the missing one counts, wherever it stands in the file.
+    let later = with(query(50), "spanId", id(21));
+    for below in [[query(20), later.clone()], [later, query(20)]] {
+        assert_eq!(runs(&export(&[&own[..], &below].concat())), [LOST, LOST]);
+    }
+    // A run without a start can have begun at any time.
+    let mut unknown = of(11, 30);
+    unknown[0] = with(unknown[0].clone(), "startTimeUnixNano", "0");
+    assert_eq!(runs(&export(&[&unknown[..], &[query(5)]].concat())), [LOST]);
 }
 
 #[test]
@@ -1116,6 +1134,8 @@ fn a_client_beside_the_call_of_an_agent_can_have_recorded_the_same_one() {
         ("fetch", "fetch"),
         ("search", "web.search"),
         ("MCPToolAction", "search"),
+        ("mcp__shop__größe", "größe"),
+        ("mcp__shop__gr__e", "größe"),
     ] {
         assert_eq!(found(&[own(name), client(2, tool)]), [COPIES], "{name}");
         // Later, it is another call.
