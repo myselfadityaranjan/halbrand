@@ -392,25 +392,29 @@ fn add_reports(answers: &mut Answers, name: &str, study: impl Fn(usize, u64) -> 
     }
 }
 
-/// Most runs go on after the last cutoff, at 40 steps. Half of them have more than 60, or more than
-/// 120 where they are longer.
+/// Most runs go on after the last cutoff, at 40 steps. Half of the runs have more steps than these
+/// numbers, for A and B in X and then in Y.
 fn long_runs(answers: &mut Answers) {
-    let is_b = |cell: &Cell| cell.agent == "B";
-    let in_x = |cell: &Cell| cell.harness == "X";
-    let longer: [(&str, &(dyn Fn(&Cell) -> bool + Sync)); 4] = [
-        ("equally long", &|_| false),
-        ("one agent longer", &is_b),
-        ("one agent longer in one harness", &|c| is_b(c) && in_x(c)),
-        ("in each harness another agent longer", &|c| {
-            is_b(c) == in_x(c)
-        }),
+    let lengths = [
+        ("equally long", [[60.0, 60.0], [60.0, 60.0]]),
+        ("one agent longer", [[60.0, 120.0], [60.0, 120.0]]),
+        (
+            "one agent longer in one harness",
+            [[60.0, 120.0], [60.0, 60.0]],
+        ),
+        (
+            "in each harness another agent longer",
+            [[60.0, 120.0], [120.0, 60.0]],
+        ),
     ];
     for (name, habits) in [("alike", [NONE; 2]), ("same difference", [READS, EDITS])] {
         let cells = two_by_two(habits, habits);
-        for (lengths, is_longer) in longer {
+        for (which, steps) in lengths {
             for (tasks, last) in [(100, STUDIES), (300, LARGE_STUDIES)] {
-                answers.add(&format!("long runs, {lengths}: {name}"), tasks, || {
-                    let median = |cell: &Cell| if is_longer(cell) { 120.0 } else { 60.0 };
+                answers.add(&format!("long runs, {which}: {name}"), tasks, || {
+                    let median = |cell: &Cell| {
+                        steps[usize::from(cell.harness == "Y")][usize::from(cell.agent == "B")]
+                    };
                     let study = |seed| study_with_lengths(tasks, &cells, seed, median);
                     ask(seeds(last).map(study), true)
                 });
