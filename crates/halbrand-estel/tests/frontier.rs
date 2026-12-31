@@ -73,6 +73,10 @@ impl Small {
     }
 }
 
+/// Far more steps than any table of `small` or `contested` needs, and still less than a second. The
+/// hardest one that a long search for hard ones found takes 5 million.
+const PLENTY: u64 = 100_000_000;
+
 /// Mostly one label for each key, so that some groups can be completed.
 fn small(
     keys: usize,
@@ -105,7 +109,10 @@ fn contested(
         .prop_map(|(groups, outsiders)| Small { groups, outsiders })
 }
 
+/// The minimum for each number of groups, or None if no rule completes that many.
 fn minima(report: &FrontierReport) -> Vec<Option<usize>> {
+    // An unproved point has no minimum either, but that does not make it impossible.
+    assert_eq!(report.status, FrontierStatus::Exact);
     report.curve.iter().map(|p| p.minimum).collect()
 }
 
@@ -163,9 +170,8 @@ proptest! {
             configs.push(SolverConfig::default());
         }
         for config in configs {
-            let report = compute_frontier(&small.table(), &config, Limits::default()).unwrap();
+            let report = compute_frontier(&small.table(), &config, steps(PLENTY)).unwrap();
             prop_assert_eq!(minima(&report), expected.clone());
-            prop_assert_eq!(report.status, FrontierStatus::Exact);
             prop_assert_eq!(report.reason, None);
             prop_assert_eq!(report.negative_rows, small.outsiders.len());
             check_witnesses(&small, &report, errors);
@@ -179,7 +185,7 @@ proptest! {
         let table = small.table();
         let curve = small.try_every_rule(6, errors);
         for (target, minimum) in curve.iter().enumerate() {
-            let answer = within_budget(&table, errors, target, budget, Limits::default());
+            let answer = within_budget(&table, errors, target, budget, steps(PLENTY));
             prop_assert_eq!(answer, Ok(minimum.is_some_and(|m| m <= budget)));
         }
     }
@@ -188,8 +194,8 @@ proptest! {
     fn safe_groups_are_the_ones_that_cost_nothing(small in small(8, 12, 4, 6)) {
         let table = small.table();
         let safe = zero_budget_intersection(&table).safe_groups;
-        let report = compute_frontier(&table, &SolverConfig::default(), Limits::default()).unwrap();
-        let free = report.curve.iter().filter(|p| p.minimum == Some(0)).count() - 1;
+        let report = compute_frontier(&table, &SolverConfig::default(), steps(PLENTY)).unwrap();
+        let free = minima(&report).iter().filter(|&&minimum| minimum == Some(0)).count() - 1;
         prop_assert_eq!(safe.len(), free);
     }
 }
@@ -202,7 +208,7 @@ proptest! {
     fn tangled_tables_match_every_rule(small in small(10, 24, 3, 40), errors in 0usize..12) {
         let expected = small.try_every_rule(10, errors);
         let report =
-            compute_frontier(&small.table(), &search_only(errors), Limits::default()).unwrap();
+            compute_frontier(&small.table(), &search_only(errors), steps(PLENTY)).unwrap();
         prop_assert_eq!(minima(&report), expected);
         check_witnesses(&small, &report, errors);
     }
@@ -217,7 +223,7 @@ proptest! {
         }
         let [once, often] = [(small, errors), (copied, 40 * errors)].map(|(small, errors)| {
             let config = search_only(errors);
-            compute_frontier(&small.table(), &config, Limits::default()).unwrap()
+            compute_frontier(&small.table(), &config, steps(PLENTY)).unwrap()
         });
         prop_assert_eq!(minima(&once), minima(&often));
     }
@@ -230,7 +236,7 @@ proptest! {
         let table = small.table();
         for (target, minimum) in small.try_every_rule(8, errors).into_iter().enumerate() {
             for budget in [0, 1] {
-                let answer = within_budget(&table, errors, target, budget, Limits::default());
+                let answer = within_budget(&table, errors, target, budget, steps(PLENTY));
                 prop_assert_eq!(answer, Ok(minimum.is_some_and(|m| m <= budget)));
             }
         }
@@ -249,7 +255,8 @@ proptest! {
         }
         small.outsiders.extend(apart.outsiders.into_iter().map(|key| key.map(|k| k + 14)));
         let report =
-            compute_frontier(&small.table(), &search_only(errors), Limits::default()).unwrap();
+            compute_frontier(&small.table(), &search_only(errors), steps(PLENTY)).unwrap();
+        prop_assert_eq!(report.status, FrontierStatus::Exact);
         check_witnesses(&small, &report, errors);
     }
 
@@ -263,7 +270,7 @@ proptest! {
         let first = Some(First { target, budget: Some(budget) });
         let [searched, enumerated] = [0, 16].map(|enum_width_limit| {
             let config = SolverConfig { enum_width_limit, first, ..SolverConfig::default() };
-            compute_frontier(&table, &config, Limits::default()).unwrap()
+            compute_frontier(&table, &config, steps(PLENTY)).unwrap()
         });
         if searched.width > 0 {
             prop_assert_eq!(searched.method, FrontierMethod::ExactBranchAndBound);
@@ -276,7 +283,7 @@ proptest! {
     #[test]
     fn leaving_out_examples_changes_nothing_else(
         small in small(10, 24, 3, 20), errors in 0usize..4, target in 0usize..24,
-        started in any::<bool>(), work in prop::sample::select(vec![0u64, 5_000, 5_000_000_000]),
+        started in any::<bool>(), work in prop::sample::select(vec![0u64, 5_000, PLENTY]),
     ) {
         let target = target.min(small.groups.len());
         let first = started.then_some(First { target, budget: None });
@@ -300,14 +307,12 @@ proptest! {
         small in small(10, 24, 3, 40), errors in 0usize..6, work in 0u64..60_000
     ) {
         let table = small.table();
-        let full = compute_frontier(&table, &search_only(errors), Limits::default()).unwrap();
-        let limits = Limits { work, ..Limits::default() };
-        let stopped = compute_frontier(&table, &search_only(errors), limits).unwrap();
-        let again = compute_frontier(&table, &search_only(errors), limits).unwrap();
+        let [stopped, again] = [(); 2]
+            .map(|()| compute_frontier(&table, &search_only(errors), steps(work)).unwrap());
         prop_assert_eq!(&stopped, &again);
-        for (point, truth) in stopped.curve.iter().zip(&full.curve) {
+        for (point, truth) in stopped.curve.iter().zip(small.try_every_rule(10, errors)) {
             if point.status != FrontierPointStatus::Unresolved {
-                prop_assert_eq!(point.minimum, truth.minimum);
+                prop_assert_eq!(point.minimum, truth);
                 prop_assert_eq!((point.at_least, point.at_most), (None, None));
                 continue;
             }
@@ -317,7 +322,7 @@ proptest! {
             let named = point.witness.as_ref().unwrap().outside_rows_named.len();
             prop_assert_eq!(point.at_most.unwrap_or(0), named);
             prop_assert!(point.at_most.is_none_or(|most| point.at_least < Some(most)));
-            match truth.minimum {
+            match truth {
                 Some(minimum) => {
                     prop_assert!(point.at_least <= Some(minimum));
                     prop_assert!(point.at_most.is_none_or(|most| minimum <= most));
