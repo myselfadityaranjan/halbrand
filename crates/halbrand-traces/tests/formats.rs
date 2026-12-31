@@ -695,6 +695,15 @@ fn openhands_arguments_that_cannot_be_read_count_as_none() {
     assert_eq!(steps(&actions_in(&trace).unwrap()), [(1, "other")]);
 }
 
+/// A line of such a log can hold the names that each line of our own format has.
+#[test]
+fn a_newer_harbor_log_is_known_by_its_first_line() {
+    let log = fixture!("atif_v2.atif.jsonl");
+    let (first, rest) = log.split_once('\n').unwrap();
+    let names = json!({"type": "note", "harness": "h", "agent": "a", "task": "t"});
+    assert_eq!(read(&format!("{first}\n{names}\n{rest}")), read(log));
+}
+
 /// Python writes such values without a complaint.
 #[test]
 fn huge_numbers_and_deep_values_do_not_hide_what_the_agent_did() {
@@ -1287,6 +1296,26 @@ fn a_row_of_an_openhands_benchmark_can_lack_its_history() {
     let plain = "the run ended before the agent did anything";
     assert_eq!(row(json!(null), "Timeout after 300 seconds"), plain);
     assert_eq!(row(json!([]), "Instance failed after 3 retries."), plain);
+    // Its other fields still show what a damaged one is.
+    let damaged = |more: Value| {
+        let mut row = json!({"instance_id": "t", "history": "cut"});
+        row.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        read(&row.to_string()).unwrap()
+    };
+    let [trace] = &damaged(json!({"metadata": {"llm": {"model": "m"}}}))[..] else {
+        panic!("one run")
+    };
+    assert_eq!(
+        (&trace.origin.task, &trace.origin.agent),
+        (&text("t"), &text("m"))
+    );
+    assert_eq!(
+        trace.actions.as_ref().unwrap_err().to_string(),
+        "it has an unexpected structure: 'history' is not a list"
+    );
+    assert_eq!(damaged(json!({})), []);
 }
 
 #[test]
