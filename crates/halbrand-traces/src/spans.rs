@@ -49,7 +49,7 @@ pub struct Spans {
     pub calls_outside: usize,
     /// Lines of the file with logs or metrics. Only its first run counts them.
     pub skipped_lines: usize,
-    /// Traces of the file, or conversations in them, that hold work but neither the span of an agent
+    /// Traces of the file, or parts of them, that hold work but neither the span of an agent
     /// nor the call of a tool. Only its first run counts them.
     pub traces_without_calls: usize,
 }
@@ -70,7 +70,7 @@ pub struct SpanCounts {
     pub calls_of_subagents: usize,
     /// Calls that belong to no agent.
     pub calls_outside: usize,
-    /// Traces, or conversations in them, that hold work but neither an agent nor the call of a tool.
+    /// Traces, or parts of them, that hold work but neither an agent nor the call of a tool.
     pub traces_without_calls: usize,
     /// Kinds of work that Halbrand does not know.
     pub unknown_operations: BTreeSet<String>,
@@ -230,14 +230,14 @@ pub(crate) fn warnings(cells: &[&Cell]) -> Vec<String> {
         warnings.push(format!(
             "Tool calls in OpenTelemetry traces that stand below no agent: {outside}. They are \
              left out. A server or a gateway of MCP writes such calls if its spans are not linked \
-             to those of the agent. A run that went on at that time counts only if its agent \
+             to those of the agent. A run that can have made them counts only if its agent \
              recorded the same calls."
         ));
     }
     let without_calls = sum(counts, |counts| counts.traces_without_calls);
     if without_calls > 0 {
         warnings.push(format!(
-            "OpenTelemetry traces, or conversations in them, that are no runs because they hold \
+            "OpenTelemetry traces, or parts of them, that are no runs because they hold \
              neither the span of an agent nor the call of a tool: {without_calls}. That can be a \
              question that a gateway passed on, the search for a title, or a run that ended before \
              its first call."

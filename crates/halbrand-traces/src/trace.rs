@@ -91,8 +91,8 @@ pub enum TraceError {
     },
     #[error(
         "it records calls as '{name}', a form that Halbrand does not know, so some of what the \
-         agent did would be missing. Write such runs in the format of Halbrand, which is in \
-         docs/data-contract.md"
+         agent did would be missing. Please report it. Until then, write such runs in the format \
+         of Halbrand, which is in docs/data-contract.md"
     )]
     UnknownCall { name: String },
     #[error(

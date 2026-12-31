@@ -3,6 +3,7 @@
 mod links;
 mod names;
 mod runs;
+mod same;
 mod span;
 
 use std::cmp::Reverse;
@@ -166,7 +167,7 @@ impl File<'_> {
     /// Those of them that say how the run ended, or the steps if no agent stands around it. If
     /// another one started after one had ended, the run went on, whatever happened to the first.
     fn last_agents<'s>(&'s self, run: &'s Run) -> Vec<&'s Span<'s>> {
-        let is_step = |at: &&usize| matches!(self.roles[**at], Role::Step) && run.agent.is_none();
+        let is_step = |at: &&usize| matches!(self.roles[**at], Role::Step);
         let steps = run.spans.iter().filter(is_step);
         let steps = steps.map(|at| &self.spans[*at]);
         let all: Vec<_> = self.agents(run).chain(steps).collect();

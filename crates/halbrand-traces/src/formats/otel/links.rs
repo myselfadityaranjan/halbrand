@@ -3,10 +3,10 @@
 use std::collections::{HashMap, HashSet};
 
 use super::names::{
-    Agent, Name, Sign, AGENTS, ANY_MCP_TOOL, CHAINS, CONVERSATION, KINDS, LONGEST_NAME, MCP_CALL,
-    MODEL_CALLS, NODE, NOT_RUN, NO_TOOLS, NO_TOOL_CALLS, OF_SUBAGENT, OPERATION, OPERATIONS,
-    SERVER, TOOL_CALLS,
+    Agent, Name, Sign, AGENTS, CHAINS, CONVERSATION, KINDS, MCP_CALL, MODEL_CALLS, NODE, NOT_RUN,
+    NO_TOOLS, NO_TOOL_CALLS, OF_SUBAGENT, OPERATION, OPERATIONS, SERVER, TOOL_CALLS,
 };
+use super::same::{is_tool_over_mcp, without_partner};
 use super::span::Span;
 use crate::trace::TraceError;
 
@@ -85,11 +85,18 @@ impl<'a> Role<'a> {
     }
 }
 
+/// A span that is not there, or that says nothing because it lost its attributes.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) struct Missing {
+    pub id: u64,
+    pub is_there: bool,
+}
+
 /// What stands above a span.
 #[derive(Clone, Copy)]
 enum Above {
     Nothing,
-    /// The id of a span that is not there, or that says nothing because it lost its attributes.
+    /// The id of a span that is not there.
     Missing(u64),
     Span(usize),
 }
@@ -101,19 +108,22 @@ pub(super) struct Place {
     /// The topmost span above this one that is there.
     pub top: usize,
     /// The missing span above that one.
-    pub below: Option<u64>,
+    pub below: Option<Missing>,
     /// The topmost agent around this span.
     pub agent: Option<usize>,
     /// Whether an agent stands around it that does more than to start others.
     pub is_in_agent: bool,
     /// The nearest call around it with no agent in between, also if a server recorded that one.
     pub call: Option<usize>,
-    /// Whether a server recorded one of the calls around it.
-    pub is_in_record: bool,
+    /// Whether a call or another program stands between it and its topmost agent, or it was marked
+    /// as the work of a subagent.
+    pub is_apart: bool,
     /// Whether it belongs to a subagent, or stands inside a call.
     pub is_of_others: bool,
     /// The topmost step around it, if no agent stands around it.
     pub step: Option<usize>,
+    /// The nearest span around it that another program asked for.
+    pub request: Option<usize>,
     /// Whether something around it has no end, up to its topmost agent.
     pub is_open: bool,
 }
@@ -128,6 +138,8 @@ impl Place {
     fn inside(self, at: usize, role: &Role, span: &Span) -> Self {
         let is_call = matches!(role, Role::Call(_) | Role::Record(_));
         let step = matches!(role, Role::Step).then_some(at);
+        let request = span.is_from_outside().then_some(at);
+        let is_beside_agent = self.agent.is_some_and(|agent| agent != at);
         Self {
             is_in_agent: self.is_in_agent || matches!(role, Role::Agent(Agent::Agent)),
             call: match role {
@@ -135,14 +147,18 @@ impl Place {
                 _ if is_call => Some(at),
                 _ => self.call,
             },
-            is_in_record: self.is_in_record || matches!(role, Role::Record(_)),
+            is_apart: self.is_apart || is_call || (request.is_some() && is_beside_agent),
             is_of_others: self.is_of_others || is_call,
             step: self.step.or(step),
+            request: request.or(self.request),
             is_open: self.is_open || (span.end.is_none() && !role.is_work()),
             ..self
         }
     }
 }
+
+/// A time by the clock of a program, if this is known.
+pub(super) type Moment<'a> = Option<(Option<&'a str>, u64)>;
 
 /// The spans of a file, and how they hang together.
 pub(super) struct Links<'s, 'a> {
@@ -151,7 +167,7 @@ pub(super) struct Links<'s, 'a> {
     pub traces: Vec<Vec<usize>>,
     pub roles: Vec<Role<'a>>,
     pub places: Vec<Place>,
-    /// The conversation that each span belongs to, if its trace holds several.
+    /// The conversation that each span belongs to, if all work in its trace names one.
     pub conversations: Vec<Option<&'a str>>,
     above: Vec<Above>,
     /// Every span after the one above it.
@@ -212,6 +228,7 @@ impl<'s, 'a> Links<'s, 'a> {
             .for_each(|at| links.roles[at] = Role::Other);
         links.find_places();
         links.mark_calls_around_invalid_ones();
+        links.leave_out_copies();
         Ok(links)
     }
 
@@ -284,16 +301,18 @@ impl<'s, 'a> Links<'s, 'a> {
     /// Finds the place of each span, and what a chain is there.
     fn find_places(&mut self) {
         for at in self.order.iter().copied() {
-            let first = |below| Place {
+            let first = |below: Option<(u64, bool)>| Place {
                 top: at,
-                below,
+                below: below.map(|(id, is_there)| Missing { id, is_there }),
                 ..Place::default()
             };
             let mut place = match self.above[at] {
                 Above::Nothing => first(None),
-                Above::Missing(id) => first(Some(id)),
+                Above::Missing(id) => first(Some((id, false))),
                 Above::Span(above) => match (&self.roles[above], self.places[above]) {
-                    (Role::Unclear, place) if place.is_loose() => first(Some(self.spans[above].id)),
+                    (Role::Unclear, place) if place.is_loose() => {
+                        first(Some((self.spans[above].id, true)))
+                    }
                     (role, place) => place.inside(above, role, &self.spans[above]),
                 },
             };
@@ -312,8 +331,10 @@ impl<'s, 'a> Links<'s, 'a> {
                 Role::Agent(_) => place.is_of_others |= place.is_in_agent,
                 Role::Call(_) => {
                     let mut marks = OF_SUBAGENT.iter();
-                    place.is_of_others |=
+                    let is_marked =
                         marks.any(|(sign, mark, _)| span.shows(*sign) && span.text(mark).is_some());
+                    place.is_apart |= is_marked;
+                    place.is_of_others |= is_marked;
                 }
                 _ => {}
             }
@@ -321,9 +342,9 @@ impl<'s, 'a> Links<'s, 'a> {
         }
     }
 
-    /// Finds the traces that hold several conversations, as a job writes that starts one after the
-    /// other: all of their work names one with the same attribute. The topmost name counts for
-    /// everything below it. Gives the spans that only stand around several of them.
+    /// Finds the traces in which all work names a conversation with the same attribute. The topmost
+    /// name counts for everything below it. Gives the steps that only stand around several of them,
+    /// as those of a job do that starts one after the other.
     fn find_conversations(&mut self, settled: &[Role]) -> Vec<usize> {
         let mut jobs = Vec::new();
         let mut traces: Vec<&Vec<usize>> = self.traces.iter().collect();
@@ -371,10 +392,11 @@ impl<'s, 'a> Links<'s, 'a> {
                 }
                 let all = trace.iter().filter(|at| is_work(**at) || is_step(**at));
                 let all: HashSet<&str> = all.filter_map(|at| conversation(*at)).collect();
-                for at in trace.iter().copied().filter(|_| all.len() > 1) {
-                    self.conversations[at] = conversation(at);
-                    let is_around = inside[at] == Some(None) && is_beside(at) && !is_work(at);
-                    if is_around && !matches!(settled[at], Role::Unclear) {
+                let only = all.iter().copied().next().filter(|_| all.len() == 1);
+                for at in trace.iter().copied() {
+                    self.conversations[at] = only.or(conversation(at));
+                    let is_undecided = matches!(settled[at], Role::Chain | Role::Step);
+                    if is_undecided && is_beside(at) && inside[at] == Some(None) {
                         jobs.push(at);
                     }
                 }
@@ -401,6 +423,43 @@ impl<'s, 'a> Links<'s, 'a> {
                 }
             }
         }
+    }
+
+    /// Leaves out what a client of MCP recorded about a call that stands beside it as well.
+    fn leave_out_copies(&mut self) {
+        let mut beside: HashMap<_, [Vec<usize>; 2]> = HashMap::new();
+        for at in (0..self.spans.len()).filter(|at| self.is_another_call(*at)) {
+            let place = &self.places[at];
+            let group = (self.spans[at].trace, place.agent, place.is_of_others);
+            let group = (group, self.conversations[at]);
+            let is_of_client = usize::from(self.is_of_client(at));
+            beside.entry(group).or_default()[is_of_client].push(at);
+        }
+        for [others, of_client] in beside.into_values() {
+            let (times, mut used) = (|at| self.known_period(at), HashSet::new());
+            let alone = without_partner(&of_client, &others, self, &times, &mut used);
+            let alone: HashSet<usize> = alone.into_iter().collect();
+            for at in of_client.into_iter().filter(|at| !alone.contains(at)) {
+                self.roles[at] = Role::Other;
+            }
+        }
+    }
+
+    /// Whether what a server recorded about it stands inside each call.
+    pub fn have_records(&self) -> Vec<bool> {
+        let mut have_records = vec![false; self.spans.len()];
+        for at in self.order.iter().copied().rev() {
+            if let Some(around) = self.places[at].call {
+                let is_same = have_records[at] && !self.is_another_call(at);
+                have_records[around] |= is_same || matches!(self.roles[at], Role::Record(_));
+            }
+        }
+        have_records
+    }
+
+    /// Whether a client of MCP recorded this call.
+    pub fn is_of_client(&self, at: usize) -> bool {
+        self.spans[at].is_of_client && self.spans[at].shows(MCP_CALL.0)
     }
 
     /// Whether this is a call that the one right around it does not stand for as well.
@@ -435,10 +494,24 @@ impl<'s, 'a> Links<'s, 'a> {
         span.start.map(|start| (start, span.end.unwrap_or(start)))
     }
 
+    /// When a span began, by the clock of its program.
+    pub fn moment(&self, at: usize) -> Moment<'a> {
+        let span = &self.spans[at];
+        span.start.map(|start| (span.service, start))
+    }
+
+    /// The request or the step that a span without an agent around it belongs to.
+    pub fn step(&self, at: usize) -> Option<usize> {
+        let place = &self.places[at];
+        place.request.or(place.step).or(match self.above[at] {
+            Above::Span(above) => Some(above),
+            _ => None,
+        })
+    }
+
     /// Whether another program asked for all that hangs together with this span.
     pub fn is_from_outside(&self, at: usize) -> bool {
-        let top = &self.spans[self.places[at].top];
-        top.has_remote_parent || top.is_of_server
+        self.spans[self.places[at].top].is_from_outside()
     }
 
     /// Whether no other of these spans stands right above this one.
@@ -448,27 +521,4 @@ impl<'s, 'a> Links<'s, 'a> {
             _ => true,
         }
     }
-}
-
-/// Whether an agent calls a tool of an MCP server by this name. It can have that of the server in
-/// front, as in `mcp__shop__buy`. Only letters and digits are compared, because programs change the
-/// rest: `admin.tools.list` becomes `admin_tools_list`, and `getUser` becomes `get_user`. Some also
-/// take out every letter that is not of ASCII.
-pub(super) fn is_tool_over_mcp(name: &str, tool: &str) -> bool {
-    if name == ANY_MCP_TOOL.0 {
-        return true;
-    }
-    if name.len() > LONGEST_NAME {
-        return false;
-    }
-    let is_ascii = name.is_ascii();
-    let is_plain = |c: &char| c.is_alphanumeric() && (c.is_ascii() || !is_ascii);
-    let mut name = name.chars().rev();
-    let mut tool = tool.chars().rev().filter(is_plain).peekable();
-    let has_letters = tool.peek().is_some();
-    let is_end = tool.all(|c| {
-        let of_name = name.find(is_plain);
-        of_name.is_some_and(|other| other.to_lowercase().eq(c.to_lowercase()))
-    });
-    has_letters && is_end && !name.next().is_some_and(|before| is_plain(&before))
 }

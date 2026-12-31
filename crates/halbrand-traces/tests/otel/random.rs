@@ -216,9 +216,13 @@ struct World {
     times: HashSet<u64>,
     /// Whether runs go on at the same time.
     is_parallel: bool,
+    /// Whether the program leaves some calls to the client of MCP, which records them anyway.
+    has_calls_of_client: bool,
     spans: Vec<Made>,
     /// The run of each call, and who made it.
     calls: Vec<(usize, By)>,
+    /// How many calls a server recorded that is not linked to them.
+    unlinked: usize,
     traces: u64,
 }
 
@@ -328,14 +332,12 @@ impl World {
                 .map(|kind| self.open_kind(place, agent, kind));
             let mut last_end = 0;
             for _ in 0..calls {
-                let is_alone = self.now >= last_end;
-                let server = self.server(is_alone);
+                let server = self.server();
                 let call = self.call(place, step.unwrap_or(agent), (by, depth), server);
                 let (start, end) = self.spans[call].times;
                 last_end = end.max(last_end);
-                // The next one can begin while this one goes on. But then nothing shows which of
-                // them a database worked for.
-                if server != Server::Database && self.dice.is_in(20) {
+                // The next one can begin while this one goes on.
+                if self.dice.is_in(20) {
                     self.now = start + 1;
                 }
             }
@@ -344,16 +346,17 @@ impl World {
         }
     }
 
-    fn server(&mut self, is_alone: bool) -> Server {
+    fn server(&mut self) -> Server {
         match self.dice.below(16) {
             0 | 1 => Server::Linked { has_client: true },
             2 => Server::Linked { has_client: false },
             3 => Server::Beside,
             4 => Server::Apart { has_gateway: true },
             5 => Server::Apart { has_gateway: false },
-            6 => Server::Client { is_instead: true },
-            7 => Server::Client { is_instead: false },
-            8 | 9 if is_alone => Server::Database,
+            6 | 7 => Server::Client {
+                is_instead: self.has_calls_of_client,
+            },
+            8 | 9 => Server::Database,
             _ => Server::None,
         }
     }
@@ -429,17 +432,25 @@ impl World {
         let mut has_client = false;
         match server {
             Server::Linked { has_client: has } => has_client = has,
-            Server::Beside => parent = Some(place.top as u64),
+            Server::Beside => {
+                self.unlinked += 1;
+                parent = Some(place.top as u64);
+            }
             Server::Apart { has_gateway } => {
-                self.traces += 1;
+                (self.unlinked, self.traces) = (self.unlinked + 1, self.traces + 1);
                 (trace, parent, has_client) = (self.traces, None, has_gateway);
             }
             _ => {}
         }
         let mut open = Vec::new();
-        if parent.is_none() && has_client {
-            let request = self.open(trace, None, "POST /gateway");
-            (self.spans[request].kind, self.spans[request].program) = (2, "gateway");
+        let request = match server {
+            Server::Apart { has_gateway: true } => Some((2, "gateway")),
+            Server::Linked { has_client: false } => Some((3, "app")),
+            _ => None,
+        };
+        if let Some((kind, program)) = request {
+            let request = self.open(trace, parent, "POST /mcp");
+            (self.spans[request].kind, self.spans[request].program) = (kind, program);
             parent = Some(request as u64);
             open.push(request);
         }
@@ -479,6 +490,8 @@ struct File {
     has_flags: bool,
     /// When a program was stopped.
     stopped_at: u64,
+    /// By how much the clocks of the servers are ahead.
+    ahead: u64,
     about: String,
 }
 
@@ -488,8 +501,10 @@ fn make(seed: u64) -> File {
         now: 0,
         times: HashSet::new(),
         is_parallel: false,
+        has_calls_of_client: false,
         spans: Vec::new(),
         calls: Vec::new(),
+        unlinked: 0,
         traces: 1,
     };
     let runs = 1 + world.dice.below(3) as usize;
@@ -503,6 +518,7 @@ fn make(seed: u64) -> File {
     let place = place[world.dice.below(5) as usize];
     let is_job = place.ends_with("job");
     world.is_parallel = world.dice.is_in(35);
+    world.has_calls_of_client = world.dice.is_in(50);
     let is_parallel = world.is_parallel;
     let is_named = world.dice.is_in(50);
     let mut about = format!("seed {seed}, {place}, parallel {is_parallel}, named {is_named}");
@@ -567,7 +583,14 @@ fn make(seed: u64) -> File {
         let other = world.dice.below(at as u64 + 1) as usize;
         kept.swap(at, other);
     }
+    // Then the times of a server that is not linked do not fit, so a complete run can be refused.
+    let has_other_clock = is_damaged && world.dice.is_in(20);
     File {
+        ahead: if has_other_clock {
+            1 + world.dice.below(9000)
+        } else {
+            0
+        },
         has_flags: place == "lost job" || world.dice.is_in(80),
         world,
         kept,
@@ -626,7 +649,8 @@ impl File {
                 continue;
             }
             let field = |(name, value): &(&str, String)| json!({"key": name, "value": {"stringValue": value}});
-            let time = |ms: u64| ((FIRST_MS + ms) * 1_000_000).to_string();
+            let ahead = if span.program == "app" { 0 } else { self.ahead };
+            let time = |ms: u64| ((FIRST_MS + ahead + ms) * 1_000_000).to_string();
             let mut made = json!({
                 "traceId": format!("{:032x}", span.trace),
                 "spanId": format!("{:016x}", at + 1),
@@ -755,6 +779,15 @@ fn check(file: &File, tools: &ToolMap) -> Result<usize, String> {
                 .filter_map(|trace| trace.actions.as_ref().err());
             let reasons: Vec<String> = reasons.map(ToString::to_string).collect();
             return Err(format!("the runs {all:?} are complete, but {reasons:?}"));
+        }
+        let calls = file.world.calls.iter();
+        let of_others = calls.filter(|(_, by)| *by == By::Other).count();
+        let [_, found @ .., _] = counts(traces);
+        let expected = [of_others, file.world.unlinked];
+        if !all.is_empty() && found != expected {
+            return Err(format!(
+                "{found:?} calls were left out and not {expected:?}"
+            ));
         }
     }
     nothing_vanished(file, traces, read)?;

@@ -609,7 +609,7 @@ fn what_the_spans_leave_open_is_in_the_report() {
         [
             "Tool calls in OpenTelemetry traces that stand below no agent: 1. They are left out. A \
              server or a gateway of MCP writes such calls if its spans are not linked to those of \
-             the agent. A run that went on at that time counts only if its agent recorded the same \
+             the agent. A run that can have made them counts only if its agent recorded the same \
              calls."
         ]
     );
@@ -622,7 +622,7 @@ fn what_the_spans_leave_open_is_in_the_report() {
     assert_eq!(
         with_calls(&[&[read_file(2, (1, 2))], &questions.concat()[..]].concat()),
         [
-            "OpenTelemetry traces, or conversations in them, that are no runs because they hold \
+            "OpenTelemetry traces, or parts of them, that are no runs because they hold \
              neither the span of an agent nor the call of a tool: 2. That can be a question that a \
              gateway passed on, the search for a title, or a run that ended before its first call."
         ]

@@ -103,8 +103,6 @@ pub(super) const NO_TOOLS: &[Name] = &[("(merged tools)", GOOGLE)];
 /// The span of a call over MCP, from the client or the server.
 pub(super) const MCP_CALL: (Sign, &str) =
     (Sign::Attribute("mcp.method.name", "tools/call"), CONVENTION);
-/// What a session of MCP asks for, such as the call of a tool or the list of all tools.
-pub(super) const MCP_METHOD: Name = ("mcp.method.name", CONVENTION);
 /// The span of a server around the calls that it answers. The call right inside names the tool.
 pub(super) const SERVER: (Sign, &str) = (
     Sign::Attribute("traceloop.span.kind", "server"),

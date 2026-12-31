@@ -202,6 +202,11 @@ impl<'a> Span<'a> {
         }
     }
 
+    /// Whether another program asked for this.
+    pub fn is_from_outside(&self) -> bool {
+        self.has_remote_parent || self.is_of_server
+    }
+
     /// Whether the span has an attribute that only a question to a model has.
     pub fn is_of_model(&self) -> bool {
         let mut names = self
