@@ -18,6 +18,16 @@ It needs Rust 1.89 or later. `default-features = false` leaves out the command l
 
 Run your program with `cargo run --release`. Without `--release`, a check takes many times longer.
 
+Add this to the `Cargo.toml` of your program too:
+
+<!-- not run: it only changes how a program is built -->
+```toml
+[profile.release]
+overflow-checks = true
+```
+
+Then a number that gets too large for its type stops your program. Without it, a release build goes on with a wrong number. Halbrand has this setting for its own programs, but Cargo uses only the settings of the program that you build.
+
 `cargo doc --package halbrand --open` shows the documentation of every type.
 
 ## Check a folder of traces
