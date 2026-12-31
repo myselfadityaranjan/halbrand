@@ -23,7 +23,7 @@ use super::outage::{refuse_outage, refuse_outage_code};
 use super::Traces;
 use crate::action::Actions;
 use crate::json::parse_json;
-use crate::recorder::Recorder;
+use crate::recorder::{Recorder, Step};
 use crate::spans::{Spans, NAMES_SHOWN, SHOWN};
 use crate::tools::is_name;
 use crate::trace::{Context, Origin, Outcome, Trace, TraceError};
@@ -207,16 +207,13 @@ impl File<'_> {
             let start = span.start.ok_or_else(|| lacks("usable start time"))?;
             calls.push((start, tool, span, call));
         }
-        // Spans are written when they end.
-        calls.sort_by_key(|(start, ..)| *start);
 
         let mut tables = calls.iter().map(|(.., call)| call.tools);
         let table = tables.next().filter(|first| tables.all(|t| t == *first));
         let Context { tools, harness } = self.context;
         let tables = [table.unwrap_or(ANY_TOOLS), ANY_TOOLS];
         let mut recorder = Recorder::new(tools.of(harness, &tables));
-        let mut times = Vec::new();
-        let mut last = None;
+        let (mut times, mut steps) = (Vec::new(), Vec::new());
         for (start, tool, span, call) in calls {
             found.lacks_ends |= span.end.is_none();
             if call.never_ran {
@@ -230,22 +227,32 @@ impl File<'_> {
             let library = span.written_by.map(|name| shortened(name, SHOWN));
             found.written_by.extend(library);
             times.push((start, span.end.unwrap_or(start)));
-            let ms = i64::try_from(start / NANOSECONDS_PER_MS).ok();
             let step = recorder.read(tool, &arguments.map_or(Value::Null, Value::Object));
-            recorder.add(tool.to_owned(), step, ms);
-            let before = last.replace((start, tool, step));
-            let before = before.filter(|(other, ..)| *other == start);
-            if let Some((_, other, _)) = before.filter(|before| *before != (start, tool, step)) {
+            steps.push((start, step, tool, span.end));
+        }
+        // Spans are written when they end. Some clocks count only milliseconds, so calls at the same
+        // time can have the same start.
+        steps.sort_unstable();
+        for at_once in steps.chunk_by(|one, other| one.0 == other.0) {
+            let is_over = |call: &(u64, Step, &str, Option<u64>)| call.3 == Some(call.0);
+            let ends = at_once.first().zip(at_once.last());
+            let others = ends.filter(|(one, other)| (one.1, one.2) != (other.1, other.2));
+            if let Some((one, other)) = others.filter(|_| at_once.iter().any(is_over)) {
                 return Err(TraceError::NotProven {
                     problem: format!(
-                        "two calls began in the same moment, so nothing says which came first: \
-                         '{}' and '{}'. Record the times of spans more exactly",
-                        shortened(other, SHOWN),
-                        shortened(tool, SHOWN)
+                        "two calls began in the same moment and one ended in it, so nothing says \
+                         which came first: '{}' and '{}'. Record the times of spans more exactly",
+                        shortened(one.2, SHOWN),
+                        shortened(other.2, SHOWN)
                     ),
                 });
             }
+            for (start, step, tool, _) in at_once {
+                let ms = i64::try_from(start / NANOSECONDS_PER_MS).ok();
+                recorder.add((*tool).to_owned(), *step, ms);
+            }
         }
+        times.sort_unstable();
         found.overlapping_calls = overlapping(&times);
         Ok(recorder.finish(None))
     }

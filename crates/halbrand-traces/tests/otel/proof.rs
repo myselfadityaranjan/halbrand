@@ -20,7 +20,7 @@ const COPIES: &str = "two calls at the same time can be one that was recorded tw
 const PART: &str = "its agent is only a part of a graph, a crew or a conversation";
 const BY_REQUEST: &str = "another program made calls for its agent";
 const PROGRAMS: &str = "several programs recorded its calls";
-const SAME_MOMENT: &str = "two calls began in the same moment";
+const SAME_MOMENT: &str = "two calls began in the same moment and one ended in it";
 /// All reasons why the spans of a run do not prove its calls.
 const REASONS: [&str; 14] = [
     STOPPED,

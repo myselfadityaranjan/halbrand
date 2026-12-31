@@ -941,11 +941,44 @@ fn calls_are_sorted_by_their_start() {
     let trace = only(&text.join("\n"));
     assert_eq!(steps_of(&trace), ["1 t3", "2 t3", "3 t4", "4 t2"]);
     assert_eq!(spans_of(&trace).overlapping_calls, 4);
-    // Nothing says which one of two came first if they began in the same moment.
-    let other = export(&[of(6, "t6", "1798624801000000001")]);
+    // The name counts for two that began in the same moment, wherever they stand in the file.
+    let same = "1798624801000000001";
+    let other = export(&[of(6, "t1", same)]);
     for text in [[&*text[0], &other, &text[1]], [&other, &text[0], &text[1]]] {
         let trace = only(&text.join("\n"));
-        assert!(doubt(&trace).starts_with("two calls began in the same moment"));
+        assert_eq!(steps_of(&trace), ["1 t1", "2 t3", "3 t3", "4 t4", "5 t2"]);
+    }
+    // If one of them was over at once, the other one can have come after it.
+    let short = |tool| export(&[with(of(6, tool, same), "endTimeUnixNano", same)]);
+    let trace = only(&[&*text[0], &short("t1"), &text[1]].join("\n"));
+    let reason = "two calls began in the same moment and one ended in it";
+    assert!(doubt(&trace).starts_with(reason));
+    let trace = only(&[&*text[0], &short("t3"), &text[1]].join("\n"));
+    assert_eq!(steps_of(&trace), ["1 t3", "2 t3", "3 t3", "4 t4", "5 t2"]);
+}
+
+#[test]
+fn a_clock_that_counts_milliseconds_can_give_two_calls_the_same_start() {
+    // What the SDK for JavaScript writes. The two calls stand in one answer of the model.
+    let shell = |id, command: &str| {
+        let arguments = json!({"command": command}).to_string();
+        call(
+            id,
+            1,
+            (1, 2),
+            "shell",
+            json!({"gen_ai.tool.call.arguments": arguments}),
+        )
+    };
+    let (test, search) = (shell(2, "pytest"), shell(3, "grep -r x ."));
+    let read_file = call(4, 1, (1, 3), "read_file", json!({}));
+    let own = [test, read_file, search];
+    let steps = ["1 read_file read", "2 shell search", "3 shell test"];
+    for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0]] {
+        let calls = order.map(|at| own[at].clone());
+        let trace = only(&export(&[&[agent(1, 0, (0, 9))][..], &calls].concat()));
+        assert_eq!(steps_of(&trace), steps);
+        assert_eq!(spans_of(&trace).overlapping_calls, 3);
     }
 }
 
