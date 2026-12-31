@@ -40,7 +40,7 @@ If you want to train a model that names agents, three more parts follow:
 | `halbrand-anor` | Settings, records and file formats that all parts share |
 | `halbrand-bundle` | Creates, reads, checks and changes `.hb` studies |
 | `halbrand-traces` | Reads the traces of agents, and the shell commands in them |
-| `halbrand-ithil` | Replays events as they were known at a given moment, and holds the events that arrive at a server (`BoundedIngestionQueue`) |
+| `halbrand-ithil` | Replays events as they were known at a given moment, holds the events that arrive at a server (`BoundedIngestionQueue`), and converts the times of a device (`to_server_clock`) |
 | `halbrand-gil` | Turns events into features |
 | `halbrand-check` | The harness check, and the comparison of two versions |
 | `halbrand-westfold` | Plans a study and splits its tasks |

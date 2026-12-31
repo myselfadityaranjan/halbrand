@@ -39,7 +39,7 @@ def test_a_preset_is_on_disk_what_its_function_returns(tmp_path: Path, preset, m
 
 def test_the_archive_has_as_many_tasks_as_the_page_says() -> None:
     page = (Path(__file__).parent.parent / "docs/demos.md").read_text("utf-8")
-    tasks = {row["block_id"] for row in niniel.grey_havens_archive()["assignments"]}
+    tasks = {row["block_id"] for row in demo.grey_havens_archive()["assignments"]}
     assert f"| `grey_havens_archive` | The nine agents on {len(tasks)} tasks, " in page
 
 
