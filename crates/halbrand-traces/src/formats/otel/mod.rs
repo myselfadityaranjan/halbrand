@@ -14,7 +14,7 @@ use self::names::{
     AGENT_NAME, ANY_TOOLS, CONVERSATION, KINDS, MODEL, NOT_RUN, OPERATION, OPERATIONS, SERVICE,
     TOOL_CALLS,
 };
-use self::runs::{find_runs, Role, Run};
+use self::runs::{find_runs, Found, Role, Run};
 use self::span::{read_spans, Span};
 use super::outage::{refuse_outage, refuse_outage_code};
 use super::Traces;
@@ -52,18 +52,19 @@ pub(crate) fn read(lines: &[Value], context: Context) -> Traces {
     if spans.is_empty() {
         return Err(TraceError::NoSpans);
     }
-    let roles: Vec<Role> = spans.iter().map(Role::of).collect();
+    let Found {
+        mut runs,
+        roles,
+        of_subagents,
+        outside,
+    } = find_runs(&spans);
     let file = File {
         spans: &spans,
         roles: &roles,
         context,
     };
-    let (mut runs, of_subagents) = find_runs(&spans, &roles);
     if runs.is_empty() {
-        return Err(match of_subagents {
-            0 => file.no_calls(0..spans.len()),
-            calls => TraceError::OnlySubagents { calls },
-        });
+        return Err(file.no_calls(of_subagents, outside, 0..spans.len()));
     }
     runs.sort_by_cached_key(|run| {
         let of_run = run.agent.iter().chain(&run.calls);
@@ -79,6 +80,7 @@ pub(crate) fn read(lines: &[Value], context: Context) -> Traces {
         let others = lines.iter().filter(|line| line.get(SIGNALS[0]).is_none());
         first.skipped_lines = others.count();
         first.calls_of_subagents += of_subagents;
+        first.calls_outside = outside;
     }
     Ok(traces)
 }
@@ -117,7 +119,6 @@ impl File<'_> {
             has_agent: agent.is_some(),
             lacks_spans: run.lacks_spans,
             calls_of_subagents: run.of_subagents,
-            calls_outside: run.outside,
             ..Spans::default()
         };
         let actions = self.read_actions(run, &last_agents, &mut found);
@@ -172,10 +173,7 @@ impl File<'_> {
             refuse_outage_code(error)?;
         }
         if run.calls.is_empty() {
-            return Err(match run.of_subagents {
-                0 => self.no_calls(run.spans.iter().copied()),
-                calls => TraceError::OnlySubagents { calls },
-            });
+            return Err(self.no_calls(run.of_subagents, run.outside, run.spans.iter().copied()));
         }
         let mut calls = Vec::new();
         for at in &run.calls {
@@ -239,8 +237,23 @@ impl File<'_> {
         unknown.map(str::to_owned).collect()
     }
 
+    /// Says why an agent has no calls: because others made them, or because none of its spans is
+    /// one.
+    fn no_calls(
+        &self,
+        of_subagents: usize,
+        outside: usize,
+        places: impl Iterator<Item = usize> + Clone,
+    ) -> TraceError {
+        match (of_subagents, outside) {
+            (0, 0) => self.no_known_calls(places),
+            (0, calls) => TraceError::OnlyOutside { calls },
+            (calls, _) => TraceError::OnlySubagents { calls },
+        }
+    }
+
     /// Says what these spans are, because none of them is the call of a tool.
-    fn no_calls(&self, places: impl Iterator<Item = usize> + Clone) -> TraceError {
+    fn no_known_calls(&self, places: impl Iterator<Item = usize> + Clone) -> TraceError {
         let spans = || places.clone().map(|at| &self.spans[at]);
         let kinds = KINDS
             .iter()

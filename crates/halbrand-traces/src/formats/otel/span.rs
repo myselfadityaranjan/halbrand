@@ -15,6 +15,8 @@ use crate::trace::TraceError;
 const DEEPEST_ARGUMENT: usize = 3;
 /// The status of a span that ended with an error.
 const FAILED: u8 = 2;
+/// The kind of a span that a server wrote.
+const SERVER: u8 = 2;
 
 /// One step of a program that somebody traced.
 pub(super) struct Span<'a> {
@@ -25,6 +27,8 @@ pub(super) struct Span<'a> {
     /// In nanoseconds since 1970.
     pub start: Option<u64>,
     pub end: Option<u64>,
+    /// Whether a server wrote the span, about something that another program asked for.
+    pub is_of_server: bool,
     /// Whether the program left out attributes, because there were too many.
     pub has_lost_attributes: bool,
     has_failed: bool,
@@ -65,6 +69,7 @@ pub(super) fn read_spans<'a>(
                     name: span.get("name").and_then(Value::as_str).unwrap_or_default(),
                     start: above_zero(span, "startTimeUnixNano"),
                     end: above_zero(span, "endTimeUnixNano"),
+                    is_of_server: span.get("kind").is_some_and(|kind| *kind == SERVER),
                     has_lost_attributes: above_zero(span, "droppedAttributesCount").is_some(),
                     has_failed: span
                         .pointer("/status/code")

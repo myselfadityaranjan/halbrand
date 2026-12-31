@@ -111,6 +111,11 @@ pub enum TraceError {
          does not count"
     )]
     OnlySubagents { calls: usize },
+    #[error(
+        "it holds no tool call of the agent itself, only {calls} outside of any agent. Nothing says \
+         who made these, so they do not count"
+    )]
+    OnlyOutside { calls: usize },
     #[error("the run did not end by itself{}", of_reason(.reason.as_deref()))]
     CutShort { reason: Option<String> },
     #[error(
@@ -157,7 +162,8 @@ impl TraceError {
             | Self::UnknownVersion { .. }
             | Self::Pattern { .. }
             | Self::Part { .. }
-            | Self::OnlySubagents { .. } => true,
+            | Self::OnlySubagents { .. }
+            | Self::OnlyOutside { .. } => true,
             Self::NotJson
             | Self::LineNotJson { .. }
             | Self::NotRead { .. }

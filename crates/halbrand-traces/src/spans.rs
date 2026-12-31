@@ -27,7 +27,7 @@ pub struct Spans {
     pub written_by: BTreeSet<String>,
     /// Kinds of work that Halbrand does not know.
     pub unknown_operations: BTreeSet<String>,
-    /// Whether the run is what one agent did. Otherwise, it is all that a trace holds.
+    /// Whether the span of an agent stands around the run. Otherwise, it is all that a trace holds.
     pub has_agent: bool,
     /// Whether spans are missing that others name as their parent.
     pub lacks_spans: bool,
@@ -46,14 +46,14 @@ pub struct Spans {
     /// Calls of agents that this one started. If such an agent has a trace of its own, the first run
     /// of the file counts its calls.
     pub calls_of_subagents: usize,
-    /// Calls in the same trace that no agent made.
+    /// Calls in the file that belong to no agent. Only its first run counts them.
     pub calls_outside: usize,
     /// Lines of the file with logs or metrics. Only its first run counts them.
     pub skipped_lines: usize,
 }
 
-/// What the spans of one agent in one harness leave open. The files with several runs count all of
-/// their runs, and everything else counts only runs with a usable trace.
+/// What the spans of one agent in one harness leave open. Files with several runs and calls that
+/// belong to no agent are counted in all runs, and everything else in runs with a usable trace.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SpanCounts {
@@ -64,7 +64,7 @@ pub struct SpanCounts {
     pub overlapping_calls: usize,
     /// Calls that the agent asked for, but that never ran.
     pub calls_not_run: usize,
-    /// Calls that no agent made.
+    /// Calls that belong to no agent.
     pub calls_outside: usize,
     /// Kinds of work that Halbrand does not know.
     pub unknown_operations: BTreeSet<String>,
@@ -121,7 +121,8 @@ impl SpanCounts {
             calls_without_arguments: sum(|spans| spans.calls_without_arguments),
             overlapping_calls: sum(|spans| spans.overlapping_calls),
             calls_not_run: sum(|spans| spans.calls_not_run),
-            calls_outside: sum(|spans| spans.calls_outside),
+            // The run that counts them for its file can be one that failed.
+            calls_outside: runs.iter().map(|(_, spans)| spans.calls_outside).sum(),
             unknown_operations: usable()
                 .flat_map(|spans| spans.unknown_operations.clone())
                 .collect(),
@@ -209,7 +210,8 @@ pub(crate) fn warnings(cells: &[&Cell]) -> Vec<String> {
     if outside > 0 {
         warnings.push(format!(
             "Tool calls in OpenTelemetry traces that stand below no agent: {outside}. They are \
-             left out."
+             left out. A server of MCP writes such calls if its spans are not linked to those of \
+             the agent."
         ));
     }
     let unknown = counts.iter().flat_map(|(_, c)| &c.unknown_operations);
@@ -290,9 +292,9 @@ fn incomplete(counts: &Counts) -> Option<String> {
 fn without_agent(counts: &Counts) -> Option<String> {
     let example = example(counts, |counts| counts.without_agent_example.as_ref())?;
     Some(format!(
-        "OpenTelemetry traces without a span of the agent: {}, for example {example}. All tool \
-         calls in such a trace count as one run. Some programs never write that span. Others write \
-         it when the agent ends, and then the run may be incomplete.",
+        "OpenTelemetry traces without the span of an agent around their tool calls: {}, for \
+         example {example}. All tool calls in such a trace count as one run. Some programs never \
+         write that span. Others write it when the agent ends, and then the run may be incomplete.",
         sum(counts, |counts| counts.without_agent)
     ))
 }

@@ -125,6 +125,22 @@ pub(super) enum Agent {
     Agent,
 }
 
+/// Steps around others. One that stands around agents starts them, as a runner does.
+pub(super) const CHAINS: &[(Sign, &str)] = &[(
+    Sign::Attribute("openinference.span.kind", "CHAIN"),
+    OPENINFERENCE,
+)];
+/// Questions to a model.
+pub(super) const MODEL_CALLS: &[(Sign, &str)] = &[
+    (Sign::Operation("chat"), CONVENTION),
+    (Sign::Operation("generate_content"), CONVENTION),
+    (Sign::Operation("text_completion"), CONVENTION),
+    (
+        Sign::Attribute("openinference.span.kind", "LLM"),
+        OPENINFERENCE,
+    ),
+];
+
 /// How to know the span of an agent. The first row that fits counts.
 pub(super) const AGENTS: &[(Sign, Agent, &str)] = &[
     (Sign::Operation("invoke_agent"), Agent::Agent, CONVENTION),
@@ -172,7 +188,7 @@ pub(super) const TRACE_OF_SUBAGENT: &[Name] = &[(
     "lmnr.association.properties.metadata.delegate.parent_trace_id",
     OPENHANDS,
 )];
-/// Tools that start a subagent whose calls stand below them without a span of an agent.
+/// Tools that start a subagent, also if no question to a model stands below them.
 pub(super) const STARTS_SUBAGENT: &[(Sign, &[&str], &str)] = &[(
     Sign::Span("claude_code.tool"),
     &["Agent", "Task"],

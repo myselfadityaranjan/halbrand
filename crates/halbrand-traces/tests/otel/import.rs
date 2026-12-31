@@ -565,7 +565,10 @@ fn what_the_spans_leave_open_is_in_the_report() {
     let of_nobody = with(read_file(3, (3, 4)), "parentSpanId", "");
     assert_eq!(
         with_calls(&[read_file(2, (1, 2)), of_nobody]),
-        ["Tool calls in OpenTelemetry traces that stand below no agent: 1. They are left out."]
+        [
+            "Tool calls in OpenTelemetry traces that stand below no agent: 1. They are left out. A \
+             server of MCP writes such calls if its spans are not linked to those of the agent."
+        ]
     );
     let odd = |id, name: &str| span(id, 1, "x", (3, 4), json!({"gen_ai.operation.name": name}));
     assert_eq!(
@@ -575,10 +578,11 @@ fn what_the_spans_leave_open_is_in_the_report() {
              of them is the call of a tool, that call is missing in the study. Please report it."
         ]
     );
-    let many = (3..10).map(|id| odd(id, &format!("do{id}")));
+    let many = (0..30_000).map(|id| odd(id + 3, &format!("do{id:05}")));
     let many = with_calls(&Vec::from_iter(many.chain([read_file(2, (1, 2))])));
-    let first = "gen_ai.operation.name: do3, do4, do5, do6, do7 and 2 more. If";
+    let first = "gen_ai.operation.name: do00000, do00001, do00002, do00003, do00004 and 29995 more";
     assert!(many[0].contains(first), "{many:?}");
+    assert!(many.iter().all(|warning| warning.len() < 1000));
     let helper = [
         agent(3, 2, (1, 2)),
         call(4, 3, (1, 2), "read_file", json!({})),
@@ -590,6 +594,32 @@ fn what_the_spans_leave_open_is_in_the_report() {
              call that started the subagent counts."
         ]
     );
+}
+
+#[test]
+fn calls_beside_agents_are_in_the_report_if_the_first_run_failed() {
+    let spans = [
+        span(1, 0, "task", (0, 50), json!({})),
+        named(2, 1, (1, 5), "planner"),
+        call(3, 1, (10, 11), "shell", arguments()),
+        call(4, 1, (12, 13), "shell", arguments()),
+        named(5, 1, (20, 30), "writer"),
+        call(6, 5, (21, 22), "read_file", arguments()),
+    ];
+    let root = study(&[("h/a/t.jsonl", export(&spans))]);
+    let report = plan(&root, BY_TASK).unwrap().report;
+    let reasons: Vec<_> = report.unreadable.iter().map(|run| &run.reason).collect();
+    assert_eq!(
+        reasons,
+        [
+            "it holds no tool call of the agent itself, only 2 outside of any agent. Nothing says \
+             who made these, so they do not count"
+        ]
+    );
+    let outside = "Tool calls in OpenTelemetry traces that stand below no agent: 2. They are left";
+    let warnings = report.warnings.iter();
+    let warnings = warnings.filter(|warning| warning.starts_with(outside));
+    assert_eq!(warnings.count(), 1);
 }
 
 #[test]
@@ -701,9 +731,10 @@ fn runs_that_may_be_incomplete_are_in_the_report() {
         warnings[1..],
         [
             format!("{start} 1 lack spans that others name as their parent."),
-            "OpenTelemetry traces without a span of the agent: 1, for example h/a/t.jsonl. All \
-             tool calls in such a trace count as one run. Some programs never write that span. \
-             Others write it when the agent ends, and then the run may be incomplete."
+            "OpenTelemetry traces without the span of an agent around their tool calls: 1, for \
+             example h/a/t.jsonl. All tool calls in such a trace count as one run. Some programs \
+             never write that span. Others write it when the agent ends, and then the run may be \
+             incomplete."
                 .to_owned()
         ]
     );

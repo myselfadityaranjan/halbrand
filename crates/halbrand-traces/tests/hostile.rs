@@ -18,7 +18,7 @@ macro_rules! fixtures {
 }
 
 /// A made-up trace in each format.
-const TRACES: [(&str, &[u8]); 15] = fixtures![
+const TRACES: [(&str, &[u8]); 16] = fixtures![
     "atif_v1.json",
     "atif_v2.atif.jsonl",
     "claude_code.jsonl",
@@ -29,6 +29,7 @@ const TRACES: [(&str, &[u8]); 15] = fixtures![
     "openhands_rows.jsonl",
     "otel_claude_code.jsonl",
     "otel_convention.json",
+    "otel_langgraph.jsonl",
     "otel_several.jsonl",
     "swe_agent.traj",
     "swe_agent_harbor.json",
