@@ -13,6 +13,7 @@ beforeEach(() => {
 });
 
 const size = (batch) => batch.events.reduce((sum, e) => sum + JSON.stringify(e).length + 1, 0);
+const total = (batches) => batches.reduce((sum, batch) => sum + size(batch), 0);
 const settled = () => new Promise((resolve) => setImmediate(resolve));
 
 /** A collector with a server that answers when it is told to. */
@@ -94,7 +95,7 @@ test("events that did not fit into memory are in the number of recorded ones", a
 
 for (const how of ["hidden", "left"]) {
   test(`when the page is ${how}, there is room for more, even beside a slow request`, (t) => {
-    const { record, sent, seqs } = start(t);
+    const { record, sent, stop, seqs } = start(t);
     record(1000);
     t.mock.timers.tick(3000);
     assert.equal(sent.length, 1);
@@ -110,13 +111,14 @@ for (const how of ["hidden", "left"]) {
     const seq = sent.flatMap(seqs);
     assert.deepEqual(seq, Array.from({ length: seq.length }, (_, i) => i));
     const sizes = sent.map(size);
-    const bytes = sizes.reduce((sum, one) => sum + one);
-    assert.ok(bytes > 58_000 && bytes <= 60_000, String(bytes));
+    assert.ok(total(sent) > 58_000 && total(sent) <= 60_000, String(sizes));
     // A request for one or two events more would not be worth it.
     assert.ok(Math.min(...sizes) > 800, String(sizes));
     // Now nothing more fits.
     page.window.dispatchEvent(new Event("pagehide"));
     assert.equal(sent.length, count);
+    stop();
+    assert.ok(total(sent) <= 60_000, String(total(sent)));
   });
 }
 
@@ -267,11 +269,14 @@ test("stopping sends the rest, and gives back what was not confirmed", async (t)
   record(300);
   t.mock.timers.tick(1000);
   const unconfirmed = stop();
+  // It does not wait for the answer to the first batch.
+  assert.equal(sent.length, 2);
   await answer(true);
   await answer(true);
   record(1);
-  await pass(10_000);
+  await pass(9000);
   await answer(false);
+  await pass(1000);
   // It tries once more, now with the event that was recorded last.
   assert.deepEqual(seqs(sent[3]), [...seqs(sent[2]), 300]);
   await answer(false);
@@ -312,41 +317,54 @@ test("stopping tries again for ten seconds, less and less often", async (t) => {
   assert.deepEqual(sent.map((batch) => batch.sent_ms), [0, 1000, 3000, 7000]);
 });
 
-test("one failure while it stops sending loses nothing", async (t) => {
-  const { record, sent, answers, answer, stop, seqs } = start(t);
+/** Lets time pass until something is done, and says how long that took. */
+async function duration(pass, promise) {
+  const started = performance.now();
+  let done = false;
+  promise.then(() => (done = true));
+  while (!done) await pass(100);
+  return performance.now() - started;
+}
+
+test("each time that the server stores something, stopping has ten seconds again", async (t) => {
   const pass = clock(t);
-  record(400);
+  const stored = [];
+  let requests = 0;
+  // It refuses for 7 seconds, stores for more than 10 seconds, and refuses again.
+  const send = async (batch) => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    requests += 1;
+    if (requests <= 3 || (requests > 40 && requests <= 43)) return false;
+    stored.push(...batch.events.map((e) => e.seq));
+    return true;
+  };
+  const { record, stop } = start(t, { send });
+  record(5000);
   const unconfirmed = stop();
-  await settled();
-  await answer(true);
-  await answer(false);
-  await pass(1000);
-  while (answers.length > 0) await answer(true);
+  const took = await duration(pass, unconfirmed);
+  assert.ok(took > 25_000, String(took));
   assert.deepEqual(await unconfirmed, []);
-  const arrived = sent.filter((_, i) => i !== 1).flatMap(seqs);
-  assert.deepEqual(arrived, Array.from({ length: 400 }, (_, i) => i));
+  assert.deepEqual(stored, Array.from({ length: 5000 }, (_, i) => i));
 });
 
-test("a server that never answers holds up the end for twenty seconds at most", async (t) => {
-  const { record, sent, answers, stop } = start(t);
-  const pass = clock(t);
-  // As the README has it: a request ends by itself after ten seconds.
-  const timeOut = async () => {
-    answers.shift().reject(new Error("timeout"));
-    await settled();
-  };
-  record(1);
-  t.mock.timers.tick(1000);
-  record(1);
-  let left;
-  stop().then((events) => (left = events));
-  await pass(9_999);
-  await timeOut();
-  await pass(10_000);
-  assert.equal(left, undefined);
-  await timeOut();
-  assert.deepEqual([left.map((e) => e.seq), sent.length], [[0, 1], 2]);
-});
+for (const [hiddenAt, end] of [[Infinity, 10_000], [9000, 19_000]]) {
+  test(`a server never answers, and the page is hidden after ${hiddenAt} ms: stopping ends`, async (t) => {
+    const pass = clock(t);
+    // As the README has it: a request ends by itself after ten seconds.
+    const send = () => new Promise((_, reject) => setTimeout(reject, 10_000, new Error("timeout")));
+    const { record, stop } = start(t, { send });
+    record(400);
+    await pass(1000);
+    await pass(5000);
+    setTimeout(() => {
+      page.document.visibilityState = "hidden";
+      page.document.dispatchEvent(new Event("visibilitychange"));
+    }, hiddenAt);
+    const unconfirmed = stop();
+    assert.equal(await duration(pass, unconfirmed), end);
+    assert.deepEqual((await unconfirmed).map((e) => e.seq), Array.from({ length: 400 }, (_, i) => i));
+  });
+}
 
 test("stopping again goes on trying", async (t) => {
   const { collector, record, sent, answers, answer, stop, seqs } = start(t);
@@ -370,14 +388,25 @@ test("stopping again goes on trying", async (t) => {
 });
 
 test("a page that is left while it stops sending uses the room of a closing page", async (t) => {
-  const { record, sent, stop } = start(t);
+  const { record, sent, answers, answer, stop } = start(t);
+  const pass = clock(t);
   record(1000);
-  stop();
-  await settled();
-  assert.equal(sent.length, 1);
-  page.window.dispatchEvent(new Event("pagehide"));
-  const bytes = sent.map(size).reduce((sum, one) => sum + one);
-  assert.ok(bytes > 58_000 && bytes <= 60_000, String(bytes));
+  const leave = () => {
+    sent.length = 0;
+    page.window.dispatchEvent(new Event("pagehide"));
+    return total(sent);
+  };
+  // The same when it is called again.
+  for (let call = 1; call <= 2; call++) {
+    const unconfirmed = stop();
+    await answer(false);
+    const bytes = leave();
+    assert.ok(bytes > 58_000 && bytes <= 60_000, `${bytes} in call ${call}`);
+    await pass(10_000);
+    while (answers.length > 0) await answer(false);
+    assert.equal((await unconfirmed).length, 1000);
+    assert.equal(leave(), 0);
+  }
 });
 
 test("a send function that fails at once is a failure like any other", async (t) => {

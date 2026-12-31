@@ -27,9 +27,10 @@ const LEAST_BYTES_LEFT = 2000;
 /** More events than fit into all of it. */
 const MOST_EVENTS_TAKEN = 300;
 const LONGEST_WAIT_MS = 10_000;
-/** At the end, a failure is followed by a pause, which doubles each time, as long as there is time. */
+/** At the end, it gives up when nothing was confirmed for this long. */
+const PATIENCE_MS = 10_000;
+/** Until then, it tries again after a pause, which doubles each time. */
 const FIRST_PAUSE_MS = 1000;
-const TRIES_AT_THE_END_MS = 10_000;
 /** A timer does not wait at all if it is given more. */
 const LONGEST_TIMER_MS = 2 ** 31 - 1;
 
@@ -39,9 +40,9 @@ const LONGEST_TIMER_MS = 2 ** 31 - 1;
  * Events that were not confirmed are kept and sent again, so a server can get an event twice. Halbrand
  * recognises the copies.
  *
- * Call the function that it returns at the end. It sends the rest, and tries again for up to 10
- * seconds if that fails. It gives you the events that the server did not confirm. Call it again to go
- * on trying.
+ * Call the function that it returns at the end. It sends the rest. If that fails, it tries again, and
+ * gives up when the server has confirmed nothing for 10 seconds. It gives you the events that the
+ * server did not confirm. Call it again to go on trying.
  */
 export function sendBatches(
   collector: BrowserSessionCollector,
@@ -65,6 +66,14 @@ export function sendBatches(
   const mostTurns = Math.max(1, Math.floor(LONGEST_WAIT_MS / everyMs));
   let turns = 1;
   let turnsLeft = 1;
+  /** Only the end needs these. */
+  let giveUpAt = 0;
+  let pause = FIRST_PAUSE_MS;
+
+  function renewPatience(): void {
+    giveUpAt = performance.now() + PATIENCE_MS;
+    pause = FIRST_PAUSE_MS;
+  }
 
   /**
    * Sends one batch, if no more than this many bytes are then on their way. It starts the request
@@ -125,6 +134,7 @@ export function sendBatches(
       if (!stored) throw new Error("the server did not say that it has stored them");
       failed = false;
       turnsLeft = 1;
+      renewPatience();
       return true;
     } catch (error) {
       // Once is enough if a server stays away.
@@ -141,13 +151,19 @@ export function sendBatches(
     turnsLeft = turns;
     sendNext();
   }, everyMs);
-  const listeners = new AbortController();
-  const { signal } = listeners;
-  // On phones, a page that was hidden often ends without another event.
-  const hidden = () => document.visibilityState === "hidden" && sendWhileLeaving();
-  document.addEventListener("visibilitychange", hidden, { signal });
-  addEventListener("pagehide", sendWhileLeaving, { signal });
-  addEventListener("online", () => sendNext(), { signal });
+
+  /** Sends also when the page is hidden or left, or online again, until this is aborted. */
+  function listen(): AbortController {
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    // On phones, a page that was hidden often ends without another event.
+    const hidden = () => document.visibilityState === "hidden" && sendWhileLeaving();
+    document.addEventListener("visibilitychange", hidden, { signal });
+    addEventListener("pagehide", sendWhileLeaving, { signal });
+    addEventListener("online", () => sendNext(), { signal });
+    return listeners;
+  }
+  const untilTheEnd = listen();
 
   async function allAnswered(): Promise<void> {
     while (requests.size > 0) await Promise.all(requests);
@@ -155,13 +171,17 @@ export function sendBatches(
 
   return async () => {
     clearInterval(timer);
-    const end = performance.now() + TRIES_AT_THE_END_MS;
+    untilTheEnd.abort();
+    const listeners = listen();
+    renewPatience();
+    // The rest does not wait for a request that may never be answered.
+    sendNext(Math.min(bytesOnTheWay + BYTES_WHILE_STAYING, MOST_BYTES_ON_THE_WAY));
     await allAnswered();
-    for (let pause = FIRST_PAUSE_MS; ; pause *= 2) {
+    while (waiting.length > 0 && performance.now() + pause <= giveUpAt) {
+      await new Promise((resolve) => setTimeout(resolve, pause));
+      pause *= 2;
       sendNext();
       await allAnswered();
-      if (waiting.length === 0 || performance.now() + pause > end) break;
-      await new Promise((resolve) => setTimeout(resolve, pause));
     }
     listeners.abort();
     for (const event of collector.takeBatch()) waiting.push(event);

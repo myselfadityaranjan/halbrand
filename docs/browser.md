@@ -45,7 +45,7 @@ const stopSending = sendBatches(collector, {
     - Without `signal`, a server that never answers blocks everything after that request.
     - Without `referrerPolicy`, the browser tells your server the full address of the page with every request, and many servers write it into their logs. With it, it only names the site.
     - Without `redirect`, events are lost if your server redirects to another page, such as a login page, because the answer of that page counts as a yes. With it, every redirect is a failure, also one with status 307 or 308, which would have worked. So give `fetch()` the final address.
-- **To stop**, call `stopRecording()` and then `await stopSending()`. The second sends the rest, and tries again for up to 10 seconds if that fails. It returns the events that your server did not confirm. Call it again to go on trying.
+- **To stop**, call `stopRecording()` and then `await stopSending()`. The second sends the rest. If that fails, it tries again, and gives up when your server has confirmed nothing for 10 seconds. It returns the events that your server did not confirm. Call it again to go on trying. Between two calls, nothing is sent.
 
 If the page is not enough, call the collector yourself, for example when somebody clicks on an element `button` of your page:
 

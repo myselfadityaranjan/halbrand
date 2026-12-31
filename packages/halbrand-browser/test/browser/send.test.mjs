@@ -158,9 +158,9 @@ const impatient = (answer) => `const pause = setTimeout;
   window.confirm = () => (questions += 1) && ${answer};
   ${PAGE}`;
 
-test("the user can go on trying when the server is back", async () => {
-  // Leaves room for one failure more than a whole end has.
-  let refusals = 6;
+test("the user can go on trying until the server is back", async () => {
+  // Two whole ends have ten attempts.
+  let refusals = 11;
   const refuse = () => (refusals-- > 0 ? 503 : undefined);
   const { tab, server } = await open("again", impatient(true), refuse);
   const left = await tab.run(`(async () => {
@@ -169,9 +169,24 @@ test("the user can go on trying when the server is back", async () => {
     ${STOP}
     return unconfirmed.length;
   })()`);
-  assert.deepEqual([left, await tab.run("questions")], [0, 1]);
+  assert.deepEqual([left, await tab.run("questions")], [0, 2]);
   const { lost, table } = server.result();
   assert.deepEqual([lost, table.rows[0].values], [0, [400, 0, 400]]);
+});
+
+test("the user can leave the page while it goes on trying", async () => {
+  // The first end has five attempts. After the question, the pauses are as long as they really are.
+  let refusals = 6;
+  const refuse = () => (refusals-- > 0 ? 503 : undefined);
+  const script = impatient("(window.setTimeout = pause)");
+  const { tab, server, arrived } = await open("leave-again", script, refuse);
+  // Without `void`, this would wait until the end.
+  await tab.run(`{ const count = 80; ${CLICKS} void (async () => { ${STOP} })(); }`);
+  const refused = `performance.getEntriesByType("resource").filter((e) => e.responseStatus === 503)`;
+  await tab.until(`${refused}.length === 6`);
+  await tab.visit(site.elsewhere);
+  await until(() => arrived() === 80);
+  assert.equal(server.result().lost, 0);
 });
 
 test("a server that never answers does not keep the page waiting", async () => {

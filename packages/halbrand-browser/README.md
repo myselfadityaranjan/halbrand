@@ -58,7 +58,9 @@ while (unconfirmed.length > 0 && confirm("The recording was not sent. Try again?
 }
 ```
 
-`stopSending()` sends the rest. If that fails, it tries again for up to 10 seconds. With a server that never answers, it takes up to 20 seconds, because it waits for the last request to end. You get back the events that the server did not confirm. Call it again to go on trying.
+`stopSending()` sends the rest. If that fails, it tries again, and gives up when your server has confirmed nothing for 10 seconds. Then it waits for the last request to end, which can take 10 seconds more. If the user hides the page while it waits, it sends once more, and takes longer.
+
+You get back the events that the server did not confirm. Call it again to go on trying. Between two calls, nothing is sent, not even when the user leaves the page.
 
 If you give up, tell your server how many events there were. Send it `collector.streamId` and `collector.recordedEvents`, for example with your own message that the trial has ended, and put the number into `recorded` [there](#2-receive-it-on-the-server). Then `lost` is right. Do not add `unconfirmed.length` to `lost`, because it can contain these events already.
 
@@ -164,7 +166,7 @@ The server must hand out two folders of the package, side by side: `dist` with t
 
 ## Limits
 
-- Browsers let a closing page send 64 KiB, in all its requests together. That is about 200 events, and fewer if other scripts on the page send something at that moment. If more are waiting, for example after a time without a connection, the rest is lost. `lost` counts them. If nothing arrives after that moment, because the browser crashed or the connection was gone, `lost` cannot include the last events.
+- Browsers let a closing page send 64 KiB, in all its requests together. That is about 200 events, and fewer if other scripts on the page send something at that moment. If more are waiting, for example after a time without a connection, the rest is lost. `lost` counts them. If nothing arrives after that moment, for example because the browser crashed or the connection was gone, `lost` cannot include the last events.
 - The collector keeps up to 100,000 events that were not sent. Later ones are lost, and `lost` counts them too. `maxEvents` changes the number.
 - Every page, frame and worker has a clock of its own. Give each its own collector, with the same trial name.
 - You cannot give a collector to a frame (`iframe`, `object` or `embed`) from another site. What the user does in it is missing, and `lost` does not count it.
