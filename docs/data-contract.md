@@ -300,8 +300,8 @@ You only reach these with very large studies, or with files that were made to ne
 | All texts of `observations.parquet` together | 2 GiB. A text counts for every row that has it |
 | All texts of any other table together | 512 MiB, counted in the same way |
 | All fields of your own in `context.parquet` together | 2 million |
-| A JSON file | 10 million values, in 2 million lists and objects |
-| `withdrawal_ledger.json` | 4 million values |
+| A JSON file | 10 million values in 2 million lists and objects |
+| `withdrawal_ledger.json` | 10 million values in 4 million lists and objects |
 | `manifest.json` | 64 MiB, and 1 million values in 10,000 lists and objects |
 
 A study that reaches one of these limits can take 5 GB of memory.

@@ -1332,8 +1332,8 @@ Some fields only have certain words as their value.
 
 | Value | Meaning |
 | --- | --- |
-| `crossed` | Nothing is missing. |
-| `collect` | Runs are missing. |
+| `crossed` | Nothing is missing. In a plan, this is only about the parts `fit` and `selection`. |
+| `collect` | Runs are missing there. |
 | `confounded_no_overlap` | Some agents share no harness with the others. |
 
 ### `FactorStatus`

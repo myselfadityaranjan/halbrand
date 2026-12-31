@@ -986,19 +986,30 @@ fn a_platform_that_agents_share_is_named_and_random_fields_are_not() {
     }
 }
 
-/// This table is in docs/plan.md. The field is recorded under runner X only, so it is not right in
-/// every run. The random fields differ between agents, and the runner does not.
+/// The table in docs/plan.md is about a field that is recorded under runner X only, so it is not right
+/// in every run. The page also says that a field that is recorded everywhere, but is wrong in some runs,
+/// can need one task fewer. Here it is wrong for A under Y. The random fields differ between agents,
+/// and the runner does not.
 #[test]
 fn the_fewest_tasks_that_can_show_a_field() {
-    for (agents, fewest) in [(2, [6, 8, 10]), (4, [3, 4, 5])] {
+    for (agents, recorded_under_y, fewest) in [
+        (2, false, [6, 8, 10]),
+        (4, false, [3, 4, 5]),
+        (2, true, [6, 8, 10]),
+        (4, true, [3, 3, 4]),
+    ] {
         for (noise, fewest) in [0, 4, 14].into_iter().zip(fewest) {
             for (tasks, named) in [(fewest - 1, false), (fewest, true)] {
                 let mut tables = crossed_by(&["A", "B", "C", "D"][..agents], tasks);
                 add_noise(&mut tables, noise, 7);
                 // The first half of the agents has one platform, and the others have another.
                 let platform = |run: usize| {
-                    let (agent, runner) = (run / 2 % agents, run % 2);
-                    (runner == 0).then_some(agent * 2 / agents)
+                    let half = run / 2 % agents * 2 / agents;
+                    match (run % 2, run / 2 % agents) {
+                        (0, _) => Some(half),
+                        (_, 0) if recorded_under_y => Some(1),
+                        _ => recorded_under_y.then_some(half),
+                    }
                 };
                 let values = Vec::from_iter((0..tables.trials.len()).map(platform));
                 record_some(&mut tables, "platform", &values);
@@ -1007,7 +1018,7 @@ fn the_fewest_tasks_that_can_show_a_field() {
                 assert_eq!(
                     found.contains(&"platform".into()),
                     named,
-                    "{case}: {found:?}"
+                    "{case}, recorded under Y: {recorded_under_y}: {found:?}"
                 );
             }
         }
