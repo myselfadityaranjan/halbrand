@@ -1,6 +1,6 @@
 //! The settings, records and file formats that all parts of Halbrand share.
 
-#![warn(unnameable_types)]
+#![warn(missing_docs, unnameable_types)]
 
 //!
 //! What an agent did, the conditions it ran under and which agent it was are separate records, so

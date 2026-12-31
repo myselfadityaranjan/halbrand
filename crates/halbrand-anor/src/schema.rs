@@ -172,6 +172,7 @@ pub enum QualityFlag {
 }
 
 impl QualityFlag {
+    /// Every flag.
     pub const ALL: [Self; 6] = [
         Self::PrivacyBoundary,
         Self::PrivacyInterruption,
@@ -181,6 +182,7 @@ impl QualityFlag {
         Self::CompositionSpan,
     ];
 
+    /// The flag as a table writes it, such as `collection_gap`.
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
@@ -647,6 +649,7 @@ pub fn validate_assignments(records: &[AssignmentRecord]) -> AnorResult<()> {
     validate_one_row_per_trial(records.iter().map(|r| r.trial_id.as_str()))
 }
 
+/// Checks the names in an assignment, and that its numbers fit into a table.
 pub fn validate_assignment(record: &AssignmentRecord) -> AnorResult<()> {
     validate_identifier("trial_id", &record.trial_id, 64)?;
     let trial = record.trial_id.as_str();
@@ -779,6 +782,7 @@ pub fn validate_own_field(name: &str) -> AnorResult<()> {
     Ok(())
 }
 
+/// Checks the names and texts in a context record, and the fields that the study added.
 pub fn validate_context(record: &ContextRecord) -> AnorResult<()> {
     validate_identifier("trial_id", &record.trial_id, 64)?;
     let trial = record.trial_id.as_str();
@@ -875,6 +879,7 @@ pub fn validate_label_targets(labels: &[LabelRecord]) -> AnorResult<()> {
     Ok(())
 }
 
+/// Checks that a score is a finite number, and that a cost is not negative either.
 pub fn validate_outcome(record: &OutcomeRecord) -> AnorResult<()> {
     validate_identifier("trial_id", &record.trial_id, 64)?;
     let trial = record.trial_id.as_str();

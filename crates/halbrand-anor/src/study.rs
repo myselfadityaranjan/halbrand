@@ -89,16 +89,22 @@ pub struct ExtractConfig {
     /// Action names counted by the counts, order and path views.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vocabulary: Option<Vec<String>>,
+    /// The action that `counts_bit_v1` looks for in second place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bit_target_kind: Option<String>,
+    /// Fewest times between events that `timing_v1` and `typing_v1` need.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_timing_pairs: Option<usize>,
+    /// Fewest actions, not counting `point`, that `path_v1` needs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_path_actions: Option<usize>,
+    /// Longest pause between two scrolls of one burst, in milliseconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scroll_burst_pause_ms: Option<i64>,
+    /// Input modes that `typing_v1` accepts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_typing_modes: Option<Vec<InputMode>>,
+    /// Input modes that `pointer_v1` accepts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_pointer_modes: Option<Vec<InputMode>>,
 }
@@ -165,10 +171,13 @@ impl ExtractConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContinuityConfig {
+    /// Fewest values that a feature needs in a session before it counts.
     #[serde(default = "default_min_samples")]
     pub min_samples: usize,
+    /// Fewest features that a session and a profile must have in common.
     #[serde(default = "default_min_overlap")]
     pub min_feature_overlap: usize,
+    /// Largest share of strangers that the chosen threshold may let in, from 0 to 1.
     #[serde(default = "default_dev_fmr_limit")]
     pub dev_false_match_limit: f64,
 }
@@ -199,10 +208,13 @@ impl Default for ContinuityConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PrivacyConfig {
+    /// The plan warns once the study is older than this. Halbrand never deletes a study by itself.
     #[serde(default = "default_retention_days")]
     pub retention_days: u32,
+    /// Always `false`, because Halbrand uses no features of the network.
     #[serde(default)]
     pub allow_network_features: bool,
+    /// Always `true`, because a study never contains messages, code or the arguments of commands.
     #[serde(default = "default_true")]
     pub forbid_raw_content: bool,
 }
@@ -229,9 +241,13 @@ impl Default for PrivacyConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StudyConfig {
+    /// The version of this file format, which is 1.
     pub version: u32,
+    /// What the study asks.
     pub recipe: RecipeKind,
+    /// What a name in `candidates` stands for. Reports repeat it. It changes no number.
     pub claim: ClaimLevel,
+    /// The agents that are compared. Any other agent in the study is an outsider.
     #[serde(default)]
     pub candidates: Vec<String>,
     /// Context fields that every candidate should be seen under. The plan checks them.
@@ -240,6 +256,7 @@ pub struct StudyConfig {
     /// Context fields that define a group of related trials. Defaults to the task lineage.
     #[serde(default)]
     pub group_by: Vec<String>,
+    /// What a model may see of a run.
     pub views: Vec<String>,
     /// Server times at which evidence is cut off. A study has these or `cutoffs_steps`.
     #[serde(default)]
@@ -247,19 +264,27 @@ pub struct StudyConfig {
     /// Step numbers after which evidence is cut off, for traces without times.
     #[serde(default)]
     pub cutoffs_steps: Vec<i64>,
+    /// The view and the cutoff that a training uses, such as `order_v1@20000`.
     pub primary: String,
+    /// Whether a model must be tried on outsiders before it may name anyone.
     #[serde(default = "default_true")]
     pub outside_candidate_test: bool,
+    /// Decides everything that is left to chance, such as which task goes into which part.
     #[serde(default = "default_seed")]
     pub seed: u64,
+    /// What the audit asks.
     #[serde(default)]
     pub audit: AuditConfig,
+    /// What the views count.
     #[serde(default)]
     pub extract: ExtractConfig,
+    /// When a model may name an agent.
     #[serde(default)]
     pub gate: GateConfig,
+    /// Settings for a study of kind [`RecipeKind::EnrolledContinuity`].
     #[serde(default)]
     pub continuity: Option<ContinuityConfig>,
+    /// What is kept.
     #[serde(default)]
     pub privacy: PrivacyConfig,
 }
