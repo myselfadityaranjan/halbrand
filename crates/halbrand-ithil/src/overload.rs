@@ -8,12 +8,17 @@ use crate::replay::{replay_trial, IthilResult, ReplayConfig, ReplaySummary};
 /// What a bounded queue took in and what it lost.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IngestionReport {
+    /// How many events the queue has room for.
     pub capacity: usize,
+    /// How many events it took in.
     pub accepted_count: u64,
+    /// How many events were lost because the queue was full.
     pub dropped_count: u64,
     /// Lost events of each trial that lost any. Put the number in that trial's `dropped_events`.
     pub dropped_by_trial: BTreeMap<String, u64>,
+    /// `Degraded` if any event was lost, and `Issued` if not.
     pub state: AssessmentState,
+    /// Why the state is `Degraded`, as a code with the number of lost events.
     pub reason: Option<String>,
 }
 
@@ -30,6 +35,7 @@ pub struct BoundedIngestionQueue {
 }
 
 impl BoundedIngestionQueue {
+    /// An empty queue with room for `capacity` events.
     pub fn new(capacity: usize) -> Self {
         Self {
             capacity,
@@ -50,6 +56,7 @@ impl BoundedIngestionQueue {
         true
     }
 
+    /// Takes in events until the queue is full, and counts the others as lost.
     pub fn push_batch<I: IntoIterator<Item = ObservationRecord>>(&mut self, batch: I) {
         for obs in batch {
             self.push(obs);
@@ -66,6 +73,7 @@ impl BoundedIngestionQueue {
         self.dropped_by_trial.get(trial_id).copied().unwrap_or(0)
     }
 
+    /// What the queue took in and lost so far.
     pub fn report(&self) -> IngestionReport {
         let dropped_count = self.dropped_by_trial.values().sum();
         let reason = saturation_reason(dropped_count);

@@ -30,6 +30,7 @@ pub fn extract_view(
 }
 
 impl Extractor {
+    /// Checks the settings of a view.
     pub fn new(view: ViewKind, options: &ExtractOptions) -> GilResult<Self> {
         options.validate()?;
         Ok(Self {
@@ -39,6 +40,7 @@ impl Extractor {
         })
     }
 
+    /// The names and the units of the numbers.
     pub fn descriptor(&self) -> &ViewDescriptor {
         &self.descriptor
     }

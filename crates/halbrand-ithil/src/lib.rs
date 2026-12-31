@@ -1,6 +1,6 @@
 //! `ithil`: replays a recorded trial as the scoring service saw it at a given moment.
 
-#![warn(unnameable_types)]
+#![warn(missing_docs, unnameable_types)]
 
 //!
 //! Replay sees only the records that had arrived by the cutoff (`available_ms <= cutoff_ms`). It

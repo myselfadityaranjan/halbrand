@@ -1,6 +1,6 @@
 //! The numbers that several parts of Halbrand need. Every function gives the same result on every
 
-#![warn(unnameable_types)]
+#![warn(missing_docs, unnameable_types)]
 
 //! machine.
 
