@@ -257,7 +257,7 @@ fn by_versions<'a>(
 /// Every two versions in which at least half of all tasks ran.
 fn run_again<'a>(parts: &BTreeMap<Versions<'a>, Part>, all: usize) -> Vec<[&'a str; 2]> {
     let versions = parts.iter().filter_map(|(versions, part)| match versions {
-        Versions::One(version) if 2 * part.len() >= all => Some((*version, part)),
+        Versions::One(version) => Some((*version, part)),
         _ => None,
     });
     let mut pairs = two_of(&versions.collect::<Vec<_>>());

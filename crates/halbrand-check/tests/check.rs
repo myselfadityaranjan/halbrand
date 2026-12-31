@@ -877,6 +877,10 @@ fn two_versions_that_both_agents_used_are_compared_like_two_harnesses() {
 
 /// Scores of 0 or 1 with a chance of success for each agent and harness: AX, BX, AY, BY.
 fn with_scores(tasks: usize, chances: [f64; 4], seed: u64) -> Report {
+    ask(scored(tasks, chances, seed))
+}
+
+fn scored(tasks: usize, chances: [f64; 4], seed: u64) -> Study {
     let mut study = study(tasks, &two_by_two([NONE, NONE], [NONE, NONE]), seed);
     let mut dice = Dice::new(seed + 1000);
     // Only the scores matter here, and comparing actions would take most of the time.
@@ -886,7 +890,44 @@ fn with_scores(tasks: usize, chances: [f64; 4], seed: u64) -> Report {
         run.features = vec![Some(vec![0.0])];
         run.lengths.clear();
     }
-    ask(study)
+    study
+}
+
+#[test]
+fn the_unit_of_the_scores_changes_no_answer() {
+    let cases = [
+        // Every run gets full marks, except for one agent in one harness on some of a few tasks.
+        (10, [1.0; 4]),
+        (10, [0.9, 1.0, 1.0, 1.0]),
+        (40, [1.0; 4]),
+        (300, [0.9, 0.5, 0.5, 0.9]),
+        (3000, [0.8, 0.6, 0.4, 0.2]),
+    ];
+    let mut verdicts = Vec::new();
+    for (tasks, chances) in cases {
+        let score = |times: f64, plus: f64| {
+            let mut study = scored(tasks, chances, 1);
+            for run in &mut study.runs {
+                run.score = run.score.map(|score| times * score + plus);
+            }
+            ask(study).scores.remove(0)
+        };
+        let usual = score(1.0, 0.0);
+        for (times, plus) in [(100.0, 0.0), (0.01, 0.0), (1.0, 50.0), (10.0, -3.0)] {
+            let other = score(times, plus);
+            assert_eq!(
+                other.verdict, usual.verdict,
+                "{tasks} tasks, x {times} + {plus}"
+            );
+            assert!((other.p - usual.p).abs() < 1e-9, "{} {}", other.p, usual.p);
+        }
+        verdicts.push(usual.verdict);
+    }
+    use ScoreVerdict::{ChangesWithHarness, Holds, Unclear};
+    assert_eq!(
+        verdicts,
+        [Unclear, Unclear, Holds, ChangesWithHarness, Holds]
+    );
 }
 
 #[test]

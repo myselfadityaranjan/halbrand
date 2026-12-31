@@ -1,5 +1,6 @@
 //! Numbers with their uncertainty, and the rules for reading many of them at once.
 
+use halbrand_math::t_two_sided;
 use serde::{Deserialize, Serialize};
 
 /// 95% intervals, for one number at a time.
@@ -32,19 +33,18 @@ impl Estimate {
         // Each resample is divided once, so it also moves with the division. The value is a mean
         // over many divisions, so most of that part does not apply to it.
         let tasks = (mean_and_variance(resampled).1 - division).max(0.0);
-        // Seeing nothing go wrong in n tasks still leaves room for about 3 in n.
-        let least = 1.5 / groups as f64;
         let error = (tasks + division / divided.len() as f64).sqrt();
-        Self::new(value, error.max(least))
+        Self::new(value, error.max(least_error(groups)))
     }
 
-    /// The mean of one value per group of related tasks.
-    pub fn from_groups(values: &[f64]) -> Self {
-        let n = values.len() as f64;
+    /// The mean of one value per group of related tasks, in a study where two values can be `range`
+    /// apart.
+    pub fn from_groups(values: &[f64], range: f64) -> Self {
+        let groups = values.len();
         let (value, variance) = mean_and_variance(values);
-        // The error is itself uncertain with few groups (Student's t).
-        let widen = student(n - 1.0) / Z;
-        Self::new(value, (variance / n).sqrt().max(1.5 / n) * widen)
+        let error = (variance / groups as f64).sqrt();
+        let error = error.max(least_error(groups) * range);
+        Self::new(value, error * widened_by(groups))
     }
 
     /// The same number with an error that is this many times as large.
@@ -63,10 +63,23 @@ impl Estimate {
         0.5 * libm::erfc((self.value - limit) / self.error / std::f64::consts::SQRT_2)
     }
 
-    /// The chance of a value this far from zero, on either side, if the truth were zero.
-    pub fn p_not_zero(&self) -> f64 {
-        libm::erfc(self.value.abs() / self.error / std::f64::consts::SQRT_2)
+    /// The chance of a mean of this many groups as far from zero, on either side, if the truth were
+    /// zero.
+    pub fn p_not_zero(&self, groups: usize) -> f64 {
+        let t = self.value / self.error * widened_by(groups);
+        t_two_sided(t, groups as f64 - 1.0)
     }
+}
+
+/// Seeing nothing go wrong in n groups still leaves room for about 3 in n.
+fn least_error(groups: usize) -> f64 {
+    1.5 / groups as f64
+}
+
+/// The error of a mean of few groups is itself uncertain. So its 95% interval has to be this many
+/// times as wide (Student's t).
+fn widened_by(groups: usize) -> f64 {
+    student(groups as f64 - 1.0) / Z
 }
 
 /// Which of these tests are real findings, so that one false finding among all of them stays rare
@@ -103,6 +116,8 @@ pub fn student(freedom: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use halbrand_math::Rng;
+
     use super::*;
 
     #[test]
@@ -149,16 +164,31 @@ mod tests {
     #[test]
     fn a_mean_of_groups_has_the_textbook_interval() {
         // mean 5.5, sd 3.0277, t(9) = 2.262
-        let e = Estimate::from_groups(&(1..=10).map(f64::from).collect::<Vec<_>>());
+        let e = Estimate::from_groups(&(1..=10).map(f64::from).collect::<Vec<_>>(), 1.0);
         assert!((e.value - 5.5).abs() < 1e-12);
         assert!((e.low - 3.334).abs() < 1e-3 && (e.high - 7.666).abs() < 1e-3);
     }
 
     #[test]
-    fn only_the_test_for_both_sides_counts_both() {
-        for sign in [1.0, -1.0] {
-            assert!((Estimate::new(sign * Z, 1.0).p_not_zero() - 0.05).abs() < 1e-9);
+    fn a_chance_of_5_percent_is_an_interval_that_ends_at_zero() {
+        for groups in [10, 30, 500] {
+            let values: Vec<f64> = (0..groups).map(|i| f64::from(i % 3)).collect();
+            let e = Estimate::from_groups(&values, 2.0);
+            for end in [e.low, e.high] {
+                let moved = Estimate {
+                    value: e.value - end,
+                    ..e
+                };
+                assert!(
+                    (moved.p_not_zero(values.len()) - 0.05).abs() < 1e-4,
+                    "{groups}"
+                );
+            }
         }
+    }
+
+    #[test]
+    fn a_test_for_one_side_counts_one() {
         assert!((Estimate::new(Z, 1.0).p_above(0.0) - 0.025).abs() < 1e-9);
         assert!((Estimate::new(-Z, 1.0).p_above(0.0) - 0.975).abs() < 1e-9);
     }
@@ -175,13 +205,36 @@ mod tests {
         };
         let alarms = (0..4000).filter(|_| {
             let change: Vec<f64> = (0..40).map(|_| third()).collect();
-            real(&[Estimate::from_groups(&change).p_not_zero()])[0]
+            real(&[Estimate::from_groups(&change, 1.0).p_not_zero(40)])[0]
         });
         let alarms = alarms.count();
         assert!(
             (60..=140).contains(&alarms),
             "{alarms} of 4000 is not about 1 in 40"
         );
+    }
+
+    #[test]
+    fn many_agents_on_few_tasks_rarely_look_as_if_one_did() {
+        // 10 agents solve each of 10 tasks with a coin toss in both harnesses, in 2,000 studies.
+        let mut dice = Rng::new(1, 0);
+        let mut change = || dice.below(2) as f64 - dice.below(2) as f64;
+        let alarms = (0..2000).filter(|_| {
+            let agents: Vec<[f64; 10]> =
+                (0..10).map(|_| std::array::from_fn(|_| change())).collect();
+            let pairs = (0..10).flat_map(|a| (0..a).map(move |b| [a, b]));
+            let p = pairs.map(|[a, b]| {
+                let change: Vec<f64> = agents[a]
+                    .iter()
+                    .zip(&agents[b])
+                    .map(|(a, b)| a - b)
+                    .collect();
+                Estimate::from_groups(&change, 1.0).p_not_zero(10)
+            });
+            real(&p.collect::<Vec<_>>()).contains(&true)
+        });
+        let alarms = alarms.count();
+        assert!(alarms <= 50, "{alarms} of 2000 is more than 1 in 40");
     }
 
     #[test]

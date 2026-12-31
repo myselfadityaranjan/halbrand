@@ -21,6 +21,8 @@ use crate::watch::{unwatched, Parts, Watch, Work};
 pub const NOTABLE: f64 = 0.10;
 /// Fewer independent tasks than this cannot be divided into parts to learn from and to test on.
 pub const MIN_TASKS: usize = 10;
+/// With fewer independent tasks than this, no answer is a no.
+pub(crate) const MIN_TASKS_FOR_NO: usize = 30;
 
 /// The runs of a study, and what to ask about them.
 #[derive(Debug, Clone, Deserialize)]
@@ -152,14 +154,15 @@ pub fn check_watched(study: Study, effort: Effort, watch: Watch) -> Result<Repor
         })
         .collect();
     judge(&mut comparisons);
+    let range = score_range(&runs);
     let mut scores: Vec<(Question, ScoreComparison)> = questions(agents, &scored, is_stopped)
         .into_iter()
         .filter_map(|question| {
-            let found = compare_scores(&scored, &question)?;
+            let found = compare_scores(&scored, &question, range)?;
             Some((question, found))
         })
         .collect();
-    judge_scores(&mut scores, score_scale(&runs));
+    judge_scores(&mut scores, range);
     let steps = comparisons.iter().map(|(_, c)| c.steps.len());
     let tests = steps.sum::<usize>() + scores.len();
     comparisons.retain(|(question, c)| question.is_worth(c.verdict.answer()));
@@ -212,10 +215,10 @@ fn judge(comparisons: &mut [(Question, Comparison)]) {
     }
 }
 
-fn judge_scores(scores: &mut [(Question, ScoreComparison)], scale: f64) {
+fn judge_scores(scores: &mut [(Question, ScoreComparison)], range: f64) {
     let p: Vec<f64> = scores.iter().map(|(_, s)| s.p).collect();
     for ((question, score), real) in scores.iter_mut().zip(real(&p)) {
-        score.judge(real, scale, question.mixes_versions);
+        score.judge(real, range, question.mixes_versions);
     }
 }
 
@@ -392,8 +395,9 @@ impl<'a, const N: usize> Resampled<'a, N> {
     }
 }
 
-/// Does the gap between two agents' scores change with the harness?
-fn compare_scores(runs: &Runs, question: &Question) -> Option<ScoreComparison> {
+/// Does the gap between two agents' scores change with the harness? Two scores of the study are at
+/// most `range` apart.
+fn compare_scores(runs: &Runs, question: &Question, range: f64) -> Option<ScoreComparison> {
     let pairs = <[Pair; 2]>::try_from(question.runs(runs)).ok()?;
     let [x, y] = &question.places[..] else {
         return None;
@@ -412,24 +416,30 @@ fn compare_scores(runs: &Runs, question: &Question) -> Option<ScoreComparison> {
     });
     let minus = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a - b).collect::<Vec<f64>>();
     let gaps = [0, 1].map(|h| minus(&scores[h][0], &scores[h][1]));
-    let change = Estimate::from_groups(&minus(&gaps[0], &gaps[1]));
+    let mean = |values: &[f64]| Estimate::from_groups(values, range);
+    let change = mean(&minus(&gaps[0], &gaps[1]));
     Some(ScoreComparison {
         agents: question.agents.map(String::from),
         harnesses: [x, y].map(Place::to_string),
         tasks: shared.groups(),
-        means: [0, 1].map(|h| [0, 1].map(|a| Estimate::from_groups(&scores[h][a]))),
-        gaps: [0, 1].map(|h| Estimate::from_groups(&gaps[h])),
+        means: [0, 1].map(|h| [0, 1].map(|a| mean(&scores[h][a]))),
+        gaps: [0, 1].map(|h| mean(&gaps[h])),
         change,
-        p: change.p_not_zero(),
+        p: change.p_not_zero(shared.groups()),
         verdict: ScoreVerdict::Unclear,
     })
 }
 
-/// 1 for scores between 0 and 1. Other scores are read on the scale that the study shows.
-fn score_scale(runs: &[Run]) -> f64 {
-    let scores = runs.iter().filter_map(|r| r.score);
-    let (low, high) = scores.fold((0.0_f64, 1.0_f64), |(l, h), s| (l.min(s), h.max(s)));
-    high - low
+/// From the lowest to the highest score of the study, so that no answer depends on the unit of the
+/// scores. If all of them are the same, every unit fits.
+fn score_range(runs: &[Run]) -> f64 {
+    let scores = || runs.iter().filter_map(|r| r.score);
+    let range = scores().fold(f64::MIN, f64::max) - scores().fold(f64::MAX, f64::min);
+    if range > 0.0 {
+        range
+    } else {
+        1.0
+    }
 }
 
 type Versions = BTreeMap<String, BTreeMap<String, BTreeSet<Option<String>>>>;
@@ -452,26 +462,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn scores_have_the_scale_that_the_study_shows() {
-        let scale = |scores: &[f64]| {
+    fn scores_have_the_range_that_the_study_shows() {
+        let range = |scores: &[f64]| {
             let run = |score: &f64| Run {
-                agent: "A".into(),
-                harness: "X".into(),
-                harness_version: None,
-                task: "t".into(),
-                group: "t".into(),
-                completed: true,
-                features: Vec::new(),
                 score: Some(*score),
-                cost_usd: None,
-                actions: BTreeMap::new(),
-                lengths: Vec::new(),
+                ..Run::default()
             };
-            score_scale(&scores.iter().map(run).collect::<Vec<_>>())
+            score_range(&scores.iter().map(run).collect::<Vec<_>>())
         };
-        assert_eq!(scale(&[0.2, 0.9]), 1.0);
-        assert_eq!(scale(&[0.0, 62.0, 100.0]), 100.0);
-        assert_eq!(scale(&[-5.0, 3.0]), 8.0);
-        assert_eq!(scale(&[]), 1.0);
+        assert_eq!(range(&[0.0, 1.0]), 1.0);
+        assert_eq!(range(&[0.0, 62.0, 100.0]), 100.0);
+        assert_eq!(range(&[-5.0, 3.0]), 8.0);
+        assert_eq!(range(&[7.0, 7.0]), 1.0);
+        assert_eq!(range(&[]), 1.0);
     }
 }

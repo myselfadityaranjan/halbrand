@@ -9,7 +9,7 @@ use halbrand_anor::text::{
 use serde::ser::{SerializeStruct, Serializer};
 use serde::{Deserialize, Serialize};
 
-use crate::check::{MIN_TASKS, NOTABLE};
+use crate::check::{MIN_TASKS, MIN_TASKS_FOR_NO, NOTABLE};
 use crate::estimate::{Estimate, ALPHA};
 
 /// Could the harness explain the difference?
@@ -225,7 +225,6 @@ impl AtCutoff {
         Self {
             within: self.within.map(|e| e.with_error(times)),
             within_mean: self.within_mean.map(|e| e.with_error(times)),
-            p: drop.p_above(0.0),
             real: drop.p_above(0.0) <= limit,
             drop,
             ..self.clone()
@@ -285,6 +284,8 @@ impl Comparison {
             Verdict::DependsOnHarness
         } else if self.mixes_versions {
             Verdict::MixedVersions
+        } else if self.tasks < MIN_TASKS_FOR_NO {
+            Verdict::Unclear
         } else if !steps.is_empty() && steps.iter().all(alike) {
             Verdict::NoDifference
         } else if steps.iter().any(|s| carries_over(s, true))
@@ -348,7 +349,12 @@ impl Comparison {
         let enough = match self.verdict {
             Verdict::TooFewTasks => self.tasks * study >= MIN_TASKS * seen,
             Verdict::Unclear => {
-                let settled = self.with_errors(with_all, tests).verdict.answer();
+                let with_all_tasks = Self {
+                    tasks: self.tasks * study / seen,
+                    ..self.clone()
+                };
+                let settled = with_all_tasks.with_errors(with_all, tests);
+                let settled = settled.verdict.answer();
                 settled != Answer::CannotTell && too_wide(widest * with_all) <= 1.0
             }
             _ => return,
@@ -462,13 +468,14 @@ pub struct ScoreComparison {
 }
 
 impl ScoreComparison {
-    /// `real` says whether chance does not explain the change, and `scale` how far apart two
+    /// `real` says whether chance does not explain the change, and `range` how far apart two
     /// scores can be. If this mixes small versions of a harness, one of them may change the gap.
-    pub(crate) fn judge(&mut self, real: bool, scale: f64, mixes_versions: bool) {
-        let limit = NOTABLE * scale;
+    pub(crate) fn judge(&mut self, real: bool, range: f64, mixes_versions: bool) {
+        let limit = NOTABLE * range;
+        let is_small = -limit < self.change.low && self.change.high < limit;
         self.verdict = if real {
             ScoreVerdict::ChangesWithHarness
-        } else if !mixes_versions && -limit < self.change.low && self.change.high < limit {
+        } else if is_small && self.tasks >= MIN_TASKS_FOR_NO && !mixes_versions {
             ScoreVerdict::Holds
         } else {
             ScoreVerdict::Unclear
@@ -1327,6 +1334,10 @@ mod tests {
         // 3.3 errors are enough for a single test, but not for one of a thousand.
         assert!(is_clear(at(clear, (0.2, 0.08), true), 1));
         assert!(!is_clear(at(clear, (0.2, 0.08), true), 1000));
+        // Agents that are alike could be told apart 58% or 61% of the time.
+        let alike = |half| at([(0.52, half); 2], (0.0, 0.05), false);
+        assert!(is_clear(alike(0.04), 1));
+        assert!(!is_clear(alike(0.06), 1));
         // The advice on more tasks needs the best error there is.
         assert!(!is_clear(at(clear, (0.0, 0.9), false), 1));
         // The answer is a clear yes, but whether the second step holds is not clear.
@@ -1348,9 +1359,9 @@ mod tests {
             judged(steps, ran).verdict
         };
         let (none, all) = (Some(0.0), Some(1.0));
-        assert_eq!(verdict(2, MIN_TASKS, &[none, none]), Verdict::Holds);
-        let too_few = verdict(2, MIN_TASKS - 1, &[none, none]);
-        assert_eq!(too_few, Verdict::TooFewTasks);
+        let of = |tasks| verdict(2, tasks, &[none, none]);
+        assert_eq!(of(MIN_TASKS - 1), Verdict::TooFewTasks);
+        assert_eq!(of(MIN_TASKS), Verdict::Unclear);
         assert_eq!(verdict(2, 100, &[all, none]), Verdict::Holds);
         assert_eq!(verdict(2, 100, &[all, all]), Verdict::VersionsDiffer);
         assert_eq!(verdict(1, 100, &[None]), Verdict::OneHarness);
@@ -1364,6 +1375,42 @@ mod tests {
             c.ran_in[1].clear();
         });
         assert_eq!(absent.verdict, Verdict::NoRuns);
+    }
+
+    #[test]
+    fn a_no_takes_thirty_tasks_however_clear_the_numbers_are() {
+        let holds = || at([(0.9, 0.05), (0.8, 0.05)], (0.0, 0.05), false);
+        let alike = || at([(0.3, 0.05), (0.3, 0.05)], (0.0, 0.05), false);
+        let drops = || at([(0.9, 0.05), (0.8, 0.05)], (0.3, 0.05), true);
+        let verdict = |step, tasks| judged(vec![step], |c| c.tasks = tasks).verdict;
+        assert_eq!(
+            [29, 30].map(|n| verdict(holds(), n)),
+            [Verdict::Unclear, Verdict::Holds]
+        );
+        assert_eq!(
+            [29, 30].map(|n| verdict(alike(), n)),
+            [Verdict::Unclear, Verdict::NoDifference]
+        );
+        assert_eq!(verdict(drops(), 10), Verdict::DependsOnHarness);
+        let scores = |tasks| {
+            let mut found = ScoreComparison {
+                tasks,
+                change: Estimate::new(0.0, 0.01),
+                ..score(ScoreVerdict::Unclear)
+            };
+            found.judge(false, 1.0, false);
+            found.verdict
+        };
+        assert_eq!(
+            [29, 30].map(scores),
+            [ScoreVerdict::Unclear, ScoreVerdict::Holds]
+        );
+        // The tasks that are kept for later tests count for what they could settle.
+        let mut few = judged(vec![holds()], |c| c.tasks = 20);
+        few.count_tasks_needed(20, 20, 9, 1);
+        assert!(!few.enough_with_held_back);
+        few.count_tasks_needed(20, 20, 10, 1);
+        assert!(few.enough_with_held_back);
     }
 
     #[test]
@@ -1383,7 +1430,7 @@ mod tests {
         // With more numbers to look at, one of them is more often high by chance: 2.73 errors.
         let four = |versions_apart| of(4, versions_apart);
         assert_eq!(four([Some(0.68), Some(1.0)]), Verdict::VersionsDiffer);
-        assert_eq!(four([Some(0.67), Some(1.0)]), Verdict::VersionsDiffer);
+        assert_eq!(four([Some(0.665), Some(1.0)]), Verdict::VersionsDiffer);
         assert_eq!(four([Some(0.66), Some(1.0)]), Verdict::Holds);
         // Versions that are the same explain nothing, however small the difference is.
         assert_eq!(four([Some(0.0), Some(1.0)]), Verdict::Holds);
