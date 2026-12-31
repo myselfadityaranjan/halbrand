@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import shutil
@@ -11,7 +12,7 @@ from pathlib import Path
 import pytest
 
 import halbrand as hb
-from halbrand.adapters import import_traces, list_tools
+from halbrand.adapters import import_traces, list_tools, read_trace
 from halbrand.cli import main
 
 DOCS = Path(__file__).parent.parent / "docs/import.md"
@@ -118,11 +119,17 @@ def test_every_layout_reads_the_path_beside_it(path: str, layout: str, tmp_path:
     assert fnmatchcase(path, layout)
 
 
+def python_that_reads_spans() -> list[str]:
+    """The code in the last section on how to record spans. The code before it writes them."""
+    text = SPANS.read_text(encoding="utf-8").split("\n### Try one file first\n")[1]
+    return re.findall(r"^```python\n(.*?)^```$", text, re.M | re.S)
+
+
 def test_one_file_of_spans_can_be_tried(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     text = SPANS.read_text(encoding="utf-8")
-    code, _ = re.findall(r"^```python\n(.*?)^```$", text, re.M | re.S)
+    code, _ = python_that_reads_spans()
     [path] = re.findall(r"^    path: (\S+)$", text, re.M)
     assert f'Path("{path}")' in code
     file = tmp_path / path
@@ -146,7 +153,7 @@ def test_a_file_of_tools_can_be_tried_on_one_file_of_spans(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     text = SPANS.read_text(encoding="utf-8")
-    code, with_tools = re.findall(r"^```python\n(.*?)^```$", text, re.M | re.S)
+    code, with_tools = python_that_reads_spans()
     [path] = re.findall(r"^    path: (\S+)$", text, re.M)
     (tmp_path / path).parent.mkdir(parents=True)
     shutil.copy(FIXTURES / "otel_openllmetry.json", tmp_path / path)
@@ -169,3 +176,48 @@ def test_a_file_of_tools_can_be_tried_on_one_file_of_spans(
     Path(name).write_text(f"[my-harness]\n{rules}\n", encoding="utf-8")
     with pytest.raises(hb.UnknownToolsError):
         exec(compile(with_tools, "<page>", "exec"), names)
+
+
+def test_a_span_of_your_own_counts_by_its_attribute_and_not_by_its_name(tmp_path: Path) -> None:
+    text = SPANS.read_text(encoding="utf-8")
+    [attributes] = re.findall(r"attributes=({.+?})\)", text)
+    [(kind, of_a_run)] = ast.literal_eval(attributes).items()
+    head = f"| `{kind}` | Write the span around |\n|---|---|\n"
+    table = text.split(head)[1].split("\n\n")[0]
+    run, team, call, tool = re.findall(r"`([\w.]+)`", table)
+    assert run == of_a_run
+
+    def span(number: int, above: int, says: dict[str, str], name: str = "x", **more: int) -> object:
+        return {
+            "traceId": f"{1:032x}",
+            "spanId": f"{number:016x}",
+            "parentSpanId": f"{above:016x}" if above else "",
+            "name": name,
+            "startTimeUnixNano": str(number),
+            "endTimeUnixNano": str(100 - number),
+            "attributes": [{"key": key, "value": {"stringValue": says[key]}} for key in says],
+            **more,
+        }
+
+    rules = tmp_path / "tools.toml"
+    rules.write_text('["*"]\n"*" = "other"\n', encoding="utf-8")
+
+    def tools(*spans: object) -> list[str]:
+        file = {"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]}
+        actions = read_trace(json.dumps(file), tools=rules)
+        assert actions
+        return [name for _, name in actions.tools]
+
+    agent, shell = {kind: run}, {kind: call, tool: "shell"}
+    pair = [span(3, 2, agent), span(4, 3, shell), span(5, 2, agent), span(6, 5, shell)]
+    # An agent asks a server, which makes a call.
+    request = [span(1, 0, agent), span(3, 2, {}, kind=2), span(4, 3, shell)]
+    # What the new span is, the span above it, the other spans, and the calls that count then.
+    for value, above, others, expected in [
+        (run, 0, [span(3, 2, shell)], ["shell"]),
+        (team, 0, pair, ["shell", "shell"]),
+        (call, 1, request, ["ask"]),
+    ]:
+        assert tools(span(2, above, {kind: value, tool: "ask"}), *others) == expected
+        with pytest.raises(hb.TracesError):
+            tools(span(2, above, {}, name=value), *others)
