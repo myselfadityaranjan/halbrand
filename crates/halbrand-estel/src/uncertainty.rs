@@ -142,8 +142,8 @@ pub fn clopper_pearson_ci(k: usize, n: usize, alpha: f64) -> EstelResult<Confide
 ///
 /// In simulations a 95% interval holds the truth in at least 94% of studies, from 3 groups on and
 /// with sizes from 1 to 231. The exception is a share that a few hopeless groups among nearly
-/// perfect ones decide. There it can hold in as few as 7 of 10 studies, or 6 of 10 if the sizes
-/// differ a lot too.
+/// perfect ones decide. There it can hold in fewer than half of all studies, because the others
+/// have none of the hopeless groups by chance.
 pub fn grouped_interval(groups: &[(usize, usize)], alpha: f64) -> EstelResult<GroupedInterval> {
     check_alpha(alpha)?;
     if let Some((successes, trials)) = groups.iter().find(|(successes, trials)| successes > trials)

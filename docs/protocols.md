@@ -67,7 +67,7 @@ Every opening of the test set is counted. If you score a second model on it, a w
 
 If a run was in the first test and a later one leaves it out, every later test names it and warns, and its block cannot be complete. If you withdraw the run after that, it counts as withdrawn and is not named any more. If you also take its row out of `assignments.parquet`, nothing says which block it was in. The test then warns how many such runs there are, because their blocks can count as complete.
 
-**Intervals count groups, not runs.** Runs of one task are related, and so are tasks of one [group](concepts.md#group). A test with 162 runs of 6 tasks has 6 independent groups, and its intervals are wide. Outsiders count by agent. With fewer than two groups there is no interval. The method is the one of Korn and Graubard. If a few groups are always wrong and all others right, a 95% interval is too narrow: it then contains the truth in about 9 of 10 simulated studies, and in 8 of 10 if the groups also differ much in size.
+**Intervals count groups, not runs.** Runs of one task are related, and so are tasks of one [group](concepts.md#group). A test with 162 runs of 6 tasks has 6 independent groups, and its intervals are wide. Outsiders count by agent. With fewer than two groups there is no interval. The method is the one of Korn and Graubard. An interval cannot know about a kind of group that is not in the test. If 1 in 20 groups is nearly always wrong, more than half of all tests with 12 groups have no such group. Their intervals can be [far too narrow](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md#answers).
 
 `report/evaluation.json` has more than the screen shows:
 
