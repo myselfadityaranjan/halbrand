@@ -397,7 +397,7 @@ fn a_program_can_hear_that_a_step_has_to_wait() {
     lock.lock().unwrap();
     thread::scope(|scope| {
         let step = scope.spawn(|| study.plan());
-        let said = heard.recv().unwrap();
+        let said = heard.recv_timeout(Duration::from_secs(60)).unwrap();
         let root = root.display();
         let expected = format!("another program is changing {root}; waiting until it is done");
         drop(lock);
@@ -430,6 +430,34 @@ fn a_check_that_is_stopped_halfway_leaves_no_trace() {
                 assert!(study.bundle().has_report("check.json").unwrap());
                 break;
             }
+        }
+        timer.join().unwrap();
+    }
+    assert!(stopped > 0);
+}
+
+#[test]
+fn a_report_that_is_stopped_halfway_does_not_leave_out_the_test() {
+    let folder = tempdir().unwrap();
+    let study = study(&folder.path().join("s.hb"), STUDY, &easy(200));
+    study.fit(&TREE).unwrap();
+    study.test(&TestOptions::default()).unwrap();
+    let clock = Instant::now();
+    let whole = study.report().unwrap();
+    let takes = clock.elapsed();
+    assert!(whole.evaluation.is_some());
+    let mut stopped = 0;
+    for part in 0..20 {
+        let study = Study::open(study.bundle().root());
+        let signal = study.stop_signal();
+        let timer = thread::spawn(move || {
+            thread::sleep(takes * part / 20);
+            signal.stop();
+        });
+        match study.report() {
+            Err(Error::Stopped) => stopped += 1,
+            Err(other) => panic!("{other}"),
+            Ok(report) => assert_eq!(report, whole),
         }
         timer.join().unwrap();
     }

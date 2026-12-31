@@ -396,10 +396,13 @@ fn a_change_says_once_that_it_has_to_wait() {
 
     let held = hold(&bundle);
     thread::scope(|scope| {
+        let start = Instant::now();
         let writer = scope.spawn(|| write("[]"));
         while said.lock().unwrap().is_empty() {
+            assert!(start.elapsed() < Duration::from_secs(60));
             thread::sleep(Duration::from_millis(10));
         }
+        assert!(start.elapsed() >= Duration::from_secs(1));
         // Long enough to say it again.
         thread::sleep(Duration::from_millis(1200));
         drop(held);
@@ -438,7 +441,7 @@ fn wait_without_and_with_a_listener() {
     thread::scope(|scope| {
         scope.spawn(|| write(&bundle));
         scope.spawn(|| write(&listening));
-        heard.recv().unwrap();
+        heard.recv_timeout(Duration::from_secs(60)).unwrap();
         // The other one would say it by now too.
         thread::sleep(Duration::from_millis(500));
         drop(held);
