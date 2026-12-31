@@ -10,5 +10,5 @@ license: Apache-2.0
 keywords:
   - AI agents
   - agent evaluation
-  - behavioral fingerprinting
+  - agent fingerprinting
   - confounding

@@ -48,7 +48,11 @@ There was no version 0.2.
 | `Study.audit`, `train` and `evaluate` have no `extract_options`. | Write these options under `[extract]` in `study.toml`. |
 | `compute_frontier` has no `bnb_width_limit` and `bnb_node_budget`. | Use `work_limit` and `time_limit_s`. |
 | `RunBundle.write_model` needs `sources`. | Give the ids of the runs that the model was made from. |
-| `halbrand.hollin` no longer has classes for models, the naming gate and preprocessing. | Use `Study.train` and `score_model`. |
+| The Python module `halbrand.hollin` is now `halbrand.models` and `halbrand.continuity`. | Import `compute_agent_scorecard` from `halbrand.models`, and everything about the continuity of a user from `halbrand.continuity`. |
+| The Python module `halbrand.niniel` is now `halbrand.demo`. | Change the import. The functions have the same names. |
+| The classes for models, the naming gate and preprocessing are gone. | Use `Study.train`, and `score_model` from `halbrand.models`. |
+| The function `paired_factor_switches` is gone. | Use `compute_agent_scorecard` from `halbrand.models`. Its report has the same counts under `paired_sensitivity`. |
+| `core_version`, `sha256_hex`, `apply_withdrawal`, `ensure_record_permitted`, `verify_bundle_compatibility` and `replay_bounded_queue` are no longer in `halbrand`. | Use `halbrand.__version__`, `hashlib.sha256` and `Study.withdraw`. Halbrand makes the other checks itself. |
 | The functions for the continuity of a user need the names and units of the features, and the person of each sample. | See [Is it still the same person?](docs/continuity.md) |
 | `write_labels` refuses labels of the kind `self_declared`. | If you trust the names in your traces, pass `allow_self_declared=True`. |
 | numpy, pyarrow, scipy and scikit-learn are no longer installed with Halbrand. | Install them yourself if your own code needs them. |

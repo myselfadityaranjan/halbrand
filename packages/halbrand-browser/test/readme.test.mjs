@@ -69,13 +69,19 @@ test("a batch that the server example refuses is counted as lost, and newer ones
   assert.deepEqual([observations.map((e) => e.seq), lost], [[1], 1]);
 });
 
-test("the example with an action of one's own works", async () => {
+test("the example with an action of one's own takes the time of the click", async () => {
   const [, , example] = examples("1. Record a page and send it");
   const code = `import { BrowserSessionCollector } from "@halbrand/browser";
+    const button = new EventTarget();
     ${example}
-    export { collector };`;
-  const { collector } = await run(code);
-  assert.deepEqual(collector.snapshot().map((e) => e.event_kind), ["add_to_cart"]);
+    export { button, collector };`;
+  const { button, collector } = await run(code);
+  const click = new Event("click");
+  // The page is busy, and only gets to it later.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  button.dispatchEvent(click);
+  const recorded = collector.snapshot().map((e) => [e.event_kind, e.occurred_ms]);
+  assert.deepEqual(recorded, [["add_to_cart", Math.round(click.timeStamp)]]);
 });
 
 test("no example is left out by the tests", () => {
@@ -85,10 +91,11 @@ test("no example is left out by the tests", () => {
   assert.match(bundler, /^ *import wasm from "@halbrand\/browser\/halbrand_wasm_bg.wasm";$/m);
 });
 
-test("the documentation tells a page without a bundler the same", () => {
+test("the documentation sends in the same way, and tells a page without a bundler the same", () => {
+  const [sending] = readme.match(/^const stopSending = .*?^}\);$/ms);
   const [map] = readme.match(/^```html$.*?^```$/ms);
   assert.ok(map.includes(`"/node_modules/${manifest.name}/${manifest.main.slice(2)}"`), map);
-  assert.ok(read("../../../docs/browser.md").includes(map));
+  for (const code of [sending, map]) assert.ok(read("../../../docs/browser.md").includes(code), code);
 });
 
 test("errors point to a heading that the README has", async () => {

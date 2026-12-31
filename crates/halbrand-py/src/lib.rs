@@ -29,10 +29,16 @@ fn sha256_hex_bytes(data: &[u8]) -> String {
     sha256_hex(data)
 }
 
-/// Fails on purpose, so that a test can see what a bug in the core looks like from Python.
+/// Fails on purpose, so that a test can see what a bug in the core looks like from Python, in a call
+/// that Ctrl-C can stop or in another one.
 #[pyfunction]
-fn panic_on_purpose(py: Python<'_>, message: &str) -> PyResult<()> {
-    errors::detached(py, || panic!("{message}"))
+fn panic_on_purpose(py: Python<'_>, message: &str, can_stop: bool) -> PyResult<()> {
+    let work = || panic!("{message}");
+    if can_stop {
+        errors::interruptible(py, || (), work)
+    } else {
+        errors::detached(py, work)
+    }
 }
 
 #[pymodule]

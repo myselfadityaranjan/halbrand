@@ -2,7 +2,7 @@
 
 Halbrand has functions that compare a later session of a person with earlier sessions of the same person. They look at things such as the time between two keys, and say how far the later session is from the earlier ones.
 
-> **Experimental.** These functions were only tried on made-up people. No command uses them, and you cannot use them in a [study](concepts.md#study). Use them only for research with people who agreed to take part, and read [Responsible use](responsible-use.md) first. How somebody types or points can be personal data.
+> **Experimental.** These functions are in the Python module `halbrand.continuity`, and were only tried on made-up people. No command uses them, and you cannot use them in a [study](concepts.md#study). Use them only for research with people who agreed to take part, and read [Responsible use](responsible-use.md) first. How somebody types or points can be personal data.
 
 The earlier sessions of a person make a **profile**. A later session is called a **probe**. It is compared with one profile only: that of the person whom it claims to come from. The functions never search for a person among many.
 
@@ -25,7 +25,7 @@ On the same device, almost everybody is recognised. On the new one, 88 of 100 pe
 ```python
 import random
 
-from halbrand.hollin import (
+from halbrand.continuity import (
     RobustContinuityComparator,
     evaluate_continuity_cohort,
     select_continuity_threshold,
@@ -67,6 +67,8 @@ comparator.fit_population(
 
 # 2. A second group chooses the threshold, and a third one tests it.
 threshold = select_continuity_threshold(compare_all([person() for _ in range(100)]))
+if threshold is None:
+    raise SystemExit("No threshold tells these people apart.")
 report = evaluate_continuity_cohort(compare_all([person() for _ in range(100)]), threshold)
 low, high = report["false_match_interval"]
 print(f"strangers let in: {report['false_match_rate']:.0%} (95% interval: {low:.0%} to {high:.0%})")
@@ -111,6 +113,8 @@ Without a distance, `state` and `reason` say why:
 ### 4. The threshold
 
 `select_continuity_threshold` chooses the largest distance that still counts as the same person. It accepts as many probes of the right person as it can, while at most 5% of the strangers match. `max_false_match_rate` changes this limit.
+
+If no distance keeps to this limit, the function returns `None`, for example because strangers are nearer to a profile than its own person. Then these features cannot tell the people apart, and there is nothing to test.
 
 It warns if there are too few people to show that the limit holds. Without a single false match among 10 people, the 95% interval still reaches 30.8%. It takes 72 people to bring it down to 5%.
 

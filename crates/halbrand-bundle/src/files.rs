@@ -115,7 +115,18 @@ pub(crate) struct Change<'a> {
 
 /// Held until it is dropped or the program ends. It is `None` on a drive that has no locks.
 struct Lock {
-    _file: Option<File>,
+    file: Option<File>,
+}
+
+impl Drop for Lock {
+    /// If the program was forked meanwhile, the new process has the file open too, so closing it
+    /// here is not enough.
+    fn drop(&mut self) {
+        if let Some(file) = &self.file {
+            // If this fails, closing the file is all that is left.
+            let _ = file.unlock();
+        }
+    }
 }
 
 impl Files {
@@ -488,10 +499,10 @@ impl Change<'_> {
 /// The lock that the drive gave, or `None` if another program has it.
 fn lock_of(tried: Result<File, TryLockError>, path: &Path) -> Result<Option<Lock>> {
     match tried {
-        Ok(file) => Ok(Some(Lock { _file: Some(file) })),
+        Ok(file) => Ok(Some(Lock { file: Some(file) })),
         Err(TryLockError::WouldBlock) => Ok(None),
         // Without a lock, `prepare` still notices most other writers.
-        Err(TryLockError::Error(e)) if has_no_locks(&e) => Ok(Some(Lock { _file: None })),
+        Err(TryLockError::Error(e)) if has_no_locks(&e) => Ok(Some(Lock { file: None })),
         Err(TryLockError::Error(e)) => Err(e).at(path),
     }
 }
@@ -758,6 +769,18 @@ mod tests {
         assert!(!files.pending("model").exists());
     }
 
+    /// A process that was forked during a change has the file of the lock open for as long as it runs.
+    #[test]
+    fn a_change_that_is_over_holds_no_lock_even_if_its_file_is_still_open() {
+        let (_folder, _bundle, files) = study();
+        let lock = files.try_lock().unwrap().unwrap();
+        let still_open = lock.file.as_ref().unwrap().try_clone().unwrap();
+        assert!(files.try_lock().unwrap().is_none());
+        drop(lock);
+        assert!(files.try_lock().unwrap().is_some());
+        drop(still_open);
+    }
+
     /// Such a drive could not hold a study otherwise.
     #[cfg(unix)]
     #[test]
@@ -769,7 +792,7 @@ mod tests {
         let failed = |code| tried(TryLockError::Error(Error::from_raw_os_error(code)));
         for code in [libc::ENOLCK, libc::EOPNOTSUPP, libc::ENOSYS] {
             let lock = failed(code).unwrap();
-            assert!(lock.is_some_and(|lock| lock._file.is_none()), "{code}");
+            assert!(lock.is_some_and(|lock| lock.file.is_none()), "{code}");
         }
         for code in [libc::EIO, libc::EACCES] {
             assert!(

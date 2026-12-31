@@ -117,6 +117,14 @@ test("mouse and keyboard are recorded, also where the page hides its events", as
   assert.doesNotMatch(JSON.stringify(events), /"a"|button|text|Label/i);
 });
 
+test("only the main button of the mouse makes a click", async () => {
+  const tab = await open("buttons");
+  await tab.run(`window.others = 0; addEventListener("auxclick", () => (others += 1));`);
+  for (const button of ["left", "middle", "right"]) await tab.click(10, 10, { button });
+  await tab.until("others === 2");
+  assert.deepEqual(await tab.recorded(), [["click", "mouse_keyboard"]]);
+});
+
 test("a click on a label is one click, and so is a key press on a button", async () => {
   const tab = await open("label");
   await tab.click(100, 60);

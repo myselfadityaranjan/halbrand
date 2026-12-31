@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 import halbrand as hb
-from halbrand import niniel
+from halbrand import demo
 from halbrand.adapters import import_traces
 from halbrand.cli import main
 
@@ -20,9 +20,9 @@ def _verdicts(report: dict) -> dict[tuple[str, ...], str]:
 @pytest.mark.parametrize(
     ("preset", "made", "tables"),
     [
-        ("harness", niniel.harness_study, {*TABLES} - {"splits"}),
-        ("companion", niniel.companion_agent_cohort, {*TABLES} - {"outcomes"}),
-        ("nine_agents", niniel.nine_agent_benchmark, {*TABLES} - {"splits", "outcomes"}),
+        ("harness", demo.harness_study, {*TABLES} - {"splits"}),
+        ("companion", demo.companion_agent_cohort, {*TABLES} - {"outcomes"}),
+        ("nine_agents", demo.nine_agent_benchmark, {*TABLES} - {"splits", "outcomes"}),
     ],
 )
 def test_a_preset_is_on_disk_what_its_function_returns(tmp_path: Path, preset, made, tables):
@@ -39,15 +39,15 @@ def test_a_preset_is_on_disk_what_its_function_returns(tmp_path: Path, preset, m
 
 def test_the_archive_has_as_many_tasks_as_the_page_says() -> None:
     page = (Path(__file__).parent.parent / "docs/demos.md").read_text("utf-8")
-    tasks = {row["block_id"] for row in niniel.grey_havens_archive()["assignments"]}
+    tasks = {row["block_id"] for row in demo.grey_havens_archive()["assignments"]}
     assert f"| `grey_havens_archive` | The nine agents on {len(tasks)} tasks, " in page
 
 
 def test_a_seed_is_used_or_refused(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
-    assert niniel.harness_study(seed=1) != niniel.harness_study(seed=2)
-    assert niniel.nine_agent_benchmark(seed=1) != niniel.nine_agent_benchmark(seed=2)
-    assert niniel.grey_havens_archive(seed=1) != niniel.grey_havens_archive(seed=2)
-    assert niniel.grey_havens_archive(seed=111) == niniel.grey_havens_archive()
+    assert demo.harness_study(seed=1) != demo.harness_study(seed=2)
+    assert demo.nine_agent_benchmark(seed=1) != demo.nine_agent_benchmark(seed=2)
+    assert demo.grey_havens_archive(seed=1) != demo.grey_havens_archive(seed=2)
+    assert demo.grey_havens_archive(seed=111) == demo.grey_havens_archive()
     first, second = (
         hb.Study.synthetic(tmp_path / f"{seed}.hb", preset="nine_agents", seed=seed).bundle
         for seed in (1, 2)
@@ -58,7 +58,7 @@ def test_a_seed_is_used_or_refused(tmp_path: Path, capfd: pytest.CaptureFixture[
         hb.Study.synthetic(tmp_path / "refused.hb", preset="companion", seed=1)
     for seed in (-1, 2**63, 2**200):
         with pytest.raises(ValueError, match=f"from 0 to {2**63 - 1} .got {seed}"):
-            niniel.harness_study(seed=seed)
+            demo.harness_study(seed=seed)
     with pytest.raises(ValueError, match="no made-up study called 'other'"):
         hb.Study.synthetic(tmp_path / "refused.hb", preset="other")  # type: ignore[arg-type]
     command = ["demo", "--preset", "companion", "--seed", "1"]
@@ -70,27 +70,27 @@ def test_a_seed_is_used_or_refused(tmp_path: Path, capfd: pytest.CaptureFixture[
 def test_wrong_numbers_are_named() -> None:
     counted = "is a whole number from 0 to 100000 .got"
     for make, wrong, message in [
-        (niniel.nine_agent_benchmark, {"blocks": -1}, f"blocks {counted} -1"),
-        (niniel.nine_agent_benchmark, {"blocks": 100_001}, f"blocks {counted} 100001"),
-        (niniel.companion_agent_cohort, {"fit_blocks": -1}, f"fit_blocks {counted} -1"),
-        (niniel.companion_agent_cohort, {"test_blocks": 1.5}, f"test_blocks {counted} 1.5"),
+        (demo.nine_agent_benchmark, {"blocks": -1}, f"blocks {counted} -1"),
+        (demo.nine_agent_benchmark, {"blocks": 100_001}, f"blocks {counted} 100001"),
+        (demo.companion_agent_cohort, {"fit_blocks": -1}, f"fit_blocks {counted} -1"),
+        (demo.companion_agent_cohort, {"test_blocks": 1.5}, f"test_blocks {counted} 1.5"),
         (
-            niniel.companion_agent_cohort,
+            demo.companion_agent_cohort,
             {"calibration_blocks": -2},
             f"calibration_blocks {counted}",
         ),
-        (niniel.companion_continuity_cohort, {"people_per_cohort": 2**70}, "people_per_cohort is"),
-        (niniel.companion_continuity_cohort, {"min_samples": -1}, f"min_samples {counted} -1"),
-        (niniel.companion_continuity_cohort, {"shift": 2**40}, "shift is a whole number from -"),
-        (niniel.nine_agent_benchmark, {"blocks": 0}, "at least one task and one runner"),
-        (niniel.nine_agent_benchmark, {"runners": []}, "at least one task and one runner"),
+        (demo.companion_continuity_cohort, {"people_per_cohort": 2**70}, "people_per_cohort is"),
+        (demo.companion_continuity_cohort, {"min_samples": -1}, f"min_samples {counted} -1"),
+        (demo.companion_continuity_cohort, {"shift": 2**40}, "shift is a whole number from -"),
+        (demo.nine_agent_benchmark, {"blocks": 0}, "at least one task and one runner"),
+        (demo.nine_agent_benchmark, {"runners": []}, "at least one task and one runner"),
     ]:
         with pytest.raises(ValueError, match=message):
             make(**wrong)
     for count in (-3, 4):
         with pytest.raises(ValueError, match=f"can list 3, 7 or 9 agents, not {count}"):
-            niniel.experiment_preset(count)  # type: ignore[arg-type]
-    assert '"agent-07"]' in niniel.experiment_preset(7)
+            demo.experiment_preset(count)  # type: ignore[arg-type]
+    assert '"agent-07"]' in demo.experiment_preset(7)
 
 
 def test_the_harness_demo_has_both_answers(
@@ -105,7 +105,7 @@ def test_the_harness_demo_has_both_answers(
     assert verdicts["careful", "quick"] == "holds"
     assert verdicts["twin-a", "twin-b"] == "depends_on_harness"
     assert hb.Study(out).bundle.read_study_config()["seed"] == 3
-    assert hb.Study(out).bundle.read_observations() == niniel.harness_study(seed=3)["observations"]
+    assert hb.Study(out).bundle.read_observations() == demo.harness_study(seed=3)["observations"]
 
     # The other steps work with it too, and the agents that nobody can tell apart stay unnamed.
     study = hb.Study(out)
@@ -118,7 +118,7 @@ def test_the_harness_demo_has_both_answers(
 
 
 def test_made_up_traces_lead_to_the_same_answer(tmp_path: Path) -> None:
-    assert niniel.write_harness_traces(tmp_path / "traces", seed=3) == 480
+    assert demo.write_harness_traces(tmp_path / "traces", seed=3) == 480
     report = import_traces(tmp_path / "traces", tmp_path / "study.hb")
     assert (report["tasks"], report["warnings"]) == (60, [])
     imported = hb.Study(tmp_path / "study.hb")
@@ -128,7 +128,7 @@ def test_made_up_traces_lead_to_the_same_answer(tmp_path: Path) -> None:
     assert found["answer"] == "yes"
     assert _verdicts(found) == _verdicts(made.check())
     with pytest.raises(ValueError, match="not an empty folder"):
-        niniel.write_harness_traces(tmp_path / "traces")
+        demo.write_harness_traces(tmp_path / "traces")
     (tmp_path / "file").touch()
     with pytest.raises(OSError, match="file"):
-        niniel.write_harness_traces(tmp_path / "file" / "traces")
+        demo.write_harness_traces(tmp_path / "file" / "traces")

@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 import halbrand as hb
-from halbrand.hollin import compute_agent_scorecard
+from halbrand.models import compute_agent_scorecard
 from study_factory import make_study, trial
 
 SPLITS = {"fit": 6, "selection": 3, "calibration": 6, "test": 4}

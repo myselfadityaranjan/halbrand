@@ -14,8 +14,8 @@ const [IMPORT_MAP] = readme.match(/^<script type="importmap">\n.*?^<\/script>$/m
 const PACKAGE = "/node_modules/@halbrand/browser/";
 
 /**
- * `receive` gets everything that is sent, where it was sent to and the path of the page that sent it.
- * It returns the status to answer with, or a promise of it. Without one it is 204.
+ * `receive` gets everything that is sent, and the request that brought it. It returns the status to
+ * answer with, or a promise of it. Without one it is 204. A redirect goes to the page elsewhere.
  *
  * A page is made with `page(name, script, body, headers, doctype)`, and its script says that it is done
  * with `ready = true`.
@@ -27,9 +27,8 @@ export async function startSite(receive = () => {}) {
     const file = pathname.replace(PACKAGE, "");
     if (request.method === "POST") {
       const parts = await Array.fromAsync(request);
-      const sender = new URL(request.headers.referer).pathname;
-      const status = await receive(JSON.parse(Buffer.concat(parts).toString()), pathname, sender);
-      response.writeHead(status ?? 204).end();
+      const status = await receive(JSON.parse(Buffer.concat(parts).toString()), request);
+      response.writeHead(status ?? 204, { location: "/elsewhere" }).end();
     } else if (pages.has(pathname)) {
       const { html, headers } = pages.get(pathname);
       response.writeHead(200, { "content-type": "text/html; charset=utf-8", ...headers }).end(html);

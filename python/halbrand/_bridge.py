@@ -36,26 +36,6 @@ def _rows(raw: str) -> list[dict[str, Any]]:
     return value
 
 
-def core_version() -> str:
-    """The version of Halbrand.
-
-    >>> import halbrand as hb
-    >>> hb.core_version() == hb.__version__
-    True
-    """
-    return _core.core_version()
-
-
-def sha256_hex(data: bytes) -> str:
-    """The SHA-256 checksum of some bytes, as in the manifest of a study.
-
-    >>> import halbrand as hb
-    >>> hb.sha256_hex(b"halbrand")
-    '9b0f6ea23b22a3b806b978342613c55cfdf6469cfe7e7b6320b813e324770731'
-    """
-    return _core.sha256_hex_bytes(data)
-
-
 def parse_study_toml(src: str) -> dict[str, Any]:
     """The settings in the text of a study.toml, with the default of each that is missing.
 
@@ -95,22 +75,7 @@ def validate_labels(
 
 
 def verify_bundle_compatibility(expected: dict[str, Any], actual: dict[str, Any]) -> bool:
-    """Checks that a model fits the features it is given. Returns True, or raises if not.
-
-    >>> import halbrand as hb
-    >>> spec = {
-    ...     "model_id": "my-model",
-    ...     "view_name": "counts_v1",
-    ...     "view_revision": "1",
-    ...     "cutoff_ms": 800,
-    ...     "candidate_set_version": "A,B",
-    ...     "feature_names": ["count_read"],
-    ...     "units": ["count"],
-    ...     "supported_profiles": ["event_stream"],
-    ... }
-    >>> hb.verify_bundle_compatibility(spec, spec)
-    True
-    """
+    """Checks that a model fits the features it is given. Returns True, or raises if not."""
     return _core.verify_bundle_compatibility_json(json.dumps(expected), json.dumps(actual))
 
 
@@ -273,16 +238,7 @@ def replay_bounded_queue(
     capacity: int,
     cutoff_ms: int,
 ) -> dict[str, Any]:
-    """What is left of a trial's events if a recorder can only hold `capacity` of them.
-
-    >>> import halbrand as hb
-    >>> events = hb.Study.synthetic("demo.hb").bundle.read_observations()
-    >>> run = "fit-00000/A/X"
-    >>> events = [event for event in events if event["trial_id"] == run]
-    >>> kept = hb.replay_bounded_queue(run, events, capacity=2, cutoff_ms=800)
-    >>> kept["ingestion"]["dropped_count"], kept["replay"]["state"]
-    (1, 'degraded')
-    """
+    """What is left of a trial's events if a recorder can only hold `capacity` of them."""
     raw = _core.replay_bounded_queue_json(
         trial_id, json.dumps(observations), int(capacity), int(cutoff_ms)
     )
@@ -539,28 +495,3 @@ def brier_calibration(
     )
     report: CalibrationReport = json.loads(raw)
     return report
-
-
-def apply_withdrawal(ledger: dict[str, Any], record_id: str, reason: str) -> dict[str, Any]:
-    """A withdrawal ledger with one more withdrawal in it, and what that affects.
-
-    `Study.withdraw` does this for a study.
-
-    >>> import halbrand as hb
-    >>> ledger = hb.Study.synthetic("demo.hb").bundle.read_ledger()
-    >>> result = hb.apply_withdrawal(ledger, "fit-00000/A/X", "the owner asked")
-    >>> result["ledger"]["revoked_reasons"]
-    {'fit-00000/A/X': 'the owner asked'}
-    """
-    return _object(_core.apply_withdrawal_json(json.dumps(ledger), record_id, reason))
-
-
-def ensure_record_permitted(ledger: dict[str, Any], record_id: str) -> bool:
-    """Checks that a record was not withdrawn. Returns True, or raises `WithdrawnError`.
-
-    >>> import halbrand as hb
-    >>> ledger = hb.Study.synthetic("demo.hb").bundle.read_ledger()
-    >>> hb.ensure_record_permitted(ledger, "fit-00000/A/X")
-    True
-    """
-    return _core.ensure_record_permitted_json(json.dumps(ledger), record_id)

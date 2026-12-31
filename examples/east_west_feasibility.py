@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 import halbrand as hb
-from halbrand.niniel import east_west_panel
+from halbrand.demo import east_west_panel
 
 Key = str | None
 
