@@ -1,3 +1,4 @@
+use halbrand_anor::text::printable;
 use halbrand_anor::AnorError;
 use thiserror::Error;
 
@@ -122,7 +123,10 @@ pub enum HollinError {
     },
 
     /// `study.toml` has another value than when the models were trained.
-    #[error("{name} in study.toml changed since training, {change}; train again")]
+    #[error(
+        "{} in study.toml changed since training, {change}; train again",
+        printable(.name)
+    )]
     SettingChanged {
         /// The setting.
         name: String,
