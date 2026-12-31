@@ -52,7 +52,6 @@ pub(super) struct ToolCall {
 pub(super) const ANY_TOOLS: &str = "otel";
 
 pub(super) const TOOL_CALLS: &[ToolCall] = &[
-    tool_call(Sign::Operation("execute_tool"), CONVENTION),
     ToolCall {
         tools: "gemini-cli",
         ..tool_call(Sign::Operation("tool_call"), GEMINI)
@@ -66,6 +65,7 @@ pub(super) const TOOL_CALLS: &[ToolCall] = &[
         is_named_after_tool: true,
         ..tool_call(Sign::Attribute("codex.tool.phase", "dispatch"), CODEX)
     },
+    tool_call(Sign::Operation("execute_tool"), CONVENTION),
     tool_call(
         Sign::Attribute("openinference.span.kind", "TOOL"),
         OPENINFERENCE,
