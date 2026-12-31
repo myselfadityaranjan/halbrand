@@ -90,6 +90,7 @@ impl Study {
         only: &Selection,
         progress: &(dyn Fn(u8) + Sync),
     ) -> Result<CheckReport> {
+        self.stop.check()?;
         let mut contents = self.bundle.load()?;
         let checked = check_contents(&contents, only, &self.stop, progress)?;
         let mut report = CheckReport {
@@ -120,6 +121,7 @@ pub fn check_traces(
     only: &Selection,
     progress: &(dyn Fn(u8) + Sync),
 ) -> Result<(CheckReport, ImportReport)> {
+    options.stop.check()?;
     let import = import::read(traces.as_ref(), options).map_err(|error| match error {
         // Its message is about outsiders, which a check does not have.
         Error::Import(ImportError::OneAgent { .. }) => CheckError::OneAgent.into(),

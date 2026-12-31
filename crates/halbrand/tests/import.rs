@@ -509,6 +509,26 @@ fn a_stopped_import_leaves_nothing_behind() {
 }
 
 #[test]
+fn a_call_that_is_stopped_before_it_begins_names_no_other_problem() {
+    let folder = tempdir().unwrap();
+    let nowhere = folder.path().join("nowhere");
+    let import = ImportOptions::default();
+    import.stop.stop();
+    let versions = DiffOptions {
+        import: import.clone(),
+        ..DiffOptions::default()
+    };
+    let errors = [
+        Study::import(&nowhere, "", &import).unwrap_err(),
+        check_traces(&nowhere, &import, &Selection::default(), &|_| ()).unwrap_err(),
+        diff(&nowhere, &nowhere, &versions, &|_| ()).unwrap_err(),
+    ];
+    for error in errors {
+        assert!(matches!(error, Error::Stopped), "{error}");
+    }
+}
+
+#[test]
 fn stopping_one_study_does_not_stop_the_others_that_were_imported_alike() {
     let folder = traces(3);
     let at = |name: &str| folder.path().join(name);

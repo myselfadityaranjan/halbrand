@@ -13,6 +13,7 @@ impl Study {
     /// Trials that were added since the last plan join the part of their task. This is also the
     /// step that accepts changes to `study.toml`.
     pub fn plan(&self) -> Result<PlanReport> {
+        self.stop.check()?;
         let mut contents = self.bundle.load_newest()?;
         let plan = before_a_step(&mut contents)?;
         self.bundle

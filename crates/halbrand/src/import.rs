@@ -70,6 +70,8 @@ impl Study {
         out: impl AsRef<Path>,
         options: &ImportOptions,
     ) -> Result<(Self, ImportReport)> {
+        let stop = &options.stop;
+        stop.check()?;
         // Without a dot or a slash at its end, which would hide the name of the folder.
         let out: PathBuf = out.as_ref().components().collect();
         if out.as_os_str().is_empty() {
@@ -77,7 +79,6 @@ impl Study {
             return Err(Error::Setting(problem.to_owned()));
         }
         Bundle::check_is_free(&out)?;
-        let stop = &options.stop;
         let planned = read(traces.as_ref(), options)?;
         let unfinished = Unfinished::start(&out)?;
         write(&unfinished.study(), &planned, options)?;

@@ -329,13 +329,20 @@ fn every_step_takes_a_large_seed() {
     }
 }
 
+/// Some steps would also fail for another reason in the last two studies.
 #[test]
 fn every_step_stops_when_it_is_asked_to_and_stores_nothing() {
-    let (_folder, study) = easy_study();
-    study.plan().unwrap();
-    study.fit(&TREE).unwrap();
-    let root = study.bundle().root().to_owned();
-    let before = files(&root);
+    let (_folder, trained) = easy_study();
+    trained.plan().unwrap();
+    trained.fit(&TREE).unwrap();
+    let (_folder, never_trained) = easy_study();
+    let folder = tempdir().unwrap();
+    let without_runs = Study::create(folder.path().join("s.hb"), STUDY, NewStudy::default());
+    let studies = [
+        ("trained", trained),
+        ("never trained", never_trained),
+        ("without runs", without_runs.unwrap()),
+    ];
     type Step = fn(&Study) -> Result<(), Error>;
     let steps: [(&str, Step); 8] = [
         ("plan", |s| s.plan().map(drop)),
@@ -347,12 +354,16 @@ fn every_step_stops_when_it_is_asked_to_and_stores_nothing() {
         ("withdraw", |s| s.withdraw("t0/A/X", "asked").map(drop)),
         ("delete", |s| s.delete_withdrawn().map(drop)),
     ];
-    for (name, step) in steps {
-        let study = Study::open(&root);
-        study.stop_signal().stop();
-        let error = step(&study).unwrap_err();
-        assert!(matches!(error, Error::Stopped), "{name}: {error}");
-        assert_eq!(files(&root), before, "{name}");
+    for (kind, study) in studies {
+        let root = study.bundle().root().to_owned();
+        let before = files(&root);
+        for (name, step) in steps {
+            let study = Study::open(&root);
+            study.stop_signal().stop();
+            let error = step(&study).unwrap_err();
+            assert!(matches!(error, Error::Stopped), "{name}, {kind}: {error}");
+            assert_eq!(files(&root), before, "{name}, {kind}");
+        }
     }
 }
 
