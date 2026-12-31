@@ -15,6 +15,7 @@ pub use error::{AnorError, AnorResult};
 pub use json::{read_json, read_stored_json, stored_json_problem};
 pub use lineage::{
     ArtifactLineageGraph, ArtifactNode, WithdrawalAuditEntry, WithdrawalImpact, WithdrawalLedger,
+    TRIAL,
 };
 pub use manifest::{
     sha256_hex, verify_bundle_compatibility, BundleCompatibilitySpec, ImportedWith, RunManifest,

@@ -154,16 +154,23 @@ pub struct WithdrawalLedger {
 /// All that stays of the reasons once the data is deleted. They can hold a name or an address.
 const WITHDRAWN: &str = "withdrawn";
 
+/// The kind of a node that stands for a trial.
+pub const TRIAL: &str = "trial";
+
 impl WithdrawalLedger {
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Forgets whose trials these were and why anyone withdrew, because their data is deleted.
-    /// All that was withdrawn stays withdrawn, so that nobody adds the data again.
+    /// Forgets whose the withdrawn trials were and why anyone withdrew, because their data is
+    /// deleted. All that was withdrawn stays withdrawn, so that nobody adds the data again.
     pub fn forget(&mut self, trials: &BTreeSet<String>) {
-        for trial in trials {
-            self.graph.register(trial, "trial", Vec::new());
+        // A trial that has no row in any table can still be here.
+        let known = self.graph.revoked().filter(|node| node.kind == TRIAL);
+        let known = known.map(|node| node.artifact_id.clone());
+        let trials: BTreeSet<String> = known.chain(trials.iter().cloned()).collect();
+        for trial in &trials {
+            self.graph.register(trial, TRIAL, Vec::new());
             // Nothing else says from now on that the trial was withdrawn.
             self.revoked_reasons
                 .insert(trial.clone(), WITHDRAWN.to_owned());

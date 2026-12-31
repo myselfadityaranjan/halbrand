@@ -456,21 +456,60 @@ fn a_deletion_keeps_no_reason_and_no_link_to_the_person() {
     );
 }
 
+/// A trial of the person can have lost its row in one table or in all of them before that.
+#[test]
+fn after_a_deletion_the_ledger_links_no_trial_to_its_person() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    let mut trials = ["t1", "t2", "unassigned", "gone"].map(|t| assignment(t, Some("jane")));
+    trials[1].participant_id = Some("person-2".into());
+    bundle.write_assignments(&trials).unwrap();
+    bundle.write_assignments(&trials[..2]).unwrap();
+    let events = ["t1", "t2", "unassigned"].map(|trial| observation(trial, 0));
+    bundle.write_observations(&events).unwrap();
+    let withdrawn = bundle.revoke("jane", "asked").unwrap().impact;
+    assert_eq!(
+        withdrawn.tainted_artifacts,
+        ["gone", "model/m", "t1", "unassigned"]
+    );
+    let deleted = bundle.delete_withdrawn().unwrap();
+    assert_eq!(deleted.trials, 2);
+
+    let ledger = bundle.ledger().unwrap();
+    assert_eq!(ledger.graph.descendants("jane"), [""; 0]);
+    for trial in ["t1", "unassigned", "gone"] {
+        assert_eq!(ledger.graph.get(trial).unwrap().parents, [""; 0], "{trial}");
+        assert!(ledger.is_withdrawn(trial), "{trial}");
+    }
+    let log = ledger.audit_log.iter();
+    let log: Vec<_> = log
+        .map(|entry| (entry.record_id.as_str(), entry.affected_artifacts.join(" ")))
+        .collect();
+    let deletion = ("*", "model/m".to_owned());
+    assert_eq!(log, [("jane", "model/m".to_owned()), deletion]);
+}
+
 /// The manifest lists the trials of the first test.
 #[test]
 fn a_deletion_says_if_the_first_test_still_names_the_trial() {
-    let was_kept = |tested: &str| {
+    let was_kept = |tested: &str, is_dropped: bool| {
         let (_folder, bundle) = empty_study();
         small_study(&bundle);
         let split = split(tested, "g", SplitRole::Test);
         bundle.write_splits(&[split], None).unwrap();
         bundle.record_test_opening(&names(&["m"])).unwrap();
         bundle.revoke("t1", "asked").unwrap();
+        if is_dropped {
+            bundle.write_splits(&[], None).unwrap();
+            let left = [assignment("t2", Some("person-2"))];
+            bundle.write_assignments(&left).unwrap();
+        }
         let kept = bundle.delete_withdrawn().unwrap().kept;
         let of_test = "manifest.json keeps the IDs of the trials that were in the first test";
         kept.iter().any(|line| line == of_test)
     };
-    assert_eq!((was_kept("t1"), was_kept("t2")), (true, false));
+    assert!(was_kept("t1", false) && was_kept("t1", true));
+    assert!(!was_kept("t2", false) && !was_kept("t2", true));
 }
 
 /// Someone can delete a model by hand first.
@@ -579,6 +618,14 @@ proptest! {
                 Step::Delete => {
                     bundle.delete_withdrawn().unwrap();
                     deleted = trials;
+                    // Nothing says any more whose the withdrawn trials were.
+                    let ledger = bundle.ledger().unwrap();
+                    for who in (0..3).filter(|who| people[*who]).map(person) {
+                        prop_assert_eq!(ledger.graph.descendants(&who), [""; 0]);
+                    }
+                    for entry in &ledger.audit_log {
+                        prop_assert_eq!(&entry.affected_artifacts, &[""; 0]);
+                    }
                 }
             }
             for i in 0..4 {

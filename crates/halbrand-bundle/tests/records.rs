@@ -1133,6 +1133,45 @@ fn a_withdrawn_trial_is_neither_in_a_test_nor_left_out_of_it() {
     assert_eq!((later.left_out, later.added), (vec![], vec![]));
 }
 
+/// Nobody can be asked to put the rows of a withdrawn trial back.
+#[test]
+fn a_withdrawn_trial_without_a_row_is_not_left_out_of_a_test() {
+    let without_t1 = |bundle: &Bundle| {
+        bundle.write_splits(&[], None).unwrap();
+        let left = [assignment("t2", Some("person-2"))];
+        bundle.write_assignments(&left).unwrap();
+    };
+    for withdrawn in ["t1", "person-1"] {
+        for (is_dropped_first, is_deleted) in [(true, false), (false, false), (false, true)] {
+            let case = format!("{withdrawn}, {is_dropped_first}, {is_deleted}");
+            let (_folder, bundle) = empty_study();
+            small_study(&bundle);
+            let row = split("t1", "g", SplitRole::Test);
+            bundle.write_splits(&[row], None).unwrap();
+            let opened = || {
+                // The withdrawal blocks the model of the first test.
+                bundle.write_model("n", "{}\n", &names(&[])).unwrap();
+                bundle.record_test_opening(&names(&["n"])).unwrap()
+            };
+            opened();
+            if is_dropped_first {
+                without_t1(&bundle);
+                assert_eq!(opened().left_out, ["t1"], "{case}");
+            }
+            bundle.revoke(withdrawn, "asked").unwrap();
+            if is_deleted {
+                bundle.delete_withdrawn().unwrap();
+            }
+            if !is_dropped_first {
+                without_t1(&bundle);
+            }
+            assert_eq!(opened().left_out, [""; 0], "{case}");
+            bundle.delete_withdrawn().unwrap();
+            assert_eq!(opened().left_out, [""; 0], "{case}");
+        }
+    }
+}
+
 #[test]
 fn texts_that_repeat_are_kept_once() {
     let (_folder, bundle) = empty_study();

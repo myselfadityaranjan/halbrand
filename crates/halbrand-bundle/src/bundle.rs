@@ -9,7 +9,7 @@ use halbrand_anor::{
     read_stored_json, validate_identifier, validate_label_trust, validate_one_row_per_trial,
     validate_one_target_per_trial, AnorError, AssignmentRecord, ClockDomain, ContextRecord,
     LabelRecord, ObservationRecord, OutcomeRecord, RunManifest, StudyConfig, TestOpening,
-    WithdrawalAuditEntry, WithdrawalImpact, WithdrawalLedger, BUNDLE_FORMAT,
+    WithdrawalAuditEntry, WithdrawalImpact, WithdrawalLedger, BUNDLE_FORMAT, TRIAL,
 };
 use halbrand_gil::GIL_EXTRACTOR_REVISION;
 use halbrand_westfold::{SplitRole, TrialSplitRow};
@@ -91,7 +91,7 @@ pub struct TestUse {
     pub times_opened: usize,
     /// How many other models were tested on it.
     pub other_models_tested_before: usize,
-    /// Trials that were in it the first time, and are not any more.
+    /// Trials that were in it the first time and are not any more, although nobody withdrew them.
     pub left_out: Vec<String>,
     /// Trials that joined it after the first time.
     pub added: Vec<String>,
@@ -373,15 +373,10 @@ impl Bundle {
                     change.delete(name);
                 }
             }
-            let mut openings = change.manifest.test_set_openings.iter();
-            let was_tested =
-                openings.any(|o| o.trials.as_ref().is_some_and(|t| !t.is_disjoint(&gone)));
             let anyone = ledger.revoked_reasons.len();
-            // The ledger can know whose a trial was that no table names any more.
-            let revoked = ledger.graph.revoked().filter(|node| node.kind == "trial");
-            let mut known = gone.clone();
-            known.extend(revoked.map(|node| node.artifact_id.clone()));
-            ledger.forget(&known);
+            ledger.forget(&gone);
+            let mut first_test = change.manifest.first_test_trials().into_iter().flatten();
+            let was_tested = first_test.any(|trial| ledger.is_withdrawn(trial));
             ledger.audit_log.push(WithdrawalAuditEntry {
                 record_id: "*".to_owned(),
                 reason: "delete_withdrawn".to_owned(),
@@ -649,9 +644,11 @@ pub(crate) fn open_test(
     model_names: &BTreeSet<String>,
     mut sealed: BTreeSet<String>,
 ) -> Result<TestUse> {
-    let people = read_people(change.before())?;
-    let withdrawn = withdrawn_trials(&ledger(change.before())?, people_in(&people));
-    sealed.retain(|trial| !withdrawn.contains(trial));
+    let ledger = ledger(change.before())?;
+    let withdrawn = withdrawn_trials(&ledger, people_in(&read_people(change.before())?));
+    // One that has no row any more is only in the ledger.
+    let is_withdrawn = |trial: &String| withdrawn.contains(trial) || ledger.is_withdrawn(trial);
+    sealed.retain(|trial| !is_withdrawn(trial));
     let mut models = BTreeMap::new();
     for name in model_names {
         let file = format!("model/{name}.json");
@@ -664,7 +661,7 @@ pub(crate) fn open_test(
     let first = first.unwrap_or(&sealed);
     let left_out = first
         .difference(&sealed)
-        .filter(|trial| !withdrawn.contains(*trial));
+        .filter(|trial| !is_withdrawn(trial));
     let left_out = left_out.cloned().collect();
     let added = sealed.difference(first).cloned().collect();
     let openings = &mut change.manifest.test_set_openings;
@@ -795,7 +792,7 @@ fn link_to_participants<'a>(
         let known = ledger.graph.get(trial);
         // One that was withdrawn stays withdrawn, whoever it is said to be from later.
         if known.is_none_or(|node| !node.revoked && node.parents != parents) {
-            ledger.register(trial, "trial", parents);
+            ledger.register(trial, TRIAL, parents);
         }
     }
 }
