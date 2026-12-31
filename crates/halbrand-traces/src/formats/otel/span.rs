@@ -6,7 +6,7 @@ use super::names::{
     Form, InEvent, Name, Sign, ToolCall, ARGUMENTS, ARGUMENTS_IN_EVENT, CALL_ID, CUT, ERROR,
     ERROR_IN_EVENT, HANDOFF, NO_CALL_ID, OPERATION, PACKED, SERVICE, TOOL, TOOL_IN_SPAN,
 };
-use crate::fields::{optional_list, text};
+use crate::fields::{optional, optional_list, text};
 use crate::json::parse_json;
 use crate::trace::TraceError;
 
@@ -70,7 +70,8 @@ pub(super) fn read_spans<'a>(
                     start: above_zero(span, "startTimeUnixNano"),
                     end: above_zero(span, "endTimeUnixNano"),
                     is_of_server: span.get("kind").is_some_and(|kind| *kind == SERVER),
-                    has_lost_attributes: above_zero(span, "droppedAttributesCount").is_some(),
+                    has_lost_attributes: optional(span, "droppedAttributesCount")
+                        .is_some_and(|count| *count != 0 && count != "0"),
                     has_failed: span
                         .pointer("/status/code")
                         .is_some_and(|code| *code == FAILED),

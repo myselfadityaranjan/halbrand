@@ -8,6 +8,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use halbrand_anor::shortened;
+use serde::de::IgnoredAny;
 use serde_json::Value;
 
 use self::names::{
@@ -19,6 +20,7 @@ use self::span::{read_spans, Span};
 use super::outage::{refuse_outage, refuse_outage_code};
 use super::Traces;
 use crate::action::Actions;
+use crate::json::parse_json;
 use crate::recorder::Recorder;
 use crate::spans::{Spans, NAMES_SHOWN, SHOWN};
 use crate::tools::is_name;
@@ -185,7 +187,7 @@ impl File<'_> {
                 problem: format!("the span of a tool call has no {what}"),
             };
             let tool = call.tool.ok_or_else(|| lacks("name of its tool"))?;
-            let start = span.start.ok_or_else(|| lacks("start time"))?;
+            let start = span.start.ok_or_else(|| lacks("usable start time"))?;
             calls.push((start, tool, span, call.tools));
         }
         // Spans are written when they end. Those that start together stay as they are in the file.
@@ -333,9 +335,11 @@ pub(super) fn refuse_other_forms(entries: &[Value]) -> Result<(), TraceError> {
 
 /// The same for a text that is not JSON as a whole, such as one object after another.
 pub(super) fn refuse_other_text(text: &str) -> Result<(), TraceError> {
-    let mut values = serde_json::Deserializer::from_str(text).into_iter::<Value>();
-    if let Some(Ok(first)) = values.next() {
-        refuse_other_forms(&[first])?;
+    // The values of a damaged text would fill the memory for nothing.
+    let mut values = serde_json::Deserializer::from_str(text).into_iter::<IgnoredAny>();
+    if let Some(Ok(_)) = values.next() {
+        let first = parse_json(&text[..values.byte_offset()]);
+        refuse_other_forms(first.as_slice())?;
     }
     // JavaScript shows an object as it stands in code.
     let mut lines = text.lines().take(100).map(str::trim_start);

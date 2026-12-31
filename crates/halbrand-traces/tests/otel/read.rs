@@ -1429,11 +1429,28 @@ fn a_call_without_a_start_spoils_only_its_own_run() {
         assert_eq!(steps_of(&traces[0]), ["1 a"], "{start}");
         let problem = traces[1].actions.as_ref().unwrap_err().to_string();
         assert!(
-            problem.ends_with("the span of a tool call has no start time"),
+            problem.ends_with("the span of a tool call has no usable start time"),
             "{problem}"
         );
     }
     assert!(spans(json!(5)).iter().all(|trace| trace.actions.is_ok()));
+}
+
+#[test]
+fn a_number_that_is_too_large_is_neither_a_time_nor_zero() {
+    let with_large = |name: &str| {
+        let arguments =
+            json!({"gen_ai.tool.call.arguments": {"command": "pytest", "limit": "BIG"}});
+        let tool = with(call(2, 1, (1, 2), "shell", arguments), name, "BIG");
+        only(&export(&[agent(1, 0, (0, 9)), tool]).replace("\"BIG\"", "1e999"))
+    };
+    let problem = with_large("startTimeUnixNano").actions.unwrap_err();
+    assert!(problem.to_string().ends_with("no usable start time"));
+    let open = with_large("endTimeUnixNano");
+    assert_eq!(steps_of(&open), ["1 shell test"]);
+    assert!(spans_of(&open).lacks_ends && !spans_of(&open).lacks_attributes);
+    let lost = with_large("droppedAttributesCount");
+    assert!(spans_of(&lost).lacks_attributes && !spans_of(&lost).lacks_ends);
 }
 
 /// What a run says whose agent ended with this error, status and names of exceptions: why it does

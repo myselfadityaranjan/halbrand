@@ -529,8 +529,12 @@ mod tests {
     fn a_large_text_that_is_damaged_needs_no_memory_for_its_values() {
         let numbers = "0,".repeat(9 << 20);
         let cut = format!("[{numbers}");
-        let most = peak_of(|| assert_eq!(parse_json(&cut), None));
-        assert!(most < 6 * cut.len() as u64, "{most}");
+        let of_text = peak_of(|| assert_eq!(parse_json(&cut), None));
+        let not_json = Err(TraceError::NotJson.to_string());
+        let of_file = peak_of(|| assert_eq!(traces(cut.as_bytes(), 10 * cut.len()), not_json));
+        for most in [of_text, of_file] {
+            assert!(most < 6 * cut.len() as u64, "{most}");
+        }
         // What can be mended is still read.
         let value = parse_json(&format!("[{numbers}NaN]")).unwrap();
         assert_eq!(value.as_array().unwrap().last(), Some(&Value::Null));
