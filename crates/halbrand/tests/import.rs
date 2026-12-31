@@ -9,7 +9,7 @@ use std::path::Path;
 use common::{files, trace, traces, write};
 use halbrand::records::LabelSource::SelfDeclared;
 use halbrand::records::{Factor, OutcomeRecord, TerminalStatus};
-use halbrand::{diff, Answer, DiffOptions, Error, ImportOptions, Study};
+use halbrand::{check_traces, diff, Answer, DiffOptions, Error, ImportOptions, Selection, Study};
 use halbrand_bundle::BundleError;
 use halbrand_traces::ImportError;
 use serde_json::{json, Value};
@@ -88,10 +88,8 @@ fn an_import_stores_how_the_runs_ended() {
     }
     let study = import(&folder, &ImportOptions::default()).unwrap();
     let expected = OutcomeRecord {
-        trial_id: "t0/one/alpha".to_owned(),
-        score: None,
-        solved: None,
         cost_usd: Some(0.25),
+        ..OutcomeRecord::new("t0/one/alpha")
     };
     assert_eq!(study.bundle().tables().unwrap().outcomes, [expected]);
 }
@@ -508,6 +506,89 @@ fn a_stopped_import_leaves_nothing_behind() {
     let error = import(&folder, &options).unwrap_err();
     assert!(matches!(error, Error::Stopped), "{error}");
     assert_eq!(names(folder.path()), ["traces".into()].into());
+}
+
+#[test]
+fn a_call_that_is_stopped_before_it_begins_names_no_other_problem() {
+    let folder = tempdir().unwrap();
+    let nowhere = folder.path().join("nowhere");
+    let import = ImportOptions::default();
+    import.stop.stop();
+    let versions = DiffOptions {
+        import: import.clone(),
+        ..DiffOptions::default()
+    };
+    let errors = [
+        Study::import(&nowhere, "", &import).unwrap_err(),
+        check_traces(&nowhere, &import, &Selection::default(), &|_| ()).unwrap_err(),
+        diff(&nowhere, &nowhere, &versions, &|_| ()).unwrap_err(),
+    ];
+    for error in errors {
+        assert!(matches!(error, Error::Stopped), "{error}");
+    }
+}
+
+#[test]
+fn stopping_one_study_does_not_stop_the_others_that_were_imported_alike() {
+    let folder = traces(3);
+    let at = |name: &str| folder.path().join(name);
+    let options = ImportOptions {
+        cutoffs: vec![1],
+        ..ImportOptions::default()
+    };
+    let import = |name: &str| Study::import(at("traces"), at(name), &options);
+    let (stopped, other) = (import("a.hb").unwrap().0, import("b.hb").unwrap().0);
+    let clone = stopped.clone();
+    stopped.stop_signal().stop();
+    for study in [&stopped, &clone] {
+        assert!(matches!(study.plan(), Err(Error::Stopped)));
+    }
+    other.plan().unwrap();
+    import("c.hb").unwrap();
+    let copy = ImportOptions {
+        cutoffs: vec![2],
+        ..options.clone()
+    };
+    check_traces(at("traces"), &copy, &Selection::default(), &|_| ()).unwrap();
+    let versions = DiffOptions {
+        agents: Some(["alpha".into(), "beta".into()]),
+        import: copy,
+        ..DiffOptions::default()
+    };
+    diff(at("traces"), at("traces"), &versions, &|_| ()).unwrap();
+}
+
+#[test]
+fn stopping_the_options_also_stops_the_study_that_was_imported_with_them() {
+    let folder = traces(3);
+    let options = ImportOptions::default();
+    let study = import(&folder, &options).unwrap();
+    study.plan().unwrap();
+    options.stop.stop();
+    assert!(matches!(study.plan(), Err(Error::Stopped)));
+    let written = study.bundle().write_outcomes(&[]);
+    assert!(matches!(written, Err(BundleError::Stopped)));
+}
+
+#[test]
+fn a_stop_reaches_what_is_still_used_although_the_study_in_between_is_gone() {
+    let folder = traces(3);
+    let at = |name: &str| folder.path().join(name);
+    let top = ImportOptions::default();
+    let (between, _) = Study::import(at("traces"), at("a.hb"), &top).unwrap();
+    let below = ImportOptions {
+        stop: between.stop_signal(),
+        ..ImportOptions::default()
+    };
+    let (study, _) = Study::import(at("traces"), at("b.hb"), &below).unwrap();
+    let bundle = between.bundle().clone();
+    drop((between, below));
+    study.plan().unwrap();
+    bundle.write_outcomes(&[]).unwrap();
+    top.stop.stop();
+    assert!(matches!(study.plan(), Err(Error::Stopped)));
+    let written = bundle.write_outcomes(&[]);
+    assert!(matches!(written, Err(BundleError::Stopped)));
 }
 
 #[test]

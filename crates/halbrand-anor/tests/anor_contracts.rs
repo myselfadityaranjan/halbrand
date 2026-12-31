@@ -1,9 +1,9 @@
 use halbrand_anor::{
     parse_study_toml, sha256_hex, validate_assignments, validate_label_trust, validate_observation,
     verify_bundle_compatibility, AnorError, AssignmentRecord, BundleCompatibilitySpec, ClaimLevel,
-    ClockDomain, ContinuityConfig, InputMode, LabelRecord, LabelSource, ObservationRecord,
-    PhysicalUnit, PlannedRole, QualityFlag, RecipeKind, RunManifest, TerminalStatus,
-    ViewDescriptor, WithdrawalLedger, DEFAULT_SEED,
+    ClockDomain, ContinuityConfig, LabelRecord, LabelSource, ObservationRecord, PhysicalUnit,
+    PlannedRole, QualityFlag, RecipeKind, RunManifest, TerminalStatus, ViewDescriptor,
+    WithdrawalLedger, DEFAULT_SEED,
 };
 use std::collections::BTreeMap;
 
@@ -458,27 +458,12 @@ fn with(study: &str, line: &str) -> String {
 #[test]
 fn assignment_register_preserves_timed_out_trials_and_rejects_duplicates() {
     let valid = vec![
+        AssignmentRecord::new("t-001", "east", PlannedRole::Known),
         AssignmentRecord {
-            trial_id: "t-001".into(),
-            block_id: "east".into(),
-            planned_role: PlannedRole::Known,
-            source_revision: "rev1".into(),
-            started_ms: 0,
-            terminal_status: TerminalStatus::Completed,
-            reason: None,
-            participant_id: None,
-            dropped_events: 0,
-        },
-        AssignmentRecord {
-            trial_id: "t-002".into(),
-            block_id: "east".into(),
-            planned_role: PlannedRole::Known,
-            source_revision: "rev1".into(),
             started_ms: 10,
             terminal_status: TerminalStatus::TimedOut,
             reason: Some("runner_timeout".into()),
-            participant_id: None,
-            dropped_events: 0,
+            ..AssignmentRecord::new("t-002", "east", PlannedRole::Known)
         },
     ];
     validate_assignments(&valid).expect("timed-out assignments must be preserved");
@@ -493,24 +478,7 @@ fn assignment_register_preserves_timed_out_trials_and_rejects_duplicates() {
 
 #[test]
 fn observation_validation_enforces_two_clock_causality() {
-    let bad = ObservationRecord {
-        trial_id: "t-001".into(),
-        stream_id: "s0".into(),
-        seq: 0,
-        event_kind: "read".into(),
-        occurred_ms: 900,
-        available_ms: 500,
-        device_ms: None,
-        clock_domain: ClockDomain::ServiceAvailability,
-        unit: PhysicalUnit::Count,
-        value: None,
-        dx: None,
-        dy: None,
-        segment_id: 0,
-        input_mode: InputMode::Programmatic,
-        quality_flags: vec![],
-        revision: 1,
-    };
+    let bad = ObservationRecord::new("t-001", 0, "read", 900, 500);
     assert_eq!(
         validate_observation(&bad).unwrap_err().to_string(),
         "available_ms cannot be before occurred_ms (trial 't-001')"
@@ -518,20 +486,19 @@ fn observation_validation_enforces_two_clock_causality() {
 }
 
 #[test]
-fn self_declared_labels_cannot_enter_primary_evaluation() {
-    let lbl = LabelRecord {
-        trial_id: "t-001".into(),
-        interval_start_ms: 0,
-        interval_end_ms: 800,
-        target: "agent-alpha".into(),
-        source: LabelSource::SelfDeclared,
-        confidence: 1.0,
-        segment_id: None,
-    };
-    assert!(matches!(
-        validate_label_trust(&lbl, false, false),
-        Err(AnorError::UntrustedLabelSource { .. })
-    ));
+fn labels_that_no_lab_verified_cannot_enter_primary_evaluation() {
+    for source in [LabelSource::SelfDeclared, LabelSource::Inferred] {
+        let label = LabelRecord {
+            source,
+            ..LabelRecord::new("t-001", "agent-alpha")
+        };
+        // The error names the source as the table does.
+        let expected = AnorError::UntrustedLabelSource {
+            trial_id: "t-001".into(),
+            source_kind: serde_json::from_value(serde_json::json!(source)).unwrap(),
+        };
+        assert_eq!(validate_label_trust(&label, false, false), Err(expected));
+    }
 }
 
 #[test]
@@ -587,6 +554,13 @@ fn a_model_is_refused_if_anything_about_its_input_differs() {
             other => panic!("{changed}: {other:?}"),
         }
     }
+    let mut other = model.clone();
+    other.units[1] = PhysicalUnit::Pixels;
+    let error = verify_bundle_compatibility(&model, &other).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        r#"bundle compatibility mismatch on 'units': expected '["count","count"]', found '["count","pixels"]'"#
+    );
     // The name of the model says nothing about its input.
     let renamed = BundleCompatibilitySpec {
         model_id: "tree".into(),
@@ -656,22 +630,9 @@ fn an_event_in_json_needs_only_what_it_says_itself() {
     let json = r#"{"trial_id": "t", "stream_id": "s", "seq": 0, "event_kind": "read",
         "occurred_ms": 5, "available_ms": 6, "clock_domain": "device_monotonic", "unit": "count"}"#;
     let expected = ObservationRecord {
-        trial_id: "t".into(),
         stream_id: "s".into(),
-        seq: 0,
-        event_kind: "read".into(),
-        occurred_ms: 5,
-        available_ms: 6,
-        device_ms: None,
         clock_domain: ClockDomain::DeviceMonotonic,
-        unit: PhysicalUnit::Count,
-        value: None,
-        dx: None,
-        dy: None,
-        segment_id: 0,
-        input_mode: InputMode::Programmatic,
-        quality_flags: vec![],
-        revision: 1,
+        ..ObservationRecord::new("t", 0, "read", 5, 6)
     };
     let read: ObservationRecord = serde_json::from_str(json).unwrap();
     assert_eq!(read, expected);

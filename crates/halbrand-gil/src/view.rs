@@ -10,17 +10,26 @@ use crate::GIL_EXTRACTOR_REVISION;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "&'static str")]
 pub enum ViewKind {
+    /// How often each action was used.
     CountsV1,
+    /// The counts, and whether the second event was a certain action.
     CountsBitV1,
+    /// Which action follows which.
     OrderV1,
+    /// Like `order_v1`, but `point` events are left out first, and the recording must be whole.
     PathV1,
+    /// The pace of a run.
     TimingV1,
+    /// How directly the pointer moves.
     PointerV1,
+    /// How often scrolling changes direction.
     ScrollV1,
+    /// The rhythm of typing, without the keys.
     TypingV1,
 }
 
 impl ViewKind {
+    /// Every view.
     pub const ALL: [Self; 8] = [
         Self::CountsV1,
         Self::CountsBitV1,
@@ -46,6 +55,7 @@ impl ViewKind {
             })
     }
 
+    /// The full name, such as `counts_v1`.
     pub fn canonical_name(self) -> &'static str {
         match self {
             Self::CountsV1 => "counts_v1",

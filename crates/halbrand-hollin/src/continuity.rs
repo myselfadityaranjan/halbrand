@@ -33,56 +33,97 @@ type Result<T> = std::result::Result<T, ContinuityError>;
 #[derive(Debug, Error, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum ContinuityError {
+    /// The list of features is empty.
     #[error("the samples need at least one feature")]
     NoFeatures,
+    /// A feature has no name.
     #[error("a feature has an empty name")]
     UnnamedFeature,
+    /// An enrolled person has no name.
     #[error("an enrolled person has an empty name (reference_id)")]
     UnnamedPerson,
+    /// Two features have this name.
     #[error("the feature '{0}' is listed twice")]
     FeatureTwice(String),
+    /// A sample has more or fewer values than there are features.
     #[error("sample {number} has {found} values, but there are {expected} features")]
     SampleWidth {
         /// Which sample it is, counted from 1.
         number: usize,
+        /// How many values it has.
         found: usize,
+        /// How many features there are.
         expected: usize,
     },
+    /// A value is so large that something must be wrong with it.
     #[error(
         "sample {number} has {value:?} for '{feature}', which is too large to be a measurement"
     )]
     TooLarge {
+        /// Which sample it is in, counted from 1.
         number: usize,
+        /// The feature that it belongs to.
         feature: String,
+        /// The value.
         value: f64,
     },
+    /// There is not one name for each sample.
     #[error("there are {samples} samples but {people} names; name the person of every sample")]
-    PeopleCount { samples: usize, people: usize },
+    PeopleCount {
+        /// How many samples there are.
+        samples: usize,
+        /// How many names there are.
+        people: usize,
+    },
+    /// The population has only this many people.
     #[error("the scales have to come from at least 2 people (got {0})")]
     OnePerson(usize),
+    /// All people have the same values.
     #[error("no feature varies between the people, so nothing can be compared")]
     NothingVaries,
+    /// The samples have other features than the population, or another order of them.
     #[error("the samples have the features {found}, but the population has {expected}")]
-    OtherFeatures { found: String, expected: String },
+    OtherFeatures {
+        /// The features of the samples.
+        found: String,
+        /// The features of the population.
+        expected: String,
+    },
+    /// A feature has another unit than in the population.
     #[error("the samples have '{feature}' in {}, but the population has it in {}", Name(.found), Name(.expected))]
     OtherUnit {
+        /// The feature.
         feature: String,
+        /// Its unit in the samples.
         found: PhysicalUnit,
+        /// Its unit in the population.
         expected: PhysicalUnit,
     },
+    /// A list needs one entry for each feature, and has more or fewer.
     #[error("there has to be one {what} for each of the {expected} features (got {found})")]
     OnePerFeature {
+        /// What the list holds.
         what: &'static str,
+        /// How many entries it has.
         found: usize,
+        /// How many features there are.
         expected: usize,
     },
+    /// A scale is not one that a population can have.
     #[error(
         "the scale of '{feature}' has to be a number above 0 that comes from at least 2 people \
          (got {:?} from {})", .scale.value, .scale.people
     )]
-    NotAScale { feature: String, scale: Scale },
+    NotAScale {
+        /// The feature that it is for.
+        feature: String,
+        /// The scale.
+        scale: Scale,
+    },
+    /// This number cannot be a distance or a threshold.
     #[error("a distance or a threshold is a number from 0 up (got {0:?})")]
     NotADistance(f64),
+    /// This number cannot be a share.
     #[error("the limit for false matches is a share from 0 to 1 (got {0:?})")]
     NotAShare(f64),
 }
@@ -99,7 +140,9 @@ impl<T: Serialize> fmt::Display for Name<T> {
 /// Something that is measured in every sample, such as the median time between two keys.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Feature {
+    /// The name of the feature.
     pub name: String,
+    /// What it is measured in.
     pub unit: PhysicalUnit,
 }
 
@@ -236,12 +279,28 @@ pub struct Distance {
 /// Why there is no distance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoDistance {
+    /// The study does not compare sessions with this input mode.
     InputModeNotAllowed(InputMode),
+    /// The session and the profile have different input modes.
     OtherInputMode,
+    /// They have different features.
     OtherFeatures,
+    /// They measure a feature in different units.
     OtherUnits,
-    FewSamples { found: usize, needed: usize },
-    FewFeatures { shared: usize, needed: usize },
+    /// The session has too few samples.
+    FewSamples {
+        /// How many it has.
+        found: usize,
+        /// How many it needs.
+        needed: usize,
+    },
+    /// Too few features can be compared.
+    FewFeatures {
+        /// How many can be.
+        shared: usize,
+        /// How many it takes.
+        needed: usize,
+    },
 }
 
 /// The two ways in which a comparison can stay without a distance.
@@ -254,6 +313,7 @@ pub enum Missing {
 }
 
 impl NoDistance {
+    /// Whether there was too little to go by, or nothing to compare.
     pub fn kind(self) -> Missing {
         match self {
             Self::FewSamples { .. } | Self::FewFeatures { .. } => Missing::Insufficient,
@@ -402,6 +462,7 @@ impl Population {
         })
     }
 
+    /// The features, in the order of the values.
     pub fn features(&self) -> &[Feature] {
         &self.features
     }
@@ -581,6 +642,7 @@ fn check_distance(distance: f64) -> Result<()> {
 /// The largest distance that still counts as the same person.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Threshold {
+    /// The distance, in scales of the population.
     pub distance: f64,
     /// Why the limit for false matches may not hold for other people.
     pub warning: Option<String>,
@@ -652,11 +714,17 @@ fn too_few_people(people: usize, limit: f64) -> Option<String> {
 /// What became of the genuine probes, or of the others.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ProbeCounts {
+    /// All of them.
     pub assigned: usize,
+    /// Those that have a distance.
     pub scored: usize,
+    /// Those without a distance because there was too little to go by.
     pub insufficient: usize,
+    /// Those without a distance because the two sessions cannot be compared.
     pub unsupported: usize,
+    /// Those with a distance up to the threshold.
     pub matches: usize,
+    /// Those with a larger distance.
     pub nonmatches: usize,
     /// The share of scored probes that match.
     pub rate: Option<f64>,
@@ -667,13 +735,19 @@ pub struct ProbeCounts {
 /// What a threshold does on people who took no part in choosing it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Evaluation {
+    /// The largest distance that counted as a match.
     pub threshold: f64,
+    /// Sessions that were compared with the profile of the same person.
     pub mate: ProbeCounts,
+    /// Sessions that were compared with the profile of someone else.
     pub nonmate: ProbeCounts,
+    /// The share of sessions of someone else that match, of those with a distance.
     pub false_match_rate: Option<f64>,
     /// The 95% interval, with all comparisons of one enrolled person as one piece of evidence.
     pub false_match_interval: Option<[f64; 2]>,
+    /// The share of sessions of the same person that do not match, of those with a distance.
     pub false_nonmatch_rate: Option<f64>,
+    /// The 95% interval of that share, computed in the same way.
     pub false_nonmatch_interval: Option<[f64; 2]>,
     /// What these people cannot show.
     pub warnings: Vec<String>,

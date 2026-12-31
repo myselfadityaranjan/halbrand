@@ -6,9 +6,8 @@ use std::fs;
 use std::path::Path;
 
 use halbrand::records::{
-    AssignmentRecord, ClockDomain, ContextRecord, InputMode, LabelRecord, LabelSource,
-    ObservationRecord, OutcomeRecord, PhysicalUnit, PlannedRole, SourceGranularity, TerminalStatus,
-    Trust,
+    AssignmentRecord, ContextRecord, LabelRecord, ObservationRecord, OutcomeRecord, PlannedRole,
+    TerminalStatus, Trust,
 };
 use halbrand::{NewStudy, Study};
 use halbrand_anor::sha256_hex;
@@ -90,72 +89,31 @@ pub fn easy(tasks: usize) -> Vec<Run> {
 }
 
 pub fn assignment(run: &Run) -> AssignmentRecord {
+    let role = if run.outsider {
+        PlannedRole::Outsider
+    } else {
+        PlannedRole::Known
+    };
     AssignmentRecord {
-        trial_id: run.id(),
-        block_id: run.task.clone(),
-        planned_role: if run.outsider {
-            PlannedRole::Outsider
-        } else {
-            PlannedRole::Known
-        },
-        source_revision: "v1".to_owned(),
-        started_ms: 0,
         terminal_status: run.status,
-        reason: None,
-        participant_id: None,
-        dropped_events: 0,
+        ..AssignmentRecord::new(run.id(), &run.task, role)
     }
 }
 
 pub fn events(run: &Run) -> Vec<ObservationRecord> {
     let actions = (0..).zip((100..).step_by(100)).zip(&run.actions);
     actions
-        .map(|((seq, at), action)| ObservationRecord {
-            trial_id: run.id(),
-            stream_id: "main".to_owned(),
-            seq,
-            event_kind: (*action).to_owned(),
-            occurred_ms: at - 10,
-            available_ms: at,
-            device_ms: None,
-            clock_domain: ClockDomain::ServiceAvailability,
-            unit: PhysicalUnit::Count,
-            value: None,
-            dx: None,
-            dy: None,
-            segment_id: 0,
-            input_mode: InputMode::Programmatic,
-            quality_flags: Vec::new(),
-            revision: 1,
-        })
+        .map(|((seq, at), action)| ObservationRecord::new(run.id(), seq, *action, at - 10, at))
         .collect()
 }
 
 pub fn context(run: &Run) -> ContextRecord {
-    ContextRecord {
-        trial_id: run.id(),
-        task_lineage: run.task.clone(),
-        application_family: "default".to_owned(),
-        runner: run.harness_in_context.unwrap_or(run.harness).to_owned(),
-        input_mode: InputMode::Programmatic,
-        condition: "default".to_owned(),
-        platform: String::new(),
-        protocol: String::new(),
-        source_granularity: SourceGranularity::EventStream,
-        factors: BTreeMap::new(),
-    }
+    let harness = run.harness_in_context.unwrap_or(run.harness);
+    ContextRecord::new(run.id(), &run.task, harness)
 }
 
 pub fn label(run: &Run) -> LabelRecord {
-    LabelRecord {
-        trial_id: run.id(),
-        interval_start_ms: 0,
-        interval_end_ms: 0,
-        target: run.label.unwrap_or(run.agent).to_owned(),
-        source: LabelSource::VerifiedLab,
-        confidence: 1.0,
-        segment_id: None,
-    }
+    LabelRecord::new(run.id(), run.label.unwrap_or(run.agent))
 }
 
 /// A study with these runs.
@@ -181,10 +139,9 @@ pub fn fill(study: &Study, runs: &[Run]) {
         .filter(|r| r.score.is_some() || r.solved.is_some());
     let outcomes: Vec<_> = ended
         .map(|run| OutcomeRecord {
-            trial_id: run.id(),
             score: run.score,
             solved: run.solved,
-            cost_usd: None,
+            ..OutcomeRecord::new(run.id())
         })
         .collect();
     if !outcomes.is_empty() {

@@ -12,14 +12,20 @@ use crate::table::{FrontierTable, Groups};
 /// One target of the lookup-against-threshold comparison.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileGapRow {
+    /// How many profiles must be matched.
     pub target: usize,
     /// Fewest false matches of any rule on these distances. None if it was not proved in time.
     pub best_lookup: Option<usize>,
     /// Proved bounds on `best_lookup`. Equal once it is proved.
     pub best_lookup_at_least: usize,
+    /// `best_lookup` is not higher than this.
     pub best_lookup_at_most: usize,
+    /// The smallest distance that must be accepted to match that many. It is -1 if nothing has to
+    /// be.
     pub smallest_threshold: i64,
+    /// How many profiles this threshold matches.
     pub threshold_pairs: usize,
+    /// How many comparisons it accepts that should be rejected.
     pub threshold_false_matches: usize,
     /// False matches that only the threshold is to blame for. None if `best_lookup` is.
     pub threshold_penalty: Option<usize>,
@@ -28,11 +34,17 @@ pub struct ProfileGapRow {
 /// Separates what the distances can do (`best_lookup`) from what a threshold makes of them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileGapReport {
+    /// Always `true`: these numbers do not say how a threshold does on new data.
     pub development_only: bool,
+    /// Profiles that have a distance.
     pub eligible_pairs: usize,
+    /// Profiles that were planned.
     pub assigned_pairs: usize,
+    /// Comparisons that should be rejected and have a distance.
     pub eligible_nonmates: usize,
+    /// Comparisons that should be rejected, as planned.
     pub assigned_nonmates: usize,
+    /// One row for each number of profiles that was asked for.
     pub comparison: Vec<ProfileGapRow>,
 }
 

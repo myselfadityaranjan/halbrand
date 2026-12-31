@@ -10,11 +10,17 @@ use crate::error::{empty, EstelResult};
 /// must get the same answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CeilingReport {
+    /// How many rows there are.
     pub n: usize,
+    /// How many different keys they have.
     pub distinct_keys: usize,
+    /// How many keys occur only once.
     pub singleton_keys: usize,
+    /// The most rows that a rule can get right.
     pub best_forced_correct: usize,
+    /// The rows that it then gets wrong.
     pub unavoidable_errors: usize,
+    /// Keys that rows with different labels share.
     pub conflicting_keys: Vec<String>,
 }
 

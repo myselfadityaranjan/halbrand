@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, MAIN_SEPARATOR};
 
 use halbrand_anor::text::{count, listed, printable, with_examples, wrap, wrap_after};
-use halbrand_anor::AssignmentRecord;
+use halbrand_anor::{AssignmentRecord, TRIAL};
 use halbrand_bundle::{json_file, Bundle, NewStudy, Record};
 use halbrand_check::diff::{Answer as DiffAnswer, Unfair};
 use halbrand_check::Answer;
@@ -408,7 +408,12 @@ fn compare(args: &args::Compare, stop: &StopSignal) -> Result {
 }
 
 fn withdraw(args: &args::Withdraw, stop: &StopSignal) -> Result {
-    let withdrawn = opened(&args.study, stop).withdraw(&args.record, &args.reason)?;
+    let study = opened(&args.study, stop);
+    let withdrawn = study.withdraw(&args.record, &args.reason)?;
+    let graph = study.bundle().ledger().map_err(Error::from)?.graph;
+    let is_run = |id: &&String| graph.get(id).is_some_and(|node| node.kind == TRIAL);
+    let lost = withdrawn.impact.tainted_artifacts.iter();
+    let (runs, files): (Vec<_>, Vec<_>) = lost.partition(is_run);
     let delete = || {
         // Ctrl-C does not stop this part. It is short, and half a withdrawal would help nobody.
         let deleted = opened(&args.study, &StopSignal::default()).delete_withdrawn();
@@ -430,10 +435,13 @@ fn withdraw(args: &args::Withdraw, stop: &StopSignal) -> Result {
     }
     show(args.json, "withdraw", &report, || {
         let record = printable(&args.record);
-        let mut said = format!("Withdrew {record}. No step uses it from now on.");
-        let lost = &withdrawn.impact.tainted_artifacts;
-        if !lost.is_empty() {
-            let files = with_examples(lost, "file");
+        let its_runs = match runs.len() {
+            0 => String::new(),
+            n => format!(" or its {}", count(n, "run")),
+        };
+        let mut said = format!("Withdrew {record}. No step uses it{its_runs} from now on.");
+        if !files.is_empty() {
+            let files = with_examples(&files, "file");
             said += &format!(" {files} made from it can no longer be used.");
         }
         let unread = &withdrawn.not_searched;
@@ -457,7 +465,7 @@ fn withdraw(args: &args::Withdraw, stop: &StopSignal) -> Result {
                 .to_owned(),
         };
         let steps = ["plan", "check", "audit", "fit", "test"].into_iter();
-        let again = steps.filter(|step| lost.iter().any(|file| writer_of(file) == Some(step)));
+        let again = steps.filter(|step| files.iter().any(|file| writer_of(file) == Some(step)));
         let again = Vec::from_iter(again);
         let mut text = wrap(&said);
         for kept in deleted.iter().flat_map(|deleted| &deleted.kept) {

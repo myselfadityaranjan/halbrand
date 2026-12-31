@@ -3,6 +3,8 @@
 //! A study is a folder with Parquet tables, JSON files and a manifest that lists their checksums.
 //! [`Bundle`] is the only way in and out of it.
 
+#![warn(missing_docs, unnameable_types)]
+
 mod bundle;
 mod contents;
 mod disk;
@@ -29,7 +31,10 @@ pub use names::Named;
 pub use record::{columns_of, record, records, to_table, Record, Row, Value};
 pub use study::parse_study;
 pub use table::{Column, ColumnSpec, Kind, Limits, Table, Texts};
-pub use tables::{context_as_text, TABLE_FILES};
+pub use tables::context_as_text;
+// Only the tests of this crate use it.
+#[doc(hidden)]
+pub use tables::TABLE_FILES;
 pub use trials::IncompleteTrials;
 
 /// For tests only: what a killed program or someone else could leave in a study.

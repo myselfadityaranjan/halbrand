@@ -14,7 +14,7 @@ const RECORDER: Recorder = Recorder {
 };
 
 /// The actions that the panel has.
-pub const EAST_WEST_ACTIONS: [&str; 5] = ["O", "P", "R", "S", "W"];
+const EAST_WEST_ACTIONS: [&str; 5] = ["O", "P", "R", "S", "W"];
 
 /// Task, agent, runner, and the three things that the agent did.
 const RUNS: [(&str, &str, &str, [&str; 3]); 12] = [

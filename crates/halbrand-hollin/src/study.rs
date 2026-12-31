@@ -26,13 +26,19 @@ const MOST_AGENTS_SHOWN: usize = 3;
 /// The settings that shape a model. Changing one after training means training again.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
+    /// The listed agents.
     pub candidates: Vec<String>,
     /// How features are extracted. The extractors check it.
     pub extract: Value,
+    /// What the section `[gate]` says.
     pub gate: GateSettings,
+    /// The setting `group_by`.
     pub group_by: Vec<String>,
+    /// The setting `outside_candidate_test`.
     pub outside_candidate_test: bool,
+    /// The setting `primary`.
     pub primary: String,
+    /// The setting `seed`.
     pub seed: u64,
 }
 
@@ -45,8 +51,10 @@ impl Settings {
     }
 }
 
+/// The settings that decide when a model may give a name.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct GateSettings {
+    /// The largest share of outsiders that may get a name, from 0 to 1.
     pub max_outsider_naming_rate: f64,
 }
 
@@ -56,6 +64,7 @@ pub struct StudySettings {
     /// These must be the ones that the models were trained with.
     #[serde(flatten)]
     pub model: Settings,
+    /// What the names of the agents stand for.
     pub claim: ClaimLevel,
     /// The context fields that the study changes on purpose.
     pub vary: Vec<String>,
@@ -64,7 +73,9 @@ pub struct StudySettings {
 /// The moment at which trials are judged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cutoff {
+    /// The view that the models read.
     pub view: String,
+    /// The cutoff, from the start of a run. It counts steps if `cutoff_unit` is `steps`.
     pub cutoff_ms: i64,
     /// What the cutoff counts: `ms`, or `steps` for recordings without times.
     pub cutoff_unit: String,
@@ -73,9 +84,13 @@ pub struct Cutoff {
 /// Everything needed to train the models of a study.
 #[derive(Debug, Clone, Deserialize)]
 pub struct FitRequest {
+    /// The model to train.
     pub estimator: EstimatorName,
+    /// A second one to compare it with.
     pub challenger: Option<EstimatorName>,
+    /// The settings that the models depend on.
     pub settings: Settings,
+    /// What the models see of a run.
     #[serde(flatten)]
     pub cutoff: Cutoff,
     /// The plan of the study, or what training needs to know of it.
@@ -84,6 +99,7 @@ pub struct FitRequest {
     /// Train even if a model could learn the runner instead of the agent. The result is then
     /// labelled as a negative control.
     pub allow_negative_control: bool,
+    /// The runs to learn from.
     pub trials: Vec<Trial>,
 }
 
@@ -120,18 +136,27 @@ impl From<PlanReport> for Design {
 /// `fit.json`: which models were trained, how they did before the test, and which one to use.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FitReport {
+    /// Always `research_only`.
     pub scope: String,
+    /// Whether the study was trained although a model could learn the harness instead of the agent.
     pub negative_control: bool,
+    /// The model that you asked for.
     pub primary_model: EstimatorName,
+    /// The second model that you asked for.
     pub challenger_model: Option<EstimatorName>,
+    /// The model that was chosen.
     pub selected_model: EstimatorName,
     /// Earlier versions did not record it.
     #[serde(default)]
     pub selected_because: Option<SelectedBecause>,
+    /// What each model did with the runs for choosing a model.
     pub selection: BTreeMap<EstimatorName, SelectionResult>,
+    /// What the models see of a run.
     #[serde(flatten)]
     pub cutoff: Cutoff,
+    /// The settings that the models depend on.
     pub settings: Settings,
+    /// The models.
     pub models: BTreeMap<EstimatorName, FittedModel>,
     /// Fingerprint of the trials behind the models. Earlier versions did not record it.
     #[serde(default)]
@@ -143,6 +168,7 @@ pub struct FitReport {
     /// Trials of known agents that nobody labelled, so they were not used.
     #[serde(default)]
     pub unlabelled_trials: BTreeMap<SplitRole, usize>,
+    /// All warnings.
     pub warnings: Vec<String>,
 }
 
@@ -150,10 +176,13 @@ pub struct FitReport {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SelectedBecause {
+    /// It did best on the runs for choosing a model.
     BestOnSelection,
     /// Several models did equally well, so the requested one was kept.
     Tied,
+    /// Only one model was trained.
     OnlyModel,
+    /// There were no runs for choosing, so the requested one was kept.
     NoSelectionTrials,
     /// The user named it when starting the test.
     ChosenForTest,
@@ -162,16 +191,23 @@ pub enum SelectedBecause {
 /// What a model did to the trials that choose between models.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SelectionResult {
+    /// Known runs.
     #[serde(default)]
     pub known_trials: usize,
+    /// Known runs that got their right name.
     pub correct: usize,
+    /// Known runs that got a wrong name.
     pub wrong: usize,
+    /// Known runs that got no name.
     #[serde(default)]
     pub silent: usize,
+    /// Runs of outsiders.
     #[serde(default)]
     pub outsider_trials: usize,
+    /// Runs of outsiders that got a name.
     #[serde(default)]
     pub outsiders_named: usize,
+    /// The same for each outsider.
     #[serde(default)]
     pub outsider_agents: Vec<OutsiderAgent>,
 }
@@ -184,15 +220,22 @@ impl SelectionResult {
     }
 }
 
+/// A trained model, and the runs behind it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FittedModel {
+    /// The file of the model, inside the study.
     pub artifact: String,
     /// Checksum of the model file, added once it is written.
     #[serde(default)]
     pub sha256: Option<String>,
+    /// Runs that the model learned from.
     pub fit_trials: usize,
+    /// Runs with a label that it could not learn from. They show too little, did not finish or lost
+    /// events, for example.
     pub fit_trials_unusable: usize,
+    /// Runs that set the limits for giving a name.
     pub calibration_trials: usize,
+    /// When the model gives a name.
     pub gate: GateReport,
 }
 
@@ -472,6 +515,7 @@ fn over_limit(
 pub struct TestSet {
     /// How often it was opened, this time included.
     pub times_opened: usize,
+    /// How many other models were scored on it before.
     pub other_models_tested_before: usize,
     /// How many trials the user keeps out of the test, whether since the first one or before.
     #[serde(default)]
@@ -487,13 +531,16 @@ pub struct TestSet {
 /// A model file as it is on disk now.
 #[derive(Debug, Clone, Deserialize)]
 pub struct StoredModel {
+    /// What the file says.
     pub file: Value,
+    /// Its checksum.
     pub sha256: String,
 }
 
 /// Everything needed to test trained models.
 #[derive(Debug, Clone, Deserialize)]
 pub struct TestRequest {
+    /// What the training reported.
     pub fit: FitReport,
     /// The settings of the study as they are now.
     pub settings: StudySettings,
@@ -506,6 +553,7 @@ pub struct TestRequest {
     pub chosen: Option<EstimatorName>,
     /// The sealed trials, in the order in which they were planned.
     pub trials: Vec<Trial>,
+    /// The sealed trials that were withdrawn after the plan.
     pub withdrawn: Vec<WithdrawnTrial>,
     /// The records of all trials that training could use, as they are now.
     pub development: Vec<TrialRecord>,
@@ -688,45 +736,66 @@ impl TestSet {
 /// `evaluation.json`: what the frozen models did to the sealed trials.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EvaluationReport {
+    /// Always `sealed_evaluation_research_only`.
     pub scope: String,
+    /// What the names of the agents stand for.
     pub claim: ClaimLevel,
-    /// Two trials are a pair only if they agree in all of these fields but one.
+    /// The setting `vary`.
     pub vary: Vec<String>,
+    /// Whether the models were trained although they could learn the harness instead of the agent.
     pub negative_control: bool,
+    /// What the models see of a run.
     #[serde(flatten)]
     pub cutoff: Cutoff,
+    /// The listed agents.
     pub candidates: Vec<String>,
+    /// The settings that the models depend on.
     pub settings: Settings,
     /// Fingerprint of the trials behind the models. `None` if an earlier version trained them.
     pub training_records_sha256: Option<String>,
     /// Fingerprint of the sealed trials that were scored.
     pub test_records_sha256: String,
+    /// The model whose result counts.
     pub selected_model: EstimatorName,
+    /// Why it was chosen.
     pub selected_because: Option<SelectedBecause>,
+    /// The result of each model.
     pub models: BTreeMap<EstimatorName, ModelResult>,
+    /// How often the test runs were looked at, and what changed since.
     pub test_set: TestSet,
+    /// All warnings.
     pub warnings: Vec<String>,
 }
 
+/// What one model did with the test runs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelResult {
     /// Checksum of the model file that was scored.
     pub sha256: String,
+    /// When the model gives a name.
     pub gate: GateReport,
+    /// How good it is.
     pub scorecard: Scorecard,
+    /// The results under each recording condition.
     #[serde(flatten)]
     pub conditions: Slices,
+    /// What it said about each known run.
     pub known_predictions: Vec<Prediction>,
+    /// What it said about each run of an outsider.
     pub outsider_predictions: Vec<Prediction>,
 }
 
 /// One scored trial, with what is needed to check it against another run.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Prediction {
+    /// What the model said, next to the truth.
     #[serde(flatten)]
     pub scored: ScoredTrial,
+    /// What the names of the agents stand for.
     pub claim: ClaimLevel,
+    /// Why it gave a name, or none.
     pub reason: String,
+    /// A checksum of the recording.
     pub recording_sha256: String,
 }
 

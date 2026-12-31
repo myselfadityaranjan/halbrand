@@ -8,8 +8,8 @@ use std::path::Path;
 use std::rc::Rc;
 
 use halbrand_anor::{
-    sha256_hex, AssignmentRecord, ClockDomain, ContextRecord, InputMode, LabelRecord, LabelSource,
-    ObservationRecord, OutcomeRecord, PhysicalUnit, PlannedRole, SourceGranularity, TerminalStatus,
+    sha256_hex, AssignmentRecord, ContextRecord, LabelRecord, ObservationRecord, OutcomeRecord,
+    PlannedRole,
 };
 use halbrand_bundle::for_tests::before_each_change;
 use halbrand_bundle::{Bundle, NewStudy, Trust};
@@ -43,65 +43,22 @@ pub fn empty_study() -> (TempDir, Bundle) {
 
 pub fn assignment(trial: &str, participant: Option<&str>) -> AssignmentRecord {
     AssignmentRecord {
-        trial_id: trial.into(),
-        block_id: "b0".into(),
-        planned_role: PlannedRole::Known,
-        source_revision: "v1".into(),
-        started_ms: 0,
-        terminal_status: TerminalStatus::Completed,
-        reason: None,
         participant_id: participant.map(Into::into),
-        dropped_events: 0,
+        ..AssignmentRecord::new(trial, "b0", PlannedRole::Known)
     }
 }
 
 pub fn observation(trial: &str, seq: u64) -> ObservationRecord {
     let time = 100 * i64::try_from(seq).unwrap();
-    ObservationRecord {
-        trial_id: trial.into(),
-        stream_id: "main".into(),
-        seq,
-        event_kind: "read".into(),
-        occurred_ms: time,
-        available_ms: time + 10,
-        device_ms: None,
-        clock_domain: ClockDomain::ServiceAvailability,
-        unit: PhysicalUnit::Count,
-        value: None,
-        dx: None,
-        dy: None,
-        segment_id: 0,
-        input_mode: InputMode::Programmatic,
-        quality_flags: vec![],
-        revision: 1,
-    }
+    ObservationRecord::new(trial, seq, "read", time, time + 10)
 }
 
 pub fn context(trial: &str) -> ContextRecord {
-    ContextRecord {
-        trial_id: trial.into(),
-        task_lineage: "task".into(),
-        application_family: "default".into(),
-        runner: "X".into(),
-        input_mode: InputMode::Programmatic,
-        condition: "default".into(),
-        platform: String::new(),
-        protocol: String::new(),
-        source_granularity: SourceGranularity::EventStream,
-        factors: BTreeMap::new(),
-    }
+    ContextRecord::new(trial, "task", "X")
 }
 
 pub fn label(trial: &str, target: &str) -> LabelRecord {
-    LabelRecord {
-        trial_id: trial.into(),
-        interval_start_ms: 0,
-        interval_end_ms: 0,
-        target: target.into(),
-        source: LabelSource::VerifiedLab,
-        confidence: 1.0,
-        segment_id: None,
-    }
+    LabelRecord::new(trial, target)
 }
 
 pub fn split(trial: &str, group: &str, role: SplitRole) -> TrialSplitRow {
@@ -115,10 +72,8 @@ pub fn split(trial: &str, group: &str, role: SplitRole) -> TrialSplitRow {
 
 pub fn outcome(trial: &str) -> OutcomeRecord {
     OutcomeRecord {
-        trial_id: trial.into(),
         score: Some(0.5),
-        solved: None,
-        cost_usd: None,
+        ..OutcomeRecord::new(trial)
     }
 }
 

@@ -142,7 +142,10 @@ impl PlanReport {
         let mut text = format!("What to collect:\n{table}");
         if kinds.len() > rows {
             let more = kinds.len() - rows;
-            let _ = write!(text, "\n  ... and {more} more, listed with --json");
+            let _ = write!(
+                text,
+                "\n  ... and {more} more, listed in the JSON report (--json on the command line)"
+            );
         }
         let runs: Vec<String> = start.iter().map(one_run).collect();
         let start = format!("Start with {}.", runs.join(" and "));

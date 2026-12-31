@@ -182,9 +182,13 @@ impl<'a> Model<'a> {
 /// What can be completed without naming an outsider or getting a known row wrong.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ZeroBudgetReport {
+    /// How many groups there are.
     pub total_groups: usize,
+    /// Keys that have only one label and that no outsider has.
     pub safe_keys: Vec<String>,
+    /// Groups in which every key is safe.
     pub safe_groups: Vec<String>,
+    /// Keys that rows with different labels share.
     pub conflicting_keys: Vec<String>,
 }
 

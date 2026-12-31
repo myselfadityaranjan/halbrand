@@ -1,7 +1,7 @@
 //! What happens to events between the device and the replay: the clock conversion and the queue.
 
 use halbrand_anor::{
-    AssessmentState, ClockDomain, InputMode, ObservationRecord, PhysicalUnit, MAX_EXACT_INTEGER,
+    AssessmentState, ClockDomain, InputMode, ObservationRecord, MAX_EXACT_INTEGER,
 };
 use halbrand_ithil::{
     replay_trial, to_server_clock, BatchClock, BoundedIngestionQueue, IthilError, ReplayConfig,
@@ -9,22 +9,10 @@ use halbrand_ithil::{
 
 fn on_device(seq: u64, at_ms: i64) -> ObservationRecord {
     ObservationRecord {
-        trial_id: "t".into(),
         stream_id: "page".into(),
-        seq,
-        event_kind: "read".into(),
-        occurred_ms: at_ms,
-        available_ms: at_ms,
-        device_ms: None,
         clock_domain: ClockDomain::DeviceMonotonic,
-        unit: PhysicalUnit::Count,
-        value: None,
-        dx: None,
-        dy: None,
-        segment_id: 0,
         input_mode: InputMode::MouseKeyboard,
-        quality_flags: vec![],
-        revision: 1,
+        ..ObservationRecord::new("t", seq, "read", at_ms, at_ms)
     }
 }
 
@@ -218,7 +206,6 @@ fn a_queue_that_kept_everything_is_not_degraded() {
     let mut queue = BoundedIngestionQueue::new(2);
     queue.push_batch([of_trial("t", 0), of_trial("t", 1)]);
     let report = queue.report();
-    assert!(!queue.is_degraded());
     assert_eq!(
         (report.state, report.reason),
         (AssessmentState::Issued, None)
@@ -254,8 +241,9 @@ fn draining_makes_room_and_keeps_the_counts() {
     assert!(queue.drain().is_empty());
 
     assert!(queue.push(of_trial("t", 3)));
-    assert_eq!((queue.accepted_count(), queue.dropped_count()), (3, 1));
-    assert!(queue.is_degraded());
+    let report = queue.report();
+    assert_eq!((report.accepted_count, report.dropped_count), (3, 1));
+    assert_eq!(report.state, AssessmentState::Degraded);
     assert_eq!(queue.drain()[0].seq, 3);
 }
 
@@ -263,5 +251,6 @@ fn draining_makes_room_and_keeps_the_counts() {
 fn a_queue_without_room_loses_everything() {
     let mut queue = BoundedIngestionQueue::new(0);
     assert!(!queue.push(of_trial("t", 0)));
-    assert_eq!((queue.accepted_count(), queue.dropped_count()), (0, 1));
+    let report = queue.report();
+    assert_eq!((report.accepted_count, report.dropped_count), (0, 1));
 }

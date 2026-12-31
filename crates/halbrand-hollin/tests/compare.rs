@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 use common::{easy_study, fit_request, run, trial, trials, A, B, BETWEEN};
 use halbrand_anor::ClaimLevel;
 use halbrand_hollin::{
-    compare_runs, Change, Comparison, EstimatorName, EvaluationReport, LeftOut, Run, TrainingData,
-    Trial,
+    compare_runs, Change, ComparisonReport, EstimatorName, EvaluationReport, LeftOut, Run,
+    TrainingData, Trial,
 };
 use halbrand_westfold::SplitRole::{Calibration, Fit, OutsiderTest, Test};
 use proptest::prelude::*;
@@ -19,7 +19,7 @@ fn evaluate(study: &[Trial], estimator: EstimatorName) -> EvaluationReport {
     run(study, fit_request(study, estimator)).unwrap().1
 }
 
-fn compare(a: &EvaluationReport, b: &EvaluationReport) -> Comparison {
+fn compare(a: &EvaluationReport, b: &EvaluationReport) -> ComparisonReport {
     let run = |name, report| Run { name, report };
     compare_runs(&run("a.hb", a), &run("b.hb", b)).unwrap()
 }

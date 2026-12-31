@@ -40,7 +40,7 @@ If you want to train a model that names agents, three more parts follow:
 | `halbrand-anor` | Settings, records and file formats that all parts share |
 | `halbrand-bundle` | Creates, reads, checks and changes `.hb` studies |
 | `halbrand-traces` | Reads the traces of agents, and the shell commands in them |
-| `halbrand-ithil` | Replays events as they were known at a given moment, and holds the events that arrive at a server (`BoundedIngestionQueue`) |
+| `halbrand-ithil` | Replays events as they were known at a given moment, holds the events that arrive at a server (`BoundedIngestionQueue`), and converts the times of a device (`to_server_clock`) |
 | `halbrand-gil` | Turns events into features |
 | `halbrand-check` | The harness check, and the comparison of two versions |
 | `halbrand-westfold` | Plans a study and splits its tasks |
@@ -58,7 +58,7 @@ The Python code is in `python/halbrand`. The browser package is in `packages/hal
 ## Rules that the code keeps
 
 - **No unsafe Rust.** The compiler refuses it in every crate. Only the two bridges contain some, which PyO3 and wasm-bindgen generate.
-- **No silent overflow.** A number that gets too large stops the program, also in a release build.
+- **No silent overflow.** In the program, the Python package and the browser package, a number that gets too large stops the work. A program of your own that uses the crates [decides that itself](rust.md#add-the-crate).
 - **No code in files.** Models are stored as JSON, so opening a study never runs anything from it.
 - **All or nothing.** A command stores all its files in one change. If you stop it before that, the study is as it was.
 - **Checked when written, checked when read.** Halbrand refuses records that make no sense, and files whose checksum does not fit.

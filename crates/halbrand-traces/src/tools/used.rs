@@ -16,11 +16,15 @@ const HINTS: usize = 4;
 /// One tool of a harness, and how the runs used it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolUse {
+    /// The harness.
     pub harness: String,
     /// The name that a tool map uses.
     pub tool: String,
+    /// How often it was called.
     pub calls: usize,
+    /// How many runs called it.
     pub runs: usize,
+    /// Where its meaning comes from.
     pub known: Known,
     /// Calls without the argument that the rule looks at. They count as `other`.
     pub incomplete: usize,
@@ -105,6 +109,7 @@ fn problem(tool: &ToolUse, calls: usize) -> Option<String> {
 /// Tools, printed as a file for `halbrand import --tools`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToolList {
+    /// The tools, by harness.
     pub tools: Vec<ToolUse>,
     /// Sections of the user's own file that fit no harness.
     pub unused_sections: Vec<String>,
@@ -174,6 +179,7 @@ impl UnknownTools {
     }
 
     /// The unknown tools in a single trace.
+    #[doc(hidden)]
     #[must_use]
     pub fn in_trace(origin: &Origin, actions: &Actions) -> Option<Self> {
         let harness = origin.harness.as_deref().unwrap_or(ANY);
@@ -190,7 +196,8 @@ impl fmt::Display for UnknownTools {
             f,
             "Halbrand does not know what some tools in these traces do, so it cannot say how the \
              agents worked. Put these lines into a file such as tools.toml, replace each question \
-             mark by what the tool does, and add --tools tools.toml:\n\n{}\n\n\
+             mark by what the tool does, and give this file as 'tools' (--tools tools.toml on the \
+             command line):\n\n{}\n\n\
              A tool can be read, search, edit, run, test or other. Use ignore for planning, finish \
              for the call that hands in the result, and {{ shell = \"command\" }} for a tool that \
              runs the shell command in its argument 'command'",

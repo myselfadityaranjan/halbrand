@@ -22,7 +22,7 @@ use halbrand_westfold::TrialSplitRow;
 use thiserror::Error;
 
 pub use companion::Companion;
-pub use east_west::{east_west, EAST_WEST_ACTIONS};
+pub use east_west::east_west;
 pub use halbrand_anor::DEFAULT_SEED;
 pub use harness::{harness, write_traces};
 pub use nine_agents::{archive, NineAgents};
@@ -145,7 +145,7 @@ impl Preset {
     }
 
     /// Whether another seed gives another study.
-    pub fn is_random(self) -> bool {
+    fn is_random(self) -> bool {
         match self {
             Self::Harness | Self::NineAgents => true,
             Self::Companion => false,

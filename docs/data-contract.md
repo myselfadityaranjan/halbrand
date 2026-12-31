@@ -127,7 +127,7 @@ NO. The gap between their scores is about the same in both harnesses.
 - Within and across: how often a classifier says correctly which of two runs of a task is whose,
   if it learned from other tasks in the same harness (within) or in the other (across). 50% is a
   coin toss. Below 50%, it swaps the two. It sees only the type, order and number of actions.
-  Each number is the mean of both harnesses, and `--json` has both.
+  Each number is a mean; the JSON report (--json on the command line) has it for each harness.
 - If some tasks are related, such as tasks from one repository, the answers are too sure. Name
   their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.
 - The harness alone: runs of one agent in two harnesses are told apart 100% of the time.

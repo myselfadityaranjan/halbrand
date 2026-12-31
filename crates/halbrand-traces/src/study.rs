@@ -29,19 +29,26 @@ const UNCLEAR: f64 = 0.1;
 pub struct Import {
     /// The content of `study.toml`.
     pub study_toml: String,
+    /// The runs of the study.
     pub trials: Vec<Trial>,
+    /// What was found.
     pub report: Report,
 }
 
 /// One planned run of an agent on a task, whether or not it left a usable trace.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Trial {
+    /// The name of the run in the study.
     pub trial_id: String,
     /// The task, and which of its repeats this is.
     pub block_id: String,
+    /// Whether its agent is one that a model must not name.
     pub outsider: bool,
+    /// The harness.
     pub harness: String,
+    /// The version of the harness, if the path or the trace says so.
     pub harness_version: Option<String>,
+    /// The agent.
     pub agent: String,
     /// The name of the task, which starts with its group if it has one.
     pub task: String,
@@ -55,22 +62,30 @@ pub struct Trial {
     pub outcome: Option<Outcome>,
 }
 
+/// Why a run of a study has no actions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Failure {
+    /// Nobody found a trace of it.
     NoTrace,
+    /// Its trace could not be used.
     UnreadableTrace,
 }
 
 /// What an import found. Its text form is what `halbrand import` prints.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Report {
+    /// How many tasks there are.
     pub tasks: usize,
+    /// What was read, for each harness and agent.
     pub runs: Vec<Cell>,
+    /// The traces that could not be used, sorted by reason.
     pub unreadable: Vec<Unreadable>,
     /// Every tool that the agents used, and what it counts as.
     pub tools: Vec<ToolUse>,
+    /// How many files in the folder are not traces.
     pub ignored_files: usize,
+    /// Some of these files.
     pub ignored_examples: Vec<String>,
     /// What is good to know, but takes nothing from the study.
     pub notes: Vec<String>,
@@ -81,10 +96,13 @@ pub struct Report {
 /// The runs of one agent in one harness.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cell {
+    /// The harness.
     pub harness: String,
+    /// The agent.
     pub agent: String,
     /// Runs with a usable trace.
     pub traces: usize,
+    /// Runs whose trace could not be used.
     pub unreadable: usize,
     /// Tasks that others ran but this agent has no trace of here.
     pub missing: usize,
@@ -99,19 +117,22 @@ pub struct Cell {
     /// Usable traces that do not say how their run ended.
     #[serde(default)]
     pub unknown_ends: usize,
-    /// Usable traces that hold the same as another file, and an example of two such files.
+    /// Usable traces that hold the same as another file.
     #[serde(default)]
     pub copies: usize,
+    /// Two such files.
     #[serde(default)]
     pub copy_example: Option<[String; 2]>,
     /// A model that the traces name and that does not look like the agent.
     #[serde(default)]
     pub other_model: Option<String>,
-    /// Steps in the study, and how many of them count as `other`.
+    /// Steps in the study.
     pub steps: usize,
+    /// How many of the steps count as `other`.
     pub other_steps: usize,
-    /// Shell commands, and how many of them start a program that Halbrand does not know.
+    /// Shell commands in the study.
     pub commands: usize,
+    /// How many of the commands start a program that Halbrand does not know.
     pub unclear_commands: usize,
     /// In how many commands each of those programs was started.
     pub unknown_programs: BTreeMap<String, usize>,
@@ -123,10 +144,15 @@ pub struct Cell {
 /// Traces of one agent in one harness that cannot be used for the same reason.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unreadable {
+    /// The harness.
     pub harness: String,
+    /// The agent.
     pub agent: String,
+    /// What is wrong with them.
     pub reason: String,
+    /// How many there are.
     pub traces: usize,
+    /// Some of these files.
     pub examples: Vec<String>,
 }
 
@@ -812,8 +838,8 @@ fn outside(found: &Found) -> Vec<String> {
                     .to_owned()
             }
             None => format!(
-                "Say with --layout where the path names the harness, the agent and the task, or \
-                 move {them} out of the folder."
+                "Say in the layout (--layout on the command line) where the path names the \
+                 harness, the agent and the task, or move {them} out of the folder."
             ),
         };
         warnings.push(format!(
@@ -984,7 +1010,8 @@ fn nothing_in_common(harnesses: &BTreeSet<&str>, by_task: &ByTask) -> Option<Str
         .collect();
     Some(format!(
         "No task was run in more than one harness, so the harnesses cannot be compared: for \
-         example {}. If these are the same task, change --layout so that they get the same name.",
+         example {}. If these are the same task, change the layout (--layout on the command line) \
+         so that they get the same name.",
         examples.join(" and ")
     ))
 }

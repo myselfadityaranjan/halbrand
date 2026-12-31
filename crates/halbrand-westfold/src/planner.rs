@@ -20,9 +20,13 @@ const MOST_RECOMMENDED: usize = 100;
 /// An observed known-candidate experimental slot in a matched task block.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObservedSlot {
+    /// The task.
     pub block_id: String,
+    /// The agent.
     pub candidate: String,
+    /// The harness.
     pub runner: String,
+    /// The condition, which is `default` if you leave it out.
     #[serde(default = "default_condition")]
     pub condition: String,
     /// False for a planned trial that produced no usable run: its block is still counted.
@@ -41,21 +45,33 @@ fn default_condition() -> String {
 /// A missing required `(block_id, candidate, runner, condition)` cell.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct MissingSlot {
+    /// The task.
     pub block_id: String,
+    /// The agent.
     pub candidate: String,
+    /// The harness.
     pub runner: String,
+    /// The condition.
     pub condition: String,
 }
 
 /// One run or two runs to collect, and how many comparisons they complete.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RepairRecommendation {
+    /// The runs.
     pub slots: Vec<MissingSlot>,
+    /// How many comparisons of two agents they complete.
     pub newly_completed_agent_contrasts: usize,
+    /// How many comparisons of two harnesses they complete.
     pub newly_completed_runner_contrasts: usize,
+    /// Both together.
     pub total_new_contrasts: usize,
+    /// What the runs cost. A plan counts 1 for each run.
     pub estimated_cost: f64,
+    /// Comparisons for each unit of cost.
     pub contrasts_per_unit_cost: f64,
+    /// Whether they are the first runs of an agent in a harness, or complete a comparison that no
+    /// single run could.
     pub completes_missing_factor_overlap: bool,
 }
 
@@ -63,23 +79,34 @@ pub struct RepairRecommendation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CoverageStatus {
+    /// Nothing is missing.
     Crossed,
+    /// Runs are missing.
     Collect,
+    /// Some agents share no harness with the others.
     ConfoundedNoOverlap,
 }
 
 /// What was collected of a crossed design, and what to collect next.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CollectionPlan {
+    /// How far the runs are.
     pub status: CoverageStatus,
+    /// How many tasks there are.
     pub blocks: usize,
+    /// Tasks with a usable run of every agent, in every harness and under every condition.
     pub complete_blocks: usize,
+    /// How many runs are missing.
     pub missing_count: usize,
+    /// Whether the agents can be compared across harnesses, because they share some.
     pub has_cross_runner_overlap: bool,
+    /// The runs that are missing.
     pub missing_slots: Vec<MissingSlot>,
+    /// The missing runs of the first task that lacks any.
     pub next_block_missing: Vec<MissingSlot>,
     /// The best ones first, and no more than 100.
     pub recommendations: Vec<RepairRecommendation>,
+    /// Why the agents cannot be compared, if that is so.
     pub warning: Option<String>,
 }
 

@@ -6,8 +6,10 @@
 //! at any moment leaves either the old bundle or the new one. The next change tidies up.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::fs::{self, File, TryLockError};
 use std::io::{self, ErrorKind};
+use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -95,7 +97,26 @@ pub(crate) struct Files {
     /// No change begins once this is true.
     pub(crate) stop: Arc<AtomicBool>,
     /// Hears about a change that has to wait.
-    pub(crate) on_wait: fn(&str),
+    pub(crate) on_wait: Listener,
+}
+
+#[derive(Clone)]
+pub(crate) struct Listener(Arc<dyn Fn(&str) + Send + Sync>);
+
+impl Listener {
+    pub(crate) fn new(tell: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        Self(Arc::new(tell))
+    }
+}
+
+// It only gets a message, so a panic in it cannot leave the bundle in disorder.
+impl UnwindSafe for Listener {}
+impl RefUnwindSafe for Listener {}
+
+impl fmt::Debug for Listener {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Listener")
+    }
 }
 
 /// The files that one version of the manifest records.
@@ -134,7 +155,7 @@ impl Files {
         Self {
             root: root.into(),
             stop: Arc::default(),
-            on_wait: |_| {},
+            on_wait: Listener::new(|_| ()),
         }
     }
 
@@ -261,7 +282,7 @@ impl Files {
             }
             if !said && start.elapsed() >= QUIET {
                 let root = self.root.display();
-                (self.on_wait)(&format!(
+                (self.on_wait.0)(&format!(
                     "another program is changing {root}; waiting until it is done"
                 ));
                 said = true;

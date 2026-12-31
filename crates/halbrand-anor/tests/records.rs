@@ -1,78 +1,29 @@
 //! The limits of every record: the last value that is accepted, and the first one that is not.
 
-use std::collections::BTreeMap;
-
 use halbrand_anor::{
     parse_study_toml, validate_assignment, validate_context, validate_identifier,
     validate_label_targets, validate_label_trust, validate_new_observation, validate_observation,
     validate_outcome, AnorResult, AssignmentRecord, AuditConfig, ClockDomain, ContextRecord,
-    ContinuityConfig, Factor, InputMode, LabelRecord, LabelSource, ObservationRecord,
-    OutcomeRecord, PhysicalUnit, PlannedRole, PrivacyConfig, SourceGranularity, TerminalStatus,
-    DEFAULT_SEED, MAX_EXACT_INTEGER,
+    ContinuityConfig, Factor, LabelRecord, LabelSource, ObservationRecord, OutcomeRecord,
+    PlannedRole, PrivacyConfig, DEFAULT_SEED, MAX_EXACT_INTEGER,
 };
 
 const MOST: &str = "9007199254740991";
 
 fn event() -> ObservationRecord {
-    ObservationRecord {
-        trial_id: "t".into(),
-        stream_id: "s".into(),
-        seq: 0,
-        event_kind: "read".into(),
-        occurred_ms: 0,
-        available_ms: 0,
-        device_ms: None,
-        clock_domain: ClockDomain::ServiceAvailability,
-        unit: PhysicalUnit::Count,
-        value: None,
-        dx: None,
-        dy: None,
-        segment_id: 0,
-        input_mode: InputMode::Programmatic,
-        quality_flags: vec![],
-        revision: 1,
-    }
+    ObservationRecord::new("t", 0, "read", 0, 0)
 }
 
 fn assignment() -> AssignmentRecord {
-    AssignmentRecord {
-        trial_id: "t".into(),
-        block_id: "b".into(),
-        participant_id: None,
-        planned_role: PlannedRole::Known,
-        terminal_status: TerminalStatus::Completed,
-        source_revision: String::new(),
-        reason: None,
-        started_ms: 0,
-        dropped_events: 0,
-    }
+    AssignmentRecord::new("t", "b", PlannedRole::Known)
 }
 
 fn context() -> ContextRecord {
-    ContextRecord {
-        trial_id: "t".into(),
-        task_lineage: "task".into(),
-        application_family: String::new(),
-        runner: "X".into(),
-        input_mode: InputMode::Programmatic,
-        condition: String::new(),
-        platform: String::new(),
-        protocol: String::new(),
-        source_granularity: SourceGranularity::EventStream,
-        factors: BTreeMap::new(),
-    }
+    ContextRecord::new("t", "task", "X")
 }
 
 fn label() -> LabelRecord {
-    LabelRecord {
-        trial_id: "t".into(),
-        interval_start_ms: 0,
-        interval_end_ms: 0,
-        target: "A".into(),
-        source: LabelSource::VerifiedLab,
-        confidence: 1.0,
-        segment_id: None,
-    }
+    LabelRecord::new("t", "A")
 }
 
 /// An edit of a record, and what the rule says about it then: nothing, or the text of an error.

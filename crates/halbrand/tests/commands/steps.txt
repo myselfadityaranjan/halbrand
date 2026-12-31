@@ -91,14 +91,14 @@ CAN'T TELL. The harness may matter, but these tasks do not settle it.
                                                    across     50%    100%
   agent-03 vs agent-07  runner-1, runner-2     20  within     56%    100%
                                                    across     52%    100%
-  ... and 100 more, listed with --json
+  ... and 100 more, listed in the JSON report (--json on the command line)
   -> Collect more tasks. If the harness does not matter, about 200 should settle it, of which a
      part is again kept for later tests.
 
 - Within and across: how often a classifier says correctly which of two runs of a task is whose,
   if it learned from other tasks in the same harness (within) or in the other (across). 50% is a
   coin toss. Below 50%, it swaps the two. It sees only the type, order and number of actions.
-  Each number is the mean of both harnesses, and `--json` has both.
+  Each number is a mean; the JSON report (--json on the command line) has it for each harness.
 - The harness alone: runs of one agent in two harnesses are told apart 100% of the time.
 - No version is recorded for runner-1, runner-2 and runner-3.
 - 10 more tasks are kept for later tests and were not looked at.

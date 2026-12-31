@@ -8,10 +8,13 @@ use halbrand_westfold::SplitRole;
 
 /// A value that has one of a few fixed names.
 pub trait Named: Copy + 'static {
+    /// Every value.
     const ALL: &'static [Self];
 
+    /// The name, as tables and messages write it.
     fn name(self) -> &'static str;
 
+    /// The value with this name, if there is one.
     #[must_use]
     fn from_name(name: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|one| one.name() == name)

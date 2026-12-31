@@ -93,6 +93,8 @@ pub fn diff(
     options: &DiffOptions,
     progress: &(dyn Fn(u8) + Sync),
 ) -> Result<DiffReport> {
+    let stop = &options.import.stop;
+    stop.check()?;
     let (old, new) = (old.as_ref(), new.as_ref());
     // The same folder can be written in two ways.
     let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
@@ -139,7 +141,6 @@ pub fn diff(
         with_harness: options.with_harness,
         ..Versions::measure(old.judged_by(kind), new.judged_by(kind))?
     };
-    let stop = &options.import.stop;
     stop.check()?;
     let watch = Watch {
         stop: stop.flag(),

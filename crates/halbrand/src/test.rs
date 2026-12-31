@@ -33,6 +33,7 @@ impl Study {
     /// The study keeps a record of every such look at the test set, and the report says how many
     /// there were.
     pub fn test(&self, options: &TestOptions) -> Result<EvaluationReport> {
+        self.stop.check()?;
         let mut contents = self.bundle.load()?;
         let fit = self.bundle.read_report("fit.json")?;
         contents.uses("report/fit.json", &fit)?;

@@ -15,6 +15,7 @@ const MOST_STEPS: usize = 200;
 
 /// Rows of features, however they are stored.
 pub trait Rows {
+    /// How many features each row has.
     fn columns(&self) -> usize;
 
     /// The features of one row, each times its weight, added up.
@@ -41,6 +42,7 @@ impl Rows for Matrix {
 /// Features that are either on, which counts as 1, or off.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Flags<'a> {
+    /// How many features each row has.
     pub columns: usize,
     /// The columns that are on in each row.
     pub on: Vec<&'a [usize]>,
@@ -65,6 +67,7 @@ impl Rows for Flags<'_> {
 /// What a model should learn.
 #[derive(Debug, Clone, Copy)]
 pub struct Problem<'a, R> {
+    /// The features that it learns from.
     pub rows: &'a R,
     /// How often each class was seen with each row: one number per class, row after row.
     pub seen: &'a [f64],

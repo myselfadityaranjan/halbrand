@@ -17,7 +17,7 @@ const LARGE: usize = 1 << 24;
 /// which nobody takes for a number, a name or nothing. Halves of a character in `\u` escapes become
 /// the replacement character. Returns `None` for anything else that is not JSON.
 #[must_use]
-pub fn parse_json(text: &str) -> Option<Value> {
+pub(crate) fn parse_json(text: &str) -> Option<Value> {
     if text.len() < LARGE || is_json(text) {
         if let Ok(value) = serde_json::from_str(text) {
             return Some(value);

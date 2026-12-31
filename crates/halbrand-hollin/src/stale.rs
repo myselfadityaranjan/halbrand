@@ -15,22 +15,27 @@ use crate::trial::{records_digest, TrialRecord};
 /// Why `evaluation.json` must not be shown.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stale {
+    /// An earlier version of Halbrand made it, and did not record what it tested.
     EarlierVersion,
     /// The scores are not the ones that the listed answers give.
     DoesNotAddUp,
+    /// The study has no training any more that may be used.
     NoTraining,
     /// The models were trained with another value of this setting than `study.toml` has now.
     ModelSettingChanged(String, Change),
     /// The training used other data than the study has now.
     TrainingDataChanged,
+    /// It tested other models than the latest training made.
     OtherModels,
     /// The latest training used other settings than the one that was tested.
     OtherSettings,
     /// The latest training used other data than the one that was tested.
     OtherData,
+    /// The latest training chose its model in another way.
     OtherSelection,
     /// The test used another value of this setting than `study.toml` has now.
     TestSettingChanged(String, Change),
+    /// The test runs are not as they were at the test.
     TestDataChanged,
 }
 
@@ -95,6 +100,7 @@ impl fmt::Display for Stale {
 /// An evaluation, and the study around it as it is now.
 #[derive(Debug, Clone, Deserialize)]
 pub struct StoredEvaluation {
+    /// What `evaluation.json` says.
     pub evaluation: Value,
     /// The report of the latest training, or null if there is none that may be used.
     pub fit: Value,
@@ -109,6 +115,7 @@ pub struct StoredEvaluation {
 }
 
 impl StoredEvaluation {
+    /// Why the evaluation must not be shown. `None` if it may be.
     pub fn why_stale(self) -> Option<Stale> {
         let Ok(tested) = serde_json::from_value::<EvaluationReport>(self.evaluation) else {
             return Some(Stale::EarlierVersion);

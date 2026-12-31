@@ -10,7 +10,7 @@ use halbrand_anor::text::{
 use halbrand_estel::GroupedInterval;
 use serde_json::json;
 
-use crate::compare::{Change, Comparison, PairedTest, TrainingData, LONGEST_SETTING};
+use crate::compare::{Change, ComparisonReport, PairedTest, TrainingData, LONGEST_SETTING};
 use crate::estimator::EstimatorName;
 use crate::scorecard::Scorecard;
 use crate::slices::{described, Slice};
@@ -362,7 +362,7 @@ fn interval(found: Option<&GroupedInterval>, unit: &str) -> String {
     )
 }
 
-impl fmt::Display for Comparison {
+impl fmt::Display for ComparisonReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut line = |text: &str| writeln!(f, "{}", wrap(text));
         line(&format!("A: {} with {}", self.run_a, self.model_a))?;

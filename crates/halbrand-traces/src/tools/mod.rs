@@ -22,6 +22,7 @@ pub use used::{ToolList, ToolUse, UnknownTools};
 /// What one kind of call means.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rule {
+    /// Every call is this action.
     Does(Action),
     /// Planning and other steps that touch neither the code nor the machine.
     Ignore,
@@ -29,17 +30,21 @@ pub enum Rule {
     Finish,
     /// A shell command in the first of these arguments that is there.
     Shell {
+        /// The names of the arguments, the most important one first.
         arguments: Vec<String>,
         /// An argument that is true if the text is typed into a program that already runs.
         typed: Option<String>,
     },
     /// Python code in this argument.
     Python {
+        /// The name of the argument.
         argument: String,
     },
     /// It depends on the value of an argument.
     By {
+        /// The name of the argument.
         argument: String,
+        /// What a call means for each value.
         values: BTreeMap<String, Rule>,
     },
 }
@@ -62,43 +67,76 @@ pub(crate) enum Meaning {
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ToolMapError {
+    /// The file cannot be used.
     #[error("the tools file {file} cannot be used: {problem}")]
-    File { file: String, problem: String },
+    File {
+        /// The file.
+        file: String,
+        /// What is wrong with it.
+        problem: String,
+    },
+    /// The text is not valid TOML, for this reason.
     #[error("it is not valid TOML: {0}")]
     NotToml(String),
+    /// A tool should count as something that is no action.
     #[error(
         "it says [{harness}] {tool} = {found}, which is not an action. Use {}, ignore or \
          finish",
         Action::ALL.map(Action::as_str).join(", ")
     )]
     NotAnAction {
+        /// The section.
         harness: String,
+        /// The tool.
         tool: String,
+        /// What it should count as.
         found: String,
     },
+    /// A tool still has a question mark.
     #[error(
         "it says [{harness}] {tool} = \"?\". Replace the question mark by what the tool \
          does: {}, or ignore for planning",
         Action::ALL.map(Action::as_str).join(", ")
     )]
-    NotFilledIn { harness: String, tool: String },
+    NotFilledIn {
+        /// The section.
+        harness: String,
+        /// The tool.
+        tool: String,
+    },
+    /// The rule for a tool is not valid.
     #[error("its rule for [{harness}] {tool} cannot be used: {problem}")]
     Rule {
+        /// The section.
         harness: String,
+        /// The tool.
         tool: String,
+        /// What is wrong with it.
         problem: String,
     },
+    /// A harness has neither a list of tools nor the name of another harness.
     #[error(
         "it says {harness} = {found}. Write a section [{harness}] with a line for each \
          tool, or the name of another harness with the same tools in quotes"
     )]
-    NotASection { harness: String, found: String },
+    NotASection {
+        /// The harness.
+        harness: String,
+        /// What it has instead.
+        found: String,
+    },
+    /// A harness should have the tools of another one that nobody knows.
     #[error(
         "it says that {harness} has the tools of {other}, but it has no section [{other}], and \
          Halbrand knows only the tools of {}",
         Vec::from_iter(known().names()).join(", ")
     )]
-    NoSuchHarness { harness: String, other: String },
+    NoSuchHarness {
+        /// The harness.
+        harness: String,
+        /// The other one.
+        other: String,
+    },
 }
 
 /// The tools of all harnesses: those that Halbrand knows, and those from a file of the user, which

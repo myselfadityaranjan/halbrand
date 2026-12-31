@@ -25,7 +25,9 @@ const GROUPS_FOR_ALL_PARTS: usize = 6;
 /// A finished plan. Nothing is stored until all of it succeeded.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
+    /// What the plan found.
     pub report: PlanReport,
+    /// Which part of the study each run belongs to.
     pub splits: StudySplits,
     /// The trials that the report is about, and the group of related tasks that each belongs to.
     pub groups: BTreeMap<String, String>,
@@ -34,12 +36,15 @@ pub struct Plan {
 /// The content of `plan.json`. Its text form is what `halbrand plan` prints.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlanReport {
+    /// Always `study_plan`.
     pub scope: String,
     /// How far the fit and selection tasks are.
     pub status: CoverageStatus,
     /// Whether the agents can be compared and nothing is missing in any part.
     pub complete: bool,
+    /// All runs in the study, apart from the withdrawn ones.
     pub assigned_trials: usize,
+    /// The withdrawn runs.
     pub withdrawn_trials: usize,
     /// The fit and selection tasks.
     pub coverage: CollectionPlan,
@@ -47,12 +52,14 @@ pub struct PlanReport {
     pub sealed_missing_slots: Vec<MissingSlot>,
     /// Known trials without a label or a runner, so that nothing says which run they are.
     pub unrecorded_trials: usize,
-    /// The runners and conditions that every agent is expected in on every task. A known trial in
-    /// any part names them.
+    /// The harnesses in which every agent should run every task. A known trial in any part names
+    /// them.
     pub runners: Vec<String>,
+    /// The conditions under which every agent should run every task.
     pub conditions: Vec<String>,
     /// How often the recording setup alone names the right agent, on tasks it did not learn from.
     pub context_shortcut_accuracy: Option<f64>,
+    /// How often a guess would be right, from 0 to 1.
     pub context_shortcut_chance: Option<f64>,
     /// The context fields that give the agent away on their own.
     pub context_shortcut_fields: Vec<String>,
@@ -60,9 +67,13 @@ pub struct PlanReport {
     pub context_shortcut_pairs: Vec<[String; 2]>,
     /// How many fit and selection tasks it takes to judge such pairs, if there are fewer.
     pub context_shortcut_pairs_need_tasks: Option<usize>,
+    /// The parts of the study.
     pub parts: BTreeMap<SplitRole, Part>,
+    /// The runs of outsiders.
     pub outsiders: Outsiders,
+    /// How the runs used each field that `vary` lists.
     pub factors: BTreeMap<String, FactorUse>,
+    /// Who divided the tasks into parts.
     pub splits: SplitOrigin,
     /// Why no model may be trained on this study, if that is so.
     pub training_refused: Option<String>,
@@ -70,6 +81,7 @@ pub struct PlanReport {
     pub warnings: Vec<String>,
     /// The warnings that hold for every result of this study, whatever model it uses.
     pub design_problems: Vec<Warning>,
+    /// Always `true`.
     pub splits_materialized: bool,
 }
 
@@ -78,8 +90,11 @@ pub struct PlanReport {
 pub struct Part {
     /// Independent groups of related tasks.
     pub groups: usize,
+    /// How many tasks they cover.
     pub tasks: usize,
+    /// How many agents made them.
     pub agents: usize,
+    /// How many there are.
     pub trials: usize,
     /// Trials that finished, lost no events, and have the records they need.
     pub usable_trials: usize,
@@ -88,10 +103,14 @@ pub struct Part {
     pub missing_trials: Option<usize>,
 }
 
+/// The runs of agents that the study does not list.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Outsiders {
+    /// How many runs there are.
     pub trials: usize,
+    /// How many agents made them.
     pub agents: usize,
+    /// How many runs are left out.
     pub excluded_trials: usize,
     /// How many are left out for which reason.
     pub excluded: BTreeMap<LeftOut, usize>,
@@ -101,8 +120,11 @@ pub struct Outsiders {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LeftOut {
+    /// Nobody labelled the run.
     NoLabel,
+    /// It got its label after the test.
     LabelledAfterTest,
+    /// Its agent is used for another purpose than its task.
     AgentInOtherPart,
     /// By splits that Halbrand did not make.
     BySplitTable,
@@ -124,6 +146,7 @@ impl LeftOut {
 /// Who made the splits, and how.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SplitOrigin {
+    /// Whether Halbrand divided the tasks. Otherwise, you did.
     pub made_by_halbrand: bool,
     /// The version of the splitting rule, if Halbrand made the splits.
     pub rule: Option<u32>,
@@ -131,9 +154,12 @@ pub struct SplitOrigin {
     pub added_trials: usize,
 }
 
+/// A warning about the study that limits later results.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Warning {
+    /// Which warning it is.
     pub code: WarningCode,
+    /// The warning.
     pub text: String,
     /// The results that it limits. None if it is only about the plan.
     pub limits: Vec<Step>,
@@ -143,8 +169,11 @@ pub struct Warning {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Step {
+    /// The audit.
     Audit,
+    /// The training of a model.
     Fit,
+    /// The test of a model.
     Evaluation,
 }
 
@@ -152,6 +181,7 @@ impl Step {
     const ALL: [Self; 3] = [Self::Audit, Self::Fit, Self::Evaluation];
 }
 
+/// The kinds of warnings that a plan gives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -160,7 +190,7 @@ pub enum WarningCode {
     NoSharedRunner,
     /// The recording setup alone names the agent.
     SetupNamesAgent,
-    /// A factor listed in `vary` moves together with the agent.
+    /// Some agent never ran under some value of a field in `vary`.
     FactorNotCrossed,
     /// An agent has no usable run in a part that the results depend on.
     AgentNeverRan,

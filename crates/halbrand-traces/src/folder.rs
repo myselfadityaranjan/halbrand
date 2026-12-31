@@ -35,110 +35,198 @@ pub(crate) fn counted(count: usize, one: &str, more: &str) -> String {
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ImportError {
+    /// The layout uses a name that means nothing.
     #[error("the layout uses {named}; it can use {{harness}}, {{agent}}, {{task}}, {{group}}, {{run}}, {{version}} and *")]
-    UnknownName { named: String },
+    UnknownName {
+        /// The name, with its braces.
+        named: String,
+    },
+    /// Neither the path nor the file says which run it is.
     #[error(
         "the layout must say where {missing} is in the path, because {file} does not say it{hint}"
     )]
     MissingNames {
+        /// What is missing, such as `{agent}`.
         missing: String,
+        /// The file.
         file: String,
+        /// What can help, as the rest of the message. It can be empty.
         hint: String,
     },
+    /// The path and the file name different tasks.
     #[error(
         "the path of {file} names the task {in_path}, but the file says that it is {in_file}. \
          Correct the name, or write * instead of {{task}} in the layout to use what the files say"
     )]
     OtherTask {
+        /// The file.
         file: String,
+        /// The task in the path.
         in_path: String,
+        /// The task in the file.
         in_file: String,
     },
+    /// A file is damaged, so nobody knows which runs are missing.
     #[error(
         "{file} cannot be read, and nothing else says which runs it holds: {reason}. Correct it, or \
          move it out of the folder if it holds no runs"
     )]
-    Broken { file: String, reason: String },
+    Broken {
+        /// The file.
+        file: String,
+        /// What is wrong with it.
+        reason: String,
+    },
+    /// Nothing says what some of the tools do.
     #[error("{0}")]
     UnknownTools(UnknownTools),
+    /// The folder does not exist.
     #[error("there is no folder {folder}")]
-    NoFolder { folder: String },
+    NoFolder {
+        /// The folder.
+        folder: String,
+    },
+    /// The system does not let Halbrand read a folder.
     #[error(
         "the folder {folder} cannot be opened: {reason}. Its runs would be missing from the study"
     )]
-    ClosedFolder { folder: String, reason: String },
+    ClosedFolder {
+        /// The folder.
+        folder: String,
+        /// What the system says.
+        reason: String,
+    },
+    /// The folder holds no files.
     #[error("there are no files in {folder}")]
-    NoFiles { folder: String },
+    NoFiles {
+        /// The folder.
+        folder: String,
+    },
+    /// No path fits the layout.
     #[error(
-        "no file in {folder} matches the layout {layout}, for example {example}. Say with --layout \
-         where the path names the harness, the agent and the task{hint}"
+        "no file in {folder} matches the layout {layout}, for example {example}. Say in the layout \
+         (--layout on the command line) where the path names the harness, the agent and the \
+         task{hint}"
     )]
     NoMatch {
+        /// The folder.
         folder: String,
+        /// The layout.
         layout: String,
+        /// One of the files.
         example: String,
+        /// What can help, as the rest of the message. It can be empty.
         hint: String,
     },
+    /// Files fit the layout, but none of them is a trace.
     #[error(
         "{} the layout {layout}, but in no format that Halbrand knows, for example {example}. The \
          formats, and one that you can write yourself, are in docs/import.md{hint}",
         counted(*.files, &format!("file in {folder} fits"), &format!("files in {folder} fit"))
     )]
     NoTraces {
+        /// The folder.
         folder: String,
+        /// The layout.
         layout: String,
+        /// How many files fit it.
         files: usize,
+        /// One of them.
         example: String,
+        /// What can help, as the rest of the message. It can be empty.
         hint: String,
     },
+    /// The folder holds no result of Harbor.
     #[error(
         "no Harbor runs in {folder}: none of its folders has the result.json of a trial{hint}"
     )]
-    NoTrials { folder: String, hint: String },
+    NoTrials {
+        /// The folder.
+        folder: String,
+        /// What can help, as the rest of the message. It can be empty.
+        hint: String,
+    },
+    /// There are traces, but none of them can be used.
     #[error(
         "none of the traces in {folder} can be read. The most common reason ({count} of {traces}) \
          was {reason}"
     )]
     NoneReadable {
+        /// The folder.
         folder: String,
+        /// How many traces there are.
         traces: usize,
+        /// How many of them have the most common problem.
         count: usize,
+        /// That problem.
         reason: String,
     },
+    /// Two files hold the same run, and nothing tells them apart.
     #[error(
         "there are two runs of {task} by {agent} in {harness}, and {file} is the second. If they \
          are repeats, {advice}"
     )]
     TwoRuns {
+        /// The harness.
         harness: String,
+        /// The agent.
         agent: String,
+        /// The task.
         task: String,
+        /// The second file.
         file: String,
+        /// What to do if they are repeats, and which of the two files cannot be read, as the end of
+        /// the message.
         advice: Box<str>,
     },
+    /// Two names look like one name with a typing mistake.
     #[error(
         "the {what} '{one}' and '{other}' differ only in capital letters or spaces. Give them the \
          same name if they are the same, or clearly different names"
     )]
     AlmostTheSame {
+        /// What they name, such as `agents`.
         what: &'static str,
+        /// The first name.
         one: String,
+        /// The second name.
         other: String,
     },
+    /// Only some runs name the group of their task.
     #[error(
         "{with} names the group of its task, but {without} does not. Name the group of every run \
          or of none. A task that is related to no other one is a group of its own"
     )]
-    NoGroup { with: String, without: String },
+    NoGroup {
+        /// The file of a run that does.
+        with: String,
+        /// The file of a run that does not.
+        without: String,
+    },
+    /// The name of an agent is too long, has several lines or cannot be seen.
     #[error(
         "an agent cannot be named '{name}', because a name is one line of at most {LONGEST_TEXT} \
          characters, some of them visible. Correct it in the traces"
     )]
-    OddAgent { name: String },
+    OddAgent {
+        /// The name.
+        name: String,
+    },
+    /// An agent that should be an outsider has no runs.
     #[error("no traces of outsider {missing}; found {found}")]
-    NoOutsider { missing: String, found: String },
+    NoOutsider {
+        /// The agents without runs.
+        missing: String,
+        /// The agents that have some.
+        found: String,
+    },
+    /// There are not two agents to compare.
     #[error("a comparison needs at least two agents, but {found}")]
-    OneAgent { found: String },
+    OneAgent {
+        /// What there is instead, as part of a sentence.
+        found: String,
+    },
+    /// Nearly every run has its own agent or its own task, so the names must be wrong.
     #[error(
         "there are only {runs} runs for {agents} agents (counted in each harness) and {tasks} \
          tasks, so almost no two agents ran the same task. Most likely the name of the agent or of \
@@ -146,12 +234,17 @@ pub enum ImportError {
          Give the same agent and the same task the same name everywhere"
     )]
     TooSparse {
+        /// How many runs there are.
         runs: usize,
+        /// How many agents there are, counted in each harness.
         agents: usize,
+        /// How many tasks there are.
         tasks: usize,
     },
+    /// The cutoffs are not different whole numbers above 0.
     #[error("cutoffs must be different whole numbers above zero")]
     Cutoffs,
+    /// The program asked the import to stop.
     #[error("the import was stopped before it was done")]
     Stopped,
 }
@@ -159,12 +252,15 @@ pub enum ImportError {
 /// One run of an agent on a task.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Run {
+    /// The harness.
     pub harness: String,
     /// The version of the harness, if the path or the trace says so.
     pub harness_version: Option<String>,
+    /// The agent.
     pub agent: String,
     /// The model that the trace names, which should fit the name of the agent.
     pub model: Option<String>,
+    /// The task, without its group.
     pub task: String,
     /// The tasks that this one belongs to. Tasks of two groups differ, even if their names do not.
     pub group: Option<String>,
@@ -194,6 +290,7 @@ impl Run {
 /// Everything in a folder.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Found {
+    /// The runs that the files hold.
     pub runs: Vec<Run>,
     /// Files that nothing here can read as traces.
     pub ignored: Vec<String>,
@@ -214,6 +311,7 @@ pub struct Found {
 /// Files with traces whose path does not fit the layout, so that they are not in the study.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Outside {
+    /// The traces.
     pub traces: Vec<String>,
     /// Packed files, which can hold traces.
     pub packed: Vec<String>,
@@ -238,7 +336,7 @@ impl Found {
     }
 
     /// Like [`tools`](Self::tools), but fails if nothing says what one of them does.
-    pub fn known_tools(&self) -> Result<ToolList, ImportError> {
+    pub(crate) fn known_tools(&self) -> Result<ToolList, ImportError> {
         let tools = self.tools();
         match UnknownTools::among(&tools) {
             Some(unknown) => Err(ImportError::UnknownTools(unknown)),
@@ -314,8 +412,8 @@ pub fn read_folder_until(
     if found.runs.is_empty() {
         let hint = found.outside.traces.first().map(|file| {
             format!(
-                ". {file} is a trace, so say with --layout where its path names the harness, the \
-                 agent and the task"
+                ". {file} is a trace, so say in the layout (--layout on the command line) where \
+                 its path names the harness, the agent and the task"
             )
         });
         return Err(ImportError::NoTrials {
@@ -691,14 +789,14 @@ fn read_paths(
         some.find_map(|(file, source)| Some((file, source.offer(tools)?)))
     };
     let hint = if has_results {
-        ". This looks like a jobs folder of Harbor, which needs --layout harbor".to_owned()
+        ". This looks like a jobs folder of Harbor, which needs the layout 'harbor'".to_owned()
     } else if let (Some(file), Some(wider)) = (found.outside.traces.first(), &found.outside.wider) {
-        format!(". {file} is a trace, and --layout '{wider}' fits it")
+        format!(". {file} is a trace, and the layout '{wider}' fits it")
     } else if let Some((file, _)) = named() {
         let folders = "*/".repeat(file.matches('/').count());
         let ending = Path::new(file).extension().unwrap_or_default();
         let layout = format!("{folders}*.{}", ending.to_string_lossy());
-        format!(". {file} names its runs itself, so --layout '{layout}' is enough for it")
+        format!(". {file} names its runs itself, so the layout '{layout}' is enough for it")
     } else if let Some((file, offer)) = offered() {
         format!(". {file} holds {offer}, some of which can be these names")
     } else {

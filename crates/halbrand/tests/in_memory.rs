@@ -201,7 +201,10 @@ fn a_warning_takes_no_row_from_the_tables() {
     let (mut check, _) = check_traces(&traces, &options, &Selection::default(), &|_| ()).unwrap();
     let without = check.to_string();
     // It is long enough to have left some out already.
-    assert!(without.contains(" more, listed with --json"), "{without}");
+    assert!(
+        without.contains(" more, listed in the JSON report"),
+        "{without}"
+    );
     check.warnings = vec!["Something is odd.".to_owned(); 9];
     let warnings = "\nWarning: Something is odd.\n".repeat(9);
     assert_eq!(check.to_string(), without + &warnings);

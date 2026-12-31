@@ -19,25 +19,32 @@ const ALPHA: f64 = 0.05;
 /// What a model said about one trial, next to the truth.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScoredTrial {
+    /// The run.
     pub trial_id: String,
+    /// Its task.
     pub block_id: String,
     /// Related trials share a group. Without one, the block is used.
     #[serde(default)]
     pub group_id: Option<String>,
     /// `None` if nobody recorded which agent it was.
     pub true_label: Option<String>,
+    /// The harness, if it was recorded.
     #[serde(default)]
     pub runner: Option<String>,
+    /// The condition, if it was recorded.
     #[serde(default)]
     pub condition: Option<String>,
     /// Everything else that the study changes on purpose, by name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub factors: BTreeMap<String, String>,
+    /// Whether the model gave a name.
     pub state: AssessmentState,
+    /// The name that it gave.
     pub pred_label: Option<String>,
     /// The agent with the best score, even if the model did not name it.
     #[serde(default)]
     pub best_guess: Option<String>,
+    /// The best score.
     #[serde(default)]
     pub raw_score: Option<f64>,
 }
@@ -45,14 +52,18 @@ pub struct ScoredTrial {
 /// How a trial of a known agent turned out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
+    /// It got its right name.
     Correct,
+    /// It got a wrong name.
     Wrong,
+    /// It got no name.
     Silent,
     /// Without a label, nobody can say whether a name would be right.
     Unlabelled,
 }
 
 impl ScoredTrial {
+    /// Whether the model gave a name.
     pub fn is_named(&self) -> bool {
         self.state == AssessmentState::Issued && self.pred_label.is_some()
     }
@@ -62,6 +73,7 @@ impl ScoredTrial {
         self.pred_label.as_deref().filter(|_| self.is_named())
     }
 
+    /// Whether the name was right.
     pub fn outcome(&self) -> Outcome {
         match (&self.true_label, self.is_named()) {
             (None, _) => Outcome::Unlabelled,
@@ -84,6 +96,7 @@ impl ScoredTrial {
         [Some(&self.block_id), agent, runner, condition]
     }
 
+    /// The group of related runs that it is in.
     pub fn group(&self) -> &str {
         self.group_id.as_deref().unwrap_or(&self.block_id)
     }
@@ -92,67 +105,97 @@ impl ScoredTrial {
 /// Test trials that were withdrawn after planning. Nothing about them is kept but their place.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WithdrawnTrial {
+    /// The task.
     pub block_id: String,
+    /// Whether it was a run of an outsider.
     pub outsider: bool,
 }
 
 /// A trial that was in the first test of the study, and that a later one leaves out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeftOutTrial {
+    /// The run.
     pub trial_id: String,
+    /// Its task.
     pub block_id: String,
+    /// Whether it is a run of an outsider.
     pub outsider: bool,
 }
 
+/// How good a model is on the test runs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Scorecard {
+    /// The known runs.
     pub known: KnownScore,
+    /// The blocks in which every known run got its right name.
     pub joint_task_success: JointSuccess,
+    /// The runs of outsiders.
     pub outsider: OutsiderScore,
+    /// What changes if only the harness or only the agent is another one.
     pub paired_sensitivity: PairedSensitivity,
+    /// How sure the shares are.
     pub uncertainty: Uncertainty,
+    /// How well the scores say how often the model is right. `None` if there are no scores.
     pub calibration: Option<ScoreCalibration>,
 }
 
-/// Trials of listed agents. `assigned` is the sum of all outcomes and of `unlabelled`.
+/// Trials of listed agents. All fields after `unlabelled` are about those with a label.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KnownScore {
+    /// All of them, without the withdrawn ones.
     pub assigned: usize,
     /// Trials taken out of the study after planning. They are not part of `assigned`.
     pub withdrawn: usize,
+    /// Runs without a label. Nobody can say whether a name for them is right.
     pub unlabelled: usize,
+    /// Runs with a label that got a name.
     pub issued: usize,
+    /// Runs that got their right name.
     pub correct: usize,
+    /// Runs that got a wrong name.
     pub wrong: usize,
+    /// Runs without a name, because the model was not sure or may not give names.
     pub abstain: usize,
+    /// Runs without a name, because they show too little or did not finish.
     pub insufficient: usize,
+    /// Runs without a name, because the view does not cover them.
     pub unsupported: usize,
+    /// Runs without a name, because events contradict each other or were lost.
     pub degraded: usize,
     /// Share of labelled trials that got a name.
     pub coverage: f64,
     /// Share of names that were wrong. `None` without names.
     pub selective_error: Option<f64>,
+    /// Whether `coverage` is at least 0.05.
     pub passes_coverage_gate: bool,
+    /// The same for each listed agent.
     pub per_candidate: BTreeMap<String, AgentScore>,
 }
 
 impl KnownScore {
+    /// How many runs have a label.
     pub fn labelled(&self) -> usize {
         self.assigned - self.unlabelled
     }
 
+    /// How many runs with a label got no name.
     pub fn silent(&self) -> usize {
         self.abstain + self.insufficient + self.unsupported + self.degraded
     }
 }
 
+/// What a model did with the runs of one agent.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AgentScore {
+    /// Runs of this agent.
     pub assigned: usize,
+    /// Runs that got its name.
     pub correct: usize,
+    /// Runs that got another name.
     pub wrong: usize,
+    /// `correct` divided by `assigned`.
     pub recall: f64,
-    /// How often a known trial got this agent's name, rightly or not.
+    /// How often a known run with a label got its name, rightly or not.
     pub times_named: usize,
 }
 
@@ -160,28 +203,42 @@ pub struct AgentScore {
 /// evidence is not missed if a repeat of the same run has some.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JointSuccess {
+    /// All blocks.
     pub scheduled_blocks: usize,
+    /// Blocks in which every known run got its right name.
     pub passed_blocks: usize,
+    /// `passed_blocks` divided by `scheduled_blocks`.
     pub rate: f64,
+    /// The blocks that passed.
     pub blocks: Vec<String>,
 }
 
 /// Trials of agents that no model was trained on. Any name for them is wrong.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OutsiderScore {
+    /// All of them, without the withdrawn ones.
     pub assigned: usize,
+    /// Runs that were withdrawn after the plan.
     pub withdrawn: usize,
     /// How many different agents they come from. The agent is the unit of evidence.
     pub agents: usize,
     /// Trials with enough evidence to be named.
     pub eligible: usize,
+    /// Runs that got a name.
     pub named_wrongly: usize,
+    /// Runs without a name, because the model was not sure or may not give names.
     pub abstain: usize,
+    /// Runs without a name, because they show too little or did not finish.
     pub insufficient: usize,
+    /// Runs without a name, because the view does not cover them.
     pub unsupported: usize,
+    /// Runs without a name, because events contradict each other or were lost.
     pub degraded: usize,
+    /// `named_wrongly` divided by `assigned`.
     pub naming_rate_assigned: Option<f64>,
+    /// `named_wrongly` divided by `eligible`.
     pub naming_rate_eligible: Option<f64>,
+    /// The same for each outsider.
     pub by_agent: Vec<OutsiderAgent>,
 }
 
@@ -190,20 +247,28 @@ pub struct OutsiderScore {
 pub struct PairedSensitivity {
     /// Trials of one block by the same agent on two runners, with all other factors the same.
     pub runner_pairs: usize,
+    /// How many of these pairs got two different answers. Silence is an answer too.
     pub change_runner_all_state: usize,
+    /// How many of these pairs got two different names.
     pub change_runner_both_issued: usize,
     /// Trials of one block by two agents on the same runner, with all other factors the same.
     pub agent_pairs: usize,
+    /// How many of these pairs got two different answers. Silence is an answer too.
     pub change_agent_all_state: usize,
+    /// How many of these pairs got two different names.
     pub change_agent_both_issued: usize,
 }
 
 /// How sure the shares are, given that trials of one group are related.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Uncertainty {
+    /// Blocks with known runs.
     pub blocks: usize,
+    /// Blocks in which a run with a label got a name.
     pub blocks_with_answers: usize,
+    /// Independent groups of known runs.
     pub independent_groups: usize,
+    /// Groups in which a run with a label got a name.
     pub groups_with_answers: usize,
     /// Share of labelled trials that were named right.
     pub accuracy: Option<GroupedInterval>,
@@ -226,25 +291,37 @@ pub struct ScoreCalibration {
     pub invalid_scores: usize,
 }
 
+/// How far the scores are from what happened.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Reliability {
+    /// How many runs it is about.
     pub trials: usize,
+    /// The mean squared distance between a score and what happened, which is 1 for right and 0 for
+    /// wrong. Lower is better.
     pub brier_loss: f64,
+    /// The mean distance between the scores in a range and how often they were right.
     pub expected_calibration_error: f64,
+    /// The ranges.
     pub bins: Vec<ReliabilityBin>,
 }
 
+/// The runs with a score in one range.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReliabilityBin {
+    /// Where the range starts.
     pub lower_edge: f64,
+    /// Where it ends.
     pub upper_edge: f64,
+    /// Runs with a score in it.
     pub trials: usize,
     /// `None` when no trial has a score in this range.
     pub mean_predicted: Option<f64>,
+    /// The share of them that were right.
     pub observed_frequency: Option<f64>,
 }
 
 impl Scorecard {
+    /// Counts what became of the test runs.
     pub fn count(
         known: &[ScoredTrial],
         outsiders: &[ScoredTrial],

@@ -12,18 +12,25 @@ use crate::groups::verify_disjoint_splits;
 ///
 /// 1. Each part gets its share of the groups, rounded, and the test gets the rest.
 /// 2. The same, but fit, test and calibration each get a task if there are at least three.
-pub const SPLIT_RULE: u32 = 2;
+pub(crate) const SPLIT_RULE: u32 = 2;
 
 /// What a trial may be used for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SplitRole {
+    /// Models learn from these runs.
     Fit,
+    /// They choose between models.
     Selection,
+    /// They decide when a model may give a name.
     Calibration,
+    /// They are for the test.
     Test,
+    /// Runs of outsiders for the audit and for choosing a model.
     OutsiderDev,
+    /// Runs of outsiders for the calibration.
     OutsiderCalibration,
+    /// Runs of outsiders for the test.
     OutsiderTest,
 }
 
@@ -33,6 +40,7 @@ impl SplitRole {
     /// The parts without which a model can be neither trained, trusted nor tested.
     pub(crate) const NEEDED: [Self; 3] = [Self::Fit, Self::Test, Self::Calibration];
 
+    /// The name of the part, as tables and reports write it.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Fit => "fit",
@@ -68,8 +76,11 @@ impl SplitRole {
 /// One row of `splits.parquet`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrialSplitRow {
+    /// The run.
     pub trial_id: String,
+    /// The group of related tasks that it belongs to.
     pub group_id: String,
+    /// The part that it is in.
     pub role: SplitRole,
     /// Why nothing may use the trial, if that is so.
     #[serde(default)]
@@ -105,9 +116,13 @@ impl TrialSplitRow {
 /// The share of the groups that each part gets.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SplitFraction {
+    /// To learn from.
     pub fit: f64,
+    /// To choose a model.
     pub selection: f64,
+    /// To decide when a model may give a name.
     pub calibration: f64,
+    /// To test the model.
     pub test: f64,
 }
 

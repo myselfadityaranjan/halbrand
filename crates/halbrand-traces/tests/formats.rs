@@ -803,7 +803,7 @@ fn a_harbor_log_that_goes_on_elsewhere_is_refused() {
     );
     log["continued_trajectory_ref"] = json!("trajectory.cont-1.json");
     let refused = actions_in(&log).unwrap_err().to_string();
-    assert!(refused.contains("--layout harbor"), "{refused}");
+    assert!(refused.contains("the layout 'harbor'"), "{refused}");
     log["continued_trajectory_ref"] = json!(null);
     assert_eq!(steps(&actions_in(&log).unwrap()), [(1, "read")]);
 }

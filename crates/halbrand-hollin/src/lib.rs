@@ -4,6 +4,8 @@
 //! unless naming is worth more than silence and unknown agents are rarely named. Models are
 //! compared on `selection` trials and scored once on the sealed `test` trials.
 
+#![warn(missing_docs, unnameable_types)]
+
 mod compare;
 pub mod continuity;
 mod error;
@@ -21,12 +23,13 @@ mod tree;
 mod trial;
 
 pub use compare::{
-    compare_runs, Change, Comparison, Counts, LeftOut, PairedTest, Run, TrainingData,
+    compare_runs, Change, ComparisonReport, Counts, LeftOut, OutsiderComparison, PairedTest, Run,
+    TrainingData,
 };
 pub use error::{HollinError, HollinResult};
 pub use estimator::{EstimatorName, ModelInput};
 pub use gate::{Calibration, GateRules, GateStatus, LimitCheck, Named, ScoreLimits, Scored};
-pub use model::{Decision, FitTrials, GateReport, Model, Reason, RuleReport, MODEL_FORMAT};
+pub use model::{Decision, FitTrials, GateReport, Model, Reason, RuleReport};
 pub use scorecard::{
     AgentScore, JointSuccess, KnownScore, LeftOutTrial, Outcome, OutsiderScore, PairedSensitivity,
     Reliability, ReliabilityBin, ScoreCalibration, Scorecard, ScoredTrial, Uncertainty,
@@ -40,6 +43,4 @@ pub use study::{
     SelectionResult, Settings, StoredModel, StudySettings, TestRequest, TestSet,
 };
 pub use text::markdown_lines;
-pub use trial::{
-    count_by_agent, recording_digest, records_digest, OutsiderAgent, Trial, TrialRecord,
-};
+pub use trial::{recording_digest, OutsiderAgent, Trial, TrialRecord};

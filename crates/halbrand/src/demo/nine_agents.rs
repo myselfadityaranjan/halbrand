@@ -112,16 +112,13 @@ pub fn archive(seed: u64) -> Result<MadeUpStudy, DemoError> {
         trial.source_revision = REVISION.to_owned();
         trial.participant_id = Some(format!("gh-subject-{:02}", i % 7));
     }
+    let probe = "block-000/timed-out-probe/runner-1";
     study.assignments.push(AssignmentRecord {
-        trial_id: "block-000/timed-out-probe/runner-1".to_owned(),
-        block_id: "block-000".to_owned(),
-        planned_role: PlannedRole::Known,
         source_revision: REVISION.to_owned(),
-        started_ms: 0,
         terminal_status: TerminalStatus::TimedOut,
         reason: Some("browser_navigation_timeout".to_owned()),
         participant_id: Some("gh-subject-00".to_owned()),
-        dropped_events: 0,
+        ..AssignmentRecord::new(probe, "block-000", PlannedRole::Known)
     });
     Ok(study)
 }
