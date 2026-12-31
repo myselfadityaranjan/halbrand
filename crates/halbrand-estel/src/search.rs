@@ -64,14 +64,19 @@ pub(crate) fn prove_curve(table: &Reduced, first: Option<First>, meter: &mut Met
     }
 }
 
-/// The proved bounds for a single number of groups.
-pub(crate) fn bounds_at(table: &Reduced, target: usize, meter: &mut Meter) -> (i64, i64) {
-    if target > table.groups() {
-        return (table.never, table.never);
-    }
+/// Proves the given numbers of groups one after the other, as far as the meter allows.
+pub(crate) fn prove_targets(
+    table: &Reduced,
+    targets: impl Iterator<Item = usize>,
+    meter: &mut Meter,
+) -> Proof {
     let mut search = Search::new(table, meter);
-    search.settle(target, search.meter.left());
-    (search.proof.at_least[target], search.proof.at_most[target])
+    for target in targets {
+        if search.meter.left() > 0 && search.proof.is_open(target) {
+            search.settle(target, search.meter.left());
+        }
+    }
+    search.proof
 }
 
 /// Whether `target` groups can be completed with at most `budget` outsiders. None if unproved.

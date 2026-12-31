@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{empty, invalid, EstelResult};
-use crate::frontier::range_at;
-use crate::limits::{Limits, Meter};
+use crate::frontier::ranges_at;
+use crate::limits::Limits;
 use crate::table::{FrontierTable, Groups};
 
 /// One target of the lookup-against-threshold comparison.
@@ -103,12 +103,7 @@ pub fn profile_threshold_gap(
         .map(|(id, d)| (id.clone(), Some(d.to_string())))
         .collect();
     let table = FrontierTable::new(groups, BTreeSet::new(), outsiders)?;
-    let mut meter = Meter::start(limits);
 
-    let accepted = |threshold: i64| {
-        let fits = |distances: &&Vec<i64>| distances.iter().all(|&d| d <= threshold);
-        genuine.values().filter(fits).count()
-    };
     // The largest distance of each profile, in order: the k-th one is the threshold that matches k.
     let mut needed: Vec<i64> = genuine
         .values()
@@ -116,13 +111,15 @@ pub fn profile_threshold_gap(
         .copied()
         .collect();
     needed.sort_unstable();
+    let mut strangers: Vec<i64> = nonmates.values().copied().collect();
+    strangers.sort_unstable();
+    let accepted = |sorted: &[i64], threshold| sorted.partition_point(|&d| d <= threshold);
 
     let mut comparison = Vec::with_capacity(targets.len());
-    for &target in targets {
+    for (&target, (at_least, at_most)) in targets.iter().zip(ranges_at(&table, targets, limits)) {
         // A threshold of -1 accepts nobody.
         let threshold = target.checked_sub(1).map_or(-1, |k| needed[k]);
-        let false_matches = nonmates.values().filter(|&&d| d <= threshold).count();
-        let (at_least, at_most) = range_at(&table, target, &mut meter);
+        let false_matches = accepted(&strangers, threshold);
         // The threshold is itself a rule, so the best rule is never worse.
         let at_most = at_most.min(false_matches);
         let best_lookup = (at_least == at_most).then_some(at_most);
@@ -132,7 +129,7 @@ pub fn profile_threshold_gap(
             best_lookup_at_least: at_least,
             best_lookup_at_most: at_most,
             smallest_threshold: threshold,
-            threshold_pairs: accepted(threshold),
+            threshold_pairs: accepted(&needed, threshold),
             threshold_false_matches: false_matches,
             threshold_penalty: best_lookup.map(|best| false_matches - best),
         });
