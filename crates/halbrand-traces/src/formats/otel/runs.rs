@@ -42,6 +42,7 @@ pub(super) struct Call<'a> {
     /// The harness whose tools these are.
     pub tools: &'static str,
     id: Option<&'a str>,
+    written_by: Option<&'a str>,
     repeats: Repeats,
     is_of_subagent: bool,
     /// Whether what stands below it is the work of a subagent.
@@ -53,7 +54,8 @@ pub(super) struct Call<'a> {
 enum Repeats {
     Always,
     IfSameTool,
-    IfSameId,
+    /// By its id. If one of the two has none, by its tool, but only if another library wrote it.
+    IfSameCall,
 }
 
 impl<'a> Role<'a> {
@@ -74,12 +76,13 @@ impl<'a> Role<'a> {
             tool,
             tools: row.tools,
             id: span.call_id(),
+            written_by: span.written_by,
             repeats: if shows_any(REPEATED_CALLS) {
                 Repeats::Always
             } else if shows_any(MCP_CALLS) {
                 Repeats::IfSameTool
             } else {
-                Repeats::IfSameId
+                Repeats::IfSameCall
             },
             is_of_subagent: span.first(OF_SUBAGENT).is_some(),
             starts_subagent: starting.any(|(sign, tools, _)| {
@@ -92,16 +95,20 @@ impl<'a> Role<'a> {
 impl Call<'_> {
     /// Whether this call inside another one is the same call once more.
     fn repeats(&self, outer: &Self) -> bool {
-        let has_same_id = self.id.is_some() && self.id == outer.id;
-        let is_same_tool = || {
-            let tools = outer.tool.zip(self.tool);
-            tools.is_some_and(|(outer, tool)| is_tool_over_mcp(outer, tool))
-        };
-        has_same_id
+        let ids = outer.id.zip(self.id);
+        let tools = outer.tool.zip(self.tool);
+        let libraries = outer.written_by.zip(self.written_by);
+        ids.is_some_and(|(outer, id)| outer == id)
             || match self.repeats {
                 Repeats::Always => true,
-                Repeats::IfSameTool => is_same_tool(),
-                Repeats::IfSameId => false,
+                Repeats::IfSameTool => {
+                    tools.is_some_and(|(outer, tool)| is_tool_over_mcp(outer, tool))
+                }
+                Repeats::IfSameCall => {
+                    ids.is_none()
+                        && tools.is_some_and(|(outer, tool)| outer == tool)
+                        && libraries.is_some_and(|(outer, library)| outer != library)
+                }
             }
     }
 }

@@ -64,6 +64,14 @@ pub fn with(mut span: Value, name: &str, value: impl Into<Value>) -> Value {
     span
 }
 
+/// The same spans with this library as their author.
+pub fn written_by(library: &str, spans: &[Value]) -> String {
+    let scope = json!({"scope": {"name": library}, "spans": spans});
+    let resource =
+        json!({"attributes": [{"key": "service.name", "value": {"stringValue": "app"}}]});
+    json!({"resourceSpans": [{"resource": resource, "scopeSpans": [scope]}]}).to_string()
+}
+
 pub fn export(spans: &[Value]) -> String {
     json!({"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]}).to_string()
 }

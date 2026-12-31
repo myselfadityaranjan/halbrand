@@ -12,7 +12,7 @@ use halbrand_traces::{
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
-use crate::build::{agent, call, export, in_trace, named, span, with};
+use crate::build::{agent, call, export, in_trace, named, span, with, written_by};
 
 const TOOLS: &str = "[\"*\"]\nread_file = \"read\"\nshell = { shell = \"command\" }";
 const BY_TASK: &str = "{harness}/{agent}/{task}.jsonl";
@@ -46,14 +46,6 @@ fn run(calls: u64) -> Vec<Value> {
 
 fn arguments() -> Value {
     json!({"gen_ai.tool.call.arguments": {"path": "a"}})
-}
-
-/// The same spans with this library as their author.
-fn written_by(library: &str, spans: &[Value]) -> String {
-    let scope = json!({"scope": {"name": library}, "spans": spans});
-    let resource =
-        json!({"attributes": [{"key": "service.name", "value": {"stringValue": "app"}}]});
-    json!({"resourceSpans": [{"resource": resource, "scopeSpans": [scope]}]}).to_string()
 }
 
 /// A study of two agents, the first of which has these files.

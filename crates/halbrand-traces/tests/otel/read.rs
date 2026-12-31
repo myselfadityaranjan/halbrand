@@ -8,7 +8,7 @@ use halbrand_traces::{read_traces, Actions, Spans, ToolMap, Trace, TraceError};
 use proptest::prelude::*;
 use serde_json::{json, Map, Value};
 
-use crate::build::{agent, call, export, in_trace, named, span, with};
+use crate::build::{agent, call, export, in_trace, named, span, with, written_by};
 
 macro_rules! fixture {
     ($name:literal) => {
@@ -1816,4 +1816,27 @@ proptest! {
         let is_cut = reference.kept.iter().any(|at| reference.way_up(*at).1);
         prop_assert!(traces.iter().all(|trace| spans_of(trace).lacks_spans == is_cut));
     }
+}
+
+#[test]
+fn a_call_that_another_library_wrote_once_more_counts_once() {
+    let counted = |libraries: [&str; 2], tools: [&str; 2], ids: [&str; 2]| {
+        let id = |id: &str| json!({"gen_ai.tool.call.id": id});
+        let lines = [
+            export(&[agent(1, 0, (0, 9)), span(3, 2, "run", (1, 3), json!({}))]),
+            written_by(libraries[0], &[call(2, 1, (1, 4), tools[0], id(ids[0]))]),
+            written_by(libraries[1], &[call(4, 3, (2, 3), tools[1], id(ids[1]))]),
+        ];
+        steps_of(&only(&lines.join("\n"))).len()
+    };
+    assert_eq!(counted(["x", "y"], ["a", "a"], ["", ""]), 1);
+    assert_eq!(counted(["x", "y"], ["a", "a"], ["1", ""]), 1);
+    assert_eq!(counted(["x", "y"], ["a", "a"], ["", "1"]), 1);
+    // One tool can call another one, or the same one again.
+    assert_eq!(counted(["x", "y"], ["a", "b"], ["", ""]), 2);
+    assert_eq!(counted(["x", "y"], ["a", "a"], ["1", "2"]), 2);
+    assert_eq!(counted(["x", "x"], ["a", "a"], ["", ""]), 2);
+    // Nothing says that these are two libraries.
+    assert_eq!(counted(["x", ""], ["a", "a"], ["", ""]), 2);
+    assert_eq!(counted(["", "x"], ["a", "a"], ["", ""]), 2);
 }
