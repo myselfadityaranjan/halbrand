@@ -12,23 +12,32 @@ use crate::table::{FrontierTable, Groups};
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlannedTrial {
+    /// The run.
     pub trial_id: String,
+    /// Its task.
     pub block_id: String,
     /// The agent behind it, if anyone recorded that.
     pub label: Option<String>,
+    /// The harness.
     pub runner: String,
+    /// The condition.
     pub condition: String,
     /// `completed`, or what happened instead.
     pub terminal_status: String,
+    /// How many of its events the recorder lost.
     pub dropped_events: u64,
 }
 
 /// What a view shows of one trial. Other fields of a feature view are ignored.
 #[derive(Debug, Clone, Deserialize)]
 pub struct TrialView {
+    /// `issued` if the view has a result for this run, and what is wrong otherwise.
     pub state: String,
+    /// Why there is no result, as a code.
     pub reason: Option<String>,
+    /// The evidence as readable text.
     pub exact_key: Option<String>,
+    /// The valid numbers, written as text.
     pub input_key: Option<String>,
 }
 

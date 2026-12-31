@@ -24,12 +24,14 @@ pub struct SolverConfig {
     pub max_known_errors: usize,
     /// What to solve before the rest of the curve.
     pub first: Option<First>,
+    /// Which points of the curve come with an example of a rule.
     pub examples: Examples,
 }
 
 /// The point of the curve that matters most.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct First {
+    /// The number of complete groups.
     pub target: usize,
     /// Decide first whether this many outsiders are enough. That is easier than the minimum.
     pub budget: Option<usize>,
@@ -80,17 +82,23 @@ impl SolverConfig {
     }
 }
 
+/// Whether the whole curve was proved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FrontierStatus {
+    /// Every number was proved.
     Exact,
+    /// Some were not.
     Unresolved,
 }
 
+/// Whether one point of the curve was proved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FrontierPointStatus {
+    /// The minimum was proved.
     Exact,
+    /// No rule completes this many groups.
     Impossible,
     /// The solver stopped before proving this point; see `at_least` and `at_most`.
     Unresolved,
@@ -104,6 +112,7 @@ pub enum FrontierMethod {
     GroupUnions,
     /// Tried every set of keys.
     KeySubsets,
+    /// A search that leaves out what cannot be better.
     ExactBranchAndBound,
     /// Too wide to enumerate, and nothing else was allowed.
     EnumerationLimit,
@@ -112,21 +121,28 @@ pub enum FrontierMethod {
 /// One rule that reaches a point of the curve.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Witness {
+    /// The groups that the rule completes.
     pub groups_met: Vec<String>,
+    /// The outsiders that it names.
     pub outside_rows_named: Vec<String>,
+    /// The keys that it names.
     pub required_keys: Vec<String>,
 }
 
 /// The fewest outsiders that must be named to complete at least `target` groups.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FrontierPoint {
+    /// The number of complete groups.
     pub target: usize,
+    /// Whether the minimum was proved.
     pub status: FrontierPointStatus,
+    /// The fewest outsiders that must be named, if that was proved.
     pub minimum: Option<usize>,
     /// Known rows that the witness gets wrong.
     pub known_errors: Option<usize>,
     /// Proved bounds on `minimum` for an unresolved point.
     pub at_least: Option<usize>,
+    /// `None` if no rule is known.
     pub at_most: Option<usize>,
     /// A rule that names `minimum` outsiders, or `at_most` if the minimum was not proved. Empty if
     /// no rule is known, and left out where [`Examples`] says so.
@@ -149,7 +165,9 @@ impl FrontierPoint {
 /// The whole curve for one table.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FrontierReport {
+    /// Whether every number was proved.
     pub status: FrontierStatus,
+    /// How the table was solved.
     pub method: FrontierMethod,
     /// Why some points are unresolved.
     pub reason: Option<StopReason>,
@@ -157,13 +175,19 @@ pub struct FrontierReport {
     pub width: usize,
     /// Subsets enumerated, or steps of the search.
     pub subsets_examined: usize,
+    /// How many groups there are.
     pub groups: usize,
+    /// How many outsiders could be used.
     pub negative_rows: usize,
+    /// Known rows that a rule may give a wrong label.
     pub max_known_errors: usize,
+    /// Keys that rows with different labels share.
     pub conflicting_keys: Vec<String>,
+    /// Groups that no rule can complete, because of shared keys.
     pub blocked_groups: Vec<String>,
     /// Groups with missing evidence: counted in `groups`, never completed.
     pub incomplete_groups: Vec<String>,
+    /// One point for each number of groups, from 0.
     pub curve: Vec<FrontierPoint>,
 }
 

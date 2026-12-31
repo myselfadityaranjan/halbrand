@@ -1,6 +1,6 @@
 //! `estel`: what a table of traces can and cannot support, before any model is trained, and
 
-#![warn(unnameable_types)]
+#![warn(missing_docs, unnameable_types)]
 
 //! intervals for what a model then does.
 

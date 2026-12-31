@@ -40,9 +40,13 @@ pub struct Request {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AuditInput {
+    /// The listed agents.
     pub candidates: Vec<String>,
+    /// The runs of listed agents.
     pub known: Vec<PlannedTrial>,
+    /// The runs of outsiders.
     pub outsiders: Vec<PlannedTrial>,
+    /// The views to look at.
     pub views: Vec<ViewInput>,
     /// The models that read each kind of input.
     pub estimators: BTreeMap<InputKind, Vec<String>>,
@@ -50,6 +54,7 @@ pub struct AuditInput {
     pub primary: String,
     /// What cutoffs count, such as "ms" or "steps".
     pub cutoff_unit: String,
+    /// Decides how the names are shuffled.
     pub seed: u64,
     /// What is known to be wrong with the study, for the reader of the report.
     #[serde(default)]
@@ -60,15 +65,22 @@ pub struct AuditInput {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ViewInput {
+    /// The view and cutoff, such as `order_v1@20`.
     pub name: String,
+    /// What it shows of the runs.
     pub shows: Shows,
 }
 
+/// What a view shows of the runs.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Shows {
     /// The trials were not recorded in enough detail for this view.
-    Nothing { reason: String },
+    Nothing {
+        /// Why the view does not fit.
+        reason: String,
+    },
+    /// Something of each run.
     Trials {
         /// By trial ID, for every known trial and outsider.
         trials: BTreeMap<String, TrialView>,
@@ -80,8 +92,11 @@ pub enum Shows {
 /// How many recorded events the study's vocabulary lists.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VocabularyCoverage {
+    /// Events whose name is in the vocabulary.
     pub listed_events: usize,
+    /// Events whose name is not.
     pub unlisted_events: usize,
+    /// The names that are not in it.
     pub unlisted_kinds: Vec<String>,
 }
 
@@ -95,27 +110,43 @@ pub enum InputKind {
     ExactKey,
 }
 
+/// Whether a rule could tell the agents apart, for every view.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditReport {
+    /// Always `development_table_only`.
     pub scope: String,
+    /// The view and cutoff that the study is about.
     pub primary: String,
+    /// What the cutoffs count: `steps` or `ms`.
     pub cutoff_unit: String,
+    /// Tasks that were looked at.
     pub dev_blocks: usize,
+    /// Runs of listed agents that were looked at.
     pub dev_known_trials: usize,
+    /// Runs of outsiders that were looked at.
     pub dev_outsider_trials: usize,
+    /// What a rule had to manage.
     pub request: Request,
     /// By view and cutoff, in the order of the study.
     #[serde(with = "in_order")]
     pub views: Vec<(String, ViewReport)>,
+    /// What to do next.
     pub recommendation: Recommendation,
+    /// What is known to be wrong with the study.
     #[serde(default)]
     pub warnings: Vec<String>,
 }
 
+/// What one view allows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum ViewReport {
-    Unsupported { reason: String },
+    /// The view does not fit these recordings.
+    Unsupported {
+        /// Why not.
+        reason: String,
+    },
+    /// The answers for this view.
     Assessed(Box<Assessment>),
 }
 
@@ -123,9 +154,12 @@ pub enum ViewReport {
 /// its numbers, because trials with different keys can have the same numbers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Assessment {
+    /// What is possible for models that read the key of a run.
     #[serde(flatten)]
     pub exact_key: KeyReport,
+    /// What is possible for models that read the numbers of the view.
     pub feature_vector: KeyReport,
+    /// The runs that the answers rest on.
     pub evidence: EvidenceReport,
 }
 
@@ -141,11 +175,15 @@ impl Assessment {
 /// Everything that was found out about one kind of key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyReport {
+    /// Whether a rule can do what was asked.
     pub answer: Answer,
+    /// How many blocks some rule completes with the outsiders that were allowed.
     pub blocks_in_reach: BlocksInReach,
     /// None if no known trial can be used.
     pub ceiling: Option<CeilingReport>,
+    /// How many outsiders must be named for each number of blocks.
     pub frontier: FrontierReport,
+    /// What is possible without naming any outsider.
     pub zero_budget_intersection: ZeroBudgetReport,
     /// For each harness, the blocks whose trials in it can be named without any risk.
     pub safe_by_runner: BTreeMap<String, Vec<String>>,
@@ -154,16 +192,23 @@ pub struct KeyReport {
 /// How many of the planned trials could be used.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvidenceReport {
+    /// All blocks.
     pub blocks: usize,
     /// Blocks that no rule can complete, and why.
     pub incomplete_blocks: BTreeMap<String, Vec<String>>,
     /// Trials that could not be used and are not missed, because a repeat of the same run could.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failed_repeats: Vec<String>,
+    /// All known runs.
     pub known_assigned: usize,
+    /// Known runs that could be used.
     pub known_usable: usize,
+    /// All runs of outsiders.
     pub outsiders_assigned: usize,
+    /// Runs of outsiders that could be used.
     pub outsiders_usable: usize,
+    /// How well the vocabulary of the study covers the recorded actions. Only for views that count
+    /// listed actions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vocabulary: Option<VocabularyCoverage>,
 }
@@ -171,7 +216,9 @@ pub struct EvidenceReport {
 /// How the tables are solved. The limits hold for each table.
 #[derive(Debug, Clone, Copy)]
 pub struct SolverSettings<'a> {
+    /// Tables with at most this many blocks, or this many keys, are solved by trying everything.
     pub width_cap: usize,
+    /// When to stop and report what is proved.
     pub limits: Limits<'a>,
 }
 

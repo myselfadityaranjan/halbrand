@@ -20,9 +20,13 @@ pub enum Answer {
     /// Some rule does, but so do rules for shuffled names.
     BoundIsUninformative(Pass),
     /// The known agents can be told apart, but no outsider could be used.
-    OutsidersNotAssessed { outsiders_assigned: usize },
+    OutsidersNotAssessed {
+        /// All runs of outsiders.
+        outsiders_assigned: usize,
+    },
     /// The solver stopped before it could decide.
     Unresolved {
+        /// What ended the search.
         stopped_by: StopReason,
         /// There if only shuffled tables were not finished.
         unconfirmed_pass: Option<Pass>,
@@ -41,8 +45,11 @@ pub enum Answer {
 pub struct Pass {
     /// Fewest outsiders that have to be named. None if only `at_most` was proved.
     pub minimum: Option<usize>,
+    /// A rule is known that names this many outsiders.
     pub at_most: usize,
+    /// Runs of outsiders that could be used.
     pub outsiders_usable: NonZeroUsize,
+    /// All runs of outsiders.
     pub outsiders_assigned: usize,
     /// Keys that the rule names.
     pub keys: usize,
@@ -55,11 +62,13 @@ pub struct Pass {
 /// What happened when the audit was repeated with shuffled names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShuffleCheck {
+    /// How many shuffled tables were tried.
     pub shuffles: usize,
     /// Shuffled tables that meet the request too.
     pub passed: usize,
     /// Those that the solver did not finish, and what stopped it.
     pub undecided: usize,
+    /// What ended the search in these.
     pub stopped_by: Option<StopReason>,
 }
 
@@ -67,7 +76,9 @@ pub struct ShuffleCheck {
 /// proved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlocksInReach {
+    /// A rule is known that completes this many blocks.
     pub at_least: usize,
+    /// No rule completes more.
     pub at_most: usize,
 }
 
@@ -154,8 +165,10 @@ impl Answer {
 /// What to do next, and what was asked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Recommendation {
+    /// What to do next.
     #[serde(flatten)]
     pub decision: Decision,
+    /// What a rule had to manage.
     #[serde(flatten)]
     pub request: Request,
     /// Views that the decision says nothing about, because they show no usable known trial.
@@ -170,10 +183,14 @@ pub enum Decision {
     TestOnFreshData(Choice),
     /// The table is too easy to say anything. Ask for more blocks or collect more trials.
     BoundIsUninformative(Choice),
+    /// The known agents can be told apart, but no outsider could be used.
     OutsidersNotAssessed {
+        /// The views that this is about.
         views: Vec<String>,
     },
+    /// The search stopped before it could decide.
     Unresolved {
+        /// The views that this is about.
         views: Vec<String>,
     },
     /// Every view with evidence was solved, and no rule meets the request with any of them.
@@ -185,9 +202,13 @@ pub enum Decision {
 /// The view that a pass is about, and the models that read it that way.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Choice {
+    /// The view and cutoff, such as `order_v1@20`.
     pub view: String,
+    /// What a model has to read.
     pub input: InputKind,
+    /// The names of the models that read it.
     pub estimators: Vec<String>,
+    /// What the pass is based on.
     #[serde(flatten)]
     pub pass: Pass,
 }

@@ -14,13 +14,19 @@ const MOST_BINS: usize = 10_000;
 /// A share with its two-sided `1 - alpha` interval.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ConfidenceInterval {
+    /// The share, from 0 to 1.
     pub estimate: f64,
+    /// The lower end.
     pub lower: f64,
+    /// The upper end.
     pub upper: f64,
+    /// How often such an interval may miss the truth. It is 0.05 for a 95% interval.
     pub alpha: f64,
+    /// How many trials there are.
     pub n_units: usize,
 }
 
+/// How an interval for groups was computed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GroupedMethod {
@@ -31,12 +37,19 @@ pub enum GroupedMethod {
 /// A share measured on groups of related trials, with its two-sided `1 - alpha` interval.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct GroupedInterval {
+    /// The share, from 0 to 1.
     pub estimate: f64,
+    /// The lower end.
     pub lower: f64,
+    /// The upper end.
     pub upper: f64,
+    /// How often such an interval may miss the truth. It is 0.05 for a 95% interval.
     pub alpha: f64,
+    /// How it was computed.
     pub method: GroupedMethod,
+    /// How many groups there are.
     pub n_groups: usize,
+    /// How many trials they have together.
     pub n_trials: usize,
     /// How many unrelated trials would say as much as these related ones.
     pub effective_trials: f64,
@@ -45,34 +58,50 @@ pub struct GroupedInterval {
 /// The spread of a ratio when whole groups are drawn again with replacement.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct BootstrapCi {
+    /// The ratio of all groups together.
     pub mean: f64,
+    /// The lower end.
     pub lower: f64,
+    /// The upper end.
     pub upper: f64,
+    /// How often such an interval may miss the truth. It is 0.05 for a 95% interval.
     pub alpha: f64,
+    /// How many groups there are.
     pub n_clusters: usize,
+    /// How often they were drawn again.
     pub n_resamples: usize,
+    /// Decides which groups were drawn.
     pub seed: u64,
 }
 
 /// One bar of a reliability diagram.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct CalibrationBin {
+    /// Which range it is, counted from 0.
     pub bin_index: usize,
+    /// Where the range starts.
     pub lower_edge: f64,
+    /// Where it ends.
     pub upper_edge: f64,
     /// How many probabilities lie in this range.
     pub support: usize,
     /// `None` if there are none.
     pub mean_predicted: Option<f64>,
+    /// The share of these cases that happened. `None` if there are none.
     pub observed_frequency: Option<f64>,
 }
 
 /// How far predicted probabilities are from what happened.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CalibrationReport {
+    /// How many probabilities there are.
     pub n: usize,
+    /// The mean squared distance between a probability and what happened, which is 1 or 0. Lower is
+    /// better.
     pub brier_loss: f64,
+    /// The mean distance between the probabilities in a range and how often it happened.
     pub expected_calibration_error: f64,
+    /// The ranges.
     pub bins: Vec<CalibrationBin>,
 }
 
