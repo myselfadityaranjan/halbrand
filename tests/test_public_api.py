@@ -443,9 +443,19 @@ def test_a_type_checker_knows_the_package(tmp_path: Path) -> None:
     assert done.returncode == 0, done.stdout + done.stderr
 
 
-def test_a_bug_in_the_core_is_an_ordinary_exception(capfd: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(hb.InternalError) as caught:
-        _core.panic_on_purpose("the sky fell")
+@pytest.mark.usefixtures("ctrl_c_works")
+@pytest.mark.parametrize("can_stop", [False, True])
+def test_a_bug_in_the_core_is_an_ordinary_exception(
+    can_stop: bool, capfd: pytest.CaptureFixture[str]
+) -> None:
+    # A call that does not notice the bug would never end by itself.
+    timer = threading.Timer(20, signal.raise_signal, [signal.SIGINT])
+    timer.start()
+    try:
+        with pytest.raises(hb.InternalError) as caught:
+            _core.panic_on_purpose("the sky fell", can_stop)
+    finally:
+        timer.cancel()
     assert isinstance(caught.value, Exception)
     assert str(caught.value) == (
         "Halbrand has a bug and could not go on: the sky fell. Please report it at "

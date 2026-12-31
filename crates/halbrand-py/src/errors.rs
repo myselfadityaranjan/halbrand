@@ -137,13 +137,14 @@ pub(crate) fn interruptible<T: Send>(
     py.detach(|| {
         std::thread::scope(|scope| {
             let worker = scope.spawn(|| {
-                let result = caught(|| on_living_threads(work));
+                let result = on_living_threads(work);
                 *has_ended() = true;
                 end.notify_one();
                 result
             });
             let mut signals = Ok(());
-            while signals.is_ok() && !ends_soon() {
+            // After a panic, nobody says that the work has ended.
+            while signals.is_ok() && !ends_soon() && !worker.is_finished() {
                 signals = Python::attach(|py| py.check_signals());
             }
             if signals.is_err() {

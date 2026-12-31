@@ -232,7 +232,7 @@ CLASSES: list[tuple[type[hb.HalbrandError], str, Callable[[hb.Study], object]]] 
     (hb.TracesError, "traces", empty_folder_of_traces),
     (hb.TracesError, "JSON", lambda study: read_trace("{")),
     (hb.UnknownToolsError, "ask_the_boss", unknown_tool),
-    (hb.InternalError, "has a bug", lambda study: _core.panic_on_purpose("the sky fell")),
+    (hb.InternalError, "has a bug", lambda study: _core.panic_on_purpose("the sky fell", False)),
 ]
 
 
