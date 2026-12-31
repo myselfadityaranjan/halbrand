@@ -309,8 +309,7 @@ mod unix {
 
     #[test]
     fn a_second_signal_ends_a_command_at_once() {
-        // Two equal ones can arrive as one.
-        for [first, second] in [["-INT", "-TERM"], ["-TERM", "-INT"]] {
+        for [first, second] in [["-INT", "-INT"], ["-TERM", "-TERM"], ["-INT", "-TERM"]] {
             let folder = tempdir().unwrap();
             fs::create_dir(folder.path().join("traces")).unwrap();
             let pipe = folder.path().join("tools.toml");
@@ -335,11 +334,15 @@ mod unix {
             send(second, child.id());
             let start = Instant::now();
             while child.try_wait().unwrap().is_none() {
-                assert!(start.elapsed() < PATIENCE, "{second}");
-                sleep(Duration::from_millis(2));
+                assert!(start.elapsed() < PATIENCE, "{first} {second}");
+                sleep(Duration::from_millis(20));
+                // Two equal ones can arrive as one.
+                if first == second {
+                    send(second, child.id());
+                }
             }
             let done = child.wait_with_output().unwrap();
-            assert_eq!(done.status.code(), Some(130), "{second}");
+            assert_eq!(done.status.code(), Some(130), "{first} {second}");
             assert!(done.stdout.is_empty() && done.stderr.is_empty(), "{done:?}");
             drop(open);
         }
