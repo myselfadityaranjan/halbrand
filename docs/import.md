@@ -117,7 +117,7 @@ What to know about some of them:
 - **mini-swe-agent 2 and 3** record the commands of each message. If a message has none, its tool calls count. A file is refused if it has neither, or if none of its calls says its command.
 - **Subagents.** Halbrand reads that a subagent was started, but not what it did.
 
-Files can be large. A file with a run or a step on each line can have any size. For any other file, the limit is 512 MB, and less if it has very many small values. The same limit holds for each line and for each sample of Inspect. Halbrand reads fewer large files at the same time, so that their content takes about 4 GB of memory at most, with any number of threads. For files with millions of numbers, a Mac with much memory can take several times more, because macOS keeps large blocks for a while.
+Files can be large. A file with a run or a step on each line can have any size. For any other file, the limit is 512 MB, and less if it has very many small values. The same limit holds for each line and for each sample of Inspect. Halbrand reads fewer large files at the same time, so that their content takes about 4 GB of memory at most in each process, with any number of threads. For files with millions of numbers, a Mac with much memory can take several times more, because macOS keeps large blocks for a while.
 
 ## Add scores to your runs
 

@@ -1,7 +1,8 @@
 //! Keeps the memory of an import within bounds, whatever the files hold.
 
 use std::borrow::Borrow;
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use memchr::memchr2;
 
@@ -16,8 +17,53 @@ const MOST: u64 = OBJECT + COPIES;
 /// A text of this size needs no room. Its values need little, even if there are very many.
 pub(crate) const FREE: u64 = 1 << 16;
 
-/// All threads share this room, because they share the memory.
-pub(crate) static ROOM: Room = Room::new(512 << 20);
+/// The most bytes of text that are read in one piece.
+pub(crate) const LARGEST: u64 = 512 << 20;
+
+/// The room that all threads of this process share, because they share the memory.
+pub(crate) fn shared_room() -> &'static Room {
+    static FIRST: SharedRoom = SharedRoom::new();
+    FIRST.of(this_process())
+}
+
+/// WebAssembly has no processes, and to ask for the number of one would stop it.
+fn this_process() -> u32 {
+    if cfg!(target_family = "wasm") {
+        1
+    } else {
+        std::process::id()
+    }
+}
+
+/// The room of one process. A fork copies how much room the other threads hold, but not the threads
+/// that would give it back, so the new process needs another room.
+struct SharedRoom {
+    /// The number of the process, or 0 if none has used the room yet.
+    process: AtomicU32,
+    room: Room,
+    after_fork: OnceLock<Box<SharedRoom>>,
+}
+
+impl SharedRoom {
+    const fn new() -> Self {
+        Self {
+            process: AtomicU32::new(0),
+            room: Room::new(LARGEST),
+            after_fork: OnceLock::new(),
+        }
+    }
+
+    fn of(&self, process: u32) -> &Room {
+        const ANY: Ordering = Ordering::Relaxed;
+        match self.process.compare_exchange(0, process, ANY, ANY) {
+            Err(other) if other != process => {
+                let after_fork = self.after_fork.get_or_init(|| Box::new(Self::new()));
+                after_fork.of(process)
+            }
+            _ => &self.room,
+        }
+    }
+}
 
 /// The memory for texts and their values.
 pub(crate) struct Room {
@@ -145,7 +191,7 @@ pub(crate) fn too_large() -> String {
         "it holds more in one piece than can be read at once, which is {} MB of text, or less if \
          the text has very many small values. Write one file for each run, or use the .eval file \
          of a log of Inspect",
-        ROOM.largest >> 20
+        LARGEST >> 20
     )
 }
 
@@ -182,7 +228,7 @@ fn after_string(mut text: &[u8]) -> &[u8] {
 /// What `read` returns, and whether it waited for the room that all threads share.
 #[cfg(test)]
 pub(crate) fn waits<T: Send>(read: impl FnOnce() -> T + Send) -> (bool, T) {
-    let all = ROOM.read(ROOM.largest, || Ok([String::new()]));
+    let all = shared_room().read(LARGEST, || Ok([String::new()]));
     std::thread::scope(|scope| {
         let reader = scope.spawn(read);
         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -199,7 +245,7 @@ mod tests {
 
     use proptest::prelude::*;
 
-    use super::{memory_of, too_large, Room, FREE};
+    use super::{memory_of, too_large, Room, SharedRoom, FREE, LARGEST};
 
     #[test]
     fn small_values_need_far_more_memory_than_their_text() {
@@ -283,6 +329,19 @@ mod tests {
         let braces = ["{".repeat(1 << 17)];
         assert_eq!(read(&room, 1 << 17, &braces), Err(too_large()));
         assert_eq!(*room.free(), 8 << 20);
+    }
+
+    #[test]
+    fn a_forked_process_does_not_wait_for_what_another_one_holds() {
+        let shared = SharedRoom::new();
+        let all = shared.of(7).read(LARGEST, || Ok([String::new()]));
+        for process in [8, 9, 8] {
+            let text = ["x".repeat(1 << 17)];
+            assert_eq!(read(shared.of(process), 1 << 17, &text), Ok((1, 644 << 17)));
+        }
+        assert_eq!(*shared.of(7).free(), 0);
+        drop(all);
+        assert_eq!(*shared.of(7).free(), 8 * LARGEST);
     }
 
     #[test]

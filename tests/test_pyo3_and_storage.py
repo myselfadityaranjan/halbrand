@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -151,4 +152,49 @@ with multiprocessing.get_context("fork").Pool(2) as pool:
 def test_calls_work_in_a_process_that_was_forked_after_other_calls(tmp_path: Path) -> None:
     study = hb.Study.synthetic(tmp_path / "s.hb", preset="harness")
     command = [sys.executable, "-c", USED_BEFORE_AND_AFTER_A_FORK, str(study.root)]
+    subprocess.run(command, check=True, timeout=120)
+
+
+FORKED_WHILE_A_THREAD_READS = """
+import multiprocessing, signal, sys, threading
+import halbrand as hb
+
+many, large = sys.argv[1:]
+is_over = threading.Event()
+
+def read_many():
+    while not is_over.is_set():
+        hb.list_tools(many)
+
+def read_large():
+    signal.alarm(60)  # ends a process that waits for ever
+    try:
+        hb.list_tools(large)
+    except hb.TracesError:
+        pass
+
+threading.Thread(target=read_many).start()
+# The first ones start while the thread is in the very first call.
+processes = [multiprocessing.get_context("fork").Process(target=read_large) for _ in range(20)]
+for process in processes:
+    process.start()
+for process in processes:
+    process.join()
+is_over.set()
+assert [process.exitcode for process in processes] == [0] * 20
+"""
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork()")
+def test_a_forked_process_does_not_wait_for_the_threads_of_the_old_one(tmp_path: Path) -> None:
+    many, large = tmp_path / "many/h/a", tmp_path / "large/h/a"
+    for folder in (many, large):
+        folder.mkdir(parents=True)
+    for task in range(20):
+        step = {"harness": "h", "agent": "a", "task": f"t{task}", "action": "read"}
+        (many / f"{task}.jsonl").write_text(json.dumps(step) + " " * 200_000)
+    # So many objects could need nearly all of the memory that an import may take.
+    (large / "t.json").write_text("{" * 6_600_000)
+    folders = [str(tmp_path / "many"), str(tmp_path / "large")]
+    command = [sys.executable, "-c", FORKED_WHILE_A_THREAD_READS, *folders]
     subprocess.run(command, check=True, timeout=120)
