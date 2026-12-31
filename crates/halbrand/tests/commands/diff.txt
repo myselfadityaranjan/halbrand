@@ -347,8 +347,8 @@ CAN'T TELL. No clear difference was found, but there are too few tasks to rule o
 Warning: 1 file in mixed was ignored, because it is not a trace or does not fit the layout:
 notes.txt.
 
-Warning: 1 trace of the new version cannot be read. A run without a readable trace counts as
-failed, unless its score is known.
+Warning: 1 run of the new version cannot be used, because the trace cannot be read or something
+other than the agent ended the run. Such a run counts as failed, unless its score is known.
 [exit 4]
 
 $ halbrand diff mixed mixed --agents alpha,beta --layout "{harness}/{agent}/{task}.jsonl"
