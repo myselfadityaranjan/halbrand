@@ -41,7 +41,7 @@ What is known about nine.hb
   test   How good is it? logistic named 125 of 162 trials right and 3 wrong, and was silent on
          34. It named 0 of 18 outsider trials.
 
-Run a step again to see more of it. All warnings: --format md. All numbers: --format json.
+All warnings: --format md. All numbers: --format json.
 
 These agents are made up. The text above is what halbrand report nine.hb prints.
 Next, the same as a page: halbrand report nine.hb --format md

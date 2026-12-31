@@ -1292,7 +1292,9 @@ fn an_agent_that_ran_only_a_part_of_the_tasks_needs_no_new_ones() {
     // How many tasks A ran alone makes no difference.
     let (alone, text) = needed(40, 40, 0);
     assert!(
-        text.contains(&format!("-> Collect more tasks. About {alone} should")),
+        text.contains(&format!(
+            "-> Collect more tasks. If the harness does not matter, about {alone} should"
+        )),
         "{text}"
     );
     let (with_more, text) = needed(400, 40, 0);

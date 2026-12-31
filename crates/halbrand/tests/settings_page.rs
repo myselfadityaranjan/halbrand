@@ -150,8 +150,9 @@ type Allowed = (
 );
 
 const MODES: &str =
-    "at least 1 of `mouse_keyboard`, `touch`, `assisted`, `programmatic` and `unknown`";
-const EVERY_MODE: &str = "['mouse_keyboard', 'touch', 'assisted', 'programmatic', 'unknown']";
+    "at least 1 of `mouse_keyboard`, `touch`, `pen`, `assisted`, `programmatic` and `unknown`";
+const EVERY_MODE: &str =
+    "['mouse_keyboard', 'touch', 'pen', 'assisted', 'programmatic', 'unknown']";
 
 #[rustfmt::skip]
 const ALLOWED: &[Allowed] = &[

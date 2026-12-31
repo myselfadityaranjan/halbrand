@@ -581,8 +581,9 @@ fn quotes_in_the_log_of_another_harness_are_not_read_as_mini_swe_agent() {
         assert_eq!(actions_in(&log), Err(TraceError::NoActions), "{log}");
     }
     let problem = TraceError::NoActions.to_string();
-    assert!(problem
-        .ends_with("Write such runs in the format of Halbrand, which is in docs/import.md"));
+    assert!(
+        problem.ends_with("Write such runs in the format of Halbrand, which is in docs/import.md")
+    );
 }
 
 /// The names of the tools in a message list, or the kind of call that it was refused for.

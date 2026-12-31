@@ -1873,7 +1873,7 @@ YES. The gap between the scores of these agents changes with the harness.
         let clear = [(0.9, 0.05), (0.8, 0.05)];
         let open = |half| judged(vec![at(clear, (0.0, half), false)], |_| ());
         let said = remarks(&report(vec![open(0.15), open(0.2), open(0.12)]));
-        assert!(said.ends_with("About 790 should settle it."), "{said}");
+        assert!(said.ends_with("about 790 should settle it."), "{said}");
     }
 
     #[test]

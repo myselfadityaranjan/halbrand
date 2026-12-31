@@ -85,13 +85,15 @@ CAN'T TELL. The harness may matter, but these tasks do not settle it.
   Agents             Harness           Tasks          5 steps  10 steps  20 steps  40 steps
   careful vs twin-b  editor, terminal     40  within      72%       97%       99%       99%
                                               across      42%       89%       94%       94%
-  ... and 3 more, listed with --json
+  careful vs twin-a  editor, terminal     40  within      76%       98%      100%      100%
+                                              across      55%       98%       99%       99%
+  ... and 2 more, listed with --json
   -> Collect more tasks. If the harness does not matter, about 660 should settle it, of which a
      part is again kept for later tests.
 ...
 ```
 
-The row `across` is lower here too. But with 40 tasks, that could be chance. The last line gives a first guess of how many tasks it takes. The screen shows only the rows that say the most. `halbrand check demo.hb --json` prints all of them, as JSON for programs.
+After 5 steps, `across` is lower than `within` here too. But with 40 tasks, that could be chance. The last line gives a first guess of how many tasks it takes. The screen shows only the rows that say the most. `halbrand check demo.hb --json` prints all of them, as JSON for programs.
 
 ### The third answer: NO
 
