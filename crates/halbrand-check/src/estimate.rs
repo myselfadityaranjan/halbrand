@@ -11,13 +11,19 @@ pub const ALPHA: f64 = 0.025;
 /// A number, and how far it would typically move in a study of the same size with other tasks.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct Estimate {
+    /// The number.
     pub value: f64,
+    /// Its standard error.
     pub error: f64,
+    /// The lower end of its 95% interval.
     pub low: f64,
+    /// The upper end. The ends are not cut off, so the interval of a share can go below 0 or above
+    /// 1.
     pub high: f64,
 }
 
 impl Estimate {
+    /// A number with this standard error and the 95% interval that follows from it.
     pub fn new(value: f64, error: f64) -> Self {
         Self {
             value,

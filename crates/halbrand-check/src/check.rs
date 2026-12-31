@@ -31,9 +31,11 @@ pub(crate) const MIN_TASKS_FOR_NO: usize = 30;
 pub struct Study {
     /// Every two of these are compared.
     pub agents: Vec<String>,
+    /// What was looked at in each run, one entry for each table of features.
     pub measures: Vec<Measure>,
     /// What the cutoffs count, such as "steps" or "ms".
     pub unit: String,
+    /// The runs of all agents.
     pub runs: Vec<Run>,
     /// Tasks that are kept for a later test and are not among the runs.
     #[serde(default)]
@@ -41,6 +43,7 @@ pub struct Study {
     /// How many tasks the groups hold, if the study names groups of related tasks.
     #[serde(default)]
     pub tasks_in_groups: Option<usize>,
+    /// Makes the division of the tasks repeatable.
     pub seed: u64,
 }
 

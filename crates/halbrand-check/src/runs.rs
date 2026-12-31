@@ -11,26 +11,49 @@ use crate::paired::{Row, Side};
 use crate::table::Table;
 use crate::watch::Parts;
 
+/// Why runs cannot be compared.
 #[derive(Debug, Error, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CheckError {
+    /// The caller asked it to stop.
     #[error("the check was stopped before it was done")]
     Stopped,
+    /// No run ended normally and has recorded actions.
     #[error("there are no completed runs with recorded actions to check")]
     NoRuns,
     /// There are such runs, but none can be used, most often for this reason.
     #[error("no completed run can be checked; most often, {0}")]
     NoneUsable(String),
+    /// Fewer than two agents were named.
     #[error("a check needs at least two agents")]
     OneAgent,
+    /// The settings cannot be used, for this reason.
     #[error("{0}")]
     Settings(String),
+    /// One of the two versions in a [`diff`](crate::diff) cannot be used.
     #[error("the {which} version {detail}")]
-    Version { which: &'static str, detail: String },
+    Version {
+        /// "old" or "new".
+        which: &'static str,
+        /// What is wrong with it.
+        detail: String,
+    },
+    /// The events of a trial are not in the right form.
     #[error("trial '{trial_id}' cannot be read: {detail}")]
-    Trial { trial_id: String, detail: String },
+    Trial {
+        /// The name of the trial.
+        trial_id: String,
+        /// What is wrong with it.
+        detail: String,
+    },
+    /// A run does not fit the others, or has a value that is not a usable number.
     #[error("run {run} cannot be compared: {detail}")]
-    Malformed { run: String, detail: String },
+    Malformed {
+        /// Its place among the runs, and its agent and harness or its task.
+        run: String,
+        /// What is wrong with it.
+        detail: String,
+    },
 }
 
 /// The longest name that is shown in full.
@@ -49,7 +72,9 @@ pub(crate) fn shown(name: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Measure {
+    /// The view: which side of the actions it shows, such as "counts_v1".
     pub view: String,
+    /// How much of each run it sees, in the unit of the study.
     pub cutoff: i64,
 }
 
@@ -57,14 +82,18 @@ pub struct Measure {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Run {
+    /// The agent.
     pub agent: String,
+    /// The harness that it ran in.
     pub harness: String,
+    /// The version of the harness, or none if the run does not say it.
     #[serde(default)]
     pub harness_version: Option<String>,
     /// Runs are compared with runs of the same task, under the same conditions.
     pub task: String,
     /// Tasks that are related to each other share a group, which counts once.
     pub group: String,
+    /// Whether the run ended normally and all of its events were kept.
     #[serde(default = "yes")]
     pub completed: bool,
     /// One vector for each measure, or none where the measure does not apply to this run. A run
@@ -114,10 +143,12 @@ impl Default for Run {
 }
 
 impl Run {
+    /// Whether any measure has a vector for this run.
     pub fn acted(&self) -> bool {
         self.features.iter().any(Option::is_some)
     }
 
+    /// The version of the harness, or none if the run does not say it.
     pub fn version(&self) -> Option<&str> {
         self.harness_version.as_deref()
     }

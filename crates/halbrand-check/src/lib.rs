@@ -2,7 +2,7 @@
 //! a new version of an agent is worse than the old one ([`diff`]).
 
 // Whoever gets a value from here can also name its type.
-#![warn(unnameable_types)]
+#![warn(unnameable_types, missing_docs)]
 
 mod check;
 pub mod diff;

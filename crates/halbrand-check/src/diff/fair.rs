@@ -18,21 +18,30 @@ use crate::runs::Run;
 pub enum Unfair {
     /// Most tasks that both versions ran have no two runs, one of each, in the same harness.
     DifferentHarness {
+        /// The harnesses of the old version.
         old: Vec<String>,
+        /// The harnesses of the new version.
         new: Vec<String>,
     },
     /// Most tasks have no two runs in the same version of the harness, and nobody said that this is
     /// part of the change.
     HarnessChanged {
+        /// The harness that changed.
         harness: String,
+        /// The runs of the old version in each version of it.
         old: Vec<HarnessRuns>,
+        /// The runs of the new version in each version of it.
         new: Vec<HarnessRuns>,
     },
+    /// The two versions have no task in common.
     NoSharedTasks,
     /// Fewer than half of all tasks were run by both versions.
     DifferentTasks {
+        /// Tasks that both versions ran. A task counts once for each harness.
         shared: usize,
+        /// Tasks that only the old version ran.
         only_old: usize,
+        /// Tasks that only the new version ran.
         only_new: usize,
     },
     /// Every run of one version is also there as a run of the other.
@@ -40,6 +49,7 @@ pub enum Unfair {
 }
 
 impl Unfair {
+    /// The reason as a sentence.
     pub fn finding(&self) -> String {
         match self {
             Self::DifferentHarness { old, new } => format!(
@@ -73,6 +83,7 @@ impl Unfair {
         }
     }
 
+    /// What to do about it.
     pub fn advice(&self) -> &'static str {
         match self {
             Self::DifferentHarness { .. } => "Run both versions in the same harness.",

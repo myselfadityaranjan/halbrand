@@ -17,11 +17,15 @@ use crate::runs::{CheckError, Measure, Run};
 pub struct Trials {
     /// Every two of these are compared.
     pub agents: Vec<String>,
+    /// What to look at in each run, such as "counts_v1".
     pub views: Vec<String>,
+    /// How much of each run to look at, in `unit`. Each view is taken at each of these.
     pub cutoffs: Vec<i64>,
     /// What the cutoffs count, such as "steps" or "ms".
     pub unit: String,
+    /// How the views read the actions.
     pub extract: ExtractOptions,
+    /// The recorded runs of all agents.
     pub trials: Vec<Trial>,
     /// Tasks that are kept for a later test and are not among the trials.
     #[serde(default)]
@@ -29,6 +33,7 @@ pub struct Trials {
     /// How many tasks the groups hold, if the study names groups of related tasks.
     #[serde(default)]
     pub tasks_in_groups: Option<usize>,
+    /// Makes the division of the tasks repeatable.
     pub seed: u64,
 }
 
@@ -36,9 +41,13 @@ pub struct Trials {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Trial {
+    /// The name of the run. Its events carry the same one.
     pub trial_id: String,
+    /// The agent.
     pub agent: String,
+    /// The harness that it ran in.
     pub harness: String,
+    /// The version of the harness, or none if the run does not say it.
     #[serde(default)]
     pub harness_version: Option<String>,
     /// Runs are compared with runs of the same task, under the same conditions.
@@ -54,7 +63,9 @@ pub struct Trial {
     /// What the run cost in US dollars, if that is known.
     #[serde(default)]
     pub cost_usd: Option<f64>,
+    /// How much was recorded. The order of the events may be missing.
     pub source_granularity: SourceGranularity,
+    /// The events of the run, in any order.
     pub observations: Vec<ObservationRecord>,
 }
 

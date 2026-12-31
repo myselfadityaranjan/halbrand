@@ -16,8 +16,11 @@ use crate::estimate::{Estimate, ALPHA};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
+    /// The harness could explain the differences.
     Yes,
+    /// These runs do not settle it.
     CannotTell,
+    /// It could not.
     No,
 }
 
@@ -25,17 +28,32 @@ pub enum Answer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
+    /// The agents have no completed runs in the same harness. The answer is yes.
     Confounded,
+    /// They share one harness, but ran most tasks in different versions of it. The answer is yes.
     ConfoundedByVersion,
+    /// What sets them apart in one harness does not fully carry over to the other. The answer is
+    /// yes.
     DependsOnHarness,
+    /// One of them has no completed run with recorded actions.
     NoRuns,
+    /// They share only one harness.
     OneHarness,
+    /// Both ran fewer than [`MIN_TASKS`] of the same independent tasks in both harnesses.
     TooFewTasks,
+    /// What sets them apart holds in both harnesses, but different versions of these could also
+    /// explain it.
     VersionsDiffer,
+    /// A harness ran in several versions, each with too few tasks to look at on its own.
     MixedVersions,
+    /// Up to the last cutoff, the harness does not seem to matter. But many runs go on after it,
+    /// and their lengths speak against a no.
     RunsGoOn,
+    /// The harness may matter, but these tasks do not settle it.
     Unclear,
+    /// The agents act too much alike to tell apart. The answer is no.
     NoDifference,
+    /// What sets them apart holds in both harnesses. The answer is no.
     Holds,
 }
 
@@ -55,6 +73,7 @@ impl Verdict {
         Self::Holds,
     ];
 
+    /// The answer that the verdict stands for.
     pub fn answer(self) -> Answer {
         match self {
             Self::Confounded | Self::ConfoundedByVersion | Self::DependsOnHarness => Answer::Yes,
@@ -63,6 +82,8 @@ impl Verdict {
         }
     }
 
+    /// The verdict as a sentence. `seen` says how much of each run was looked at, such as "40
+    /// steps".
     pub fn finding(self, seen: &str) -> String {
         let finding = match self {
             Self::Confounded => {
@@ -107,6 +128,7 @@ impl Verdict {
         finding.replace("{seen}", seen)
     }
 
+    /// What to do about it, or none if the answer is no.
     pub fn advice(self) -> Option<&'static str> {
         Some(match self {
             Self::Confounded => "Run them in the same harness before comparing them.",
@@ -134,8 +156,11 @@ impl Verdict {
 /// What a classifier finds out if it only sees how many actions each run had done.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LengthAlone {
+    /// For each harness, how often it is right after learning from other tasks in the same harness.
     pub within: [Estimate; 2],
+    /// For each harness, how often it is right after learning in the other one.
     pub across: [Estimate; 2],
+    /// How much lower `across` is than `within`, on average.
     pub drop: Estimate,
 }
 
@@ -146,6 +171,7 @@ pub struct WholeRuns {
     pub mean_actions: [[f64; 2]; 2],
     /// Nine of ten runs have at most this many actions.
     pub nine_in_ten: u64,
+    /// What a classifier finds out from the number of actions of the whole runs.
     pub length_alone: LengthAlone,
 }
 
@@ -171,17 +197,21 @@ impl WholeRuns {
 /// Two agents in two harnesses, after a certain number of steps.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AtCutoff {
+    /// How much of each run was seen, in the unit of the report.
     pub cutoff: i64,
+    /// The views that all of these runs have.
     pub views: Vec<String>,
     /// How often a classifier says correctly which run is whose, for each harness it is tested in.
     /// It learned from other tasks in the same harness, or in the other one.
     pub within: [Estimate; 2],
+    /// The same after learning in the other harness.
     pub across: [Estimate; 2],
     /// Only used to reach the verdict. It is not written down, so a report that was read has none.
     #[serde(skip)]
     pub within_mean: Option<Estimate>,
     /// How much lower `across` is than `within`, on average.
     pub drop: Estimate,
+    /// The chance of such a drop if there were none.
     pub p: f64,
     /// Whether the drop is a real one, allowing for all tests of the report.
     pub real: bool,
@@ -195,6 +225,7 @@ pub struct AtCutoff {
 /// along with it, and ignored when it is read back.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Comparison {
+    /// The two agents.
     pub agents: [String; 2],
     /// The harnesses that both agents used, two at a time.
     pub harnesses: Vec<String>,
@@ -209,15 +240,19 @@ pub struct Comparison {
     pub mixes_versions: bool,
     /// Groups of related tasks that both agents ran in both harnesses.
     pub tasks: usize,
+    /// Runs that were compared.
     pub runs: usize,
     /// More runs of each agent on these or related tasks, which nothing could be compared with.
     /// Only written down if there are any.
     #[serde(default)]
     pub runs_left_out: [usize; 2],
+    /// The numbers behind the verdict, one entry for each cutoff. Empty if nothing could be
+    /// compared.
     pub steps: Vec<AtCutoff>,
     /// None if at most a tenth of the runs goes on after the last cutoff, or if nothing says how long
     /// all of them are.
     pub whole_runs: Option<WholeRuns>,
+    /// Could the harness explain the difference between them?
     pub verdict: Verdict,
     /// About how many tasks both agents have to run to settle an answer that is unclear, if the
     /// harness does not matter. This counts the ones that a plan would keep for later tests, and the
@@ -503,19 +538,29 @@ impl Serialize for InUnit<'_> {
 /// How often one agent's runs of the same task in two harnesses can be told apart.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HarnessEffect {
+    /// The agent.
     pub agent: String,
+    /// The two harnesses.
     pub harnesses: [String; 2],
+    /// Tasks that it ran in both.
     pub tasks: usize,
+    /// How much of each run was seen, in the unit of the report.
     pub cutoffs: Vec<i64>,
+    /// For each cutoff, how often a classifier says correctly which run is from which harness.
     pub told_apart: Vec<Estimate>,
 }
 
+/// Does the gap between the scores of two agents depend on the harness?
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScoreVerdict {
+    /// The gap changes with the harness. The answer is yes.
     ChangesWithHarness,
+    /// These tasks do not settle it.
     Unclear,
+    /// The gap is about the same only as long as the failed runs are left out.
     FailedRuns,
+    /// The gap is about the same in both harnesses. The answer is no.
     Holds,
 }
 
@@ -527,6 +572,7 @@ impl ScoreVerdict {
         Self::Holds,
     ];
 
+    /// The answer that the verdict stands for.
     pub fn answer(self) -> Answer {
         match self {
             Self::ChangesWithHarness => Answer::Yes,
@@ -535,6 +581,7 @@ impl ScoreVerdict {
         }
     }
 
+    /// The verdict as a sentence.
     pub fn finding(self) -> &'static str {
         match self {
             Self::ChangesWithHarness => {
@@ -554,8 +601,11 @@ impl ScoreVerdict {
 /// The scores of two agents on the same tasks in two harnesses.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScoreComparison {
+    /// The two agents.
     pub agents: [String; 2],
+    /// The two harnesses.
     pub harnesses: [String; 2],
+    /// Tasks that both agents ran in both harnesses with a score.
     pub tasks: usize,
     /// The mean score, by harness and then by agent.
     pub means: [[Estimate; 2]; 2],
@@ -563,7 +613,9 @@ pub struct ScoreComparison {
     pub gaps: [Estimate; 2],
     /// The first gap minus the second.
     pub change: Estimate,
+    /// The chance of such a change if there were none.
     pub p: f64,
+    /// Does the gap depend on the harness?
     pub verdict: ScoreVerdict,
 }
 
@@ -598,8 +650,11 @@ fn is_small(change: Estimate, range: f64) -> bool {
 /// Runs of an agent in a harness that failed or are incomplete, so that their actions do not count.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FailedRuns {
+    /// The agent.
     pub agent: String,
+    /// The harness that it ran in.
     pub harness: String,
+    /// How many of its runs there failed or are incomplete. Never 0.
     pub failed: usize,
     /// All runs of the agent in the harness, with the failed ones.
     pub runs: usize,
@@ -612,7 +667,9 @@ type Versions = BTreeMap<String, BTreeSet<Option<String>>>;
 /// the same versions of the harnesses.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotCompared {
+    /// The two agents.
     pub agents: [String; 2],
+    /// The harnesses that they share.
     pub harnesses: Vec<String>,
     /// How many runs there are in each version.
     pub runs: BTreeMap<String, usize>,
@@ -621,11 +678,16 @@ pub struct NotCompared {
 /// Everything that a check found. Its text form is what `halbrand check` prints.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Report {
+    /// Each pair of agents, by how they act.
     pub comparisons: Vec<Comparison>,
+    /// Each pair of agents, by their scores. Empty if the runs have none.
     pub scores: Vec<ScoreComparison>,
+    /// How different the runs of one agent are in two harnesses. Empty if no agent ran enough tasks
+    /// in two.
     pub harness_effects: Vec<HarnessEffect>,
     /// The versions each agent ran in, by harness. `None` stands for runs that do not say.
     pub versions: BTreeMap<String, Versions>,
+    /// Runs of two agents on the same tasks that are in no comparison, because of their versions.
     pub not_compared: Vec<NotCompared>,
     /// How many tests the answers allow for.
     pub tests: usize,
