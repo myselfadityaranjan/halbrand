@@ -302,7 +302,8 @@ test("stopping tries again for ten seconds, less and less often", async (t) => {
   let left;
   stop().then((events) => (left = events));
   await settled();
-  for (const [attempts, wait] of [[1, 1000], [2, 2000], [3, 4000]]) {
+  // The last pause would be 8 seconds, but only 3 are left.
+  for (const [attempts, wait] of [[1, 1000], [2, 2000], [3, 4000], [4, 3000]]) {
     await answer(false);
     await pass(wait - 1);
     assert.equal(sent.length, attempts);
@@ -310,11 +311,10 @@ test("stopping tries again for ten seconds, less and less often", async (t) => {
     assert.equal(sent.length, attempts + 1);
   }
   assert.equal(left, undefined);
-  // The next attempt would come 15 seconds after the first.
   await answer(false);
   assert.deepEqual(left.map((e) => e.seq), [0, 1, 2]);
   assert.deepEqual(sent.map(seqs), sent.map(() => [0, 1, 2]));
-  assert.deepEqual(sent.map((batch) => batch.sent_ms), [0, 1000, 3000, 7000]);
+  assert.deepEqual(sent.map((batch) => batch.sent_ms), [0, 1000, 3000, 7000, 10_000]);
 });
 
 /** Lets time pass until something is done, and says how long that took. */

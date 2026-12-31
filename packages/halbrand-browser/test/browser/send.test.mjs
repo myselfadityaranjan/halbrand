@@ -151,14 +151,23 @@ for (const status of [302, 307]) {
   });
 }
 
-/** A page on which the pauses between two attempts are short, and where the user always answers this. */
-const impatient = (answer) => `const pause = setTimeout;
-  window.setTimeout = (next, ms) => pause(next, ms / 100);
+/** A page whose clock jumps to the end of each pause, and where the user always answers this. */
+const impatient = (answer) => `const [pause, now] = [setTimeout, performance.now.bind(performance)];
+  let skipped = 0;
+  performance.now = () => now() + skipped;
+  window.setTimeout = (next, ms) => pause(() => next(skipped += ms));
   window.questions = 0;
   window.confirm = () => (questions += 1) && ${answer};
   ${PAGE}`;
 
-test("the user can go on trying until the server is back", async () => {
+/** Such a page looks as if it had been open for long. So for the next server, the trial began 30 s ago. */
+function beginEarlier(t) {
+  const start = Date.now() - 30_000;
+  t.mock.method(Date, "now", () => start, { times: 1 });
+}
+
+test("the user can go on trying until the server is back", async (t) => {
+  beginEarlier(t);
   // Two whole ends have ten attempts.
   let refusals = 11;
   const refuse = () => (refusals-- > 0 ? 503 : undefined);
@@ -174,7 +183,8 @@ test("the user can go on trying until the server is back", async () => {
   assert.deepEqual([lost, table.rows[0].values], [0, [400, 0, 400]]);
 });
 
-test("the user can leave the page while it goes on trying", async () => {
+test("the user can leave the page while it goes on trying", async (t) => {
+  beginEarlier(t);
   // The first end has five attempts. After the question, the pauses are as long as they really are.
   let refusals = 6;
   const refuse = () => (refusals-- > 0 ? 503 : undefined);

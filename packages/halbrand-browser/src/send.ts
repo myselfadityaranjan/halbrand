@@ -29,7 +29,7 @@ const MOST_EVENTS_TAKEN = 300;
 const LONGEST_WAIT_MS = 10_000;
 /** At the end, it gives up when nothing was confirmed for this long. */
 const PATIENCE_MS = 10_000;
-/** Until then, it tries again after a pause, which doubles each time. */
+/** Until then, it tries again after a pause, which doubles each time, and once more at the end. */
 const FIRST_PAUSE_MS = 1000;
 /** A timer does not wait at all if it is given more. */
 const LONGEST_TIMER_MS = 2 ** 31 - 1;
@@ -177,8 +177,9 @@ export function sendBatches(
     // The rest does not wait for a request that may never be answered.
     sendNext(Math.min(bytesOnTheWay + BYTES_WHILE_STAYING, MOST_BYTES_ON_THE_WAY));
     await allAnswered();
-    while (waiting.length > 0 && performance.now() + pause <= giveUpAt) {
-      await new Promise((resolve) => setTimeout(resolve, pause));
+    while (waiting.length > 0 && performance.now() < giveUpAt) {
+      const wait = Math.min(pause, giveUpAt - performance.now());
+      await new Promise((resolve) => setTimeout(resolve, wait));
       pause *= 2;
       sendNext();
       await allAnswered();
