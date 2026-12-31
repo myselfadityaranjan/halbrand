@@ -92,31 +92,25 @@ fn events_have_limits() {
     let at_most = |field: &str| format!("{field} must be at most {MOST} (trial 't')");
     let (late, high) = (at_most("available_ms"), at_most("seq"));
     let device = format!("device_ms must be from 0 to {MOST} (trial 't')");
-    let far = |field: &str, moved: &str| {
-        format!("{field} ({moved}) must be from -{MOST} to {MOST} (trial 't')")
-    };
-    let (far_x, far_y) = (
-        far("dx", "9.007199254740992e15"),
-        far("dy", "-9.007199254740992e15"),
-    );
-    let negative = |occurred: i64, available: i64| {
-        format!(
-            "negative timestamp for trial 't' seq 0: occurred_ms={occurred}, \
-             available_ms={available}"
-        )
-    };
-    let (before, both) = (negative(-1, 0), negative(-2, -1));
+    let far = |field: &str| format!("{field} must be from -{MOST} to {MOST} (trial 't')");
+    let (far_x, far_y) = (far("dx"), far("dy"));
     check(
         event,
         validate_observation,
         &[
             (|_| {}, ""),
             (|e| (e.occurred_ms, e.available_ms) = (5, 5), ""),
-            (|e| e.occurred_ms = -1, &before),
-            (|e| (e.occurred_ms, e.available_ms) = (-2, -1), &both),
+            (
+                |e| e.occurred_ms = -1,
+                "occurred_ms cannot be negative (trial 't')",
+            ),
+            (
+                |e| (e.occurred_ms, e.available_ms) = (0, -1),
+                "available_ms cannot be negative (trial 't')",
+            ),
             (
                 |e| (e.occurred_ms, e.available_ms) = (6, 5),
-                "invalid timestamp ordering for trial 't' seq 0: occurred_ms (6) > available_ms (5)",
+                "available_ms cannot be before occurred_ms (trial 't')",
             ),
             (|e| e.available_ms = MAX_EXACT_INTEGER, ""),
             (|e| e.available_ms = MAX_EXACT_INTEGER + 1, &late),
@@ -140,7 +134,10 @@ fn events_have_limits() {
                 },
                 &device,
             ),
-            (|e| e.revision = 0, "revision must be at least 1 (trial 't')"),
+            (
+                |e| e.revision = 0,
+                "revision must be at least 1 (trial 't')",
+            ),
             (|e| e.value = Some(f64::MAX), ""),
             (
                 |e| e.value = Some(f64::NAN),

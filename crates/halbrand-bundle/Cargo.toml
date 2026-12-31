@@ -24,6 +24,7 @@ halbrand-westfold.workspace = true
 parquet.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+snap.workspace = true
 thiserror.workspace = true
 
 [target.'cfg(unix)'.dependencies]

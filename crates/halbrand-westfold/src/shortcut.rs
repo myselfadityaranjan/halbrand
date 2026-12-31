@@ -178,22 +178,40 @@ impl<'a> Table<'a> {
     fn look_at<'f>(&self, name: &'f str, values: &'f Column, tests: usize) -> Option<Field<'f>> {
         let hits = self.held_out_hits(|run| values[run].into_iter().collect())?;
         let in_order = self.hits_in_order(|run| values[run]);
-        let mut recorded = values.iter().zip(&hits);
-        let always_right = recorded.all(|(value, hit)| value.is_none() || *hit);
         // Such as a platform that two of four agents always ran on, and the others never.
         let mut of_agent = vec![None; self.classes];
         let mut runs = values.iter().zip(&self.agents);
         let one_per_agent = runs.all(|(value, i)| *of_agent[*i].get_or_insert(value) == value);
-        let luck = self.chance_of_luck(&in_order, &self.by_chance);
+        let luck = self
+            .luck_without_mistakes(values, &hits)
+            .unwrap_or_else(|| self.chance_of_luck(&in_order, &self.by_chance));
+        let certain = one_per_agent || share(&hits) == 1.0;
         Some(Field {
             tells: is_notable(&hits, &self.by_chance)
-                && (always_right || one_per_agent || luck * (tests as f64) < SIGNIFICANT),
+                && (certain || luck * (tests as f64) < SIGNIFICANT),
             name,
             values,
             hits,
             in_order,
             luck,
         })
+    }
+
+    /// How likely luck is to make a field right in every run that records it, or `None` if it is
+    /// wrong in one. The first task with a value shows which agent it stands for, and each other
+    /// task with that value is a toss of a coin.
+    fn luck_without_mistakes(&self, values: &Column, hits: &[bool]) -> Option<f64> {
+        let mut told = BTreeSet::new();
+        let recorded = (0..hits.len()).filter(|run| values[*run].is_some());
+        for run in recorded {
+            if !hits[run] {
+                return None;
+            }
+            told.insert((values[run], self.groups[run]));
+        }
+        let distinct = BTreeSet::from_iter(told.iter().map(|(value, _)| value));
+        let tosses = told.len() - distinct.len();
+        Some(chance_of_at_least(tosses, tosses))
     }
 
     /// A classifier that adds fields up misses agents that swap sides: A on a Mac in one harness

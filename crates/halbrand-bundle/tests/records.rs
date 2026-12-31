@@ -488,11 +488,11 @@ fn records_that_make_no_sense_are_refused() {
         ),
         (
             |e| e.occurred_ms = 500,
-            "observation 2: invalid timestamp ordering for trial 't1'",
+            "observation 2: available_ms cannot be before occurred_ms (trial 't1')",
         ),
         (
             |e| e.occurred_ms = -1,
-            "observation 2: negative timestamp for trial 't1'",
+            "observation 2: occurred_ms cannot be negative (trial 't1')",
         ),
         (
             |e| e.dy = Some(f64::NAN),
@@ -1113,6 +1113,24 @@ fn a_test_opening_is_compared_with_the_first_one_that_lists_its_trials() {
     let openings = bundle.manifest().unwrap().test_set_openings;
     let lists: Vec<_> = openings.into_iter().map(|o| o.trials).collect();
     assert_eq!(lists, [None, Some(names(&["t1", "t2"])), None, None, None]);
+}
+
+#[test]
+fn a_withdrawn_trial_is_neither_in_a_test_nor_left_out_of_it() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    let rows = ["t1", "t2"].map(|trial| split(trial, trial, SplitRole::Test));
+    bundle.write_splits(&rows, None).unwrap();
+    bundle.revoke("t2", "asked").unwrap();
+    let opened = |bundle: &Bundle| bundle.record_test_opening(&names(&["m"])).unwrap();
+    assert_eq!(opened(&bundle).left_out, [] as [&str; 0]);
+    let listed = bundle.manifest().unwrap();
+    assert_eq!(listed.first_test_trials(), Some(&names(&["t1"])));
+    // The model is not made from this one.
+    bundle.write_model("m", "{}\n", &names(&[])).unwrap();
+    bundle.revoke("person-1", "asked").unwrap();
+    let later = opened(&bundle);
+    assert_eq!((later.left_out, later.added), (vec![], vec![]));
 }
 
 #[test]

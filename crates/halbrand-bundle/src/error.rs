@@ -2,7 +2,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use halbrand_anor::text::count;
-use halbrand_anor::{printable, AnorError, BUNDLE_FORMAT};
+use halbrand_anor::{printable, shortened, AnorError, BUNDLE_FORMAT};
 use thiserror::Error;
 
 pub type Result<T, E = BundleError> = std::result::Result<T, E>;
@@ -104,7 +104,7 @@ pub enum BundleError {
     #[error("study.toml has changed since the last plan; run plan again to use it")]
     StudyChanged,
 
-    #[error("{0}")]
+    #[error("{}", shortened(.0, 1000))]
     UnsupportedStudy(String),
 
     #[error("{record} {number}: {problem}")]
@@ -140,14 +140,28 @@ pub enum BundleError {
         example: Option<String>,
     },
 
-    #[error("no trial, participant or artifact called '{0}'")]
-    NothingToWithdraw(String),
+    #[error("no trial, participant or artifact called '{id}'{}", elsewhere(.not_searched))]
+    NothingToWithdraw {
+        id: String,
+        /// The tables that could not be read, and may name it.
+        not_searched: Vec<&'static str>,
+    },
 
     #[error(transparent)]
     Rule(#[from] AnorError),
 
     #[error("{}: {error}", .path.display())]
     Io { path: PathBuf, error: io::Error },
+}
+
+fn elsewhere(not_searched: &[&str]) -> String {
+    match not_searched {
+        [] => String::new(),
+        files => format!(
+            ", but Halbrand could not read {}; repair that and withdraw it again",
+            files.join(", ")
+        ),
+    }
 }
 
 impl BundleError {

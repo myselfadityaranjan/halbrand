@@ -122,6 +122,13 @@ impl RunManifest {
         }
         read_stored_json(src)
     }
+
+    /// The trials of the first test, which every later one is compared with.
+    #[must_use]
+    pub fn first_test_trials(&self) -> Option<&BTreeSet<String>> {
+        let mut openings = self.test_set_openings.iter();
+        openings.find_map(|opening| opening.trials.as_ref())
+    }
 }
 
 /// What a trained model expects of the features it scores.

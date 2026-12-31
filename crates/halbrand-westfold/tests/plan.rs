@@ -777,6 +777,14 @@ fn ten_points_above_chance_are_worth_a_warning() {
         mark(&mut tables, |task| task < tasks);
         assert_eq!(shortcut_fields(&tables), fields, "{tasks} tasks");
     }
+
+    // From 20% to 30% are ten points too, although 0.2 + 0.1 is a little more than 0.3 in a computer.
+    let mut tables = crossed_by(&["A", "B", "C", "D", "E"], 10);
+    mark(&mut tables, |_| true);
+    let found = shortcut(&tables);
+    assert_eq!(found.chance, Some(0.2));
+    assert_eq!(found.fields.len(), 1, "{found:?}");
+    assert_eq!(found.fields[0].accuracy, 0.3);
 }
 
 /// The first task shows what a value stands for, and each other one is a toss of a coin. The runner
@@ -793,6 +801,26 @@ fn luck_is_counted_for_every_field_that_varies() {
         assert_eq!(shortcut_fields(&tables), fields, "{tasks} tasks");
         // The runner adds nothing to it, so it is not a pair either.
         assert_eq!(shortcut(&tables).pairs, []);
+    }
+}
+
+/// B ran each task three times and A twice. In the first task no value of the platform was seen
+/// before, so the guess is B, as without the platform. The first task then counts for nothing, and
+/// the other six are enough. If the guess were A, it would count against the platform.
+#[test]
+fn a_new_value_stands_for_the_most_common_agent() {
+    for (tasks, fields) in [(6, &[][..]), (7, &["platform"][..])] {
+        let mut tables = study();
+        for task in 0..8 {
+            for (agent, runner) in ["AX", "AY", "BX", "BY", "BY"].map(|run| run.split_at(1)) {
+                add(&mut tables, &format!("t{task:02}"), agent, runner);
+            }
+        }
+        record(&mut tables, "platform", |agent, runner, i| {
+            let named = (agent, runner) == ("A", "Y") && i / 5 < tasks;
+            Some(if named { "special" } else { "common" }.into())
+        });
+        assert_eq!(shortcut_fields(&tables), fields, "{tasks} tasks");
     }
 }
 
@@ -1207,12 +1235,85 @@ fn noise_is_rarely_taken_for_a_shortcut() {
     assert!(fields <= 10 && pairs <= 10, "{fields} {pairs}");
 }
 
+/// The same if only some runs record the fields. A few runs of one agent can then share a value by
+/// luck, so that the field is right wherever it is recorded.
+#[test]
+fn fields_that_few_runs_record_are_rarely_taken_for_a_shortcut() {
+    let mut rng = halbrand_math::Rng::new(6, 0);
+    for percent in [10, 30] {
+        for tasks in 5..=10 {
+            let mut named = 0;
+            for _ in 0..100 {
+                let mut tables = crossed(tasks);
+                for field in 0..15 {
+                    let mut value = || (rng.below(100) < percent).then(|| rng.below(2 + field % 3));
+                    let values: Vec<Option<usize>> = (0..4 * tasks).map(|_| value()).collect();
+                    record_some(&mut tables, &format!("f{field}"), &values);
+                }
+                let found = shortcut(&tables);
+                named += usize::from(!found.fields.is_empty() || !found.pairs.is_empty());
+            }
+            assert!(named <= 5, "{named} of 100: {percent}% of {tasks} tasks");
+        }
+    }
+}
+
+/// Records a field only for the runs that have a value.
+fn record_some(tables: &mut StudyTables, field: &str, values: &[Option<usize>]) {
+    for (label, value) in tables.labels.iter().zip(values) {
+        if let Some(value) = value {
+            let context = tables.context.get_mut(&label.trial_id).unwrap();
+            context.insert(field.to_owned(), Some(value.to_string()));
+        }
+    }
+}
+
+/// Under runner X, agent A has proxy 1 and agent B has proxy 2, but only the first tasks say so. The
+/// first task with a proxy shows what it stands for, and each other one is a toss of a coin. With
+/// the runner there are two fields: 2 / 2^5 is more than 0.05, and 2 / 2^6 is less.
+#[test]
+fn a_field_that_is_right_wherever_it_is_recorded_needs_enough_tasks() {
+    for (tasks_of_a, tasks_of_b, fields) in [
+        (6, 0, &[][..]),
+        (7, 0, &["proxy"][..]),
+        (5, 2, &[][..]),
+        (5, 3, &["proxy"][..]),
+    ] {
+        let mut tables = crossed(8);
+        // The runs of a task are A in X, A in Y, B in X and B in Y.
+        let proxy = |run: usize| match run % 4 {
+            0 if run / 4 < tasks_of_a => Some(1),
+            2 if run / 4 < tasks_of_b => Some(2),
+            _ => None,
+        };
+        record_some(&mut tables, "proxy", &Vec::from_iter((0..32).map(proxy)));
+        let case = format!("{tasks_of_a} and {tasks_of_b} tasks");
+        assert_eq!(shortcut_fields(&tables), fields, "{case}");
+    }
+}
+
+/// Both runs of an agent in a task can share a value because they ran one after the other.
+#[test]
+fn runs_of_one_agent_in_one_task_count_once() {
+    let mut tables = crossed(5);
+    let proxy = |run: usize| (run % 4 < 2 && run / 4 < 4).then_some(1);
+    record_some(&mut tables, "proxy", &Vec::from_iter((0..20).map(proxy)));
+    assert_eq!(shortcut_fields(&tables), Vec::<String>::new());
+}
+
 #[test]
 fn a_setup_that_is_always_right_needs_no_statistics() {
     let mut tables = crossed(3);
     record(&mut tables, "platform", |agent, _, _| Some(agent.into()));
     assert_eq!(shortcut_fields(&tables), ["platform"]);
     assert!(shortcut(&tables).clear);
+
+    // Every agent has a machine of its own for each runner.
+    let mut tables = crossed(2);
+    record(&mut tables, "machine", |agent, runner, _| {
+        Some(format!("{agent}-{runner}"))
+    });
+    assert_eq!(shortcut_fields(&tables), ["machine"]);
 }
 
 /// Almost always right in 4 tasks could be luck, and in 8 tasks it could not.

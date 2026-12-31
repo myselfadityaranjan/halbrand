@@ -141,8 +141,8 @@ def test_each_row_that_was_read_can_be_changed_alone(bundle: RunBundle) -> None:
         ({"occurred_ms": 225.9}, "occurred_ms must be a whole number"),
         ({"occurred_ms": "90"}, "occurred_ms must be a whole number"),
         ({"occurred_ms": True}, "occurred_ms must be a whole number"),
-        ({"occurred_ms": -50}, "negative timestamp"),
-        ({"occurred_ms": 101}, "invalid timestamp ordering"),
+        ({"occurred_ms": -50}, "occurred_ms cannot be negative"),
+        ({"occurred_ms": 101}, "available_ms cannot be before occurred_ms"),
         ({"occurred_ms": 10**40}, "occurred_ms must be a whole number"),
         ({"available_ms": None}, "available_ms is missing"),
         ({"seq": -1}, "seq cannot be negative"),
@@ -237,7 +237,7 @@ def test_the_batch_functions_refuse_what_a_study_refuses() -> None:
 
 
 def test_a_study_names_views_that_exist() -> None:
-    with pytest.raises(ValueError, match="nonsense_v9"):
+    with pytest.raises(ValueError, match=r"study.toml: views\[0\] must be one of counts_v1, "):
         hb.parse_study_toml(study_toml(views=["nonsense_v9"]))
 
 

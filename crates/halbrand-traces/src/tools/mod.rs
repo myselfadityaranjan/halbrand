@@ -7,7 +7,6 @@ use std::fmt;
 use std::path::Path;
 use std::sync::OnceLock;
 
-use halbrand_anor::toml_problem;
 use serde_json::{Map, Value};
 use thiserror::Error;
 use toml::Table;
@@ -518,5 +517,14 @@ impl Rule {
                 table(vec![("by", text(argument)), ("values", values)])
             }
         }
+    }
+}
+
+/// What is wrong with a TOML file, on one line.
+fn toml_problem(src: &str, error: &toml::de::Error) -> String {
+    let message = error.message().replace('\n', ", ");
+    match error.span().and_then(|span| src.get(..span.start)) {
+        Some(before) => format!("line {}: {message}", before.matches('\n').count() + 1),
+        None => message,
     }
 }

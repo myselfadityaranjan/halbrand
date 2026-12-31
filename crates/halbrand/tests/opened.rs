@@ -2,26 +2,32 @@
 
 mod common;
 
+use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::fs;
 use std::slice::from_ref;
 
 use common::{assignment, context, easy, events, label, run, study, Run, STUDY};
 use halbrand::records::{SplitRole, TrialSplitRow, Trust};
-use halbrand::{Error, EstimatorName, EvaluationReport, FitOptions, Study, TestOptions};
+use halbrand::{
+    AuditOptions, Error, EstimatorName, EvaluationReport, FitOptions, Study, TestOptions,
+};
+use halbrand_bundle::for_tests::before_each_change;
 use halbrand_hollin::{JointSuccess, LeftOutTrial};
 use serde_json::Value;
 use tempfile::{tempdir, TempDir};
+
+const TREE: FitOptions = FitOptions {
+    estimator: EstimatorName::WhiteTree,
+    challenger: None,
+    allow_negative_control: false,
+};
 
 /// A study with a trained model, and its splits as someone's own.
 fn trained(runs: &[Run]) -> (TempDir, Study) {
     let folder = tempdir().unwrap();
     let study = study(&folder.path().join("s.hb"), STUDY, runs);
-    let options = FitOptions {
-        estimator: EstimatorName::WhiteTree,
-        challenger: None,
-        ..FitOptions::default()
-    };
-    study.fit(&options).unwrap();
+    study.fit(&TREE).unwrap();
     let splits = splits(&study);
     study.bundle().write_splits(&splits, None).unwrap();
     (folder, study)
@@ -179,6 +185,161 @@ fn a_withdrawn_test_trial_is_counted_as_withdrawn_and_not_as_left_out() {
     assert_eq!(later.test_set.excluded, 0);
     let known = &later.models[&EstimatorName::WhiteTree].scorecard.known;
     assert_eq!(known.withdrawn, 1);
+}
+
+/// The JSON files of a study that name a trial.
+fn files_with(study: &Study, trial: &str) -> Vec<String> {
+    let files = common::files(study.bundle().root()).into_iter();
+    let named =
+        files.filter(|(_, bytes)| bytes.windows(trial.len()).any(|w| w == trial.as_bytes()));
+    named.map(|(name, _)| name.replace('\\', "/")).collect()
+}
+
+#[test]
+fn a_deletion_reaches_a_test_that_only_named_the_trial_as_left_out() {
+    let (_folder, study) = trained(&easy(20));
+    study.audit(&AuditOptions::default()).unwrap();
+    let first = test(&study);
+    let trial = &of(&study, SplitRole::Test, 1)[0];
+    set_reason(&study, from_ref(trial), Some("looked odd"));
+    study.plan().unwrap();
+    test(&study);
+    assert!(files_with(&study, trial).contains(&"report/evaluation.json".to_owned()));
+
+    let withdrawn = study.withdraw(trial, "asked").unwrap().impact;
+    let evaluation = "report/evaluation.json".to_owned();
+    assert!(withdrawn.tainted_artifacts.contains(&evaluation));
+    assert!(study.bundle().read_report("evaluation.json").is_err());
+    let deleted = study.delete_withdrawn().unwrap();
+    assert!(deleted.artifacts.contains(&evaluation));
+    let kept = ["manifest.json", "withdrawal_ledger.json"];
+    assert_eq!(files_with(&study, trial), kept);
+    for file in kept {
+        assert!(deleted.kept.iter().any(|said| said.starts_with(file)));
+    }
+
+    // The next test counts it as withdrawn, and its block still cannot pass.
+    study.audit(&AuditOptions::default()).unwrap();
+    let later = test(&study);
+    assert_eq!(files_with(&study, trial), kept);
+    assert_eq!(later.test_set.left_out, []);
+    assert_eq!(later.test_set.excluded, 0);
+    let known = &later.models[&EstimatorName::WhiteTree].scorecard.known;
+    assert_eq!(known.withdrawn, 1);
+    assert_eq!(
+        blocks(&later).scheduled_blocks,
+        blocks(&first).scheduled_blocks
+    );
+    assert_eq!(
+        blocks(&later).passed_blocks,
+        blocks(&first).passed_blocks - 1
+    );
+}
+
+#[test]
+fn a_trial_that_was_excluded_and_then_withdrawn_is_not_counted_as_excluded() {
+    let (_folder, study) = trained(&easy(20));
+    let trials = of(&study, SplitRole::Test, 2);
+    set_reason(&study, &trials, Some("looked odd"));
+    assert_eq!(test(&study).test_set.excluded, 2);
+    study.withdraw(&trials[0], "asked").unwrap();
+    let later = test(&study);
+    assert_eq!(later.test_set.excluded, 1);
+    assert_eq!(later.test_set.left_out, []);
+    // It was never in the test, so it leaves no gap there.
+    let known = &later.models[&EstimatorName::WhiteTree].scorecard.known;
+    assert_eq!(known.withdrawn, 0);
+    study.delete_withdrawn().unwrap();
+    assert_eq!(test(&study).test_set.excluded, 1);
+}
+
+/// The first test after a withdrawal names only the trials that it had.
+#[test]
+fn a_trial_that_was_withdrawn_before_the_first_test_is_not_listed_in_it() {
+    let (_folder, study) = trained(&easy(20));
+    let trial = &of(&study, SplitRole::Test, 1)[0];
+    study.withdraw(trial, "asked").unwrap();
+    let first = test(&study);
+    let manifest = study.bundle().manifest().unwrap();
+    let listed = manifest.first_test_trials().unwrap();
+    assert!(!listed.contains(trial));
+    assert_eq!(
+        listed.len(),
+        of(&study, SplitRole::Test, 999).len() + of(&study, SplitRole::OutsiderTest, 999).len() - 1
+    );
+    let known = &first.models[&EstimatorName::WhiteTree].scorecard.known;
+    assert_eq!(known.withdrawn, 1);
+    assert_eq!(test(&study).test_set.left_out, []);
+}
+
+/// Does `change` when `step` has read all it needs, right before it stores its result.
+fn just_before_storing<T>(
+    study: &Study,
+    change: impl FnOnce() + 'static,
+    step: impl FnOnce() -> T,
+) -> T {
+    // The lock is the first thing that storing puts on the disk.
+    fs::remove_file(study.bundle().root().join(".lock")).unwrap();
+    let change = Cell::new(Some(change));
+    before_each_change(
+        move || change.take().into_iter().for_each(|change| change()),
+        step,
+    )
+}
+
+/// The log would name a model that nobody scored.
+#[test]
+fn a_test_of_a_model_that_was_trained_again_meanwhile_is_not_stored() {
+    let (_folder, study) = trained(&easy(12));
+    let bundle = study.bundle().clone();
+    let model = bundle.read_model("white_tree").unwrap();
+    let fit = bundle.read_report("fit.json").unwrap();
+    let sources = bundle.ledger().unwrap();
+    let sources = &sources.graph.get("model/white_tree").unwrap().parents;
+    let sources: BTreeSet<String> = sources.iter().cloned().collect();
+    type Change = Box<dyn FnOnce()>;
+    let changes: [(&str, Change); 2] = [
+        ("model", {
+            let (bundle, sources) = (bundle.clone(), sources.clone());
+            Box::new(move || {
+                let model = model.clone() + "\n";
+                bundle.write_model("white_tree", &model, &sources).unwrap();
+            })
+        }),
+        ("fit.json", {
+            let (bundle, sources) = (bundle.clone(), sources.clone());
+            Box::new(move || {
+                let fit = fit.clone() + "\n";
+                bundle.write_report("fit.json", &fit, &sources).unwrap();
+            })
+        }),
+    ];
+    for (name, change) in changes {
+        let tested = just_before_storing(&study, change, || study.test(&TestOptions::default()));
+        let error = tested.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the study was changed while this step ran, so nothing was stored; run the step again",
+            "{name}"
+        );
+        assert!(bundle.manifest().unwrap().test_set_openings.is_empty());
+        assert!(!bundle.has_report("evaluation.json").unwrap());
+        study.fit(&TREE).unwrap();
+    }
+    // What the test does not go by may change.
+    let other = bundle.clone();
+    let change = move || {
+        other
+            .write_report("notes.json", "{}", &BTreeSet::new())
+            .unwrap()
+    };
+    just_before_storing(&study, change, || test(&study));
+    assert!(bundle.has_report("notes.json").unwrap());
+    let opened = &bundle.manifest().unwrap().test_set_openings[0];
+    assert_eq!(
+        opened.models["white_tree"],
+        bundle.manifest().unwrap().artifact_checksums["model/white_tree.json"]
+    );
 }
 
 #[test]

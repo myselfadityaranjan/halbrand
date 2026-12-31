@@ -553,7 +553,7 @@ fn a_withdrawal_reaches_entries_that_were_written_by_hand() {
     bundle.write_ledger(&by_hand).unwrap();
     assert!(bundle.ensure_permitted("model/late").is_err());
     bundle.ensure_permitted("model/n").unwrap();
-    let impact = bundle.revoke("person-2", "asked").unwrap();
+    let impact = bundle.revoke("person-2", "asked").unwrap().impact;
     assert_eq!(impact.tainted_artifacts, ["model/n", "report/r.json", "t2"]);
     let deleted = bundle.delete_withdrawn().unwrap().artifacts;
     assert_eq!(
@@ -840,7 +840,11 @@ fn splits_keep_the_settings_that_made_them() {
 #[test]
 fn a_study_that_cannot_run_is_refused_with_a_reason() {
     for (old, new, reason) in [
-        ("order_v1", "nonsense_v9", "nonsense_v9"),
+        (
+            "order_v1",
+            "nonsense_v9",
+            "study.toml: views[0] must be one of counts_v1, ",
+        ),
         (
             "\"model_family\"",
             "\"runner\"",

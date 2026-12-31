@@ -2,15 +2,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use halbrand_anor::{ImportedWith, RunManifest, StudyConfig, WithdrawalLedger};
+use halbrand_anor::{sha256_hex, ImportedWith, RunManifest, StudyConfig, WithdrawalLedger};
 use halbrand_westfold::TrialSplitRow;
 use serde::Serialize;
 use serde_json::Value as Json;
 
 use crate::bundle::{
-    accept, accepted_study, artifact_file, first_manifest, ledger, newest_study, open_test, owner,
-    read_tables, register, withdrawn_trials, write_table, Bundle, NewStudy, Packed, Records,
-    Tables, TestUse,
+    accept, accepted_study, artifact_file, first_manifest, ledger, newest_study, open_test,
+    people_of, read_tables, register, withdrawn_trials, write_table, Bundle, NewStudy, Packed,
+    Records, Tables, TestUse,
 };
 use crate::error::{BundleError, Result};
 use crate::files::{Change, Snapshot};
@@ -33,6 +33,8 @@ pub struct Contents {
     /// Completed trials whose events look incomplete.
     pub incomplete: IncompleteTrials,
     study_sha256: String,
+    /// Other files that a step depends on.
+    used: BTreeSet<String>,
 }
 
 impl Contents {
@@ -50,13 +52,14 @@ impl Contents {
             tables,
             withdrawn,
             study_sha256: study::checksum(study_toml),
+            used: BTreeSet::new(),
         })
     }
 
     fn read(snapshot: &Snapshot, study: StudyConfig, study_sha256: String) -> Result<Self> {
         let tables = read_tables(snapshot)?;
         let ledger = ledger(snapshot)?;
-        let withdrawn = withdrawn_trials(&ledger, tables.assignments.iter().map(owner));
+        let withdrawn = withdrawn_trials(&ledger, people_of(&tables.assignments));
         let events = tables.observations.table();
         Ok(Self {
             incomplete: IncompleteTrials::find(&tables.assignments, events, &withdrawn),
@@ -66,7 +69,19 @@ impl Contents {
             tables,
             withdrawn,
             study_sha256,
+            used: BTreeSet::new(),
         })
+    }
+
+    /// Notes that a step also goes by a model or a report, such as `report/fit.json`, which it read
+    /// after these contents. Returns the checksum of the file. Fails if it is newer than they are.
+    pub fn uses(&mut self, file: &str, text: &str) -> Result<String> {
+        let sha256 = sha256_hex(text.as_bytes());
+        if self.manifest.artifact_checksums.get(file) != Some(&sha256) {
+            return Err(BundleError::ChangedMeanwhile);
+        }
+        self.used.insert(file.to_owned());
+        Ok(sha256)
     }
 
     /// How many seconds ago the study was created, if it says so.
@@ -79,8 +94,9 @@ impl Contents {
     fn is_current(&self, change: &Change) -> Result<bool> {
         let (read, now) = (&self.manifest, &change.manifest);
         let same =
-            |file: &&str| read.artifact_checksums.get(*file) == now.artifact_checksums.get(*file);
-        Ok(TABLE_FILES.iter().all(same)
+            |file: &str| read.artifact_checksums.get(file) == now.artifact_checksums.get(file);
+        Ok(TABLE_FILES.into_iter().all(same)
+            && self.used.iter().all(|file| same(file))
             && read.study_sha256 == now.study_sha256
             && self.ledger.revoked_reasons == ledger(change.before())?.revoked_reasons)
     }
@@ -128,7 +144,7 @@ impl Update<'_, '_> {
             .ok_or(BundleError::NotWritten(file))
     }
 
-    /// Logs one look at the test set, which has the trials in `sealed`.
+    /// Logs one look at the test set, which has the trials in `sealed` that nobody withdrew.
     pub fn open_test(
         &mut self,
         models: &BTreeSet<String>,
@@ -203,8 +219,8 @@ impl Bundle {
     }
 
     /// Stores what a step made of `contents`: everything, or nothing if it fails. It refuses to if
-    /// the tables, the withdrawals or the settings have changed since they were read. Afterwards
-    /// `contents` holds the new splits and the new manifest.
+    /// the tables, the withdrawals, the settings or a file it [`uses`](Contents::uses) have changed
+    /// since they were read. Afterwards `contents` holds the new splits and the new manifest.
     pub fn store<T, E: From<BundleError>>(
         &self,
         contents: &mut Contents,

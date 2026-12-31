@@ -4,7 +4,7 @@ mod common;
 
 use std::fmt::Display;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -131,9 +131,13 @@ enum Damage {
     Cut,
     /// Something else is in the middle.
     Insert(Vec<u8>),
+    /// Some of its bytes are there twice.
+    Repeat,
     /// The file holds what another one should.
     Exchange(prop::sample::Index),
     Remove,
+    /// The file, or the whole folder that it is in, is somewhere else, and a link leads there.
+    Link(bool),
     /// One value of a table, of a JSON file or of `study.toml` is another one.
     Value(Odd),
 }
@@ -166,8 +170,11 @@ fn damage() -> impl Strategy<Value = Damage> {
         2 => (1..=255_u8).prop_map(Damage::Byte),
         1 => Just(Damage::Cut),
         1 => prop::collection::vec(any::<u8>(), 1..20).prop_map(Damage::Insert),
+        1 => Just(Damage::Repeat),
         1 => any::<prop::sample::Index>().prop_map(Damage::Exchange),
         1 => Just(Damage::Remove),
+        // Other systems do not let everyone make links.
+        u32::from(cfg!(unix)) => any::<bool>().prop_map(Damage::Link),
         10 => odd.prop_map(Damage::Value),
     ]
 }
@@ -315,6 +322,13 @@ fn damaged(root: &Path, name: &str, place: usize, damage: &Damage) -> (String, O
             bytes.splice(at..at, more.iter().copied());
             format!("something at {at}")
         }
+        Damage::Repeat => {
+            let end = bytes.len().min(at + 1 + place / 7 % 200);
+            let again = bytes[at..end].to_vec();
+            bytes.splice(at..at, again);
+            format!("bytes {at} to {end} again")
+        }
+        Damage::Link(_) => "a link".to_owned(),
         Damage::Exchange(other) => {
             let other = other.get(&Vec::from_iter(files.keys())).to_string();
             bytes = files[&other].clone();
@@ -337,6 +351,20 @@ fn damaged(root: &Path, name: &str, place: usize, damage: &Damage) -> (String, O
         }
     };
     (what, Some(bytes))
+}
+
+/// Puts a file, or the folder that it is in, somewhere else and a link in its place. Returns where
+/// the file is now.
+fn link(root: &Path, name: &str, whole_folder: bool) -> PathBuf {
+    let elsewhere = root.with_file_name("elsewhere");
+    let (linked, now) = match name.split_once(['/', '\\']) {
+        Some((folder, file)) if whole_folder => (folder, elsewhere.join(file)),
+        _ => (name, elsewhere.clone()),
+    };
+    fs::rename(root.join(linked), &elsewhere).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&elsewhere, root.join(linked)).unwrap();
+    now
 }
 
 /// Names that every screen shows.
@@ -378,6 +406,11 @@ fn check_damage(file: usize, place: usize, damage: &Damage, is_recorded: bool) {
         fs::write(path, manifest.to_string()).unwrap();
     }
 
+    let linked = match damage {
+        Damage::Link(whole_folder) => Some(link(&root, name, *whole_folder)),
+        _ => None,
+    };
+
     let place = format!("{name}, {what}");
     // Every edit of `study.toml` counts after the next plan, and nothing guards the manifest.
     let must_notice = !is_recorded && !["manifest.json", "study.toml"].contains(&name.as_str());
@@ -398,8 +431,12 @@ fn check_damage(file: usize, place: usize, damage: &Damage, is_recorded: bool) {
         let is_plain = |c: char| c == '\n' || !c.is_control();
         assert!(text.chars().all(is_plain), "{place}: {step}: {text:?}");
         let is_a_name = NAMES.iter().any(|name| what.contains(name)) || !name.ends_with(".parquet");
+        // They name a trial and a setting, because nobody could act on them otherwise.
+        let is_on_purpose = text.contains(") of the first test;")
+            || text.contains(" changed since training, from ");
+        let may_show = is_on_purpose || (is_a_name && found.said.is_ok());
         assert!(
-            is_a_name || !text.contains("SECRET"),
+            may_show || !text.contains("SECRET"),
             "{place}: {step}: {text}"
         );
         if is_the_same || must_notice {
@@ -411,9 +448,16 @@ fn check_damage(file: usize, place: usize, damage: &Damage, is_recorded: bool) {
                     assert!(parts.into_iter().all(is_right), "{place}: {step}");
                 }
                 Ok((said, _)) => assert_eq!(said, good, "{place}: {step}"),
-                Err(error) => assert!(!is_the_same, "{place}: {step}: {error}"),
+                Err(error) => assert!(!is_the_same || linked.is_some(), "{place}: {step}: {error}"),
             }
         }
+    }
+    if let Some(file) = linked {
+        let is_untouched = fs::read(file).unwrap() == whole.files[name];
+        assert!(
+            is_untouched,
+            "{place}: a step changed a file outside the study"
+        );
     }
 }
 

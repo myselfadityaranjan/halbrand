@@ -15,7 +15,7 @@ use serde_json::{Map, Value as Json};
 use crate::json;
 use crate::names::Named;
 use crate::record::{problem, required, Record, Row, Value};
-use crate::table::{Column, ColumnSpec, Kind};
+use crate::table::{Column, ColumnSpec, Kind, Limits};
 
 /// The files that hold tables.
 pub const TABLE_FILES: [&str; 6] = [
@@ -154,8 +154,10 @@ impl Record for ObservationRecord {
         })
     }
 
-    /// About 2 GB of memory.
-    const MOST_ROWS: usize = 10_000_000;
+    const MOST: Limits = Limits {
+        rows: 10_000_000,
+        text_mib: 4096,
+    };
 
     fn unpack(row: &mut Row) -> AnorResult<()> {
         if let Value::Text(flags) = row.take(FLAGS) {
@@ -464,8 +466,7 @@ mod tests {
     /// written here. A panic would end the test.
     fn check_damage<R: Record>(written_by_pyarrow: &[u8]) {
         let columns = columns_of::<R>();
-        let read =
-            |bytes: Vec<u8>| Table::from_parquet(R::FILE, bytes, &columns, None, R::MOST_ROWS);
+        let read = |bytes: Vec<u8>| Table::from_parquet(R::FILE, bytes, &columns, None, R::MOST);
         let table = read(written_by_pyarrow.to_vec()).unwrap();
         let written_here = table.to_parquet(R::FILE).unwrap();
         for good in [written_by_pyarrow, &written_here] {

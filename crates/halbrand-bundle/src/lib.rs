@@ -10,6 +10,7 @@ mod error;
 mod files;
 mod json;
 mod names;
+mod pages;
 mod record;
 mod study;
 mod table;
@@ -18,14 +19,16 @@ mod time;
 mod trials;
 mod withdrawn;
 
-pub use bundle::{Bundle, Deleted, NewStudy, Observations, Records, Tables, TestUse, Trust};
+pub use bundle::{
+    Bundle, Deleted, NewStudy, Observations, Records, Tables, TestUse, Trust, Withdrawal,
+};
 pub use contents::{Contents, Reports, StoredReport, Update};
 pub use error::{BundleError, Result};
 pub use json::{file as json_file, line as json_line};
 pub use names::Named;
 pub use record::{columns_of, record, records, to_table, Record, Row, Value};
 pub use study::parse_study;
-pub use table::{Column, ColumnSpec, Kind, Table, Texts};
+pub use table::{Column, ColumnSpec, Kind, Limits, Table, Texts};
 pub use tables::{context_as_text, TABLE_FILES};
 pub use trials::IncompleteTrials;
 

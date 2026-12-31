@@ -182,21 +182,12 @@ fn a_name_that_is_given_twice_and_a_cost_that_is_none_are_refused() {
             .unwrap_err()
             .to_string()
     };
-    let twice = |names: &str| format!("this design cannot be planned: {names} twice");
+    let twice = |list: &str| format!("this design cannot be planned: {list}[1] is listed twice");
     let (two, one) = (&["A", "B"][..], &["x"][..]);
     let default = &["default"][..];
-    assert_eq!(
-        refused(&["A", "A"], one, default, 1.0),
-        twice("candidates lists 'A'")
-    );
-    assert_eq!(
-        refused(two, &["x", "x"], default, 1.0),
-        twice("runners lists 'x'")
-    );
-    assert_eq!(
-        refused(two, one, &["c", "c"], 1.0),
-        twice("conditions lists 'c'")
-    );
+    assert_eq!(refused(&["A", "A"], one, default, 1.0), twice("candidates"));
+    assert_eq!(refused(two, &["x", "x"], default, 1.0), twice("runners"));
+    assert_eq!(refused(two, one, &["c", "c"], 1.0), twice("conditions"));
     for cost in [0.0, -5.0, f64::NAN, f64::INFINITY] {
         let error = refused(two, one, default, cost);
         assert!(error.contains("unit_cost must be a number from"), "{error}");
@@ -237,30 +228,25 @@ fn a_design_that_makes_no_sense_is_refused() {
     let twice = names(&["A", "B", "A"]);
     assert_eq!(
         refused(&observed, &twice, &x, &default, 1.0),
-        "candidates lists 'A' twice"
+        "candidates[2] is listed twice"
     );
     let twice = names(&["X", "X"]);
     assert_eq!(
         refused(&observed, &ab, &twice, &default, 1.0),
-        "runners lists 'X' twice"
+        "runners[1] is listed twice"
     );
+    let needed = "must be one line of at most 256 characters, some of them visible";
     let empty = names(&["default", ""]);
     assert_eq!(
         refused(&observed, &ab, &x, &empty, 1.0),
-        "conditions lists an empty name"
+        format!("conditions[1] {needed}")
     );
-    let task = "a block_id must be one line of at most 256 characters, some of them visible";
+    let task = format!("a block_id {needed}");
     let lists = ["B\n", "\t", " ", "\u{200b}", &"x".repeat(257)].map(|name| names(&["A", name]));
     for agents in &lists {
-        let odd = refused(&observed, agents, &x, &default, 1.0);
-        let rule = "', which is not one line of at most 256 characters, some of them visible";
-        assert!(
-            odd.starts_with("candidates lists '") && odd.ends_with(rule),
-            "{odd}"
-        );
-        assert!(
-            !odd.contains(|c: char| c.is_control() || c == '\u{200b}'),
-            "{odd}"
+        assert_eq!(
+            refused(&observed, agents, &x, &default, 1.0),
+            format!("candidates[1] {needed}")
         );
         let runs = [slot("b1", "A", "X"), slot(&agents[1], "A", "X")];
         assert_eq!(refused(&runs, &ab, &x, &default, 1.0), task);
@@ -285,11 +271,6 @@ fn a_design_that_makes_no_sense_is_refused() {
         );
     }
     // Hidden characters in a name must not change what a terminal shows.
-    let hidden = names(&["A", "B\u{202e}", "B\u{202e}"]);
-    assert_eq!(
-        refused(&observed, &hidden, &x, &default, 1.0),
-        r"candidates lists 'B\u{202e}' twice"
-    );
     let error = refused(&[slot("b1", "Z\u{1b}[2J", "X")], &ab, &x, &default, 1.0);
     assert!(
         error.starts_with(r"the run of b1 by Z\u{1b}[2J in X"),

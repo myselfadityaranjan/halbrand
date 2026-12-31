@@ -1,16 +1,19 @@
+use halbrand_anor::printable;
 use thiserror::Error;
 
 use crate::splits::SplitRole;
 
 pub type WestfoldResult<T> = Result<T, WestfoldError>;
 
+/// Why a study cannot be planned or split. Names in the messages can come from someone else, so
+/// their invisible characters are shown as codes.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum WestfoldError {
-    #[error("invalid split configuration: {detail}")]
+    #[error("invalid split configuration: {}", printable(.detail))]
     InvalidConfig { detail: String },
 
-    #[error("this design cannot be planned: {detail}")]
+    #[error("this design cannot be planned: {}", printable(.detail))]
     InvalidDesign { detail: String },
 
     #[error("the study has no runs yet; write the assignments first, then plan again")]
@@ -33,17 +36,22 @@ pub enum WestfoldError {
     NothingToCompare,
 
     #[error(
-        "known trial {trial_id} is labelled '{label}', which is not in candidates; list it there \
-         or plan the trial as an outsider"
+        "known trial {} is labelled '{}', which is not in candidates; list it there or plan the \
+         trial as an outsider",
+        printable(.trial_id), printable(.label)
     )]
     NotACandidate { trial_id: String, label: String },
 
-    #[error("outsider trial {trial_id} is labelled '{label}', which is in candidates")]
+    #[error(
+        "outsider trial {} is labelled '{}', which is in candidates",
+        printable(.trial_id), printable(.label)
+    )]
     OutsiderIsCandidate { trial_id: String, label: String },
 
     #[error(
-        "group_by uses {field}, but trial {trial_id} does not record it, and the other runs of \
-         task {block_id} record no value or several; record it for this trial, then plan again"
+        "group_by uses {}, but trial {} does not record it, and the other runs of task {} record \
+         no value or several; record it for this trial, then plan again",
+        printable(.field), printable(.trial_id), printable(.block_id)
     )]
     GroupNotRecorded {
         field: String,
@@ -64,7 +72,7 @@ pub enum WestfoldError {
         conditions: usize,
     },
 
-    #[error("trial {trial_id} has more than one row in the split table")]
+    #[error("trial {} has more than one row in the split table", printable(.trial_id))]
     TwoSplits { trial_id: String },
 
     /// The group is left out, because its name can be any text.
@@ -72,7 +80,7 @@ pub enum WestfoldError {
         "split leakage detected: trials '{}' ({}) and '{}' ({}) belong to one group, so they need \
          the same part of the study; correct the splits if you made them yourself, or make a new \
          study",
-        .trials[0], .roles[0].as_str(), .trials[1], .roles[1].as_str()
+        printable(&.trials[0]), .roles[0].as_str(), printable(&.trials[1]), .roles[1].as_str()
     )]
     SplitLeakage {
         trials: [String; 2],
@@ -80,20 +88,23 @@ pub enum WestfoldError {
     },
 
     #[error(
-        "the splits were made with {made_with}, but study.toml now says {now}; make a new study \
-         to split the trials differently"
+        "the splits were made with {}, but study.toml now says {}; make a new study to split the \
+         trials differently",
+        printable(.made_with), printable(.now)
     )]
     SettingsChanged { made_with: String, now: String },
 
     #[error(
-        "the splits no longer fit the tables: {what}. Undo that change, or make a new study to \
-         split the trials again"
+        "the splits no longer fit the tables: {}. Undo that change, or make a new study to split \
+         the trials again",
+        printable(.what)
     )]
     TablesChanged { what: String },
 
     #[error(
-        "{trials} have no row in the split table. Halbrand did not make these splits, so it cannot \
-         place them: add a row for each with write_splits, with an excluded_reason to leave it out"
+        "{} have no row in the split table. Halbrand did not make these splits, so it cannot place \
+         them: add a row for each with write_splits, with an excluded_reason to leave it out",
+        printable(.trials)
     )]
     NoSuppliedSplit { trials: String },
 
@@ -101,14 +112,16 @@ pub enum WestfoldError {
     NotSplit,
 
     #[error(
-        "no plan has placed {trials} yet, because they were added or labelled after the last one; \
-         run plan again"
+        "no plan has placed {} yet, because they were added or labelled after the last one; run \
+         plan again",
+        printable(.trials)
     )]
     NotPlaced { trials: String },
 
     #[error(
-        "{trials} were added after the test set was opened, so they can no longer join this study; \
-         take them out again, or make a new study with all trials"
+        "{} were added after the test set was opened, so they can no longer join this study; take \
+         them out again, or make a new study with all trials",
+        printable(.trials)
     )]
     AddedAfterTest { trials: String },
 }

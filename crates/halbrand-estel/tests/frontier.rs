@@ -372,6 +372,25 @@ fn ring_and_free(groups: usize, free: usize) -> FrontierTable {
     .unwrap()
 }
 
+/// Names of groups can come from someone else's files, and an error is often shown in a terminal.
+#[test]
+fn a_table_that_contradicts_itself_is_refused_with_a_name_that_is_safe_to_show() {
+    let refused = |name: &str, rows: Vec<(String, String)>, incomplete: &str| {
+        let groups = BTreeMap::from([(name.to_owned(), rows)]);
+        let incomplete = BTreeSet::from([incomplete.to_owned()]);
+        let table = FrontierTable::new(groups, incomplete, BTreeMap::new());
+        table.unwrap_err().to_string()
+    };
+    assert_eq!(
+        refused("a", vec![row("k", "A")], "\u{1b}[2J"),
+        r"incomplete group '\u{1b}[2J' is not in the table"
+    );
+    assert_eq!(
+        refused("\u{1b}[2J", vec![], "a"),
+        r"group '\u{1b}[2J' has no rows and is not marked incomplete"
+    );
+}
+
 #[test]
 fn width_never_changes_the_answer() {
     for groups in [1, 16, 17, 20, 21, 30, 63, 64, 65, 70, 128, 130] {

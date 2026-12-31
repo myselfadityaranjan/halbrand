@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use parquet::basic::{Compression, Type as Physical};
-use parquet::column::reader::{ColumnReader, ColumnReaderImpl};
+use parquet::column::reader::{get_column_reader, ColumnReader, ColumnReaderImpl};
 use parquet::column::writer::{ColumnWriter, ColumnWriterImpl};
 use parquet::data_type::{ByteArray, DataType};
 use parquet::errors::{ParquetError, Result as ParquetResult};
@@ -18,6 +18,7 @@ use parquet::schema::parser::parse_message_type;
 use halbrand_anor::{shortened, shown_field};
 
 use crate::error::{BundleError, Result};
+use crate::pages::CheckedPages;
 use crate::record::Value;
 
 /// The column that every table has.
@@ -29,7 +30,7 @@ pub(crate) const BATCH: usize = 1 << 13;
 /// The most bytes that one text can have. No field comes near it, but a small file could hold many
 /// texts of any length.
 const LONGEST: usize = 1 << 16;
-pub(crate) const TOO_LONG: &str = "is longer than 65536 bytes, the most that Halbrand reads";
+const TOO_LONG: &str = "is longer than 65536 bytes, the most that Halbrand reads";
 /// The most characters of an error of the Parquet library that are worth showing.
 const LONGEST_ERROR: usize = 200;
 
@@ -46,14 +47,36 @@ pub(crate) fn without_panic<T>(
     catch_unwind(work).unwrap_or_else(|_| Err(BundleError::unreadable(file, "it is damaged")))
 }
 
-pub(crate) fn too_many_rows(most: usize) -> String {
-    format!("it has more than {most} rows, the most that Halbrand reads")
+/// The most that one table may hold. A small file can claim any number of rows, and all of them
+/// can have the same long text.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    pub rows: usize,
+    /// Of all texts together, where one that several rows have counts for each of them.
+    pub text_mib: usize,
+}
+
+impl Limits {
+    fn text(self) -> usize {
+        self.text_mib << 20
+    }
+
+    fn too_many_rows(self) -> String {
+        let most = self.rows;
+        format!("it has more than {most} rows, the most that Halbrand reads")
+    }
+
+    fn too_much_text(self) -> String {
+        let most = self.text_mib;
+        format!("the texts of all its rows have more than {most} MiB, the most that Halbrand reads")
+    }
 }
 
 /// Why a column cannot be read.
 enum Trouble {
     WithTheFile(ParquetError),
     InRow { row: usize, problem: &'static str },
+    TooMuchText,
 }
 
 impl From<ParquetError> for Trouble {
@@ -194,18 +217,25 @@ impl Texts {
     fn push(&mut self, text: Option<&str>) {
         let place = match text {
             None => MISSING,
+            Some(text) if self.repeats(text.as_bytes()) => return,
             Some(text) => self.place(text),
         };
         self.rows.push(place);
     }
 
-    fn place(&mut self, text: &str) -> u32 {
-        // Rows of one trial follow each other, so the last text is often the next one too.
-        if let Some(&last) = self.rows.last() {
-            if self.distinct.get(last as usize).is_some_and(|t| t == text) {
-                return last;
-            }
+    /// Adds a row if it has the text of the last one, as rows of one trial often do. Then nobody
+    /// has to check the text again.
+    fn repeats(&mut self, text: &[u8]) -> bool {
+        let last = self.rows.last().copied().unwrap_or(MISSING);
+        let same = self.distinct.get(last as usize);
+        let same = same.is_some_and(|last| last.as_bytes() == text);
+        if same {
+            self.rows.push(last);
         }
+        same
+    }
+
+    fn place(&mut self, text: &str) -> u32 {
         if let Some(&place) = self.index.get(text) {
             return place;
         }
@@ -235,6 +265,11 @@ impl Texts {
 
     pub fn iter(&self) -> impl Iterator<Item = Option<&str>> {
         (0..self.rows.len()).map(|row| self.get(row))
+    }
+
+    /// The bytes of the texts of all rows.
+    fn size(&self) -> usize {
+        self.iter().flatten().map(str::len).sum()
     }
 }
 
@@ -283,8 +318,23 @@ impl Table {
         }
     }
 
-    /// The row and the column of the first text that nobody could read again.
-    pub(crate) fn long_text(&self) -> Option<(usize, &'static str)> {
+    /// Says why nobody could read this table again, if that is so.
+    pub(crate) fn exceeds(&self, most: Limits) -> Option<String> {
+        if self.rows > most.rows {
+            return Some(most.too_many_rows());
+        }
+        if let Some((row, name)) = self.long_text() {
+            return Some(format!("in row {}, {name} {TOO_LONG}", row + 1));
+        }
+        let columns = self.columns.iter().filter_map(|(_, column)| match column {
+            Column::Text(texts) => Some(texts.size()),
+            _ => None,
+        });
+        (columns.sum::<usize>() > most.text()).then(|| most.too_much_text())
+    }
+
+    /// The row and the column of the first text that is too long.
+    fn long_text(&self) -> Option<(usize, &'static str)> {
         self.columns().find_map(|(name, column)| match column {
             Column::Text(texts) if texts.distinct.iter().any(|t| t.len() > LONGEST) => {
                 let is_long = |text: Option<&str>| text.is_some_and(|text| text.len() > LONGEST);
@@ -332,9 +382,9 @@ impl Table {
         bytes: Vec<u8>,
         specs: &[ColumnSpec],
         wanted: Option<&[&str]>,
-        most_rows: usize,
+        most: Limits,
     ) -> Result<Self> {
-        without_panic(file, || Self::read(file, bytes, specs, wanted, most_rows))
+        without_panic(file, || Self::read(file, bytes, specs, wanted, most))
     }
 
     fn read(
@@ -342,10 +392,11 @@ impl Table {
         bytes: Vec<u8>,
         specs: &[ColumnSpec],
         wanted: Option<&[&str]>,
-        most_rows: usize,
+        most: Limits,
     ) -> Result<Self> {
         let unreadable = |e: ParquetError| unreadable(file, &e);
-        let reader = SerializedFileReader::new(Bytes::from(bytes)).map_err(unreadable)?;
+        let bytes = Bytes::from(bytes);
+        let reader = SerializedFileReader::new(bytes.clone()).map_err(unreadable)?;
         let schema = reader.metadata().file_metadata().schema_descr();
         let mut places = Vec::new();
         for (i, found) in schema.columns().iter().enumerate() {
@@ -378,27 +429,31 @@ impl Table {
         // The file says how many rows it has, so this takes no memory.
         let groups = reader.metadata().row_groups().iter();
         let claimed = groups.map(|group| u64::try_from(group.num_rows()).unwrap_or(u64::MAX));
-        if claimed.fold(0, u64::saturating_add) > most_rows as u64 {
-            return Err(BundleError::unreadable(file, too_many_rows(most_rows)));
+        if claimed.fold(0, u64::saturating_add) > most.rows as u64 {
+            return Err(BundleError::unreadable(file, most.too_many_rows()));
         }
-        for group in 0..reader.num_row_groups() {
-            let group = reader.get_row_group(group).map_err(unreadable)?;
-            let rows = usize::try_from(group.metadata().num_rows()).unwrap_or(usize::MAX);
+        let mut text_left = most.text();
+        for group in reader.metadata().row_groups() {
+            let rows = usize::try_from(group.num_rows()).unwrap_or(usize::MAX);
             for &(i, place) in &places {
                 let (spec, column) = &mut table.columns[place];
                 let skip = |wanted: &[&str]| spec.name != KEY && !wanted.contains(&spec.name);
                 if wanted.is_some_and(skip) {
                     continue;
                 }
-                let optional = group.metadata().column(i).column_descr().max_def_level() > 0;
-                let source = group.get_column_reader(i).map_err(unreadable)?;
-                read_column(source, rows, optional, column).map_err(|trouble| match trouble {
+                let found = schema.column(i);
+                let optional = found.max_def_level() > 0;
+                let pages = CheckedPages::new(&bytes, group.column(i), rows);
+                let source = get_column_reader(found, Box::new(pages.map_err(unreadable)?));
+                let read = read_column(source, rows, optional, column, &mut text_left);
+                read.map_err(|trouble| match trouble {
                     Trouble::WithTheFile(error) => unreadable(error),
                     Trouble::InRow { row, problem } => BundleError::Row {
                         file,
                         row: row + 1,
                         problem: crate::record::problem(spec.name, problem),
                     },
+                    Trouble::TooMuchText => BundleError::unreadable(file, most.too_much_text()),
                 })?;
             }
             table.rows += rows;
@@ -472,18 +527,26 @@ fn read_column(
     rows: usize,
     optional: bool,
     column: &mut Column,
+    text_left: &mut usize,
 ) -> std::result::Result<(), Trouble> {
     match (source, column) {
         (ColumnReader::ByteArrayColumnReader(source), Column::Text(texts)) => {
             read_values(source, rows, optional, |value| {
-                let row = texts.rows.len();
-                let trouble = |problem| Trouble::InRow { row, problem };
-                let text = value.map(ByteArray::as_utf8).transpose();
-                let text = text.map_err(|_| trouble("is not UTF-8 text"))?;
-                if text.is_some_and(|text| text.len() > LONGEST) {
-                    return Err(trouble(TOO_LONG));
+                let Some(value) = value else {
+                    texts.push(None);
+                    return Ok(());
+                };
+                if !texts.repeats(value.data()) {
+                    let row = texts.rows.len();
+                    let trouble = |problem| Trouble::InRow { row, problem };
+                    let text = value.as_utf8().map_err(|_| trouble("is not UTF-8 text"))?;
+                    if text.len() > LONGEST {
+                        return Err(trouble(TOO_LONG));
+                    }
+                    texts.push(Some(text));
                 }
-                texts.push(text);
+                let left = text_left.checked_sub(value.len());
+                *text_left = left.ok_or(Trouble::TooMuchText)?;
                 Ok(())
             })
         }
@@ -558,7 +621,12 @@ mod tests {
     use parquet::file::writer::SerializedFileWriter;
     use parquet::schema::parser::parse_message_type;
 
-    use super::{Column, ColumnSpec, Kind, Table, BATCH, LONGEST, ROW_GROUP};
+    use super::{Column, ColumnSpec, Kind, Limits, Table, BATCH, LONGEST, ROW_GROUP};
+
+    const MOST: Limits = Limits {
+        rows: 10_000_000,
+        text_mib: 1,
+    };
 
     fn column(name: &'static str, kind: Kind, column: Column) -> (ColumnSpec, Column) {
         (ColumnSpec { name, kind }, column)
@@ -605,7 +673,7 @@ mod tests {
     }
 
     fn read(bytes: Vec<u8>, specs: &[ColumnSpec]) -> Result<Table, String> {
-        Table::from_parquet("t.parquet", bytes, specs, None, 10_000_000).map_err(|e| e.to_string())
+        Table::from_parquet("t.parquet", bytes, specs, None, MOST).map_err(|e| e.to_string())
     }
 
     #[test]
@@ -614,7 +682,7 @@ mod tests {
         let bytes = table.to_parquet("t.parquet").unwrap();
         assert_eq!(read(bytes.clone(), &specs(&table)).unwrap(), table);
 
-        let some = Table::from_parquet("t.parquet", bytes, &specs(&table), Some(&["flag"]), 3);
+        let some = Table::from_parquet("t.parquet", bytes, &specs(&table), Some(&["flag"]), MOST);
         let some = some.unwrap();
         for name in ["trial_id", "flag"] {
             assert_eq!(some.column(name), table.column(name));
@@ -698,6 +766,37 @@ mod tests {
     }
 
     #[test]
+    fn the_texts_of_all_rows_together_have_a_limit() {
+        const KIB_64: usize = 1 << 16;
+        // Two columns share the 1 MiB, and a text counts for each row that has it.
+        let table = |trials: usize, last: usize| {
+            let long = "x".repeat(KIB_64);
+            let trials = (0..16).map(|row| (row < trials).then_some(long.as_str()));
+            let other = (0..16).map(|row| (row == 3).then_some(&long[..last]));
+            let columns = vec![
+                column("trial_id", Kind::Text, Column::Text(trials.collect())),
+                column("other", Kind::Text, Column::Text(other.collect())),
+            ];
+            Table::new(16, columns)
+        };
+        let too_much = "the texts of all its rows have more than 1 MiB, the most that Halbrand \
+                        reads";
+        for (trials, last) in [(16, 0), (15, KIB_64), (15, KIB_64 - 1)] {
+            let table = table(trials, last);
+            assert_eq!(table.exceeds(MOST), None);
+            let bytes = table.to_parquet("t.parquet").unwrap();
+            assert!(read(bytes, &specs(&table)).unwrap() == table);
+        }
+        let table = table(16, 1);
+        assert_eq!(table.exceeds(MOST).as_deref(), Some(too_much));
+        let bytes = table.to_parquet("t.parquet").unwrap();
+        let error = read(bytes.clone(), &specs(&table)).unwrap_err();
+        assert_eq!(error, format!("t.parquet cannot be read: {too_much}"));
+        // A column that nobody asked for does not count.
+        Table::from_parquet("t.parquet", bytes, &specs(&table), Some(&[]), MOST).unwrap();
+    }
+
+    #[test]
     fn files_with_other_columns() {
         let table = table();
         let bytes = table.to_parquet("t.parquet").unwrap();
@@ -713,7 +812,7 @@ mod tests {
         let older = &specs(&table)[..5];
         let error = read(bytes.clone(), older).unwrap_err();
         assert!(error.contains("does not know its column 'flag'"), "{error}");
-        let some = Table::from_parquet("t.parquet", bytes.clone(), older, Some(&["large"]), 100);
+        let some = Table::from_parquet("t.parquet", bytes.clone(), older, Some(&["large"]), MOST);
         assert_eq!(some.unwrap().column("large"), table.column("large"));
 
         let mut other = specs(&table);

@@ -186,6 +186,26 @@ def test_withdrawal_must_name_a_known_record(tmp_path: Path) -> None:
         study.withdraw("person-99", "typo")
 
 
+def test_a_damaged_table_does_not_stop_a_withdrawal(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    study = crossed_study(tmp_path / "s.hb")
+    study.train()
+    study.bundle.context_path.write_bytes(b"PAR1")
+    withdrawn = ["withdraw", str(study.root), "person-00", "--reason", "asked", "--json"]
+    assert main(withdrawn) == 0
+    impact = json.loads(capfd.readouterr().out)["impact"]
+    assert impact["not_searched"] == ["context.parquet"]
+    assert "model/logistic" in impact["tainted_artifacts"]
+    with pytest.raises(ValueError, match="withdrawn"):
+        study.bundle.read_model("logistic")
+    study.bundle.labels_path.unlink()
+    assert study.withdraw("b00/A/X", "asked")["not_searched"] == [
+        "context.parquet",
+        "labels.parquet",
+    ]
+
+
 def test_retrained_model_no_longer_depends_on_old_records(tmp_path: Path) -> None:
     study = crossed_study(tmp_path / "s.hb")
     study.train()

@@ -21,6 +21,58 @@ fn split(groups: usize, seed: u64) -> Vec<SplitRole> {
     rows.into_iter().map(|row| row.role).collect()
 }
 
+/// Names can come from someone else's files, and an error is often shown in a terminal.
+#[test]
+fn errors_show_hidden_characters_of_names_as_codes() {
+    use WestfoldError as E;
+    let odd = || "\u{1b}[2J\u{202e}".to_owned();
+    let errors = [
+        E::InvalidConfig { detail: odd() },
+        E::InvalidDesign { detail: odd() },
+        E::NotACandidate {
+            trial_id: odd(),
+            label: odd(),
+        },
+        E::OutsiderIsCandidate {
+            trial_id: odd(),
+            label: odd(),
+        },
+        E::GroupNotRecorded {
+            field: odd(),
+            trial_id: odd(),
+            block_id: odd(),
+        },
+        E::TwoSplits { trial_id: odd() },
+        E::SplitLeakage {
+            trials: [odd(), odd()],
+            roles: [SplitRole::Fit, SplitRole::Test],
+        },
+        E::SettingsChanged {
+            made_with: odd(),
+            now: odd(),
+        },
+        E::TablesChanged { what: odd() },
+        E::NoSuppliedSplit { trials: odd() },
+        E::NotPlaced { trials: odd() },
+        E::AddedAfterTest { trials: odd() },
+    ];
+    for error in errors {
+        let text = error.to_string();
+        assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text:?}");
+        assert!(text.contains(r"\u{1b}[2J\u{202e}"), "{text}");
+    }
+
+    let twice = [
+        ("a\u{1b}[2J".to_owned(), "g".to_owned()),
+        ("a\u{1b}[2J".to_owned(), "h".to_owned()),
+    ];
+    let error = assign_grouped_splits(&twice, SplitFraction::default(), 1).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        r"trial a\u{1b}[2J has more than one row in the split table"
+    );
+}
+
 fn sizes(parts: impl IntoIterator<Item = SplitRole>) -> [usize; 4] {
     let mut sizes = [0; 4];
     for part in parts {

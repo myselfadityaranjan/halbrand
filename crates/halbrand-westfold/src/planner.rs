@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use halbrand_anor::{is_name, printable, problem_with_names};
+use halbrand_anor::{is_name, problem_with_names};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{WestfoldError, WestfoldResult};
@@ -120,13 +120,13 @@ pub fn analyze_coverage(
         let needed = "a block_id must be one line of at most 256 characters, some of them visible";
         return invalid(needed.into());
     }
-    for (levels, names) in [
+    for (list, names) in [
         ("candidates", candidates),
         ("runners", runners),
         ("conditions", conditions),
     ] {
-        if let Some(problem) = problem_with_names(names) {
-            return invalid(format!("{levels} {problem}"));
+        if let Some(problem) = problem_with_names(list, names) {
+            return invalid(problem);
         }
     }
     let design = Design {
@@ -141,11 +141,11 @@ pub fn analyze_coverage(
             || !conditions.contains(&slot.condition)
     });
     if let Some(slot) = unknown {
-        return invalid(printable(&format!(
+        return invalid(format!(
             "the run of {} by {} in {} under {} is not part of it; list its agent, runner and \
              condition",
             slot.block_id, slot.candidate, slot.runner, slot.condition
-        )));
+        ));
     }
     let tasks = observed.iter().map(|slot| &*slot.block_id).collect();
     let completed = observed.iter().filter(|slot| slot.completed);

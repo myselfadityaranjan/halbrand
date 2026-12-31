@@ -4,7 +4,8 @@ use std::fs;
 use std::path::{Path, MAIN_SEPARATOR};
 
 use halbrand_anor::text::{count, listed, printable, with_examples, wrap, wrap_after};
-use halbrand_bundle::{json_file, Bundle, NewStudy};
+use halbrand_anor::AssignmentRecord;
+use halbrand_bundle::{json_file, Bundle, NewStudy, Record};
 use halbrand_check::diff::{Answer as DiffAnswer, Unfair};
 use halbrand_check::Answer;
 use halbrand_hollin::HollinError;
@@ -405,13 +406,19 @@ fn compare(args: &args::Compare, stop: &StopSignal) -> Result {
 }
 
 fn withdraw(args: &args::Withdraw, stop: &StopSignal) -> Result {
-    let impact = opened(&args.study, stop).withdraw(&args.record, &args.reason)?;
-    let deleted = match args.delete {
+    let withdrawn = opened(&args.study, stop).withdraw(&args.record, &args.reason)?;
+    let delete = || {
         // Ctrl-C does not stop this part. It is short, and half a withdrawal would help nobody.
-        true => Some(opened(&args.study, &StopSignal::default()).delete_withdrawn()?),
-        false => None,
+        let deleted = opened(&args.study, &StopSignal::default()).delete_withdrawn();
+        deleted.map_err(|error| {
+            let record = printable(&args.record);
+            failed(format!(
+                "{record} is withdrawn, but not all of its data could be deleted: {error}"
+            ))
+        })
     };
-    let mut report = json!({ "impact": impact });
+    let deleted = args.delete.then(delete).transpose()?;
+    let mut report = json!({ "impact": withdrawn });
     if let Some(deleted) = &deleted {
         report["deleted"] = json!({
             "trials": deleted.trials,
@@ -422,10 +429,20 @@ fn withdraw(args: &args::Withdraw, stop: &StopSignal) -> Result {
     show(args.json, "withdraw", &report, || {
         let record = printable(&args.record);
         let mut said = format!("Withdrew {record}. No step uses it from now on.");
-        let lost = &impact.tainted_artifacts;
+        let lost = &withdrawn.impact.tainted_artifacts;
         if !lost.is_empty() {
             let files = with_examples(lost, "file");
             said += &format!(" {files} made from it can no longer be used.");
+        }
+        let unread = &withdrawn.not_searched;
+        if !unread.is_empty() {
+            said += &format!(" Halbrand could not read {}.", listed(unread));
+        }
+        if unread.contains(&AssignmentRecord::FILE) {
+            said += &format!(
+                " It may not know every run of a participant without that. Repair the study and \
+                 withdraw {record} again."
+            );
         }
         said += &match &deleted {
             Some(deleted) => format!(
