@@ -46,6 +46,7 @@ Say with `--layout` where the path names the harness, the agent and the task. Pu
 | A path in your folder | Layout |
 |---|---|
 | `mini/gpt-5/fix-login.json` | `{harness}/{agent}/{task}.json` (used if you give none) |
+| `codex/gpt-5/fix-login.jsonl` | `{harness}/{agent}/{task}.jsonl` |
 | `gpt-5_on_mini/fix-login.traj.json` | `{agent}_on_{harness}/{task}.traj.json` |
 | `mini/gpt-5/fix-login/fix-login.traj.json` | `{harness}/{agent}/*/{task}.traj.json` |
 | `mini/gpt-5/run-2/fix-login.json` | `{harness}/{agent}/run-{run}/{task}.json` |
@@ -55,6 +56,7 @@ Say with `--layout` where the path names the harness, the agent and the task. Pu
 | `mini/gpt-5/2026-01-31/fix-login.json` | `{harness}/{agent}/*/{task}.json` |
 
 - `*` stands for any text within one folder name or file name.
+- The ending has to fit too, such as `.jsonl`. Only `.jsonl` files in [the format of Halbrand](#a-format-you-can-write-yourself) are read with any layout.
 - You can leave out a name that is recorded inside the file. For mini-swe-agent, for example, `{agent}/{task}.json` is enough. The [table of formats](#formats) says what each format records. The import stops if neither the path nor the file says a name. It also stops if the path says one task and the content of the file says another.
 - If a path can be split in more than one way, the first name gets the longer part. With `{harness}_{agent}`, `open_hands_gpt-5` is the harness `open_hands` and the agent `gpt-5`. The command warns and shows how it read one path.
 - `--layout harbor` is for the [jobs folder of Harbor](#runs-made-with-harbor).
@@ -227,6 +229,8 @@ service:
       receivers: [otlp]
       exporters: [file]
 ```
+
+This file ends in `.jsonl`, so import the folder with `--layout "{harness}/{agent}/{task}.jsonl"`.
 
 We never tried this import on a file from a real run, from any program. If yours is refused or read wrongly, please [report it](https://github.com/myselfadityaranjan/halbrand/issues).
 

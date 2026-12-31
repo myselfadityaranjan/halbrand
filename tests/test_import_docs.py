@@ -69,10 +69,14 @@ def test_the_rules_for_tools_work_as_printed(example: Path) -> None:
 
 
 def layouts() -> list[tuple[str, str]]:
-    """The paths in the table of layouts, and the layout for each."""
+    """The paths on the page, and the layout for each."""
     text = DOCS.read_text(encoding="utf-8")
     table = text.split("| A path in your folder | Layout |\n|---|---|\n")[1].split("\n\n")[0]
     rows = [re.findall(r"`([^`]+)`", row) for row in table.splitlines()]
+    # The file that the collector of OpenTelemetry writes, and the layout below its settings.
+    collected = re.search(r"^    path: traces/(\S+)$.*?`--layout \"([^\"]+)\"`", text, re.M | re.S)
+    assert collected
+    rows.append([collected[1].replace("my-model", "gpt-5"), collected[2]])
     return [(path, layout) for path, layout in rows]
 
 
