@@ -361,7 +361,7 @@ impl<'py, 'a> Packed<'py, 'a> {
             return Ok(None);
         };
         let loads = py.import("json")?.getattr("loads")?;
-        let parsed = texts.distinct().iter().map(|text| loads.call1((text,)));
+        let parsed = texts.distinct().iter().map(|text| loads.call1((&**text,)));
         let parsed = parsed.collect::<PyResult<_>>()?;
         Ok(Some(Self { texts, parsed }))
     }

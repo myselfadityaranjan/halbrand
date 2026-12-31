@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use common::{empty_study, full_study, label, observation, record_checksum, small_study};
 use halbrand_anor::{
-    AssignmentRecord, ContextRecord, LabelRecord, ObservationRecord, OutcomeRecord,
+    AssignmentRecord, ContextRecord, LabelRecord, ObservationRecord, OutcomeRecord, CONTEXT_COLUMNS,
 };
 use halbrand_bundle::for_tests::table_file;
 use halbrand_bundle::{columns_of, Bundle, BundleError, Column, ColumnSpec, Kind, Record, Trust};
@@ -365,6 +365,99 @@ fn a_study_with_odd_assignments_is_refused_by_every_step() {
     }
 }
 
+/// Every step goes by the trials, so it would pass over such a row without a word.
+#[test]
+fn a_row_that_names_no_trial_is_an_error_in_every_table() {
+    fn check<R: Record>(bundle: &Bundle) {
+        let whole = common::files(bundle.root());
+        let none = Column::Text([None::<&str>].into_iter().collect());
+        put_value::<R>(bundle, "trial_id", none);
+        let row = bundle.table::<R>().unwrap().len();
+        let expected = format!("{}, row {row}: trial_id is missing", R::FILE);
+        assert_eq!(refused(bundle), expected);
+        assert_eq!(bundle.check_trials().unwrap_err().to_string(), expected);
+        // Nobody can say whether the row belongs to someone who withdrew.
+        let withdrawn = bundle.revoke("t1", "asked").unwrap();
+        assert_eq!(withdrawn.not_searched, [R::FILE]);
+        assert!(bundle.read_model("m").is_err(), "{}", R::FILE);
+        assert_eq!(bundle.delete_withdrawn().unwrap_err().to_string(), expected);
+        common::lay_out(bundle.root(), &whole);
+    }
+    let (_folder, bundle) = empty_study();
+    full_study(&bundle);
+    check::<AssignmentRecord>(&bundle);
+    check::<ContextRecord>(&bundle);
+    check::<LabelRecord>(&bundle);
+    check::<ObservationRecord>(&bundle);
+    check::<TrialSplitRow>(&bundle);
+    check::<OutcomeRecord>(&bundle);
+}
+
+#[test]
+fn a_record_that_lacks_a_field_is_an_error() {
+    fn check<R: Record>(bundle: &Bundle, fields: &[&str]) {
+        let whole = common::files(bundle.root());
+        for field in fields {
+            let kind = columns_of::<R>().into_iter().find(|c| c.name == *field);
+            let none = match kind.unwrap().kind {
+                Kind::Text => Column::Text([None::<&str>].into_iter().collect()),
+                Kind::Int64 => Column::Int64(vec![None]),
+                Kind::UInt64 => Column::UInt64(vec![None]),
+                kind => panic!("{kind:?}"),
+            };
+            put_value::<R>(bundle, field, none);
+            let row = bundle.table::<R>().unwrap().len();
+            let expected = format!("{}, row {row}: {field} is missing", R::FILE);
+            let error = refused(bundle);
+            assert!(error.starts_with(&expected), "{error}\n{expected}");
+            common::lay_out(bundle.root(), &whole);
+        }
+    }
+    let (_folder, bundle) = empty_study();
+    full_study(&bundle);
+    check::<AssignmentRecord>(&bundle, &["block_id", "planned_role"]);
+    check::<ContextRecord>(&bundle, &["task_lineage", "runner"]);
+    check::<LabelRecord>(&bundle, &["target"]);
+    let of_events = [
+        "seq",
+        "event_kind",
+        "occurred_ms",
+        "available_ms",
+        "clock_domain",
+    ];
+    check::<ObservationRecord>(&bundle, &of_events);
+    check::<TrialSplitRow>(&bundle, &["group_id", "role"]);
+}
+
+/// It could replace the runner, and with it the answer of the harness check.
+#[test]
+fn a_field_that_a_study_adds_cannot_have_the_name_of_a_column() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    let whole = common::files(bundle.root());
+    let columns = columns_of::<ContextRecord>();
+    let columns: Vec<_> = columns.iter().map(|spec| spec.name).collect();
+    assert_eq!(columns, CONTEXT_COLUMNS);
+    for name in columns {
+        let problem = format!(
+            "{name} is a column already, so a field of your own needs another name (trial 't2')"
+        );
+        for value in ["\"SECRET\"", "null"] {
+            let own = format!("{{\"a\": 1, \"{name}\": {value}}}");
+            put_value::<ContextRecord>(&bundle, "factors_json", text(&own));
+            let expected = format!("context.parquet, row 2: {problem}");
+            assert_eq!(refused(&bundle), expected);
+            let error = bundle.records::<ContextRecord>().unwrap_err().to_string();
+            assert_eq!(error, expected);
+            common::lay_out(bundle.root(), &whole);
+        }
+        let mut record = common::context("t2");
+        record.factors.insert(name.to_owned(), None);
+        let error = bundle.write_context(&[record]).unwrap_err().to_string();
+        assert_eq!(error, format!("context record 1: {problem}"));
+    }
+}
+
 /// Someone who has such a row can read the table, correct it and write it again.
 #[test]
 fn a_row_that_no_step_accepts_can_be_corrected() {
@@ -493,6 +586,92 @@ fn a_withdrawal_says_so_if_it_cannot_read_whose_the_trials_are() {
         let withdrawn = bundle.revoke(id, "asked").unwrap();
         assert_eq!(withdrawn.not_searched, ["assignments.parquet"], "{id}");
     }
+}
+
+/// Each field takes far more memory than the few bytes that it has in the file.
+#[test]
+fn many_short_fields_that_a_study_adds_are_refused() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    let fields = (0..4000).map(|i| (format!("f{i}"), None)).collect();
+    let row = ContextRecord {
+        factors: fields,
+        ..common::context("t1")
+    };
+    let own = halbrand_bundle::json_line(&row.factors).unwrap();
+    let (_, columns) = columns::<ContextRecord>(&bundle);
+    let columns = columns.into_iter().map(|(spec, column)| {
+        let Column::Text(texts) = column else {
+            panic!("{spec:?}")
+        };
+        let is_own = spec.name == "factors_json";
+        let text = if is_own { Some(&*own) } else { texts.get(0) };
+        (spec, Column::Text(vec![text; 501].into_iter().collect()))
+    });
+    let bytes = table_file(501, columns.collect()).unwrap();
+    let too_many = "its rows have more than 2000000 fields of your own, the most that Halbrand \
+                    reads";
+    assert!(bytes.len() < 50_000, "{}", bytes.len());
+    put(&bundle, "context.parquet", &bytes);
+    let error = bundle.records::<ContextRecord>().unwrap_err().to_string();
+    assert_eq!(error, format!("context.parquet cannot be read: {too_many}"));
+
+    let trials = (0..501).map(|i| ContextRecord {
+        trial_id: format!("t{i}"),
+        ..row.clone()
+    });
+    let trials: Vec<_> = trials.collect();
+    let error = bundle.write_context(&trials).unwrap_err().to_string();
+    assert_eq!(
+        error,
+        format!("context.parquet cannot be stored: {too_many}")
+    );
+}
+
+/// So does each value of a JSON file, even one that Halbrand does not know.
+#[test]
+fn a_json_file_with_very_many_values_is_refused() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    let whole = common::files(bundle.root());
+    let list = |item: &str, count: usize| {
+        let items = vec![item; count].join(",");
+        format!("\"extra\": [{items}]}}")
+    };
+    let manifest = String::from_utf8(whole["manifest.json"].clone()).unwrap();
+    let manifest = manifest.trim_end().strip_suffix('}').unwrap().to_owned() + ",";
+    let read = |extra: String| {
+        fs::write(
+            bundle.root().join("manifest.json"),
+            manifest.clone() + &extra,
+        )
+        .unwrap();
+        bundle.manifest().map(|_| ()).map_err(|e| e.to_string())
+    };
+    let refused = |what: &str| {
+        Err(format!(
+            "manifest.json cannot be read: it has more than {what}, the most that Halbrand reads"
+        ))
+    };
+    read(list("0", 999_900)).unwrap();
+    assert_eq!(read(list("0", 1_000_001)), refused("1000000 values"));
+    read(list("{}", 9_900)).unwrap();
+    assert_eq!(read(list("[]", 10_001)), refused("10000 lists and objects"));
+    common::lay_out(bundle.root(), &whole);
+
+    let model = |count| format!("{{{}\n", list("[]", count));
+    let sources = common::names(&["t1"]);
+    let error = bundle.write_model("m", &model(2_000_000), &sources);
+    assert_eq!(
+        error.unwrap_err().to_string(),
+        "model/m.json cannot be stored: it has more than 2000000 lists and objects, the most that \
+         Halbrand reads"
+    );
+    assert_eq!(bundle.read_model("m").unwrap(), "{}\n");
+    bundle
+        .write_model("m", &model(1_999_998), &sources)
+        .unwrap();
+    assert_eq!(bundle.read_model("m").unwrap(), model(1_999_998));
 }
 
 /// The IDs of some trials, all with the same long start.

@@ -98,7 +98,7 @@ fn streams(events: &Table) -> (HashSet<&str>, HashSet<&str>) {
     let late = first.iter().filter(|(_, seq)| **seq > 0);
     let late = late.filter_map(|((trial, _), _)| trials.distinct().get((*trial)?));
     (
-        trials.distinct().iter().map(String::as_str).collect(),
-        late.map(String::as_str).collect(),
+        trials.distinct().iter().map(AsRef::as_ref).collect(),
+        late.map(AsRef::as_ref).collect(),
     )
 }

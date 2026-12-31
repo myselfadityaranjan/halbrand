@@ -19,7 +19,9 @@ use serde_json::Value as Json;
 use crate::error::{At, BundleError, Result};
 use crate::files::{is_inside, Change, Files, Snapshot};
 use crate::json;
-use crate::record::{check_each, columns_of, from_table, required, to_table, Record};
+use crate::record::{
+    check_each, columns_of, from_table, missing, required, to_table, OwnFields, Record,
+};
 use crate::study;
 use crate::table::{Column, Table, Texts};
 use crate::time::now;
@@ -122,12 +124,12 @@ pub struct Tables {
 #[derive(Debug, Clone)]
 pub struct Observations {
     table: Table,
-    rows: BTreeMap<String, Vec<u32>>,
+    rows: BTreeMap<Arc<str>, Vec<u32>>,
 }
 
 impl Observations {
     pub(crate) fn new(table: Table) -> Self {
-        let mut rows: BTreeMap<String, Vec<u32>> = BTreeMap::new();
+        let mut rows: BTreeMap<Arc<str>, Vec<u32>> = BTreeMap::new();
         if let Some(trials) = table.texts("trial_id") {
             let mut by_place = vec![Vec::new(); trials.distinct().len()];
             for row in 0..table.len() {
@@ -157,7 +159,7 @@ impl Observations {
 
     /// Every trial that has events, in order of its name.
     pub fn trials(&self) -> impl Iterator<Item = &str> {
-        self.rows.keys().map(String::as_str)
+        self.rows.keys().map(AsRef::as_ref)
     }
 
     /// The events of one trial, in the order in which they were stored.
@@ -718,12 +720,23 @@ fn records_in<R: Record>(table: &Table) -> impl Iterator<Item = Result<R>> + '_ 
 
 fn checked_records_of<R: Record>(table: &Table) -> Result<Vec<R>> {
     let rows = 0..table.len();
-    rows.map(|row| from_table(table, row, R::check_stored))
-        .collect()
+    all_of(rows.map(|row| from_table(table, row, R::check_stored)))
 }
 
 fn read_records<R: Record>(snapshot: &Snapshot) -> Result<Vec<R>> {
-    records_in(&read_table::<R>(snapshot)?).collect()
+    all_of(records_in(&read_table::<R>(snapshot)?))
+}
+
+/// Puts the records of a table together, and stops as soon as they would take too much memory.
+fn all_of<R: Record>(records: impl Iterator<Item = Result<R>>) -> Result<Vec<R>> {
+    let mut own_fields = OwnFields::none();
+    let counted = records.map(|record| {
+        let record = record?;
+        let is_fit = own_fields.add(&record);
+        is_fit.map_err(|problem| BundleError::unreadable(R::FILE, problem))?;
+        Ok(record)
+    });
+    counted.collect()
 }
 
 pub(crate) fn write_table<R: Record>(change: &mut Change, table: &Table) -> Result<()> {
@@ -803,7 +816,11 @@ fn trials_of_each_table<'a>(
 ) -> impl Iterator<Item = (&'static str, Result<Table>)> + 'a {
     type Read = fn(&Snapshot) -> Result<Table>;
     fn one<R: Record>() -> (&'static str, Read) {
-        (R::FILE, |snapshot| read_columns::<R>(snapshot, &[]))
+        (R::FILE, |snapshot| {
+            let table = read_columns::<R>(snapshot, &[])?;
+            each_names_a_trial::<R>(&table)?;
+            Ok(table)
+        })
     }
     let tables = [
         one::<AssignmentRecord>(),
@@ -983,20 +1000,33 @@ fn trials_in(table: &Table) -> HashSet<&str> {
     texts_in(table, "trial_id").flatten().collect()
 }
 
+/// Fails if a row does not say which trial it is about, because every step would pass over it.
+fn each_names_a_trial<R: Record>(table: &Table) -> Result<()> {
+    match table.texts("trial_id").and_then(Texts::first_missing) {
+        None => Ok(()),
+        Some(row) => Err(BundleError::Row {
+            file: R::FILE,
+            row: row + 1,
+            problem: missing("trial_id"),
+        }),
+    }
+}
+
 /// Fails if a table has rows of trials that nobody assigned.
 fn only_assigned<R: Record>(table: &Table, assigned: &HashSet<&str>) -> Result<()> {
+    each_names_a_trial::<R>(table)?;
     let trials = table.texts("trial_id").map(Texts::distinct);
     let trials = trials.unwrap_or_default();
-    let unknown = trials.iter().filter(|id| !assigned.contains(id.as_str()));
-    let unknown: Vec<&String> = unknown.collect();
+    let unknown = trials.iter().map(AsRef::as_ref);
+    let unknown: Vec<&str> = unknown.filter(|id| !assigned.contains(id)).collect();
     if unknown.is_empty() {
         return Ok(());
     }
-    let shown = |id: &&&String| validate_identifier("trial_id", id, 64).is_ok();
+    let shown = |id: &&&str| validate_identifier("trial_id", id, 64).is_ok();
     Err(BundleError::UnknownTrials {
         file: R::FILE,
         trials: unknown.len(),
-        example: unknown.iter().find(shown).map(|id| (*id).clone()),
+        example: unknown.iter().find(shown).map(|id| (*id).to_owned()),
     })
 }
 

@@ -1183,7 +1183,8 @@ fn texts_that_repeat_are_kept_once() {
     let Some(Column::Text(trials)) = table.column("trial_id") else {
         panic!("trial_id holds text");
     };
-    assert_eq!(trials.distinct(), ["a", "b"]);
+    let distinct: Vec<&str> = trials.distinct().iter().map(AsRef::as_ref).collect();
+    assert_eq!(distinct, ["a", "b"]);
     assert_eq!((trials.get(3), trials.place_of(3)), (Some("b"), Some(1)));
 
     let texts = |rows: &[Option<&str>]| rows.iter().copied().collect::<Texts>();

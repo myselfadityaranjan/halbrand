@@ -367,6 +367,25 @@ fn link(root: &Path, name: &str, whole_folder: bool) -> PathBuf {
     now
 }
 
+/// Whether a step has to stop because a record of this file lacks this field.
+fn needs(step: &str, file: &str, field: &str) -> bool {
+    let fields: &[&str] = match file {
+        "assignments.parquet" => &["trial_id", "block_id", "planned_role"],
+        "context.parquet" => &["trial_id", "task_lineage", "runner"],
+        "labels.parquet" => &["trial_id", "target"],
+        "splits.parquet" => &["trial_id", "group_id", "role"],
+        // A step looks into the events of a trial only if it uses the trial.
+        "observations.parquet" | "outcomes.parquet" => &["trial_id"],
+        _ => &[],
+    };
+    match step {
+        "report" | "compare" => false,
+        // Only the trial says whose data it is.
+        "withdraw" => field == "trial_id" && fields.contains(&field),
+        _ => fields.contains(&field),
+    }
+}
+
 /// Names that every screen shows.
 const NAMES: [&str; 12] = [
     "trial_id",
@@ -412,6 +431,7 @@ fn check_damage(file: usize, place: usize, damage: &Damage, is_recorded: bool) {
     };
 
     let place = format!("{name}, {what}");
+    let is_recorded_gap = is_recorded && matches!(damage, Damage::Value(Odd::Nothing));
     // Every edit of `study.toml` counts after the next plan, and nothing guards the manifest.
     let must_notice = !is_recorded && !["manifest.json", "study.toml"].contains(&name.as_str());
     for (found, good) in answers(&root).iter().zip(&whole.answers) {
@@ -428,6 +448,11 @@ fn check_damage(file: usize, place: usize, damage: &Damage, is_recorded: bool) {
                 error
             }
         };
+        if is_recorded_gap && needs(step, name, &what) {
+            let problem = format!(": {what} is missing");
+            let is_named = text.starts_with(name.as_str()) && text.contains(&problem);
+            assert!(found.said.is_err() && is_named, "{place}: {step}: {text}");
+        }
         let is_plain = |c: char| c == '\n' || !c.is_control();
         assert!(text.chars().all(is_plain), "{place}: {step}: {text:?}");
         let is_a_name = NAMES.iter().any(|name| what.contains(name)) || !name.ends_with(".parquet");
@@ -459,6 +484,14 @@ fn check_damage(file: usize, place: usize, damage: &Damage, is_recorded: bool) {
             "{place}: a step changed a file outside the study"
         );
     }
+}
+
+/// Chance would take long to find this one, and every step would answer without the event.
+#[test]
+fn an_event_that_names_no_trial_stops_every_step() {
+    let mut files = whole().files.keys();
+    let file = files.position(|file| file == "observations.parquet");
+    check_damage(file.unwrap(), 0, &Damage::Value(Odd::Nothing), true);
 }
 
 proptest! {
