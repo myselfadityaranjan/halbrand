@@ -10,7 +10,7 @@ use crate::archive::{is_archive, Archive};
 use crate::formats::{self, is_export_start, is_own, refuse_binary, Kind};
 use crate::json::{decode, decode_start, is_utf16, parse_json, parse_line, parse_lines};
 use crate::room::{Held, Room, ROOM};
-use crate::trace::{read_events, read_value, Context, Trace, TraceError};
+use crate::trace::{read_events, Context, Trace, TraceError};
 
 /// How many bytes of a file are read at first to find out what it is.
 const START: usize = 1 << 16;
@@ -190,7 +190,7 @@ pub(crate) fn read_export_files(
         exports.extend(values.map_err(|problem| in_part(at, problem.to_string()))?);
     }
     Ok(Content {
-        traces: read_value(exports.into(), context)?,
+        traces: formats::read_exports(&exports, context)?,
         sha256: hex(sha256),
     })
 }
@@ -312,16 +312,16 @@ pub(crate) fn look_at(path: &Path) -> Look {
         return Look::Packed;
     }
     let text = decode_start(&start);
+    if is_export_start(&text) {
+        return Look::Export;
+    }
     let text = text.trim_start();
     let entry = text.strip_prefix('[').map_or(text, str::trim_start);
     let is_object = |after: &str| after.trim_start().starts_with('"');
-    if is_archive(&start) {
-        return Look::Json;
-    }
-    match entry.strip_prefix('{').is_some_and(is_object) {
-        true if is_export_start(text) => Look::Export,
-        true => Look::Json,
-        false => Look::Other,
+    if is_archive(&start) || entry.strip_prefix('{').is_some_and(is_object) {
+        Look::Json
+    } else {
+        Look::Other
     }
 }
 
@@ -487,7 +487,9 @@ mod tests {
         };
         let read = || read_event_files(&[(0, event.clone())], context).is_ok();
         assert_eq!(waits(read), (true, true));
-        let parts = [("part".to_owned(), event.clone())];
+        let export = include_str!("../tests/fixtures/otel_convention.json");
+        let (_kept, export) = file(format!("{export}{blank}").as_bytes());
+        let parts = [("part".to_owned(), export)];
         let read = || read_export_files(&parts, context).is_ok();
         assert_eq!(waits(read), (true, true));
     }

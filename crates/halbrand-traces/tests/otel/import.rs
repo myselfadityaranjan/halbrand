@@ -66,6 +66,12 @@ fn study(files: &[(&str, String)]) -> TempDir {
     root
 }
 
+/// How many steps each run has.
+fn steps(found: &Found) -> Vec<usize> {
+    let runs = found.runs.iter().map(|run| run.trace.as_ref().unwrap());
+    runs.map(|actions| actions.tools.len()).collect()
+}
+
 fn is_about_rules(note: &str) -> bool {
     note.starts_with("Your own rules say")
 }
@@ -187,6 +193,8 @@ fn an_export_that_was_split_into_files_is_read_as_a_whole() {
         let steps: Vec<usize> = import.trials.iter().map(|t| t.actions.len()).collect();
         assert_eq!(steps, [4, 2], "{name}");
         assert_eq!(import.report.unreadable, []);
+        // Both runs are split at the end, and neither is a copy of the other.
+        assert_eq!(import.report.warnings, [""; 0], "{name}");
     }
 
     fs::remove_file(root.path().join("h/a/t/metrics.jsonl")).unwrap();
@@ -199,6 +207,51 @@ fn an_export_that_was_split_into_files_is_read_as_a_whole() {
 }
 
 #[test]
+fn a_session_that_mentions_an_export_is_no_export() {
+    let session = |id: &str| {
+        let input = json!({"file_path": "a.json", "content": {"resourceSpans": []}});
+        let used = json!({"type": "tool_use", "id": id, "name": "Write", "input": input});
+        let message = json!({"role": "assistant", "content": [used]});
+        json!({"type": "assistant", "sessionId": id, "uuid": id, "message": message}).to_string()
+    };
+    let root = TempDir::new().unwrap();
+    write(&root, "h/a/t/1.jsonl", session("x"));
+    write(&root, "h/a/t/2.jsonl", session("y"));
+    write(&root, "h/b/t/1.jsonl", session("z"));
+    let refused = problem(&root, BY_FOLDER);
+    assert!(
+        refused.contains("there are two runs of t by a in h"),
+        "{refused}"
+    );
+    let found = read(root.path(), "{harness}/{agent}/{task}/{run}.jsonl").unwrap();
+    assert_eq!(steps(&found), [1, 1, 1]);
+}
+
+#[test]
+fn parts_of_an_export_without_a_run_are_unreadable() {
+    let root = TempDir::new().unwrap();
+    write(&root, "h/a/t/1.jsonl", "{\"resourceSpans\": []}");
+    write(&root, "h/a/t/2.jsonl", "{\"resourceLogs\": []}");
+    // The key can stand on a line of its own.
+    write(&root, "h/a/u/1.jsonl", "{\n \"resourceSpans\": [\n {}]}");
+    write(&root, "h/a/u/2.jsonl", "{}\n{\"resourceMetrics\": []}");
+    // Nothing writes such lists, but no file may vanish without a word.
+    for name in ["h/a/v/1.jsonl", "h/a/v/2.jsonl"] {
+        write(&root, name, "[[{\"resourceSpans\": []}]]");
+    }
+    write(&root, "h/b/t/1.jsonl", export(&run(1)));
+    let found = read(root.path(), BY_FOLDER).unwrap();
+    assert_eq!(found.runs.len(), 4);
+    for run in &found.runs[..3] {
+        let reason = run.trace.as_ref().unwrap_err();
+        assert!(
+            reason.starts_with("an OpenTelemetry file without spans cannot be read"),
+            "{reason}"
+        );
+    }
+}
+
+#[test]
 fn a_part_can_be_a_list_or_text_in_utf_16() {
     let root = TempDir::new().unwrap();
     let spans = run(3);
@@ -208,8 +261,7 @@ fn a_part_can_be_a_list_or_text_in_utf_16() {
     let rest: Vec<u8> = rest.encode_utf16().flat_map(u16::to_le_bytes).collect();
     write(&root, "h/a/t/2.jsonl", rest);
     let found = read(root.path(), BY_FOLDER).unwrap();
-    assert_eq!(found.runs.len(), 1);
-    assert_eq!(found.runs[0].trace.as_ref().unwrap().shared.len(), 3);
+    assert_eq!(steps(&found), [3]);
 }
 
 #[cfg(unix)]

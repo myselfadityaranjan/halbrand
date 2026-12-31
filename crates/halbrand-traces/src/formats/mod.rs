@@ -24,7 +24,7 @@ use crate::trace::{read_value, Context, Trace, TraceError};
 
 pub(crate) use atif::CONTINUED;
 pub(crate) use inspect::from_archive;
-pub(crate) use otel::{is_export_start, refuse_binary};
+pub(crate) use otel::{is_export_start, read as read_exports, refuse_binary};
 
 /// How many lines, or files, are looked at to find out what something is.
 pub(crate) const LOOKED_AT: usize = 10;
