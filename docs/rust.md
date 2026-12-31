@@ -272,7 +272,7 @@ match study.test(&TestOptions::default()) {
 run fit first
 ```
 
-Some calls return such an exact error themselves. What you do with `study.bundle()` returns a `BundleError`. Making a `Layout` or a `ToolMap` returns an `ImportError` or a `ToolMapError`. The operator `?` turns each of these into a `halbrand::Error`. Only `halbrand::demo` has an error that is no part of it, `DemoError`.
+Some calls return such an exact error themselves. What you do with `study.bundle()` returns a `BundleError`. Making a `Layout` or a `ToolMap` returns an `ImportError` or a `ToolMapError`. The settings, the manifest and the list of what was withdrawn have functions that return an `AnorError`. The operator `?` turns each of these into a `halbrand::Error`. Only `halbrand::demo` has an error that is no part of it, `DemoError`.
 
 ## Stop a call
 

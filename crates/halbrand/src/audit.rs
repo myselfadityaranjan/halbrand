@@ -41,8 +41,10 @@ impl AuditOptions {
         for (setting, value) in given {
             *setting = value.unwrap_or(*setting);
         }
-        settings.check().map_err(Error::Setting)?;
-        Ok(settings)
+        match settings.problem() {
+            Some(problem) => Err(Error::Setting(problem)),
+            None => Ok(settings),
+        }
     }
 }
 

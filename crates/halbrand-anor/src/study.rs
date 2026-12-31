@@ -46,21 +46,20 @@ impl Default for AuditConfig {
 
 impl AuditConfig {
     /// Says what is wrong with the settings, if anything is.
-    pub fn check(&self) -> Result<(), String> {
+    pub fn problem(&self) -> Option<String> {
         if self.min_complete_blocks == 0 {
-            return Err(
+            return Some(
                 "the audit target must be at least 1 complete block, because every study \
                  completes 0 (min_complete_blocks is 0)"
                     .to_string(),
             );
         }
-        if self.solver_width_cap > MAX_SOLVER_WIDTH_CAP {
-            return Err(format!(
+        (self.solver_width_cap > MAX_SOLVER_WIDTH_CAP).then(|| {
+            format!(
                 "solver_width_cap can be at most {MAX_SOLVER_WIDTH_CAP}; wider tables are solved \
                  by a search that needs no such setting"
-            ));
-        }
-        Ok(())
+            )
+        })
     }
 }
 
@@ -385,8 +384,9 @@ impl StudyConfig {
                 ),
             });
         }
-        let audit = self.audit.check();
-        audit.map_err(|detail| AnorError::MalformedStudy { detail })?;
+        if let Some(detail) = self.audit.problem() {
+            return Err(AnorError::MalformedStudy { detail });
+        }
         if !(0.0..=1.0).contains(&self.gate.max_outsider_naming_rate) {
             return Err(AnorError::MalformedStudy {
                 detail: "gate.max_outsider_naming_rate must be from 0 to 1".to_string(),
