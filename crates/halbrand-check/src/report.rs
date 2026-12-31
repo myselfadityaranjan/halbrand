@@ -249,8 +249,11 @@ pub struct Comparison {
     /// The numbers behind the verdict, one entry for each cutoff. Empty if nothing could be
     /// compared.
     pub steps: Vec<AtCutoff>,
-    /// None if at most a tenth of the runs goes on after the last cutoff, or if nothing says how long
-    /// all of them are.
+    /// Whether enough of the runs say how long they are to know what follows after the last cutoff.
+    #[serde(default = "crate::runs::yes")]
+    pub lengths_known: bool,
+    /// None if at most a tenth of the runs goes on after the last cutoff, or if `lengths_known` is
+    /// false.
     pub whole_runs: Option<WholeRuns>,
     /// Could the harness explain the difference between them?
     pub verdict: Verdict,
@@ -512,7 +515,7 @@ impl Serialize for InUnit<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let Self(found, unit) = self;
         let some_left_out = found.runs_left_out != [0, 0];
-        let fields = 14 + usize::from(some_left_out);
+        let fields = 15 + usize::from(some_left_out);
         let mut out = serializer.serialize_struct("Comparison", fields)?;
         out.serialize_field("agents", &found.agents)?;
         out.serialize_field("harnesses", &found.harnesses)?;
@@ -530,6 +533,7 @@ impl Serialize for InUnit<'_> {
             out.serialize_field("runs_left_out", &found.runs_left_out)?;
         }
         out.serialize_field("steps", &found.steps)?;
+        out.serialize_field("lengths_known", &found.lengths_known)?;
         out.serialize_field("whole_runs", &found.whole_runs)?;
         out.end()
     }
@@ -558,8 +562,8 @@ pub enum ScoreVerdict {
     ChangesWithHarness,
     /// These tasks do not settle it.
     Unclear,
-    /// The gap is about the same only as long as the failed runs are left out.
-    FailedRuns,
+    /// The gap is about the same only as long as runs without a score are left out.
+    MissingScores,
     /// The gap is about the same in both harnesses. The answer is no.
     Holds,
 }
@@ -568,7 +572,7 @@ impl ScoreVerdict {
     const ALL: [Self; 4] = [
         Self::ChangesWithHarness,
         Self::Unclear,
-        Self::FailedRuns,
+        Self::MissingScores,
         Self::Holds,
     ];
 
@@ -576,7 +580,7 @@ impl ScoreVerdict {
     pub fn answer(self) -> Answer {
         match self {
             Self::ChangesWithHarness => Answer::Yes,
-            Self::Unclear | Self::FailedRuns => Answer::CannotTell,
+            Self::Unclear | Self::MissingScores => Answer::CannotTell,
             Self::Holds => Answer::No,
         }
     }
@@ -590,8 +594,9 @@ impl ScoreVerdict {
             Self::Unclear => {
                 "The gap between their scores may change, but these tasks do not settle it."
             }
-            Self::FailedRuns => {
-                "The gap between their scores may be the same only because failed runs are left out."
+            Self::MissingScores => {
+                "The gap between their scores may be the same only because runs without a score are \
+                 left out."
             }
             Self::Holds => "The gap between their scores is about the same in both harnesses.",
         }
@@ -613,6 +618,12 @@ pub struct ScoreComparison {
     pub gaps: [Estimate; 2],
     /// The first gap minus the second.
     pub change: Estimate,
+    /// The same if every run that failed, has no score or is missing had the lowest score of these
+    /// agents in these harnesses.
+    pub change_with_lost_runs: Estimate,
+    /// How far the scores of these agents in these harnesses are apart. A few that lie far from the
+    /// others do not count.
+    pub range: f64,
     /// The chance of such a change if there were none.
     pub p: f64,
     /// Does the gap depend on the harness?
@@ -620,45 +631,61 @@ pub struct ScoreComparison {
 }
 
 impl ScoreComparison {
-    /// `real` says whether chance does not explain the change, and `range` how far apart two
-    /// scores can be. If this mixes small versions of a harness, one of them may change the gap.
-    pub(crate) fn judge(&mut self, real: bool, range: f64, mixes_versions: bool) {
+    /// `real` says whether chance does not explain the change. If this mixes small versions of a
+    /// harness, one of them may change the gap.
+    pub(crate) fn judge(&mut self, real: bool, mixes_versions: bool) {
         self.verdict = if real {
             ScoreVerdict::ChangesWithHarness
-        } else if is_small(self.change, range) && self.tasks >= MIN_TASKS_FOR_NO && !mixes_versions
-        {
-            ScoreVerdict::Holds
-        } else {
+        } else if !self.is_small(self.change) || self.tasks < MIN_TASKS_FOR_NO || mixes_versions {
             ScoreVerdict::Unclear
+        } else if !self.is_small(self.change_with_lost_runs) {
+            ScoreVerdict::MissingScores
+        } else {
+            ScoreVerdict::Holds
         };
     }
 
-    /// Takes a no back if the change could be large once the failed runs count, each with the lowest
-    /// score.
-    pub(crate) fn allow_for_failed_runs(&mut self, with_failed: Estimate, range: f64) {
-        if self.verdict == ScoreVerdict::Holds && !is_small(with_failed, range) {
-            self.verdict = ScoreVerdict::FailedRuns;
-        }
+    /// Whether a change is surely less than a tenth of the range of the scores.
+    fn is_small(&self, change: Estimate) -> bool {
+        let limit = NOTABLE * self.range;
+        -limit < change.low && change.high < limit
     }
 }
 
-/// Whether a change is surely less than a tenth of the `range` of the scores.
-fn is_small(change: Estimate, range: f64) -> bool {
-    let limit = NOTABLE * range;
-    -limit < change.low && change.high < limit
-}
-
-/// Runs of an agent in a harness that failed or are incomplete, so that their actions do not count.
+/// Runs of an agent in a harness that say less than its others, or nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FailedRuns {
+pub struct LostRuns {
     /// The agent.
     pub agent: String,
     /// The harness that it ran in.
     pub harness: String,
-    /// How many of its runs there failed or are incomplete. Never 0.
-    pub failed: usize,
-    /// All runs of the agent in the harness, with the failed ones.
+    /// All recorded runs of the agent in the harness, with the failed ones.
     pub runs: usize,
+    /// How many of them failed or are incomplete, so that their actions do not count.
+    pub failed: usize,
+    /// How many of them are completed and have no score, although another run of the task has one.
+    pub unscored: usize,
+    /// Tasks on which there is no run, although the agent ran them in another harness, and another
+    /// agent ran them in this one.
+    pub missing: usize,
+}
+
+impl LostRuns {
+    /// How many runs say less than they should. An entry of a report has at least one.
+    pub fn lost(&self) -> usize {
+        self.failed + self.unscored + self.missing
+    }
+}
+
+/// A score that lies so far from the others that it alone could decide an answer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OutlyingScore {
+    /// The agent.
+    pub agent: String,
+    /// The harness that it ran in.
+    pub harness: String,
+    /// The score.
+    pub score: f64,
 }
 
 /// The versions each agent ran in. `None` stands for runs that do not say.
@@ -697,9 +724,12 @@ pub struct Report {
     /// The most common reason for that, unless it is that nothing was recorded.
     #[serde(default)]
     pub why_without_actions: Option<String>,
-    /// Where runs were left out because they failed or are incomplete.
+    /// Where runs failed, have no score or are missing. Those with the most come first.
     #[serde(default)]
-    pub failed_runs: Vec<FailedRuns>,
+    pub lost_runs: Vec<LostRuns>,
+    /// Scores that lie far outside the others, from the farthest on.
+    #[serde(default)]
+    pub outlying_scores: Vec<OutlyingScore>,
     /// What the cutoffs count, such as "steps".
     #[serde(rename = "cutoff_unit")]
     pub unit: String,
@@ -720,32 +750,73 @@ impl Report {
         behaviour.chain(scores).min().unwrap_or(Answer::CannotTell)
     }
 
-    /// What the failed runs can do to the answers, if there are any.
-    pub fn warning(&self) -> Option<String> {
-        let of = |f: &FailedRuns| {
-            let FailedRuns {
-                agent,
-                harness,
-                failed,
-                runs,
-            } = f;
-            format!("{failed} of {runs} of {agent} in {harness}")
+    /// What is missing from the runs or odd about them, and what that can do to the answers.
+    pub fn warnings(&self) -> Vec<String> {
+        let lost = |of: fn(&LostRuns) -> [usize; 2]| {
+            let some = self.lost_runs.iter().map(|lost| (lost, of(lost)));
+            let some = some.filter(|(_, [lost, _])| *lost > 0);
+            let some = some.map(|(LostRuns { agent, harness, .. }, [lost, all])| {
+                format!("{lost} of {all} of {agent} in {harness}")
+            });
+            list_some_if_any(some)
         };
-        let failed: Vec<String> = self.failed_runs.iter().map(of).collect();
-        (!failed.is_empty()).then(|| {
+        let failed = lost(|f| [f.failed, f.runs]).map(|failed| {
             format!(
-                "Failed and incomplete runs are left out, except for known scores: {}. If the agent \
-                 or the harness made them fail, the answers may be wrong.",
-                list_some(&failed, MOST_ROWS)
+                "Failed and incomplete runs are left out, except for known scores: {failed}. If the \
+                 agent or the harness made them fail, the answers may be wrong."
             )
-        })
+        });
+        let unscored = lost(|f| [f.unscored, f.runs]).map(|unscored| {
+            format!(
+                "Some completed runs have no score, although other runs of the same task do: \
+                 {unscored}. If that has to do with how good they were, the answers about scores may \
+                 be wrong."
+            )
+        });
+        let missing = lost(|f| [f.missing, f.runs + f.missing]).map(|missing| {
+            format!(
+                "Some runs are missing, although the agent ran the same tasks in another harness, \
+                 and another agent ran them in this one: {missing}. If they failed, the answers may \
+                 be wrong."
+            )
+        });
+        let outlying = self.outlying_scores.iter();
+        let outlying = outlying.map(|s| format!("{} of {} in {}", s.score, s.agent, s.harness));
+        let outlying = list_some_if_any(outlying).map(|outlying| {
+            format!(
+                "Some scores lie far outside the others: {outlying}. Make sure that they are right, \
+                 because a single one can decide an answer."
+            )
+        });
+        [failed, unscored, missing, outlying, self.unknown_lengths()]
+            .into_iter()
+            .flatten()
+            .collect()
     }
+
+    /// Which comparisons say nothing about the runs after the last cutoff.
+    fn unknown_lengths(&self) -> Option<String> {
+        let unknown = self.comparisons.iter().filter(|c| !c.lengths_known);
+        let rows: Vec<&Comparison> = unknown.collect();
+        let names = rows.iter().map(|c| name(&c.agents, &c.harnesses));
+        let which = list_some_if_any(names)?;
+        let seen = seen_of_all(&rows, &self.unit);
+        Some(format!(
+            "Many runs do not say how long they were, so nothing is known about what they did after \
+             {seen}: {which}."
+        ))
+    }
+}
+
+fn list_some_if_any(items: impl Iterator<Item = String>) -> Option<String> {
+    let items: Vec<String> = items.collect();
+    (!items.is_empty()).then(|| list_some(&items, MOST_ROWS))
 }
 
 impl Serialize for Report {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let comparisons = self.comparisons.iter().map(|c| InUnit(c, &self.unit));
-        let mut out = serializer.serialize_struct("Report", 14)?;
+        let mut out = serializer.serialize_struct("Report", 15)?;
         out.serialize_field("answer", &self.answer())?;
         out.serialize_field("comparisons", &comparisons.collect::<Vec<_>>())?;
         out.serialize_field("scores", &self.scores)?;
@@ -755,7 +826,8 @@ impl Serialize for Report {
         out.serialize_field("tests", &self.tests)?;
         out.serialize_field("without_actions", &self.without_actions)?;
         out.serialize_field("why_without_actions", &self.why_without_actions)?;
-        out.serialize_field("failed_runs", &self.failed_runs)?;
+        out.serialize_field("lost_runs", &self.lost_runs)?;
+        out.serialize_field("outlying_scores", &self.outlying_scores)?;
         out.serialize_field("cutoff_unit", &self.unit)?;
         out.serialize_field("tasks", &self.tasks)?;
         out.serialize_field("tasks_held_back", &self.tasks_held_back)?;
@@ -1456,6 +1528,7 @@ mod tests {
             runs: 400,
             runs_left_out: [0, 0],
             steps,
+            lengths_known: true,
             whole_runs: None,
             verdict: Verdict::Unclear,
             tasks_needed: None,
@@ -1628,9 +1701,10 @@ mod tests {
             let mut found = ScoreComparison {
                 tasks,
                 change: Estimate::new(0.0, 0.01),
+                change_with_lost_runs: Estimate::new(0.0, 0.01),
                 ..score(ScoreVerdict::Unclear)
             };
-            found.judge(false, 1.0, false);
+            found.judge(false, false);
             found.verdict
         };
         assert_eq!(
@@ -1814,7 +1888,8 @@ mod tests {
             tests: 1,
             without_actions: 0,
             why_without_actions: None,
-            failed_runs: Vec::new(),
+            lost_runs: Vec::new(),
+            outlying_scores: Vec::new(),
             unit: "steps".into(),
             tasks: 100,
             tasks_held_back: 0,
@@ -1846,6 +1921,8 @@ mod tests {
                 high: 0.5,
                 ..at(0.375)
             },
+            change_with_lost_runs: at(0.375),
+            range: 1.0,
             p: 0.001,
             verdict,
         }
@@ -1876,7 +1953,6 @@ mod tests {
             ]),
             without_actions: 1,
             why_without_actions: None,
-            failed_runs: Vec::new(),
             tasks_held_back: 1,
             ..report(vec![turned])
         };
@@ -2605,8 +2681,8 @@ harnesses.
                 "CAN'T TELL. The gap between their scores may",
             ),
             (
-                ScoreVerdict::FailedRuns,
-                "CAN'T TELL. The gap between their scores may be the same only because failed runs",
+                ScoreVerdict::MissingScores,
+                "CAN'T TELL. The gap between their scores may be the same only because runs without",
             ),
             (
                 ScoreVerdict::Holds,
@@ -2623,22 +2699,25 @@ harnesses.
 
     #[test]
     fn scores_hold_if_even_a_change_at_the_end_of_the_interval_is_small() {
-        let judged = |low, high, real, scale, mixes_versions| {
+        let judged = |low, high, real, range, mixes_versions| {
             let some = Estimate::new(0.0, 0.1);
+            let change = Estimate { low, high, ..some };
             let mut found = ScoreComparison {
                 agents: ["A", "B"].map(String::from),
                 harnesses: ["X", "Y"].map(String::from),
                 tasks: 100,
                 means: [[some; 2]; 2],
                 gaps: [some; 2],
-                change: Estimate { low, high, ..some },
+                change,
+                change_with_lost_runs: change,
+                range,
                 p: 0.5,
                 verdict: ScoreVerdict::Unclear,
             };
-            found.judge(real, scale, mixes_versions);
+            found.judge(real, mixes_versions);
             found.verdict
         };
-        let verdict = |low, high, real, scale| judged(low, high, real, scale, false);
+        let verdict = |low, high, real, range| judged(low, high, real, range, false);
         assert_eq!(verdict(-0.09, 0.09, false, 1.0), ScoreVerdict::Holds);
         assert_eq!(verdict(-0.1, 0.05, false, 1.0), ScoreVerdict::Unclear);
         assert_eq!(verdict(-0.05, 0.1, false, 1.0), ScoreVerdict::Unclear);
@@ -2649,6 +2728,18 @@ harnesses.
             verdict(0.01, 0.09, true, 1.0),
             ScoreVerdict::ChangesWithHarness
         );
+        // What lost runs could do only takes a no back.
+        let mut found = ScoreComparison {
+            change_with_lost_runs: Estimate::new(0.2, 0.01),
+            change: Estimate::new(0.0, 0.01),
+            ..score(ScoreVerdict::Unclear)
+        };
+        let verdicts = [(false, false), (false, true), (true, false)].map(|(real, mixed)| {
+            found.judge(real, mixed);
+            found.verdict
+        });
+        use ScoreVerdict::{ChangesWithHarness, MissingScores, Unclear};
+        assert_eq!(verdicts, [MissingScores, Unclear, ChangesWithHarness]);
         // Small versions may change the gap in opposite ways.
         let mixed = |real| judged(-0.09, 0.09, real, 1.0, true);
         assert_eq!(mixed(false), ScoreVerdict::Unclear);

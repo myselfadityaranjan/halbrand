@@ -207,7 +207,7 @@ fn check_contents(
             false => CheckScope::DevelopmentTasks,
         },
         trials: used,
-        warnings: (found.warning().into_iter())
+        warnings: (found.warnings().into_iter())
             .chain(incomplete)
             .chain(unused_results)
             .collect(),

@@ -156,10 +156,59 @@ fn a_few_runs_after_the_last_cutoff_do_not_matter() {
     let whole_runs = |study| ask(study).comparisons.remove(0).whole_runs;
     assert!(whole_runs(study(40)).is_none());
     assert_eq!(whole_runs(study(41)).unwrap().nine_in_ten, 140);
-    // Nothing is known about whole runs if one of them cannot be read to its end.
-    let mut unknown = study(100);
-    unknown.runs[0].actions.clear();
-    assert!(whole_runs(unknown).is_none());
+}
+
+#[test]
+fn a_few_runs_of_unknown_length_do_not_hide_what_the_others_do() {
+    let median = |cell: &Cell| {
+        let is_slow = (cell.agent == "B") == (cell.harness == "X");
+        if is_slow {
+            360.0
+        } else {
+            120.0
+        }
+    };
+    let alike = two_by_two([NONE; 2], [NONE; 2]);
+    let found = |unknown: usize| {
+        let mut study = study_with_lengths(200, &alike, 9, median);
+        // Nothing but the last cutoff could tell them apart.
+        study.measures.retain(|measure| measure.view == "counts");
+        for run in &mut study.runs {
+            run.features.truncate(4);
+            run.lengths.truncate(4);
+        }
+        for task in 0..unknown {
+            study.runs[4 * task].actions.clear();
+        }
+        ask(study)
+    };
+    let all = found(0).comparisons.remove(0).whole_runs.unwrap();
+    // A tenth of the tasks.
+    for unknown in [1, 20] {
+        let report = found(unknown);
+        let some = &report.comparisons[0];
+        assert!(some.lengths_known && report.warnings().is_empty());
+        let runs = some.whole_runs.as_ref().unwrap();
+        for (some, all) in runs
+            .mean_actions
+            .iter()
+            .flatten()
+            .zip(all.mean_actions.as_flattened())
+        {
+            assert!((some / all - 1.0).abs() < 0.05, "{some} {all}");
+        }
+        assert!(runs.length_alone.drop.low > 0.5);
+    }
+    let report = found(21);
+    let too_many = &report.comparisons[0];
+    assert!(!too_many.lengths_known && too_many.whole_runs.is_none());
+    assert_eq!(
+        report.warnings(),
+        [
+            "Many runs do not say how long they were, so nothing is known about what they did \
+             after 40 steps: A vs B in X and Y."
+        ]
+    );
 }
 
 #[test]
@@ -215,7 +264,6 @@ fn the_length_of_runs_is_left_out_if_one_of_them_does_not_say_it() {
     {
         step.length_alone.clone_from(&other.length_alone);
     }
-    assert!(without.comparisons[0].whole_runs.is_none());
     let whole_runs = &all.comparisons[0].whole_runs;
     without.comparisons[0].whole_runs.clone_from(whole_runs);
     assert_eq!(without.comparisons, all.comparisons);
@@ -942,72 +990,267 @@ fn scored(tasks: usize, chances: [f64; 4], seed: u64) -> Study {
     study
 }
 
-/// The same as `scored`, but a run in ten of each of these cells failed and has no score.
-fn scored_with_failed(tasks: usize, chances: [f64; 4], cells: &[usize]) -> Study {
-    let mut study = scored(tasks, chances, 1);
+/// Loses a run in `every` of each of these cells, on different tasks in each harness if the numbers
+/// of the cells differ. `lose` says what is left of it.
+fn losing(mut study: Study, cells: &[usize], every: usize, lose: impl Fn(&mut Run)) -> Study {
     for (i, run) in study.runs.iter_mut().enumerate() {
-        if cells.contains(&(i % 4)) && i / 4 % 10 == 0 {
-            run.completed = false;
-            run.score = None;
+        if cells.contains(&(i % 4)) && i / 4 % every == 0 {
+            lose(run);
         }
     }
     study
 }
 
-#[test]
-fn failed_runs_can_take_a_no_about_scores_away() {
-    let verdict = |study| ask(study).scores[0].verdict;
-    let alike = [0.8, 0.6, 0.8, 0.6];
-    assert_eq!(verdict(scored(3000, alike, 1)), ScoreVerdict::Holds);
-    // If A had failed all of those tasks in X, the gap would be about 8 points smaller there.
-    let of_one = scored_with_failed(3000, alike, &[0]);
-    assert_eq!(verdict(of_one.clone()), ScoreVerdict::FailedRuns);
-    // Both agents lose about as much, or an agent loses it in both harnesses.
-    for cells in [[0, 1], [0, 2]] {
-        let of_two = scored_with_failed(3000, alike, &cells);
-        assert_eq!(verdict(of_two), ScoreVerdict::Holds, "{cells:?}");
-    }
-    // Nothing is assumed about a failed run whose score is known.
-    let mut known = of_one;
-    for (run, before) in known.runs.iter_mut().zip(scored(3000, alike, 1).runs) {
-        run.score = before.score;
-    }
-    assert_eq!(verdict(known), ScoreVerdict::Holds);
-    // A good run counts instead of a failed one of the same task.
-    let mut tried_again = scored_with_failed(3000, alike, &[0]);
-    let good = scored(3000, alike, 1).runs.into_iter().step_by(40);
-    tried_again.runs.extend(good);
-    assert_eq!(verdict(tried_again), ScoreVerdict::Holds);
-    // They never make a yes, even if they would change the gap by a lot.
-    let of_a = |tasks| scored_with_failed(tasks, [1.0; 4], &[0]);
-    assert_eq!(verdict(of_a(3000)), ScoreVerdict::FailedRuns);
-    assert_eq!(verdict(of_a(20)), ScoreVerdict::Unclear);
+fn fail(run: &mut Run) {
+    run.completed = false;
+    run.score = None;
+}
+
+const ALIKE: [f64; 4] = [0.8, 0.6, 0.8, 0.6];
+
+fn score_verdict(study: Study) -> ScoreVerdict {
+    ask(study).scores[0].verdict
 }
 
 #[test]
-fn failed_runs_are_counted_by_agent_and_harness() {
-    let report = ask(scored_with_failed(40, [0.5; 4], &[1, 2, 3]));
-    let found = report.failed_runs.iter();
-    let found: Vec<_> = found
-        .map(|f| (&*f.agent, &*f.harness, f.failed, f.runs))
-        .collect();
-    let expected = [("A", "Y", 4, 40), ("B", "X", 4, 40), ("B", "Y", 4, 40)];
-    assert_eq!(found, expected);
-    assert_eq!(
-        report.warning().unwrap(),
-        "Failed and incomplete runs are left out, except for known scores: 4 of 40 of A in Y, 4 of \
-         40 of B in X and 4 of 40 of B in Y. If the agent or the harness made them fail, the \
-         answers may be wrong."
-    );
-    let none = ask(scored(40, [0.5; 4], 1));
-    assert!(none.failed_runs.is_empty() && none.warning().is_none());
-    // The most come first.
-    let mut study = scored(40, [0.5; 4], 1);
-    for i in [0, 3, 7] {
-        study.runs[i].completed = false;
+fn runs_without_a_score_can_take_a_no_about_scores_away() {
+    let all = || scored(3000, ALIKE, 1);
+    assert_eq!(score_verdict(all()), ScoreVerdict::Holds);
+    let no_score = |run: &mut Run| run.score = None;
+    let failed = |cells: &[usize]| losing(all(), cells, 10, fail);
+    let unscored = |cells: &[usize]| losing(all(), cells, 10, no_score);
+    let gone = |cells: &[usize]| {
+        let mut study = losing(all(), cells, 10, no_score);
+        study.runs.retain(|run| run.score.is_some());
+        study
+    };
+    for lose in [&failed as &dyn Fn(&[usize]) -> Study, &unscored, &gone] {
+        // If A had failed all of those tasks in X, the gap would be about 8 points smaller there.
+        assert_eq!(score_verdict(lose(&[0])), ScoreVerdict::MissingScores);
     }
-    let found = ask(study).failed_runs;
-    assert_eq!([found[0].failed, found[1].failed], [2, 1]);
+    // Both agents lose about as much, or an agent loses it in both harnesses.
+    for cells in [[0, 1], [0, 2]] {
+        for lost in [failed(&cells), unscored(&cells), gone(&cells)] {
+            assert_eq!(score_verdict(lost), ScoreVerdict::Holds, "{cells:?}");
+        }
+    }
+    // Nothing is assumed about a failed run whose score is known.
+    let known = losing(all(), &[0], 10, |run| run.completed = false);
+    assert_eq!(score_verdict(known), ScoreVerdict::Holds);
+    // Nobody has a score on most tasks. So those do not hide what is lost on the others.
+    let mut few_scored = failed(&[0]);
+    let nobody = few_scored.runs.clone().into_iter().map(|run| Run {
+        task: format!("{} again", run.task),
+        group: format!("{} again", run.group),
+        score: None,
+        ..run
+    });
+    let nobody: Vec<Run> = nobody.collect();
+    few_scored.runs.extend(nobody);
+    assert_eq!(score_verdict(few_scored), ScoreVerdict::MissingScores);
+    // They never make a yes, even if they would change the gap by a lot.
+    let of_a = |tasks| losing(scored(tasks, [1.0; 4], 1), &[0], 10, fail);
+    assert_eq!(score_verdict(of_a(3000)), ScoreVerdict::MissingScores);
+    assert_eq!(score_verdict(of_a(20)), ScoreVerdict::Unclear);
+}
+
+#[test]
+fn failed_attempts_count_for_a_no_even_if_another_one_ended() {
+    // On every so many tasks, the first run of A in X failed, and the second one ended.
+    let tried_again = |every: usize| {
+        let mut study = scored(3000, ALIKE, 1);
+        let of_a = study.runs.iter().step_by(4 * every).cloned();
+        let mut failed: Vec<Run> = of_a.collect();
+        failed.iter_mut().for_each(fail);
+        study.runs.extend(failed);
+        score_verdict(study)
+    };
+    assert_eq!(tried_again(10), ScoreVerdict::Holds);
+    assert_eq!(tried_again(2), ScoreVerdict::MissingScores);
+}
+
+#[test]
+fn a_no_about_a_version_allows_for_the_runs_that_could_be_in_it() {
+    // The second half ran in another version of X. There, A lost every fourth run.
+    let verdicts = |version: fn(&str, bool) -> &'static str, lose: fn(&mut Run)| {
+        let mut study = scored(6000, ALIKE, 1);
+        for (i, run) in study.runs.iter_mut().enumerate() {
+            let is_late = i >= 12_000;
+            if run.harness == "X" {
+                run.harness_version = Some(version(&run.agent, is_late).into());
+            }
+            if is_late && i % 16 == 0 {
+                lose(run);
+            }
+        }
+        let scores = ask(study).scores.into_iter();
+        let rows = scores.map(|s| (s.harnesses[0].clone(), s.tasks, s.verdict));
+        rows.collect::<Vec<_>>()
+    };
+    let row = |place: &str, tasks, verdict| (place.to_owned(), tasks, verdict);
+    use ScoreVerdict::{Holds, MissingScores};
+    let updated = |_: &str, is_late| if is_late { "2" } else { "1" };
+    let all = row("X", 5250, MissingScores);
+    let expected = [
+        row("X 1", 3000, Holds),
+        row("X 2", 2250, MissingScores),
+        all.clone(),
+    ];
+    assert_eq!(verdicts(updated, fail), expected);
+    // A failed run that does not say its version could belong to the other half as well, but nobody
+    // else has a run of its task there.
+    let without_version = |run: &mut Run| {
+        fail(run);
+        run.harness_version = None;
+    };
+    assert_eq!(verdicts(updated, without_version), expected);
+    // B ran in a third version, so no run of A has a counterpart in its own.
+    let apart = |agent: &str, is_late| match (is_late, agent) {
+        (false, _) => "1",
+        (true, "A") => "2",
+        _ => "3",
+    };
+    for lose in [fail, without_version] {
+        let expected = [
+            row("X 1", 3000, Holds),
+            row("X 2 vs 3", 2250, MissingScores),
+            all.clone(),
+        ];
+        assert_eq!(verdicts(apart, lose), expected);
+    }
+}
+
+#[test]
+fn a_version_in_which_every_run_failed_is_not_forgotten() {
+    let mut study = scored(6000, ALIKE, 1);
+    for (i, run) in study.runs.iter_mut().enumerate() {
+        let version = 1 + i / 8000;
+        if run.harness == "X" {
+            run.harness_version = Some(version.to_string());
+            if version == 3 && run.agent == "A" {
+                fail(run);
+            }
+        }
+    }
+    let scores = ask(study).scores;
+    let rows: Vec<_> = scores
+        .iter()
+        .map(|s| (&*s.harnesses[0], s.verdict))
+        .collect();
+    use ScoreVerdict::{Holds, MissingScores};
+    assert_eq!(rows, [("X 1", Holds), ("X 2", Holds), ("X", MissingScores)]);
+}
+
+#[test]
+fn lost_runs_are_counted_by_agent_and_harness() {
+    let found = |study: Study| -> Vec<(String, [usize; 4])> {
+        let found = ask(study).lost_runs.into_iter();
+        let found = found.map(|f| {
+            let place = format!("{} in {}", f.agent, f.harness);
+            (place, [f.runs, f.failed, f.unscored, f.missing])
+        });
+        found.collect()
+    };
+    let row = |place: &str, counts| (place.to_owned(), counts);
+    let all = || scored(40, [0.5; 4], 1);
+    assert_eq!(found(all()), []);
+    let failed = losing(all(), &[1, 2, 3], 10, fail);
+    let expected = [
+        row("A in Y", [40, 4, 0, 0]),
+        row("B in X", [40, 4, 0, 0]),
+        row("B in Y", [40, 4, 0, 0]),
+    ];
+    assert_eq!(found(failed), expected);
+
+    // Each of the four has something else, and those with the most come first.
+    let mut mixed = losing(all(), &[0], 20, fail);
+    mixed = losing(mixed, &[1], 10, |run| run.score = None);
+    mixed.runs.retain(|run| {
+        let task: usize = run.task[1..].parse().unwrap();
+        // B ran the first ten tasks in no harness, so they were not meant for it.
+        !(run.agent == "B" && task < 10 || run.agent == "B" && run.harness == "Y" && task < 25)
+    });
+    let report = ask(mixed.clone());
+    let expected = [
+        row("B in Y", [15, 0, 0, 15]),
+        row("B in X", [30, 0, 3, 0]),
+        row("A in X", [40, 2, 0, 0]),
+    ];
+    assert_eq!(found(mixed), expected);
+    assert_eq!(
+        report.warnings(),
+        [
+            "Failed and incomplete runs are left out, except for known scores: 2 of 40 of A in X. \
+             If the agent or the harness made them fail, the answers may be wrong.",
+            "Some completed runs have no score, although other runs of the same task do: 3 of 30 \
+             of B in X. If that has to do with how good they were, the answers about scores may be \
+             wrong.",
+            "Some runs are missing, although the agent ran the same tasks in another harness, and \
+             another agent ran them in this one: 15 of 30 of B in Y. If they failed, the answers \
+             may be wrong.",
+        ]
+    );
+    // Without any score, none is missing. Nor is an agent missing where it was never used.
+    let mut unused = all();
+    unused.runs.iter_mut().for_each(|run| run.score = None);
+    unused
+        .runs
+        .retain(|run| run.agent == "A" || run.harness == "X");
+    assert_eq!(found(unused), []);
+}
+
+#[test]
+fn a_few_odd_scores_decide_nothing_and_are_pointed_out() {
+    // The gap turns around. One run of a third agent has another unit.
+    let mut study = scored(100, [0.9, 0.5, 0.5, 0.9], 1);
+    let of_a = study.runs.iter().filter(|run| run.agent == "A");
+    let of_c = of_a.cloned().map(|run| Run {
+        agent: "C".into(),
+        ..run
+    });
+    let of_c: Vec<Run> = of_c.collect();
+    study.runs.extend(of_c);
+    study.agents.push("C".into());
+    study.runs.last_mut().unwrap().score = Some(100.0);
+    let report = ask(study.clone());
+    let of_two = |report: &Report| {
+        let mut scores = report.scores.iter();
+        scores.find(|s| s.agents == ["A", "B"]).unwrap().clone()
+    };
+    study.agents.pop();
+    study.runs.retain(|run| run.agent != "C");
+    assert_eq!(of_two(&report).verdict, ScoreVerdict::ChangesWithHarness);
+    // Only the limit for several tests depends on the third agent.
+    assert_eq!(of_two(&report), of_two(&ask(study.clone())));
+    assert_eq!(
+        report.warnings(),
+        [
+            "Some scores lie far outside the others: 100 of C in Y. Make sure that they are right, \
+             because a single one can decide an answer."
+        ]
+    );
+    // An odd score of one of the two leaves the answer open, and does not make it a no.
+    study.runs[1].score = Some(100.0);
+    let report = ask(study);
+    assert_eq!(report.scores[0].verdict, ScoreVerdict::Unclear);
+    assert_eq!(
+        (report.outlying_scores.len(), report.scores[0].range),
+        (1, 1.0)
+    );
+}
+
+#[test]
+fn rounding_does_not_change_a_gap() {
+    let mut study = scored(40, [1.0; 4], 1);
+    let sum: f64 = [0.1; 10].iter().sum();
+    study
+        .runs
+        .iter_mut()
+        .step_by(4)
+        .for_each(|run| run.score = Some(sum));
+    let found = &ask(study).scores[0];
+    assert!(found.change.value != 0.0 && found.p > 0.99, "{found:?}");
+    assert_eq!(found.verdict, ScoreVerdict::Holds);
 }
 
 #[test]

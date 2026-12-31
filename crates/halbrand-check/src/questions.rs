@@ -48,6 +48,20 @@ impl<'a> Place<'a> {
         }
         tasks
     }
+
+    /// Whether a run of an agent in this harness belongs here. One without a score could belong
+    /// anywhere if it does not say its version. `agent` is 0 or 1, as in the question.
+    fn could_hold(&self, run: &'a Run, agent: usize, scored: &Runs<'a>) -> bool {
+        let version = scored.version(run);
+        let is_here = match &self.versions {
+            Versions::All | Versions::Others => true,
+            Versions::One(only) => version == Some(only),
+            Versions::Apart(each) => {
+                each[agent].contains(&version) || each[agent].contains(&run.version())
+            }
+        };
+        is_here || run.score.is_none() && version.is_none()
+    }
 }
 
 impl fmt::Display for Place<'_> {
@@ -92,6 +106,9 @@ pub struct Question<'a> {
     only_yes: bool,
 }
 
+/// The group of each task, and the mean scores on it by place and then by agent.
+pub type Scores<'a> = BTreeMap<&'a str, (&'a str, [[f64; 2]; 2])>;
+
 impl<'a> Question<'a> {
     fn new(agents: [&'a str; 2], places: impl IntoIterator<Item = Place<'a>>) -> Self {
         Self {
@@ -133,9 +150,75 @@ impl<'a> Question<'a> {
         }
     }
 
+    /// The scores of both agents in both of the two places. Runs without a score are left out, or
+    /// count as `if_unknown`. `scored` holds the runs that have one.
+    pub fn scores(&self, all: &Runs<'a>, scored: &Runs<'a>, if_unknown: Option<f64>) -> Scores<'a> {
+        let there = self.places.iter().flat_map(|place| {
+            let of = |agent| all.of(agent, place.harness).keys().copied();
+            self.agents.into_iter().flat_map(of)
+        });
+        let tasks: BTreeSet<&str> = there.collect();
+        let on_task = |task| {
+            let runs = self.runs_on(task, all, scored)?;
+            let mean = |runs: &Vec<&Run>| {
+                let scores = runs.iter().filter_map(|run| run.score.or(if_unknown));
+                let scores: Vec<f64> = scores.collect();
+                match scores.len() {
+                    0 => if_unknown,
+                    some => Some(scores.iter().sum::<f64>() / some as f64),
+                }
+            };
+            let [[a, b], [c, d]] = runs.each_ref().map(|runs| runs.each_ref().map(mean));
+            let group = runs.iter().flatten().flatten().next()?.group.as_str();
+            Some((task, (group, [[a?, b?], [c?, d?]])))
+        };
+        tasks.into_iter().filter_map(on_task).collect()
+    }
+
+    /// All runs on a task by place and then by agent, if the question is about it and at least one of
+    /// them has a score.
+    ///
+    /// One of the four can be missing: an agent has no run in a harness, although it ran the task in
+    /// the other one, and the other agent ran it in this one.
+    fn runs_on(
+        &self,
+        task: &str,
+        all: &Runs<'a>,
+        scored: &Runs<'a>,
+    ) -> Option<[[Vec<&'a Run>; 2]; 2]> {
+        let in_harness = |h: usize, a: usize| {
+            let runs = all.of(self.agents[a], self.places[h].harness).get(task);
+            runs.into_iter().flatten().copied()
+        };
+        let runs = [0, 1].map(|h| {
+            [0, 1].map(|a| -> Vec<&Run> {
+                let runs = in_harness(h, a);
+                runs.filter(|run| self.places[h].could_hold(run, a, scored))
+                    .collect()
+            })
+        });
+        let is_there = |h: usize, a: usize| !runs[h][a].is_empty();
+        let is_missing = |h: usize, a: usize| {
+            in_harness(h, a).next().is_none() && is_there(1 - h, a) && is_there(h, 1 - a)
+        };
+        let mut cells = [[0, 0], [0, 1], [1, 0], [1, 1]].into_iter();
+        let is_complete = cells.all(|[h, a]| is_there(h, a) || is_missing(h, a));
+        let has_score = |runs: &Vec<&Run>| runs.iter().any(|run| run.score.is_some());
+        let with_score = runs.iter().flatten().filter(|runs| has_score(runs)).count();
+        // Where all of them have a score, the question was asked for the right tasks already.
+        let is_asked = |tasks: &BTreeSet<&str>| with_score < 4 || tasks.contains(task);
+        let is_asked = self.tasks.as_ref().is_none_or(is_asked);
+        (is_complete && with_score > 0 && is_asked).then_some(runs)
+    }
+
     /// Whether a report should have this answer to it.
     pub fn is_worth(&self, answer: Answer) -> bool {
         !self.only_yes || answer == Answer::Yes
+    }
+
+    /// Whether it is about all tasks that both agents ran in both places.
+    pub fn is_about_all_tasks(&self) -> bool {
+        self.tasks.is_none()
     }
 }
 

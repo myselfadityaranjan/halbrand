@@ -118,7 +118,7 @@ pub struct Run {
     pub unusable: Option<String>,
 }
 
-fn yes() -> bool {
+pub(crate) fn yes() -> bool {
     true
 }
 
@@ -153,9 +153,9 @@ impl Run {
         self.harness_version.as_deref()
     }
 
-    /// How many actions the whole run did, or 0 if that is not known.
-    fn all_actions(&self) -> u64 {
-        self.actions.values().sum()
+    /// How many actions the whole run did, if that is known.
+    fn all_actions(&self) -> Option<u64> {
+        Some(self.actions.values().sum()).filter(|all| *all > 0)
     }
 }
 
@@ -390,33 +390,48 @@ impl<'a> Shared<'a> {
         Side::new(tables(&compared, measures), rows, work)
     }
 
-    /// The lengths of the whole runs, if they are known and more than a tenth of the runs goes on
-    /// after the last cutoff. Whatever fewer runs do then, it could not move a mean by 10 points.
-    pub fn long_runs(&self, pairs: &[Pair<'a>; 2], measures: &[Vec<usize>]) -> Option<LongRuns> {
-        let last = measures.last()?[0];
-        let runs = pairs.iter().flatten().flat_map(|tasks| {
-            let runs = self.tasks.iter().map(|(task, _)| &tasks[task]);
-            runs.flatten()
-        });
-        let is_known = |run: &&Run| !run.lengths.is_empty() && run.all_actions() > 0;
-        if !runs.clone().all(is_known) {
-            return None;
-        }
-        let mean = |tasks: &Tasks<'a>, value: &dyn Fn(&Run) -> f64| {
-            self.mean(|task| {
+    /// What is known about the runs after the last cutoff. Tasks with a run that does not say how long
+    /// it was are left out, unless they are more than a tenth.
+    pub fn later_actions(&self, pairs: &[Pair<'a>; 2], measures: &[Vec<usize>]) -> LaterActions {
+        let Some(last) = measures.last().map(|views| views[0]) else {
+            return LaterActions::Few;
+        };
+        let mean = |shared: &Self, tasks: &Tasks<'a>, value: &dyn Fn(&Run) -> f64| {
+            shared.mean(|task| {
                 let runs = &tasks[task];
                 runs.iter().map(|run| value(run)).sum::<f64>() / runs.len() as f64
             })
         };
-        let goes_on = |run: &Run| f64::from(u8::from(run.all_actions() > run.lengths[last]));
-        let share = pairs.iter().flatten().map(|tasks| mean(tasks, &goes_on));
+        let may_go_on = |run: &Run| {
+            let seen = run.lengths.get(last).copied();
+            let goes_on = run.all_actions().is_none_or(|all| Some(all) > seen);
+            f64::from(u8::from(goes_on))
+        };
+        let share = pairs.iter().flatten();
+        let share = share.map(|tasks| mean(self, tasks, &may_go_on));
         if share.sum::<f64>() / 4.0 <= NOTABLE {
-            return None;
+            return LaterActions::Few;
         }
-        let mut lengths: Vec<u64> = runs.map(|run| run.all_actions()).collect();
+
+        let runs_on = |task: &str| -> Vec<&Run> {
+            let runs = pairs.iter().flatten().flat_map(|tasks| &tasks[task]);
+            runs.copied().collect()
+        };
+        let is_known = |task: &usize| {
+            let mut runs = runs_on(self.tasks[*task].0).into_iter();
+            runs.all(|run| run.all_actions().is_some())
+        };
+        let (known, unknown): (Vec<_>, Vec<_>) = (0..self.tasks.len()).partition(is_known);
+        if self.part(&unknown).1 > NOTABLE {
+            return LaterActions::Unknown;
+        }
+        let known = Self::of(known.into_iter().map(|task| self.tasks[task]));
+        let lengths = known.tasks.iter().flat_map(|(task, _)| runs_on(task));
+        let mut lengths: Vec<u64> = lengths.filter_map(Run::all_actions).collect();
         lengths.sort_unstable();
-        let mean_actions = |tasks| mean(tasks, &|run| run.all_actions() as f64);
-        Some(LongRuns {
+        let length = |run: &Run| run.all_actions().unwrap_or_default() as f64;
+        let mean_actions = |tasks| mean(&known, tasks, &length);
+        LaterActions::Many(LongRuns {
             mean_actions: pairs
                 .each_ref()
                 .map(|pair| pair.each_ref().map(mean_actions)),
@@ -442,7 +457,8 @@ impl<'a> Shared<'a> {
         sides.map(|(compared, rows)| {
             let mut cutoffs = tables(&compared, measures);
             if known {
-                let seen = |views: &Vec<usize>| vec![lengths(&compared, |r| r.lengths[views[0]])];
+                let seen =
+                    |views: &Vec<usize>| vec![lengths(&compared, |r| Some(r.lengths[views[0]]))];
                 cutoffs.extend(measures.iter().map(seen));
             }
             if long {
@@ -500,6 +516,15 @@ impl<'a> Shared<'a> {
     }
 }
 
+/// What the runs of a comparison do after the last cutoff.
+pub enum LaterActions {
+    /// At most a tenth of the runs goes on. Whatever those do, it could not move a mean by 10 points.
+    Few,
+    /// Too many of the runs do not say how long they are.
+    Unknown,
+    Many(LongRuns),
+}
+
 /// How long the runs of a comparison are of which many go on after the last cutoff.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LongRuns {
@@ -525,15 +550,18 @@ fn tables<'a>(compared: &Compared<'a>, measures: &[Vec<usize>]) -> Vec<Vec<Table
     cutoffs.map(Iterator::collect).collect()
 }
 
-/// A table with nothing but the number of actions.
-fn lengths(compared: &Compared, length: impl Fn(&Run) -> u64) -> Table {
-    let lengths = compared.each_ref().map(|runs| -> Vec<[f64; 1]> {
-        let lengths = runs.iter().map(|run| [length(run) as f64]);
-        lengths.collect()
-    });
-    let [first, second] = lengths
-        .each_ref()
-        .map(|lengths| -> Vec<&[f64]> { lengths.iter().map(|length| length.as_slice()).collect() });
+/// A table with nothing but the number of actions. Two runs count as equally long if one of them does
+/// not say how long it is.
+fn lengths(compared: &Compared, length: impl Fn(&Run) -> Option<u64>) -> Table {
+    let [first, second] = compared;
+    let both = first
+        .iter()
+        .zip(second)
+        .map(|(a, b)| length(a).zip(length(b)));
+    let both = both.map(|both| both.map_or([[0.0]; 2], |(a, b)| [[a as f64], [b as f64]]));
+    let both: Vec<[[f64; 1]; 2]> = both.collect();
+    let [first, second] =
+        [0, 1].map(|kind| -> Vec<&[f64]> { both.iter().map(|both| &both[kind][..]).collect() });
     Table::differences(&first, &second)
 }
 
