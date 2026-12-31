@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::AtomicBool;
+use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use halbrand_estel::{
@@ -666,6 +668,22 @@ fn a_table_too_wide_to_enumerate_is_left_open_if_nothing_else_is_allowed() {
     assert!(report.curve[1..]
         .iter()
         .all(|p| p.range() == Some((0, None))));
+}
+
+/// With fewer steps left than open targets, each must still get one, or they are never used up.
+#[test]
+fn a_solve_ends_whatever_its_limit_is() {
+    let (ended, wait) = mpsc::channel();
+    thread::spawn(move || {
+        let table = ring(30);
+        for work in 0..3000 {
+            compute_frontier(&table, &search_only(0), steps(work)).unwrap();
+        }
+        ended.send(()).unwrap();
+    });
+    // Together they take a fraction of a second.
+    let is_done = wait.recv_timeout(Duration::from_secs(60));
+    assert!(is_done.is_ok(), "one of them does not end");
 }
 
 #[test]

@@ -54,7 +54,8 @@ pub(crate) fn prove_curve(table: &Reduced, first: Option<First>, meter: &mut Met
             debug_assert!((0..=top).all(|t| proof.at_least[t] <= proof.at_most[t]));
             return proof;
         }
-        share = (2 * share).max(search.meter.left() / open.len() as u64);
+        // Rounded up, because targets with a share of nothing would never use up the last steps.
+        share = (2 * share).max(search.meter.left().div_ceil(open.len() as u64));
         for target in open {
             if search.meter.left() > 0 && search.proof.is_open(target) {
                 search.settle(target, share);
