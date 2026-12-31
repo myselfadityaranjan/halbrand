@@ -8,22 +8,29 @@ use crate::trace::TraceError;
 /// How many lists and objects inside each other are kept. No format needs more than ten.
 const DEEPEST: usize = 100;
 
-/// Parses JSON as Python writes it. The numbers `NaN` and `Infinity`, numbers that are too large
-/// for a double, and lists or objects more than 100 levels deep become `null`. Halves of a
-/// character in `\u` escapes become the replacement character. Returns `None` for anything else
-/// that is not JSON.
+/// Parses JSON as Python writes it. `NaN` and lists or objects more than 100 levels deep become
+/// `null`. `Infinity` and numbers that are too large for a double become a list with their text,
+/// which nobody takes for a number, a name or nothing. Halves of a character in `\u` escapes become
+/// the replacement character. Returns `None` for anything else that is not JSON.
 #[must_use]
 pub fn parse_json(text: &str) -> Option<Value> {
     if let Ok(value) = serde_json::from_str(text) {
         return Some(value);
     }
     let text = standard_json(text);
-    if let Ok(value) = serde_json::from_str(&text) {
-        return Some(value);
+    // This also checks the parts that are left out below, because it can go to any depth.
+    if !is_json(&text) {
+        return None;
     }
-    // This also checks the parts that are left out below, and it can go to any depth.
-    serde_json::from_str::<IgnoredAny>(&text).ok()?;
-    serde_json::from_str(&shallow(&text)).ok()
+    let value = serde_json::from_str(&text);
+    value
+        .or_else(|_| serde_json::from_str(&shallow(&text)))
+        .ok()
+}
+
+/// Whether a text is JSON, whatever its values are. This needs no memory.
+fn is_json(text: &str) -> bool {
+    serde_json::from_str::<IgnoredAny>(text).is_ok()
 }
 
 /// Parses one line of a file. The number of the line is only for the error.
@@ -102,30 +109,40 @@ fn standard_json(text: &str) -> String {
     while let Some(at) = rest.find(starts) {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let bare = ["NaN", "Infinity", "-Infinity"];
         if let Some(string) = rest.strip_prefix('"') {
             out.push('"');
             rest = copy_string(string, &mut out);
-        } else if let Some(after) = bare.iter().find_map(|word| rest.strip_prefix(word)) {
+        } else if let Some(after) = rest.strip_prefix("NaN") {
             out.push_str("null");
             rest = after;
         } else {
-            let in_number =
-                |c: char| matches!(c, '-' | '+' | '.' | 'e' | 'E') || c.is_ascii_digit();
-            // A letter that starts no known word is copied by itself.
-            let end = rest[1..].find(|c| !in_number(c));
-            let end = end.map_or(rest.len(), |end| end + 1);
-            let (number, after) = rest.split_at(end);
-            out.push_str(if is_too_large(number) { "null" } else { number });
+            let (number, after) = rest.split_at(end_of_number(rest));
+            if is_too_large(number) {
+                out.extend(["[\"", number, "\"]"]);
+            } else {
+                out.push_str(number);
+            }
             rest = after;
         }
     }
     out + rest
 }
 
-/// Whether this is a number in JSON that no double can hold, such as `1e999`.
+const INFINITE: [&str; 2] = ["Infinity", "-Infinity"];
+
+/// Where the number at the start of a text ends. A letter that starts none counts by itself.
+fn end_of_number(text: &str) -> usize {
+    if let Some(word) = INFINITE.iter().find(|word| text.starts_with(**word)) {
+        return word.len();
+    }
+    let in_number = |c: char| matches!(c, '-' | '+' | '.' | 'e' | 'E') || c.is_ascii_digit();
+    let end = text[1..].find(|c| !in_number(c));
+    end.map_or(text.len(), |end| end + 1)
+}
+
+/// Whether no double can hold this number, as with `Infinity` or `1e999`.
 fn is_too_large(number: &str) -> bool {
-    number.parse().is_ok_and(f64::is_infinite) && serde_json::from_str::<IgnoredAny>(number).is_ok()
+    INFINITE.contains(&number) || number.parse().is_ok_and(f64::is_infinite) && is_json(number)
 }
 
 /// Puts `null` in the place of everything that lies too deep. The text must be JSON.
@@ -209,7 +226,7 @@ mod tests {
     fn what_python_writes_can_be_read() {
         assert_eq!(
             parse_json(r#"{"a": NaN, "b": [-Infinity, Infinity, -1], "c": "NaN -Infinity"}"#),
-            Some(json!({"a": null, "b": [null, null, -1], "c": "NaN -Infinity"}))
+            Some(json!({"a": null, "b": [["-Infinity"], ["Infinity"], -1], "c": "NaN -Infinity"}))
         );
         assert_eq!(
             parse_json(r#"["\ud83d", "\ud83d\ude00", "\\ud83d", "é\ude00\"x", NaN]"#),
@@ -218,16 +235,19 @@ mod tests {
     }
 
     #[test]
-    fn numbers_that_no_double_holds_are_left_out() {
+    fn numbers_that_no_double_holds_are_not_taken_for_other_values() {
         let digits = "9".repeat(400);
         let text = format!(
             r#"{{"a": 1e999, "b": -1E+999, "c": {digits}, "d": -{digits}.5, "e": 1e308, "f": "1e999"}}"#
         );
         assert_eq!(
             parse_json(&text),
-            Some(json!({"a": null, "b": null, "c": null, "d": null, "e": 1e308, "f": "1e999"}))
+            Some(json!({
+                "a": ["1e999"], "b": ["-1E+999"], "c": [digits], "d": [format!("-{digits}.5")],
+                "e": 1e308, "f": "1e999",
+            }))
         );
-        assert_eq!(parse_json("1e999"), Some(json!(null)));
+        assert_eq!(parse_json("1e999"), Some(json!(["1e999"])));
         for text in [
             "01e999", "+1e999", "1e999.5", ".1e999", "1e999e1", "[1e999", "1e999 1",
         ] {

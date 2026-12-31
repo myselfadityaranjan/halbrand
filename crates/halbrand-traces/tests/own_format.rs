@@ -160,7 +160,7 @@ fn every_mistake_names_its_line_and_its_field() {
         ),
         (
             line(json!({"status": "completed", "score": "1"})),
-            "line 2: 'score' must be a number",
+            "line 2: 'score' must be a number without quotes, up to 1.7e308",
         ),
         (
             line(json!({"status": "completed", "solved": 1})),
@@ -251,6 +251,51 @@ fn tasks_of_two_groups_can_have_the_same_name() {
         "line 4: this line has no 'group', but line 3 of the same run does. Name it on every line \
          of the run"
     );
+}
+
+#[test]
+fn a_number_that_is_too_large_is_a_mistake_where_it_counts() {
+    let step = line(json!({"action": "read"}));
+    let read = |more: &str| {
+        let start = r#"{"harness": "h", "agent": "a", "task": "t", "#;
+        read_traces(
+            &format!("{step}\n{start}{more}}}"),
+            &ToolMap::default(),
+            None,
+        )
+    };
+    for number in ["1e999", "-1e999", "Infinity", "-Infinity"] {
+        for name in ["score", "cost_usd"] {
+            let more = format!(r#""status": "completed", "solved": true, "{name}": {number}"#);
+            let expected =
+                format!("line 2: '{name}' must be a number without quotes, up to 1.7e308");
+            assert_eq!(read(&more).unwrap_err().to_string(), expected, "{number}");
+        }
+        for name in [
+            "group",
+            "run",
+            "harness_version",
+            "tool",
+            "arguments",
+            "step",
+            "time",
+        ] {
+            let more = format!(r#""action": "read", "{name}": {number}"#);
+            let problem = read(&more).unwrap_err().to_string();
+            assert!(
+                problem.starts_with(&format!("line 2: '{name}' must be ")),
+                "{problem}"
+            );
+        }
+        // Nothing here looks at such an argument.
+        let more = format!(r#""action": "run", "arguments": {{"wait": {number}}}"#);
+        assert!(read(&more).unwrap()[0].actions.is_ok(), "{number}");
+    }
+    // Python writes this if there is no value.
+    let none = read(r#""status": "completed", "score": NaN"#).unwrap();
+    assert_eq!(none[0].outcome, Outcome::default());
+    let large = read(r#""status": "completed", "score": 1.7e308"#).unwrap();
+    assert_eq!(large[0].outcome.score, Some(1.7e308));
 }
 
 #[test]
