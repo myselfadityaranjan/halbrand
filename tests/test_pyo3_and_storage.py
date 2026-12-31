@@ -158,7 +158,7 @@ def test_calls_work_in_a_process_that_was_forked_after_other_calls(tmp_path: Pat
 
 
 FORKED_WHILE_A_THREAD_READS = """
-import os, signal, sys, threading
+import os, signal, sys, threading, time
 import halbrand as hb
 from halbrand.adapters import read_trace
 
@@ -179,8 +179,9 @@ def read_large():
 
 threading.Thread(target=read_many).start()
 children = []
-# The first ones start while the thread is still in its first call.
-for _ in range(20):
+# The first ones start while the thread is still in its first call, and the others later.
+for pause in [0] * 5 + [0.01] * 15:
+    time.sleep(pause)
     child = os.fork()
     if child == 0:
         signal.alarm(30)  # ends a process that waits for ever

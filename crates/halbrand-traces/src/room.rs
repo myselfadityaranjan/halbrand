@@ -334,14 +334,10 @@ mod tests {
     #[test]
     fn a_forked_process_does_not_wait_for_what_another_one_holds() {
         let shared = SharedRoom::new();
-        let all = shared.of(7).read(LARGEST, || Ok([String::new()]));
-        for process in [8, 9, 8] {
-            let text = ["x".repeat(1 << 17)];
-            assert_eq!(read(shared.of(process), 1 << 17, &text), Ok((1, 644 << 17)));
-        }
-        assert_eq!(*shared.of(7).free(), 0);
-        drop(all);
-        assert_eq!(*shared.of(7).free(), 8 * LARGEST);
+        let _first = shared.of(7).take(700);
+        let _second = shared.of(8).take(80);
+        let held = [7, 8, 9].map(|process| 8 * LARGEST - *shared.of(process).free());
+        assert_eq!(held, [700, 80, 0]);
     }
 
     #[test]
