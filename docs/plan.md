@@ -110,7 +110,7 @@ The plan warns if a classifier beats always naming the most common agent by at l
 - **One field**: The plan swaps the agents of each task at random, many times. It names the field if fewer than 5% of these swaps go with the field as closely as the real agents do. If several fields differ between agents, they share the 5%. All runs of one agent in a task are swapped together.
 - **All fields together, or a pair**: The classifier must be better in so many tasks that luck would do that less than once in 20 times.
 
-So a field can give the agent away even if each agent has a pool of machines, if two of four agents share a platform, or if only some runs record it. But a small study has few ways to swap its agents, so luck can explain more. These are the fewest fit and selection tasks that can show a field which is not recorded in every run:
+So a field can give the agent away even if each agent has a pool of machines, if two of four agents share a platform, or if only some runs record it. But a small study has few ways to swap its agents, so luck can explain more. These are the fewest fit and selection tasks that can show a field that is not right in every run:
 
 | Fields that differ between agents | 2 agents, each with its own value | 4 agents, two for each value |
 | --- | --- | --- |
