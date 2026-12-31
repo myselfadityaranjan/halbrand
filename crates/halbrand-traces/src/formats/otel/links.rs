@@ -6,7 +6,7 @@ use super::names::{
     Agent, Name, Sign, AGENTS, CHAINS, CONVERSATION, KINDS, MCP_CALL, MODEL_CALLS, NODE, NOT_RUN,
     NO_TOOLS, NO_TOOL_CALLS, OF_SUBAGENT, OPERATION, OPERATIONS, SERVER, TOOL_CALLS,
 };
-use super::same::{is_tool_over_mcp, without_partner};
+use super::same::is_tool_over_mcp;
 use super::span::Span;
 use crate::trace::TraceError;
 
@@ -21,8 +21,10 @@ pub(super) enum Role<'a> {
     Call(Call<'a>),
     /// What a server recorded about the call of an agent, and the name of the tool.
     Record(Option<&'a str>),
-    /// A step around others, which can be a whole graph. That depends on its place.
+    /// A step around others. The first one of a trace can be anything.
     Chain,
+    /// A step around agents or around the steps of a graph.
+    Graph,
     /// The topmost step around others, without an agent. The last one says how the run ended.
     Step,
     /// A question to a model.
@@ -115,8 +117,8 @@ pub(super) struct Place {
     pub is_in_agent: bool,
     /// The nearest call around it with no agent in between, also if a server recorded that one.
     pub call: Option<usize>,
-    /// Whether a call or another program stands between it and its topmost agent, or it was marked
-    /// as the work of a subagent.
+    /// Whether a call stands around it, another program did it for an agent, or it was marked as the
+    /// work of a subagent.
     pub is_apart: bool,
     /// Whether it belongs to a subagent, or stands inside a call.
     pub is_of_others: bool,
@@ -139,15 +141,14 @@ impl Place {
         let is_call = matches!(role, Role::Call(_) | Role::Record(_));
         let step = matches!(role, Role::Step).then_some(at);
         let request = span.is_from_outside().then_some(at);
-        let is_beside_agent = self.agent.is_some_and(|agent| agent != at);
         Self {
-            is_in_agent: self.is_in_agent || matches!(role, Role::Agent(Agent::Agent)),
+            is_in_agent: self.is_in_agent || matches!(role, Role::Agent(Agent::Worker)),
             call: match role {
                 Role::Agent(_) => None,
                 _ if is_call => Some(at),
                 _ => self.call,
             },
-            is_apart: self.is_apart || is_call || (request.is_some() && is_beside_agent),
+            is_apart: self.is_apart || is_call,
             is_of_others: self.is_of_others || is_call,
             step: self.step.or(step),
             request: request.or(self.request),
@@ -228,7 +229,6 @@ impl<'s, 'a> Links<'s, 'a> {
             .for_each(|at| links.roles[at] = Role::Other);
         links.find_places();
         links.mark_calls_around_invalid_ones();
-        links.leave_out_copies();
         Ok(links)
     }
 
@@ -274,12 +274,13 @@ impl<'s, 'a> Links<'s, 'a> {
                 has_node,
             } = inside[at];
             let span = &self.spans[at];
-            let is_node = span.text(NODE.0).is_some();
+            let is_node = self.is_node(at);
             let is_first = span.parent.is_none() || span.has_remote_parent;
             let role = match self.roles[at] {
                 // Such as the span of the program that asked for the agent.
                 Role::Agent(_) if has_agent && !has_work => Role::Agent(Agent::Runner),
-                Role::Chain if !is_first && !has_agent && (is_node || !has_node) => Role::Step,
+                Role::Chain if has_agent || (has_node && !is_node) => Role::Graph,
+                Role::Chain if !is_first => Role::Step,
                 role => role,
             };
             self.roles[at] = role;
@@ -317,10 +318,12 @@ impl<'s, 'a> Links<'s, 'a> {
                 },
             };
             let span = &self.spans[at];
+            place.is_apart |= place.is_in_agent && span.is_from_outside();
             match self.roles[at] {
-                Role::Chain if place.is_loose() => self.roles[at] = Role::Agent(Agent::Runner),
+                Role::Graph if place.is_loose() => self.roles[at] = Role::Agent(Agent::Runner),
+                Role::Chain if place.is_loose() => self.roles[at] = Role::Agent(Agent::First),
                 Role::Step if place.is_loose() && place.step.is_none() => {}
-                Role::Chain | Role::Step => self.roles[at] = Role::Other,
+                Role::Graph | Role::Chain | Role::Step => self.roles[at] = Role::Other,
                 _ => {}
             }
             match self.roles[at] {
@@ -328,7 +331,7 @@ impl<'s, 'a> Links<'s, 'a> {
                     place.agent = Some(at);
                     place.is_open = false;
                 }
-                Role::Agent(_) => place.is_of_others |= place.is_in_agent,
+                Role::Agent(_) if !self.is_node(at) => place.is_of_others |= place.is_in_agent,
                 Role::Call(_) => {
                     let mut marks = OF_SUBAGENT.iter();
                     let is_marked =
@@ -380,10 +383,15 @@ impl<'s, 'a> Links<'s, 'a> {
             };
             let is_work = |at: usize| {
                 let role = &self.roles[at];
-                is_beside(at) && (role.is_work() || matches!(role, Role::Agent(Agent::Agent)))
+                is_beside(at) && (role.is_work() || matches!(role, Role::Agent(Agent::Worker)))
             };
             let is_step = |at: usize| {
-                is_beside(at) && matches!(settled[at], Role::Agent(_) | Role::Chain | Role::Step)
+                let role = settled[at];
+                is_beside(at)
+                    && matches!(
+                        role,
+                        Role::Agent(_) | Role::Graph | Role::Chain | Role::Step
+                    )
             };
             traces.retain(|trace| {
                 let mut work = trace.iter().filter(|at| is_work(**at)).peekable();
@@ -425,36 +433,9 @@ impl<'s, 'a> Links<'s, 'a> {
         }
     }
 
-    /// Leaves out what a client of MCP recorded about a call that stands beside it as well.
-    fn leave_out_copies(&mut self) {
-        let mut beside: HashMap<_, [Vec<usize>; 2]> = HashMap::new();
-        for at in (0..self.spans.len()).filter(|at| self.is_another_call(*at)) {
-            let place = &self.places[at];
-            let group = (self.spans[at].trace, place.agent, place.is_of_others);
-            let group = (group, self.conversations[at]);
-            let is_of_client = usize::from(self.is_of_client(at));
-            beside.entry(group).or_default()[is_of_client].push(at);
-        }
-        for [others, of_client] in beside.into_values() {
-            let (times, mut used) = (|at| self.known_period(at), HashSet::new());
-            let alone = without_partner(&of_client, &others, self, &times, &mut used);
-            let alone: HashSet<usize> = alone.into_iter().collect();
-            for at in of_client.into_iter().filter(|at| !alone.contains(at)) {
-                self.roles[at] = Role::Other;
-            }
-        }
-    }
-
-    /// Whether what a server recorded about it stands inside each call.
-    pub fn have_records(&self) -> Vec<bool> {
-        let mut have_records = vec![false; self.spans.len()];
-        for at in self.order.iter().copied().rev() {
-            if let Some(around) = self.places[at].call {
-                let is_same = have_records[at] && !self.is_another_call(at);
-                have_records[around] |= is_same || matches!(self.roles[at], Role::Record(_));
-            }
-        }
-        have_records
+    /// Whether this is only a part of a graph or a crew.
+    pub fn is_node(&self, at: usize) -> bool {
+        self.spans[at].text(NODE.0).is_some()
     }
 
     /// Whether a client of MCP recorded this call.
@@ -486,12 +467,6 @@ impl<'s, 'a> Links<'s, 'a> {
     pub fn period(&self, at: usize) -> (u64, u64) {
         let span = &self.spans[at];
         (span.start.unwrap_or(0), span.end.unwrap_or(u64::MAX))
-    }
-
-    /// The time in which a span went on for certain. Without an end, that is only its first moment.
-    pub fn known_period(&self, at: usize) -> Option<(u64, u64)> {
-        let span = &self.spans[at];
-        span.start.map(|start| (start, span.end.unwrap_or(start)))
     }
 
     /// When a span began, by the clock of its program.

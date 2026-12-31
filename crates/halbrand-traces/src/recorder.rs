@@ -8,7 +8,7 @@ use crate::shell::Script;
 use crate::tools::{is_name, Meaning, Rule, Tools};
 
 /// What a call counts as.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Step {
     Does(Action),
     /// Planning and the like, which has a number but no action.

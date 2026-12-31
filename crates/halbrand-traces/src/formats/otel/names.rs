@@ -116,8 +116,10 @@ pub(super) const ANY_MCP_TOOL: Name = ("MCPToolAction", OPENHANDS);
 pub(super) enum Agent {
     /// It only starts agents, which all belong to the same run.
     Runner,
+    /// The first step of a trace. Nothing in it says whether it is one run or starts several.
+    First,
     /// It asks a model or calls tools itself. Another agent inside it is its subagent.
-    Agent,
+    Worker,
 }
 
 /// Steps around others, which can be a whole graph of them.
@@ -158,29 +160,29 @@ pub(super) const OF_MODEL_CALLS: &[Name] =
 
 /// How to know the span of an agent. The first row that fits counts.
 pub(super) const AGENTS: &[(Sign, Agent, &str)] = &[
-    (Sign::Operation("invoke_agent"), Agent::Agent, CONVENTION),
+    (Sign::Operation("invoke_agent"), Agent::Worker, CONVENTION),
     (Sign::OperationStart("invoke_"), Agent::Runner, CONVENTION),
-    (Sign::Operation("agent_call"), Agent::Agent, GEMINI),
-    (Sign::Operation("user_prompt"), Agent::Agent, GEMINI),
+    (Sign::Operation("agent_call"), Agent::Worker, GEMINI),
+    (Sign::Operation("user_prompt"), Agent::Worker, GEMINI),
     (
         Sign::Span("claude_code.interaction"),
-        Agent::Agent,
+        Agent::Worker,
         CLAUDE_CODE,
     ),
     (Sign::Span("codex.exec"), Agent::Runner, CODEX),
     (Sign::Span("session_loop"), Agent::Runner, CODEX),
-    (Sign::Span("session_task.turn"), Agent::Agent, CODEX),
-    (Sign::Span("agent run"), Agent::Agent, PYDANTIC),
+    (Sign::Span("session_task.turn"), Agent::Worker, CODEX),
+    (Sign::Span("agent run"), Agent::Worker, PYDANTIC),
     (Sign::Span("invocation"), Agent::Runner, GOOGLE),
     (Sign::Span("workflow.run"), Agent::Runner, MICROSOFT),
     (Sign::Span("conversation"), Agent::Runner, OPENHANDS),
-    (Sign::Span("conversation.run"), Agent::Agent, OPENHANDS),
-    (Sign::Span("conversation.arun"), Agent::Agent, OPENHANDS),
-    (Sign::Span("ai.generateText"), Agent::Agent, AI_SDK),
-    (Sign::Span("ai.streamText"), Agent::Agent, AI_SDK),
+    (Sign::Span("conversation.run"), Agent::Worker, OPENHANDS),
+    (Sign::Span("conversation.arun"), Agent::Worker, OPENHANDS),
+    (Sign::Span("ai.generateText"), Agent::Worker, AI_SDK),
+    (Sign::Span("ai.streamText"), Agent::Worker, AI_SDK),
     (
         Sign::Attribute("openinference.span.kind", "AGENT"),
-        Agent::Agent,
+        Agent::Worker,
         OPENINFERENCE,
     ),
     (
@@ -190,7 +192,7 @@ pub(super) const AGENTS: &[(Sign, Agent, &str)] = &[
     ),
     (
         Sign::Attribute("traceloop.span.kind", "agent"),
-        Agent::Agent,
+        Agent::Worker,
         OPENLLMETRY,
     ),
 ];

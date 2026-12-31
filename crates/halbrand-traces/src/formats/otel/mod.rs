@@ -207,7 +207,7 @@ impl File<'_> {
             let start = span.start.ok_or_else(|| lacks("usable start time"))?;
             calls.push((start, tool, span, call));
         }
-        // Spans are written when they end. Those that start together stay as they are in the file.
+        // Spans are written when they end.
         calls.sort_by_key(|(start, ..)| *start);
 
         let mut tables = calls.iter().map(|(.., call)| call.tools);
@@ -216,6 +216,7 @@ impl File<'_> {
         let tables = [table.unwrap_or(ANY_TOOLS), ANY_TOOLS];
         let mut recorder = Recorder::new(tools.of(harness, &tables));
         let mut times = Vec::new();
+        let mut last = None;
         for (start, tool, span, call) in calls {
             found.lacks_ends |= span.end.is_none();
             if call.never_ran {
@@ -230,7 +231,20 @@ impl File<'_> {
             found.written_by.extend(library);
             times.push((start, span.end.unwrap_or(start)));
             let ms = i64::try_from(start / NANOSECONDS_PER_MS).ok();
-            recorder.call(tool, &arguments.map_or(Value::Null, Value::Object), ms);
+            let step = recorder.read(tool, &arguments.map_or(Value::Null, Value::Object));
+            recorder.add(tool.to_owned(), step, ms);
+            let before = last.replace((start, tool, step));
+            let before = before.filter(|(other, ..)| *other == start);
+            if let Some((_, other, _)) = before.filter(|before| *before != (start, tool, step)) {
+                return Err(TraceError::NotProven {
+                    problem: format!(
+                        "two calls began in the same moment, so nothing says which came first: \
+                         '{}' and '{}'. Record the times of spans more exactly",
+                        shortened(other, SHOWN),
+                        shortened(tool, SHOWN)
+                    ),
+                });
+            }
         }
         found.overlapping_calls = overlapping(&times);
         Ok(recorder.finish(None))

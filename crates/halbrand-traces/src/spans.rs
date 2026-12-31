@@ -230,8 +230,7 @@ pub(crate) fn warnings(cells: &[&Cell]) -> Vec<String> {
         warnings.push(format!(
             "Tool calls in OpenTelemetry traces that stand below no agent: {outside}. They are \
              left out. A server or a gateway of MCP writes such calls if its spans are not linked \
-             to those of the agent. A run that can have made them counts only if its agent \
-             recorded the same calls."
+             to those of the agent. A run that can have made one of them is not used."
         ));
     }
     let without_calls = sum(counts, |counts| counts.traces_without_calls);

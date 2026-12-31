@@ -218,11 +218,12 @@ struct World {
     is_parallel: bool,
     /// Whether the program leaves some calls to the client of MCP, which records them anyway.
     has_calls_of_client: bool,
+    /// Whether the spans of some servers and clients are not linked to the calls. Then a complete run
+    /// can be refused.
+    has_unlinked: bool,
     spans: Vec<Made>,
     /// The run of each call, and who made it.
     calls: Vec<(usize, By)>,
-    /// How many calls a server recorded that is not linked to them.
-    unlinked: usize,
     traces: u64,
 }
 
@@ -350,10 +351,10 @@ impl World {
         match self.dice.below(16) {
             0 | 1 => Server::Linked { has_client: true },
             2 => Server::Linked { has_client: false },
-            3 => Server::Beside,
-            4 => Server::Apart { has_gateway: true },
-            5 => Server::Apart { has_gateway: false },
-            6 | 7 => Server::Client {
+            3 if self.has_unlinked => Server::Beside,
+            4 if self.has_unlinked => Server::Apart { has_gateway: true },
+            5 if self.has_unlinked => Server::Apart { has_gateway: false },
+            6 | 7 if self.has_unlinked || self.has_calls_of_client => Server::Client {
                 is_instead: self.has_calls_of_client,
             },
             8 | 9 => Server::Database,
@@ -432,12 +433,9 @@ impl World {
         let mut has_client = false;
         match server {
             Server::Linked { has_client: has } => has_client = has,
-            Server::Beside => {
-                self.unlinked += 1;
-                parent = Some(place.top as u64);
-            }
+            Server::Beside => parent = Some(place.top as u64),
             Server::Apart { has_gateway } => {
-                (self.unlinked, self.traces) = (self.unlinked + 1, self.traces + 1);
+                self.traces += 1;
                 (trace, parent, has_client) = (self.traces, None, has_gateway);
             }
             _ => {}
@@ -485,7 +483,8 @@ struct File {
     world: World,
     /// The spans that are in it, and whether that is a copy from before the end of the span.
     kept: Vec<(usize, bool)>,
-    is_damaged: bool,
+    /// Whether it proves all runs.
+    is_complete: bool,
     /// Whether spans say that the one above them is of another program. Old exporters do not.
     has_flags: bool,
     /// When a program was stopped.
@@ -502,9 +501,9 @@ fn make(seed: u64) -> File {
         times: HashSet::new(),
         is_parallel: false,
         has_calls_of_client: false,
+        has_unlinked: false,
         spans: Vec::new(),
         calls: Vec::new(),
-        unlinked: 0,
         traces: 1,
     };
     let runs = 1 + world.dice.below(3) as usize;
@@ -519,14 +518,17 @@ fn make(seed: u64) -> File {
     let is_job = place.ends_with("job");
     world.is_parallel = world.dice.is_in(35);
     world.has_calls_of_client = world.dice.is_in(50);
+    world.has_unlinked = world.dice.is_in(25);
     let is_parallel = world.is_parallel;
     let is_named = world.dice.is_in(50);
     let mut about = format!("seed {seed}, {place}, parallel {is_parallel}, named {is_named}");
     let job = is_job.then(|| world.open(1, None, "job"));
     let (first, mut last) = (world.now, world.now);
+    let mut attributes = HashSet::new();
     for run in 0..runs {
         let program = &PROGRAMS[world.dice.below(10) as usize];
         about = format!("{about}, {}", program.name);
+        attributes.insert(program.conversation);
         world.now = if is_parallel { first } else { last };
         if !is_job {
             world.traces += 1;
@@ -577,13 +579,14 @@ fn make(seed: u64) -> File {
         early = if is_damaged { sent } else { kept.clone() };
         early.retain(|at| world.spans[*at].times.0 < stopped_at && world.dice.is_in(share));
     }
+    // Agents below a lost span can be one run, unless one attribute names the conversation of each.
+    let can_be_one = place == "lost job" && runs > 1 && (!is_named || attributes.len() > 1);
     let kept = kept.into_iter().map(|at| (at, false));
     let mut kept: Vec<_> = kept.chain(early.into_iter().map(|at| (at, true))).collect();
     for at in (1..kept.len()).rev() {
         let other = world.dice.below(at as u64 + 1) as usize;
         kept.swap(at, other);
     }
-    // Then the times of a server that is not linked do not fit, so a complete run can be refused.
     let has_other_clock = is_damaged && world.dice.is_in(20);
     File {
         ahead: if has_other_clock {
@@ -592,9 +595,9 @@ fn make(seed: u64) -> File {
             0
         },
         has_flags: place == "lost job" || world.dice.is_in(80),
+        is_complete: !is_damaged && !world.has_unlinked && !can_be_one,
         world,
         kept,
-        is_damaged,
         stopped_at,
         about,
     }
@@ -603,8 +606,14 @@ fn make(seed: u64) -> File {
 /// Loses some of the spans, as it happens to programs and exporters. Gives when a program was
 /// stopped.
 fn damage(world: &mut World, kept: &mut Vec<usize>, runs: usize) -> u64 {
-    let (spans, dice) = (&world.spans, &mut world.dice);
-    match dice.below(7) {
+    let dice = &mut world.dice;
+    let kind = dice.below(8);
+    if kind == 7 {
+        lose_context(world);
+        return u64::MAX;
+    }
+    let spans = &world.spans;
+    match kind {
         0 => {
             let one = dice.below(kept.len() as u64) as usize;
             kept.remove(one);
@@ -614,7 +623,7 @@ fn damage(world: &mut World, kept: &mut Vec<usize>, runs: usize) -> u64 {
             kept.retain(|_| !dice.is_in(share));
         }
         // One program or all of them are stopped, so spans that have not ended are never sent.
-        kind @ (2 | 3) => {
+        2 | 3 => {
             let end = 1 + dice.below(world.now);
             let run = dice.below(runs as u64) as usize;
             let is_stopped = |span: &Made| kind == 3 || span.run == Some(run);
@@ -637,6 +646,29 @@ fn damage(world: &mut World, kept: &mut Vec<usize>, runs: usize) -> u64 {
         _ => kept.retain(|at| spans[*at].is_work || spans[*at].call.is_some()),
     }
     u64::MAX
+}
+
+/// Moves a call or a part of a graph into a trace of its own, as if a thread had started it that
+/// does not know the trace.
+fn lose_context(world: &mut World) {
+    let can_be_lost = |span: &Made| {
+        let is_part = span.fields.iter().any(|(name, _)| *name == NODE);
+        span.run.is_some() && (span.call.is_some() || is_part)
+    };
+    let all = 0..world.spans.len();
+    let all: Vec<usize> = all.filter(|at| can_be_lost(&world.spans[*at])).collect();
+    if all.is_empty() {
+        return;
+    }
+    let lost = all[world.dice.below(all.len() as u64) as usize];
+    world.traces += 1;
+    (world.spans[lost].trace, world.spans[lost].parent) = (world.traces, None);
+    // Every span comes after the one above it.
+    for at in lost + 1..world.spans.len() {
+        if let Some(parent) = world.spans[at].parent {
+            world.spans[at].trace = world.spans[parent as usize].trace;
+        }
+    }
 }
 
 impl File {
@@ -771,7 +803,7 @@ fn check(file: &File, tools: &ToolMap) -> Result<usize, String> {
             ));
         }
     }
-    if !file.is_damaged {
+    if file.is_complete {
         let all: Vec<usize> = shown.keys().copied().collect();
         if used.len() != all.len() {
             let reasons = traces
@@ -783,7 +815,7 @@ fn check(file: &File, tools: &ToolMap) -> Result<usize, String> {
         let calls = file.world.calls.iter();
         let of_others = calls.filter(|(_, by)| *by == By::Other).count();
         let [_, found @ .., _] = counts(traces);
-        let expected = [of_others, file.world.unlinked];
+        let expected = [of_others, 0];
         if !all.is_empty() && found != expected {
             return Err(format!(
                 "{found:?} calls were left out and not {expected:?}"

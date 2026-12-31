@@ -609,8 +609,7 @@ fn what_the_spans_leave_open_is_in_the_report() {
         [
             "Tool calls in OpenTelemetry traces that stand below no agent: 1. They are left out. A \
              server or a gateway of MCP writes such calls if its spans are not linked to those of \
-             the agent. A run that can have made them counts only if its agent recorded the same \
-             calls."
+             the agent. A run that can have made one of them is not used."
         ]
     );
     let chat = json!({"gen_ai.operation.name": "chat"});

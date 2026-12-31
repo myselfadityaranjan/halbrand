@@ -355,7 +355,7 @@ fn a_graph_and_a_crew_are_one_run_if_their_own_span_is_there() {
         }
         let mut traces = read(&format!("{text}\n{around_lost}")).unwrap();
         // It is not known what else the lost graph or crew did.
-        assert!(doubt(&traces.pop().unwrap()).contains("span of its agent is missing"));
+        assert!(doubt(&traces.pop().unwrap()).starts_with("its agent is only a part of a graph"));
         let runs = traces.iter().map(|trace| {
             let spans = spans_of(trace);
             assert_eq!(spans.calls_outside, 0);
@@ -626,7 +626,7 @@ fn calls_that_two_libraries_recorded_side_by_side_are_not_compared() {
         only(&lines.join("\n"))
     };
     let doubled = read(["x", "y"], ["a", "a"], 2);
-    assert!(doubt(&doubled).starts_with("two libraries recorded calls of 'a' at the same time"));
+    assert!(doubt(&doubled).starts_with("two calls at the same time can be one"));
     // One agent can call a tool twice at the same time, or another one, or the same one later.
     for (libraries, tools, start) in [
         (["x", "x"], ["a", "a"], 2),
@@ -642,56 +642,49 @@ fn calls_that_two_libraries_recorded_side_by_side_are_not_compared() {
 }
 
 #[test]
-fn a_run_counts_only_if_its_agent_recorded_what_a_server_saw() {
-    let on_server = |trace: u64, kind: u64, method: &str| {
+fn a_call_that_a_server_recorded_without_a_link_can_be_of_each_run() {
+    let on_server = |id: u64, method: &str| {
         let method = json!({"mcp.method.name": method});
-        let call = call(9, 0, (trace, trace), "buy", method);
-        in_trace(with(call, "kind", kind), trace)
+        let call = call(id, 0, (2, 2), "buy", method);
+        in_trace(with(call, "kind", 2), 2)
     };
-    let bought = |id, times| call(id, 1, times, "shop_buy", json!({}));
-    let once = [agent(1, 0, (0, 9)), bought(2, (1, 3))];
-    let twice = [&once[..], &[bought(3, (1, 4))]].concat();
-    let of_server = [on_server(2, 2, "tools/call"), on_server(3, 2, "tools/call")];
-    let trace = only(&export(&[&of_server[..], &twice].concat()));
-    assert_eq!(steps_of(&trace), ["1 shop_buy", "2 shop_buy"]);
-    assert_eq!(spans_of(&trace).calls_outside, 2);
-    // Only one of them can be what the server did for a single call.
+    let own = [
+        agent(1, 0, (0, 9)),
+        call(2, 1, (1, 3), "shop_buy", json!({})),
+    ];
+    let served = on_server(9, "tools/call");
     let lacks = |spans: &[Value]| {
         let trace = only(&export(spans));
-        assert!(
-            doubt(&trace).starts_with("a call of 'buy' was recorded that can be one of its own")
-        );
+        let reason = "a call of 'buy' was recorded that can be one of its own";
+        assert!(doubt(&trace).starts_with(reason));
     };
-    lacks(&[&of_server[..], &once].concat());
+    lacks(&[&own[..], slice::from_ref(&served)].concat());
     // After the end of the run, somebody else can have asked for it.
-    let later = [with(on_server(20, 2, "tools/call"), "spanId", id(10))];
-    let trace = only(&export(&[&later[..], &once].concat()));
-    assert_eq!(steps_of(&trace), ["1 shop_buy"]);
-    let problem = read(&export(&of_server)).unwrap_err();
-    assert_eq!(problem, only_others(0, 2));
-    // An agent without a call of its own did not record them, whatever its trace is.
-    let idle = in_trace(agent(1, 0, (0, 9)), 2);
-    lacks(&[idle.clone(), of_server[0].clone()]);
-    lacks(&[idle.clone(), of_server[1].clone()]);
+    let mut later = served.clone();
+    for (name, time) in [("startTimeUnixNano", 20), ("endTimeUnixNano", 21)] {
+        later[name] = span(9, 0, "x", (time, time), json!({}))["startTimeUnixNano"].clone();
+    }
     // The server can call other tools for this, and start an agent.
     let of_tool = [
-        call(2, 9, (2, 3), "search", json!({})),
-        agent(3, 9, (4, 8)),
-        call(4, 3, (5, 6), "search", json!({})),
+        call(2, 9, (20, 21), "search", json!({})),
+        agent(3, 9, (20, 21)),
+        call(4, 3, (20, 21), "search", json!({})),
     ];
     let of_tool = of_tool.map(|span| in_trace(span, 2));
-    let trace = only(&export(&[&of_server[..], &of_tool, &twice].concat()));
-    assert_eq!(steps_of(&trace), ["1 shop_buy", "2 shop_buy"]);
+    let trace = only(&export(&[&[later][..], &of_tool, &own].concat()));
+    assert_eq!(steps_of(&trace), ["1 shop_buy"]);
     let spans = spans_of(&trace);
-    assert_eq!((spans.calls_outside, spans.calls_of_subagents), (2, 2));
-    // The same if they are linked to the agent. It can lack calls of other tools as well.
-    let linked = with(of_server[0].clone(), "parentSpanId", id(1));
-    lacks(&[idle, linked]);
+    assert_eq!((spans.calls_outside, spans.calls_of_subagents), (1, 2));
+    // An agent without a call of its own did not record it, whatever its trace is.
+    let idle = in_trace(agent(1, 0, (0, 9)), 2);
+    lacks(&[idle.clone(), served.clone()]);
+    lacks(&[idle.clone(), in_trace(served.clone(), 3)]);
+    lacks(&[idle, with(served.clone(), "parentSpanId", id(1))]);
     // A client, or a server of something else, can be a gateway if nothing says that an agent
     // stands behind it.
-    for other in [on_server(2, 3, "tools/call"), on_server(2, 2, "x")] {
-        let mixed = in_trace(with(of_server[1].clone(), "spanId", id(8)), 2);
-        let problem = read(&export(&[other, mixed])).unwrap_err();
+    let of_client = with(on_server(8, "tools/call"), "kind", 3);
+    for other in [of_client, on_server(8, "x")] {
+        let problem = read(&export(&[other, served.clone()])).unwrap_err();
         assert_eq!(problem, only_others(0, 2));
     }
 }
@@ -703,9 +696,10 @@ fn a_call_that_a_gateway_passed_on_is_no_run() {
         with(call(id, parent, (id, id), "buy", method), "kind", kind)
     };
     let request = |name: &str| with(span(1, 0, name, (0, 9), json!({})), "kind", 2);
+    // The run of an agent is over before.
     let own = [
-        agent(1, 0, (0, 9)),
-        call(2, 1, (1, 2), "shop_buy", json!({})),
+        agent(1, 0, (0, 0)),
+        call(2, 1, (0, 0), "shop_buy", json!({})),
     ];
     let own = own.map(|span| in_trace(span, 2));
     let steps = |passed_on: &[Value]| {
@@ -827,23 +821,20 @@ fn a_call_of_a_server_below_a_lost_span_is_no_step() {
         let text = [written_by("agent", own), export(of_server)];
         only(&text.join("\n"))
     };
-    let run = |own: &[Value], of_server: &[Value]| {
-        let trace = found(own, of_server);
-        (steps_of(&trace).join(" "), spans_of(&trace).calls_outside)
-    };
     let own = |id| call(id, 1, (id, id + 1), "shop_buy", json!({}));
     let top = agent(1, 0, (0, 9));
     // The span of the request between the two was left out of the file. Nothing says that it was
     // no other call.
     let trace = found(&[top.clone(), own(2)], &[of_server(13, 70, 2)]);
     assert!(doubt(&trace).starts_with("spans are missing"));
-    // The span of a server can stand right below that of the agent, and beside that of the call.
-    let beside = [of_server(3, 1, 2)];
-    let one = ("1 shop_buy".to_owned(), 1);
-    assert_eq!(run(&[top.clone(), own(2)], &beside), one);
-    // The same if the span above the agent was lost.
+    // It says nothing new if it is linked to the call, also if the span above the agent was lost.
+    let linked = [of_server(3, 2, 2)];
     let below = with(top.clone(), "parentSpanId", id(70));
-    assert_eq!(run(&[below, own(2)], &beside), one);
+    for top in [top.clone(), below] {
+        let trace = found(&[top, own(2)], &linked);
+        assert_eq!(steps_of(&trace), ["1 shop_buy"]);
+        assert_eq!(spans_of(&trace).calls_outside, 0);
+    }
     // The call of the agent itself can be what is lost.
     for lost in [&[top.clone()][..], &[top.clone(), own(2)]] {
         let trace = found(lost, &[of_server(3, 70, 6)]);
@@ -922,23 +913,30 @@ fn runs_with_the_same_ids_are_refused_with_what_to_do() {
 #[test]
 fn calls_are_sorted_by_their_start() {
     // The numbers differ only in digits that a floating point number does not hold.
-    let at = |id: u64, start: &str| {
-        let span = call(id, 1, (1, 2), &format!("t{id}"), json!({}));
+    let of = |id: u64, tool: &str, start: &str| {
+        let span = call(id, 1, (1, 2), tool, json!({}));
         with(span, "startTimeUnixNano", start)
     };
+    let at = |id: u64, start: &str| of(id, &format!("t{id}"), start);
     let mut late = agent(1, 0, (0, 9));
     late["startTimeUnixNano"] = json!(1_798_624_800_000_000_000_u64);
     let text = [
         export(&[at(2, "1798624801000000003"), at(3, "1798624801000000001")]),
         export(&[
             at(4, "1798624801000000002"),
-            at(5, "1798624801000000001"),
+            of(5, "t3", "1798624801000000001"),
             late,
         ]),
     ];
     let trace = only(&text.join("\n"));
-    assert_eq!(steps_of(&trace), ["1 t3", "2 t5", "3 t4", "4 t2"]);
+    assert_eq!(steps_of(&trace), ["1 t3", "2 t3", "3 t4", "4 t2"]);
     assert_eq!(spans_of(&trace).overlapping_calls, 4);
+    // Nothing says which one of two came first if they began in the same moment.
+    let other = export(&[of(6, "t6", "1798624801000000001")]);
+    for text in [[&*text[0], &other, &text[1]], [&other, &text[0], &text[1]]] {
+        let trace = only(&text.join("\n"));
+        assert!(doubt(&trace).starts_with("two calls began in the same moment"));
+    }
 }
 
 #[test]
@@ -1617,11 +1615,22 @@ fn several_agents_below_a_lost_span_can_be_one_run() {
     let root = span(1, 0, "GET /", (0, 99), json!({}));
     assert_eq!(steps(&below(1, slice::from_ref(&root))), two);
     assert_eq!(steps(&below(71, &[root])), unknown);
-    // The same if the trace started in another program. Other flags say nothing about that.
+    // Another program can have asked for the agents of one workflow, or for several runs. Other
+    // flags say nothing about that.
     for (flags, expected) in [(1, &unknown[..]), (0x101, &unknown), (0x301, &two)] {
-        let spans = below(71, &[]).into_iter();
-        let spans: Vec<Value> = spans.map(|span| with(span, "flags", flags)).collect();
-        assert_eq!(steps(&spans), expected, "{flags}");
+        let asked = |span: Value| match span["parentSpanId"] == self::id(71) {
+            true => with(span, "flags", flags),
+            false => span,
+        };
+        let found = |talks: &[Value]| {
+            let spans = below(71, talks).into_iter().map(asked);
+            steps(&Vec::from_iter(spans))
+        };
+        assert_eq!(found(&[]), unknown, "{flags}");
+        assert_eq!(found(&[chat(2, id, "x"), chat(4, id, "x")]), unknown);
+        // Only then, a conversation of its own shows that each of them is a run.
+        let talks = [chat(2, id, "x"), chat(4, id, "y")];
+        assert_eq!(found(&talks), expected, "{flags}");
     }
     // An outage ends only the run that it was in.
     let fields = json!({"gen_ai.operation.name": "invoke_agent", id: "y",
@@ -1680,16 +1689,12 @@ fn a_trace_without_agents_is_one_run_for_each_conversation() {
         // All that names the same conversation is one run.
         let three = [around, &one, &two, &graph(30, "x")];
         assert_eq!(found(&three), runs(&["1 t13 2 t33", "1 t23"]));
-        // The nodes of a graph can be marked as agents.
-        let nodes = [(14, 10, "x"), (24, 20, "y")]
-            .map(|(id, parent, name)| and(named(id, parent, (id, id), "node"), session, name));
-        assert_eq!(found(&[around, &one, &two, &nodes]), apart);
-        // A server does not know the conversation, and these calls are not linked to it.
+        // A server does not know the conversation, and this call is not linked to it.
         let of_server = json!({"mcp.method.name": "tools/call"});
         let of_server = [with(call(40, 1, (13, 13), "t13", of_server), "kind", 2)];
         assert_eq!(
             found(&[around, &one, &two, &of_server]),
-            (apart.0.clone(), [1, 0])
+            (vec!["failed".into(), "1 t23".into()], [1, 0])
         );
         // A graph that ended before its first call is counted, whatever it did until then.
         for spans in [&two[..1], &two[..2], &two[..3]] {
@@ -1727,13 +1732,23 @@ fn a_trace_without_agents_is_one_run_for_each_conversation() {
         and(span, "gen_ai.conversation.id", "y")
     });
     assert_eq!(found(&[&job, &one, &renamed]), runs(&["failed"]));
-    // Agents of different conversations are different runs, also inside a chain.
+    // Each topmost agent is a run. A chain that starts agents is one run with all of them, whatever
+    // their conversations are.
     let agents = [(10, "x"), (20, "y")].map(|(id, name)| {
         let agent = and(agent(id, 1, (id, id + 9)), session, name);
         [agent, tool(id + 3, id)]
     });
-    assert_eq!(found(&[&marked, &agents.concat()]), apart);
     assert_eq!(found(&[&job, &agents.concat()]), apart);
+    let whole = runs(&["1 t13 2 t23"]);
+    assert_eq!(found(&[&marked, &agents.concat()]), whole);
+    // The same for the steps of a graph.
+    let nodes = [(14, 10, "x"), (24, 20, "y")].map(|(id, parent, name)| {
+        let node = and(chain(id, parent, (id, id)), "graph.node.id", "tools");
+        and(node, session, name)
+    });
+    let (one, two) = (graph(10, "x"), graph(20, "y"));
+    assert_eq!(found(&[&job, &one, &two, &nodes]), apart);
+    assert_eq!(found(&[&marked, &one, &two, &nodes]), whole);
     // A session of Codex has one name in two attributes. Another one below it is a part of its run.
     let codex = |id, parent, name: &str, thread: &str| {
         let fields = json!({"thread.id": thread});

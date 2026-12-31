@@ -1,117 +1,111 @@
-//! Finds what several programs or libraries recorded about the same call.
+//! Finds calls that can have been recorded twice.
 
-use std::cmp::Reverse;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::BTreeMap;
 
 use super::links::Links;
 use super::names::{ANY_MCP_TOOL, LONGEST_NAME};
 
-/// When a call went on, if this is known.
-type Times<'t> = &'t dyn Fn(usize) -> Option<(u64, u64)>;
+/// Who recorded a call: the library, if it is known, and whether that was for a client of MCP.
+type Recorder<'a> = (Option<&'a str>, bool);
 
-/// Those of these calls that no unused other one stands for as well. Two are the same if the names
-/// of their tools fit and they overlap. Each of the others stands for only one, and is used then.
-pub(super) fn without_partner(
-    calls: &[usize],
-    others: &[usize],
-    links: &Links,
-    times: Times,
-    used: &mut HashSet<usize>,
-) -> Vec<usize> {
-    let mut of_tool: HashMap<Option<&str>, Vec<usize>> = HashMap::new();
-    for at in calls {
-        of_tool.entry(links.tool(*at)).or_default().push(*at);
-    }
-    let mut spelled: HashMap<(bool, String), Vec<Option<&str>>> = HashMap::new();
-    for tool in of_tool.keys().copied() {
+/// Finds two of these calls that can be the same one. They went on at the same time, not the same
+/// library recorded them or only one of them is of a client of MCP, and the names of their tools
+/// fit. A client can know a tool by another name than the agent, so what another library recorded
+/// beside it can be the same call whatever the names are.
+pub(super) fn recorded_twice(calls: &[usize], links: &Links) -> Option<(usize, usize)> {
+    let tool = |at: usize| links.tool(at).unwrap_or_default();
+    // The calls whose tool has a name, and those whose tool has a name that ends with it.
+    let mut of_name: BTreeMap<(bool, String), [Vec<usize>; 2]> = BTreeMap::new();
+    for at in calls.iter().copied() {
         for is_ascii in [true, false] {
-            let letters = letters(tool.unwrap_or_default(), is_ascii);
-            spelled.entry((is_ascii, letters)).or_default().push(tool);
+            let name = (is_ascii, letters(tool(at), is_ascii));
+            of_name.entry(name).or_default()[0].push(at);
         }
     }
-    let mut of_name: HashMap<&str, Vec<usize>> = HashMap::new();
-    for at in others {
-        let name = links.tool(*at).unwrap_or_default();
-        of_name.entry(name).or_default().push(*at);
-    }
-    let of_any_tool = of_name.remove(ANY_MCP_TOOL.0).unwrap_or_default();
-    let mut fitting: HashMap<Option<&str>, Vec<usize>> = HashMap::new();
-    for (name, others) in of_name {
-        let ends = ends(name).into_iter();
-        let tools = ends.filter_map(|end| spelled.get(&(name.is_ascii(), end)));
-        for tool in tools.flatten() {
-            fitting.entry(*tool).or_default().extend(&others);
-        }
-    }
-    // What fits a longer name fits its end as well, so the longer one has the first choice.
-    let mut of_tool = Vec::from_iter(of_tool);
-    of_tool.sort_unstable_by_key(|(tool, _)| (Reverse(tool.map(str::len)), *tool));
-    let mut alone = Vec::new();
-    for (tool, calls) in of_tool {
-        let others = fitting.remove(&tool).unwrap_or_default();
-        alone.extend(without_overlap(calls, others, times, used));
-    }
-    without_overlap(alone, of_any_tool, times, used)
-}
-
-/// Those of these calls that no unused other one overlaps with.
-fn without_overlap(
-    calls: Vec<usize>,
-    others: Vec<usize>,
-    times: Times,
-    used: &mut HashSet<usize>,
-) -> Vec<usize> {
-    let mut alone = Vec::new();
-    let mut by_end = Vec::new();
-    for at in calls {
-        match times(at) {
-            Some((start, end)) => by_end.push((end, start, at)),
-            None => alone.push(at),
-        }
-    }
-    by_end.sort_unstable();
-    let others = others.into_iter().filter(|at| !used.contains(at));
-    let others = others.filter_map(|at| times(at).map(|(start, end)| (start, end, at)));
-    let mut others: Vec<_> = others.collect();
-    others.sort_unstable();
-    let mut others = others.into_iter().peekable();
-    let mut begun = BTreeSet::new();
-    for (end, start, at) in by_end {
-        while let Some((_, end, other)) = others.next_if(|(start, ..)| *start <= end) {
-            begun.insert((end, other));
-        }
-        // The next calls end later, so the one that is over first is of the least use to them.
-        let same = begun.range((start, 0)..).next().copied();
-        match same {
-            Some(same) => {
-                begun.remove(&same);
-                used.insert(same.1);
+    for at in calls.iter().copied() {
+        for end in ends(tool(at)) {
+            if let Some([_, longer]) = of_name.get_mut(&(tool(at).is_ascii(), end)) {
+                longer.push(at);
             }
-            None => alone.push(at),
         }
     }
-    alone
+    let (of_client, others): (Vec<usize>, Vec<usize>) =
+        calls.iter().partition(|at| links.is_of_client(**at));
+    let mut of_any_tool = others.clone();
+    of_any_tool.retain(|at| tool(*at) == ANY_MCP_TOOL.0);
+
+    let of_name = of_name
+        .into_values()
+        .chain([[of_client.clone(), of_any_tool]]);
+    let is_other =
+        |one: Recorder, other: Recorder| one.1 != other.1 || is_other_library(one, other);
+    let mut of_name = of_name.filter_map(|calls| overlap(&calls, links, is_other));
+    let same = of_name.next();
+    same.or_else(|| overlap(&[of_client, others], links, is_other_library))
 }
 
-/// Whether an agent calls a tool of an MCP server by this name.
+fn is_other_library((one, _): Recorder, (other, _): Recorder) -> bool {
+    one.zip(other).is_some_and(|(one, other)| one != other)
+}
+
+/// Finds a call of each group that went on at the same time and that not the same one recorded.
+fn overlap(
+    groups: &[Vec<usize>; 2],
+    links: &Links,
+    is_other: fn(Recorder, Recorder) -> bool,
+) -> Option<(usize, usize)> {
+    let calls = groups.iter().enumerate();
+    let calls = calls.flat_map(|(group, calls)| calls.iter().map(move |at| (group, *at)));
+    let mut calls: Vec<_> = calls
+        .map(|(group, at)| (links.period(at), group, at))
+        .collect();
+    calls.sort_unstable();
+    // The call of each recorder that goes on for the longest time, for each group.
+    let mut last: [BTreeMap<Recorder, (u64, usize)>; 2] = Default::default();
+    for ((start, end), group, at) in calls {
+        let recorder = (links.spans[at].written_by, links.is_of_client(at));
+        let beside = &mut last[1 - group];
+        beside.retain(|_, (end, _)| *end > start);
+        let mut beside = beside.iter();
+        if let Some((_, (_, same))) = beside.find(|(other, _)| is_other(**other, recorder)) {
+            return Some((*same, at));
+        }
+        let last = last[group].entry(recorder).or_default();
+        *last = (*last).max((end.max(start.saturating_add(1)), at));
+    }
+    None
+}
+
+/// Whether an agent calls a tool of an MCP server by this name. The name of the server can stand in
+/// front, as in `mcp__shop__buy`.
 pub(super) fn is_tool_over_mcp(name: &str, tool: &str) -> bool {
-    let is_same = |end: &String| *end == letters(tool, name.is_ascii());
-    name == ANY_MCP_TOOL.0 || ends(name).iter().any(is_same)
+    if name.len() > LONGEST_NAME {
+        return false;
+    }
+    let tool = letters(tool, name.is_ascii());
+    let mut rest = tool.as_str();
+    let is_end = |word: String| {
+        rest = rest.strip_suffix(&word)?;
+        Some(rest.is_empty())
+    };
+    name == ANY_MCP_TOOL.0 || words(name).map_while(is_end).any(|is_whole| is_whole)
 }
 
-/// What a server can call a tool that an agent calls by this name. The agent can have the name of
-/// the server in front, as in `mcp__shop__buy`.
+/// What a server can call a tool that an agent calls by this name.
 fn ends(name: &str) -> Vec<String> {
     let mut ends: Vec<String> = Vec::new();
-    if name.len() <= LONGEST_NAME {
-        for word in name.rsplit(|c: char| !c.is_alphanumeric()) {
-            let end = letters(word, false) + ends.last().map_or("", String::as_str);
-            if !word.is_empty() {
-                ends.push(end);
-            }
-        }
+    let name = Some(name).filter(|name| name.len() <= LONGEST_NAME);
+    for word in name.into_iter().flat_map(words) {
+        ends.push(word + ends.last().map_or("", String::as_str));
     }
     ends
+}
+
+/// The words of a name, from the last one on.
+fn words(name: &str) -> impl Iterator<Item = String> + '_ {
+    let words = name.rsplit(|c: char| !c.is_alphanumeric());
+    let words = words.map(|word| letters(word, false));
+    words.filter(|word| !word.is_empty())
 }
 
 /// Only letters and digits are compared, because programs change the rest: `admin.tools.list`
