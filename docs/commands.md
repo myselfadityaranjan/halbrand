@@ -112,7 +112,7 @@ halbrand import traces --out study.hb
 
 ## `halbrand report`
 
-Shows what is known about a study so far, with one line for each step.
+Shows what is known about a study so far, with one line for each command.
 
 Usage: `halbrand report [OPTIONS] <STUDY>`
 
@@ -267,7 +267,7 @@ halbrand compare first.hb second.hb
 
 ## `halbrand withdraw`
 
-Stops using the records of a run, or of all runs of a participant. Models and reports that were made from them cannot be used any more, so run their steps again. [Files of a study](data-contract.md#withdrawing-a-trial-or-participant) says what is deleted and what stays.
+Stops using the records of a run, or of all runs of a participant. Models and reports that were made from them cannot be used any more, so make them again. [Files of a study](data-contract.md#withdrawing-a-trial-or-participant) says what is deleted and what stays.
 
 Usage: `halbrand withdraw [OPTIONS] --reason <REASON> <STUDY> <RECORD>`
 
@@ -276,7 +276,7 @@ Usage: `halbrand withdraw [OPTIONS] --reason <REASON> <STUDY> <RECORD>`
 | `<STUDY>` | required | The folder of the study. |
 | `<RECORD>` | required | The id of a run (`trial_id`) or of a participant (`participant_id`). |
 | `--reason <REASON>` | required | Why, for the list of withdrawals in the study. |
-| `--delete` | off | Also delete the records, and the models and reports made from them, for good. |
+| `--delete` | off | Also delete the records, and the models and reports made from them, permanently. |
 | `--json` | off | Print what was withdrawn and deleted as JSON. |
 
 <!-- run -->

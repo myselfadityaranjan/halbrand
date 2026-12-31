@@ -256,7 +256,8 @@ The models were trained on different data: their trials, labels, conditions, gro
 are not the same.
 
 0 trials compared, in 0 independent groups. Left out: 8 trials tested in A alone. Left out: 162
-trials tested in B alone. The runs have nothing in common, so neither can be called better.
+trials tested in B alone. The studies have nothing in common, so neither model can be called
+better.
 
 $ halbrand compare nine.hb nine.hb
 A: nine.hb with white_tree
@@ -266,13 +267,13 @@ Both models were trained on the same data.
 
 162 trials compared, in 6 independent groups.
 
-  Run  Right  Wrong  Silent  Outsiders named
-  A        0      0     162          0 of 18
-  B        0      0     162          0 of 18
+  Study  Right  Wrong  Silent  Outsiders named
+  A          0      0     162          0 of 18
+  B          0      0     162          0 of 18
 
 Named right by both: 0. Only by A: 0. Only by B: 0. By neither: 162.
-Right names: as many in both runs.
-Wrong names: as many in both runs.
+Right names: as many by both models.
+Wrong names: as many by both models.
 
 $ halbrand withdraw nine.hb nobody --reason "asked to"
 ! error: no trial, participant or artifact called 'nobody'
@@ -281,7 +282,7 @@ $ halbrand withdraw nine.hb nobody --reason "asked to"
 $ halbrand withdraw small.hb fix-01/editor/alpha --reason "asked to"
 Withdrew fix-01/editor/alpha. No step uses it from now on. 5 files (model/majority,
 report/evaluation.json, report/fit.json, ...) made from it can no longer be used. Its data is
-still in the study. The same command with --delete deletes it for good.
+still in the study. The same command with --delete deletes it permanently.
 
 Next: run plan, fit and test again on small.hb
 
@@ -325,7 +326,7 @@ Run a step again to see more of it. All warnings: --format md. All numbers: --fo
 $ halbrand withdraw small.hb fix-01/editor/alpha --reason "asked to" --delete
 Withdrew fix-01/editor/alpha. No step uses it from now on. 4 files (model/majority,
 report/evaluation.json, report/fit.json, ...) made from it can no longer be used. The data of 1
-withdrawn run and 4 files made from it are deleted for good.
+withdrawn run and 4 files made from it are deleted permanently.
 - assignments.parquet keeps the ID, block, role and source revision of the deleted trial, so
   that the block still counts as incomplete
 - splits.parquet keeps the group and the role of the deleted trial

@@ -314,8 +314,8 @@ Arguments:
 
 Options:
       --reason <REASON>  Why, for the list of withdrawals in the study
-      --delete           Also delete the records, and the models and reports made from them, for
-                         good
+      --delete           Also delete the records, and the models and reports made from them,
+                         permanently
       --json             Print what was withdrawn and deleted as JSON
   -h, --help             Print help
 

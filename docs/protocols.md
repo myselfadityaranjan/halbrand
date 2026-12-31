@@ -36,7 +36,7 @@ A model stays silent until the `calibration` part shows that its names can be tr
 
 Calibration chooses the limits for the first and the third condition. It drops all limits under which too many outsiders get a name: more than 10%, unless `max_outsider_naming_rate` in [`study.toml`](settings.md) says otherwise. For the rest, it counts points: a right name gives one point, and a wrong name takes two away. The limits with the most points win. If they do not have more than 0 points, the model stays silent. If several are equal, fewer named outsiders win, then more right names, and then the stricter limits.
 
-It tries only a few limits: nine for the score, from 0.50 to 0.90, and five for the distance. The [first study on real traces](https://github.com/myselfadityaranjan/halbrand/tree/main/studies/swe_bench_harness) tried 72 combinations of agents, view and cutoff. In 66 of them no limits were good enough, so the model stayed silent. A finer search opened more of them, but often named too many outsiders in the test.
+It tries only a few limits: nine for the score, from 0.50 to 0.90, and five for the distance. The [first study on real traces](https://github.com/myselfadityaranjan/halbrand/tree/main/studies/swe_bench_harness) tried 72 combinations of agents, view and cutoff. In 66 of them no limits were good enough, so the model stayed silent. With a finer search, more models may give names, but they often name too many outsiders in the test.
 
 `cell_purity` has no limits to choose. It gives a name if it learned from at least 5 runs with the same key, and at least 75% of them were from one agent. Calibration then decides whether it may give names at all. It must not name too many outsiders, and it needs more than 0 points.
 
@@ -63,7 +63,7 @@ Every opening of the test set is counted. If you score a second model on it, a w
 
 ## How to read the result
 
-**Nothing is dropped without a count.** Right, wrong and silent add up to all runs of listed agents that have a label. The share of wrong names is of the names given. Runs without a label, withdrawn runs and runs that you left out are counted on their own.
+**Nothing is dropped without a count.** Right, wrong and silent add up to all runs of listed agents that have a label. The share of wrong names counts only the runs that got a name. Runs without a label, withdrawn runs and runs that you left out are counted on their own.
 
 **Intervals count groups, not runs.** Runs of one task are related, and so are tasks of one [group](concepts.md#group). A test with 162 runs of 6 tasks has 6 independent groups, and its intervals are wide. Outsiders count by agent. With fewer than two groups there is no interval. The method is the one of Korn and Graubard. If a few groups are always wrong and all others right, a 95% interval is too narrow: it then contains the truth in about 9 of 10 simulated studies, and in 8 of 10 if the groups also differ much in size.
 
@@ -99,15 +99,16 @@ Both models were trained on the same data.
 
 162 trials compared, in 6 independent groups.
 
-  Run  Right  Wrong  Silent  Outsiders named
-  A      125      3      34          0 of 18
-  B      159      3       0          0 of 18
+  Study  Right  Wrong  Silent  Outsiders named
+  A        125      3      34          0 of 18
+  B        159      3       0          0 of 18
 
 Named right by both: 125. Only by A: 0. Only by B: 34. By neither: 3.
-Right names: B has 34 more. Two equally good runs would differ this much in 3.1% of cases.
-Wrong names: as many in both runs.
+Right names: B has 34 more. Two equally good models would differ this much in 3.1% of cases.
+Wrong names: as many by both models.
 ```
 
+- A trial on this screen is one run of an agent.
 - It uses runs with the same ID, the same recording and the same label. Others are counted and left out.
 - It lists every setting that differs, and says whether both models learned from the same data.
 - The 3.1% is a p-value. It asks how often two equally good models would differ this much, if the results of each group could as well have been the other way round. With 6 groups, it cannot get smaller than this.

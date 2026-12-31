@@ -429,12 +429,12 @@ fn withdraw(args: &args::Withdraw, stop: &StopSignal) -> Result {
         }
         said += &match &deleted {
             Some(deleted) => format!(
-                " The data of {} and {} made from it are deleted for good.",
+                " The data of {} and {} made from it are deleted permanently.",
                 count(deleted.trials, "withdrawn run"),
                 count(deleted.artifacts.len(), "file")
             ),
             None => " Its data is still in the study. The same command with --delete deletes it \
-                     for good."
+                     permanently."
                 .to_owned(),
         };
         let steps = ["plan", "check", "audit", "fit", "test"].into_iter();

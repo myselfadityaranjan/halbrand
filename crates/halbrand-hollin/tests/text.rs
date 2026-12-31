@@ -153,14 +153,14 @@ Both models were trained on the same data.
 
 12 trials compared, in 12 independent groups.
 
-  Run  Right  Wrong  Silent  Outsiders named
-  A       12      0       0           1 of 4
-  B        0      0      12           0 of 4
+  Study  Right  Wrong  Silent  Outsiders named
+  A         12      0       0           1 of 4
+  B          0      0      12           0 of 4
 
 Named right by both: 0. Only by A: 12. Only by B: 0. By neither: 0.
-Right names: A has 12 more. Two equally good runs would differ this much in less than 0.1% of
+Right names: A has 12 more. Two equally good models would differ this much in less than 0.1% of
 cases.
-Wrong names: as many in both runs.";
+Wrong names: as many by both models.";
     assert_eq!(found.to_string(), expected);
 }
 
@@ -203,7 +203,7 @@ fn six_groups_are_enough_to_tell_two_runs_apart() {
         sentences(&found)
     };
     assert!(text(6).contains(
-        "Right names: B has 12 more. Two equally good runs would differ this much in 3.1% of cases."
+        "Right names: B has 12 more. Two equally good models would differ this much in 3.1% of cases."
     ));
     assert!(text(5)
         .contains("Only 5 independent groups differ, which is too few to tell this from chance."));

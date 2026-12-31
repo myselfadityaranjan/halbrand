@@ -206,9 +206,10 @@ impl Side {
         let unreadable = runs.iter().filter(|run| run.trace.is_err()).count();
         let unreadable = (unreadable > 0).then(|| {
             format!(
-                "{} of the {which} version cannot be read. A run without a readable trace counts \
-                 as failed, unless its score is known.",
-                count(unreadable, "trace")
+                "{} of the {which} version cannot be used, because the trace cannot be read or \
+                 something other than the agent ended the run. Such a run counts as failed, unless \
+                 its score is known.",
+                count(unreadable, "run")
             )
         });
         let ids = (1..).map(|n| format!("run-{n}"));

@@ -374,7 +374,7 @@ pub struct Withdraw {
     /// Why, for the list of withdrawals in the study
     #[arg(long)]
     pub reason: String,
-    /// Also delete the records, and the models and reports made from them, for good
+    /// Also delete the records, and the models and reports made from them, permanently
     #[arg(long)]
     pub delete: bool,
     /// Print what was withdrawn and deleted as JSON

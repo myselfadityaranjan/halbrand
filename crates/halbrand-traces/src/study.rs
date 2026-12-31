@@ -99,7 +99,7 @@ pub struct Cell {
     pub unknown_programs: BTreeMap<String, usize>,
 }
 
-/// Traces of one agent in one harness that cannot be read for the same reason.
+/// Traces of one agent in one harness that cannot be used for the same reason.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unreadable {
     pub harness: String,
@@ -932,7 +932,7 @@ impl fmt::Display for Report {
         }
         write!(f, "\n{table}")?;
         if !self.unreadable.is_empty() {
-            f.write_str("\n\nThese traces cannot be read. They stay in the study as failed runs:")?;
+            f.write_str("\n\nThese runs count as failed, and stay in the study:")?;
         }
         for found in &self.unreadable {
             let cell = printable(&format!("{}/{}", found.harness, found.agent));

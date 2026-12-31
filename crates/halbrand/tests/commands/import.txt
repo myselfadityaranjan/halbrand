@@ -228,7 +228,7 @@ Imported 2 tasks into mixed.hb
   editor   alpha       2           0        0
   editor   beta        1           1        0
 
-These traces cannot be read. They stay in the study as failed runs:
+These runs count as failed, and stay in the study:
   1 x editor/beta: not valid JSON
       editor/beta/fix-02.json
 
