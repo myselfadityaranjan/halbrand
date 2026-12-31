@@ -39,7 +39,7 @@ Created an empty study in my-study.hb
 ...
 ```
 
-A setting that Halbrand does not know is an error, so a misspelled one is never ignored.
+A setting that Halbrand does not know is an error, so a misspelled one is never ignored. An error names the setting, and the line if the file cannot be read. It never repeats the value, because that could be private.
 
 ## Change a setting
 
@@ -65,7 +65,7 @@ Edit `study.toml` in the folder of the study, then run `halbrand plan` again. Un
 | `outside_candidate_test` | true or false | `true` | `true` or `false` | Whether a model must be tried on outsiders before it may name anyone. With `false`, the study says nothing about outsiders. |
 | `seed` | whole number | `111` | 0 to 9223372036854775807 | Decides everything that is left to chance, such as which task goes into which part. The same seed gives the same results. |
 
-A list cannot have the same entry twice or an empty name.
+Each name in a list is one line of at most 256 characters, and some of them must be visible. A list cannot have the same name twice.
 
 ## `[extract]`: what the views count
 
@@ -73,13 +73,13 @@ A list cannot have the same entry twice or an empty name.
 
 | Setting | Type | Default | Allowed values | What it does |
 | --- | --- | --- | --- | --- |
-| `vocabulary` | list of texts | `["read","open","point","scroll","wait"]` | at least 1 name | The action names that the counts, order and path views give a column. No name can contain a `/`. |
+| `vocabulary` | list of texts | `["read","open","point","scroll","wait"]` | at least 1 name | The action names that the counts, order and path views give a column. No name can contain a `/`. It is an error if no recorded event has one of these names. |
 | `bit_target_kind` | text | `"read"` | a name | The action that `counts_bit_v1` looks for in second place. |
 | `min_timing_pairs` | whole number | `2` | at least 1 | Fewest times between events that `timing_v1` and `typing_v1` need. |
 | `min_path_actions` | whole number | `2` | at least 1 | Fewest actions, not counting `point`, that `path_v1` needs. |
 | `scroll_burst_pause_ms` | whole number | `500` | at least 0 | Longest pause between two scrolls of one burst, in milliseconds. |
-| `allowed_typing_modes` | list of texts | `["mouse_keyboard"]` | at least 1 of `mouse_keyboard`, `touch`, `assisted`, `programmatic` and `unknown` | Input modes that `typing_v1` accepts. |
-| `allowed_pointer_modes` | list of texts | `["mouse_keyboard","programmatic"]` | at least 1 of `mouse_keyboard`, `touch`, `assisted`, `programmatic` and `unknown` | Input modes that `pointer_v1` accepts. |
+| `allowed_typing_modes` | list of texts | `["mouse_keyboard"]` | at least 1 of `mouse_keyboard`, `touch`, `pen`, `assisted`, `programmatic` and `unknown` | Input modes that `typing_v1` accepts. |
+| `allowed_pointer_modes` | list of texts | `["mouse_keyboard","programmatic"]` | at least 1 of `mouse_keyboard`, `touch`, `pen`, `assisted`, `programmatic` and `unknown` | Input modes that `pointer_v1` accepts. |
 
 A name of an action has 1 to 48 characters: ASCII letters, digits, `-`, `_` or `.`.
 

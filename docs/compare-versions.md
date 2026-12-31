@@ -44,7 +44,9 @@ WORSE. The new version solves fewer tasks.
 ...
 ```
 
-`diff` writes nothing. Each side is a folder of [traces](import.md) or a study.
+`diff` writes nothing. Each side is a folder of [traces](import.md) or a study. If both are studies, their settings under [`[extract]`](settings.md#extract-what-the-views-count) must be the same.
+
+Tasks that a study keeps for its sealed test are left out. A study without a [plan](plan.md) keeps none, so all of its tasks are compared. If you want to test a model on the study later, run `halbrand plan` first.
 
 | Option | Use it if |
 | --- | --- |

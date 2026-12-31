@@ -80,6 +80,7 @@ If you check a folder of traces, there is one more field: `import`. It contains 
 | `scores` | list of [`ScoreComparison`](#scorecomparison) | Each pair of agents, by their scores. |
 | `harness_effects` | list of [`HarnessEffect`](#harnesseffect) | How different the runs of one agent are in two harnesses. |
 | `versions` | object of objects of lists of texts and nulls | The versions that each agent ran in, by harness and then by agent. Null stands for runs that do not say it. |
+| `not_compared` | list of [`NotCompared`](#notcompared) | Runs of two agents on the same tasks that are in no comparison, because of their versions. |
 | `tests` | whole number | How many tests the answers allow for. |
 | `without_actions` | whole number | Completed runs that were left out, because they have no recorded actions. |
 | `cutoff_unit` | text | What the cutoffs count: `steps` or `ms`. |
@@ -97,14 +98,14 @@ Could the harness explain the difference between two agents?
 | `agents` | list of texts | The two agents. |
 | `harnesses` | list of texts | The harnesses that they share. At most two, because more are compared two at a time. |
 | `ran_in` | list of lists of texts | All harnesses of each agent. |
-| `versions_apart` | list of numbers | For each harness, how much of the comparison is between runs in different versions of it, from 0 to 1. |
+| `versions_apart` | list of numbers and nulls | For each harness, how much of the comparison is between runs in different versions of it, from 0 to 1. Null if that is not known. |
 | `answer` | [`Answer`](#answer) | The answer. |
 | `verdict` | [`Verdict`](#verdict) | The answer in more detail. |
 | `finding` | text | The verdict as a sentence. |
 | `advice` | text or null | What to do about it. |
 | `tasks` | whole number | Tasks that both agents ran in both harnesses. |
-| `tasks_needed` | whole number or null | If the answer is CAN'T TELL for lack of tasks: about how many tasks should settle it, [if the harness does not matter](method-check.md#the-number-of-tasks-that-a-report-asks-for). |
-| `enough_with_held_back` | true or false | Whether the check would have had enough tasks with those that a plan keeps for later tests. |
+| `tasks_needed` | whole number or null | If the answer is CAN'T TELL for lack of tasks: about how many tasks both agents have to run to settle it, [if the harness does not matter](method-check.md#the-number-of-tasks-that-a-report-asks-for). It counts the tasks that they do not finish and those that a plan keeps for later tests, so the study may already have that many. |
+| `enough_with_held_back` | true or false | Whether the tasks that a plan keeps for later tests should settle the answer. If there are too few tasks to check at all, whether they would be enough for that. |
 | `runs` | whole number | Runs that were compared. |
 | `runs_left_out` | list of whole numbers, not always there | For each agent, how many other runs of these tasks were left out, because the other agent had no run to compare them with. The field is left out if there are none. |
 | `steps` | list of [`AtCutoff`](#atcutoff) | The numbers behind the answer, one entry for each cutoff. |
@@ -172,6 +173,16 @@ How different the runs of one agent are in two harnesses.
 | `tasks` | whole number | Tasks that it ran in both. |
 | `cutoffs` | list of whole numbers | The cutoffs. |
 | `told_apart` | list of [`Estimate`](#estimate) | For each cutoff, how often a classifier says correctly which run is from which harness. |
+
+### `NotCompared`
+
+Runs of two agents on the same tasks that are in no comparison, because too few of these tasks ran in [the same versions of the harnesses](method-check.md#versions-of-a-harness).
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `agents` | list of texts | The two agents. |
+| `harnesses` | list of texts | The harnesses. |
+| `runs` | object of whole numbers | How many runs there are in each version. |
 
 ## `halbrand diff`
 
@@ -334,12 +345,43 @@ What was read of one agent in one harness.
 | `traces` | whole number | Runs with a usable trace. |
 | `unreadable` | whole number | Runs whose trace could not be used. |
 | `missing` | whole number | Tasks that others ran, but this agent has no trace of here. |
+| `runs_per_task` | list of whole numbers | The fewest and the most runs of a task, among the tasks that it ran. |
 | `versions` | object of whole numbers | How many runs used each version of the harness, as far as the traces say it. |
+| `unknown_versions` | whole number | Usable traces that do not say the version. |
+| `unknown_ends` | whole number | Usable traces that do not say [how the run ended](import.md#runs-that-something-else-ended). |
+| `copies` | whole number | Runs whose file is exactly the same as another one. |
+| `copy_example` | list of texts or null | Two such files. |
+| `other_model` | text or null | A model that the traces name and that does not look like the agent. |
 | `steps` | whole number | The steps of all runs together. |
 | `other_steps` | whole number | How many of these count as `other`. |
 | `commands` | whole number | The shell commands of all runs together. |
 | `unclear_commands` | whole number | How many of these start a program that Halbrand does not know. |
 | `unknown_programs` | object of whole numbers | How many commands started each of these programs. |
+| `spans` | [`SpanCounts`](#spancounts) or null | What traces of OpenTelemetry leave open. Null for all other formats. |
+
+### `SpanCounts`
+
+What [traces of OpenTelemetry](import.md#traces-of-opentelemetry) leave open about the runs of one agent in one harness.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `calls` | whole number | The calls of tools that count. |
+| `calls_without_arguments` | whole number | Calls whose arguments are missing, were cut or cannot be read. |
+| `overlapping_calls` | whole number | Calls that ran at the same time as another one. |
+| `nested_calls` | whole number | Calls below another one, which a subagent may have made. |
+| `calls_not_run` | whole number | Calls that the agent asked for, but that never ran. |
+| `calls_outside` | whole number | Calls that belong to no agent. |
+| `unknown_operations` | list of texts | Kinds of operations that Halbrand does not know. |
+| `written_by` | list of texts | The libraries that recorded the calls. |
+| `lacking_spans` | whole number | Runs that lack spans. |
+| `lacking_ends` | whole number | Runs with a span that has no end. |
+| `lacking_attributes` | whole number | Runs that lack attributes of a span. |
+| `incomplete_example` | text or null | The file of a run that lacks any of these. |
+| `without_agent` | whole number | Runs without a span of the agent. |
+| `without_agent_example` | text or null | The file of one of them. |
+| `files_of_several` | whole number | Files with several runs. |
+| `several_example` | text or null | One of these files. |
+| `files_of_parts` | whole number | How many of these files have several runs of one conversation. |
 
 ### `UnreadableTraces`
 
@@ -468,7 +510,8 @@ What a view measures.
 | `context_shortcut_accuracy` | number or null | How often the recording setup alone names the right agent, from 0 to 1. Null if there are too few runs to say. |
 | `context_shortcut_chance` | number or null | How often a guess would be right. |
 | `context_shortcut_fields` | list of texts | The context fields that give the agent away on their own. |
-| `context_shortcut_pairs` | list of lists of texts | The pairs of other context fields that give it away together. |
+| `context_shortcut_pairs` | list of lists of texts | The pairs of context fields that give it away together, and clearly more than on their own. |
+| `context_shortcut_pairs_need_tasks` | whole number or null | How many tasks in `fit` and `selection` it takes to judge such pairs, if there are fewer. |
 | `parts` | object of [`Part`](#part) | The parts of the study, by name. |
 | `outsiders` | [`Outsiders`](#outsiders) | The runs of outsiders. |
 | `factors` | object of [`FactorUse`](#factoruse) | The fields that `vary` lists, by name. |
@@ -1230,6 +1273,7 @@ The two studies are called a and b, in the order of the command.
 | `tainted_artifacts` | list of texts | The models and reports that may no longer be used. |
 | `requires_retraining` | true or false | Whether a model is among them. |
 | `audit_entry` | [`WithdrawalRecord`](#withdrawalrecord) | What the study keeps about the withdrawal. |
+| `not_searched` | list of texts | The tables that could not be read. If `assignments.parquet` is one of them, [runs of a participant can be missing here](data-contract.md#withdrawing-a-trial-or-participant). |
 
 ### `WithdrawalRecord`
 
@@ -1271,6 +1315,7 @@ Some fields only have certain words as their value.
 | `one_harness` | They share only one harness. |
 | `too_few_tasks` | Both ran fewer than 10 of the same independent tasks in both harnesses. |
 | `versions_differ` | What sets them apart holds in both harnesses, but different versions of these could also explain it. |
+| `mixed_versions` | A harness ran in several versions, each with too few tasks to look at on its own. |
 | `unclear` | The harness may matter, but these tasks do not settle it. |
 | `no_difference` | The agents act too much alike to tell apart. The answer is no. |
 | `holds` | What sets them apart holds in both harnesses. The answer is no. |

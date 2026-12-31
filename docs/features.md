@@ -149,6 +149,8 @@ If the server [converted the times of a device](browser.md#times-of-the-device),
 
 You can choose the names in the vocabulary, how much evidence a view needs, and which input modes it accepts. [Settings of a study](settings.md#extract-what-the-views-count) lists these settings with their defaults. Set them under `[extract]` in `study.toml`, or pass them as `options` to the functions below.
 
+If no recorded event has a name of the vocabulary, a study stops with an error. The functions below do so only if you left `vocabulary` out.
+
 ## Extracting features yourself
 
 `Study` does this for you. To get the numbers directly, ask for any number of views and cutoffs in one call:

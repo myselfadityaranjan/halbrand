@@ -15,7 +15,7 @@ python studies/harness_check/export.py ~/halbrand-data/swe-bench trials.json
 cargo run --release -p halbrand-check --example calibrate -- calibration.json trials.json
 ```
 
-- It takes about 5 hours of processor time. That is about half an hour on 12 free cores.
+- It takes 8 to 9 hours of processor time. That is about three quarters of an hour on 12 free cores.
 - It stores every answer at once. If you stop it, the same command goes on where it was.
 - Without `trials.json`, it leaves out the real traces.
 
@@ -30,6 +30,9 @@ cargo run --release -p halbrand-check --example calibrate -- needed needed.json
 - **`made up`** cases have tasks that are not related to each other.
 - **`related`** cases have groups of related tasks. Each agent has habits of its own in every group and every harness.
 - **`named`** says that `check` knew the groups, and `not named` that it did not.
+- **`updated`** cases have a harness that was updated before the last tasks, or 14 times during the study. In the last tasks, the difference between the agents stays, is lost or turns around. With `difference in one harness`, it never changes, but the other harness does not have it.
+- **`only the version matters`** is a case in which the agents ran in different versions of both harnesses for most tasks. Nothing else sets them apart.
+- **`yes`, `no` and `cannot_tell`** are the answers of whole reports. The last two kinds of cases count these, because each version can have a row of its own. All other cases count the answers for one pair of agents.
 - **`coverage`** is how often the 95% interval of the drop contains the true drop. It is given for the number of steps where this happens least often. The true drop is the mean over all studies of the same kind and size.
 
 In `needed.json`:

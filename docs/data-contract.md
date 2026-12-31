@@ -113,6 +113,8 @@ YES. What sets these agents apart in one harness does not fully carry over to th
   Agents              Harness           Tasks          1500 ms  5000 ms
   agent-a vs agent-b  editor, terminal     60  within      75%      75%
                                                across      50%      50%
+  agent-a vs agent-b: At 1500 and 5000 ms, their runs in editor are alike.
+  Runs are alike at first if a harness opens all of them in the same way.
   -> Compare them within one harness at a time, and say which.
 
 And the differences between their scores?
@@ -182,7 +184,7 @@ One row for each thing that an agent did. Never put text, code, paths, commands 
 | `dx` | number, pixels | empty | For `pointer_move` events, how far to the right. |
 | `dy` | number, pixels | empty | For `pointer_move` events, how far down. |
 | `segment_id` | whole number | 0 | Goes up when recording starts again. Events of two segments never count as neighbours. |
-| `input_mode` | one of `mouse_keyboard`, `touch`, `assisted`, `programmatic`, `unknown` | `programmatic` | How the input was made. |
+| `input_mode` | one of `mouse_keyboard`, `touch`, `pen`, `assisted`, `programmatic`, `unknown` | `programmatic` | How the input was made. |
 | `quality_flags` | list of `privacy_boundary`, `privacy_interruption`, `collection_gap`, `segment_reset`, `automated_insert`, `composition_span` | empty list | What the recorder noted. |
 | `revision` | whole number from 1 | 1 | If an event is sent again with a correction, the highest number counts. |
 
@@ -207,13 +209,13 @@ At most one row for each run: the conditions under which it was made. No feature
 | `task_lineage` | text | required | The task, or the family of tasks that come from one source. Runs with the same lineage stay in one part of the study. |
 | `application_family` | text | `default` | The kind of application or project. |
 | `runner` | text | required | The harness. |
-| `input_mode` | one of `mouse_keyboard`, `touch`, `assisted`, `programmatic`, `unknown` | `programmatic` | How the agent gave its input. |
+| `input_mode` | one of `mouse_keyboard`, `touch`, `pen`, `assisted`, `programmatic`, `unknown` | `programmatic` | How the agent gave its input. |
 | `condition` | text | `default` | Which variant of the experiment this was. |
 | `platform` | text | no text | The operating system or device. |
 | `protocol` | text | no text | The procedure that was followed. |
 | `source_granularity` | one of `event_stream`, `summary_only` | `event_stream` | `summary_only` if the order of the events is not known. Views that need the order cannot use such a run. |
 
-You can add fields of any name, such as `action_limit`. Each is a text of at most 128 characters, a whole number of at most 64 bits, a number, true/false or nothing. The settings [`vary` and `group_by`](settings.md#the-study) can name them. The file stores them together as JSON in the column `factors_json`.
+You can add fields of your own, such as `action_limit`. They cannot have the name of a column. Each is a text of at most 128 characters, a whole number of at most 64 bits, a number, true/false or nothing. The settings [`vary` and `group_by`](settings.md#the-study) can name them. The file stores them together as JSON in the column `factors_json`.
 
 One of these fields has a meaning: `harness_version` is the version of the harness. Fill it in if you know it. `halbrand check` then notices if a difference between two agents could be one between [two versions of a harness](harness-check.md#versions-of-a-harness).
 
@@ -255,7 +257,7 @@ What each run achieved and cost. This table is optional and has at most one row 
 | `solved` | true/false | empty | Whether the task was solved. |
 | `cost_usd` | number, US dollars | empty | What the run cost. Not negative. |
 
-`check` takes `score`, or `solved` as 1 or 0 if more runs have that. It warns if some runs have only the other one. Runs that did not end as `completed` do not count.
+`check` takes `score`, or `solved` as 1 or 0 if more runs have that. It warns if some runs have only the other one. A score counts however its run ended. So leave it out if [something other than the agent](import.md#runs-that-something-else-ended) ended the run, such as an outage.
 
 ### `manifest.json`
 
@@ -283,18 +285,33 @@ Halbrand writes this file, and `RunBundle.read_manifest()` returns it.
 
 - **Checksums.** `manifest.json` has a SHA-256 checksum for every file, and each file is compared with it. This finds damage, changes by hand and mixed-up files. It does not stop a person who also changes the manifest.
 - **Rows.** Every command checks the values by the same rules as when you write them. An error names the file, the row and the field. `RunBundle` still returns such a row, so that you can correct it and write the table again.
-- **Runs.** A command stops if a table has a run that is not in `assignments.parquet`, or if a run has two agents or two rows of context.
-- **Sizes.** A small file can claim to contain any amount of data. So there are limits: 10 million observations, 1 million rows in any other table, 64 KiB for one text, 2 GiB for a table, 256 MiB for a JSON file and 1 MiB for `study.toml`. Halbrand does not write more than it reads.
-- **Models.** `halbrand test` refuses a model file that was changed since the training.
+- **Runs.** A command stops if a row names no run, or one that is not in `assignments.parquet`. It also stops if a run has labels for two agents, or two rows of assignments, context, splits or outcomes.
+- **Sizes.** A small file can claim to contain any amount of data. So there are limits: 10 million observations, 1 million rows in any other table, 64 KiB for one text, 2 GiB for a table, 256 MiB for a JSON file and 1 MiB for `study.toml`. [More limits](#more-limits) are below. Halbrand does not write more than it reads.
+- **Models.** `halbrand test` refuses a model file that was changed since the training. If someone trains again while it runs, it stores nothing and says so.
 
 You can edit `study.toml` by hand. [Change a setting](settings.md#change-a-setting) says what to do after that.
+
+### More limits
+
+You only reach these with very large studies, or with files that were made to need much memory:
+
+| What | Limit |
+| --- | --- |
+| All texts of `observations.parquet` together | 2 GiB. A text counts for every row that has it |
+| All texts of any other table together | 512 MiB, counted in the same way |
+| All fields of your own in `context.parquet` together | 2 million |
+| A JSON file | 10 million values, in 2 million lists and objects |
+| `withdrawal_ledger.json` | 4 million values |
+| `manifest.json` | 64 MiB, and 1 million values in 10,000 lists and objects |
+
+A study that reaches one of these limits can take 5 GB of memory.
 
 ## What happens when a file is written
 
 - **All or nothing.** If a program is stopped while it writes, or the disk is full, the study is still the one from before. The next change cleans up what was left.
 - **One at a time.** Programs that write at the same time wait for each other. After a second, a program that waits says so, and Ctrl-C stops it. Some network drives have no locks. There, write from one program at a time.
 - **Files in use.** On Windows, another program can keep an old file from being replaced. You then get an error that names the file. The change is stored, and Halbrand reads the new version. Close that program and do the same again to remove the old file.
-- **Links.** Halbrand never changes a file through a link, because a study that someone sends you could then change your own files. It stops and names the link. Reading through a link works.
+- **Links.** Halbrand never changes a file through a link, because a study that someone sends you could then change your own files. A change stops if a file or folder that it has to write is a link, and names it. Reading through a link works.
 - **The manifest and the ledger.** `RunBundle` can write them back after you changed them. It refuses a manifest if the study has changed in between, if an earlier look at the test runs is missing, or if a checksum does not match. It refuses a ledger that lacks a stored entry or changes one.
 
 ## Withdrawing a trial or participant
@@ -312,7 +329,9 @@ This takes effect at once:
 - Later commands leave the runs out, so you can train again. Their blocks count as incomplete, unless the same agent has another usable run there.
 - The runs stay withdrawn, and so does every run that you add later for a person who withdrew.
 
-The data is still on the disk. To delete it, add `--delete`:
+A damaged or missing table does not stop a withdrawal. The command names the tables that it could not read. If `assignments.parquet` is one of them, Halbrand may not know every run of a participant. Then repair the table and withdraw the participant again. If no table that can be read knows the id, the command fails.
+
+The data is still on the disk. To delete it, add `--delete`. This needs all tables, because it takes the rows out of them:
 
 <!-- not run: the names stand for your own -->
 ```sh

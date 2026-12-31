@@ -25,7 +25,7 @@ halbrand check study.hb
 - `--agents gpt-5,sonnet-4` looks at these agents only, and `--harnesses` does the same for harnesses.
 - Without traces of your own, `halbrand demo` shows the check on [made-up agents](demos.md).
 
-The check needs at least 10 tasks. A NO often takes 300 or more.
+The check needs at least 10 tasks, and a NO at least 30. A NO often takes 300 or more.
 
 ## A real case
 
@@ -67,7 +67,8 @@ Each number of steps is a [cutoff](concepts.md#cutoff): the check looks at a run
 | CAN'T TELL (`no_runs`) | One of the agents has no completed run with usable actions | Find out why. `halbrand import` lists the traces that it could not read |
 | CAN'T TELL (`one_harness`) | They have completed runs in only one shared harness | Name it, or add a second one |
 | CAN'T TELL (`too_few_tasks`) | Fewer than 10 independent tasks were run by both agents in both harnesses | Run both agents on more tasks. If you named groups, take tasks from other groups, because each group counts once |
-| CAN'T TELL (`versions_differ`) | The difference holds, but the versions of the harnesses could explain it as well | Run them in the same version of at least one harness |
+| CAN'T TELL (`versions_differ`) | The difference holds, but the versions of the harnesses could explain it as well | Run them in the same version of at least one harness, and [record it](import.md#versions-of-a-harness) |
+| CAN'T TELL (`mixed_versions`) | A harness ran in several versions, each with too few tasks to look at on its own | Run both agents on all tasks in one version of each harness |
 | CAN'T TELL (`unclear`) | The tasks do not settle it | Run more tasks. The report says [about how many](method-check.md#the-number-of-tasks-that-a-report-asks-for), if the harness does not matter |
 | NO (`no_difference`) | At every cutoff, the agents are told apart less than 60% of the time | Say that they act alike in the type, order and number of actions. Do not say that they are the same |
 | NO (`holds`) | They are told apart in both harnesses, and "across" is less than 10 points below "within" at every cutoff | Report the difference, and name both harnesses |
@@ -98,8 +99,8 @@ In mini-swe-agent, Qwen3-Coder solves 9 fewer tasks in 100 than Sonnet 4. In Ope
 | CAN'T TELL (`unclear`) | The tasks do not settle it | Run more tasks |
 | NO (`holds`) | The 95% interval for the change stays within a tenth of the scale, such as 0.1 for scores between 0 and 1 | Report the gap, and name both harnesses |
 
-- This takes 10 independent tasks that both agents completed with a score in both harnesses. With fewer, the report does not ask the question.
-- Failed runs do not count. Completed runs without any action do.
+- This takes 10 independent tasks on which both agents have a score in both harnesses. With fewer, the report does not ask the question.
+- A score counts even if the agent ran out of time, did nothing or left no readable trace. Only a run that [something else ended](import.md#runs-that-something-else-ended) has no score.
 - If some runs have a score and others only say whether the task was solved, the check uses the one that more runs have. Solved counts as 1, and not solved as 0.
 
 ## Read a YES more closely
@@ -113,7 +114,11 @@ The answer is YES even if a difference is lost at one cutoff only. The report sa
 
 ### Versions of a harness
 
-If two agents ran in different versions of a harness, the version could be what sets them apart. A few runs in another version change little. If most tasks were run in different versions, the answer changes. [The method page](method-check.md#versions-of-a-harness) has the exact rule.
+If two agents ran in different versions of a harness, the version could be what sets them apart. A few runs in another version change little. If most tasks were run in different versions, the answer changes.
+
+If a harness was updated during your study, a difference can hold in one version and be lost in the next. So each version with more than a tenth of the tasks has its own row in the report, such as `X 1.0, Y` and `X 1.1, Y`. A harness that changes every few tasks can get a YES, but never a NO. If you can choose, run the whole study in one version.
+
+[The method page](method-check.md#versions-of-a-harness) has the exact rules.
 
 ### Related tasks
 

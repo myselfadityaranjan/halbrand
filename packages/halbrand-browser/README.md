@@ -92,7 +92,7 @@ export function store(batch) {
 - Anyone can send something to this address. `toServerClock()` also refuses what is not an event, but only you can check who sent it.
 - In TypeScript, the type of `batch` is `EventBatch`. This package exports it.
 
-[The same in Python](https://myselfadityaranjan.github.io/halbrand/data-contract/#from-device-time-to-server-time) works too.
+[The same in Python](https://myselfadityaranjan.github.io/halbrand/browser/#receive-it-on-the-server) works too.
 
 ## 3. Extract features
 
@@ -116,9 +116,21 @@ console.log(lost);
 
 You can also do this on the page, without a server. Then use `collector.snapshot()` instead of `sendBatches()`, and count times from when the page was opened. Use a worker for long recordings: 100,000 events take about a second, in which the page stands still, and up to 160 MB of memory.
 
+## Without a bundler
+
+A browser does not know where `@halbrand/browser` is. Tell it with an import map in the page, above your first script. Here the server hands out the folder `node_modules`:
+
+```html
+<script type="importmap">
+  {"imports": {"@halbrand/browser": "/node_modules/@halbrand/browser/dist/index.js"}}
+</script>
+```
+
+The server must hand out two folders of the package, side by side: `dist` with the JavaScript, and `pkg` with the WebAssembly file `halbrand_wasm_bg.wasm`. The file is not next to the JavaScript.
+
 ## If load() fails
 
-`load()` gets the file `halbrand_wasm_bg.wasm` from the place where the package is installed. That works in Node.js, in browsers without a bundler, and with webpack 5 and Vite. These need help:
+`load()` gets the file `halbrand_wasm_bg.wasm` from the folder `pkg` of the package. That works in Node.js, in browsers without a bundler, and with webpack 5 and Vite. These need help:
 
 - **Vite 5, 6 and 7, development server.** Add `optimizeDeps: { exclude: ["@halbrand/browser"] }` to `vite.config.js`.
 - **esbuild.** Build with `--format=esm --loader:.wasm=file`, and pass the address of the file:

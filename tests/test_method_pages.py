@@ -124,6 +124,49 @@ def test_the_error_rates_of_the_check_with_related_tasks() -> None:
             assert shown == f"{yes(counts)} of {studies}", (groups, how)
 
 
+def test_the_answers_of_the_check_if_a_harness_is_updated() -> None:
+    text = page("method-check")
+    data = measured("harness_check/calibration")
+    stays, lost, turns, one = (
+        "the difference stays",
+        "the difference is lost",
+        "the difference turns around",
+        "difference in one harness",
+    )
+    rows = table("method-check", "### With a harness that is updated")
+    assert len(rows) == 10
+    wrong_no = set()
+    for row in rows:
+        tasks, versions, last, *shown = row.values()
+        updates = {"2": f"updated for {last}", "15": f"updated 14 times, changed for {last}"}
+        found = [(stays, "no"), (lost, "yes"), (lost, "no"), (turns, "yes"), (one, "yes")]
+        for cell, (kind, answer) in zip(shown, found, strict=True):
+            counts = data[f"{updates[versions]} of the tasks: {kind}"][tasks]["verdicts"]
+            assert sum(counts.values()) == {"100": 200, "300": 80}[tasks]
+            assert same(cell, 100 * counts.get(answer, 0) / sum(counts.values())), (row, kind)
+            if kind != stays and counts.get("no"):
+                wrong_no.add((kind, last))
+    assert wrong_no == {(lost, "10%")}
+    updated = {name: kind for name, kind in data.items() if name.startswith("updated")}
+    assert len(updated) == 4 * len(rows) / 2
+    same_everywhere = [
+        size["verdicts"]
+        for name, kind in updated.items()
+        for size in kind.values()
+        if name.endswith(stays)
+    ]
+    studies = sum(sum(counts.values()) for counts in same_everywhere)
+    false_yes = sum(counts.get("yes", 0) for counts in same_everywhere)
+    assert f"for {false_yes} false YES in the {studies:,} studies" in text
+
+    [version] = [kind for name, kind in data.items() if name.startswith("only the version")]
+    assert "differs for 91% of the tasks" in next(n for n in data if n.startswith("only the"))
+    counts = [size["verdicts"] for size in version.values()]
+    assert f"In {sum(sum(c.values()) for c in counts)} more studies" in text
+    assert "91% of the tasks" in text
+    assert f"said NO in {sum(c.get('no', 0) for c in counts)} of them." in text
+
+
 def test_what_else_the_page_on_the_check_says() -> None:
     text = page("method-check")
     data = measured("harness_check/calibration")

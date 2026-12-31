@@ -81,10 +81,33 @@ The first plan decides which task goes where. It uses `seed`, the names of the t
 
 If one agent always ran on a Mac and the other on Linux, a model can tell them apart without looking at what they did. So the plan tries to name the agent from the [recording setup](concepts.md#recording-setup) alone, on tasks that it did not learn from. It uses all fields together, each field, and each pair of fields.
 
-The simplest guess is to always give the name of the most common agent. The plan warns if the recording setup is right at least 10 points more often than this guess, and chance does not explain it. The warning names the fields. Every later result repeats it.
+The simplest guess is to always give the name of the most common agent. The plan warns if the recording setup is right at least 10 points more often than this guess, and chance does not explain it:
+
+- **If one field, or all fields together, name the right agent in every run**, the plan always warns. A model could learn the setup, even if it became like this by accident.
+- **For one field**, the plan swaps the agents of each task at random, many times. It names the field if fewer than 5% of these swaps fit the field as well as the real agents do. If several fields differ between agents, they share the 5%.
+- **For a pair, and for all fields together**, the setup must beat the guess in so many tasks that chance would do that less than 1 time in 20. A pair must also beat each of its fields that says something alone, so that a random field is not blamed for what the other one says.
+
+The warning first names the fields that give the agent away alone, and then the pairs that say more, such as `platform with runner`. It shows at most three pairs, and `report/plan.json` has all of them. Every later result repeats the warning.
 
 - **Two fields can give the agent away together, even if neither does so alone.** Say agent A ran on a Mac in one harness and on Linux in the other, and agent B the other way round. Then platform and harness together name the agent every time. Three or more fields are not searched for such a combination.
-- **No warning is no proof.** With 4 tasks, the plan only notices a setup that names the right agent in every run. It also warns by mistake in up to 8% of simulated studies. [Known issues](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md) has the numbers.
+- **No warning is no proof.** In a small study, chance can explain a lot. The plan can also warn by mistake. [Known issues](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md#answers) says how often.
+
+These are the fewest independent tasks in `fit` and `selection` that can show a field that is not right in every run:
+
+| Fields that differ between agents | 2 agents, each with its own value | 4 agents, two for each value |
+| ---: | ---: | ---: |
+| 1 | 6 | 3 |
+| 5 | 8 | 4 |
+| 15 | 10 | 5 |
+
+A pair needs enough tasks even if it is right in every run, because in a small study one of many pairs is right by chance. If there are fewer, the plan says so:
+
+| Fields that differ between runs | Fewest tasks that can show a pair |
+| ---: | ---: |
+| 2 | 6 |
+| 4 | 8 |
+| 8 | 11 |
+| 17 | 13 |
 
 ## Plan before you have all runs
 

@@ -59,7 +59,11 @@ Say with `--layout` where the path names the harness, the agent and the task. Pu
 - If a path can be split in more than one way, the first name gets the longer part. With `{harness}_{agent}`, `open_hands_gpt-5` is the harness `open_hands` and the agent `gpt-5`. The command warns and shows how it read one path.
 - `--layout harbor` is for the [jobs folder of Harbor](#runs-made-with-harbor).
 
-If a trace does not fit the layout, it is not in the study. The command then says how many such files there are and names one. Other files are ignored, and the command names some of them.
+If a trace does not fit the layout, it is not in the study. The command then says how many such files there are and names one. It also warns about files outside the layout that are packed, or that look like traces and cannot be read, for example because a line is damaged. Other files are ignored, and the command names some of them.
+
+Unpack files such as `t1.json.gz` or `logs.tar.gz` first. If the layout fits a packed file, it counts as unreadable.
+
+Links are followed, and hidden files are skipped. A link to a file that was read already is not another run, and the command says how many there are. If a run has several files, it is left out only if all of them are such links.
 
 ### Several runs of a task
 
@@ -79,8 +83,6 @@ The import stores the version of the harness for each run, if the trace or a `{v
 
 ## Formats
 
-<!-- Traces of OpenTelemetry get a row here once their importer is part of Halbrand. -->
-
 | Format | Recorded inside the file | Has a result | Checked with |
 |---|---|---|---|
 | mini-swe-agent 1 | task, and the agent if the file has the settings of the run | no | 2,500 published runs |
@@ -94,24 +96,26 @@ The import stores the version of the harness for each run, if the trace or a `{v
 | Claude Code, session files | agent | no | documentation, and Harbor's source code that reads them |
 | Codex, session files | agent | no | source code |
 | Inspect, `.eval` files and JSON logs | agent, task | if one scorer was used | source code |
+| [OpenTelemetry](#traces-of-opentelemetry), OTLP JSON | nothing | no | source code and documentation of the programs that write it |
 | [A format you can write yourself](#a-format-you-can-write-yourself) | everything | if you write one | its tests |
 
 A result is a score, or whether the run solved its task. If your format has none, [add scores to your runs](#add-scores-to-your-runs).
 
 "Source code" and "documentation" mean that we wrote the import of this format from them, and tested it with small files made by hand. We never tried it on files from real runs. It may refuse your file or read it wrongly. If so, please [report it](https://github.com/myselfadityaranjan/halbrand/issues).
 
-If the path does not name the harness, it gets the name that the file or its format says, such as `mini-swe-agent`. A list of messages and the first event log of OpenHands say none, so their layout needs `{harness}`. If the path does not name the agent, it gets the name of the model in the file. Two files can name one model in two ways, such as `openai/gpt-5` and `azure/gpt-5`. These count as two agents, and the command warns.
+If the path does not name the harness, it gets the name that the file or its format says, such as `mini-swe-agent`. A list of messages and the first event log of OpenHands say none, so their layout needs `{harness}`. Traces of OpenTelemetry need `{harness}` and `{agent}`. If the path does not name the agent, it gets the name of the model in the file. Two files can name one model in two ways, such as `openai/gpt-5` and `azure/gpt-5`. These count as two agents, and the command warns.
 
 What to know about some of them:
 
 - **OpenHands benchmarks and Inspect** name all of their runs in the file, so the layout needs no names: `--layout "*.jsonl"` for a folder with an `output.jsonl`, or `--layout "*.eval"` for logs of Inspect.
 - **OpenHands agent SDK.** The layout ends in the folder of the events: `--layout "{harness}/{agent}/{task}/events"`. The run counts as failed if one of the numbered events is missing or there twice.
-- **Inspect.** The harness is the name of the solver, such as `react`. If one sample in an `.eval` file is damaged, only that run counts as failed.
+- **Inspect.** The harness is the name of the solver, such as `react`. If one sample in an `.eval` file is damaged, only that run counts as failed. If the name of a part of the file is damaged, the whole file is refused, because a sample could be missing.
 - **A list of messages** can stand alone or in a field `messages`. The messages must record the tool calls in the form of OpenAI (`tool_calls`, `function_call`) or of Anthropic (`tool_use`, `server_tool_use`, `mcp_tool_use`). A file without such calls is refused, because a command that the text only quotes may never have run.
-- **mini-swe-agent 1** writes its commands into the text, so they are read from there. A file is refused if a reply contains a call in another form, or if most replies contain no command.
+- **mini-swe-agent 1** writes its commands into the text, so they are read from there. Halbrand knows its files by `trajectory_format`, or by the recorded `action_regex`. Early files have neither. There, `info` must have `exit_status`, `submission` and `model_stats`, with exactly `instance_cost` and `api_calls` in the last one.
+- **mini-swe-agent 2 and 3** record the commands of each message. If a message has none, its tool calls count. A file is refused if it has neither, or if none of its calls says its command.
 - **Subagents.** Halbrand reads that a subagent was started, but not what it did.
 
-Files can be large. A file with a run or a step on each line can have any size. For any other file, the limit is 512 MB. A file packed with gzip has to be unpacked first.
+Files can be large. A file with a run or a step on each line can have any size. For any other file, the limit is 512 MB, and less if it has very many small values. The same limit holds for each line and for each sample of Inspect. Halbrand reads fewer large files at the same time, so that their content takes about 4 GB of memory at most, with any number of threads. For files with millions of numbers, a Mac with much memory can take several times more, because macOS keeps large blocks for a while.
 
 ## Add scores to your runs
 
@@ -166,12 +170,17 @@ A run that hit a limit, filled its context window or got stuck in a loop is not 
 | Claude Code | its last message is an error of the model's service, for example `rate_limit` |
 | Codex | its last turn ended with an error, for example `usage_limit_exceeded`, or was interrupted |
 | Inspect | the sample has an `error` |
-| Harbor, with `--layout harbor` | `result.json` has an exception that was not the agent's doing |
+| Harbor, with `--layout harbor` | `result.json` has an exception that was [not the agent's doing](#runs-made-with-harbor) |
+| OpenTelemetry | the span of the agent ended with such an error, for example `openai.RateLimitError`, or with the HTTP code 401, 402, 403, 408, 429 or 500 to 599 |
 | Your own format | `status` is `failed` |
 
-A failed run stays in the study, with its cost and without its score. `check` leaves it out. `diff` counts it as not solved, because the new version may be the cause.
+An error that Halbrand does not know counts as the agent's doing, except in [older versions of Harbor](#runs-made-with-harbor).
 
-**Some traces do not say how the run ended.** These are lists of messages, the first event log of OpenHands, single logs of Harbor, and files without an `exit_status` or a `status`. Such a run counts as complete, and the command warns and says how many there are.
+A failed run stays in the study, with its cost and without its score. `check` leaves it out. `diff` counts it as not solved, because the new version may be the cause. The score of every other run counts, even if its trace is missing or damaged.
+
+In OpenTelemetry, the error is the `error.type` of the agent's span. If there is none and the status of the span is an error, it is the `exception.type` of its last exception. If a run has several agents, only the last ones count, after which no other agent started, and the spans around them.
+
+**Some traces do not say how the run ended.** These are lists of messages, the first event log of OpenHands, single logs of Harbor, and files without an `exit_status` or a `status`. A trace of OpenTelemetry says it only if the operation of the agent's span is `invoke_agent` or similar, and if it has no error that Halbrand does not know. A run that does not say how it ended counts as complete, and the command warns and says how many there are.
 
 - **Look in the log of the harness** for the name of an error, such as those in the table above.
 - **Look for runs without a final answer.** This is a sign only if most runs of the agent have one. In some published traces, no run has one.
@@ -190,13 +199,87 @@ Two cases leave no sign at all, so check them yourself: a session of Claude Code
 halbrand import jobs --layout harbor --out harbor.hb
 ```
 
-- The harness, the model, the task, the reward and the cost come from the `result.json` of each trial. A trial without a usable one cannot be placed in the study. The command counts these and names one.
-- A run counts as failed if the container, the API or Harbor itself cut it short. A run that timed out does not.
-- Repeated runs of a task are numbered in the order of their folders.
-- If a log goes on in other files, all of them are read. The run counts as failed if one is missing.
+- The harness, the model, the task, the reward and the cost come from the `result.json` of each trial. A reward that Harbor calls invalid is left out. A trial without a usable `result.json` cannot be placed in the study. The command counts these and names one.
+- A run counts as failed if the container, the API or Harbor itself cut it short. A run that crashed, hit a limit or timed out does not, because that was the agent's doing.
+- Harbor says in `result.json` whether the reward stays valid after an error (`policy`). If so, the error was the agent's doing. Older versions do not say it. There, these errors are the agent's doing, as in Harbor 0.32: `AgentTimeoutError`, `NonZeroAgentExitCodeError`, `ContextLengthExceededError`, `ContextWindowExceededError`, `OutputLengthExceededError`, `OutputTokenExceededError`, `AgentSafetyRefusalError` and `ContentPolicyViolationError`. A run with any other error counts as failed, unless the error came from the grading.
+- Repeated runs of a task are numbered in the order of their folders, and all of them are kept. If a trial was cut short and Harbor tried it again, the reward of the first try is left out. The reward of any other trial counts, even if its log is missing.
+- If a log goes on in other files, all of them are read. The run counts as failed if one is missing. Terminus 2 writes such logs with its setting `linear_history`. If a trial has logs in both versions of the format, the older one is read.
 - Files in [your own format](#a-format-you-can-write-yourself) can lie next to the trials. The command warns about every other trace that is not in the folder of a trial.
 
 Halbrand knows the tools of mini-swe-agent, OpenHands SDK, OpenCode, OpenCode 2, Terminus 2, Claude Code, Codex, Gemini CLI and SWE-agent. For other harnesses, it asks you, as described next.
+
+## Traces of OpenTelemetry
+
+Many programs can record what an agent does with [OpenTelemetry](https://opentelemetry.io), as **spans**. A span is one operation, such as a call of a tool, with its start, its end and the span above it. Halbrand reads spans as OTLP JSON, with one object in the file or one on each line. The collector of OpenTelemetry writes such files:
+
+```yaml title="collector.yaml"
+receivers:
+  otlp:
+    protocols:
+      http:
+exporters:
+  file:
+    path: traces/my-harness/my-model/task-1.jsonl
+    create_directory: true
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [file]
+```
+
+We never tried this import on a file from a real run, from any program. If yours is refused or read wrongly, please [report it](https://github.com/myselfadityaranjan/halbrand/issues).
+
+Three things decide whether your files can be used:
+
+- **The path names the harness, the agent and the task.** A file has many names in it, but it does not say which of them are these. If the path leaves one out, the import stops and shows the names in the file.
+- **Each task of each agent has a file of its own.** If a file has several runs, they count as repeats of one task, and the command warns.
+- **The arguments of the calls are recorded.** Without them, a call of a shell does not say what the agent did, and the command asks you what the tool does. Arguments that were cut, hidden or stored elsewhere count as missing.
+
+Programs do not agree yet on how a span says that it is a call of a tool, and the names still change. Halbrand knows the names of these programs, in these versions:
+
+| Names read from | A tool call is a span with | Are the arguments of a call recorded? |
+|---|---|---|
+| the GenAI conventions 0.1.0 | `gen_ai.operation.name` = `execute_tool` | only if you ask for it, for example with `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT=SPAN_ONLY` |
+| Claude Code 2.1.349 | the name `claude_code.tool` | only with `OTEL_LOG_TOOL_DETAILS=1` |
+| Codex 0.180.0 | `codex.tool.phase` = `dispatch` | never, so import its session files instead |
+| Gemini CLI 0.74.1 | `gen_ai.operation.name` = `tool_call` | only with its setting `telemetry.traces`, and long ones are cut |
+| OpenHands SDK 1.73.1, through Laminar | `lmnr.span.type` = `TOOL` | yes, but all tools of MCP servers are called `MCPToolAction` |
+| OpenInference of 2026-12-28 | `openinference.span.kind` = `TOOL` | yes |
+| OpenLLMetry 0.64.2 | the convention, or `traceloop.span.kind` = `tool` | yes |
+| LangSmith 0.14.9 | the convention, or `langsmith.span.kind` = `tool` | yes, but they can only be read if they are JSON |
+| AI SDK 7.1.23 | the convention, or the name `ai.toolCall` | yes |
+| Pydantic AI 2.85.0 | the convention, or the name `running tool` | yes |
+| Strands Agents 1.71.0 | the convention | yes |
+| CrewAI 1.15.56 | the convention | yes |
+| Google ADK 2.17.1 | the convention | not since version 2.13 |
+| Copilot Chat of 2026-12-29 | the convention | only with its setting `captureContent`. Without it, commands are there but cut at 256 characters |
+| Microsoft Agent Framework 1.29.0 | the convention | only with `ENABLE_SENSITIVE_DATA` |
+
+"The convention" is the one in the first row. Other programs work too if they follow it. A file with spans but without a call that Halbrand knows is refused, with a list of what is in it.
+
+Halbrand knows the tools of Claude Code, Codex and Gemini CLI in their own spans, and those of OpenHands if the path names the harness `openhands`. For all others, [say what the tools do](#tools-that-halbrand-does-not-know). In the file with your rules, the section `[otel]` counts for every trace of OpenTelemetry.
+
+### What counts as a run
+
+- The topmost span of an agent is one run, with everything below it. The whole trace is one run if it has no such span, or if all calls stand beside such spans. It is also one run if several of them stand right below the same lost span and the trace has no first span.
+- A span that only starts agents is not an agent, so all agents right below it belong to one run. Examples are `invoke_workflow`, a crew of CrewAI, a pipeline of Google ADK, and the span that OpenInference puts around each trace of the OpenAI Agents SDK. Halbrand sees this if a span called no tool itself and has other agents right below it.
+- OpenInference calls a graph of LangGraph a `CHAIN`, and many smaller steps too. Such a span starts agents if it is the first one of its trace, or if it stands around agents and not inside one.
+- A run can go on in several files, because the collector can start a new one when a file is full (`rotation`). Give all of them the same names, for example with `--layout "{harness}/{agent}/{task}/*.jsonl"`. They are read as one run if each starts with `resourceSpans`, `resourceLogs` or `resourceMetrics`. Empty files are left out. Together, they can be as large as one file.
+
+### Which calls count
+
+- **The order** is the one in which the calls started. Calls that ran at the same time may have been asked for in another order. The command says how many there are.
+- **Calls of subagents** are left out, as in every format. An agent is a subagent if it starts below a call, or right below an agent that called a tool. So if an agent of Google ADK hands its work over with `transfer_to_agent`, the calls of the second agent are left out. If a question to a model and calls of tools stand below a call, a subagent made these calls, even if no span says so. If the questions to the model are not in the trace, the calls count as steps of the agent itself, and the command says how many there are.
+- **Handing over** work in the OpenAI Agents SDK counts as a call of the tool `handoff`, which is sorted as `other`.
+- **A call that was recorded twice** counts once, if one span is inside the other and both have the same ID. If one of them has no ID, both must have the same name and come from two libraries.
+- **A call to an MCP server** counts once, even if the agent and the server both recorded it. The agent may use a longer name that ends with the one of the server, such as `mcp__shop__buy` for `buy`. Only letters and digits are compared, so `get_user` is `getUser`.
+- **Calls that never ran**, because their arguments were not valid, are left out.
+- **Calls that belong to no agent** are left out if an agent of the same trace called a tool itself. So are calls that only an MCP server recorded, in a trace without an agent. If a span was lost, the calls below it go to the agent at the top of the trace, or to the only agent there is. If there are several, they are left out.
+
+The command says how many calls it left out. It warns if a run may be incomplete: if a span has no end, if the span above it is not in the file, if attributes were lost, or if there is no span of the agent. It also warns if your harnesses were traced by different libraries, because the tracing can then look like a difference between agents.
+
+Logs and metrics are skipped. The binary form of OTLP, the output of console exporters and span objects of JavaScript are refused.
 
 ## Tools that Halbrand does not know
 
@@ -302,10 +385,11 @@ The end of a run has these:
 |---|---|
 | `status` | `completed` if the agent stopped by itself or hit a limit, `failed` if something else cut the run short. |
 | `reason` | Why the run failed. |
-| `score`, `solved`, `cost_usd` | How good the result was, as a number and as true or false, and what the run cost. The first two are not kept for a failed run. |
+| `score`, `solved`, `cost_usd` | How good the result was, as a number and as true or false, and what the run cost. The first two are not kept if `status` is `failed`. |
 
 - The end is optional, but write it. Without it, you cannot record a failed run or an agent that did nothing.
 - One file can contain one run or all of them. Lines of different runs can be mixed.
+- With another ending than `.jsonl`, the layout has to fit the file.
 - These files name their runs themselves, so `--layout` does not matter for them. They can lie next to traces in other formats.
 - A field with another name is an error, so that you notice a typing mistake. Errors name the line.
 
