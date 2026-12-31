@@ -879,3 +879,32 @@ fn a_model_is_blocked_exactly_as_long_as_it_rests_on_a_withdrawn_trial() {
     assert_eq!(again.tainted_artifacts, [] as [&str; 0]);
     assert!(!again.requires_retraining);
 }
+
+#[test]
+fn a_ledger_forgets_whose_every_withdrawn_trial_was() {
+    let mut ledger = WithdrawalLedger::new();
+    for (trial, person) in [("t1", "jane"), ("t2", "jane"), ("t3", "joe")] {
+        ledger.register(trial, "trial", vec![person.into()]);
+    }
+    ledger.register("model/m", "model", vec!["t2".into(), "t3".into()]);
+    ledger.revoke("jane", "moved away");
+    // Only one of the trials still has data.
+    ledger.forget(&["t1".to_owned()].into());
+    assert_eq!(ledger.graph.descendants("jane"), [""; 0]);
+    for trial in ["t1", "t2"] {
+        assert_eq!(ledger.graph.get(trial).unwrap().parents, [""; 0]);
+        assert_eq!(ledger.revoked_reasons[trial], "withdrawn");
+    }
+    let [entry] = &ledger.audit_log[..] else {
+        panic!("{:?}", ledger.audit_log);
+    };
+    assert_eq!(
+        (entry.record_id.as_str(), entry.reason.as_str()),
+        ("jane", "withdrawn")
+    );
+    assert_eq!(entry.affected_artifacts, ["model/m"]);
+    // Nobody withdrew the trial of the other person.
+    assert_eq!(ledger.graph.get("t3").unwrap().parents, ["joe"]);
+    assert!(ledger.ensure_permitted("t3").is_ok());
+    assert!(ledger.ensure_permitted("model/m").is_err());
+}
