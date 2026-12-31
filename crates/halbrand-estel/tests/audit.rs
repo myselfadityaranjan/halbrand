@@ -290,7 +290,10 @@ fn a_pass_needs_an_outsider_that_was_looked_at() {
         };
         assert_eq!(assessed(&report, 0).feature_vector.answer, answer);
         let text = report.to_string();
-        assert!(text.contains("how often an outsider would be given one"), "{text}");
+        assert!(
+            text.contains("how often an outsider would be given one"),
+            "{text}"
+        );
     }
 
     // One of the two kinds of models is enough for a view to be listed.
