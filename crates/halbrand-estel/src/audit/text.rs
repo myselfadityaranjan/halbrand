@@ -122,7 +122,7 @@ impl AuditReport {
                 vec![repeated_keys(choice), more]
             }
             Decision::OutsidersNotAssessed { .. } => vec![
-                "So nobody knows how often a stranger would be given one of their names."
+                "So nobody knows how often an outsider would be given one of their names."
                     .to_string(),
                 "Add development outsiders: trials of agents that the study does not list."
                     .to_string(),

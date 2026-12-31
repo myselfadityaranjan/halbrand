@@ -178,7 +178,7 @@ pub struct Import {
     pub list_tools: bool,
     #[command(flatten)]
     pub reading: Reading,
-    /// An agent that is only used to test for unknown agents. Can be repeated
+    /// An agent that a model must not name, to test for outsiders. Can be repeated
     #[arg(long = "outsider", value_name = "AGENT")]
     pub outsiders: Vec<String>,
     /// Print all that was found as JSON

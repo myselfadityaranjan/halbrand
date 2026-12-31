@@ -154,7 +154,8 @@ Options:
                           `harbor` stands for a jobs folder of Harbor [default:
                           {harness}/{agent}/{task}.json]
       --tools <FILE>      A TOML file that says what tools do that Halbrand does not know
-      --outsider <AGENT>  An agent that is only used to test for unknown agents. Can be repeated
+      --outsider <AGENT>  An agent that a model must not name, to test for outsiders. Can be
+                          repeated
       --json              Print all that was found as JSON
   -h, --help              Print help
 

@@ -817,8 +817,8 @@ impl Report {
         if has_rates {
             let mut note = "Within and across: how often a classifier says correctly which of two \
                             runs of a task is whose, if it learned from other tasks in the same \
-                            harness (within) or in the other (across). 50% is a coin toss, and less \
-                            points the other way. It sees only the type, order and number of \
+                            harness (within) or in the other (across). 50% is a coin toss. Below \
+                            50%, it swaps the two. It sees only the type, order and number of \
                             actions."
                 .to_owned();
             if !is_counted {
@@ -1297,7 +1297,7 @@ YES. The gap between the scores of these agents changes with the harness.
 
 - Within and across: how often a classifier says correctly which of two runs of a task is whose,
   if it learned from other tasks in the same harness (within) or in the other (across). 50% is a
-  coin toss, and less points the other way. It sees only the type, order and number of actions.
+  coin toss. Below 50%, it swaps the two. It sees only the type, order and number of actions.
   Each number is the mean of both harnesses, and `--json` has both.
 - If some tasks are related, such as tasks from one repository, the answers are too sure. Name
   their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.

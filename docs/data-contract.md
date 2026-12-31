@@ -124,7 +124,7 @@ NO. The gap between their scores is about the same in both harnesses.
 
 - Within and across: how often a classifier says correctly which of two runs of a task is whose,
   if it learned from other tasks in the same harness (within) or in the other (across). 50% is a
-  coin toss, and less points the other way. It sees only the type, order and number of actions.
+  coin toss. Below 50%, it swaps the two. It sees only the type, order and number of actions.
   Each number is the mean of both harnesses, and `--json` has both.
 - If some tasks are related, such as tasks from one repository, the answers are too sure. Name
   their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.
@@ -176,7 +176,7 @@ One row for each thing that an agent did. Never put text, code, paths, commands 
 | `occurred_ms` | whole number, ms | required | When it happened, counted from the start of the run. |
 | `available_ms` | whole number, ms | required | When your service knew about it, on the same scale and not before `occurred_ms`. The cutoffs are compared with this time. If you do not know it, repeat `occurred_ms`. |
 | `device_ms` | whole number, ms | empty | When it happened on the clock of the device. [`to_server_clock`](browser.md#times-of-the-device) fills it in. It goes with `mapped_cross_clock` only. |
-| `clock_domain` | one of `service_availability`, `mapped_cross_clock`, `step_order`, `device_monotonic` | what `study.toml` needs | Where the times come from. `step_order` is for [traces without times](settings.md#traces-without-times), and `mapped_cross_clock` for times of a device that were converted to those of the server. A study refuses `device_monotonic`, because such times cannot be compared with a cutoff. |
+| `clock_domain` | one of `service_availability`, `mapped_cross_clock`, `step_order`, `device_monotonic` | what `study.toml` needs | Where the times come from. `service_availability` is for times of your server, with `cutoffs_ms`. `step_order` is for [traces without times](settings.md#traces-without-times), and `mapped_cross_clock` for times of a device that were converted to those of the server. A study refuses `device_monotonic`, because such times cannot be compared with a cutoff. |
 | `unit` | one of `count`, `milliseconds`, `ratio`, `dimensionless`, `boolean_flag`, `pixels`, `scroll_delta` | `count` | The unit of `value`. |
 | `value` | number | empty | A measurement that belongs to the event. For `scroll` events, how far. |
 | `dx` | number, pixels | empty | For `pointer_move` events, how far to the right. |
