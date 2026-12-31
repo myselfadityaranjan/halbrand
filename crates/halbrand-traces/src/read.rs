@@ -7,7 +7,7 @@ use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
 use crate::archive::{is_archive, Archive};
-use crate::formats::{self, is_own, Kind};
+use crate::formats::{self, is_export_start, is_own, refuse_binary, Kind};
 use crate::json::{decode, decode_start, is_utf16, parse_json, parse_line, parse_lines};
 use crate::room::{Held, Room, ROOM};
 use crate::trace::{read_events, Context, Trace, TraceError};
@@ -47,6 +47,10 @@ fn not_text() -> String {
     "it is not text in UTF-8 or UTF-16".to_owned()
 }
 
+fn packed() -> String {
+    "it is packed. Unpack it first".to_owned()
+}
+
 fn is_packed(start: &[u8]) -> bool {
     PACKED.iter().any(|mark| start.starts_with(mark))
 }
@@ -78,6 +82,9 @@ pub(crate) fn text_of(file: &File) -> Result<String, String> {
     if is_archive(&bytes) {
         return Err("it is a ZIP file".to_owned());
     }
+    if is_packed(&bytes) {
+        return Err(packed());
+    }
     decode(bytes).ok_or_else(not_text)
 }
 
@@ -86,10 +93,15 @@ pub(crate) fn text_in<'a>(room: &'a Room, file: &File) -> Result<Held<'a, [Strin
     room.read(size_of(file), || Ok([text_of(file)?]))
 }
 
-/// The texts of files that are needed together.
-pub(crate) fn texts_of(files: &[&File]) -> Result<Held<'static, Vec<String>>, String> {
+/// The texts of files that are needed together. `in_file` says of a problem which file has it, by
+/// the place of the file in the list.
+pub(crate) fn texts_of(
+    files: &[&File],
+    in_file: impl Fn(usize, String) -> String,
+) -> Result<Held<'static, Vec<String>>, String> {
     let size = files.iter().map(|file| size_of(file)).sum();
-    ROOM.read(size, || files.iter().map(|file| text_of(file)).collect())
+    let text = |(at, file): (usize, &&File)| text_of(file).map_err(|problem| in_file(at, problem));
+    ROOM.read(size, || files.iter().enumerate().map(text).collect())
 }
 
 /// Reads a file in any supported format. The list of traces is empty if it is something else.
@@ -104,8 +116,9 @@ fn read_within(room: &Room, file: &File, context: Context) -> Result<Content, Tr
         return read_archive(from.into_inner(), context);
     }
     if is_packed(start) {
-        return Err("it is packed. Unpack it first".to_owned().into());
+        return Err(packed().into());
     }
+    refuse_binary(start)?;
     if !is_utf16(start) {
         match kind_of_lines(from, room)? {
             Kind::Nothing => return Ok(Content::default()),
@@ -149,7 +162,9 @@ pub(crate) fn read_event_files(
         }
     }
     let files: Vec<&File> = files.iter().map(|(_, file)| file).collect();
-    let texts = texts_of(&files)?;
+    let texts = texts_of(&files, |number, problem| {
+        format!("its event {number} cannot be read: {problem}")
+    })?;
     let mut sha256 = Sha256::new();
     let events = texts.value.iter().enumerate().map(|(number, text)| {
         sha256.update(text);
@@ -158,6 +173,31 @@ pub(crate) fn read_event_files(
     let events: Vec<_> = events.collect::<Result<_, String>>()?;
     Ok(Content {
         traces: vec![read_events(&events, context)],
+        sha256: hex(sha256),
+    })
+}
+
+/// Reads the parts of an export of OpenTelemetry by their names. The spans of one run can be in
+/// several of them.
+pub(crate) fn read_export_files(
+    files: &[(String, File)],
+    context: Context,
+) -> Result<Content, TraceError> {
+    let in_part = |at: usize, problem: String| TraceError::Part {
+        part: files[at].0.clone(),
+        problem,
+    };
+    let parts: Vec<&File> = files.iter().map(|(_, file)| file).collect();
+    let texts = texts_of(&parts, |at, problem| in_part(at, problem).to_string())?;
+    let mut sha256 = Sha256::new();
+    let mut exports = Vec::new();
+    for (at, text) in texts.value.iter().enumerate() {
+        sha256.update(text);
+        let values = formats::values(text);
+        exports.extend(values.map_err(|problem| in_part(at, problem.to_string()))?);
+    }
+    Ok(Content {
+        traces: formats::read_exports(&exports, context)?,
         sha256: hex(sha256),
     })
 }
@@ -259,8 +299,12 @@ impl<'a, R: BufRead + Seek> Iterator for Lines<'a, R> {
 pub(crate) enum Look {
     /// An object, a list of them, or a ZIP file, which can hold some.
     Json,
+    /// The same in a file of OpenTelemetry, which can be one of several.
+    Export,
     /// A packed file, which can hold anything.
     Packed,
+    /// An empty file, or one that cannot be opened.
+    Nothing,
     Other,
 }
 
@@ -268,13 +312,16 @@ pub(crate) fn look_at(path: &Path) -> Look {
     let mut start = Vec::new();
     let read =
         std::fs::File::open(path).map(|file| file.take(START as u64).read_to_end(&mut start));
-    if !matches!(read, Ok(Ok(_))) {
-        return Look::Other;
+    if !matches!(read, Ok(Ok(1..))) {
+        return Look::Nothing;
     }
     if is_packed(&start) {
         return Look::Packed;
     }
     let text = decode_start(&start);
+    if is_export_start(&text) {
+        return Look::Export;
+    }
     let text = text.trim_start();
     let entry = text.strip_prefix('[').map_or(text, str::trim_start);
     let is_object = |after: &str| after.trim_start().starts_with('"');
@@ -314,7 +361,8 @@ mod tests {
     use tempfile::NamedTempFile;
 
     use super::{
-        is_own_file, open, read_event_files, read_within, text_in, text_of, Content, File, Lines,
+        is_own_file, open, read_event_files, read_export_files, read_within, text_in, text_of,
+        Content, File, Lines,
     };
     use crate::formats;
     use crate::json::parse_json;
@@ -446,6 +494,11 @@ mod tests {
         };
         let read = || read_event_files(&[(0, event.clone())], context).is_ok();
         assert_eq!(waits(read), (true, true));
+        let export = include_str!("../tests/fixtures/otel_convention.json");
+        let (_kept, export) = file(format!("{export}{blank}").as_bytes());
+        let parts = [("part".to_owned(), export)];
+        let read = || read_export_files(&parts, context).is_ok();
+        assert_eq!(waits(read), (true, true));
     }
 
     #[test]
@@ -483,8 +536,12 @@ mod tests {
     fn a_large_text_that_is_damaged_needs_no_memory_for_its_values() {
         let numbers = "0,".repeat(9 << 20);
         let cut = format!("[{numbers}");
-        let most = peak_of(|| assert_eq!(parse_json(&cut), None));
-        assert!(most < 6 * cut.len() as u64, "{most}");
+        let of_text = peak_of(|| assert_eq!(parse_json(&cut), None));
+        let not_json = Err(TraceError::NotJson.to_string());
+        let of_file = peak_of(|| assert_eq!(traces(cut.as_bytes(), 10 * cut.len()), not_json));
+        for most in [of_text, of_file] {
+            assert!(most < 6 * cut.len() as u64, "{most}");
+        }
         // What can be mended is still read.
         let value = parse_json(&format!("[{numbers}NaN]")).unwrap();
         assert_eq!(value.as_array().unwrap().last(), Some(&Value::Null));
@@ -528,7 +585,7 @@ mod tests {
                 prop::sample::select(vec![
                     OWN, OWN, ROW, LOG, LIST, "\n", "\n", "\n", "\r\n", " ", "{", "}", "[", "]", ",", "1",
                     "NaN", "\"a", r#"{"harness": "h"}"#, r#"{"role": "assistant"}"#,
-                    r#"{"messages": []}"#, "{\"messages\":\n[]}",
+                    r#"{"messages": []}"#, "{\"messages\":\n[]}", r#"{"resourceSpans": []}"#,
                 ]),
                 0..14,
             ),

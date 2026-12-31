@@ -73,7 +73,7 @@ impl Name {
 }
 
 /// What a path says about its run.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(crate) struct Names<'a>([Option<&'a str>; Name::ALL.len()]);
 
 impl<'a> Names<'a> {

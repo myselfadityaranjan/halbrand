@@ -73,7 +73,7 @@ YES. What sets these agents apart in one harness does not fully carry over to th
   -> Compare them within one harness at a time, and say which.
 ```
 
-`check` reads the traces of OpenHands, mini-swe-agent, SWE-agent, Claude Code, Codex and Inspect, and the jobs folder of [Harbor](https://github.com/harbor-framework/harbor) with `--layout harbor`. For any other harness, write [one JSON object per line](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/data-contract.md#a-format-you-can-write-yourself).
+`check` reads the traces of OpenHands, mini-swe-agent, SWE-agent, Claude Code, Codex and Inspect, [traces of OpenTelemetry](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/data-contract.md#traces-of-opentelemetry) in OTLP JSON, and the jobs folder of [Harbor](https://github.com/harbor-framework/harbor) with `--layout harbor`. For any other harness, write [one JSON object per line](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/data-contract.md#a-format-you-can-write-yourself).
 
 [Is it the agent or the harness?](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/harness-check.md) explains every answer, how it is measured and how often it is wrong.
 

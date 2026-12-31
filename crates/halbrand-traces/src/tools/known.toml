@@ -47,6 +47,13 @@ workflow = "other"
 think = "ignore"
 task_tracker = "ignore"
 finish = "finish"
+# The agent SDK names the spans of its tools after the class of the action. All tools of MCP servers
+# share the class MCPToolAction, so nothing says what these do.
+TerminalAction = { shell = "command", typed = "is_input" }
+FileEditorAction = { by = "command", values = { view = "read", create = "edit", str_replace = "edit", insert = "edit", undo_edit = "edit" } }
+ThinkAction = "ignore"
+TaskTrackerAction = "ignore"
+FinishAction = "finish"
 
 [opencode]
 bash = { shell = "command" }
@@ -248,3 +255,8 @@ web_search = "other"
 think = "ignore"
 todo_write = "ignore"
 submit = "finish"
+
+# Any program that writes spans of OpenTelemetry. Only tools that the reader of these spans has named
+# itself belong here.
+[otel]
+handoff = "other"

@@ -642,6 +642,12 @@ fn pokes() -> Vec<(&'static str, String)> {
     };
     let harbor_call = json!({"function_name": "poke", "arguments": nothing});
     let harbor_step = json!({"source": "agent", "tool_calls": [harbor_call]});
+    let span = json!({"traceId": "a".repeat(32), "spanId": "a".repeat(16), "name": "poke",
+    "startTimeUnixNano": "1", "attributes": [
+        {"key": "codex.tool.phase", "value": {"stringValue": "dispatch"}}
+    ]});
+    let question = json!({"traceId": "a".repeat(32), "spanId": "b".repeat(16),
+        "name": "run_sampling_request", "startTimeUnixNano": "1"});
     vec![
         (
             "own",
@@ -689,6 +695,7 @@ fn pokes() -> Vec<(&'static str, String)> {
                 json!({"type": "response_item", "payload": {"type": "poke_call"}}),
             ]),
         ),
+        ("otel", json!({"resourceSpans": [{"scopeSpans": [{"spans": [span, question]}]}]}).to_string()),
     ]
 }
 
@@ -704,9 +711,10 @@ fn the_printed_list_of_tools_can_be_filled_in_for_every_format() {
             "inspect" | "solver" => "*",
             _ => "{task}",
         };
-        // The path names the harness, or only the file does. A list of messages does not say it.
+        // The path names the harness, or only the file does. Not every format says it.
         let named_by = ["{harness}", "*"];
-        for harness in &named_by[..if format == "messages" { 1 } else { 2 }] {
+        let is_silent = matches!(format, "messages" | "otel");
+        for harness in &named_by[..if is_silent { 1 } else { 2 }] {
             let layout: Layout = format!("{harness}/{{agent}}/{task}.jsonl").parse().unwrap();
             let read = |tools: &ToolMap| {
                 let found = read_folder(root.path(), &layout, tools);
@@ -2230,6 +2238,41 @@ fn a_missing_or_doubled_event_makes_an_openhands_run_unreadable() {
     assert_eq!(reason(), "oh/a: its event 5 is missing");
     write("5-x", "{");
     assert_eq!(reason(), "oh/a: its event 5 is not valid JSON");
+    fs::write(root.path().join("oh/a/t/events/event-5-x.json"), b"\xff").unwrap();
+    let no_text = "oh/a: its event 5 cannot be read: it is not text in UTF-8 or UTF-16";
+    assert_eq!(reason(), no_text);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_run_with_events_of_its_own_is_no_link() {
+    let root = TempDir::new().unwrap();
+    let event = json!({"kind": "ActionEvent", "tool_name": "terminal", "tool_call":
+        {"arguments": "{\"command\": \"ls\"}"}, "action": {"kind": "x"}});
+    let link = |target: &str, name: &str| {
+        let name = root.path().join(name);
+        fs::create_dir_all(name.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(root.path().join(target), name).unwrap();
+    };
+    let first = "oh/b/t/events/event-0-x.json";
+    for name in [
+        first,
+        "oh/b/t/events/event-1-x.json",
+        "oh/c/t/events/event-1-x.json",
+        "fork/events/event-1-x.json",
+    ] {
+        write(root.path(), name, event.to_string());
+    }
+    link(first, "oh/c/t/events/event-0-x.json");
+    link(first, "fork/events/event-0-x.json");
+    link("oh/b", "oh/a");
+    link("oh/b/t", "latest");
+    let layout = "{harness}/{agent}/{task}/events".parse().unwrap();
+    let found = read_folder(root.path(), &layout, &ToolMap::default()).unwrap();
+    let agents: Vec<&str> = found.runs.iter().map(|run| &*run.agent).collect();
+    assert_eq!(agents, ["b", "c"]);
+    assert_eq!(found.linked, ["oh/a/t/events"]);
+    assert_eq!(found.outside.traces, ["fork/events"]);
 }
 
 #[test]
@@ -2295,6 +2338,42 @@ fn harbor_trials_keep_their_reward_and_cost_and_can_have_the_newer_log() {
     assert_eq!((outcome.score, outcome.cost_usd), (None, Some(0.6)));
     let plain = plan_default(&folder());
     assert!(plain.trials.iter().all(|trial| trial.outcome.is_none()));
+}
+
+#[test]
+fn a_log_of_spans_in_a_trial_of_harbor_has_the_same_warnings_as_elsewhere() {
+    let root = TempDir::new().unwrap();
+    for (name, model) in [("1", "a"), ("2", "b")] {
+        harbor_trial(root.path(), name, model, json!({}));
+        let spans = include_str!("fixtures/otel_claude_code.jsonl");
+        write(
+            root.path(),
+            &format!("job/{name}/agent/trajectory.json"),
+            spans,
+        );
+    }
+    let report = plan(&root, "harbor").unwrap().report;
+    let left_out = "Tool calls in OpenTelemetry traces that a subagent made";
+    let warnings = report.warnings.iter();
+    let warnings = warnings.filter(|warning| warning.starts_with(left_out));
+    assert_eq!(warnings.count(), 1, "{:?}", report.warnings);
+}
+
+#[test]
+fn only_a_file_that_cannot_be_read_may_be_no_run_of_its_own() {
+    let refused = |second: &str| {
+        let root = TempDir::new().unwrap();
+        write(root.path(), "h/a/1/t.json", trace());
+        write(root.path(), "h/a/2/t.json", second);
+        problem(plan(&root, "{harness}/{agent}/*/{task}.json"))
+    };
+    let unread = "h/a/2/t.json cannot be read, so it may be no run of its own";
+    assert!(refused("{").contains(unread));
+    // The file of a run that was cut short is still about a run.
+    let cut_short = trace().replace("LimitsExceeded", "RateLimitError");
+    let refused = refused(&cut_short);
+    assert!(refused.contains("h/a/2/t.json is the second"), "{refused}");
+    assert!(!refused.contains("cannot be read"), "{refused}");
 }
 
 #[test]

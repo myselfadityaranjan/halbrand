@@ -31,6 +31,7 @@ $ halbrand import small.jsonl --out json.hb --json
         1,
         1
       ],
+      "spans": null,
       "steps": 51,
       "traces": 12,
       "unclear_commands": 0,
@@ -55,6 +56,7 @@ $ halbrand import small.jsonl --out json.hb --json
         1,
         1
       ],
+      "spans": null,
       "steps": 39,
       "traces": 12,
       "unclear_commands": 0,
@@ -79,6 +81,7 @@ $ halbrand import small.jsonl --out json.hb --json
         1,
         1
       ],
+      "spans": null,
       "steps": 39,
       "traces": 12,
       "unclear_commands": 0,
@@ -103,6 +106,7 @@ $ halbrand import small.jsonl --out json.hb --json
         1,
         1
       ],
+      "spans": null,
       "steps": 39,
       "traces": 12,
       "unclear_commands": 0,

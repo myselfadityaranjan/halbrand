@@ -206,6 +206,7 @@ def test_repeated_runs_and_versions_are_kept_apart(folder: Path, tmp_path: Path)
         "commands": 12,
         "unclear_commands": 0,
         "unknown_programs": {},
+        "spans": None,
     }
     assert report["runs"][0].keys() == ImportedRuns.__annotations__.keys()
     assert "mini did not run in the same version" in report["warnings"][0]

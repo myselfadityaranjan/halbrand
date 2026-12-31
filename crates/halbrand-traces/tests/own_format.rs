@@ -64,6 +64,7 @@ fn steps_name_an_action_or_a_tool() {
             model: None,
             complete: true,
             says_end: false,
+            spans: None,
         }
     );
     assert_eq!(steps(second.actions.as_ref().unwrap()), ["test"]);

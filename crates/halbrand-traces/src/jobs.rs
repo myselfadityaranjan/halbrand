@@ -153,7 +153,7 @@ pub(crate) fn read_jobs(
     let describes_trial =
         |name: &str| name.ends_with("result.json") || name.ends_with("config.json");
     let trials = files.iter().filter(|(name, _)| describes_trial(name));
-    let linked = linked(folder, trials);
+    let linked = linked(folder, trials.map(|(name, file)| (name, vec![file])));
     let read: Vec<(&String, Entry)> = files
         .par_iter()
         .filter(|(name, _)| !linked.contains(name) && !stop.load(Ordering::Relaxed))
@@ -233,6 +233,7 @@ fn read_trial(files: &Files, name: &str, folder: &str, result: &File, tools: &To
         Err(reason) => (Err(reason), None),
     };
     let cost_of_log = trace.as_ref().ok().and_then(|t| t.outcome.cost_usd);
+    let spans = trace.as_ref().ok().and_then(|t| t.origin.spans.clone());
     Entry::Run(Box::new(Run {
         group: None,
         harness_version: trial.agent_info.version.filter(|v| !v.is_empty()),
@@ -252,6 +253,7 @@ fn read_trial(files: &Files, name: &str, folder: &str, result: &File, tools: &To
         trace: trace.and_then(|t| t.actions.map_err(|problem| problem.to_string())),
         content_sha256,
         says_end: true,
+        spans,
         harness,
     }))
 }
@@ -333,7 +335,7 @@ fn parts_of<'a>(files: &'a Files, folder: &str, log: &'a File) -> Result<Vec<Par
 /// Reads a log from all of its parts. The last one has the costs of all.
 fn read_parts(parts: &[Part], context: Context) -> Result<Vec<Trace>, String> {
     let files: Vec<&File> = parts.iter().map(|(_, file)| *file).collect();
-    let texts = texts_of(&files)?;
+    let texts = texts_of(&files, |_, problem| problem)?;
     let mut texts = parts.iter().zip(&texts.value);
     let Some((_, first)) = texts.next() else {
         return Ok(Vec::new());

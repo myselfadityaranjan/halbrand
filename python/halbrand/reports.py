@@ -82,11 +82,37 @@ AssessmentState = Literal["issued", "abstain", "insufficient", "unsupported", "d
 # --- halbrand import -----------------------------------------------------------------------------
 
 
+class SpanCounts(TypedDict):
+    """What traces of OpenTelemetry leave open about the runs of one agent in one harness.
+
+    `written_by` names the libraries that wrote the tool calls. The examples are files.
+    """
+
+    calls: int
+    calls_without_arguments: int
+    overlapping_calls: int
+    calls_not_run: int
+    calls_of_subagents: int
+    calls_outside: int
+    traces_without_calls: int
+    unknown_operations: list[str]
+    written_by: list[str]
+    lacking_spans: int
+    lacking_ends: int
+    incomplete_example: str | None
+    without_agent: int
+    without_agent_example: str | None
+    files_of_several: int
+    several_example: str | None
+    files_of_parts: int
+
+
 class ImportedRuns(TypedDict):
     """What was read of one agent in one harness.
 
     `runs_per_task` holds the fewest and the most runs of a task. `copy_example` names two files
-    that hold the same, and `other_model` a model that does not look like the agent.
+    that hold the same, and `other_model` a model that does not look like the agent. `spans` is only
+    there for traces of OpenTelemetry.
     """
 
     harness: str
@@ -106,6 +132,7 @@ class ImportedRuns(TypedDict):
     commands: int
     unclear_commands: int
     unknown_programs: dict[str, int]
+    spans: SpanCounts | None
 
 
 class UnreadableTraces(TypedDict):

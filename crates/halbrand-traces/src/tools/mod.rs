@@ -165,10 +165,10 @@ impl ToolMap {
         tools.chain(same).collect()
     }
 
-    /// The tools of one run. `harness` is its name in the study, and `table` the name that the
+    /// The tools of one run. `harness` is its name in the study, and `tables` are the names that the
     /// trace itself stands for.
-    pub(crate) fn of(&self, harness: Option<&str>, table: &str) -> Tools<'_> {
-        let names = harness.into_iter().chain([table]);
+    pub(crate) fn of(&self, harness: Option<&str>, tables: &[&str]) -> Tools<'_> {
+        let names = harness.into_iter().chain(tables.iter().copied());
         let names: Vec<String> = names.flat_map(|name| self.sections_for(name)).collect();
         let own = names.iter().filter_map(|name| self.own.tools.get(name));
         let own: Vec<_> = own.chain(self.own.tools.get(ANY)).collect();

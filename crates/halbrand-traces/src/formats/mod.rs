@@ -9,6 +9,7 @@ mod inspect;
 mod mini_swe_agent;
 mod openhands;
 mod openhands_sdk;
+mod otel;
 mod outage;
 mod own;
 mod swe_agent;
@@ -23,6 +24,7 @@ use crate::trace::{read_value, Context, Trace, TraceError};
 
 pub(crate) use atif::CONTINUED;
 pub(crate) use inspect::from_archive;
+pub(crate) use otel::{is_export_start, read as read_exports, refuse_binary};
 
 /// How many lines, or files, are looked at to find out what something is.
 pub(crate) const LOOKED_AT: usize = 10;
@@ -34,21 +36,41 @@ pub(crate) type Line = (usize, Value);
 /// Reads the text of a file.
 pub(crate) fn read(text: &str, context: Context) -> Traces {
     let lines = || parse_lines(text, 1);
-    let mut full = text.lines().filter(|line| !line.trim().is_empty());
-    let first = full.next().filter(|_| full.next().is_some());
-    // A first line that is a value cannot be the start of one that goes over several lines.
-    if first.is_none_or(|line| parse_json(line).is_none()) {
-        if let Some(data) = parse_json(text) {
-            return read_value(data, context);
-        }
+    let kind = match one_value(text) {
+        Ok(Some(data)) => return read_value(data, context),
+        Ok(None) => Kind::of(lines()),
+        Err(problem) => Err(problem),
+    };
+    if let Err(TraceError::NotJson) = kind {
+        otel::refuse_other_text(text)?;
     }
-    if first.is_none() {
-        return Err(TraceError::NotJson);
-    }
-    match Kind::of(lines())? {
+    match kind? {
         Kind::Nothing => Ok(Vec::new()),
         Kind::Alone(kind) => kind.read(lines(), context),
         Kind::Together => together(lines().collect::<Result<_, _>>()?, context),
+    }
+}
+
+/// The value that a text holds as a whole, or `None` if it can hold one on each line.
+fn one_value(text: &str) -> Result<Option<Value>, TraceError> {
+    let mut full = text.lines().filter(|line| !line.trim().is_empty());
+    let first = full.next().filter(|_| full.next().is_some());
+    // A first line that is a value cannot be the start of one that goes over several lines.
+    if first.is_some_and(|line| parse_json(line).is_some()) {
+        return Ok(None);
+    }
+    match parse_json(text) {
+        None if first.is_none() => Err(TraceError::NotJson),
+        value => Ok(value),
+    }
+}
+
+/// All values in the text of a file, which is one value, a list of them, or one on each line.
+pub(crate) fn values(text: &str) -> Result<Vec<Value>, TraceError> {
+    match one_value(text) {
+        Ok(Some(Value::Array(values))) => Ok(values),
+        Ok(Some(value)) => Ok(vec![value]),
+        Ok(None) | Err(_) => parse_lines(text, 1).map(|line| Ok(line?.1)).collect(),
     }
 }
 
@@ -80,7 +102,10 @@ pub(crate) fn from_list(entries: &[Value], context: Context) -> Traces {
         vec![openhands_sdk::read(entries, context)]
     } else if openhands::is_log(entries) {
         vec![openhands::read(entries, context)]
+    } else if otel::is_export(entries) {
+        otel::read(entries, context)?
     } else {
+        otel::refuse_other_forms(entries)?;
         Vec::new()
     })
 }
