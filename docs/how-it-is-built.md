@@ -76,6 +76,7 @@ The Python code is in `python/halbrand`. The browser package is in `packages/hal
 | Stops | Look at the study at each moment at which a command could be killed | `crates/halbrand/tests/stops.rs` |
 | Fuzzing | Change files at random and look for a crash | [`fuzz/`](https://github.com/myselfadityaranjan/halbrand/blob/main/fuzz/README.md) |
 | Parity | Python and the browser must give the same text for the same recording, to the last digit | `tests/test_west_gate_parity.py` |
+| Browser | Record pages in Chrome, and look at what was recorded and sent | `packages/halbrand-browser/test/browser` |
 | Conformance | Put 12 faults into complete studies, each of which must be noticed | [Conformance](conformance.md) |
 | Documentation | Run the commands on these pages, and compare what they print. Compare the tables with the code. | `crates/halbrand/tests/pages.rs` |
 | Mutation | Break the code on purpose and see whether a test fails | By hand, with [cargo-mutants](https://mutants.rs/) |
