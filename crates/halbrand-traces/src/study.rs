@@ -812,8 +812,8 @@ fn outside(found: &Found) -> Vec<String> {
                     .to_owned()
             }
             None => format!(
-                "Say with --layout where the path names the harness, the agent and the task, or \
-                 move {them} out of the folder."
+                "Say in the layout (--layout on the command line) where the path names the \
+                 harness, the agent and the task, or move {them} out of the folder."
             ),
         };
         warnings.push(format!(
@@ -984,7 +984,8 @@ fn nothing_in_common(harnesses: &BTreeSet<&str>, by_task: &ByTask) -> Option<Str
         .collect();
     Some(format!(
         "No task was run in more than one harness, so the harnesses cannot be compared: for \
-         example {}. If these are the same task, change --layout so that they get the same name.",
+         example {}. If these are the same task, change the layout (--layout on the command line) \
+         so that they get the same name.",
         examples.join(" and ")
     ))
 }

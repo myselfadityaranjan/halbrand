@@ -70,8 +70,9 @@ pub enum ImportError {
     #[error("there are no files in {folder}")]
     NoFiles { folder: String },
     #[error(
-        "no file in {folder} matches the layout {layout}, for example {example}. Say with --layout \
-         where the path names the harness, the agent and the task{hint}"
+        "no file in {folder} matches the layout {layout}, for example {example}. Say in the layout \
+         (--layout on the command line) where the path names the harness, the agent and the \
+         task{hint}"
     )]
     NoMatch {
         folder: String,
@@ -304,8 +305,8 @@ pub fn read_folder_until(
     if found.runs.is_empty() {
         let hint = found.outside.traces.first().map(|file| {
             format!(
-                ". {file} is a trace, so say with --layout where its path names the harness, the \
-                 agent and the task"
+                ". {file} is a trace, so say in the layout (--layout on the command line) where \
+                 its path names the harness, the agent and the task"
             )
         });
         return Err(ImportError::NoTrials {
@@ -671,14 +672,14 @@ fn read_paths(
         some.find_map(|(file, source)| Some((file, source.offer(tools)?)))
     };
     let hint = if has_results {
-        ". This looks like a jobs folder of Harbor, which needs --layout harbor".to_owned()
+        ". This looks like a jobs folder of Harbor, which needs the layout 'harbor'".to_owned()
     } else if let (Some(file), Some(wider)) = (found.outside.traces.first(), &found.outside.wider) {
-        format!(". {file} is a trace, and --layout '{wider}' fits it")
+        format!(". {file} is a trace, and the layout '{wider}' fits it")
     } else if let Some((file, _)) = named() {
         let folders = "*/".repeat(file.matches('/').count());
         let ending = Path::new(file).extension().unwrap_or_default();
         let layout = format!("{folders}*.{}", ending.to_string_lossy());
-        format!(". {file} names its runs itself, so --layout '{layout}' is enough for it")
+        format!(". {file} names its runs itself, so the layout '{layout}' is enough for it")
     } else if let Some((file, offer)) = offered() {
         format!(". {file} holds {offer}, some of which can be these names")
     } else {

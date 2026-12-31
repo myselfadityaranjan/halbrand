@@ -190,7 +190,8 @@ impl fmt::Display for UnknownTools {
             f,
             "Halbrand does not know what some tools in these traces do, so it cannot say how the \
              agents worked. Put these lines into a file such as tools.toml, replace each question \
-             mark by what the tool does, and add --tools tools.toml:\n\n{}\n\n\
+             mark by what the tool does, and give this file as 'tools' (--tools tools.toml on the \
+             command line):\n\n{}\n\n\
              A tool can be read, search, edit, run, test or other. Use ignore for planning, finish \
              for the call that hands in the result, and {{ shell = \"command\" }} for a tool that \
              runs the shell command in its argument 'command'",

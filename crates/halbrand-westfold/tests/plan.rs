@@ -2280,7 +2280,7 @@ fn the_screen_says_how_many_kinds_of_missing_runs_it_left_out() {
         add(&mut tables, "t00", "agent-00", "Y");
         report(&tables).to_string()
     };
-    assert!(missing(11).contains("\n  ... and 1 more, listed with --json\n"));
+    assert!(missing(11).contains("\n  ... and 1 more, listed in the JSON report (--json)\n"));
     let ten = missing(10);
     assert!(
         ten.contains("agent-09") && !ten.contains("more, listed"),
@@ -2373,7 +2373,7 @@ fn many_long_names_fit_on_one_screen() {
         // Each row takes 3 lines, and there is no room for another one.
         assert!((38..=40).contains(&screen.lines().count()), "{screen}");
         assert!(screen.lines().all(|line| line.chars().count() <= 100));
-        let more = format!("\n  ... and {more} more, listed with --json\n");
+        let more = format!("\n  ... and {more} more, listed in the JSON report (--json)\n");
         assert!(screen.contains(&more), "{screen}");
     }
 }

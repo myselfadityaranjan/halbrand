@@ -375,7 +375,7 @@ fn nothing_usable_says_what_was_found_instead() {
     write(root.path(), "job/trial/result.json", "{}");
     let text = problem(plan(&root, "{harness}/{agent}/{task}.json"));
     assert!(
-        text.starts_with("1 file in ") && text.contains("--layout harbor"),
+        text.starts_with("1 file in ") && text.contains("the layout 'harbor'"),
         "{text}"
     );
 
@@ -1864,7 +1864,7 @@ fn nothing_that_fits_says_which_layout_would() {
     let root = TempDir::new().unwrap();
     write(root.path(), "h/a/t1.jsonl", session("1"));
     let refused = problem(plan(&root, "{harness}/{agent}/{task}.json"));
-    let hint = "h/a/t1.jsonl is a trace, and --layout '{harness}/{agent}/{task}.json*' fits it";
+    let hint = "h/a/t1.jsonl is a trace, and the layout '{harness}/{agent}/{task}.json*' fits it";
     assert!(refused.ends_with(hint), "{refused}");
 }
 
@@ -2114,7 +2114,7 @@ fn a_file_that_names_its_runs_needs_no_names_in_the_layout() {
         write(root.path(), "README.md", "about these runs");
         write(root.path(), name, log);
         let refused = problem(plan(&root, "{harness}/{agent}/{task}.json"));
-        let hint = format!(". {name} names its runs itself, so --layout '{layout}' is enough");
+        let hint = format!(". {name} names its runs itself, so the layout '{layout}' is enough");
         assert!(refused.contains(&hint), "{refused}");
         let layout = layout.parse().unwrap();
         let found = read_folder(root.path(), &layout, &ToolMap::default()).unwrap();
@@ -2125,7 +2125,7 @@ fn a_file_that_names_its_runs_needs_no_names_in_the_layout() {
     write(root.path(), "h/a/t.json", "{}");
     write(root.path(), "output.jsonl", rows);
     let refused = problem(plan(&root, "{harness}/{agent}/{task}.json"));
-    let hint = ". output.jsonl names its runs itself, so --layout '*.jsonl' is enough";
+    let hint = ". output.jsonl names its runs itself, so the layout '*.jsonl' is enough";
     assert!(refused.contains(hint), "{refused}");
     // This one does not name its task.
     let root = TempDir::new().unwrap();
@@ -2440,7 +2440,8 @@ fn a_folder_without_trials_is_no_job_of_harbor() {
     write(root.path(), "h/a/t1.json", numbered("1"));
     let refused = problem(plan(&root, "harbor"));
     let end = "none of its folders has the result.json of a trial. h/a/t1.json is a trace, so say \
-               with --layout where its path names the harness, the agent and the task";
+               in the layout (--layout on the command line) where its path names the harness, the \
+               agent and the task";
     assert!(refused.ends_with(end), "{refused}");
 }
 

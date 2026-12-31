@@ -111,7 +111,7 @@ fn names_that_the_layout_leaves_out_are_asked_for_with_what_the_file_says() {
     let asked = problem(&root, BY_TASK);
     let end = format!("traces.jsonl holds {holds}, some of which can be these names");
     assert!(
-        asked.contains("Say with --layout where the path names"),
+        asked.contains("Say in the layout (--layout on the command line) where the path names"),
         "{asked}"
     );
     assert!(asked.ends_with(&end), "{asked}");

@@ -121,7 +121,7 @@ This is about a part of the study, so the report was not stored in it.
 [exit 4]
 
 $ halbrand check unknown-tools.jsonl
-! error: Halbrand does not know what some tools in these traces do, so it cannot say how the agents worked. Put these lines into a file such as tools.toml, replace each question mark by what the tool does, and add --tools tools.toml:
+! error: Halbrand does not know what some tools in these traces do, so it cannot say how the agents worked. Put these lines into a file such as tools.toml, replace each question mark by what the tool does, and give this file as 'tools' (--tools tools.toml on the command line):
 ! 
 ! [mini]
 ! patch = "?"  # 4 calls in 4 runs

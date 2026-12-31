@@ -216,7 +216,7 @@ patch = "?"  # 4 calls in 4 runs
 shell = "?"  # 4 calls in 4 runs, with command
 
 $ halbrand import unknown-tools.jsonl --out unknown.hb
-! error: Halbrand does not know what some tools in these traces do, so it cannot say how the agents worked. Put these lines into a file such as tools.toml, replace each question mark by what the tool does, and add --tools tools.toml:
+! error: Halbrand does not know what some tools in these traces do, so it cannot say how the agents worked. Put these lines into a file such as tools.toml, replace each question mark by what the tool does, and give this file as 'tools' (--tools tools.toml on the command line):
 ! 
 ! [mini]
 ! patch = "?"  # 4 calls in 4 runs
