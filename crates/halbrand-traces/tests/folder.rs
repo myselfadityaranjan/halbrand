@@ -646,6 +646,8 @@ fn pokes() -> Vec<(&'static str, String)> {
     "startTimeUnixNano": "1", "attributes": [
         {"key": "codex.tool.phase", "value": {"stringValue": "dispatch"}}
     ]});
+    let question = json!({"traceId": "a".repeat(32), "spanId": "b".repeat(16),
+        "name": "run_sampling_request", "startTimeUnixNano": "1"});
     vec![
         (
             "own",
@@ -693,7 +695,7 @@ fn pokes() -> Vec<(&'static str, String)> {
                 json!({"type": "response_item", "payload": {"type": "poke_call"}}),
             ]),
         ),
-        ("otel", json!({"resourceSpans": [{"scopeSpans": [{"spans": [span]}]}]}).to_string()),
+        ("otel", json!({"resourceSpans": [{"scopeSpans": [{"spans": [span, question]}]}]}).to_string()),
     ]
 }
 
@@ -2351,7 +2353,7 @@ fn a_log_of_spans_in_a_trial_of_harbor_has_the_same_warnings_as_elsewhere() {
         );
     }
     let report = plan(&root, "harbor").unwrap().report;
-    let left_out = "Tool calls of subagents in OpenTelemetry traces are left out";
+    let left_out = "Tool calls in OpenTelemetry traces that a subagent made";
     let warnings = report.warnings.iter();
     let warnings = warnings.filter(|warning| warning.starts_with(left_out));
     assert_eq!(warnings.count(), 1, "{:?}", report.warnings);

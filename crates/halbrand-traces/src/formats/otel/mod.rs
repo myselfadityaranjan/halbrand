@@ -1,5 +1,6 @@
 //! Traces of OpenTelemetry in OTLP JSON, which many tools can write.
 
+mod links;
 mod names;
 mod runs;
 mod span;
@@ -11,10 +12,11 @@ use halbrand_anor::shortened;
 use serde::de::IgnoredAny;
 use serde_json::Value;
 
+use self::links::Role;
 use self::names::{
-    AGENT_NAME, ANY_TOOLS, CONVERSATION, KINDS, MODEL, NOT_RUN, OPERATION, SERVICE, TOOL_CALLS,
+    AGENT_NAME, ANY_TOOLS, CONVERSATION, KINDS, MODEL, OPERATION, SERVICE, TOOL_CALLS,
 };
-use self::runs::{find_runs, Found, Role, Run};
+use self::runs::{find_runs, Found, Run};
 use self::span::{read_spans, Span};
 use super::outage::{refuse_outage, refuse_outage_code};
 use super::Traces;
@@ -58,7 +60,7 @@ pub(crate) fn read(lines: &[Value], context: Context) -> Traces {
         roles,
         of_subagents,
         outside,
-        questions,
+        without_calls,
     } = find_runs(&spans)?;
     let file = File {
         spans: &spans,
@@ -83,7 +85,7 @@ pub(crate) fn read(lines: &[Value], context: Context) -> Traces {
     if let Some(first) = traces.first_mut().and_then(|t| t.origin.spans.as_mut()) {
         let others = lines.iter().filter(|line| line.get(SIGNALS[0]).is_none());
         first.skipped_lines = others.count();
-        first.skipped_questions = questions;
+        first.traces_without_calls = without_calls;
         first.calls_of_subagents += of_subagents;
         first.calls_outside = outside;
         first.unknown_operations = file.unknown_operations();
@@ -127,7 +129,6 @@ impl File<'_> {
             conversation: conversation.map(|(_, id)| id.to_owned()),
             has_agent: agent.is_some(),
             lacks_spans: run.lacks_spans,
-            lacks_attributes: self.lacks_attributes(run),
             calls_of_subagents: run.of_subagents,
             ..Spans::default()
         };
@@ -182,6 +183,9 @@ impl File<'_> {
         last_agents: &[&Span],
         found: &mut Spans,
     ) -> Result<Actions, TraceError> {
+        if let Some(doubt) = &run.doubt {
+            return Err(doubt.clone());
+        }
         for error in last_agents.iter().map(|agent| agent.error()) {
             refuse_outage(error)?;
             refuse_outage_code(error)?;
@@ -213,14 +217,13 @@ impl File<'_> {
         let mut times = Vec::new();
         for (start, tool, span, call) in calls {
             found.lacks_ends |= span.end.is_none();
-            if span.shows(NOT_RUN.0) {
+            if call.never_ran {
                 recorder.request();
                 found.calls_not_run += 1;
                 continue;
             }
             let arguments = span.arguments();
             found.calls += 1;
-            found.nested_calls += usize::from(call.is_nested);
             found.calls_without_arguments += usize::from(arguments.is_none());
             let library = span.written_by.map(|name| shortened(name, SHOWN));
             found.written_by.extend(library);
@@ -228,18 +231,8 @@ impl File<'_> {
             let ms = i64::try_from(start / NANOSECONDS_PER_MS).ok();
             recorder.call(tool, &arguments.map_or(Value::Null, Value::Object), ms);
         }
-        found.lacks_ends |= last_agents.iter().any(|agent| agent.end.is_none());
         found.overlapping_calls = overlapping(&times);
         Ok(recorder.finish(None))
-    }
-
-    /// Whether a span lost attributes that could change what the run says. Its operation can be among
-    /// them, so any span can have been a call. Questions to a model often have too many attributes,
-    /// but they are known.
-    fn lacks_attributes(&self, run: &Run) -> bool {
-        let has_lost = |at: &usize| self.spans[*at].has_lost_attributes;
-        let is_question = |at: &usize| matches!(self.roles[*at], Role::Model);
-        run.spans.iter().any(|at| has_lost(at) && !is_question(at))
     }
 
     /// Operations that Halbrand does not know, one of which could be the call of a tool.

@@ -91,15 +91,14 @@ class SpanCounts(TypedDict):
     calls: int
     calls_without_arguments: int
     overlapping_calls: int
-    nested_calls: int
     calls_not_run: int
     calls_of_subagents: int
     calls_outside: int
+    traces_without_calls: int
     unknown_operations: list[str]
     written_by: list[str]
     lacking_spans: int
     lacking_ends: int
-    lacking_attributes: int
     incomplete_example: str | None
     without_agent: int
     without_agent_example: str | None

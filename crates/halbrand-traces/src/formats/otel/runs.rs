@@ -1,36 +1,55 @@
-//! Finds the runs of agents among the spans of a file, and which calls each of them made.
+//! Finds the runs of agents among the spans of a file, and which calls each of them made. A run
+//! whose spans do not prove that gets a doubt, and is not used.
 
-use std::collections::{HashMap, HashSet};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::mem;
 
+use halbrand_anor::shortened;
+
+use super::links::{is_tool_over_mcp, Links, Place, Role};
 use super::names::{
-    Agent, Name, Sign, AGENTS, AGENT_NAME, CHAINS, CONVERSATION, LONGEST_NAME, MCP_CALL, MCP_CALLS,
-    MODEL_CALLS, NO_TOOLS, NO_TOOL_CALLS, OF_SUBAGENT, OPERATION, OPERATIONS, REPEATED_CALLS,
-    STARTS_SUBAGENT, TOOL_CALLS, TRACE_OF_SUBAGENT,
+    Agent, CONVERSATION, MCP_CALL, MCP_METHOD, NODE, PARTS, TOOL, TRACE_OF_SUBAGENT,
 };
 use super::span::Span;
+use crate::spans::SHOWN;
 use crate::trace::TraceError;
 
-const SAME_IDS: &str = "several of its runs have the same ids, which happens if a program starts \
-     with the same seed for random numbers each time. Write each run into a file of its own, and \
-     say with {run} in the layout where the path numbers them";
+const STOPPED: &str = "the span of its agent is missing or has no end, so it was stopped or its \
+     last spans were not sent, and calls can be missing. End the program so that all spans are \
+     sent, or write a span of the agent (invoke_agent)";
+const LACKS_SPANS: &str = "spans are missing that can have stood in it, so a call can be missing. \
+     Export all spans of its trace";
+const LACKS_ATTRIBUTES: &str = "one of its spans lost attributes, so it can have been a call. \
+     Raise OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT";
+const SEVERAL_AGENTS: &str = "the span above several of its agents is missing, so they can be one \
+     run or several. Export that span, write a trace for each run, or name the conversation of \
+     each (gen_ai.conversation.id)";
+const SEVERAL_STEPS: &str =
+    "several steps of its trace made calls and none is marked as an agent, \
+     so they can be one run or several. Write a trace for each run, or name the conversation of \
+     each (gen_ai.conversation.id)";
+const CAN_BE_SUBAGENT: &str = "it began below a missing span while something else in its trace \
+     went on, so it can be a subagent. Export all spans, or write a trace for each run";
+const SEVERAL_CONVERSATIONS: &str = "its spans name several conversations, but not all of them \
+     say which. Name the conversation in all spans (gen_ai.conversation.id)";
 
 /// What was found in a file.
+#[derive(Default)]
 pub(super) struct Found<'a> {
-    /// In the order in which their traces begin in the file.
     pub runs: Vec<Run>,
     /// What each span is.
     pub roles: Vec<Role<'a>>,
-    /// How many calls were made in traces of subagents, which are no runs.
+    /// How many calls outside of the runs were made by subagents or inside another call.
     pub of_subagents: usize,
-    /// How many calls belong to no agent.
+    /// How many calls belong to no agent, or were recorded by a server.
     pub outside: usize,
-    /// How many traces hold only one question to a model that a server passed on.
-    pub questions: usize,
+    /// How many traces, or conversations in them, hold work but neither an agent nor a call.
+    pub without_calls: usize,
 }
 
 /// One run, as places in the list of spans.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Default)]
 pub(super) struct Run {
     /// The span of its agent, if there is one.
     pub agent: Option<usize>,
@@ -38,592 +57,664 @@ pub(super) struct Run {
     pub calls: Vec<usize>,
     /// How many calls its subagents made.
     pub of_subagents: usize,
-    /// Whether spans of its trace are missing, because others name them as their parent.
-    pub lacks_spans: bool,
     /// All of its spans, besides those of its subagents.
     pub spans: Vec<usize>,
+    /// Whether the span above its agent is missing.
+    pub lacks_spans: bool,
+    /// Why its spans do not prove that these are its calls.
+    pub doubt: Option<TraceError>,
 }
 
-/// What a span is, as far as it matters for a run.
-#[derive(Clone, Copy)]
-pub(super) enum Role<'a> {
-    Agent(Agent),
-    Call(Call<'a>),
-    /// A step around others. As soon as these are known, it is a runner, a step or nothing special.
-    Chain,
-    /// The topmost step around others, without an agent. The last one says how the run ended.
-    Step,
-    /// A question to a model that something else asked. A program that writes nothing around its
-    /// questions writes nothing around its runs either.
-    Model,
-    /// Work of a kind that Halbrand does not know.
-    Unknown(&'a str),
-    Other,
+impl Run {
+    /// The first doubt counts.
+    fn refuse(&mut self, problem: impl Into<String>) {
+        self.doubt.get_or_insert_with(|| not_proven(problem));
+    }
 }
 
-/// The call of a tool, with all that is compared with other spans. A span can have any number of
-/// attributes, so nobody should look for them once more for each span below it.
-#[derive(Clone, Copy)]
-pub(super) struct Call<'a> {
-    /// The name of the tool, if the span has it.
-    pub tool: Option<&'a str>,
-    /// The harness whose tools these are.
-    pub tools: &'static str,
-    /// Whether it stands below another call, with no agent in between. That depends on its place.
-    pub is_nested: bool,
-    id: Option<&'a str>,
-    written_by: Option<&'a str>,
-    repeats: Repeats,
-    is_of_subagent: bool,
-    is_over_mcp: bool,
-    /// Whether what stands below it is the work of a subagent.
-    starts_subagent: bool,
+fn not_proven(problem: impl Into<String>) -> TraceError {
+    let problem = problem.into();
+    TraceError::NotProven { problem }
 }
 
-/// Whether a call can be the one right around it once more, as another library saw it.
-#[derive(Clone, Copy)]
-enum Repeats {
-    Always,
-    IfSameTool,
-    /// By its id. If one of the two has none, by its tool, but only if another library wrote it.
-    IfSameCall,
+/// Something that went on for a while: a run, or work that belongs to no agent.
+struct Work<'a> {
+    run: Run,
+    conversation: Option<&'a str>,
+    start: u64,
+    end: u64,
+    /// The missing span above it.
+    below: Option<u64>,
+    is_from_outside: bool,
 }
 
-impl<'a> Role<'a> {
-    pub fn of(span: &Span<'a>) -> Self {
-        let is_named = |names: &[Name], name: &str| names.iter().any(|(known, _)| *known == name);
-        let shows_any = |signs: &[(Sign, &str)]| signs.iter().any(|(sign, _)| span.shows(*sign));
-        let Some(row) = TOOL_CALLS.iter().find(|row| span.shows(row.sign)) else {
-            let mut agents = AGENTS.iter();
-            let agent = agents.find(|(sign, ..)| span.shows(*sign));
-            let is_known = |name: &str| name.contains("memory") || is_named(OPERATIONS, name);
-            let unknown = span.text(OPERATION).filter(|name| !is_known(name));
-            return match agent {
-                Some((_, agent, _)) => Self::Agent(*agent),
-                None if shows_any(CHAINS) => Self::Chain,
-                None if span.parent.is_some() && shows_any(MODEL_CALLS) => Self::Model,
-                None => unknown.map_or(Self::Other, Self::Unknown),
-            };
-        };
-        let tool = span.tool(row);
-        if is_named(NO_TOOL_CALLS, span.name) || tool.is_some_and(|tool| is_named(NO_TOOLS, tool)) {
-            return Self::Other;
+/// Finds the runs in all traces. Each topmost agent is a run with everything inside it. If a trace,
+/// or one of several conversations in it, has none, then all of it is one run.
+pub(super) fn find_runs<'a>(spans: &[Span<'a>]) -> Result<Found<'a>, TraceError> {
+    let links = Links::new(spans)?;
+    let mut found = Found::default();
+    let mut runs = Vec::new();
+    let mut of_nobody = HashSet::new();
+    for trace in &links.traces {
+        let is_of_subagent = |at: &usize| spans[*at].first(TRACE_OF_SUBAGENT).is_some();
+        if trace.iter().any(is_of_subagent) {
+            let is_call = |at: &&usize| links.is_another_call(**at);
+            let calls = trace.iter().filter(is_call).count();
+            found.of_subagents += calls;
+            found.without_calls += usize::from(calls == 0);
+            continue;
         }
-        let mut marked = OF_SUBAGENT.iter();
-        let mut starting = STARTS_SUBAGENT.iter();
-        Self::Call(Call {
-            tool,
-            tools: row.tools,
-            is_nested: false,
-            id: span.call_id(),
-            written_by: span.written_by,
-            repeats: if shows_any(REPEATED_CALLS) {
-                Repeats::Always
-            } else if shows_any(MCP_CALLS) {
-                Repeats::IfSameTool
-            } else {
-                Repeats::IfSameCall
-            },
-            is_of_subagent: marked
-                .any(|(sign, mark, _)| span.shows(*sign) && span.text(mark).is_some()),
-            is_over_mcp: span.shows(MCP_CALL.0),
-            starts_subagent: starting.any(|(sign, tools, _)| {
-                span.shows(*sign) && tool.is_some_and(|tool| tools.contains(&tool))
-            }),
+        let (of_trace, others) = works_in(trace, &links, &mut found);
+        let (of_trace, calls) = check_missing(trace, &links, of_trace, others, &mut found);
+        runs.extend(of_trace);
+        of_nobody.extend(calls);
+    }
+    found.outside = check_outside(&links, &mut runs, &of_nobody);
+    let runs = runs.into_iter().map(|work| work.run);
+    found.runs = runs.map(|run| without_copies(run, &links)).collect();
+    found.roles = links.roles;
+    Ok(found)
+}
+
+/// The runs in a trace, and the work in it that belongs to no agent.
+fn works_in<'a>(
+    trace: &[usize],
+    links: &Links<'_, 'a>,
+    found: &mut Found,
+) -> (Vec<Work<'a>>, Vec<Work<'a>>) {
+    let mut of_agents: BTreeMap<usize, Run> = BTreeMap::new();
+    let mut loose: BTreeMap<Option<&str>, Vec<usize>> = BTreeMap::new();
+    for at in trace.iter().copied() {
+        let place = &links.places[at];
+        let run = place.agent.map(|agent| of_agents.entry(agent).or_default());
+        match run {
+            Some(run) if place.is_of_others => {
+                run.of_subagents += usize::from(links.is_another_call(at));
+            }
+            Some(run) => run.spans.push(at),
+            None if place.is_of_others => {
+                found.of_subagents += usize::from(links.is_another_call(at));
+            }
+            None => loose.entry(links.conversations[at]).or_default().push(at),
+        }
+    }
+    let runs = of_agents.into_iter();
+    let runs = runs.map(|(agent, run)| of_agent(agent, run, links));
+    let mut runs: Vec<Work> = runs.collect();
+    let with_agent: HashSet<_> = runs.iter().map(|run| run.conversation).collect();
+    let mut others = Vec::new();
+    for (conversation, spans) in loose {
+        let has_agent = with_agent.contains(&conversation);
+        let is_nothing = |at: &usize| matches!(links.roles[*at], Role::Other | Role::Record(_));
+        if spans.iter().all(is_nothing) {
+            continue;
+        }
+        found.without_calls += usize::from(!has_agent && calls(&spans, links).is_empty());
+        // What hangs below a missing span can go on for longer than its own spans say.
+        let mut parts: BTreeMap<(Option<u64>, bool), Vec<usize>> = BTreeMap::new();
+        for at in spans {
+            let below = links.places[at].below;
+            let is_from_outside = below.is_some() && links.is_from_outside(at);
+            let below = below.filter(|_| !is_from_outside);
+            parts.entry((below, is_from_outside)).or_default().push(at);
+        }
+        for ((below, is_from_outside), spans) in parts {
+            let is_whole = below.is_none() && !is_from_outside;
+            if is_whole && !has_agent && is_of_agent(&spans, links) {
+                runs.push(without_agent(conversation, spans, links));
+                continue;
+            }
+            let work = spans.iter().filter(|at| links.roles[**at].is_work());
+            let Some(start) = work.map(|at| links.period(*at).0).min() else {
+                continue;
+            };
+            let end = match below {
+                Some(_) => u64::MAX,
+                None => last_end(&spans, links),
+            };
+            others.push(Work {
+                run: Run {
+                    calls: calls(&spans, links),
+                    spans,
+                    ..Run::default()
+                },
+                conversation,
+                start,
+                end,
+                below,
+                is_from_outside,
+            });
+        }
+    }
+    (runs, others)
+}
+
+fn calls(spans: &[usize], links: &Links) -> Vec<usize> {
+    let is_call = |at: &usize| matches!(links.roles[*at], Role::Call(_));
+    spans.iter().copied().filter(is_call).collect()
+}
+
+/// Whether something in these spans shows that an agent made the calls in them. A gateway or a
+/// server writes calls as well.
+fn is_of_agent(spans: &[usize], links: &Links) -> bool {
+    let has = |is: fn(&Role) -> bool| spans.iter().any(|at| is(&links.roles[*at]));
+    has(|role| matches!(role, Role::Call(_)))
+        && has(|role| !matches!(role, Role::Call(_) | Role::Record(_) | Role::Other))
+}
+
+/// When the last one of the topmost spans above these ended.
+fn last_end(spans: &[usize], links: &Links) -> u64 {
+    let ends = spans.iter().map(|at| links.period(links.places[*at].top).1);
+    ends.max().unwrap_or(u64::MAX)
+}
+
+/// The run of a topmost agent.
+fn of_agent<'a>(agent: usize, mut run: Run, links: &Links<'_, 'a>) -> Work<'a> {
+    let (span, place) = (&links.spans[agent], &links.places[agent]);
+    let (start, mut end) = links.period(agent);
+    let is_from_outside = place.below.is_some() && links.is_from_outside(agent);
+    run.agent = Some(agent);
+    run.calls = calls(&run.spans, links);
+    run.lacks_spans = place.below.is_some() && !is_from_outside;
+    // Then the span is missing that says what else belongs to the run, and whose it is.
+    let is_part = PARTS.iter().any(|(name, _)| *name == span.name);
+    if place.below.is_some() && (is_part || span.text(NODE.0).is_some()) {
+        run.refuse(STOPPED);
+        end = u64::MAX;
+    }
+    check_spans(&mut run, links);
+    Work {
+        run,
+        conversation: links.conversations[agent],
+        start,
+        end,
+        below: place.below,
+        is_from_outside,
+    }
+}
+
+/// The run that is all of a trace, or all of a conversation in it.
+fn without_agent<'a>(
+    conversation: Option<&'a str>,
+    spans: Vec<usize>,
+    links: &Links<'_, 'a>,
+) -> Work<'a> {
+    let first = spans.iter().copied();
+    let first = first.filter(|at| links.is_first_of_conversation(*at));
+    let first: Vec<(u64, u64)> = first.map(|at| links.period(at)).collect();
+    let end = match &first[..] {
+        [(_, end)] => *end,
+        // Nothing says when such a conversation was over.
+        _ => last_end(&spans, links),
+    };
+    let mut run = Run {
+        calls: calls(&spans, links),
+        spans,
+        ..Run::default()
+    };
+    check_spans(&mut run, links);
+    let steps = run.calls.iter().filter_map(|at| links.places[*at].step);
+    if steps.collect::<HashSet<_>>().len() > 1 {
+        run.refuse(SEVERAL_STEPS);
+    }
+    Work {
+        run,
+        conversation,
+        start: first.iter().map(|(start, _)| *start).min().unwrap_or(0),
+        end,
+        below: None,
+        is_from_outside: false,
+    }
+}
+
+/// Looks for what the spans of a run leave open by themselves.
+fn check_spans(run: &mut Run, links: &Links) {
+    let has_no_end = |at: usize| {
+        let can_hold_calls = matches!(links.roles[at], Role::Agent(_) | Role::Step);
+        links.places[at].is_open || (can_hold_calls && links.spans[at].end.is_none())
+    };
+    if run.spans.iter().any(|at| has_no_end(*at)) {
+        run.refuse(STOPPED);
+    }
+    let can_be_call = run.spans.iter().find_map(|at| match links.roles[*at] {
+        Role::Unclear => Some(not_proven(LACKS_ATTRIBUTES)),
+        Role::Unknown(name) if links.spans[*at].first(TOOL).is_some() => {
+            let name = shortened(name, SHOWN);
+            Some(TraceError::UnknownCall { name })
+        }
+        _ => None,
+    });
+    run.doubt = run.doubt.take().or(can_be_call);
+    // Whatever an agent talked about while it worked, that is one run.
+    let beside = run
+        .spans
+        .iter()
+        .filter(|at| !links.places[**at].is_in_agent);
+    let beside = beside.filter(|at| !matches!(links.roles[**at], Role::Agent(Agent::Agent)));
+    let beside: Vec<&Span> = beside.map(|at| &links.spans[*at]).collect();
+    let has_several = CONVERSATION.iter().any(|(name, _)| {
+        let mut named = beside.iter().filter_map(|span| span.text(name));
+        let first = named.next();
+        named.any(|other| Some(other) != first)
+    });
+    if has_several {
+        run.refuse(SEVERAL_CONVERSATIONS);
+    }
+}
+
+/// Periods of time, sorted by their start, each with the latest end up to there.
+struct Times(Vec<(u64, u64)>);
+
+impl Times {
+    fn new(mut periods: Vec<(u64, u64)>) -> Self {
+        periods.sort_unstable();
+        let mut latest = 0;
+        for (_, end) in &mut periods {
+            latest = latest.max(*end);
+            *end = latest;
+        }
+        Self(periods)
+    }
+
+    fn overlap(&self, (start, end): (u64, u64)) -> bool {
+        let started = self.0.partition_point(|(other, _)| *other <= end);
+        started > 0 && self.0[started - 1].1 >= start
+    }
+}
+
+/// What hangs below a span that is missing.
+#[derive(Default)]
+struct Gap {
+    start: Option<u64>,
+    /// The spans right below it.
+    parts: BTreeMap<usize, Part>,
+}
+
+/// What hangs together below a missing span.
+#[derive(Default)]
+struct Part {
+    /// Whether it holds more than questions to a model, so that it cannot stand in one.
+    holds_more: bool,
+    /// Whether a session of MCP asked for something else than the call of a tool.
+    is_of_session: bool,
+}
+
+/// What a run did, and when.
+struct Doing<'a> {
+    programs: HashSet<Option<&'a str>>,
+    calls: Times,
+    calls_and_questions: Times,
+}
+
+impl<'a> Doing<'a> {
+    fn of(run: &Run, links: &Links<'_, 'a>) -> Self {
+        let is_other = |at: &&usize| matches!(links.roles[**at], Role::Other);
+        let of_agent = run.spans.iter().filter(|at| !is_other(at));
+        let work = run.spans.iter().filter(|at| links.roles[**at].is_work());
+        let periods = |spans: &mut dyn Iterator<Item = &usize>| {
+            Times::new(spans.map(|at| links.period(*at)).collect())
+        };
+        Self {
+            programs: of_agent.map(|at| links.spans[*at].service).collect(),
+            calls: periods(&mut run.calls.iter()),
+            calls_and_questions: periods(&mut work.into_iter()),
+        }
+    }
+
+    /// Whether the missing span was no call of this run. It was none if another program wrote
+    /// everything below it while the run waited for a call, or for a question to a model.
+    fn explains(&self, gap: &Gap, links: &Links) -> bool {
+        gap.parts.iter().all(|(top, part)| {
+            let is_own = self.programs.contains(&links.spans[*top].service);
+            let waited = match part.holds_more {
+                true => &self.calls,
+                false => &self.calls_and_questions,
+            };
+            (!is_own || links.is_from_outside(*top))
+                && (part.is_of_session || waited.overlap(links.period(*top)))
         })
     }
 }
 
-impl Call<'_> {
-    /// Whether this call inside another one is the same call once more.
-    fn repeats(&self, outer: &Self) -> bool {
-        let ids = outer.id.zip(self.id);
-        let tools = outer.tool.zip(self.tool);
-        let libraries = outer.written_by.zip(self.written_by);
-        ids.is_some_and(|(outer, id)| outer == id)
-            || match self.repeats {
-                Repeats::Always => true,
-                // A model can have chosen the tool in which it was asked.
-                _ if outer.starts_subagent => false,
-                Repeats::IfSameTool => {
-                    tools.is_some_and(|(outer, tool)| is_tool_over_mcp(outer, tool))
-                }
-                Repeats::IfSameCall => {
-                    ids.is_none()
-                        && tools.is_some_and(|(outer, tool)| outer == tool)
-                        && libraries.is_some_and(|(outer, library)| outer != library)
-                }
-            }
+/// Finds the runs that can lack a call because of a missing span, and those that can be subagents
+/// or parts of another run. Gives the runs, and the calls that belong to no agent.
+fn check_missing<'a>(
+    trace: &[usize],
+    links: &Links<'_, 'a>,
+    mut runs: Vec<Work<'a>>,
+    others: Vec<Work<'a>>,
+    found: &mut Found,
+) -> (Vec<Work<'a>>, Vec<usize>) {
+    let mut gaps: BTreeMap<u64, Gap> = BTreeMap::new();
+    for at in trace {
+        let Place { top, below, .. } = links.places[*at];
+        let Some(below) = below else { continue };
+        let gap = gaps.entry(below).or_default();
+        let start = links.spans[*at].start;
+        gap.start = gap.start.into_iter().chain(start).min();
+        let part = gap.parts.entry(top).or_default();
+        let role = links.roles[*at];
+        part.holds_more |= !matches!(role, Role::Question | Role::Step | Role::Other);
+        let span = &links.spans[*at];
+        part.is_of_session |= span.text(MCP_METHOD.0).is_some() && !span.shows(MCP_CALL.0);
     }
-}
+    let explained = check_gaps(&gaps, links, &mut runs, &others);
+    let mut refused: HashMap<Option<&str>, Vec<(u64, u64)>> = HashMap::new();
+    for run in runs.iter().filter(|run| run.run.doubt.is_some()) {
+        let of_conversation = refused.entry(run.conversation).or_default();
+        of_conversation.push((run.start, run.end));
+    }
+    let refused: HashMap<_, Times> = refused
+        .into_iter()
+        .map(|(conversation, periods)| (conversation, Times::new(periods)))
+        .collect();
 
-/// Where a span stands among the others of its trace.
-#[derive(Clone, Copy, Default)]
-struct Place {
-    /// The topmost span of an agent, from this span up.
-    top: Option<usize>,
-    /// The nearest agent or call from this span up.
-    nearest: Option<usize>,
-    /// The same from the span above.
-    outer: Option<usize>,
-    /// Whether an agent that starts below would be a subagent.
-    is_in_agent: bool,
-    /// Whether a call that starts below would be nested. This and the one above also hold across a
-    /// lost span.
-    is_in_call: bool,
-    is_in_step: bool,
-    /// Whether a server wrote this span or one above.
-    is_in_server: bool,
-    /// Whether this span belongs to a subagent.
-    is_of_subagent: bool,
-    /// Whether what stands below it does.
-    starts_subagent: bool,
-    /// Whether a span above is missing.
-    is_cut_off: bool,
-    /// Whether this is a call that a server of MCP wrote, or something below it, and the span is
-    /// missing that links it to an agent.
-    is_unlinked: bool,
-}
-
-impl Place {
-    /// The place of a span below this one.
-    fn below(self, at: usize, role: Role, span: &Span) -> Self {
-        let place = Self {
-            outer: self.nearest,
-            is_in_server: self.is_in_server || span.is_of_server,
-            is_of_subagent: self.is_of_subagent || self.starts_subagent,
-            ..self
+    let mut of_nobody = Vec::new();
+    let mut cut: BTreeMap<Option<&str>, [Vec<Work>; 2]> = BTreeMap::new();
+    let mut kept = Vec::new();
+    for run in runs {
+        match run.below {
+            Some(_) if !run.is_from_outside => {
+                cut.entry(run.conversation).or_default()[0].push(run)
+            }
+            _ => kept.push(run),
+        }
+    }
+    for work in others {
+        let went_on = refused.get(&work.conversation);
+        let is_of_refused = |start| went_on.is_some_and(|runs| runs.overlap((start, start)));
+        match work.below {
+            // It happened inside a call of a run.
+            Some(below) if explained.contains(&below) => {
+                found.of_subagents += work.run.calls.len();
+            }
+            // It can be a part of a run that is refused already.
+            Some(below) if gaps[&below].start.is_some_and(is_of_refused) => {}
+            Some(_) => cut.entry(work.conversation).or_default()[1].push(work),
+            None => of_nobody.extend(work.run.calls),
+        }
+    }
+    for [agents, beside] in cut.into_values() {
+        let with_calls = agents.iter().filter(|agent| !agent.run.calls.is_empty());
+        let with_calls: HashSet<_> = with_calls.map(|agent| agent.below).collect();
+        // Such as an agent that finds a title. It is another run, or changes nothing.
+        let is_title = |Work { run, below, .. }: &Work| {
+            run.calls.is_empty() && run.doubt.is_none() && with_calls.contains(below)
         };
-        match role {
-            Role::Agent(agent) => {
-                let is_of_subagent = place.is_of_subagent || self.is_in_agent;
-                Self {
-                    top: self.top.or((!is_of_subagent).then_some(at)),
-                    nearest: Some(at),
-                    is_in_agent: agent == Agent::Agent,
-                    is_of_subagent,
-                    ..place
-                }
-            }
-            // Only an agent calls a tool, also if its own span is not there.
-            Role::Call(call) => Self {
-                nearest: Some(at),
-                is_in_agent: true,
-                is_in_call: true,
-                is_of_subagent: place.is_of_subagent || call.is_of_subagent,
-                starts_subagent: call.starts_subagent,
-                is_unlinked: self.is_unlinked
-                    || (self.is_cut_off
-                        && self.nearest.is_none()
-                        && call.is_over_mcp
-                        && span.is_of_server),
-                ..place
-            },
-            Role::Step => Self {
-                is_in_step: true,
-                ..place
-            },
-            Role::Chain | Role::Model | Role::Unknown(_) | Role::Other => place,
-        }
-    }
-}
-
-/// What stands above a span.
-#[derive(Clone, Copy)]
-enum Parent {
-    Nothing,
-    /// A span that is not in the file. It stands below the only span of its trace without a parent,
-    /// if that one is there.
-    Missing(Option<usize>),
-    Span(usize),
-}
-
-/// Finds the runs in all traces. In each trace, the topmost span of an agent is a run with
-/// everything below it, unless it stands below a call. If it has no such span, or if the span
-/// around all of them seems to be lost, the whole trace is one run, or one for each conversation in
-/// it.
-pub(super) fn find_runs<'a>(spans: &[Span<'a>]) -> Result<Found<'a>, TraceError> {
-    // Of a span that is there several times, the first one that has ended counts.
-    let mut at_id: HashMap<(u128, u64), usize> = HashMap::new();
-    for (at, span) in spans.iter().enumerate() {
-        let kept = at_id.entry((span.trace, span.id)).or_insert(at);
-        if spans[*kept].start != span.start {
-            return Err(SAME_IDS.to_owned().into());
-        }
-        if spans[*kept].end.is_none() && span.end.is_some() {
-            *kept = at;
-        }
-    }
-    let mut traces: Vec<Vec<usize>> = Vec::new();
-    let mut trace_of: HashMap<u128, usize> = HashMap::new();
-    for (at, span) in spans.iter().enumerate() {
-        if at_id[&(span.trace, span.id)] != at {
+        let (titles, agents): (Vec<_>, Vec<_>) = agents.into_iter().partition(is_title);
+        kept.extend(titles);
+        if beside.is_empty() && agents.len() < 2 {
+            kept.extend(agents);
             continue;
         }
-        let trace = *trace_of.entry(span.trace).or_insert(traces.len());
-        if trace == traces.len() {
-            traces.push(Vec::new());
-        }
-        traces[trace].push(at);
-    }
-    let roots = traces.iter().map(|trace| {
-        let mut roots = trace.iter().filter(|at| spans[**at].parent.is_none());
-        roots.next().copied().filter(|_| roots.next().is_none())
-    });
-    let roots: Vec<Option<usize>> = roots.collect();
-    let parents = spans.iter().map(|span| match span.parent {
-        None => Parent::Nothing,
-        Some(parent) => match at_id.get(&(span.trace, parent)) {
-            Some(at) => Parent::Span(*at),
-            None => Parent::Missing(roots[trace_of[&span.trace]]),
-        },
-    });
-    let parents: Vec<Parent> = parents.collect();
-    let mut roles: Vec<Role> = spans.iter().map(Role::of).collect();
-    let sessions = sessions(&traces, spans, &mut roles, &parents);
-    let mut roles = settled(&roles, &parents);
-    let places = places(spans, &mut roles, &parents);
-
-    let is_of_subagent = |trace: &Vec<usize>| {
-        let mut spans = trace.iter().map(|at| &spans[*at]);
-        spans.any(|span| span.first(TRACE_OF_SUBAGENT).is_some())
-    };
-    let are_of_crew = |runs: &[Run]| are_of_lost_crew(runs, spans, &parents);
-    let (mut runs, mut of_subagents, mut outside, mut questions) = (Vec::new(), 0, 0, 0);
-    for trace in &traces {
-        let (mut of_trace, beside) = runs_in(trace, &roles, &places, &sessions, are_of_crew);
-        if matches!(&of_trace[..], [run] if is_question(run, &roles, &places)) {
-            of_trace.clear();
-            questions += 1;
-        }
-        if is_of_subagent(trace) {
-            let calls = of_trace
-                .iter()
-                .map(|run| run.calls.len() + run.of_subagents);
-            of_subagents += calls.sum::<usize>() + beside;
+        let problem = if agents.is_empty() {
+            STOPPED
         } else {
-            runs.extend(of_trace);
-            outside += beside;
-        }
-    }
-    Ok(Found {
-        runs,
-        roles,
-        of_subagents,
-        outside,
-        questions,
-    })
-}
-
-/// Finds the traces that hold several conversations, as a job writes that starts one after the
-/// other. For each of their spans, it gives the first one of its conversation. The job itself is no
-/// agent.
-fn sessions(
-    traces: &[Vec<usize>],
-    spans: &[Span],
-    roles: &mut [Role],
-    parents: &[Parent],
-) -> Vec<Option<usize>> {
-    let conversation = |at: usize| spans[at].first(CONVERSATION);
-    // The topmost span that names one, from each span up.
-    let topmost = from_above(
-        parents,
-        |top| top,
-        |top: Option<usize>, at| top.or_else(|| conversation(at).map(|_| at)),
-    );
-    let mut sessions = vec![None; spans.len()];
-    for trace in traces {
-        let named = trace.iter().copied().filter(|at| topmost[*at] == Some(*at));
-        let named = named.filter_map(|at| Some((at, conversation(at)?)));
-        let named: Vec<(usize, (&str, &str))> = named.collect();
-        let mut first: HashMap<&str, usize> = HashMap::new();
-        for (at, (_, id)) in &named {
-            first.entry(id).or_insert(*at);
-        }
-        // Two attributes can name one conversation in two ways. An agent is a run by itself.
-        let attributes: HashSet<&str> = named.iter().map(|(_, (name, _))| *name).collect();
-        let is_of_agent = |(at, _): &(usize, _)| matches!(roles[*at], Role::Agent(_));
-        // Then the conversations are those of helpers.
-        let is_beside = |at: &usize| match roles[*at] {
-            // A server does not know the conversation.
-            Role::Call(_) => topmost[*at].is_none() && !spans[*at].is_of_server,
-            Role::Agent(Agent::Agent) | Role::Model => topmost[*at].is_none(),
-            _ => false,
+            SEVERAL_AGENTS
         };
-        if first.len() < 2
-            || attributes.len() > 1
-            || named.iter().any(is_of_agent)
-            || trace.iter().any(is_beside)
-        {
+        let mut parts = agents.into_iter().chain(beside);
+        let Some(mut all) = parts.next() else {
+            continue;
+        };
+        for part in parts {
+            all.start = all.start.min(part.start);
+            all.end = all.end.max(part.end);
+            all.run.spans.extend(part.run.spans);
+            all.run.calls.extend(part.run.calls);
+            all.run.of_subagents += part.run.of_subagents;
+            all.run.doubt = all.run.doubt.or(part.run.doubt);
+        }
+        if all.run.agent.is_none() && !is_of_agent(&all.run.spans, links) {
+            of_nobody.extend(all.run.calls);
             continue;
         }
-        for (at, (_, id)) in &named {
-            sessions[*at] = Some(first[id]);
+        all.run.refuse(problem);
+        kept.push(all);
+    }
+    (kept, of_nobody)
+}
+
+/// The work that went on for longest up to a time, and the same below another missing span.
+#[derive(Default)]
+struct Latest(Vec<(u64, Option<u64>)>);
+
+impl Latest {
+    fn add(&mut self, end: u64, below: Option<u64>) {
+        match self.0.iter_mut().find(|(_, other)| *other == below) {
+            Some((latest, _)) => *latest = end.max(*latest),
+            None => self.0.push((end, below)),
         }
-        for at in trace.iter().copied() {
-            match (topmost[at], roles[at]) {
-                (Some(top), _) => sessions[at] = sessions[top],
-                (None, Role::Chain) => roles[at] = Role::Other,
-                _ => {}
-            }
+        self.0.sort_unstable_by_key(|(end, _)| Reverse(*end));
+        self.0.truncate(2);
+    }
+}
+
+/// Looks at what went on when the first span below a missing one began. The missing one can have
+/// stood in that. Gives the missing spans that were steps inside a call of a run.
+fn check_gaps(
+    gaps: &BTreeMap<u64, Gap>,
+    links: &Links,
+    runs: &mut [Work],
+    others: &[Work],
+) -> HashSet<u64> {
+    let mut runs_below: HashMap<u64, Vec<usize>> = HashMap::new();
+    for (number, run) in runs.iter().enumerate() {
+        if let Some(id) = run.below {
+            runs_below.entry(id).or_default().push(number);
         }
     }
-    sessions
-}
+    let numbers = (0..runs.len()).map(Some);
+    let all = runs
+        .iter()
+        .zip(numbers)
+        .chain(others.iter().zip([None].into_iter().cycle()));
+    let mut all: Vec<_> = all
+        .map(|(work, run)| (work.start, work.end, work.below, run))
+        .collect();
+    all.sort_unstable();
+    let mut all = all.into_iter().peekable();
+    let mut gaps: Vec<_> = gaps.iter().collect();
+    gaps.sort_by_key(|(_, gap)| gap.start);
 
-/// What the spans are, seen from what stands right inside them.
-fn settled<'a>(roles: &[Role<'a>], parents: &[Parent]) -> Vec<Role<'a>> {
-    // Marks all spans from each of these up to the nearest agent or call around it.
-    let around = |is_it: fn(&Role) -> bool| {
-        let mut is_around = vec![false; roles.len()];
-        let these = roles.iter().zip(parents).filter(|(role, _)| is_it(role));
-        for (_, parent) in these {
-            let mut next = *parent;
-            while let Parent::Span(at) = next {
-                let was_here = mem::replace(&mut is_around[at], true);
-                if was_here || matches!(roles[at], Role::Agent(_) | Role::Call(_)) {
-                    break;
-                }
-                next = parents[at];
-            }
-        }
-        is_around
-    };
-    let agents = around(|role| matches!(role, Role::Agent(_)));
-    let calls = around(|role| matches!(role, Role::Call(_)));
-    let models = around(|role| matches!(role, Role::Model));
-    let roles = roles.iter().enumerate().map(|(at, role)| match *role {
-        // Such as a crew, a pipeline or the span of the program that asked for the agent.
-        Role::Agent(_) if agents[at] && !calls[at] => Role::Agent(Agent::Runner),
-        Role::Chain if !agents[at] && !matches!(parents[at], Parent::Nothing) => Role::Step,
-        // The model chose what else is called there, and not the agent that made this call.
-        Role::Call(call) if calls[at] && models[at] => Role::Call(Call {
-            starts_subagent: true,
-            ..call
-        }),
-        role => role,
-    });
-    roles.collect()
-}
-
-/// Finds the place of each span. What a chain, a step or a call is depends on that, so it gets the
-/// rest of its role here.
-fn places(spans: &[Span], roles: &mut [Role], parents: &[Parent]) -> Vec<Place> {
-    let cut = |place| Place {
-        nearest: None,
-        is_cut_off: true,
-        ..place
-    };
-    from_above(parents, cut, |above: Place, at| {
-        let around = above.nearest.map(|nearest| roles[nearest]);
-        match roles[at] {
-            // It is a step of that agent.
-            Role::Chain if matches!(around, Some(Role::Agent(_))) => roles[at] = Role::Other,
-            Role::Chain => roles[at] = Role::Agent(Agent::Runner),
-            Role::Step if around.is_some() || above.is_in_step => roles[at] = Role::Other,
-            Role::Call(ref mut call) => call.is_nested = above.is_in_call,
-            _ => {}
-        }
-        above.below(at, roles[at], &spans[at])
-    })
-}
-
-/// Works out something for each span from the same for the span above it, without going any way
-/// twice. What stands below a lost span gets it from the only first span of its trace, as far as
-/// `cut` leaves it.
-fn from_above<T: Copy + Default>(
-    parents: &[Parent],
-    cut: impl Fn(T) -> T,
-    mut below: impl FnMut(T, usize) -> T,
-) -> Vec<T> {
-    let mut found: Vec<Option<T>> = vec![None; parents.len()];
-    let mut was_on_way = vec![false; parents.len()];
-    for start in 0..parents.len() {
-        let mut way = Vec::new();
-        let mut next = Parent::Span(start);
-        let mut above = loop {
-            match next {
-                Parent::Nothing => break T::default(),
-                Parent::Span(at) => match found[at] {
-                    Some(above) => break above,
-                    None if !was_on_way[at] => {
-                        was_on_way[at] = true;
-                        way.push(at);
-                        next = parents[at];
-                    }
-                    // Spans that stand above each other in a circle have no beginning either.
-                    None => next = Parent::Missing(None),
-                },
-                Parent::Missing(root) => {
-                    let of_root = root.map(|root| {
-                        let of_root = &mut found[root];
-                        *of_root.get_or_insert_with(|| below(T::default(), root))
-                    });
-                    break cut(of_root.unwrap_or_default());
-                }
-            }
+    let mut latest = Latest::default();
+    let mut going_on: Vec<usize> = Vec::new();
+    let mut doing: HashMap<usize, Doing> = HashMap::new();
+    let mut explained = HashSet::new();
+    for (id, gap) in gaps {
+        let Some(start) = gap.start else {
+            runs.iter_mut()
+                .for_each(|work| work.run.refuse(LACKS_SPANS));
+            continue;
         };
-        for at in way.into_iter().rev() {
-            above = below(above, at);
-            found[at] = Some(above);
+        while let Some((_, end, below, run)) = all.next_if(|(other, ..)| *other <= start) {
+            latest.add(end, below);
+            going_on.extend(run);
         }
-    }
-    found.into_iter().map(Option::unwrap_or_default).collect()
-}
-
-/// The runs in one trace, and how many of its calls belong to no agent.
-fn runs_in(
-    trace: &[usize],
-    roles: &[Role],
-    places: &[Place],
-    sessions: &[Option<usize>],
-    are_of_crew: impl Fn(&[Run]) -> bool,
-) -> (Vec<Run>, usize) {
-    let of_agents = trace.iter().filter(|at| places[**at].top.is_some());
-    let with_agents: HashSet<usize> = of_agents.filter_map(|at| sessions[*at]).collect();
-    let without_agent = |at: usize| sessions[at].filter(|session| !with_agents.contains(session));
-    let owner = |at: usize| places[at].top.or_else(|| without_agent(at));
-    let (runs, outside) = runs_of(owner, trace, roles, places);
-    // As in a graph whose own span was never written.
-    let calls_are_beside = outside > 0 && runs.iter().all(|run| run.calls.is_empty());
-    if calls_are_beside || are_of_crew(&runs) {
-        let whole = runs_of(|at| sessions[at], trace, roles, places);
-        if !whole.0.is_empty() {
-            return whole;
-        }
-    }
-    (runs, outside)
-}
-
-/// Whether these are the agents of a crew whose own span was never written, so that all of them
-/// stand right below the same lost span. If that one is of another program, or if the agents name
-/// different conversations, each of them is a run that something else started. So is an agent that
-/// is there several times, unless all of it was one conversation.
-fn are_of_lost_crew(runs: &[Run], spans: &[Span], parents: &[Parent]) -> bool {
-    let lost_parent = |run: &Run| {
-        let agent = run.agent?;
-        let is_lost = matches!(parents[agent], Parent::Missing(None));
-        let parent = spans[agent].parent;
-        parent.filter(|_| is_lost && !spans[agent].has_remote_parent)
-    };
-    let around: HashSet<Option<u64>> = runs.iter().map(lost_parent).collect();
-    if runs.len() < 2 || around.len() > 1 || around.contains(&None) {
-        return false;
-    }
-    let name = |run: &Run| Some(spans[run.agent?].first(AGENT_NAME)?.1);
-    let conversation = |run: &Run| {
-        let mut spans = run.spans.iter().map(|at| &spans[*at]);
-        spans.find_map(|span| Some(span.first(CONVERSATION)?.1))
-    };
-    let names: HashSet<Option<&str>> = runs.iter().map(name).collect();
-    let conversations: HashSet<Option<&str>> = runs.iter().map(conversation).collect();
-    let have_one_conversation = !conversations.contains(&None);
-    conversations.iter().flatten().count() < 2 && (have_one_conversation || names.len() > 1)
-}
-
-/// The runs in a trace, each with the agent or the first span of the conversation that owns it. If
-/// there are none, everything in the trace is one run.
-fn runs_of(
-    owner: impl Fn(usize) -> Option<usize>,
-    trace: &[usize],
-    roles: &[Role],
-    places: &[Place],
-) -> (Vec<Run>, usize) {
-    let is_call = |at: usize| match (roles[at], places[at].outer.map(|outer| roles[outer])) {
-        (Role::Call(call), Some(Role::Call(outer))) => !call.repeats(&outer),
-        (role, _) => matches!(role, Role::Call(_)),
-    };
-    let is_recorded = |at: &usize| is_call(*at) && !places[*at].is_unlinked;
-    let has_recorded = trace.iter().any(is_recorded);
-    let owners = trace.iter().copied().filter(|at| owner(*at) == Some(*at));
-    let number: HashMap<usize, usize> = owners.clone().zip(0..).collect();
-    let is_agent = |at: &usize| matches!(roles[*at], Role::Agent(_));
-    let agents: Vec<Option<usize>> = match number.is_empty() {
-        true => vec![None],
-        false => owners.map(|at| Some(at).filter(is_agent)).collect(),
-    };
-    let lacks_spans = trace.iter().any(|at| places[*at].is_cut_off);
-    let new = |agent| Run {
-        agent,
-        lacks_spans,
-        ..Run::default()
-    };
-    let mut runs: Vec<Run> = agents.into_iter().map(new).collect();
-    let mut outside = 0;
-    for at in trace.iter().copied() {
-        let place = places[at];
-        let run = match owner(at) {
-            // The agent has recorded its calls, so it has this one as well.
-            _ if place.is_unlinked && has_recorded => None,
-            _ if number.is_empty() => Some(0),
-            Some(owner) => number.get(&owner).copied(),
-            // Nothing says whose work this is, unless there is only one agent.
-            None => (place.is_cut_off && runs.len() == 1).then_some(0),
-        };
-        match run {
-            _ if place.is_of_subagent => {
-                runs[run.unwrap_or(0)].of_subagents += usize::from(is_call(at));
+        let mut others = latest.0.iter().filter(|(_, below)| *below != Some(*id));
+        if others.any(|(end, _)| *end >= start) {
+            for run in runs_below.get(id).into_iter().flatten() {
+                runs[*run].run.refuse(CAN_BE_SUBAGENT);
             }
-            Some(run) => {
-                runs[run].spans.push(at);
-                if is_call(at) {
-                    runs[run].calls.push(at);
-                }
-            }
-            None => outside += usize::from(is_call(at)),
         }
+        going_on.retain(|number| {
+            let Work {
+                run, end, below, ..
+            } = &mut runs[*number];
+            if *below == Some(*id) {
+                return true;
+            }
+            if run.doubt.is_some() || *end < start {
+                return false;
+            }
+            let doing = doing
+                .entry(*number)
+                .or_insert_with(|| Doing::of(run, links));
+            let is_explained = doing.explains(gap, links);
+            if is_explained {
+                explained.insert(*id);
+            } else {
+                run.refuse(LACKS_SPANS);
+            }
+            is_explained
+        });
     }
-    let around = |at: &usize| places[*at].outer.map(|outer| roles[outer]);
-    // What stands below the call that a server wrote is its work as well.
-    let is_of_server = |at: &usize| match (around(at), roles[*at]) {
-        (Some(outer), _) => matches!(outer, Role::Call(_)),
-        (None, Role::Call(call)) => call.is_over_mcp && places[*at].is_in_server,
-        _ => false,
-    };
-    let is_question = |at: &usize| {
-        matches!(roles[*at], Role::Model) && !matches!(around(at), Some(Role::Call(_)))
-    };
-    runs.retain(|run| {
-        let calls = run.calls.len() + run.of_subagents;
-        // The agent has these calls in another trace, or it is not in the file. If it was here, it
-        // would have asked a model.
-        let is_of_server = !run.calls.is_empty() && run.calls.iter().all(is_of_server);
-        if run.agent.is_none() && is_of_server && !run.spans.iter().any(is_question) {
-            outside += calls;
+    explained
+}
+
+/// Calls that an agent recorded, by the name that it has for the tool.
+#[derive(Default)]
+struct Recorded<'a> {
+    by_name: HashMap<&'a str, Vec<(u64, u64)>>,
+    /// The same by the name that a server has for the tool, as far as it was asked for.
+    by_tool: HashMap<&'a str, Times>,
+}
+
+impl<'a> Recorded<'a> {
+    fn add(&mut self, at: usize, links: &Links<'_, 'a>) {
+        let calls = links
+            .tool(at)
+            .map(|name| self.by_name.entry(name).or_default());
+        calls
+            .into_iter()
+            .for_each(|calls| calls.push(links.period(at)));
+    }
+
+    /// Whether the agent recorded the same call.
+    fn has(&mut self, at: usize, links: &Links<'_, 'a>) -> bool {
+        let Some(tool) = links.tool(at) else {
             return false;
-        }
-        // An agent can have done nothing but talk. Without any of this, something else was traced.
-        let is_other = |at: &usize| matches!(roles[*at], Role::Step | Role::Other);
-        run.of_subagents > 0 || !run.spans.iter().all(is_other)
-    });
-    (runs, outside)
-}
-
-/// Whether all that this trace holds is one question to a model that a server passed on. A gateway
-/// writes this for each question of an agent.
-fn is_question(run: &Run, roles: &[Role], places: &[Place]) -> bool {
-    let is_work = |at: &&usize| !matches!(roles[**at], Role::Other);
-    let mut work = run.spans.iter().filter(is_work);
-    let is_passed_on = |at: &usize| matches!(roles[*at], Role::Model) && places[*at].is_in_server;
-    run.of_subagents == 0 && work.next().is_some_and(is_passed_on) && work.next().is_none()
-}
-
-/// Whether an agent calls a tool of an MCP server by this name. It can have that of the server in
-/// front, as in `mcp__shop__buy`. Only letters and digits are compared, because programs change the
-/// rest: `admin.tools.list` becomes `admin_tools_list`, and `getUser` becomes `get_user`. Some also
-/// take out every letter that is not of ASCII.
-fn is_tool_over_mcp(name: &str, tool: &str) -> bool {
-    if name.len() > LONGEST_NAME {
-        return false;
+        };
+        let by_name = &self.by_name;
+        let times = self.by_tool.entry(tool).or_insert_with(|| {
+            let calls = by_name
+                .iter()
+                .filter(|(name, _)| is_tool_over_mcp(name, tool));
+            Times::new(calls.flat_map(|(_, periods)| periods).copied().collect())
+        });
+        times.overlap(links.period(at))
     }
-    let is_ascii = name.is_ascii();
-    let is_plain = |c: &char| c.is_alphanumeric() && (c.is_ascii() || !is_ascii);
-    let mut name = name.chars().rev();
-    let mut tool = tool.chars().rev().filter(is_plain).peekable();
-    let has_letters = tool.peek().is_some();
-    let is_end = tool.all(|c| {
-        let of_name = name.find(is_plain);
-        of_name.is_some_and(|other| other.to_lowercase().eq(c.to_lowercase()))
-    });
-    has_letters && is_end && !name.next().is_some_and(|before| is_plain(&before))
+}
+
+/// Where the call of a server has to be among those of an agent, as far as this is known.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Scope {
+    Run(usize),
+    Trace(u128),
+    File,
+}
+
+/// Looks for calls that a server or nobody recorded, while no agent did. The runs that went on then
+/// can lack them. Gives the number of all calls that belong to no agent.
+fn check_outside(links: &Links, runs: &mut [Work], of_nobody: &HashSet<usize>) -> usize {
+    let agents: HashSet<usize> = runs.iter().filter_map(|work| work.run.agent).collect();
+    let trace = |run: &Run| run.spans.first().map(|at| links.spans[*at].trace);
+    let traces: HashSet<u128> = runs.iter().filter_map(|work| trace(&work.run)).collect();
+    let is_outside = |at: &usize| match links.roles[*at] {
+        Role::Record(tool) => tool.is_some() && !links.places[*at].is_of_others,
+        _ => of_nobody.contains(at),
+    };
+    let scope = |at: usize| match links.places[at].agent {
+        Some(agent) if agents.contains(&agent) => Scope::Run(agent),
+        _ if traces.contains(&links.spans[at].trace) => Scope::Trace(links.spans[at].trace),
+        _ => Scope::File,
+    };
+    let outside: Vec<usize> = (0..links.spans.len()).filter(is_outside).collect();
+    let mut recorded: HashMap<Scope, Recorded> = HashMap::new();
+    for at in &outside {
+        recorded.entry(scope(*at)).or_default();
+    }
+    for (at, place) in links.places.iter().enumerate() {
+        let is_call = matches!(links.roles[at], Role::Call(_));
+        if !is_call || place.is_in_record || of_nobody.contains(&at) {
+            continue;
+        }
+        let scopes = [Scope::Trace(links.spans[at].trace), Scope::File];
+        for scope in place.agent.map(Scope::Run).into_iter().chain(scopes) {
+            if let Some(recorded) = recorded.get_mut(&scope) {
+                recorded.add(at, links);
+            }
+        }
+    }
+    let mut alone: HashMap<Scope, Vec<(u64, &str)>> = HashMap::new();
+    for at in &outside {
+        let scope = scope(*at);
+        if !recorded.entry(scope).or_default().has(*at, links) {
+            let tool = links.tool(*at).unwrap_or("unknown");
+            alone
+                .entry(scope)
+                .or_default()
+                .push((links.period(*at).0, tool));
+        }
+    }
+    alone.values_mut().for_each(|calls| calls.sort_unstable());
+    for Work {
+        run, start, end, ..
+    } in runs
+    {
+        let scopes = [
+            run.agent.map(Scope::Run),
+            trace(run).map(Scope::Trace),
+            Some(Scope::File),
+        ];
+        for calls in scopes
+            .into_iter()
+            .flatten()
+            .filter_map(|scope| alone.get(&scope))
+        {
+            let next = calls.partition_point(|(other, _)| other < start);
+            if let Some((_, tool)) = calls.get(next).filter(|(other, _)| other <= end) {
+                run.refuse(format!(
+                    "a call of '{}' was recorded while it went on, but not as one of its own. \
+                     Trace the calls of the agent, or leave the spans of the server out",
+                    shortened(tool, SHOWN)
+                ));
+            }
+        }
+    }
+    outside.len()
+}
+
+/// Leaves out what a client of MCP recorded about the other calls of a run. If two other libraries
+/// recorded the same calls side by side, nothing says which of them are the same.
+fn without_copies(mut run: Run, links: &Links) -> Run {
+    let is_of_client = |at: &usize| {
+        let span = &links.spans[*at];
+        span.is_of_client && span.shows(MCP_CALL.0)
+    };
+    let mut recorded = Recorded::default();
+    let others = run.calls.iter().filter(|at| !is_of_client(at));
+    others.for_each(|at| recorded.add(*at, links));
+    run.calls
+        .retain(|at| !is_of_client(at) || !recorded.has(*at, links));
+
+    let calls = run
+        .calls
+        .iter()
+        .map(|at| (links.tool(*at), links.period(*at), *at));
+    let mut calls: Vec<_> = calls.collect();
+    calls.sort_unstable();
+    let mut last: HashMap<&str, u64> = HashMap::new();
+    let mut last_tool = None;
+    for (tool, (start, end), at) in calls {
+        if mem::replace(&mut last_tool, tool) != tool {
+            last.clear();
+        }
+        let Some(library) = links.spans[at].written_by else {
+            continue;
+        };
+        if last
+            .iter()
+            .any(|(other, end)| *other != library && *end > start)
+        {
+            run.refuse(format!(
+                "two libraries recorded calls of '{}' at the same time, which can be the same \
+                 calls. Trace with only one of them",
+                shortened(tool.unwrap_or("unknown"), SHOWN)
+            ));
+            break;
+        }
+        let latest = last.entry(library).or_default();
+        *latest = end.max(*latest);
+    }
+    run
 }
