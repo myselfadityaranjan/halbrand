@@ -17,7 +17,7 @@ use serde::Serialize;
 use serde_json::Value as Json;
 
 use crate::error::{At, BundleError, Result};
-use crate::files::{is_inside, Change, Files, Snapshot};
+use crate::files::{is_inside, Change, Files, Listener, Snapshot};
 use crate::json;
 use crate::record::{
     check_each, columns_of, from_table, missing, required, to_table, OwnFields, Record,
@@ -194,8 +194,8 @@ impl Bundle {
     /// Calls `tell` with a sentence for the user when a change has waited for another program for
     /// a second.
     #[must_use]
-    pub fn on_wait(mut self, tell: fn(&str)) -> Self {
-        self.files.on_wait = tell;
+    pub fn on_wait(mut self, tell: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        self.files.on_wait = Listener::new(tell);
         self
     }
 

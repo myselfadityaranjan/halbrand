@@ -2,9 +2,12 @@
 
 mod common;
 
+use std::fmt::Debug;
 use std::fs::{self, File};
+use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -371,18 +374,29 @@ fn a_change_that_waits_for_another_program_can_be_stopped() {
 }
 
 #[test]
+fn a_bundle_can_go_to_other_threads_and_through_a_panic() {
+    fn works_anywhere<T: Send + Sync + Clone + Debug + UnwindSafe + RefUnwindSafe>(_: &T) {}
+    let (sender, _receiver) = channel::<String>();
+    let bundle = Bundle::at("s.hb").on_wait(move |text| {
+        let _ = sender.send(text.to_owned());
+    });
+    works_anywhere(&bundle);
+}
+
+#[test]
 fn a_change_says_once_that_it_has_to_wait() {
-    static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let (_folder, bundle) = empty_study();
-    let bundle = bundle.on_wait(|text| SAID.lock().unwrap().push(text.to_owned()));
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let hears = Arc::clone(&said);
+    let bundle = bundle.on_wait(move |text| hears.lock().unwrap().push(text.to_owned()));
     let write = |text| bundle.write_report("r.json", text, &names(&[]));
     write("{}").unwrap();
-    assert!(SAID.lock().unwrap().is_empty());
+    assert!(said.lock().unwrap().is_empty());
 
     let held = hold(&bundle);
     thread::scope(|scope| {
         let writer = scope.spawn(|| write("[]"));
-        while SAID.lock().unwrap().is_empty() {
+        while said.lock().unwrap().is_empty() {
             thread::sleep(Duration::from_millis(10));
         }
         // Long enough to say it again.
@@ -392,7 +406,7 @@ fn a_change_says_once_that_it_has_to_wait() {
     });
     let root = bundle.root().display();
     let expected = format!("another program is changing {root}; waiting until it is done");
-    assert_eq!(*SAID.lock().unwrap(), [expected]);
+    assert_eq!(*said.lock().unwrap(), [expected]);
     assert_eq!(bundle.read_report("r.json").unwrap(), "[]");
 }
 

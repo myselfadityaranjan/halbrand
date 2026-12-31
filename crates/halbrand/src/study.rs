@@ -60,7 +60,7 @@ impl Study {
     /// Calls `tell` with a sentence for the user when a step has waited for a second, because
     /// another program is changing the study. Without it, the step waits in silence.
     #[must_use]
-    pub fn on_wait(self, tell: fn(&str)) -> Self {
+    pub fn on_wait(self, tell: impl Fn(&str) + Send + Sync + 'static) -> Self {
         Self {
             bundle: self.bundle.on_wait(tell),
             ..self
