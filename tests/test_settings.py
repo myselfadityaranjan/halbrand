@@ -340,7 +340,7 @@ def test_different_groups_never_share_a_name(tmp_path: Path) -> None:
 def test_known_trials_must_be_listed_candidates(tmp_path: Path) -> None:
     rows = [*crossed(FIT), trial("b0", "Z", "X", PATHS["A"])]
     study = make_study(tmp_path / "s.hb", rows)
-    with pytest.raises(ValueError, match="Z.*candidates"):
+    with pytest.raises(ValueError, match="target is not in candidates.*'b0/Z/X'"):
         study.plan()
 
 
