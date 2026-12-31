@@ -98,11 +98,13 @@ In mini-swe-agent, Qwen3-Coder solves 9 fewer tasks in 100 than Sonnet 4. In Ope
 | --- | --- | --- |
 | YES (`changes_with_harness`) | The gap differs, and chance does not explain it | Name the harness with every score |
 | CAN'T TELL (`unclear`) | The tasks do not settle it | Run more tasks |
-| CAN'T TELL (`missing_scores`) | The answer would be NO, but only as long as runs without a score are left out | [Find out why they have none](#runs-that-failed-or-have-no-score), and run them again |
+| CAN'T TELL (`units_differ`) | The scores of an agent in a harness are so much smaller than the others that they may have another unit, such as 0.7 and 70% | Write all scores in the same unit, and check again |
+| CAN'T TELL (`missing_scores`) | The answer would be NO, but the runs without a score could change it | [Find out why they have none](#runs-that-failed-or-have-no-score), and run them again |
 | NO (`holds`) | The 95% interval for the change stays within a tenth of the range of the scores, such as 0.1 for scores from 0 to 1 | Report the gap, and name both harnesses |
 
-- This takes 10 independent tasks on which both agents have a score in both harnesses, and a NO takes 30. With fewer than 10, the report does not ask the question.
-- The range goes from the lowest to the highest score of the two agents in the two harnesses. So the answer is the same whether you write 0.7 or 70%. A few scores that lie far from the others do not count for the range. The report warns about such scores, because a wrong one can change the answer.
+- This takes 10 independent tasks on which both agents have a score in both harnesses, and a NO takes 30. If there are fewer than 10, although some of the runs have a score, the answer is CAN'T TELL. The output of `--json` lists these agents as `too_few_scores`. If one harness never gives scores, `--harnesses` checks the others alone.
+- The range goes from the lowest to the highest score of the two agents in the two harnesses. A few scores that lie far from the others do not count for it. The report warns about such scores, because a wrong one can change the answer.
+- **All scores need the same unit.** Whether you write 0.7 or 70% changes nothing, but do not mix the two. If nearly all scores of an agent in a harness are less than a tenth of the range, the report warns about it, and there is no NO. It cannot notice every mix.
 - A score counts even if the agent ran out of time, did nothing or left no readable trace. Only a run that [something else ended](import.md#runs-that-something-else-ended) has no score.
 - If some runs have a score and others only say whether the task was solved, the check uses the one that more runs have. Solved counts as 1, and not solved as 0.
 
@@ -153,7 +155,11 @@ The report also counts two other kinds of runs in this way:
 - **Completed runs without a score**, if another run of the same task has one.
 - **Missing runs.** An agent has no run of a task in one harness, or fewer than you would expect: it ran the task more often in another harness, and another agent did in this one.
 
-For scores, the check also asks what the answer would be if all these runs had the lowest score of the two agents. If a NO does not survive this, it becomes CAN'T TELL (`missing_scores`). This never makes a YES. A failed run counts here even if it was tried again, because an agent that needs three attempts may be worse than one that needs one.
+For scores, the check also asks how far these runs could move the answer. It gives each of them the lowest or the highest score of the two agents, whichever changes the gap more. If a NO does not survive this, it becomes CAN'T TELL (`missing_scores`). This never makes a YES. A failed run counts here even if it was tried again, because nobody knows how good the lost attempt was.
+
+So a NO about scores takes nearly complete scores. If one agent has no score for 10 of 100 runs in one harness, that alone can move the change by up to 10 points, and a NO allows for less than that.
+
+The check only knows the scores that it has seen. Say that all known scores are between 0.5 and 1, and the lost runs would have got 0. Then it expects too little, and a NO can be wrong.
 
 For actions, the check cannot know what such a run would have done. If there are many, find out why before you trust the answer.
 

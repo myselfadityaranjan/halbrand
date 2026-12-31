@@ -167,8 +167,14 @@ impl<'a> Question<'a> {
     }
 
     /// The scores of both agents in both of the two places. Runs without a score are left out, or
-    /// count as `if_unknown`. `scored` holds the runs that have one.
-    pub fn scores(&self, all: &Runs<'a>, scored: &Runs<'a>, if_unknown: Option<f64>) -> Scores<'a> {
+    /// have the one that `if_lost` names for their place and agent. `scored` holds the runs that have
+    /// one.
+    pub fn scores(
+        &self,
+        all: &Runs<'a>,
+        scored: &Runs<'a>,
+        if_lost: Option<[[f64; 2]; 2]>,
+    ) -> Scores<'a> {
         let there = self.places.iter().flat_map(|place| {
             let of = |agent| all.of(agent, place.harness).keys().copied();
             self.agents.into_iter().flat_map(of)
@@ -183,8 +189,8 @@ impl<'a> Question<'a> {
             if known == 0 || !self.tasks.as_ref().is_none_or(is_asked) {
                 return None;
             }
-            let mean = |cell: &Cell| cell.mean(if_unknown);
-            let [[a, b], [c, d]] = cells.each_ref().map(|cells| cells.each_ref().map(mean));
+            let mean = |h: usize, a: usize| cells[h][a].mean(if_lost.map(|scores| scores[h][a]));
+            let [[a, b], [c, d]] = [0, 1].map(|h| [0, 1].map(|a| mean(h, a)));
             let mut runs = cells.as_flattened().iter().flat_map(|cell| &cell.runs);
             Some((task, (runs.next()?.group.as_str(), [[a?, b?], [c?, d?]])))
         };
@@ -250,6 +256,31 @@ pub fn questions<'a>(
         all.extend(found);
     }
     all
+}
+
+/// Every two agents, once for each two harnesses that both of them used, if some of their runs
+/// there have a score, but one agent has none in one of the harnesses.
+pub fn without_scores<'a>(
+    agents: &'a [String],
+    runs: &Runs<'a>,
+    scored: &Runs<'a>,
+) -> Vec<Question<'a>> {
+    let names: Vec<&str> = agents.iter().map(String::as_str).collect();
+    let mut found = Vec::new();
+    for pair in two_of(&names) {
+        let there = |runs: &Runs<'a>| pair.map(|agent| runs.harnesses(agent));
+        let ([a, b], scored) = (there(runs), there(scored));
+        let shared: Vec<&str> = (&a & &b).into_iter().collect();
+        found.extend(two_of(&shared).into_iter().filter_map(|harnesses| {
+            let has_scores =
+                |harness: &&str| scored.each_ref().map(|there| there.contains(harness));
+            let has_scores = harnesses.each_ref().map(has_scores);
+            let is_some = has_scores.as_flattened().contains(&true);
+            let is_all = !has_scores.as_flattened().contains(&false);
+            (is_some && !is_all).then(|| Question::new(pair, harnesses.map(Place::all)))
+        }));
+    }
+    found
 }
 
 /// Every two harnesses that one agent used, and every two versions of one.

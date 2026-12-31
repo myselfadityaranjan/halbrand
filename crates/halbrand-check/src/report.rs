@@ -562,6 +562,9 @@ pub enum ScoreVerdict {
     ChangesWithHarness,
     /// These tasks do not settle it.
     Unclear,
+    /// The scores of an agent in a harness are so small beside the others that they could have
+    /// another unit.
+    UnitsDiffer,
     /// The gap is about the same only as long as runs without a score are left out.
     MissingScores,
     /// The gap is about the same in both harnesses. The answer is no.
@@ -569,9 +572,10 @@ pub enum ScoreVerdict {
 }
 
 impl ScoreVerdict {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
         Self::ChangesWithHarness,
         Self::Unclear,
+        Self::UnitsDiffer,
         Self::MissingScores,
         Self::Holds,
     ];
@@ -580,7 +584,7 @@ impl ScoreVerdict {
     pub fn answer(self) -> Answer {
         match self {
             Self::ChangesWithHarness => Answer::Yes,
-            Self::Unclear | Self::MissingScores => Answer::CannotTell,
+            Self::Unclear | Self::UnitsDiffer | Self::MissingScores => Answer::CannotTell,
             Self::Holds => Answer::No,
         }
     }
@@ -593,6 +597,10 @@ impl ScoreVerdict {
             }
             Self::Unclear => {
                 "The gap between their scores may change, but these tasks do not settle it."
+            }
+            Self::UnitsDiffer => {
+                "Some of these scores are so much smaller than the others that they may not have \
+                 the same unit."
             }
             Self::MissingScores => {
                 "The gap between their scores may be the same only because runs without a score are \
@@ -618,12 +626,15 @@ pub struct ScoreComparison {
     pub gaps: [Estimate; 2],
     /// The first gap minus the second.
     pub change: Estimate,
-    /// The same if every run that failed, has no score or is missing had the lowest score of these
-    /// agents in these harnesses.
-    pub change_with_lost_runs: Estimate,
+    /// The lowest and the highest that the change could be if every run that failed, has no score or
+    /// is missing had the lowest or the highest score of these agents in these harnesses.
+    pub change_with_lost_runs: [Estimate; 2],
     /// How far the scores of these agents in these harnesses are apart. A few that lie far from the
     /// others do not count.
     pub range: f64,
+    /// How large the scores are, by harness and then by agent: nine of ten of those that are not 0
+    /// are at most this far from it. 0 if there are none.
+    pub sizes: [[f64; 2]; 2],
     /// The chance of such a change if there were none.
     pub p: f64,
     /// Does the gap depend on the harness?
@@ -636,9 +647,11 @@ impl ScoreComparison {
     pub(crate) fn judge(&mut self, real: bool, mixes_versions: bool) {
         self.verdict = if real {
             ScoreVerdict::ChangesWithHarness
+        } else if self.much_smaller().next().is_some() {
+            ScoreVerdict::UnitsDiffer
         } else if !self.is_small(self.change) || self.tasks < MIN_TASKS_FOR_NO || mixes_versions {
             ScoreVerdict::Unclear
-        } else if !self.is_small(self.change_with_lost_runs) {
+        } else if !self.change_with_lost_runs.iter().all(|c| self.is_small(*c)) {
             ScoreVerdict::MissingScores
         } else {
             ScoreVerdict::Holds
@@ -650,6 +663,29 @@ impl ScoreComparison {
         let limit = NOTABLE * self.range;
         -limit < change.low && change.high < limit
     }
+
+    /// Each agent and harness with scores that are nearly all less than a tenth of the range. That is
+    /// how scores in another unit look, and even if they doubled, the change would count as small.
+    fn much_smaller(&self) -> impl Iterator<Item = [&str; 2]> {
+        let cells = [[0, 0], [0, 1], [1, 0], [1, 1]].into_iter();
+        let is_small = |[h, a]: &[usize; 2]| {
+            let size = self.sizes[*h][*a];
+            size > 0.0 && size <= NOTABLE * self.range
+        };
+        let small = cells.filter(is_small);
+        small.map(|[h, a]| [&*self.agents[a], &*self.harnesses[h]])
+    }
+}
+
+/// Two agents in two harnesses whose scores were not compared, although some of these runs have one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TooFewScores {
+    /// The two agents.
+    pub agents: [String; 2],
+    /// The two harnesses.
+    pub harnesses: [String; 2],
+    /// Tasks on which both agents have a score in both harnesses.
+    pub tasks: usize,
 }
 
 /// Runs of an agent in a harness that say less than its others, or nothing.
@@ -730,6 +766,9 @@ pub struct Report {
     /// Scores that lie far outside the others, from the farthest on.
     #[serde(default)]
     pub outlying_scores: Vec<OutlyingScore>,
+    /// Where fewer than [`MIN_TASKS`] have all scores that a comparison takes.
+    #[serde(default)]
+    pub too_few_scores: Vec<TooFewScores>,
     /// What the cutoffs count, such as "steps".
     #[serde(rename = "cutoff_unit")]
     pub unit: String,
@@ -747,7 +786,9 @@ impl Report {
     pub fn answer(&self) -> Answer {
         let behaviour = self.comparisons.iter().map(|c| c.verdict.answer());
         let scores = self.scores.iter().map(|s| s.verdict.answer());
-        behaviour.chain(scores).min().unwrap_or(Answer::CannotTell)
+        let not_compared = self.too_few_scores.iter().map(|_| Answer::CannotTell);
+        let all = behaviour.chain(scores).chain(not_compared);
+        all.min().unwrap_or(Answer::CannotTell)
     }
 
     /// What is missing from the runs or odd about them, and what that can do to the answers.
@@ -788,10 +829,28 @@ impl Report {
                  because a single one can decide an answer."
             )
         });
-        [failed, unscored, missing, outlying, self.unknown_lengths()]
-            .into_iter()
-            .flatten()
-            .collect()
+        let much_smaller = self.scores.iter().flat_map(|s| s.much_smaller());
+        let much_smaller: BTreeSet<[&str; 2]> = much_smaller.collect();
+        let much_smaller = much_smaller.iter();
+        let much_smaller = much_smaller.map(|[agent, harness]| format!("{agent} in {harness}"));
+        let much_smaller = list_some_if_any(much_smaller).map(|much_smaller| {
+            format!(
+                "Some scores are much smaller than those they are compared with: nearly all of \
+                 {much_smaller}. Make sure that all scores have the same unit, such as 0.7 or 70%, \
+                 but not both."
+            )
+        });
+        [
+            failed,
+            unscored,
+            missing,
+            outlying,
+            much_smaller,
+            self.unknown_lengths(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 
     /// Which comparisons say nothing about the runs after the last cutoff.
@@ -816,7 +875,7 @@ fn list_some_if_any(items: impl Iterator<Item = String>) -> Option<String> {
 impl Serialize for Report {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let comparisons = self.comparisons.iter().map(|c| InUnit(c, &self.unit));
-        let mut out = serializer.serialize_struct("Report", 15)?;
+        let mut out = serializer.serialize_struct("Report", 16)?;
         out.serialize_field("answer", &self.answer())?;
         out.serialize_field("comparisons", &comparisons.collect::<Vec<_>>())?;
         out.serialize_field("scores", &self.scores)?;
@@ -828,6 +887,7 @@ impl Serialize for Report {
         out.serialize_field("why_without_actions", &self.why_without_actions)?;
         out.serialize_field("lost_runs", &self.lost_runs)?;
         out.serialize_field("outlying_scores", &self.outlying_scores)?;
+        out.serialize_field("too_few_scores", &self.too_few_scores)?;
         out.serialize_field("cutoff_unit", &self.unit)?;
         out.serialize_field("tasks", &self.tasks)?;
         out.serialize_field("tasks_held_back", &self.tasks_held_back)?;
@@ -995,7 +1055,7 @@ impl Report {
             let mut heading = heading(verdict.answer(), &finding);
             if verdict.answer() == Answer::No && !all_fine {
                 let names = rows.iter().map(|c| name(&c.agents, &c.harnesses));
-                heading = fine(width, &names.collect::<Vec<_>>(), &finding);
+                heading = all_of(verdict.answer(), width, names, &finding);
                 rows.clear();
             }
             sections.push(Section {
@@ -1135,9 +1195,22 @@ impl Report {
 
     fn score_gaps(&self, width: usize) -> Vec<Section<'_>> {
         let is_fine = |s: &ScoreComparison| s.verdict.answer() == Answer::No;
-        let all_fine = self.scores.iter().all(is_fine);
+        let all_fine = self.scores.iter().all(is_fine) && self.too_few_scores.is_empty();
         let mut sections = Vec::new();
         for verdict in ScoreVerdict::ALL {
+            if verdict == ScoreVerdict::Holds && !self.too_few_scores.is_empty() {
+                let names = self.too_few_scores.iter();
+                let names = names.map(|s| name(&s.agents, &s.harnesses));
+                let why = format!(
+                    "Fewer than {MIN_TASKS} {} have a score from both agents in both harnesses.",
+                    self.counted_as(2)
+                );
+                sections.push(Section {
+                    heading: all_of(Answer::CannotTell, width, names, &why),
+                    about: About::Scores(Vec::new()),
+                    advice: None,
+                });
+            }
             let rows = self.scores.iter().filter(|s| s.verdict == verdict);
             let mut rows: Vec<&ScoreComparison> = rows.collect();
             if rows.is_empty() {
@@ -1148,17 +1221,18 @@ impl Report {
             let mut heading = heading(verdict.answer(), verdict.finding());
             if verdict.answer() == Answer::No && !all_fine {
                 let names = rows.iter().map(|s| name(&s.agents, &s.harnesses));
-                heading = fine(width, &names.collect::<Vec<_>>(), verdict.finding());
+                heading = all_of(verdict.answer(), width, names, verdict.finding());
                 rows.clear();
-            }
-            if sections.is_empty() {
-                heading.insert_str(0, "And the differences between their scores?\n\n");
             }
             sections.push(Section {
                 heading,
                 about: About::Scores(rows),
                 advice: None,
             });
+        }
+        if let Some(first) = sections.first_mut() {
+            let question = "And the differences between their scores?\n\n";
+            first.heading.insert_str(0, question);
         }
         sections
     }
@@ -1449,19 +1523,29 @@ impl fmt::Display for NotCompared {
     }
 }
 
-fn heading(answer: Answer, finding: &str) -> String {
-    let answer = match answer {
-        Answer::Yes => "YES",
-        Answer::CannotTell => "CAN'T TELL",
-        Answer::No => "NO",
-    };
-    wrap(&format!("{answer}. {finding}"))
+impl Answer {
+    fn in_text(self) -> &'static str {
+        match self {
+            Self::Yes => "YES",
+            Self::CannotTell => "CAN'T TELL",
+            Self::No => "NO",
+        }
+    }
 }
 
-/// What needs nothing done is only counted, if something else does.
-fn fine(width: usize, comparisons: &[String], finding: &str) -> String {
-    let which = with_examples_in(width, comparisons, "comparison");
-    wrap(&format!("NO for {which}. {finding}"))
+fn heading(answer: Answer, finding: &str) -> String {
+    wrap(&format!("{}. {finding}", answer.in_text()))
+}
+
+/// The same with the names of the comparisons, where no table shows them.
+fn all_of(
+    answer: Answer,
+    width: usize,
+    comparisons: impl Iterator<Item = String>,
+    finding: &str,
+) -> String {
+    let which = with_examples_in(width, &Vec::from_iter(comparisons), "comparison");
+    wrap(&format!("{} for {which}. {finding}", answer.in_text()))
 }
 
 fn name(agents: &[String; 2], harnesses: &[String]) -> String {
@@ -1701,7 +1785,7 @@ mod tests {
             let mut found = ScoreComparison {
                 tasks,
                 change: Estimate::new(0.0, 0.01),
-                change_with_lost_runs: Estimate::new(0.0, 0.01),
+                change_with_lost_runs: [Estimate::new(0.0, 0.01); 2],
                 ..score(ScoreVerdict::Unclear)
             };
             found.judge(false, false);
@@ -1890,6 +1974,7 @@ mod tests {
             why_without_actions: None,
             lost_runs: Vec::new(),
             outlying_scores: Vec::new(),
+            too_few_scores: Vec::new(),
             unit: "steps".into(),
             tasks: 100,
             tasks_held_back: 0,
@@ -1921,8 +2006,9 @@ mod tests {
                 high: 0.5,
                 ..at(0.375)
             },
-            change_with_lost_runs: at(0.375),
+            change_with_lost_runs: [at(0.375); 2],
             range: 1.0,
+            sizes: [[1.0; 2]; 2],
             p: 0.001,
             verdict,
         }
@@ -2681,6 +2767,10 @@ harnesses.
                 "CAN'T TELL. The gap between their scores may",
             ),
             (
+                ScoreVerdict::UnitsDiffer,
+                "CAN'T TELL. Some of these scores are so much smaller",
+            ),
+            (
                 ScoreVerdict::MissingScores,
                 "CAN'T TELL. The gap between their scores may be the same only because runs without",
             ),
@@ -2698,6 +2788,41 @@ harnesses.
     }
 
     #[test]
+    fn scores_that_cannot_be_compared_leave_the_answer_open() {
+        let too_few = |agent: &str| TooFewScores {
+            agents: [agent, "B"].map(String::from),
+            harnesses: ["X", "Y"].map(String::from),
+            tasks: 9,
+        };
+        let some = |scores, too_few_scores| Report {
+            scores,
+            too_few_scores,
+            ..report(vec![])
+        };
+        let only = some(vec![], vec![too_few("C")]);
+        assert_eq!(only.answer(), Answer::CannotTell);
+        let said = "And the differences between their scores?\n\n\
+                    CAN'T TELL for 1 comparison (C vs B in X and Y). Fewer than 10 tasks have a \
+                    score from both\nagents in both harnesses.\n";
+        assert!(only.to_string().contains(said), "{only}");
+        let with = |verdict| some(vec![score(verdict)], vec![too_few("C")]);
+        let after_a_no = with(ScoreVerdict::Holds);
+        assert_eq!(after_a_no.answer(), Answer::CannotTell);
+        let text = after_a_no.to_string();
+        let open = text
+            .find("scores?\n\nCAN'T TELL for 1 comparison (C vs B in X and Y). Fewer")
+            .unwrap();
+        assert!(
+            open < text
+                .find("NO for 1 comparison (A vs B in X and Y). The gap")
+                .unwrap()
+        );
+        let after_a_yes = with(ScoreVerdict::ChangesWithHarness);
+        assert_eq!(after_a_yes.answer(), Answer::Yes);
+        assert_eq!(after_a_yes.to_string().matches("their scores?").count(), 1);
+    }
+
+    #[test]
     fn scores_hold_if_even_a_change_at_the_end_of_the_interval_is_small() {
         let judged = |low, high, real, range, mixes_versions| {
             let some = Estimate::new(0.0, 0.1);
@@ -2709,8 +2834,9 @@ harnesses.
                 means: [[some; 2]; 2],
                 gaps: [some; 2],
                 change,
-                change_with_lost_runs: change,
+                change_with_lost_runs: [change; 2],
                 range,
+                sizes: [[range; 2]; 2],
                 p: 0.5,
                 verdict: ScoreVerdict::Unclear,
             };
@@ -2718,31 +2844,50 @@ harnesses.
             found.verdict
         };
         let verdict = |low, high, real, range| judged(low, high, real, range, false);
+        use ScoreVerdict::Unclear;
         assert_eq!(verdict(-0.09, 0.09, false, 1.0), ScoreVerdict::Holds);
-        assert_eq!(verdict(-0.1, 0.05, false, 1.0), ScoreVerdict::Unclear);
-        assert_eq!(verdict(-0.05, 0.1, false, 1.0), ScoreVerdict::Unclear);
+        assert_eq!(verdict(-0.1, 0.05, false, 1.0), Unclear);
+        assert_eq!(verdict(-0.05, 0.1, false, 1.0), Unclear);
         // On a scale from 0 to 100, a change of 9 points is small as well.
         assert_eq!(verdict(-9.0, 9.0, false, 100.0), ScoreVerdict::Holds);
-        assert_eq!(verdict(-11.0, 9.0, false, 100.0), ScoreVerdict::Unclear);
+        assert_eq!(verdict(-11.0, 9.0, false, 100.0), Unclear);
         assert_eq!(
             verdict(0.01, 0.09, true, 1.0),
             ScoreVerdict::ChangesWithHarness
         );
         // What lost runs could do only takes a no back.
-        let mut found = ScoreComparison {
-            change_with_lost_runs: Estimate::new(0.2, 0.01),
+        use ScoreVerdict::{ChangesWithHarness, Holds, MissingScores, UnitsDiffer};
+        let lost = |lowest, highest| ScoreComparison {
+            change_with_lost_runs: [lowest, highest].map(|change| Estimate::new(change, 0.01)),
             change: Estimate::new(0.0, 0.01),
-            ..score(ScoreVerdict::Unclear)
+            ..score(Unclear)
         };
-        let verdicts = [(false, false), (false, true), (true, false)].map(|(real, mixed)| {
-            found.judge(real, mixed);
-            found.verdict
-        });
-        use ScoreVerdict::{ChangesWithHarness, MissingScores, Unclear};
-        assert_eq!(verdicts, [MissingScores, Unclear, ChangesWithHarness]);
+        let verdicts = |mut found: ScoreComparison| {
+            [(false, false), (false, true), (true, false)].map(|(real, mixed)| {
+                found.judge(real, mixed);
+                found.verdict
+            })
+        };
+        for lost in [lost(0.0, 0.2), lost(-0.2, 0.0), lost(-0.2, 0.2)] {
+            let expected = [MissingScores, Unclear, ChangesWithHarness];
+            assert_eq!(verdicts(lost), expected);
+        }
+        let nothing_lost = || lost(0.0, 0.0);
+        let expected = [Holds, Unclear, ChangesWithHarness];
+        assert_eq!(verdicts(nothing_lost()), expected);
+        // More tasks would not help if the units differ.
+        let sized = |size: f64| ScoreComparison {
+            sizes: [[1.0, 1.0], [1.0, size]],
+            ..nothing_lost()
+        };
+        let expected = [UnitsDiffer, UnitsDiffer, ChangesWithHarness];
+        assert_eq!(verdicts(sized(0.1)), expected);
+        for fine in [0.11, 0.0] {
+            assert_eq!(verdicts(sized(fine))[0], Holds);
+        }
         // Small versions may change the gap in opposite ways.
         let mixed = |real| judged(-0.09, 0.09, real, 1.0, true);
-        assert_eq!(mixed(false), ScoreVerdict::Unclear);
+        assert_eq!(mixed(false), Unclear);
         assert_eq!(mixed(true), ScoreVerdict::ChangesWithHarness);
     }
 

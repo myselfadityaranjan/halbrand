@@ -200,9 +200,12 @@ fn a_failed_attempt_only_counts_for_what_the_scores_could_be() {
     let means: Vec<f64> = with.means.iter().flatten().map(|m| m.value).collect();
     assert_eq!(means, [1.0; 4]);
     assert_eq!((&with.means, with.change), (&without.means, without.change));
-    // If half of the runs on every second task were as bad as can be, the mean would be 0.75.
-    assert_eq!(without.change_with_lost_runs, without.change);
-    assert!((with.change_with_lost_runs.value + 0.25).abs() < 1e-9);
+    // If half of the runs on every second task were as bad as can be, the mean would be 0.75. It is
+    // the highest already.
+    assert_eq!(without.change_with_lost_runs, [without.change; 2]);
+    let [lowest, highest] = with.change_with_lost_runs;
+    assert!((lowest.value + 0.25).abs() < 1e-9);
+    assert_eq!(highest, with.change);
     use ScoreVerdict::{Holds, MissingScores};
     assert_eq!((with.verdict, without.verdict), (MissingScores, Holds));
 }

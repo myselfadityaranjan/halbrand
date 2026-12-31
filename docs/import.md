@@ -155,7 +155,7 @@ Then compare the versions:
 halbrand diff scores.hb scores.hb --agents careful,quick
 ```
 
-`print(runs)` shows the name of every run. If the layout names groups, a name starts with the group: `group/task/harness/agent`. If it has `{run}`, the number of the run comes last. For a score between 0 and 1, write `"score": 0.7` instead of `"solved"`. [Files of a study](data-contract.md#outcomesparquet) describes all columns. For a pipeline that does all of this, see [Check agents in CI](pipelines.md#if-your-traces-have-no-results).
+`print(runs)` shows the name of every run. If the layout names groups, a name starts with the group: `group/task/harness/agent`. If it has `{run}`, the number of the run comes last. For a score between 0 and 1, write `"score": 0.7` instead of `"solved"`. All scores [need the same unit](harness-check.md#if-the-runs-have-scores), so do not mix 0.7 and 70. [Files of a study](data-contract.md#outcomesparquet) describes all columns. For a pipeline that does all of this, see [Check agents in CI](pipelines.md#if-your-traces-have-no-results).
 
 If you write the traces yourself, [the format of Halbrand](#a-format-you-can-write-yourself) has fields for the result.
 

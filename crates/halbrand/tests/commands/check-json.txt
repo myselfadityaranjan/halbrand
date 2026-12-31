@@ -656,12 +656,20 @@ $ halbrand check small.jsonl --json
         "low": -0.541817,
         "value": 0.0
       },
-      "change_with_lost_runs": {
-        "error": 0.276442,
-        "high": 0.541817,
-        "low": -0.541817,
-        "value": 0.0
-      },
+      "change_with_lost_runs": [
+        {
+          "error": 0.276442,
+          "high": 0.541817,
+          "low": -0.541817,
+          "value": 0.0
+        },
+        {
+          "error": 0.276442,
+          "high": 0.541817,
+          "low": -0.541817,
+          "value": 0.0
+        }
+      ],
       "gaps": [
         {
           "error": 0.140364,
@@ -712,6 +720,16 @@ $ halbrand check small.jsonl --json
       ],
       "p": 1.0,
       "range": 1.0,
+      "sizes": [
+        [
+          1.0,
+          1.0
+        ],
+        [
+          1.0,
+          1.0
+        ]
+      ],
       "tasks": 12,
       "verdict": "unclear"
     }
@@ -720,6 +738,7 @@ $ halbrand check small.jsonl --json
   "tasks_held_back": 0,
   "tasks_in_groups": null,
   "tests": 5,
+  "too_few_scores": [],
   "versions": {
     "editor": {
       "alpha": [
@@ -1221,12 +1240,20 @@ $ halbrand check small.hb --json
         "low": -0.541817,
         "value": 0.0
       },
-      "change_with_lost_runs": {
-        "error": 0.276442,
-        "high": 0.541817,
-        "low": -0.541817,
-        "value": 0.0
-      },
+      "change_with_lost_runs": [
+        {
+          "error": 0.276442,
+          "high": 0.541817,
+          "low": -0.541817,
+          "value": 0.0
+        },
+        {
+          "error": 0.276442,
+          "high": 0.541817,
+          "low": -0.541817,
+          "value": 0.0
+        }
+      ],
       "gaps": [
         {
           "error": 0.140364,
@@ -1277,6 +1304,16 @@ $ halbrand check small.hb --json
       ],
       "p": 1.0,
       "range": 1.0,
+      "sizes": [
+        [
+          1.0,
+          1.0
+        ],
+        [
+          1.0,
+          1.0
+        ]
+      ],
       "tasks": 12,
       "verdict": "unclear"
     }
@@ -1285,6 +1322,7 @@ $ halbrand check small.hb --json
   "tasks_held_back": 0,
   "tasks_in_groups": null,
   "tests": 5,
+  "too_few_scores": [],
   "versions": {
     "editor": {
       "alpha": [

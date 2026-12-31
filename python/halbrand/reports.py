@@ -25,7 +25,7 @@ Verdict = Literal[
     "no_difference",
     "holds",
 ]
-ScoreVerdict = Literal["changes_with_harness", "unclear", "missing_scores", "holds"]
+ScoreVerdict = Literal["changes_with_harness", "unclear", "units_differ", "missing_scores", "holds"]
 CoverageStatus = Literal["crossed", "collect", "confounded_no_overlap"]
 FactorStatus = Literal["not_recorded", "constant", "crossed", "not_crossed"]
 SplitRole = Literal[
@@ -375,9 +375,10 @@ class HarnessComparison(TypedDict):
 class ScoreComparison(TypedDict):
     """Whether the gap between the scores of two agents depends on the harness.
 
-    `change_with_lost_runs` is the change if every run that failed, has no score or is missing had
-    the lowest score of these agents in these harnesses. `range` says how far their scores are
-    apart, without a few odd ones.
+    `change_with_lost_runs` holds the lowest and the highest that the change could be if every run
+    that failed, has no score or is missing had the lowest or the highest score of these agents in
+    these harnesses. `range` says how far their scores are apart, without a few odd ones. `sizes`
+    says for each harness and agent how far nine of ten scores that are not 0 are from it at most.
     """
 
     agents: list[str]
@@ -386,8 +387,9 @@ class ScoreComparison(TypedDict):
     means: list[list[Estimate]]
     gaps: list[Estimate]
     change: Estimate
-    change_with_lost_runs: Estimate
+    change_with_lost_runs: list[Estimate]
     range: float
+    sizes: list[list[float]]
     p: float
     verdict: ScoreVerdict
 
@@ -438,6 +440,18 @@ class OutlyingScore(TypedDict):
     score: float
 
 
+class TooFewScores(TypedDict):
+    """Two agents whose scores in two harnesses were not compared, although some runs have one.
+
+    `tasks` says on how many tasks both agents have a score in both harnesses. A comparison takes
+    10.
+    """
+
+    agents: list[str]
+    harnesses: list[str]
+    tasks: int
+
+
 class CheckReport(TypedDict):
     """What `Study.check` returns.
 
@@ -459,6 +473,7 @@ class CheckReport(TypedDict):
     why_without_actions: str | None
     lost_runs: list[LostRuns]
     outlying_scores: list[OutlyingScore]
+    too_few_scores: list[TooFewScores]
     cutoff_unit: str
     tasks: int
     tasks_held_back: int

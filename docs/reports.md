@@ -85,7 +85,8 @@ If you check a folder of traces, there is one more field: `import`. It contains 
 | `without_actions` | whole number | Completed runs that were left out, because they have no usable actions. |
 | `why_without_actions` | text or null | The most common reason for that. Null if there are no such runs, or if most of them have no recorded actions at all. |
 | `lost_runs` | list of [`LostRuns`](#lostruns) | Where runs failed, have no score or are missing. Those with the most come first. |
-| `outlying_scores` | list of [`OutlyingScore`](#outlyingscore) | Scores that lie so far from the others that a single one could decide an answer. |
+| `outlying_scores` | list of [`OutlyingScore`](#outlyingscore) | Scores that lie so far from those they are compared with that a single one could decide an answer. |
+| `too_few_scores` | list of [`TooFewScores`](#toofewscores) | Agents whose scores could not be compared, although some of their runs have one. |
 | `cutoff_unit` | text | What the cutoffs count: `steps` or `ms`. |
 | `tasks` | whole number | How many tasks were looked at. If the study has groups of related tasks, each group counts as one task here and everywhere below. |
 | `tasks_held_back` | whole number | Tasks that a plan keeps for later tests, so they were not looked at. |
@@ -174,8 +175,9 @@ Does the gap between the scores of two agents depend on the harness?
 | `means` | list of lists of [`Estimate`](#estimate) | The mean score, by harness and then by agent. |
 | `gaps` | list of [`Estimate`](#estimate) | For each harness, the score of the first agent minus that of the second. |
 | `change` | [`Estimate`](#estimate) | The first gap minus the second. |
-| `change_with_lost_runs` | [`Estimate`](#estimate) | The same if every run that failed, has no score or is missing had the lowest score of these agents in these harnesses. |
+| `change_with_lost_runs` | list of [`Estimate`](#estimate) | The lowest and the highest that the change could be if every run that failed, has no score or is missing had the lowest or the highest score of these agents in these harnesses. |
 | `range` | number | How far the scores of these agents in these harnesses are apart, [without a few odd ones](method-check.md#scores). A NO allows for a change of a tenth of it. |
+| `sizes` | list of lists of numbers | How large the scores are, by harness and then by agent: nine of ten of those that are not 0 are at most this far from it. 0 if there are none. |
 | `p` | number | The chance of such a change if there were none. |
 | `verdict` | [`ScoreVerdict`](#scoreverdict) | The answer. |
 
@@ -216,13 +218,23 @@ Runs of one agent in one harness that say less than its others, or nothing.
 
 ### `OutlyingScore`
 
-A score that is more than 5 times [the range](method-check.md#scores) away from the median of the study.
+A score that is more than 5 times [the range](method-check.md#scores) away from the median of the scores that it is compared with.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `agent` | text | The agent. |
 | `harness` | text | The harness. |
 | `score` | number | The score. |
+
+### `TooFewScores`
+
+Two agents whose scores in two harnesses were not compared, although some of these runs have one. The answer of the report is then never NO.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `agents` | list of texts | The two agents. |
+| `harnesses` | list of texts | The two harnesses. |
+| `tasks` | whole number | Tasks on which both agents have a score in both harnesses. A comparison takes 10. |
 
 ## `halbrand diff`
 
@@ -1367,6 +1379,7 @@ Some fields only have certain words as their value.
 | --- | --- |
 | `changes_with_harness` | The gap changes with the harness. |
 | `unclear` | These tasks do not settle it. |
+| `units_differ` | The scores of an agent in a harness are so small beside the others that they could have another unit. |
 | `missing_scores` | The gap is about the same only as long as runs without a score are left out. |
 | `holds` | The gap is about the same in both harnesses. |
 

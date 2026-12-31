@@ -42,20 +42,28 @@ A NO takes at least 30 independent tasks. With fewer, a few unusual tasks can hi
 The question about scores needs no classifier. For each task, the check takes the gap between the scores of the two agents in one harness and subtracts the gap in the other. The mean over all tasks is the change.
 
 - **YES** if chance does not explain the change. This too comes from Student's t distribution, with a stricter limit for more comparisons.
-- **NO** if there are at least 30 tasks and the 95% interval of the change stays within a tenth of the range of the scores. The range goes from the lowest to the highest score of the two agents in the two harnesses, so the unit of the scores does not matter.
+- **NO** if there are at least 30 tasks and the 95% interval of the change stays within a tenth of the range of the scores. The range goes from the lowest to the highest score of the two agents in the two harnesses. So any unit will do, if all scores have the same one.
 - **CAN'T TELL** otherwise.
 
 The interval is never narrower than chance allows for small studies. Say that all of 50 tasks had the same gap in both harnesses. Still, a few other tasks could have another one. So the uncertainty is at least 1.5 divided by the number of tasks, as a share of the range.
 
-**A few odd scores.** One score of 100 among scores from 0 to 1 would make the range 100 times as large, and every change would look small. So the range leaves out the 1 in 20 scores that lie farthest from the median, which is the score in the middle. But it never leaves out more than half of the scores that differ from the median. So if 3 of 100 runs failed a task and all others solved it, the range is still 1. If all scores are equal, or only differ by rounding, the range is 1 as well. The means still contain every score. The report warns about a score that is more than 5 times the range away from the median of the study.
+**A few odd scores.** One score of 100 among scores from 0 to 1 would make the range 100 times as large, and every change would look small. So the range leaves out the 1 in 20 scores that lie farthest from the median, which is the score in the middle. But it never leaves out more than half of the scores that differ from the median. So if 3 of 100 runs failed a task and all others solved it, the range is still 1. If all scores are equal, or only differ by rounding, the range goes from 0 to that score, or to 1 if it is 0. The means still contain every score. The report warns about a score that is more than 5 times the range away from the median of the scores that it is compared with.
 
-**Runs without a score.** The check takes all scores that it knows. Before it says NO, it asks again, and gives the lowest score of the two agents to every run that has none:
+**Scores in different units.** If one harness writes 0.7 and the other one 70, the range is about 100. Then even a complete change in the first harness looks small. So the check looks at the size of the scores of each agent in each harness. If nine of ten scores that are not 0 are at most a tenth of the range, the report warns about it, and a NO becomes CAN'T TELL (`units_differ`). A score of 0 says nothing here, because it is the same in every unit. This rule also takes back the NO of an agent that really has such low scores. It does not see a mix in which more than a tenth of the scores of each agent in each harness have the larger unit.
+
+**Runs without a score.** The check takes all scores that it knows. Before it says NO, it asks how far the runs that have none could move the change. These are:
 
 - failed and incomplete runs, even if the agent ran the task again and got a score
 - completed runs without a score
 - missing runs, if an agent ran a task more often in the other harness, and the other agent did in this one. Failed runs that were tried again do not make it more often
 
-A run that does not say its version could belong to any version of its harness, so it counts in each of them. If the interval then goes beyond a tenth of the range, the answer is CAN'T TELL. A YES never comes from this.
+It asks twice. The change is the gap between the agents in the first harness, minus the gap in the second. So it is highest if the lost runs of the first agent in the first harness and of the second agent in the second harness had the highest score of the two agents, and all other lost runs the lowest. It is lowest if it is the other way round. If one of the two intervals goes beyond a tenth of the range, the answer is CAN'T TELL (`missing_scores`). A YES never comes from this.
+
+This is the worst case. If each agent has lost 1 run in 100 in each harness, the two changes are 4 points apart. If it is 1 in 20, they are 20 points apart, and there is no NO. The rule cannot foresee a score that is lower or higher than all known ones.
+
+A run that does not say its version could belong to any version of its harness, so it counts in each of them.
+
+**Too few scores.** If two agents ran in the same two harnesses, and some of these runs have a score, the question is asked. If fewer than 10 tasks have a score from both agents in both harnesses, the answer is CAN'T TELL.
 
 **How often a YES is wrong.** The t distribution fits scores with many values well. With scores of 0 and 1 and few tasks, it is a little off. If two agents solve each task by a coin toss, 3.3% of the studies with 10 tasks get a false YES. That is 1 in 30 and not 1 in 40. With 11 tasks or more, it is at most 2.7%.
 

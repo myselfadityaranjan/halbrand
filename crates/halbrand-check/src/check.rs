@@ -10,10 +10,12 @@ use serde::Deserialize;
 
 use crate::estimate::{real, Estimate};
 use crate::paired::{divided, resampled, Rates, Side};
-use crate::questions::{left_out, not_compared, places_of, questions, Place, Question, Scores};
+use crate::questions::{
+    left_out, not_compared, places_of, questions, without_scores, Place, Question, Scores,
+};
 use crate::report::{
     Answer, AtCutoff, Comparison, HarnessEffect, LengthAlone, LostRuns, OutlyingScore, Report,
-    ScoreComparison, ScoreVerdict, Verdict, WholeRuns,
+    ScoreComparison, ScoreVerdict, TooFewScores, Verdict, WholeRuns,
 };
 use crate::runs::{repeats, CheckError, LaterActions, Measure, Pair, Run, Runs, Shared, Tasks};
 use crate::watch::{unwatched, Parts, Watch, Work};
@@ -161,13 +163,15 @@ pub fn check_watched(study: Study, effort: Effort, watch: Watch) -> Result<Repor
         .collect();
     judge(&mut comparisons);
     let started = Runs::unchecked(&runs);
-    let mut scores: Vec<(Question, ScoreComparison)> = questions(agents, &scored, is_stopped)
-        .into_iter()
-        .filter_map(|question| {
-            let found = compare_scores(&question, &started, &scored)?;
-            Some((question, found))
-        })
-        .collect();
+    let mut scores: Vec<(Question, ScoreComparison)> = Vec::new();
+    let mut too_few_scores = without_scores(agents, &started, &scored);
+    for question in questions(agents, &scored, is_stopped) {
+        match compare_scores(&question, &started, &scored) {
+            Some(found) => scores.push((question, found)),
+            None if question.is_worth(Answer::CannotTell) => too_few_scores.push(question),
+            None => {}
+        }
+    }
     judge_scores(&mut scores);
     let steps = comparisons.iter().map(|(_, c)| c.steps.len());
     let tests = steps.sum::<usize>() + scores.len();
@@ -188,6 +192,22 @@ pub fn check_watched(study: Study, effort: Effort, watch: Watch) -> Result<Repor
         left.entry(key).or_default().extend(runs);
     }
 
+    let compared = scores.iter().map(|(question, _)| question);
+    let outlying_scores = outlying_scores(compared, &scored);
+    let too_few_scores = too_few_scores.iter();
+    let too_few_scores = too_few_scores
+        .filter_map(|question| {
+            let [x, y] = &question.places[..] else {
+                return None;
+            };
+            Some(TooFewScores {
+                agents: question.agents.map(String::from),
+                harnesses: [x, y].map(Place::to_string),
+                tasks: tasks_of(&question.scores(&started, &scored, None)).groups(),
+            })
+        })
+        .collect();
+
     let harness_effects = effects
         .into_par_iter()
         .filter_map(|(agent, places)| harness_effect(&acted, agent, places, settings))
@@ -206,7 +226,8 @@ pub fn check_watched(study: Study, effort: Effort, watch: Watch) -> Result<Repor
         without_actions,
         why_without_actions,
         lost_runs: lost_runs(&runs),
-        outlying_scores: outlying_scores(&runs),
+        outlying_scores,
+        too_few_scores,
         unit,
         tasks,
         tasks_held_back,
@@ -434,7 +455,8 @@ impl<'a, const N: usize> Resampled<'a, N> {
     }
 }
 
-/// Does the gap between two agents' scores change with the harness?
+/// Does the gap between two agents' scores change with the harness? None if there are too few tasks
+/// or only one harness.
 fn compare_scores<'a>(
     question: &Question<'a>,
     all: &Runs<'a>,
@@ -443,11 +465,17 @@ fn compare_scores<'a>(
     let [x, y] = &question.places[..] else {
         return None;
     };
-    let everywhere = question.in_all_versions().runs(scored);
-    let of_agents = everywhere.iter().flatten().flat_map(BTreeMap::values);
-    let scale = Scale::of(of_agents.flatten().copied())?;
+    let scale = Scale::of(question.in_all_versions().runs(scored).iter())?;
     let found = Gaps::of(&question.scores(all, scored, None), scale.range)?;
-    let with_lost_runs = question.scores(all, scored, Some(scale.lowest));
+    // What raises a score of the first agent in the first harness raises the change, and so does what
+    // raises one of the second agent in the second harness. The other two lower it.
+    let (low, high) = (scale.lowest, scale.highest);
+    let furthest = [[[low, high], [high, low]], [[high, low], [low, high]]];
+    let [lowest, highest] = furthest.map(|lost| {
+        let with_lost_runs = question.scores(all, scored, Some(lost));
+        Some(Gaps::of(&with_lost_runs, scale.range)?.change)
+    });
+    let pairs = <[Pair; 2]>::try_from(question.runs(scored)).ok()?;
     Some(ScoreComparison {
         agents: question.agents.map(String::from),
         harnesses: [x, y].map(Place::to_string),
@@ -455,8 +483,9 @@ fn compare_scores<'a>(
         means: found.means,
         gaps: found.gaps,
         change: found.change,
-        change_with_lost_runs: Gaps::of(&with_lost_runs, scale.range)?.change,
+        change_with_lost_runs: [lowest?, highest?],
         range: scale.range,
+        sizes: pairs.each_ref().map(|pair| pair.each_ref().map(size)),
         p: found.change.p_away_from(0.0, found.tasks),
         verdict: ScoreVerdict::Unclear,
     })
@@ -473,7 +502,7 @@ struct Gaps {
 impl Gaps {
     /// None if there are too few tasks.
     fn of(scores: &Scores, range: f64) -> Option<Self> {
-        let shared = Shared::of(scores.iter().map(|(task, (group, _))| (*task, *group)));
+        let shared = tasks_of(scores);
         if shared.groups() < MIN_TASKS {
             return None;
         }
@@ -493,10 +522,25 @@ impl Gaps {
     }
 }
 
-/// What the scores of some runs look like.
+fn tasks_of<'a>(scores: &Scores<'a>) -> Shared<'a> {
+    Shared::of(scores.iter().map(|(task, (group, _))| (*task, *group)))
+}
+
+/// How far nine of ten scores are from 0 at most. Those of 0 do not count, because they are the same
+/// in every unit.
+fn size(runs: &Tasks) -> f64 {
+    let scores = runs.values().flatten().filter_map(|run| run.score);
+    let mut sizes: Vec<f64> = scores.map(f64::abs).filter(|size| *size > 0.0).collect();
+    sizes.sort_unstable_by(f64::total_cmp);
+    let place = (9 * sizes.len()).div_ceil(10).saturating_sub(1);
+    sizes.get(place).copied().unwrap_or_default()
+}
+
+/// What the scores of two agents in two harnesses look like.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Scale {
     lowest: f64,
+    highest: f64,
     /// The one in the middle.
     median: f64,
     /// From the lowest to the highest one, so that no answer depends on the unit of the scores. The
@@ -509,8 +553,10 @@ struct Scale {
 const ROUNDING: f64 = 1e-9;
 
 impl Scale {
-    /// If all scores are the same, one of 1 less stands for the lowest, as if all runs were solved.
-    fn of<'r>(runs: impl Iterator<Item = &'r Run>) -> Option<Self> {
+    /// If all scores are the same, it goes from 0 to that score, as if all runs were solved. If all
+    /// are 0, it goes to 1.
+    fn of<'p, 'r: 'p>(pairs: impl Iterator<Item = &'p Pair<'r>>) -> Option<Self> {
+        let runs = pairs.flatten().flat_map(BTreeMap::values).flatten();
         let mut scores: Vec<f64> = runs.filter_map(|run| run.score).collect();
         scores.sort_unstable_by(f64::total_cmp);
         let (lowest, highest) = (*scores.first()?, *scores.last()?);
@@ -524,10 +570,14 @@ impl Scale {
         let farthest = distances[distances.len() - 1 - odd] + rounding;
         let mut usual = scores.iter().filter(|score| distance(score) <= farthest);
         let (first, last) = (usual.next()?, usual.next_back().unwrap_or(&median));
-        let range = Some(last - first).filter(|range| *range > rounding);
-        let range = range.unwrap_or(1.0);
+        let (lowest, highest, range) = match last - first {
+            range if range > rounding => (lowest, highest, range),
+            _ if median == 0.0 => (0.0, 1.0, 1.0),
+            _ => (median.min(0.0), median.max(0.0), median.abs()),
+        };
         Some(Self {
-            lowest: lowest.min(highest - range),
+            lowest,
+            highest,
             median,
             range,
         })
@@ -537,23 +587,35 @@ impl Scale {
 /// A score lies far outside the others if it is this many times their range away from the median.
 const FAR: f64 = 5.0;
 
-/// The scores that lie far outside the others, from the farthest on.
-fn outlying_scores(runs: &[Run]) -> Vec<OutlyingScore> {
-    let Some(scale) = Scale::of(runs.iter()) else {
-        return Vec::new();
-    };
-    let distance = |score: f64| (score - scale.median).abs();
-    let found = runs.iter().filter_map(|run| {
-        let score = run.score.filter(|s| distance(*s) > FAR * scale.range)?;
+/// The scores that lie far outside those that they are compared with, from the farthest on.
+fn outlying_scores<'q, 'a: 'q>(
+    compared: impl Iterator<Item = &'q Question<'a>>,
+    scored: &Runs<'a>,
+) -> Vec<OutlyingScore> {
+    let mut found: BTreeMap<*const Run, (f64, &Run)> = BTreeMap::new();
+    for question in compared {
+        let pairs = question.in_all_versions().runs(scored);
+        let Some(scale) = Scale::of(pairs.iter()) else {
+            continue;
+        };
+        for run in pairs.iter().flatten().flat_map(BTreeMap::values).flatten() {
+            let ranges = run.score.map(|s| (s - scale.median).abs() / scale.range);
+            if let Some(ranges) = ranges.filter(|ranges| *ranges > FAR) {
+                let farthest = found.entry(*run).or_insert((ranges, run));
+                farthest.0 = farthest.0.max(ranges);
+            }
+        }
+    }
+    let mut found: Vec<(f64, &Run)> = found.into_values().collect();
+    found.sort_by(|(a, _), (b, _)| b.total_cmp(a));
+    let of = |(_, run): (f64, &Run)| {
         Some(OutlyingScore {
             agent: run.agent.clone(),
             harness: run.harness.clone(),
-            score,
+            score: run.score?,
         })
-    });
-    let mut found: Vec<OutlyingScore> = found.collect();
-    found.sort_by(|a, b| distance(b.score).total_cmp(&distance(a.score)));
-    found
+    };
+    found.into_iter().filter_map(of).collect()
 }
 
 /// None if there are no reasons, or if most runs have none.
@@ -642,15 +704,19 @@ mod tests {
                 ..Run::default()
             };
             let runs: Vec<Run> = scores.iter().map(run).collect();
-            let scale = Scale::of(runs.iter()).unwrap();
-            (scale.lowest, scale.range)
+            let pair = [Tasks::from([("", runs.iter().collect())]), Tasks::new()];
+            let scale = Scale::of([pair].iter()).unwrap();
+            ([scale.lowest, scale.highest], scale.range)
         };
-        assert_eq!(scale(&[0.0, 1.0]), (0.0, 1.0));
-        assert_eq!(scale(&[20.0, 62.0, 100.0]), (20.0, 80.0));
-        assert_eq!(scale(&[-5.0, 3.0]), (-5.0, 8.0));
-        assert_eq!(scale(&[1.0, 1.0]), (0.0, 1.0));
+        assert_eq!(scale(&[0.0, 1.0]), ([0.0, 1.0], 1.0));
+        assert_eq!(scale(&[20.0, 62.0, 100.0]), ([20.0, 100.0], 80.0));
+        assert_eq!(scale(&[-5.0, 3.0]), ([-5.0, 3.0], 8.0));
+        // All runs are solved, or none.
+        assert_eq!(scale(&[1.0, 1.0]), ([0.0, 1.0], 1.0));
+        assert_eq!(scale(&[0.0, 0.0]), ([0.0, 1.0], 1.0));
+        assert_eq!(scale(&[-20.0, -20.0]), ([-20.0, 0.0], 20.0));
         // Rounding is no difference.
-        assert_eq!(scale(&[1.0, 1.0 - 1e-16, 1.0]), (0.0, 1.0));
+        assert_eq!(scale(&[1.0, 1.0 - 1e-16, 1.0]), ([0.0, 1.0], 1.0));
 
         // Of 100 scores, 5 may be odd.
         let with = |usual: [f64; 2], odd: &[f64]| {
@@ -658,11 +724,29 @@ mod tests {
             scores[..odd.len()].copy_from_slice(odd);
             scale(&scores)
         };
-        assert_eq!(with([0.0, 1.0], &[100.0; 5]), (0.0, 1.0));
-        assert_eq!(with([0.0, 1.0], &[-7.0, 50.0]), (-7.0, 1.0));
-        assert_eq!(with([0.0, 1.0], &[100.0; 6]), (0.0, 100.0));
+        assert_eq!(with([0.0, 1.0], &[100.0; 5]), ([0.0, 100.0], 1.0));
+        assert_eq!(with([0.0, 1.0], &[-7.0, 50.0]), ([-7.0, 50.0], 1.0));
+        assert_eq!(with([0.0, 1.0], &[100.0; 6]), ([0.0, 100.0], 100.0));
         // One run of 100 that is not solved is rare and not odd, even beside an odd one.
-        assert_eq!(with([9.0, 9.0], &[0.0]), (0.0, 9.0));
-        assert_eq!(with([9.0, 9.0], &[0.0, 100.0]), (0.0, 9.0));
+        assert_eq!(with([9.0, 9.0], &[0.0]), ([0.0, 9.0], 9.0));
+        assert_eq!(with([9.0, 9.0], &[0.0, 100.0]), ([0.0, 100.0], 9.0));
+    }
+
+    #[test]
+    fn nine_of_ten_scores_that_are_not_0_say_how_large_they_are() {
+        let of = |scores: &[f64]| {
+            let run = |score: &f64| Run {
+                score: Some(*score),
+                ..Run::default()
+            };
+            let runs: Vec<Run> = scores.iter().map(run).collect();
+            size(&Tasks::from([("", runs.iter().collect())]))
+        };
+        assert_eq!(of(&[]), 0.0);
+        assert_eq!(of(&[0.0, 0.0]), 0.0);
+        assert_eq!(of(&[0.0, 0.0, 0.0, 1.0]), 1.0);
+        assert_eq!(of(&[0.5, -3.0, 0.0]), 3.0);
+        let with = |large: usize| [vec![1.0; 20 - large], vec![100.0; large]].concat();
+        assert_eq!((of(&with(2)), of(&with(3))), (1.0, 100.0));
     }
 }
