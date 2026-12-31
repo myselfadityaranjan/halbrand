@@ -30,6 +30,19 @@ const GRADING_ERRORS: [&str; 6] = [
     "VerifierTimeoutError",
 ];
 
+/// Harbor's errors that are the agent's own doing, so that the reward counts. Older versions leave
+/// this out of the `result.json`.
+const AGENT_ERRORS: [&str; 8] = [
+    "AgentSafetyRefusalError",
+    "AgentTimeoutError",
+    "ContentPolicyViolationError",
+    "ContextLengthExceededError",
+    "ContextWindowExceededError",
+    "NonZeroAgentExitCodeError",
+    "OutputLengthExceededError",
+    "OutputTokenExceededError",
+];
+
 /// The parts of a trial's `result.json` that say what ran and how it ended.
 #[derive(Deserialize)]
 struct Trial {
@@ -86,12 +99,11 @@ struct Policy {
 }
 
 impl Exception {
-    /// Harbor keeps the reward of a run whose error was the agent's own, such as a timeout. Older
-    /// versions do not say so.
+    /// Harbor keeps the reward of a run whose error was the agent's own, such as a timeout.
     fn left_a_valid_reward(&self) -> bool {
         match &self.policy {
             Some(policy) => policy.has_valid_reward,
-            None => self.exception_type == "AgentTimeoutError",
+            None => AGENT_ERRORS.contains(&self.exception_type.as_str()),
         }
     }
 

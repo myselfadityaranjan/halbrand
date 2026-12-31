@@ -415,7 +415,7 @@ A run counts as failed if its trace says that the machine, the model's service o
 | Harbor, with `--layout harbor` | `result.json` has an exception that was not the agent's doing |
 | Halbrand's own format | `status` is `failed` |
 
-- An error that Halbrand does not know counts as the agent's doing.
+- An error that Halbrand does not know counts as the agent's doing, except in [trials of an older Harbor](#runs-made-with-harbor).
 - Lists of messages, the first event log of OpenHands and single logs of Harbor do not say how a run ended, and neither does a trace without an `exit_status` or a `status`. These runs count as complete. The import warns and says how many there are, so that you can take out those that something else ended.
 - A session of Claude Code does not mark that the user interrupted it, and many versions of Codex leave errors out of the session file. The import cannot see this, so check such runs yourself.
 
@@ -430,8 +430,9 @@ halbrand import jobs/ --layout harbor --out study.hb
 
 - The tools of mini-swe-agent, OpenHands SDK, OpenCode, OpenCode 2, Terminus 2, Claude Code, Codex, Gemini CLI and SWE-agent are known. For other harnesses, the import asks what their tools do.
 - The harness, model and task come from each trial's `result.json`, and so do the reward and the cost. A reward that Harbor calls invalid is left out.
-- A run counts as failed if the container, the API or Harbor itself cut it short. A run that hit a limit or timed out is kept, because that was the agent's doing.
-- Repeated runs of a task are numbered in the order of their folders, and all of them are kept. If a trial was cut short and Harbor tried it again, its reward is left out. The reward of a trial that ran to its end or timed out always counts, even if its log is missing.
+- A run counts as failed if the container, the API or Harbor itself cut it short. A run that crashed, hit a limit or timed out is kept, because that was the agent's doing.
+- Harbor writes into `result.json` whether an error leaves the reward valid (`policy`), which means that it was the agent's doing. Older versions do not write this. Then these errors count as the agent's doing, as in Harbor 0.32: `AgentTimeoutError`, `NonZeroAgentExitCodeError`, `ContextLengthExceededError`, `ContextWindowExceededError`, `OutputLengthExceededError`, `OutputTokenExceededError`, `AgentSafetyRefusalError` and `ContentPolicyViolationError`. A run with any other error counts as cut short, unless the error came from the grading.
+- Repeated runs of a task are numbered in the order of their folders, and all of them are kept. If a trial was cut short and Harbor tried it again, its reward is left out. The reward of any other trial always counts, even if its log is missing.
 - A trial without a usable `result.json` cannot be placed in the study, so the command counts these and names one.
 - If a trial has logs in both versions of the format, the older one is read.
 - Files in [Halbrand's own format](#a-format-you-can-write-yourself) can stand beside the trials, and are read as well. The command warns about every other trace that is not in the folder of a trial, such as a log without its `result.json`.
