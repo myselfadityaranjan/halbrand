@@ -33,7 +33,8 @@ pub struct Spans {
     pub lacks_spans: bool,
     /// Whether the agent or one of its calls has no end.
     pub lacks_ends: bool,
-    /// Whether the agent or one of its calls lost attributes, because there were too many.
+    /// Whether a span lost attributes, because there were too many. Those of a question to a model
+    /// do not matter.
     pub lacks_attributes: bool,
     /// The calls that the agent made itself.
     pub calls: usize,

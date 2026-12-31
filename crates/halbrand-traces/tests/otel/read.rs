@@ -1453,6 +1453,23 @@ fn a_lost_span_changes_only_what_stands_below_it() {
     let lost_call = [agent(1, 0, (0, 99)), helper(4, 71), tool(5, 4), tool(6, 4)];
     let trace = only(&export(&lost_call));
     assert_eq!(trace.actions, Err(only_others(2, 0)));
+    // A graph with a call of its own is a helper as well.
+    let graph = span(
+        3,
+        71,
+        "x",
+        (0, 99),
+        json!({"openinference.span.kind": "CHAIN"}),
+    );
+    let of_graph = [
+        agent(1, 0, (0, 99)),
+        tool(2, 1),
+        graph,
+        helper(4, 3),
+        tool(5, 4),
+        tool(6, 3),
+    ];
+    assert_eq!(found(&of_graph), (vec![run("1 t2")], (2, 0)));
     // The missing agent beside another one, which gets the call, and beside two of them.
     let beside = [&helped[..], &[agent(8, 73, (0, 50)), tool(9, 8)]].concat();
     assert_eq!(found(&beside), (vec![run("1 t3 2 t9")], (2, 0)));
@@ -1529,8 +1546,20 @@ fn spans_without_an_end_or_with_lost_attributes_are_noticed() {
     assert_eq!(of(as_text, tool.clone()), (false, true));
     assert_eq!(of(lost(&top), tool.clone()), (false, true));
     assert_eq!(of(top.clone(), lost(&tool)), (false, true));
-    let none = |span: &Value| with(span.clone(), "droppedAttributesCount", 0);
-    assert_eq!(of(none(&top), none(&tool)), (false, false));
+    for zero in [json!(0), json!("0")] {
+        let none = |span: &Value| with(span.clone(), "droppedAttributesCount", zero.clone());
+        assert_eq!(of(none(&top), none(&tool)), (false, false), "{zero}");
+    }
+    // Any other span can have been a call or an agent, but not one that is known to ask a model.
+    let other = |fields: Value| {
+        let other = span(3, 1, "execute_tool edit", (3, 4), fields);
+        let trace = only(&export(&[top.clone(), tool.clone(), lost(&other)]));
+        spans_of(&trace).lacks_attributes
+    };
+    assert!(other(json!({"x": "y"})));
+    assert!(!other(json!({"gen_ai.operation.name": "chat"})));
+    let agent = lost(&span(1, 0, "invoke_agent", (0, 9), json!({})));
+    assert_eq!(of(agent, tool.clone()), (false, true));
 }
 
 #[test]

@@ -125,6 +125,7 @@ impl File<'_> {
             conversation: conversation.map(|(_, id)| id.to_owned()),
             has_agent: agent.is_some(),
             lacks_spans: run.lacks_spans,
+            lacks_attributes: self.lacks_attributes(run),
             calls_of_subagents: run.of_subagents,
             ..Spans::default()
         };
@@ -205,7 +206,6 @@ impl File<'_> {
         let mut recorder = Recorder::new(tools.of(harness, &tables));
         let mut times = Vec::new();
         for (start, tool, span, call) in calls {
-            found.lacks_attributes |= span.has_lost_attributes;
             found.lacks_ends |= span.end.is_none();
             if span.shows(NOT_RUN.0) {
                 recorder.request();
@@ -226,9 +226,17 @@ impl File<'_> {
             recorder.call(tool, &arguments.map_or(Value::Null, Value::Object), ms);
         }
         found.lacks_ends |= last_agents.iter().any(|agent| agent.end.is_none());
-        found.lacks_attributes |= last_agents.iter().any(|agent| agent.has_lost_attributes);
         found.overlapping_calls = overlapping(&times);
         Ok(recorder.finish(None))
+    }
+
+    /// Whether a span lost attributes that could change what the run says. Its operation can be among
+    /// them, so any span can have been a call. Questions to a model often have too many attributes,
+    /// but they are known.
+    fn lacks_attributes(&self, run: &Run) -> bool {
+        let has_lost = |at: &usize| self.spans[*at].has_lost_attributes;
+        let is_question = |at: &usize| matches!(self.roles[*at], Role::Model);
+        run.spans.iter().any(|at| has_lost(at) && !is_question(at))
     }
 
     /// Operations that Halbrand does not know, one of which could be the call of a tool.
