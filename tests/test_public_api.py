@@ -297,38 +297,6 @@ def test_reports_are_what_their_types_say(tmp_path: Path, traces: Path) -> None:
     assert not kinds - COMPARED
 
 
-def test_the_page_about_python_is_true(traces: Path, capfd: pytest.CaptureFixture[str]) -> None:
-    """Runs its examples one after the other, and compares its tables with the package."""
-    page = (ROOT / "docs/python.md").read_text("utf-8")
-    names: dict[str, Any] = {}
-    for example in re.findall(r"^```python\n(.*?)^```$", page, re.M | re.S):
-        exec(compile(example, "docs/python.md", "exec"), names)
-    said = capfd.readouterr().out
-    assert said.startswith("yes\nCould the harness explain")
-    assert "\n['agent-a vs agent-b']\n" in said
-    assert "On runner = harness-2, unlike every trial it learned from" in said
-    assert set(names["part"].values()) == {"fit", "selection", "calibration", "test"}
-    assert len(names["x"]) == len(names["y"]) == 2 * 21 and set(names["y"]) == {
-        "agent-a",
-        "agent-b",
-    }
-
-    steps = re.findall(
-        r"^\| `(hb|study)\.(\w+)\(.*?\| (?:`halbrand (\w+)`)? ?\| `(\w+)` \|", page, re.M
-    )
-    assert len(steps) == 9
-    assert cli.main(["--help"]) == 0
-    commands = re.findall(r"^  (\w+) {2,}\w", capfd.readouterr().out, re.M)
-    for owner, name, command, wanted in steps:
-        step = getattr(hb if owner == "hb" else hb.Study, name)
-        assert wanted in str(step.__annotations__["return"]).split("|")[0]
-        assert is_typeddict(getattr(reports, wanted))
-        assert command in commands
-    listed = set(re.findall(r"^\| `(\w+Error)` \|", page, re.M))
-    errors = {name for name in hb.__all__ if name.endswith("Error")}
-    assert listed == errors - {"HalbrandError"}
-
-
 @pytest.mark.parametrize(
     ("words", "crate", "enum"),
     [

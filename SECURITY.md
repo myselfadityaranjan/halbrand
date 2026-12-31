@@ -1,25 +1,27 @@
 # Security
 
-## Reporting a problem
+## Report a problem
 
-Please do not open a public issue for a security problem. Use **Report a vulnerability** on the repository's [Security tab](https://github.com/myselfadityaranjan/halbrand/security/advisories/new). Only the maintainer can see the report.
+Please do not open a public issue for a security problem. Use **Report a vulnerability** on the [Security tab](https://github.com/myselfadityaranjan/halbrand/security/advisories/new) of the repository. Only the maintainer can read it.
 
-Say which version you used and how to reproduce the problem. Use made-up data, not private traces. This is a one-person project, so an answer may take a week.
+Say which version you used and how to repeat the problem. Use made-up data, not private traces. One person maintains this project, so an answer may take a week.
 
 ## Supported versions
 
 Only the newest release and `main` get fixes.
 
-**Do not open `.hb` bundles from other people with v0.1.0.** That version stored models as Python pickles, and opening one can run code. Later versions store models as JSON and refuse the old bundles.
+**Do not open `.hb` studies from other people with version 0.1.0.** It can run code that is hidden in them. Later versions refuse these old studies, and never run code from a study.
 
-## What Halbrand should guarantee
+## What Halbrand promises
 
-A report is most useful if it breaks one of these:
+A report helps most if it breaks one of these promises:
 
-- Opening a `.hb` bundle or importing a folder of traces never runs code from it.
-- Importing traces stores only the type and order of actions, never text, code, paths or commands.
-- A bundle whose files were changed after they were written is refused. The exception is `study.toml`, which is yours to edit: changes count once `halbrand plan` runs again.
-- Withdrawing a trial or participant blocks every model and report that used it.
-- The browser recorder never stores typed text, keys, form contents or URLs.
+- Halbrand never runs code from a study or from a trace.
+- An import never stores messages, code, or the arguments of tools and commands. It stores the type and order of the actions, names, scores and costs. Its report also names files, tools, and [programs that it does not know](KNOWN_ISSUES.md#studies).
+- Halbrand refuses a study if one of its files was changed after it was written. You may edit `study.toml` yourself. Your changes count once you run `halbrand plan` again.
+- If you withdraw a run or a person, every model and report that used their records is blocked.
+- The browser recorder never stores typed text, keys, the contents of forms, or URLs.
 
-Checksums find damage and accidental edits. They do not prove who made a bundle, because anyone who can change the files can also change the checksums.
+## What it does not promise
+
+Checksums find damage and edits by accident. They do not prove who made a study, because someone who can change a file can also change its checksum.

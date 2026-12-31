@@ -1,8 +1,8 @@
 """Why agents can be named in each of two harnesses, but not in both with one rule.
 
-Agents A and B and a stranger C each did three things on two tasks. A task counts if A and B get
-their right names in it. For each number of tasks, the solver finds how often the stranger must be
-given a name by mistake, whatever the rule.
+Agents A and B and an unknown agent C each worked on two tasks in both harnesses, with three
+actions each time. A task counts if A and B get their right names in it. For each number of tasks,
+the solver finds how often C must be given a name by mistake, whatever the rule.
 """
 
 from __future__ import annotations
@@ -16,18 +16,18 @@ Key = str | None
 
 
 def fewest_mistakes(keys: dict[str, Key], runners: str) -> list[int]:
-    """The fewest runs of the stranger that get a name if 0, 1 or 2 tasks have to count."""
+    """The fewest runs of C that get a name if 0, 1 or 2 tasks have to count."""
     tasks: dict[str, list[tuple[Key, str]]] = defaultdict(list)
-    strangers: dict[str, Key] = {}
+    unknown: dict[str, Key] = {}
     for trial, key in keys.items():
         task, agent, runner = trial.split("/")
         if runner not in runners:
             continue
         if agent == "C":
-            strangers[trial] = key
+            unknown[trial] = key
         else:
             tasks[task].append((key, agent))
-    return [point["minimum"] for point in hb.compute_frontier(dict(tasks), strangers)["curve"]]
+    return [point["minimum"] for point in hb.compute_frontier(dict(tasks), unknown)["curve"]]
 
 
 def main() -> None:

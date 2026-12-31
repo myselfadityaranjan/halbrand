@@ -1,7 +1,7 @@
 //! How often is a comparison of two versions wrong, and how often does it find a real change?
 //!
 //! `cargo run --release -p halbrand-check --example calibrate_versions -- results OUT.json`
-//! and the same with `scores`, `harness`, `needed`, `behaviour` and `strength`, or with
+//! and the same with `scores`, `related`, `harness`, `needed`, `behaviour` and `strength`, or with
 //! `real OUT.json TRIALS.json` for trials that were run by several agents and have scores. Each takes
 //! a few minutes.
 
@@ -59,6 +59,21 @@ struct Graded {
     better: f64,
     no_worse: f64,
     coverage: f64,
+}
+
+/// What is said about groups of related tasks if nothing changed on average.
+#[derive(Serialize)]
+struct Related {
+    /// How many tasks each group has.
+    groups: Vec<usize>,
+    /// Percent of all tasks, by which each group moves one way or the other.
+    apart: f64,
+    /// Whether the study names the groups.
+    named: bool,
+    studies: u64,
+    worse: f64,
+    better: f64,
+    no_worse: f64,
 }
 
 /// What is said if only the harness changed, while both versions of the agent were running.
@@ -377,6 +392,51 @@ fn all_results() -> Vec<Results> {
     found
 }
 
+fn related(groups: &[usize], apart: f64, named: bool) -> Related {
+    let kind = Uneven {
+        large: [0, 0],
+        single: 0,
+        apart,
+        runs: 1,
+        noise: None,
+    };
+    let found = ask(STUDIES, Effort::default(), |seed| {
+        let mut study = in_groups(groups, kind, 0.0, seed);
+        if !named {
+            let runs = study.old.iter_mut().chain(&mut study.new);
+            runs.for_each(|run| run.group.clone_from(&run.task));
+        }
+        study
+    });
+    let answer = |is: Answer| percent(&found, |c| c.results.verdict.answer() == is);
+    Related {
+        groups: groups.to_vec(),
+        apart: 100.0 * apart,
+        named,
+        studies: STUDIES,
+        worse: answer(Answer::Worse),
+        better: answer(Answer::Better),
+        no_worse: answer(Answer::NoWorse),
+    }
+}
+
+fn all_related() -> Vec<Related> {
+    let mut found = Vec::new();
+    for groups in [
+        vec![5; 12],
+        vec![5; 30],
+        vec![5; 60],
+        // As uneven as the projects in SWE-bench Verified, and then those projects themselves.
+        vec![46, 15, 9, 7, 6, 4, 4, 4, 2, 2, 1, 1],
+        vec![231, 75, 44, 34, 32, 22, 22, 19, 10, 8, 2, 1],
+    ] {
+        for apart in [0.05, 0.1, 0.2] {
+            found.extend([true, false].map(|named| related(&groups, apart, named)));
+        }
+    }
+    found
+}
+
 fn all_harness() -> Vec<Upgraded> {
     let shares = [
         [0.0, 0.05],
@@ -600,6 +660,7 @@ fn main() {
     let text = match args[0].as_str() {
         "results" => lines(&all_results()),
         "scores" => lines(&all_scores()),
+        "related" => lines(&all_related()),
         "harness" => lines(&all_harness()),
         "needed" => lines(&all_needed()),
         "behaviour" => lines(&all_behaviour(false)),

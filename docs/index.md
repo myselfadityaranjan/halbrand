@@ -1,45 +1,34 @@
 # Halbrand
 
-**Halbrand** reads the traces of AI agents and checks what they can and cannot show. Start with the question it answers best: [is it the agent or the harness?](harness-check.md)
+A **harness** is the program around a model, such as OpenHands or mini-swe-agent. It gives the model its tools and runs what the model asks for. An **agent** is what you compare. Most often this is the model, such as GPT-5, without its harness. While an agent works on a task, the harness writes what happens into a file, the **trace**.
 
-It is also a research framework for recognising agents by their behaviour, which tests whether a claim is achievable on your recorded evidence *before* you fit a model.
+Two AI agents behave differently in your traces. Could the harness explain the difference? Halbrand reads the traces and answers YES, NO or CAN'T TELL. Try it on made-up agents:
 
-!!! warning "Alpha software"
-    Halbrand has been tried in only [one study on real traces](https://github.com/myselfadityaranjan/halbrand/blob/main/studies/swe_bench_harness/REPORT.md), and v0.1.0 has [known bugs](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md) that can make an audit recommendation wrong.
-
-## Why Halbrand Exists
-
-Behavioral attribution studies frequently fail for structural reasons that headline accuracy conceals:
-
-- **Runner shortcuts**: A classifier trained on Agent A using Runner X and Agent B using Runner Y learns to recognize the browser or harness software rather than the underlying model.
-- **Two-clock leakage**: Offline recordings include events that occurred before a decision deadline but did not reach the scoring service until afterward.
-- **Unavoidable outsider collisions**: Requiring matched tasks to succeed jointly across runners can mathematically force false names on unfamiliar actors under a fixed feature view.
-- **Denominator omission**: Dropping timed-out, interrupted, or sparse attempts hides coverage loss and distorts error rates.
-- **Threshold vs. representation confusion**: In 1-to-1 continuity, a shifted device can spike false nonmatches either because the threshold is miscalibrated or because the underlying distance representation cannot separate mates from nonmates.
-
-## Five-Line Researcher Workflow
-
-```python
-import halbrand as hb
-
-study = hb.Study.synthetic("agents.hb", preset="nine_agents")
-study.audit()
-study.train()
-study.evaluate()
-print(study.report(as_markdown=True))
+<!-- run -->
+```sh
+halbrand demo
 ```
 
-[Using Halbrand from Python](python.md) lists all steps, their results and their errors.
+<!-- printed -->
+```text
+Could the harness explain the differences between these agents?
 
-The agents in this study are made up. [There are others to try](demos.md), such as coding agents in two harnesses, and you need no traces of your own for them.
+YES. What sets these agents apart in one harness does not fully carry over to the other.
+  Agents            Harness           Tasks          5 steps  10 steps  20 steps  40 steps
+  twin-a vs twin-b  editor, terminal     40  within      88%       89%       89%       90%
+                                             across      15%       16%       13%       14%
+  -> Compare them within one harness at a time, and say which.
+...
+```
 
-Underneath Python, a compiled Rust core (`PyO3` + `Rayon`) handles schema validation, two-clock deterministic replay, content-free feature extraction, crossed-factor planning, and exact Minimum *p*-Union feasibility optimization. The same Rust replay and extraction crates compile to WebAssembly for `@halbrand/browser`.
+[Get started](start.md) installs Halbrand, explains this screen and ends with an answer about your own traces.
 
-## System Architecture
+## What do you want to know?
 
-| Layer | Implementation | Responsibility |
-| --- | --- | --- |
-| Core Engine | Rust (`anor`, `bundle`, `traces`, `ithil`, `gil`, `westfold`, `estel`, `check`, `hollin`, and `halbrand`, which joins them) | Data contracts, `.hb` bundles, trace imports, two-clock replay, feature extraction, plans and splits, the harness check, exact feasibility, uncertainty bounds, models and their sealed test, Protocol B continuity, demo studies, and every step of a study |
-| Python Host | Python + PyO3 (`halbrand._core`, `storage`) | The typed `Study` API and the CLI |
-| Browser Host | TypeScript + WebAssembly (`halbrand-wasm`, `@halbrand/browser`) | Content-free browser event collection and feature extraction from the same Rust code (experimental) |
-| Benchmarks | Rust Criterion (`silvertine`) | Replay, extraction, and Minimum *p*-Union throughput profiling |
+- **Is my result about the agents or the harness?** Read [Is it the agent or the harness?](harness-check.md)
+- **Is the new version of my agent worse?** Read [Is the new version worse?](compare-versions.md)
+- **Can I recognise an agent by its behaviour?** Read [Recognise an agent](recognise.md)
+
+## Before you rely on it
+
+Halbrand is alpha software. Its error rates are measured, for [the harness check](method-check.md) and for [the comparison of versions](method-diff.md). The [known issues](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md) say what does not work.

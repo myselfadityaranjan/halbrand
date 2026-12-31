@@ -54,7 +54,8 @@ impl GateStatus {
                 "stays silent, because it named too many calibration outsiders"
             }
             Self::NoThresholdBeatsSilence => {
-                "stays silent, because no limits give names that are right often enough"
+                "stays silent, because no limits hold back outsiders and still give names that are \
+                 right often enough"
             }
             Self::NotUsed => {
                 "names agents without having been checked on outsiders, so train it again"

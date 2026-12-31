@@ -304,7 +304,7 @@ fn a_negative_control_is_marked_and_listed_as_a_change() {
     for (a, b, whose) in [
         (&control, &normal, "A is a negative control: "),
         (&normal, &control, "B is a negative control: "),
-        (&control, &control, "Both runs are negative controls: "),
+        (&control, &control, "Both models are negative controls: "),
     ] {
         assert!(line(a, b).unwrap().starts_with(whose));
     }
@@ -404,5 +404,5 @@ fn runs_without_common_trials_are_reported_as_such() {
     );
     assert!(found
         .to_string()
-        .contains("The runs have nothing in common"));
+        .contains("The studies have nothing in common"));
 }

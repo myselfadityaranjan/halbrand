@@ -1926,7 +1926,7 @@ fn large_exports_are_read_quickly() {
 #[test]
 fn the_docs_name_every_program_with_the_version_that_was_read() {
     let names = include_str!("../../src/formats/otel/names.rs");
-    let docs = include_str!("../../../../docs/data-contract.md");
+    let docs = include_str!("../../../../docs/import.md");
     let mut versions = Vec::new();
     for line in names.lines().filter(|line| line.starts_with("const ")) {
         if let Some((_, text)) = line.split_once(": &str = \"") {

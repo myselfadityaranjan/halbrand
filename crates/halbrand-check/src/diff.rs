@@ -144,7 +144,7 @@ pub struct Version {
     pub runs: usize,
     /// The fewest and the most runs of a task in one harness, among those that it ran at all.
     pub runs_per_task: [usize; 2],
-    /// Runs that did not end normally and have no score. They count as failed.
+    /// Runs that did not end normally and have no score. They count as not solved.
     pub crashed: usize,
     /// Runs that ended normally and have no recorded actions.
     pub without_actions: usize,

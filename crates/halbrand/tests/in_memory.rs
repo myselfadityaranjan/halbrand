@@ -350,8 +350,9 @@ fn traces_and_studies_are_compared_alike() {
     };
     assert_eq!(
         warning,
-        "1 trace of the new version cannot be read. A run without a readable trace counts as \
-         failed, unless its score is known."
+        "1 run of the new version cannot be used, because the trace cannot be read or something \
+         other than the agent ended the run. Such a run counts as failed, unless its score is \
+         known."
     );
 
     // The same runs in one study, where the missing one is a run that failed.
@@ -397,8 +398,9 @@ fn a_folder_gives_the_same_warnings_as_its_study() {
     };
     let unreadable = |which: &str| {
         format!(
-            "3 traces of the {which} version cannot be read. A run without a readable trace \
-             counts as failed, unless its score is known."
+            "3 runs of the {which} version cannot be used, because the trace cannot be read or \
+             something other than the agent ended the run. Such a run counts as failed, unless its \
+             score is known."
         )
     };
     for place in ["both.hb", "both"] {

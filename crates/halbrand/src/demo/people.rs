@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 /// the later session has too few samples.
 pub type Compared = (bool, Option<i64>);
 
-/// Made-up people whose typing rhythm is one whole number, for the arithmetic of Protocol B.
+/// Made-up people whose typing rhythm is one whole number, for the arithmetic of continuity.
 /// Nothing in it is random.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rhythms {

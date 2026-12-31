@@ -1,4 +1,4 @@
-"""Protocol B with NumPy arrays. mypy checks these calls too, as it would check those of a user."""
+"""Comparing sessions with NumPy arrays. mypy checks these calls too, as it would yours."""
 
 import json
 from dataclasses import asdict

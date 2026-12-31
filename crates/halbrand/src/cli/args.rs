@@ -102,7 +102,7 @@ pub struct Reading {
 #[command(after_help = "\
 A folder of traces is checked without writing anything. A study keeps the report.
 
-Exit codes: 0 if every answer is NO, 3 if any is YES, 4 if none is YES but some are open.
+Exit codes: 0 if every answer is NO, 3 if any is YES, 4 if none is YES but some are CAN'T TELL.
 
 Example: halbrand check traces --agents gpt-5,sonnet-4")]
 pub struct Check {
@@ -129,7 +129,7 @@ Both versions must have run on the same tasks in the same harness. Nothing is wr
 Tasks that a study keeps for its sealed test are left out. A study without a plan keeps none,
 so run halbrand plan first if you want to test a model on it later.
 
-Exit codes: 0 if the new version is better or no worse, 3 if it is worse, 4 if that is open.
+Exit codes: 0 if the new version is better or no worse, 3 if it is worse, 4 for CAN'T TELL.
 With fewer than about 100 tasks, 4 is common. To stop a script only if it is worse:
   halbrand diff old new || [ $? -eq 4 ]
 
@@ -180,7 +180,7 @@ pub struct Import {
     pub list_tools: bool,
     #[command(flatten)]
     pub reading: Reading,
-    /// An agent that is only used to test for unknown agents. Can be repeated
+    /// An agent that a model must not name, to test for outsiders. Can be repeated
     #[arg(long = "outsider", value_name = "AGENT")]
     pub outsiders: Vec<String>,
     /// Print all that was found as JSON
@@ -256,7 +256,7 @@ impl From<Preset> for demo::Preset {
 #[command(after_help = "\
 Example: halbrand new study.toml --out study.hb")]
 pub struct New {
-    /// The description of the study, as docs/data-contract.md explains it
+    /// The description of the study, as docs/settings.md explains it
     #[arg(value_name = "STUDY.TOML")]
     pub toml: PathBuf,
     /// The new study [default: the name of the file, with .hb]
@@ -376,7 +376,7 @@ pub struct Withdraw {
     /// Why, for the list of withdrawals in the study
     #[arg(long)]
     pub reason: String,
-    /// Also delete the records, and the models and reports made from them, for good
+    /// Also delete the records, and the models and reports made from them, permanently
     #[arg(long)]
     pub delete: bool,
     /// Print what was withdrawn and deleted as JSON

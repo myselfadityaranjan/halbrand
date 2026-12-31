@@ -161,7 +161,7 @@ impl ExtractConfig {
     }
 }
 
-/// Optional parameters for Protocol B (`enrolled_continuity`) studies.
+/// Optional parameters for `enrolled_continuity` studies.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContinuityConfig {
@@ -349,6 +349,17 @@ impl StudyConfig {
             });
         }
         self.extract.validate()?;
+        let vocabulary = self.extract.vocabulary.iter().flatten().enumerate();
+        let kinds = vocabulary.map(|(i, kind)| (format!("vocabulary[{i}]"), kind));
+        let target = self.extract.bit_target_kind.iter();
+        let mut kinds = kinds.chain(target.map(|kind| ("bit_target_kind".to_owned(), kind)));
+        if let Some((setting, _)) = kinds.find(|(_, kind)| kind.contains('/')) {
+            return Err(AnorError::MalformedStudy {
+                detail: format!(
+                    "extract.{setting} has a '/', but no event of a study can have such a name"
+                ),
+            });
+        }
         let audit = self.audit.check();
         audit.map_err(|detail| AnorError::MalformedStudy { detail })?;
         if !(0.0..=1.0).contains(&self.gate.max_outsider_naming_rate) {

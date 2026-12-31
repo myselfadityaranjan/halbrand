@@ -1,8 +1,8 @@
-# What Each View Measures
+# What each view measures
 
-A **view** turns the events of one trial into a short list of numbers. This page says what every number means. The numbers describe behaviour only: names of actions, their order, their times, and how far things moved. They never hold text, code or paths.
+A **view** turns the events of one run into a short list of numbers. This page says what every number means. The numbers describe behaviour only: names of actions, their order, their times, and how far things moved. They never contain text, code or paths.
 
-A view sees only the events that had [arrived by the cutoff](concepts.md#two-clock-visibility-contract-ithil). Python and the browser package run the same code and give the same numbers, to the last digit.
+A view sees only the events that had [arrived by the cutoff](concepts.md#the-two-clocks). Python and the browser package run the same code and give the same numbers, to the last digit.
 
 ## An example recording
 
@@ -48,7 +48,7 @@ The counts, and whether the second event was a certain action. Use it to see whe
 | `total_observed_events` | count | How many events there are, including those outside the vocabulary. | 12 |
 | `second_is_read` | boolean_flag | 1 if the second event is 'read', and 0 if it is another one. | 0 |
 
-The setting `bit_target_kind` names the action. The last value is missing if there is no second event yet, if events before it were lost, if recording was interrupted between the first two events, or if the trial has more than one stream, because then nothing says which event came second.
+The setting `bit_target_kind` names the action. The last value is missing if there is no second event yet, if events before it were lost, or if recording was interrupted between the first two events. It is also missing if the run has more than one stream, because then nothing says which event came second.
 
 ## `order_v1`
 
@@ -80,7 +80,7 @@ In the example, `open` and `read` are neighbours here but not in `order_v1`, bec
 
 ## `timing_v1`
 
-The pace of a trial.
+The pace of a run.
 
 | Name | Unit | What it measures | Example |
 | --- | --- | --- | --- |
@@ -130,39 +130,30 @@ Nothing is measured across a place where something may be missing:
 - an event flagged `privacy_boundary`, `privacy_interruption`, `collection_gap` or `segment_reset`
 - a new `segment_id`
 
-Each of these is reported in the replay under `gaps`, if later events follow it. Events that arrived in conflicting versions are also listed under `quarantined`. Events in different streams are never neighbours either.
+Each of these is listed under `gaps` in the replay, if later events follow it. The replay is the record of what was known at the cutoff, and [`replay_and_extract_batch`](#extracting-features-yourself) returns it. Events that arrived in conflicting versions are also listed under `quarantined`. Events in different streams are never neighbours either.
 
-Lost events alone never make a result `degraded`, and events lost at the end of a recording do not even leave a gap. So count what your recorder loses, and store the number as [`dropped_events`](data-contract.md#lost-events) of the trial. A study then neither trains on that trial nor names it. If you extract features yourself, leave such trials out.
+Lost events alone never make a result `degraded`, and events lost at the end of a recording do not even leave a gap. So count what your recorder loses, and store the number as [`dropped_events`](browser.md#lost-events) of the run. A study then neither trains on that run nor names it. If you extract features yourself, leave such runs out.
 
-If the server [converted the times of a device](data-contract.md#browser-host-halbrandbrowser), the time between two events is taken from the device's own clock (`device_ms`), so it does not depend on how the recording was sent.
+If the server [converted the times of a device](browser.md#times-of-the-device), the time between two events is taken from the device's own clock (`device_ms`), so it does not depend on how the recording was sent.
 
 ## What comes with the numbers
 
 - **`validity_mask`** says which values may be used. A missing value is stored as 0, so always read the mask. In `counts_v1` a 0 that is valid means "never happened".
 - **`coverage`** is the share of values that are valid.
 - **`state`** is `issued` if there is a result. Otherwise it is `insufficient` (too little evidence) or `unsupported` (the view does not cover this kind of input), and `reason` says why. If an event arrived in conflicting versions, it is `degraded`, whatever the numbers say.
-- **`exact_key`** is the evidence as readable text, for example `read>open>read` for `path_v1`, with `||` at every cut. Two trials with the same key look the same to a rule that sees only this view. There is no key without a result.
-- **`input_key`** is the text of the valid values alone, with `_` for a missing one. Two trials with the same key look the same to a model.
+- **`exact_key`** is the evidence as readable text, for example `read>open>read` for `path_v1`, with `||` at every cut. Two runs with the same key look the same to a rule that sees only this view. There is no key without a result.
+- **`input_key`** is the text of the valid values alone, with `_` for a missing one. Two runs with the same key look the same to a model.
 - **`view_revision`** changes whenever a later version of Halbrand could give a different number or key. A model refuses numbers from another revision.
 
 ## Settings
 
-Set these under `[extract]` in `study.toml`, or pass them as `options`.
-
-| Setting | Default | What it changes |
-| --- | --- | --- |
-| `vocabulary` | `["read","open","point","scroll","wait"]` | The action names that the counts, order and path views give a column. A study stops with an error if none of its recorded events has one of them. If you extract features yourself, that is an error only if you left this setting out. |
-| `bit_target_kind` | `"read"` | The action that `counts_bit_v1` looks for in second place. |
-| `min_timing_pairs` | `2` | Fewest times between events that `timing_v1` and `typing_v1` need. |
-| `min_path_actions` | `2` | Fewest actions, not counting `point`, that `path_v1` needs. |
-| `scroll_burst_pause_ms` | `500` | Longest pause between two scrolls of one burst. |
-| `allowed_typing_modes` | `["mouse_keyboard"]` | Input modes that `typing_v1` accepts. |
-| `allowed_pointer_modes` | `["mouse_keyboard","programmatic"]` | Input modes that `pointer_v1` accepts. |
+You can choose the names in the vocabulary, how much evidence a view needs, and which input modes it accepts. [Settings of a study](settings.md#extract-what-the-views-count) lists these settings with their defaults. Set them under `[extract]` in `study.toml`, or pass them as `options` to the functions below.
 
 ## Extracting features yourself
 
 `Study` does this for you. To get the numbers directly, ask for any number of views and cutoffs in one call:
 
+<!-- run -->
 ```python
 import halbrand as hb
 
@@ -194,6 +185,7 @@ for table in tables:
         print(table["view_name"], table["cutoff_ms"], row["state"], row["exact_key"])
 ```
 
+<!-- printed -->
 ```text
 path_v1 100 issued read>open
 path_v1 1000 issued read>open>read
@@ -201,4 +193,4 @@ timing_v1 100 insufficient None
 timing_v1 1000 issued med=100|n=2
 ```
 
-You get one table for each view and cutoff, with a row for each trial. `hb.descriptor_for_view("path_v1")` returns the names, units and meanings shown above for your own settings. To see which events a number was measured on, use `hb.replay_and_extract_batch`, which returns the replay too.
+You get one table for each view and cutoff, with a row for each run. `hb.descriptor_for_view("path_v1")` returns the names, units and meanings shown above for your own settings. To see which events a number was measured on, use `hb.replay_and_extract_batch`, which returns the replay too.

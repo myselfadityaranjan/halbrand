@@ -81,7 +81,7 @@ pub enum TraceError {
     Structure { problem: String },
     #[error(
         "no action in it was recognised, so its format may not be supported. Write such runs in \
-         the format of Halbrand, which is in docs/data-contract.md"
+         the format of Halbrand, which is in docs/import.md"
     )]
     NoActions,
     #[error("{}", no_replies(.status.as_deref()))]
@@ -92,7 +92,7 @@ pub enum TraceError {
     #[error(
         "it records calls as '{name}', a form that Halbrand does not know, so some of what the \
          agent did would be missing. Write such runs in the format of Halbrand, which is in \
-         docs/data-contract.md"
+         docs/import.md"
     )]
     UnknownCall { name: String },
     #[error(
