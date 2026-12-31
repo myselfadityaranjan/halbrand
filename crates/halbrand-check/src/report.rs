@@ -633,7 +633,8 @@ impl ScoreComparison {
         };
     }
 
-    /// Takes a no back if the change could be large `with_failed` runs, each at the lowest score.
+    /// Takes a no back if the change could be large once the failed runs count, each with the lowest
+    /// score.
     pub(crate) fn allow_for_failed_runs(&mut self, with_failed: Estimate, range: f64) {
         if self.verdict == ScoreVerdict::Holds && !is_small(with_failed, range) {
             self.verdict = ScoreVerdict::FailedRuns;
