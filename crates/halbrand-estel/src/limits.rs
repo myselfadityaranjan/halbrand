@@ -40,7 +40,9 @@ impl Default for Limits<'_> {
 pub enum StopReason {
     /// The table is too wide to enumerate, and the search was not allowed.
     EnumerationLimit,
+    /// The limit on the work was reached.
     WorkLimit,
+    /// The limit on the time was reached, or the caller stopped it.
     TimeLimit,
 }
 

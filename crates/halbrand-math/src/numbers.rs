@@ -21,6 +21,7 @@ impl Matrix {
         Self { columns, values }
     }
 
+    /// How many numbers each row has.
     pub fn columns(&self) -> usize {
         self.columns
     }
@@ -30,10 +31,12 @@ impl Matrix {
         self.values.chunks_exact(self.columns.max(1))
     }
 
+    /// One row, counted from 0.
     pub fn row(&self, index: usize) -> &[f64] {
         &self.values[index * self.columns..(index + 1) * self.columns]
     }
 
+    /// The numbers of one column, counted from 0.
     pub fn column(&self, index: usize) -> impl Iterator<Item = f64> + Clone + '_ {
         self.values
             .iter()
@@ -87,6 +90,7 @@ pub fn sum(values: &[f64]) -> f64 {
     rest.iter().fold(total, |acc, v| acc + v)
 }
 
+/// The average. It is not a number if there are no values.
 pub fn mean(values: &[f64]) -> f64 {
     sum(values) / values.len() as f64
 }

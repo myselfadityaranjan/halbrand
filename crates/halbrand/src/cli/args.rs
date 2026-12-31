@@ -234,7 +234,7 @@ pub struct Demo {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum Preset {
+pub(super) enum Preset {
     Harness,
     Companion,
     #[value(alias = "nine_agents")]

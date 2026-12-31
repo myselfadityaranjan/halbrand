@@ -51,6 +51,7 @@ pub(crate) fn without_panic<T>(
 /// can have the same long text.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
+    /// The most rows.
     pub rows: usize,
     /// Of all texts together, where one that several rows have counts for each of them.
     pub text_mib: usize,
@@ -88,11 +89,17 @@ impl From<ParquetError> for Trouble {
 /// What a column holds. Every column can have missing values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
+    /// Text.
     Text,
+    /// Whole numbers, which can be negative.
     Int64,
+    /// Whole numbers from 0.
     UInt64,
+    /// Whole numbers from 0 to 4,294,967,295.
     UInt32,
+    /// Any numbers.
     Float,
+    /// True or false.
     Bool,
 }
 
@@ -120,20 +127,29 @@ impl Kind {
     }
 }
 
+/// The name of a column, and what it holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ColumnSpec {
+    /// The name.
     pub name: &'static str,
+    /// What it holds.
     pub kind: Kind,
 }
 
 /// The values of one column, one for each row.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Column {
+    /// Values of [`Kind::Text`].
     Text(Texts),
+    /// Values of [`Kind::Int64`].
     Int64(Vec<Option<i64>>),
+    /// Values of [`Kind::UInt64`].
     UInt64(Vec<Option<u64>>),
+    /// Values of [`Kind::UInt32`].
     UInt32(Vec<Option<u32>>),
+    /// Values of [`Kind::Float`].
     Float(Vec<Option<f64>>),
+    /// Values of [`Kind::Bool`].
     Bool(Vec<Option<bool>>),
 }
 
@@ -246,6 +262,7 @@ impl Texts {
         place
     }
 
+    /// The text of a row, if it has one.
     #[must_use]
     pub fn get(&self, row: usize) -> Option<&str> {
         self.distinct.get(self.place_of(row)?).map(AsRef::as_ref)
@@ -269,6 +286,7 @@ impl Texts {
         &self.distinct
     }
 
+    /// The text of every row.
     pub fn iter(&self) -> impl Iterator<Item = Option<&str>> {
         (0..self.rows.len()).map(|row| self.get(row))
     }
@@ -298,17 +316,20 @@ impl Table {
         self.rows
     }
 
+    /// Whether there is no row.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.rows == 0
     }
 
+    /// Every column with its name.
     pub fn columns(&self) -> impl Iterator<Item = (&'static str, &Column)> {
         self.columns
             .iter()
             .map(|(spec, column)| (spec.name, column))
     }
 
+    /// The column with this name, if there is one.
     #[must_use]
     pub fn column(&self, name: &str) -> Option<&Column> {
         self.columns()

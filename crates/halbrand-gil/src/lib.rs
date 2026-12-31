@@ -4,6 +4,8 @@
 //! it uses only arithmetic that every platform rounds the same way, so both get the same numbers to
 //! the last digit. What each number means is written in `docs/features.md`.
 
+#![warn(missing_docs, unnameable_types)]
+
 mod batch;
 mod error;
 mod extractors;

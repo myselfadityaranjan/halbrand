@@ -4,6 +4,8 @@
 //! six shared [`Action`]s, so that agents can be compared across harnesses. No text, code, path or
 //! command is kept.
 
+#![warn(missing_docs, unnameable_types)]
+
 mod action;
 mod archive;
 mod fields;
@@ -24,7 +26,6 @@ mod trace;
 
 pub use action::{Action, Actions, Calls, Known, ShellUse};
 pub use folder::{read_folder, read_folder_until, Found, ImportError, Outside, Run};
-pub use json::parse_json;
 pub use layout::{Layout, Pattern};
 pub use shell::{read_script, shell_action, Script};
 pub use spans::{SpanCounts, Spans};

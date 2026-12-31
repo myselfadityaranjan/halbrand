@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::error::{AnorError, AnorResult};
@@ -24,29 +24,40 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 /// Version of the `.hb` layout. Version 1 was v0.1.0, which stored pickled models.
 pub const BUNDLE_FORMAT: u32 = 2;
 
-/// `manifest.json` of a `.hb` study: what the study is, and the checksum of every file in it.
+/// `manifest.json` of a `.hb` study: what the study is, and the checksum of every other file in it.
 ///
 /// This is the only definition of the file. Fields that this version does not know end up in
 /// `other` and are written back, so rewriting a manifest never loses any.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RunManifest {
+    /// The version of the file format, which is [`BUNDLE_FORMAT`].
     pub schema_version: u32,
+    /// A name that you can give to this version of the study.
     pub study_revision: String,
     /// Checksum of the `study.toml` that the last plan accepted.
     pub study_sha256: String,
     /// Checksum over the checksums of all tables.
     pub input_snapshot_sha256: String,
+    /// The versions of Halbrand that made the study.
     pub extractor_versions: BTreeMap<String, String>,
+    /// The setting `seed`, which decides everything that is left to chance.
     pub seed: u64,
+    /// What the study may be used for, in the words of its owner.
     pub scope: String,
+    /// Who is responsible for it.
     pub owner: String,
     /// When the study was created. Studies from before this was recorded have none.
     #[serde(default)]
     pub created_at: Option<String>,
+    /// The setting `retention_days`. A plan warns once the study is older than this.
     pub retention_days: u32,
+    /// Kept for older programs.
     pub allowed_outputs: Vec<String>,
+    /// Kept for older programs.
     #[serde(default)]
     pub view_descriptors: BTreeMap<String, ViewDescriptor>,
+    /// The SHA-256 checksum of every other file, by its name. That of `study.toml` is in
+    /// `study_sha256`.
     #[serde(default)]
     pub artifact_checksums: BTreeMap<String, String>,
     /// The version of Halbrand that wrote each model and report. Studies from before this was
@@ -67,6 +78,7 @@ pub struct RunManifest {
     /// How the traces were read, for a study that was imported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imported_with: Option<ImportedWith>,
+    /// Fields that this version does not know.
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
 }
@@ -94,6 +106,7 @@ pub struct ImportedWith {
 /// One look at the sealed test set.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TestOpening {
+    /// When it was.
     pub opened_at: String,
     /// The models that were scored, by name, with the checksums of their files.
     pub models: BTreeMap<String, String>,
@@ -101,6 +114,7 @@ pub struct TestOpening {
     /// with. Openings from before this was recorded have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trials: Option<BTreeSet<String>>,
+    /// Fields that this version does not know.
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
 }
@@ -134,13 +148,21 @@ impl RunManifest {
 /// What a trained model expects of the features it scores.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BundleCompatibilitySpec {
+    /// The name of the model. It is not compared.
     pub model_id: String,
+    /// The view that it reads, such as `counts_v1`.
     pub view_name: String,
+    /// The version of the code that computes the view.
     pub view_revision: String,
+    /// Where the recordings were cut off, in milliseconds or steps from the start of a run.
     pub cutoff_ms: i64,
+    /// Stands for the list of agents that the model can name.
     pub candidate_set_version: String,
+    /// The features, in the order of their values.
     pub feature_names: Vec<String>,
+    /// The unit of each feature.
     pub units: Vec<PhysicalUnit>,
+    /// The kinds of recording that the model was made for. They are not compared.
     pub supported_profiles: Vec<String>,
 }
 
@@ -202,8 +224,8 @@ pub fn verify_bundle_compatibility(
     if expected.units != actual.units {
         return Err(AnorError::IncompatibleBundle {
             field: "units".to_string(),
-            expected: format!("{:?}", expected.units),
-            found: format!("{:?}", actual.units),
+            expected: json!(expected.units).to_string(),
+            found: json!(actual.units).to_string(),
         });
     }
     Ok(())

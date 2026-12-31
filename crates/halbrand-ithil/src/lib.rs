@@ -5,9 +5,11 @@
 //! conflicting versions aside, and splits each stream wherever something is missing. Losses are
 //! reported, never hidden.
 
-pub mod clock;
-pub mod overload;
-pub mod replay;
+#![warn(missing_docs, unnameable_types)]
+
+mod clock;
+mod overload;
+mod replay;
 
 pub use clock::{to_server_clock, BatchClock};
 pub use overload::{BoundedIngestionQueue, IngestionReport};

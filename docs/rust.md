@@ -18,6 +18,16 @@ It needs Rust 1.89 or later. `default-features = false` leaves out the command l
 
 Run your program with `cargo run --release`. Without `--release`, a check takes many times longer.
 
+Add this to the `Cargo.toml` of your program too:
+
+<!-- not run: it only changes how a program is built -->
+```toml
+[profile.release]
+overflow-checks = true
+```
+
+Then a number that gets too large for its type stops your program. Without it, a release build goes on with a wrong number. Halbrand has this setting for its own programs, but Cargo uses only the settings of the program that you build.
+
 `cargo doc --package halbrand --open` shows the documentation of every type.
 
 ## Check a folder of traces
@@ -55,7 +65,7 @@ YES. What sets these agents apart in one harness does not fully carry over to th
 
 - `Selection` picks agents and harnesses. `Selection::default()` looks at all of them.
 - The last argument is a function. The check calls it with the progress in percent.
-- `println!` prints the text that the command line shows. For JSON, give the report to `serde_json::to_string`. [Reports as JSON](reports.md) lists the fields.
+- `println!` prints the text that the command line shows. For JSON, give the report to `halbrand::serde_json::to_string`. [Reports as JSON](reports.md) lists the fields.
 
 [Is it the agent or the harness?](harness-check.md) explains the answers.
 
@@ -162,39 +172,88 @@ white_tree
 
 `halbrand::demo` makes [studies to try](demos.md).
 
+## Find the name of a type
+
+What a function takes or returns is at the top of the crate, such as `halbrand::PlanReport`. What is inside it is in one of four modules:
+
+| Module | Holds what is inside | Described in |
+| --- | --- | --- |
+| `halbrand::reports` | a report | [Reports as JSON](reports.md), with the same names |
+| `halbrand::reports::diff` | the report of `diff` | [the part about `halbrand diff`](reports.md#halbrand-diff) |
+| `halbrand::records` | a study, which `study.bundle()` reads and writes | [Files of a study](data-contract.md) |
+| `halbrand::settings` | a `study.toml` or a `Layout` | [Settings of a study](settings.md) |
+| `halbrand::errors` | a `halbrand::Error` | [When something goes wrong](#when-something-goes-wrong) |
+
+This function takes one line of a check:
+
+<!-- run -->
+```rust
+use halbrand::reports::HarnessComparison;
+
+fn agents(line: &HarnessComparison) -> String {
+    line.agents.join(" and ")
+}
+
+let check = halbrand::Study::open("rust.hb").check()?;
+let lines: Vec<String> = check.found.comparisons.iter().map(agents).collect();
+println!("{}", lines[0]);
+```
+
+<!-- printed -->
+```text
+careful and quick
+```
+
+You need no other crate for this. The crate `serde_json` is there as `halbrand::serde_json`, because some records hold a JSON value.
+
 ## Build a study from your own records
 
 `Study::create` makes a study without runs from the text of a [`study.toml`](settings.md). This example takes the settings of another study. Then `study.bundle()` writes the tables, and `halbrand::records` has a type for the rows of each table:
 
 <!-- run -->
 ```rust
-use halbrand::records::{AssignmentRecord, PlannedRole, TerminalStatus};
+use halbrand::records::{
+    AssignmentRecord, ClockDomain, ContextRecord, LabelRecord, ObservationRecord, PlannedRole,
+    TerminalStatus, Trust,
+};
 use halbrand::{NewStudy, Study};
 
 let settings = std::fs::read_to_string("rust.hb/study.toml")?;
 let study = Study::create("my-study.hb", &settings, NewStudy::default())?;
-study.bundle().write_assignments(&[AssignmentRecord {
-    trial_id: "task-1/terminal/careful".into(),
-    block_id: "task-1".into(),
-    planned_role: PlannedRole::Known,
-    source_revision: "v1".into(),
-    started_ms: 0,
-    terminal_status: TerminalStatus::Completed,
-    reason: None,
-    participant_id: None,
-    dropped_events: 0,
-}])?;
+let bundle = study.bundle();
+
+// The name of the run, its task, and whether a model may name its agent.
+let run = "task-1/terminal/careful";
+let done = AssignmentRecord::new(run, "task-1", PlannedRole::Known);
+let too_slow = AssignmentRecord {
+    terminal_status: TerminalStatus::TimedOut,
+    ..AssignmentRecord::new("task-2/terminal/careful", "task-2", PlannedRole::Known)
+};
+bundle.write_assignments(&[done, too_slow])?;
+
+let actions = (0..).zip(["read", "edit", "test"]);
+let events = actions.map(|(place, action)| {
+    // This study counts steps, so the number of the step stands for both times.
+    let step = place as i64 + 1;
+    ObservationRecord {
+        clock_domain: ClockDomain::StepOrder,
+        ..ObservationRecord::new(run, place, action, step, step)
+    }
+});
+bundle.write_observations(&events.collect::<Vec<_>>())?;
+bundle.write_context(&[ContextRecord::new(run, "task-1", "terminal")])?;
+bundle.write_labels(&[LabelRecord::new(run, "careful")], Trust::default())?;
 ```
 
-- `write_labels` also takes a `Trust`. `Trust::default()` accepts only labels that a lab verified. For others, set `inferred` or `self_declared` to `true`.
+- `new` takes what every row must have. All other fields get the value in the column "If left out" of [Files of a study](data-contract.md#tables-and-columns). That page also explains each field, with a complete example in Python.
+- To give another field a value, end the row with `..AssignmentRecord::new(...)` as above. Then your program still compiles if a later version adds a field.
+- `new` expects times of your server, in milliseconds from the start of the run. For steps, set `clock_domain` to `ClockDomain::StepOrder`. A study refuses the wrong one.
+- `Trust::default()` accepts only labels that a lab verified. For others, set `inferred` or `self_declared` to `true`.
 - The field `factors` of a `ContextRecord` holds the version of the harness and fields of your own: `[("harness_version".to_string(), Some(Factor::Text("1.4".into())))].into()`.
-- Use `ClockDomain::StepOrder` for steps, and `ClockDomain::ServiceAvailability` for times of your server.
-
-A row needs every field. The column "If left out" in [Files of a study](data-contract.md#tables-and-columns) gives the usual value of each. That page also says which tables a study needs, with a complete example in Python.
 
 ## When something goes wrong
 
-Every call returns a `halbrand::Error` if something is wrong. Its message says what to do. Only `halbrand::demo` has an error of its own, `DemoError`. Match on a variant if your program should react to one kind of error only:
+Every step of a `Study` and every function at the top of `halbrand` returns a `halbrand::Error` if something is wrong. Its message says what to do. Match on a variant if your program should react to one kind of error only. Some variants hold a more exact error from `halbrand::errors`, such as `Error::Import(ImportError::NoFolder { .. })`:
 
 <!-- run -->
 ```rust
@@ -213,6 +272,8 @@ match study.test(&TestOptions::default()) {
 run fit first
 ```
 
+Some calls return such an exact error themselves. What you do with `study.bundle()` returns a `BundleError`. Making a `Layout` or a `ToolMap` returns an `ImportError` or a `ToolMapError`. The settings, the manifest and the list of what was withdrawn have functions that return an `AnorError`. The operator `?` turns each of these into a `halbrand::Error`. Only `halbrand::demo` has an error that is no part of it, `DemoError`.
+
 ## Stop a call
 
 A call can take a while. Another thread can stop it:
@@ -227,7 +288,9 @@ std::thread::spawn(move || stop.stop()).join().unwrap();
 assert!(matches!(study.check(), Err(Error::Stopped)));
 ```
 
-A call that was stopped stores nothing. The signal also stops every later call of this `Study`, so open the study again to go on. `ImportOptions` has a field `stop` for `check_traces`, `diff` and `Study::import`.
+A call that was stopped stores nothing. The signal also stops every later call of this `Study`, so open the study again to go on.
+
+For `check_traces`, `diff` and `Study::import`, use the field `stop` of `ImportOptions`. It stops every call that gets these options, and every study that you imported with them. The other way round, `study.stop_signal()` stops only that one study. So you can use the same options for many studies.
 
 If another program is changing the same study, a call waits until that is done. `Study::open("rust.hb").on_wait(|message| eprintln!("{message}"))` says so after a second.
 

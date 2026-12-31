@@ -4,37 +4,54 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AnorError, AnorResult};
 
-/// A node in the Halbrand artifact dependency DAG (source records -> views -> splits -> models -> reports).
+/// A run, a participant, or something that was made from runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactNode {
+    /// The run, participant, model or report.
     pub artifact_id: String,
+    /// What it is, such as `trial`, `participant`, `model` or `report`.
     pub kind: String,
+    /// What it was made from.
     pub parents: Vec<String>,
+    /// Whether it was withdrawn, or made from something that was.
     #[serde(default)]
     pub revoked: bool,
 }
 
-/// Immutable audit trail record emitted when a source trial or participant withdraws consent.
+/// What a study keeps about a withdrawal, or about a deletion.
+///
+/// For a deletion, `record_id` is `*`, `reason` is `delete_withdrawn`, `affected_artifacts` names
+/// the models and reports that were deleted, and `action` says how many trials lost their data.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WithdrawalAuditEntry {
+    /// The run or the participant.
     pub record_id: String,
+    /// The reason that was given.
     pub reason: String,
+    /// The models and reports that may no longer be used. For a participant also their runs, until
+    /// their data is deleted.
     pub affected_artifacts: Vec<String>,
+    /// What has to follow, as a code: `delete_derived_artifacts`, or
+    /// `delete_views_and_trigger_retraining_review` if a model is among them.
     pub action: String,
 }
 
 /// Everything that was made from a record that someone withdrew.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WithdrawalImpact {
+    /// The run or the participant.
     pub record_id: String,
+    /// The models and reports that may no longer be used. For a participant also their runs.
     pub tainted_artifacts: Vec<String>,
+    /// Whether a model is among them.
     pub requires_retraining: bool,
+    /// What the study keeps about the withdrawal.
     pub audit_entry: WithdrawalAuditEntry,
 }
 
-/// Directed acyclic lineage graph tracking descendants of every source trial and participant.
+/// What every model and report was made from, down to the runs and their participants.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactLineageGraph {
@@ -43,6 +60,7 @@ pub struct ArtifactLineageGraph {
 }
 
 impl ArtifactLineageGraph {
+    /// A graph that knows nothing yet.
     pub fn new() -> Self {
         Self::default()
     }
@@ -107,7 +125,7 @@ impl ArtifactLineageGraph {
     }
 
     /// Marks `source_id` and all transitive descendants as revoked, returning the full impact.
-    pub fn mark_revoked(&mut self, source_id: &str) -> Vec<String> {
+    pub(crate) fn mark_revoked(&mut self, source_id: &str) -> Vec<String> {
         if let Some(node) = self.nodes.get_mut(source_id) {
             node.revoked = true;
         }
@@ -121,7 +139,7 @@ impl ArtifactLineageGraph {
     }
 
     /// Returns whether an artifact or source record is revoked.
-    pub fn is_revoked(&self, artifact_id: &str) -> bool {
+    pub(crate) fn is_revoked(&self, artifact_id: &str) -> bool {
         self.nodes.get(artifact_id).is_some_and(|n| n.revoked)
     }
 
@@ -146,8 +164,11 @@ impl ArtifactLineageGraph {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WithdrawalLedger {
+    /// What everything was made from.
     pub graph: ArtifactLineageGraph,
+    /// The runs and participants that were withdrawn, with the reason for each.
     pub revoked_reasons: BTreeMap<String, String>,
+    /// Every withdrawal and deletion, the oldest first.
     pub audit_log: Vec<WithdrawalAuditEntry>,
 }
 
@@ -158,6 +179,7 @@ const WITHDRAWN: &str = "withdrawn";
 pub const TRIAL: &str = "trial";
 
 impl WithdrawalLedger {
+    /// A ledger without any entry.
     pub fn new() -> Self {
         Self::default()
     }

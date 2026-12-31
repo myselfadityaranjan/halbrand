@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use halbrand_anor::{ClockDomain, InputMode, ObservationRecord, PhysicalUnit};
+use halbrand_anor::ObservationRecord;
 use halbrand_estel::FrontierTable;
 
 /// Generates a deterministic stream of `n_events` content-free behavioral observations.
@@ -11,27 +11,11 @@ pub fn synthetic_event_stream(trial_id: &str, n_events: usize) -> Vec<Observatio
     (0..n_events)
         .map(|i| {
             let t = (i as i64) * 15;
+            let kind = kinds[i % kinds.len()];
+            let distance = if i % 2 == 0 { 12.0 } else { -12.0 };
             ObservationRecord {
-                trial_id: trial_id.to_string(),
-                stream_id: "main".to_string(),
-                seq: i as u64,
-                event_kind: kinds[i % kinds.len()].to_string(),
-                occurred_ms: t,
-                available_ms: t + 10,
-                device_ms: None,
-                clock_domain: ClockDomain::ServiceAvailability,
-                unit: PhysicalUnit::Count,
-                value: if kinds[i % kinds.len()] == "scroll" {
-                    Some(if i % 2 == 0 { 12.0 } else { -12.0 })
-                } else {
-                    None
-                },
-                dx: None,
-                dy: None,
-                segment_id: 0,
-                input_mode: InputMode::Programmatic,
-                quality_flags: vec![],
-                revision: 1,
+                value: (kind == "scroll").then_some(distance),
+                ..ObservationRecord::new(trial_id, i as u64, kind, t, t + 10)
             }
         })
         .collect()

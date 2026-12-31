@@ -17,34 +17,56 @@ const MOST_LISTED: usize = 25;
 
 /// Two runs side by side, on known trials that both of them tested in the same form.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Comparison {
+pub struct ComparisonReport {
+    /// The folder of the first study.
     pub run_a: String,
+    /// The folder of the second.
     pub run_b: String,
+    /// The model of the first study whose result counts.
     pub model_a: EstimatorName,
+    /// The same for the second.
     pub model_b: EstimatorName,
     /// Only the settings that differ, by name.
     pub changed_settings: BTreeMap<String, Change>,
+    /// Whether both models learned from the same runs.
     pub training_data: TrainingData,
     /// Whether agents shared no runner in training, so that a model could learn the runner.
     pub negative_control_a: bool,
+    /// The same for the second.
     pub negative_control_b: bool,
     /// Known test trials that both runs have, by trial ID.
     pub common_assigned_trials: usize,
+    /// Known test runs that only the first study has.
     pub only_in_a: usize,
+    /// Known test runs that only the second study has.
     pub only_in_b: usize,
+    /// Shared runs that cannot be compared.
     pub left_out: LeftOut,
+    /// Known runs that were compared.
     pub compared_trials: usize,
+    /// Independent groups of these runs.
     pub independent_groups: usize,
+    /// What the first model did with them.
     pub counts_a: Counts,
+    /// What the second model did with them.
     pub counts_b: Counts,
+    /// Runs that both named correctly.
     pub both_correct: usize,
+    /// Runs that only the first named correctly.
     pub only_a_correct: usize,
+    /// Runs that only the second named correctly.
     pub only_b_correct: usize,
+    /// Runs that neither named correctly.
     pub neither_correct: usize,
+    /// Whether chance explains the difference in right names.
     pub right_names: PairedTest,
+    /// Whether chance explains the difference in wrong names.
     pub wrong_names: PairedTest,
+    /// The runs of outsiders that both studies have.
     pub outsiders: OutsiderComparison,
+    /// Runs for which the models gave different answers.
     pub disagreement_count: usize,
+    /// The first 25 of these.
     pub disagreement_trials: Vec<String>,
 }
 
@@ -52,15 +74,20 @@ pub struct Comparison {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TrainingData {
+    /// The same runs, with the same labels.
     Same,
+    /// Other runs or labels.
     Different,
     /// An earlier version trained at least one of them, and did not record it.
     Unknown,
 }
 
+/// A setting that has two values.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Change {
+    /// The value in the first study.
     pub a: Value,
+    /// The value in the second.
     pub b: Value,
 }
 
@@ -77,17 +104,24 @@ impl fmt::Display for Change {
 /// Trials that share an ID in both runs, but cannot be compared.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeftOut {
+    /// Runs with the same id but another recording.
     pub different_recordings: usize,
+    /// Runs with another label.
     pub different_labels: usize,
+    /// Runs without a label.
     pub unlabelled: usize,
     /// One run treats the agent as known, the other as an outsider.
     pub known_in_one_run_only: usize,
 }
 
+/// What a model did with some known runs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Counts {
+    /// Runs that got their right name.
     pub correct: usize,
+    /// Runs that got a wrong name.
     pub wrong: usize,
+    /// Runs that got no name.
     pub silent: usize,
 }
 
@@ -100,17 +134,24 @@ pub struct PairedTest {
     pub p_value: f64,
 }
 
+/// What both models did with the runs of outsiders.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutsiderComparison {
+    /// Runs of outsiders that were compared.
     pub compared_trials: usize,
+    /// How many agents they are from.
     pub agents: usize,
+    /// Runs that the first model gave a name.
     pub named_a: usize,
+    /// Runs that the second model gave a name.
     pub named_b: usize,
 }
 
 /// A tested run and the name to show for it.
 pub struct Run<'a> {
+    /// The name to show.
     pub name: &'a str,
+    /// The result of its test.
     pub report: &'a EvaluationReport,
 }
 
@@ -136,7 +177,7 @@ impl<'a> Run<'a> {
 }
 
 /// Compares the selected models of two runs.
-pub fn compare_runs(a: &Run, b: &Run) -> HollinResult<Comparison> {
+pub fn compare_runs(a: &Run, b: &Run) -> HollinResult<ComparisonReport> {
     let (model_a, model_b) = (a.selected()?, b.selected()?);
     let mut left_out = LeftOut::default();
     let known_a = by_trial(&model_a.known_predictions);
@@ -189,7 +230,7 @@ pub fn compare_runs(a: &Run, b: &Run) -> HollinResult<Comparison> {
         .filter(|(_, b)| b.scored.is_named())
         .count();
 
-    Ok(Comparison {
+    Ok(ComparisonReport {
         run_a: a.name.to_string(),
         run_b: b.name.to_string(),
         model_a: a.report.selected_model,

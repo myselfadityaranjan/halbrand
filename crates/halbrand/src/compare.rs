@@ -3,19 +3,19 @@
 use std::path::Path;
 
 use halbrand_bundle::{Bundle, BundleError};
-use halbrand_hollin::{compare_runs, Comparison, EvaluationReport, Run};
+use halbrand_hollin::{compare_runs, ComparisonReport, EvaluationReport, Run};
 
 use crate::error::{Error, Result};
 use crate::report::{latest_test, EVALUATION, FIT};
 use crate::stop::StopSignal;
 
 /// Compares the selected models of two tested studies on the trials that they share.
-pub fn compare(a: impl AsRef<Path>, b: impl AsRef<Path>) -> Result<Comparison> {
+pub fn compare(a: impl AsRef<Path>, b: impl AsRef<Path>) -> Result<ComparisonReport> {
     compare_until(a.as_ref(), b.as_ref(), &StopSignal::default())
 }
 
 /// Like [`compare`], but can be stopped.
-pub(crate) fn compare_until(a: &Path, b: &Path, stop: &StopSignal) -> Result<Comparison> {
+pub(crate) fn compare_until(a: &Path, b: &Path, stop: &StopSignal) -> Result<ComparisonReport> {
     let (report_a, report_b) = (tested(a, stop)?, tested(b, stop)?);
     let (name_a, name_b) = (a.display().to_string(), b.display().to_string());
     Ok(compare_runs(

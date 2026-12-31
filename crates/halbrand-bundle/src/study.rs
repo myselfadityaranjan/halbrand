@@ -96,7 +96,8 @@ pub(crate) fn check_new_clocks(events: &[ObservationRecord], study: &StudyConfig
     {
         return Err(unsupported(
             "device_monotonic times cannot be compared with a server cutoff; convert each batch \
-             with halbrand.to_server_clock, which marks it as 'mapped_cross_clock'",
+             with to_server_clock, which marks it as 'mapped_cross_clock' (in Rust, it is in the \
+             crate halbrand-ithil)",
         ));
     }
     check_clocks(events.iter().map(|e| Some(e.clock_domain.name())), study)

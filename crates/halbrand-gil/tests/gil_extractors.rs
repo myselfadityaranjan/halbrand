@@ -7,24 +7,7 @@ use halbrand_ithil::{replay_trial, ReplayConfig};
 use serde_json::json;
 
 fn action(seq: u64, kind: &str, t: i64) -> ObservationRecord {
-    ObservationRecord {
-        trial_id: "t-1".into(),
-        stream_id: "s0".into(),
-        seq,
-        event_kind: kind.into(),
-        occurred_ms: t,
-        available_ms: t + 10,
-        device_ms: None,
-        clock_domain: ClockDomain::ServiceAvailability,
-        unit: PhysicalUnit::Count,
-        value: None,
-        dx: None,
-        dy: None,
-        segment_id: 0,
-        input_mode: InputMode::Programmatic,
-        quality_flags: vec![],
-        revision: 1,
-    }
+    ObservationRecord::new("t-1", seq, kind, t, t + 10)
 }
 
 #[test]

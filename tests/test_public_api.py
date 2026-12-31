@@ -642,9 +642,9 @@ def test_each_kind_of_weak_label_needs_its_own_permission(tmp_path: Path) -> Non
     inferred, declared = ([{**label, "source": s}] for s in ("inferred", "self_declared"))
     assert hb.validate_labels(inferred, allow_inferred=True)
     assert hb.validate_labels(declared, allow_self_declared=True)
-    with pytest.raises(hb.HalbrandError, match="Inferred"):
+    with pytest.raises(hb.HalbrandError, match="'inferred'"):
         hb.validate_labels(inferred, allow_self_declared=True)
-    with pytest.raises(hb.HalbrandError, match="SelfDeclared"):
+    with pytest.raises(hb.HalbrandError, match="'self_declared'"):
         hb.validate_labels(declared, allow_inferred=True)
 
 

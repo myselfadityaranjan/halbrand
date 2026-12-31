@@ -22,7 +22,7 @@ CAN'T TELL. The gap between their scores may change, but these tasks do not sett
 - Within and across: how often a classifier says correctly which of two runs of a task is whose,
   if it learned from other tasks in the same harness (within) or in the other (across). 50% is a
   coin toss. Below 50%, it swaps the two. It sees only the type, order and number of actions.
-  Each number is the mean of both harnesses, and `--json` has both.
+  Each number is a mean; the JSON report (--json on the command line) has it for each harness.
 - If some tasks are related, such as tasks from one repository, the answers are too sure. Name
   their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.
 - The harness alone: runs of one agent in two harnesses are told apart 83% to 89% of the time.
@@ -64,7 +64,7 @@ CAN'T TELL. The gap between their scores may change, but these tasks do not sett
 - Within and across: how often a classifier says correctly which of two runs of a task is whose,
   if it learned from other tasks in the same harness (within) or in the other (across). 50% is a
   coin toss. Below 50%, it swaps the two. It sees only the type, order and number of actions.
-  Each number is the mean of both harnesses, and `--json` has both.
+  Each number is a mean; the JSON report (--json on the command line) has it for each harness.
 - If some tasks are related, such as tasks from one repository, the answers are too sure. Name
   their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.
 - The harness alone: runs of one agent in two harnesses are told apart 100% of the time.
@@ -102,7 +102,7 @@ CAN'T TELL. The gap between their scores may change, but these tasks do not sett
 - Within and across: how often a classifier says correctly which of two runs of a task is whose,
   if it learned from other tasks in the same harness (within) or in the other (across). 50% is a
   coin toss. Below 50%, it swaps the two. It sees only the type, order and number of actions.
-  Each number is the mean of both harnesses, and `--json` has both.
+  Each number is a mean; the JSON report (--json on the command line) has it for each harness.
 - If some tasks are related, such as tasks from one repository, the answers are too sure. Name
   their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.
 - The harness alone: runs of one agent in two harnesses are told apart 100% of the time.
@@ -121,7 +121,7 @@ This is about a part of the study, so the report was not stored in it.
 [exit 4]
 
 $ halbrand check unknown-tools.jsonl
-! error: Halbrand does not know what some tools in these traces do, so it cannot say how the agents worked. Put these lines into a file such as tools.toml, replace each question mark by what the tool does, and add --tools tools.toml:
+! error: Halbrand does not know what some tools in these traces do, so it cannot say how the agents worked. Put these lines into a file such as tools.toml, replace each question mark by what the tool does, and give this file as 'tools' (--tools tools.toml on the command line):
 ! 
 ! [mini]
 ! patch = "?"  # 4 calls in 4 runs

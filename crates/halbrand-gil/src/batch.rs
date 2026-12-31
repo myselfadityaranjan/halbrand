@@ -17,7 +17,9 @@ const NAMES_IN_ERROR: usize = 8;
 /// The recorded events of one trial, in any order.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct TrialEvents {
+    /// The run.
     pub trial_id: String,
+    /// Its events.
     pub observations: Vec<ObservationRecord>,
 }
 
@@ -25,13 +27,17 @@ pub struct TrialEvents {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExtractRequest {
+    /// What to measure.
     pub views: Vec<ViewKind>,
+    /// When to stop reading each run, in milliseconds from its start.
     pub cutoffs_ms: Vec<i64>,
     /// What is left out has the default of [`ExtractOptions`].
     #[serde(default)]
     pub options: ExtractConfig,
+    /// How exactly the source recorded.
     #[serde(default = "event_stream")]
     pub source_granularity: SourceGranularity,
+    /// What happens to an event whose versions contradict each other.
     #[serde(default)]
     pub quarantine_policy: QuarantinePolicy,
     /// Whether every stream must start at sequence number 0, so that a lost start shows as a gap.
@@ -50,33 +56,52 @@ fn yes() -> bool {
 /// The numbers of one trial, in the order of the table's `feature_names`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FeatureRow {
+    /// The run.
     pub trial_id: String,
+    /// The numbers. A missing one is 0, so read `validity_mask` too.
     pub values: Vec<f64>,
+    /// Which of the numbers may be used.
     pub validity_mask: Vec<bool>,
+    /// The share of the numbers that may be used, from 0 to 1.
     pub coverage: f64,
+    /// Whether there is a result.
     pub state: AssessmentState,
+    /// Why there is no result, or what is wrong with it, as a code.
     pub reason: Option<String>,
+    /// The evidence as readable text. Runs with the same key look the same to a rule that sees only
+    /// this view.
     pub exact_key: Option<String>,
+    /// The valid numbers, written as text. Runs with the same key look the same to a model.
     pub input_key: Option<String>,
+    /// When the last event that was used arrived, in milliseconds from the start of the run.
     pub available_at_ms: i64,
 }
 
 /// One view at one cutoff, with a row per trial.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FeatureTable {
+    /// The view, such as `counts_v1`.
     pub view_name: String,
+    /// The version of the code that computed it.
     pub view_revision: String,
+    /// The cutoff, in milliseconds from the start of a run.
     pub cutoff_ms: i64,
+    /// The name of each number.
     pub feature_names: Vec<String>,
+    /// The unit of each number.
     pub units: Vec<PhysicalUnit>,
+    /// The numbers of each run.
     pub rows: Vec<FeatureRow>,
 }
 
 /// A view together with the replay it was measured on.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ReplayedView {
+    /// The run.
     pub trial_id: String,
+    /// The events that could be used, and what was left out.
     pub replay: ReplaySummary,
+    /// The numbers.
     pub view: FeatureView,
 }
 
@@ -92,6 +117,7 @@ pub struct Extraction {
 }
 
 impl Extraction {
+    /// Checks the settings of a request.
     pub fn new(request: &ExtractRequest) -> GilResult<Self> {
         let options = ExtractOptions::from(&request.options);
         let extractors = request

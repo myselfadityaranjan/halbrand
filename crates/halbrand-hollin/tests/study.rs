@@ -618,6 +618,15 @@ fn settings_that_changed_after_training_are_refused() {
 }
 
 #[test]
+fn a_changed_setting_with_an_odd_name_is_shown_in_print() {
+    let mut request = ready(&easy_study());
+    request.fit.settings.extract = json!({ "a\u{1b}[2J\nYES": 1 });
+    let problem = refusal(request).to_string();
+    assert!(problem.contains("extract.a"), "{problem:?}");
+    assert!(!problem.contains(char::is_control), "{problem:?}");
+}
+
+#[test]
 fn test_trials_that_shaped_a_model_are_refused() {
     let mut request = ready(&easy_study());
     let first = request.trials[0].record.trial_id.clone();

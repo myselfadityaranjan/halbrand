@@ -59,6 +59,7 @@ pub struct Spans {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SpanCounts {
+    /// The calls of tools that count.
     pub calls: usize,
     /// Calls whose arguments are not there, were cut or cannot be read.
     pub calls_without_arguments: usize,
@@ -76,15 +77,19 @@ pub struct SpanCounts {
     pub unknown_operations: BTreeSet<String>,
     /// The libraries that wrote the calls of a run, such as `one and other`.
     pub written_by: BTreeSet<String>,
-    /// Runs that lack the span above their agent or the end of a call, and the file of one of them.
+    /// Runs that lack the span above their agent.
     pub lacking_spans: usize,
+    /// Runs with a call that has no end.
     pub lacking_ends: usize,
+    /// The file of a run that lacks one of these.
     pub incomplete_example: Option<String>,
-    /// Runs without one span of an agent around them, and the file of one of them.
+    /// Runs without one span of an agent around them.
     pub without_agent: usize,
+    /// The file of one of them.
     pub without_agent_example: Option<String>,
-    /// Files with several runs, and one of them.
+    /// Files with several runs.
     pub files_of_several: usize,
+    /// One of these files.
     pub several_example: Option<String>,
     /// How many of these files hold runs of the same conversation.
     pub files_of_parts: usize,

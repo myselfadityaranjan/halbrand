@@ -20,7 +20,7 @@ pub struct Selection {
 
 impl Selection {
     /// Whether it leaves nothing out.
-    pub fn is_everything(&self) -> bool {
+    pub(crate) fn is_everything(&self) -> bool {
         self.agents.is_empty() && self.harnesses.is_empty()
     }
 

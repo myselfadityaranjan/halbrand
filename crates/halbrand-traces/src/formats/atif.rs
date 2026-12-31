@@ -69,8 +69,8 @@ fn steps(data: &Value) -> Result<Vec<Step<'_>>, TraceError> {
     if optional(data, CONTINUED).is_some() {
         return Err(TraceError::Unsupported {
             what: "a log that goes on in another file (continued_trajectory_ref)",
-            instead: "Import the jobs folder of Harbor with --layout harbor, which puts the files \
-                      together",
+            instead: "Import the jobs folder of Harbor with the layout 'harbor', which puts the \
+                      files together",
         });
     }
     let mut steps = Vec::new();

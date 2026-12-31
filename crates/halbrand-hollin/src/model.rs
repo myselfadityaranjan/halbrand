@@ -24,7 +24,7 @@ use crate::linear::LinearModel;
 use crate::tree::Tree;
 use crate::trial::Trial;
 
-pub const MODEL_FORMAT: &str = "halbrand-model-1";
+const MODEL_FORMAT: &str = "halbrand-model-1";
 
 /// A model with the rule that decides when it may name an agent. Both are frozen after training.
 #[derive(Debug, Clone, PartialEq)]
@@ -53,16 +53,27 @@ enum Rule {
 /// Why a trial was named or not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
+    /// The run ended like this instead of being completed.
     NotCompleted(TerminalStatus),
+    /// The recorder lost this many events.
     DroppedEvents(u64),
+    /// The view has no result for the run, but this state.
     NoEvidence(AssessmentState),
+    /// The run has no key.
     MissingKey,
+    /// The model may not name anyone.
     GateClosed(GateStatus),
+    /// The run is too far from those that the model learned from.
     TooUnusual,
+    /// The best score is too low, or too close to the second.
     TooClose,
+    /// The scores met the limits.
     PassedGate,
+    /// No run that the model learned from has this key.
     UnseenKey,
+    /// Too few runs had this key, or too many different agents.
     UnreliableKey,
+    /// Enough runs had this key, and most of them were from one agent.
     ReliableKey,
 }
 
@@ -95,16 +106,20 @@ impl fmt::Display for Reason {
 /// What a model says about one trial.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Decision {
+    /// Whether it gave a name.
     pub state: AssessmentState,
+    /// Why it gave a name, or none.
     pub reason: Reason,
     /// The name it gave, which exists only if `state` is `issued`.
     pub pred_label: Option<String>,
     /// The agent with the best score, whether or not the model was allowed to name it.
     pub best_guess: Option<String>,
+    /// The best score.
     pub raw_score: f64,
 }
 
 impl Decision {
+    /// Whether it gave a name.
     pub fn is_named(&self) -> bool {
         self.pred_label.is_some()
     }
@@ -118,6 +133,7 @@ pub struct FitTrials<'a> {
 }
 
 impl<'a> FitTrials<'a> {
+    /// Puts together what a model learns from. Every run needs a label.
     pub fn collect(trials: &[&'a Trial]) -> HollinResult<Self> {
         let named = trials.iter().map(|t| {
             t.record
@@ -339,6 +355,7 @@ impl Model {
         }
     }
 
+    /// What kind of model it is.
     pub fn name(&self) -> EstimatorName {
         self.name
     }
@@ -348,6 +365,7 @@ impl Model {
         &self.agents
     }
 
+    /// When the model gives a name.
     pub fn gate(&self) -> GateReport {
         GateReport {
             status: self.status,
@@ -505,10 +523,12 @@ fn count_agents(outsiders: &[&Trial]) -> usize {
 /// The gate as reports show it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GateReport {
+    /// Whether the model may give names at all.
     pub status: GateStatus,
     /// Earlier versions left it out for `cell_purity`.
     #[serde(flatten)]
     pub rule: Option<RuleReport>,
+    /// The runs that set the limits.
     #[serde(default)]
     pub calibration: Calibration,
 }
@@ -553,11 +573,19 @@ impl GateReport {
     }
 }
 
+/// The limits that a run has to meet to get a name.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum RuleReport {
+    /// Limits for models with scores.
     Scores(ScoreLimits),
-    Cells { min_support: usize, min_purity: f64 },
+    /// Limits for `cell_purity`.
+    Cells {
+        /// At least this many runs must have had the same key.
+        min_support: usize,
+        /// At least this share of them must be from one agent, from 0 to 1.
+        min_purity: f64,
+    },
 }
 
 #[derive(Serialize, Deserialize)]

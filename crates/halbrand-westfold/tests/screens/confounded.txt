@@ -17,7 +17,7 @@ What to collect:
   agent-07  X           6 tasks (t0, t1, t3, ...)
   agent-08  X           6 tasks (t0, t1, t3, ...)
   agent-09  X           6 tasks (t0, t1, t3, ...)
-  ... and 2 more, listed with --json
+  ... and 2 more, listed in the JSON report (--json on the command line)
   -> Start with agent-00 in Y\u{1b}[2J on t0.
 
 How the runs are used:

@@ -243,5 +243,5 @@ def test_mixed_harness_versions_are_pointed_out(
 
 
 def test_the_usual_layout_points_harbor_users_to_theirs(jobs: Path, tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="--layout harbor"):
+    with pytest.raises(ValueError, match="needs the layout 'harbor'"):
         import_traces(jobs, tmp_path / "s.hb")

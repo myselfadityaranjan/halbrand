@@ -11,6 +11,7 @@ use thiserror::Error;
 
 use crate::clock::START_TOLERANCE_MS;
 
+/// A result of this crate.
 pub type IthilResult<T> = Result<T, IthilError>;
 
 /// Why a trial could not be replayed, or a batch of device events not converted. Names in the
@@ -18,34 +19,49 @@ pub type IthilResult<T> = Result<T, IthilError>;
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum IthilError {
+    /// An event is not valid.
     #[error(transparent)]
     Schema(#[from] AnorError),
 
+    /// Two versions of one event contradict each other. Only with [`QuarantinePolicy::FailFast`].
     #[error(
         "conflicting duplicate observation for trial '{}' stream '{}' seq {seq} rev {revision}",
         printable(.trial_id), printable(.stream_id)
     )]
     ConflictingDuplicate {
+        /// The run.
         trial_id: String,
+        /// The stream of the event.
         stream_id: String,
+        /// The sequence number of the event.
         seq: u64,
+        /// The revision that both versions have.
         revision: u32,
     },
 
+    /// A cutoff is before the start of the run.
     #[error("negative replay cutoff_ms: {cutoff_ms}")]
-    NegativeCutoff { cutoff_ms: i64 },
+    NegativeCutoff {
+        /// The cutoff.
+        cutoff_ms: i64,
+    },
 
+    /// The time of an event is not on the clock of the device, so it cannot be converted.
     #[error(
         "trial '{}' stream '{}' seq {seq} does not have clock_domain 'device_monotonic'; convert \
          each event once, from the device's own times",
         printable(.trial_id), printable(.stream_id)
     )]
     NotDeviceTime {
+        /// The run.
         trial_id: String,
+        /// The stream of the event.
         stream_id: String,
+        /// The sequence number of the event.
         seq: u64,
     },
 
+    /// An event happened before the run started, so the offset is probably wrong.
     #[error(
         "trial '{}' stream '{}' seq {seq} was recorded before the start of the trial: device time \
          {device_ms} plus offset {device_offset_ms} is more than {START_TOLERANCE_MS} ms below 0; \
@@ -53,10 +69,15 @@ pub enum IthilError {
         printable(.trial_id), printable(.stream_id)
     )]
     BeforeTrialStart {
+        /// The run.
         trial_id: String,
+        /// The stream of the event.
         stream_id: String,
+        /// The sequence number of the event.
         seq: u64,
+        /// The time of the event on the clock of the device, in milliseconds.
         device_ms: i64,
+        /// What was added to it to count from the start of the run, in milliseconds.
         device_offset_ms: i64,
     },
 }
@@ -75,14 +96,18 @@ pub enum QuarantinePolicy {
 /// Configuration for a deterministic replay pass at a fixed availability cutoff.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReplayConfig {
+    /// Only events that arrived by then count, in milliseconds from the start of the run.
     pub cutoff_ms: i64,
+    /// What happens to an event whose versions contradict each other.
     pub quarantine_policy: QuarantinePolicy,
+    /// How exactly the source recorded.
     pub source_granularity: SourceGranularity,
     /// Require the first sequence number in each stream to be `0`.
     pub require_zero_origin: bool,
 }
 
 impl ReplayConfig {
+    /// The usual settings with this cutoff, for a source that recorded every event from the start.
     pub fn at_cutoff(cutoff_ms: i64) -> Self {
         Self {
             cutoff_ms,
@@ -96,19 +121,29 @@ impl ReplayConfig {
 /// A quarantined conflicting duplicate preserved for auditability without entering feature views.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QuarantinedEvent {
+    /// The run.
     pub trial_id: String,
+    /// The stream of the event.
     pub stream_id: String,
+    /// The sequence number of the event.
     pub seq: u64,
+    /// The revision that the versions have in common.
     pub revision: u32,
+    /// Why it was left out, as a code.
     pub reason: String,
 }
 
 /// A place in a stream where events are missing or recording was interrupted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SequenceGap {
+    /// The stream.
     pub stream_id: String,
+    /// The sequence number that should have come next.
     pub expected_seq: u64,
+    /// The sequence number that came instead. It is the same number if nothing is missing and
+    /// recording was interrupted here.
     pub observed_seq: u64,
+    /// What kind of gap it is, as a code, such as `missing_sequence_gap`.
     pub reason: String,
 }
 
@@ -116,36 +151,59 @@ pub struct SequenceGap {
 /// adjacency-dependent calculations (transitions, inter-event timings, scroll reversals).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReplaySegment {
+    /// The stream.
     pub stream_id: String,
+    /// The place of this part in the stream, counted from 0.
     pub segment_index: usize,
+    /// The events, in the order of their sequence numbers.
     pub events: Vec<ObservationRecord>,
 }
 
 /// Replayed view of a single stream at `cutoff_ms`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReplayedStream {
+    /// The stream.
     pub stream_id: String,
+    /// The parts between the gaps, in order.
     pub segments: Vec<ReplaySegment>,
+    /// The places where the stream was split.
     pub gaps: Vec<SequenceGap>,
+    /// How many events all parts have together.
     pub total_visible_events: usize,
 }
 
 /// Full deterministic replay output for a single trial at `cutoff_ms`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReplaySummary {
+    /// The run.
     pub trial_id: String,
+    /// The cutoff, in milliseconds from the start of the run.
     pub cutoff_ms: i64,
+    /// How exactly the source recorded.
     pub source_granularity: SourceGranularity,
+    /// Every stream, by its name.
     pub streams: BTreeMap<String, ReplayedStream>,
+    /// How many records the run has, including copies and those after the cutoff.
     pub total_input_events: usize,
+    /// How many events can be used.
     pub total_visible_events: usize,
+    /// How many records arrived after the cutoff.
     pub late_excluded_events: usize,
+    /// How many records only repeat another one.
     pub duplicates_deduplicated: usize,
+    /// How many versions a newer revision replaced.
     pub superseded_revisions: usize,
+    /// The events that were left out because their versions contradict each other.
     pub quarantined: Vec<QuarantinedEvent>,
+    /// The gaps of all streams.
     pub gaps: Vec<SequenceGap>,
+    /// `Issued` if the events can be used, `Insufficient` if there are none, and `Degraded` if some
+    /// were left out or lost.
     pub state: AssessmentState,
+    /// Why the state is `Degraded`, as a code.
     pub degraded_reason: Option<String>,
+    /// When the last event that can be used arrived, in milliseconds from the start of the run. It
+    /// is 0 if there is none.
     pub max_available_ms: i64,
 }
 
