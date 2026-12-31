@@ -16,6 +16,7 @@ $ halbrand check small.jsonl --json
         "editor",
         "terminal"
       ],
+      "lengths_known": true,
       "ran_in": [
         [
           "editor",
@@ -364,7 +365,6 @@ $ halbrand check small.jsonl --json
     }
   ],
   "cutoff_unit": "steps",
-  "failed_runs": [],
   "format": 1,
   "harness_effects": [
     {
@@ -640,7 +640,9 @@ $ halbrand check small.jsonl --json
     "unreadable": [],
     "warnings": []
   },
+  "lost_runs": [],
   "not_compared": [],
+  "outlying_scores": [],
   "scope": "all_tasks",
   "scores": [
     {
@@ -649,6 +651,12 @@ $ halbrand check small.jsonl --json
         "beta"
       ],
       "change": {
+        "error": 0.276442,
+        "high": 0.541817,
+        "low": -0.541817,
+        "value": 0.0
+      },
+      "change_with_lost_runs": {
         "error": 0.276442,
         "high": 0.541817,
         "low": -0.541817,
@@ -703,6 +711,7 @@ $ halbrand check small.jsonl --json
         ]
       ],
       "p": 1.0,
+      "range": 1.0,
       "tasks": 12,
       "verdict": "unclear"
     }
@@ -764,6 +773,7 @@ $ halbrand check small.hb --json
         "editor",
         "terminal"
       ],
+      "lengths_known": true,
       "ran_in": [
         [
           "editor",
@@ -1112,7 +1122,6 @@ $ halbrand check small.hb --json
     }
   ],
   "cutoff_unit": "steps",
-  "failed_runs": [],
   "format": 1,
   "harness_effects": [
     {
@@ -1196,7 +1205,9 @@ $ halbrand check small.hb --json
       ]
     }
   ],
+  "lost_runs": [],
   "not_compared": [],
+  "outlying_scores": [],
   "scope": "all_tasks",
   "scores": [
     {
@@ -1205,6 +1216,12 @@ $ halbrand check small.hb --json
         "beta"
       ],
       "change": {
+        "error": 0.276442,
+        "high": 0.541817,
+        "low": -0.541817,
+        "value": 0.0
+      },
+      "change_with_lost_runs": {
         "error": 0.276442,
         "high": 0.541817,
         "low": -0.541817,
@@ -1259,6 +1276,7 @@ $ halbrand check small.hb --json
         ]
       ],
       "p": 1.0,
+      "range": 1.0,
       "tasks": 12,
       "verdict": "unclear"
     }

@@ -4,7 +4,7 @@ This page says how `halbrand check` gets its answers and how often they are wron
 
 In short:
 
-- **If the harness does not matter, a false YES is rare.** The check aims for at most 1 study in 40, however many agents the study compares. In our tests, 2.1% of the studies with 10 tasks had one, and fewer than 1% of the larger ones.
+- **If the harness does not matter, a false YES is rare.** The check aims for at most 1 study in 40, however many agents the study compares. With 10 tasks that are only solved or not solved, it can be [1 in 30](#scores). In our tests, 2.1% of the studies with 10 tasks had one, and fewer than 1% of the larger ones.
 - **It never said NO when a difference was lost or turned around in the other harness**, in 3,240 made-up studies. If the harness only makes a difference smaller, it often says NO. A NO means that the drop is less than 10 points, not that it is zero.
 - **It often cannot tell.** A NO takes at least 30 tasks, and often hundreds.
 - **It looks at the start of each run.** A NO covers the first 40 steps, unless you set other cutoffs. [The length of the whole runs](#runs-that-go-on-after-the-last-cutoff) must agree with it.
@@ -25,7 +25,7 @@ If what sets the agents apart is about the agents, both work equally well. If it
 ## Step by step
 
 1. Each run becomes a list of [actions](import.md#tools-that-halbrand-does-not-know): `read`, `search`, `edit`, `run`, `test` or `other`. Text, code, paths and commands are not kept.
-2. For each two agents and each two harnesses, the check takes the tasks that both agents ran in both harnesses. Failed runs, incomplete runs and runs without usable actions are left out. The report counts them, and says which agents and harnesses the failed ones belong to.
+2. For each two agents and each two harnesses, the check takes the tasks that both agents ran in both harnesses. Failed runs, incomplete runs and runs without usable actions are left out. The report counts them, and says which agents and harnesses the failed ones belong to. It does the same for missing runs.
 3. The classifier sees the first 5, 10, 20 and 40 steps of the two runs. Each of these numbers is a cutoff, and each cutoff gets a result of its own. You can set others in [`study.toml`](settings.md). [Views](features.md) describes what is counted.
 4. The classifier only sees the difference between the two runs. So whatever a harness does to both agents alike cancels out, and so does whatever a task does.
 5. The tasks are divided into five parts. The classifier learns from four of them and is tested on the fifth, until each part was tested once. The check does this for 20 ways to divide the tasks, and takes the mean.
@@ -42,12 +42,22 @@ A NO takes at least 30 independent tasks. With fewer, a few unusual tasks can hi
 The question about scores needs no classifier. For each task, the check takes the gap between the scores of the two agents in one harness and subtracts the gap in the other. The mean over all tasks is the change.
 
 - **YES** if chance does not explain the change. This too comes from Student's t distribution, with a stricter limit for more comparisons.
-- **NO** if there are at least 30 tasks and the 95% interval of the change stays within a tenth of the range of the scores. The range goes from the lowest to the highest score in the study, so the unit of the scores does not matter. If all scores are equal, it is 1.
+- **NO** if there are at least 30 tasks and the 95% interval of the change stays within a tenth of the range of the scores. The range goes from the lowest to the highest score of the two agents in the two harnesses, so the unit of the scores does not matter.
 - **CAN'T TELL** otherwise.
 
 The interval is never narrower than chance allows for small studies. Say that all of 50 tasks had the same gap in both harnesses. Still, a few other tasks could have another one. So the uncertainty is at least 1.5 divided by the number of tasks, as a share of the range.
 
-**Failed runs.** The check takes all scores that it knows. Before it says NO, it asks again, and gives an agent the lowest score of the study for each task on which all its runs failed without a score. If the interval then goes beyond a tenth of the range, the answer is CAN'T TELL. A YES never comes from this.
+**A few odd scores.** One score of 100 among scores from 0 to 1 would make the range 100 times as large, and every change would look small. So the range leaves out the 1 in 20 scores that lie farthest from the median, which is the score in the middle. But it never leaves out more than half of the scores that differ from the median. So if 3 of 100 runs failed a task and all others solved it, the range is still 1. If all scores are equal, or only differ by rounding, the range is 1 as well. The means still contain every score. The report warns about a score that is more than 5 times the range away from the median of the study.
+
+**Runs without a score.** The check takes all scores that it knows. Before it says NO, it asks again, and gives the lowest score of the two agents to every run that has none:
+
+- failed and incomplete runs, even if the agent ran the task again and got a score
+- completed runs without a score
+- a missing run, if an agent has no run of a task in one harness, although it ran the task in the other one, and the other agent ran it in this one
+
+A run that does not say its version could belong to any version of its harness, so it counts in each of them. If the interval then goes beyond a tenth of the range, the answer is CAN'T TELL. A YES never comes from this. If an agent ran a task several times and only some of these runs are missing, the check cannot notice it.
+
+**How often a YES is wrong.** The t distribution fits scores with many values well. With scores of 0 and 1 and few tasks, it is a little off. If two agents solve each task by a coin toss, 3.3% of the studies with 10 tasks get a false YES. That is 1 in 30 and not 1 in 40. With 11 tasks or more, it is at most 2.7%.
 
 The same study always gets the same answer, on every system.
 
@@ -62,7 +72,7 @@ If neither is true, the answer is CAN'T TELL (`runs_go_on`). This rule never mak
 
 For the first point, the check uses the plain number and not its interval. The interval would be stricter, but with 100 tasks it would take away almost half of the right NOs. [The measurements](#with-long-runs) show what the rule finds and what it costs.
 
-If some run does not say how long it was, the check cannot ask this. A NO then covers the steps up to the last cutoff and nothing more.
+Some runs do not say how long they were. They count as runs that may go on. The tasks with such runs are left out when the check compares the lengths. If these are more than a tenth of the tasks, it does not compare the lengths. A NO then covers the steps up to the last cutoff and nothing more, and the report warns about it.
 
 ## Repeated runs
 
@@ -84,7 +94,7 @@ What sets two agents apart can hold in one version and be lost in the next. The 
 
 - **Each version with more than a tenth of the tasks has its own row**, such as `X 1.0, Y` and `X 1.1, Y`. If the agents never ran in the same version, the row names both: `X 1.0 vs 2.0, Y`. A row with fewer than 30 tasks can be a YES, but never a NO.
 - **All smaller versions share one row** if they have more than a tenth of the tasks together. This row is never a NO, because a version that changes something could hide among the others.
-- **All tasks together** have a row only if its answer is YES. The same is true of a small version with at least 10 tasks.
+- **All tasks together** have a row only if its answer is YES, or if [runs without a score](#scores) take back a NO about scores. Without this row, nobody would see that every run in one version failed. A small version with at least 10 tasks has a row only if its answer is YES.
 
 If all smaller versions together have a tenth of the tasks or less, they stay with the others. Even if they change everything, they cannot move the mean by more than 10 points.
 

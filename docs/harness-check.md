@@ -98,11 +98,11 @@ In mini-swe-agent, Qwen3-Coder solves 9 fewer tasks in 100 than Sonnet 4. In Ope
 | --- | --- | --- |
 | YES (`changes_with_harness`) | The gap differs, and chance does not explain it | Name the harness with every score |
 | CAN'T TELL (`unclear`) | The tasks do not settle it | Run more tasks |
-| CAN'T TELL (`failed_runs`) | The answer would be NO, but only as long as the failed runs are left out | [Find out why they failed](#failed-runs), and run them again |
+| CAN'T TELL (`missing_scores`) | The answer would be NO, but only as long as runs without a score are left out | [Find out why they have none](#runs-that-failed-or-have-no-score), and run them again |
 | NO (`holds`) | The 95% interval for the change stays within a tenth of the range of the scores, such as 0.1 for scores from 0 to 1 | Report the gap, and name both harnesses |
 
 - This takes 10 independent tasks on which both agents have a score in both harnesses, and a NO takes 30. With fewer than 10, the report does not ask the question.
-- The range goes from the lowest to the highest score in the study. So the answer is the same whether you write 0.7 or 70%.
+- The range goes from the lowest to the highest score of the two agents in the two harnesses. So the answer is the same whether you write 0.7 or 70%. A few scores that lie far from the others do not count for the range. The report warns about such scores, because a wrong one can change the answer.
 - A score counts even if the agent ran out of time, did nothing or left no readable trace. Only a run that [something else ended](import.md#runs-that-something-else-ended) has no score.
 - If some runs have a score and others only say whether the task was solved, the check uses the one that more runs have. Solved counts as 1, and not solved as 0.
 
@@ -134,7 +134,9 @@ To look at more of each run, name a later cutoff:
 
 A NO never says anything about actions after the last cutoff, except how many there were. The report names the cutoff in every NO.
 
-### Failed runs
+Some runs do not say how long they were, for example because their events contradict each other. The check leaves out the tasks with such runs when it looks at whole runs. If these are more than a tenth of the tasks, it cannot say anything about whole runs, and the report warns about it.
+
+### Runs that failed or have no score
 
 A run failed if [something other than the agent ended it](import.md#runs-that-something-else-ended), such as the machine or the service of the model. The check leaves out its actions, because a run that was cut short says little about its agent. The same is true of a run that lost events.
 
@@ -146,9 +148,14 @@ Warning: Failed and incomplete runs are left out, except for known scores: 663 o
 agent-a in mini. If the agent or the harness made them fail, the answers may be wrong.
 ```
 
-For scores, the check also asks what the answer would be if every failed run had the lowest score of the study. If a NO does not survive this, it becomes CAN'T TELL (`failed_runs`). This never makes a YES. A failed run that was tried again does not matter here, because the good run counts.
+The report also counts two other kinds of runs in this way:
 
-For actions, the check cannot know what a failed run would have done. If many runs failed, find out why before you trust the answer.
+- **Completed runs without a score**, if another run of the same task has one.
+- **Missing runs.** An agent has no run of a task in one harness. But it ran the task in another harness, and another agent ran it in this one.
+
+For scores, the check also asks what the answer would be if all these runs had the lowest score of the two agents. If a NO does not survive this, it becomes CAN'T TELL (`missing_scores`). This never makes a YES. A failed run counts here even if it was tried again, because an agent that needs three attempts may be worse than one that needs one.
+
+For actions, the check cannot know what such a run would have done. If there are many, find out why before you trust the answer.
 
 ## Read a YES more closely
 
@@ -175,7 +182,7 @@ This matters in the real cases above. Their 500 tasks come from 12 repositories.
 
 ## How often it is wrong
 
-If the harness does not matter, a false YES comes up in about 1 study in 40, or fewer. This is only true if the tasks are unrelated or you named their groups. Without the names, up to 91 of 200 made-up studies got a false YES. [How the harness check works](method-check.md#how-often-it-is-wrong) has the measurements.
+If the harness does not matter, a false YES comes up in about 1 study in 40, or fewer. For scores that only say solved or not solved, it is up to 1 in 30 if there are only 10 tasks. This is only true if the tasks are unrelated or you named their groups. Without the names, up to 91 of 200 made-up studies got a false YES. [How the harness check works](method-check.md#how-often-it-is-wrong) has the measurements.
 
 ## What it does not tell you
 

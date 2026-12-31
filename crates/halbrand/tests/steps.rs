@@ -11,14 +11,14 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{
-    assignment, context, easy, events, files, fill, label, replace, run, study, Run, STUDY,
+    assignment, context, easy, events, files, fill, label, replace, run, study, traces, Run, STUDY,
 };
 use halbrand::records::{
     Factor, ObservationRecord, OutcomeRecord, SourceGranularity, SplitRole, TerminalStatus, Trust,
 };
 use halbrand::{
-    compare, AuditOptions, AuditReport, CheckScope, Error, EstimatorName, FitOptions, NewStudy,
-    Selection, Study, TestOptions, Verdict,
+    compare, AuditOptions, AuditReport, CheckScope, Error, EstimatorName, FitOptions,
+    ImportOptions, NewStudy, Selection, Study, TestOptions, Verdict,
 };
 use halbrand_anor::sha256_hex;
 use halbrand_bundle::BundleError;
@@ -643,6 +643,61 @@ fn a_check_without_usable_runs_says_what_is_wrong_with_them() {
 }
 
 #[test]
+fn one_incomplete_recording_does_not_explain_why_no_run_can_be_used() {
+    let folder = tempdir().unwrap();
+    let study = study(&folder.path().join("s.hb"), STUDY, &easy(30));
+    let runs = easy(30);
+    // All others only start to act after the last cutoff.
+    let late = runs[1..].iter().flat_map(events);
+    let late = late.map(|event| ObservationRecord {
+        occurred_ms: 5000 + event.occurred_ms,
+        available_ms: 5000 + event.available_ms,
+        ..event
+    });
+    study
+        .bundle()
+        .write_observations(&late.collect::<Vec<_>>())
+        .unwrap();
+    assert_eq!(
+        study.check().unwrap_err().to_string(),
+        "no completed run can be checked; most often, the run has no action in the first 800 ms, \
+         counted from its start"
+    );
+}
+
+/// The results can come from elsewhere, such as a table of a benchmark.
+#[test]
+fn a_run_that_only_lacks_its_trace_has_not_failed() {
+    let folder = traces(30);
+    let traces = folder.path().join("traces");
+    for task in 0..12 {
+        fs::remove_file(traces.join(format!("one/alpha/t{task}.json"))).unwrap();
+    }
+    let options = ImportOptions::default();
+    let (study, _) = Study::import(&traces, folder.path().join("s.hb"), &options).unwrap();
+    let missing = &study.check().unwrap().found.lost_runs[0];
+    assert_eq!((missing.runs, missing.failed, missing.missing), (18, 0, 12));
+
+    let planned = study.bundle().tables().unwrap().assignments;
+    let outcomes = planned.into_iter().map(|run| OutcomeRecord {
+        trial_id: run.trial_id,
+        score: None,
+        solved: Some(true),
+        cost_usd: None,
+    });
+    let outcomes: Vec<_> = outcomes.collect();
+    study.bundle().write_outcomes(&outcomes).unwrap();
+    let report = study.check().unwrap();
+    assert_eq!(report.found.scores[0].tasks, 30);
+    assert_eq!(report.found.lost_runs, []);
+    assert!(
+        !report.warnings.iter().any(|w| w.contains("Failed")),
+        "{:?}",
+        report.warnings
+    );
+}
+
+#[test]
 fn a_check_of_events_with_the_time_of_a_clock_says_so() {
     let runs = scored(|run, solved| run.solved = Some(solved));
     let folder = tempdir().unwrap();
@@ -806,14 +861,12 @@ fn a_check_says_which_results_it_left_out() {
     });
     let (means, warnings) = compared(&by_harness);
     assert_eq!(means, [] as [[[f64; 2]; 2]; 0]);
-    assert_eq!(
-        warnings,
-        [warning(
-            200,
-            200,
-            "scores are compared. That leaves out 200 of the runs."
-        )]
-    );
+    let left_out = "scores are compared. That leaves out 200 of the runs.";
+    assert_eq!(warnings[1..], [warning(200, 200, left_out)]);
+    let unusable =
+        "Some completed runs have no usable score, although other runs of the same task \
+                    have one: 100 of 100 of A in Y and 100 of 100 of B in Y.";
+    assert!(warnings[0].starts_with(unusable), "{warnings:?}");
 }
 
 /// An agent that often ran out of time did worse. A run that says nothing about its agent has no

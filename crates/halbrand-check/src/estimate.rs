@@ -253,6 +253,21 @@ mod tests {
         assert!(alarms <= 50, "{alarms} of 2000 is more than 1 in 40");
     }
 
+    /// The pages about the check name this rate.
+    #[test]
+    fn ten_tasks_that_are_solved_or_not_look_as_if_a_gap_changed_in_1_study_of_30() {
+        // Two agents solve each task with a coin toss in both harnesses, in 20,000 studies.
+        let mut dice = Rng::new(2, 0);
+        let mut gap = || dice.below(2) as f64 - dice.below(2) as f64;
+        let alarms = (0..20_000).filter(|_| {
+            let change: [f64; 10] = std::array::from_fn(|_| gap() - gap());
+            real(&[Estimate::from_groups(&change, 1.0).p_away_from(0.0, 10)])[0]
+        });
+        let alarms = alarms.count();
+        // 3.31% is the exact chance.
+        assert!((590..=735).contains(&alarms), "{alarms} of 20000");
+    }
+
     #[test]
     fn a_perfect_small_study_is_not_certain() {
         let e = Estimate::from_resamples(&[1.0; 20], &[1.0; 200], 30);

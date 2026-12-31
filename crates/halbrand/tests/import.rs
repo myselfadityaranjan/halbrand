@@ -11,6 +11,7 @@ use halbrand::records::LabelSource::SelfDeclared;
 use halbrand::records::{Factor, OutcomeRecord, TerminalStatus};
 use halbrand::{diff, Answer, DiffOptions, Error, ImportOptions, Study};
 use halbrand_bundle::BundleError;
+use halbrand_check::ScoreVerdict;
 use halbrand_traces::ImportError;
 use serde_json::{json, Value};
 use tempfile::{tempdir, TempDir};
@@ -174,7 +175,7 @@ fn the_rewards_of_harbor_reach_the_check() {
 }
 
 #[test]
-fn a_failed_attempt_with_a_score_does_not_change_the_check() {
+fn a_failed_attempt_only_counts_for_what_the_scores_could_be() {
     let check = |fails: bool| {
         let folder = tempdir().unwrap();
         let mut lines = String::new();
@@ -195,10 +196,15 @@ fn a_failed_attempt_with_a_score_does_not_change_the_check() {
         let study = import(&folder, &ImportOptions::default()).unwrap();
         study.check().unwrap().found.scores
     };
-    let scores = check(true);
-    assert_eq!(scores, check(false));
-    let means: Vec<f64> = scores[0].means.iter().flatten().map(|m| m.value).collect();
+    let (with, without) = (&check(true)[0], &check(false)[0]);
+    let means: Vec<f64> = with.means.iter().flatten().map(|m| m.value).collect();
     assert_eq!(means, [1.0; 4]);
+    assert_eq!((&with.means, with.change), (&without.means, without.change));
+    // If half of the runs on every second task were as bad as can be, the mean would be 0.75.
+    assert_eq!(without.change_with_lost_runs, without.change);
+    assert!((with.change_with_lost_runs.value + 0.25).abs() < 1e-9);
+    use ScoreVerdict::{Holds, MissingScores};
+    assert_eq!((with.verdict, without.verdict), (MissingScores, Holds));
 }
 
 #[test]
@@ -438,10 +444,16 @@ fn a_check_repeats_what_the_import_warned_about() {
     let check = study.check().unwrap();
     let gone = "The import gave 1 warning about the traces. The text is no longer available, \
                 because some of the trials were withdrawn.";
-    assert_eq!(check.warnings, [gone]);
+    assert_eq!(check.warnings, [gone, ONE_IS_MISSING]);
     study.delete_withdrawn().unwrap();
-    assert_eq!(study.check().unwrap().warnings, [gone]);
+    assert_eq!(study.check().unwrap().warnings, [gone, ONE_IS_MISSING]);
 }
+
+/// What a check says once a run of `beta` is withdrawn.
+const ONE_IS_MISSING: &str = "Some runs are missing, although the agent ran the same tasks in \
+                              another harness, and another agent ran them in this one: 1 of 3 of \
+                              beta in one. If that has to do with how good they were, the answers \
+                              may be wrong.";
 
 #[test]
 fn a_check_has_no_warnings_after_an_import_without_any() {
@@ -449,7 +461,7 @@ fn a_check_has_no_warnings_after_an_import_without_any() {
     let study = import(&folder, &ImportOptions::default()).unwrap();
     assert_eq!(study.check().unwrap().warnings, [""; 0]);
     study.withdraw("t2/one/beta", "asked").unwrap();
-    assert_eq!(study.check().unwrap().warnings, [""; 0]);
+    assert_eq!(study.check().unwrap().warnings, [ONE_IS_MISSING]);
 }
 
 #[test]

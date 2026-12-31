@@ -1182,12 +1182,12 @@ fn lost_runs_are_counted_by_agent_and_harness() {
         [
             "Failed and incomplete runs are left out, except for known scores: 2 of 40 of A in X. \
              If the agent or the harness made them fail, the answers may be wrong.",
-            "Some completed runs have no score, although other runs of the same task do: 3 of 30 \
-             of B in X. If that has to do with how good they were, the answers about scores may be \
-             wrong.",
+            "Some completed runs have no usable score, although other runs of the same task have \
+             one: 3 of 30 of B in X. If that has to do with how good they were, the answers about \
+             scores may be wrong.",
             "Some runs are missing, although the agent ran the same tasks in another harness, and \
-             another agent ran them in this one: 15 of 30 of B in Y. If they failed, the answers \
-             may be wrong.",
+             another agent ran them in this one: 15 of 30 of B in Y. If that has to do with how \
+             good they were, the answers may be wrong.",
         ]
     );
     // Without any score, none is missing. Nor is an agent missing where it was never used.

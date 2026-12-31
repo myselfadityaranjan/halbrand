@@ -225,7 +225,9 @@ def reports_of_steps(folder: Path, traces: Path) -> Iterator[tuple[Any, Any]]:
     yield reports.ImportReport, hb.import_traces(folder / "spans", folder / "spans.hb")
     imported = hb.Study(folder / "imported.hb")
     runs = [row["trial_id"] for row in imported.bundle.read_assignments()]
-    imported.bundle.write_outcomes([{"trial_id": run, "score": len(run) % 3} for run in runs])
+    scores = [1000, *(len(run) % 3 for run in runs[1:])]
+    outcomes = [{"trial_id": run, "score": s} for run, s in zip(runs, scores, strict=True)]
+    imported.bundle.write_outcomes(outcomes)
     tested = hb.Study.synthetic(folder / "tested.hb")
     tested.train()
     tested.evaluate()

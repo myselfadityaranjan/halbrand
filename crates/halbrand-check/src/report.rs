@@ -768,16 +768,16 @@ impl Report {
         });
         let unscored = lost(|f| [f.unscored, f.runs]).map(|unscored| {
             format!(
-                "Some completed runs have no score, although other runs of the same task do: \
-                 {unscored}. If that has to do with how good they were, the answers about scores may \
-                 be wrong."
+                "Some completed runs have no usable score, although other runs of the same task have \
+                 one: {unscored}. If that has to do with how good they were, the answers about scores \
+                 may be wrong."
             )
         });
         let missing = lost(|f| [f.missing, f.runs + f.missing]).map(|missing| {
             format!(
                 "Some runs are missing, although the agent ran the same tasks in another harness, \
-                 and another agent ran them in this one: {missing}. If they failed, the answers may \
-                 be wrong."
+                 and another agent ran them in this one: {missing}. If that has to do with how good \
+                 they were, the answers may be wrong."
             )
         });
         let outlying = self.outlying_scores.iter();

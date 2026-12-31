@@ -84,7 +84,8 @@ If you check a folder of traces, there is one more field: `import`. It contains 
 | `tests` | whole number | How many tests the answers allow for. |
 | `without_actions` | whole number | Completed runs that were left out, because they have no usable actions. |
 | `why_without_actions` | text or null | The most common reason for that. Null if there are no such runs, or if most of them have no recorded actions at all. |
-| `failed_runs` | list of [`FailedRuns`](#failedruns) | Where runs were left out because they failed or are incomplete. Empty if there are none. |
+| `lost_runs` | list of [`LostRuns`](#lostruns) | Where runs failed, have no score or are missing. Those with the most come first. |
+| `outlying_scores` | list of [`OutlyingScore`](#outlyingscore) | Scores that lie so far from the others that a single one could decide an answer. |
 | `cutoff_unit` | text | What the cutoffs count: `steps` or `ms`. |
 | `tasks` | whole number | How many tasks were looked at. If the study has groups of related tasks, each group counts as one task here and everywhere below. |
 | `tasks_held_back` | whole number | Tasks that a plan keeps for later tests, so they were not looked at. |
@@ -111,7 +112,8 @@ Could the harness explain the difference between two agents?
 | `runs` | whole number | Runs that were compared. |
 | `runs_left_out` | list of whole numbers, not always there | For each agent, how many other runs of these tasks were left out, because the other agent had no run to compare them with. The field is left out if there are none. |
 | `steps` | list of [`AtCutoff`](#atcutoff) | The numbers behind the answer, one entry for each cutoff. |
-| `whole_runs` | [`WholeRuns`](#wholeruns) or null | How long the runs are in all. Null if at most a tenth of them go on after the last cutoff, or if some run does not say how long it was. |
+| `lengths_known` | true or false | False if many runs go on after the last cutoff or may do so, and too many of them do not say how long they were. |
+| `whole_runs` | [`WholeRuns`](#wholeruns) or null | How long the runs are in all. Null if at most a tenth of them go on after the last cutoff, or if `lengths_known` is false. |
 
 ### `AtCutoff`
 
@@ -172,6 +174,8 @@ Does the gap between the scores of two agents depend on the harness?
 | `means` | list of lists of [`Estimate`](#estimate) | The mean score, by harness and then by agent. |
 | `gaps` | list of [`Estimate`](#estimate) | For each harness, the score of the first agent minus that of the second. |
 | `change` | [`Estimate`](#estimate) | The first gap minus the second. |
+| `change_with_lost_runs` | [`Estimate`](#estimate) | The same if every run that failed, has no score or is missing had the lowest score of these agents in these harnesses. |
+| `range` | number | How far the scores of these agents in these harnesses are apart, [without a few odd ones](method-check.md#scores). A NO allows for a change of a tenth of it. |
 | `p` | number | The chance of such a change if there were none. |
 | `verdict` | [`ScoreVerdict`](#scoreverdict) | The answer. |
 
@@ -197,16 +201,28 @@ Runs of two agents on the same tasks that are in no comparison, because too few 
 | `harnesses` | list of texts | The harnesses. |
 | `runs` | object of whole numbers | How many runs there are in each version. |
 
-### `FailedRuns`
+### `LostRuns`
 
-Runs of one agent in one harness that failed or are incomplete, so that their actions do not count.
+Runs of one agent in one harness that say less than its others, or nothing.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `agent` | text | The agent. |
 | `harness` | text | The harness. |
-| `failed` | whole number | How many of its runs there failed or are incomplete. |
-| `runs` | whole number | All its runs there. |
+| `runs` | whole number | All its recorded runs there. |
+| `failed` | whole number | How many of them failed or are incomplete, so that their actions do not count. |
+| `unscored` | whole number | How many of them are completed and have no score, although another run of the task has one. |
+| `missing` | whole number | Tasks on which there is no run, although the agent ran them in another harness, and another agent ran them in this one. |
+
+### `OutlyingScore`
+
+A score that is more than 5 times [the range](method-check.md#scores) away from the median of the study.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `agent` | text | The agent. |
+| `harness` | text | The harness. |
+| `score` | number | The score. |
 
 ## `halbrand diff`
 
@@ -1351,7 +1367,7 @@ Some fields only have certain words as their value.
 | --- | --- |
 | `changes_with_harness` | The gap changes with the harness. |
 | `unclear` | These tasks do not settle it. |
-| `failed_runs` | The gap is about the same only as long as the failed runs are left out. |
+| `missing_scores` | The gap is about the same only as long as runs without a score are left out. |
 | `holds` | The gap is about the same in both harnesses. |
 
 ### `CoverageStatus`

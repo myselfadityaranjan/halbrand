@@ -25,7 +25,7 @@ Verdict = Literal[
     "no_difference",
     "holds",
 ]
-ScoreVerdict = Literal["changes_with_harness", "unclear", "failed_runs", "holds"]
+ScoreVerdict = Literal["changes_with_harness", "unclear", "missing_scores", "holds"]
 CoverageStatus = Literal["crossed", "collect", "confounded_no_overlap"]
 FactorStatus = Literal["not_recorded", "constant", "crossed", "not_crossed"]
 SplitRole = Literal[
@@ -350,8 +350,8 @@ class HarnessComparison(TypedDict):
     counts the ones that they do not finish and the ones that a plan keeps for later tests, and the
     study may already have that many. `enough_with_held_back` says that the kept ones should settle
     an unclear answer, or would be enough to check at all where there are too few. `whole_runs` is
-    None if at most a tenth of the runs go on after the last cutoff, or if some run does not say how
-    long it was.
+    None if at most a tenth of the runs go on after the last cutoff, or if `lengths_known` is False.
+    That is so if too many runs do not say how long they were.
     """
 
     agents: list[str]
@@ -368,11 +368,17 @@ class HarnessComparison(TypedDict):
     runs: int
     runs_left_out: NotRequired[list[int]]
     steps: list[AtCutoff]
+    lengths_known: bool
     whole_runs: WholeRuns | None
 
 
 class ScoreComparison(TypedDict):
-    """Whether the gap between the scores of two agents depends on the harness."""
+    """Whether the gap between the scores of two agents depends on the harness.
+
+    `change_with_lost_runs` is the change if every run that failed, has no score or is missing had
+    the lowest score of these agents in these harnesses. `range` says how far their scores are
+    apart, without a few odd ones.
+    """
 
     agents: list[str]
     harnesses: list[str]
@@ -380,6 +386,8 @@ class ScoreComparison(TypedDict):
     means: list[list[Estimate]]
     gaps: list[Estimate]
     change: Estimate
+    change_with_lost_runs: Estimate
+    range: float
     p: float
     verdict: ScoreVerdict
 
@@ -406,16 +414,29 @@ class NotCompared(TypedDict):
     runs: dict[str, int]
 
 
-class FailedRuns(TypedDict):
-    """Runs of one agent in one harness that failed or are incomplete.
+class LostRuns(TypedDict):
+    """Runs of one agent in one harness that say less than its others, or nothing.
 
-    `runs` is the number of all its runs there.
+    Of all `runs` there, `failed` ones failed or are incomplete, and `unscored` ones are completed
+    and have no score, although another run of the task has one. `missing` counts the tasks without
+    a run there, although the agent ran them in another harness and another agent ran them in this
+    one.
     """
 
     agent: str
     harness: str
-    failed: int
     runs: int
+    failed: int
+    unscored: int
+    missing: int
+
+
+class OutlyingScore(TypedDict):
+    """A score that lies so far from the others that it alone could decide an answer."""
+
+    agent: str
+    harness: str
+    score: float
 
 
 class CheckReport(TypedDict):
@@ -437,7 +458,8 @@ class CheckReport(TypedDict):
     tests: int
     without_actions: int
     why_without_actions: str | None
-    failed_runs: list[FailedRuns]
+    lost_runs: list[LostRuns]
+    outlying_scores: list[OutlyingScore]
     cutoff_unit: str
     tasks: int
     tasks_held_back: int

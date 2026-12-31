@@ -198,6 +198,10 @@ $ halbrand check small.hb --layout harbor
 ! error: --layout, --tools and --cutoffs say how to read a folder of traces, but small.hb is a study; leave them out
 [exit 2]
 
+$ halbrand check small.hb --cutoffs 5
+! error: --layout, --tools and --cutoffs say how to read a folder of traces, but small.hb is a study; leave them out
+[exit 2]
+
 $ halbrand check traces --layout "{agent}/{taks}.json"
 ! error: invalid value '{agent}/{taks}.json' for '--layout <LAYOUT>': the layout uses {taks}; it can use {harness}, {agent}, {task}, {group}, {run}, {version} and *; see halbrand check --help
 [exit 2]
