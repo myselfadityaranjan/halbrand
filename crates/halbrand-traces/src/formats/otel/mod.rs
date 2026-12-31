@@ -58,7 +58,7 @@ pub(crate) fn read(lines: &[Value], context: Context) -> Traces {
         roles,
         of_subagents,
         outside,
-    } = find_runs(&spans);
+    } = find_runs(&spans)?;
     let file = File {
         spans: &spans,
         roles: &roles,

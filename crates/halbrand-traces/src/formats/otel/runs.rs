@@ -9,6 +9,11 @@ use super::names::{
     TOOL_CALLS, TRACE_OF_SUBAGENT,
 };
 use super::span::Span;
+use crate::trace::TraceError;
+
+const SAME_IDS: &str = "several of its runs have the same ids, which happens if a program starts \
+     with the same seed for random numbers each time. Write each run into a file of its own, and \
+     say with {run} in the layout where the path numbers them";
 
 /// What was found in a file.
 pub(super) struct Found<'a> {
@@ -222,11 +227,14 @@ enum Parent {
 /// Finds the runs in all traces. In each trace, the topmost span of an agent is a run with
 /// everything below it, unless it stands below a call. The whole trace is one run if it has no such
 /// span, or if the span around all of them seems to be lost.
-pub(super) fn find_runs<'a>(spans: &[Span<'a>]) -> Found<'a> {
+pub(super) fn find_runs<'a>(spans: &[Span<'a>]) -> Result<Found<'a>, TraceError> {
     // Of a span that is there several times, the first one that has ended counts.
     let mut at_id: HashMap<(u128, u64), usize> = HashMap::new();
     for (at, span) in spans.iter().enumerate() {
         let kept = at_id.entry((span.trace, span.id)).or_insert(at);
+        if spans[*kept].start != span.start {
+            return Err(SAME_IDS.to_owned().into());
+        }
         if spans[*kept].end.is_none() && span.end.is_some() {
             *kept = at;
         }
@@ -278,12 +286,12 @@ pub(super) fn find_runs<'a>(spans: &[Span<'a>]) -> Found<'a> {
             outside += beside;
         }
     }
-    Found {
+    Ok(Found {
         runs,
         roles,
         of_subagents,
         outside,
-    }
+    })
 }
 
 /// What the spans are, seen from what stands right inside them.

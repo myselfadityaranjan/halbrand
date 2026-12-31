@@ -754,10 +754,34 @@ fn a_span_that_was_sent_twice_counts_once() {
         let spans = spans_of(&trace);
         assert!(!spans.lacks_ends && spans.calls_without_arguments == 0);
     }
+    // It can get another name until it ends, but it has started only once.
+    let renamed = with(late.clone(), "name", "read_file a");
+    let trace = only(&export(&[agent(1, 0, (0, 9)), early, renamed]));
+    assert_eq!(steps_of(&trace), ["1 read_file read"]);
     // The same id in another trace is another span.
     let other = [agent(1, 0, (0, 9)), one].map(|span| in_trace(span, 0xab));
     let traces = read(&[&text[..], &[export(&other)]].concat().join("\n")).unwrap();
     assert_eq!(traces.len(), 2);
+}
+
+#[test]
+fn runs_with_the_same_ids_are_refused_with_what_to_do() {
+    let run = |start, tool| {
+        let step = start + 1;
+        export(&[
+            agent(1, 0, (start, start + 9)),
+            call(2, 1, (step, step), tool, json!({})),
+        ])
+    };
+    let (one, two) = (run(0, "read_file"), run(100, "shell"));
+    assert_eq!(steps_of(&only(&two)), ["1 shell other"]);
+    let problem = read(&format!("{one}\n{two}")).unwrap_err().to_string();
+    assert_eq!(
+        problem,
+        "several of its runs have the same ids, which happens if a program starts with the same \
+         seed for random numbers each time. Write each run into a file of its own, and say with \
+         {run} in the layout where the path numbers them"
+    );
 }
 
 #[test]
