@@ -215,6 +215,14 @@ def long_study(root: Path) -> hb.Study:
     return make_study(root, trials)
 
 
+def barely_scored_study(root: Path) -> hb.Study:
+    """Only one task has scores."""
+    study = updated_study(root)
+    runs = [row["trial_id"] for row in study.bundle.read_assignments()]
+    study.bundle.write_outcomes([{"trial_id": run, "score": 1} for run in runs[:4]])
+    return study
+
+
 def reports_of_steps(folder: Path, traces: Path) -> Iterator[tuple[Any, Any]]:
     """The type and the content of what the steps say about a few different studies."""
     write(traces / "harness-1/agent-a/40.json", "{")
@@ -236,6 +244,7 @@ def reports_of_steps(folder: Path, traces: Path) -> Iterator[tuple[Any, Any]]:
     yield reports.AuditReport, stopped_audit(folder)
     yield reports.CheckReport, updated_study(folder / "updated.hb").check()
     yield reports.CheckReport, long_study(folder / "long.hb").check()
+    yield reports.CheckReport, barely_scored_study(folder / "scored.hb").check()
     studies = [
         hb.Study.synthetic(folder / "companion.hb"),
         hb.Study.synthetic(folder / "nine.hb", preset="nine_agents"),
