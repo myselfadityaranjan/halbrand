@@ -66,6 +66,13 @@ fn traces_are_checked_as_if_they_were_imported_first() {
     let long_way = imported(&traces, &folder.path().join("s.hb"));
     assert_eq!(check, long_way);
     assert_eq!(check.found.without_actions, 1);
+    // Nothing says that the run without a trace failed.
+    let [failed] = &check.found.failed_runs[..] else {
+        panic!("{:?}", check.found.failed_runs)
+    };
+    assert_eq!((&*failed.agent, &*failed.harness), ("quick", "editor"));
+    assert_eq!((failed.failed, failed.runs), (1, files.len() - 1));
+    assert!(check.warnings.contains(&check.found.warning().unwrap()));
     assert!(check.warnings[0].starts_with("editor did not run in the same version"));
     assert_eq!(import.unreadable.len(), 1);
 

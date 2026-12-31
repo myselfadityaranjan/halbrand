@@ -364,6 +364,7 @@ $ halbrand check small.jsonl --json
     }
   ],
   "cutoff_unit": "steps",
+  "failed_runs": [],
   "format": 1,
   "harness_effects": [
     {
@@ -1110,6 +1111,7 @@ $ halbrand check small.hb --json
     }
   ],
   "cutoff_unit": "steps",
+  "failed_runs": [],
   "format": 1,
   "harness_effects": [
     {

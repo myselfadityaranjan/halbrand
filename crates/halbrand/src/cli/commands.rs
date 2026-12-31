@@ -169,8 +169,8 @@ fn check_folder(args: args::Check, stop: &StopSignal) -> Result {
         let unreadable = unreadable.map(|some| some.traces).sum();
         let unreadable = (unreadable > 0).then(|| {
             format!(
-                "{} cannot be read; --json says why.",
-                count(unreadable, "trace")
+                "{} failed or cannot be read; --json says why.",
+                count(unreadable, "run")
             )
         });
         let end = "Nothing was written. To keep these runs as a study, use halbrand import.";

@@ -158,10 +158,16 @@ fn check_contents(
     let recorded = recorded(contents)?;
     only.check(recorded.iter().map(place))?;
     let chosen = recorded.iter().filter(|t| only.has(place(t).0, place(t).1));
-    let (used, kept): (Vec<&Trial>, Vec<&Trial>) = chosen.partition(|t| may_be_seen(contents, t));
+    let (mut used, kept): (Vec<&Trial>, Vec<&Trial>) =
+        chosen.partition(|t| may_be_seen(contents, t));
     if used.is_empty() {
         return Err(Error::NothingToCheck);
     }
+    let results = results::known(contents, used.iter().copied());
+    let (kind, unused_results) = usual_kind(results.values().copied());
+    let score = |trial: &Trial| results.get(trial.id())?.number(kind);
+    let is_missing = |trial: &Trial| trial.plan.reason.as_deref() == Some(import::NO_TRACE);
+    used.retain(|trial| !is_missing(trial) || score(trial).is_some());
     let candidates = contents.study.candidates.iter();
     let mut trials = Trials {
         agents: candidates
@@ -171,11 +177,10 @@ fn check_contents(
         tasks_held_back: held_back(&kept, &used).len(),
         ..as_trials(contents, &used, stop)?
     };
-    let results = results::known(contents, used.iter().copied());
-    let (kind, unused_results) = usual_kind(results.values().copied());
-    for trial in &mut trials.trials {
-        let known = results.get(trial.trial_id.as_str());
-        trial.score = known.and_then(|known| known.number(kind));
+    for (run, trial) in trials.trials.iter_mut().zip(&used) {
+        run.score = score(trial);
+        // Nothing says that a run failed if only its trace is missing.
+        run.completed |= is_missing(trial);
     }
     let study = trials.measure().map_err(Error::from)?;
     stop.check()?;
@@ -194,9 +199,12 @@ fn check_contents(
             true => CheckScope::AllTasks,
             false => CheckScope::DevelopmentTasks,
         },
-        found,
         trials: used,
-        warnings: incomplete.into_iter().chain(unused_results).collect(),
+        warnings: (found.warning().into_iter())
+            .chain(incomplete)
+            .chain(unused_results)
+            .collect(),
+        found,
     })
 }
 

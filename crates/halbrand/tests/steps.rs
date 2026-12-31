@@ -801,12 +801,18 @@ fn a_score_counts_however_its_run_ended() {
             _ => (TerminalStatus::Completed, Some(1.0)),
         };
     }
-    assert_eq!(compared(&runs), (vec![[[1.0, 1.0], [1.0, 0.5]]], vec![]));
+    let warning =
+        "Failed and incomplete runs are left out, except for known scores: 50 of 100 of B \
+                   in Y. If the agent or the harness made them fail, the answers may be wrong.";
+    let warnings = vec![warning.to_owned()];
+    let expected = (vec![[[1.0, 1.0], [1.0, 0.5]]], warnings.clone());
+    assert_eq!(compared(&runs), expected);
     for run in &mut runs {
         let has_ended = run.status == TerminalStatus::Completed;
         run.score = run.score.filter(|_| has_ended);
     }
-    assert_eq!(compared(&runs), (vec![[[1.0, 1.0], [1.0, 1.0]]], vec![]));
+    let expected = (vec![[[1.0, 1.0], [1.0, 1.0]]], warnings);
+    assert_eq!(compared(&runs), expected);
 }
 
 #[test]
@@ -903,7 +909,7 @@ fn the_page_about_a_study_says_what_the_check_found() {
     assert_eq!(
         lines[3..],
         [
-            "- Harness check, `A` vs `B`: In their first 40 steps, these agents act too much alike to tell apart.",
+            "- Harness check, `A` vs `B`: In their first 800 ms, these agents act too much alike to tell apart.",
             "- Scores of `A` vs `B` in `X` and `Y`: The gap between the scores of these agents changes with the harness.",
         ]
     );

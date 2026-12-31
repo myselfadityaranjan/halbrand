@@ -515,16 +515,22 @@ pub struct HarnessEffect {
 pub enum ScoreVerdict {
     ChangesWithHarness,
     Unclear,
+    FailedRuns,
     Holds,
 }
 
 impl ScoreVerdict {
-    const ALL: [Self; 3] = [Self::ChangesWithHarness, Self::Unclear, Self::Holds];
+    const ALL: [Self; 4] = [
+        Self::ChangesWithHarness,
+        Self::Unclear,
+        Self::FailedRuns,
+        Self::Holds,
+    ];
 
     pub fn answer(self) -> Answer {
         match self {
             Self::ChangesWithHarness => Answer::Yes,
-            Self::Unclear => Answer::CannotTell,
+            Self::Unclear | Self::FailedRuns => Answer::CannotTell,
             Self::Holds => Answer::No,
         }
     }
@@ -536,6 +542,9 @@ impl ScoreVerdict {
             }
             Self::Unclear => {
                 "The gap between their scores may change, but these tasks do not settle it."
+            }
+            Self::FailedRuns => {
+                "The gap between their scores may be the same only because failed runs are left out."
             }
             Self::Holds => "The gap between their scores is about the same in both harnesses.",
         }
@@ -562,16 +571,38 @@ impl ScoreComparison {
     /// `real` says whether chance does not explain the change, and `range` how far apart two
     /// scores can be. If this mixes small versions of a harness, one of them may change the gap.
     pub(crate) fn judge(&mut self, real: bool, range: f64, mixes_versions: bool) {
-        let limit = NOTABLE * range;
-        let is_small = -limit < self.change.low && self.change.high < limit;
         self.verdict = if real {
             ScoreVerdict::ChangesWithHarness
-        } else if is_small && self.tasks >= MIN_TASKS_FOR_NO && !mixes_versions {
+        } else if is_small(self.change, range) && self.tasks >= MIN_TASKS_FOR_NO && !mixes_versions
+        {
             ScoreVerdict::Holds
         } else {
             ScoreVerdict::Unclear
         };
     }
+
+    /// Takes a no back if the change could be large `with_failed` runs, each at the lowest score.
+    pub(crate) fn allow_for_failed_runs(&mut self, with_failed: Estimate, range: f64) {
+        if self.verdict == ScoreVerdict::Holds && !is_small(with_failed, range) {
+            self.verdict = ScoreVerdict::FailedRuns;
+        }
+    }
+}
+
+/// Whether a change is surely less than a tenth of the `range` of the scores.
+fn is_small(change: Estimate, range: f64) -> bool {
+    let limit = NOTABLE * range;
+    -limit < change.low && change.high < limit
+}
+
+/// Runs of an agent in a harness that failed or are incomplete, so that their actions do not count.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FailedRuns {
+    pub agent: String,
+    pub harness: String,
+    pub failed: usize,
+    /// All runs of the agent in the harness, with the failed ones.
+    pub runs: usize,
 }
 
 /// The versions each agent ran in. `None` stands for runs that do not say.
@@ -600,6 +631,9 @@ pub struct Report {
     pub tests: usize,
     /// Completed runs that were left out because they have no recorded actions.
     pub without_actions: usize,
+    /// Where runs were left out because they failed or are incomplete.
+    #[serde(default)]
+    pub failed_runs: Vec<FailedRuns>,
     /// What the cutoffs count, such as "steps".
     #[serde(rename = "cutoff_unit")]
     pub unit: String,
@@ -619,12 +653,33 @@ impl Report {
         let scores = self.scores.iter().map(|s| s.verdict.answer());
         behaviour.chain(scores).min().unwrap_or(Answer::CannotTell)
     }
+
+    /// What the failed runs can do to the answers, if there are any.
+    pub fn warning(&self) -> Option<String> {
+        let of = |f: &FailedRuns| {
+            let FailedRuns {
+                agent,
+                harness,
+                failed,
+                runs,
+            } = f;
+            format!("{failed} of {runs} of {agent} in {harness}")
+        };
+        let failed: Vec<String> = self.failed_runs.iter().map(of).collect();
+        (!failed.is_empty()).then(|| {
+            format!(
+                "Failed and incomplete runs are left out, except for known scores: {}. If the agent \
+                 or the harness made them fail, the answers may be wrong.",
+                list_some(&failed, MOST_ROWS)
+            )
+        })
+    }
 }
 
 impl Serialize for Report {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let comparisons = self.comparisons.iter().map(|c| InUnit(c, &self.unit));
-        let mut out = serializer.serialize_struct("Report", 12)?;
+        let mut out = serializer.serialize_struct("Report", 13)?;
         out.serialize_field("answer", &self.answer())?;
         out.serialize_field("comparisons", &comparisons.collect::<Vec<_>>())?;
         out.serialize_field("scores", &self.scores)?;
@@ -633,6 +688,7 @@ impl Serialize for Report {
         out.serialize_field("not_compared", &self.not_compared)?;
         out.serialize_field("tests", &self.tests)?;
         out.serialize_field("without_actions", &self.without_actions)?;
+        out.serialize_field("failed_runs", &self.failed_runs)?;
         out.serialize_field("cutoff_unit", &self.unit)?;
         out.serialize_field("tasks", &self.tasks)?;
         out.serialize_field("tasks_held_back", &self.tasks_held_back)?;
@@ -1687,6 +1743,7 @@ mod tests {
             not_compared: vec![],
             tests: 1,
             without_actions: 0,
+            failed_runs: Vec::new(),
             unit: "steps".into(),
             tasks: 100,
             tasks_held_back: 0,
@@ -1747,6 +1804,7 @@ mod tests {
                 ),
             ]),
             without_actions: 1,
+            failed_runs: Vec::new(),
             tasks_held_back: 1,
             ..report(vec![turned])
         };
@@ -2352,6 +2410,13 @@ harnesses.
     }
 
     /// Every answer that agents can get who ran in all harnesses, five times and with long names.
+    /// One screen has no room for every verdict at once.
+    const COMMON: [ScoreVerdict; 3] = [
+        ScoreVerdict::ChangesWithHarness,
+        ScoreVerdict::Unclear,
+        ScoreVerdict::Holds,
+    ];
+
     fn about_long_names() -> Report {
         let agent = |n: usize| format!("agent-{n}-with-a-long-model-name-{n}");
         let harness = |n: usize| format!("harness-{n}-of-the-evaluation-team");
@@ -2371,7 +2436,7 @@ harnesses.
                 })
             })
         });
-        let scores = ScoreVerdict::ALL.into_iter().flat_map(|verdict| {
+        let scores = COMMON.into_iter().flat_map(|verdict| {
             (0..5).map(move |n| ScoreComparison {
                 agents: [agent(n), agent(n + 1)],
                 harnesses: [harness(n), harness(n + 1)],
@@ -2411,7 +2476,7 @@ harnesses.
             let text = report.in_lines(most);
             assert!(text.lines().count() <= most.max(SCREEN - 2), "{text}");
             assert!(text.lines().all(|l| l.chars().count() <= 100), "{text}");
-            for verdict in ScoreVerdict::ALL {
+            for verdict in COMMON {
                 assert!(text.contains(verdict.finding()), "{text}");
             }
             // The most serious answer keeps an example with its numbers.
@@ -2451,6 +2516,10 @@ harnesses.
             (
                 ScoreVerdict::Unclear,
                 "CAN'T TELL. The gap between their scores may",
+            ),
+            (
+                ScoreVerdict::FailedRuns,
+                "CAN'T TELL. The gap between their scores may be the same only because failed runs",
             ),
             (
                 ScoreVerdict::Holds,

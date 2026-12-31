@@ -1,5 +1,6 @@
 //! Compares every two agents in every two harnesses, and says what follows from it.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice;
 use std::sync::atomic::Ordering;
@@ -11,7 +12,7 @@ use crate::estimate::{real, Estimate};
 use crate::paired::{divided, resampled, Rates, Side};
 use crate::questions::{left_out, not_compared, places_of, questions, Place, Question};
 use crate::report::{
-    Answer, AtCutoff, Comparison, HarnessEffect, LengthAlone, Report, ScoreComparison,
+    Answer, AtCutoff, Comparison, FailedRuns, HarnessEffect, LengthAlone, Report, ScoreComparison,
     ScoreVerdict, Verdict, WholeRuns,
 };
 use crate::runs::{CheckError, Measure, Pair, Run, Runs, Shared, Tasks};
@@ -154,15 +155,23 @@ pub fn check_watched(study: Study, effort: Effort, watch: Watch) -> Result<Repor
         })
         .collect();
     judge(&mut comparisons);
-    let range = score_range(&runs);
+    let scale = Scale::of(&runs);
     let mut scores: Vec<(Question, ScoreComparison)> = questions(agents, &scored, is_stopped)
         .into_iter()
         .filter_map(|question| {
-            let found = compare_scores(&scored, &question, range)?;
+            let found = compare_scores(&question, question.runs(&scored), scale)?;
             Some((question, found))
         })
         .collect();
-    judge_scores(&mut scores, range);
+    judge_scores(&mut scores, scale.range);
+    let failed_too = |r: &&Run| r.score.is_some() || !r.completed;
+    let with_failed = Runs::unchecked(runs.iter().filter(failed_too));
+    for (question, score) in &mut scores {
+        let pairs = question.runs_with_others(&with_failed);
+        if let Some(change) = compare_scores(question, pairs, scale).map(|s| s.change) {
+            score.allow_for_failed_runs(change, scale.range);
+        }
+    }
     let steps = comparisons.iter().map(|(_, c)| c.steps.len());
     let tests = steps.sum::<usize>() + scores.len();
     comparisons.retain(|(question, c)| question.is_worth(c.verdict.answer()));
@@ -195,6 +204,7 @@ pub fn check_watched(study: Study, effort: Effort, watch: Watch) -> Result<Repor
         scores: scores.into_iter().map(|(_, s)| s).collect(),
         not_compared: not_compared(left),
         without_actions,
+        failed_runs: failed_runs(&runs),
         unit,
         tasks,
         tasks_held_back,
@@ -408,10 +418,10 @@ impl<'a, const N: usize> Resampled<'a, N> {
     }
 }
 
-/// Does the gap between two agents' scores change with the harness? Two scores of the study are at
-/// most `range` apart.
-fn compare_scores(runs: &Runs, question: &Question, range: f64) -> Option<ScoreComparison> {
-    let pairs = <[Pair; 2]>::try_from(question.runs(runs)).ok()?;
+/// Does the gap between two agents' scores change with the harness? Where an agent has no score on a
+/// task, it gets the lowest one.
+fn compare_scores(question: &Question, pairs: Vec<Pair>, scale: Scale) -> Option<ScoreComparison> {
+    let pairs = <[Pair; 2]>::try_from(pairs).ok()?;
     let [x, y] = &question.places[..] else {
         return None;
     };
@@ -423,13 +433,17 @@ fn compare_scores(runs: &Runs, question: &Question, range: f64) -> Option<ScoreC
         pair.each_ref().map(|tasks| {
             shared.per_group(|task| {
                 let scores = tasks[task].iter().filter_map(|r| r.score);
-                scores.sum::<f64>() / tasks[task].len() as f64
+                let scores: Vec<f64> = scores.collect();
+                match scores.len() {
+                    0 => scale.lowest,
+                    some => scores.iter().sum::<f64>() / some as f64,
+                }
             })
         })
     });
     let minus = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a - b).collect::<Vec<f64>>();
     let gaps = [0, 1].map(|h| minus(&scores[h][0], &scores[h][1]));
-    let mean = |values: &[f64]| Estimate::from_groups(values, range);
+    let mean = |values: &[f64]| Estimate::from_groups(values, scale.range);
     let change = mean(&minus(&gaps[0], &gaps[1]));
     Some(ScoreComparison {
         agents: question.agents.map(String::from),
@@ -443,16 +457,47 @@ fn compare_scores(runs: &Runs, question: &Question, range: f64) -> Option<ScoreC
     })
 }
 
-/// From the lowest to the highest score of the study, so that no answer depends on the unit of the
-/// scores. If all of them are the same, every unit fits.
-fn score_range(runs: &[Run]) -> f64 {
-    let scores = || runs.iter().filter_map(|r| r.score);
-    let range = scores().fold(f64::MIN, f64::max) - scores().fold(f64::MAX, f64::min);
-    if range > 0.0 {
-        range
-    } else {
-        1.0
+/// The scores of a study.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Scale {
+    lowest: f64,
+    /// From the lowest to the highest one, so that no answer depends on the unit of the scores.
+    range: f64,
+}
+
+impl Scale {
+    /// If all scores are the same, one of 1 less stands for the lowest, as if all runs were solved.
+    fn of(runs: &[Run]) -> Self {
+        let scores = || runs.iter().filter_map(|r| r.score);
+        let highest = scores().fold(f64::MIN, f64::max);
+        let range = highest - scores().fold(f64::MAX, f64::min);
+        let range = if range > 0.0 { range } else { 1.0 };
+        Self {
+            lowest: highest - range,
+            range,
+        }
     }
+}
+
+/// How many runs of each agent in each harness are not completed, where there are any. Those with
+/// the most come first.
+fn failed_runs(runs: &[Run]) -> Vec<FailedRuns> {
+    let mut places: BTreeMap<[&str; 2], [usize; 2]> = BTreeMap::new();
+    for run in runs {
+        let [failed, all] = places.entry([&run.agent, &run.harness]).or_default();
+        *failed += usize::from(!run.completed);
+        *all += 1;
+    }
+    let found = places.into_iter().filter(|(_, [failed, _])| *failed > 0);
+    let found = found.map(|([agent, harness], [failed, runs])| FailedRuns {
+        agent: agent.to_owned(),
+        harness: harness.to_owned(),
+        failed,
+        runs,
+    });
+    let mut found: Vec<FailedRuns> = found.collect();
+    found.sort_by_key(|f| Reverse(f.failed));
+    found
 }
 
 type Versions = BTreeMap<String, BTreeMap<String, BTreeSet<Option<String>>>>;
@@ -475,18 +520,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn scores_have_the_range_that_the_study_shows() {
-        let range = |scores: &[f64]| {
+    fn the_scale_of_the_scores_is_what_the_study_shows() {
+        let scale = |scores: &[f64]| {
             let run = |score: &f64| Run {
                 score: Some(*score),
                 ..Run::default()
             };
-            score_range(&scores.iter().map(run).collect::<Vec<_>>())
+            let scale = Scale::of(&scores.iter().map(run).collect::<Vec<_>>());
+            (scale.lowest, scale.range)
         };
-        assert_eq!(range(&[0.0, 1.0]), 1.0);
-        assert_eq!(range(&[0.0, 62.0, 100.0]), 100.0);
-        assert_eq!(range(&[-5.0, 3.0]), 8.0);
-        assert_eq!(range(&[7.0, 7.0]), 1.0);
-        assert_eq!(range(&[]), 1.0);
+        assert_eq!(scale(&[0.0, 1.0]), (0.0, 1.0));
+        assert_eq!(scale(&[20.0, 62.0, 100.0]), (20.0, 80.0));
+        assert_eq!(scale(&[-5.0, 3.0]), (-5.0, 8.0));
+        assert_eq!(scale(&[1.0, 1.0]), (0.0, 1.0));
     }
 }
