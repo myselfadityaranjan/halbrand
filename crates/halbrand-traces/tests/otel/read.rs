@@ -468,7 +468,11 @@ fn arguments_are_read_or_missing_but_never_guessed() {
     known(json!({"tool_input": test.to_string()}));
     known(json!({"full_command": "pytest"}));
     known(json!({"full_command": "pytest", "full_command_truncated": false}));
-    known(json!({"github.copilot.tool.parameters.command": format!("pytest {}", "x".repeat(248))}));
+    // It is cut at a number of letters, whatever their size.
+    for letter in ["x", "ß"] {
+        let command = format!("pytest {}", letter.repeat(248));
+        known(json!({"github.copilot.tool.parameters.command": command}));
+    }
     // Each of these programs has a place of its own for them.
     for name in [
         "gcp.vertex.agent.tool_call_args",
@@ -1273,9 +1277,13 @@ fn a_trace_that_lacks_spans_is_incomplete() {
     // The program that started the agent is not in the file.
     let trace = only(&export(&[agent(1, 8, (0, 9)), tool(2, 1, "a")]));
     assert!(spans_of(&trace).lacks_spans && spans_of(&trace).has_agent);
-    let complete = only(&export(&[agent(1, 0, (0, 9)), tool(2, 1, "a")]));
-    let spans = spans_of(&complete);
-    assert!(!spans.lacks_spans && !spans.lacks_ends && !spans.lacks_attributes);
+    // Some programs write the parent of the first span as zeros.
+    let first = with(agent(1, 0, (0, 9)), "parentSpanId", "0000000000000000");
+    for first in [agent(1, 0, (0, 9)), first] {
+        let complete = only(&export(&[first, tool(2, 1, "a")]));
+        let spans = spans_of(&complete);
+        assert!(!spans.lacks_spans && !spans.lacks_ends && !spans.lacks_attributes);
+    }
     // Parents in a circle lead nowhere.
     let trace = only(&export(&[
         tool(2, 3, "a"),
@@ -1658,6 +1666,20 @@ fn operations_that_nobody_knows_are_named_once() {
     let trace = only(&export(&spans));
     let unknown = &spans_of(&trace).unknown_operations;
     assert_eq!(unknown, &BTreeSet::from(["use_tool".to_owned()]));
+}
+
+#[test]
+fn only_plain_names_of_libraries_are_kept() {
+    let of = |library: &str, id| written_by(library, &[call(id, 1, (id, id), "a", json!({}))]);
+    let lines = [
+        export(&[agent(1, 0, (0, 9))]),
+        of("some.library", 2),
+        of("a secret text", 3),
+    ];
+    let trace = only(&lines.join("\n"));
+    assert_eq!(steps_of(&trace).len(), 2);
+    let libraries = &spans_of(&trace).written_by;
+    assert_eq!(libraries, &BTreeSet::from(["some.library".to_owned()]));
 }
 
 #[test]
