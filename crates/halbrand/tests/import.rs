@@ -211,47 +211,59 @@ fn a_failed_attempt_only_counts_for_what_the_scores_could_be() {
 }
 
 #[test]
-fn a_task_that_ran_in_two_versions_of_a_harness_compares_them_in_any_order_of_the_lines() {
-    let line = |version: usize, agent: usize, task: usize, run: usize| {
-        let (is_first, runs) = (version == agent, version * 2 + run);
-        let actions = if is_first {
-            ["read", "search"]
-        } else {
-            ["test", "run"]
-        };
-        let line = |of_line: Value| {
-            let mut line = json!({
-                "harness": "h", "harness_version": version.to_string(), "agent": format!("a{agent}"),
-                "task": format!("t{task}"), "run": runs,
-            });
-            let fields = of_line.as_object().unwrap().clone();
-            line.as_object_mut().unwrap().extend(fields);
-            format!("{line}\n")
-        };
-        let steps = actions.map(|action| line(json!({ "action": action })));
-        steps.concat() + &line(json!({ "status": "completed", "score": u8::from(is_first) }))
+fn two_versions_of_a_harness_are_compared_like_two_harnesses_in_any_order_of_the_lines() {
+    let lines = |as_versions: bool| -> Vec<String> {
+        let runs = (0..240).map(|i| (i % 2, i / 2 % 2, i / 4 % 2, i / 8));
+        let lines = runs.map(|(place, agent, repeat, task)| {
+            let harness = match as_versions {
+                true => json!({ "harness": "h", "harness_version": place.to_string() }),
+                false => json!({ "harness": format!("h {place}") }),
+            };
+            let line = |more: Value| {
+                let mut line = json!({
+                    "agent": format!("a{agent}"), "task": format!("t{task}"),
+                    "run": place * 2 + repeat,
+                });
+                for fields in [&harness, &more] {
+                    let fields = fields.as_object().unwrap().clone();
+                    line.as_object_mut().unwrap().extend(fields);
+                }
+                format!("{line}\n")
+            };
+            let is_first = place == agent;
+            let actions = if is_first {
+                ["read", "search"]
+            } else {
+                ["test", "run"]
+            };
+            let steps = actions.map(|action| line(json!({ "action": action })));
+            // The first agent loses a few runs in the second place.
+            let is_lost = (place, agent, repeat, task % 6) == (1, 0, 0, 0);
+            let end = match is_lost {
+                true => json!({ "status": "failed" }),
+                false => json!({ "status": "completed", "score": u8::from(is_first) }),
+            };
+            steps.concat() + &line(end)
+        });
+        lines.collect()
     };
-    let runs = (0..240).map(|i| line(i % 2, i / 2 % 2, i / 8, i / 4 % 2));
-    let runs: Vec<String> = runs.collect();
     let check = |lines: String| {
         let folder = tempdir().unwrap();
         write(folder.path(), "traces/runs.jsonl", &lines);
         let study = import(&folder, &ImportOptions::default()).unwrap();
         study.check().unwrap().found
     };
-    let found = check(runs.concat());
-    let [acts, scores] = [
-        &found.comparisons[0].harnesses[..],
-        &found.scores[0].harnesses,
-    ];
-    assert_eq!(
-        (acts, scores),
-        (&["h 0", "h 1"].map(String::from)[..], acts)
-    );
-    assert_eq!(found.scores[0].verdict, ScoreVerdict::ChangesWithHarness);
-    assert_eq!(found.scores[0].change.value.abs(), 2.0);
+    let versions = lines(true);
+    let found = check(versions.concat());
+    let scores = &found.scores[0];
+    assert_eq!(scores.harnesses, ["h 0", "h 1"]);
+    assert_eq!(scores.verdict, ScoreVerdict::ChangesWithHarness);
+    assert_ne!(scores.change_with_lost_runs[0], scores.change);
     assert_eq!(found.comparisons[0].steps[0].drop.value, 1.0);
-    let shuffled = (0..240).map(|i| &*runs[i * 77 % 240]);
+    let harnesses = check(lines(false).concat());
+    assert_eq!(harnesses.scores, found.scores);
+    assert_eq!(harnesses.comparisons[0].steps, found.comparisons[0].steps);
+    let shuffled = (0..240).map(|i| &*versions[i * 77 % 240]);
     assert_eq!(check(shuffled.collect()), found);
 }
 

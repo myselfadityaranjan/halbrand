@@ -303,12 +303,21 @@ fn usable(runs: &[&Run]) -> usize {
 /// A failed run is a repeat of its own only if another agent has a usable run to set against it.
 /// Otherwise it was tried again, or has to be, and it stays with the first.
 fn numbers<'a>(of_task: &OfTask<'a>) -> BTreeMap<CellKey<'a>, Vec<usize>> {
-    let mut agents: BTreeMap<_, BTreeSet<&str>> = BTreeMap::new();
-    for run in of_task.values().flatten().filter(|run| run.trace.is_ok()) {
+    let mut in_version: BTreeMap<_, BTreeSet<&str>> = BTreeMap::new();
+    let mut in_any_version: BTreeMap<_, BTreeSet<&str>> = BTreeMap::new();
+    for run in of_task.values().flatten() {
         let version = (&run.harness, &run.harness_version);
-        agents.entry(version).or_default().insert(&run.agent);
+        in_version.entry(version).or_default().insert(&run.agent);
+        if run.trace.is_err() && run.harness_version.is_none() {
+            let agents = in_any_version.entry(&run.harness).or_default();
+            agents.insert(&run.agent);
+        }
     }
-    let is_shared = |run: &Run| agents[&(&run.harness, &run.harness_version)].len() > 1;
+    let is_shared = |run: &Run| {
+        let agents = in_version.get(&(&run.harness, &run.harness_version));
+        let agents = agents.into_iter().chain(in_any_version.get(&run.harness));
+        agents.flatten().any(|agent| *agent != run.agent)
+    };
     let of_cells = of_task.iter();
     let mut numbers: BTreeMap<CellKey, Vec<usize>> = of_cells
         .map(|(cell, runs)| (*cell, numbers_in_cell(runs, is_shared)))
@@ -322,11 +331,11 @@ fn numbers<'a>(of_task: &OfTask<'a>) -> BTreeMap<CellKey<'a>, Vec<usize>> {
     numbers
 }
 
-/// The numbers of the runs of one agent in one harness. Those in a version that another agent has a
-/// usable run in as well start from 1 in each version. Then come the other usable runs, and then the
-/// failed ones.
+/// The numbers of the runs of one agent in one harness. They start from 1 in each version that
+/// another agent has a run in too, or could have one in. The other runs come after those. In both,
+/// usable runs come first.
 fn numbers_in_cell(runs: &[&Run], is_shared: impl Fn(&Run) -> bool) -> Vec<usize> {
-    let is_shared = |at: &usize| runs[*at].trace.is_ok() && is_shared(runs[*at]);
+    let is_shared = |at: &usize| is_shared(runs[*at]);
     let mut order: Vec<usize> = (0..runs.len()).collect();
     order.sort_by_key(|at| (runs[*at].trace.is_err(), !is_shared(at)));
     let mut numbers = vec![0; runs.len()];

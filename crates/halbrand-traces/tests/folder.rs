@@ -1024,13 +1024,13 @@ fn repeats_count_in_the_order_of_their_names_and_apart_in_each_shared_version() 
         ("b", "2", "1.0", "1"),
         ("b", "3", "1.0-", "2"),
     ]);
-    // The other agent has no run in version 2.0, or none that is usable.
-    for second in ["1.0", "2.0-"] {
+    // The second run of the other agent failed, and was or could have been in version 2.0.
+    for (second, number) in [("2.0-", "1"), ("-", "1"), ("1.0-", "2"), ("1.0", "2")] {
         check(&[
-            ("a", "1", "2.0", "2"),
+            ("a", "1", "2.0", number),
             ("a", "2", "1.0", "1"),
             ("b", "1", "1.0", "1"),
-            ("b", "2", second, "2"),
+            ("b", "2", second, number),
         ]);
     }
     // They have no version in common.

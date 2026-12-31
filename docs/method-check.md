@@ -89,7 +89,7 @@ If it is more than a tenth, the check gives a NO only if the lengths of the whol
 
 If neither is true, the answer is CAN'T TELL (`runs_go_on`). This rule never makes a YES.
 
-For the first point, the check uses the plain numbers and not their intervals. The intervals would be stricter, but with 100 tasks it would take away almost half of the right NOs. [The measurements](#with-long-runs) show what the rule finds and what it costs.
+For the first point, the check uses the plain numbers and not their intervals. The intervals would be stricter, but with 100 tasks they would take away almost half of the right NOs. [The measurements](#with-long-runs) show what the rule finds and what it costs.
 
 Some runs do not say how long they were. They count as runs that may go on. The tasks with such runs are left out when the check compares the lengths. If these are more than a tenth of the tasks, it does not compare the lengths. A NO then covers the steps up to the last cutoff and nothing more, and the report warns about it.
 
