@@ -915,11 +915,6 @@ fn an_enormous_curve_does_not_take_long() {
         table(groups.collect(), &[("o", "k")])
     });
     let own_keys = [6_250, 100_000].map(|count| separate(count, count));
-    let stop = AtomicBool::new(true);
-    let stopped = Limits {
-        cancel: Some(&stop),
-        ..Limits::default()
-    };
     for (what, [few, many], config, limits, minimum) in [
         (
             "enumerating one key",
@@ -935,7 +930,13 @@ fn an_enormous_curve_does_not_take_long() {
             Limits::default(),
             Some(1),
         ),
-        ("stopping at once", &own_keys, search_only(0), stopped, None),
+        (
+            "stopping at once",
+            &own_keys,
+            search_only(0),
+            steps(0),
+            None,
+        ),
     ] {
         // Looking at the whole table again for each point takes far longer.
         assert_no_square(what, few, many, |table| {
