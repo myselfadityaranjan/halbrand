@@ -29,7 +29,7 @@ This workflow runs your agent on the tasks and stores its traces. In a pull requ
 
 Save it as `.github/workflows/agent.yml`, and change two things:
 
-- Replace `./run-agent` by your own command. It must write [traces](import.md) into the folder that it is given, and the traces must have a [result for each run](import.md#add-scores-to-your-runs). Without results, the job nearly always passes, because the report then usually says CAN'T TELL.
+- Replace `./run-agent` by your own command. It must write [traces](import.md) into the folder that it is given. The traces must say how good each run was. Many formats [do not say it](import.md#formats). The report then usually says CAN'T TELL, so the job nearly always passes. [If your traces have no results](#if-your-traces-have-no-results) says what to do.
 - Set `HALBRAND_COMMIT` to a [commit of Halbrand](https://github.com/myselfadityaranjan/halbrand/commits/main), for example the newest one. Another version of Halbrand may give other answers, so change it only on purpose.
 
 The workflow builds Halbrand from its repository, because the published version 0.1.0 has neither `check` nor `diff`.
@@ -116,8 +116,64 @@ jobs:
 - A new push changes the comment instead of adding one. If other jobs comment from the same account, `--edit-last` could change theirs. Then remove the line with `gh pr comment`. The report is still on the page of the run.
 - Names from the traces stand in the report as code, so they cannot notify a person or load an image.
 - About 1 harmless pull request in 40 is [called worse](compare-versions.md#how-often-it-is-wrong). Run the agent again before you act on a WORSE that you did not expect.
+- If some of your tasks come from the same repository, it can be many more than 1 in 40. Then [name the groups](import.md#groups-of-related-tasks) with a layout that fits your files, for example `halbrand diff traces-old traces-new --layout "{harness}/{agent}/{group}__{task}.json"`.
 
 If the harness changes in the same pull request and the traces name its version, the report says CAN'T TELL. Add `--with-harness` if you want one answer about both.
+
+### If your traces have no results
+
+Let `./run-agent` write one more file into its folder: `solved.txt`, with the name of one solved task on each line. A task is called like its trace, without `.json`.
+
+This Python program puts both folders of traces into one study and adds the results. Save it as `add_results.py` in your repository:
+
+<!-- not run: tests/test_pipelines_page.py runs it in the workflow -->
+```python title="add_results.py"
+from pathlib import Path
+
+import halbrand as hb
+
+solved = {
+    (task, version)
+    for version in ("old", "new")
+    for task in Path("versions", version, "solved.txt").read_text().splitlines()
+}
+
+layout = "{agent}/{harness}/*/{task}.json"
+study = hb.Study.from_traces("versions", "versions.hb", layout=layout).bundle
+task = {run["trial_id"]: run["block_id"] for run in study.read_assignments()}
+runs = {run["trial_id"]: (task[run["trial_id"]], run["target"]) for run in study.read_labels()}
+assert solved <= set(runs.values()), "solved.txt names a task that has no trace"
+
+cost = {run["trial_id"]: run["cost_usd"] for run in study.read_outcomes()}
+study.write_outcomes(
+    {"trial_id": name, "solved": run in solved, "cost_usd": cost.get(name)}
+    for name, run in runs.items()
+)
+```
+
+In `agent.yml`, put these two steps in the place of "Look for Halbrand from an earlier run", "Build Halbrand" and "Compare with main". They install the Python package too:
+
+```yaml title="Two steps of agent.yml"
+      - name: Build Halbrand with Python
+        if: github.event_name == 'pull_request'
+        run: |
+          rustup toolchain install stable --profile minimal
+          python3 -m venv ~/halbrand
+          RUSTUP_TOOLCHAIN=stable ~/halbrand/bin/pip install \
+            "git+https://github.com/myselfadityaranjan/halbrand@$HALBRAND_COMMIT"
+          echo ~/halbrand/bin >> "$GITHUB_PATH"
+
+      - name: Compare with main
+        if: github.event_name == 'pull_request'
+        run: |
+          mkdir versions
+          mv traces-old versions/old
+          mv traces-new versions/new
+          python add_results.py
+          halbrand diff versions.hb versions.hb --agents old,new --markdown > report.md || [ $? -eq 4 ]
+```
+
+If your files are not at `my-harness/my-agent/task-1.json` in each folder, change `layout` in the program.
 
 ## Stop a comparison that is about the harness
 

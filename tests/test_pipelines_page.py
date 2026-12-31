@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -17,15 +18,20 @@ PAGE = (ROOT / "docs" / "pipelines.md").read_text(encoding="utf-8")
 needs_a_shell = pytest.mark.skipif(sys.platform == "win32", reason="the workflows run on Linux")
 
 
-def workflow(file: str) -> str:
-    [text] = re.findall(rf'^```yaml title="{re.escape(file)}"\n(.*?)^```$', PAGE, re.M | re.S)
+def block(language: str, title: str) -> str:
+    start = re.escape(f'```{language} title="{title}"')
+    [text] = re.findall(rf"^{start}\n(.*?)^```$", PAGE, re.M | re.S)
     return text
+
+
+def workflow(file: str) -> str:
+    return block("yaml", file)
 
 
 def steps(file: str) -> dict[str, str]:
     """What each step with a name runs, or an empty text if it uses an action."""
     found = {}
-    for step in workflow(file).split("\n      - ")[1:]:
+    for step in f"\n{workflow(file)}".split("\n      - ")[1:]:
         name = re.match(r"name: (.*)\n", step)
         one = re.search(r"^        run: ([^|\n].*)$", step, re.M)
         many = re.search(r"^        run: \|\n((?:          .*\n?)+)", step, re.M)
@@ -124,6 +130,35 @@ def test_the_workflow_for_versions_stops_without_traces_or_with_an_error(runner:
 
 
 @needs_a_shell
+@pytest.mark.parametrize("solved, passes, answer", [(10, False, "WORSE"), (40, True, "CAN'T TELL")])
+def test_the_workflow_for_traces_without_results(
+    solved: int, passes: bool, answer: str, runner: Runner
+) -> None:
+    run = steps("Two steps of agent.yml")
+    for version, count in (("old", 40), ("new", solved)):
+        folder = runner.folder / f"traces-{version}"
+        traces = folder / "my-harness" / "my-agent"
+        traces.mkdir(parents=True)
+        for task in range(40):
+            command = {"role": "assistant", "content": "I look.\n```bash\nls\n```"}
+            trace = {"info": {"exit_status": "Submitted"}, "messages": [command]}
+            (traces / f"task-{task}.json").write_text(json.dumps(trace), "utf-8")
+        names = "".join(f"task-{task}\n" for task in range(count))
+        (folder / "solved.txt").write_text(names, "utf-8")
+    # Without the program, the report knows no results.
+    assert runner.run("halbrand diff traces-old traces-new > before.md") == 4
+    (runner.folder / "add_results.py").write_text(block("python", "add_results.py"), "utf-8")
+    runner.program("python", f'exec "{sys.executable}" "$@"')
+    assert (runner.run(run["Compare with main"]) == 0) == passes
+    assert f"**{answer}.**" in runner.said("report.md")
+
+    # A name that fits no trace is a mistake in `run-agent`.
+    assert runner.run("mv versions/old traces-old; mv versions/new traces-new") == 0
+    assert runner.run("rm -r versions versions.hb; echo task-99 >> traces-new/solved.txt") == 0
+    assert runner.run(run["Compare with main"]) == 1
+
+
+@needs_a_shell
 def test_the_workflow_for_comparisons(runner: Runner) -> None:
     run = steps("comparison.yml")
     assert runner.run(run["Check the comparison"]) == 1
@@ -154,6 +189,21 @@ def test_both_workflows_build_the_chosen_commit(runner: Runner) -> None:
         "rustup toolchain install stable --profile minimal\n"
         "cargo +stable install --locked --git https://github.com/myselfadityaranjan/halbrand "
         "--rev abc123 halbrand\n"
+    )
+
+
+@needs_a_shell
+def test_the_step_with_python_installs_the_chosen_commit(runner: Runner) -> None:
+    runner.program("rustup", 'echo "rustup $*" >> built.txt')
+    runner.program("pip", 'echo "$RUSTUP_TOOLCHAIN pip $*" >> built.txt')
+    runner.program("python3", 'mkdir -p "$3/bin"; cp programs/pip "$3/bin/"')
+    build = steps("Two steps of agent.yml")["Build Halbrand with Python"]
+    env = {"HOME": str(runner.folder), "GITHUB_PATH": str(runner.folder / "path.txt")}
+    assert runner.run(build, HALBRAND_COMMIT="abc123", **env) == 0
+    assert runner.said("path.txt") == f"{runner.folder}/halbrand/bin\n"
+    assert runner.said("built.txt") == (
+        "rustup toolchain install stable --profile minimal\n"
+        "stable pip install git+https://github.com/myselfadityaranjan/halbrand@abc123\n"
     )
 
 
