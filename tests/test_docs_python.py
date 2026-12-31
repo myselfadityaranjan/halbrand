@@ -14,6 +14,8 @@ from __future__ import annotations
 import inspect
 import re
 import shutil
+import subprocess
+import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import takewhile
@@ -170,6 +172,17 @@ def test_python_md_lists_every_step_and_error(capfd: pytest.CaptureFixture[str])
         assert command.split()[-1] in capfd.readouterr().out
     errors = set(re.findall(r"^\| `(\w+Error)` \|", page, re.M))
     assert errors == {name for name in hb.__all__ if name.endswith("Error")} - {"HalbrandError"}
+
+
+def test_every_call_of_help_in_the_text_works() -> None:
+    text = "".join(page.read_text("utf-8") for page in (ROOT / "docs").glob("*.md"))
+    calls = re.findall(r"`(help\(.+?\))`", text)
+    assert calls
+    # A new Python has loaded only what `import halbrand` loads.
+    code = "\n".join(["import halbrand as hb", *calls])
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
+    assert "No Python documentation found" not in done.stdout
 
 
 def test_a_page_has_to_say_what_becomes_of_each_block() -> None:

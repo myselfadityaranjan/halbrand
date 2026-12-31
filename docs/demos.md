@@ -126,4 +126,4 @@ A seed is any whole number from 0 on. Without `--seed` it is 111. Nothing in `co
 | `east_west_panel` | The 12 runs of the example in [the audit](feasibility.md) |
 | `companion_continuity_cohort` | Distances between people, for [continuity of a user](continuity.md) |
 
-`write_harness_traces` writes the folder of traces. `help(halbrand.demo)` lists the arguments. In Rust, the same studies are in `halbrand::demo`.
+`write_harness_traces` writes the folder of traces. `help("halbrand.demo")` lists the arguments. In Rust, the same studies are in `halbrand::demo`.
