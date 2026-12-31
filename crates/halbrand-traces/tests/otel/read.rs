@@ -659,7 +659,9 @@ fn a_run_counts_only_if_its_agent_recorded_what_a_server_saw() {
     // The second one began when the only call of the agent was over.
     let lacks = |spans: &[Value]| {
         let trace = only(&export(spans));
-        assert!(doubt(&trace).starts_with("a call of 'buy' was recorded while it went on"));
+        assert!(
+            doubt(&trace).starts_with("a call of 'buy' was recorded that can be one of its own")
+        );
     };
     lacks(&[&of_server[..], &own(2)].concat());
     // After the end of the run, somebody else can have asked for it.

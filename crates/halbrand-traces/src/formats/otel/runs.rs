@@ -324,10 +324,13 @@ impl Times {
 
 /// What hangs below a span that is missing.
 #[derive(Default)]
-struct Gap {
+struct Gap<'a> {
     start: Option<u64>,
     /// The spans right below it.
     parts: BTreeMap<usize, Part>,
+    conversation: Option<&'a str>,
+    /// Whether an agent or its work hangs below it, and not only what other programs did.
+    has_work: bool,
 }
 
 /// What hangs together below a missing span.
@@ -352,7 +355,7 @@ impl<'a> Doing<'a> {
         let of_agent = run.spans.iter().filter(|at| !is_other(at));
         let work = run.spans.iter().filter(|at| links.roles[**at].is_work());
         let periods = |spans: &mut dyn Iterator<Item = &usize>| {
-            Times::new(spans.map(|at| links.period(*at)).collect())
+            Times::new(spans.filter_map(|at| links.known_period(*at)).collect())
         };
         Self {
             programs: of_agent.map(|at| links.spans[*at].service).collect(),
@@ -370,8 +373,10 @@ impl<'a> Doing<'a> {
                 true => &self.calls,
                 false => &self.calls_and_questions,
             };
-            (!is_own || links.is_from_outside(*top))
-                && (part.is_of_session || waited.overlap(links.period(*top)))
+            let is_meanwhile = links
+                .known_period(*top)
+                .is_some_and(|period| waited.overlap(period));
+            (!is_own || links.is_from_outside(*top)) && (part.is_of_session || is_meanwhile)
         })
     }
 }
@@ -385,13 +390,15 @@ fn check_missing<'a>(
     others: Vec<Work<'a>>,
     found: &mut Found,
 ) -> (Vec<Work<'a>>, Vec<usize>) {
-    let mut gaps: BTreeMap<u64, Gap> = BTreeMap::new();
+    let mut gaps: BTreeMap<u64, Gap<'a>> = BTreeMap::new();
     for at in trace {
         let Place { top, below, .. } = links.places[*at];
         let Some(below) = below else { continue };
         let gap = gaps.entry(below).or_default();
         let start = links.spans[*at].start;
         gap.start = gap.start.into_iter().chain(start).min();
+        gap.conversation = gap.conversation.or(links.conversations[*at]);
+        gap.has_work |= !matches!(links.roles[*at], Role::Other | Role::Record(_));
         let part = gap.parts.entry(top).or_default();
         let role = links.roles[*at];
         part.holds_more |= !matches!(role, Role::Question | Role::Step | Role::Other);
@@ -429,7 +436,9 @@ fn check_missing<'a>(
                 found.of_subagents += work.run.calls.len();
             }
             // It can be a part of a run that is refused already.
-            Some(below) if gaps[&below].start.is_some_and(is_of_refused) => {}
+            Some(below)
+                if !cut.contains_key(&work.conversation)
+                    && gaps[&below].start.is_some_and(is_of_refused) => {}
             Some(_) => cut.entry(work.conversation).or_default()[1].push(work),
             None => of_nobody.extend(work.run.calls),
         }
@@ -513,14 +522,14 @@ fn check_gaps(
         .collect();
     all.sort_unstable();
     let mut all = all.into_iter().peekable();
-    let mut gaps: Vec<_> = gaps.iter().collect();
+    let mut gaps: Vec<(u64, &Gap)> = gaps.iter().map(|(id, gap)| (*id, gap)).collect();
     gaps.sort_by_key(|(_, gap)| gap.start);
 
     let mut latest = Latest::default();
     let mut going_on: Vec<usize> = Vec::new();
     let mut doing: HashMap<usize, Doing> = HashMap::new();
     let mut explained = HashSet::new();
-    for (id, gap) in gaps {
+    for (id, gap) in gaps.iter().copied() {
         let Some(start) = gap.start else {
             runs.iter_mut()
                 .for_each(|work| work.run.refuse(LACKS_SPANS));
@@ -530,9 +539,9 @@ fn check_gaps(
             latest.add(end, below);
             going_on.extend(run);
         }
-        let mut others = latest.0.iter().filter(|(_, below)| *below != Some(*id));
+        let mut others = latest.0.iter().filter(|(_, below)| *below != Some(id));
         if others.any(|(end, _)| *end >= start) {
-            for run in runs_below.get(id).into_iter().flatten() {
+            for run in runs_below.get(&id).into_iter().flatten() {
                 runs[*run].run.refuse(CAN_BE_SUBAGENT);
             }
         }
@@ -540,7 +549,7 @@ fn check_gaps(
             let Work {
                 run, end, below, ..
             } = &mut runs[*number];
-            if *below == Some(*id) {
+            if *below == Some(id) {
                 return true;
             }
             if run.doubt.is_some() || *end < start {
@@ -551,12 +560,29 @@ fn check_gaps(
                 .or_insert_with(|| Doing::of(run, links));
             let is_explained = doing.explains(gap, links);
             if is_explained {
-                explained.insert(*id);
+                explained.insert(id);
             } else {
                 run.refuse(LACKS_SPANS);
             }
             is_explained
         });
+    }
+    // Nothing says when a run was over if the span above its agent is missing.
+    let is_lost = |(id, gap): &(u64, &Gap)| {
+        let is_call = gap.parts.values().any(|part| !part.is_of_session);
+        is_call && !gap.has_work && !explained.contains(id)
+    };
+    let lost: Vec<_> = gaps.iter().filter(|gap| is_lost(gap)).collect();
+    for work in runs.iter_mut().filter(|work| work.run.lacks_spans) {
+        let mut others = lost.iter().filter(|(id, _)| Some(*id) != work.below);
+        let conversation = work.conversation;
+        if others.any(|(_, gap)| {
+            gap.conversation
+                .zip(conversation)
+                .is_none_or(|(a, b)| a == b)
+        }) {
+            work.run.refuse(LACKS_SPANS);
+        }
     }
     explained
 }
@@ -570,13 +596,10 @@ struct Recorded<'a> {
 }
 
 impl<'a> Recorded<'a> {
-    fn add(&mut self, at: usize, links: &Links<'_, 'a>) {
-        let calls = links
-            .tool(at)
-            .map(|name| self.by_name.entry(name).or_default());
-        calls
-            .into_iter()
-            .for_each(|calls| calls.push(links.period(at)));
+    fn add(&mut self, at: usize, period: Option<(u64, u64)>, links: &Links<'_, 'a>) {
+        if let (Some(name), Some(period)) = (links.tool(at), period) {
+            self.by_name.entry(name).or_default().push(period);
+        }
     }
 
     /// Whether the agent recorded the same call.
@@ -591,7 +614,8 @@ impl<'a> Recorded<'a> {
                 .filter(|(name, _)| is_tool_over_mcp(name, tool));
             Times::new(calls.flat_map(|(_, periods)| periods).copied().collect())
         });
-        times.overlap(links.period(at))
+        let period = links.known_period(at);
+        period.is_some_and(|period| times.overlap(period))
     }
 }
 
@@ -604,7 +628,8 @@ enum Scope {
 }
 
 /// Looks for calls that a server or nobody recorded, while no agent did. The runs that went on then
-/// can lack them. Gives the number of all calls that belong to no agent.
+/// can lack them. If the span above an agent is missing, nothing says when its run began and ended.
+/// Gives the number of all calls that belong to no agent.
 fn check_outside(links: &Links, runs: &mut [Work], of_nobody: &HashSet<usize>) -> usize {
     let agents: HashSet<usize> = runs.iter().filter_map(|work| work.run.agent).collect();
     let trace = |run: &Run| run.spans.first().map(|at| links.spans[*at].trace);
@@ -631,7 +656,7 @@ fn check_outside(links: &Links, runs: &mut [Work], of_nobody: &HashSet<usize>) -
         let scopes = [Scope::Trace(links.spans[at].trace), Scope::File];
         for scope in place.agent.map(Scope::Run).into_iter().chain(scopes) {
             if let Some(recorded) = recorded.get_mut(&scope) {
-                recorded.add(at, links);
+                recorded.add(at, links.known_period(at), links);
             }
         }
     }
@@ -639,11 +664,8 @@ fn check_outside(links: &Links, runs: &mut [Work], of_nobody: &HashSet<usize>) -
     for at in &outside {
         let scope = scope(*at);
         if !recorded.entry(scope).or_default().has(*at, links) {
-            let tool = links.tool(*at).unwrap_or("unknown");
-            alone
-                .entry(scope)
-                .or_default()
-                .push((links.period(*at).0, tool));
+            let call = (links.period(*at).0, links.tool(*at).unwrap_or("unknown"));
+            alone.entry(scope).or_default().push(call);
         }
     }
     alone.values_mut().for_each(|calls| calls.sort_unstable());
@@ -651,21 +673,21 @@ fn check_outside(links: &Links, runs: &mut [Work], of_nobody: &HashSet<usize>) -
         run, start, end, ..
     } in runs
     {
-        let scopes = [
-            run.agent.map(Scope::Run),
-            trace(run).map(Scope::Trace),
-            Some(Scope::File),
-        ];
-        for calls in scopes
-            .into_iter()
-            .flatten()
-            .filter_map(|scope| alone.get(&scope))
-        {
-            let next = calls.partition_point(|(other, _)| other < start);
-            if let Some((_, tool)) = calls.get(next).filter(|(other, _)| other <= end) {
+        let (start, end) = match run.lacks_spans {
+            true => (0, u64::MAX),
+            false => (*start, *end),
+        };
+        let of_run = run.agent.map(Scope::Run);
+        let of_trace = trace(run).map(Scope::Trace);
+        let scopes = [of_run, of_trace, Some(Scope::File)];
+        let scopes = scopes.into_iter().flatten();
+        for calls in scopes.filter_map(|scope| alone.get(&scope)) {
+            let next = calls.partition_point(|(other, _)| *other < start);
+            if let Some((_, tool)) = calls.get(next).filter(|(other, _)| *other <= end) {
                 run.refuse(format!(
-                    "a call of '{}' was recorded while it went on, but not as one of its own. \
-                     Trace the calls of the agent, or leave the spans of the server out",
+                    "a call of '{}' was recorded that can be one of its own, but its agent did \
+                     not record it. Trace the calls of the agent, or leave the spans of the server \
+                     out",
                     shortened(tool, SHOWN)
                 ));
             }
@@ -681,11 +703,18 @@ fn without_copies(mut run: Run, links: &Links) -> Run {
         let span = &links.spans[*at];
         span.is_of_client && span.shows(MCP_CALL.0)
     };
-    let mut recorded = Recorded::default();
-    let others = run.calls.iter().filter(|at| !is_of_client(at));
-    others.for_each(|at| recorded.add(*at, links));
+    // A call without an end can be the same as each later one.
+    let (mut recorded, mut open) = (Recorded::default(), Recorded::default());
+    for at in run.calls.iter().filter(|at| !is_of_client(at)) {
+        recorded.add(*at, links.known_period(*at), links);
+        open.add(*at, Some(links.period(*at)), links);
+    }
     run.calls
         .retain(|at| !is_of_client(at) || !recorded.has(*at, links));
+    let mut of_client = run.calls.iter().filter(|at| is_of_client(at));
+    if of_client.any(|at| open.has(*at, links)) {
+        run.refuse(LACKS_SPANS);
+    }
 
     let calls = run
         .calls

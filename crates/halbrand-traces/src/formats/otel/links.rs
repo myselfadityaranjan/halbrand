@@ -429,6 +429,12 @@ impl<'s, 'a> Links<'s, 'a> {
         (span.start.unwrap_or(0), span.end.unwrap_or(u64::MAX))
     }
 
+    /// The time in which a span went on for certain. Without an end, that is only its first moment.
+    pub fn known_period(&self, at: usize) -> Option<(u64, u64)> {
+        let span = &self.spans[at];
+        span.start.map(|start| (start, span.end.unwrap_or(start)))
+    }
+
     /// Whether another program asked for all that hangs together with this span.
     pub fn is_from_outside(&self, at: usize) -> bool {
         let top = &self.spans[self.places[at].top];
