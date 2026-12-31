@@ -5,7 +5,9 @@ use std::slice;
 use halbrand_traces::{read_traces, Spans, ToolMap, Trace, TraceError};
 use serde_json::{json, Value};
 
-use crate::build::{agent, and, call, export, in_trace, named, span, with, written_by};
+use crate::build::{
+    agent, and, call, export, in_trace, named, of_instance, of_program, span, with, written_by,
+};
 
 const STOPPED: &str = "the span of its agent is missing or has no end";
 const LOST: &str = "spans are missing that can have stood in it";
@@ -13,16 +15,25 @@ const SEVERAL: &str = "the span above several of its agents is missing";
 const SUBAGENT: &str = "it began below a missing span while something else in its trace went on";
 const OUTSIDE: &str = "a call of 'buy' was recorded that can be one of its own";
 const ATTRIBUTES: &str = "a span lost attributes, so nothing says whether it was a call";
-const NOT_IN_CALL: &str = "an agent in another one made calls, but no call started it";
+const NOT_IN_CALL: &str = "an agent or a graph in another agent made calls, but no call started it";
 const STEPS: &str = "several steps of its trace made calls and none is marked as an agent";
 const CONVERSATIONS: &str = "its spans name several conversations, but not all of them say which";
 const COPIES: &str = "two calls at the same time can be one that was recorded twice";
-const PART: &str = "its agent is only a part of a graph, a crew or a conversation";
+const PART: &str = "its agent can be only a part of a graph, a crew or a conversation";
 const BY_REQUEST: &str = "another program made calls for its agent";
 const PROGRAMS: &str = "several programs recorded its calls";
 const SAME_MOMENT: &str = "two calls began in the same moment and one ended in it";
+const SAME_CONVERSATION: &str = "another run in the file names the same conversation";
+const JOB: u64 = 60;
+/// The span of a program that starts agents, up to this second. Everything in its trace hangs below it.
+fn job(end: u64) -> Value {
+    span(JOB, 0, "job", (0, end), json!({}))
+}
+
+/// The library of OpenInference that writes a span for each step of LangGraph.
+const LANGCHAIN: &str = "openinference.instrumentation.langchain";
 /// All reasons why the spans of a run do not prove its calls.
-const REASONS: [&str; 14] = [
+const REASONS: [&str; 15] = [
     STOPPED,
     LOST,
     SEVERAL,
@@ -37,6 +48,7 @@ const REASONS: [&str; 14] = [
     BY_REQUEST,
     PROGRAMS,
     SAME_MOMENT,
+    SAME_CONVERSATION,
 ];
 
 fn read(text: &str) -> Vec<Trace> {
@@ -166,22 +178,31 @@ fn only_a_link_shows_which_call_a_server_recorded() {
         with(served, "startTimeUnixNano", "1"),
     ];
     assert_eq!(runs(&export(&late)), [OUTSIDE]);
-    // The call of a subagent is no step of the agent.
-    let helped = [
-        agent(1, 0, (0, 9)),
-        call(2, 1, (1, 8), "ask", json!({})),
-        agent(3, 2, (2, 7)),
-        on_server(5, 3, (4, 4), "buy"),
-    ];
-    assert_eq!(runs(&export(&helped)), ["ask"]);
+    // The call of a subagent is no step of the agent. But a client that the subagent started can
+    // serve the agent as well, and the server then still names the subagent.
+    let helped = |parent| {
+        [
+            agent(1, 0, (0, 9)),
+            call(2, 1, (1, 8), "ask", json!({})),
+            agent(3, 2, (2, 7)),
+            call(4, 3, (3, 6), "shop_buy", json!({})),
+            on_server(5, parent, (4, 4), "buy"),
+        ]
+    };
+    assert_eq!(runs(&export(&helped(4))), ["ask"]);
+    assert_eq!(runs(&export(&helped(3))), [OUTSIDE]);
 }
 
 #[test]
 fn a_call_that_nobody_made_can_be_of_another_agent_of_a_crew_whose_span_is_missing() {
     let read = call(2, 1, (3, 4), "shop_read", json!({}));
     let read_there = on_server(5, 2, (3, 3), "read");
-    let found =
-        |top: Value, buy: Value| runs(&export(&[top, read.clone(), read_there.clone(), buy]));
+    let found = |top: Value, buy: Value| {
+        runs(&of_instance(
+            "x",
+            &[top, read.clone(), read_there.clone(), buy],
+        ))
+    };
     let of_crew = with(agent(1, 0, (2, 5)), "parentSpanId", "0000000000000046");
     // The one that bought came before or later, and nothing of it is left.
     for (parent, at) in [(70, 8), (70, 1), (0, 8), (0, 1)] {
@@ -204,13 +225,13 @@ fn a_call_that_nobody_made_can_be_of_another_agent_of_a_crew_whose_span_is_missi
     }
     // The same if it names another conversation, because agents of one crew can do that.
     let own = [of_crew.clone(), read.clone()].map(|span| and(span, "session.id", "a"));
-    let other = [query(71, 1), tool(8, 0, "x"), chat(9, 0)];
-    let other = other.map(|span| and(span, "session.id", "b"));
-    assert_eq!(
-        runs(&export(&[&own[..], &other[1..]].concat())),
-        ["shop_read", "x"]
-    );
-    assert_eq!(runs(&export(&[&own[..], &other].concat())), [LOST, "x"]);
+    let beside = [tool(8, 0, "x"), chat(9, 0)].map(|span| in_trace(span, 2));
+    let other = [&[query(71, 1)][..], &beside].concat();
+    let named = other.into_iter().map(|span| and(span, "session.id", "b"));
+    let other = Vec::from_iter(named);
+    let found = |spans: &[Value]| runs(&of_instance("x", &[&own[..], spans].concat()));
+    assert_eq!(found(&other[1..]), ["shop_read", "x"]);
+    assert_eq!(found(&other), [LOST, "x"]);
     // An agent without a call shows no more than that.
     let idle = with(agent(8, 0, (7, 9)), "parentSpanId", "0000000000000046");
     let buy = on_server(6, 0, (8, 8), "buy");
@@ -261,8 +282,11 @@ fn a_killed_run_in_the_trace_of_a_job_leaves_the_others_as_they_are() {
         [top, read, edit]
     };
     let (one, two, killed) = (of(10, "a"), of(20, "b"), of(30, "c"));
-    let job = |runs: &[&[Value]]| export(&runs.concat());
-    assert_eq!(runs(&job(&[&one, &killed[1..]])), ["Read Edit"]);
+    let root = span(70, 0, "job", (0, 99), json!({}));
+    let job = |runs: &[&[Value]]| export(&[slice::from_ref(&root), &runs.concat()[..]].concat());
+    // Nothing shows whose calls these are, but in one program, the time does.
+    let left = [slice::from_ref(&root), &one[..], &killed[1..]].concat();
+    assert_eq!(runs(&of_instance("x", &left)), ["Read Edit"]);
     let question = and(
         span(33, 30, "claude_code.llm_request", (33, 33), json!({})),
         "session.id",
@@ -410,8 +434,10 @@ fn a_service_without_an_agent_is_one_run_for_each_request() {
             |id: u64, name: &str| request(id, parent).map(|span| and(span, "session.id", name));
         let apart = [named(10, "x"), named(20, "y")].concat();
         assert_eq!(runs(&export(&apart)), ["a b", "a b"], "{parent}");
+        // Two of the same conversation are one run, if they came to the same instance.
         let same = [named(10, "x"), named(20, "x")].concat();
-        assert_eq!(runs(&export(&same)), ["a b a b"], "{parent}");
+        assert_eq!(runs(&of_instance("x", &same)), ["a b a b"], "{parent}");
+        assert_eq!(runs(&export(&same)), [PROGRAMS], "{parent}");
     }
 }
 
@@ -493,17 +519,22 @@ fn a_step_without_an_end_can_lack_calls() {
 
 #[test]
 fn a_graph_is_a_run_wherever_its_spans_stand() {
+    // OpenInference marks a step of LangGraph as an agent if its name contains this word.
     let node = |id, parent, name: &str| {
-        let fields = json!({"openinference.span.kind": "CHAIN", "graph.node.id": name});
+        let kind = if name == "agent" { "AGENT" } else { "CHAIN" };
+        let fields = json!({"openinference.span.kind": kind});
         span(id, parent, name, (id, id + 1), fields)
     };
+    let export = |spans: &[Value]| written_by(LANGCHAIN, spans);
     let job = span(1, 0, "job", (0, 99), json!({}));
     let wrapped = |id: u64| {
         [
             chain(id, 1, (id, id + 9)),
             chain(id + 1, id, (id, id + 9)),
-            node(id + 2, id + 1, "tools"),
-            tool(id + 3, id + 2, "a"),
+            node(id + 2, id + 1, "agent"),
+            chat(id + 3, id + 2),
+            node(id + 4, id + 1, "tools"),
+            tool(id + 5, id + 4, "a"),
         ]
     };
     assert_eq!(
@@ -513,12 +544,12 @@ fn a_graph_is_a_run_wherever_its_spans_stand() {
         ["a", "a"]
     );
     // What the graph does beside its nodes belongs to it as well.
-    let more = [&[job.clone()][..], &wrapped(10), &[tool(15, 10, "b")]].concat();
+    let more = [&[job.clone()][..], &wrapped(10), &[tool(16, 10, "b")]].concat();
     assert_eq!(runs(&export(&more)), ["a b"]);
     // Only what it does itself says which conversation it belongs to.
     let talks = |id: u64, name: &str| {
         let ask = call(id + 3, id + 1, (id + 3, id + 5), "ask", json!({}));
-        let own = [chain(id, 1, (id, id + 9)), node(id + 1, id, "tools"), ask];
+        let own = [chain(id, 1, (id, id + 9)), node(id + 1, id, "agent"), ask];
         let helper = [
             agent(id + 4, id + 3, (id + 4, id + 5)),
             tool(id + 5, id + 4, "b"),
@@ -538,6 +569,7 @@ fn a_graph_is_a_run_wherever_its_spans_stand() {
         job,
         node(10, 1, "sub"),
         node(11, 10, "x"),
+        chat(13, 11),
         tool(12, 11, "a"),
         node(20, 1, "tools"),
         tool(21, 20, "b"),
@@ -557,18 +589,11 @@ fn a_run_goes_on_as_long_as_what_stands_around_it() {
     assert_eq!(found(99), [LOST, LOST, SUBAGENT]);
     assert_eq!(found(50), ["a", "c", "b"]);
     // Nobody knows the time if two programs took part in it.
-    let part = |id| {
-        let [top, .., last] = request(id, 0);
-        [top, chat(id + 1, id), last].map(|span| named(span, "x"))
-    };
-    let query = span(50, 71, "SELECT", (50, 51), json!({}));
-    let same = [&part(10)[..], &part(20), std::slice::from_ref(&query)].concat();
-    assert_eq!(runs(&export(&same)), ["b b"]);
     let two = [
-        export(&[&part(10)[..], &[query]].concat()),
-        written_by("app", &part(20)[..2]),
+        written_by("app", &one[..1]),
+        export(&[&[job(50)][..], &one[1..], &other, &third].concat()),
     ];
-    assert_eq!(runs(&two.join("\n")), [LOST]);
+    assert_eq!(runs(&two.join("\n")), [LOST, "c", SUBAGENT]);
 }
 
 #[test]
@@ -576,7 +601,7 @@ fn what_is_left_of_a_killed_run_is_counted_beside_others() {
     let job = span(1, 0, "job", (0, 99), json!({}));
     let own = [job, agent(10, 1, (10, 19)), tool(11, 10, "a")];
     let found = |left: &[Value]| {
-        let text = export(&[&own[..], left].concat());
+        let text = of_instance("x", &[&own[..], left].concat());
         let file = of_file(&text);
         (runs(&text), file.traces_without_calls, file.calls_outside)
     };
@@ -682,7 +707,8 @@ fn a_span_around_agents_that_lost_its_attributes_is_the_reason() {
             true => span,
             false => from_outside(span),
         });
-    assert_eq!(runs(&export(&beside.collect::<Vec<_>>())), [ATTRIBUTES]);
+    let beside = beside.collect::<Vec<_>>();
+    assert_eq!(runs(&of_instance("x", &beside)), [ATTRIBUTES]);
 }
 
 #[test]
@@ -780,7 +806,8 @@ fn a_copy_of_a_span_can_lack_its_start() {
 #[test]
 fn a_run_lacks_every_missing_span_that_can_have_stood_in_it() {
     let own = [
-        agent(1, 0, (0, 9)),
+        job(99),
+        agent(1, JOB, (0, 9)),
         call(2, 1, (1, 4), "shop_buy", json!({})),
         with(
             chat(3, 1),
@@ -796,6 +823,10 @@ fn a_run_lacks_every_missing_span_that_can_have_stood_in_it() {
         assert_eq!(found(below("SELECT", times)), [LOST], "{times:?}");
     }
     assert_eq!(found(below("SELECT", (10, 11))), ["shop_buy"]);
+    // All of a trace stands below its first span, also if that one ended before.
+    let top = with(own[1].clone(), "parentSpanId", "");
+    let all = [top, own[2].clone(), below("SELECT", (10, 11))];
+    assert_eq!(runs(&export(&all)), [LOST]);
     let unknown = with(below("SELECT", (20, 21)), "startTimeUnixNano", "0");
     assert_eq!(found(unknown), [LOST]);
     // What a server did can be the work of a call, whatever its method is.
@@ -816,11 +847,11 @@ fn a_run_lacks_every_missing_span_that_can_have_stood_in_it() {
 fn a_missing_span_is_looked_for_in_every_run_that_went_on() {
     let of = |first, end| {
         [
-            named(first, 0, (0, end), "coder"),
+            named(first, JOB, (0, end), "coder"),
             tool(first + 1, first, "a"),
         ]
     };
-    let own = [of(1, 90), of(11, 30)].concat();
+    let own = [&[job(99)][..], &of(1, 90), &of(11, 30)].concat();
     let query = |at| span(20, 70, "SELECT", (at, at), json!({}));
     let found = |at| runs(&export(&[&own[..], &[query(at)]].concat()));
     assert_eq!(found(20), [LOST, LOST]);
@@ -840,7 +871,7 @@ fn a_missing_span_is_looked_for_in_every_run_that_went_on() {
     assert_eq!(runs(&other.join("\n")), [LOST, LOST]);
     // What another program did for a run does not hide when the run was over.
     let asked = export(&[span(23, 11, "POST", (12, 13), json!({}))]);
-    let own_and_missing = [&of(11, 30)[..], &[query(95)]].concat();
+    let own_and_missing = [&of(11, 30)[..], &[job(99), query(95)]].concat();
     let both = [written_by("b", &own_and_missing), asked];
     assert_eq!(runs(&both.join("\n")), ["a"]);
     // A run without a start can have begun at any time.
@@ -877,16 +908,12 @@ fn what_other_programs_did_below_one_missing_span_can_be_one_run() {
     // One of the programs has no span of its agent.
     let both = [&asked(10)[..], &request(30, 70)].concat();
     assert_eq!(runs(&export(&both)), [SEVERAL]);
-    // Only one of them names its conversation.
-    let mut named = asked(40);
-    named[0] = and(named[0].clone(), "session.id", "x");
-    let mut crew = Vec::from(asked(10));
-    crew.truncate(1);
-    for (id, name) in [(11, "y"), (14, "z")] {
-        let member = and(agent(id, 10, (id, id + 2)), "session.id", name);
-        crew.extend([member, tool(id + 1, id, "b")]);
-    }
-    assert_eq!(runs(&export(&[&crew[..], &named].concat())), [SEVERAL, "a"]);
+    // The agents of one workflow can have conversations of their own.
+    let named = |id, name: &str| asked(id).map(|span| and(span, "session.id", name));
+    let both = [named(10, "x"), named(40, "y")].concat();
+    assert_eq!(runs(&export(&both)), [SEVERAL, SEVERAL]);
+    let job = [&both[..], &[span(70, 0, "job", (0, 99), json!({}))]].concat();
+    assert_eq!(runs(&export(&job)), ["a", "a"]);
 }
 
 #[test]
@@ -1004,21 +1031,34 @@ fn calls_that_several_programs_recorded_have_no_order() {
         let top = from_outside(agent(id, 1, (id, id + 8)));
         [top, tool(id + 1, id, "a")]
     };
-    let text = |last: &str| {
-        let first = export(&[&[workflow.clone()][..], &member(2)].concat());
-        [first, last.to_owned()].join("\n")
+    let text = |first: Value, second: Value, last: &[Value]| {
+        let workflow = [&[workflow.clone()][..], &member(2)].concat();
+        [
+            of_program(first, "", &workflow),
+            of_program(second, "", last),
+        ]
+        .join("\n")
     };
-    assert_eq!(runs(&text(&export(&member(12)))), ["a a"]);
-    assert_eq!(runs(&text(&written_by("b", &member(12)))), [PROGRAMS]);
+    let named = |name: &str| json!({"service.name": name});
+    let found = |first, second| runs(&text(first, second, &member(12)));
+    assert_eq!(found(named("a"), named("b")), [PROGRAMS]);
+    // Two programs of the same name can run on two machines.
+    assert_eq!(found(named("a"), named("a")), [PROGRAMS]);
+    for name in ["service.instance.id", "host.id"] {
+        let instance = |id: &str| json!({"service.name": "a", name: id});
+        assert_eq!(found(instance("1"), instance("2")), [PROGRAMS], "{name}");
+        assert_eq!(found(instance("1"), instance("1")), ["a a"], "{name}");
+    }
     // One that made no call does not matter.
-    assert_eq!(runs(&text(&written_by("b", &member(12)[..1]))), ["a"]);
+    let idle = text(named("a"), named("b"), &member(12)[..1]);
+    assert_eq!(runs(&idle), ["a"]);
 }
 
 #[test]
 fn a_member_of_a_crew_that_lost_its_context_is_no_run() {
     let member = |id: u64, parent| {
         let fields = json!({"openinference.span.kind": "AGENT", "graph.node.id": "writer"});
-        span(id, parent, "writer", (id, id + 5), fields)
+        span(id, parent, "Task._execute_core", (id, id + 5), fields)
     };
     let crew = [chain(1, 0, (0, 20)), member(2, 1), tool(3, 2, "a")];
     assert_eq!(runs(&export(&crew)), ["a"]);
@@ -1038,26 +1078,45 @@ fn a_member_of_a_crew_that_lost_its_context_is_no_run() {
 }
 
 #[test]
+fn an_agent_that_could_stand_in_a_crew_can_stand_alone() {
+    let writer = |name: &str, more: &str| {
+        let fields = json!({"openinference.span.kind": "AGENT", "graph.node.id": "writer"});
+        let top = and(span(2, 0, name, (0, 9), fields), more, "x");
+        [top, chat(3, 2), tool(4, 2, "a")]
+    };
+    let request = with(span(1, 0, "POST /run", (0, 9), json!({})), "kind", 2);
+    for name in ["Agent.run", "Writer.kickoff", "invoke_agent writer"] {
+        let mut own = writer(name, "agent.name");
+        assert_eq!(runs(&export(&own)), ["a"], "{name}");
+        own[0] = with(own[0].clone(), "parentSpanId", id(1));
+        assert_eq!(runs(&export(&own)), [PART], "{name}");
+        let asked = [&[request.clone()][..], &own].concat();
+        assert_eq!(runs(&export(&asked)), ["a"], "{name}");
+    }
+    // These say that there is more.
+    let before = writer("Agent.run", "graph.node.parent_id");
+    assert_eq!(runs(&export(&before)), [PART]);
+    let of_crew = writer("Writer._execute_core", "agent.name");
+    assert_eq!(runs(&export(&of_crew)), [PART]);
+}
+
+#[test]
 fn a_graph_or_an_agent_is_one_run_whatever_its_conversations_are() {
     let named = |span, name: &str| and(span, "session.id", name);
-    let node = |id, parent, kind: &str| {
-        let fields = json!({"openinference.span.kind": kind, "graph.node.id": "n"});
-        span(id, parent, "n", (id, id + 1), fields)
-    };
     let job = span(1, 0, "job", (0, 99), json!({}));
+    // A node can start a graph with a thread of its own.
     let graph = [
         named(chain(10, 1, (10, 30)), "x"),
-        node(11, 10, "CHAIN"),
-        tool(12, 11, "a"),
+        named(chain(11, 10, (11, 12)), "x"),
+        named(tool(12, 11, "a"), "x"),
         named(chain(14, 10, (14, 20)), "y"),
-        chat(15, 14),
-        tool(16, 14, "b"),
+        named(chat(15, 14), "y"),
+        named(tool(16, 14, "b"), "y"),
     ];
-    assert_eq!(runs(&export(&graph[..])), ["a b"]);
-    assert_eq!(
-        runs(&export(&[&[job.clone()][..], &graph].concat())),
-        ["a b"]
-    );
+    let graph = [&[job.clone()][..], &graph].concat();
+    assert_eq!(runs(&written_by(LANGCHAIN, &graph)), ["a b"]);
+    // Other libraries write such a span around anything, also around several runs.
+    assert_eq!(runs(&export(&graph)), [CONVERSATIONS]);
     let crew = [
         chain(10, 1, (10, 30)),
         named(agent(11, 10, (11, 15)), "x"),
@@ -1066,19 +1125,68 @@ fn a_graph_or_an_agent_is_one_run_whatever_its_conversations_are() {
         tool(22, 21, "b"),
     ];
     assert_eq!(runs(&export(&[&[job][..], &crew].concat())), ["a b"]);
-    // Nodes are parts of a graph, also if the graph and some of its nodes are marked as agents.
-    let router = [
-        node(2, 0, "AGENT"),
-        chat(3, 2),
-        node(4, 2, "AGENT"),
-        tool(5, 4, "a"),
+}
+
+/// A graph of LangGraph whose name and one of its nodes contain `agent`.
+fn graph(first: u64, parent: u64, tool: &str) -> [Value; 6] {
+    let step = |id, parent, name: &str, times| {
+        let kind = if name.contains("agent") {
+            "AGENT"
+        } else {
+            "CHAIN"
+        };
+        let fields = json!({"openinference.span.kind": kind});
+        span(id, parent, name, times, fields)
+    };
+    let of = |id| first + id;
+    [
+        step(first, parent, "swe_agent", (first, of(8))),
+        step(of(1), first, "test_agent", (of(1), of(3))),
+        chat(of(2), of(1)),
+        step(of(4), first, "tools", (of(4), of(6))),
+        self::tool(of(5), of(4), tool),
+        chat(of(7), first),
+    ]
+}
+
+#[test]
+fn a_node_of_a_graph_is_a_step_also_if_its_name_marks_it_as_an_agent() {
+    let found = |spans: &[Value]| runs(&written_by(LANGCHAIN, spans));
+    assert_eq!(found(&graph(10, 0, "a")), ["a"]);
+    // Nodes can start other graphs.
+    let inner = [&graph(10, 0, "a")[..], &graph(30, 11, "b")].concat();
+    assert_eq!(found(&inner), ["a b"]);
+    // Stopped, it leaves only nodes, and one of them can be complete.
+    assert_eq!(found(&inner[1..]), [PART]);
+    let node = [&[chain(11, 10, (11, 40))][..], &graph(30, 11, "b")].concat();
+    assert_eq!(found(&node), [PART]);
+    // Below a missing span, a graph is as good as an agent.
+    assert_eq!(found(&graph(30, 11, "b")), ["b"]);
+    // Another library can write an agent of its own around it, or inside it.
+    let own = agent(1, 0, (0, 99));
+    let wrapped = |more: &[Value]| {
+        let agents = export(&[&[own.clone()][..], more].concat());
+        runs(&[agents, written_by(LANGCHAIN, &graph(10, 1, "b"))].join("\n"))
+    };
+    assert_eq!(wrapped(&[]), ["b"]);
+    assert_eq!(wrapped(&[chat(2, 1), tool(3, 1, "a")]), [NOT_IN_CALL]);
+    let ask = call(1, 40, (9, 20), "ask", json!({}));
+    let top = agent(40, 0, (0, 99));
+    let in_call = export(&[top, chat(41, 40), ask]);
+    let in_call = [in_call, written_by(LANGCHAIN, &graph(10, 1, "b"))];
+    assert_eq!(runs(&in_call.join("\n")), ["ask"]);
+    // What asks no model or calls no tool is a piece of the agent around it.
+    let pieces = [
+        chain(20, 1, (20, 21)),
+        chat(21, 20),
+        chain(23, 1, (23, 25)),
+        tool(24, 23, "b"),
     ];
-    let mut graph = router.clone();
-    graph[0] = with(router[0].clone(), "attributes", {
-        let kind = json!({"openinference.span.kind": "AGENT"});
-        span(2, 0, "my_agent", (0, 9), kind)["attributes"].clone()
-    });
-    assert_eq!(runs(&export(&graph)), ["a"]);
+    let pieces = [
+        export(slice::from_ref(&own)),
+        written_by(LANGCHAIN, &pieces),
+    ];
+    assert_eq!(runs(&pieces.join("\n")), ["b"]);
 }
 
 #[test]
@@ -1086,17 +1194,28 @@ fn a_run_lasts_until_its_last_span_has_ended() {
     let query = |at| span(20, 70, "SELECT", (at, at), json!({}));
     // The agent handed out a stream, and its span ended before the calls.
     let own = [
-        agent(1, 0, (0, 2)),
+        agent(1, JOB, (0, 2)),
         tool(2, 1, "a"),
         call(3, 1, (5, 8), "b", json!({})),
     ];
-    let found = |at| runs(&export(&[&own[..], &[query(at)]].concat()));
+    let found = |at| runs(&export(&[&[job(99)][..], &own, &[query(at)]].concat()));
     assert_eq!(found(7), [LOST]);
-    assert_eq!(found(9), ["a b"]);
-    // Without an end, nothing says when the run was over.
-    let open = with(own[2].clone(), "endTimeUnixNano", "0");
-    let spans = [own[0].clone(), own[1].clone(), open, query(9)];
-    assert_eq!(runs(&export(&spans)), [LOST]);
+    // After that, nothing says when the run was over.
+    assert_eq!(found(9), [LOST]);
+    // The same for a request that was answered before the work began.
+    let request = with(span(1, 0, "POST /run", (0, 2), json!({})), "kind", 2);
+    let service = [request, chat(4, 1), own[2].clone()];
+    for at in [1, 7, 9] {
+        let lost = [&service[..], &[query(at)]].concat();
+        assert_eq!(runs(&export(&lost)), [LOST], "{at}");
+    }
+    // The same for a call that began in time, but went on for longer.
+    let found = |end| {
+        let last = call(3, 1, (1, end), "b", json!({}));
+        runs(&export(&[&own[..2], &[job(99), last, query(9)]].concat()))
+    };
+    assert_eq!(found(8), [LOST]);
+    assert_eq!(found(2), ["b a"]);
 }
 
 #[test]
@@ -1212,18 +1331,79 @@ fn a_client_beside_the_call_of_an_agent_can_have_recorded_the_same_one() {
 }
 
 #[test]
-fn a_call_that_nobody_made_speaks_only_against_the_runs_of_its_trace() {
-    let of = |trace| [agent(1, 0, (0, 9)), tool(2, 1, "a")].map(|span| in_trace(span, trace));
-    let buy = on_server(5, 0, (4, 4), "buy");
-    let found = |trace| {
-        runs(&export(
-            &[&of(1)[..], &of(2), &[in_trace(buy.clone(), trace)]].concat(),
-        ))
+fn a_call_that_nobody_made_speaks_against_every_run_that_can_have_made_it() {
+    let of = |trace, end| {
+        let own = [agent(1, 0, (0, end)), tool(2, 1, "a")];
+        own.map(|span| in_trace(span, trace))
     };
-    assert_eq!(found(1), [OUTSIDE, "a"]);
-    assert_eq!(found(2), ["a", OUTSIDE]);
-    // In a trace of its own, it can be of each of them.
-    assert_eq!(found(3), [OUTSIDE, OUTSIDE]);
+    let own = [of(1, 9), of(2, 3)].concat();
+    // A client of MCP can keep the context in which it was started, so the trace says nothing.
+    for (trace, parent) in [(1, 1), (1, 0), (2, 0), (3, 0)] {
+        let buy = in_trace(on_server(5, parent, (5, 5), "buy"), trace);
+        let spans = [&own[..], slice::from_ref(&buy)].concat();
+        assert_eq!(runs(&export(&spans)), [OUTSIDE, OUTSIDE], "{trace}");
+        // In the program of the agents, the time says more.
+        assert_eq!(runs(&of_instance("x", &spans)), [OUTSIDE, "a"], "{trace}");
+    }
+    // The server can leave out the name of the tool.
+    let unnamed = json!({"mcp.method.name": "tools/call"});
+    let unnamed = with(span(5, 0, "tools/call", (5, 5), unnamed), "kind", 2);
+    let text = export(&[&own[..], &[in_trace(unnamed, 3)]].concat());
+    let reason = "a call of 'unknown' was recorded that can be one of its own";
+    assert!(runs(&text).iter().all(|run| run.starts_with(reason)));
+    assert_eq!(of_file(&text).calls_outside, 1);
+}
+
+#[test]
+fn runs_of_one_conversation_at_the_same_time_can_be_one() {
+    let of = |trace, times: (u64, u64), name: &str| {
+        let own = [agent(1, 0, times), tool(2, 1, "a")];
+        own.map(|span| in_trace(and(span, "session.id", name), trace))
+    };
+    let first = of(1, (0, 9), "x");
+    let found = |others: &[[Value; 2]]| runs(&export(&[&first[..], &others.concat()].concat()));
+    // Threads of one workflow can lose the context of its trace.
+    let both = [SAME_CONVERSATION; 2];
+    assert_eq!(found(&[of(2, (3, 5), "x")]), both);
+    assert_eq!(found(&[of(2, (9, 12), "x")]), both);
+    assert_eq!(found(&[of(2, (3, 5), "y")]), ["a", "a"]);
+    // Two turns of a conversation come one after the other.
+    let turns = [
+        of(2, (10, 30), "x"),
+        of(3, (12, 15), "x"),
+        of(4, (20, 21), "x"),
+    ];
+    assert_eq!(found(&turns[..1]), ["a", "a"]);
+    assert_eq!(found(&turns), ["a", both[0], both[0], both[0]]);
+    // Two programs can have two clocks, and one agent can lack its start.
+    let later = of(2, (10, 30), "x");
+    let two = [export(&first), of_instance("x", &later)].join("\n");
+    assert_eq!(runs(&two), both);
+    let [top, tool] = later;
+    let unknown = [with(top, "startTimeUnixNano", "0"), tool];
+    assert_eq!(found(&[unknown]), both);
+    // One that called nothing looked for a title or the like, if it asked a model at all.
+    let [top, _] = of(2, (3, 5), "x");
+    let title = export(&[&first[..], &[top.clone(), in_trace(chat(2, 1), 2)]].concat());
+    assert_eq!(runs(&title)[0], "a");
+    assert_eq!(runs(&export(&[&first[..], &[top]].concat())), both);
+}
+
+#[test]
+fn a_loop_without_the_span_of_an_agent_is_one_all_the_same() {
+    let helper = [named(5, 1, (5, 8), "helper"), tool(6, 5, "b")];
+    let found = |own: &[Value]| {
+        let top = with(span(1, 0, "POST /run", (0, 9), json!({})), "kind", 2);
+        runs(&export(&[&[top][..], own, &helper].concat()))
+    };
+    // It asks a model, calls a tool and starts an agent, so that one can be a helper.
+    assert_eq!(found(&[chat(2, 1), tool(3, 1, "a")]), [NOT_IN_CALL]);
+    assert_eq!(found(&[chat(2, 1)]), ["b"]);
+    let ask = call(4, 1, (4, 9), "ask", json!({}));
+    let inside = [named(5, 4, (5, 8), "helper"), tool(6, 5, "b")];
+    let top = span(1, 0, "main", (0, 9), json!({}));
+    let own = [&[top, chat(2, 1), ask][..], &inside].concat();
+    assert_eq!(runs(&export(&own)), ["ask"]);
 }
 
 #[test]
@@ -1241,10 +1421,11 @@ fn the_clock_of_a_server_can_differ_from_that_of_the_agent() {
     // Somebody else can have asked for it before or after the run, or the clock is wrong.
     assert_eq!(found(&own((2, 5)), 3), [OUTSIDE]);
     assert_eq!(found(&own((2, 5)), 50), [OUTSIDE]);
-    // The same program has one clock.
+    // The same program has one clock, if it says that it is the same.
     let served = in_trace(on_server(12, 0, (50, 50), "buy"), 2);
     let same = [&own((2, 5))[..], &[served]].concat();
-    assert_eq!(runs(&export(&same)), ["shop_buy"]);
+    assert_eq!(runs(&of_instance("x", &same)), ["shop_buy"]);
+    assert_eq!(runs(&export(&same)), [OUTSIDE]);
 }
 
 #[test]
@@ -1268,7 +1449,7 @@ fn an_agent_without_a_call_can_show_that_a_run_lacks_one() {
 fn what_is_left_of_a_crew_does_not_only_speak_against_the_run_beside_it() {
     let of_crew = with(agent(1, 0, (1, 5)), "parentSpanId", "0000000000000046");
     let own = [of_crew, tool(2, 1, "a")];
-    let beside = [agent(3, 0, (3, 50)), tool(4, 3, "b")];
+    let beside = [job(99), agent(3, JOB, (3, 50)), tool(4, 3, "b")];
     let left = [chat(6, 71), tool(7, 71, "c")];
     let found = |parts: &[&[Value]]| runs(&export(&parts.concat()));
     assert_eq!(found(&[&own, &beside]), ["a", "b"]);

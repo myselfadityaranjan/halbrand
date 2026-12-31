@@ -73,9 +73,18 @@ pub fn and(mut span: Value, name: &str, text: &str) -> Value {
 
 /// The same spans with this library as their author.
 pub fn written_by(library: &str, spans: &[Value]) -> String {
+    of_program(json!({"service.name": "app"}), library, spans)
+}
+
+/// The same spans from one instance of a program, which has one clock.
+pub fn of_instance(id: &str, spans: &[Value]) -> String {
+    of_program(json!({"service.instance.id": id}), "", spans)
+}
+
+/// The same spans from a program that says this about itself.
+pub fn of_program(program: Value, library: &str, spans: &[Value]) -> String {
     let scope = json!({"scope": {"name": library}, "spans": spans});
-    let resource =
-        json!({"attributes": [{"key": "service.name", "value": {"stringValue": "app"}}]});
+    let resource = json!({"attributes": attributes(program.as_object().unwrap())});
     json!({"resourceSpans": [{"resource": resource, "scopeSpans": [scope]}]}).to_string()
 }
 

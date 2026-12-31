@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::names::{
-    Agent, Name, Sign, AGENTS, CHAINS, CONVERSATION, KINDS, MCP_CALL, MODEL_CALLS, NODE, NOT_RUN,
+    Agent, Name, Sign, AGENTS, CHAINS, CONVERSATION, GRAPHS, KINDS, MCP_CALL, MODEL_CALLS, NOT_RUN,
     NO_TOOLS, NO_TOOL_CALLS, OF_SUBAGENT, OPERATION, OPERATIONS, SERVER, TOOL_CALLS,
 };
 use super::same::is_tool_over_mcp;
@@ -23,8 +23,12 @@ pub(super) enum Role<'a> {
     Record(Option<&'a str>),
     /// A step around others. The first one of a trace can be anything.
     Chain,
-    /// A step around agents or around the steps of a graph.
+    /// A step around agents.
     Graph,
+    /// It has questions, calls and agents right below it, so it does what an agent does.
+    Loop,
+    /// A graph that asks a model and calls tools, but that nothing marks as an agent.
+    Subgraph,
     /// The topmost step around others, without an agent. The last one says how the run ended.
     Step,
     /// A question to a model.
@@ -57,7 +61,9 @@ impl<'a> Role<'a> {
                 || tool.is_some_and(|tool| is_named(NO_TOOLS, tool));
             return match is_beside {
                 true => Self::Other,
-                false if span.is_of_server && span.shows(MCP_CALL.0) => Self::Record(tool),
+                false if span.is_of_server && span.shows(MCP_CALL.0) => {
+                    Self::Record(tool.or(Some("unknown")))
+                }
                 false => Self::Call(Call {
                     tool,
                     tools: row.tools,
@@ -79,6 +85,14 @@ impl<'a> Role<'a> {
             None if span.has_lost_attributes && span.first(KINDS).is_none() => Self::Unclear,
             None => operation.map_or(Self::Other, Self::Unknown),
         }
+    }
+
+    /// Whether what stands inside is no work of what stands around it.
+    fn is_closed(&self) -> bool {
+        matches!(
+            self,
+            Self::Agent(_) | Self::Loop | Self::Subgraph | Self::Call(_)
+        )
     }
 
     /// Whether only an agent does this.
@@ -158,8 +172,32 @@ impl Place {
     }
 }
 
-/// A time by the clock of a program, if this is known.
-pub(super) type Moment<'a> = Option<(Option<&'a str>, u64)>;
+/// Where a time comes from: the program, and the request that it answered if nothing says which of
+/// its instances did that. Two of them can run on machines with different clocks.
+pub(super) type Clock = (usize, Option<usize>);
+/// A time by its clock, if it is known.
+pub(super) type Moment = Option<(Clock, u64)>;
+
+/// What a span holds.
+#[derive(Clone, Copy, Default)]
+struct Holds {
+    agent: bool,
+    subgraph: bool,
+    question: bool,
+    call: bool,
+    /// A step of a graph that is marked as an agent.
+    marked: bool,
+}
+
+impl Holds {
+    fn add(&mut self, other: Self) {
+        self.agent |= other.agent;
+        self.subgraph |= other.subgraph;
+        self.question |= other.question;
+        self.call |= other.call;
+        self.marked |= other.marked;
+    }
+}
 
 /// The spans of a file, and how they hang together.
 pub(super) struct Links<'s, 'a> {
@@ -170,6 +208,8 @@ pub(super) struct Links<'s, 'a> {
     pub places: Vec<Place>,
     /// The conversation that each span belongs to, if all work in its trace names one.
     pub conversations: Vec<Option<&'a str>>,
+    /// Whether each span stands in a step of a graph, with no call and no other agent in between.
+    pub is_in_graph: Vec<bool>,
     above: Vec<Above>,
     /// Every span after the one above it.
     order: Vec<usize>,
@@ -216,6 +256,7 @@ impl<'s, 'a> Links<'s, 'a> {
             roles,
             places: vec![Place::default(); spans.len()],
             conversations: vec![None; spans.len()],
+            is_in_graph: vec![false; spans.len()],
             above: above.collect(),
             order: Vec::with_capacity(spans.len()),
         };
@@ -258,29 +299,48 @@ impl<'s, 'a> Links<'s, 'a> {
         }
     }
 
-    /// Settles what depends on the spans right inside, with no agent and no call in between.
+    /// Settles what depends on the spans around each one and right inside it.
     fn settle_roles(&mut self) {
-        #[derive(Clone, Copy, Default)]
-        struct Inside {
-            has_agent: bool,
-            has_work: bool,
-            has_node: bool,
+        let is_step = |links: &Self, at: usize| {
+            let role = links.roles[at];
+            links.spans[at].is_written_by(GRAPHS) && matches!(role, Role::Agent(_) | Role::Chain)
+        };
+        for at in self.order.iter().copied() {
+            if let Above::Span(above) = self.above[at] {
+                let is_open = self.is_in_graph[above] && !self.roles[above].is_closed();
+                self.is_in_graph[at] = is_open || is_step(self, above);
+            }
         }
-        let mut inside = vec![Inside::default(); self.spans.len()];
+        // What each span is the parent of, and what stands in it with no agent and no call in between.
+        let mut below = vec![Holds::default(); self.spans.len()];
+        let mut inside = below.clone();
         for at in self.order.iter().copied().rev() {
-            let Inside {
-                has_agent,
-                has_work,
-                has_node,
-            } = inside[at];
-            let span = &self.spans[at];
-            let is_node = self.is_node(at);
-            let is_first = span.parent.is_none() || span.has_remote_parent;
+            let within = inside[at];
+            let is_step = is_step(self, at);
+            let is_agent = matches!(self.roles[at], Role::Agent(_));
+            let is_marked = is_step && (is_agent || within.marked);
+            let asks_and_calls = |holds: Holds| holds.question && holds.call;
+            let is_first = self.spans[at].parent.is_none() || self.spans[at].has_remote_parent;
             let role = match self.roles[at] {
+                _ if is_step && self.is_in_graph[at] => Role::Other,
+                _ if is_step && within.agent && asks_and_calls(within) => {
+                    Role::Agent(Agent::Worker)
+                }
+                _ if is_step && within.agent => Role::Graph,
+                _ if is_marked => Role::Agent(Agent::Worker),
                 // Such as the span of the program that asked for the agent.
-                Role::Agent(_) if has_agent && !has_work => Role::Agent(Agent::Runner),
-                Role::Chain if has_agent || (has_node && !is_node) => Role::Graph,
-                Role::Chain if !is_first => Role::Step,
+                Role::Agent(_)
+                    if (within.agent || within.subgraph) && !within.question && !within.call =>
+                {
+                    Role::Agent(Agent::Runner)
+                }
+                Role::Other | Role::Chain if below[at].agent && asks_and_calls(below[at]) => {
+                    Role::Loop
+                }
+                Role::Chain if within.agent => Role::Graph,
+                Role::Chain if is_first && within.question => Role::Chain,
+                Role::Chain if is_step && asks_and_calls(within) => Role::Subgraph,
+                Role::Chain => Role::Step,
                 role => role,
             };
             self.roles[at] = role;
@@ -290,12 +350,19 @@ impl<'s, 'a> Links<'s, 'a> {
             if let (Role::Record(None), Role::Call(call)) = (self.roles[above], role) {
                 self.roles[above] = Role::Record(call.tool);
             }
-            let is_agent = matches!(role, Role::Agent(_));
-            let is_closed = is_agent || matches!(role, Role::Call(_) | Role::Record(_));
-            let above = &mut inside[above];
-            above.has_agent |= is_agent || (has_agent && !is_closed);
-            above.has_work |= role.is_work() || (has_work && !is_closed);
-            above.has_node |= is_node || (has_node && !is_closed);
+            let this = Holds {
+                agent: matches!(role, Role::Agent(_) | Role::Loop),
+                subgraph: matches!(role, Role::Subgraph),
+                question: matches!(role, Role::Question | Role::Unknown(_)),
+                call: matches!(role, Role::Call(_)),
+                marked: is_marked,
+            };
+            below[above].add(this);
+            below[above].agent |= matches!(role, Role::Graph);
+            inside[above].add(this);
+            if !role.is_closed() {
+                inside[above].add(within);
+            }
         }
     }
 
@@ -319,19 +386,23 @@ impl<'s, 'a> Links<'s, 'a> {
             };
             let span = &self.spans[at];
             place.is_apart |= place.is_in_agent && span.is_from_outside();
-            match self.roles[at] {
-                Role::Graph if place.is_loose() => self.roles[at] = Role::Agent(Agent::Runner),
-                Role::Chain if place.is_loose() => self.roles[at] = Role::Agent(Agent::First),
-                Role::Step if place.is_loose() && place.step.is_none() => {}
-                Role::Graph | Role::Chain | Role::Step => self.roles[at] = Role::Other,
-                _ => {}
-            }
+            self.roles[at] = match self.roles[at] {
+                Role::Loop if !place.is_in_agent => Role::Agent(Agent::Worker),
+                Role::Subgraph if place.is_in_agent || place.top == at => Role::Agent(Agent::First),
+                Role::Graph if place.is_loose() => Role::Agent(Agent::Runner),
+                Role::Chain if place.is_loose() => Role::Agent(Agent::First),
+                Role::Step | Role::Subgraph if place.is_loose() && place.step.is_none() => {
+                    Role::Step
+                }
+                Role::Loop | Role::Subgraph | Role::Graph | Role::Chain | Role::Step => Role::Other,
+                role => role,
+            };
             match self.roles[at] {
                 Role::Agent(_) if place.is_loose() => {
                     place.agent = Some(at);
                     place.is_open = false;
                 }
-                Role::Agent(_) if !self.is_node(at) => place.is_of_others |= place.is_in_agent,
+                Role::Agent(_) => place.is_of_others |= place.is_in_agent,
                 Role::Call(_) => {
                     let mut marks = OF_SUBAGENT.iter();
                     let is_marked =
@@ -385,13 +456,11 @@ impl<'s, 'a> Links<'s, 'a> {
                 let role = &self.roles[at];
                 is_beside(at) && (role.is_work() || matches!(role, Role::Agent(Agent::Worker)))
             };
+            let is_undecided =
+                |at: usize| matches!(settled[at], Role::Chain | Role::Step | Role::Subgraph);
             let is_step = |at: usize| {
-                let role = settled[at];
-                is_beside(at)
-                    && matches!(
-                        role,
-                        Role::Agent(_) | Role::Graph | Role::Chain | Role::Step
-                    )
+                let is_agent = matches!(settled[at], Role::Agent(_) | Role::Graph);
+                is_beside(at) && (is_agent || is_undecided(at))
             };
             traces.retain(|trace| {
                 let mut work = trace.iter().filter(|at| is_work(**at)).peekable();
@@ -403,8 +472,7 @@ impl<'s, 'a> Links<'s, 'a> {
                 let only = all.iter().copied().next().filter(|_| all.len() == 1);
                 for at in trace.iter().copied() {
                     self.conversations[at] = only.or(conversation(at));
-                    let is_undecided = matches!(settled[at], Role::Chain | Role::Step);
-                    if is_undecided && is_beside(at) && inside[at] == Some(None) {
+                    if is_undecided(at) && inside[at] == Some(None) {
                         jobs.push(at);
                     }
                 }
@@ -431,11 +499,6 @@ impl<'s, 'a> Links<'s, 'a> {
                 }
             }
         }
-    }
-
-    /// Whether this is only a part of a graph or a crew.
-    pub fn is_node(&self, at: usize) -> bool {
-        self.spans[at].text(NODE.0).is_some()
     }
 
     /// Whether a client of MCP recorded this call.
@@ -469,10 +532,17 @@ impl<'s, 'a> Links<'s, 'a> {
         (span.start.unwrap_or(0), span.end.unwrap_or(u64::MAX))
     }
 
-    /// When a span began, by the clock of its program.
-    pub fn moment(&self, at: usize) -> Moment<'a> {
+    pub fn clock(&self, at: usize) -> Clock {
         let span = &self.spans[at];
-        span.start.map(|start| (span.service, start))
+        let request = span.is_from_outside().then_some(at);
+        let request = request.or(self.places[at].request);
+        (span.program, request.filter(|_| !span.names_instance))
+    }
+
+    /// When a span began.
+    pub fn moment(&self, at: usize) -> Moment {
+        let start = self.spans[at].start;
+        start.map(|start| (self.clock(at), start))
     }
 
     /// The request or the step that a span without an agent around it belongs to.

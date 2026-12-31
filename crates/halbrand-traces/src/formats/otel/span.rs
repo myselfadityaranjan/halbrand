@@ -1,11 +1,13 @@
 //! Reads the spans in OTLP JSON.
 
+use std::collections::HashMap;
+
 use serde_json::{Map, Value};
 
 use super::names::{
     Form, InEvent, Name, Sign, ToolCall, ARGUMENTS, ARGUMENTS_IN_EVENT, CUT, ENTITY, ERROR,
-    ERROR_IN_EVENT, HANDOFF, LONGEST_NAME, OF_MODEL_CALLS, OPERATION, PACKED, SERVICE, TOOL,
-    TOOL_IN_SPAN,
+    ERROR_IN_EVENT, HANDOFF, INSTANCE, LONGEST_NAME, OF_MODEL_CALLS, OPERATION, PACKED, SERVICE,
+    TOOL, TOOL_IN_SPAN,
 };
 use crate::fields::{optional, optional_list, text};
 use crate::json::parse_json;
@@ -42,15 +44,22 @@ pub(super) struct Span<'a> {
     has_failed: bool,
     attributes: &'a [Value],
     events: &'a [Value],
-    /// The program that the span comes from.
+    /// The name of the program that the span comes from.
     pub service: Option<&'a str>,
+    /// The number of that program, and whether it says which of its instances it is.
+    pub program: usize,
+    pub names_instance: bool,
     /// The library that wrote the span.
     pub written_by: Option<&'a str>,
 }
 
+/// The number of each program, by its name and by what tells its instances apart.
+pub(super) type Programs<'a> = HashMap<[Option<&'a str>; 3], usize>;
+
 /// Reads all spans of one export, which is a file or a line of it.
 pub(super) fn read_spans<'a>(
     export: &'a Value,
+    programs: &mut Programs<'a>,
     spans: &mut Vec<Span<'a>>,
 ) -> Result<(), TraceError> {
     for of_resource in optional_list(export, "resourceSpans")? {
@@ -58,7 +67,10 @@ pub(super) fn read_spans<'a>(
             Some(resource) => optional_list(resource, "attributes")?,
             None => &[],
         };
-        let service = find(resource, SERVICE).find_map(as_text);
+        let [service, instance, host] =
+            [SERVICE, INSTANCE[0], INSTANCE[1]].map(|name| find(resource, name).find_map(as_text));
+        let number = programs.len();
+        let program = programs.entry([service, instance, host]).or_insert(number);
         for of_scope in optional_list(of_resource, "scopeSpans")? {
             let written_by = of_scope.pointer("/scope/name").and_then(Value::as_str);
             let written_by = written_by.filter(|name| (1..=LONGEST_NAME).contains(&name.len()));
@@ -90,6 +102,8 @@ pub(super) fn read_spans<'a>(
                     attributes: optional_list(span, "attributes")?,
                     events: optional_list(span, "events")?,
                     service,
+                    program: *program,
+                    names_instance: instance.or(host).is_some(),
                     written_by,
                 });
             }
@@ -200,6 +214,11 @@ impl<'a> Span<'a> {
             Sign::Span(name) => self.name == name,
             Sign::SpanLike(start, end) => self.name.starts_with(start) && self.name.ends_with(end),
         }
+    }
+
+    pub fn is_written_by(&self, libraries: &[Name]) -> bool {
+        let mut names = libraries.iter().map(|(name, _)| *name);
+        names.any(|name| self.written_by == Some(name))
     }
 
     /// Whether another program asked for this.

@@ -518,8 +518,9 @@ fn the_runs_of_one_file_are_repeats() {
     let root = TempDir::new().unwrap();
     let conversation = |trace: u64, id: &str| {
         let more = json!({"gen_ai.operation.name": "invoke_agent", "session.id": id});
-        let top = span(1, 0, "invoke_agent", (trace, 50), more);
-        let calls = [top, call(2, 1, (trace, 50), "read_file", arguments())];
+        let times = (trace * 10, trace * 10 + 5);
+        let top = span(1, 0, "invoke_agent", times, more);
+        let calls = [top, call(2, 1, times, "read_file", arguments())];
         export(&calls.map(|span| in_trace(span, trace)))
     };
     write(

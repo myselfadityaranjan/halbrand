@@ -130,13 +130,23 @@ pub(super) const CHAINS: &[(Sign, &str)] = &[
     ),
     (Sign::Attribute("langsmith.span.kind", "chain"), LANGSMITH),
 ];
-/// What only the steps of a graph and the agents of a crew have.
+/// Libraries that write a span for every step of a graph. If such a step is marked as an agent, only
+/// its name says so, because it contains `agent`.
+pub(super) const GRAPHS: &[Name] = &[
+    ("openinference.instrumentation.langchain", OPENINFERENCE),
+    ("langsmith", LANGSMITH),
+];
+/// An agent that can stand in a team, a crew or a graph, or alone.
 pub(super) const NODE: Name = ("graph.node.id", OPENINFERENCE);
-/// Spans of agents that always stand in another one. That one says whether this is a subagent.
+/// Spans of agents that stand in another one. That one says whether this is a subagent.
 pub(super) const PARTS: &[Name] = &[
     ("conversation.run", OPENHANDS),
     ("conversation.arun", OPENHANDS),
 ];
+/// The agent around this one, or the one before it.
+pub(super) const NODE_BEFORE: Name = ("graph.node.parent_id", OPENINFERENCE);
+/// The end of the name of an agent that always works for a crew.
+pub(super) const IN_CREW: Name = ("._execute_core", OPENINFERENCE);
 /// Questions to a model.
 pub(super) const MODEL_CALLS: &[(Sign, &str)] = &[
     (Sign::Operation("chat"), CONVENTION),
@@ -278,6 +288,8 @@ pub(super) const CONVERSATION: &[Name] = &[
     ("gcp.vertex.agent.session_id", GOOGLE),
 ];
 pub(super) const SERVICE: &str = "service.name";
+/// Which instance of a service a program is.
+pub(super) const INSTANCE: [&str; 2] = ["service.instance.id", "host.id"];
 pub(super) const MODEL: &[Name] = &[
     ("gen_ai.response.model", CONVENTION),
     ("gen_ai.request.model", CONVENTION),

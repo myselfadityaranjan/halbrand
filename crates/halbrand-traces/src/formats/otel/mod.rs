@@ -18,7 +18,7 @@ use self::names::{
     AGENT_NAME, ANY_TOOLS, CONVERSATION, KINDS, MODEL, OPERATION, SERVICE, TOOL_CALLS,
 };
 use self::runs::{find_runs, Found, Run};
-use self::span::{read_spans, Span};
+use self::span::{read_spans, Programs, Span};
 use super::outage::{refuse_outage, refuse_outage_code};
 use super::Traces;
 use crate::action::Actions;
@@ -49,9 +49,9 @@ pub(crate) fn is_export_start(start: &str) -> bool {
 
 /// Reads the lines of an export, which always holds a run or an error.
 pub(crate) fn read(lines: &[Value], context: Context) -> Traces {
-    let mut spans = Vec::new();
+    let (mut programs, mut spans) = (Programs::new(), Vec::new());
     for line in lines {
-        read_spans(line, &mut spans)?;
+        read_spans(line, &mut programs, &mut spans)?;
     }
     if spans.is_empty() {
         return Err(TraceError::NoSpans);
