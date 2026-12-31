@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use halbrand::{
-    AuditOptions, AuditReport, CheckReport, Comparison, EstimatorName, EvaluationReport,
+    AuditOptions, AuditReport, CheckReport, ComparisonReport, EstimatorName, EvaluationReport,
     FitOptions, FitReport, ImportOptions, ImportReport, PlanReport, StopSignal, Study, TestOptions,
 };
 use pyo3::prelude::*;
@@ -177,7 +177,7 @@ fn report_text(py: Python<'_>, step: &Bound<'_, PyAny>, report: &str) -> PyResul
         "audit" => text::<AuditReport>(step, report),
         "fit" => text::<FitReport>(step, report),
         "test" => text::<EvaluationReport>(step, report),
-        "compare" => text::<Comparison>(step, report),
+        "compare" => text::<ComparisonReport>(step, report),
         _ => Err(to_py_err(format!(
             "there is no step '{step}'; expected one of: import, plan, check, audit, fit, test, \
              compare"

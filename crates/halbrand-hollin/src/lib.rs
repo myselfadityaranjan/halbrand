@@ -1,4 +1,7 @@
 //! Models that name agents by their behaviour, and the rules for believing them.
+
+#![warn(unnameable_types)]
+
 //!
 //! A model learns from the `fit` trials. Its gate is calibrated on other trials and stays closed
 //! unless naming is worth more than silence and unknown agents are rarely named. Models are
@@ -21,7 +24,8 @@ mod tree;
 mod trial;
 
 pub use compare::{
-    compare_runs, Change, Comparison, Counts, LeftOut, PairedTest, Run, TrainingData,
+    compare_runs, Change, ComparisonReport, Counts, LeftOut, OutsiderComparison, PairedTest, Run,
+    TrainingData,
 };
 pub use error::{HollinError, HollinResult};
 pub use estimator::{EstimatorName, ModelInput};

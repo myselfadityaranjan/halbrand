@@ -1,4 +1,7 @@
 //! `ithil`: replays a recorded trial as the scoring service saw it at a given moment.
+
+#![warn(unnameable_types)]
+
 //!
 //! Replay sees only the records that had arrived by the cutoff (`available_ms <= cutoff_ms`). It
 //! puts them in sequence order, keeps the first copy of an event that was sent twice, sets

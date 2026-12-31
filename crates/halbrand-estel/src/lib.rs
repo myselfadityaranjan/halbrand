@@ -1,4 +1,7 @@
 //! `estel`: what a table of traces can and cannot support, before any model is trained, and
+
+#![warn(unnameable_types)]
+
 //! intervals for what a model then does.
 
 pub mod audit;

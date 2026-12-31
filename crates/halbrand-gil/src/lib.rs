@@ -1,4 +1,7 @@
 //! `gil`: turns a replayed trial into numbers that describe behaviour, never content.
+
+#![warn(unnameable_types)]
+
 //!
 //! Each view is a pure function of the replay. The same code runs in Python and in the browser, and
 //! it uses only arithmetic that every platform rounds the same way, so both get the same numbers to

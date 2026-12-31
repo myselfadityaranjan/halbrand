@@ -171,7 +171,8 @@ pub(crate) fn missing(name: &str) -> AnorError {
     problem(name, "is missing")
 }
 
-/// A kind of record that has a table of its own.
+/// A kind of record that has a table of its own. All of them are in Halbrand; no other type can have
+/// one.
 pub trait Record: Sized {
     /// The file that holds the table.
     const FILE: &'static str;
@@ -179,35 +180,43 @@ pub trait Record: Sized {
     const NAME: &'static str;
 
     /// Takes the fields out of a row, and fills in those that have a default.
+    #[doc(hidden)]
     fn from_row(row: &mut Row) -> AnorResult<Self>;
 
     /// The most that a table may hold, because all of it has to fit into the memory.
+    #[doc(hidden)]
     const MOST: Limits = Limits {
         rows: 1_000_000,
         text_mib: 512,
     };
 
     /// Finds the fields that are stored as JSON, and puts what they hold into the row.
+    #[doc(hidden)]
     fn unpack(_row: &mut Row) -> AnorResult<()> {
         Ok(())
     }
 
     /// Checks what the types cannot say.
+    #[doc(hidden)]
     fn check(&self) -> AnorResult<()>;
 
     /// Checks a record of a stored table before a step uses it.
+    #[doc(hidden)]
     fn check_stored(&self) -> AnorResult<()> {
         self.check()
     }
 
     /// How many fields of its own the study gave this record.
+    #[doc(hidden)]
     fn own_fields(&self) -> usize {
         0
     }
 
     /// Checks the records against each other.
+    #[doc(hidden)]
     fn check_together(records: &[Self]) -> std::result::Result<(), String>;
 
+    #[doc(hidden)]
     fn columns(records: &[Self]) -> Vec<(ColumnSpec, Column)>;
 }
 

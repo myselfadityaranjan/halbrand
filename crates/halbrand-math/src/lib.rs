@@ -1,4 +1,7 @@
 //! The numbers that several parts of Halbrand need. Every function gives the same result on every
+
+#![warn(unnameable_types)]
+
 //! machine.
 
 pub mod logistic;

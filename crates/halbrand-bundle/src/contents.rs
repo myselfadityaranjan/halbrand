@@ -192,6 +192,7 @@ pub struct Reports {
 
 impl Bundle {
     /// Reads a study at one moment, and checks that its tables are about the same trials.
+    #[doc(hidden)]
     pub fn load(&self) -> Result<Contents> {
         self.files.read(|snapshot| {
             let study = accepted_study(snapshot)?;
@@ -201,6 +202,7 @@ impl Bundle {
 
     /// Like [`load`](Self::load), but goes by `study.toml` as it is now. Other steps go by it once
     /// something is stored with [`store`](Self::store).
+    #[doc(hidden)]
     pub fn load_newest(&self) -> Result<Contents> {
         self.files.read(|snapshot| {
             let (study, study_sha256) = newest_study(snapshot)?;
@@ -210,6 +212,7 @@ impl Bundle {
 
     /// Reads a study as [`load_newest`](Self::load_newest) does, and some of its reports, all at
     /// one moment.
+    #[doc(hidden)]
     pub fn load_newest_with_reports(&self, names: &[&str]) -> Result<(Contents, Reports)> {
         self.files.read(|snapshot| {
             let (study, study_sha256) = newest_study(snapshot)?;
@@ -221,6 +224,7 @@ impl Bundle {
     /// Stores what a step made of `contents`: everything, or nothing if it fails. It refuses to if
     /// the tables, the withdrawals, the settings or a file it [`uses`](Contents::uses) have changed
     /// since they were read. Afterwards `contents` holds the new splits and the new manifest.
+    #[doc(hidden)]
     pub fn store<T, E: From<BundleError>>(
         &self,
         contents: &mut Contents,
@@ -246,6 +250,7 @@ impl Bundle {
     }
 
     /// Reads some reports at one moment.
+    #[doc(hidden)]
     pub fn reports(&self, names: &[&str]) -> Result<Reports> {
         self.files.read(|snapshot| reports(snapshot, names))
     }

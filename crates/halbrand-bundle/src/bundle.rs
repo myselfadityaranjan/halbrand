@@ -185,6 +185,7 @@ impl Bundle {
 
     /// Makes changes fail with [`BundleError::Stopped`] once `stop` is true, also while they wait
     /// for another program. One that has begun is still finished.
+    #[doc(hidden)]
     #[must_use]
     pub fn stopped_by(mut self, stop: Arc<AtomicBool>) -> Self {
         self.files.stop = stop;
@@ -205,6 +206,7 @@ impl Bundle {
     }
 
     /// Refuses a place that holds anything, so that a new study never replaces a file.
+    #[doc(hidden)]
     pub fn check_is_free(path: &Path) -> Result<()> {
         if path.join("manifest.json").exists() {
             return Err(BundleError::AlreadyAStudy(path.to_owned()));
@@ -526,6 +528,7 @@ impl Bundle {
     }
 
     /// A table as it is stored. It is empty if it was never written.
+    #[doc(hidden)]
     pub fn table<R: Record>(&self) -> Result<Table> {
         self.files.read(read_table::<R>)
     }

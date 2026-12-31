@@ -17,7 +17,7 @@ const MOST_LISTED: usize = 25;
 
 /// Two runs side by side, on known trials that both of them tested in the same form.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Comparison {
+pub struct ComparisonReport {
     pub run_a: String,
     pub run_b: String,
     pub model_a: EstimatorName,
@@ -136,7 +136,7 @@ impl<'a> Run<'a> {
 }
 
 /// Compares the selected models of two runs.
-pub fn compare_runs(a: &Run, b: &Run) -> HollinResult<Comparison> {
+pub fn compare_runs(a: &Run, b: &Run) -> HollinResult<ComparisonReport> {
     let (model_a, model_b) = (a.selected()?, b.selected()?);
     let mut left_out = LeftOut::default();
     let known_a = by_trial(&model_a.known_predictions);
@@ -189,7 +189,7 @@ pub fn compare_runs(a: &Run, b: &Run) -> HollinResult<Comparison> {
         .filter(|(_, b)| b.scored.is_named())
         .count();
 
-    Ok(Comparison {
+    Ok(ComparisonReport {
         run_a: a.name.to_string(),
         run_b: b.name.to_string(),
         model_a: a.report.selected_model,

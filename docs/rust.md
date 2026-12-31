@@ -65,7 +65,7 @@ YES. What sets these agents apart in one harness does not fully carry over to th
 
 - `Selection` picks agents and harnesses. `Selection::default()` looks at all of them.
 - The last argument is a function. The check calls it with the progress in percent.
-- `println!` prints the text that the command line shows. For JSON, give the report to `serde_json::to_string`. [Reports as JSON](reports.md) lists the fields.
+- `println!` prints the text that the command line shows. For JSON, give the report to `halbrand::serde_json::to_string`. [Reports as JSON](reports.md) lists the fields.
 
 [Is it the agent or the harness?](harness-check.md) explains the answers.
 
@@ -172,6 +172,40 @@ white_tree
 
 `halbrand::demo` makes [studies to try](demos.md).
 
+## Find the name of a type
+
+What a function takes or returns is at the top of the crate, such as `halbrand::PlanReport`. What is inside it is in one of four modules:
+
+| Module | Holds what is inside | Described in |
+| --- | --- | --- |
+| `halbrand::reports` | a report | [Reports as JSON](reports.md), with the same names |
+| `halbrand::reports::diff` | the report of `diff` | [the part about `halbrand diff`](reports.md#halbrand-diff) |
+| `halbrand::records` | a study, which `study.bundle()` reads and writes | [Files of a study](data-contract.md) |
+| `halbrand::settings` | a `study.toml` or a `Layout` | [Settings of a study](settings.md) |
+| `halbrand::errors` | a `halbrand::Error` | [When something goes wrong](#when-something-goes-wrong) |
+
+This function takes one line of a check:
+
+<!-- run -->
+```rust
+use halbrand::reports::HarnessComparison;
+
+fn agents(line: &HarnessComparison) -> String {
+    line.agents.join(" and ")
+}
+
+let check = halbrand::Study::open("rust.hb").check()?;
+let lines: Vec<String> = check.found.comparisons.iter().map(agents).collect();
+println!("{}", lines[0]);
+```
+
+<!-- printed -->
+```text
+careful and quick
+```
+
+You need no other crate for this. The crate `serde_json` is there as `halbrand::serde_json`, because some records hold a JSON value.
+
 ## Build a study from your own records
 
 `Study::create` makes a study without runs from the text of a [`study.toml`](settings.md). This example takes the settings of another study. Then `study.bundle()` writes the tables, and `halbrand::records` has a type for the rows of each table:
@@ -219,7 +253,7 @@ bundle.write_labels(&[LabelRecord::new(run, "careful")], Trust::default())?;
 
 ## When something goes wrong
 
-Every call returns a `halbrand::Error` if something is wrong. Its message says what to do. Only `halbrand::demo` has an error of its own, `DemoError`. Match on a variant if your program should react to one kind of error only:
+Every call returns a `halbrand::Error` if something is wrong. Its message says what to do. Only `halbrand::demo` has an error of its own, `DemoError`. Match on a variant if your program should react to one kind of error only. Some variants hold a more exact error from `halbrand::errors`, such as `Error::Import(ImportError::NoFolder { .. })`:
 
 <!-- run -->
 ```rust

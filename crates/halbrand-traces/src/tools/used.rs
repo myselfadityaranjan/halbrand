@@ -174,6 +174,7 @@ impl UnknownTools {
     }
 
     /// The unknown tools in a single trace.
+    #[doc(hidden)]
     #[must_use]
     pub fn in_trace(origin: &Origin, actions: &Actions) -> Option<Self> {
         let harness = origin.harness.as_deref().unwrap_or(ANY);
