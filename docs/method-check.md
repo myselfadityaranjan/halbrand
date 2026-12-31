@@ -223,16 +223,16 @@ Here most runs go on after the last cutoff, at 40 steps. Half of them have more 
 
 | What the agents do | Their runs | Tasks | NO | NO, but the lengths speak against it: CAN'T TELL | YES |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Alike | Both are equally long | 100 | 39 of 200 | 0 of 200 | 0 of 200 |
-| Alike | Both are equally long | 300 | 72 of 80 | 0 of 80 | 0 of 80 |
+| Alike | Both are equally long | 100 | 36 of 200 | 3 of 200 | 0 of 200 |
+| Alike | Both are equally long | 300 | 70 of 80 | 2 of 80 | 0 of 80 |
 | Alike | One agent's are longer in both harnesses | 100 | 0 of 200 | 2 of 200 | 0 of 200 |
 | Alike | One agent's are longer in both harnesses | 300 | 9 of 80 | 2 of 80 | 0 of 80 |
 | Alike | One agent's are longer in one harness | 100 | 0 of 200 | 9 of 200 | 1 of 200 |
 | Alike | One agent's are longer in one harness | 300 | 0 of 80 | 24 of 80 | 5 of 80 |
 | Alike | In each harness, another agent's are longer | 100 | 0 of 200 | 2 of 200 | 88 of 200 |
 | Alike | In each harness, another agent's are longer | 300 | 0 of 80 | 0 of 80 | 80 of 80 |
-| Different, but the same in both harnesses | Both are equally long | 100 | 78 of 200 | 2 of 200 | 0 of 200 |
-| Different, but the same in both harnesses | Both are equally long | 300 | 80 of 80 | 0 of 80 | 0 of 80 |
+| Different, but the same in both harnesses | Both are equally long | 100 | 75 of 200 | 5 of 200 | 0 of 200 |
+| Different, but the same in both harnesses | Both are equally long | 300 | 78 of 80 | 2 of 80 | 0 of 80 |
 | Different, but the same in both harnesses | One agent's are longer in both harnesses | 100 | 79 of 200 | 0 of 200 | 0 of 200 |
 | Different, but the same in both harnesses | One agent's are longer in both harnesses | 300 | 80 of 80 | 0 of 80 | 0 of 80 |
 | Different, but the same in both harnesses | One agent's are longer in one harness | 100 | 3 of 200 | 75 of 200 | 0 of 200 |
@@ -242,7 +242,7 @@ Here most runs go on after the last cutoff, at 40 steps. Half of them have more 
 
 All other answers were CAN'T TELL for lack of tasks.
 
-- **It costs few right answers.** Where the runs are equally long, the rule took away 2 of 271 right NOs.
+- **It costs few right answers.** Where the runs are equally long, the rule took away 12 of 271 right NOs.
 - **It finds what the first 40 steps do not show.** Where only one harness makes the runs of an agent longer, or each harness makes another agent's runs longer, a NO would be wrong. The rule took away nearly all of these.
 - **A YES here is right.** Shorter runs of some agents end before step 40, so the cutoffs see the difference as well.
 

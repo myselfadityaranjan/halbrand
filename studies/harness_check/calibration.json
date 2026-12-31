@@ -2,14 +2,16 @@
   "long runs, equally long: alike": {
     "100": {
       "verdicts": {
-        "no_difference": 39,
+        "no_difference": 36,
+        "runs_go_on": 3,
         "unclear": 161
       },
       "coverage": 0.975
     },
     "300": {
       "verdicts": {
-        "no_difference": 72,
+        "no_difference": 70,
+        "runs_go_on": 2,
         "unclear": 8
       },
       "coverage": 0.9625
@@ -18,15 +20,16 @@
   "long runs, equally long: same difference": {
     "100": {
       "verdicts": {
-        "holds": 78,
-        "runs_go_on": 2,
+        "holds": 75,
+        "runs_go_on": 5,
         "unclear": 120
       },
       "coverage": 1.0
     },
     "300": {
       "verdicts": {
-        "holds": 80
+        "holds": 78,
+        "runs_go_on": 2
       },
       "coverage": 1.0
     }
