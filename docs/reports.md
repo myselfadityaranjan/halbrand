@@ -444,7 +444,7 @@ The content of `manifest.json`, which [Files of a study](data-contract.md) descr
 | `retention_days` | whole number | The setting `retention_days`. |
 | `allowed_outputs` | list of texts | Kept for older programs. |
 | `view_descriptors` | object of [`ViewDescriptor`](#viewdescriptor) | Kept for older programs. |
-| `artifact_checksums` | object of texts | The checksum of every other file, by its name. |
+| `artifact_checksums` | object of texts | The checksum of every other file, by its name. That of `study.toml` is in `study_sha256`. |
 | `splits_made_with` | object of anything or null | The settings that divided the tasks into parts. Null if you did that yourself, or if there is no plan yet. |
 | `test_set_openings` | list of [`TestOpening`](#testopening) | Every look at the test runs. |
 | `changes` | whole number | How often the study was changed. |

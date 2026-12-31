@@ -20,6 +20,9 @@ pub struct ArtifactNode {
 }
 
 /// What a study keeps about a withdrawal, or about a deletion.
+///
+/// For a deletion, `record_id` is `*`, `reason` is `delete_withdrawn`, `affected_artifacts` names
+/// the models and reports that were deleted, and `action` says how many trials lost their data.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WithdrawalAuditEntry {

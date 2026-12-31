@@ -24,7 +24,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 /// Version of the `.hb` layout. Version 1 was v0.1.0, which stored pickled models.
 pub const BUNDLE_FORMAT: u32 = 2;
 
-/// `manifest.json` of a `.hb` study: what the study is, and the checksum of every file in it.
+/// `manifest.json` of a `.hb` study: what the study is, and the checksum of every other file in it.
 ///
 /// This is the only definition of the file. Fields that this version does not know end up in
 /// `other` and are written back, so rewriting a manifest never loses any.
@@ -56,7 +56,8 @@ pub struct RunManifest {
     /// Kept for older programs.
     #[serde(default)]
     pub view_descriptors: BTreeMap<String, ViewDescriptor>,
-    /// The SHA-256 checksum of every file, by its name.
+    /// The SHA-256 checksum of every other file, by its name. That of `study.toml` is in
+    /// `study_sha256`.
     #[serde(default)]
     pub artifact_checksums: BTreeMap<String, String>,
     /// The version of Halbrand that wrote each model and report. Studies from before this was

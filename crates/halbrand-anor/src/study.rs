@@ -257,7 +257,8 @@ pub struct StudyConfig {
     pub group_by: Vec<String>,
     /// What a model may see of a run.
     pub views: Vec<String>,
-    /// Server times at which evidence is cut off. A study has these or `cutoffs_steps`.
+    /// The times after the start of a run at which the recording is cut off, in milliseconds. A
+    /// study has these or `cutoffs_steps`.
     #[serde(default)]
     pub cutoffs_ms: Vec<i64>,
     /// Step numbers after which evidence is cut off, for traces without times.

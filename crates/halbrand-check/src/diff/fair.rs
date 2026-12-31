@@ -35,7 +35,7 @@ pub enum Unfair {
         only_old: usize,
         only_new: usize,
     },
-    /// Every run of one version is also there as a run of the other.
+    /// The runs of both versions look exactly the same.
     SameRuns,
 }
 

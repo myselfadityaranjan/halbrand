@@ -49,8 +49,8 @@ pub struct Comparison {
     /// How many runs of the old and the new version were left out, by harness, because the versions
     /// have no task in common there.
     pub other_harnesses: BTreeMap<String, [usize; 2]>,
-    /// Whether every run of the new version looks like one of the old version, although too little
-    /// was recorded to be sure that it is the same.
+    /// Whether the runs of both versions look exactly the same, although too little was recorded to
+    /// be sure that they are.
     pub look_alike: bool,
     /// Whether tasks or repeats were left out on purpose.
     pub partial: bool,

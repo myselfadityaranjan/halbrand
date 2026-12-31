@@ -443,7 +443,13 @@ fn a_deletion_keeps_no_reason_and_no_link_to_the_person() {
     assert!(ledger.is_withdrawn("t1") && !ledger.is_withdrawn("t2"));
     assert_eq!(ledger.graph.get("t1").unwrap().parents, [""; 0]);
     assert_eq!(ledger.audit_log[0].affected_artifacts, ["model/m"]);
-    assert_eq!(ledger.audit_log[1].reason, "delete_withdrawn");
+    let deletion = &ledger.audit_log[1];
+    let is_about = [&*deletion.record_id, &*deletion.reason, &*deletion.action];
+    assert_eq!(
+        is_about,
+        ["*", "delete_withdrawn", "deleted_data_of_1_trials"]
+    );
+    assert_eq!(deletion.affected_artifacts, deleted.artifacts);
     assert_eq!(
         deleted.kept,
         [
