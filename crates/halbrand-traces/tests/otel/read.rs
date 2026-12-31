@@ -2,13 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::time::{Duration, Instant};
 
 use halbrand_traces::{read_traces, Actions, Spans, ToolMap, Trace, TraceError};
 use proptest::prelude::*;
 use serde_json::{json, Map, Value};
 
 use crate::build::{agent, call, export, in_trace, named, span, with, written_by};
+use crate::speed::assert_no_square;
 
 macro_rules! fixture {
     ($name:literal) => {
@@ -1862,9 +1862,8 @@ fn damaged_exports_are_refused_with_what_is_wrong() {
     assert_eq!(read(&cut).unwrap_err(), TraceError::LineNotJson { line: 2 });
 }
 
-#[test]
-fn large_exports_are_read_quickly() {
-    const MANY: u64 = 20_000;
+/// Files of about so many spans, and how many runs are in each.
+fn large_exports(many: u64) -> Vec<(String, usize)> {
     let one_by_one = |spans: Vec<Value>| {
         let mut text = String::new();
         for span in spans {
@@ -1873,19 +1872,19 @@ fn large_exports_are_read_quickly() {
         text
     };
     // Each call stands below the one before it, and the last one comes first.
-    let deep = (2..MANY).rev();
+    let deep = (2..many).rev();
     let deep = deep.map(|id| call(id, id - 1, (id, id), "read_file", json!({})));
-    let wide = (2..MANY).map(|id| call(id, 1, (id, MANY), "read_file", json!({})));
-    let agents = (2..MANY).map(|id| agent(id, 0, (id, id)));
-    let circle = (0..MANY).map(|id| {
-        let parent = (id + 1) % MANY;
+    let wide = (2..many).map(|id| call(id, 1, (id, many), "read_file", json!({})));
+    let agents = (2..many).map(|id| agent(id, 0, (id, id)));
+    let circle = (0..many).map(|id| {
+        let parent = (id + 1) % many;
         call(id + 1, parent + 1, (id, id), "read_file", json!({}))
     });
     // Each chain stands below the one before it, and around an agent and a question to a model.
-    let chains = (1..MANY).step_by(3).flat_map(|id| {
+    let chains = (1..many).step_by(3).flat_map(|id| {
         let of_kind = |id, parent, kind| {
             let fields = json!({"openinference.span.kind": kind});
-            span(id, parent, "x", (id, MANY), fields)
+            span(id, parent, "x", (id, many), fields)
         };
         let top = of_kind(id, id.saturating_sub(3), "CHAIN");
         [
@@ -1894,32 +1893,42 @@ fn large_exports_are_read_quickly() {
             of_kind(id + 2, id, "LLM"),
         ]
     });
-    let last = call(MANY + 9, 1, (1, 2), "read_file", json!({}));
+    let last = call(many + 9, 1, (1, 2), "read_file", json!({}));
     let chains: Vec<Value> = chains.chain([last]).collect();
-    // Each of these stands below a span with even more attributes, or below one that was lost.
-    let many = (0..5 * MANY).map(|at| (format!("a{at}"), json!(1)));
-    let many: Map<String, Value> = many.chain([("tool_name".into(), json!("Agent"))]).collect();
+    // Each of these stands below a span with many attributes, or below one that was lost.
+    let fields = (0..many / 4).map(|at| (format!("a{at}"), json!(1)));
+    let fields: Map<String, Value> = fields
+        .chain([("tool_name".into(), json!("Agent"))])
+        .collect();
     let below = |parent, top: &str| {
-        let calls = (3..MANY).map(move |id| call(id, parent, (id, id), "read_file", json!({})));
-        let top = span(1, 0, top, (0, 1), Value::Object(many.clone()));
+        let calls = (3..many).map(move |id| call(id, parent, (id, id), "read_file", json!({})));
+        let top = span(1, 0, top, (0, 1), Value::Object(fields.clone()));
         calls.chain([top]).collect()
     };
-    for (spans, runs) in [
+    let files: Vec<(Vec<Value>, usize)> = vec![
         (deep.chain([agent(1, 0, (0, 1))]).collect(), 1),
         (wide.chain([agent(1, 0, (0, 1))]).collect(), 1),
-        (agents.collect::<Vec<_>>(), MANY as usize - 2),
+        (agents.collect::<Vec<_>>(), many as usize - 2),
         (circle.collect(), 1),
         (chains, 1),
         (below(1, "agent run"), 1),
         (below(1, "claude_code.tool"), 1),
         (below(2, "agent run"), 1),
         (below(2, "claude_code.tool"), 1),
-    ] {
-        let text = one_by_one(spans);
-        let start = Instant::now();
-        assert_eq!(read(&text).unwrap().len(), runs);
-        let took = start.elapsed();
-        assert!(took < Duration::from_secs(20), "{took:?}");
+    ];
+    let written = files.into_iter();
+    written
+        .map(|(spans, runs)| (one_by_one(spans), runs))
+        .collect()
+}
+
+#[test]
+fn large_exports_are_read_quickly() {
+    let [few, many] = [625, 10_000].map(large_exports);
+    for (at, (few, many)) in few.iter().zip(&many).enumerate() {
+        assert_no_square(&format!("export {at}"), few, many, |(text, runs)| {
+            assert_eq!(read(text).unwrap().len(), *runs);
+        });
     }
 }
 

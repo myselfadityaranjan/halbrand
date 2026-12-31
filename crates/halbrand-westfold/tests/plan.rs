@@ -1,9 +1,10 @@
 //! What a plan says about a study, and which mistakes it catches.
 
 mod common;
+#[path = "../../speed.rs"]
+mod speed;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::{Duration, Instant};
 
 use common::{add, add_task, crossed, parts, plan_and_store, record, study};
 use halbrand_anor::{LabelSource, TerminalStatus};
@@ -13,6 +14,7 @@ use halbrand_westfold::{
     WarningCode, WestfoldError,
 };
 use proptest::prelude::*;
+use speed::assert_no_square;
 
 fn report(tables: &StudyTables) -> PlanReport {
     plan(tables).unwrap().report
@@ -1529,14 +1531,17 @@ fn the_shortcut_is_what_scikit_learn_measures() {
 
 #[test]
 fn a_start_time_for_every_trial_does_not_slow_planning_down() {
-    let mut tables = crossed(1500);
-    for (trial, context) in &mut tables.context {
-        context.insert("started".to_owned(), Some(trial.clone()));
-    }
-    let start = Instant::now();
-    assert_eq!(report(&tables).context_shortcut_accuracy, Some(0.5));
-    // It takes a fraction of a second, but minutes if every trial holds a row of zeros.
-    assert!(start.elapsed() < Duration::from_secs(20));
+    let [few, many] = [200, 3200].map(|tasks| {
+        let mut tables = crossed(tasks);
+        for (trial, context) in &mut tables.context {
+            context.insert("started".to_owned(), Some(trial.clone()));
+        }
+        tables
+    });
+    // It takes far longer if every trial holds a row of zeros.
+    assert_no_square("planning", &few, &many, |tables| {
+        assert_eq!(report(tables).context_shortcut_accuracy, Some(0.5));
+    });
 }
 
 #[test]

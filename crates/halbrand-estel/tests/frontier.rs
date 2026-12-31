@@ -1,11 +1,14 @@
 //! The solver against every rule there is, on tables small enough to try them all, and against
 //! answers known in advance on large ones.
 
+#[path = "../../speed.rs"]
+mod speed;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use halbrand_estel::{
     compute_frontier, within_budget, zero_budget_intersection, Examples, First, FrontierMethod,
@@ -13,6 +16,7 @@ use halbrand_estel::{
     Limits, SolverConfig, StopReason, Witness, MAX_ENUM_WIDTH, MAX_EXAMPLE_NAMES,
 };
 use proptest::prelude::*;
+use speed::assert_no_square;
 
 const LABELS: [&str; 2] = ["A", "B"];
 
@@ -716,22 +720,19 @@ fn time_and_the_caller_can_stop_a_solve() {
     }
 }
 
-/// Every group needs another label for the same key. Counting the errors of each group anew took
-/// time that grew with the square of the number of groups, and nothing could stop it.
+/// Every group needs another label for the same key. If the errors of each group are counted anew,
+/// the time grows with the square of the number of groups, and nothing can stop it.
 #[test]
 fn many_groups_that_disagree_about_one_key_are_blocked_quickly() {
-    let count = 40_000;
-    let groups = (0..count).map(|g| {
-        let row = ("k".to_string(), format!("label {g}"));
-        (format!("g{g}"), vec![row])
+    let [few, many] = [2_500, 40_000].map(|count| {
+        let group = |g| (format!("g{g}"), vec![row("k", &format!("label {g}"))]);
+        table((0..count).map(group).collect(), &[])
     });
-    let table = table(groups.collect(), &[]);
-    let started = Instant::now();
-    let report = compute_frontier(&table, &search_only(0), Limits::default()).unwrap();
-    assert_eq!(report.status, FrontierStatus::Exact);
-    assert_eq!(report.blocked_groups.len(), count);
-    let took = started.elapsed();
-    assert!(took < Duration::from_secs(2), "{took:?}");
+    assert_no_square("blocking groups", &few, &many, |table| {
+        let report = compute_frontier(table, &search_only(0), Limits::default()).unwrap();
+        assert_eq!(report.status, FrontierStatus::Exact);
+        assert_eq!(report.blocked_groups.len(), report.groups);
+    });
 }
 
 /// Blocks with two trials of each agent. Low key numbers are common and high ones rare. Of 10
@@ -909,29 +910,39 @@ fn examples_together_stay_short() {
 /// With far more points than anything else to solve, writing them must not take long either.
 #[test]
 fn an_enormous_curve_does_not_take_long() {
-    let groups = (0..200_000).map(|g| (format!("g{g}"), vec![row("k", "A")]));
-    let one_key = table(groups.collect(), &[("o", "k")]);
-    let own_keys = separate(100_000, 100_000);
-    for (table, config, limits, minimum) in [
+    let one_key = [12_500, 200_000].map(|count| {
+        let groups = (0..count).map(|g| (format!("g{g}"), vec![row("k", "A")]));
+        table(groups.collect(), &[("o", "k")])
+    });
+    let own_keys = [6_250, 100_000].map(|count| separate(count, count));
+    let stop = AtomicBool::new(true);
+    let stopped = Limits {
+        cancel: Some(&stop),
+        ..Limits::default()
+    };
+    for (what, [few, many], config, limits, minimum) in [
         (
+            "enumerating one key",
             &one_key,
             SolverConfig::default(),
             Limits::default(),
             Some(1),
         ),
-        (&one_key, search_only(0), Limits::default(), Some(1)),
-        (&own_keys, search_only(0), steps(0), None),
+        (
+            "searching one key",
+            &one_key,
+            search_only(0),
+            Limits::default(),
+            Some(1),
+        ),
+        ("stopping at once", &own_keys, search_only(0), stopped, None),
     ] {
-        let start = Instant::now();
-        let report = compute_frontier(table, &config, limits).unwrap();
-        assert_eq!(report.curve[0].minimum, Some(0));
-        assert!(report.curve[1..].iter().all(|p| p.minimum == minimum));
-        // Looking at the whole table again for each point takes minutes.
-        assert!(
-            start.elapsed() < Duration::from_secs(30),
-            "{:?}",
-            start.elapsed()
-        );
+        // Looking at the whole table again for each point takes far longer.
+        assert_no_square(what, few, many, |table| {
+            let report = compute_frontier(table, &config, limits).unwrap();
+            assert_eq!(report.curve[0].minimum, Some(0));
+            assert!(report.curve[1..].iter().all(|p| p.minimum == minimum));
+        });
     }
 }
 
