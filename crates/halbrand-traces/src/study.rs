@@ -1011,7 +1011,7 @@ impl fmt::Display for Report {
         if self.ignored_files > 0 {
             let files = first_of(self.ignored_files, &self.ignored_examples);
             let count = counted(self.ignored_files, "file", "files");
-            let ignored = format!("Ignored {count} that Halbrand cannot read as traces: {files}");
+            let ignored = format!("Ignored {count} in which Halbrand finds no run: {files}");
             write!(f, "\n\n{}", wrap(&ignored))?;
         }
         for note in &self.notes {

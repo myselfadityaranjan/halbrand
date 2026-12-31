@@ -23,11 +23,21 @@ pub(super) fn read(events: &[Value], context: Context) -> Trace {
     Trace {
         origin: Origin {
             harness: Some(openhands::HARNESS.to_owned()),
-            says_end: true,
+            says_end: events.iter().rev().find_map(ends).unwrap_or(false),
             ..Origin::default()
         },
         actions: read_actions(events, context.recorder(openhands::HARNESS)),
         outcome: Outcome::default(),
+    }
+}
+
+/// Whether the conversation can end with this event, if it says something about that.
+fn ends(event: &Value) -> Option<bool> {
+    match kind(event)? {
+        "ActionEvent" => Some(event.get("tool_name").is_some_and(|tool| tool == "finish")),
+        "MessageEvent" => Some(event.get("source").is_some_and(|source| source == "agent")),
+        "ConversationErrorEvent" => Some(true),
+        _ => None,
     }
 }
 

@@ -418,7 +418,7 @@ fn one_of_something_is_worded_as_one() {
     assert_eq!(
         said(1),
         [
-            "Ignored 1 file that Halbrand cannot read as traces: notes0.txt",
+            "Ignored 1 file in which Halbrand finds no run: notes0.txt",
             "Warning: 1 Harbor trial has no usable result.json, so it is not in the study, because \
              nothing says what ran, for example job/cut0/config.json.",
             "Warning: 1 file with traces does not fit the layout harbor, so it is not in the \
@@ -430,7 +430,7 @@ fn one_of_something_is_worded_as_one() {
     assert_eq!(
         said(2),
         [
-            "Ignored 2 files that Halbrand cannot read as traces: notes0.txt, notes1.txt",
+            "Ignored 2 files in which Halbrand finds no run: notes0.txt, notes1.txt",
             "Warning: 2 Harbor trials have no usable result.json, so they are not in the study, \
              because nothing says what ran, for example job/cut0/config.json.",
             "Warning: 2 files with traces do not fit the layout harbor, so they are not in the \

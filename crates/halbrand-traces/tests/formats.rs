@@ -1050,8 +1050,12 @@ fn some_formats_do_not_say_how_a_run_ended() {
     ] {
         assert!(says_end(text).iter().all(|says| *says), "{text}");
     }
-    let event = json!([{"kind": "ActionEvent", "tool_name": "terminal", "action": {}}]);
-    assert_eq!(says_end(&event.to_string()), [true]);
+    let tool = |name: &str| json!({"kind": "ActionEvent", "tool_name": name, "action": {}});
+    let limit = json!({"kind": "ConversationErrorEvent", "code": "MaxIterationsReached"});
+    let events = |more: Value| json!([tool("terminal"), more, {"kind": "PauseEvent"}]).to_string();
+    assert_eq!(says_end(&events(tool("finish"))), [true]);
+    assert_eq!(says_end(&events(limit)), [true]);
+    assert_eq!(says_end(&events(tool("grep"))), [false]);
     let call = json!({"function": {"name": "execute_bash", "arguments": {"command": "ls"}}});
     let messages = json!([{"role": "assistant", "tool_calls": [call]}]);
     let early = json!([{"source": "agent", "action": "run", "args": {"command": "ls"}}]);
@@ -1457,28 +1461,50 @@ fn a_session_of_codex() {
 #[test]
 fn a_user_of_codex_can_take_back_several_turns() {
     let event = |payload: Value| json!({"type": "event_msg", "payload": payload});
-    let turn = |id: usize| {
+    let call = |id: usize| {
         let call = json!({
             "type": "function_call", "name": "shell", "call_id": id.to_string(),
             "arguments": "{\"command\": [\"ls\"]}",
         });
-        let call = json!({"type": "response_item", "payload": call});
-        [event(json!({"type": "user_message"})), call]
+        json!({"type": "response_item", "payload": call})
     };
-    let calls = |back: Value| {
+    let calls_after = |message: &Value, back: Value| {
         let mut lines = vec![json!({"type": "session_meta", "payload": {}})];
-        lines.extend((0..4).flat_map(turn));
+        lines.extend((0..4).flat_map(|id| [event(message.clone()), call(id)]));
         lines.push(event(
             json!({"type": "thread_rolled_back", "num_turns": back}),
         ));
         // The agent goes on without a new message.
-        lines.push(turn(4)[1].clone());
+        lines.push(call(4));
         let lines: Vec<String> = lines.iter().map(Value::to_string).collect();
         only(&lines.join("\n")).actions.unwrap().tools.len()
     };
-    assert_eq!(calls(json!(2)), 3);
-    assert_eq!(calls(json!(null)), 4);
-    assert_eq!(calls(json!(9)), 1);
+    // Newer versions write each message as an item only.
+    let item = json!({"type": "item_completed", "item": {"type": "UserMessage"}});
+    for message in [json!({"type": "user_message"}), item] {
+        let calls = |back: Value| calls_after(&message, back);
+        assert_eq!(calls(json!(2)), 3);
+        assert_eq!(calls(json!(null)), 4);
+        assert_eq!(calls(json!(9)), 1);
+    }
+}
+
+#[test]
+fn a_session_of_codex_with_an_open_turn_was_stopped() {
+    let event = |kind: &str| json!({"type": "event_msg", "payload": {"type": kind}});
+    let call = json!({"type": "response_item", "payload": {"type": "web_search_call"}});
+    let session = |more: &[Value]| {
+        let start = json!({"type": "session_meta", "payload": {}});
+        let lines = [&[start, event("task_started"), call.clone()], more].concat();
+        refused(&Vec::from_iter(lines.iter().map(Value::to_string)).join("\n"))
+    };
+    let done = event("task_complete");
+    assert_eq!(session(&[]), text("the run did not end by itself"));
+    assert_eq!(session(std::slice::from_ref(&done)), None);
+    // Somebody went on with it.
+    let more = [event("task_started"), call.clone(), done];
+    assert_eq!(session(&more), None);
+    assert!(session(&more[..2]).is_some());
 }
 
 /// A new kind of call has to be asked about, like a new tool.
