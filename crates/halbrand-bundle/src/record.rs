@@ -13,10 +13,15 @@ use crate::table::{Column, ColumnSpec, Limits, Table};
 pub enum Value<'a> {
     /// Not given, which is the same as leaving the field out.
     Missing,
+    /// True or false.
     Flag(bool),
+    /// A whole number.
     Whole(i128),
+    /// Any other number.
     Number(f64),
+    /// One text.
     Text(Cow<'a, str>),
+    /// A list of texts.
     Texts(Vec<String>),
     /// Something that no field can hold.
     Other,

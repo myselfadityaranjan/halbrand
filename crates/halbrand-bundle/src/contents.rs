@@ -24,9 +24,13 @@ use crate::trials::IncompleteTrials;
 /// Everything in a study that a step can depend on, as it was at one moment.
 #[derive(Debug, Clone)]
 pub struct Contents {
+    /// The settings, as the last plan accepted them.
     pub study: StudyConfig,
+    /// What `manifest.json` says about the study.
     pub manifest: RunManifest,
+    /// What was made from what, and what was withdrawn.
     pub ledger: WithdrawalLedger,
+    /// The records.
     pub tables: Tables,
     /// Trials that were withdrawn themselves or belong to a withdrawn participant.
     pub withdrawn: BTreeSet<String>,
@@ -175,6 +179,7 @@ impl Update<'_, '_> {
 /// A report as a study holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoredReport {
+    /// Nobody has stored it yet.
     NotWritten,
     /// Something it was made from was withdrawn, so nobody may read it.
     Withdrawn,
@@ -185,6 +190,7 @@ pub enum StoredReport {
 /// Some reports of a study with the manifest of the same moment.
 #[derive(Debug, Clone)]
 pub struct Reports {
+    /// What `manifest.json` says about the study.
     pub manifest: RunManifest,
     /// By name, such as `plan.json`.
     pub reports: BTreeMap<String, StoredReport>,

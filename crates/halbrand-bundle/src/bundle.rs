@@ -43,8 +43,11 @@ pub struct Bundle {
 /// What `manifest.json` says about a new study.
 #[derive(Debug, Clone, Copy)]
 pub struct NewStudy<'a> {
+    /// A name that you can give to this version of the study.
     pub revision: &'a str,
+    /// Who is responsible for it.
     pub owner: &'a str,
+    /// What it may be used for, in your own words.
     pub scope: &'a str,
 }
 
@@ -61,13 +64,16 @@ impl Default for NewStudy<'_> {
 /// Which labels a study accepts besides those that a lab verified.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Trust {
+    /// Labels that someone inferred, for example from the behaviour itself.
     pub inferred: bool,
+    /// Labels that only the trace or the agent states.
     pub self_declared: bool,
 }
 
 /// What [`Bundle::revoke`] withdrew.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Withdrawal {
+    /// What may no longer be used.
     #[serde(flatten)]
     pub impact: WithdrawalImpact,
     /// The tables that could not be read. Without `assignments.parquet`, trials of a participant
@@ -102,21 +108,32 @@ pub struct TestUse {
 /// The records of a new study.
 #[derive(Debug, Clone, Default)]
 pub struct Records {
+    /// Every trial that was planned, whether or not it finished.
     pub assignments: Vec<AssignmentRecord>,
+    /// What happened in the trials.
     pub observations: Vec<ObservationRecord>,
+    /// The circumstances of each trial, such as its task and its harness.
     pub context: Vec<ContextRecord>,
+    /// Which agent made each trial.
     pub labels: Vec<LabelRecord>,
+    /// How well each trial went.
     pub outcomes: Vec<OutcomeRecord>,
 }
 
 /// Every table of a study.
 #[derive(Debug, Clone)]
 pub struct Tables {
+    /// Every trial that was planned, whether or not it finished.
     pub assignments: Vec<AssignmentRecord>,
+    /// What happened in the trials.
     pub observations: Observations,
+    /// The circumstances of each trial, such as its task and its harness.
     pub context: Vec<ContextRecord>,
+    /// Which agent made each trial.
     pub labels: Vec<LabelRecord>,
+    /// Which part of the study each trial belongs to.
     pub splits: Vec<TrialSplitRow>,
+    /// How well each trial went.
     pub outcomes: Vec<OutcomeRecord>,
 }
 
@@ -152,6 +169,7 @@ impl Observations {
         self.table.len()
     }
 
+    /// Whether there is no event.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.table.is_empty()
@@ -200,6 +218,7 @@ impl Bundle {
         self
     }
 
+    /// The folder.
     #[must_use]
     pub fn root(&self) -> &Path {
         self.files.root()
@@ -231,6 +250,7 @@ impl Bundle {
         Ok(bundle)
     }
 
+    /// What `manifest.json` says about the study.
     pub fn manifest(&self) -> Result<RunManifest> {
         self.files.manifest()
     }
@@ -266,6 +286,7 @@ impl Bundle {
         Ok(study::usual_clock(&self.study()?))
     }
 
+    /// What was made from what, and what was withdrawn.
     pub fn ledger(&self) -> Result<WithdrawalLedger> {
         self.files.read(ledger)
     }
@@ -439,6 +460,7 @@ impl Bundle {
         })
     }
 
+    /// Whether a report with this name was stored.
     pub fn has_report(&self, name: &str) -> Result<bool> {
         let manifest = self.manifest()?;
         Ok(manifest
@@ -489,6 +511,7 @@ impl Bundle {
         })
     }
 
+    /// Stores the events of all trials, in place of those that were there.
     pub fn write_observations(&self, records: &[ObservationRecord]) -> Result<()> {
         let table = to_table(records)?;
         self.files.change(|change| {
@@ -497,6 +520,7 @@ impl Bundle {
         })
     }
 
+    /// Stores the circumstances of all trials, in place of those that were there.
     pub fn write_context(&self, records: &[ContextRecord]) -> Result<()> {
         self.write(records)
     }
@@ -518,6 +542,7 @@ impl Bundle {
         })
     }
 
+    /// Stores how well the trials went, in place of what was there.
     pub fn write_outcomes(&self, records: &[OutcomeRecord]) -> Result<()> {
         self.write(records)
     }

@@ -1,6 +1,6 @@
 //! `halbrand-bundle`: creates, reads, checks and updates `.hb` studies.
 
-#![warn(unnameable_types)]
+#![warn(missing_docs, unnameable_types)]
 
 //!
 //! A study is a folder with Parquet tables, JSON files and a manifest that lists their checksums.
