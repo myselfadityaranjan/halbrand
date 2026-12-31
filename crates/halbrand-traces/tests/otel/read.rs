@@ -516,8 +516,25 @@ fn a_call_that_two_libraries_saw_counts_once() {
     ] {
         assert_eq!(pair((name, json!({})), ("buy", mcp("buy"))), 1, "{name}");
     }
-    for name in ["mcp__shop__rebuy", "run_code", "buy_shop", "shop_buy_"] {
+    for name in ["mcp__shop__rebuy", "web3buy", "run_code", "buy_shop", "uy"] {
         assert_eq!(pair((name, json!({})), ("buy", mcp("buy"))), 2, "{name}");
+    }
+    // Programs change names that a model does not accept, or that they write in another way.
+    for (name, tool) in [
+        ("mcp__shop__admin_tools_list", "admin.tools.list"),
+        ("mcp__shop2__buy_now_", "buy now!"),
+        ("get_user", "getUser"),
+        ("shop_http_get", "HTTPGet"),
+        ("mcp__shop__gr__e", "größe"),
+    ] {
+        assert_eq!(pair((name, json!({})), (tool, mcp(tool))), 1, "{tool}");
+    }
+    for (name, tool) in [
+        ("get_v1", "get.v2"),
+        ("mcp__shop__tools_list", "admin.tools.list"),
+        ("mcp__shop__budget_user", "getUser"),
+    ] {
+        assert_eq!(pair((name, json!({})), (tool, mcp(tool))), 2, "{tool}");
     }
     assert_eq!(pair(("buy", json!({})), ("buy", json!({}))), 2);
     // OpenLLMetry marks no call over MCP, but these spans have no operation.
