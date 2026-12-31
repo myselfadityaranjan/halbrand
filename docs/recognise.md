@@ -2,11 +2,11 @@
 
 Can you tell which agent made a run by looking only at what it did? This page answers that question for nine agents, from the plan to the final test. It explains every screen, and it shows the mistakes that Halbrand stops or reports on the way.
 
-The nine agents are made up, so the right answers are known, and you need no traces of your own. Real agents are much harder. In the [first study on real traces](https://github.com/myselfadityaranjan/halbrand/tree/main/studies/swe_bench_harness), with four models in two harnesses, no model could name them reliably. "No" is a common answer, and a useful one.
+The nine agents are made up, so the right answers are known, and you need no traces of your own. Real agents are much harder. In the [first study on real traces](https://github.com/myselfadityaranjan/halbrand/tree/main/studies/swe_bench_harness), the agents were four language models in two harnesses. No classifier that Halbrand trained could name them reliably. "No" is a common answer, and a useful one.
 
 ## The nine agents
 
-Every run in this study has three actions. Each agent does them in an order of its own:
+Every run in this study starts with one to three `point` events, which are movements of the pointer. Then come three actions. Each agent does them in an order of its own:
 
 | Agent | First | Second | Third |
 | --- | --- | --- | --- |
@@ -20,7 +20,7 @@ Every run in this study has three actions. Each agent does them in an order of i
 | `agent-08` | scroll | open | read |
 | `agent-09` | read | wait | open |
 
-Now and then an agent swaps its first two actions. Three more agents are [outsiders](concepts.md#listed-agent-and-outsider): the model never hears their names, and should give them none. All twelve worked on 30 tasks in three harnesses.
+Now and then an agent swaps its first two actions. Three more agents are [outsiders](concepts.md#listed-agent-and-outsider): the model never learns their names, and should give them none. All twelve worked on 30 tasks in three harnesses.
 
 Make the study:
 
@@ -51,6 +51,7 @@ The demo has already taken every step once, and this is the overview of the resu
 
 - A **trial** is a run, and a **runner** is a harness.
 - A **known** agent is one of the nine that the model may name.
+- A **model** is the small classifier that Halbrand trains to name agents.
 - The **development** trials are those that a model is made from: the `fit` and `selection` parts, and the outsiders that go with them.
 
 What the study looks at was fixed before the first step, in `nine.hb/study.toml`. These two lines matter most:
@@ -60,7 +61,7 @@ cutoffs_ms = [450, 800]
 primary = "path_v1@800"
 ```
 
-The model will read the [view](concepts.md#view) `path_v1` with a [cutoff](concepts.md#cutoff) of 800 milliseconds. This view counts which action followed which. The cutoff at 450 milliseconds is there for comparison.
+The model will read the [view](concepts.md#view) `path_v1` with a [cutoff](concepts.md#cutoff) of 800 milliseconds. This view counts which action followed which, and leaves out `point`. The cutoff at 450 milliseconds is there for comparison.
 
 ## Step 1: is the study complete?
 
@@ -124,7 +125,7 @@ A [block](concepts.md#block) is one task with all its runs, which makes 27 here:
 - To `path_v1`, `agent-01` and `agent-03` look the same. Both go once from read to open, and once from open to read.
 - When `agent-08` swaps its first two actions, it does exactly what `agent-07` always does.
 
-**This does not mean that every model fails.** It means that no model can be perfect on a whole task without a mistake elsewhere. A model that is right in most runs is still possible, as step 4 shows. So ask for what you need. Here we allow 20 wrong names in 540 runs, and want 10 complete blocks:
+**This does not mean that every model fails.** The audit is stricter than a model needs to be. [What the answer means](feasibility.md#what-the-answer-means) says why a model can still name most runs right, as step 4 shows. So ask for what you need. Here we allow 20 wrong names in 540 runs, and want 10 complete blocks:
 
 <!-- run -->
 ```sh
@@ -157,13 +158,16 @@ asked.
 
 The last column is the answer for each view:
 
+- **`order_v1@800` passes.** It also counts what followed a `point`. So it sees which action came first, and can tell `agent-01` from `agent-03`. `path_v1` leaves out `point` and cannot.
 - **`counts_v1` does not pass.** Several agents do the same things in another order, and counting cannot see that.
 - **`path_v1@450` has no usable run.** Only one action has arrived after 450 milliseconds, and one action has no order.
 - **`path_v1@800` passes only for "its exact key".** The numbers of this view are not enough, but the full text of the actions, such as `read>open>read`, is. One model reads that text: `cell_purity`.
 
-We tried several numbers until this page had a good example. Do not do that in your own study. If you try many, one of them passes by luck, so choose the numbers before you see an answer. [The audit](feasibility.md) explains the rest of the screen.
+We tried several numbers until this page had a good example. Do not do that in your own study. If you try many, one of them passes by chance, so choose the numbers before you see an answer. [The audit](feasibility.md) explains the rest of the screen.
 
 ## Step 3: train
+
+We still train with `path_v1`, because `primary` was fixed before the first step. In a new study, you could choose `order_v1`.
 
 <!-- run -->
 ```sh
@@ -261,7 +265,7 @@ Warning: the test set was already used to score 1 other model, so it is no longe
 confirm on new trials
 ```
 
-159 of 162 looks much better, but look at the warning. We went back to the models after we had seen the test. Whoever does this often enough finds a model that fits the test by luck, and the test set cannot show that any more.
+159 of 162 looks much better, but look at the warning. We went back to the models after we had seen the test. Whoever does this often enough finds a model that fits the test by chance, and the test set cannot show that any more.
 
 There are two honest ways:
 
@@ -296,12 +300,12 @@ Import them first, and then take the same steps. Name at least three agents as o
 
 <!-- run -->
 ```sh
-halbrand import traces --outsider quick --out study.hb
-halbrand plan study.hb
-halbrand check study.hb
-halbrand audit study.hb
-halbrand fit study.hb
-halbrand test study.hb
+halbrand import traces --outsider quick --out outsider.hb
+halbrand plan outsider.hb
+halbrand check outsider.hb
+halbrand audit outsider.hb
+halbrand fit outsider.hb
+halbrand test outsider.hb
 ```
 
 - [Import your traces](import.md) explains which files Halbrand reads.

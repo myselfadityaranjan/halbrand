@@ -24,7 +24,7 @@ If nothing changed, expect a false alarm in this many comparisons. If some of yo
 - Only the other version ran the task.
 - The task has fewer runs than is usual for its version. The usual number is the largest one that at least a fifth of the tasks reach. Say that a version ran 2 of its 10 tasks three times and the others twice. Then three is usual, and each of the other 8 tasks lacks a run.
 
-Sometimes several tasks have even more runs than the usual number. Then the other tasks may have lost some. If this is so for more than one task and for more than one in 20, the usual number of the other version counts, if it is higher.
+A few tasks may have more runs than the usual number. That is fine for one task, or for up to 1 task in 20. If there are more, the other tasks have probably lost runs. Then Halbrand takes the higher of the two versions' usual numbers.
 
 If the tasks are too few for any answer, a few missing runs are not the reason, and the report asks for more tasks. If the results of a fifth of the runs of a version are unknown, it asks for these first.
 
@@ -40,7 +40,7 @@ The answer comes from the mean change over all tasks and its 95% interval. The u
 - **Other scores, and several runs for each task.** This is the interval of Student's t test, with two corrections:
     - It is never narrower than the one above would be if nothing had changed. If every one of 50 tasks lost 0.01, that is known very well for these tasks. Still, one task in 20 could lose everything without any of the 50 showing it.
     - If a few tasks changed much more than the others, the interval gets longer on their side, by the correction of Johnson (1978), *Modified t Tests and Confidence Intervals for Asymmetrical Populations*. His interval also gets shorter on the other side. Ours does not, so it is the more careful one.
-- **Groups of different sizes.** A few large groups of related tasks can decide the mean, and both intervals above are then too sure of it. So Halbrand draws 5,000 random halves of the groups. The interval goes from the mean change that 2.5% of the halves stay below to the one that 2.5% exceed, as proposed by Hartigan (1969), *Using Subsample Values as Typical Values*. It gets the same two corrections. It is less certain if few tasks change: of 100 tasks that are not related, 4 losses without a gain are WORSE. If two of 101 tasks are related, it takes 6.
+- **Groups of different sizes.** A few large groups of related tasks can decide the mean, and both intervals above are then too sure of it. So Halbrand draws 5,000 random halves of the groups. Each half has a mean change of its own. The interval leaves out the lowest 2.5% and the highest 2.5% of these, as proposed by Hartigan (1969), *Using Subsample Values as Typical Values*. It gets the same two corrections. It is less certain if few tasks change: of 100 tasks that are not related, 4 losses without a gain are WORSE. If two of 101 tasks are related, it takes 6.
 
 In all of them, some tasks and runs count less than they seem to:
 
@@ -174,7 +174,7 @@ The price is that small sets of tasks say little, even if the scores hardly move
 
 Here the agent never changed, but the new harness solves 6 tasks in 10 and the old one 8. If the old version of the agent has 10% of its runs in the new harness and the new version 90%, the plain solve rates differ by 16 points.
 
-With shares of 10% and 90%, 30% and 70%, or 30% and 90%, and one or three runs of each task, none of 18,000 studies gave a verdict. With one new run in 20 after the upgrade, a false WORSE came up in at most 1.1%.
+We gave the old version 10% or 30% of its runs in the new harness, and the new version 70% or 90%. With one or three runs of each task, none of 18,000 studies said WORSE, BETTER or NO WORSE. With one new run in 20 after the upgrade, a false WORSE came up in at most 1.1%.
 
 ### Whether it acts differently
 
@@ -228,7 +228,7 @@ If the report cannot tell, it says about how many tasks usually would. There can
 
 We ran a new study with that many tasks each time, 1,000 for each of 133 kinds: one or three runs of each task, three solve rates and three other kinds of scores, true losses of 0, 5, 10, 20 and 40 points, and 10 to 100 tasks at first.
 
-**The first number is good.** With a true loss of 0 or 5 points, the new study gave a verdict 74% to 89% of the time. The exception is scores where one task in 20 loses everything. A study with 10 or 20 tasks often has none of these. It then asks for too few, and the new study gave a verdict only 55% to 83% of the time.
+**The first number is good.** With a true loss of 0 or 5 points, the new study had an answer other than CAN'T TELL 74% to 89% of the time. The exception is scores where one task in 20 loses everything. A study with 10 or 20 tasks often has none of these. It then asks for too few, and the new study had an answer only 55% to 83% of the time.
 
 A small study can only guess the number, though. If 85 tasks in 100 are solved and nothing changed, half of the studies with 20 tasks asked for more than 710, one in ten for 390 or fewer, and one in ten for 1,200 or more. If the true loss is smaller than the margin but not zero, it takes more tasks than the report says.
 
@@ -244,6 +244,6 @@ A small study can only guess the number, though. If 85 tasks in 100 are solved a
 | 50 | 10 points | 51% | 180 | 72% |
 | 50 | 20 points | 77% | 160 | 99% |
 
-So take the second number if you believe in a large loss anyway, for example because you know which tasks broke. If the larger study does not show it, the loss was mostly luck.
+So take the second number if you believe in a large loss anyway, for example because you know which tasks broke. If the larger study does not show it, the loss was mostly chance.
 
 The [script and its output](https://github.com/myselfadityaranjan/halbrand/tree/main/studies/diff_check) are in the repository.

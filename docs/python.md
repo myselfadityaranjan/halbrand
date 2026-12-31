@@ -1,6 +1,6 @@
 # Use Halbrand from Python
 
-Every step of a study is a call in Python. Each call returns its report as a dict, and most also store it in the folder of the study.
+Python has a call for nearly every command. Each call returns its report as a dict, and most also store it in the folder of the study.
 
 [Install Halbrand first](start.md#1-install-halbrand). The examples read the made-up traces that `halbrand demo --traces traces` writes.
 
@@ -20,7 +20,9 @@ yes
 
 The answer is `yes`, `no` or `cannot_tell`. [Is it the agent or the harness?](harness-check.md) explains what they mean. `print(hb.report_text("check", report))` prints the text that the command line shows. It does the same for `"import"`, `"plan"`, `"audit"`, `"fit"`, `"test"` and `"compare"`. For the overview of a study, use `print(study.report(as_markdown=True))`.
 
-## Every step
+## Every command
+
+`plan`, `audit`, `train` and `evaluate` are for a study that trains a model to name agents. [Recognise an agent](recognise.md) explains them in this order.
 
 | In Python | On the command line | What you get |
 | --- | --- | --- |
@@ -46,7 +48,7 @@ There are four ways to get a study:
 
 `help(hb)` lists every public name. `help(hb.Study)` shows an example, and `help(hb.Study.audit)` the arguments of one call.
 
-If you press Ctrl-C, a step stops and the study stays as it was. If another program is changing the same study, a step waits until that is done. After a second it says so through Python's `logging`, under the name `halbrand`.
+If you press Ctrl-C, a call stops and the study stays as it was. If another program is changing the same study, a call waits until that is done. After a second it says so through Python's `logging`, under the name `halbrand`.
 
 ## Types for your editor
 
@@ -72,7 +74,7 @@ print(pairs_to_watch(report))
 
 ## When something goes wrong
 
-Every error of the package is an `hb.HalbrandError`, which is also a `ValueError`. The message says what is wrong and what to do:
+If Halbrand refuses something, the error is an `hb.HalbrandError`, which is also a `ValueError`. The message says what is wrong and what to do. What Python itself refuses gives its usual errors, such as `PermissionError` for a file that you may not open, or `TypeError` for a folder that is not a path.
 
 <!-- run -->
 ```python

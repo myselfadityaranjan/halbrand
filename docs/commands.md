@@ -100,7 +100,7 @@ Usage: `halbrand import [OPTIONS] <TRACES>`
 | `--list-tools` | off | Only print the tools in the traces and what each counts as. The output can be used as the file for `--tools`. Not together with `--out`, `--outsider` or `--json`. |
 | `--layout <LAYOUT>` | `{harness}/{agent}/{task}.json` | Where the path of a file names the harness, the agent and the task. `{group}`, `{run}`, `{version}` and `*` can be used too, and `harbor` stands for a jobs folder of Harbor. |
 | `--tools <FILE>` | no file | A TOML file that says what tools do that Halbrand does not know. |
-| `--outsider <AGENT>` | no agent | An agent that is only used to test for unknown agents. You can give this option several times. |
+| `--outsider <AGENT>` | no agent | An agent that a model must not name. It is only used to test whether a model stays silent about [outsiders](concepts.md#listed-agent-and-outsider). You can give this option several times. |
 | `--json` | off | Print all that was found as JSON. |
 
 The study keeps what the command found in `report/import.json`.

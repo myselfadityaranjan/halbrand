@@ -127,6 +127,6 @@ The comparator and the profiles are plain values. Save `dataclasses.asdict(compa
 
 ## Would another threshold help?
 
-`hb.profile_threshold_gap` compares the best threshold with the best rule of any kind that sees the same distances. If even the best rule lets too many strangers in, the distances do not hold enough, and no threshold will help. If only the threshold does, look at how the distance is computed.
+`hb.profile_threshold_gap` compares the best threshold with the best rule of any kind that sees the same distances. If even the best rule lets too many strangers in, no threshold will help, because the distances say too little. If the best rule works and only the best threshold lets too many in, change how the distance is computed.
 
 Distances are whole numbers from 0 here. A comparison without a distance is left out of the table and counts only in `assigned_pairs`.

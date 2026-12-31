@@ -2,7 +2,7 @@
 
 You can help in four ways:
 
-- **Try Halbrand on your own traces.** Most formats have not met real files yet. If one is refused or read wrongly, [open an issue](https://github.com/myselfadityaranjan/halbrand/issues/new/choose).
+- **Try Halbrand on your own traces.** Most formats were never tried on files from real runs. If one is refused or read wrongly, [open an issue](https://github.com/myselfadityaranjan/halbrand/issues/new/choose).
 - **Report a wrong answer.** Made-up data that shows the problem is best. Never post private traces.
 - **Improve the documentation.** Tell us where you got lost.
 - **Change the code.** The rest of this page is about that. For a large change, open an issue first.
@@ -78,7 +78,7 @@ Some changes need one more step:
 
 - **Every run counts.** If a run cannot be used, say so and say why. Never leave it out in silence.
 - **An unclear answer is an answer.** Report "can't tell" rather than a guess.
-- **Test data is made up.** Files under `tests/` and `python/halbrand/niniel/` must not hold anything from real people or private traces.
+- **Test data is made up.** Files under `tests/` and `python/halbrand/niniel/` must not contain anything from real people or private traces.
 - **Internal names stay inside.** Users see words such as harness, study and step, and not the names of the crates.
 
 ## Rules for the documentation
@@ -99,7 +99,7 @@ Tests run the code in `README.md` and `docs/`, and compare what it prints with t
 | `<!-- not printed: why -->` | the text below such a block | It does nothing. |
 
 - In a printed text, a line with only `...` stands for any lines that you left out.
-- The blocks of a page run from top to bottom in one new folder. The folder holds made-up traces in `traces`, two versions of an agent in `traces-old` and `traces-new`, and the study `study.hb`, which is an import of `traces`.
+- The blocks of a page run from top to bottom in one new folder. The folder contains made-up traces in `traces`, two versions of an agent in `traces-old` and `traces-new`, and the study `study.hb`, which is an import of `traces`.
 - A JSON or TOML block with a title, such as ` ```toml title="tools.toml" `, is written into the folder under that name.
 - Python blocks share their variables. Each Rust block stands alone, and can go without `fn main()` if it is short. It can use the crates `halbrand` and `serde_json`.
 - Only `halbrand` can be run as a command, and it must not end with exit code 2.

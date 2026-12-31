@@ -95,7 +95,7 @@ Tests show that the code follows its rules. They do not show that the rules give
 
 The programs that measure this are in `crates/halbrand-check/examples`. Their results are in [`studies/`](https://github.com/myselfadityaranjan/halbrand/tree/main/studies), with the commands to repeat them.
 
-What nobody knows yet is how well Halbrand works on agents and harnesses that it has not met. All real traces so far come from one public set. [Known issues](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md) lists the other limits.
+Nobody knows how well Halbrand works on other agents and harnesses. All real traces so far come from one public set. [Known issues](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md) lists the other limits.
 
 ## How fast it is
 

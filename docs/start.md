@@ -2,7 +2,7 @@
 
 At the end of this page, you have an answer about your own agents: could the harness explain the differences between them?
 
-For that, you need traces of at least two agents that ran the same tasks in the same two harnesses. Ten tasks are the least, and 100 or more are better. If you have no such traces, use the made-up ones below.
+For that, you need traces of at least two agents that ran the same tasks in the same two harnesses. You need at least 10 such tasks. With 100, you will often find out that the harness matters. To find out that it does not matter, plan for 300 or more. If you have no such traces, use the made-up ones below.
 
 These words are on every page:
 
@@ -15,7 +15,7 @@ These words are on every page:
 
 ## 1. Install Halbrand
 
-You need [Rust](https://rustup.rs) 1.89 or newer and Python 3.11 or newer. Run `python3 --version` first. On many Macs it says 3.9, which is too old. Then install a newer Python and use its name in the third line, such as `python3.13`.
+You need [Rust](https://rustup.rs) 1.89 or newer and Python 3.11 or newer. Run `python3 --version` first. On many Macs it says 3.9, which is too old. Then install [a newer Python](https://www.python.org/downloads/) and use its name in the third line, such as `python3.13`.
 
 The build can take ten minutes, so start it now and read on:
 
@@ -91,7 +91,7 @@ CAN'T TELL. The harness may matter, but these tasks do not settle it.
 ...
 ```
 
-The row `across` is lower here too. But with 40 tasks, that could be chance. The last line gives a first guess of how many tasks it takes. The screen shows only the rows that say the most. Add `--json` to a command to get all of them.
+The row `across` is lower here too. But with 40 tasks, that could be chance. The last line gives a first guess of how many tasks it takes. The screen shows only the rows that say the most. `halbrand check demo.hb --json` prints all of them, as JSON for programs.
 
 ### The third answer: NO
 
@@ -135,10 +135,10 @@ You see this part only if the traces have scores. In `editor`, `careful` scores 
 ...
 ```
 
-- **Related tasks.** Ten tasks from one repository say less than ten tasks from ten repositories. [Groups of related tasks](import.md#groups-of-related-tasks) says how to name them.
+- **Related tasks.** Ten tasks from one repository say less than ten tasks from ten repositories. If you do not name their groups, you can get a YES that is only chance. [Groups of related tasks](import.md#groups-of-related-tasks) says how to name them.
 - **The harness alone.** This is the same game with two runs of one agent, one from each harness. A high number means that this agent works differently in the two harnesses.
 - **No version is recorded.** A harness changes from version to version. If the traces do not name the version, Halbrand cannot warn you that two agents ran in different ones.
-- **20 more tasks.** The demo keeps 20 of its 60 tasks for a later test of a model. A check of a folder uses all tasks.
+- **20 more tasks.** The demo keeps 20 of its 60 tasks for a test that this page does not need. A check of a folder uses all tasks.
 
 ## 3. Ask about your own traces
 
@@ -178,7 +178,7 @@ Nothing was written. To keep these runs as a study, use halbrand import.
 
 ### Are all runs there?
 
-Look at this before you trust an answer. Import the folder, and compare the table with what you expect:
+Look at this before you trust an answer. Import the folder, and compare the table with what you expect. If you have a `study.hb` already, for example from the README, choose another name:
 
 <!-- run -->
 ```sh
@@ -209,7 +209,7 @@ halbrand check study.hb
 halbrand report study.hb
 ```
 
-`report` shows one line for each step of a study. Only the line `check` matters here. The other four belong to a study that trains a model to [recognise agents](recognise.md).
+`report` shows one line for each of five commands. Only the line `check` matters here. The other four belong to a study that trains a classifier to [recognise agents](recognise.md).
 
 ### Your folders look different
 
@@ -246,6 +246,8 @@ Name the harness in what you say about these agents. Do not write "`twin-a` star
 
 A YES does not mean that your traces are wrong. It also does not say which agent is better.
 
+To compare the agents within one harness, put its traces into a folder of their own, such as `one/openhands/...`. Then run `halbrand diff one one --agents gpt-5,sonnet-4`. The report calls the first agent the old version and the second one the new version. `halbrand check` cannot answer this, because it needs two harnesses.
+
 ### After NO
 
 You can say that the difference between the two agents holds in both harnesses. Name the two harnesses, because a NO says nothing about a third one. A NO also does not mean that the harness has no effect at all. It means that the drop is less than 10 points at every cutoff.
@@ -256,7 +258,7 @@ If the answer is **"These agents act too much alike to tell apart"**, any differ
 
 This is not a weak YES or a weak NO. The first sentence says what is missing, for example:
 
-- **"Too few independent tasks were run by both agents in both harnesses."** Run both agents on more tasks. It takes at least 10, and 100 or more are better. If you named groups of related tasks, add tasks from other groups, because each group counts once.
+- **"Too few independent tasks were run by both agents in both harnesses."** Run both agents on more tasks. It takes at least 10, and often 100 to 300 to settle the question. If you named groups of related tasks, add tasks from other groups, because each group counts once.
 - **"The harness may matter, but these tasks do not settle it."** Collect more tasks. The number in the last line is a first guess, for the case that the harness does not matter. If it matters a little, [it takes more](method-check.md#the-number-of-tasks-that-a-report-asks-for), and the next report says so. If that is too many for you, report the question as open.
 
 A YES or a CAN'T TELL can also have another reason, such as two agents that never ran in the same harness. [Is it the agent or the harness?](harness-check.md#what-to-do-after-each-answer) lists every answer and what to do.
@@ -292,11 +294,11 @@ The old version solved 70.8% of its runs, and the new one 39.2%. The true loss i
 | The message says | What to do |
 | --- | --- |
 | `there is no folder` | Check the path. The command looks from the folder that you are in. |
-| `matches the layout` | Your files are arranged in another way. [Say how](#your-folders-look-different) with `--layout`. |
-| `a comparison needs at least two agents` | The folder has one agent only. Name the folder that contains all harnesses. |
+| `matches the layout` | First check that you named the folder that contains the harnesses, and not one of the folders in it. If you did, your files are arranged in another way. [Say how](#your-folders-look-different) with `--layout`. |
+| `a comparison needs at least two agents` | The folder has one agent only, and `check` and `import` need two. To compare two versions of one agent, use `halbrand diff OLD NEW`. |
 | `does not know what some tools in these traces do` | The message ends with lines for a file. Save them as `tools.toml`, replace each `"?"` by what the tool does, and add `--tools tools.toml`. |
 | `none of the ... traces in ... can be read` | The message gives the most common reason. If it says that the format may not be supported, write the traces in [a format of your own](import.md#a-format-you-can-write-yourself). |
-| `but the file says that it is` | The name of the file and its content name two different tasks. Rename the file, or write `*` instead of `{task}` in the layout. |
+| `but the file says that it is` | The path and the content of the file name two different tasks. Compare your layout with [these examples](import.md#if-your-files-are-laid-out-differently). If it is right, rename the file, or write `*` instead of `{task}`. |
 | `holds runs of several agents` | `diff` compares one agent on each side. Choose them with `--agents OLD,NEW`. |
 | `already holds a study` | Add `--out` with a new name. If you do not need the old study, you can also delete its folder. |
 | `already exists and is not an empty folder` | Use the traces that are there, or give another name after `--traces`. |
@@ -305,6 +307,6 @@ The old version solved 70.8% of its runs, and the new one 39.2%. The true loss i
 
 - [Is it the agent or the harness?](harness-check.md) shows a case with real agents and every answer that `check` can give.
 - [Check agents in CI](pipelines.md) lets a pipeline stop on an answer.
-- [Recognise an agent](recognise.md) trains a model that names agents, and tests it fairly.
+- [Recognise an agent](recognise.md) trains a classifier that names agents, and tests it fairly.
 - [Made-up studies to try](demos.md) has more agents whose answers are known.
 - [Commands](commands.md) lists every command and option.

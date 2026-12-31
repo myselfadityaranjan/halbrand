@@ -76,7 +76,7 @@ halbrand demo --preset nine-agents --out nine.hb
 
 Each agent has its own order of three actions, and swaps the first two in 8% of its runs. The report calls a run a trial.
 
-The lines for `audit` and `test` do not contradict each other. The audit asks for a rule that gets one whole task right and never gives a wrong name. There is no such rule here, because a swapped run of `agent-05` looks exactly like a normal run of `agent-06`. A model can still name most runs right, and this one gave 3 wrong names.
+The lines for `audit` and `test` do not contradict each other. The audit asks for a rule that gets one whole task right and never gives a wrong name. There is no such rule here, because a swapped run of `agent-05` looks exactly like a normal run of `agent-06`. [A model can still name most runs right](feasibility.md#what-the-answer-means), and this one gave 3 wrong names.
 
 ## The same actions in another order
 

@@ -13,7 +13,7 @@ Some words in this report:
 
 1. **The harness shortcut is real and large.** A classifier that tells two models apart on one harness falls to about chance on the other. This held for all six pairs of models. ([A later look](#a-later-look-at-the-harness-shortcut) shows that this average hides two things.)
 2. **No setup worked.** In none of the 72 cells could a trained model name known agents reliably while leaving outsiders unnamed.
-3. **The exact audit has not earned the headline.** It disagreed with the simpler zero-budget check in 9 of 72 cells. Since no cell worked, the study cannot say which of the two was right.
+3. **The exact audit has not shown that it is better than a simpler check.** It disagreed with the simpler zero-budget check in 9 of 72 cells. Since no cell worked, the study cannot say which of the two was right.
 
 So the coverage checks should lead, and the exact audit stays as an optional diagnostic.
 
@@ -22,11 +22,11 @@ So the coverage checks should lead, and the exact audit stays as an optional dia
 | Rule | Result | Decision |
 | --- | --- | --- |
 | 1. Repeats | Every view repeats often enough at some cutoff | No view is retired |
-| 2. Difference | 9 of 72 cells (12.5%), just over the 10% line | The optimizer is kept |
+| 2. Difference | 9 of 72 cells (12.5%), just over the 10% line | The exact audit is kept |
 | 3. Being right | All 72 cells failed, so accuracy is undefined | Cannot be applied |
 | 4. Harness | 6 of 6 pairs show a shortcut | Coverage across harnesses matters |
 
-Rule 3 set a bar for making the audit the headline. The bar was not met, so the plan's default applies.
+Rule 3 says when the audit may become the main result: if it predicts better than the simpler check whether a model works. No model worked, so the study cannot show this. The plan says what happens then: the coverage checks come first.
 
 ## Harness shortcut
 
@@ -83,9 +83,9 @@ How many of the 18 cells at each cutoff each check approved. None of the approve
 | 40 steps | 16 | 18 | 18 |
 | **All** | **68** | **45** | **54** |
 
-- **The band where the optimizer matters is narrow**, as the plan expected. All nine disagreements are at 5 or 10 steps, and in each the audit says yes where the zero-budget check says no.
-- **From 20 steps on, the bound is always zero.** It rules nothing out there, although about 43% of `counts_v1` trials still share a feature vector with another task at 20 steps.
-- **A yes from the audit is not a promise.** It only means that this kind of failure is not forced. 54 cells got a yes and none worked.
+- **The exact audit matters only for short cutoffs**, as the plan expected. All nine disagreements are at 5 or 10 steps, and in each the audit says yes where the zero-budget check says no.
+- **From 20 steps on, the audit never finds that an outsider must be named.** So it rules nothing out there, although about 43% of `counts_v1` trials still share a feature vector with another task at 20 steps.
+- **A yes from the audit is not a promise.** It only means that failure is not certain. 54 cells got a yes and none worked.
 - Every solve finished, so no answer is missing.
 
 Median share of development trials whose feature vector repeats on another task:

@@ -47,7 +47,7 @@ The status looks at the `fit` and `selection` tasks only, because a model is mad
 
 ## Which runs are expected
 
-Every listed agent should run every task in each harness that any listed agent used. A harness that was tried on a single task is therefore missing from all the others. If a task was run more than once in the same way, one usable run is enough.
+Every listed agent should run every task in each harness that any listed agent used. So if you tried a harness on one task only, the plan asks for runs in it on all other tasks. If a task was run more than once in the same way, one usable run is enough.
 
 A run can be used if it finished and lost no events. An import takes care of the rest. If you [write the records yourself](data-contract.md#build-a-study-from-your-own-records), four more rules matter:
 
@@ -75,16 +75,16 @@ With one or two, `fit` refuses, because the model could not be calibrated or tes
 
 The first plan decides which task goes where. It uses `seed`, the names of the tasks, and which of them a listed agent ran. The same study always gets the same split.
 
-**Outsiders** are also split by agent, so that the test has some that the model never met. This takes at least three outsider agents. With two, choosing and calibrating share one. With one, none is left for the test. An outsider run whose agent and task belong to different parts is left out, and the plan says how many there are.
+**Outsiders** are also split by agent, so that the test has some that the model never met. This takes at least three outsider agents. With two, one of them is used both for choosing a model and for calibration, and the other for the test. With one, no outsider is left for the test. An outsider run whose agent and task belong to different parts is left out, and the plan says how many there are.
 
 ## When the setup gives the agent away
 
 If one agent always ran on a Mac and the other on Linux, a model can tell them apart without looking at what they did. So the plan tries to name the agent from the [recording setup](concepts.md#recording-setup) alone, on tasks that it did not learn from. It uses all fields together, each field, and each pair of fields.
 
-It warns if this beats always naming the most common agent by at least 10 points, and luck does not explain it. The warning names the fields. Every later result repeats it.
+It warns if this beats always naming the most common agent by at least 10 points, and chance does not explain it. The warning names the fields. Every later result repeats it.
 
 - **Two fields can say together what neither says alone.** Say agent A ran on a Mac in one harness and on Linux in the other, and agent B the other way round. Then platform and harness together name the agent every time. Three or more fields are not searched for such a combination.
-- **No warning is no proof.** With 4 tasks, the plan only notices a setup that is always right. It also warns by mistake in up to 8% of simulated studies. [Known issues](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md) has the numbers.
+- **No warning is no proof.** With 4 tasks, the plan only notices a setup that names the right agent in every run. It also warns by mistake in up to 8% of simulated studies. [Known issues](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md) has the numbers.
 
 ## Plan before you have all runs
 

@@ -14,13 +14,13 @@
 
 ## Run it
 
-This example uses [made-up agents](demos.md). `quick` plays the outsider. The screen says "trial" for a run, and "known" for a listed agent:
+This example uses [made-up agents](demos.md). `quick` plays the outsider. The screen says "trial" for a run, and "known" for a listed agent. If you have the folder `traces` already, leave out the first command:
 
 <!-- run -->
 ```sh
 halbrand demo --traces traces
-halbrand import traces --outsider quick --out study.hb
-halbrand audit study.hb --target 20 --budget 2
+halbrand import traces --outsider quick --out outsider.hb
+halbrand audit outsider.hb --target 20 --budget 2
 ```
 
 <!-- printed -->
@@ -55,7 +55,7 @@ order_v1@10 is worth a test on fresh data: some rule that reads its numbers does
 In reach: blocks where some rule names all trials correctly within these limits.
 To name: the fewest outsiders that such a rule names for 20 complete blocks.
 
-Full report: study.hb/report/audit.json
+Full report: outsider.hb/report/audit.json
 ```
 
 - **View** is what the rule may see. Most models read the numbers of a view. The line **its exact key** is about models that read the full text of the actions, and appears if its answer differs.
@@ -80,7 +80,7 @@ Full report: study.hb/report/audit.json
 
 With no wrong name allowed, a single odd run can spoil every block that shares its key. So set `--max-known-errors` to a number that you could live with. The same limits can be stored in [`study.toml`](settings.md).
 
-Choose the numbers before you look at the answer. If you try many, some will pass by luck.
+Choose the numbers before you look at the answer. If you try many, some will pass by chance.
 
 ## Every answer
 
@@ -118,7 +118,7 @@ The audit reads the `fit` and `selection` runs of the listed agents, and the `ou
 
 ## How long it takes
 
-An audit of 334 tasks from public traces, with 2,004 runs of three listed agents and 668 of an outsider, takes about 2 seconds and 240 MB on a computer with an Apple M5 Max processor. With 200 wrong names allowed, the same audit takes about a minute.
+An audit of 334 tasks from public traces, with 2,004 runs of three listed agents and 668 of an outsider, takes about 1 second of processor time and 240 MB on a computer with an Apple M5 Max. With 200 wrong names allowed, the same audit takes about 35 seconds of processor time and 260 MB.
 
 Tables in which hundreds of blocks compete for few keys are the hard case. Each table has a limit for the work and one for the time, and the 19 shuffled tables share one more limit of the same size. [Settings](settings.md) lists them. If a limit is reached, the audit reports the range that it has proved, as `at_least` and `at_most`. It never shows an unproved number as a minimum.
 

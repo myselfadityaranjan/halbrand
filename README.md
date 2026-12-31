@@ -22,11 +22,11 @@ YES. What sets these agents apart in one harness does not fully carry over to th
   -> Compare them within one harness at a time, and say which.
 ```
 
-Read the column for 10 steps. A classifier that learned the habits of both models in one harness tells them apart 96% of the time in the same harness. In the other harness it is right only 31% of the time, and a coin toss gives 50%. So what looks typical of GPT-5 in one harness looks typical of Qwen3-Coder in the other. A part of this could come from the version of mini-swe-agent, which the traces name for GPT-5 only. The full report warns about that.
+`mini` is mini-swe-agent, and a step is one action, such as reading a file. Read the column for 10 steps. A small program, called a classifier, saw the first 10 steps of two runs and had to say which model made which. If it had learned from other tasks in the same harness, it was right 96% of the time. If it had learned in the other harness, it was right 31% of the time, and a coin toss gives 50%. So what looks typical of GPT-5 in one harness looks typical of Qwen3-Coder in the other. A part of this could come from the version, because GPT-5 ran in mini-swe-agent 1.7.0 and Qwen3-Coder in 1.0.0.
 
 ## Install and try it
 
-Halbrand is not on PyPI or crates.io. Build it from source with [Rust](https://rustup.rs) 1.89 or newer and Python 3.11 or newer. Run `python3 --version` first. If it says less than 3.11, as on many Macs, install a newer Python and use its name in the third line, such as `python3.13`. The build can take ten minutes.
+Halbrand is not on PyPI or crates.io. Build it from source with [Rust](https://rustup.rs) 1.89 or newer and Python 3.11 or newer. Run `python3 --version` first. If it says less than 3.11, as on many Macs, install [a newer Python](https://www.python.org/downloads/) and use its name in the third line, such as `python3.13`. The build can take ten minutes.
 
 <!-- For the release, replace the block below by: pip install halbrand (or: cargo install halbrand) -->
 <!-- not run: it needs the network -->
@@ -64,7 +64,7 @@ my-traces/
   mini-swe-agent/qwen3-coder/task-1.json
 ```
 
-Then run `halbrand check my-traces`. It writes nothing and sends nothing. You need at least 10 tasks that both agents ran in both harnesses. Plan for 100 or more, because few tasks often end with CAN'T TELL.
+Then run `halbrand check my-traces`. It writes nothing and sends nothing. You need at least 10 tasks that both agents ran in both harnesses. With 100, you will often find out that the harness matters. To find out that it does not matter, plan for 300 or more. With fewer tasks, the answer is often CAN'T TELL.
 
 Halbrand reads the traces of:
 
@@ -78,7 +78,7 @@ Halbrand reads the traces of:
 
 - **Is my result about the agents or the harness?** `halbrand check` compares every pair of agents across harnesses. [Is it the agent or the harness?](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/harness-check.md)
 - **Is the new version of my agent worse?** `halbrand diff` compares the results and the behaviour of two versions, and its exit code can stop a pipeline. [Is the new version worse?](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/compare-versions.md)
-- **Can an agent be recognised by its behaviour?** `halbrand plan`, `audit`, `fit` and `test` lead from the plan to a test on tasks that no model has seen. [Recognise an agent](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/recognise.md)
+- **Can an agent be recognised by its behaviour?** `halbrand plan`, `audit`, `fit` and `test` lead from the plan to a test on tasks that were kept aside. [Recognise an agent](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/recognise.md)
 
 ## From Python and Rust
 
@@ -107,12 +107,12 @@ More: [Python](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/pyt
 
 Halbrand is alpha software. Do not use the results of v0.1.0, the only published release: [it has known bugs](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md). These error rates are for the code in this repository:
 
-- **`check` rarely says YES by mistake.** We made up agents for which the harness does not matter, and ran 200 studies of each kind and size. In the worst case, 7 of the 200 said YES.
+- **`check` rarely says YES by mistake.** We made up agents for which the harness does not matter, and ran 80 to 200 studies of each kind and size. In the worst case, 7 of 200 said YES.
 - **`check` often says CAN'T TELL.** With 100 tasks and a harness that does not matter, 4 of 5 studies ended that way.
-- **`diff` rarely says WORSE by mistake.** If nothing had changed, at most 3.1% of the studies of any kind said so.
+- **`diff` rarely says WORSE by mistake.** We made up versions that do not differ, and named the groups of related tasks. At most 3.1% of the studies of each kind said WORSE. If a coin decided for each task which of two real agents played the new version, it was at most 3.2%.
 - **Both need to know which tasks are related**, for example because they come from one repository. [Name their groups](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/import.md#groups-of-related-tasks). In the worst cases that we tried without names, 91 of 200 studies got a false YES from `check`, and 35% got a false WORSE from `diff`.
-- **No model could reliably name agents on real traces.** [Our study](https://github.com/myselfadityaranjan/halbrand/tree/main/studies/swe_bench_harness) tried 72 combinations of agents, view and cutoff. All of them failed the test that we had fixed beforehand.
-- **Much has never been tried.** Only published traces of mini-swe-agent and OpenHands were read. The readers for other formats follow source code and documentation. `diff` has not been tried on two versions of one real agent.
+- **Nobody has recognised real agents reliably with it.** [Our study](https://github.com/myselfadityaranjan/halbrand/tree/main/studies/swe_bench_harness) trained classifiers for 72 combinations of agents and of what a classifier may see. None met the rules that we had fixed beforehand.
+- **Much has never been tried.** Only published traces of mini-swe-agent and OpenHands were read. We wrote the import of the other formats from their source code and documentation, and never tried it on files from real runs. It may refuse your file or read it wrongly. `diff` has not been tried on two versions of one real agent.
 
 ## More
 

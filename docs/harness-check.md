@@ -11,7 +11,7 @@ You need runs of at least two agents on the same tasks, in the same two harnesse
 halbrand check traces
 ```
 
-This writes nothing. If you want to keep the runs and the report, make a study first:
+This writes nothing. If you want to keep the runs and the report, make a study first. If you have `study.hb` from [Get started](start.md), leave out the first line:
 
 <!-- run -->
 ```sh
@@ -23,7 +23,7 @@ halbrand check study.hb
 - `--agents gpt-5,sonnet-4` looks at these agents only, and `--harnesses` does the same for harnesses.
 - Without traces of your own, `halbrand demo` shows the check on [made-up agents](demos.md).
 
-The check needs at least ten tasks. A NO often takes hundreds.
+The check needs at least 10 tasks. A NO often takes 300 or more.
 
 ## A real case
 
@@ -51,7 +51,7 @@ Take two runs of the same task in the same harness, one by GPT-5 and one by Qwen
 
 The answer is YES if "across" is at least 10 points below "within" at any number of steps, and chance does not explain it. After 10 steps, the drop is 65 points. After 40 steps, it is only 9. That is too close to 10, so the report calls it not settled.
 
-So say "GPT-5 works like this" only together with the name of the harness. Name its version too, if you know it. Here, the traces give the version of mini-swe-agent for GPT-5 only, and none for OpenHands. The report warns about both.
+So say "GPT-5 works like this" only together with the name of the harness. Name its version too, if you know it. Here, [GPT-5 ran in mini-swe-agent 1.7.0 and Qwen3-Coder in 1.0.0](https://github.com/myselfadityaranjan/halbrand/blob/main/studies/swe_bench_harness/PLAN.md#data), so a part of the difference could come from the version. The traces name only the first of these versions, and none for OpenHands. The report warns about both.
 
 ## What to do after each answer
 
@@ -61,7 +61,7 @@ Each number of steps is a [cutoff](concepts.md#cutoff): the check looks at a run
 | --- | --- | --- |
 | YES (`confounded`) | The two agents have no completed runs in the same harness | Run them in the same one |
 | YES (`confounded_by_version`) | They share one harness, but ran most tasks in different versions of it | Run them in the same version |
-| YES (`depends_on_harness`) | At some cutoff, "across" is at least 10 points below "within", and chance does not explain it | Compare them within one harness, and name it |
+| YES (`depends_on_harness`) | At some cutoff, "across" is at least 10 points below "within", and chance does not explain it | [Compare them within one harness](start.md#after-yes), and name it |
 | CAN'T TELL (`no_runs`) | One of the agents has no completed run with usable actions | Find out why. `halbrand import` lists the traces that it could not read |
 | CAN'T TELL (`one_harness`) | They have completed runs in only one shared harness | Name it, or add a second one |
 | CAN'T TELL (`too_few_tasks`) | Fewer than 10 independent tasks were run by both agents in both harnesses | Run both agents on more tasks. If you named groups, take tasks from other groups, because each group counts once |
@@ -98,7 +98,7 @@ In mini-swe-agent, Qwen3-Coder solves 9 fewer tasks in 100 than Sonnet 4. In Ope
 
 - This takes 10 independent tasks that both agents completed with a score in both harnesses. With fewer, the report does not ask the question.
 - Failed runs do not count. Completed runs without any action do.
-- The check uses the scores, unless more runs say whether the task was solved. Then solved counts as 1, and not solved as 0.
+- Some runs may have a score, and others only say whether the task was solved. The check uses what more of the runs have. Solved counts as 1, and not solved as 0.
 
 ## Read a YES more closely
 
@@ -115,13 +115,13 @@ If two agents ran in different versions of a harness, the version could be what 
 
 ### Related tasks
 
-Tasks from one repository often have more in common than others. If you [name the groups](import.md#groups-of-related-tasks), each group counts once. The report then gives the number of groups instead of the number of tasks. If you name none, every task counts as unrelated to the others. If that is wrong, a YES can come from chance, and the intervals are too narrow.
+Tasks from one repository are often more alike than tasks from different ones. If you [name the groups](import.md#groups-of-related-tasks), each group counts once. The report then gives the number of groups instead of the number of tasks. If you name none, every task counts as unrelated to the others. If that is wrong, a YES can come from chance, and the intervals are too narrow.
 
 This matters in the real cases above. Their 500 tasks come from 12 projects. If each project counts once, GPT-5 against Qwen3-Coder is still a YES. For Qwen3-Coder against Sonnet 4, the answer about their actions and the one about their scores both go from YES to CAN'T TELL.
 
 ## How often it is wrong
 
-If the harness does not matter, a false YES comes up in about 1 study in 40, or fewer. This is only true if the tasks are unrelated or you named their groups. Without the names, it was up to 91 of 200 made-up studies. [How the harness check works](method-check.md#how-often-it-is-wrong) has the measurements.
+If the harness does not matter, a false YES comes up in about 1 study in 40, or fewer. This is only true if the tasks are unrelated or you named their groups. Without the names, up to 91 of 200 made-up studies got a false YES. [How the harness check works](method-check.md#how-often-it-is-wrong) has the measurements.
 
 ## What it does not tell you
 

@@ -21,9 +21,9 @@ $run strength strength.json
 
 Each file is a list of rows. The numbers in a row are percent of all studies that it counts.
 
-| File | What it holds |
+| File | What it contains |
 | --- | --- |
-| `results.json` | The first answer, for each size of study, number of runs, solve rate, true change and margin. `coverage` is how often the 95% interval holds the true change. The last rows have a few large groups of related tasks next to single ones, and each group moves its own way on top of the true change |
+| `results.json` | The first answer, for each size of study, number of runs, solve rate, true change and margin. `coverage` is how often the 95% interval contains the true change. The last rows have a few large groups of related tasks next to single ones, and each group moves its own way on top of the true change |
 | `scores.json` | The same for scores between 0 and 1. `change` is the true change of the mean score |
 | `related.json` | The first answer if nothing changed on average, but each group of related tasks moves by `apart` points one way or the other. `groups` is how many tasks each group has, and `named` says whether the study names them. The last groups have the sizes of the 12 projects in SWE-bench Verified |
 | `harness.json` | The first answer if only the harness changed, while both versions of the agent were running. `upgraded` is the share of runs in the new harness, for the old and the new version. `refused` counts the studies without any number, and what is missing from 100% is CAN'T TELL |

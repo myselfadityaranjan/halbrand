@@ -23,7 +23,7 @@ Then name the old folder first: `halbrand diff traces-old traces-new`.
 
 The first question needs a result for every run: a score, or whether the run solved its task. Many traces have none. Then [add scores to your runs](import.md#add-scores-to-your-runs).
 
-To try it without traces of your own, compare two [made-up](demos.md) agents. One folder can stand on both sides. Here `quick` plays the new version of `careful`:
+To try it without traces of your own, compare two [made-up](demos.md) agents. One folder can stand on both sides. Here `quick` plays the new version of `careful`. If you have the folder `traces` already, leave out the first command:
 
 <!-- run -->
 ```sh
@@ -51,7 +51,7 @@ WORSE. The new version solves fewer tasks.
 | `--agents OLD,NEW` | A folder has several agents |
 | `--margin 3` | You accept a larger or a smaller loss than 5 points of 100 |
 | `--scores 0 10` | A score can be lower than 0 or higher than 1 |
-| `--partial` | You left out runs on purpose |
+| `--partial` | You left out tasks on purpose |
 | `--with-harness` | The harness changed as well, and you want one answer about both |
 | `--markdown` | You want a report for a [pull request](pipelines.md) |
 | `--json` | You want all numbers |
@@ -90,7 +90,7 @@ YES. After 40 steps, a classifier tells which version a run is from 85% of the t
 ...
 ```
 
-The new version solves 9 fewer tasks in 100. It also takes many more steps, mostly to read and edit, although each run costs less.
+The new version solves 9 fewer tasks in 100. It also takes many more steps, mostly to read and edit, although each run costs less. The rest of the report warns that these runs do not say their version of mini-swe-agent. [Both sets were published as made with 1.0.0](https://github.com/myselfadityaranjan/halbrand/blob/main/studies/swe_bench_harness/PLAN.md#data).
 
 But this answer takes the 500 tasks for unrelated ones, and they come from only 12 projects. If you name the projects as [groups](import.md#groups-of-related-tasks), the answer is CAN'T TELL. The loss is the same 9.4 points, but the interval goes from -56.1 to +37.2. So these runs show a loss on these tasks. They do not show one on the tasks of other projects.
 
@@ -108,15 +108,15 @@ The answer depends on two things:
 | NO WORSE (`no_worse`) | Every loss in the interval is smaller than the margin | You can use the new version. If it is worse, then by less than the margin |
 | CAN'T TELL (`unclear`) | None of these | Run more tasks. The report says [about how many](#how-many-tasks-it-takes) |
 | CAN'T TELL (`missing_results`) | The answer depends on runs that are missing, that have no score, or that ran in another version of the harness | Find those runs, or make them again in the same harness |
-| CAN'T TELL (`no_scores`) | Not both versions have scores | [Add a score to every run](import.md#add-scores-to-your-runs). Without scores, only a version that finishes fewer runs can be called worse |
+| CAN'T TELL (`no_scores`) | At least one of the versions has no scores | [Add a score to every run](import.md#add-scores-to-your-runs). Without scores, only a version that finishes fewer runs can be called worse |
 
 The words in code are the `verdict` in the output of `--json`.
 
 NO WORSE is not the same as finding no difference. A handful of tasks cannot show a difference, and they cannot show that there is none either.
 
-**A run that crashed counts as not solved**, because an agent that crashes more often is worse. The only exception is a study that you built yourself, if it has a score for such a run. The report says how many runs crashed, and whether the answer would be another one without them.
+**A failed run counts as not solved**, because an agent that fails more often is worse. A run failed if something else than the agent ended it, such as the machine or the service of the model. The report says that it crashed. [Import your traces](import.md#runs-that-something-else-ended) lists what counts as failed. The only exception is a study that you built yourself, if it has a score for such a run. The report says how many runs crashed, and whether the answer would be another one without them.
 
-**Runs that are missing are not ignored**, because they may be missing for a bad reason. If they could change the answer, the report says CAN'T TELL and how many there are. If you left out runs on purpose, use `--partial`.
+**Runs that are missing are not ignored**, because they may be missing for a bad reason. If they could change the answer, the report says CAN'T TELL and how many there are. If you left out tasks on purpose, use `--partial`.
 
 **Other scores need a range.** If a run can get 0 to 10 points, say `--scores 0 10`. Otherwise Halbrand assumes 0 to 1. If a score lies outside, the range goes up to that score. The margin is a share of the range, so 5 points stand for 0.5 on a scale from 0 to 10.
 
@@ -128,7 +128,7 @@ NO WORSE is not the same as finding no difference. A handful of tasks cannot sho
 
 A different way of working is not a fault. It tells you where to look if the results changed.
 
-A YES is about the average over all tasks. If the new version tests more on some tasks and less on others, and both cancel out, that is no change here. Runs that crashed and runs without recorded actions are left out of this answer.
+A YES is about the average over all tasks. If the new version tests more on some tasks and less on others, and both cancel out, that is no change here. Failed runs and runs without recorded actions are left out of this answer.
 
 ## When there is no fair comparison
 
@@ -146,6 +146,8 @@ If only a few runs were made in another version of the harness, the comparison g
 
 ## How many tasks it takes
 
+To find a loss of 20 points nine times in ten, run about 100 tasks. For a loss of 10 points, run about 300. For a loss of 5 points, run about 1,000.
+
 This is how often a loss is found, with one run of each version on each task, if the old version solves 85 tasks in 100:
 
 | Tasks | A loss of 5 points | 10 points | 20 points |
@@ -156,27 +158,26 @@ This is how often a loss is found, with one run of each version on each task, if
 | 300 | 41% | 91% | 100% |
 | 1000 | 90% | 100% | 100% |
 
-- With 20 tasks, even a loss of 20 points is missed seven times in ten.
 - It takes hundreds of tasks to show that nothing got lost. If nothing changed, 300 tasks say NO WORSE about four times in ten. If you can accept a larger loss, set a wider margin.
 - Several runs of each task help too. 100 tasks with three runs find a loss of 5 points about as often as 300 tasks with one, if the change hits all tasks alike. New tasks are the safer choice.
 
 If the report cannot tell, it says about how many tasks usually would. There can be two numbers:
 
-- **For a loss of the margin.** So many tasks usually tell a loss as large as the margin from no loss. This number is often large.
+- **For a loss of the margin.** With this number of tasks, a loss as large as the margin can usually be told from no loss. This number is often large.
 - **For the loss that you see.** This number is smaller. But small studies often show a larger loss than the true one. So use it only if you expected a large loss anyway.
 
 [The method page](method-diff.md#the-number-of-tasks-that-a-report-asks-for) says how good both numbers are.
 
 ## How often it is wrong
 
-If nothing changed, about 1 comparison in 40 still says WORSE. So a check that runs on each of 40 harmless pull requests will stop about one of them. About 1 in 40 says BETTER, and about 1 in 40 says that the versions act differently.
+If nothing changed, about 1 comparison in 40 still says WORSE. So a check that runs on each of 40 harmless pull requests will stop about one of them. About 1 in 40 says BETTER, and about 1 in 40 says that the versions act differently. All of this is only true if your tasks are unrelated or you [name their groups](import.md#groups-of-related-tasks).
 
 [How versions are compared](method-diff.md#how-often-it-is-wrong) has the measurements.
 
 ## What it cannot tell
 
 - **Why it is worse.** The second answer shows what else changed, not what caused it.
-- **Anything about other tasks.** The answer is about tasks like yours. If 100 tasks come from three projects, [name the groups](import.md#groups-of-related-tasks). Otherwise you can get a WORSE or a BETTER where CAN'T TELL would be right.
+- **Anything about other tasks.** The answer is about tasks like yours. If 100 tasks come from three projects, [name the groups](import.md#groups-of-related-tasks). 
 - **Whether it slowly got worse.** Ten changes can each cost 4 points and be NO WORSE. So compare with the last release from time to time, not only with the last version.
 - **What the agents wrote.** Only the kind, order and number of actions count.
 - **That a change is good.** A version can solve the same tasks with worse code.

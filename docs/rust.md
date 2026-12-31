@@ -1,8 +1,8 @@
 # Use Halbrand from Rust
 
-The crate `halbrand` has every step of the command line as a function. Each one returns a report that you can print, serialize or look into.
+The crate `halbrand` has a function for every command of the command line. Most return a report that you can print and serialize.
 
-The examples read the made-up traces that `halbrand demo --traces traces` writes. Put each one into a function that returns an error, such as `fn main() -> Result<(), Box<dyn std::error::Error>>`, and end it with `Ok(())`.
+The examples read the made-up traces that `halbrand demo --traces traces` writes. For that, [install the command](start.md#1-install-halbrand) first. Put each one into a function that returns an error, such as `fn main() -> Result<(), Box<dyn std::error::Error>>`, and end it with `Ok(())`.
 
 ## Add the crate
 
@@ -113,9 +113,9 @@ do not merge: The new version solves fewer tasks.
 
 `margin` is the largest loss that you accept, as a share of the range of scores. `report.to_markdown()` makes a comment for a pull request. [Is the new version worse?](compare-versions.md) explains the answers.
 
-## Every step of a study
+## Every command
 
-`Study::open` opens a study that is there. Each step stores its report in the study:
+`Study::open` opens a study that is there. Most calls store their report in it. `plan`, `audit`, `fit` and `test` are for a study that trains a model to name agents. [Recognise an agent](recognise.md) explains them in this order.
 
 <!-- run -->
 ```rust
@@ -184,11 +184,15 @@ study.bundle().write_assignments(&[AssignmentRecord {
 }])?;
 ```
 
+- `write_labels` also takes a `Trust`. `Trust::default()` accepts only labels that a lab verified. For others, set `inferred` or `self_declared` to `true`.
+- The field `factors` of a `ContextRecord` holds the version of the harness and fields of your own: `[("harness_version".to_string(), Some(Factor::Text("1.4".into())))].into()`.
+- Use `ClockDomain::StepOrder` for steps, and `ClockDomain::ServiceAvailability` for times of your server.
+
 A row needs every field. The column "If left out" in [Files of a study](data-contract.md#tables-and-columns) gives the usual value of each. That page also says which tables a study needs, with a complete example in Python.
 
 ## When something goes wrong
 
-Every step returns a `halbrand::Error` if something is wrong. Its message says what to do. Only `halbrand::demo` has an error of its own, `DemoError`. Match on a variant if your program should react to one kind of error only:
+Every call returns a `halbrand::Error` if something is wrong. Its message says what to do. Only `halbrand::demo` has an error of its own, `DemoError`. Match on a variant if your program should react to one kind of error only:
 
 <!-- run -->
 ```rust
@@ -207,9 +211,9 @@ match study.test(&TestOptions::default()) {
 run fit first
 ```
 
-## Stop a step
+## Stop a call
 
-A step can take a while. Another thread can stop it:
+A call can take a while. Another thread can stop it:
 
 <!-- run -->
 ```rust
@@ -221,9 +225,9 @@ std::thread::spawn(move || stop.stop()).join().unwrap();
 assert!(matches!(study.check(), Err(Error::Stopped)));
 ```
 
-A step that was stopped stores nothing. The signal also stops every later step of this `Study`, so open the study again to go on. `ImportOptions` has a field `stop` for `check_traces`, `diff` and `Study::import`.
+A call that was stopped stores nothing. The signal also stops every later call of this `Study`, so open the study again to go on. `ImportOptions` has a field `stop` for `check_traces`, `diff` and `Study::import`.
 
-If another program is changing the same study, a step waits until that is done. `Study::open("study.hb").on_wait(|message| eprintln!("{message}"))` says so after a second.
+If another program is changing the same study, a call waits until that is done. `Study::open("study.hb").on_wait(|message| eprintln!("{message}"))` says so after a second.
 
 ## Compare runs that you read yourself
 

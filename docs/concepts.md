@@ -6,7 +6,11 @@ This page explains the words that all other pages use. After that it says how Ha
 
 ### Agent
 
-What you compare or want to recognise. Most often this is a model, such as GPT-5. It can also be one version of a program that uses a model.
+What you compare or want to recognise. Most often this is a language model, such as GPT-5. It can also be one version of a program that uses a model.
+
+### Model
+
+On the pages about [recognising agents](recognise.md), a model is the small classifier that `halbrand fit` trains to name agents. On the other pages, it is the language model inside an agent, such as GPT-5.
 
 ### Harness
 

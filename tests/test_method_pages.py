@@ -206,6 +206,9 @@ def test_the_intervals_of_the_check_with_related_tasks() -> None:
     text = page("method-check")
     assert "With 30 or 60 named groups, they contained the true drop in about 8 of 10" in text
     assert "Without the names, they did so in only 57% to 78%." in text
+    alike = measured("harness_check/calibration")["related, 12 uneven groups not named: alike"]
+    assert [round(100 * size["coverage"]) for size in alike.values()] == [78]
+    assert "in 78% of the studies" in text
 
 
 def test_a_false_yes_if_nobody_named_the_groups() -> None:
@@ -216,7 +219,7 @@ def test_a_false_yes_if_nobody_named_the_groups() -> None:
         for size in kind.values()
         if "not named" in name and name.endswith((": alike", ": same difference"))
     )
-    assert f"it was up to {worst} of 200 made-up studies" in page("harness-check")
+    assert f"up to {worst} of 200 made-up studies got a false YES" in page("harness-check")
 
 
 def test_the_guide_names_every_answer_of_the_check() -> None:
@@ -447,8 +450,8 @@ def test_the_number_of_tasks_that_a_report_asks_for() -> None:
     assert len(rare) + len(others) == len(holds)
     assert (round(min(others)), round(max(others))) == (74, 89)
     assert (round(min(rare_in_small)), round(max(rare_in_small))) == (55, 83)
-    assert "a verdict 74% to 89% of the time" in text
-    assert "a verdict only 55% to 83% of the time" in text
+    assert "an answer other than CAN'T TELL 74% to 89% of the time" in text
+    assert "an answer only 55% to 83% of the time" in text
     tenth, half, most = only(needed, study=solved, tasks=20, change=0.0)["margin"]["tasks"]
     assert (tenth, half, most) == (390, 710, 1200)
     assert "asked for more than 710, one in ten for 390 or fewer, and one in ten for 1,200" in text

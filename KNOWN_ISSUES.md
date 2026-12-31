@@ -4,12 +4,13 @@ This page lists problems and limits that you may meet in Halbrand 0.3.0, the ver
 
 If you use the release 0.1.0, read [the last section](#if-you-use-version-010) first.
 
-All results on real traces come from one public set: about 5,000 runs of coding agents on the tasks of SWE-bench Verified. Everything else was measured on made-up data.
+All results on real traces come from one public set: about 4,500 readable runs of coding agents on the tasks of SWE-bench Verified. Everything else was measured on made-up data.
 
 ## Reading traces
 
-- **Most formats have not met real files yet.** We tried only mini-swe-agent 1 and OpenHands (lists of messages, and its first event log) on published traces. We wrote the other readers from source code and documentation. They may refuse a real file or read it wrongly. If this happens to you, please [tell us](https://github.com/myselfadityaranjan/halbrand/issues/new/choose).
+- **Most formats were never tried on files from real runs.** We tried only mini-swe-agent 1 and OpenHands (lists of messages, and its first event log) on published traces. We wrote the import of the others from source code and documentation. It may refuse a real file or read it wrongly. If this happens to you, please [tell us](https://github.com/myselfadityaranjan/halbrand/issues/new/choose).
 - **An import knows six actions only:** `read`, `search`, `edit`, `run`, `test` and `other`. For other actions, [build the study from your own records](docs/data-contract.md).
+- **Some published OpenHands runs do not say what the agent did.** Every action in them is recorded as `Action: unknown`. Halbrand refuses these files. In the public set, this is one of the five agents in OpenHands, with 489 traces.
 - **The work of subagents is not read.** Only the call that started them counts. We know this from the code.
 - **Some tests count as `run`.** Halbrand knows the usual commands, such as `pytest` and `npm test`. It does not know what your own script does, such as `./run_tests.sh` or `python test_foo.py`.
 - **A single run of more than 512 MB is refused.** So is a smaller file with many millions of tiny values.
@@ -22,10 +23,10 @@ All results on real traces come from one public set: about 5,000 runs of coding 
 
 - **Few groups of related tasks settle little.** With 12 groups, `check` noticed a difference that exists in only one harness in 36 of 200 made-up studies. It never said NO. Use tasks from more groups.
 - **Uneven groups make uneven parts.** `plan` never splits a group. The public runs cover 500 tasks from 12 repositories, and one repository has 231 of them. Grouped by repository, 403 tasks went into the fit part and 9 into the test. Look at the table that `plan` prints before you train.
-- **The audit is strict.** It counts a task only if every run of a listed agent on it gets the right name. So it can say that no view passes, while a model still names most runs right. In the demo `nine-agents`, no view passes, and the model names 125 of 162 runs right and 3 wrong.
+- **The audit is strict.** It can say that no view passes, while a model still names most runs right. [The page on the audit](docs/feasibility.md#what-the-answer-means) says why. In the demo `nine-agents`, no view passes, and the model names 125 of 162 runs right and 3 wrong.
 - **The audit can stop before it is done.** This happens if hundreds of tasks share few keys. In a made-up study, it looked for the answer for each number of tasks from 0 to 300. After 50 seconds, it had 20 of these 301 answers. The others were `unresolved`, with a proved range for each. A higher `solver_work_limit` lets the audit search longer.
 - **The audit's check with shuffled names depends on luck.** In a study with 8 pairs of runs, 47 of 400 seeds gave `bound_is_uninformative`, and the others did not. Do not change the seed to get another answer.
-- **A model often names nobody on coding traces.** A rule decides when a model may give a name. [The first study](studies/swe_bench_harness/README.md) tried 72 combinations of agents, view and cutoff. In 66 of them, this rule kept the model silent. The rule tries nine score limits, from 0.5 to 0.9. A finer search let more models give names, but then the model often named agents that the study did not know.
+- **A model often names nobody on coding traces.** A rule decides when a model may give a name. [The first study](studies/swe_bench_harness/README.md) tried 72 combinations of agents, view and cutoff. In 66 of them, this rule kept the model silent. The rule tries nine score limits, from 0.5 to 0.9. A finer search let more models give names, but then the model often named outsiders.
 - **A failed run can hide a good one in the test.** If an agent has a failed and a good run of the same task in the same harness, the audit counts the task and `test` does not. So `joint_task_success` can be too low if you repeat failed runs.
 - **An interval can be too narrow if a few groups always fail.** If a few groups are nearly always wrong and the others nearly always right, a 95% interval contains the truth in about 9 of 10 made-up studies. If the groups also differ much in size, it is about 8 of 10.
 - **`plan` can miss that the setup gives the agent away.** It always warned if a recorded field named the agent in every run. If the field did so in 9 of 10 runs, `plan` missed it in most made-up studies with 4 tasks, in 22% to 48% with 5 tasks, and in less than 3% with 10 tasks. These studies had 2 agents and 2 harnesses.

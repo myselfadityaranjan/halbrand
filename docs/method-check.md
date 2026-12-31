@@ -46,7 +46,7 @@ If two agents ran in different versions of a harness, the version could be what 
 
 Say that the agents were in different versions for 40% of the tasks. If only the version mattered, a classifier could be right for all of those and for half of the others. That is 70% of the time. The check only says that a difference holds if the classifier is right more often than that in at least one of the two harnesses. So a few runs in another version change little.
 
-Some traces do not say which version they come from. Such runs are left out of this share. If no run says it, the check treats all of them as one version. The report says for which harnesses and agents no version is recorded.
+Some traces do not say which version they come from. Such runs are left out of this share. If no run says it, or only the runs of one of the two agents do, the check treats all of them as one version. The report then warns that the version is not recorded. If you know it, name it in the folders and add [`{version}` to the layout](import.md#if-your-files-are-laid-out-differently).
 
 If both agents ran at least half of their common tasks in two versions of a harness, the check compares the versions with each other like two harnesses. Runs in any other version are then left out. Otherwise the harness counts as one, for example if it was updated during the study.
 
@@ -111,7 +111,7 @@ Here we put the tasks into groups, and gave each agent habits of its own in ever
 
 So a false YES stays rare if the study names its groups. If it does not, a false YES can become common. The check never said NO when the harness mattered.
 
-The intervals are too narrow here too if a difference exists in only one harness. With 30 or 60 named groups, they contained the true drop in about 8 of 10 studies. Without the names, they did so in only 57% to 78%.
+The intervals are too narrow here too if a difference exists in only one harness. With 30 or 60 named groups, they contained the true drop in about 8 of 10 studies. Without the names, they did so in only 57% to 78%. With 12 uneven groups without names, they are too narrow even if the agents are alike: they contained the true drop, which is zero, in 78% of the studies.
 
 ### On real traces
 

@@ -1,6 +1,6 @@
 # What each view measures
 
-A **view** turns the events of one run into a short list of numbers. This page says what every number means. The numbers describe behaviour only: names of actions, their order, their times, and how far things moved. They never hold text, code or paths.
+A **view** turns the events of one run into a short list of numbers. This page says what every number means. The numbers describe behaviour only: names of actions, their order, their times, and how far things moved. They never contain text, code or paths.
 
 A view sees only the events that had [arrived by the cutoff](concepts.md#the-two-clocks). Python and the browser package run the same code and give the same numbers, to the last digit.
 

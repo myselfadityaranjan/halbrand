@@ -45,7 +45,7 @@ If you only need the answer, the [exit code](pipelines.md) is enough.
 - A share goes from 0 to 1, so 0.25 means 25%.
 - A field that has no value is `null`. A few fields are left out instead. Their type says "not always there".
 - An "object of numbers" has a number for each name.
-- Reports call a run a **trial** and a harness a **runner**. A **block** is a task with all its runs. [Concepts](concepts.md) explains these words.
+- Reports call a run a **trial** and a harness a **runner**. A **block** is a task with all its runs. A **known** run is one of a listed agent, which is an agent that a model may name. [Concepts](concepts.md) explains these words.
 
 Most commands also store their report in the study, without `format` and `command`:
 
@@ -225,8 +225,8 @@ If the versions ran in several harnesses, each task counts once for each harness
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `outcome` | text | What the result of a run is: `solved` if every score is 0 or 1, `score` for other scores, or `finished` if not both versions have scores. |
-| `verdict` | text | `worse`, `better`, `no_worse`, `unclear` if there are too few tasks, `missing_results` if it depends on runs without a result, or `no_scores` if not both versions have scores. |
+| `outcome` | text | What the result of a run is: `solved` if every score is 0 or 1, `score` for other scores, or `finished` if at least one of the versions has no scores. |
+| `verdict` | text | `worse`, `better`, `no_worse`, `unclear` if there are too few tasks, `missing_results` if it depends on runs without a result, or `no_scores` if at least one of the versions has none. |
 | `old` | number | The mean result of the old version. |
 | `new` | number | The mean result of the new version. |
 | `change` | [`Estimate`](#estimate) | New minus old. |
@@ -303,9 +303,9 @@ If the versions ran in several harnesses, each task counts once for each harness
 | `harness` | text, not always there | The harness that changed. |
 | `old` | list of texts or list of [runs](#runs-in-one-version-of-a-harness), not always there | The harnesses of the old version, or its runs in each version of the harness that changed. |
 | `new` | list of texts or list of [runs](#runs-in-one-version-of-a-harness), not always there | The same for the new version. |
-| `shared` | whole number, not always there | Tasks that both versions ran. |
-| `only_old` | whole number, not always there | Tasks that only the old version ran. |
-| `only_new` | whole number, not always there | Tasks that only the new version ran. |
+| `shared` | whole number, not always there | Tasks that both versions ran. Here too, a task counts once for each harness. |
+| `only_old` | whole number, not always there | Tasks that only the old version ran, counted in the same way. |
+| `only_new` | whole number, not always there | Tasks that only the new version ran, counted in the same way. |
 
 ## `halbrand import`
 

@@ -56,9 +56,11 @@ def test_the_error_rates_in_the_readme_are_those_of_the_studies() -> None:
         for kind, sizes in alike.items()
         for size in sizes.values()
     ]
-    _, found, studies, _ = max(alarm for alarm in alarms if alarm[3].startswith("made up"))
-    assert f"ran {studies} studies of each kind and size" in README
-    assert f"In the worst case, {found} of the {studies} said YES." in README
+    made_up = [alarm for alarm in alarms if alarm[3].startswith("made up")]
+    sizes = [studies for _, _, studies, _ in made_up]
+    assert f"ran {min(sizes)} to {max(sizes)} studies of each kind and size" in README
+    _, found, studies, _ = max(made_up)
+    assert f"In the worst case, {found} of {studies} said YES." in README
     _, found, studies, _ = max(alarm for alarm in alarms if "not named" in alarm[3])
     assert f"{found} of {studies} studies got a false YES from `check`" in README
     open_ = [
@@ -71,7 +73,9 @@ def test_the_error_rates_in_the_readme_are_those_of_the_studies() -> None:
 
     versions = json.loads((ROOT / "studies/diff_check/results.json").read_text("utf-8"))
     worst = max(row["worse"] for row in versions if row["change"] == 0)
-    assert f"at most {worst}% of the studies of any kind said so" in README
+    assert f"At most {worst}% of the studies of each kind said WORSE." in README
+    real = json.loads((ROOT / "studies/diff_check/real.json").read_text("utf-8"))
+    assert f"it was at most {max(row['worse'] for row in real)}%." in README
     related = json.loads((ROOT / "studies/diff_check/related.json").read_text("utf-8"))
     worst = max(row["worse"] for row in related if not row["named"])
     assert f"and {worst:.0f}% got a false WORSE from `diff`" in README
