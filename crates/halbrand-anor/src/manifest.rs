@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::error::{AnorError, AnorResult};
@@ -223,8 +223,8 @@ pub fn verify_bundle_compatibility(
     if expected.units != actual.units {
         return Err(AnorError::IncompatibleBundle {
             field: "units".to_string(),
-            expected: format!("{:?}", expected.units),
-            found: format!("{:?}", actual.units),
+            expected: json!(expected.units).to_string(),
+            found: json!(actual.units).to_string(),
         });
     }
     Ok(())

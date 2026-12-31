@@ -215,9 +215,9 @@ def test_labels_nobody_verified_need_an_opt_in_and_a_warning(tmp_path: Path) -> 
     study = hb.Study.synthetic(tmp_path / "s.hb", preset="nine_agents")
     assert not any("not verified" in w for w in study.plan()["warnings"])
     published = [{**r, "source": "self_declared"} for r in study.bundle.read_labels()]
-    with pytest.raises(ValueError, match="SelfDeclared"):
+    with pytest.raises(ValueError, match="'self_declared'"):
         study.bundle.write_labels(published)
-    with pytest.raises(ValueError, match="SelfDeclared"):
+    with pytest.raises(ValueError, match="'self_declared'"):
         study.bundle.write_labels(published, allow_inferred=True)
     study.bundle.write_labels(published, allow_self_declared=True)
     warnings = study.plan()["warnings"]

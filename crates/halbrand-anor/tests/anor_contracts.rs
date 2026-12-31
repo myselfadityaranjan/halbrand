@@ -486,16 +486,19 @@ fn observation_validation_enforces_two_clock_causality() {
 }
 
 #[test]
-fn self_declared_labels_cannot_enter_primary_evaluation() {
-    let lbl = LabelRecord {
-        interval_end_ms: 800,
-        source: LabelSource::SelfDeclared,
-        ..LabelRecord::new("t-001", "agent-alpha")
-    };
-    assert!(matches!(
-        validate_label_trust(&lbl, false, false),
-        Err(AnorError::UntrustedLabelSource { .. })
-    ));
+fn labels_that_no_lab_verified_cannot_enter_primary_evaluation() {
+    for source in [LabelSource::SelfDeclared, LabelSource::Inferred] {
+        let label = LabelRecord {
+            source,
+            ..LabelRecord::new("t-001", "agent-alpha")
+        };
+        // The error names the source as the table does.
+        let expected = AnorError::UntrustedLabelSource {
+            trial_id: "t-001".into(),
+            source_kind: serde_json::from_value(serde_json::json!(source)).unwrap(),
+        };
+        assert_eq!(validate_label_trust(&label, false, false), Err(expected));
+    }
 }
 
 #[test]
@@ -551,6 +554,13 @@ fn a_model_is_refused_if_anything_about_its_input_differs() {
             other => panic!("{changed}: {other:?}"),
         }
     }
+    let mut other = model.clone();
+    other.units[1] = PhysicalUnit::Pixels;
+    let error = verify_bundle_compatibility(&model, &other).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        r#"bundle compatibility mismatch on 'units': expected '["count","count"]', found '["count","pixels"]'"#
+    );
     // The name of the model says nothing about its input.
     let renamed = BundleCompatibilitySpec {
         model_id: "tree".into(),

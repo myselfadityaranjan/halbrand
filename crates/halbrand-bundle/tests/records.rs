@@ -606,7 +606,7 @@ fn records_that_make_no_sense_are_refused() {
     };
     check(
         bundle.write_labels(&guessed, trust),
-        "label 2: untrusted label source 'Inferred'",
+        "label 2: untrusted label source 'inferred'",
     );
     bundle
         .write_labels(
