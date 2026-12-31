@@ -1,0 +1,13 @@
+node@ /home/user/real/node
+├── @ai-sdk/mcp@2.0.122
+├── @ai-sdk/openai-compatible@3.0.112
+├── @ai-sdk/otel@1.0.214
+├── @google/gemini-cli@0.74.1
+├── @openai/codex@0.180.0
+├── @opentelemetry/api@1.10.0
+├── @opentelemetry/auto-instrumentations-node@0.85.0
+├── @opentelemetry/sdk-node@0.303.0
+├── ai@7.1.23
+├── opencode-ai@1.19.6
+└── zod@4.6.7
+

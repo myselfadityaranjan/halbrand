@@ -434,7 +434,7 @@ fn a_call_of_nobody_speaks_against_every_run_that_can_have_made_it() {
     // A client of MCP can keep the context in which it was started, so the trace says nothing.
     for (trace, parent) in [(1, 1), (2, 1), (3, 0)] {
         let buy = in_trace(on_server(5, parent, 5, "buy"), trace);
-        let spans = [&own[..], &[buy.clone()]].concat();
+        let spans = [&own[..], std::slice::from_ref(&buy)].concat();
         let expected = match trace {
             // It went on for as long as something stands in it.
             2 => [OUTSIDE, OUTSIDE],

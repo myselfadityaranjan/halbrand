@@ -1,0 +1,6 @@
+extend = "../../pyproject.toml"
+
+[lint]
+# The programs share their names with `from common import *`, and set up tracing before they import
+# what is traced. The scripts for the harnesses hold whole command lines, and run only once.
+extend-ignore = ["B905", "E402", "E501", "F403", "F405", "SIM105", "SIM115", "UP031"]

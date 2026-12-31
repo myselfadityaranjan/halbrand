@@ -17,7 +17,7 @@ macro_rules! fixtures {
     };
 }
 
-/// A made-up trace in each format.
+/// A trace in each format.
 const TRACES: [(&str, &[u8]); 16] = fixtures![
     "atif_v1.json",
     "atif_v2.atif.jsonl",
@@ -29,8 +29,8 @@ const TRACES: [(&str, &[u8]); 16] = fixtures![
     "openhands_rows.jsonl",
     "otel_claude_code.jsonl",
     "otel_convention.json",
-    "otel_langgraph.jsonl",
-    "otel_several.jsonl",
+    "real/crewai-openinference/subagent/spans.jsonl",
+    "real/langgraph-official/subagent/spans.jsonl",
     "swe_agent.traj",
     "swe_agent_harbor.json",
     "swe_agent_typed.traj",
