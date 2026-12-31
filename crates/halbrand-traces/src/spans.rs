@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use halbrand_anor::shortened;
-use halbrand_anor::text::listed;
+use halbrand_anor::text::{list_some, listed};
 use serde::{Deserialize, Serialize};
 
 use crate::folder::Run;
@@ -13,6 +13,8 @@ use crate::trace::Origin;
 
 /// How many characters of a value are shown.
 pub(crate) const SHOWN: usize = 60;
+/// How many names of one sort are shown. A file can hold any number of them.
+pub(crate) const NAMES_SHOWN: usize = 5;
 
 /// What the spans of one run say, and what they leave out.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -125,7 +127,7 @@ impl SpanCounts {
                 .collect(),
             written_by: written_by
                 .filter(|libraries| !libraries.is_empty())
-                .map(|libraries| listed(&libraries))
+                .map(|libraries| list_some(&libraries, NAMES_SHOWN))
                 .collect(),
             lacking_spans: count(|spans| spans.lacks_spans),
             lacking_ends: count(|spans| spans.lacks_ends),
@@ -216,7 +218,7 @@ pub(crate) fn warnings(cells: &[&Cell]) -> Vec<String> {
         warnings.push(format!(
             "Halbrand does not know these values of gen_ai.operation.name: {}. If one of them is \
              the call of a tool, that call is missing in the study. Please report it.",
-            Vec::from_iter(unknown).join(", ")
+            list_some(&Vec::from_iter(unknown), NAMES_SHOWN)
         ));
     }
     warnings.extend(several_libraries(counts));
@@ -331,7 +333,7 @@ fn several_libraries(counts: &Counts) -> Option<String> {
             "The spans of these runs were written by different libraries: {}. Each names and nests \
              them in its own way, so a difference may come from the tracing and not from the \
              agents.",
-            libraries.join("; ")
+            list_some(&libraries, NAMES_SHOWN)
         )
     })
 }

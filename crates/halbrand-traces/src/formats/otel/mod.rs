@@ -20,14 +20,12 @@ use super::outage::{refuse_outage, refuse_outage_code};
 use super::Traces;
 use crate::action::Actions;
 use crate::recorder::Recorder;
-use crate::spans::{Spans, SHOWN};
+use crate::spans::{Spans, NAMES_SHOWN, SHOWN};
 use crate::tools::is_name;
 use crate::trace::{Context, Origin, Outcome, Trace, TraceError};
 
 /// What an export can hold.
 const SIGNALS: [&str; 3] = ["resourceSpans", "resourceLogs", "resourceMetrics"];
-/// How many names of each sort an error shows.
-const NAMES: usize = 5;
 const NANOSECONDS_PER_MS: u64 = 1_000_000;
 
 /// Whether these are the lines of an export, which can hold logs and metrics between the spans.
@@ -281,7 +279,7 @@ fn most_common<'a>(names: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
     names.sort_by_key(|(_, count)| Reverse(*count));
     names
         .into_iter()
-        .take(NAMES)
+        .take(NAMES_SHOWN)
         .map(|(name, _)| name)
         .collect()
 }

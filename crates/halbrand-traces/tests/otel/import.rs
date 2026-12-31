@@ -97,14 +97,15 @@ fn a_study_from_complete_exports_says_nothing_special() {
 fn names_that_the_layout_leaves_out_are_asked_for_with_what_the_file_says() {
     let root = TempDir::new().unwrap();
     let mut spans = run(1);
-    let model = json!({"gen_ai.operation.name": "chat", "gen_ai.request.model": "m",
+    let model = json!({"gen_ai.operation.name": "chat", "gen_ai.request.model": "m".repeat(70),
         "gen_ai.conversation.id": "c".repeat(70)});
     spans.push(span(9, 1, "chat m", (1, 2), model));
     write(&root, "traces.jsonl", written_by("l", &spans));
     let holds = format!(
         "gen_ai.agent.name 'coder', service.name 'app', gen_ai.conversation.id '{}...' and the \
-         model 'm'",
-        "c".repeat(60)
+         model '{}...'",
+        "c".repeat(60),
+        "m".repeat(60)
     );
     assert_eq!(
         problem(&root, "*.jsonl"),
@@ -516,6 +517,16 @@ fn the_runs_of_one_file_are_repeats() {
     let parts = " In 1 of these files, runs belong to the same conversation, so they may be parts \
                  of one run.";
     assert_eq!(warnings, [format!("{several}{parts}")]);
+    // The same conversation in two files does not make either of them one of these.
+    write(
+        &root,
+        "h/a/u.jsonl",
+        [conversation(4, "x"), conversation(5, "y")].join("\n"),
+    );
+    let warnings = plan(&root, BY_TASK).unwrap().report.warnings;
+    let of_two = several.replace("runs: 1", "runs: 2");
+    assert_eq!(warnings, [format!("{of_two}{parts}")]);
+    fs::remove_file(root.path().join("h/a/u.jsonl")).unwrap();
 
     // The path can number the files as well.
     fs::rename(root.path().join("h/a"), root.path().join("h/a-1")).unwrap();
@@ -564,14 +575,18 @@ fn what_the_spans_leave_open_is_in_the_report() {
         with_calls(&[read_file(2, (1, 2)), of_nobody]),
         ["Tool calls in OpenTelemetry traces that stand below no agent: 1. They are left out."]
     );
-    let odd = |id, name| span(id, 1, "x", (3, 4), json!({"gen_ai.operation.name": name}));
+    let odd = |id, name: &str| span(id, 1, "x", (3, 4), json!({"gen_ai.operation.name": name}));
     assert_eq!(
         with_calls(&[read_file(2, (1, 2)), odd(3, "use_tool"), odd(4, "do"), odd(5, "do")]),
         [
-            "Halbrand does not know these values of gen_ai.operation.name: do, use_tool. If one of \
-             them is the call of a tool, that call is missing in the study. Please report it."
+            "Halbrand does not know these values of gen_ai.operation.name: do and use_tool. If one \
+             of them is the call of a tool, that call is missing in the study. Please report it."
         ]
     );
+    let many = (3..10).map(|id| odd(id, &format!("do{id}")));
+    let many = with_calls(&Vec::from_iter(many.chain([read_file(2, (1, 2))])));
+    let first = "gen_ai.operation.name: do3, do4, do5, do6, do7 and 2 more. If";
+    assert!(many[0].contains(first), "{many:?}");
     let helper = [
         agent(3, 2, (1, 2)),
         call(4, 3, (1, 2), "read_file", json!({})),
@@ -677,9 +692,15 @@ fn runs_that_may_be_incomplete_are_in_the_report() {
     );
     let lost = with(top.clone(), "droppedAttributesCount", 1);
     assert_eq!(
-        of(&[with(lost, "parentSpanId", "0000000000000007"), calls(1)]),
+        of(&[lost.clone(), calls(1)]),
+        [format!("{start} 1 lost attributes of a span.")]
+    );
+    let below_lost = with(lost, "parentSpanId", "0000000000000007");
+    assert_eq!(
+        of(&[with(below_lost, "endTimeUnixNano", "0"), calls(1)]),
         [format!(
-            "{start} 1 lack spans that others name as their parent, 1 lost attributes of a span."
+            "{start} 1 lack spans that others name as their parent, 1 have a span without an end, \
+             1 lost attributes of a span."
         )]
     );
     let warnings = of(&[calls(1)]);
@@ -713,10 +734,31 @@ fn harnesses_that_were_traced_by_different_libraries_are_pointed_out() {
     assert_eq!(
         warnings(["x.y", "x.y", "z"]),
         [
-            "The spans of these runs were written by different libraries: x.y (h); z (i). Each \
+            "The spans of these runs were written by different libraries: x.y (h) and z (i). Each \
              names and nests them in its own way, so a difference may come from the tracing and \
              not from the agents."
         ]
+    );
+}
+
+#[test]
+fn only_the_first_of_many_libraries_are_named() {
+    let of_one_run = run(7).into_iter().enumerate();
+    let of_one_run = of_one_run.map(|(at, span)| written_by(&format!("l{at}"), &[span]));
+    let of_others = (1..8).map(|trace| {
+        let spans = run(1).into_iter().map(|span| in_trace(span, trace));
+        written_by(&format!("m{trace}"), &Vec::from_iter(spans))
+    });
+    let files = [
+        ("h/a/t.jsonl", Vec::from_iter(of_one_run).join("\n")),
+        ("h/a/u.jsonl", Vec::from_iter(of_others).join("\n")),
+    ];
+    let named =
+        "l0, l1, l2, l3, l4 and 2 more (h), m1 (h), m2 (h), m3 (h), m4 (h) and 3 more. Each";
+    let warnings = remarks(&files);
+    assert!(
+        warnings.iter().any(|text| text.contains(named)),
+        "{warnings:?}"
     );
 }
 
