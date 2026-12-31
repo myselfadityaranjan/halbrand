@@ -116,7 +116,7 @@ The words in code are the `verdict` in the output of `--json`.
 
 NO WORSE is not the same as finding no difference. A handful of tasks cannot show a difference, and they cannot show that there is none either.
 
-**A failed run counts as not solved.** A run failed if [something other than the agent ended it](import.md#runs-that-something-else-ended), such as the machine or the service of the model. Halbrand cannot know whether the new version caused this, so it does not ignore such runs. The report says how many runs crashed, and whether the answer would be another one without them. If it would, find the cause and run these tasks again. In a study that you built yourself, a failed run can have a score. Then this score counts.
+**A failed run counts as not solved.** A run failed if [something other than the agent ended it](import.md#runs-that-something-else-ended), such as the machine or the service of the model. A run whose trace cannot be used counts as failed too, unless its score is known. Halbrand cannot know whether the new version caused this, so it does not ignore such runs. The report says how many runs crashed, and whether the answer would be another one without them. If it would, find the cause and run these tasks again. In a study that you built yourself, a failed run can have a score. Then this score counts.
 
 **Runs that are missing are not ignored**, because they may be missing for a bad reason. If they could change the answer, the report says CAN'T TELL and how many there are. If you left out tasks on purpose, use `--partial`.
 
