@@ -212,7 +212,7 @@ Runs are not always as independent as in this table. So we also tried versions t
 
 ### Two cases with more false alarms
 
-**Many runs against one.** There are too many false YES if two things come together: one version has many more runs of each task than the other, and each version works in its own way on each task. The table shows how often this happened to versions that do not differ on average. An outside reviewer measured it, in 1,000 studies with 20 tasks, 600 with 50 and 300 with 100:
+**Many runs against one.** There are too many false YES if two things come together: one version has many more runs of each task than the other, and each version works in its own way on each task. The table shows how often this happened to versions that do not differ on average. An outside reviewer measured it, in 300 to 1,000 studies for each row:
 
 | Runs of each task, old and new | Tasks | False YES |
 | --- | ---: | ---: |
@@ -221,9 +221,10 @@ Runs are not always as independent as in this table. So we also tried versions t
 | 10 and 1 | 100 | 7.7% |
 | 5 and 1 | 20 | 6.1% |
 | 1 and 5 | 20 | 7.7% |
-| 1 and 1, or 3 and 3 | 20 | 2.6% |
+| 1 and 1 | 20 | 2.6% |
+| 3 and 3 | 50 | 2.6% |
 
-If the versions differ less from task to task, there are fewer: 5.4% with 10 runs against one. In all of these studies, the two versions do work differently on each single task. Only the average is the same. If you need an exact answer about the average, run both versions equally often.
+If the versions differ less from task to task, there are fewer: 5.4% with 10 runs against one and 20 tasks. In all of these studies, the two versions do work differently on each single task. Only the average is the same. If you need an exact answer about the average, run both versions equally often.
 
 **Rare runs that cost far more.** The intervals for the cost and the number of actions assume that no rare run costs many times more than the others. Say that a run costs $0.45 on average. In the new version, 98 of 100 runs cost 11.5% less, and 2 of 100 run away and cost $3, so that the mean is the same. A study with 50 tasks may contain no such run. The same reviewer let the report judge 1,000 studies of each size. It showed a saving that is not there in 11.2% of those with 50 tasks, in 7.0% with 100 and in 5.1% with 200.
 

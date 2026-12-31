@@ -188,7 +188,7 @@ In 280 more studies, the two agents ran in different versions of both harnesses 
 
 ### With long runs
 
-Here most runs go on after the last cutoff, at 40 steps. Half of them have more than 60 steps, or more than 120 where they are longer. The agents are alike in all other ways. There were 200 studies of each kind with 100 tasks, and 80 with 300 tasks:
+Here most runs go on after the last cutoff, at 40 steps. Half of them have more than 60 steps, or more than 120 where they are longer. Nothing else depends on the harness. There were 200 studies of each kind with 100 tasks, and 80 with 300 tasks:
 
 | What the agents do | Their runs | Tasks | NO | NO, but the lengths speak against it: CAN'T TELL | YES |
 | --- | --- | ---: | ---: | ---: | ---: |

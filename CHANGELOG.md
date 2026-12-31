@@ -11,7 +11,7 @@ There was no version 0.2.
 - `halbrand check` reads a folder of traces and says whether the harness could explain the differences between your agents. The answer is YES, NO or CAN'T TELL. [How it works and how often it is wrong](docs/method-check.md).
 - `halbrand diff` compares the runs of an old and a new version of an agent. It says whether the new one is worse, and whether it acts differently. With `--markdown`, you can post the answer on a pull request. [How it works and how often it is wrong](docs/method-diff.md).
 - Both count [related tasks](docs/import.md#groups-of-related-tasks), such as those of one repository, only once if you name their groups.
-- `check` never hides what it did not see. It counts failed runs by agent and harness, and says up to which step it looked. A NO must also hold for the length of the whole runs. A NO about scores must hold even if every failed run had the lowest score.
+- `check` says what it did not see. It counts failed runs by agent and harness, and says up to which step it looked. A NO must also hold for the length of the whole runs. A NO about scores must hold even if every failed run had the lowest score.
 - `--cutoffs` sets how much of each run `check`, `diff` and `import` look at.
 - If a harness was updated during a study, `check` shows [each version](docs/harness-check.md#versions-of-a-harness) in a row of its own.
 - Both have exit codes for [checks in CI](docs/pipelines.md). In a terminal, they show how far they are if they take longer than a second.
