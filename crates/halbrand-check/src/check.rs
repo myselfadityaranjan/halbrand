@@ -744,7 +744,7 @@ mod tests {
         };
         assert_eq!(of(&[]), 0.0);
         assert_eq!(of(&[0.0, 0.0]), 0.0);
-        assert_eq!(of(&[0.0, 0.0, 0.0, 1.0]), 1.0);
+        assert_eq!(of(&[[0.0; 20], [1.0; 20]].concat()[..21]), 1.0);
         assert_eq!(of(&[0.5, -3.0, 0.0]), 3.0);
         let with = |large: usize| [vec![1.0; 20 - large], vec![100.0; large]].concat();
         assert_eq!((of(&with(2)), of(&with(3))), (1.0, 100.0));

@@ -1282,8 +1282,12 @@ fn the_range_of_the_scores_is_that_of_all_versions() {
             run.score = run.score.map(|score| 2.0 * score);
         }
     }
-    let ranges: Vec<f64> = ask(study).scores.iter().map(|s| s.range).collect();
+    // Beside the scores of version 1 alone, this would be an odd one.
+    study.runs[0].score = Some(8.0);
+    let report = ask(study);
+    let ranges: Vec<f64> = report.scores.iter().map(|s| s.range).collect();
     assert_eq!(ranges, [2.0; 2]);
+    assert_eq!(report.outlying_scores, []);
 }
 
 #[test]
