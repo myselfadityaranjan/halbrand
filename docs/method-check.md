@@ -4,7 +4,7 @@ This page says how `halbrand check` gets its answers and how often they are wron
 
 In short:
 
-- **If the harness does not matter, a false YES is rare.** The check aims for at most 1 study in 40, however many agents the study compares. With 10 tasks that are only solved or not solved, it can be [1 in 30](#scores). In our tests, 2.1% of the studies with 10 tasks had one, and fewer than 1% of the larger ones.
+- **If the harness does not matter, a false YES is rare.** The check aims for at most 1 study in 40, however many agents the study compares. With fewer than 20 tasks that are only solved or not solved, it can be [1 in 25](#scores). In our tests, 2.1% of the studies with 10 tasks had one, and fewer than 1% of the larger ones.
 - **It never said NO when a difference was lost or turned around in the other harness**, in 3,240 made-up studies. If the harness only makes a difference smaller, it often says NO. A NO means that the drop is less than 10 points, not that it is zero.
 - **It often cannot tell.** A NO takes at least 30 tasks, and often hundreds.
 - **It looks at the start of each run.** A NO covers the first 40 steps, unless you set other cutoffs. [The length of the whole runs](#runs-that-go-on-after-the-last-cutoff) must agree with it.
@@ -65,20 +65,31 @@ A run that does not say its version could belong to any version of its harness, 
 
 **Too few scores.** If two agents ran in the same two harnesses, and some of these runs have a score, the question is asked. If fewer than 10 tasks have a score from both agents in both harnesses, the answer is CAN'T TELL.
 
-**How often a YES is wrong.** The t distribution fits scores with many values well. With scores of 0 and 1 and few tasks, it is a little off. If two agents solve each task by a coin toss, 3.3% of the studies with 10 tasks get a false YES. That is 1 in 30 and not 1 in 40. With 11 tasks or more, it is at most 2.7%.
+**How often a YES is wrong.** The t distribution fits scores with many values well. With scores of 0 and 1 and few tasks, it is a little off. We made 20,000 studies of each of 96 kinds, with 2 to 8 agents in 2 to 4 harnesses. Every agent solved every task by a coin toss. The check aims for a false YES in at most 2.5% of the studies, or 1 in 40. This is the highest share that we found:
+
+| Tasks | 2 agents in 2 harnesses | More agents or harnesses |
+| --- | ---: | ---: |
+| 10 | 3.3% (exact) | 3.5% |
+| 12 to 17 | 2.4% | 4.0% |
+| 18 to 25 | 2.8% | 3.0% |
+| 30 or 50 | 2.6% | 2.7% |
+
+So with fewer than 20 tasks, a false YES can come up in 1 study of 25. A stricter limit would avoid this, but it would also miss many right YES. If a YES about such scores matters to you, run more tasks.
 
 The same study always gets the same answer, on every system.
 
 ## Runs that go on after the last cutoff
 
-Agents can act alike in their first 40 steps and differ later. If more than a tenth of the runs go on after the last cutoff, the check gives a NO only if the lengths of the whole runs agree with it. It asks a classifier that sees nothing but the number of actions of each whole run. One of these must be true:
+Agents can act alike in their first 40 steps and differ later. The check compares two runs of a task at a time, one of each agent. If both have ended by the last cutoff, it has seen all that they did. If one of them goes on in a tenth of the comparisons or fewer, the actions that it did not see can add at most 10 points to the drop. That is about what a NO allows for anyway.
 
-- It is right less than 60% of the time in each harness. So the lengths hardly differ.
+If it is more than a tenth, the check gives a NO only if the lengths of the whole runs agree with it. It asks a classifier that sees nothing but the number of actions of each whole run. One of these must be true:
+
+- It is right less than 60% of the time in each harness, and it loses less than 10 points if it learned in the other one. So the lengths hardly differ.
 - The agents differ in both harnesses, and the length sets them apart in the same way in both: the 95% interval of the drop stays below 10 points.
 
 If neither is true, the answer is CAN'T TELL (`runs_go_on`). This rule never makes a YES.
 
-For the first point, the check uses the plain number and not its interval. The interval would be stricter, but with 100 tasks it would take away almost half of the right NOs. [The measurements](#with-long-runs) show what the rule finds and what it costs.
+For the first point, the check uses the plain numbers and not their intervals. The intervals would be stricter, but with 100 tasks it would take away almost half of the right NOs. [The measurements](#with-long-runs) show what the rule finds and what it costs.
 
 Some runs do not say how long they were. They count as runs that may go on. The tasks with such runs are left out when the check compares the lengths. If these are more than a tenth of the tasks, it does not compare the lengths. A NO then covers the steps up to the last cutoff and nothing more, and the report warns about it.
 

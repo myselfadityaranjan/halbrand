@@ -114,7 +114,7 @@ In mini-swe-agent, Qwen3-Coder solves 9 fewer tasks in 100 than Sonnet 4. In Ope
 
 The check looks at the first 40 steps of each run, or up to the last cutoff that you set. Two agents can start alike and work differently later.
 
-If more than a tenth of the runs go on after the last cutoff, the check also looks at the number of actions of the whole runs. The answer is a NO only if these numbers agree with it. If not, it is CAN'T TELL (`runs_go_on`), with the mean numbers and what to do:
+The check compares two runs of a task at a time, one of each agent. If at least one of the two goes on after the last cutoff in more than a tenth of these comparisons, the check also looks at the number of actions of the whole runs. The answer is a NO only if these numbers agree with it. If not, it is CAN'T TELL (`runs_go_on`), with the mean numbers and what to do:
 
 <!-- not printed: these made-up traces are not in the repository -->
 ```text
@@ -188,7 +188,7 @@ This matters in the real cases above. Their 500 tasks come from 12 repositories.
 
 ## How often it is wrong
 
-If the harness does not matter, a false YES comes up in about 1 study in 40, or fewer. For scores that only say solved or not solved, it is up to 1 in 30 if there are only 10 tasks. This is only true if the tasks are unrelated or you named their groups. Without the names, up to 91 of 200 made-up studies got a false YES. [How the harness check works](method-check.md#how-often-it-is-wrong) has the measurements.
+If the harness does not matter, a false YES comes up in about 1 study in 40, or fewer. For scores that only say solved or not solved, it is up to 1 in 25 if there are fewer than 20 tasks. This is only true if the tasks are unrelated or you named their groups. Without the names, up to 91 of 200 made-up studies got a false YES. [How the harness check works](method-check.md#how-often-it-is-wrong) has the measurements.
 
 ## What it does not tell you
 

@@ -253,19 +253,37 @@ mod tests {
         assert!(alarms <= 50, "{alarms} of 2000 is more than 1 in 40");
     }
 
-    /// The pages about the check name this rate.
+    /// The pages about the check name these rates.
     #[test]
-    fn ten_tasks_that_are_solved_or_not_look_as_if_a_gap_changed_in_1_study_of_30() {
-        // Two agents solve each task with a coin toss in both harnesses, in 20,000 studies.
-        let mut dice = Rng::new(2, 0);
-        let mut gap = || dice.below(2) as f64 - dice.below(2) as f64;
-        let alarms = (0..20_000).filter(|_| {
-            let change: [f64; 10] = std::array::from_fn(|_| gap() - gap());
-            real(&[Estimate::from_groups(&change, 1.0).p_away_from(0.0, 10)])[0]
-        });
-        let alarms = alarms.count();
-        // 3.31% is the exact chance.
-        assert!((590..=735).contains(&alarms), "{alarms} of 20000");
+    fn a_few_tasks_that_are_solved_or_not_look_too_often_as_if_a_gap_changed() {
+        // Every agent solves each task with a coin toss in every harness.
+        let false_alarms = |agents: usize, harnesses: usize, tasks: usize, studies: usize| {
+            let mut dice = Rng::new(2, 0);
+            let pairs = |n: usize| (0..n).flat_map(|a| (0..a).map(move |b| [a, b]));
+            let alarms = (0..studies).filter(|_| {
+                let of_tasks = (0..tasks * agents * harnesses).map(|_| dice.below(2) as f64);
+                let scores: Vec<f64> = of_tasks.collect();
+                let score = |agent: usize, harness: usize, task: usize| {
+                    scores[(task * agents + agent) * harnesses + harness]
+                };
+                let p = pairs(agents).flat_map(|[a, b]| {
+                    pairs(harnesses).map(move |[x, y]| {
+                        let gap = |harness, task| score(a, harness, task) - score(b, harness, task);
+                        let change = (0..tasks).map(|task| gap(x, task) - gap(y, task));
+                        let change = Estimate::from_groups(&change.collect::<Vec<_>>(), 1.0);
+                        change.p_away_from(0.0, tasks)
+                    })
+                });
+                real(&p.collect::<Vec<_>>()).contains(&true)
+            });
+            alarms.count() as f64 / studies as f64
+        };
+        // The exact chance is 3.31%, or 1 in 30.
+        let of_two = false_alarms(2, 2, 10, 20_000);
+        assert!((of_two - 0.0331).abs() < 0.004, "{of_two}");
+        // In 60,000 studies it was 3.8%, or 1 in 26.
+        let of_many = false_alarms(4, 4, 12, 10_000);
+        assert!((of_many - 0.038).abs() < 0.006, "{of_many}");
     }
 
     #[test]

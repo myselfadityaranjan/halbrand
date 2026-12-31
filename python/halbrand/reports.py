@@ -350,8 +350,9 @@ class HarnessComparison(TypedDict):
     counts the ones that they do not finish and the ones that a plan keeps for later tests, and the
     study may already have that many. `enough_with_held_back` says that the kept ones should settle
     an unclear answer, or would be enough to check at all where there are too few. `whole_runs` is
-    None if at most a tenth of the runs go on after the last cutoff, or if `lengths_known` is False.
-    That is so if too many runs do not say how long they were.
+    None if one of the two runs goes on after the last cutoff in at most a tenth of the comparisons
+    of two runs, or if `lengths_known` is False. That is so if too many runs do not say how long
+    they were.
     """
 
     agents: list[str]

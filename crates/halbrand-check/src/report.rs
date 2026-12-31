@@ -188,9 +188,9 @@ impl WholeRuns {
     ///
     /// Intervals for the first of these would cost half of the right answers with 100 tasks.
     fn agree_with(&self, verdict: Verdict) -> bool {
-        let length = &self.length_alone;
-        length.within.iter().all(|w| w.value < 0.5 + NOTABLE)
-            || verdict == Verdict::Holds && length.drop.high < NOTABLE
+        let LengthAlone { within, drop, .. } = &self.length_alone;
+        within.iter().all(|w| w.value < 0.5 + NOTABLE) && drop.value < NOTABLE
+            || verdict == Verdict::Holds && drop.high < NOTABLE
     }
 }
 
@@ -252,8 +252,8 @@ pub struct Comparison {
     /// Whether enough of the runs say how long they are to know what follows after the last cutoff.
     #[serde(default = "crate::runs::yes")]
     pub lengths_known: bool,
-    /// None if at most a tenth of the runs goes on after the last cutoff, or if `lengths_known` is
-    /// false.
+    /// None if one of the two runs goes on after the last cutoff in at most a tenth of the comparisons
+    /// of two runs, or if `lengths_known` is false.
     pub whole_runs: Option<WholeRuns>,
     /// Could the harness explain the difference between them?
     pub verdict: Verdict,
@@ -1837,9 +1837,11 @@ mod tests {
         let longer = || going_on([0.7, 0.7], (0.0, 0.09));
         assert_eq!(verdict(alike(), longer()), Verdict::RunsGoOn);
         assert_eq!(verdict(holds(), longer()), Verdict::Holds);
-        // It is longer in one harness only, or that is not settled.
+        // It is longer in one harness only, or that is not settled, or a few runs of the one are
+        // longer in one harness and a few of the other in the other.
         for runs in [
             going_on([0.61, 0.5], (0.05, 0.06)),
+            going_on([0.59, 0.59], (0.1, 0.05)),
             going_on([0.5, 0.9], (0.4, 0.05)),
         ] {
             assert_eq!(verdict(alike(), runs.clone()), Verdict::RunsGoOn);
@@ -1854,6 +1856,21 @@ mod tests {
         let is_clear =
             |runs| judged(vec![holds()], |c| c.whole_runs = going_on([0.7; 2], runs)).is_clear(1);
         assert!(is_clear((0.0, 0.05)) && !is_clear((0.0, 0.09)));
+    }
+
+    #[test]
+    fn a_no_about_several_comparisons_covers_the_steps_that_all_of_them_saw() {
+        let up_to = |cutoff| {
+            let alike = at([(0.5, 0.05), (0.5, 0.05)], (0.0, 0.05), false);
+            judged(vec![AtCutoff { cutoff, ..alike }], |_| ())
+        };
+        for cutoffs in [[40, 20], [20, 40]] {
+            let text = report(cutoffs.map(up_to).into()).to_string();
+            assert!(
+                text.contains("NO. In their first 20 steps, these agents"),
+                "{text}"
+            );
+        }
     }
 
     #[test]

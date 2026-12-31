@@ -114,7 +114,7 @@ Could the harness explain the difference between two agents?
 | `runs_left_out` | list of whole numbers, not always there | For each agent, how many other runs of these tasks were left out, because the other agent had no run to compare them with. The field is left out if there are none. |
 | `steps` | list of [`AtCutoff`](#atcutoff) | The numbers behind the answer, one entry for each cutoff. |
 | `lengths_known` | true or false | False if many runs go on after the last cutoff or may do so, and too many of them do not say how long they were. |
-| `whole_runs` | [`WholeRuns`](#wholeruns) or null | How long the runs are in all. Null if at most a tenth of them go on after the last cutoff, or if `lengths_known` is false. |
+| `whole_runs` | [`WholeRuns`](#wholeruns) or null | How long the runs are in all. Null if one of the two runs goes on after the last cutoff in at most a tenth of the comparisons of two runs, or if `lengths_known` is false. |
 
 ### `AtCutoff`
 

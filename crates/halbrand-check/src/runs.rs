@@ -405,20 +405,16 @@ impl<'a> Shared<'a> {
         let Some(last) = measures.last().map(|views| views[0]) else {
             return LaterActions::Few;
         };
-        let mean = |shared: &Self, tasks: &Tasks<'a>, value: &dyn Fn(&Run) -> f64| {
-            shared.mean(|task| {
-                let runs = &tasks[task];
-                runs.iter().map(|run| value(run)).sum::<f64>() / runs.len() as f64
-            })
-        };
-        let may_go_on = |run: &Run| {
+        let ended = |run: &Run| {
             let seen = run.lengths.get(last).copied();
-            let goes_on = run.all_actions().is_none_or(|all| Some(all) > seen);
-            f64::from(u8::from(goes_on))
+            let ended = run.all_actions().is_some_and(|all| Some(all) <= seen);
+            f64::from(u8::from(ended))
         };
-        let share = pairs.iter().flatten();
-        let share = share.map(|tasks| mean(self, tasks, &may_go_on));
-        if share.sum::<f64>() / 4.0 <= NOTABLE {
+        let one_goes_on = pairs.iter().map(|pair| {
+            let [first, second] = pair;
+            self.mean(|task| 1.0 - mean(&first[task], ended) * mean(&second[task], ended))
+        });
+        if one_goes_on.sum::<f64>() / 2.0 <= NOTABLE {
             return LaterActions::Few;
         }
 
@@ -439,7 +435,7 @@ impl<'a> Shared<'a> {
         let mut lengths: Vec<u64> = lengths.filter_map(Run::all_actions).collect();
         lengths.sort_unstable();
         let length = |run: &Run| run.all_actions().unwrap_or_default() as f64;
-        let mean_actions = |tasks| mean(&known, tasks, &length);
+        let mean_actions = |tasks: &Tasks<'a>| known.mean(|task| mean(&tasks[task], length));
         LaterActions::Many(LongRuns {
             mean_actions: pairs
                 .each_ref()
@@ -527,7 +523,8 @@ impl<'a> Shared<'a> {
 
 /// What the runs of a comparison do after the last cutoff.
 pub enum LaterActions {
-    /// At most a tenth of the runs goes on. Whatever those do, it could not move a mean by 10 points.
+    /// In at most a tenth of the comparisons of two runs, one of them goes on. Whatever it does then,
+    /// it cannot add more than 10 points to how much is lost in the other harness.
     Few,
     /// Too many of the runs do not say how long they are.
     Unknown,
@@ -541,6 +538,10 @@ pub struct LongRuns {
     pub mean_actions: [[f64; 2]; 2],
     /// Nine of ten runs have at most this many actions.
     pub nine_in_ten: u64,
+}
+
+fn mean(runs: &[&Run], value: impl Fn(&Run) -> f64) -> f64 {
+    runs.iter().map(|run| value(run)).sum::<f64>() / runs.len() as f64
 }
 
 /// Runs that are compared one by one: the first of one kind with the first of the other, and so on.
