@@ -64,6 +64,13 @@ pub fn with(mut span: Value, name: &str, value: impl Into<Value>) -> Value {
     span
 }
 
+/// The same span with one more attribute.
+pub fn and(mut span: Value, name: &str, text: &str) -> Value {
+    let attribute = json!({"key": name, "value": {"stringValue": text}});
+    span["attributes"].as_array_mut().unwrap().push(attribute);
+    span
+}
+
 /// The same spans with this library as their author.
 pub fn written_by(library: &str, spans: &[Value]) -> String {
     let scope = json!({"scope": {"name": library}, "spans": spans});

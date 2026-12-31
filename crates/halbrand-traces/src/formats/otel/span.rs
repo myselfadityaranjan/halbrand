@@ -185,9 +185,6 @@ impl<'a> Span<'a> {
             Sign::Operation(value) => operation() == Some(value),
             Sign::OperationStart(start) => operation().is_some_and(|name| name.starts_with(start)),
             Sign::Attribute(name, value) => self.text(name) == Some(value),
-            Sign::AttributeOfRoot(name, value) => {
-                self.parent.is_none() && self.text(name) == Some(value)
-            }
             Sign::AttributeAlone(name, value) => {
                 operation().is_none() && self.text(name) == Some(value)
             }

@@ -162,14 +162,18 @@ impl File<'_> {
         agents.map(|at| &self.spans[*at])
     }
 
-    /// Those of them that say how the run ended. If another one started after an agent had ended,
-    /// the run went on, whatever happened to the first.
+    /// Those of them that say how the run ended, or the steps if no agent stands around it. If
+    /// another one started after one had ended, the run went on, whatever happened to the first.
     fn last_agents<'s>(&'s self, run: &'s Run) -> Vec<&'s Span<'s>> {
-        let last_start = self.agents(run).filter_map(|agent| agent.start).max();
+        let is_step = |at: &&usize| matches!(self.roles[**at], Role::Step) && run.agent.is_none();
+        let steps = run.spans.iter().filter(is_step);
+        let steps = steps.map(|at| &self.spans[*at]);
+        let all: Vec<_> = self.agents(run).chain(steps).collect();
+        let last_start = all.iter().filter_map(|agent| agent.start).max();
         let is_last = |agent: &&Span| {
             agent.start >= last_start || agent.end.is_none_or(|end| Some(end) > last_start)
         };
-        self.agents(run).filter(is_last).collect()
+        all.into_iter().filter(is_last).collect()
     }
 
     fn read_actions(

@@ -32,8 +32,6 @@ pub(super) enum Sign {
     OperationStart(&'static str),
     /// An attribute and its value.
     Attribute(&'static str, &'static str),
-    /// The same for a span that has no parent.
-    AttributeOfRoot(&'static str, &'static str),
     /// The same for a span without an operation.
     AttributeAlone(&'static str, &'static str),
     /// The name of the span.
@@ -127,7 +125,8 @@ pub(super) enum Agent {
     Agent,
 }
 
-/// Steps around others. One that stands around agents starts them, as a runner does.
+/// Steps around others. One that stands around agents starts them, as a runner does. So does the
+/// first span of a trace.
 pub(super) const CHAINS: &[(Sign, &str)] = &[(
     Sign::Attribute("openinference.span.kind", "CHAIN"),
     OPENINFERENCE,
@@ -167,11 +166,6 @@ pub(super) const AGENTS: &[(Sign, Agent, &str)] = &[
     (
         Sign::Attribute("openinference.span.kind", "AGENT"),
         Agent::Agent,
-        OPENINFERENCE,
-    ),
-    (
-        Sign::AttributeOfRoot("openinference.span.kind", "CHAIN"),
-        Agent::Runner,
         OPENINFERENCE,
     ),
     (
@@ -279,6 +273,7 @@ pub(super) const CONVERSATION: &[Name] = &[
     ("gen_ai.conversation.id", CONVENTION),
     ("session.id", CLAUDE_CODE),
     ("conversation.id", CODEX),
+    ("thread.id", CODEX),
     ("gcp.vertex.agent.session_id", GOOGLE),
 ];
 pub(super) const SERVICE: &str = "service.name";

@@ -9,7 +9,7 @@ use halbrand_traces::{read_traces, Actions, Spans, ToolMap, Trace, TraceError};
 use proptest::prelude::*;
 use serde_json::{json, Map, Value};
 
-use crate::build::{agent, call, export, in_trace, named, span, with, written_by};
+use crate::build::{agent, and, call, export, in_trace, named, span, with, written_by};
 
 macro_rules! fixture {
     ($name:literal) => {
@@ -755,7 +755,7 @@ fn a_call_that_a_gateway_passed_on_is_no_run() {
         (1, 1),
         json!({"gen_ai.operation.name": "chat"}),
     );
-    let program = [&gateway[..2], &[question.clone()]].concat();
+    let program = [&gateway[..2], std::slice::from_ref(&question)].concat();
     let run = vec!["1 buy".to_owned()];
     assert_eq!(steps(&program), (vec![run.clone(), own_steps()], 0));
     // So does one that has no span for its calls, if those of the server are linked to it.
@@ -794,6 +794,13 @@ fn a_question_that_a_gateway_passed_on_is_no_run() {
         let spans = [&question[..], &[step(3, 1, more)]].concat();
         assert_eq!(count(&spans), (2, vec![0, 0]), "{more}");
     }
+    let of_subagent = with(
+        call(3, 1, (1, 2), "Read", json!({"agent_id": "a1"})),
+        "name",
+        "claude_code.tool",
+    );
+    let spans = [&question[..], &[of_subagent]].concat();
+    assert_eq!(count(&spans), (2, vec![0, 0]));
     // A program that is no server asked for itself.
     let own_question = [span(1, 0, "x", (0, 9), json!({})), step(2, 1, "chat")];
     assert_eq!(count(&own_question), (2, vec![0, 0]));
@@ -835,9 +842,24 @@ fn a_call_of_a_server_below_a_lost_span_counts_only_if_the_agent_recorded_none()
         found(&[&top[..], &linked].concat()),
         run("1 shop_buy 2 buy", 0)
     );
-    // Other calls below a lost span were made by the agent.
-    let lost = [own(2), with(own(3), "parentSpanId", id(70))];
-    assert_eq!(found(&[&top[..], &lost].concat()), run(both, 0));
+    // The same if the span above the agent was lost.
+    let below = [with(top[0].clone(), "parentSpanId", id(70))];
+    assert_eq!(
+        found(&[&below[..], &linked].concat()),
+        run("1 shop_buy 2 buy", 0)
+    );
+    // Other calls below a lost span were made by the agent, also if it is a client of a server.
+    let below_lost = |call: Value| with(call, "parentSpanId", id(70));
+    let client = with(of_server(3, 70), "kind", 3);
+    let not_over_mcp = with(below_lost(own(3)), "kind", 2);
+    for (call, name) in [
+        (below_lost(own(3)), "shop_buy"),
+        (client, "buy"),
+        (not_over_mcp, "shop_buy"),
+    ] {
+        let expected = run(&format!("1 shop_buy 2 {name}"), 0);
+        assert_eq!(found(&[&top[..], &[own(2), call]].concat()), expected);
+    }
 }
 
 #[test]
@@ -1689,6 +1711,191 @@ fn agents_below_a_lost_span_are_one_run_unless_something_else_started_them() {
 }
 
 #[test]
+fn a_trace_without_agents_is_one_run_for_each_conversation() {
+    let session = "session.id";
+    let chain = |id, parent, times| {
+        let fields = json!({"openinference.span.kind": "CHAIN"});
+        span(id, parent, "LangGraph", times, fields)
+    };
+    let tool = |id, parent| call(id, parent, (id, id), &format!("t{id}"), json!({}));
+    let model = |id, parent| {
+        let fields = json!({"openinference.span.kind": "LLM"});
+        span(id, parent, "model", (id, id), fields)
+    };
+    // A graph that asks a model and calls a tool, in a conversation of this name.
+    let graph = |id: u64, name: &str| {
+        let spans = [
+            chain(id, 1, (id, id + 9)),
+            chain(id + 1, id, (id + 1, id + 2)),
+            model(id + 2, id + 1),
+            tool(id + 3, id),
+        ];
+        spans.map(|span| and(span, session, name))
+    };
+    let found = |spans: &[&[Value]]| {
+        let traces = read(&export(&spans.concat())).unwrap();
+        let runs = traces.iter().map(|trace| match &trace.actions {
+            Ok(actions) => steps(actions).join(" "),
+            Err(_) => "failed".to_owned(),
+        });
+        let outside = traces.iter().map(|t| spans_of(t).calls_outside);
+        (runs.collect::<Vec<_>>(), outside.sum::<usize>())
+    };
+    let runs = |steps: &[&str]| (steps.iter().map(|&s| s.to_owned()).collect(), 0);
+    let job = [span(1, 0, "nightly job", (0, 99), json!({}))];
+    let marked = [chain(1, 0, (0, 99))];
+    let (one, two) = (graph(10, "x"), graph(20, "y"));
+    let apart = runs(&["1 t13", "1 t23"]);
+    for around in [&job[..], &marked, &[]] {
+        assert_eq!(found(&[around, &one, &two]), apart);
+        assert_eq!(
+            found(&[around, &one, &graph(20, "x")]),
+            runs(&["1 t13 2 t23"])
+        );
+        // Two of the three belong together.
+        let three = [around, &one, &two, &graph(30, "x")];
+        assert_eq!(found(&three), runs(&["1 t13 2 t33", "1 t23"]));
+        // The nodes of a graph can be marked as agents.
+        let nodes = [(14, 10, "x"), (24, 20, "y")]
+            .map(|(id, parent, name)| and(named(id, parent, (id, id), "node"), session, name));
+        assert_eq!(found(&[around, &one, &two, &nodes]), apart);
+        // A server does not know the conversation, and these calls are not linked to it.
+        let of_server = call(
+            40,
+            1,
+            (15, 15),
+            "a",
+            json!({"mcp.method.name": "tools/call"}),
+        );
+        let of_server = [with(of_server, "kind", 2)];
+        assert_eq!(
+            found(&[around, &one, &two, &of_server]),
+            (apart.0.clone(), 1)
+        );
+    }
+    // A graph that ended before its first node is there as well, beside one that has nodes.
+    let node = [
+        and(named(14, 10, (14, 15), "node"), session, "x"),
+        and(tool(15, 14), session, "x"),
+    ];
+    assert_eq!(
+        found(&[&job, &one, &node, &two[..3]]),
+        runs(&["1 t13 2 t15", "failed"])
+    );
+    // The same if all it did was one question, and a server started both.
+    let server = [with(job[0].clone(), "kind", 2)];
+    assert_eq!(
+        found(&[&server, &one, &two[2..3]]),
+        runs(&["1 t13", "failed"])
+    );
+    let traces = read(&export(&[&job[..], &one, &two].concat())).unwrap();
+    let conversations = traces.iter().map(|t| spans_of(t).conversation.as_deref());
+    assert!(conversations.eq([Some("x"), Some("y")]));
+    assert!(traces.iter().all(|trace| !spans_of(trace).has_agent));
+    // What asks a model or calls a tool around them does its own work, and they are its helpers.
+    let joined = runs(&["1 t13 2 t23"]);
+    assert_eq!(found(&[&marked, &one, &two, &[model(2, 1)]]), joined);
+    assert_eq!(
+        found(&[&job, &one, &two, &[tool(2, 1)]]),
+        runs(&["1 t2 2 t13 3 t23"])
+    );
+    // So is one that stands inside another conversation.
+    let inside = two.clone().map(|span| match span["parentSpanId"] == id(1) {
+        true => with(span, "parentSpanId", id(10)),
+        false => span,
+    });
+    assert_eq!(found(&[&job, &one, &inside]), joined);
+    // Two libraries can have two names for the same conversation.
+    let renamed = two.clone().map(|mut span| {
+        span["attributes"].as_array_mut().unwrap().pop();
+        and(span, "gen_ai.conversation.id", "y")
+    });
+    assert_eq!(found(&[&job, &one, &renamed]), joined);
+    // Agents inside a chain are one run, whatever they call their conversations.
+    let agents = [(10, "x"), (20, "y")].map(|(id, name)| {
+        let agent = and(agent(id, 1, (id, id + 9)), session, name);
+        [agent, tool(id + 3, id)]
+    });
+    assert_eq!(found(&[&marked, &agents.concat()]), joined);
+    assert_eq!(found(&[&job, &agents.concat()]), apart);
+    // A session of Codex has one name in two attributes, and can start others below it.
+    let codex = |id, parent, name: &str, thread: &str| {
+        let fields = json!({"thread.id": thread});
+        span(id, parent, name, (id, 99), fields)
+    };
+    let turn = |id, parent, thread: &str| {
+        and(
+            codex(id, parent, "session_task.turn", thread),
+            "conversation.id",
+            thread,
+        )
+    };
+    let exec = |id, thread: &str| {
+        [
+            codex(id, 1, "codex.exec", thread),
+            turn(id + 1, id, thread),
+            tool(id + 3, id + 1),
+        ]
+    };
+    let (one, two) = (exec(10, "x"), exec(20, "y"));
+    assert_eq!(found(&[&job, &one, &two]), apart);
+    let helper = [turn(15, 10, "z"), tool(16, 15)];
+    let helped = runs(&["1 t13 2 t16", "1 t23"]);
+    assert_eq!(found(&[&job, &one, &two, &helper]), helped);
+}
+
+#[test]
+fn the_topmost_steps_say_how_a_run_without_an_agent_ended() {
+    let limit = "openai.RateLimitError";
+    let step = |id, parent, times, error: &str| {
+        let fields = json!({"openinference.span.kind": "CHAIN", "error.type": error});
+        span(id, parent, "step", times, fields)
+    };
+    let tool = |id, parent| call(id, parent, (id, id), "a", json!({}));
+    let web = span(1, 0, "POST /chat", (0, 99), json!({}));
+    let ends = |spans: &[Value]| {
+        let trace = only(&export(spans));
+        assert!(!trace.origin.says_end);
+        trace.actions.is_ok()
+    };
+    let graph = |error: &str| [web.clone(), step(2, 1, (1, 20), error), tool(3, 2)];
+    assert!(ends(&graph("")));
+    assert!(ends(&graph("ValueError")));
+    assert!(!ends(&graph(limit)));
+    // Whatever stands around the graph was lost, or the graph itself was.
+    assert!(!ends(&graph(limit)[1..]));
+    let steps = |first: &str, last: &str| {
+        [
+            step(2, 70, (1, 4), first),
+            tool(3, 2),
+            step(5, 70, (5, 9), last),
+        ]
+    };
+    assert!(!ends(&steps("", limit)));
+    // The run went on after the first of them.
+    assert!(ends(&steps(limit, "")));
+    // What a tool did inside its call does not end the run.
+    let of_tool = [web.clone(), tool(3, 1), step(4, 3, (3, 9), limit)];
+    assert!(ends(&of_tool));
+    // The graph has noticed what happened to one of its steps.
+    let inner = [&graph("")[..], &[step(4, 2, (15, 20), limit)]].concat();
+    assert!(ends(&inner));
+    // An agent says itself how it ended, also if a span between it and the step was lost.
+    let of_agent = [
+        span(1, 0, "x", (0, 50), json!({})),
+        agent(2, 1, (0, 50)),
+        tool(3, 2),
+        step(4, 70, (40, 50), limit),
+    ];
+    let trace = only(&export(&of_agent));
+    assert!(trace.origin.says_end && trace.actions.is_ok());
+    // One that has not ended leaves the run open.
+    let open = with(step(2, 1, (1, 20), ""), "endTimeUnixNano", "0");
+    let trace = only(&export(&[web.clone(), open, tool(3, 2)]));
+    assert!(spans_of(&trace).lacks_ends);
+}
+
+#[test]
 fn spans_without_an_end_or_with_lost_attributes_are_noticed() {
     let of = |agent: Value, tool: Value| {
         let trace = only(&export(&[agent, tool]));
@@ -2267,6 +2474,22 @@ fn large_exports_are_read_quickly() {
     });
     let last = call(MANY + 9, 1, (1, 2), "read_file", json!({}));
     let chains: Vec<Value> = chains.chain([last]).collect();
+    // Each of these calls stands in a conversation of its own, far below the span that names it.
+    let conversations = (2..MANY).map(|id| {
+        let is_first = id % 100 == 2;
+        let call = call(
+            id,
+            if is_first { 1 } else { id - 1 },
+            (id, id),
+            "read_file",
+            json!({}),
+        );
+        match is_first {
+            true => and(call, "session.id", &id.to_string()),
+            false => call,
+        }
+    });
+    let conversations = Vec::from_iter(conversations.rev());
     // Each of these stands below a span with even more attributes, or below one that was lost.
     let many = (0..5 * MANY).map(|at| (format!("a{at}"), json!(1)));
     let many: Map<String, Value> = many.chain([("tool_name".into(), json!("Agent"))]).collect();
@@ -2301,6 +2524,7 @@ fn large_exports_are_read_quickly() {
         (agents.collect::<Vec<_>>(), MANY as usize - 2),
         (circle.collect(), 1),
         (chains, 1),
+        (conversations, MANY as usize / 100),
         (below(1, "agent run"), 1),
         (below(1, "claude_code.tool"), 1),
         (below(2, "agent run"), 1),
@@ -2337,6 +2561,8 @@ struct Step {
     kind: Kind,
     /// Whether it has the other name, if it is an agent.
     is_tester: bool,
+    /// Which of two conversations it names.
+    conversation: Option<bool>,
     is_lost: bool,
     start: u64,
     lasts: u64,
@@ -2365,13 +2591,15 @@ fn step(before: usize) -> impl Strategy<Value = Step> {
     let kinds = kinds.map(|(weight, kind)| (weight, Just(kind)));
     let kind = prop::strategy::Union::new_weighted(kinds.to_vec());
     let parent = prop::option::weighted(0.8, any::<prop::sample::Index>());
-    let is_tester = any::<bool>();
+    let conversation = prop::option::weighted(0.1, any::<bool>());
+    let names = (any::<bool>(), conversation);
     let is_lost = prop::bool::weighted(0.15);
-    (parent, kind, is_tester, is_lost, 0..20_u64, 0..4_u64).prop_map(
-        move |(parent, kind, is_tester, is_lost, start, lasts)| Step {
+    (parent, kind, names, is_lost, 0..20_u64, 0..4_u64).prop_map(
+        move |(parent, kind, (is_tester, conversation), is_lost, start, lasts)| Step {
             parent: parent.filter(|_| before > 0).map(|at| at.index(before)),
             kind,
             is_tester,
+            conversation,
             is_lost,
             start,
             lasts,
@@ -2380,11 +2608,24 @@ fn step(before: usize) -> impl Strategy<Value = Step> {
 }
 
 /// The steps of a trace. In a sound one, the first step stands above all others, and none is lost.
+/// In that of a job, all that stands right below the first step names a conversation.
 fn steps_of_trace() -> impl Strategy<Value = Vec<Step>> {
     let all: Vec<_> = (0..14).map(step).collect();
     let is_sound = any::<bool>();
-    (all, 1..14_usize, is_sound).prop_map(|(mut steps, count, is_sound)| {
+    let is_job = prop::bool::weighted(0.3);
+    (all, 1..14_usize, is_sound, is_job).prop_map(|(mut steps, count, is_sound, is_job)| {
         steps.truncate(count);
+        for (at, step) in steps.iter_mut().enumerate().filter(|_| is_job) {
+            if at == 0 {
+                step.conversation = None;
+            } else if step.parent.is_none_or(|parent| parent == 0) {
+                step.conversation = step.conversation.or(Some(step.is_tester));
+            }
+            let is_agent = matches!(step.kind, Kind::Agent | Kind::Runner);
+            if is_agent && (at == 0 || step.conversation.is_some()) {
+                step.kind = Kind::Chain;
+            }
+        }
         for (at, step) in steps.iter_mut().enumerate().filter(|_| is_sound) {
             step.is_lost = false;
             step.parent = step.parent.or((at > 0).then_some(0));
@@ -2402,16 +2643,68 @@ struct Reference {
     steps: Vec<Step>,
     /// The steps that are in the file, in its order.
     kept: Vec<usize>,
+    /// Whether each conversation is a run.
+    is_split: bool,
 }
 
 impl Reference {
+    fn new(steps: Vec<Step>, kept: Vec<usize>) -> Self {
+        let is_split = false;
+        let mut reference = Self {
+            steps,
+            kept,
+            is_split,
+        };
+        reference.is_split = reference.holds_conversations();
+        reference
+    }
+
+    /// Whether all the work in the trace belongs to one of two conversations, and no agent around
+    /// them.
+    fn holds_conversations(&self) -> bool {
+        let is_first = |at: &usize| self.starts_conversation(*at);
+        let first: Vec<usize> = self.kept.iter().copied().filter(is_first).collect();
+        let names: BTreeSet<_> = first.iter().map(|at| self.conversation(*at)).collect();
+        let is_agent = |at: usize| self.is(at, Kind::Agent) || self.is(at, Kind::Runner);
+        let does_work = |at: &&usize| {
+            self.is(**at, Kind::Agent) || self.is(**at, Kind::Call) || self.asks(**at)
+        };
+        let mut work = self.kept.iter().filter(does_work);
+        names.len() == 2
+            && !first.iter().any(|at| is_agent(*at))
+            && work.all(|at| self.conversation(*at).is_some())
+    }
+
+    /// Whether this span names a conversation, and none above it does.
+    fn starts_conversation(&self, at: usize) -> bool {
+        let names = |at: &usize| self.steps[*at].conversation.is_some();
+        names(&at) && !self.way_to_root(at)[1..].iter().any(names)
+    }
+
+    /// The conversation that the topmost span above this one names.
+    fn conversation(&self, at: usize) -> Option<bool> {
+        let way = self.way_to_root(at);
+        way.iter().rev().find_map(|at| self.steps[*at].conversation)
+    }
+
+    /// Whether a model was asked, by something that is there as well.
+    fn asks(&self, at: usize) -> bool {
+        self.is(at, Kind::Model) && self.steps[at].parent.is_some()
+    }
+
+    /// Whether this chain can be more than a step. The job around several runs is not.
+    fn is_chain(&self, at: usize) -> bool {
+        let is_job = self.is_split && self.conversation(at).is_none();
+        self.is(at, Kind::Chain) && !is_job
+    }
+
     fn is(&self, at: usize, kind: Kind) -> bool {
         self.steps[at].kind == kind
     }
 
     /// Whether the span itself says that it is an agent.
     fn is_marked(&self, at: usize) -> bool {
-        let is_first = self.is(at, Kind::Chain) && self.steps[at].parent.is_none();
+        let is_first = self.is_chain(at) && self.steps[at].parent.is_none();
         self.is(at, Kind::Agent) || self.is(at, Kind::Runner) || is_first
     }
 
@@ -2424,7 +2717,7 @@ impl Reference {
             around.is_some_and(|around| self.is_agent(around))
         };
         let holds_agents = || self.inside(at).iter().any(|at| self.is_marked(*at));
-        self.is_marked(at) || (self.is(at, Kind::Chain) && holds_agents() && !is_inside())
+        self.is_marked(at) || (self.is_chain(at) && holds_agents() && !is_inside())
     }
 
     /// The spans below this one that no agent or call in between separates from it.
@@ -2497,37 +2790,62 @@ impl Reference {
         around.is_some_and(|at| self.is(*at, Kind::Call))
     }
 
+    /// The first span of the conversation of this one, if that is a run.
+    fn session(&self, at: usize) -> Option<usize> {
+        let conversation = self.conversation(at).filter(|_| self.is_split)?;
+        let is_of_it = |at: &usize| self.conversation(*at) == Some(conversation);
+        let mut kept = self.kept.iter().copied().filter(is_of_it);
+        kept.find(|at| self.starts_conversation(*at))
+    }
+
     /// The runs, and how many calls were made by nobody.
     fn runs(&self) -> (Vec<Found>, usize) {
-        let agents = self
-            .kept
-            .iter()
-            .filter(|at| self.owner(**at).0 == Some(**at));
-        let agents: Vec<Option<usize>> = agents.copied().map(Some).collect();
-        if agents.is_empty() {
-            return self.runs_of(&[None]);
-        }
-        let (runs, outside) = self.runs_of(&agents);
-        // If no agent called a tool, but somebody did, the whole trace is one run.
+        let has_agent = |session: &usize| {
+            let mut spans = self.kept.iter();
+            spans.any(|at| self.session(*at) == Some(*session) && self.owner(*at).0.is_some())
+        };
+        let (runs, outside) = self.runs_of(|at| {
+            let session = || self.session(at).filter(|session| !has_agent(session));
+            self.owner(at).0.or_else(session)
+        });
+        // If no agent called a tool, but somebody did, the trace is one run, or one for each
+        // conversation.
         let is_beside = outside > 0 && runs.iter().all(|(own, ..)| own.is_empty());
-        let whole = self.runs_of(&[None]);
-        match (is_beside || self.are_of_lost(&agents)) && !whole.0.is_empty() {
+        let is_crew = runs.iter().all(|(.., has_agent)| *has_agent) && self.are_of_lost();
+        let whole = self.runs_of(|at| self.session(at));
+        match (is_beside || is_crew) && !whole.0.is_empty() {
             true => whole,
             false => (runs, outside),
         }
     }
 
-    /// Whether these are different agents right below the same lost span, and nothing says that
-    /// anything stood around it.
-    fn are_of_lost(&self, agents: &[Option<usize>]) -> bool {
-        let parent = |agent: &Option<usize>| agent.and_then(|at| self.steps[at].parent);
-        let of_first = parent(&agents[0]);
-        let agent = |at: usize| Some(self.steps[at].is_tester).filter(|_| self.is(at, Kind::Agent));
-        let names = agents.iter().flatten().map(|at| agent(*at));
-        names.collect::<BTreeSet<_>>().len() > 1
+    /// Whether these are different agents or one conversation right below the same lost span, and
+    /// nothing says that anything stood around it.
+    fn are_of_lost(&self) -> bool {
+        let is_top = |at: &usize| self.owner(*at).0 == Some(*at);
+        let agents: Vec<usize> = self.kept.iter().copied().filter(is_top).collect();
+        let parents: BTreeSet<_> = agents.iter().map(|at| self.steps[*at].parent).collect();
+        let is_lost = |parent: &Option<usize>| parent.is_some_and(|at| self.steps[at].is_lost);
+        let name = |at: &usize| {
+            self.is(*at, Kind::Agent)
+                .then_some(self.steps[*at].is_tester)
+        };
+        let names: BTreeSet<_> = agents.iter().map(name).collect();
+        let talk = |agent: &usize| {
+            let mut own = self
+                .kept
+                .iter()
+                .filter(|at| self.owner(**at) == (Some(*agent), false));
+            own.find_map(|at| self.steps[*at].conversation)
+        };
+        let talks: BTreeSet<_> = agents.iter().map(talk).collect();
+        let known = talks.iter().flatten().count();
+        agents.len() > 1
             && self.roots().len() != 1
-            && of_first.is_some_and(|parent| self.steps[parent].is_lost)
-            && agents.iter().all(|agent| parent(agent) == of_first)
+            && parents.len() == 1
+            && parents.iter().all(is_lost)
+            && known < 2
+            && (names.len() > 1 || !talks.contains(&None))
     }
 
     /// The spans in the file that have no parent.
@@ -2536,8 +2854,18 @@ impl Reference {
         self.kept.iter().copied().filter(is_root).collect()
     }
 
-    fn runs_of(&self, agents: &[Option<usize>]) -> (Vec<Found>, usize) {
-        let mut runs = vec![(Vec::new(), 0); agents.len()];
+    /// The runs if each span belongs to that of the span that is given for it.
+    fn runs_of(&self, first: impl Fn(usize) -> Option<usize>) -> (Vec<Found>, usize) {
+        let of_runs = self
+            .kept
+            .iter()
+            .copied()
+            .filter(|at| first(*at) == Some(*at));
+        let mut keys: Vec<Option<usize>> = of_runs.map(Some).collect();
+        if keys.is_empty() {
+            keys.push(None);
+        }
+        let mut runs = vec![(Vec::new(), 0); keys.len()];
         let mut outside = 0;
         for at in self
             .kept
@@ -2545,23 +2873,22 @@ impl Reference {
             .copied()
             .filter(|at| self.is(*at, Kind::Call))
         {
-            let (owner, is_helped) = self.owner(at);
-            let run = agents.iter().position(|agent| *agent == owner);
-            let is_whole = agents == [None];
+            let is_helped = self.owner(at).1;
+            let run = keys.iter().position(|key| *key == first(at));
             let is_lost = self.way_up(at).1;
-            match run.or((is_whole || (is_lost && agents.len() == 1)).then_some(0)) {
+            match run.or((is_lost && keys.len() == 1).then_some(0)) {
                 _ if is_helped => runs[run.unwrap_or(0)].1 += 1,
                 Some(run) => runs[run].0.push(at),
                 None => outside += 1,
             }
         }
-        let runs = runs.into_iter().zip(agents);
-        let is_talk = |at: &usize| self.is(*at, Kind::Model) && self.steps[*at].parent.is_some();
-        let is_work = |at: &usize| !self.owner(*at).1 && (self.is_agent(*at) || is_talk(at));
-        let has_work = self.kept.iter().any(is_work);
-        let runs = runs.filter(|((own, helped), agent)| {
-            agent.is_some() || has_work || !own.is_empty() || *helped > 0
+        let runs = runs.into_iter().zip(keys);
+        let is_work = |at: usize| !self.owner(at).1 && (self.is_agent(at) || self.asks(at));
+        let runs = runs.filter(|((own, helped), key)| {
+            let mut spans = self.kept.iter().filter(|at| first(**at) == *key);
+            spans.any(|at| is_work(*at)) || !own.is_empty() || *helped > 0
         });
+        let runs = runs.map(|(run, key)| (run, key.filter(|at| self.is_agent(*at))));
         let runs = runs.map(|((mut own, helped), agent)| {
             own.sort_by_key(|at| self.steps[*at].start);
             let overlaps = own.iter().filter(|one| {
@@ -2600,7 +2927,7 @@ proptest! {
             let id = *at as u64 + 1;
             let parent = step.parent.map_or(0, |parent| parent as u64 + 1);
             let times = (step.start, step.start + step.lasts);
-            match step.kind {
+            let span = match step.kind {
                 Kind::Agent if step.is_tester => named(id, parent, times, "tester"),
                 Kind::Agent => agent(id, parent, times),
                 Kind::Runner => {
@@ -2613,11 +2940,15 @@ proptest! {
                 Kind::Call => call(id, parent, times, &format!("t{at}"), json!({})),
                 Kind::Model => span(id, parent, "x", times, json!({"gen_ai.operation.name": "chat"})),
                 Kind::Other => span(id, parent, "x", times, json!({})),
+            };
+            match step.conversation {
+                Some(name) => and(span, "session.id", &name.to_string()),
+                None => span,
             }
         });
         let spans: Vec<Value> = spans.collect();
         let text: Vec<String> = spans.chunks(spans.len().div_ceil(lines)).map(export).collect();
-        let reference = Reference { steps, kept };
+        let reference = Reference::new(steps, kept);
         let (mut expected, outside) = reference.runs();
         expected.sort();
 

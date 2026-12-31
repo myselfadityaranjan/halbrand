@@ -527,8 +527,8 @@ fn the_runs_of_one_file_are_repeats() {
     assert_eq!(ids, ["t/h/a", "t/h/a/2", "t/h/b"]);
     let several =
         "OpenTelemetry files with several runs: 1, for example h/a/t.jsonl. Each topmost \
-                   span of an agent is a run, and the runs of a file count as repeats of the task \
-                   that its path names.";
+                   span of an agent is a run, or each conversation without one, and the runs of a \
+                   file count as repeats of the task that its path names.";
     assert_eq!(import.report.warnings, [several]);
 
     write(
@@ -833,9 +833,9 @@ fn runs_that_may_be_incomplete_are_in_the_report() {
         [
             format!("{start} 1 lack spans that others name as their parent."),
             "OpenTelemetry traces without one span of an agent around all of their tool calls: 1, for \
-             example h/a/t.jsonl. All tool calls in such a trace count as one run. Some programs \
-             never write that span. Others write it when the agent ends, and then the run may be \
-             incomplete."
+             example h/a/t.jsonl. All tool calls in such a trace count as one run, or as one for \
+             each conversation in it. Some programs never write that span. Others write it when \
+             the agent ends, and then the run may be incomplete."
                 .to_owned()
         ]
     );

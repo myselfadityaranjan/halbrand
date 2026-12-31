@@ -32,7 +32,7 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | A traced program that an agent starts can add calls | If it sends its spans into the trace of the agent, the calls of tools in it count as calls of the agent. The import warns about them. | Reproduced |
 | Some tests count as `run` | A script such as `./run_tests.sh` or `python test_foo.py`. | Reproduced |
 | Very large single files are refused | This holds for a file, line or sample above 512 MB, or a smaller one with millions of tiny values. Write one file for each run. | Reproduced |
-| The memory limit is an estimate | One file made for this purpose can take about 4 GB. So can one file with a million runs, because each run needs about 4 KB until the study is written. | Reproduced |
+| The memory limit is an estimate | One file made for this purpose can take about 4 GB. One file with a million runs can take about 9 GB, because each run needs about 9 KB until the study is written. | Reproduced |
 | Packed traces have to be unpacked | Files that gzip packed are named but not read. | Reproduced |
 | `--out` can need the drive of its parent folder | The study is made beside the target and then moved, so an empty mounted drive as the target itself may fail. | From reading |
 
