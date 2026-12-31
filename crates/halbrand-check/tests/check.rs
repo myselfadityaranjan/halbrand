@@ -1226,9 +1226,10 @@ fn progress_counts_what_turns_out_not_to_be_needed() {
     };
     let (report, said) = watched(study, effort);
     assert_eq!(report.answer(), Answer::Yes);
-    // Each effect of a harness is 26 of 1296 parts, and they come last.
+    // The three effects of the harnesses come last, in any order. Each is 26 of 1296 parts, and the
+    // one of C is skipped at once.
     let before_last = said[said.len() - 2];
-    assert!(before_last >= 98, "{said:?}");
+    assert!(before_last >= 97, "{said:?}");
 }
 
 #[test]
