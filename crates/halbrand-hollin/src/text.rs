@@ -250,7 +250,7 @@ impl ModelResult {
                 "without a label, so nobody can say whether a name is right",
             ),
             (
-                known.withdrawn + outsider.withdrawn,
+                known.withdrawn.saturating_add(outsider.withdrawn),
                 "withdrawn after planning",
             ),
         ] {
