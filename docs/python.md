@@ -50,7 +50,7 @@ There are four ways to get a study:
 
 If you press Ctrl-C, a call stops. If it was nearly done, its result can still be in the study. If another program is changing the same study, a call waits until that is done. After a second it says so through Python's `logging`, under the name `halbrand`.
 
-You can use Halbrand in several threads or processes at once, such as those of `multiprocessing`. Each call uses all cores of the computer. To leave some for the other processes, set the environment variable [`RAYON_NUM_THREADS`](how-it-is-built.md#how-fast-it-is).
+You can use Halbrand in several threads or processes at once, such as those of `multiprocessing`. If you give a study to another process, it gets the path and opens the same folder. Each call uses all cores of the computer. To leave some for the other processes, set the environment variable [`RAYON_NUM_THREADS`](how-it-is-built.md#how-fast-it-is).
 
 ## Types for your editor
 

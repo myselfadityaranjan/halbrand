@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 import json
+import multiprocessing
 import os
 import subprocess
 import sys
@@ -198,3 +200,10 @@ def test_a_forked_process_does_not_wait_for_the_threads_of_the_old_one(tmp_path:
     folders = [str(tmp_path / "many"), str(tmp_path / "large")]
     command = [sys.executable, "-c", FORKED_WHILE_A_THREAD_READS, *folders]
     subprocess.run(command, check=True, timeout=120)
+
+
+def test_a_study_can_be_copied_and_sent_to_another_process(tmp_path: Path) -> None:
+    study = hb.Study.synthetic(tmp_path / "s.hb")
+    assert copy.deepcopy(study.bundle).read_labels() == study.bundle.read_labels()
+    with multiprocessing.get_context("spawn").Pool(1) as pool:
+        assert pool.apply_async(hb.Study.plan, [study]).get(60) == study.plan()

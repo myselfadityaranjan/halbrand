@@ -2,6 +2,7 @@
 
 from collections.abc import Iterable, Mapping, Sequence
 from os import PathLike
+from pathlib import Path
 from typing import Any, final
 
 from halbrand.continuity import (
@@ -72,6 +73,7 @@ class Study:
     """Each step returns its report as JSON text."""
 
     def __new__(cls, folder: str | PathLike[str]) -> Study: ...
+    def __getnewargs__(self) -> tuple[Path]: ...
     def plan(self) -> str: ...
     def check(self) -> str: ...
     def audit(
@@ -85,6 +87,7 @@ class Study:
 @final
 class Bundle:
     def __new__(cls, root: str | PathLike[str]) -> Bundle: ...
+    def __getnewargs__(self) -> tuple[Path]: ...
     @staticmethod
     def check_is_free(path: str | PathLike[str]) -> None: ...
     @staticmethod

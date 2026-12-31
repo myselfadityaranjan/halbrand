@@ -69,6 +69,11 @@ impl PyStudy {
         Self(folder)
     }
 
+    /// Lets Python copy it, and send it to another process.
+    fn __getnewargs__(&self) -> (&Path,) {
+        (&self.0,)
+    }
+
     fn plan(&self, py: Python<'_>) -> PyResult<String> {
         self.step(py, Study::plan)
     }
