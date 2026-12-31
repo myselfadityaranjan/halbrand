@@ -11,8 +11,8 @@ use crate::estimate::{real, Estimate};
 use crate::paired::{divided, resampled, Rates, Side};
 use crate::questions::{left_out, not_compared, places_of, questions, Place, Question};
 use crate::report::{
-    AtCutoff, Comparison, HarnessEffect, LengthAlone, Report, ScoreComparison, ScoreVerdict,
-    Verdict,
+    Answer, AtCutoff, Comparison, HarnessEffect, LengthAlone, Report, ScoreComparison,
+    ScoreVerdict, Verdict,
 };
 use crate::runs::{CheckError, Measure, Pair, Run, Runs, Shared, Tasks};
 use crate::watch::{unwatched, Parts, Watch, Work};
@@ -151,7 +151,7 @@ pub fn check_watched(study: Study, effort: Effort, watch: Watch) -> Result<Repor
             (question, found)
         })
         .collect();
-    judge(&mut comparisons, tasks, tasks_held_back, settings.tests);
+    judge(&mut comparisons);
     let mut scores: Vec<(Question, ScoreComparison)> = questions(agents, &scored, is_stopped)
         .into_iter()
         .filter_map(|question| {
@@ -164,6 +164,13 @@ pub fn check_watched(study: Study, effort: Effort, watch: Watch) -> Result<Repor
     let tests = steps.sum::<usize>() + scores.len();
     comparisons.retain(|(question, c)| question.is_worth(c.verdict.answer()));
     scores.retain(|(question, s)| question.is_worth(s.verdict.answer()));
+    let started = Runs::unchecked(&runs);
+    for (question, comparison) in &mut comparisons {
+        if comparison.verdict.answer() == Answer::CannotTell && question.places.len() == 2 {
+            let both = Shared::new(&question.in_all_versions().runs(&started));
+            comparison.count_tasks_needed(both.groups(), tasks, tasks_held_back, settings.tests);
+        }
+    }
     let mut left = left_out(&scored, scores.iter().map(|(question, _)| question));
     for (key, runs) in left_out(&acted, comparisons.iter().map(|(q, _)| q)) {
         left.entry(key).or_default().extend(runs);
@@ -193,12 +200,7 @@ pub fn check_watched(study: Study, effort: Effort, watch: Watch) -> Result<Repor
 }
 
 /// Reaches the verdicts, allowing for the number of tests that were made.
-fn judge(
-    comparisons: &mut [(Question, Comparison)],
-    tasks: usize,
-    held_back: usize,
-    most_tests: usize,
-) {
+fn judge(comparisons: &mut [(Question, Comparison)]) {
     let steps = comparisons.iter().flat_map(|(_, c)| &c.steps);
     let p: Vec<f64> = steps.map(|step| step.p).collect();
     let mut found = real(&p).into_iter();
@@ -207,7 +209,6 @@ fn judge(
             step.real = found.next().unwrap_or(false);
         }
         comparison.judge();
-        comparison.count_tasks_needed(tasks, held_back, most_tests);
     }
 }
 
@@ -256,7 +257,7 @@ fn compare<'a>(runs: &Runs<'a>, question: &Question<'a>, settings: Settings) -> 
     result.tasks = shared.groups();
     result.runs = pairs.iter().map(|p| shared.runs(p)).sum();
     // A run in another version is not without a partner. The report says what happened to it.
-    let whole = Shared::new(&question.whole(runs));
+    let whole = Shared::new(&question.in_all_versions().runs(runs));
     result.runs_left_out = whole.left_out(&question.runs_with_others(runs));
     if shared.groups() < MIN_TASKS || work.is_stopped() {
         return result;

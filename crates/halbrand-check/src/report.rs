@@ -177,8 +177,9 @@ pub struct Comparison {
     pub runs_left_out: [usize; 2],
     pub steps: Vec<AtCutoff>,
     pub verdict: Verdict,
-    /// About how many tasks the whole study needs to settle an answer that is unclear. This counts
+    /// About how many tasks both agents have to run to settle an answer that is unclear. This counts
     /// the ones that a plan would keep for later tests, and the ones that an agent does not finish.
+    /// The study may already have that many, if one of the agents did not run them all.
     pub tasks_needed: Option<usize>,
     /// Whether the tasks that are kept for later tests should settle an unclear answer, or would be
     /// enough to check at all where there are too few.
@@ -326,10 +327,16 @@ impl Comparison {
         })
     }
 
-    /// Says how many tasks the study needs, if the check could see `seen` of them and a plan keeps
-    /// `held_back` more. The others that it needs are taken to be like them, so just as many of them
-    /// are of use here.
-    pub(crate) fn count_tasks_needed(&mut self, seen: usize, held_back: usize, tests: usize) {
+    /// Says how many tasks both agents have to run. So far they have both `tried` some of those that
+    /// the check could see, and a plan keeps `held_back` more. New tasks are taken to be like them, so
+    /// just as many are of use here.
+    pub(crate) fn count_tasks_needed(
+        &mut self,
+        tried: usize,
+        seen: usize,
+        held_back: usize,
+        tests: usize,
+    ) {
         let study = seen + held_back;
         // Errors shrink with the root of the number of tasks.
         let with_all = (seen as f64 / study as f64).sqrt();
@@ -347,9 +354,9 @@ impl Comparison {
         };
         self.enough_with_held_back = held_back > 0 && enough;
         if self.verdict == Verdict::Unclear {
-            let needed = study as f64 * too_wide(widest).powi(2);
-            let rounded = ((needed / 10.0).ceil() * 10.0) as usize;
-            self.tasks_needed = Some(rounded).filter(|needed| *needed > study);
+            let so_far = (tried * study) as f64 / seen as f64;
+            let needed = (so_far * too_wide(widest).powi(2) / 10.0).ceil() * 10.0;
+            self.tasks_needed = (needed > so_far).then_some(needed as usize);
         }
     }
 
@@ -709,15 +716,21 @@ impl Report {
         let open = || rows.iter().filter(|row| !row.enough_with_held_back);
         let what = self.counted_as(2);
         let advice = open().next().unwrap_or(&rows[0]).advice()?;
-        let mut advice = advice.replace("independent tasks", what);
-        if let Some(needed) = open().filter_map(|row| row.tasks_needed).max() {
-            let kept = match self.tasks_held_back {
-                0 => "",
-                _ => ", of which a part is again kept for later tests",
-            };
-            advice += &format!(" About {needed} should settle it{kept}.");
+        let advice = advice.replace("independent tasks", what);
+        let Some(needed) = open().filter_map(|row| row.tasks_needed).max() else {
+            return Some(advice);
+        };
+        let kept = match self.tasks_held_back {
+            0 => "",
+            _ => ", of which a part is again kept for later tests",
+        };
+        if needed <= self.tasks + self.tasks_held_back {
+            return Some(format!(
+                "The study has enough {what}, but not both agents ran them. Run both on about \
+                 {needed} of the same ones{kept}."
+            ));
         }
-        Some(advice)
+        Some(format!("{advice} About {needed} should settle it{kept}."))
     }
 
     /// Whether the study says of some tasks that they are related. A group can also be one task.
@@ -1208,7 +1221,7 @@ mod tests {
         };
         change(&mut found);
         found.judge();
-        found.count_tasks_needed(100, 0, 1);
+        found.count_tasks_needed(100, 100, 0, 1);
         found
     }
 
@@ -1741,7 +1754,7 @@ YES. The gap between the scores of these agents changes with the harness.
         let steps = vec![at([(0.9, 0.05), (0.8, 0.05)], drop, false)];
         let mut found = judged(steps, |c| c.tasks = tasks);
         (found.tasks_needed, found.enough_with_held_back) = (None, false);
-        found.count_tasks_needed(100, held_back, 1);
+        found.count_tasks_needed(100, 100, held_back, 1);
         let json = serde_json::to_value(&found).unwrap();
         assert_eq!(json["enough_with_held_back"], found.enough_with_held_back);
         let report = Report {
@@ -1765,6 +1778,52 @@ YES. The gap between the scores of these agents changes with the harness.
         let (needed, said) = advice_after_a_plan((0.05, 0.2), 40, 0);
         assert_eq!(needed, Some(790));
         assert_eq!(said, "-> Collect more tasks. About 790 should settle it.");
+    }
+
+    #[test]
+    fn the_advice_counts_only_tasks_that_both_agents_tried() {
+        let advice = |tried: &[(usize, f64)], held_back| {
+            let found = tried.iter().map(|(tried, half)| {
+                let steps = vec![at([(0.9, 0.05), (0.8, 0.05)], (0.0, *half), false)];
+                let mut found = judged(steps, |_| ());
+                found.count_tasks_needed(*tried, 100, held_back, 1);
+                found
+            });
+            let found: Vec<Comparison> = found.collect();
+            let needed: Vec<_> = found.iter().map(|c| c.tasks_needed).collect();
+            let report = Report {
+                tasks_held_back: held_back,
+                ..report(found)
+            };
+            (needed, remarks(&report))
+        };
+        // An agent ran 10 of the 100 tasks, and 7.84 times as many are needed.
+        let (needed, said) = advice(&[(10, 0.2)], 0);
+        assert_eq!(needed, [Some(80)]);
+        assert_eq!(
+            said,
+            "-> The study has enough tasks, but not both agents ran them. Run both on about 80 of \
+             the same ones."
+        );
+        // A plan keeps a third of all tasks, so it also keeps a third of those.
+        let (needed, said) = advice(&[(10, 0.2)], 50);
+        assert_eq!(needed, [Some(120)]);
+        assert!(said.ends_with(
+            "Run both on about 120 of the same ones, of which a part is again kept for later tests."
+        ));
+        // 13 x 7.84 = 102 tasks are more than there are.
+        let (needed, said) = advice(&[(13, 0.2)], 0);
+        assert_eq!(needed, [Some(110)]);
+        let more = "-> Collect more tasks. About 110 should settle it.";
+        assert_eq!(said, more);
+        // One advice for several comparisons is for the one that needs the most.
+        let (needed, said) = advice(&[(10, 0.2), (13, 0.2)], 0);
+        assert_eq!(needed, [Some(80), Some(110)]);
+        assert!(said.ends_with(more), "{said}");
+        // 100 tasks are not more than 100.
+        let (needed, said) = advice(&[(12, 0.2)], 0);
+        assert_eq!(needed, [Some(100)]);
+        assert!(said.contains("Run both on about 100"), "{said}");
     }
 
     #[test]

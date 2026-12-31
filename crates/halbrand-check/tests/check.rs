@@ -1270,6 +1270,62 @@ fn the_effect_of_a_harness_takes_as_few_resamples_as_a_clear_answer() {
 }
 
 #[test]
+fn an_agent_that_ran_only_a_part_of_the_tasks_needs_no_new_ones() {
+    let cells = two_by_two([READS, EDITS], [READS, EDITS]);
+    let needed = |tasks: usize, by_b: usize, unfinished: usize| {
+        let mut study = study(tasks, &cells, 1);
+        let number = |run: &Run| run.task[1..].parse::<usize>().unwrap();
+        study
+            .runs
+            .retain(|run| run.agent == "A" || number(run) < by_b);
+        for run in &mut study.runs {
+            run.completed = number(run) < by_b - unfinished || run.agent == "A";
+        }
+        let report = ask(study);
+        let found = &report.comparisons[0];
+        assert_eq!(
+            (found.verdict, found.tasks),
+            (Verdict::Unclear, by_b - unfinished)
+        );
+        (found.tasks_needed.unwrap(), report.to_string())
+    };
+    // How many tasks A ran alone makes no difference.
+    let (alone, text) = needed(40, 40, 0);
+    assert!(
+        text.contains(&format!("-> Collect more tasks. About {alone} should")),
+        "{text}"
+    );
+    let (with_more, text) = needed(400, 40, 0);
+    assert_eq!(with_more, alone);
+    assert!(
+        text.contains("-> The study has enough tasks, but not both agents ran them."),
+        "{text}"
+    );
+    // Those that B tried and did not finish do: it will not finish all of the others either.
+    let (half_done, _) = needed(400, 80, 40);
+    assert!(half_done.abs_diff(2 * alone) <= 10, "{half_done} {alone}");
+}
+
+#[test]
+fn if_a_version_needs_more_tasks_the_others_do_too() {
+    let cells = two_by_two([READS, EDITS], [READS, EDITS]);
+    let report = ask(study_with_update(100, 50, &cells, &cells, 1));
+    assert_eq!(report.comparisons.len(), 2);
+    for version in &report.comparisons {
+        assert_eq!((version.tasks, version.verdict), (50, Verdict::Unclear));
+        let widths = version
+            .steps
+            .iter()
+            .map(|step| step.drop.high - step.drop.value);
+        // 2.8 errors have to fit into 10 points, and new tasks are spread over both versions.
+        let error = widths.fold(0.0, f64::max) / 1.96;
+        let needed = 100.0 * (2.8 * error / 0.1).powi(2);
+        let rounded = (needed / 10.0).ceil() as usize * 10;
+        assert_eq!(version.tasks_needed, Some(rounded));
+    }
+}
+
+#[test]
 fn a_task_that_nobody_completed_is_still_a_task_of_the_study() {
     let mut study = study(40, &two_by_two([READS, EDITS], [READS, EDITS]), 1);
     for run in study.runs.iter_mut().filter(|run| run.task == "t7") {

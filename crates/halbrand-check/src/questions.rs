@@ -103,6 +103,12 @@ impl<'a> Question<'a> {
         }
     }
 
+    /// The same question for all versions.
+    pub fn in_all_versions(&self) -> Self {
+        let places = self.places.iter().map(|place| Place::all(place.harness));
+        Self::new(self.agents, places)
+    }
+
     /// The runs of both agents in each place.
     pub fn runs(&self, runs: &Runs<'a>) -> Vec<Pair<'a>> {
         let of = |place: &Place<'a>| {
@@ -125,12 +131,6 @@ impl<'a> Question<'a> {
             true => Self::new(self.agents, self.places.iter().cloned()).runs(runs),
             false => self.runs(runs),
         }
-    }
-
-    /// The runs of both agents in the same harnesses, whatever their version.
-    pub fn whole(&self, runs: &Runs<'a>) -> Vec<Pair<'a>> {
-        let harnesses = self.places.iter().map(|place| Place::all(place.harness));
-        Self::new(self.agents, harnesses).runs(runs)
     }
 
     /// Whether a report should have this answer to it.

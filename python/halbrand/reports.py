@@ -305,9 +305,11 @@ class HarnessComparison(TypedDict):
     """Whether the harness could explain the difference between two agents.
 
     `versions_apart` says for each harness how much of the comparison is between runs in different
-    versions of it, from 0 to 1, or None if that is not known. `tasks_needed` counts all tasks of a
-    study, with the ones that a plan keeps for later tests. `enough_with_held_back` says that those
-    should settle an unclear answer, or would be enough to check at all where there are too few.
+    versions of it, from 0 to 1, or None if that is not known. `tasks_needed` is about how many
+    tasks both agents have to run. It counts the ones that they do not finish and the ones that a
+    plan keeps for later tests, and the study may already have that many. `enough_with_held_back`
+    says that the kept ones should settle an unclear answer, or would be enough to check at all
+    where there are too few.
     """
 
     agents: list[str]

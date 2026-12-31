@@ -132,7 +132,7 @@ The work is shared by all processor cores. The real case above takes about 10 se
 
 ## Which tasks it uses
 
-A study that you just imported is checked on all of its tasks. If you want to train a model later and test it on tasks that nobody has looked at, run `halbrand plan` first. `check` then uses only the development tasks and says how many it left alone. If they are too few, it says how many tasks the whole study needs, or that the ones left alone should be enough. If you check first, `plan`, `fit` and `test` warn that the test tasks have been seen.
+A study that you just imported is checked on all of its tasks. If you want to train a model later and test it on tasks that nobody has looked at, run `halbrand plan` first. `check` then uses only the development tasks and says how many it left alone. If they are too few, it says about how many tasks both agents have to run, or that the ones left alone should be enough. If you check first, `plan`, `fit` and `test` warn that the test tasks have been seen.
 
 ## How often it is wrong
 
@@ -150,7 +150,7 @@ We asked the check about made-up agents whose differences are known, 200 studies
 All other answers were "can't tell". In particular:
 
 - **It never said NO when the harness mattered**, in 3,240 studies of the last two kinds. It can say NO if the harness only weakens a difference: `holds` means that the drop is below 10 points, not that it is zero. When the difference was half as large in the second harness, 76 of 80 studies with 300 tasks said NO.
-- **A NO takes many tasks.** Where the harness does not matter, 80% of the studies with 100 tasks still end with "can't tell". The report says about how many tasks should settle it.
+- **A NO takes many tasks.** Where the harness does not matter, 80% of the studies with 100 tasks still end with "can't tell". The report says about how many tasks should settle it. If the study already has that many, and one of the agents did not run them all, it says that too.
 - **A false YES is rare.** The worst kind and size had 7 in 200. In 80 studies with 84 comparisons each, 1 had a false YES.
 - **The 95% intervals are a little too narrow in one case.** They held the true drop at least 93% of the time, except when the difference exists in only one harness. There it was 94% with 10 tasks and 82% with 300.
 
