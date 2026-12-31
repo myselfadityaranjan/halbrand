@@ -97,9 +97,6 @@ class SpanCounts(TypedDict):
     traces_without_calls: int
     unknown_operations: list[str]
     written_by: list[str]
-    lacking_spans: int
-    lacking_ends: int
-    incomplete_example: str | None
     without_agent: int
     without_agent_example: str | None
     files_of_several: int
