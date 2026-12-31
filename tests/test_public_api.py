@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import doctest
+import importlib
 import inspect
 import json
+import pkgutil
 import re
 import signal
 import subprocess
@@ -62,16 +64,61 @@ PUBLIC = {
     "zero_budget_intersection",
     "zero_error_upper_bound",
 }
+LISTED = {
+    "halbrand": PUBLIC,
+    "halbrand.adapters": {
+        "Actions",
+        "SHARED_ACTIONS",
+        "import_traces",
+        "list_tools",
+        "read_trace",
+        "shell_action",
+        "to_observations",
+    },
+    "halbrand.continuity": {
+        "ContinuityComparison",
+        "EnrolledReference",
+        "RobustContinuityComparator",
+        "evaluate_continuity_cohort",
+        "select_continuity_threshold",
+    },
+    "halbrand.demo": {
+        "DEFAULT_SEED",
+        "companion_agent_cohort",
+        "companion_continuity_cohort",
+        "east_west_panel",
+        "experiment_preset",
+        "grey_havens_archive",
+        "harness_study",
+        "nine_agent_benchmark",
+        "write_harness_traces",
+    },
+    "halbrand.models": {
+        "ESTIMATORS",
+        "EstimatorName",
+        "compute_agent_scorecard",
+        "estimators_for_input",
+        "score_model",
+    },
+    "halbrand.storage": {"RunBundle"},
+}
 
 
 def test_no_public_name_appears_or_goes_away_by_accident() -> None:
-    assert set(hb.__all__) == PUBLIC and len(hb.__all__) == len(PUBLIC)
-    assert all(hasattr(hb, name) for name in PUBLIC)
+    found = [module.name for module in pkgutil.walk_packages(hb.__path__, "halbrand.")]
+    public = [name for name in found if "._" not in name]
+    modules = [hb, *map(importlib.import_module, public)]
+    listed = {module.__name__: module.__all__ for module in modules if hasattr(module, "__all__")}
+    assert {name: sorted(names) for name, names in listed.items()} == {
+        name: sorted(names) for name, names in LISTED.items()
+    }
+    assert all(hasattr(sys.modules[name], one) for name, names in LISTED.items() for one in names)
 
 
 def test_users_do_not_meet_the_names_of_the_crates() -> None:
     """Only the page for those who want to change Halbrand explains them."""
-    kinds = ("docs/*.md", "examples/*", "studies/**/*.py", "studies/**/*.md", "python/**/*.py*")
+    kinds = ["docs/*.md", "examples/*", "studies/**/*.py", "studies/**/*.md"]
+    kinds += ["python/**/*.py", "python/**/*.pyi"]
     pages = [
         ROOT / "README.md",
         ROOT / "KNOWN_ISSUES.md",
