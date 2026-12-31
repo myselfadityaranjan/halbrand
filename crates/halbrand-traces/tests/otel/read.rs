@@ -318,6 +318,12 @@ fn a_crew_and_a_pipeline_are_one_run_with_all_their_agents() {
             &["1 shell edit", "2 shell read"],
         ],
     );
+    let traces = read(text).unwrap();
+    assert_eq!(names(&traces[0])[0], ("gen_ai.agent.name", "Coder"));
+    assert_eq!(names(&traces[1])[0], ("gen_ai.agent.name", "pipeline"));
+    // The span around the pipeline does not follow the conventions, so an error may be missing.
+    assert!(traces[0].origin.says_end);
+    assert!(!traces[1].origin.says_end);
 }
 
 #[test]
@@ -1219,6 +1225,81 @@ fn an_error_of_the_model_service_means_that_the_run_did_not_end_by_itself() {
     }
     assert_eq!(ended(Some("499"), json!({}), &[]), Ok(false));
     assert_eq!(ended(Some("600"), json!({}), &[]), Ok(false));
+}
+
+#[test]
+fn the_last_agents_of_a_run_say_how_it_ended() {
+    let of = |id, parent, operation: &str, times, error: &str| {
+        let fields = json!({"gen_ai.operation.name": operation, "error.type": error});
+        span(id, parent, operation, times, fields)
+    };
+    let tool = |id, parent, second| call(id, parent, (second, second), "a", json!({}));
+    let ended = |spans: &[Value]| {
+        let trace = only(&export(spans));
+        let says_end = trace.origin.says_end;
+        let actions = trace.actions.map_err(|problem| problem.to_string());
+        actions.map(|actions| (actions.tools.len(), says_end))
+    };
+    let refused = |reason: &str| Err(format!("the run did not end by itself: {reason}"));
+    let limit = "openai.RateLimitError";
+    // A workflow, or the agent once more, around the agent that met the error.
+    for runner in ["invoke_workflow", "invoke_agent"] {
+        let around = |of_runner: &str, error: &str| {
+            ended(&[
+                of(1, 0, runner, (0, 9), of_runner),
+                of(2, 1, "invoke_agent", (1, 8), error),
+                tool(3, 2, 2),
+            ])
+        };
+        assert_eq!(around("", ""), Ok((1, true)));
+        assert_eq!(around("", limit), refused(limit));
+        assert_eq!(around("", "429"), refused("HTTP 429"));
+        assert_eq!(around("", "_OTHER"), Ok((1, false)));
+        assert_eq!(around("_OTHER", limit), refused(limit));
+        assert_eq!(around("_OTHER", ""), Ok((1, false)));
+        assert_eq!(around(limit, ""), refused(limit));
+    }
+    // The first of these agents ends when the second one starts, or some time later.
+    let two = |first_end, first: &str, second: &str| {
+        ended(&[
+            of(1, 0, "invoke_workflow", (0, 9), ""),
+            of(2, 1, "invoke_workflow", (0, first_end), ""),
+            of(3, 2, "invoke_agent", (0, first_end), first),
+            tool(4, 3, 1),
+            of(5, 1, "invoke_agent", (4, 8), second),
+            tool(6, 5, 5),
+        ])
+    };
+    for end in [3, 4] {
+        // The run went on after what happened to the first one.
+        assert_eq!(two(end, limit, ""), Ok((2, true)));
+        assert_eq!(two(end, "_OTHER", ""), Ok((2, true)));
+        assert_eq!(two(end, "", limit), refused(limit));
+        assert_eq!(two(end, "", "_OTHER"), Ok((2, false)));
+    }
+    assert_eq!(two(5, limit, ""), refused(limit));
+    assert_eq!(two(5, "_OTHER", ""), Ok((2, false)));
+    // A subagent does not end the run.
+    let helped = [
+        agent(1, 0, (0, 9)),
+        tool(2, 1, 1),
+        of(3, 2, "invoke_agent", (1, 9), limit),
+        tool(4, 3, 2),
+    ];
+    assert_eq!(ended(&helped), Ok((1, true)));
+    // Nothing says when an agent without an end stopped.
+    let without_end = of(2, 1, "invoke_agent", (0, 1), "_OTHER");
+    let without_end = with(without_end, "endTimeUnixNano", "0");
+    let open = [
+        of(1, 0, "invoke_workflow", (0, 9), ""),
+        with(without_end, "droppedAttributesCount", 1),
+        tool(3, 2, 1),
+        agent(4, 1, (4, 8)),
+    ];
+    assert_eq!(ended(&open), Ok((1, false)));
+    let trace = only(&export(&open));
+    let spans = spans_of(&trace);
+    assert!(spans.lacks_ends && spans.lacks_attributes);
 }
 
 #[test]

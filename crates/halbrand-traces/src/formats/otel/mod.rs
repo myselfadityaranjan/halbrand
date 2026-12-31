@@ -4,6 +4,7 @@ mod names;
 mod runs;
 mod span;
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use halbrand_anor::shortened;
@@ -98,13 +99,12 @@ impl File<'_> {
         let first = |names| all().find_map(|span| span.first(names));
         let conversation = first(CONVERSATION);
         let service = all().find_map(|span| span.service);
-        let agents = run.spans.iter().filter(|at| {
-            let role = self.roles[**at];
-            matches!(role, Role::Agent(_))
-        });
-        let mut agents = run.agent.iter().chain(agents);
+        let last_agents = self.last_agents(run);
+        let named = |agent: &&Span| agent.first(AGENT_NAME).is_some();
+        let agents = self.agents(run).filter(named);
+        let outermost = agents.min_by_key(|agent| (agent.start, Reverse(agent.end)));
         let names = [
-            agents.find_map(|at| self.spans[*at].first(AGENT_NAME)),
+            outermost.and_then(|agent| agent.first(AGENT_NAME)),
             service.map(|service| (SERVICE, service)),
             conversation,
         ];
@@ -122,18 +122,17 @@ impl File<'_> {
             calls_outside: run.outside,
             ..Spans::default()
         };
-        let actions = self.read_actions(run, &mut found);
+        let actions = self.read_actions(run, &last_agents, &mut found);
         Trace {
             origin: Origin {
                 model: first(MODEL).map(|(_, model)| model.to_owned()),
                 // The convention asks for the error that ended the work of an agent. Others leave
                 // it out. An error that is left here is not known.
-                says_end: agent.is_some_and(|agent| {
-                    let operation = agent.text(OPERATION);
-                    let is_of_convention =
-                        operation.is_some_and(|name| name.starts_with("invoke_"));
-                    is_of_convention && agent.error().is_none()
-                }),
+                says_end: !last_agents.is_empty()
+                    && last_agents.iter().all(|agent| {
+                        let operation = agent.text(OPERATION).unwrap_or_default();
+                        operation.starts_with("invoke_") && agent.error().is_none()
+                    }),
                 spans: Some(found),
                 ..Origin::default()
             },
@@ -146,11 +145,34 @@ impl File<'_> {
         places.iter().map(|at| &self.spans[*at])
     }
 
-    fn read_actions(&self, run: &Run, found: &mut Spans) -> Result<Actions, TraceError> {
-        let agent = run.agent.map(|at| &self.spans[at]);
-        let error = agent.and_then(Span::error);
-        refuse_outage(error)?;
-        refuse_outage_code(error)?;
+    /// The agents of a run, without its subagents. That is more than one only if the topmost one
+    /// started the others.
+    fn agents<'s>(&'s self, run: &'s Run) -> impl Iterator<Item = &'s Span<'s>> {
+        let is_agent = |at: &&usize| matches!(self.roles[**at], Role::Agent(_));
+        let agents = run.spans.iter().filter(is_agent);
+        agents.map(|at| &self.spans[*at])
+    }
+
+    /// Those of them that say how the run ended. If another one started after an agent had ended,
+    /// the run went on, whatever happened to the first.
+    fn last_agents<'s>(&'s self, run: &'s Run) -> Vec<&'s Span<'s>> {
+        let last_start = self.agents(run).filter_map(|agent| agent.start).max();
+        let is_last = |agent: &&Span| {
+            agent.start >= last_start || agent.end.is_none_or(|end| Some(end) > last_start)
+        };
+        self.agents(run).filter(is_last).collect()
+    }
+
+    fn read_actions(
+        &self,
+        run: &Run,
+        last_agents: &[&Span],
+        found: &mut Spans,
+    ) -> Result<Actions, TraceError> {
+        for error in last_agents.iter().map(|agent| agent.error()) {
+            refuse_outage(error)?;
+            refuse_outage_code(error)?;
+        }
         if run.calls.is_empty() {
             return Err(match run.of_subagents {
                 0 => self.no_calls(run.spans.iter().copied()),
@@ -199,8 +221,8 @@ impl File<'_> {
             let ms = i64::try_from(start / NANOSECONDS_PER_MS).ok();
             recorder.call(tool, &arguments.map_or(Value::Null, Value::Object), ms);
         }
-        found.lacks_ends |= agent.is_some_and(|agent| agent.end.is_none());
-        found.lacks_attributes |= agent.is_some_and(|agent| agent.has_lost_attributes);
+        found.lacks_ends |= last_agents.iter().any(|agent| agent.end.is_none());
+        found.lacks_attributes |= last_agents.iter().any(|agent| agent.has_lost_attributes);
         found.overlapping_calls = overlapping(&times);
         Ok(recorder.finish(None))
     }
@@ -256,7 +278,7 @@ fn most_common<'a>(names: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
         *counts.entry(name).or_default() += 1;
     }
     let mut names: Vec<_> = counts.into_iter().collect();
-    names.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    names.sort_by_key(|(_, count)| Reverse(*count));
     names
         .into_iter()
         .take(NAMES)
