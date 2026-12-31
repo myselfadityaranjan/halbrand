@@ -1,7 +1,7 @@
 //! What happens to events between the device and the replay: the clock conversion and the queue.
 
 use halbrand_anor::{
-    AssessmentState, ClockDomain, InputMode, ObservationRecord, PhysicalUnit, MAX_EXACT_INTEGER,
+    AssessmentState, ClockDomain, InputMode, ObservationRecord, MAX_EXACT_INTEGER,
 };
 use halbrand_ithil::{
     replay_trial, to_server_clock, BatchClock, BoundedIngestionQueue, IthilError, ReplayConfig,
@@ -9,22 +9,10 @@ use halbrand_ithil::{
 
 fn on_device(seq: u64, at_ms: i64) -> ObservationRecord {
     ObservationRecord {
-        trial_id: "t".into(),
         stream_id: "page".into(),
-        seq,
-        event_kind: "read".into(),
-        occurred_ms: at_ms,
-        available_ms: at_ms,
-        device_ms: None,
         clock_domain: ClockDomain::DeviceMonotonic,
-        unit: PhysicalUnit::Count,
-        value: None,
-        dx: None,
-        dy: None,
-        segment_id: 0,
         input_mode: InputMode::MouseKeyboard,
-        quality_flags: vec![],
-        revision: 1,
+        ..ObservationRecord::new("t", seq, "read", at_ms, at_ms)
     }
 }
 

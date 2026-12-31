@@ -329,6 +329,12 @@ fn fields_that_are_left_out_get_their_usual_value() {
         record::<LabelRecord>(1, row(&given)).unwrap(),
         label("t1", "A")
     );
+
+    let given = [("trial_id", text("t1"))];
+    assert_eq!(
+        record::<OutcomeRecord>(1, row(&given)).unwrap(),
+        OutcomeRecord::new("t1")
+    );
 }
 
 #[test]

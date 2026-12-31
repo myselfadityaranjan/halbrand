@@ -88,10 +88,8 @@ fn an_import_stores_how_the_runs_ended() {
     }
     let study = import(&folder, &ImportOptions::default()).unwrap();
     let expected = OutcomeRecord {
-        trial_id: "t0/one/alpha".to_owned(),
-        score: None,
-        solved: None,
         cost_usd: Some(0.25),
+        ..OutcomeRecord::new("t0/one/alpha")
     };
     assert_eq!(study.bundle().tables().unwrap().outcomes, [expected]);
 }

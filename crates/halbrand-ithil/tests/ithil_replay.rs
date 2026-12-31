@@ -5,24 +5,7 @@ use halbrand_anor::{
 use halbrand_ithil::{replay_trial, IthilError, QuarantinePolicy, ReplayConfig, ReplaySummary};
 
 fn ev(seq: u64, kind: &str, occurred_ms: i64, available_ms: i64) -> ObservationRecord {
-    ObservationRecord {
-        trial_id: "t-01".into(),
-        stream_id: "main".into(),
-        seq,
-        event_kind: kind.into(),
-        occurred_ms,
-        available_ms,
-        device_ms: None,
-        clock_domain: ClockDomain::ServiceAvailability,
-        unit: PhysicalUnit::Count,
-        value: None,
-        dx: None,
-        dy: None,
-        segment_id: 0,
-        input_mode: InputMode::Programmatic,
-        quality_flags: vec![],
-        revision: 1,
-    }
+    ObservationRecord::new("t-01", seq, kind, occurred_ms, available_ms)
 }
 
 #[test]

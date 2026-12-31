@@ -97,10 +97,9 @@ pub fn harness(seed: u64) -> Result<MadeUpStudy, DemoError> {
         let id = format!("{}/{}/{}", run.task, run.harness, run.agent);
         let steps = (1..).zip(run.actions.iter().map(|action| action.as_str()));
         study.outcomes.push(OutcomeRecord {
-            trial_id: id.clone(),
-            score: None,
             solved: Some(run.solved),
             cost_usd: Some(run.cost_usd),
+            ..OutcomeRecord::new(&id)
         });
         RECORDER.add(
             &mut study,

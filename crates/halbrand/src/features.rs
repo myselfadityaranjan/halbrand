@@ -167,7 +167,6 @@ pub(crate) fn as_views(table: FeatureTable) -> Vec<FeatureView> {
 
 #[cfg(test)]
 mod tests {
-    use halbrand_anor::{ClockDomain, InputMode, PhysicalUnit};
     use proptest::prelude::*;
 
     use super::*;
@@ -177,24 +176,8 @@ mod tests {
     /// Trials whose events are given as places in their stream and kinds.
     fn recorded(trials: &[Vec<(u64, usize)>]) -> Vec<TrialEvents> {
         let trials = trials.iter().enumerate();
-        let event = |trial: &str, seq, kind: usize| ObservationRecord {
-            trial_id: trial.to_owned(),
-            stream_id: "main".to_owned(),
-            seq,
-            event_kind: KINDS[kind].to_owned(),
-            occurred_ms: 0,
-            available_ms: 0,
-            device_ms: None,
-            clock_domain: ClockDomain::ServiceAvailability,
-            unit: PhysicalUnit::Count,
-            value: None,
-            dx: None,
-            dy: None,
-            segment_id: 0,
-            input_mode: InputMode::Programmatic,
-            quality_flags: Vec::new(),
-            revision: 1,
-        };
+        let event =
+            |trial: &str, seq, kind: usize| ObservationRecord::new(trial, seq, KINDS[kind], 0, 0);
         trials
             .map(|(i, events)| {
                 let trial_id = format!("t{i}");

@@ -168,29 +168,44 @@ white_tree
 
 <!-- run -->
 ```rust
-use halbrand::records::{AssignmentRecord, PlannedRole, TerminalStatus};
+use halbrand::records::{
+    AssignmentRecord, ClockDomain, ContextRecord, LabelRecord, ObservationRecord, PlannedRole,
+    TerminalStatus, Trust,
+};
 use halbrand::{NewStudy, Study};
 
 let settings = std::fs::read_to_string("rust.hb/study.toml")?;
 let study = Study::create("my-study.hb", &settings, NewStudy::default())?;
-study.bundle().write_assignments(&[AssignmentRecord {
-    trial_id: "task-1/terminal/careful".into(),
-    block_id: "task-1".into(),
-    planned_role: PlannedRole::Known,
-    source_revision: "v1".into(),
-    started_ms: 0,
-    terminal_status: TerminalStatus::Completed,
-    reason: None,
-    participant_id: None,
-    dropped_events: 0,
-}])?;
+let bundle = study.bundle();
+
+// The name of the run, its task, and whether a model may name its agent.
+let run = "task-1/terminal/careful";
+let done = AssignmentRecord::new(run, "task-1", PlannedRole::Known);
+let too_slow = AssignmentRecord {
+    terminal_status: TerminalStatus::TimedOut,
+    ..AssignmentRecord::new("task-2/terminal/careful", "task-2", PlannedRole::Known)
+};
+bundle.write_assignments(&[done, too_slow])?;
+
+let actions = (0..).zip(["read", "edit", "test"]);
+let events = actions.map(|(place, action)| {
+    // This study counts steps, so the number of the step stands for both times.
+    let step = place as i64 + 1;
+    ObservationRecord {
+        clock_domain: ClockDomain::StepOrder,
+        ..ObservationRecord::new(run, place, action, step, step)
+    }
+});
+bundle.write_observations(&events.collect::<Vec<_>>())?;
+bundle.write_context(&[ContextRecord::new(run, "task-1", "terminal")])?;
+bundle.write_labels(&[LabelRecord::new(run, "careful")], Trust::default())?;
 ```
 
-- `write_labels` also takes a `Trust`. `Trust::default()` accepts only labels that a lab verified. For others, set `inferred` or `self_declared` to `true`.
+- `new` takes what every row must have. All other fields get the value in the column "If left out" of [Files of a study](data-contract.md#tables-and-columns). That page also explains each field, with a complete example in Python.
+- To give another field a value, end the row with `..AssignmentRecord::new(...)` as above. Then your program still compiles if a later version adds a field.
+- `new` expects times of your server, in milliseconds from the start of the run. For steps, set `clock_domain` to `ClockDomain::StepOrder`. A study refuses the wrong one.
+- `Trust::default()` accepts only labels that a lab verified. For others, set `inferred` or `self_declared` to `true`.
 - The field `factors` of a `ContextRecord` holds the version of the harness and fields of your own: `[("harness_version".to_string(), Some(Factor::Text("1.4".into())))].into()`.
-- Use `ClockDomain::StepOrder` for steps, and `ClockDomain::ServiceAvailability` for times of your server.
-
-A row needs every field. The column "If left out" in [Files of a study](data-contract.md#tables-and-columns) gives the usual value of each. That page also says which tables a study needs, with a complete example in Python.
 
 ## When something goes wrong
 

@@ -206,7 +206,7 @@ fn of_design(contents: &Contents) -> Result<StudyTables> {
 
 #[cfg(test)]
 mod tests {
-    use halbrand_anor::{InputMode, LabelRecord, LabelSource};
+    use halbrand_anor::LabelRecord;
     use halbrand_bundle::{Bundle, NewStudy, Trust};
     use halbrand_westfold::TrialSplitRow;
     use proptest::prelude::*;
@@ -269,47 +269,25 @@ mod tests {
         let bundle = Bundle::create(folder.join("s.hb"), STUDY, NewStudy::default()).unwrap();
         let trials = || trials.iter().enumerate();
         let assignments = trials().map(|(i, trial)| AssignmentRecord {
-            trial_id: name(i),
-            block_id: format!("b{}", i / 2),
-            planned_role: trial.planned,
-            source_revision: "v1".to_owned(),
-            started_ms: 0,
             terminal_status: match trial.completed {
                 true => TerminalStatus::Completed,
                 false => TerminalStatus::TimedOut,
             },
-            reason: None,
-            participant_id: None,
             dropped_events: trial.dropped,
+            ..AssignmentRecord::new(name(i), format!("b{}", i / 2), trial.planned)
         });
         let assignments: Vec<_> = assignments.collect();
         bundle.write_assignments(&assignments).unwrap();
         // The other tables are in another order, and leave trials out.
-        let labels = trials().rev().filter_map(|(i, trial)| {
-            Some(LabelRecord {
-                trial_id: name(i),
-                interval_start_ms: 0,
-                interval_end_ms: 0,
-                target: trial.label?.to_owned(),
-                source: LabelSource::VerifiedLab,
-                confidence: 1.0,
-                segment_id: None,
-            })
-        });
+        let labels = trials().rev();
+        let labels = labels.filter_map(|(i, trial)| Some(LabelRecord::new(name(i), trial.label?)));
         let labels: Vec<_> = labels.collect();
         bundle.write_labels(&labels, Trust::default()).unwrap();
         let context = trials().rev().filter_map(|(i, trial)| {
             Some(ContextRecord {
-                trial_id: name(i),
-                task_lineage: format!("task {i}"),
-                application_family: "default".to_owned(),
-                runner: trial.runner?.to_owned(),
-                input_mode: InputMode::Programmatic,
                 condition: String::new(),
-                platform: String::new(),
-                protocol: String::new(),
                 source_granularity: SourceGranularity::SummaryOnly,
-                factors: BTreeMap::new(),
+                ..ContextRecord::new(name(i), format!("task {i}"), trial.runner?)
             })
         });
         let context: Vec<_> = context.collect();

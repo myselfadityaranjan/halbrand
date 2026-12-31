@@ -7,9 +7,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use halbrand_anor::{
-    sha256_hex, AssignmentRecord, ClockDomain, ContextRecord, Factor, ImportedWith, InputMode,
-    LabelRecord, LabelSource, ObservationRecord, OutcomeRecord, PhysicalUnit, PlannedRole,
-    SourceGranularity, TerminalStatus, LONGEST_FACTOR, LONGEST_TEXT,
+    sha256_hex, AssignmentRecord, ClockDomain, ContextRecord, Factor, ImportedWith, LabelRecord,
+    LabelSource, ObservationRecord, OutcomeRecord, PlannedRole, TerminalStatus, LONGEST_FACTOR,
+    LONGEST_TEXT,
 };
 use halbrand_bundle::{Bundle, BundleError, NewStudy, Records, StoredReport, Trust};
 use halbrand_traces::{
@@ -295,16 +295,11 @@ pub(crate) fn records(trials: &[Trial]) -> Records {
 }
 
 fn assignment(trial: &Trial) -> AssignmentRecord {
+    let role = match trial.outsider {
+        true => PlannedRole::Outsider,
+        false => PlannedRole::Known,
+    };
     AssignmentRecord {
-        trial_id: trial.trial_id.clone(),
-        block_id: trial.block_id.clone(),
-        planned_role: if trial.outsider {
-            PlannedRole::Outsider
-        } else {
-            PlannedRole::Known
-        },
-        source_revision: "v1".to_owned(),
-        started_ms: 0,
         terminal_status: match trial.failed {
             Some(_) => TerminalStatus::Failed,
             None => TerminalStatus::Completed,
@@ -316,8 +311,7 @@ fn assignment(trial: &Trial) -> AssignmentRecord {
             };
             reason.to_owned()
         }),
-        participant_id: None,
-        dropped_events: 0,
+        ..AssignmentRecord::new(&trial.trial_id, &trial.block_id, role)
     }
 }
 
@@ -326,26 +320,13 @@ pub(crate) fn observations<'a>(
     trial_id: &'a str,
     actions: &'a [(u32, Action)],
 ) -> impl Iterator<Item = ObservationRecord> + 'a {
-    (0..)
-        .zip(actions)
-        .map(|(seq, (step, action))| ObservationRecord {
-            trial_id: trial_id.to_owned(),
-            stream_id: "main".to_owned(),
-            seq,
-            event_kind: action.to_string(),
-            occurred_ms: i64::from(*step),
-            available_ms: i64::from(*step),
-            device_ms: None,
+    (0..).zip(actions).map(move |(seq, (step, action))| {
+        let step = i64::from(*step);
+        ObservationRecord {
             clock_domain: ClockDomain::StepOrder,
-            unit: PhysicalUnit::Count,
-            value: None,
-            dx: None,
-            dy: None,
-            segment_id: 0,
-            input_mode: InputMode::Programmatic,
-            quality_flags: Vec::new(),
-            revision: 1,
-        })
+            ..ObservationRecord::new(trial_id, seq, action.as_str(), step, step)
+        }
+    })
 }
 
 fn context(trial: &Trial) -> ContextRecord {
@@ -357,16 +338,8 @@ fn context(trial: &Trial) -> ContextRecord {
         .into_iter()
         .filter_map(|(name, text)| Some((name.to_owned(), Some(Factor::Text(factor(text)?)))));
     ContextRecord {
-        trial_id: trial.trial_id.clone(),
-        task_lineage: lineage(&trial.task),
-        application_family: "default".to_owned(),
-        runner: trial.harness.clone(),
-        input_mode: InputMode::Programmatic,
-        condition: "default".to_owned(),
-        platform: String::new(),
-        protocol: String::new(),
-        source_granularity: SourceGranularity::EventStream,
         factors: factors.collect(),
+        ..ContextRecord::new(&trial.trial_id, lineage(&trial.task), &trial.harness)
     }
 }
 
@@ -398,13 +371,8 @@ fn one_line(text: &str, longest: usize) -> String {
 
 fn label(trial: &Trial) -> LabelRecord {
     LabelRecord {
-        trial_id: trial.trial_id.clone(),
-        interval_start_ms: 0,
-        interval_end_ms: 0,
-        target: trial.agent.clone(),
         source: LabelSource::SelfDeclared,
-        confidence: 1.0,
-        segment_id: None,
+        ..LabelRecord::new(&trial.trial_id, &trial.agent)
     }
 }
 

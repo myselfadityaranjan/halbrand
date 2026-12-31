@@ -5,111 +5,151 @@ use serde::{Deserialize, Serialize};
 use crate::error::{AnorError, AnorResult};
 use crate::text::is_invisible;
 
-/// The two distinct research recipes supported by Halbrand.
-/// A common record format does not force a common model or scoring rule.
+/// What a study is for. Each kind has its own models and scores.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RecipeKind {
+    /// Tells agents apart. Every command works on such a study.
     Agent,
+    /// Asks whether a session is still by the same person. No command does, but there are functions
+    /// for it.
     EnrolledContinuity,
 }
 
-/// What a study says about its subjects, from the way a person used an agent to the exact model.
+/// What the names in a study stand for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ClaimLevel {
+    /// A person or a program. No study can use it.
     OperatorMode,
+    /// A harness. No study can use it.
     Runner,
+    /// A family of models.
     ModelFamily,
+    /// One exact release of a model.
     ModelRelease,
+    /// A person. No study can use it.
     EnrolledContinuity,
 }
 
-/// Clock domain governing an observation timestamp pair.
+/// Where the times of an event come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ClockDomain {
+    /// The clock of your server. For a study with `cutoffs_ms`.
     ServiceAvailability,
+    /// The clock of the device. A study refuses it, because such times cannot be compared with a
+    /// cutoff.
     DeviceMonotonic,
+    /// The clock of the device, with times that were converted to those of the server.
     MappedCrossClock,
-    /// Step numbers, for traces that record the order of actions but no times.
+    /// No clock. The numbers of the steps stand in for times. For a study with `cutoffs_steps`.
     StepOrder,
 }
 
-/// Explicit physical units attached to every observation and feature dimension.
+/// What a number counts or measures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PhysicalUnit {
+    /// How many there are of something.
     Count,
+    /// Thousandths of a second.
     Milliseconds,
+    /// A share of a whole, or one amount divided by another of its kind.
     Ratio,
+    /// A number without a unit.
     Dimensionless,
+    /// 1 for yes and 0 for no.
     BooleanFlag,
+    /// Points on a screen.
     Pixels,
+    /// How far something was scrolled, as the recorder measures it.
     ScrollDelta,
 }
 
-/// Terminal execution state for a planned trial in the assignment register.
-/// Timed-out, interrupted, failed, and no-action attempts must be preserved.
+/// How a run ended. Runs that did not complete stay in the study, but no model learns from them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TerminalStatus {
+    /// It ended normally, whether or not it solved its task.
     Completed,
+    /// It took too long.
     TimedOut,
+    /// Something else ended it.
     Interrupted,
+    /// It broke, or it left nothing that can be read.
     Failed,
+    /// The agent did nothing.
     NoAction,
 }
 
-/// Planned experimental role of an assigned trial.
+/// What a run is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlannedRole {
+    /// It is by an agent under `candidates` in `study.toml`, which a model may name.
     Known,
+    /// It is by an agent that a model must not name.
     Outsider,
+    /// It is by the person whose sessions are compared. No command uses it.
     Enrolled,
+    /// It is by another person than that one. No command uses it.
     Nonmate,
 }
 
-/// Explicit assessment outcome states.
-/// A blank value never implies rejection; silence is always categorized.
+/// Whether a model gave a name to a run, or why it did not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AssessmentState {
+    /// The model gave a name.
     Issued,
+    /// The model was not sure, or may not give names.
     Abstain,
+    /// The run shows too little, or did not finish.
     Insufficient,
+    /// The view does not cover this kind of recording.
     Unsupported,
+    /// Events contradict each other or were lost.
     Degraded,
 }
 
-/// Input channel modality; extractors bind explicitly to supported modes.
+/// How an input was made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InputMode {
+    /// With a mouse and a keyboard.
     MouseKeyboard,
+    /// With fingers on a screen.
     Touch,
+    /// With a pen on a screen.
     Pen,
+    /// With a device or a program that helps people who cannot use the others.
     Assisted,
+    /// By a program, as agents do it.
     Programmatic,
+    /// Nobody noted it.
     Unknown,
 }
 
-/// Whether a telemetry source preserves event-level chronology or only sorted aggregates.
+/// Whether a recording says in which order things happened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceGranularity {
+    /// It does.
     EventStream,
+    /// It does not. Views that need the order cannot use such a run.
     SummaryOnly,
 }
 
-/// Provenance of a ground-truth label. Self-declared names cannot silently
-/// enter primary verified evaluation.
+/// How someone knows which agent a run is from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LabelSource {
+    /// Whoever ran the agent made sure of it.
     VerifiedLab,
+    /// The trace or the agent says so.
     SelfDeclared,
+    /// Someone concluded it from other facts.
     Inferred,
 }
 
@@ -181,58 +221,138 @@ impl TryFrom<String> for QualityFlag {
     }
 }
 
-/// One row per planned trial in `assignments.parquet`, including failures and timeouts.
+/// A row of `assignments.parquet`: a run that was planned, whatever became of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssignmentRecord {
+    /// Names the run in all tables: 1 to 64 ASCII letters, digits, `-`, `_`, `/` or `.`.
     pub trial_id: String,
+    /// Runs that should be compared with each other share a block. This is usually the task, so it
+    /// must not be another one for every run. Its form is that of `trial_id`.
     pub block_id: String,
+    /// Whether a model may name the agent.
     pub planned_role: PlannedRole,
+    /// Which version of your recordings the run came from. For your own use.
     pub source_revision: String,
+    /// When the run started, in milliseconds on any clock you like. For your own use.
     pub started_ms: i64,
+    /// How the run ended. Only completed runs are used for training.
     pub terminal_status: TerminalStatus,
+    /// Why it ended that way.
     #[serde(default)]
     pub reason: Option<String>,
-    /// Optional scoped participant key, for the withdrawal and lineage of a person only;
-    /// strictly excluded from default observation views.
+    /// Whose run it was, so that a person can withdraw all of their runs at once. No feature uses
+    /// it. Its form is that of `trial_id`.
     #[serde(default)]
     pub participant_id: Option<String>,
-    /// Events the recorder lost, for example because its queue was full. A trial that lost any
-    /// is degraded: it is kept, but neither trained on nor named.
+    /// How many events the recorder lost, for example because its queue was full. A run that lost
+    /// any stays in the study, but no model learns from it or names it.
     #[serde(default)]
     pub dropped_events: u64,
 }
 
-/// Content-free behavioral event keyed by `(trial_id, stream_id, seq)`.
-/// Free-form payloads, typed text, key identities, screenshots, and full URLs are forbidden.
+impl AssignmentRecord {
+    /// A run that completed and lost no events. Its `source_revision` is `v1`.
+    pub fn new(
+        trial_id: impl Into<String>,
+        block_id: impl Into<String>,
+        planned_role: PlannedRole,
+    ) -> Self {
+        Self {
+            trial_id: trial_id.into(),
+            block_id: block_id.into(),
+            planned_role,
+            source_revision: "v1".to_owned(),
+            started_ms: 0,
+            terminal_status: TerminalStatus::Completed,
+            reason: None,
+            participant_id: None,
+            dropped_events: 0,
+        }
+    }
+}
+
+/// A row of `observations.parquet`: one thing that an agent did. It must never hold text, code,
+/// paths, commands or addresses.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ObservationRecord {
+    /// The run.
     pub trial_id: String,
+    /// Tells apart recorders that count their events separately. Usually `main`.
     pub stream_id: String,
+    /// The place of the event in its stream, counted from 0. A missing number means that an event
+    /// was lost.
     pub seq: u64,
+    /// The type of the action, such as `read`: 1 to 48 ASCII letters, digits, `-`, `_` or `.`.
     pub event_kind: String,
+    /// When it happened, in milliseconds counted from the start of the run. With
+    /// [`ClockDomain::StepOrder`], the number of the step.
     pub occurred_ms: i64,
+    /// When your service knew about it, on the same scale and not before `occurred_ms`. The cutoffs
+    /// are compared with this time. If you do not know it, repeat `occurred_ms`.
     pub available_ms: i64,
-    /// When the recording device says it happened. Only for `mapped_cross_clock` events, whose
-    /// `occurred_ms` is an estimate that can differ each time the same event is sent.
+    /// When it happened on the clock of the device, in milliseconds. It goes with
+    /// [`ClockDomain::MappedCrossClock`] only, where `occurred_ms` is an estimate that can differ
+    /// each time the same event is sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_ms: Option<i64>,
+    /// Where the times come from.
     pub clock_domain: ClockDomain,
+    /// The unit of `value`.
     pub unit: PhysicalUnit,
+    /// A measurement that belongs to the event. For `scroll` events, how far.
     #[serde(default)]
     pub value: Option<f64>,
+    /// For `pointer_move` events, how many pixels to the right.
     #[serde(default)]
     pub dx: Option<f64>,
+    /// For `pointer_move` events, how many pixels down.
     #[serde(default)]
     pub dy: Option<f64>,
+    /// Goes up when recording starts again. Events of two segments never count as neighbours.
     #[serde(default)]
     pub segment_id: u32,
+    /// How the input was made.
     #[serde(default = "default_input_mode")]
     pub input_mode: InputMode,
+    /// What the recorder noted.
     #[serde(default)]
     pub quality_flags: Vec<QualityFlag>,
+    /// If an event is sent again with a correction, the highest number counts. The first is 1.
     #[serde(default = "default_revision")]
     pub revision: u32,
+}
+
+impl ObservationRecord {
+    /// An action in the stream `main`, with times from the clock of your server
+    /// ([`ClockDomain::ServiceAvailability`]). If they are numbers of steps, set `clock_domain` to
+    /// [`ClockDomain::StepOrder`]. A study refuses the wrong one.
+    pub fn new(
+        trial_id: impl Into<String>,
+        seq: u64,
+        event_kind: impl Into<String>,
+        occurred_ms: i64,
+        available_ms: i64,
+    ) -> Self {
+        Self {
+            trial_id: trial_id.into(),
+            stream_id: "main".to_owned(),
+            seq,
+            event_kind: event_kind.into(),
+            occurred_ms,
+            available_ms,
+            device_ms: None,
+            clock_domain: ClockDomain::ServiceAvailability,
+            unit: PhysicalUnit::Count,
+            value: None,
+            dx: None,
+            dy: None,
+            segment_id: 0,
+            input_mode: default_input_mode(),
+            quality_flags: Vec::new(),
+            revision: default_revision(),
+        }
+    }
 }
 
 fn default_input_mode() -> InputMode {
@@ -243,97 +363,190 @@ fn default_revision() -> u32 {
     1
 }
 
-/// The value of a context field that a study adds itself.
+/// The value of a field of your own in a [`ContextRecord`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Factor {
+    /// Yes or no.
     Flag(bool),
+    /// A whole number.
     Whole(i64),
+    /// Any other finite number.
     Number(f64),
+    /// One line of at most 128 characters.
     Text(String),
 }
 
-/// The conditions a trial ran under, for grouping and controls.
-/// Excluded from default behavior-only feature views.
+/// A row of `context.parquet`: the conditions under which a run was made. No feature uses them.
+/// They serve to group runs and to compare them. Each text is one line of at most 256 characters.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ContextRecord {
+    /// The run.
     pub trial_id: String,
+    /// The task, or the family of tasks that come from one source. Runs with the same lineage stay
+    /// in one part of the study.
     pub task_lineage: String,
+    /// The kind of application or project.
     pub application_family: String,
+    /// The harness.
     pub runner: String,
+    /// How the agent gave its input.
     pub input_mode: InputMode,
+    /// Which variant of the experiment this was.
     pub condition: String,
+    /// The operating system or device.
     #[serde(default)]
     pub platform: String,
+    /// The procedure that was followed.
     #[serde(default)]
     pub protocol: String,
+    /// Whether the order of the events is known.
     #[serde(default = "default_granularity")]
     pub source_granularity: SourceGranularity,
-    /// Fields the study adds itself. `None` says that the value is not known.
+    /// Fields of your own, such as `action_limit`. `None` says that the value is not known. One
+    /// name has a meaning: `harness_version` is the version of the harness.
     #[serde(default)]
     pub factors: BTreeMap<String, Option<Factor>>,
+}
+
+impl ContextRecord {
+    /// A run of a program under the usual condition, whose events are in order. `application_family`
+    /// and `condition` are `default`.
+    pub fn new(
+        trial_id: impl Into<String>,
+        task_lineage: impl Into<String>,
+        runner: impl Into<String>,
+    ) -> Self {
+        Self {
+            trial_id: trial_id.into(),
+            task_lineage: task_lineage.into(),
+            application_family: "default".to_owned(),
+            runner: runner.into(),
+            input_mode: default_input_mode(),
+            condition: "default".to_owned(),
+            platform: String::new(),
+            protocol: String::new(),
+            source_granularity: default_granularity(),
+            factors: BTreeMap::new(),
+        }
+    }
 }
 
 fn default_granularity() -> SourceGranularity {
     SourceGranularity::EventStream
 }
 
-/// Protected ground-truth label table kept separate from observations.
+/// A row of `labels.parquet`: which agent a run is from. It is kept apart from what the agent did,
+/// so that no model can see its own answer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LabelRecord {
+    /// The run.
     pub trial_id: String,
+    /// The start of the part of the run that the label is about, in milliseconds. For your own use.
     pub interval_start_ms: i64,
+    /// The end of that part, not before its start. For your own use.
     pub interval_end_ms: i64,
+    /// The agent. For known runs, one of `candidates` in `study.toml`.
     pub target: String,
+    /// How you know.
     pub source: LabelSource,
+    /// How sure you are, from 0 to 1. A label below 1 counts as much as the others.
     pub confidence: f64,
+    /// The segment that the label is about. For your own use.
     #[serde(default)]
     pub segment_id: Option<u32>,
 }
 
-/// What a trial achieved, kept apart from what the agent did.
+impl LabelRecord {
+    /// A label for a whole run that you are sure of. If you only know the agent from the trace, set
+    /// `source` to [`LabelSource::SelfDeclared`].
+    pub fn new(trial_id: impl Into<String>, target: impl Into<String>) -> Self {
+        Self {
+            trial_id: trial_id.into(),
+            interval_start_ms: 0,
+            interval_end_ms: 0,
+            target: target.into(),
+            source: LabelSource::VerifiedLab,
+            confidence: 1.0,
+            segment_id: None,
+        }
+    }
+}
+
+/// A row of `outcomes.parquet`: what a run achieved and cost.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OutcomeRecord {
+    /// The run.
     pub trial_id: String,
-    /// The benchmark's own score, where more is better. It counts however the trial ended, so leave
-    /// it out if something other than the agent ended the trial.
+    /// The score of the benchmark, where more is better. It counts however the run ended, so leave
+    /// it out if something other than the agent ended the run.
     #[serde(default)]
     pub score: Option<f64>,
+    /// Whether the task was solved.
     #[serde(default)]
     pub solved: Option<bool>,
-    /// What the run cost, in US dollars.
+    /// What the run cost, in US dollars. Not negative.
     #[serde(default)]
     pub cost_usd: Option<f64>,
 }
 
-/// Frozen metadata contract describing a deterministic feature view.
+impl OutcomeRecord {
+    /// A run of which nothing is known yet.
+    pub fn new(trial_id: impl Into<String>) -> Self {
+        Self {
+            trial_id: trial_id.into(),
+            score: None,
+            solved: None,
+            cost_usd: None,
+        }
+    }
+}
+
+/// What one version of a view returns: its features, with their units and meanings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewDescriptor {
+    /// The view, such as `counts_v1`.
     pub name: String,
+    /// It changes if the numbers of the view could change.
     pub revision: String,
+    /// Its features, in the order of their values.
     pub feature_names: Vec<String>,
+    /// The unit of each feature.
     pub units: Vec<PhysicalUnit>,
     /// What each feature measures, in one sentence each. Descriptions stored before 0.3 lack it.
     #[serde(default)]
     pub feature_meanings: Vec<String>,
+    /// Whether the view needs to know which events follow each other.
     pub requires_adjacency: bool,
+    /// The input modes that it covers.
     pub supported_input_modes: Vec<InputMode>,
 }
 
-/// Materialized content-free feature vector at a specific service availability cutoff.
+/// The features of one run at one cutoff.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FeatureView {
+    /// The run.
     pub trial_id: String,
+    /// What was known at this time is measured, in milliseconds or steps from the start of the run.
     pub cutoff_ms: i64,
+    /// The view, such as `counts_v1`.
     pub view_name: String,
+    /// The version of the code that computed it.
     pub view_revision: String,
+    /// The features, in the order of `values`.
     pub feature_names: Vec<String>,
+    /// The unit of each feature.
     pub units: Vec<PhysicalUnit>,
+    /// The value of each feature, or 0 where there is none.
     pub values: Vec<f64>,
+    /// Whether each feature has a value.
     pub validity_mask: Vec<bool>,
+    /// The share of the features that have a value, from 0 to 1.
     pub coverage: f64,
+    /// Whether the run can be judged by this view.
     pub state: AssessmentState,
+    /// Why it cannot.
     #[serde(default)]
     pub reason: Option<String>,
     /// Readable key for the full visible evidence. It may separate trials whose `values` are
@@ -342,6 +555,7 @@ pub struct FeatureView {
     /// Exact key over `values` and `validity_mask`, which is all that a vector model receives.
     #[serde(default)]
     pub input_key: Option<String>,
+    /// When the last of the events arrived that were known at the cutoff.
     pub available_at_ms: i64,
 }
 
