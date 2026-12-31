@@ -16,11 +16,15 @@ const HINTS: usize = 4;
 /// One tool of a harness, and how the runs used it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolUse {
+    /// The harness.
     pub harness: String,
     /// The name that a tool map uses.
     pub tool: String,
+    /// How often it was called.
     pub calls: usize,
+    /// How many runs called it.
     pub runs: usize,
+    /// Where its meaning comes from.
     pub known: Known,
     /// Calls without the argument that the rule looks at. They count as `other`.
     pub incomplete: usize,
@@ -105,6 +109,7 @@ fn problem(tool: &ToolUse, calls: usize) -> Option<String> {
 /// Tools, printed as a file for `halbrand import --tools`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToolList {
+    /// The tools, by harness.
     pub tools: Vec<ToolUse>,
     /// Sections of the user's own file that fit no harness.
     pub unused_sections: Vec<String>,

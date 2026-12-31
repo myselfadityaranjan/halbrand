@@ -13,18 +13,24 @@ use crate::tools::{is_name, ToolMap};
 /// One run of an agent, as far as its trace describes it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Trace {
+    /// Which run it is.
     pub origin: Origin,
     /// What the agent did, or why the trace does not say so.
     pub actions: Result<Actions, TraceError>,
+    /// How the run ended.
     pub outcome: Outcome,
 }
 
 /// What a trace says about the run it belongs to.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Origin {
+    /// The harness.
     pub harness: Option<String>,
+    /// The version of the harness.
     pub harness_version: Option<String>,
+    /// The agent.
     pub agent: Option<String>,
+    /// The task.
     pub task: Option<String>,
     /// The tasks that this one belongs to, such as those of one repository.
     pub group: Option<String>,
@@ -46,11 +52,14 @@ pub struct Origin {
 pub struct Outcome {
     /// The points that the task gave, on the scale of the benchmark.
     pub score: Option<f64>,
+    /// Whether the task was solved.
     pub solved: Option<bool>,
+    /// What the run cost, in US dollars.
     pub cost_usd: Option<f64>,
 }
 
 impl Outcome {
+    /// Whether the trace says anything about it.
     #[must_use]
     pub fn is_known(&self) -> bool {
         *self != Self::default()
@@ -71,77 +80,131 @@ impl Outcome {
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TraceError {
+    /// The file is not valid JSON.
     #[error("not valid JSON")]
     NotJson,
+    /// A line of the file is not valid JSON.
     #[error("line {line} is not valid JSON")]
-    LineNotJson { line: usize },
+    LineNotJson {
+        /// The line, counted from 1.
+        line: usize,
+    },
+    /// The file cannot be read.
     #[error("{problem}")]
-    NotRead { problem: String },
+    NotRead {
+        /// Why not.
+        problem: String,
+    },
+    /// The file is not built like the format that it seems to have.
     #[error("it has an unexpected structure: {problem}")]
-    Structure { problem: String },
+    Structure {
+        /// What is different.
+        problem: String,
+    },
+    /// Nothing in it looks like something that an agent did.
     #[error(
         "no action in it was recognised, so its format may not be supported. Write such runs in \
          the format of Halbrand, which is in docs/import.md"
     )]
     NoActions,
+    /// The run ended before the agent did anything.
     #[error("{}", no_replies(.status.as_deref()))]
     NoReplies {
         /// How the harness says the run ended.
         status: Option<String>,
     },
+    /// It records calls in a form that Halbrand does not know.
     #[error(
         "it records calls as '{name}', a form that Halbrand does not know, so some of what the \
          agent did would be missing. Write such runs in the format of Halbrand, which is in \
          docs/import.md"
     )]
-    UnknownCall { name: String },
+    UnknownCall {
+        /// What it calls them.
+        name: String,
+    },
+    /// The file of OpenTelemetry has only logs or metrics.
     #[error(
         "an OpenTelemetry file without spans cannot be read. Export the traces as OTLP JSON, \
          because logs and metrics do not say what an agent did in which order"
     )]
     NoSpans,
+    /// The file of OpenTelemetry has no call that Halbrand knows.
     #[error(
         "none of its spans is the call of a tool in a form that Halbrand knows. It has {seen}. The \
          calls of these programs are known: {known}. If yours is newer or another one, please \
          report what its spans are called"
     )]
-    NoToolSpans { seen: String, known: String },
+    NoToolSpans {
+        /// What it has instead.
+        seen: String,
+        /// The programs whose calls Halbrand knows.
+        known: String,
+    },
+    /// The agent itself called no tool.
     #[error(
         "it holds no tool call of the agent itself, only {}. These do not count",
         whose(*.of_subagents, *.outside)
     )]
     OnlyOthers {
+        /// Calls of agents that it started.
         of_subagents: usize,
         /// Calls that belong to no agent.
         outside: usize,
     },
+    /// Something other than the agent ended the run.
     #[error("the run did not end by itself{}", of_reason(.reason.as_deref()))]
-    CutShort { reason: Option<String> },
+    CutShort {
+        /// What it was, if the trace says so.
+        reason: Option<String>,
+    },
+    /// The trace has steps, but does not say what they did.
     #[error(
         "this OpenHands trace does not say what the agent did: its actions are all recorded as \
          'Action: unknown'"
     )]
     ActionsNotRecorded,
+    /// The format has a version that Halbrand does not know.
     #[error("Halbrand does not know the version {version} of the {format} format")]
     UnknownVersion {
+        /// The format.
         format: &'static str,
+        /// The version.
         version: String,
     },
+    /// Halbrand does not read this kind of file.
     #[error("{what} cannot be read. {instead}")]
     Unsupported {
+        /// What kind it is.
         what: &'static str,
+        /// What to use instead, as a sentence.
         instead: &'static str,
     },
+    /// The harness found commands with a pattern that Halbrand cannot use.
     #[error(
         "the harness found commands with a pattern (action_regex) that Halbrand cannot use: \
          {problem}"
     )]
-    Pattern { problem: String },
+    Pattern {
+        /// What is wrong with it.
+        problem: String,
+    },
+    /// A part of the file cannot be read.
     #[error("its part {part} cannot be read: {problem}")]
-    Part { part: String, problem: String },
+    Part {
+        /// The part.
+        part: String,
+        /// What is wrong with it.
+        problem: String,
+    },
     /// A mistake in the format of Halbrand itself.
     #[error("line {line}: {problem}")]
-    Line { line: usize, problem: String },
+    Line {
+        /// The line, counted from 1.
+        line: usize,
+        /// What is wrong with it.
+        problem: String,
+    },
 }
 
 impl From<String> for TraceError {

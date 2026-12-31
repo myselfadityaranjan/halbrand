@@ -7,15 +7,22 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
+    /// It looks at a file.
     Read,
+    /// It looks for files or for text in them.
     Search,
+    /// It changes a file.
     Edit,
+    /// It runs a program.
     Run,
+    /// It runs tests.
     Test,
+    /// Anything else, or something that nobody could tell.
     Other,
 }
 
 impl Action {
+    /// Every action.
     pub const ALL: [Self; 6] = [
         Self::Read,
         Self::Search,
@@ -25,6 +32,7 @@ impl Action {
         Self::Other,
     ];
 
+    /// The name, as studies and tool maps write it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -67,6 +75,7 @@ pub struct Actions {
     /// How each tool was used, by the name that a tool map gives it.
     #[serde(default)]
     pub calls: BTreeMap<String, Calls>,
+    /// How far the shell commands could be understood.
     #[serde(default)]
     pub shell: ShellUse,
     /// The names of the sections that a tool map can have for this run.
@@ -77,7 +86,9 @@ pub struct Actions {
 /// The calls of one tool.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Calls {
+    /// How many calls there are.
     pub count: usize,
+    /// Where the meaning of the tool comes from.
     pub known: Known,
     /// Calls without the argument that says what the tool should do, such as a command.
     pub incomplete: usize,
@@ -92,6 +103,7 @@ pub struct Calls {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Known {
+    /// Nothing says what the tool does.
     #[default]
     Nowhere,
     /// Halbrand knows the tool.
@@ -123,6 +135,7 @@ impl Known {
 /// How far the shell commands of a run could be understood.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShellUse {
+    /// How many shell commands there are.
     pub commands: usize,
     /// Commands that start at least one program that Halbrand does not know.
     pub unclear: usize,
