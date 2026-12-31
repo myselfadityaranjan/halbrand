@@ -440,23 +440,25 @@ fn texts_and_tables_that_would_fill_the_memory_are_refused() {
     );
 }
 
+/// Assignments of `trial` in which one column holds more text than Halbrand reads.
+fn too_much_text(trial: &str, column: &str) -> Vec<u8> {
+    let long = "x".repeat(65_536);
+    let columns = columns_of::<AssignmentRecord>().into_iter();
+    let columns = columns.filter(|spec| ["trial_id", column].contains(&spec.name));
+    let columns = columns.map(|spec| {
+        let value = if spec.name == column { &long } else { trial };
+        let texts = vec![Some(value); 9_000];
+        (spec, Column::Text(texts.into_iter().collect()))
+    });
+    table_file(9_000, columns.collect()).unwrap()
+}
+
 /// Each row can take as much memory as its longest text, however little the file does.
 #[test]
 fn a_small_file_with_much_text_is_refused() {
     let (_folder, bundle) = empty_study();
     small_study(&bundle);
-    let long = "x".repeat(65_536);
-    let with_reasons = |rows: usize| {
-        let columns = columns_of::<AssignmentRecord>().into_iter();
-        let columns = columns.filter(|spec| ["trial_id", "reason"].contains(&spec.name));
-        let columns = columns.map(|spec| {
-            let value = if spec.name == "reason" { &long } else { "t1" };
-            let texts = vec![Some(value); rows];
-            (spec, Column::Text(texts.into_iter().collect()))
-        });
-        table_file(rows, columns.collect()).unwrap()
-    };
-    let bytes = with_reasons(9_000);
+    let bytes = too_much_text("t1", "reason");
     assert!(bytes.len() < 50_000, "{}", bytes.len());
     put(&bundle, "assignments.parquet", &bytes);
     let too_much = "assignments.parquet cannot be read: the texts of all its rows have more than \
@@ -468,7 +470,7 @@ fn a_small_file_with_much_text_is_refused() {
     assert_eq!(bundle.delete_withdrawn().unwrap().trials, 1);
 
     // Here each text says how much of the one before it to repeat.
-    let bytes = delta_encoded(20_000, &long);
+    let bytes = delta_encoded(20_000, &"x".repeat(65_536));
     assert!(bytes.len() < 1_000_000, "{}", bytes.len());
     put(&bundle, "assignments.parquet", &bytes);
     assert_eq!(
@@ -476,6 +478,21 @@ fn a_small_file_with_much_text_is_refused() {
         "assignments.parquet cannot be read: Parquet error: it uses the encoding \
          DELTA_BYTE_ARRAY, which Halbrand never writes"
     );
+}
+
+/// The person can have more trials than the ledger knows of.
+#[test]
+fn a_withdrawal_says_so_if_it_cannot_read_whose_the_trials_are() {
+    let (_folder, bundle) = empty_study();
+    small_study(&bundle);
+    bundle.revoke("t2", "asked").unwrap();
+    let bytes = too_much_text("t9", "participant_id");
+    put(&bundle, "assignments.parquet", &bytes);
+    // The ledger knows the person, and the table can still name the trial.
+    for id in ["person-1", "t9"] {
+        let withdrawn = bundle.revoke(id, "asked").unwrap();
+        assert_eq!(withdrawn.not_searched, ["assignments.parquet"], "{id}");
+    }
 }
 
 /// The IDs of some trials, all with the same long start.

@@ -288,17 +288,20 @@ impl Bundle {
     pub fn revoke(&self, record_id: &str, reason: &str) -> Result<Withdrawal> {
         self.files.change(|change| {
             let mut ledger = ledger(change.before())?;
-            if let Ok(people) = read_people(change.before()) {
-                link_to_participants(&mut ledger, people_in(&people));
+            let mut not_searched = Vec::new();
+            match read_people(change.before()) {
+                Ok(people) => link_to_participants(&mut ledger, people_in(&people)),
+                // It may still name its trials, but not whose they are.
+                Err(_) => not_searched.push(AssignmentRecord::FILE),
             }
             let mut is_known = ledger.graph.mentions(record_id) || ledger.is_withdrawn(record_id);
-            let mut not_searched = Vec::new();
             for (file, table) in trials_of_each_table(change.before()) {
                 match table {
                     Ok(table) => is_known |= trials_in(&table).contains(record_id),
                     Err(_) => not_searched.push(file),
                 }
             }
+            not_searched.dedup();
             if !is_known {
                 return Err(BundleError::NothingToWithdraw {
                     id: record_id.to_owned(),
