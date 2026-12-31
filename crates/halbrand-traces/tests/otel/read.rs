@@ -65,6 +65,14 @@ fn id(number: u64) -> String {
     format!("{number:016x}")
 }
 
+/// Why a run without calls of its own does not count.
+fn only_others(of_subagents: usize, outside: usize) -> TraceError {
+    TraceError::OnlyOthers {
+        of_subagents,
+        outside,
+    }
+}
+
 fn spans_of(trace: &Trace) -> &Spans {
     trace.origin.spans.as_ref().unwrap()
 }
@@ -672,11 +680,24 @@ fn a_trace_with_only_the_calls_that_a_server_of_mcp_saw_is_no_run() {
     assert_eq!(steps_of(&trace), ["1 shop_buy"]);
     assert_eq!(spans_of(&trace).calls_outside, 2);
     let problem = read(&export(&of_server)).unwrap_err();
-    assert_eq!(problem, TraceError::OnlyOutside { calls: 2 });
+    assert_eq!(problem, only_others(0, 2));
     // Beside an agent without a call of its own, they are no run either.
     let idle = in_trace(agent(1, 0, (0, 9)), 2);
-    let trace = only(&export(&[idle, of_server[0].clone()]));
-    assert_eq!(trace.actions, Err(TraceError::OnlyOutside { calls: 1 }));
+    let trace = only(&export(&[idle.clone(), of_server[0].clone()]));
+    assert_eq!(trace.actions, Err(only_others(0, 1)));
+    // The same if the agent has another trace.
+    let trace = only(&export(&[idle, of_server[1].clone()]));
+    assert_eq!(trace.actions, Err(only_others(0, 1)));
+    // The server can call other tools for this, and start an agent.
+    let of_tool = [
+        call(2, 9, (2, 3), "search", json!({})),
+        agent(3, 9, (4, 8)),
+        call(4, 3, (5, 6), "search", json!({})),
+    ];
+    let of_tool = of_tool.map(|span| in_trace(span, 2));
+    let trace = only(&export(&[&of_server[..], &of_tool, &own].concat()));
+    assert_eq!(steps_of(&trace), ["1 shop_buy"]);
+    assert_eq!(spans_of(&trace).calls_outside, 4);
     // Below an agent, they are its calls, also if its own program did not record them.
     let linked = with(of_server[0].clone(), "parentSpanId", id(1));
     let trace = only(&export(&[in_trace(agent(1, 0, (0, 9)), 2), linked]));
@@ -1025,10 +1046,18 @@ fn a_sub_agent_with_a_trace_of_its_own_is_no_run() {
     }
     // The same if the agent that started it is in another file.
     let problem = read(&export(&of_helper)).unwrap_err();
-    assert_eq!(problem, TraceError::OnlySubagents { calls: 3 });
-    let expected = "it holds no tool call of the agent itself, only 3 of subagents. What \
-                    subagents do does not count";
+    assert_eq!(problem, only_others(3, 0));
+    let start = "it holds no tool call of the agent itself, only";
+    let expected = format!("{start} 3 of subagents. These do not count");
     assert_eq!(problem.to_string(), expected);
+    let server = call(9, 0, (1, 2), "a", json!({"mcp.method.name": "tools/call"}));
+    let server = in_trace(with(server, "kind", 2), 3);
+    let problem = read(&export(&[&of_helper[..], &[server]].concat())).unwrap_err();
+    let expected = format!("{start} 3 of subagents and 1 outside of any agent. These do not count");
+    assert_eq!(problem.to_string(), expected);
+    // The same if that agent called nothing itself.
+    let idle = [&own[..1], &of_helper].concat();
+    assert_eq!(only(&export(&idle)).actions, Err(only_others(3, 0)));
     // It may have done nothing.
     let problem = read(&export(&of_helper[..2])).unwrap_err();
     assert!(
@@ -1079,10 +1108,7 @@ fn sub_agents_of_claude_code_have_no_span_of_their_own() {
     assert_eq!(steps_of(&only(&export(&other))), ["1 Task", "2 a"]);
     // The spans above may never have been written.
     let lost = with(marked, "parentSpanId", "0000000000000009");
-    assert_eq!(
-        only(&export(&[lost])).actions,
-        Err(TraceError::OnlySubagents { calls: 1 })
-    );
+    assert_eq!(only(&export(&[lost])).actions, Err(only_others(1, 0)));
 }
 
 #[test]
@@ -1171,7 +1197,7 @@ fn calls_beside_agents_without_a_call_make_the_whole_trace_one_run() {
     let traces = read(&export(&[&spans[..], &[tool(3, 2)]].concat())).unwrap();
     assert_eq!(traces.len(), 2);
     assert_eq!(steps_of(&traces[0]), ["1 t3"]);
-    assert_eq!(traces[1].actions, Err(TraceError::OnlyOutside { calls: 2 }));
+    assert_eq!(traces[1].actions, Err(only_others(0, 2)));
     // The first run counts them for the file, with those of all traces.
     let other = [&spans[..], &[tool(3, 2)]].concat().into_iter();
     let other = other.map(|span| in_trace(span, 2));
@@ -1371,7 +1397,7 @@ fn a_lost_span_changes_only_what_stands_below_it() {
     // What an agent lost can be the call that started a helper.
     let lost_call = [agent(1, 0, (0, 99)), helper(4, 71), tool(5, 4), tool(6, 4)];
     let trace = only(&export(&lost_call));
-    assert_eq!(trace.actions, Err(TraceError::OnlySubagents { calls: 2 }));
+    assert_eq!(trace.actions, Err(only_others(2, 0)));
     // The missing agent beside another one, which gets the call, and beside two of them.
     let beside = [&helped[..], &[agent(8, 73, (0, 50)), tool(9, 8)]].concat();
     assert_eq!(found(&beside), (vec![run("1 t3 2 t9")], (2, 0)));

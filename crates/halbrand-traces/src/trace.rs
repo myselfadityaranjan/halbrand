@@ -107,15 +107,14 @@ pub enum TraceError {
     )]
     NoToolSpans { seen: String, known: String },
     #[error(
-        "it holds no tool call of the agent itself, only {calls} of subagents. What subagents do \
-         does not count"
+        "it holds no tool call of the agent itself, only {}. These do not count",
+        whose(*.of_subagents, *.outside)
     )]
-    OnlySubagents { calls: usize },
-    #[error(
-        "it holds no tool call of the agent itself, only {calls} outside of any agent. Nothing says \
-         who made these, so they do not count"
-    )]
-    OnlyOutside { calls: usize },
+    OnlyOthers {
+        of_subagents: usize,
+        /// Calls that belong to no agent.
+        outside: usize,
+    },
     #[error("the run did not end by itself{}", of_reason(.reason.as_deref()))]
     CutShort { reason: Option<String> },
     #[error(
@@ -162,8 +161,7 @@ impl TraceError {
             | Self::UnknownVersion { .. }
             | Self::Pattern { .. }
             | Self::Part { .. }
-            | Self::OnlySubagents { .. }
-            | Self::OnlyOutside { .. } => true,
+            | Self::OnlyOthers { .. } => true,
             Self::NotJson
             | Self::LineNotJson { .. }
             | Self::NotRead { .. }
@@ -181,6 +179,14 @@ fn no_replies(status: Option<&str>) -> String {
     match status {
         Some(status) => format!("the run ended with {status} before the agent did anything"),
         None => "the run ended before the agent did anything".to_owned(),
+    }
+}
+
+fn whose(of_subagents: usize, outside: usize) -> String {
+    match (of_subagents, outside) {
+        (calls, 0) => format!("{calls} of subagents"),
+        (0, calls) => format!("{calls} outside of any agent"),
+        _ => format!("{of_subagents} of subagents and {outside} outside of any agent"),
     }
 }
 

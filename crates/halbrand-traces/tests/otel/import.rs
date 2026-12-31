@@ -612,8 +612,8 @@ fn calls_beside_agents_are_in_the_report_if_the_first_run_failed() {
     assert_eq!(
         reasons,
         [
-            "it holds no tool call of the agent itself, only 2 outside of any agent. Nothing says \
-             who made these, so they do not count"
+            "it holds no tool call of the agent itself, only 2 outside of any agent. These do not \
+             count"
         ]
     );
     let outside = "Tool calls in OpenTelemetry traces that stand below no agent: 2. They are left";

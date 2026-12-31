@@ -30,8 +30,6 @@ pub(super) struct Run {
     pub calls: Vec<usize>,
     /// How many calls its subagents made.
     pub of_subagents: usize,
-    /// How many calls of its trace belong to no agent. All runs of the trace have this number.
-    pub outside: usize,
     /// Whether spans of its trace are missing, because others name them as their parent.
     pub lacks_spans: bool,
     /// All of its spans, besides those of its subagents.
@@ -375,9 +373,13 @@ fn runs_in(trace: &[usize], roles: &[Role], places: &[Place]) -> (Vec<Run>, usiz
 
 /// The runs of these agents. If there are none, everything in the trace is one run.
 fn runs_of(tops: &[usize], trace: &[usize], roles: &[Role], places: &[Place]) -> (Vec<Run>, usize) {
-    let is_call = |at: usize| match (roles[at], places[at].outer.map(|outer| roles[outer])) {
-        (Role::Call(call), Some(Role::Call(outer))) => !call.repeats(&outer),
-        (role, _) => matches!(role, Role::Call(_)),
+    let outer_call = |at: usize| match roles[places[at].outer?] {
+        Role::Call(call) => Some(call),
+        _ => None,
+    };
+    let is_call = |at: usize| match roles[at] {
+        Role::Call(call) => outer_call(at).is_none_or(|outer| !call.repeats(&outer)),
+        _ => false,
     };
     let number: HashMap<usize, usize> = tops.iter().copied().zip(0..).collect();
     let agents = match tops.is_empty() {
@@ -411,19 +413,22 @@ fn runs_of(tops: &[usize], trace: &[usize], roles: &[Role], places: &[Place]) ->
             None => outside += usize::from(is_call(at)),
         }
     }
-    let is_of_server =
-        |at: &usize| matches!(roles[*at], Role::Call(Call { is_of_server, .. }) if is_of_server);
-    runs.retain_mut(|run| {
+    // What stands below such a call is the work of the server as well.
+    let is_of_server = |at: &usize| match (outer_call(*at), roles[*at]) {
+        (None, Role::Call(call)) => call.is_of_server,
+        (outer, _) => outer.is_some(),
+    };
+    runs.retain(|run| {
+        let calls = run.calls.len() + run.of_subagents;
         // The agent has these calls in another trace, or it is not in the file.
-        if run.agent.is_none() && run.calls.iter().all(is_of_server) {
-            outside += mem::take(&mut run.calls).len();
+        let is_of_server = !run.calls.is_empty() && run.calls.iter().all(is_of_server);
+        if run.agent.is_none() && is_of_server {
+            outside += calls;
+            return false;
         }
-        // Without all of these, something else was traced.
-        run.agent.is_some() || !run.calls.is_empty() || run.of_subagents > 0
+        // Without any of these, something else was traced.
+        run.agent.is_some() || calls > 0
     });
-    for run in &mut runs {
-        run.outside = outside;
-    }
     (runs, outside)
 }
 

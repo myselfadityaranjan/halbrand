@@ -63,10 +63,12 @@ pub(crate) fn read(lines: &[Value], context: Context) -> Traces {
     let file = File {
         spans: &spans,
         roles: &roles,
+        of_subagents,
+        outside,
         context,
     };
     if runs.is_empty() {
-        return Err(file.no_calls(of_subagents, outside, 0..spans.len()));
+        return Err(file.no_calls(0, 0..spans.len()));
     }
     runs.sort_by_cached_key(|run| {
         let of_run = run.agent.iter().chain(&run.calls);
@@ -91,6 +93,10 @@ pub(crate) fn read(lines: &[Value], context: Context) -> Traces {
 struct File<'a> {
     spans: &'a [Span<'a>],
     roles: &'a [Role<'a>],
+    /// How many calls were made in traces of subagents.
+    of_subagents: usize,
+    /// How many calls belong to no agent.
+    outside: usize,
     context: Context<'a>,
 }
 
@@ -175,7 +181,7 @@ impl File<'_> {
             refuse_outage_code(error)?;
         }
         if run.calls.is_empty() {
-            return Err(self.no_calls(run.of_subagents, run.outside, run.spans.iter().copied()));
+            return Err(self.no_calls(run.of_subagents, run.spans.iter().copied()));
         }
         let mut calls = Vec::new();
         for at in &run.calls {
@@ -239,23 +245,20 @@ impl File<'_> {
         unknown.map(str::to_owned).collect()
     }
 
-    /// Says why an agent has no calls: because others made them, or because none of its spans is
-    /// one.
+    /// Says who made the calls instead of an agent with these spans, or what the spans are if there
+    /// are no calls.
     fn no_calls(
         &self,
         of_subagents: usize,
-        outside: usize,
         places: impl Iterator<Item = usize> + Clone,
     ) -> TraceError {
-        match (of_subagents, outside) {
-            (0, 0) => self.no_known_calls(places),
-            (0, calls) => TraceError::OnlyOutside { calls },
-            (calls, _) => TraceError::OnlySubagents { calls },
+        let of_subagents = of_subagents + self.of_subagents;
+        if of_subagents + self.outside > 0 {
+            return TraceError::OnlyOthers {
+                of_subagents,
+                outside: self.outside,
+            };
         }
-    }
-
-    /// Says what these spans are, because none of them is the call of a tool.
-    fn no_known_calls(&self, places: impl Iterator<Item = usize> + Clone) -> TraceError {
         let spans = || places.clone().map(|at| &self.spans[at]);
         let kinds = KINDS
             .iter()
