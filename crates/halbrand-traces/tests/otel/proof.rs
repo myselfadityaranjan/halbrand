@@ -1387,6 +1387,11 @@ fn runs_of_one_conversation_at_the_same_time_can_be_one() {
     let title = export(&[&first[..], &[top.clone(), in_trace(chat(2, 1), 2)]].concat());
     assert_eq!(runs(&title)[0], "a");
     assert_eq!(runs(&export(&[&first[..], &[top]].concat())), both);
+    // One that starts others can have started this one, whatever its other agents did.
+    let workflow = json!({"gen_ai.operation.name": "invoke_workflow", "session.id": "x"});
+    let workflow = span(1, 0, "invoke_workflow", (0, 20), workflow);
+    let left = [workflow, agent(2, 1, (11, 19)), chat(12, 2)].map(|span| in_trace(span, 2));
+    assert_eq!(runs(&export(&[&first[..], &left].concat())), both);
 }
 
 #[test]

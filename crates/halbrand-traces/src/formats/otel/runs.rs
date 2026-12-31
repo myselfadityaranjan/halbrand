@@ -593,10 +593,14 @@ fn check_missing<'a>(
 /// be parts of one run whose threads lost the context of the trace.
 fn check_conversations(links: &Links, runs: &mut [Work]) {
     let mut named: BTreeMap<&str, Vec<(Option<Period>, usize)>> = BTreeMap::new();
-    // One that asked a model and called nothing found a title or the like. One that did nothing at
-    // all can have started the others.
+    // One that only asked a model found a title or the like. Another one without a call can have
+    // started the others.
     let is_question = |at: &usize| matches!(links.roles[*at], Role::Question);
-    let is_run = |work: &Work| !work.is_idle() || !work.run.spans.iter().any(is_question);
+    let is_run = |work: &Work| {
+        let agent = work.run.agent.map(|agent| links.roles[agent]);
+        let starts_others = matches!(agent, Some(Role::Agent(Agent::Runner)));
+        starts_others || !work.is_idle() || !work.run.spans.iter().any(is_question)
+    };
     for (number, work) in runs.iter().enumerate().filter(|(_, work)| is_run(work)) {
         let names = work.run.spans.iter().flat_map(|at| {
             let names = CONVERSATION.iter();
