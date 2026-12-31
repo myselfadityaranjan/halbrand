@@ -994,6 +994,40 @@ fn versions_are_compared_with_each_other_if_most_tasks_ran_in_both() {
 }
 
 #[test]
+fn runs_in_no_row_beside_two_versions_are_counted_once() {
+    let mut both = study(40, &two_by_two([READS, EDITS], [READS, EDITS]), 1);
+    both.runs
+        .retain(|run| run.harness == "X" || run.task[1..].parse::<usize>().unwrap() < 37);
+    for run in &mut both.runs {
+        let is_last = run.task[1..].parse::<usize>().unwrap() >= 37;
+        let version = match &*run.harness {
+            _ if is_last => "3",
+            "X" => "1",
+            _ => "2",
+        };
+        run.harness_version = Some(version.into());
+        run.harness = "H".into();
+    }
+    let report = ask(both);
+    assert_eq!(report.comparisons[0].harnesses, ["H 1", "H 2"]);
+    let left: Vec<_> = report.not_compared.iter().map(|left| &left.runs).collect();
+    assert_eq!(left, [&BTreeMap::from([("H 3".to_string(), 6)])]);
+}
+
+#[test]
+fn versions_that_one_agent_hardly_used_for_the_same_tasks_are_not_compared() {
+    // B ran each task in both versions. A did so with five tasks, and ran the others in any one.
+    let mut both = scored(100, ALIKE, 1);
+    both.runs.retain(|run| {
+        let task: usize = run.task[1..].parse().unwrap();
+        run.agent == "B" || task < 5 || (run.harness == "X") == (task % 2 == 0)
+    });
+    let report = ask(as_versions(both));
+    assert_eq!(report.too_few_scores, []);
+    assert!(!report.scores.iter().any(|s| s.harnesses == ["H 1", "H 2"]));
+}
+
+#[test]
 fn two_versions_that_both_agents_used_are_compared_like_two_harnesses() {
     let cells = two_by_two([READS, EDITS], [EDITS, READS]);
     let mut upgrade = with_versions(study(60, &cells, 1), |_, harness, _| {
@@ -1229,13 +1263,17 @@ fn runs_lost_in_one_version_count_like_those_lost_in_one_harness() {
     let no_score = |run: &mut Run| run.score = None;
     let remove = |run: &mut Run| run.agent.clear();
     // Of 200 tasks, this many keep the run that the others lose. With 5, there are too few.
-    for (cell, kept) in (0..4).flat_map(|cell| [(cell, 180), (cell, 60), (cell, 5)]) {
+    for (cell, kept) in (0..4).flat_map(|cell| [180, 60, 5, 0].map(|kept| (cell, kept))) {
         for lose in [fail, no_score, remove] {
             let mut study = scored(200, ALIKE, 1);
             let of_cell = study.runs.iter_mut().skip(cell).step_by(4);
             of_cell.skip(kept).for_each(lose);
             study.runs.retain(|run| !run.agent.is_empty());
             let is_too_few_to_compare = kept == 5 && study.runs.len() < 800;
+            if study.runs.len() == 600 {
+                // Without any run there, nobody knows that some are missing.
+                continue;
+            }
             let harnesses = found(study.clone());
             assert_eq!(harnesses.0, Answer::CannotTell);
             let lost: usize = harnesses.3.iter().flatten().sum();

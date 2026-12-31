@@ -334,23 +334,25 @@ fn failed_attempts_count_whatever_a_third_agent_did() {
             lines += &run(place, agent, task, name, score);
         }
     }
-    let found = |lines: &str| {
+    let found = |lines: &str, only: Selection| {
         let folder = tempdir().unwrap();
         write(folder.path(), "traces/runs.jsonl", lines);
         let study = import(&folder, &ImportOptions::default()).unwrap();
-        study.check_some(&a_and_b(), &|_| ()).unwrap().found
+        study.check_some(&only, &|_| ()).unwrap().found
     };
-    let with_c = found(&lines);
+    let with_c = found(&lines, a_and_b());
     assert_eq!(with_c.scores[0].verdict, ScoreVerdict::MissingScores);
     let [lost] = &with_c.lost_runs[..] else {
         panic!("{:?}", with_c.lost_runs);
     };
     assert_eq!([lost.failed, lost.unscored, lost.missing], [20, 0, 0]);
+    let of_all = found(&lines, Selection::default()).lost_runs;
+    assert_eq!(of_all, with_c.lost_runs);
     let without_c = lines
         .lines()
         .filter(|line| !line.contains(r#""agent":"c""#));
     let without_c: Vec<&str> = without_c.collect();
-    assert_eq!(found(&without_c.join("\n")), with_c);
+    assert_eq!(found(&without_c.join("\n"), a_and_b()), with_c);
 }
 
 #[test]
