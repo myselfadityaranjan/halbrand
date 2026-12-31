@@ -657,7 +657,7 @@ mod tests {
         assert_eq!(with([0.0, 1.0], &[-7.0, 50.0]), (-7.0, 1.0));
         assert_eq!(with([0.0, 1.0], &[100.0; 6]), (0.0, 100.0));
         // One run of 100 that is not solved is rare and not odd, even beside an odd one.
-        assert_eq!(with([1.0, 1.0], &[0.0]), (0.0, 1.0));
-        assert_eq!(with([1.0, 1.0], &[0.0, 100.0]), (0.0, 1.0));
+        assert_eq!(with([9.0, 9.0], &[0.0]), (0.0, 9.0));
+        assert_eq!(with([9.0, 9.0], &[0.0, 100.0]), (0.0, 9.0));
     }
 }

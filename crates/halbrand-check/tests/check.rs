@@ -169,7 +169,7 @@ fn a_few_runs_of_unknown_length_do_not_hide_what_the_others_do() {
         }
     };
     let alike = two_by_two([NONE; 2], [NONE; 2]);
-    let found = |unknown: usize| {
+    let found = |unknown: usize, median: fn(&Cell) -> f64| {
         let mut study = study_with_lengths(200, &alike, 9, median);
         // Nothing but the last cutoff could tell them apart.
         study.measures.retain(|measure| measure.view == "counts");
@@ -182,10 +182,10 @@ fn a_few_runs_of_unknown_length_do_not_hide_what_the_others_do() {
         }
         ask(study)
     };
-    let all = found(0).comparisons.remove(0).whole_runs.unwrap();
+    let all = found(0, median).comparisons.remove(0).whole_runs.unwrap();
     // A tenth of the tasks.
     for unknown in [1, 20] {
-        let report = found(unknown);
+        let report = found(unknown, median);
         let some = &report.comparisons[0];
         assert!(some.lengths_known && report.warnings().is_empty());
         let runs = some.whole_runs.as_ref().unwrap();
@@ -199,7 +199,10 @@ fn a_few_runs_of_unknown_length_do_not_hide_what_the_others_do() {
         }
         assert!(runs.length_alone.drop.low > 0.5);
     }
-    let report = found(21);
+    // All others end before the last cutoff. Those that say nothing may go on.
+    let is_known = |unknown| found(unknown, |_| 10.0).comparisons[0].lengths_known;
+    assert_eq!([0, 40, 100].map(is_known), [true, true, false]);
+    let report = found(21, median);
     let too_many = &report.comparisons[0];
     assert!(!too_many.lengths_known && too_many.whole_runs.is_none());
     assert_eq!(
@@ -1056,17 +1059,19 @@ fn runs_without_a_score_can_take_a_no_about_scores_away() {
 
 #[test]
 fn failed_attempts_count_for_a_no_even_if_another_one_ended() {
-    // On every so many tasks, the first run of A in X failed, and the second one ended.
-    let tried_again = |every: usize| {
+    // On every so many tasks, the first run of A in X was lost, and the second one has a score.
+    let tried_again = |every: usize, lose: fn(&mut Run)| {
         let mut study = scored(3000, ALIKE, 1);
         let of_a = study.runs.iter().step_by(4 * every).cloned();
-        let mut failed: Vec<Run> = of_a.collect();
-        failed.iter_mut().for_each(fail);
-        study.runs.extend(failed);
+        let mut lost: Vec<Run> = of_a.collect();
+        lost.iter_mut().for_each(lose);
+        study.runs.extend(lost);
         score_verdict(study)
     };
-    assert_eq!(tried_again(10), ScoreVerdict::Holds);
-    assert_eq!(tried_again(2), ScoreVerdict::MissingScores);
+    for lose in [fail, |run: &mut Run| run.score = None] {
+        assert_eq!(tried_again(10, lose), ScoreVerdict::Holds);
+        assert_eq!(tried_again(2, lose), ScoreVerdict::MissingScores);
+    }
 }
 
 #[test]
@@ -1212,6 +1217,7 @@ fn a_few_odd_scores_decide_nothing_and_are_pointed_out() {
     study.runs.extend(of_c);
     study.agents.push("C".into());
     study.runs.last_mut().unwrap().score = Some(100.0);
+    let with_c = study.clone();
     let report = ask(study.clone());
     let of_two = |report: &Report| {
         let mut scores = report.scores.iter();
@@ -1221,7 +1227,12 @@ fn a_few_odd_scores_decide_nothing_and_are_pointed_out() {
     study.runs.retain(|run| run.agent != "C");
     assert_eq!(of_two(&report).verdict, ScoreVerdict::ChangesWithHarness);
     // Only the limit for several tests depends on the third agent.
-    assert_eq!(of_two(&report), of_two(&ask(study.clone())));
+    let alone = of_two(&ask(study.clone()));
+    assert_eq!(of_two(&report), alone);
+    let mut other_unit = with_c;
+    let of_c = other_unit.runs.iter_mut().filter(|run| run.agent == "C");
+    of_c.for_each(|run| run.score = run.score.map(|score| 100.0 * score));
+    assert_eq!(of_two(&ask(other_unit)), alone);
     assert_eq!(
         report.warnings(),
         [
