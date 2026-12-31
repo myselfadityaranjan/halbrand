@@ -740,9 +740,6 @@ impl ModelResult {
     ) -> HollinResult<Self> {
         let known_predictions = predict(model, known, request)?;
         let outsider_predictions = predict(model, outsiders, request)?;
-        let scored = |predictions: &[Prediction]| -> Vec<ScoredTrial> {
-            predictions.iter().map(|p| p.scored.clone()).collect()
-        };
         let (known, outsiders) = (scored(&known_predictions), scored(&outsider_predictions));
         Ok(Self {
             sha256: sha256.to_string(),
@@ -753,6 +750,17 @@ impl ModelResult {
             outsider_predictions,
         })
     }
+
+    /// Whether the scores are the ones that the listed answers give.
+    pub(crate) fn adds_up(&self) -> bool {
+        let known = scored(&self.known_predictions);
+        let outsiders = scored(&self.outsider_predictions);
+        self.scorecard.fits(&known, &outsiders)
+    }
+}
+
+fn scored(predictions: &[Prediction]) -> Vec<ScoredTrial> {
+    predictions.iter().map(|p| p.scored.clone()).collect()
 }
 
 fn names<'a>(names: impl Iterator<Item = &'a EstimatorName>) -> String {

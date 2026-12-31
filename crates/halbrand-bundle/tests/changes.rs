@@ -236,17 +236,19 @@ fn a_file_that_may_not_be_read_is_not_called_missing() {
     use std::os::unix::fs::PermissionsExt;
     let (_folder, bundle) = empty_study();
     small_study(&bundle);
-    let folder = bundle.root().join("model");
-    let allow = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
-    allow(0o000);
-    let is_refused = fs::metadata(folder.join("m.json")).is_err();
-    let read = bundle.read_model("m");
-    allow(0o700);
-    // The administrator may read everything.
-    if !is_refused {
-        return;
+    let file = bundle.root().join("model/m.json");
+    for closed in [file.parent().unwrap(), &file] {
+        let allow = |mode| fs::set_permissions(closed, fs::Permissions::from_mode(mode)).unwrap();
+        allow(0o000);
+        let is_refused = fs::read(&file).is_err();
+        let read = bundle.read_model("m");
+        allow(0o700);
+        // The administrator may read everything.
+        if !is_refused {
+            return;
+        }
+        assert!(matches!(read, Err(BundleError::Io { .. })), "{read:?}");
     }
-    assert!(matches!(read, Err(BundleError::Io { .. })), "{read:?}");
 
     // Files that wait there could be what a stopped deletion took away.
     let pending = bundle.root().join(".pending");

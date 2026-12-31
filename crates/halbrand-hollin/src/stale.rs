@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use halbrand_anor::text::printable;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -15,6 +16,8 @@ use crate::trial::{records_digest, TrialRecord};
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stale {
     EarlierVersion,
+    /// The scores are not the ones that the listed answers give.
+    DoesNotAddUp,
     NoTraining,
     /// The models were trained with another value of this setting than `study.toml` has now.
     ModelSettingChanged(String, Change),
@@ -38,6 +41,10 @@ impl fmt::Display for Stale {
                 "report/evaluation.json was made by an earlier version of Halbrand, which did not \
                  record what it tested; run test again"
             }
+            Self::DoesNotAddUp => {
+                "the scores in report/evaluation.json do not fit the answers that it lists; run \
+                 test again"
+            }
             Self::NoTraining => {
                 "report/evaluation.json belongs to a training whose report is missing or \
                  withheld; run fit and test again"
@@ -45,8 +52,9 @@ impl fmt::Display for Stale {
             Self::ModelSettingChanged(name, change) => {
                 return write!(
                     f,
-                    "report/evaluation.json is out of date: {name} in study.toml changed since \
-                     training, {change}; run fit and test again"
+                    "report/evaluation.json is out of date: {} in study.toml changed since \
+                     training, {change}; run fit and test again",
+                    printable(name)
                 )
             }
             Self::TrainingDataChanged => {
@@ -105,6 +113,9 @@ impl StoredEvaluation {
         let Ok(tested) = serde_json::from_value::<EvaluationReport>(self.evaluation) else {
             return Some(Stale::EarlierVersion);
         };
+        if !tested.models.values().all(ModelResult::adds_up) {
+            return Some(Stale::DoesNotAddUp);
+        }
         let Ok(fit) = serde_json::from_value::<FitReport>(self.fit) else {
             return Some(Stale::NoTraining);
         };
