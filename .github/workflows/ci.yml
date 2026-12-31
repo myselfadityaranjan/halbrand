@@ -85,6 +85,8 @@ jobs:
         run: cargo test --workspace --exclude halbrand-py --locked
       - name: Check the library without the command line
         run: cargo check --locked -p halbrand --no-default-features
+      - name: Check that the fuzzing programs still fit
+        run: cargo check --locked --manifest-path fuzz/Cargo.toml
       - name: Verify WebAssembly target compilation
         run: cargo check --locked -p halbrand-anor -p halbrand-ithil -p halbrand-gil -p halbrand-traces -p halbrand-wasm --target wasm32-unknown-unknown
 
