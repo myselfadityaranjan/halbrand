@@ -31,8 +31,9 @@ cargo run --release -p halbrand-check --example calibrate -- needed needed.json
 - **`related`** cases have groups of related tasks. Each agent has habits of its own in every group and every harness.
 - **`named`** says that `check` knew the groups, and `not named` that it did not.
 - **`updated`** cases have a harness that was updated before the last tasks, or 14 times during the study. In the last tasks, the difference between the agents stays, is lost or turns around. With `difference in one harness`, it never changes, but the other harness does not have it.
+- **`long runs`** cases have runs that go on after the last cutoff, at 40 steps. Half of the runs have more than 60 steps, or more than 120 where they are longer. In all other made-up cases, each run has 45 steps.
 - **`only the version matters`** is a case in which the agents ran in different versions of both harnesses for most tasks. Nothing else sets them apart.
-- **`yes`, `no` and `cannot_tell`** are the answers of whole reports. The last two kinds of cases count these, because each version can have a row of its own. All other cases count the answers for one pair of agents.
+- **`yes`, `no` and `cannot_tell`** are the answers of whole reports. The cases about versions count these, because each version can have a row of its own. All other cases count the answers for one pair of agents.
 - **`coverage`** is how often the 95% interval of the drop contains the true drop. It is given for the number of steps where this happens least often. The true drop is the mean over all studies of the same kind and size.
 
 In `needed.json`:
