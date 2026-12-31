@@ -54,8 +54,8 @@ pub struct Spans {
     pub skipped_lines: usize,
 }
 
-/// What the spans of one agent in one harness leave open. Files with several runs and calls that
-/// belong to no agent are counted in all runs, and everything else in runs with a usable trace.
+/// What the spans of one agent in one harness leave open. Files with several runs, and calls that
+/// are left out, are counted in all runs, and everything else in runs with a usable trace.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SpanCounts {
@@ -68,6 +68,8 @@ pub struct SpanCounts {
     pub nested_calls: usize,
     /// Calls that the agent asked for, but that never ran.
     pub calls_not_run: usize,
+    /// Calls of agents that another one started.
+    pub calls_of_subagents: usize,
     /// Calls that belong to no agent.
     pub calls_outside: usize,
     /// Kinds of work that Halbrand does not know.
@@ -118,6 +120,9 @@ impl SpanCounts {
         let example = |is| which(is).next().map(|(run, _)| run.file.clone());
         let usable = || which(|_| true).map(|(_, spans)| *spans);
         let sum = |part: fn(&Spans) -> usize| usable().map(part).sum();
+        // The run that counts these for its file can be one that failed.
+        let sum_of_all =
+            |part: fn(&Spans) -> usize| runs.iter().map(|(_, spans)| part(spans)).sum();
         let written_by = usable().map(|spans| Vec::from_iter(&spans.written_by));
         let files = files_of_several(&runs);
         Some(Self {
@@ -126,8 +131,8 @@ impl SpanCounts {
             overlapping_calls: sum(|spans| spans.overlapping_calls),
             nested_calls: sum(|spans| spans.nested_calls),
             calls_not_run: sum(|spans| spans.calls_not_run),
-            // The run that counts them for its file can be one that failed.
-            calls_outside: runs.iter().map(|(_, spans)| spans.calls_outside).sum(),
+            calls_of_subagents: sum_of_all(|spans| spans.calls_of_subagents),
+            calls_outside: sum_of_all(|spans| spans.calls_outside),
             unknown_operations: usable()
                 .flat_map(|spans| spans.unknown_operations.clone())
                 .collect(),
@@ -186,29 +191,40 @@ pub(crate) fn warnings(cells: &[&Cell]) -> Vec<String> {
     let counts = cells.iter();
     let counts = counts.filter_map(|cell| Some((&*cell.harness, cell.spans.as_ref()?)));
     let counts: &Counts = &Vec::from_iter(counts);
+    let own = |counts: &SpanCounts| counts.calls;
     let mut warnings = Vec::new();
     warnings.extend(incomplete(counts));
     warnings.extend(without_agent(counts));
     warnings.extend(several_runs(counts));
-    if let Some(shares) = shares(counts, |counts| counts.calls_without_arguments) {
+    if let Some(shares) = shares(counts, |counts| counts.calls_without_arguments, own) {
         warnings.push(format!(
             "Some tool calls in OpenTelemetry traces have no arguments that can be read: \
              {shares}. Only the name of the tool says what these did. Many programs record \
              arguments only if a setting says so."
         ));
     }
-    if let Some(shares) = shares(counts, |counts| counts.overlapping_calls) {
+    if let Some(shares) = shares(counts, |counts| counts.overlapping_calls, own) {
         warnings.push(format!(
             "Some tool calls in OpenTelemetry traces ran at the same time as another one: \
              {shares}. They count in the order in which they started, which may not be the order \
              in which the agent asked for them."
         ));
     }
-    if let Some(shares) = shares(counts, |counts| counts.nested_calls) {
+    if let Some(shares) = shares(counts, |counts| counts.nested_calls, own) {
         warnings.push(format!(
             "Some tool calls in OpenTelemetry traces stand below another tool call: {shares}. They \
              count as steps of the agent, but a subagent can have made them. Nothing in these \
              traces tells the two apart."
+        ));
+    }
+    let of_subagents = |counts: &SpanCounts| counts.calls_of_subagents;
+    if let Some(shares) = shares(counts, of_subagents, |counts| {
+        counts.calls + counts.calls_of_subagents
+    }) {
+        warnings.push(format!(
+            "Tool calls of subagents in OpenTelemetry traces are left out, and only the call that \
+             started the subagent counts: {shares}. If one harness loses more of its calls than \
+             another, the two can look different although the agents did the same."
         ));
     }
     let not_run = sum(counts, |counts| counts.calls_not_run);
@@ -239,33 +255,26 @@ pub(crate) fn warnings(cells: &[&Cell]) -> Vec<String> {
     warnings
 }
 
-/// What is good to know about the runs from spans.
-pub(crate) fn notes(runs: &[Run]) -> Vec<String> {
-    let spans = || runs.iter().filter_map(|run| run.spans.as_ref());
-    let mut notes = Vec::new();
-    let of_subagents: usize = spans().map(|spans| spans.calls_of_subagents).sum();
-    if of_subagents > 0 {
-        notes.push(format!(
-            "Tool calls of subagents in OpenTelemetry traces: {of_subagents}. They are left out, \
-             and only the call that started the subagent counts."
-        ));
-    }
-    let skipped: usize = spans().map(|spans| spans.skipped_lines).sum();
-    if skipped > 0 {
-        notes.push(format!(
-            "Lines with logs or metrics of OpenTelemetry that were skipped: {skipped}."
-        ));
-    }
-    notes
+/// How many lines beside the spans say nothing about the runs.
+pub(crate) fn note(runs: &[Run]) -> Option<String> {
+    let spans = runs.iter().filter_map(|run| run.spans.as_ref());
+    let skipped: usize = spans.map(|spans| spans.skipped_lines).sum();
+    (skipped > 0).then(|| {
+        format!("Lines with logs or metrics of OpenTelemetry that were skipped: {skipped}.")
+    })
 }
 
 /// Compares some calls with all of them, as `3 of 10 in one, 1 of 5 in other`.
-fn shares(counts: &Counts, part: fn(&SpanCounts) -> usize) -> Option<String> {
+fn shares(
+    counts: &Counts,
+    part: fn(&SpanCounts) -> usize,
+    whole: fn(&SpanCounts) -> usize,
+) -> Option<String> {
     let mut shares: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     for (harness, counts) in counts {
         let (some, all) = shares.entry(harness).or_default();
         *some += part(counts);
-        *all += counts.calls;
+        *all += whole(counts);
     }
     let shares = shares.iter().filter(|(_, (some, _))| *some > 0);
     let shares = shares.map(|(harness, (some, all))| format!("{some} of {all} in {harness}"));

@@ -93,6 +93,7 @@ class SpanCounts(TypedDict):
     overlapping_calls: int
     nested_calls: int
     calls_not_run: int
+    calls_of_subagents: int
     calls_outside: int
     unknown_operations: list[str]
     written_by: list[str]

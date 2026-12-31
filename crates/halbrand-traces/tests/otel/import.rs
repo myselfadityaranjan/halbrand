@@ -589,17 +589,39 @@ fn what_the_spans_leave_open_is_in_the_report() {
     let first = "gen_ai.operation.name: do00000, do00001, do00002, do00003, do00004 and 29995 more";
     assert!(many[0].contains(first), "{many:?}");
     assert!(many.iter().all(|warning| warning.len() < 1000));
-    let helper = [
-        agent(3, 2, (1, 2)),
-        call(4, 3, (1, 2), "read_file", json!({})),
-    ];
-    assert_eq!(
-        with_calls(&[&[read_file(2, (1, 2))], &helper[..]].concat()),
+}
+
+#[test]
+fn calls_of_subagents_are_in_a_warning_that_compares_the_harnesses() {
+    let helper = |id, parent| {
         [
-            "Tool calls of subagents in OpenTelemetry traces: 1. They are left out, and only the \
-             call that started the subagent counts."
+            agent(id, parent, (1, 2)),
+            call(id + 1, id, (1, 2), "read_file", arguments()),
         ]
-    );
+    };
+    let helped = [&run(2)[..], &helper(10, 2), &helper(20, 3)].concat();
+    // This agent did nothing itself, so its run failed. It still lost a call.
+    let idle = [&[agent(1, 0, (0, 9))], &helper(10, 7)[..]].concat();
+    let root = study(&[
+        ("h/a/t.jsonl", export(&helped)),
+        ("h/a/u.jsonl", export(&idle)),
+    ]);
+    for path in ["i/a/t.jsonl", "i/b/t.jsonl"] {
+        write(&root, path, export(&run(2)));
+    }
+    let report = plan(&root, BY_TASK).unwrap().report;
+    let left_out = |shares: &str| {
+        format!(
+            "Tool calls of subagents in OpenTelemetry traces are left out, and only the call that \
+             started the subagent counts: {shares}. If one harness loses more of its calls than \
+             another, the two can look different although the agents did the same."
+        )
+    };
+    assert!(report.warnings.contains(&left_out("3 of 8 in h")));
+    write(&root, "i/a/t.jsonl", export(&helped));
+    let report = plan(&root, BY_TASK).unwrap().report;
+    let of_both = left_out("3 of 8 in h, 2 of 6 in i");
+    assert!(report.warnings.contains(&of_both));
 }
 
 #[test]
