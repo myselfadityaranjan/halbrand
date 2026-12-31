@@ -65,7 +65,7 @@ This is the worst case. If each agent has lost 1 run in 100 in each harness, the
 
 A run that does not say its version could belong to any version of its harness, so it counts in each of them.
 
-**Too few scores.** If two agents ran in the same two harnesses, or most of their tasks in the same two versions of one, and some of these runs have a score, the question is asked. If fewer than 10 tasks have a score from both agents in both harnesses, the answer is CAN'T TELL.
+**Too few scores.** If two agents ran in the same two harnesses, or most of their tasks in the same two versions of one, and some of these runs have a score, the question is asked. If fewer than 10 tasks have a score from both agents in both harnesses or versions, the answer is CAN'T TELL.
 
 **How often a YES is wrong.** The t distribution fits scores with many values well. With scores of 0 and 1 and few tasks, it is a little off. We made 20,000 studies of each of 96 kinds, with 2 to 8 agents in 2 to 4 harnesses. Every agent solved every task by a coin toss. The check aims for a false YES in at most 2.5% of the studies, or 1 in 40. This is the highest share that we found:
 
@@ -97,7 +97,7 @@ Some runs do not say how long they were. They count as runs that may go on. The 
 
 ## Repeated runs
 
-If agents ran a task several times, their first runs of it are compared with each other, then their second runs, and so on. An import sorts the runs by their number or name, whatever order your files have. Failed runs come last, so that a good run takes their place.
+If agents ran a task several times, their first runs of it are compared with each other, then their second runs, and so on. An import sorts the runs by their number or name, whatever order your files have. Failed runs come last, so that a good run takes their place. If neither of two agents has a good second run of a task, their failed ones count as more attempts at the first. So a third agent that ran the task more often changes nothing.
 
 If a harness was updated between the first and the second runs, the first runs are all in one version and the second ones in the other. So when the check compares two versions of one harness, it takes all runs of a task in a version together.
 
@@ -111,7 +111,7 @@ If two agents ran in different versions of a harness, the version could be what 
 
 Say that the agents were in different versions for 40% of the tasks. If only the version mattered, a classifier could be right for all of those and for half of the others. That is 70% of the time. The check only says that a difference holds if the classifier is clearly right more often than that in at least one of the two harnesses. So a few runs in another version change little.
 
-If both agents ran at least half of their common tasks in two versions of a harness, the check also compares these versions with each other, like two harnesses. For the question about scores, a run counts here even if it failed or has no score. Tasks on which a run is [missing](#scores) do not count, as long as both agents ran more than a tenth of all tasks in both versions. So lost runs cannot make this comparison disappear.
+If both agents ran at least half of their common tasks in two versions of a harness, the check also compares these versions with each other, like two harnesses. For the question about scores, a run counts here even if it failed or has no score. Tasks on which a run is [missing](#scores) do not count, as long as both agents ran more than a tenth of all tasks in both versions. So this comparison does not disappear when some runs are lost.
 
 ### A harness that was updated during the study
 

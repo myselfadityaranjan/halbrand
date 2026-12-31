@@ -212,8 +212,9 @@ impl<'a> Question<'a> {
         scored: &Runs<'a>,
         if_lost: Option<[[f64; 2]; 2]>,
     ) -> Scores<'a> {
+        let there = self.in_harnesses(all);
         let on_task = |task| {
-            let cells = self.cells(task, all, scored);
+            let cells = self.cells(task, &there, scored);
             let is_known = |cell: &&Cell| cell.runs.iter().any(|run| run.score.is_some());
             let known = cells.as_flattened().iter().filter(is_known).count();
             // Where all four are known, the question was asked for the right tasks already.
@@ -226,28 +227,44 @@ impl<'a> Question<'a> {
             let mut runs = cells.as_flattened().iter().flat_map(|cell| &cell.runs);
             Some((task, (runs.next()?.group.as_str(), [[a?, b?], [c?, d?]])))
         };
-        self.tasks_there(all)
-            .into_iter()
-            .filter_map(on_task)
-            .collect()
+        tasks_in(&there).into_iter().filter_map(on_task).collect()
     }
 
-    /// All tasks that one of the agents ran in one of the harnesses.
-    fn tasks_there(&self, all: &Runs<'a>) -> BTreeSet<&'a str> {
-        let there = self.places.iter().flat_map(|place| {
-            let of = |agent| place.in_any_version(all, agent).keys().copied();
-            self.agents.into_iter().flat_map(of)
-        });
-        there.collect()
+    /// The runs of both agents in each of the harnesses. If neither of them ended a run in some round
+    /// of a task, these were more attempts at the first round, whatever other agents did.
+    fn in_harnesses(&self, all: &Runs<'a>) -> Vec<Pair<'a>> {
+        let there = self.places.iter();
+        let there = there.map(|place| self.agents.map(|a| place.in_any_version(all, a)));
+        let there: Vec<[&Tasks; 2]> = there.collect();
+        let rounds = there.iter().flatten().flat_map(|tasks| tasks.iter());
+        let ended = rounds.filter(|(_, runs)| runs.iter().any(|run| run.has_ended()));
+        let ended: BTreeMap<&str, &str> = ended
+            .map(|(round, runs)| (*round, runs[0].whole_task()))
+            .collect();
+        let mut first: BTreeMap<&str, &str> = BTreeMap::new();
+        for (round, whole_task) in &ended {
+            first.entry(whole_task).or_insert(round);
+        }
+        let sorted = |tasks: &Tasks<'a>| {
+            let mut found = Tasks::new();
+            for (round, runs) in tasks {
+                let first = first.get(runs[0].whole_task());
+                let first = first.filter(|_| !ended.contains_key(round));
+                let of_round = found.entry(*first.unwrap_or(round)).or_default();
+                of_round.extend(runs);
+            }
+            found
+        };
+        there.into_iter().map(|pair| pair.map(sorted)).collect()
     }
 
     /// The runs on a task by place and then by agent. Some are missing if an agent ran the task more
     /// often in the other place, and the other agent did in this one. But an agent that ran it as
     /// often in this harness as the other one lacks nothing. Its runs were in other versions.
-    fn cells(&self, task: &str, all: &Runs<'a>, scored: &Runs<'a>) -> [[Cell<'a>; 2]; 2] {
+    /// `there` are the runs in the harnesses of the places.
+    fn cells(&self, task: &str, there: &[Pair<'a>], scored: &Runs<'a>) -> [[Cell<'a>; 2]; 2] {
         let in_harness = |h: usize, a: usize| -> Vec<&Run> {
-            let runs = self.places[h].in_any_version(all, self.agents[a]).get(task);
-            runs.cloned().unwrap_or_default()
+            there[h][a].get(task).cloned().unwrap_or_default()
         };
         let runs = [0, 1].map(|h| {
             [0, 1].map(|a| -> (Vec<&Run>, Vec<&Run>) {
@@ -325,8 +342,9 @@ pub fn missing_in_versions<'a>(
 ) -> BTreeMap<([&'a str; 2], &'a str), usize> {
     let mut found: BTreeMap<_, BTreeMap<&Versions, usize>> = BTreeMap::new();
     for question in updates.values().flatten() {
-        for task in question.tasks_there(runs) {
-            let cells = question.cells(task, runs, runs);
+        let there = question.in_harnesses(runs);
+        for task in tasks_in(&there) {
+            let cells = question.cells(task, &there, runs);
             for (place, cells) in question.places.iter().zip(cells) {
                 for (agent, cell) in question.agents.into_iter().zip(cells) {
                     let on_task = found.entry(([agent, place.harness], task)).or_default();
@@ -340,6 +358,12 @@ pub fn missing_in_versions<'a>(
     found
         .map(|(key, versions)| (key, versions.into_values().sum()))
         .collect()
+}
+
+/// All tasks that one of the agents ran in one of the harnesses.
+fn tasks_in<'a>(there: &[Pair<'a>]) -> BTreeSet<&'a str> {
+    let tasks = there.iter().flatten().flat_map(|tasks| tasks.keys());
+    tasks.copied().collect()
 }
 
 fn pairs_of(agents: &[String]) -> Vec<[&str; 2]> {
@@ -507,8 +531,9 @@ fn run_again<'a>(runs: &Runs<'a>, agents: [&'a str; 2], harness: &'a str) -> Vec
         let both: BTreeSet<&str> = both.map(|task| shared[*task]).collect();
         let places = [v, w].map(|v| Place::updated(harness, Versions::One(v)));
         let question = Question::new(agents, places);
+        let there = question.in_harnesses(runs);
         let lacks_a_run = |task: &&&str| {
-            let cells = question.cells(task, runs, runs);
+            let cells = question.cells(task, &there, runs);
             !both.contains(**task) && cells.as_flattened().iter().any(|cell| cell.missing > 0)
         };
         let is_half = |all: usize| 2 * both.len() >= all;

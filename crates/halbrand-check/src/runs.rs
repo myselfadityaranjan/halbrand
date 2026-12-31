@@ -163,6 +163,11 @@ impl Run {
         self.repeat_of.as_deref().unwrap_or(&self.task)
     }
 
+    /// Whether the run was more than a failed attempt.
+    pub(crate) fn has_ended(&self) -> bool {
+        self.completed || self.score.is_some()
+    }
+
     /// How many actions the whole run did, if that is known.
     fn all_actions(&self) -> Option<u64> {
         Some(self.actions.values().sum()).filter(|all| *all > 0)
@@ -172,9 +177,7 @@ impl Run {
 /// How often an agent was to run a task, as far as its runs show. A failed run may be an earlier
 /// attempt at another one.
 pub fn repeats(runs: &[&Run]) -> usize {
-    let ended = runs
-        .iter()
-        .filter(|run| run.completed || run.score.is_some());
+    let ended = runs.iter().filter(|run| run.has_ended());
     ended.count().max(runs.len().min(1))
 }
 

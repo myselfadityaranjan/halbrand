@@ -636,7 +636,7 @@ fn most_frequent<'a>(reasons: impl Iterator<Item = &'a Option<String>>) -> Optio
 /// agent was not used with one version of the harness.
 fn lost_runs(runs: &[Run], in_versions: &BTreeMap<([&str; 2], &str), usize>) -> Vec<LostRuns> {
     let mut places: BTreeMap<[&str; 2], LostRuns> = BTreeMap::new();
-    let mut on_tasks: BTreeMap<&str, BTreeMap<&str, ByPlace>> = BTreeMap::new();
+    let mut on_tasks: BTreeMap<&str, ByPlace> = BTreeMap::new();
     let scored = runs.iter().filter(|run| run.score.is_some());
     let scored: BTreeSet<&str> = scored.map(Run::whole_task).collect();
     for run in runs {
@@ -653,16 +653,14 @@ fn lost_runs(runs: &[Run], in_versions: &BTreeMap<([&str; 2], &str), usize>) -> 
         found.runs += 1;
         found.failed += usize::from(!run.completed);
         found.unscored += usize::from(run.completed && is_unscored);
-        let rounds = on_tasks.entry(run.whole_task()).or_default();
-        let on_round = rounds.entry(&run.task).or_default();
-        on_round.entry(place).or_default().push(run);
+        let on_task = on_tasks.entry(run.whole_task()).or_default();
+        on_task.entry(place).or_default().push(run);
     }
     // An agent that was never used with a harness is not missing there.
     for (place, found) in &mut places {
-        let on_task = |(task, rounds): (&&str, &BTreeMap<&str, ByPlace>)| {
-            let in_harness: usize = rounds.values().map(|runs| missing(runs, *place)).sum();
+        let on_task = |(task, runs): (&&str, &ByPlace)| {
             let in_versions = in_versions.get(&(*place, *task));
-            in_harness.max(in_versions.copied().unwrap_or(0))
+            missing(runs, *place).max(in_versions.copied().unwrap_or(0))
         };
         found.missing = on_tasks.iter().map(on_task).sum();
     }
@@ -671,7 +669,7 @@ fn lost_runs(runs: &[Run], in_versions: &BTreeMap<([&str; 2], &str), usize>) -> 
     found
 }
 
-/// The runs in one round of a task by agent and harness.
+/// The runs of a task by agent and harness.
 type ByPlace<'a> = BTreeMap<[&'a str; 2], Vec<&'a Run>>;
 
 /// How many runs an agent lacks in a harness. It ran the task more often in another harness, and

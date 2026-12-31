@@ -281,6 +281,13 @@ fn run(place: [&str; 2], agent: &str, task: usize, run: usize, score: f64) -> St
     line(["action", "read"], None) + &line(["status", "completed"], Some(score))
 }
 
+fn a_and_b() -> Selection {
+    Selection {
+        agents: ["a", "b"].map(String::from).into(),
+        ..Selection::default()
+    }
+}
+
 #[test]
 fn an_answer_does_not_depend_on_which_repeat_comes_first() {
     // Each run once more, after `x` was updated. In `y`, `a` never solved a task the second time.
@@ -307,6 +314,43 @@ fn an_answer_does_not_depend_on_which_repeat_comes_first() {
     let all = ["x", "y"].map(String::from);
     assert_eq!(verdicts([0, 1]), [second, all.clone()]);
     assert_eq!(verdicts([1, 0]), [first, all]);
+}
+
+#[test]
+fn failed_attempts_count_whatever_a_third_agent_did() {
+    // In `x`, the first attempt of `a` failed on every fifth task. `c` ran each task twice.
+    let mut lines = String::new();
+    for (task, harness) in (0..100).flat_map(|task| [(task, "x"), (task, "y")]) {
+        let place = [harness, "1"];
+        let score = f64::from(task % 4 != 0);
+        if (harness, task % 5) == ("x", 0) {
+            let failed = json!({
+                "harness": "x", "harness_version": "1", "agent": "a", "run": 0,
+                "task": format!("t{task}"), "status": "failed",
+            });
+            lines += &format!("{failed}\n");
+        }
+        for (agent, name) in [("a", 1), ("b", 1), ("c", 1), ("c", 2)] {
+            lines += &run(place, agent, task, name, score);
+        }
+    }
+    let found = |lines: &str| {
+        let folder = tempdir().unwrap();
+        write(folder.path(), "traces/runs.jsonl", lines);
+        let study = import(&folder, &ImportOptions::default()).unwrap();
+        study.check_some(&a_and_b(), &|_| ()).unwrap().found
+    };
+    let with_c = found(&lines);
+    assert_eq!(with_c.scores[0].verdict, ScoreVerdict::MissingScores);
+    let [lost] = &with_c.lost_runs[..] else {
+        panic!("{:?}", with_c.lost_runs);
+    };
+    assert_eq!([lost.failed, lost.unscored, lost.missing], [20, 0, 0]);
+    let without_c = lines
+        .lines()
+        .filter(|line| !line.contains(r#""agent":"c""#));
+    let without_c: Vec<&str> = without_c.collect();
+    assert_eq!(found(&without_c.join("\n")), with_c);
 }
 
 #[test]
@@ -337,12 +381,11 @@ fn an_update_of_a_harness_leaves_a_complete_study_complete() {
         .scores
         .iter()
         .all(|s| s.verdict == ScoreVerdict::Holds));
-    let only = Selection {
-        agents: ["a", "b"].map(String::from).into(),
-        ..Selection::default()
-    };
     let without_c = imported(&["a", "b"]).1.check().unwrap().found;
-    assert_eq!(study.check_some(&only, &|_| ()).unwrap().found, without_c);
+    assert_eq!(
+        study.check_some(&a_and_b(), &|_| ()).unwrap().found,
+        without_c
+    );
     assert_eq!(study.plan().unwrap().coverage.missing_count, 0);
 }
 
