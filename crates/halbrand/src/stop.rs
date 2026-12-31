@@ -82,6 +82,7 @@ impl StopSignal {
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::Ordering;
+    use std::sync::Barrier;
     use std::{iter, thread};
 
     use super::StopSignal;
@@ -127,18 +128,21 @@ mod tests {
     fn a_stop_reaches_a_child_that_is_made_at_the_same_moment() {
         for _ in 0..200 {
             let signal = StopSignal::default();
-            let is_running = |child: &StopSignal| child.check().is_ok();
-            let make = || iter::repeat_with(|| signal.child()).take_while(is_running);
+            let next = || signal.check().is_ok().then(|| signal.child());
+            let started = Barrier::new(5);
             let children = thread::scope(|scope| {
                 // Several threads wait for each other, so that each needs more time for a child.
-                let makers = [(); 4].map(|()| scope.spawn(|| make().collect::<Vec<_>>()));
-                while signal.below.lock().is_empty() {
-                    thread::yield_now();
-                }
+                let makers = [(); 4].map(|()| {
+                    scope.spawn(|| {
+                        started.wait();
+                        iter::from_fn(next).collect::<Vec<_>>()
+                    })
+                });
+                started.wait();
                 signal.stop();
                 makers.map(|maker| maker.join().unwrap())
             });
-            assert!(!children.iter().flatten().any(is_running));
+            assert!(children.iter().flatten().all(|c| c.check().is_err()));
         }
     }
 }
