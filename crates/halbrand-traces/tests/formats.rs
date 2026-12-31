@@ -349,13 +349,13 @@ fn a_reply_that_quotes_many_commands_is_read_quickly() {
         assert_eq!(actions.requests, 3);
     });
     // With the usual pattern, all of them are counted.
-    let replies = [
-        "```bash\nls\n```\n".repeat(20_000),
-        "```bash\nls\n```".into(),
-    ]
-    .map(reply);
-    let actions = actions_in(&mini("LimitsExceeded", &replies)).unwrap();
-    assert_eq!(actions.requests, 20_001);
+    let [few, many] = [1_250, 20_000].map(|n| {
+        let replies = ["```bash\nls\n```\n".repeat(n), "```bash\nls\n```".into()].map(reply);
+        (n, mini("LimitsExceeded", &replies))
+    });
+    assert_no_square("counting the commands", &few, &many, |(n, trace)| {
+        assert_eq!(actions_in(trace).unwrap().requests, n + 1);
+    });
 }
 
 #[test]
