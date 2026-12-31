@@ -114,7 +114,7 @@ pub enum ImportError {
         agent: String,
         task: String,
         file: String,
-        advice: &'static str,
+        advice: Box<str>,
     },
     #[error(
         "the {what} '{one}' and '{other}' differ only in capital letters or spaces. Give them the \
@@ -265,13 +265,23 @@ impl Run {
         [harness, agent, group, task, repeat]
     }
 
-    fn is_second(&self, advice: &'static str) -> ImportError {
+    /// Why this run cannot be in a study with these others, one of which has the same names.
+    fn is_second(&self, others: &[Self], advice: &str) -> ImportError {
+        let first = others.iter().find(|run| run.key() == self.key());
+        let mut both = first.into_iter().chain([self]);
+        let unread = both.find_map(|run| match &run.trace {
+            Err(reason) if run.content_sha256.is_none() => Some(format!(
+                ". But {} cannot be read, so it may be no run of its own: {reason}",
+                run.file
+            )),
+            _ => None,
+        });
         ImportError::TwoRuns {
             harness: self.harness.clone(),
             agent: self.agent.clone(),
             task: self.task.clone(),
             file: self.file.clone(),
-            advice,
+            advice: format!("{advice}{}", unread.unwrap_or_default()).into(),
         }
     }
 }
@@ -396,7 +406,7 @@ pub(crate) fn linked<'a>(
 ) -> HashSet<&'a String> {
     let real_folder = folder.canonicalize().unwrap_or_default();
     let sources = sources.par_bridge().map(|(name, files)| {
-        let places: Vec<_> = files.iter().map(|file| place(file)).collect();
+        let places = places(files.iter().copied());
         let is_link = files.iter().zip(&places).any(|(file, place)| {
             let inside = file.as_ref().ok().and_then(|p| p.strip_prefix(folder).ok());
             *place != inside.map(|inside| real_folder.join(inside))
@@ -412,18 +422,27 @@ pub(crate) fn linked<'a>(
     again.collect()
 }
 
-/// Where a file is, without any link in its path.
-fn place(file: &File) -> Option<PathBuf> {
-    file.as_ref().ok()?.canonicalize().ok()
+/// Where these files are, without any link in their paths. Each folder is looked up only once,
+/// because a run can have thousands of files with one event each.
+fn places<'a>(files: impl Iterator<Item = &'a File>) -> Vec<Option<PathBuf>> {
+    let mut folders: HashMap<&Path, Option<PathBuf>> = HashMap::new();
+    let place = |file: &'a File| {
+        let path = file.as_ref().ok()?;
+        match (path.parent(), path.file_name()) {
+            (Some(folder), Some(name)) if folder != Path::new("") && !path.is_symlink() => {
+                let place = folders.entry(folder);
+                let place = place.or_insert_with(|| folder.canonicalize().ok());
+                Some(place.as_ref()?.join(name))
+            }
+            _ => path.canonicalize().ok(),
+        }
+    };
+    files.map(place).collect()
 }
 
 /// Whether all of these places were seen before. From now on, they are.
-fn are_seen(
-    places: impl IntoIterator<Item = Option<PathBuf>>,
-    seen: &mut HashSet<PathBuf>,
-) -> bool {
-    let places = places.into_iter();
-    places.fold(true, |were_seen, place| {
+fn are_seen(places: Vec<Option<PathBuf>>, seen: &mut HashSet<PathBuf>) -> bool {
+    places.into_iter().fold(true, |were_seen, place| {
         let is_new = place.is_none_or(|place| seen.insert(place));
         were_seen && !is_new
     })
@@ -620,8 +639,9 @@ fn parts_of_export(
     files.retain(|file| {
         let look = sources[*file].look();
         has_export |= look == Look::Export;
-        // An empty file can be the next part, and one that cannot be opened must not go unnoticed.
-        matches!(look, Look::Export | Look::Nothing)
+        // An empty file can be the next part. One that is packed or cannot be opened must not go
+        // unnoticed.
+        matches!(look, Look::Export | Look::Nothing | Look::Packed)
     });
     (has_export && files.len() > 1).then(|| files.into_iter().cloned().collect())
 }
@@ -717,7 +737,7 @@ fn read_harbor(
     let mut own = read_sources(folder, &sources, None, tools, stop)?;
     let trials: HashSet<_> = found.runs.iter().map(Run::key).collect();
     if let Some(run) = own.runs.iter().find(|run| trials.contains(&run.key())) {
-        return Err(run.is_second(IN_LINES));
+        return Err(run.is_second(&found.runs, IN_LINES));
     }
     found.runs.append(&mut own.runs);
     found.linked.append(&mut own.linked);
@@ -819,7 +839,7 @@ fn read_sources(
         }
         for run in runs {
             if !seen.insert(run.key().map(|name| name.map(str::to_owned))) {
-                return Err(run.is_second(advice));
+                return Err(run.is_second(&found.runs, advice));
             }
             found.runs.push(run);
         }
@@ -836,10 +856,10 @@ fn forget_links<'a>(
     if traces.is_empty() {
         return;
     }
-    let mut seen: HashSet<PathBuf> = used.filter_map(place).collect();
+    let mut seen: HashSet<PathBuf> = places(used).into_iter().flatten().collect();
     traces.retain(|name| {
         let files = sources[name].files();
-        !are_seen(files.into_iter().map(place), &mut seen)
+        !are_seen(places(files.into_iter()), &mut seen)
     });
 }
 
@@ -960,5 +980,37 @@ fn none_readable(folder: String, runs: &[Run]) -> ImportError {
         traces: runs.len(),
         count,
         reason,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::sync::atomic::AtomicBool;
+
+    use tempfile::TempDir;
+
+    use super::{join_exports, Layout, Source};
+
+    #[test]
+    fn no_export_is_joined_after_a_stop() {
+        let folder = TempDir::new().unwrap();
+        let names = ["h/a/t/1.jsonl", "h/a/t/2.jsonl"];
+        let sources = || {
+            let files = names.iter().enumerate().map(|(number, name)| {
+                let path = folder.path().join(number.to_string());
+                fs::write(&path, "{\"resourceSpans\": []}").unwrap();
+                ((*name).to_owned(), Source::File(Ok(path)))
+            });
+            files.collect()
+        };
+        let Ok(Layout::Paths(pattern)) = "{harness}/{agent}/{task}/*.jsonl".parse() else {
+            panic!("this is a pattern");
+        };
+        for (is_stopped, left) in [(false, &names[..1]), (true, &names)] {
+            let mut sources = sources();
+            join_exports(&mut sources, &pattern, &AtomicBool::new(is_stopped));
+            assert_eq!(Vec::from_iter(sources.keys()), left, "{is_stopped}");
+        }
     }
 }

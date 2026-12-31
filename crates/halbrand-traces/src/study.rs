@@ -668,7 +668,7 @@ fn notes(found: &Found, by_task: &ByTask, runs: &[Cell], tools: &[ToolUse]) -> V
     }
     notes.extend(replaced(by_task));
     notes.extend(groups(by_task));
-    notes.extend(spans::notes(&found.runs));
+    notes.extend(spans::note(&found.runs));
     let from_user = tools.iter().filter_map(|tool| match &tool.known {
         Known::FromUser(rule) => Some(format!("{}: {} = {rule}", tool.harness, tool.tool)),
         _ => None,

@@ -115,7 +115,7 @@ pytest tests/test_docs_python.py
 
 If the output of a command changes, the test fails and shows what is printed now. Correct the page then.
 
-Some tables repeat what the code says, such as those in `commands.md`, `settings.md`, `reports.md`, `features.md` and `data-contract.md`. Tests compare them with the code. If you add an option, a setting or a field, the test tells you which row is missing.
+Some tables repeat what the code says, such as those in `commands.md`, `settings.md`, `reports.md`, `features.md`, `data-contract.md` and `opentelemetry.md`. Tests compare them with the code. If you add an option, a setting, a field or a reason to refuse a trace, the test tells you which row is missing.
 
 ## Make a release
 

@@ -619,8 +619,11 @@ mod tests {
 
     use tempfile::TempDir;
 
-    use super::{sha256_hex, Files, Most, Ordering, MANIFEST};
-    use crate::{Bundle, BundleError, NewStudy};
+    use halbrand_anor::{ContextRecord, ObservationRecord};
+
+    use super::{sha256_hex, Files, Most, MostJson, Ordering, LEDGER, MANIFEST};
+    use crate::record::MOST_OWN_FIELDS;
+    use crate::{Bundle, BundleError, NewStudy, Record};
 
     const STUDY: &str = "version = 1\nrecipe = \"agent\"\nclaim = \"model_family\"\n\
                          candidates = [\"A\", \"B\"]\nviews = [\"order_v1\"]\n\
@@ -673,6 +676,54 @@ mod tests {
         }
         // The bytes of a table mean something else.
         assert_eq!(check("labels.parquet", b',', 10_000_001), Ok(()));
+    }
+
+    #[test]
+    fn the_documentation_names_the_limits() {
+        let page = include_str!("../../../docs/data-contract.md");
+        let many = |n: usize| match n / 1_000_000 {
+            0 => format!("{},000", n / 1000),
+            millions => format!("{millions} million"),
+        };
+        let size = |mib| match mib / 1024 {
+            0 => format!("{mib} MiB"),
+            gib => format!("{gib} GiB"),
+        };
+        let file = |name| size(Most::of(name).mib);
+        let json = |name| {
+            let MostJson { values, groups } = Most::of(name).json.unwrap();
+            let (values, groups) = (many(values), many(groups));
+            format!("{values} values in {groups} lists and objects")
+        };
+        let (events, others) = (ObservationRecord::MOST, ContextRecord::MOST);
+        let text = |most: crate::Limits| size(most.text_mib as u64);
+        let (table, report, study) = (file("a.parquet"), file("a.json"), file("study.toml"));
+        for said in [
+            format!(
+                "{} observations, {} rows in any",
+                many(events.rows),
+                many(others.rows)
+            ),
+            format!("{table} for a table, {report} for a JSON file and {study} for `study.toml`"),
+            format!(
+                "| All texts of `observations.parquet` together | {}.",
+                text(events)
+            ),
+            format!(
+                "| All texts of any other table together | {},",
+                text(others)
+            ),
+            format!("`context.parquet` together | {} |", many(MOST_OWN_FIELDS)),
+            format!("| A JSON file | {} |", json("a.json")),
+            format!("| `{LEDGER}` | {} |", json(LEDGER)),
+            format!(
+                "| `{MANIFEST}` | {}, and {} |",
+                file(MANIFEST),
+                json(MANIFEST)
+            ),
+        ] {
+            assert!(page.contains(&said), "{said}");
+        }
     }
 
     #[test]

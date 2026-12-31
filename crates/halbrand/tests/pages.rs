@@ -14,7 +14,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::LazyLock;
 
-use halbrand::demo;
+use halbrand::{demo, DiffOptions};
+use halbrand_check::MIN_TASKS;
+use halbrand_hollin::ScoreLimits;
 use halbrand_page_blocks::BLOCKS;
 use rayon::prelude::*;
 use regex::Regex;
@@ -261,6 +263,36 @@ fn the_commands_and_the_rust_code_on_every_page_print_what_it_shows() {
     });
     let compared: usize = compared.sum();
     assert!(compared >= 3, "only {compared} blocks were compared");
+}
+
+#[test]
+fn the_text_repeats_the_numbers_of_the_code() {
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
+    let (margin, lead) = (
+        100.0 * DiffOptions::default().margin,
+        ScoreLimits::default().min_margin_gap,
+    );
+    for (page, text) in [
+        (
+            "compare-versions",
+            format!("It is {margin} points of 100 unless you set `--margin`."),
+        ),
+        (
+            "protocols",
+            format!("It is at least {lead:.2} above the score of the second best."),
+        ),
+        (
+            "harness-check",
+            format!("The check needs at least {MIN_TASKS} tasks."),
+        ),
+        (
+            "harness-check",
+            format!("| Fewer than {MIN_TASKS} independent tasks were run by both"),
+        ),
+    ] {
+        let found = fs::read_to_string(docs.join(format!("{page}.md"))).unwrap();
+        assert!(found.contains(&text), "{page}.md does not say: {text}");
+    }
 }
 
 /// The steps in `rust.md`: whether they belong to a study, their names and those of their arguments.

@@ -7,11 +7,11 @@ Halbrand is one library in Rust. You can use it in four ways, and all of them ru
 - the program `halbrand` in a terminal
 - the Python package `halbrand`
 - the Rust crate `halbrand`
-- the browser package `@halbrand/browser`, which only records events and computes features
+- the browser package `@halbrand/browser`, which records events and computes features, and has none of the commands
 
 ## Where things run
 
-- **Everything runs on your computer.** Halbrand has no code that opens a network connection, and it sends nothing to anyone.
+- **Everything runs on your computer.** The program, the Python package and the Rust crate have no code that opens a network connection. The browser package loads its own WebAssembly file, and gives the recorded events only to your own code.
 - **Python is a thin layer.** It turns your arguments into Rust values and the answers into Python values. It needs no other Python package. The command `halbrand` of the Python package calls the same Rust code as the program.
 - **The browser package** contains the replay and the features as WebAssembly. The recorder around it is written in TypeScript.
 - **A study is a folder** with JSON and Parquet files. [Files of a study](data-contract.md) lists them.

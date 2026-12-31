@@ -25,7 +25,7 @@ halbrand check study.hb
 - `--agents gpt-5,sonnet-4` looks at these agents only, and `--harnesses` does the same for harnesses.
 - Without traces of your own, `halbrand demo` shows the check on [made-up agents](demos.md).
 
-The check needs at least 10 tasks, and a NO at least 30. A NO often takes 300 or more.
+The check needs at least 10 tasks. A NO nearly always takes at least 30, and often 300 or more.
 
 ## A real case
 

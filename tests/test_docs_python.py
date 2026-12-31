@@ -183,6 +183,31 @@ def test_python_md_lists_every_step_and_error(capfd: pytest.CaptureFixture[str])
         assert command.split()[-1] in capfd.readouterr().out
     errors = set(re.findall(r"^\| `(\w+Error)` \|", page, re.M))
     assert errors == {name for name in hb.__all__ if name.endswith("Error")} - {"HalbrandError"}
+    also = re.findall(r"^\| `(\w+)` \| .* It is also an? `(\w+)`\. \|$", page, re.M)
+    bases = {(name, base) for name in errors for base in getattr(hb, name).__bases__}
+    assert set(also) == {(n, base.__name__) for n, base in bases if base.__module__ == "builtins"}
+
+
+def test_the_text_below_an_example_repeats_its_numbers() -> None:
+    page = (ROOT / "docs/python.md").read_text("utf-8")
+    [(right, wrong)] = re.findall(r"On runner = terminal, .*: (\d+) right, (\d+) wrong", page)
+    assert f"named the agent of {right} runs correctly" in page
+    assert f"and gave {wrong} wrong names" in page
+
+    page = (ROOT / "docs/start.md").read_text("utf-8")
+    twins = re.search(r"^  twin-a vs twin-b .* within +(\d+)%.*\n +across +(\d+)%", page, re.M)
+    assert twins
+    within, across = map(int, twins.groups())
+    assert f"easy to tell apart: {within}% after 5 steps." in page
+    assert f"right only {across}% of the time" in page
+    assert f"If both rows were {within}%" in page
+    assert f"From {within}% to {across}% is a drop of {within - across} points." in page
+
+    page = (ROOT / "docs/feasibility.md").read_text("utf-8")
+    [shuffles] = re.findall(r"^  None of (\d+) tables with shuffled names passes\.", page, re.M)
+    assert f"each of {shuffles} tries with shuffled names" in page
+    assert f"It does this {shuffles} times" in page
+    assert f"the {shuffles} shuffled tables share" in page
 
 
 def test_every_call_of_help_in_the_text_works() -> None:

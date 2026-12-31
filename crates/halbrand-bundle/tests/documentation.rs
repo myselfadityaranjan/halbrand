@@ -7,7 +7,7 @@ use halbrand_anor::{
     LabelSource, ObservationRecord, OutcomeRecord, PhysicalUnit, PlannedRole, QualityFlag,
     SourceGranularity, TerminalStatus,
 };
-use halbrand_bundle::{columns_of, Kind, Named, Record, Value, TABLE_FILES};
+use halbrand_bundle::{columns_of, Column, Kind, Named, Record, Value, TABLE_FILES};
 use halbrand_westfold::{SplitRole, TrialSplitRow};
 
 const PAGE: &str = include_str!(concat!(
@@ -84,7 +84,8 @@ fn check<R: Record>() {
     check_required::<R>(&rows);
 }
 
-/// A row with the required fields only is enough, and none of them can be left out.
+/// A row with the required fields only is enough, and none of them can be left out. The others then
+/// have the value in the third column.
 fn check_required<R: Record>(rows: &[Vec<&'static str>]) {
     let required: Vec<&str> = rows
         .iter()
@@ -109,11 +110,33 @@ fn check_required<R: Record>(rows: &[Vec<&'static str>]) {
         }
         row
     };
-    let record = |left_out| halbrand_bundle::record::<R>(1, row(left_out)).map(|_| ());
-    record(None).unwrap();
+    let record = |left_out| halbrand_bundle::record::<R>(1, row(left_out));
     for name in &required {
-        let error = record(Some(name)).unwrap_err().to_string();
+        let error = record(Some(name)).err().unwrap().to_string();
         assert!(error.contains(&format!("{name} is missing")), "{error}");
+    }
+    let columns = R::columns(&[record(None).unwrap()]);
+    for (row, (column, values)) in rows.iter().zip(&columns) {
+        let expected = match row[2] {
+            "required" | "what `study.toml` needs" => continue,
+            "empty" => None,
+            "no text" => Some(""),
+            "empty list" => Some("[]"),
+            value => Some(value.trim_matches('`')),
+        };
+        assert_eq!(first(values).as_deref(), expected, "{}", column.name);
+    }
+}
+
+/// The value in the first row, as the page would show it.
+fn first(column: &Column) -> Option<String> {
+    match column {
+        Column::Text(texts) => texts.get(0).map(str::to_owned),
+        Column::Int64(values) => values[0].map(|value| value.to_string()),
+        Column::UInt64(values) => values[0].map(|value| value.to_string()),
+        Column::UInt32(values) => values[0].map(|value| value.to_string()),
+        Column::Float(values) => values[0].map(|value| value.to_string()),
+        Column::Bool(values) => values[0].map(|value| value.to_string()),
     }
 }
 

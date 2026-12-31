@@ -41,7 +41,7 @@ Chance is 67% here because agent A made two thirds of these runs. Always saying 
 | NOT YET | `collect` | Collect the runs in the list, and [add them to the study](#when-you-add-runs). You can train without them, with a warning. |
 | NO | `confounded_no_overlap` | Run the agents in the same harness. Some agents share none with the others, not even through a third agent, so a difference between them could come from the harness. `halbrand fit` refuses. |
 
-The status looks at the `fit` and `selection` tasks only, because a model is made from those. The command exits with 0 if no run is missing in any part, with 3 if one is, and with 2 if the study cannot be planned.
+The status looks at the `fit` and `selection` tasks only, because a model is made from those. If only the other parts lack runs, the answer is NOT YET, but the status is `crossed`. So let a script read `complete` or the [exit code](pipelines.md#exit-codes), which look at every part.
 
 `--json` prints the full report, which is also stored as `report/plan.json`. `halbrand audit` and `halbrand fit` make a new plan by themselves.
 
@@ -51,7 +51,7 @@ Every listed agent should run every task in each harness that any listed agent u
 
 A run can be used if it finished and lost no events. An import takes care of the rest. If you [write the records yourself](data-contract.md#build-a-study-from-your-own-records), four more rules matter:
 
-- A run also needs a label, which names the agent, and a context record, which names the harness as `runner`. The answer stays NOT YET while a planned run lacks one of them. If it will never have them, [withdraw](data-contract.md#withdrawing-a-trial-or-participant) the run.
+- A run also needs a label, which names the agent, and a context record, which names the harness as `runner`. The answer stays NOT YET while a planned run lacks one of them. If it will never have them, [withdraw](data-contract.md#withdrawing-a-trial-or-participant) the run. Then run the task again, unless the agent has another usable run of it in this harness.
 - A context record can also name a `condition`, such as a step limit. Then every listed agent should run every task under each condition too.
 - Use `runner` and `condition` only for things that you can change while the task stays the same. Record anything else in a field of your own. The plan warns if most runners or conditions occur in one task only.
 - The plan refuses a study that lacks more than 500,000 runs.
@@ -92,13 +92,15 @@ The warning first names the fields that give the agent away alone, and then the 
 - **Two fields can give the agent away together, even if neither does so alone.** Say agent A ran on a Mac in one harness and on Linux in the other, and agent B the other way round. Then platform and harness together name the agent every time. Three or more fields are not searched for such a combination.
 - **No warning is no proof.** In a small study, chance can explain a lot. The plan can also warn by mistake. [Known issues](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md#answers) says how often.
 
-These are the fewest independent tasks in `fit` and `selection` that can show a field that is not right in every run:
+A field that is not right in every run needs enough tasks. These are the fewest independent tasks in `fit` and `selection` that show a field that was recorded in only one of two harnesses:
 
 | Fields that differ between agents | 2 agents, each with its own value | 4 agents, two for each value |
 | ---: | ---: | ---: |
 | 1 | 6 | 3 |
 | 5 | 8 | 4 |
 | 15 | 10 | 5 |
+
+A field that is recorded in every run, but is wrong in some, can need one task fewer, or several more.
 
 A pair needs enough tasks even if it is right in every run, because in a small study one of many pairs is right by chance. If there are fewer, the plan says so:
 
@@ -130,8 +132,8 @@ Record two things early, because a later record can show that related tasks were
 
 Until you plan again, `check` and `test` refuse to go on, so that no run is ignored without a word. If runs were added that the model could have learned from, `test` asks you to train again first.
 
-Once a model was scored on the test set, nothing can join, because the test would no longer be unseen. Make a new study with all runs instead.
+Once a model was scored on the test set, `plan` lets no run join, because the test would no longer be unseen. Make a new study with all runs instead.
 
 ## Your own splits
 
-You can also decide yourself which run goes where, and store it with `RunBundle.write_splits` in Python. Halbrand checks that related runs are in one part and that every run has a row, and never changes the table. To leave a run out, give its row an `excluded_reason`. [Train in one harness and test in another](python.md#train-in-one-harness-and-test-in-another) is an example.
+You can also decide yourself which run goes where, and store it with `RunBundle.write_splits` in Python. Halbrand checks that related runs are in one part and that every run has a row, and never changes the table. To leave a run out, give its row an `excluded_reason`. If a run joins the test after a model was scored on it, every later test names the run and warns. [Train in one harness and test in another](python.md#train-in-one-harness-and-test-in-another) is an example.
