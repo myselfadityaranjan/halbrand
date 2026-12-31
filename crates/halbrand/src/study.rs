@@ -52,7 +52,7 @@ impl Study {
         &self.bundle
     }
 
-    /// Stops the steps of this study from another thread.
+    /// Stops the steps of this study and of its clones from another thread, and nothing else.
     pub fn stop_signal(&self) -> StopSignal {
         self.stop.clone()
     }

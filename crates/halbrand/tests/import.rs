@@ -9,7 +9,7 @@ use std::path::Path;
 use common::{files, trace, traces, write};
 use halbrand::records::LabelSource::SelfDeclared;
 use halbrand::records::{Factor, OutcomeRecord, TerminalStatus};
-use halbrand::{diff, Answer, DiffOptions, Error, ImportOptions, Study};
+use halbrand::{check_traces, diff, Answer, DiffOptions, Error, ImportOptions, Selection, Study};
 use halbrand_bundle::BundleError;
 use halbrand_traces::ImportError;
 use serde_json::{json, Value};
@@ -508,6 +508,48 @@ fn a_stopped_import_leaves_nothing_behind() {
     let error = import(&folder, &options).unwrap_err();
     assert!(matches!(error, Error::Stopped), "{error}");
     assert_eq!(names(folder.path()), ["traces".into()].into());
+}
+
+#[test]
+fn stopping_one_study_does_not_stop_the_others_that_were_imported_alike() {
+    let folder = traces(3);
+    let at = |name: &str| folder.path().join(name);
+    let options = ImportOptions {
+        cutoffs: vec![1],
+        ..ImportOptions::default()
+    };
+    let import = |name: &str| Study::import(at("traces"), at(name), &options);
+    let (stopped, other) = (import("a.hb").unwrap().0, import("b.hb").unwrap().0);
+    let clone = stopped.clone();
+    stopped.stop_signal().stop();
+    for study in [&stopped, &clone] {
+        assert!(matches!(study.plan(), Err(Error::Stopped)));
+    }
+    other.plan().unwrap();
+    import("c.hb").unwrap();
+    let copy = ImportOptions {
+        cutoffs: vec![2],
+        ..options.clone()
+    };
+    check_traces(at("traces"), &copy, &Selection::default(), &|_| ()).unwrap();
+    let versions = DiffOptions {
+        agents: Some(["alpha".into(), "beta".into()]),
+        import: copy,
+        ..DiffOptions::default()
+    };
+    diff(at("traces"), at("traces"), &versions, &|_| ()).unwrap();
+}
+
+#[test]
+fn stopping_the_options_also_stops_the_study_that_was_imported_with_them() {
+    let folder = traces(3);
+    let options = ImportOptions::default();
+    let study = import(&folder, &options).unwrap();
+    study.plan().unwrap();
+    options.stop.stop();
+    assert!(matches!(study.plan(), Err(Error::Stopped)));
+    let written = study.bundle().write_outcomes(&[]);
+    assert!(matches!(written, Err(BundleError::Stopped)));
 }
 
 #[test]

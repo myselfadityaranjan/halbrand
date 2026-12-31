@@ -227,7 +227,9 @@ std::thread::spawn(move || stop.stop()).join().unwrap();
 assert!(matches!(study.check(), Err(Error::Stopped)));
 ```
 
-A call that was stopped stores nothing. The signal also stops every later call of this `Study`, so open the study again to go on. `ImportOptions` has a field `stop` for `check_traces`, `diff` and `Study::import`.
+A call that was stopped stores nothing. The signal also stops every later call of this `Study`, so open the study again to go on.
+
+For `check_traces`, `diff` and `Study::import`, use the field `stop` of `ImportOptions`. It stops every call that gets these options, and every study that you imported with them. The other way round, `study.stop_signal()` stops only that one study. So you can use the same options for many studies.
 
 If another program is changing the same study, a call waits until that is done. `Study::open("rust.hb").on_wait(|message| eprintln!("{message}"))` says so after a second.
 

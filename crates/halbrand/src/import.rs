@@ -42,7 +42,8 @@ pub struct ImportOptions {
     pub cutoffs: Vec<i64>,
     /// What tools do that Halbrand does not know.
     pub tools: ToolMap,
-    /// Stops the import, and later the steps of the new study.
+    /// Stops every call that is given these options, and the steps of every study that was imported
+    /// with them. [`Study::stop_signal`] stops one study alone.
     pub stop: StopSignal,
 }
 
@@ -82,7 +83,7 @@ impl Study {
         write(&unfinished.study(), &planned, options)?;
         stop.check()?;
         unfinished.finish(&out)?;
-        let study = Self::new(Bundle::at(out), stop.clone());
+        let study = Self::new(Bundle::at(out), stop.child());
         Ok((study, planned.report))
     }
 }
