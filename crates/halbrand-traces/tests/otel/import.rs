@@ -311,6 +311,50 @@ fn a_link_to_any_part_is_no_trace_outside_the_layout() {
     assert_eq!(found.outside.traces, [""; 0]);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_run_with_a_part_of_its_own_is_no_link() {
+    let root = TempDir::new().unwrap();
+    let spans = run(3);
+    write(&root, "h/a/t/1.jsonl", export(&spans[..1]));
+    write(&root, "h/a/t/2.jsonl", export(&spans[1..]));
+    write(&root, "h/b/t/1.jsonl", export(&run(5)));
+    let other = run(4).into_iter().map(|span| in_trace(span, 2));
+    let other = export(&Vec::from_iter(other));
+    let link = |target: &str, name: &str| {
+        let name = root.path().join(name);
+        fs::create_dir_all(name.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(root.path().join(target), name).unwrap();
+    };
+    // Only the first part is a link, and then only the last one.
+    link("h/a/t/1.jsonl", "h/a/first/1.jsonl");
+    write(&root, "h/a/first/2.jsonl", &other);
+    write(&root, "h/a/last/1.jsonl", &other);
+    link("h/b/t/1.jsonl", "h/a/last/2.jsonl");
+    // All of them are.
+    link("h/a/t", "h/a/copy");
+    link("h/b/t/1.jsonl", "h/a/single/1.jsonl");
+    let found = read(root.path(), BY_FOLDER).unwrap();
+    assert_eq!(found.linked, ["h/a/copy/1.jsonl", "h/a/single/1.jsonl"]);
+    let tasks: Vec<_> = found
+        .runs
+        .iter()
+        .map(|run| (&*run.agent, &*run.task))
+        .collect();
+    assert_eq!(
+        tasks,
+        [
+            ("a", "first"),
+            ("a", "first"),
+            ("a", "last"),
+            ("a", "last"),
+            ("a", "t"),
+            ("b", "t")
+        ]
+    );
+    assert_eq!(steps(&found), [4, 1, 4, 5, 3, 5]);
+}
+
 #[test]
 fn exports_outside_the_layout_are_named_if_they_can_hold_runs() {
     let root = study(&[("h/a/t.jsonl", export(&run(1)))]);

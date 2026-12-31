@@ -153,7 +153,7 @@ pub(crate) fn read_jobs(
     let describes_trial =
         |name: &str| name.ends_with("result.json") || name.ends_with("config.json");
     let trials = files.iter().filter(|(name, _)| describes_trial(name));
-    let linked = linked(folder, trials);
+    let linked = linked(folder, trials.map(|(name, file)| (name, vec![file])));
     let read: Vec<(&String, Entry)> = files
         .par_iter()
         .filter(|(name, _)| !linked.contains(name) && !stop.load(Ordering::Relaxed))

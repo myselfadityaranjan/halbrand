@@ -390,24 +390,45 @@ fn list_files(folder: &Path) -> Result<Files, ImportError> {
     Ok(files)
 }
 
-/// The files that lead to the same place as another one. One without a link in its path counts, or
-/// else the first one.
+/// The sources whose files all lead to places that others lead to as well. One without a link in its
+/// paths counts, or else the first one.
 pub(crate) fn linked<'a>(
     folder: &Path,
-    files: impl Iterator<Item = (&'a String, &'a File)>,
+    sources: impl Iterator<Item = (&'a String, Vec<&'a File>)> + Send,
 ) -> HashSet<&'a String> {
-    let folder = folder.canonicalize().unwrap_or_default();
-    let places = files.filter_map(|(name, file)| {
-        let place = file.as_ref().ok()?.canonicalize().ok()?;
-        Some((place != folder.join(name), name, place))
+    let real_folder = folder.canonicalize().unwrap_or_default();
+    let sources = sources.par_bridge().map(|(name, files)| {
+        let places: Vec<_> = files.iter().map(|file| place(file)).collect();
+        let is_link = files.iter().zip(&places).any(|(file, place)| {
+            let inside = file.as_ref().ok().and_then(|p| p.strip_prefix(folder).ok());
+            *place != inside.map(|inside| real_folder.join(inside))
+        });
+        (is_link, name, places)
     });
-    let mut places: Vec<(bool, &String, PathBuf)> = places.collect();
-    places.sort();
+    let mut sources: Vec<(bool, &String, Vec<Option<PathBuf>>)> = sources.collect();
+    sources.sort();
     let mut seen = HashSet::new();
-    let again = places
+    let again = sources
         .into_iter()
-        .filter(|(_, _, place)| !seen.insert(place.clone()));
-    again.map(|(_, name, _)| name).collect()
+        .filter_map(|(_, name, places)| are_seen(places, &mut seen).then_some(name));
+    again.collect()
+}
+
+/// Where a file is, without any link in its path.
+fn place(file: &File) -> Option<PathBuf> {
+    file.as_ref().ok()?.canonicalize().ok()
+}
+
+/// Whether all of these places were seen before. From now on, they are.
+fn are_seen(
+    places: impl IntoIterator<Item = Option<PathBuf>>,
+    seen: &mut HashSet<PathBuf>,
+) -> bool {
+    let places = places.into_iter();
+    places.fold(true, |were_seen, place| {
+        let is_new = place.is_none_or(|place| seen.insert(place));
+        were_seen && !is_new
+    })
 }
 
 /// The path of a file inside `folder`, with `/` on every system.
@@ -450,11 +471,6 @@ impl Use {
 }
 
 impl Source {
-    /// The file, or the first of several.
-    fn file(&self) -> Option<&File> {
-        self.files().into_iter().next()
-    }
-
     fn files(&self) -> Vec<&File> {
         match self {
             Self::File(file) => vec![file],
@@ -735,7 +751,7 @@ fn read_sources(
     let with_runs = named.iter().filter(|(.., has_runs)| *has_runs);
     let linked = linked(
         folder,
-        with_runs.filter_map(|(name, source, ..)| Some((*name, source.file()?))),
+        with_runs.map(|(name, source, ..)| (*name, source.files())),
     );
     let read: Vec<_> = named
         .into_par_iter()
@@ -822,11 +838,10 @@ fn forget_links<'a>(
     if traces.is_empty() {
         return;
     }
-    let place = |file: &File| file.as_ref().ok()?.canonicalize().ok();
     let mut seen: HashSet<PathBuf> = used.filter_map(place).collect();
     traces.retain(|name| {
-        let place = sources.get(name).and_then(Source::file).and_then(place);
-        place.is_none_or(|place| seen.insert(place))
+        let files = sources[name].files();
+        !are_seen(files.into_iter().map(place), &mut seen)
     });
 }
 

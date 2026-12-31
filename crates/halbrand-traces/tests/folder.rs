@@ -2241,6 +2241,38 @@ fn a_missing_or_doubled_event_makes_an_openhands_run_unreadable() {
     assert_eq!(reason(), no_text);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_run_with_events_of_its_own_is_no_link() {
+    let root = TempDir::new().unwrap();
+    let event = json!({"kind": "ActionEvent", "tool_name": "terminal", "tool_call":
+        {"arguments": "{\"command\": \"ls\"}"}, "action": {"kind": "x"}});
+    let link = |target: &str, name: &str| {
+        let name = root.path().join(name);
+        fs::create_dir_all(name.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(root.path().join(target), name).unwrap();
+    };
+    let first = "oh/b/t/events/event-0-x.json";
+    for name in [
+        first,
+        "oh/b/t/events/event-1-x.json",
+        "oh/c/t/events/event-1-x.json",
+        "fork/events/event-1-x.json",
+    ] {
+        write(root.path(), name, event.to_string());
+    }
+    link(first, "oh/c/t/events/event-0-x.json");
+    link(first, "fork/events/event-0-x.json");
+    link("oh/b", "oh/a");
+    link("oh/b/t", "latest");
+    let layout = "{harness}/{agent}/{task}/events".parse().unwrap();
+    let found = read_folder(root.path(), &layout, &ToolMap::default()).unwrap();
+    let agents: Vec<&str> = found.runs.iter().map(|run| &*run.agent).collect();
+    assert_eq!(agents, ["b", "c"]);
+    assert_eq!(found.linked, ["oh/a/t/events"]);
+    assert_eq!(found.outside.traces, ["fork/events"]);
+}
+
 #[test]
 fn a_folder_of_packed_logs_needs_a_layout_without_names() {
     let root = TempDir::new().unwrap();
