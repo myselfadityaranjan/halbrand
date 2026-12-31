@@ -114,7 +114,7 @@ pub enum ImportError {
         agent: String,
         task: String,
         file: String,
-        advice: String,
+        advice: Box<str>,
     },
     #[error(
         "the {what} '{one}' and '{other}' differ only in capital letters or spaces. Give them the \
@@ -283,7 +283,7 @@ impl Run {
             agent: self.agent.clone(),
             task: self.task.clone(),
             file: self.file.clone(),
-            advice: format!("{advice}{}", unread.unwrap_or_default()),
+            advice: format!("{advice}{}", unread.unwrap_or_default()).into(),
         }
     }
 }

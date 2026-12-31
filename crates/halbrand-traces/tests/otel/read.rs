@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::slice;
 use std::time::{Duration, Instant};
 
 use halbrand_traces::{read_traces, Actions, Spans, ToolMap, Trace, TraceError};
@@ -1506,7 +1507,7 @@ fn agents_below_a_lost_span_are_one_run_unless_something_else_started_them() {
     assert_eq!(steps(&below(71, &different)), two);
     // The same if what stands around them is there, or if the trace started somewhere else.
     let root = span(1, 0, "GET /", (0, 99), json!({}));
-    assert_eq!(steps(&below(1, &[root.clone()])), two);
+    assert_eq!(steps(&below(1, slice::from_ref(&root))), two);
     assert_eq!(steps(&below(71, &[root])), two);
     // The flags say nothing about the parent, that it is of the same program or of another one.
     for (flags, expected) in [(1, &one[..]), (0x101, &one), (0x301, &two)] {
