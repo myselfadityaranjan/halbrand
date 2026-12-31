@@ -230,7 +230,8 @@ pub struct FittedModel {
     pub sha256: Option<String>,
     /// Runs that the model learned from.
     pub fit_trials: usize,
-    /// Runs that it could not learn from, because they show too little.
+    /// Runs with a label that it could not learn from. They show too little, did not finish or lost
+    /// events, for example.
     pub fit_trials_unusable: usize,
     /// Runs that set the limits for giving a name.
     pub calibration_trials: usize,
@@ -739,7 +740,7 @@ pub struct EvaluationReport {
     pub scope: String,
     /// What the names of the agents stand for.
     pub claim: ClaimLevel,
-    /// Two trials are a pair only if they agree in all of these fields but one.
+    /// The setting `vary`.
     pub vary: Vec<String>,
     /// Whether the models were trained although they could learn the harness instead of the agent.
     pub negative_control: bool,

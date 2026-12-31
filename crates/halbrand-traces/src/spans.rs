@@ -75,7 +75,7 @@ pub struct SpanCounts {
     pub unknown_operations: BTreeSet<String>,
     /// The libraries that wrote the calls of a run, such as `one and other`.
     pub written_by: BTreeSet<String>,
-    /// Runs that lack spans, the end of a span or attributes, and the file of one of them.
+    /// Runs that lack spans.
     pub lacking_spans: usize,
     /// Runs with a span that has no end.
     pub lacking_ends: usize,
@@ -83,11 +83,11 @@ pub struct SpanCounts {
     pub lacking_attributes: usize,
     /// The file of a run that lacks any of these.
     pub incomplete_example: Option<String>,
-    /// Runs without a span of the agent, and the file of one of them.
+    /// Runs without a span of the agent.
     pub without_agent: usize,
     /// The file of one of them.
     pub without_agent_example: Option<String>,
-    /// Files with several runs, and one of them.
+    /// Files with several runs.
     pub files_of_several: usize,
     /// One of these files.
     pub several_example: Option<String>,

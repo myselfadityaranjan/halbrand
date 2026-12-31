@@ -117,7 +117,7 @@ pub struct Cell {
     /// Usable traces that do not say how their run ended.
     #[serde(default)]
     pub unknown_ends: usize,
-    /// Usable traces that hold the same as another file, and an example of two such files.
+    /// Usable traces that hold the same as another file.
     #[serde(default)]
     pub copies: usize,
     /// Two such files.
@@ -126,11 +126,11 @@ pub struct Cell {
     /// A model that the traces name and that does not look like the agent.
     #[serde(default)]
     pub other_model: Option<String>,
-    /// Steps in the study, and how many of them count as `other`.
+    /// Steps in the study.
     pub steps: usize,
     /// How many of the steps count as `other`.
     pub other_steps: usize,
-    /// Shell commands, and how many of them start a program that Halbrand does not know.
+    /// Shell commands in the study.
     pub commands: usize,
     /// How many of the commands start a program that Halbrand does not know.
     pub unclear_commands: usize,

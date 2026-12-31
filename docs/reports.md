@@ -876,7 +876,7 @@ The [settings](settings.md) of the study when the models were trained.
 | `artifact` | text | The file of the model, inside the study. |
 | `sha256` | text or null | The checksum of this file. |
 | `fit_trials` | whole number | Runs that the model learned from. |
-| `fit_trials_unusable` | whole number | Runs that it could not learn from, because they show too little. |
+| `fit_trials_unusable` | whole number | Runs with a label that it could not learn from. They show too little, did not finish or lost events, for example. |
 | `calibration_trials` | whole number | Runs that set the limits for giving a name. |
 | `gate` | [`GateReport`](#gatereport) | When the model gives a name. |
 
@@ -997,7 +997,7 @@ What one model did with the test runs.
 
 ### `KnownScore`
 
-The known runs.
+The known runs. All fields after `unlabelled` are about the runs with a label.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -1008,7 +1008,7 @@ The known runs.
 | `correct` | whole number | Runs that got their right name. |
 | `wrong` | whole number | Runs that got a wrong name. |
 | `abstain` | whole number | Runs without a name, because the model was not sure or may not give names. |
-| `insufficient` | whole number | Runs without a name, because they show too little. |
+| `insufficient` | whole number | Runs without a name, because they show too little or did not finish. |
 | `unsupported` | whole number | Runs without a name, because the view does not cover them. |
 | `degraded` | whole number | Runs without a name, because events contradict each other or were lost. |
 | `coverage` | number | The share of runs with a label that got a name. |
@@ -1024,7 +1024,7 @@ The known runs.
 | `correct` | whole number | Runs that got its name. |
 | `wrong` | whole number | Runs that got another name. |
 | `recall` | number | `correct` divided by `assigned`. |
-| `times_named` | whole number | How often any known run got its name, rightly or not. |
+| `times_named` | whole number | How often a known run with a label got its name, rightly or not. |
 
 ### `JointSuccess`
 

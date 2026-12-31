@@ -139,7 +139,7 @@ pub struct Scorecard {
     pub calibration: Option<ScoreCalibration>,
 }
 
-/// Trials of listed agents. `assigned` is the sum of all outcomes and of `unlabelled`.
+/// Trials of listed agents. All fields after `unlabelled` are about those with a label.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KnownScore {
     /// All of them, without the withdrawn ones.
@@ -156,7 +156,7 @@ pub struct KnownScore {
     pub wrong: usize,
     /// Runs without a name, because the model was not sure or may not give names.
     pub abstain: usize,
-    /// Runs without a name, because they show too little.
+    /// Runs without a name, because they show too little or did not finish.
     pub insufficient: usize,
     /// Runs without a name, because the view does not cover them.
     pub unsupported: usize,
@@ -195,7 +195,7 @@ pub struct AgentScore {
     pub wrong: usize,
     /// `correct` divided by `assigned`.
     pub recall: f64,
-    /// How often a known trial got this agent's name, rightly or not.
+    /// How often a known run with a label got its name, rightly or not.
     pub times_named: usize,
 }
 
@@ -228,7 +228,7 @@ pub struct OutsiderScore {
     pub named_wrongly: usize,
     /// Runs without a name, because the model was not sure or may not give names.
     pub abstain: usize,
-    /// Runs without a name, because they show too little.
+    /// Runs without a name, because they show too little or did not finish.
     pub insufficient: usize,
     /// Runs without a name, because the view does not cover them.
     pub unsupported: usize,
