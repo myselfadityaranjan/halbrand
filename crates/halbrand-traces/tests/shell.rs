@@ -727,6 +727,7 @@ fn commands_in_containers_and_on_other_machines_are_read() {
             "su -c'pytest -q' me",
             "su me -lc'pytest -q'",
             "su -s/bin/bash -cpytest me",
+            "su -scsh -c pytest me",
             "vagrant ssh -c'cd /vagrant && pytest'",
             "su me -s /bin/bash --command='pytest -q'",
             "su --command 'pytest' me",
