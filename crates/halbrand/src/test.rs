@@ -9,7 +9,7 @@ use halbrand_hollin::{
     Design, EstimatorName, EvaluationReport, FitReport, LeftOutTrial, SealedTest, StoredModel,
     TestRequest, TestSet, WithdrawnTrial,
 };
-use halbrand_westfold::{check_splits, SplitRole, AGENT_RESERVED, AGENT_UNKNOWN};
+use halbrand_westfold::{check_splits_until, SplitRole, AGENT_RESERVED, AGENT_UNKNOWN};
 use serde::de::DeserializeOwned;
 
 use crate::error::{Error, Result};
@@ -38,7 +38,9 @@ impl Study {
         contents.uses("report/fit.json", &fit)?;
         let fit: FitReport = parsed("fit.json", &fit)?;
         // Runs may have finished, or been lost, since the last plan.
-        let plan = tables::with_design(&contents, check_splits)?;
+        let plan = tables::with_design(&contents, |tables| {
+            check_splits_until(tables, self.stop.flag())
+        })?;
         let names = fit.models.keys().copied();
         let names: Vec<EstimatorName> = names
             .filter(|name| options.model.is_none_or(|chosen| chosen == *name))

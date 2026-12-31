@@ -435,6 +435,47 @@ fn a_training_can_be_stopped_long_before_it_is_done() {
 }
 
 #[test]
+fn every_step_that_plans_can_be_stopped_while_it_does() {
+    let folder = tempdir().unwrap();
+    let root = folder.path().join("s.hb");
+    let runs = easy(120);
+    let study = study(&root, STUDY, &runs);
+    let mut contexts: Vec<_> = runs.iter().map(context).collect();
+    for (i, context) in contexts.iter_mut().enumerate() {
+        // A plan looks at every pair of these, which takes longer than all the rest.
+        let factors = (2..52).map(|n| (format!("field {n}"), Some(Factor::Flag(i / n % 2 == 0))));
+        context.factors.extend(factors);
+    }
+    study.bundle().write_context(&contexts).unwrap();
+    study.fit(&TREE).unwrap();
+    type Step = fn(&Study) -> Result<(), Error>;
+    let steps: [(&str, Step); 4] = [
+        ("plan", |s| s.plan().map(drop)),
+        ("audit", |s| s.audit(&AuditOptions::default()).map(drop)),
+        ("fit", |s| s.fit(&TREE).map(drop)),
+        ("test", |s| s.test(&TestOptions::default()).map(drop)),
+    ];
+    for (name, step) in steps {
+        let ends_soon = |_| {
+            let clock = Instant::now();
+            step(&study).unwrap();
+            let whole = clock.elapsed();
+            let next = Study::open(&root);
+            thread::scope(|scope| {
+                let running = scope.spawn(|| step(&next));
+                thread::sleep(whole / 3);
+                next.stop_signal().stop();
+                let clock = Instant::now();
+                let is_stopped = matches!(running.join().unwrap(), Err(Error::Stopped));
+                is_stopped && clock.elapsed() < whole / 8
+            })
+        };
+        // Another program can slow down one of the two, so one good try is enough.
+        assert!((0..5).any(ends_soon), "{name}");
+    }
+}
+
+#[test]
 fn a_test_that_is_stopped_changes_nothing() {
     let folder = tempdir().unwrap();
     let root = folder.path().join("s.hb");

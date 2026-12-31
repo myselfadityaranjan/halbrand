@@ -41,7 +41,7 @@ impl Study {
     /// Trains, calibrates and selects models without looking at any test trial.
     pub fn fit(&self, options: &FitOptions) -> Result<FitReport> {
         let mut contents = self.bundle.load()?;
-        let plan = plan::before_a_step(&mut contents)?;
+        let plan = plan::before_a_step(&mut contents, &self.stop)?;
         let study = &contents.study;
         let (view, cutoff_ms) = study.primary_target().map_err(BundleError::from)?;
         let cutoff = Cutoff {

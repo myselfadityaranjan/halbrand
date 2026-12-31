@@ -1,9 +1,10 @@
 //! Splits the trials, and says what the design of a study cannot show.
 
 use halbrand_bundle::{Contents, Update};
-use halbrand_westfold::{plan, Plan, PlanReport};
+use halbrand_westfold::{plan_until, Plan, PlanReport};
 
 use crate::error::Result;
+use crate::stop::StopSignal;
 use crate::study::{as_json, Study};
 use crate::tables;
 
@@ -14,7 +15,7 @@ impl Study {
     /// step that accepts changes to `study.toml`.
     pub fn plan(&self) -> Result<PlanReport> {
         let mut contents = self.bundle.load_newest()?;
-        let plan = before_a_step(&mut contents)?;
+        let plan = before_a_step(&mut contents, &self.stop)?;
         self.bundle
             .store(&mut contents, |update| store(update, &plan))?;
         Ok(plan.report)
@@ -23,8 +24,8 @@ impl Study {
 
 /// Plans before a step that needs the splits. Afterwards `contents` holds them. The step stores
 /// the plan together with its own result.
-pub(crate) fn before_a_step(contents: &mut Contents) -> Result<Plan> {
-    let plan = tables::with_design(contents, plan)?;
+pub(crate) fn before_a_step(contents: &mut Contents, stop: &StopSignal) -> Result<Plan> {
+    let plan = tables::with_design(contents, |tables| plan_until(tables, stop.flag()))?;
     contents.tables.splits.clone_from(&plan.splits.rows);
     Ok(plan)
 }

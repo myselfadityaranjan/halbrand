@@ -54,7 +54,7 @@ impl Study {
     pub fn audit(&self, options: &AuditOptions) -> Result<AuditReport> {
         let mut contents = self.bundle.load()?;
         let settings = options.applied_to(contents.study.audit.clone())?;
-        let plan = plan::before_a_step(&mut contents)?;
+        let plan = plan::before_a_step(&mut contents, &self.stop)?;
 
         let trials = tables::join(&contents)?;
         let known = trials.iter().filter(|t| t.is_known() && is_seen(t));

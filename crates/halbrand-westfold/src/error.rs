@@ -188,4 +188,8 @@ pub enum WestfoldError {
         /// How many runs, with examples.
         trials: String,
     },
+
+    /// Someone asked the plan to stop.
+    #[error("the plan was stopped before it was done")]
+    Stopped,
 }
