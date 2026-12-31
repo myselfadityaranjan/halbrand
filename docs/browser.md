@@ -2,7 +2,7 @@
 
 The package `@halbrand/browser` records how a person or an agent uses a web page, without what the page says or what is typed. Its events fit into the tables of a [study](data-contract.md), and it can calculate [features](features.md) on the page.
 
-> **Experimental.** The package is not on npm, so you have to build it yourself. [Its README](https://github.com/myselfadityaranjan/halbrand/blob/main/packages/halbrand-browser/README.md) says how, and describes every call.
+> **Experimental.** The package is not on npm, so you have to build it yourself. [Its README](https://github.com/myselfadityaranjan/halbrand/blob/main/packages/halbrand-browser/README.md) says how.
 
 Tell people that you record them, and ask first. [Responsible use](responsible-use.md) says what else to think of.
 
@@ -11,7 +11,7 @@ Tell people that you record them, and ask first. [Responsible use](responsible-u
 - The names of actions that you listed, such as `click`.
 - How far the pointer moved, and how far the page was scrolled. Positions are not recorded.
 - When each event happened, and whether it was made with a mouse or keyboard, by touch or by a program.
-- Where recording was paused.
+- Where recording was paused, if you call `recordPrivacyBoundary()` after the pause.
 
 It never records which key was pressed, text, the contents of forms or of the clipboard, screenshots, or addresses of pages. If you record an action that is not in your list, you get an error. So a text from the page cannot slip in as the name of an action.
 
@@ -35,6 +35,17 @@ function batch() {
   });
 }
 ```
+
+The recorder has four calls. `time` is in milliseconds, such as `event.timeStamp`:
+
+| Call | What it records |
+| --- | --- |
+| `recordAction(name, time)` | An action from your list |
+| `recordScroll(delta, time)` | How far the page was scrolled |
+| `recordPointerDelta(dx, dy, time)` | How far the pointer moved |
+| `recordPrivacyBoundary()` | That recording goes on after a pause, so that nothing is measured across it |
+
+The first three take the input mode as a last argument, such as `"touch"`. Without it, they record `mouse_keyboard`. [Files of a study](data-contract.md#observationsparquet) lists all modes.
 
 Your server then gets batches like this one:
 
@@ -114,7 +125,20 @@ Store that number as [`dropped_events`](data-contract.md#assignmentsparquet) of 
 
 ## The same numbers as in Python
 
+`HalbrandBrowserEngine` calculates features with `replayAndExtract` and `extractFeatures`. If your actions have names of their own, name them for `counts_v1`, `order_v1` and `path_v1`: pass `{ extractOptions: { vocabulary: ["click"] } }` as the last argument. In a study, this is [`vocabulary`](settings.md) in `study.toml`.
+
 The package runs the same Rust code as the Python package, compiled to WebAssembly. A test compares both on 3,000 random recordings in every view, and they agree to the last digit.
+
+## Without a bundler
+
+A browser does not know where `@halbrand/browser` is. Tell it with an import map in the page, above your first script. Here the server hands out the folder `node_modules`:
+
+<!-- not run: it needs a web page -->
+```html
+<script type="importmap">
+  {"imports": {"@halbrand/browser": "/node_modules/@halbrand/browser/dist/index.js"}}
+</script>
+```
 
 ## If the WebAssembly file is not found
 
