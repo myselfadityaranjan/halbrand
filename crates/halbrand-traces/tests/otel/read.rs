@@ -1151,10 +1151,18 @@ fn runs_are_numbered_by_their_start() {
         ];
         spans.map(|span| in_trace(span, trace))
     };
-    let spans = [run(1, 5, 6, "second"), run(2, 1, 20, "first")].concat();
-    let traces = read(&export(&spans)).unwrap();
-    let found: Vec<_> = traces.iter().map(steps_of).collect();
-    assert_eq!(found, [["1 first"], ["1 second"]]);
+    // One without an agent and a call starts with its first span.
+    let chat = json!({"gen_ai.operation.name": "chat"});
+    let idle = [
+        span(2, 1, "chat", (7, 8), chat),
+        span(1, 0, "x", (3, 9), json!({})),
+    ];
+    let idle = idle.map(|span| in_trace(span, 3));
+    let runs = [run(1, 5, 6, "second"), idle, run(2, 1, 20, "first")];
+    let traces = read(&export(&runs.concat())).unwrap();
+    assert_eq!(steps_of(&traces[0]), ["1 first"]);
+    assert!(traces[1].actions.is_err());
+    assert_eq!(steps_of(&traces[2]), ["1 second"]);
 }
 
 #[test]
@@ -1695,7 +1703,7 @@ fn spans_without_a_known_call_are_described() {
             json!({"traceloop.span.kind": "Ada Love"}),
         ),
     ];
-    let problem = read(&export(&spans)).unwrap_err().to_string();
+    let problem = only(&export(&spans)).actions.unwrap_err().to_string();
     let seen = "It has the operations use_tool, chat and the kinds LLM and the names GET, Fix, \
                 asked, chat, x. The calls of these programs are known: AI SDK 7.1.23, Claude Code \
                 2.1.349, Codex 0.180.0, ";
@@ -1725,6 +1733,79 @@ fn spans_without_a_known_call_are_described() {
         "{problem}"
     );
     assert_eq!(steps_of(&traces[1]), ["1 a"]);
+}
+
+#[test]
+fn a_trace_without_a_call_is_a_failed_run_if_an_agent_can_have_made_it() {
+    let step = |id, parent, name: &str, fields: Value| span(id, parent, name, (1, 2), fields);
+    let run = [
+        step(1, 0, "x", json!({})),
+        call(2, 1, (1, 2), "a", json!({})),
+    ];
+    let run = run.map(|span| in_trace(span, 2));
+    // How many runs a file has that holds these spans beside that run, which stays readable.
+    let count = |spans: &[Value]| {
+        let traces = read(&export(&[&run, spans].concat())).unwrap();
+        let (good, failed): (Vec<_>, Vec<_>) = traces.iter().partition(|t| t.actions.is_ok());
+        assert_eq!(good.len(), 1);
+        for trace in &failed {
+            let problem = trace.actions.as_ref().unwrap_err();
+            assert!(matches!(problem, TraceError::NoToolSpans { .. }));
+        }
+        traces.len()
+    };
+    let root = step(1, 0, "x", json!({}));
+    for (name, fields) in [
+        ("x", json!({"gen_ai.operation.name": "chat"})),
+        ("x", json!({"openinference.span.kind": "LLM"})),
+        ("x", json!({"gen_ai.operation.name": "llm_call"})),
+        ("claude_code.llm_request", json!({})),
+        ("session_task.turn", json!({})),
+        // One of these can be the call of a tool.
+        ("x", json!({"gen_ai.operation.name": "use_tool"})),
+        ("x", json!({"gen_ai.operation.name": "use a tool"})),
+    ] {
+        let below = step(2, 1, name, fields.clone());
+        assert_eq!(count(&[root.clone(), below.clone()]), 2, "{name} {fields}");
+        // The span above may never have been written.
+        assert_eq!(count(&[below]), 2, "{name} {fields}");
+    }
+    // So can agents be whose crew was lost, and they are one run.
+    assert_eq!(count(&[agent(2, 9, (1, 2)), agent(3, 9, (1, 2))]), 2);
+    // These say nothing about an agent. A program that asks a model without a span around it would
+    // not write one around the calls of its tools either.
+    for fields in [
+        json!({}),
+        json!({"gen_ai.operation.name": "embeddings"}),
+        json!({"gen_ai.operation.name": "chat"}),
+    ] {
+        let alone = step(1, 0, "POST", fields.clone());
+        let below = step(2, 1, "POST", json!({}));
+        assert_eq!(count(&[alone, below]), 1, "{fields}");
+    }
+}
+
+#[test]
+fn unknown_operations_are_named_wherever_they_stand_in_a_file() {
+    let odd = |id, parent, name: &str| {
+        let fields = json!({"gen_ai.operation.name": name});
+        span(id, parent, "x", (1, 2), fields)
+    };
+    let two_agents = [
+        agent(1, 0, (0, 1)),
+        agent(2, 0, (2, 9)),
+        call(3, 2, (3, 4), "a", json!({})),
+        odd(4, 0, "beside"),
+        call(5, 2, (5, 9), "b", json!({})),
+        agent(6, 5, (6, 9)),
+        odd(7, 6, "in_helper"),
+    ];
+    let another = [in_trace(odd(1, 0, "alone"), 2)];
+    let traces = read(&export(&[&two_agents[..], &another].concat())).unwrap();
+    let mut unknown = traces.iter().map(|t| &spans_of(t).unknown_operations);
+    let expected = ["alone", "beside", "in_helper"].map(str::to_owned);
+    assert_eq!(unknown.next(), Some(&BTreeSet::from(expected)));
+    assert!(unknown.all(BTreeSet::is_empty));
 }
 
 #[test]
@@ -2197,8 +2278,12 @@ impl Reference {
             }
         }
         let runs = runs.into_iter().zip(agents);
-        let runs =
-            runs.filter(|((own, helped), agent)| agent.is_some() || !own.is_empty() || *helped > 0);
+        let is_talk = |at: &usize| self.is(*at, Kind::Model) && self.steps[*at].parent.is_some();
+        let is_work = |at: &usize| !self.owner(*at).1 && (self.is_agent(*at) || is_talk(at));
+        let has_work = self.kept.iter().any(is_work);
+        let runs = runs.filter(|((own, helped), agent)| {
+            agent.is_some() || has_work || !own.is_empty() || *helped > 0
+        });
         let runs = runs.map(|((mut own, helped), agent)| {
             own.sort_by_key(|at| self.steps[*at].start);
             let overlaps = own.iter().filter(|one| {

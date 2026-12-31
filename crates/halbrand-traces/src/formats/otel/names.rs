@@ -130,11 +130,14 @@ pub(super) const CHAINS: &[(Sign, &str)] = &[(
     Sign::Attribute("openinference.span.kind", "CHAIN"),
     OPENINFERENCE,
 )];
-/// Questions to a model.
+/// Questions to a model, and steps that ask some.
 pub(super) const MODEL_CALLS: &[(Sign, &str)] = &[
     (Sign::Operation("chat"), CONVENTION),
     (Sign::Operation("generate_content"), CONVENTION),
     (Sign::Operation("text_completion"), CONVENTION),
+    (Sign::Operation("llm_call"), GEMINI),
+    (Sign::Span("claude_code.llm_request"), CLAUDE_CODE),
+    (Sign::Span("session_task.turn"), CODEX),
     (
         Sign::Attribute("openinference.span.kind", "LLM"),
         OPENINFERENCE,

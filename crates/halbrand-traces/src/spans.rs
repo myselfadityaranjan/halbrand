@@ -25,7 +25,7 @@ pub struct Spans {
     pub conversation: Option<String>,
     /// The libraries that wrote the calls.
     pub written_by: BTreeSet<String>,
-    /// Kinds of work that Halbrand does not know.
+    /// Kinds of work in the file that Halbrand does not know. Only its first run names them.
     pub unknown_operations: BTreeSet<String>,
     /// Whether one span of an agent stands around the run. Otherwise, it is all that a trace holds.
     pub has_agent: bool,
@@ -54,8 +54,8 @@ pub struct Spans {
     pub skipped_lines: usize,
 }
 
-/// What the spans of one agent in one harness leave open. Files with several runs, and calls that
-/// are left out, are counted in all runs, and everything else in runs with a usable trace.
+/// What the spans of one agent in one harness leave open. What belongs to a whole file, and calls
+/// that are left out, are counted in all runs, and everything else in runs with a usable trace.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SpanCounts {
@@ -133,8 +133,9 @@ impl SpanCounts {
             calls_not_run: sum(|spans| spans.calls_not_run),
             calls_of_subagents: sum_of_all(|spans| spans.calls_of_subagents),
             calls_outside: sum_of_all(|spans| spans.calls_outside),
-            unknown_operations: usable()
-                .flat_map(|spans| spans.unknown_operations.clone())
+            unknown_operations: runs
+                .iter()
+                .flat_map(|(_, spans)| spans.unknown_operations.clone())
                 .collect(),
             written_by: written_by
                 .filter(|libraries| !libraries.is_empty())

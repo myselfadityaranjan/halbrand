@@ -12,8 +12,7 @@ use serde::de::IgnoredAny;
 use serde_json::Value;
 
 use self::names::{
-    AGENT_NAME, ANY_TOOLS, CONVERSATION, KINDS, MODEL, NOT_RUN, OPERATION, OPERATIONS, SERVICE,
-    TOOL_CALLS,
+    AGENT_NAME, ANY_TOOLS, CONVERSATION, KINDS, MODEL, NOT_RUN, OPERATION, SERVICE, TOOL_CALLS,
 };
 use self::runs::{find_runs, Found, Role, Run};
 use self::span::{read_spans, Span};
@@ -71,8 +70,8 @@ pub(crate) fn read(lines: &[Value], context: Context) -> Traces {
         return Err(file.no_calls(0, 0..spans.len()));
     }
     runs.sort_by_cached_key(|run| {
-        let of_run = run.agent.iter().chain(&run.calls);
-        of_run.filter_map(|at| spans[*at].start).min()
+        let starts = run.spans.iter().filter_map(|at| spans[*at].start);
+        starts.min()
     });
     let traces = runs.iter().zip(1..).map(|(run, number)| {
         let mut trace = file.read(run);
@@ -85,6 +84,7 @@ pub(crate) fn read(lines: &[Value], context: Context) -> Traces {
         first.skipped_lines = others.count();
         first.calls_of_subagents += of_subagents;
         first.calls_outside = outside;
+        first.unknown_operations = file.unknown_operations();
     }
     Ok(traces)
 }
@@ -123,7 +123,6 @@ impl File<'_> {
                 .map(|(name, value)| (name.to_owned(), shortened(value, SHOWN)))
                 .collect(),
             conversation: conversation.map(|(_, id)| id.to_owned()),
-            unknown_operations: self.unknown_operations(run),
             has_agent: agent.is_some(),
             lacks_spans: run.lacks_spans,
             nested_calls: run.nested_calls,
@@ -233,17 +232,12 @@ impl File<'_> {
     }
 
     /// Operations that Halbrand does not know, one of which could be the call of a tool.
-    fn unknown_operations(&self, run: &Run) -> BTreeSet<String> {
-        let others = run.spans.iter().filter(|at| {
-            let role = self.roles[**at];
-            matches!(role, Role::Other)
+    fn unknown_operations(&self) -> BTreeSet<String> {
+        let unknown = self.roles.iter().filter_map(|role| match role {
+            Role::Unknown(name) if is_name(name) => Some((*name).to_owned()),
+            _ => None,
         });
-        let names = others.filter_map(|at| self.spans[*at].text(OPERATION));
-        let is_known = |name: &str| {
-            name.contains("memory") || OPERATIONS.iter().any(|(known, _)| *known == name)
-        };
-        let unknown = names.filter(|name| is_name(name) && !is_known(name));
-        unknown.map(str::to_owned).collect()
+        unknown.collect()
     }
 
     /// Says who made the calls instead of an agent with these spans, or what the spans are if there

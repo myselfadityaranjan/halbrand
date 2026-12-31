@@ -4,8 +4,9 @@ use std::collections::{HashMap, HashSet};
 use std::mem;
 
 use super::names::{
-    Agent, Sign, AGENTS, CHAINS, CONVERSATION, MCP_CALLS, MODEL_CALLS, NO_TOOLS, NO_TOOL_CALLS,
-    OF_SUBAGENT, REPEATED_CALLS, STARTS_SUBAGENT, TOOL_CALLS, TRACE_OF_SUBAGENT,
+    Agent, Name, Sign, AGENTS, CHAINS, CONVERSATION, MCP_CALLS, MODEL_CALLS, NO_TOOLS,
+    NO_TOOL_CALLS, OF_SUBAGENT, OPERATION, OPERATIONS, REPEATED_CALLS, STARTS_SUBAGENT, TOOL_CALLS,
+    TRACE_OF_SUBAGENT,
 };
 use super::span::Span;
 
@@ -45,8 +46,11 @@ pub(super) enum Role<'a> {
     Call(Call<'a>),
     /// A step around others. As soon as these are known, it is a runner or nothing special.
     Chain,
-    /// A question to a model.
+    /// A question to a model that something else asked. A program that writes nothing around its
+    /// questions writes nothing around its runs either.
     Model,
+    /// Work of a kind that Halbrand does not know.
+    Unknown(&'a str),
     Other,
 }
 
@@ -79,16 +83,18 @@ enum Repeats {
 
 impl<'a> Role<'a> {
     pub fn of(span: &Span<'a>) -> Self {
-        let is_named = |names: &[(&str, &str)], name| names.iter().any(|(known, _)| *known == name);
+        let is_named = |names: &[Name], name: &str| names.iter().any(|(known, _)| *known == name);
         let shows_any = |signs: &[(Sign, &str)]| signs.iter().any(|(sign, _)| span.shows(*sign));
         let Some(row) = TOOL_CALLS.iter().find(|row| span.shows(row.sign)) else {
             let mut agents = AGENTS.iter();
             let agent = agents.find(|(sign, ..)| span.shows(*sign));
+            let is_known = |name: &str| name.contains("memory") || is_named(OPERATIONS, name);
+            let unknown = span.text(OPERATION).filter(|name| !is_known(name));
             return match agent {
                 Some((_, agent, _)) => Self::Agent(*agent),
                 None if shows_any(CHAINS) => Self::Chain,
-                None if shows_any(MODEL_CALLS) => Self::Model,
-                None => Self::Other,
+                None if span.parent.is_some() && shows_any(MODEL_CALLS) => Self::Model,
+                None => unknown.map_or(Self::Other, Self::Unknown),
             };
         };
         let tool = span.tool(row);
@@ -179,7 +185,7 @@ impl Place {
                 is_of_subagent: self.is_of_subagent || call.is_of_subagent,
                 ..self
             },
-            Role::Chain | Role::Model | Role::Other => Self {
+            Role::Chain | Role::Model | Role::Unknown(_) | Role::Other => Self {
                 outer: None,
                 ..self
             },
@@ -459,8 +465,9 @@ fn runs_of(tops: &[usize], trace: &[usize], roles: &[Role], places: &[Place]) ->
             outside += calls;
             return false;
         }
-        // Without any of these, something else was traced.
-        run.agent.is_some() || calls > 0
+        // An agent can have done nothing but talk. Without any of this, something else was traced.
+        let is_other = |at: &usize| matches!(roles[*at], Role::Other);
+        run.of_subagents > 0 || !run.spans.iter().all(is_other)
     });
     (runs, outside)
 }
