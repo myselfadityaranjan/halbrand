@@ -8,14 +8,20 @@ use crate::trace::TraceError;
 /// How many lists and objects inside each other are kept. No format needs more than ten.
 const DEEPEST: usize = 100;
 
+/// From this size on, a text is checked before its values are made. If it is damaged, they would
+/// fill the memory for nothing.
+const LARGE: usize = 1 << 24;
+
 /// Parses JSON as Python writes it. `NaN` and lists or objects more than 100 levels deep become
 /// `null`. `Infinity` and numbers that are too large for a double become a list with their text,
 /// which nobody takes for a number, a name or nothing. Halves of a character in `\u` escapes become
 /// the replacement character. Returns `None` for anything else that is not JSON.
 #[must_use]
 pub fn parse_json(text: &str) -> Option<Value> {
-    if let Ok(value) = serde_json::from_str(text) {
-        return Some(value);
+    if text.len() < LARGE || is_json(text) {
+        if let Ok(value) = serde_json::from_str(text) {
+            return Some(value);
+        }
     }
     let text = standard_json(text);
     // This also checks the parts that are left out below, because it can go to any depth.

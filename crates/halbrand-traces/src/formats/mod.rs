@@ -42,7 +42,11 @@ pub(crate) fn read(text: &str, context: Context) -> Traces {
             return read_value(data, context);
         }
     }
+    if first.is_none() {
+        return Err(TraceError::NotJson);
+    }
     match Kind::of(lines())? {
+        Kind::Nothing => Ok(Vec::new()),
         Kind::Alone(kind) => kind.read(lines(), context),
         Kind::Together => together(lines().collect::<Result<_, _>>()?, context),
     }
@@ -65,7 +69,7 @@ pub(crate) fn from_object(data: Value, context: Context) -> Traces {
     } else {
         match Kind::of(iter::once(Ok((1, &data))))? {
             Kind::Alone(kind) => kind.read(iter::once(Ok((1, data))), context),
-            Kind::Together => together(vec![(1, data)], context),
+            Kind::Together | Kind::Nothing => together(vec![(1, data)], context),
         }
     }
 }
@@ -88,6 +92,8 @@ pub(crate) fn from_events(events: &[Value], context: Context) -> Trace {
 
 /// What a file with one JSON value on each line is.
 pub(crate) enum Kind {
+    /// The first lines are values, but none is an object, as in a list of numbers.
+    Nothing,
     /// All lines together are one run.
     Together,
     /// Every line can be read without the others, which matters for large files.
@@ -107,11 +113,15 @@ impl Kind {
         lines: impl Iterator<Item = Result<(usize, V), TraceError>>,
     ) -> Result<Self, TraceError> {
         let (mut is_json, mut is_log, mut is_own) = (false, false, false);
+        let mut may_be_trace = false;
         let mut is_first = true;
         for (at, line) in lines.take(LOOKED_AT).enumerate() {
             let value = match line {
                 Ok((_, value)) => value,
-                Err(TraceError::LineNotJson { .. }) => continue,
+                Err(TraceError::LineNotJson { .. }) => {
+                    may_be_trace = true;
+                    continue;
+                }
                 Err(problem) => return Err(problem),
             };
             let value = value.borrow();
@@ -120,12 +130,15 @@ impl Kind {
             }
             // One wrong line does not make it another kind of file.
             is_json |= at == 0 || value.is_object();
+            may_be_trace |= value.is_object();
             is_log |= is_first && atif_v2::is_log(value);
             is_own |= own::is_line(value, is_first, 1);
             is_first = false;
         }
         if !is_json {
             Err(TraceError::NotJson)
+        } else if !may_be_trace {
+            Ok(Self::Nothing)
         } else if is_own && !is_log {
             Ok(Self::Alone(Alone::Own))
         } else {
