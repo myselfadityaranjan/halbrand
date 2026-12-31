@@ -16,6 +16,7 @@ use crate::tree::Tree;
 const MIN_SUPPORT: usize = 5;
 const MIN_PURITY: f64 = 0.75;
 
+/// The kinds of models that can be trained.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EstimatorName {
@@ -34,11 +35,14 @@ pub enum EstimatorName {
 /// What the scores of an estimator depend on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelInput {
+    /// The numbers of a view.
     FeatureVector,
+    /// The key of a run.
     ExactKey,
 }
 
 impl ModelInput {
+    /// The name of this kind of input, as reports write it.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::FeatureVector => "feature_vector",
@@ -48,6 +52,7 @@ impl ModelInput {
 }
 
 impl EstimatorName {
+    /// Every kind of model.
     pub const ALL: [Self; 5] = [
         Self::Majority,
         Self::SingleFeature,
@@ -56,6 +61,7 @@ impl EstimatorName {
         Self::WhiteTree,
     ];
 
+    /// The name, as settings and reports write it.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Majority => "majority",
@@ -66,6 +72,7 @@ impl EstimatorName {
         }
     }
 
+    /// What such a model reads.
     pub fn input(self) -> ModelInput {
         match self {
             Self::CellPurity => ModelInput::ExactKey,

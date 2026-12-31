@@ -15,16 +15,22 @@ const SMALLEST_SPREAD: f64 = 1e-6;
 pub enum GateStatus {
     /// Names stayed within the outsider limit and were worth more than silence.
     Open,
+    /// The model was never calibrated.
     NotCalibrated,
+    /// No known run for calibration could be used.
     NoCalibrationTrials,
+    /// No run of an outsider for calibration could be used.
     NoCalibrationOutsiders,
+    /// Every choice of limits names too many outsiders.
     NoThresholdMetOutsiderLimit,
+    /// Under the limits that name few enough outsiders, its names are not right often enough.
     NoThresholdBeatsSilence,
     /// A `cell_purity` model from an earlier version, which named agents without this check.
     NotUsed,
 }
 
 impl GateStatus {
+    /// The name of the status, as reports write it.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Open => "open",
@@ -76,13 +82,16 @@ pub struct GateRules {
 /// The trials a gate was calibrated on, and what the chosen rule did to them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Calibration {
+    /// Known runs for calibration.
     #[serde(default)]
     pub known_trials: usize,
+    /// Runs of outsiders for calibration.
     #[serde(default)]
     pub outsider_trials: usize,
     /// How many different agents made the outsider trials. Earlier versions did not record it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outsider_agents: Option<usize>,
+    /// What the chosen limits did with them. `None` if no limits were tried.
     #[serde(flatten)]
     pub result: Option<Named>,
 }
@@ -90,9 +99,11 @@ pub struct Calibration {
 /// How many trials got a name, and how many of those names were right.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Named {
+    /// Known runs that got their right name.
     pub correct: usize,
     /// Known trials that got another agent's name.
     pub wrong: usize,
+    /// Runs of outsiders that got a name.
     pub outsiders_named: usize,
 }
 
@@ -177,15 +188,20 @@ impl Reference {
 /// The scores of one trial for every agent, and how unusual the trial is.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scored {
+    /// The score of each agent, in the order of the names.
     pub scores: Vec<f64>,
+    /// How far the run is from those that the model learned from.
     pub distance: f64,
 }
 
 /// Limits that a trial has to meet to be named.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ScoreLimits {
+    /// The best score must be at least this high.
     pub min_top_score: f64,
+    /// The best score must be this much higher than the second.
     pub min_margin_gap: f64,
+    /// The run must not be further than this from the runs that the model learned from.
     pub max_ood_z_distance: f64,
 }
 
@@ -202,12 +218,19 @@ impl Default for ScoreLimits {
 /// What the limits say about one trial.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LimitCheck {
-    Passed { best: usize },
+    /// The model may name the run.
+    Passed {
+        /// The agent with the best score, by its place in the list of scores.
+        best: usize,
+    },
+    /// The run is too far from those that the model learned from.
     TooUnusual,
+    /// The best score is too low, or too close to the second.
     TooClose,
 }
 
 impl ScoreLimits {
+    /// Whether a run meets the limits.
     pub fn check(&self, trial: &Scored) -> LimitCheck {
         if trial.distance > self.max_ood_z_distance {
             return LimitCheck::TooUnusual;

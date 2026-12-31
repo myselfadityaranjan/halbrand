@@ -10,14 +10,19 @@ use serde_json::json;
 /// What was written down about one trial.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrialRecord {
+    /// The run.
     pub trial_id: String,
+    /// Its task.
     pub block_id: String,
     /// Trials of one group are related, so together they count as one piece of evidence.
     pub group_id: String,
+    /// The part of the study that it is in.
     pub role: SplitRole,
     /// The agent that made the trial, if anyone recorded it.
     pub label: Option<String>,
+    /// How it ended.
     pub terminal_status: TerminalStatus,
+    /// How many of its events the recorder lost.
     pub dropped_events: u64,
     /// The recording conditions as text. A value that was not recorded is empty.
     pub context: BTreeMap<String, String>,
@@ -26,6 +31,7 @@ pub struct TrialRecord {
 }
 
 impl TrialRecord {
+    /// Whether its agent is one that a model must not name.
     pub fn is_outsider(&self) -> bool {
         matches!(
             self.role,
@@ -43,7 +49,9 @@ impl TrialRecord {
 /// A recorded trial with its features at the study's cutoff.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Trial {
+    /// What was written down about it.
     pub record: TrialRecord,
+    /// What the view shows of it.
     pub view: FeatureView,
 }
 
@@ -96,7 +104,9 @@ pub(crate) fn records_digest<'a>(records: impl IntoIterator<Item = &'a TrialReco
 pub struct OutsiderAgent {
     /// `None` for trials that nobody labelled.
     pub agent: Option<String>,
+    /// Its runs.
     pub trials: usize,
+    /// How many of them got a name.
     pub named: usize,
 }
 

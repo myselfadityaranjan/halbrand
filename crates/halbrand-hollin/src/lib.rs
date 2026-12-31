@@ -1,6 +1,6 @@
 //! Models that name agents by their behaviour, and the rules for believing them.
 
-#![warn(unnameable_types)]
+#![warn(missing_docs, unnameable_types)]
 
 //!
 //! A model learns from the `fit` trials. Its gate is calibrated on other trials and stays closed

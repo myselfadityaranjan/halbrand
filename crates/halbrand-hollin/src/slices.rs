@@ -21,39 +21,56 @@ pub struct Slice {
     pub seen_in_fit: bool,
     /// Whether its limits were chosen on trials with this condition.
     pub seen_in_calibration: bool,
+    /// Independent groups of runs.
     pub groups: usize,
+    /// The known runs.
     pub known: KnownCounts,
+    /// The runs of outsiders.
     pub outsiders: OutsiderCounts,
 }
 
+/// What a model did with the known runs under one condition.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KnownCounts {
+    /// All of them.
     pub assigned: usize,
+    /// Runs that got their right name.
     pub correct: usize,
+    /// Runs that got a wrong name.
     pub wrong: usize,
+    /// Runs that got no name.
     pub silent: usize,
+    /// Runs without a label.
     pub unlabelled: usize,
 }
 
+/// What a model did with the runs of outsiders under one condition.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutsiderCounts {
+    /// All of them.
     pub assigned: usize,
+    /// Runs that got a name.
     pub named: usize,
 }
 
 /// A field with too many values to list, summed over the values seen in fit and all others.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WideField {
+    /// How many values the test runs have.
     pub test_values: usize,
+    /// The runs whose value the model learned from.
     pub seen_in_fit: Option<Slice>,
+    /// The runs whose value is new to the model.
     pub not_seen_in_fit: Option<Slice>,
 }
 
+/// The results under each recording condition.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Slices {
     /// Every value among the test trials, for each field that ever varied.
     #[serde(default)]
     pub slices: BTreeMap<String, BTreeMap<String, Slice>>,
+    /// The results for context fields with more than 20 values, by field.
     #[serde(default)]
     pub wide_fields: BTreeMap<String, WideField>,
 }
