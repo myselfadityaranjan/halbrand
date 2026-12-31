@@ -9,8 +9,8 @@
 //! related: in each group, the agents have habits that no other group shows. `named` says that the
 //! study names these groups. In others, one harness is updated during the study, once or 14 times,
 //! and the difference between the agents stays, is lost or turns around in the end. In one kind,
-//! only the version of the harnesses decides how an agent acts. In the last ones, most runs go on
-//! after the last cutoff.
+//! only the version of the harnesses decides how an agent acts. In others, some or most runs go on
+//! after the last cutoff. In the last ones, only the scores of the runs are known.
 //!
 //! If a study is given as trials, it also asks about random samples of its tasks:
 //!
@@ -25,10 +25,11 @@
 #[path = "../tests/made_up/mod.rs"]
 mod made_up;
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use halbrand_check::{check, Comparison, Effort, Estimate, Run, Study, Trials, Verdict};
+use halbrand_check::{check, Comparison, Effort, Estimate, Report, Run, Study, Trials, Verdict};
 use made_up::*;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -38,6 +39,8 @@ const STUDIES: u64 = 200;
 /// The largest studies take the longest and vary the least.
 const LARGE_STUDIES: u64 = 80;
 const SAMPLES: u64 = 40;
+/// Scores alone take little time.
+const SCORE_STUDIES: u64 = 20_000;
 /// How much the habits of an agent differ between groups of related tasks.
 const OWN_HABITS: f64 = 0.3;
 
@@ -380,15 +383,21 @@ fn add_reports(answers: &mut Answers, name: &str, study: impl Fn(usize, u64) -> 
     for tasks in [100, 300] {
         answers.add(name, tasks, || {
             let last = if tasks < 300 { STUDIES } else { LARGE_STUDIES };
-            let reports = seeds(last).map(|seed| {
-                let report = check(study(tasks, seed), Effort::default());
-                report.unwrap().answer()
-            });
-            Found {
-                verdicts: count(reports.collect::<Vec<_>>().into_iter()),
-                coverage: None,
-            }
+            found_in_reports(last, |seed| study(tasks, seed), |report| report.answer())
         });
+    }
+}
+
+fn found_in_reports<T: Serialize + Send>(
+    last: u64,
+    study: impl Fn(u64) -> Study + Sync,
+    answer: impl Fn(Report) -> T + Sync,
+) -> Found {
+    let ask = |seed| answer(check(study(seed), Effort::default()).unwrap());
+    let found: Vec<T> = seeds(last).map(ask).collect();
+    Found {
+        verdicts: count(found.into_iter()),
+        coverage: None,
     }
 }
 
@@ -417,6 +426,118 @@ fn long_runs(answers: &mut Answers) {
                     };
                     let study = |seed| study_with_lengths(tasks, &cells, seed, median);
                     ask(seeds(last).map(study), true)
+                });
+            }
+        }
+    }
+}
+
+/// Agents that act alike. All runs end at the last cutoff, except for a part of those of B in X and
+/// of A in Y.
+fn some_long_runs(answers: &mut Answers) {
+    let cells = two_by_two([NONE; 2], [NONE; 2]);
+    for percent in [10, 20, 30] {
+        let name = format!("long runs, {percent}% of another agent's in each harness: alike");
+        for (tasks, last) in [(100, STUDIES), (300, LARGE_STUDIES)] {
+            answers.add(&name, tasks, || {
+                let study = |seed| {
+                    let dice = RefCell::new(Dice::new(seed + 1000));
+                    study_where(tasks, &cells, seed, |cell, actions| {
+                        let mut dice = dice.borrow_mut();
+                        let may_go_on = (cell.agent == "B") == (cell.harness == "X");
+                        let goes_on = may_go_on && 100.0 * dice.roll() < f64::from(percent);
+                        let steps = if goes_on { 200 } else { 40 };
+                        actions.resize_with(steps, || dice.usual_action(cell.late));
+                    })
+                };
+                ask(seeds(last).map(study), true)
+            });
+        }
+    }
+}
+
+/// A study without actions. `score` says how well an agent did in a harness, or none if the run
+/// failed.
+fn study_of_scores(
+    [agents, harnesses, tasks]: [usize; 3],
+    seed: u64,
+    score: impl Fn(&mut Dice, usize, usize) -> Option<f64>,
+) -> Study {
+    let mut dice = Dice::new(seed);
+    let mut runs = Vec::new();
+    for task in 0..tasks {
+        for (agent, harness) in (0..agents).flat_map(|a| (0..harnesses).map(move |h| (a, h))) {
+            let score = score(&mut dice, agent, harness);
+            runs.push(Run {
+                agent: agent.to_string(),
+                harness: harness.to_string(),
+                task: task.to_string(),
+                group: task.to_string(),
+                completed: score.is_some(),
+                score,
+                ..Run::default()
+            });
+        }
+    }
+    Study {
+        agents: (0..agents).map(|agent| agent.to_string()).collect(),
+        measures: Vec::new(),
+        unit: "steps".into(),
+        runs,
+        tasks_held_back: 0,
+        tasks_in_groups: None,
+        seed,
+    }
+}
+
+/// Whether a run solved its task, if this is the chance of it.
+fn solved(dice: &mut Dice, chance: f64) -> Option<f64> {
+    Some(f64::from(u8::from(dice.roll() < chance)))
+}
+
+/// Every agent solves every task with a coin toss, so each YES is wrong.
+fn scores_by_chance(answers: &mut Answers) {
+    let kinds = [
+        (2, 2),
+        (5, 2),
+        (8, 2),
+        (10, 2),
+        (3, 3),
+        (4, 3),
+        (3, 4),
+        (4, 4),
+        (6, 4),
+    ];
+    for (agents, harnesses) in kinds {
+        let name = format!("scores by chance: {agents} agents in {harnesses} harnesses");
+        for tasks in [10, 12, 13, 14, 15, 16, 17, 18, 20, 25, 30, 50] {
+            answers.add(&name, tasks, || {
+                let size = [agents, harnesses, tasks];
+                let study = |seed| study_of_scores(size, seed, |dice, _, _| solved(dice, 0.5));
+                found_in_reports(SCORE_STUDIES, study, |report| report.answer())
+            });
+        }
+    }
+}
+
+/// Two agents solve 65% of the tasks. In one harness, the first of them may solve only 35%, and a
+/// part of its runs that do not solve their task fail and have no score.
+fn scores_with_failed_runs(answers: &mut Answers) {
+    for (gap, chance) in [("the gap stays", 0.65), ("the gap changes", 0.35)] {
+        for percent in [0, 5, 20, 70] {
+            let name = format!("scores, {percent}% of the unsolved runs in one cell fail: {gap}");
+            for tasks in [100, 300, 1000] {
+                answers.add(&name, tasks, || {
+                    let score = |dice: &mut Dice, agent, harness| match (agent, harness) {
+                        (0, 0) => solved(dice, chance).filter(|score| {
+                            *score > 0.0 || 100.0 * dice.roll() >= f64::from(percent)
+                        }),
+                        _ => solved(dice, 0.65),
+                    };
+                    let study = |seed| study_of_scores([2, 2, tasks], seed, score);
+                    found_in_reports(SCORE_STUDIES, study, |mut report| {
+                        report.scores.remove(0).verdict
+                    })
                 });
             }
         }
@@ -481,10 +602,13 @@ fn main() {
         return std::fs::write(&args[1], text + "\n").unwrap();
     }
     let mut answers = Answers::open(PathBuf::from(&args[0]));
+    scores_by_chance(&mut answers);
+    scores_with_failed_runs(&mut answers);
     made_up(&mut answers);
     many_comparisons(&mut answers);
     versions(&mut answers);
     long_runs(&mut answers);
+    some_long_runs(&mut answers);
     if let Some(path) = args.get(1) {
         let trials = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         real_traces(&mut answers, trials);

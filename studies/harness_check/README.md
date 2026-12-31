@@ -31,9 +31,11 @@ cargo run --release -p halbrand-check --example calibrate -- needed needed.json
 - **`related`** cases have groups of related tasks. Each agent has habits of its own in every group and every harness.
 - **`named`** says that `check` knew the groups, and `not named` that it did not.
 - **`updated`** cases have a harness that was updated before the last tasks, or 14 times during the study. In the last tasks, the difference between the agents stays, is lost or turns around. With `difference in one harness`, it never changes, but the other harness does not have it.
-- **`long runs`** cases have runs that go on after the last cutoff, at 40 steps. Half of the runs have more than 60 steps, or more than 120 where they are longer. In all other made-up cases, each run has 45 steps.
+- **`long runs`** cases have runs that go on after the last cutoff, at 40 steps. In most of them, half of the runs have more than 60 steps, or more than 120 where they are longer. In those with a share such as `20% of another agent's in each harness`, this share of one agent's runs in the first harness and of the other agent's in the second has 200 steps. All other runs there end at step 40. In all other cases with actions, each run has 45 steps.
+- **`scores by chance`** cases have scores and no actions. Every agent solves every task by a coin toss, so each `yes` is wrong. There are 20,000 studies of each kind and size.
+- **`scores, 20% of the unsolved runs in one cell fail`** are studies of two agents in two harnesses, also without actions. Each agent solves 65% of the tasks. With `the gap changes`, one agent solves only 35% in one harness. Of the runs in which this agent does not solve its task in this harness, 20% fail and have no score. So the other runs look better than the agent is. Here too, there are 20,000 studies.
 - **`only the version matters`** is a case in which the agents ran in different versions of both harnesses for most tasks. Nothing else sets them apart.
-- **`yes`, `no` and `cannot_tell`** are the answers of whole reports. The cases about versions count these, because each version can have a row of its own. All other cases count the answers for one pair of agents.
+- **`yes`, `no` and `cannot_tell`** are the answers of whole reports. The cases about versions count these, because each version can have a row of its own, and so do those with `scores by chance`. All other cases count the [verdicts](../../docs/harness-check.md#what-to-do-after-each-answer) for one pair of agents.
 - **`coverage`** is how often the 95% interval of the drop contains the true drop. It is given for the number of steps where this happens least often. The true drop is the mean over all studies of the same kind and size.
 
 In `needed.json`:
