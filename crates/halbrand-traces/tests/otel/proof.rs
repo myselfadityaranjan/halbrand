@@ -532,6 +532,23 @@ fn a_part_of_a_crew_or_a_graph_is_no_run() {
 }
 
 #[test]
+fn a_workflow_is_one_run_with_all_of_its_agents() {
+    let step = |id, times| span(id, 1, "executor.process", times, json!({}));
+    let spans = [
+        span(1, 0, "workflow.run", (0, 30), json!({})),
+        step(2, (1, 9)),
+        agent(3, 2, (2, 8)),
+        tool(4, 3, "a"),
+        step(12, (11, 19)),
+        agent(13, 12, (12, 18)),
+        tool(14, 13, "b"),
+    ];
+    assert_eq!(runs(&export(&spans)), ["a b"]);
+    // Without it, nothing shows whether these are one run.
+    assert_eq!(runs(&export(&spans[1..])), [SEVERAL]);
+}
+
+#[test]
 fn an_agent_that_asks_a_model_itself_has_subagents() {
     let crew = [
         agent(1, 0, (0, 30)),
@@ -657,4 +674,23 @@ fn what_is_left_of_a_crew_does_not_only_speak_against_the_run_beside_it() {
     assert_eq!(found(&[&own, &beside]), ["a", "b"]);
     assert_eq!(found(&[&own, &left]), [SEVERAL]);
     assert_eq!(found(&[&own, &beside, &left]), [SEVERAL, LOST]);
+}
+
+#[test]
+fn the_docs_explain_each_refusal() {
+    let docs = include_str!("../../../../docs/data-contract.md");
+    let refusals = docs.split("##### What is refused").nth(1).unwrap();
+    for reason in [
+        STOPPED,
+        LOST,
+        SEVERAL,
+        SUBAGENT,
+        "one of its spans lost attributes",
+        "made calls and none is marked as an agent",
+        "its spans name several conversations, but not all of them say which",
+        "that can be one of its own",
+        "two libraries recorded calls",
+    ] {
+        assert!(refusals.contains(reason), "{reason}");
+    }
 }

@@ -16,6 +16,7 @@ const STRANDS: &str = "Strands Agents 1.71.0";
 const GOOGLE: &str = "Google ADK 2.17.1";
 const CREWAI: &str = "CrewAI 1.15.56";
 const COPILOT: &str = "Copilot Chat of 2026-12-29";
+const MICROSOFT: &str = "Microsoft Agent Framework 1.29.0";
 
 /// A name, and what it was read from.
 pub(super) type Name = (&'static str, &'static str);
@@ -173,6 +174,7 @@ pub(super) const AGENTS: &[(Sign, Agent, &str)] = &[
     (Sign::Span("session_task.turn"), Agent::Agent, CODEX),
     (Sign::Span("agent run"), Agent::Agent, PYDANTIC),
     (Sign::Span("invocation"), Agent::Runner, GOOGLE),
+    (Sign::Span("workflow.run"), Agent::Runner, MICROSOFT),
     (Sign::Span("conversation"), Agent::Runner, OPENHANDS),
     (Sign::Span("conversation.run"), Agent::Agent, OPENHANDS),
     (Sign::Span("conversation.arun"), Agent::Agent, OPENHANDS),

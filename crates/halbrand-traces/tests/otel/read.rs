@@ -2422,7 +2422,7 @@ fn the_docs_name_every_program_with_the_version_that_was_read() {
             versions.push(text.trim_end_matches("\";"));
         }
     }
-    assert_eq!(versions.len(), 14);
+    assert_eq!(versions.len(), 15);
     for version in versions {
         assert!(docs.contains(&format!("\n| {version}")), "{version}");
     }
