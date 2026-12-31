@@ -126,17 +126,17 @@ pub(crate) fn describe(view: ViewKind, options: &ExtractOptions) -> ViewDescript
 }
 
 fn supported_input_modes(view: ViewKind, options: &ExtractOptions) -> Vec<InputMode> {
-    use InputMode::{Assisted, MouseKeyboard, Programmatic, Touch, Unknown};
+    use InputMode::{Assisted, MouseKeyboard, Pen, Programmatic, Touch, Unknown};
     match view {
         ViewKind::PointerV1 => options.allowed_pointer_modes.clone(),
         ViewKind::TypingV1 => options.allowed_typing_modes.clone(),
-        ViewKind::ScrollV1 => vec![MouseKeyboard, Touch, Programmatic],
+        ViewKind::ScrollV1 => vec![MouseKeyboard, Touch, Pen, Programmatic],
         // What was done, in which order and when, does not depend on the input device.
         ViewKind::CountsV1
         | ViewKind::CountsBitV1
         | ViewKind::OrderV1
         | ViewKind::PathV1
-        | ViewKind::TimingV1 => vec![MouseKeyboard, Touch, Assisted, Programmatic, Unknown],
+        | ViewKind::TimingV1 => vec![MouseKeyboard, Touch, Pen, Assisted, Programmatic, Unknown],
     }
 }
 

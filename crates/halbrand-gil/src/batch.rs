@@ -1,13 +1,18 @@
+use std::collections::BTreeSet;
+
 use halbrand_anor::{
-    AssessmentState, FeatureView, ObservationRecord, PhysicalUnit, SourceGranularity,
+    validate_identifier, AssessmentState, ExtractConfig, FeatureView, ObservationRecord,
+    PhysicalUnit, SourceGranularity,
 };
-use halbrand_ithil::{replay_trial, QuarantinePolicy, ReplayConfig, ReplaySummary};
+use halbrand_ithil::{replay_trial, IthilError, QuarantinePolicy, ReplayConfig, ReplaySummary};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{GilError, GilResult};
 use crate::extractors::Extractor;
 use crate::options::ExtractOptions;
 use crate::view::ViewKind;
+
+const NAMES_IN_ERROR: usize = 8;
 
 /// The recorded events of one trial, in any order.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -22,8 +27,9 @@ pub struct TrialEvents {
 pub struct ExtractRequest {
     pub views: Vec<ViewKind>,
     pub cutoffs_ms: Vec<i64>,
+    /// What is left out has the default of [`ExtractOptions`].
     #[serde(default)]
-    pub options: ExtractOptions,
+    pub options: ExtractConfig,
     #[serde(default = "event_stream")]
     pub source_granularity: SourceGranularity,
     #[serde(default)]
@@ -81,14 +87,17 @@ pub struct ReplayedView {
 pub struct Extraction {
     extractors: Vec<Extractor>,
     replays: Vec<ReplayConfig>,
+    /// The vocabulary, if a view counts actions and the request did not say which.
+    default_vocabulary: Option<Vec<String>>,
 }
 
 impl Extraction {
     pub fn new(request: &ExtractRequest) -> GilResult<Self> {
+        let options = ExtractOptions::from(&request.options);
         let extractors = request
             .views
             .iter()
-            .map(|&view| Extractor::new(view, &request.options))
+            .map(|&view| Extractor::new(view, &options))
             .collect::<GilResult<_>>()?;
         let replays = request
             .cutoffs_ms
@@ -100,9 +109,36 @@ impl Extraction {
                 require_zero_origin: request.require_zero_origin,
             })
             .collect();
+        let left_out = request.options.vocabulary.is_none()
+            && request.views.iter().any(|view| view.uses_vocabulary());
         Ok(Self {
             extractors,
             replays,
+            default_vocabulary: left_out.then_some(options.vocabulary),
+        })
+    }
+
+    /// Fails if a view counts actions, the request did not say which, and these trials have events
+    /// but none of the default actions. The result would be all zeros and only say that a setting
+    /// is missing. For actions that the request names, zero is an answer.
+    pub fn check_vocabulary(&self, trials: &[TrialEvents]) -> GilResult<()> {
+        let Some(vocabulary) = &self.default_vocabulary else {
+            return Ok(());
+        };
+        let events = trials.iter().flat_map(|trial| &trial.observations);
+        let seen: BTreeSet<&str> = events.map(|event| event.event_kind.as_str()).collect();
+        if seen.is_empty() || vocabulary.iter().any(|name| seen.contains(name.as_str())) {
+            return Ok(());
+        }
+        // Nothing has checked these names, so one could be any text.
+        let shown = |name| match validate_identifier("event_kind", name, 48) {
+            Ok(()) => name,
+            Err(_) => "an odd name",
+        };
+        let first: Vec<&str> = seen.into_iter().take(NAMES_IN_ERROR).map(shown).collect();
+        Err(GilError::NothingToCount {
+            vocabulary: vocabulary.join(", "),
+            seen: first.join(", "),
         })
     }
 
@@ -128,6 +164,7 @@ impl Extraction {
         trial: &TrialEvents,
         extract: impl Fn(&Extractor, &ReplaySummary) -> GilResult<T>,
     ) -> GilResult<Vec<T>> {
+        validate_identifier("trial_id", &trial.trial_id, 64).map_err(IthilError::from)?;
         let own = |event: &ObservationRecord| event.trial_id == trial.trial_id;
         if !trial.observations.iter().all(own) {
             return Err(GilError::EventsOfAnotherTrial {

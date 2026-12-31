@@ -26,7 +26,7 @@ VIEWS = [
     "typing_v1",
 ]
 KINDS = ["read", "open", "point", "wait", "other"] + ["pointer_move", "scroll", "key_press"] * 3
-MODES = ["mouse_keyboard"] * 8 + ["touch", "programmatic", "assisted", "unknown"]
+MODES = ["mouse_keyboard"] * 8 + ["touch", "pen", "programmatic", "assisted", "unknown"]
 FLAGS = ["automated_insert", "composition_span", "collection_gap", "privacy_boundary"]
 SETTINGS: list[dict[str, Any]] = [
     {},
@@ -163,7 +163,7 @@ def test_replays_and_converted_times_are_the_same(tmp_path: Path) -> None:
 
         device = "service_availability" if i % 20 == 0 else "device_monotonic"
         batch = [{**e, "device_ms": None, "clock_domain": device} for e in events]
-        clock = {"device_offset_ms": rng.randint(-20, 5000), "received_ms": rng.randint(0, 9000)}
+        clock = {"device_offset_ms": rng.uniform(-20, 5000), "received_ms": rng.uniform(0, 9000)}
         calls.append(("to_server_clock_json", json.dumps(batch), json.dumps(clock)))
     results = assert_same(tmp_path, calls)
     assert sum("ok" in result for result in results) > 200
@@ -181,9 +181,30 @@ def test_descriptions_and_errors_are_the_same(tmp_path: Path) -> None:
         ("extract_features_json", "[]", '{"views": ["counts_v1"], "cutoffs_ms": [null]}'),
         ("extract_features_json", "[", '{"views": ["counts_v1"], "cutoffs_ms": [5]}'),
         ("extract_features_json", "[]", '{"views": ["counts_v1"], "cutoffs_ms": [5], "x": 1}'),
+        ("to_server_clock_json", "[]", '{"device_offset_ms": 1e300, "received_ms": 5}'),
+        ("to_server_clock_json", '[{"seq": "text of a page"}]', '{"device_offset_ms": 0}'),
     ]
+    event = {
+        "trial_id": "t",
+        "stream_id": "s",
+        "seq": 0,
+        "event_kind": "click",
+        "occurred_ms": 1,
+        "available_ms": 1,
+        "clock_domain": "service_availability",
+        "unit": "count",
+    }
+    trials = json.dumps([{"trial_id": "t", "observations": [event]}])
+    for request in (
+        '{"views": ["path_v1"], "cutoffs_ms": [5]}',
+        '{"views": ["path_v1"], "cutoffs_ms": [5], "options": {"vocabulary": ["read"]}}',
+    ):
+        calls += [
+            (name, trials, request) for name in ("extract_features_json", "replay_and_extract_json")
+        ]
     results = assert_same(tmp_path, calls)
-    assert ["error" in result for result in results] == [False] * 24 + [True] * 5
+    assert ["error" in result for result in results] == [False] * 24 + [True] * 9 + [False] * 2
+    assert not any("text of a page" in result.get("error", "") for result in results)
 
 
 def test_the_shared_fixture_is_the_same(tmp_path: Path) -> None:

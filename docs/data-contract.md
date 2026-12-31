@@ -217,7 +217,7 @@ One row for each thing the agent did. This table is not for content such as text
 | `dx` | number, pixels | empty | For `pointer_move` events, how far to the right. |
 | `dy` | number, pixels | empty | For `pointer_move` events, how far down. |
 | `segment_id` | whole number | 0 | Counts up when recording starts again. Events of two segments are never read as neighbours. |
-| `input_mode` | one of `mouse_keyboard`, `touch`, `assisted`, `programmatic`, `unknown` | `programmatic` | How the input was made. |
+| `input_mode` | one of `mouse_keyboard`, `touch`, `pen`, `assisted`, `programmatic`, `unknown` | `programmatic` | How the input was made. |
 | `quality_flags` | list of `privacy_boundary`, `privacy_interruption`, `collection_gap`, `segment_reset`, `automated_insert`, `composition_span` | empty list | What the recorder noted, see below. |
 | `revision` | whole number from 1 | 1 | If an event is sent again with a correction, the highest number counts. |
 
@@ -235,7 +235,7 @@ At most one row for each trial: the conditions it ran under. Features never use 
 | `task_lineage` | text | required | The task, or the family of tasks that come from one source. Trials with the same lineage stay in one split. |
 | `application_family` | text | `default` | The kind of application or project. |
 | `runner` | text | required | The harness that ran the agent. |
-| `input_mode` | one of `mouse_keyboard`, `touch`, `assisted`, `programmatic`, `unknown` | `programmatic` | How the agent gave its input. |
+| `input_mode` | one of `mouse_keyboard`, `touch`, `pen`, `assisted`, `programmatic`, `unknown` | `programmatic` | How the agent gave its input. |
 | `condition` | text | `default` | Which variant of the experiment this was. |
 | `platform` | text | no text | The operating system or device. |
 | `protocol` | text | no text | The procedure that was followed. |
@@ -603,24 +603,32 @@ With `outside_candidate_test = true` (the default), a model may name agents only
 !!! warning "Experimental and unpublished"
     This package is not on npm. Build it from the repository to try it.
 
-`crates/halbrand-wasm` compiles the replay and the feature extraction to WebAssembly. `@halbrand/browser` wraps them for TypeScript: `HalbrandBrowserEngine.load()` loads them, and `BrowserSessionCollector` records events.
+`@halbrand/browser` records a web page, sends the recording to your server, and extracts features in JavaScript. `crates/halbrand-wasm` compiles the replay and the feature extraction to WebAssembly for it. [Its README](https://github.com/myselfadityaranjan/halbrand/blob/main/packages/halbrand-browser/README.md) shows how to use it, step by step.
 
-- It records only the action names you list, relative pointer and scroll movement, privacy boundaries, and times.
-- It never collects typed text, keys, clipboard contents, form values, screenshots, or URLs.
+- It records clicks, key presses, pointer movement, scrolling and the action names you list: when each happened, how far it moved, and with what kind of device.
+- It never records which key was pressed, text, clipboard contents, form values, screenshots, positions or addresses.
 - It gives the same features as Python, to the last digit. A test compares both on 3,000 random recordings in all views.
 
 ### From device time to server time
 
-A device cannot know when its events reach a server, so the recorder marks its times as `device_monotonic`. A study refuses them until the server has converted each batch, with `engine.toServerClock` in JavaScript or in Python:
+A device cannot know when its events reach a server, so the recorder marks its times as `device_monotonic`. A study refuses them until the server has converted them. Convert each batch once, when it arrives, with `engine.toServerClock` in JavaScript or in Python:
 
 ```python
-events = hb.to_server_clock(batch, device_offset_ms=offset, received_ms=received)
+received_ms = (time.time() - trial_start) * 1000  # trial_start is time.time() at the start
+events = hb.to_server_clock(
+    batch["events"],
+    device_offset_ms=received_ms - batch["sent_ms"],
+    received_ms=received_ms,
+)
 ```
 
-- Both numbers count milliseconds from the start of the trial. `received_ms` is when the batch arrived, and `device_offset_ms` is what to add to a device time to get the server's.
+- `batch` is what `sendBatches()` sent. `sent_ms` is the time on the page's clock at that moment.
+- Both numbers count milliseconds from the start of the trial. `received_ms` is when the batch arrived, and `device_offset_ms` is what to add to a device time to get the server's. They may have a fraction, and are rounded to the nearest millisecond.
 - The offset is an estimate. An event that would then lie after its own arrival is placed at its arrival, and one that would lie up to 1 second before the start of the trial is placed at the start. An event that lies even earlier is an error, because it does not belong to the trial.
 - Each event keeps its device time in `device_ms`. Because of that, a batch can safely be sent again: the copies are recognised even if the offset was estimated anew, and the times between events do not depend on how a recording was sent.
 
 ### Lost events
 
-The recorder keeps up to `maxEvents` events in memory, 100,000 by default, and counts later ones as `droppedEvents`. Send that number along, and store it as `dropped_events` of the trial. On a server, `BoundedIngestionQueue` in `halbrand-ithil` counts what it had to refuse for each trial.
+Every batch says in `recorded_events` how many events its page has recorded so far. For each `stream_id`, take the highest of these numbers. Add them up, subtract the number of different events that you have stored, and store the result as `dropped_events` of the trial. This counts events that did not fit into the page's memory (`maxEvents`, 100,000 by default) and those that could not be sent before the page was closed. If no batch arrives after an event was recorded, its loss cannot be counted.
+
+On a server, `BoundedIngestionQueue` in `halbrand-ithil` counts what it had to refuse for each trial.

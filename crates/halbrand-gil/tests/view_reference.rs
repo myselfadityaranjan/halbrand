@@ -12,7 +12,7 @@ use proptest::option::weighted;
 use proptest::prelude::*;
 use proptest::sample::select;
 
-use InputMode::{Assisted, MouseKeyboard, Programmatic, Touch, Unknown};
+use InputMode::{Assisted, MouseKeyboard, Pen, Programmatic, Touch, Unknown};
 
 /// What happened, before it has a place in a stream: name, mode, numbers and flag.
 fn happening() -> impl Strategy<Value = ObservationRecord> {
@@ -34,7 +34,7 @@ fn happening() -> impl Strategy<Value = ObservationRecord> {
     ]);
     let mode = prop_oneof![
         8 => Just(MouseKeyboard),
-        1 => select(vec![Touch, Assisted, Programmatic, Unknown]),
+        1 => select(vec![Touch, Pen, Assisted, Programmatic, Unknown]),
     ];
     let largest = MAX_EXACT_INTEGER as f64;
     let number = || prop_oneof![1 => Just(0.0), 4 => -50.0..50.0, 1 => -largest..=largest];
@@ -514,7 +514,7 @@ proptest! {
         let request = ExtractRequest {
             views: views.clone(),
             cutoffs_ms: cutoffs_ms.clone(),
-            options: options.clone(),
+            options: options.clone().into(),
             ..serde_json::from_str(r#"{"views": [], "cutoffs_ms": []}"#).unwrap()
         };
         let extraction = Extraction::new(&request).unwrap();

@@ -188,21 +188,41 @@ def replay_and_extract_batch(
     return _rows(_core.replay_and_extract_json(_trials_json(trials), json.dumps(request)))
 
 
-def _events_json(payload: list[dict[str, Any]], events: Iterable[dict[str, Any]]) -> str:
-    """The payload as JSON, which has no way to write NaN or an infinite number."""
+def _events_json(
+    payload: list[dict[str, Any]], events: Iterable[tuple[str, dict[str, Any]]]
+) -> str:
+    """The payload as JSON, which has no way to write NaN or an infinite number.
+
+    `events` gives each event with its place, for errors. The names in an event could be any text.
+    """
     try:
         return json.dumps(payload, allow_nan=False)
     except ValueError:
-        for event in events:
-            for field, value in event.items():
-                if isinstance(value, float) and not math.isfinite(value):
-                    where = f"trial '{event.get('trial_id')}' seq {event.get('seq')}"
-                    raise HalbrandError(f"{field} must be a finite number ({where})") from None
+        for place, event in events:
+            for field, number in event.items():
+                if isinstance(number, float) and not math.isfinite(number):
+                    shown = field if field.isidentifier() else "a field with an odd name"
+                    raise HalbrandError(f"{place}.{shown} must be a finite number") from None
         raise
 
 
 def _trials_json(trials: list[dict[str, Any]]) -> str:
-    return _events_json(trials, (e for trial in trials for e in trial["observations"]))
+    places = (
+        (f"trials[{i}].observations[{j}]", event)
+        for i, trial in enumerate(trials)
+        for j, event in enumerate(trial["observations"])
+    )
+    return _events_json(trials, places)
+
+
+def _finite(name: str, number: Any) -> float:
+    """The number as a float. It can be of any library that has numbers, such as numpy."""
+    try:
+        if not isinstance(number, bool) and math.isfinite(number):
+            return float(number)
+    except (TypeError, ValueError, OverflowError):
+        pass
+    raise HalbrandError(f"{name} must be a finite number")
 
 
 def _extract_request(
@@ -224,12 +244,13 @@ def _extract_request(
 
 
 def to_server_clock(
-    records: list[dict[str, Any]], *, device_offset_ms: int, received_ms: int
+    records: list[dict[str, Any]], *, device_offset_ms: float, received_ms: float
 ) -> list[dict[str, Any]]:
     """Converts one received batch of `device_monotonic` events to the server's clock.
 
     `received_ms` is when the batch arrived, and `device_offset_ms` is what to add to a device time
-    to get the server's. Both count from the start of the trial.
+    to get the server's. Both count from the start of the trial, and are rounded to the nearest
+    millisecond. If the page sent its own time along, the offset is `received_ms` minus that time.
 
     >>> import halbrand as hb
     >>> event = hb.Study.synthetic("demo.hb").bundle.read_observations()[0]
@@ -238,8 +259,12 @@ def to_server_clock(
     >>> converted["occurred_ms"], converted["available_ms"], converted["clock_domain"]
     (120, 150, 'mapped_cross_clock')
     """
-    clock = {"device_offset_ms": device_offset_ms, "received_ms": received_ms}
-    return _rows(_core.to_server_clock_json(_events_json(records, records), json.dumps(clock)))
+    clock = {
+        "device_offset_ms": _finite("device_offset_ms", device_offset_ms),
+        "received_ms": _finite("received_ms", received_ms),
+    }
+    events = _events_json(records, ((f"records[{i}]", e) for i, e in enumerate(records)))
+    return _rows(_core.to_server_clock_json(events, json.dumps(clock)))
 
 
 def replay_bounded_queue(

@@ -62,6 +62,17 @@ fn conversion_places_events_on_the_server_clock_and_keeps_device_time() {
 }
 
 #[test]
+fn an_error_about_a_batch_repeats_no_odd_name() {
+    let mut event = on_device(0, 100);
+    event.trial_id = "my secret".into();
+    event.clock_domain = ClockDomain::ServiceAvailability;
+    let error = to_server_clock(vec![event], clock(0, 200)).unwrap_err();
+    assert!(error
+        .to_string()
+        .starts_with("trial_id must be 1 to 64 ASCII letters"));
+}
+
+#[test]
 fn a_recording_sent_twice_is_not_a_conflict_even_if_the_offset_changed() {
     let page = vec![on_device(0, 100), on_device(1, 150)];
     let mut all = to_server_clock(page.clone(), clock(1000, 1120)).unwrap();

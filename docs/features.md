@@ -151,7 +151,7 @@ Set these under `[extract]` in `study.toml`, or pass them as `options`.
 
 | Setting | Default | What it changes |
 | --- | --- | --- |
-| `vocabulary` | `["read","open","point","scroll","wait"]` | The action names that the counts, order and path views give a column. |
+| `vocabulary` | `["read","open","point","scroll","wait"]` | The action names that the counts, order and path views give a column. A study stops with an error if none of its recorded events has one of them. If you extract features yourself, that is an error only if you left this setting out. |
 | `bit_target_kind` | `"read"` | The action that `counts_bit_v1` looks for in second place. |
 | `min_timing_pairs` | `2` | Fewest times between events that `timing_v1` and `typing_v1` need. |
 | `min_path_actions` | `2` | Fewest actions, not counting `point`, that `path_v1` needs. |

@@ -4,18 +4,30 @@
   "private": true,
   "description": "Experimental browser recorder and WebAssembly feature extractor for Halbrand.",
   "license": "Apache-2.0",
+  "keywords": [
+    "webassembly",
+    "telemetry",
+    "evaluation",
+    "ai-agents"
+  ],
+  "homepage": "https://myselfadityaranjan.github.io/halbrand",
+  "bugs": "https://github.com/myselfadityaranjan/halbrand/issues",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/myselfadityaranjan/halbrand.git",
     "directory": "packages/halbrand-browser"
   },
   "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": "^20.16.0 || >=22.3.0"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "default": "./dist/index.js"
     },
     "./halbrand_wasm_bg.wasm": {
       "types": "./types/wasm-file.d.ts",
@@ -28,11 +40,16 @@
     "pkg",
     "types"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
+    "clean": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\"",
     "build:wasm": "node scripts/build-wasm.mjs",
     "build:ts": "tsc -p tsconfig.json",
-    "build": "npm run build:wasm && npm run build:ts",
+    "build": "npm run clean && npm run build:wasm && npm run build:ts",
     "test": "node --test test/*.test.mjs",
+    "test:browser": "node --test test/browser/*.test.mjs",
     "prepack": "npm run build"
   },
   "devDependencies": {

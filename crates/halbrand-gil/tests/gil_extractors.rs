@@ -351,6 +351,7 @@ fn scrolls_of_an_unknown_origin_end_the_burst() {
     for (mode, supported) in [
         (InputMode::MouseKeyboard, true),
         (InputMode::Touch, true),
+        (InputMode::Pen, true),
         (InputMode::Programmatic, true),
         (InputMode::Assisted, false),
         (InputMode::Unknown, false),
@@ -762,7 +763,7 @@ fn a_descriptor_has_one_name_unit_and_meaning_for_each_value() {
 
 #[test]
 fn descriptors_list_the_input_modes_that_each_view_accepts() {
-    use InputMode::{Assisted, MouseKeyboard, Programmatic, Touch, Unknown};
+    use InputMode::{Assisted, MouseKeyboard, Pen, Programmatic, Touch, Unknown};
     let options = ExtractOptions {
         allowed_typing_modes: vec![Touch],
         allowed_pointer_modes: vec![Assisted, Touch],
@@ -772,8 +773,8 @@ fn descriptors_list_the_input_modes_that_each_view_accepts() {
         let expected = match kind {
             ViewKind::TypingV1 => vec![Touch],
             ViewKind::PointerV1 => vec![Assisted, Touch],
-            ViewKind::ScrollV1 => vec![MouseKeyboard, Touch, Programmatic],
-            _ => vec![MouseKeyboard, Touch, Assisted, Programmatic, Unknown],
+            ViewKind::ScrollV1 => vec![MouseKeyboard, Touch, Pen, Programmatic],
+            _ => vec![MouseKeyboard, Touch, Pen, Assisted, Programmatic, Unknown],
         };
         let descriptor = descriptor_for_view(kind, &options).unwrap();
         assert_eq!(descriptor.supported_input_modes, expected, "{kind:?}");

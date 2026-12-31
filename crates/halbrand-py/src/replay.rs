@@ -50,6 +50,7 @@ fn extract_features_json(
     detached(py, || {
         let (extraction, trials) = read_request(trials_json, request_json)?;
         let rows = for_each_trial(&trials, |trial| extraction.rows(trial))?;
+        extraction.check_vocabulary(&trials).map_err(raise)?;
         to_json(&extraction.tables(rows))
     })
 }
@@ -64,6 +65,7 @@ fn replay_and_extract_json(
     detached(py, || {
         let (extraction, trials) = read_request(trials_json, request_json)?;
         let found = for_each_trial(&trials, |trial| extraction.with_replays(trial))?;
+        extraction.check_vocabulary(&trials).map_err(raise)?;
         to_json(&found.concat())
     })
 }

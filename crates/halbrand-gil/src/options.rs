@@ -64,19 +64,24 @@ impl From<&ExtractConfig> for ExtractOptions {
     }
 }
 
+impl From<ExtractOptions> for ExtractConfig {
+    fn from(options: ExtractOptions) -> Self {
+        Self {
+            vocabulary: Some(options.vocabulary),
+            bit_target_kind: Some(options.bit_target_kind),
+            min_timing_pairs: Some(options.min_timing_pairs),
+            min_path_actions: Some(options.min_path_actions),
+            scroll_burst_pause_ms: Some(options.scroll_burst_pause_ms),
+            allowed_typing_modes: Some(options.allowed_typing_modes),
+            allowed_pointer_modes: Some(options.allowed_pointer_modes),
+        }
+    }
+}
+
 impl ExtractOptions {
     /// Refuses what `[extract]` in `study.toml` refuses, by the same rules.
     pub fn validate(&self) -> GilResult<()> {
-        ExtractConfig {
-            vocabulary: Some(self.vocabulary.clone()),
-            bit_target_kind: Some(self.bit_target_kind.clone()),
-            min_timing_pairs: Some(self.min_timing_pairs),
-            min_path_actions: Some(self.min_path_actions),
-            scroll_burst_pause_ms: Some(self.scroll_burst_pause_ms),
-            allowed_typing_modes: Some(self.allowed_typing_modes.clone()),
-            allowed_pointer_modes: Some(self.allowed_pointer_modes.clone()),
-        }
-        .validate()?;
+        ExtractConfig::from(self.clone()).validate()?;
         Ok(())
     }
 }

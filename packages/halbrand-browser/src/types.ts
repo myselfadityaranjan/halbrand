@@ -18,12 +18,22 @@ export type PhysicalUnit =
 export const INPUT_MODES = [
   "mouse_keyboard",
   "touch",
+  "pen",
   "assisted",
   "programmatic",
   "unknown",
 ] as const;
 
 export type InputMode = (typeof INPUT_MODES)[number];
+
+/** What a recorder noted about an event. */
+export type QualityFlag =
+  | "privacy_boundary"
+  | "privacy_interruption"
+  | "collection_gap"
+  | "segment_reset"
+  | "automated_insert"
+  | "composition_span";
 
 export type SourceGranularity = "event_stream" | "summary_only";
 
@@ -60,8 +70,19 @@ export interface ObservationRecord {
   dy?: number | null;
   segment_id: number;
   input_mode: InputMode;
-  quality_flags: string[];
+  quality_flags: QualityFlag[];
   revision: number;
+}
+
+/** What `sendBatches()` hands over to be sent. */
+export interface EventBatch {
+  trial_id: string;
+  stream_id: string;
+  /** The page's clock when this was sent. The server needs it to convert the times. */
+  sent_ms: number;
+  /** How many events the page has recorded so far, with those that were lost. */
+  recorded_events: number;
+  events: ObservationRecord[];
 }
 
 /** The events of one trial, in any order. */
@@ -194,3 +215,24 @@ export interface BundleCompatibilitySpec {
   units: PhysicalUnit[];
   supported_profiles: string[];
 }
+
+/** What `fetch()` answers, as far as `load()` needs it. */
+export interface WebResponse {
+  readonly ok?: boolean;
+  readonly status?: number;
+  arrayBuffer(): Promise<ArrayBuffer>;
+}
+
+/** A `WebAssembly.Module`, described so that nobody needs the types of a browser. */
+export interface CompiledModule {
+  readonly [Symbol.toStringTag]?: "WebAssembly.Module";
+}
+
+/** `halbrand_wasm_bg.wasm`, or where to get it: a `URL` fits too. */
+export type WasmSource =
+  | ArrayBuffer
+  | ArrayBufferView
+  | string
+  | { readonly href: string }
+  | WebResponse
+  | CompiledModule;

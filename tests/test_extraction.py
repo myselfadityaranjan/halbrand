@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -68,6 +69,36 @@ def test_a_wrong_request_is_an_error() -> None:
         hb.extract_features([], ["counts_v1"], [400.5])  # type: ignore[list-item]
 
 
+def test_a_default_vocabulary_that_matches_nothing_is_an_error() -> None:
+    trials = [recording("t1", ["click", "key_press"]), recording("t2", ["click"])]
+    message = (
+        r"^the default vocabulary \(read, open, point, scroll, wait\) matches none of the recorded "
+        r"events \(click, key_press\)"
+    )
+    for view in ["counts_v1", "path_v1"]:
+        with pytest.raises(hb.HalbrandError, match=message):
+            hb.extract_features(trials, [view], [400])
+        with pytest.raises(hb.HalbrandError, match=message):
+            hb.replay_and_extract_batch(trials, 400, view)
+    (table,) = hb.extract_features(trials, ["timing_v1"], [400])
+    assert len(table["rows"]) == 2
+
+
+def test_a_trial_without_any_of_the_listed_actions_has_zeros() -> None:
+    quiet = recording("t1", ["pointer_move", "scroll"])
+    busy = recording("t2", ["click"])
+    options = {"vocabulary": ["click", "key_press"]}
+    views = ["counts_v1", "timing_v1"]
+    (alone, timing) = hb.extract_features([quiet], views, [400], options=options)
+    (both,) = hb.extract_features([quiet, busy], ["counts_v1"], [400], options=options)
+    assert [row["values"] for row in both["rows"]] == [[0, 0, 2], [1, 0, 1]]
+    assert alone["rows"][0] == both["rows"][0]
+    assert alone["rows"][0]["validity_mask"] == [True, True, True]
+    assert timing["rows"][0]["trial_id"] == "t1"
+    (replayed,) = hb.replay_and_extract_batch([quiet], 400, "counts_v1", options=options)
+    assert replayed["view"]["values"] == [0, 0, 2]
+
+
 def test_a_movement_too_large_to_measure_is_an_error() -> None:
     too_far = recording("t1", ["pointer_move"], dx=1e160, dy=0.0)
     with pytest.raises(ValueError, match=r"dx \(1e160\) must be from -9007199254740991 to"):
@@ -112,11 +143,36 @@ def test_the_core_takes_and_returns_text() -> None:
 def test_a_number_that_is_not_finite_is_named_with_its_event(bad: float) -> None:
     events = recording("t", ["read", "read"])["observations"]
     events[1]["dx"] = bad
-    trials = [{"trial_id": "t", "observations": events}]
-    message = "dx must be a finite number \\(trial 't' seq 1\\)"
-    with pytest.raises(ValueError, match=message):
+    trials = [recording("t0", []), recording("t1", ["read"])]
+    trials.append({"trial_id": "t", "observations": events})
+    place = r"^trials\[2\].observations\[1\].dx must be a finite number$"
+    with pytest.raises(hb.HalbrandError, match=place):
         hb.extract_features(trials, ["counts_v1"], [100])
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(hb.HalbrandError, match=place):
         hb.replay_and_extract_batch(trials, 100, "counts_v1")
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(hb.HalbrandError, match=r"^records\[1\].dx must be a finite number$"):
         hb.to_server_clock(events, device_offset_ms=0, received_ms=100)
+
+
+def test_no_error_repeats_text_from_an_event() -> None:
+    secret = "my password is hunter2"
+    good = event("t1", 0, "read", 100, clock_domain="device_monotonic")
+    calls: list[Callable[[dict[str, Any]], object]] = [
+        lambda e: hb.to_server_clock([e], device_offset_ms=0, received_ms=200),
+        lambda e: hb.extract_features(
+            [{"trial_id": "t1", "observations": [e]}], ["path_v1"], [200]
+        ),
+        lambda e: hb.extract_features(
+            [{"trial_id": e["trial_id"], "observations": [good]}], ["path_v1"], [200]
+        ),
+    ]
+    refused = set()
+    for name in [*good, secret]:
+        for changes in ({name: secret}, {name: float("nan")}, {name: secret, "dx": float("nan")}):
+            for call in calls:
+                try:
+                    call({**good, **changes})
+                except ValueError as error:
+                    assert "hunter2" not in str(error)
+                    refused.add(name)
+    assert refused == {*good, secret}

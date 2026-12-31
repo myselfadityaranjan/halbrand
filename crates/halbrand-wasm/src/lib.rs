@@ -46,6 +46,7 @@ pub fn extract_features_json(trials_json: &str, request_json: &str) -> JsResult<
         .iter()
         .map(|trial| extraction.rows(trial))
         .collect::<GilResult<_>>()?;
+    extraction.check_vocabulary(&trials)?;
     Ok(serde_json::to_string(&extraction.tables(rows))?)
 }
 
@@ -57,6 +58,7 @@ pub fn replay_and_extract_json(trials_json: &str, request_json: &str) -> JsResul
         .iter()
         .map(|trial| extraction.with_replays(trial))
         .collect::<GilResult<Vec<_>>>()?;
+    extraction.check_vocabulary(&trials)?;
     Ok(serde_json::to_string(&found.concat())?)
 }
 

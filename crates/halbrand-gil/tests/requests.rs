@@ -1,8 +1,8 @@
 //! Requests as they come in from Python and from the browser.
 
-use halbrand_anor::{ExtractConfig, SourceGranularity};
+use halbrand_anor::{ExtractConfig, SourceGranularity, MAX_EXACT_INTEGER};
 use halbrand_gil::{ExtractOptions, ExtractRequest, Extraction, GilError, TrialEvents, ViewKind};
-use halbrand_ithil::{IthilError, QuarantinePolicy};
+use halbrand_ithil::{BatchClock, IthilError, QuarantinePolicy};
 
 const NO_EVENTS: &str = r#"{"trial_id": "t", "observations": []}"#;
 
@@ -20,7 +20,7 @@ fn a_request_needs_only_views_and_cutoffs() {
     let full = ExtractRequest {
         views: vec![ViewKind::CountsV1, ViewKind::PathV1],
         cutoffs_ms: vec![5],
-        options: ExtractOptions::default(),
+        options: ExtractConfig::default(),
         source_granularity: SourceGranularity::EventStream,
         quarantine_policy: QuarantinePolicy::Quarantine,
         require_zero_origin: true,
@@ -33,8 +33,14 @@ fn a_request_needs_only_views_and_cutoffs() {
             "require_zero_origin": false}"#,
     )
     .unwrap();
-    assert_eq!(changed.options.min_timing_pairs, 7);
-    assert_eq!(changed.options.vocabulary, full.options.vocabulary);
+    let min_timing_pairs = Some(7);
+    assert_eq!(
+        changed.options,
+        ExtractConfig {
+            min_timing_pairs,
+            ..full.options
+        }
+    );
     assert_eq!(changed.source_granularity, SourceGranularity::SummaryOnly);
     assert_eq!(changed.quarantine_policy, QuarantinePolicy::FailFast);
     assert!(!changed.require_zero_origin);
@@ -69,6 +75,41 @@ fn a_misspelled_or_missing_part_of_a_request_is_an_error() {
         let error = request(json).unwrap_err();
         assert!(error.contains(reason), "{json}: {error}");
     }
+}
+
+#[test]
+fn the_numbers_of_a_clock_are_rounded_to_the_nearest_millisecond() {
+    let clock = |device_offset_ms, received_ms| BatchClock {
+        device_offset_ms,
+        received_ms,
+    };
+    let read = |json: &str| serde_json::from_str::<BatchClock>(json).map_err(|e| e.to_string());
+    for (json, expected) in [
+        (
+            r#"{"device_offset_ms": 999.4, "received_ms": 1140.6}"#,
+            clock(999, 1141),
+        ),
+        (
+            r#"{"device_offset_ms": 999.6, "received_ms": 1140}"#,
+            clock(1000, 1140),
+        ),
+        (
+            r#"{"device_offset_ms": -2.5, "received_ms": 0.5}"#,
+            clock(-3, 1),
+        ),
+        (
+            r#"{"device_offset_ms": -9007199254740991, "received_ms": 9007199254740991}"#,
+            clock(-MAX_EXACT_INTEGER, MAX_EXACT_INTEGER),
+        ),
+    ] {
+        assert_eq!(read(json), Ok(expected), "{json}");
+    }
+    for bad in ["1e300", "-1e300", "9007199254740992"] {
+        let json = format!(r#"{{"device_offset_ms": {bad}, "received_ms": 5}}"#);
+        let expected = "must be from -9007199254740991 to 9007199254740991 at line 1";
+        assert!(read(&json).unwrap_err().starts_with(expected), "{bad}");
+    }
+    assert!(read(r#"{"device_offset_ms": "5", "received_ms": 5}"#).is_err());
 }
 
 #[test]
@@ -136,6 +177,63 @@ fn a_request_decides_how_trials_are_replayed() {
 }
 
 #[test]
+fn a_default_vocabulary_that_matches_nothing_is_an_error() {
+    let recording = |kinds: &[&str]| -> TrialEvents {
+        let event = |(seq, kind): (usize, &&str)| {
+            serde_json::json!({
+                "trial_id": "t", "stream_id": "s", "seq": seq, "event_kind": kind,
+                "occurred_ms": 1, "available_ms": 2, "clock_domain": "service_availability",
+                "unit": "count",
+            })
+        };
+        let events: Vec<_> = kinds.iter().enumerate().map(event).collect();
+        let trial = serde_json::json!({"trial_id": "t", "observations": events});
+        serde_json::from_value(trial).unwrap()
+    };
+    let check_with = |vocabulary: Option<&[&str]>, view: ViewKind, trials: &[&[&str]]| {
+        let mut asked = request(r#"{"views": ["timing_v1"], "cutoffs_ms": [5]}"#).unwrap();
+        asked.options.vocabulary =
+            vocabulary.map(|names| names.iter().map(|n| (*n).into()).collect());
+        asked.views.push(view);
+        let trials: Vec<TrialEvents> = trials.iter().map(|kinds| recording(kinds)).collect();
+        Extraction::new(&asked).unwrap().check_vocabulary(&trials)
+    };
+    let check = |view, trials: &[&[&str]]| check_with(None, view, trials);
+    let default = ["read", "open", "point", "scroll", "wait"];
+    for view in ViewKind::ALL {
+        let nothing_matches = check(view, &[&["click"], &["key_press", "click"]]);
+        if view.uses_vocabulary() {
+            assert_eq!(
+                nothing_matches.unwrap_err().to_string(),
+                "the default vocabulary (read, open, point, scroll, wait) matches none of the \
+                 recorded events (click, key_press), so there is nothing to count; list the \
+                 actions to count in the setting 'vocabulary'"
+            );
+        } else {
+            assert_eq!(nothing_matches, Ok(()));
+        }
+        // Whoever names the actions gets their number, which can be zero.
+        for named in [&["a", "b"][..], &default] {
+            assert_eq!(check_with(Some(named), view, &[&["click"]]), Ok(()));
+        }
+        if view.uses_vocabulary() {
+            let error = check(
+                view,
+                &[&["my secret", "c", "d", "e", "f", "g", "h", "i", "j"]],
+            );
+            let error = error.unwrap_err().to_string();
+            assert!(error.contains("(c, d, e, f, g, h, i, j)"), "{error}");
+            let error = check(view, &[&["my secret", "x"]]).unwrap_err().to_string();
+            assert!(error.contains("(an odd name, x)"), "{error}");
+        }
+        // One action in one trial is enough, and without events nothing is wrong.
+        assert_eq!(check(view, &[&["click"], &["key_press", "read"]]), Ok(()));
+        assert_eq!(check(view, &[&[]]), Ok(()));
+        assert_eq!(check(view, &[]), Ok(()));
+    }
+}
+
+#[test]
 fn a_replay_that_fails_says_why() {
     let asked = request(r#"{"views": ["counts_v1"], "cutoffs_ms": [5, -1]}"#).unwrap();
     let error = Extraction::new(&asked)
@@ -145,6 +243,31 @@ fn a_replay_that_fails_says_why() {
     assert_eq!(
         error,
         GilError::Replay(IthilError::NegativeCutoff { cutoff_ms: -1 })
+    );
+}
+
+#[test]
+fn events_must_belong_to_their_trial_and_an_odd_name_is_not_repeated() {
+    let request = request(r#"{"views": ["timing_v1"], "cutoffs_ms": [100]}"#).unwrap();
+    let extraction = Extraction::new(&request).unwrap();
+    let problem = |trial_id: &str, event: &str| {
+        let observations = vec![serde_json::from_str(event).unwrap()];
+        let trial_id = trial_id.to_owned();
+        let trial = TrialEvents {
+            trial_id,
+            observations,
+        };
+        extraction.rows(&trial).unwrap_err().to_string()
+    };
+    let event = r#"{"trial_id": "t", "stream_id": "s", "seq": 0, "event_kind": "click",
+        "occurred_ms": 1, "available_ms": 1, "clock_domain": "service_availability", "unit": "count"}"#;
+    assert_eq!(
+        problem("other", event),
+        "trial 'other' was given events of another trial; group the events by their trial_id"
+    );
+    assert_eq!(
+        problem("my secret", event),
+        "trial_id must be 1 to 64 ASCII letters, digits, '-', '_', '/' or '.'"
     );
 }
 

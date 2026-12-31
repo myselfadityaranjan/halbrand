@@ -71,6 +71,7 @@ named! {
     InputMode {
         MouseKeyboard = "mouse_keyboard",
         Touch = "touch",
+        Pen = "pen",
         Assisted = "assisted",
         Programmatic = "programmatic",
         Unknown = "unknown",
