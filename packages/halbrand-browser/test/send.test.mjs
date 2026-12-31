@@ -17,7 +17,7 @@ const settled = () => new Promise((resolve) => setImmediate(resolve));
 
 /** A collector with a server that answers when it is told to. */
 function start(t, settings = {}) {
-  t.mock.timers.enable({ apis: ["setInterval"] });
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
   const warn = t.mock.method(console, "warn", () => {});
   const collector = new BrowserSessionCollector("t1", { streamId: "page-1", maxEvents: 5000 });
   const record = (count) => {
@@ -36,6 +36,17 @@ function start(t, settings = {}) {
   };
   const seqs = (batch) => batch.events.map((e) => e.seq);
   return { collector, record, sent, answers, answer, stop, warn, seqs };
+}
+
+/** Lets time pass on the clock of the page and for its timers. */
+function clock(t) {
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  return async (ms) => {
+    now += ms;
+    t.mock.timers.tick(ms);
+    await settled();
+  };
 }
 
 test("every second it sends what was recorded, with what the server needs", async (t) => {
@@ -208,6 +219,7 @@ test("a pace slower than once in ten seconds stays as it is when a request fails
 
 test("events come back in the order in which they were recorded", async (t) => {
   const { record, answer, stop } = start(t);
+  const pass = clock(t);
   for (let i = 0; i < 3; i++) {
     record(2);
     t.mock.timers.tick(1000);
@@ -216,7 +228,7 @@ test("events come back in the order in which they were recorded", async (t) => {
   await answer(false);
   await answer(false);
   const left = stop();
-  await settled();
+  await pass(10_000);
   await answer(false);
   assert.deepEqual((await left).map((e) => e.seq), [0, 1, 2, 3, 4, 5]);
 });
@@ -251,12 +263,14 @@ test("an answer that says nothing is a failure that is explained", async (t) => 
 
 test("stopping sends the rest, and gives back what was not confirmed", async (t) => {
   const { collector, record, sent, answers, answer, stop, seqs } = start(t);
+  const pass = clock(t);
   record(300);
   t.mock.timers.tick(1000);
   const unconfirmed = stop();
   await answer(true);
   await answer(true);
   record(1);
+  await pass(10_000);
   await answer(false);
   // It tries once more, now with the event that was recorded last.
   assert.deepEqual(seqs(sent[3]), [...seqs(sent[2]), 300]);
@@ -276,6 +290,85 @@ test("stopping sends the rest, and gives back what was not confirmed", async (t)
   assert.equal(collector.takeBatch().length, 1);
 });
 
+test("stopping tries again for ten seconds, less and less often", async (t) => {
+  const { record, sent, answer, stop, seqs } = start(t);
+  const pass = clock(t);
+  record(3);
+  let left;
+  stop().then((events) => (left = events));
+  await settled();
+  for (const [attempts, wait] of [[1, 1000], [2, 2000], [3, 4000]]) {
+    await answer(false);
+    await pass(wait - 1);
+    assert.equal(sent.length, attempts);
+    await pass(1);
+    assert.equal(sent.length, attempts + 1);
+  }
+  assert.equal(left, undefined);
+  // The next attempt would come 15 seconds after the first.
+  await answer(false);
+  assert.deepEqual(left.map((e) => e.seq), [0, 1, 2]);
+  assert.deepEqual(sent.map(seqs), sent.map(() => [0, 1, 2]));
+  assert.deepEqual(sent.map((batch) => batch.sent_ms), [0, 1000, 3000, 7000]);
+});
+
+test("one failure while it stops sending loses nothing", async (t) => {
+  const { record, sent, answers, answer, stop, seqs } = start(t);
+  const pass = clock(t);
+  record(400);
+  const unconfirmed = stop();
+  await settled();
+  await answer(true);
+  await answer(false);
+  await pass(1000);
+  while (answers.length > 0) await answer(true);
+  assert.deepEqual(await unconfirmed, []);
+  const arrived = sent.filter((_, i) => i !== 1).flatMap(seqs);
+  assert.deepEqual(arrived, Array.from({ length: 400 }, (_, i) => i));
+});
+
+test("a server that never answers holds up the end for twenty seconds at most", async (t) => {
+  const { record, sent, answers, stop } = start(t);
+  const pass = clock(t);
+  // As the README has it: a request ends by itself after ten seconds.
+  const timeOut = async () => {
+    answers.shift().reject(new Error("timeout"));
+    await settled();
+  };
+  record(1);
+  t.mock.timers.tick(1000);
+  record(1);
+  let left;
+  stop().then((events) => (left = events));
+  await pass(9_999);
+  await timeOut();
+  await pass(10_000);
+  assert.equal(left, undefined);
+  await timeOut();
+  assert.deepEqual([left.map((e) => e.seq), sent.length], [[0, 1], 2]);
+});
+
+test("stopping again goes on trying", async (t) => {
+  const { collector, record, sent, answers, answer, stop, seqs } = start(t);
+  const pass = clock(t);
+  record(400);
+  const first = stop();
+  await settled();
+  await pass(10_000);
+  await answer(false);
+  const left = await first;
+  assert.deepEqual([left.length, collector.takeBatch().length], [400, 0]);
+  // They are the caller's now, who can do with the list what they like.
+  left.length = 0;
+  const second = stop();
+  await settled();
+  while (answers.length > 0) await answer(true);
+  assert.deepEqual(await second, []);
+  const arrived = sent.slice(1).flatMap(seqs);
+  assert.deepEqual(arrived, Array.from({ length: 400 }, (_, i) => i));
+  assert.deepEqual(await stop(), []);
+});
+
 test("a page that is left while it stops sending uses the room of a closing page", async (t) => {
   const { record, sent, stop } = start(t);
   record(1000);
@@ -289,14 +382,18 @@ test("a page that is left while it stops sending uses the room of a closing page
 
 test("a send function that fails at once is a failure like any other", async (t) => {
   t.mock.method(console, "warn", () => {});
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pass = clock(t);
   const collector = new BrowserSessionCollector("t1");
   collector.recordClick(1);
   for (let i = 1; i < 1000; i++) collector.recordClick(1);
   const send = () => {
     throw new Error("broken");
   };
-  const left = await sendBatches(collector, { send })();
-  assert.deepEqual(left.map((e) => e.seq), Array.from({ length: 1000 }, (_, i) => i));
+  const left = sendBatches(collector, { send })();
+  await settled();
+  await pass(10_000);
+  assert.deepEqual((await left).map((e) => e.seq), Array.from({ length: 1000 }, (_, i) => i));
 });
 
 test("settings that cannot work are refused", () => {

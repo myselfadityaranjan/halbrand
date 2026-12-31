@@ -225,7 +225,8 @@ test("the examples of the README compile in a strict TypeScript project", () => 
   const lib = ["lib.es2022.d.ts", "lib.dom.d.ts"];
   for (const example of [
     record + stop,
-    `import { BrowserSessionCollector } from "@halbrand/browser";\n${own}`,
+    `import { BrowserSessionCollector } from "@halbrand/browser";
+     declare const button: HTMLButtonElement;\n${own}`,
     `import type { EventBatch } from "@halbrand/browser";\n${typed}${extract}`,
     `import { HalbrandBrowserEngine } from "@halbrand/browser";\n${bundler}`,
   ]) {

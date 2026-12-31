@@ -8,8 +8,7 @@ export type Answer = boolean | { readonly ok: boolean };
 export interface SendSettings {
   /**
    * Sends one batch, and says whether the server is done with it. If not, or if it fails, the events
-   * are sent again. With `fetch()`, set `keepalive: true`, so that the request outlives the page, and
-   * a time limit in `signal`, because nothing else ends a request that is never answered.
+   * are sent again. The README shows this with `fetch()`, and why each of the settings is needed.
    */
   send: (batch: EventBatch) => Answer | PromiseLike<Answer>;
   /** How often to send what was recorded. 1000 by default. */
@@ -28,6 +27,9 @@ const LEAST_BYTES_LEFT = 2000;
 /** More events than fit into all of it. */
 const MOST_EVENTS_TAKEN = 300;
 const LONGEST_WAIT_MS = 10_000;
+/** At the end, a failure is followed by a pause, which doubles each time, as long as there is time. */
+const FIRST_PAUSE_MS = 1000;
+const TRIES_AT_THE_END_MS = 10_000;
 /** A timer does not wait at all if it is given more. */
 const LONGEST_TIMER_MS = 2 ** 31 - 1;
 
@@ -37,8 +39,9 @@ const LONGEST_TIMER_MS = 2 ** 31 - 1;
  * Events that were not confirmed are kept and sent again, so a server can get an event twice. Halbrand
  * recognises the copies.
  *
- * Call the function that it returns at the end. It sends the rest, and gives you the events that the
- * server did not confirm.
+ * Call the function that it returns at the end. It sends the rest, and tries again for up to 10
+ * seconds if that fails. It gives you the events that the server did not confirm. Call it again to go
+ * on trying.
  */
 export function sendBatches(
   collector: BrowserSessionCollector,
@@ -152,10 +155,16 @@ export function sendBatches(
 
   return async () => {
     clearInterval(timer);
+    const end = performance.now() + TRIES_AT_THE_END_MS;
     await allAnswered();
-    sendNext();
-    await allAnswered();
+    for (let pause = FIRST_PAUSE_MS; ; pause *= 2) {
+      sendNext();
+      await allAnswered();
+      if (waiting.length === 0 || performance.now() + pause > end) break;
+      await new Promise((resolve) => setTimeout(resolve, pause));
+    }
     listeners.abort();
-    return [...waiting.splice(0), ...collector.takeBatch()];
+    for (const event of collector.takeBatch()) waiting.push(event);
+    return [...waiting];
   };
 }
