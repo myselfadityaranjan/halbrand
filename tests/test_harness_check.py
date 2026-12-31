@@ -205,9 +205,9 @@ def test_a_check_can_be_interrupted() -> None:
     timer = threading.Timer(0.2, signal.raise_signal, [signal.SIGINT])
     before = signal.signal(signal.SIGINT, signal.default_int_handler)
     worked = time.process_time()
-    timer.start()
     try:
         with pytest.raises(KeyboardInterrupt):
+            timer.start()
             _core.check_trials_json(text)
         # The whole check takes more than 30 seconds of processor time.
         assert time.process_time() - worked < 10

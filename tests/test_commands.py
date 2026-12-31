@@ -86,12 +86,10 @@ def test_a_command_prints_after_what_was_printed_before() -> None:
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has other signals")
-# Two equal ones can arrive as one.
-@pytest.mark.parametrize("signals", [(signal.SIGINT, signal.SIGTERM), (signal.SIGTERM, signal.SIGINT)])
-def test_a_second_signal_ends_the_command_at_once(
-    signals: tuple[signal.Signals, signal.Signals], tmp_path: Path
-) -> None:
-    first, second = signals
+@pytest.mark.parametrize("second", [signal.SIGINT, signal.SIGTERM])
+def test_a_second_signal_ends_the_command_at_once(second: signal.Signals, tmp_path: Path) -> None:
+    # Two equal ones can arrive as one.
+    first = signal.SIGTERM if second == signal.SIGINT else signal.SIGINT
     (tmp_path / "traces").mkdir()
     os.mkfifo(tmp_path / "tools.toml")
     command = [installed(), "check", "traces", "--tools", "tools.toml"]
