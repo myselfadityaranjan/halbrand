@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -125,3 +128,27 @@ def test_run_bundle_parquet_isolation_and_withdrawal(tmp_path: Path) -> None:
     assert "model-01" in impact["tainted_artifacts"]
     with pytest.raises(ValueError, match="revoked"):
         bundle.ensure_permitted("model-01")
+
+
+USED_BEFORE_AND_AFTER_A_FORK = """
+import multiprocessing, sys
+import halbrand as hb
+
+study = hb.Study(sys.argv[1])
+trials = [{"trial_id": f"t{i}", "observations": []} for i in range(500)]
+
+def results(_):
+    return study.check(), hb.extract_features(trials, ["counts_v1"], [1])
+
+here = results(0)
+with multiprocessing.get_context("fork").Pool(2) as pool:
+    # A pool waits for ever for a process that has crashed.
+    assert pool.map_async(results, range(4)).get(60) == [here] * 4
+"""
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork()")
+def test_calls_work_in_a_process_that_was_forked_after_other_calls(tmp_path: Path) -> None:
+    study = hb.Study.synthetic(tmp_path / "s.hb", preset="harness")
+    command = [sys.executable, "-c", USED_BEFORE_AND_AFTER_A_FORK, str(study.root)]
+    subprocess.run(command, check=True, timeout=120)
