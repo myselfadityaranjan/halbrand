@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+import halbrand as hb
+
 ROOT = Path(__file__).parent.parent
 PAGE = (ROOT / "docs" / "pipelines.md").read_text(encoding="utf-8")
 
@@ -129,22 +131,30 @@ def test_the_workflow_for_versions_stops_without_traces_or_with_an_error(runner:
     assert "comment" not in runner.said("gh.txt") and not runner.said("summary.md")
 
 
+def write_versions(folder: Path, files: list[str], solved: dict[str, list[str]]) -> None:
+    """Writes the same traces for both versions, and a `solved.txt` for each."""
+    for version, names in solved.items():
+        for number, file in enumerate(files):
+            trace = folder / f"traces-{version}" / file
+            trace.parent.mkdir(parents=True, exist_ok=True)
+            look = {"role": "assistant", "content": "I look.\n```bash\nls\n```"}
+            content = {
+                "info": {"exit_status": "Submitted"},
+                "messages": [look] * (1 + number % 7),
+            }
+            trace.write_text(json.dumps(content), "utf-8")
+        lines = "".join(f"{name}\n" for name in names)
+        (folder / f"traces-{version}" / "solved.txt").write_text(lines, "utf-8")
+
+
 @needs_a_shell
 @pytest.mark.parametrize("solved, passes, answer", [(10, False, "WORSE"), (40, True, "CAN'T TELL")])
 def test_the_workflow_for_traces_without_results(
     solved: int, passes: bool, answer: str, runner: Runner
 ) -> None:
     run = steps("Two steps of agent.yml")
-    for version, count in (("old", 40), ("new", solved)):
-        folder = runner.folder / f"traces-{version}"
-        traces = folder / "my-harness" / "my-agent"
-        traces.mkdir(parents=True)
-        for task in range(40):
-            command = {"role": "assistant", "content": "I look.\n```bash\nls\n```"}
-            trace = {"info": {"exit_status": "Submitted"}, "messages": [command]}
-            (traces / f"task-{task}.json").write_text(json.dumps(trace), "utf-8")
-        names = "".join(f"task-{task}\n" for task in range(count))
-        (folder / "solved.txt").write_text(names, "utf-8")
+    files = [f"my-harness/my-agent/task-{task}.json" for task in range(40)]
+    write_versions(runner.folder, files, {"old": files, "new": files[:solved]})
     # Without the program, the report knows no results.
     assert runner.run("halbrand diff traces-old traces-new > before.md") == 4
     (runner.folder / "add_results.py").write_text(block("python", "add_results.py"), "utf-8")
@@ -154,8 +164,51 @@ def test_the_workflow_for_traces_without_results(
 
     # A name that fits no trace is a mistake in `run-agent`.
     assert runner.run("mv versions/old traces-old; mv versions/new traces-new") == 0
-    assert runner.run("rm -r versions versions.hb; echo task-99 >> traces-new/solved.txt") == 0
+    wrong = "my-harness/my-agent/task-99.json"
+    assert runner.run(f"rm -r versions versions.hb; echo {wrong} >> traces-new/solved.txt") == 0
     assert runner.run(run["Compare with main"]) == 1
+
+
+def layouts_of_the_program() -> list[tuple[str, str]]:
+    """A trace and the layout for it, from the table below the program."""
+    table = PAGE.split("| A line of `solved.txt` | `layout` |\n")[1].split("\n\n")[0]
+    rows = [re.findall(r"`([^`]+)`", row) for row in table.splitlines()[1:]]
+    return [(cells[0], cells[-1].strip('"')) for cells in rows]
+
+
+@pytest.mark.parametrize("path, layout", layouts_of_the_program())
+def test_the_program_adds_a_result_to_the_right_run(
+    path: str, layout: str, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Also if a version ran a task several times or in two harnesses, or if tasks are related."""
+    program = block("python", "add_results.py")
+    [used] = re.findall(r"^layout = .*$", program, re.M)
+    program = program.replace(used, f'layout = "{layout}"')
+    # Forty tasks. If the path has the number of a run, each task was run twice.
+    files = [
+        f"{harness}/{path.partition('/')[2]}".replace("run-2", f"run-{run}").replace(
+            "task-1" if "task-1" in path else "django-11099", f"task-{task}"
+        )
+        for harness in ("harness-a", "harness-b")
+        for run in ((1, 2) if "run-2" in path else (1,))
+        for task in range(20)
+    ]
+    assert len(set(files)) == (80 if "run-2" in path else 40)
+    solved = {"old": files, "new": files[: len(files) // 2]}
+    write_versions(tmp_path, files, solved)
+    (tmp_path / "versions").mkdir()
+    for version in solved:
+        (tmp_path / f"traces-{version}").rename(tmp_path / "versions" / version)
+    done = subprocess.run([sys.executable, "-c", program], cwd=tmp_path)
+    assert done.returncode == 0, capfd.readouterr().err
+
+    study = hb.Study(tmp_path / "versions.hb").bundle
+    agent = {run["trial_id"]: run["target"] for run in study.read_labels()}
+    harness = {run["trial_id"]: run["runner"] for run in study.read_context()}
+    results = [(agent[r["trial_id"]], harness[r["trial_id"]], r) for r in study.read_outcomes()]
+    assert len(results) == 2 * len(files)
+    for version, where, result in results:
+        assert result["solved"] == (version == "old" or where == "harness-a"), result
 
 
 @needs_a_shell

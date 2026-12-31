@@ -116,40 +116,59 @@ jobs:
 - A new push changes the comment instead of adding one. If other jobs comment from the same account, `--edit-last` could change theirs. Then remove the line with `gh pr comment`. The report is still on the page of the run.
 - Names from the traces stand in the report as code, so they cannot notify a person or load an image.
 - About 1 harmless pull request in 40 is [called worse](compare-versions.md#how-often-it-is-wrong). Run the agent again before you act on a WORSE that you did not expect.
-- If some of your tasks come from the same repository, it can be many more than 1 in 40. Then [name the groups](import.md#groups-of-related-tasks) with a layout that fits your files, for example `halbrand diff traces-old traces-new --layout "{harness}/{agent}/{group}__{task}.json"`.
+- If some of your tasks come from the same repository, it can be many more than 1 in 40. Then [name the groups](import.md#groups-of-related-tasks) with a layout that fits your files, for example `halbrand diff traces-old traces-new --layout "{harness}/{agent}/{group}__{task}.json"`. If your traces have no results, name them in [the program below](#if-your-traces-have-no-results) instead.
 
 If the harness changes in the same pull request and the traces name its version, the report says CAN'T TELL. Add `--with-harness` if you want one answer about both.
 
 ### If your traces have no results
 
-Let `./run-agent` write one more file into its folder: `solved.txt`, with the name of one solved task on each line. A task is called like its trace, without `.json`.
+Let `./run-agent` write one more file into its folder: `solved.txt`. For each run that solved its task, it has a line with the path of the trace in this folder, such as `my-harness/my-agent/task-1.json`.
 
 This Python program puts both folders of traces into one study and adds the results. Save it as `add_results.py` in your repository:
 
 <!-- not run: tests/test_pipelines_page.py runs it in the workflow -->
 ```python title="add_results.py"
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 import halbrand as hb
 
-solved = {
-    (task, version)
-    for version in ("old", "new")
-    for task in Path("versions", version, "solved.txt").read_text().splitlines()
-}
-
 layout = "{agent}/{harness}/*/{task}.json"
 study = hb.Study.from_traces("versions", "versions.hb", layout=layout).bundle
-task = {run["trial_id"]: run["block_id"] for run in study.read_assignments()}
-runs = {run["trial_id"]: (task[run["trial_id"]], run["target"]) for run in study.read_labels()}
-assert solved <= set(runs.values()), "solved.txt names a task that has no trace"
+
+# The path of the trace of each run.
+agent = {run["trial_id"]: run["target"] for run in study.read_labels()}
+paths = {}
+for run in study.read_context():
+    name, group = run["trial_id"], run.get("group", "")
+    paths[name] = layout.format(
+        agent=agent[name],
+        harness=run["runner"],
+        group=group,
+        task=run["task_lineage"].removeprefix(f"{group}/"),
+        run=name.split("/")[-1],
+    )
+
+solved = set()
+for version in ("old", "new"):
+    for line in Path("versions", version, "solved.txt").read_text().splitlines():
+        found = [name for name, path in paths.items() if fnmatchcase(f"{version}/{line}", path)]
+        assert len(found) == 1, f"{line} is the trace of {len(found)} runs of the study"
+        solved.update(found)
 
 cost = {run["trial_id"]: run["cost_usd"] for run in study.read_outcomes()}
 study.write_outcomes(
-    {"trial_id": name, "solved": run in solved, "cost_usd": cost.get(name)}
-    for name, run in runs.items()
+    {"trial_id": name, "solved": name in solved, "cost_usd": cost.get(name)} for name in paths
 )
 ```
+
+If the paths of your files look different, change `layout` in the program. `{agent}` stands for the folders `old` and `new`, and `*` for the name of your agent. The program stops if a line of `solved.txt` does not fit exactly one run. If you run each task several times, the names of the task and the harness should have at most 50 characters together. Otherwise Halbrand shortens the name of the run, and the program cannot find its number.
+
+| A line of `solved.txt` | `layout` |
+| --- | --- |
+| `my-harness/my-agent/task-1.json` | `"{agent}/{harness}/*/{task}.json"` |
+| `my-harness/my-agent/run-2/task-1.json`, if you run each task several times | `"{agent}/{harness}/*/run-{run}/{task}.json"` |
+| `my-harness/my-agent/django__django-11099.json`, to name [groups of related tasks](import.md#groups-of-related-tasks) | `"{agent}/{harness}/*/{group}__{task}.json"` |
 
 In `agent.yml`, put these two steps in the place of "Look for Halbrand from an earlier run", "Build Halbrand" and "Compare with main". They install the Python package too:
 
@@ -173,7 +192,7 @@ In `agent.yml`, put these two steps in the place of "Look for Halbrand from an e
           halbrand diff versions.hb versions.hb --agents old,new --markdown > report.md || [ $? -eq 4 ]
 ```
 
-If your files are not at `my-harness/my-agent/task-1.json` in each folder, change `layout` in the program.
+These steps have no cache, so they build Halbrand in every pull request.
 
 ## Stop a comparison that is about the harness
 
@@ -248,7 +267,7 @@ halbrand check traces --json > check.json
 
 - **The traces of the last good version.** `diff` needs them again for each comparison. The workflow above keeps them as an artifact, which GitHub deletes after some time. Keep the traces of each release in a place where they stay, and [compare with them from time to time](compare-versions.md#what-it-cannot-tell).
 - **Not the report.** The same traces and the same commit of Halbrand always give the same report, so you can make it again.
-- **The built program.** Building Halbrand takes a few minutes. The workflows keep it in the cache of GitHub, and build it again if `HALBRAND_COMMIT` changes. A pull request can use what a run on `main` has built.
+- **The built program.** Building Halbrand takes a few minutes. Both workflows keep it in the cache of GitHub, and build it again if `HALBRAND_COMMIT` changes. The variant with Python does not. A pull request can use what a run on `main` has built.
 
 Traces often contain code, file contents and secrets that an agent has read. Everyone who can read your repository can download its artifacts. If that is a problem, let `./run-agent` write [the format of Halbrand](import.md#a-format-you-can-write-yourself), which only needs the kind of each action.
 
