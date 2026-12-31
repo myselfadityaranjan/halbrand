@@ -218,3 +218,48 @@ $ halbrand check apart.jsonl --agents alpha --harnesses terminal
 ! error: the agent 'alpha' has no run in the chosen harnesses, only in editor; choose others
 [exit 2]
 
+$ halbrand import tiny.jsonl --out tiny.hb
+Imported 5 tasks into tiny.hb
+
+  Harness   Agent  Traces  Unreadable  Missing
+  editor    alpha       5           0        0
+  editor    beta        5           0        0
+  terminal  alpha       5           0        0
+  terminal  beta        5           0        0
+
+Next: halbrand check tiny.hb
+
+$ halbrand check tiny.hb
+Could the harness explain the differences between these agents?
+
+CAN'T TELL. Too few independent tasks were run by both agents in both harnesses.
+  Agents         Harness           Tasks
+  alpha vs beta  editor, terminal      5
+  -> Run both agents on more tasks in both harnesses. A check takes at least 10, and a NO at
+     least 30.
+
+And the differences between their scores?
+
+CAN'T TELL for 1 comparison (alpha vs beta in editor and terminal). Fewer than 10 tasks have a
+score from both agents in both harnesses.
+[exit 4]
+
+$ halbrand report tiny.hb
+What is known about tiny.hb
+
+  plan   Did every agent run every task? Not run yet.
+  check  Could the harness explain the differences? CAN'T TELL for 1 of 1 comparison. Scores:
+         CAN'T TELL for 1 of 1 comparison.
+  audit  Could any model name the agents? Not run yet.
+  fit    Which model? Not run yet.
+  test   How good is it? Not run yet.
+
+All warnings: --format md. All numbers: --format json.
+
+$ halbrand report tiny.hb --format md
+# Halbrand Study Report (`tiny.hb`)
+- Scope: `research_only` | Seed: `111`
+- Input Snapshot SHA-256: `{sha256}...`
+- Harness check, `alpha` vs `beta`: Too few independent tasks were run by both agents in both harnesses.
+- Scores of `alpha` vs `beta` in `editor` and `terminal`: Fewer than 10 tasks have a score from both agents in both harnesses.
+
