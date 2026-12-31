@@ -121,10 +121,24 @@ Some tables repeat what the code says, such as those in `commands.md`, `settings
 
 The workflow `Release` builds and tests the wheels for Linux (x86_64 and arm64), macOS and Windows, and the source package.
 
-1. Set the new version in `pyproject.toml`, in `Cargo.toml` (once for the workspace and once for each crate under `[workspace.dependencies]`) and in `packages/halbrand-browser/package.json`.
-2. Put the date into `CHANGELOG.md`, go through `KNOWN_ISSUES.md`, and merge this to `main`.
-3. Push a tag with the version, such as `v0.3.0`. The workflow puts the tested files on a draft of a GitHub release.
-4. Read the draft, add the notes and publish it.
+1. Put the new version into these files:
+   - `pyproject.toml`
+   - `Cargo.toml`, once for the workspace and once for each crate under `[workspace.dependencies]`
+   - `packages/halbrand-browser/package.json`, and the name of the package file in the `README.md` next to it
+   - `KNOWN_ISSUES.md`, in the first sentence. Go through the page too, and change the date there.
+   - `CHANGELOG.md`, in the first heading, with the date of the release
+2. Write the version into the lock files. Nothing else should change in them:
+
+   ```sh
+   cargo update --workspace
+   cargo update --workspace --manifest-path fuzz/Cargo.toml
+   (cd packages/halbrand-browser && npm install --package-lock-only)
+   ```
+
+3. Run `maturin develop` and `pytest tests/test_packaging.py`. The test names every place that you forgot.
+4. Merge this to `main`.
+5. Push a tag with the version, such as `v0.3.0`. The workflow puts the tested files on a draft of a GitHub release.
+6. Read the draft, add the notes and publish it.
 
 Do not upload packages that you built on your own computer. They contain the names of your folders.
 
