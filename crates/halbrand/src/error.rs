@@ -1,5 +1,6 @@
 //! Why a step of a study failed.
 
+use halbrand_anor::text::printable;
 use halbrand_anor::AnorError;
 use halbrand_bundle::BundleError;
 use halbrand_check::CheckError;
@@ -46,6 +47,17 @@ pub enum Error {
     /// The rules for tools are not valid.
     #[error(transparent)]
     Tools(#[from] ToolMapError),
+
+    /// The label of a trial contradicts the plan. The label itself can be private.
+    #[error("labels.parquet, row {row}: target {problem} (trial '{}')", printable(.trial))]
+    Label {
+        /// The place of the label in the table, from 1.
+        row: usize,
+        /// The trial that it is about.
+        trial: String,
+        /// What is wrong with it.
+        problem: &'static str,
+    },
 
     /// The labels, groups or splits contradict each other.
     #[error(transparent)]

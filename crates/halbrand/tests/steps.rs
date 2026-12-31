@@ -909,6 +909,40 @@ fn the_page_about_a_study_says_what_the_check_found() {
     );
 }
 
+/// The label can be a name that nobody else may see, so the error only says where it is.
+#[test]
+fn a_label_that_contradicts_the_plan_is_an_error_in_every_step() {
+    let (_folder, study) = easy_study();
+    study.fit(&TREE).unwrap();
+    let labels = study.bundle().tables().unwrap().labels;
+    let unlisted = "is not in candidates; list it there or plan the trial as an outsider";
+    let listed = "is in candidates, but the trial is planned as an outsider";
+    let cases = [("t3/B/X", "SECRET", unlisted), ("t4/D/X", "B", listed)];
+    for (trial, target, problem) in cases {
+        let mut labels = labels.clone();
+        let row = labels.iter().position(|l| l.trial_id == trial).unwrap();
+        labels[row].target = target.to_owned();
+        study
+            .bundle()
+            .write_labels(&labels, Trust::default())
+            .unwrap();
+        let errors = [
+            study.plan().map(|_| ()),
+            study.check().map(|_| ()),
+            study.audit(&AuditOptions::default()).map(|_| ()),
+            study.fit(&TREE).map(|_| ()),
+            study.test(&TestOptions::default()).map(|_| ()),
+        ];
+        for error in errors {
+            let expected = format!(
+                "labels.parquet, row {}: target {problem} (trial '{trial}')",
+                row + 1
+            );
+            assert_eq!(error.unwrap_err().to_string(), expected);
+        }
+    }
+}
+
 #[test]
 fn withdrawn_trials_are_left_out_of_every_step() {
     let (_folder, study) = easy_study();

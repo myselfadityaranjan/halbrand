@@ -24,7 +24,7 @@ impl Study {
 /// Plans before a step that needs the splits. Afterwards `contents` holds them. The step stores
 /// the plan together with its own result.
 pub(crate) fn before_a_step(contents: &mut Contents) -> Result<Plan> {
-    let plan = plan(&tables::of_design(contents)?)?;
+    let plan = tables::with_design(contents, plan)?;
     contents.tables.splits.clone_from(&plan.splits.rows);
     Ok(plan)
 }

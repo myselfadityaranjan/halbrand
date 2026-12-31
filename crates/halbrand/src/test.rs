@@ -38,7 +38,7 @@ impl Study {
         contents.uses("report/fit.json", &fit)?;
         let fit: FitReport = parsed("fit.json", &fit)?;
         // Runs may have finished, or been lost, since the last plan.
-        let plan = check_splits(&tables::of_design(&contents)?)?;
+        let plan = tables::with_design(&contents, check_splits)?;
         let names = fit.models.keys().copied();
         let names: Vec<EstimatorName> = names
             .filter(|name| options.model.is_none_or(|chosen| chosen == *name))
@@ -161,8 +161,8 @@ fn withdrawn_without_a_row(contents: &Contents) -> Option<String> {
         many => (format!("{many} withdrawn trials"), "have"),
     };
     Some(format!(
-        "{trials} of the first test {have} no row in assignments.parquet any more, so nothing \
-         counts them here and their blocks can pass; confirm on new trials"
+        "{trials} of the first test {have} no row in assignments.parquet any more, so a block can \
+         pass although it is incomplete; confirm on new trials"
     ))
 }
 

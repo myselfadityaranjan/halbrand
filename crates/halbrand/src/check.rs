@@ -154,7 +154,7 @@ fn check_contents(
     stop: &StopSignal,
     progress: &(dyn Fn(u8) + Sync),
 ) -> Result<Checked> {
-    check_tables(&tables::of_design(contents)?)?;
+    tables::with_design(contents, check_tables)?;
     let recorded = recorded(contents)?;
     only.check(recorded.iter().map(place))?;
     let chosen = recorded.iter().filter(|t| only.has(place(t).0, place(t).1));

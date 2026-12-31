@@ -134,7 +134,7 @@ def test_a_check_before_the_split_uses_all_tasks_and_the_plan_says_so(tmp_path: 
 
 
 def test_a_misspelled_agent_is_an_error(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="labelled 'B', which is not in candidates"):
+    with pytest.raises(ValueError, match="labels.parquet, row 2: target is not in candidates"):
         check(tmp_path, runs(SAME_IN_BOTH, tasks=2), candidates=("A", "b"))
 
 
