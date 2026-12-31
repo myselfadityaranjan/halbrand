@@ -28,6 +28,8 @@ pub(super) struct Run {
     pub agent: Option<usize>,
     /// The calls that the agent made itself, in the order of the file.
     pub calls: Vec<usize>,
+    /// How many of them stand below another call.
+    pub nested_calls: usize,
     /// How many calls its subagents made.
     pub of_subagents: usize,
     /// Whether spans of its trace are missing, because others name them as their parent.
@@ -408,7 +410,10 @@ fn runs_of(tops: &[usize], trace: &[usize], roles: &[Role], places: &[Place]) ->
             }
             Some(run) => {
                 runs[run].spans.push(at);
-                runs[run].calls.extend(Some(at).filter(|at| is_call(*at)));
+                if is_call(at) {
+                    runs[run].calls.push(at);
+                    runs[run].nested_calls += usize::from(outer_call(at).is_some());
+                }
             }
             None => outside += usize::from(is_call(at)),
         }

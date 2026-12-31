@@ -41,6 +41,8 @@ pub struct Spans {
     pub calls_without_arguments: usize,
     /// Calls that ran at the same time as another one.
     pub overlapping_calls: usize,
+    /// Calls below another one, which a subagent can have made.
+    pub nested_calls: usize,
     /// Calls that the agent asked for, but that never ran.
     pub calls_not_run: usize,
     /// Calls of agents that this one started. If such an agent has a trace of its own, the first run
@@ -62,6 +64,8 @@ pub struct SpanCounts {
     pub calls_without_arguments: usize,
     /// Calls that ran at the same time as another one.
     pub overlapping_calls: usize,
+    /// Calls below another one, which a subagent can have made.
+    pub nested_calls: usize,
     /// Calls that the agent asked for, but that never ran.
     pub calls_not_run: usize,
     /// Calls that belong to no agent.
@@ -120,6 +124,7 @@ impl SpanCounts {
             calls: sum(|spans| spans.calls),
             calls_without_arguments: sum(|spans| spans.calls_without_arguments),
             overlapping_calls: sum(|spans| spans.overlapping_calls),
+            nested_calls: sum(|spans| spans.nested_calls),
             calls_not_run: sum(|spans| spans.calls_not_run),
             // The run that counts them for its file can be one that failed.
             calls_outside: runs.iter().map(|(_, spans)| spans.calls_outside).sum(),
@@ -197,6 +202,13 @@ pub(crate) fn warnings(cells: &[&Cell]) -> Vec<String> {
             "Some tool calls in OpenTelemetry traces ran at the same time as another one: \
              {shares}. They count in the order in which they started, which may not be the order \
              in which the agent asked for them."
+        ));
+    }
+    if let Some(shares) = shares(counts, |counts| counts.nested_calls) {
+        warnings.push(format!(
+            "Some tool calls in OpenTelemetry traces stand below another tool call: {shares}. They \
+             count as steps of the agent, but a subagent can have made them. Nothing in these \
+             traces tells the two apart."
         ));
     }
     let not_run = sum(counts, |counts| counts.calls_not_run);

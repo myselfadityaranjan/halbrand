@@ -551,6 +551,12 @@ fn what_the_spans_leave_open_is_in_the_report() {
              the agent asked for them."
         ]
     );
+    let nested = with(read_file(3, (2, 3)), "parentSpanId", "0000000000000002");
+    let nested = with_calls(&[read_file(2, (1, 5)), nested]);
+    let below = "Some tool calls in OpenTelemetry traces stand below another tool call: 1 of 5 in \
+                 h. They count as steps of the agent, but a subagent can have made them. Nothing \
+                 in these traces tells the two apart.";
+    assert!(nested.iter().any(|warning| warning == below), "{nested:?}");
     let invalid = json!({"pydantic_ai.tool.failure_stage": "validation"});
     assert_eq!(
         with_calls(&[

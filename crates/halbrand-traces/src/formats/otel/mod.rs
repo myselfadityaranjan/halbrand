@@ -126,6 +126,7 @@ impl File<'_> {
             unknown_operations: self.unknown_operations(run),
             has_agent: agent.is_some(),
             lacks_spans: run.lacks_spans,
+            nested_calls: run.nested_calls,
             calls_of_subagents: run.of_subagents,
             ..Spans::default()
         };
