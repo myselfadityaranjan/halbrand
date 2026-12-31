@@ -12,7 +12,7 @@ use crate::groups::verify_disjoint_splits;
 ///
 /// 1. Each part gets its share of the groups, rounded, and the test gets the rest.
 /// 2. The same, but fit, test and calibration each get a task if there are at least three.
-pub const SPLIT_RULE: u32 = 2;
+pub(crate) const SPLIT_RULE: u32 = 2;
 
 /// What a trial may be used for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

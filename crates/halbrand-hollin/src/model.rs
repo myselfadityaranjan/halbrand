@@ -24,7 +24,7 @@ use crate::linear::LinearModel;
 use crate::tree::Tree;
 use crate::trial::Trial;
 
-pub const MODEL_FORMAT: &str = "halbrand-model-1";
+const MODEL_FORMAT: &str = "halbrand-model-1";
 
 /// A model with the rule that decides when it may name an agent. Both are frozen after training.
 #[derive(Debug, Clone, PartialEq)]

@@ -37,7 +37,7 @@ impl GateStatus {
         }
     }
 
-    pub fn may_name(self) -> bool {
+    pub(crate) fn may_name(self) -> bool {
         matches!(self, Self::Open | Self::NotUsed)
     }
 

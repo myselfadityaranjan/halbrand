@@ -107,7 +107,7 @@ impl ArtifactLineageGraph {
     }
 
     /// Marks `source_id` and all transitive descendants as revoked, returning the full impact.
-    pub fn mark_revoked(&mut self, source_id: &str) -> Vec<String> {
+    pub(crate) fn mark_revoked(&mut self, source_id: &str) -> Vec<String> {
         if let Some(node) = self.nodes.get_mut(source_id) {
             node.revoked = true;
         }
@@ -121,7 +121,7 @@ impl ArtifactLineageGraph {
     }
 
     /// Returns whether an artifact or source record is revoked.
-    pub fn is_revoked(&self, artifact_id: &str) -> bool {
+    pub(crate) fn is_revoked(&self, artifact_id: &str) -> bool {
         self.nodes.get(artifact_id).is_some_and(|n| n.revoked)
     }
 

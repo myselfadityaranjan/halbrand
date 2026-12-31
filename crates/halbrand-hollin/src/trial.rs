@@ -50,7 +50,7 @@ pub struct Trial {
 impl Trial {
     /// Whether a model may learn from this trial or be judged by its scores. Outsiders need no
     /// label, because any name for them is wrong.
-    pub fn is_usable(&self) -> bool {
+    pub(crate) fn is_usable(&self) -> bool {
         self.record.terminal_status == TerminalStatus::Completed
             && self.record.dropped_events == 0
             && self.view.state == AssessmentState::Issued
@@ -84,7 +84,7 @@ pub fn recording_digest(observations: &[ObservationRecord]) -> String {
 }
 
 /// A fingerprint of everything recorded about some trials, to notice later changes.
-pub fn records_digest<'a>(records: impl IntoIterator<Item = &'a TrialRecord>) -> String {
+pub(crate) fn records_digest<'a>(records: impl IntoIterator<Item = &'a TrialRecord>) -> String {
     let rows = records.into_iter();
     let mut rows: Vec<String> = rows.map(|r| json!(r).to_string()).collect();
     rows.sort_unstable();
@@ -101,7 +101,7 @@ pub struct OutsiderAgent {
 }
 
 /// Counts outsiders by the agent behind them, from pairs of agent and whether it was named.
-pub fn count_by_agent<'a>(
+pub(crate) fn count_by_agent<'a>(
     outsiders: impl IntoIterator<Item = (Option<&'a str>, bool)>,
 ) -> Vec<OutsiderAgent> {
     let mut agents: BTreeMap<Option<&str>, (usize, usize)> = BTreeMap::new();

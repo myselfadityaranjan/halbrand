@@ -55,7 +55,7 @@ pub struct Label {
 pub struct MadeWith {
     pub seed: u64,
     pub group_by: Vec<String>,
-    /// The version of the splitting rule. See [`SPLIT_RULE`](crate::SPLIT_RULE).
+    /// The version of the splitting rule.
     #[serde(default = "first_rule")]
     pub rule: u32,
     /// How many trials joined after the first split.
@@ -124,12 +124,12 @@ impl<'a> Trial<'a> {
     }
 
     /// Whether the study knows which agent this was, and under which runner.
-    pub fn recorded(&self) -> bool {
+    pub(crate) fn recorded(&self) -> bool {
         self.agent.is_some() && self.runner().is_some()
     }
 
     /// Whether it can be compared with other runs.
-    pub fn comparable(&self) -> bool {
+    pub(crate) fn comparable(&self) -> bool {
         self.usable && self.recorded()
     }
 

@@ -135,6 +135,13 @@ fn check_witnesses(small: &Small, report: &FrontierReport, max_errors: usize) {
     }
 }
 
+fn enumeration_only() -> SolverConfig {
+    SolverConfig {
+        allow_branch_and_bound: false,
+        ..SolverConfig::default()
+    }
+}
+
 fn search_only(max_known_errors: usize) -> SolverConfig {
     SolverConfig {
         enum_width_limit: 0,
@@ -622,7 +629,7 @@ fn east_west_costs_one_outsider_for_each_block() {
         ("west/Y", "W"),
     ];
     let table = table(groups, &outsiders);
-    let report = compute_frontier(&table, &SolverConfig::lab_strict(), Limits::default()).unwrap();
+    let report = compute_frontier(&table, &enumeration_only(), Limits::default()).unwrap();
     assert_eq!(minima(&report), [Some(0), Some(1), Some(2)]);
     let witness = report.curve[2].witness.as_ref().unwrap();
     assert_eq!(witness.outside_rows_named, ["east/Y", "west/X"]);
@@ -649,12 +656,8 @@ fn without_outsiders_everything_that_is_possible_is_free() {
 
 #[test]
 fn a_table_too_wide_to_enumerate_is_left_open_if_nothing_else_is_allowed() {
-    let report = compute_frontier(
-        &separate(17, 3),
-        &SolverConfig::lab_strict(),
-        Limits::default(),
-    )
-    .unwrap();
+    let report =
+        compute_frontier(&separate(17, 3), &enumeration_only(), Limits::default()).unwrap();
     assert_eq!(report.status, FrontierStatus::Unresolved);
     assert_eq!(report.method, FrontierMethod::EnumerationLimit);
     assert_eq!(report.reason, Some(StopReason::EnumerationLimit));

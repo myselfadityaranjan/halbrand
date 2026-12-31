@@ -239,7 +239,7 @@ impl Found {
     }
 
     /// Like [`tools`](Self::tools), but fails if nothing says what one of them does.
-    pub fn known_tools(&self) -> Result<ToolList, ImportError> {
+    pub(crate) fn known_tools(&self) -> Result<ToolList, ImportError> {
         let tools = self.tools();
         match UnknownTools::among(&tools) {
             Some(unknown) => Err(ImportError::UnknownTools(unknown)),

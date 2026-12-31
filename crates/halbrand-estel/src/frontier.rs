@@ -63,14 +63,6 @@ impl Default for SolverConfig {
 }
 
 impl SolverConfig {
-    /// Enumeration up to width 16 and nothing else.
-    pub fn lab_strict() -> Self {
-        Self {
-            allow_branch_and_bound: false,
-            ..Self::default()
-        }
-    }
-
     fn check(&self, groups: usize) -> EstelResult<()> {
         if self.enum_width_limit > MAX_ENUM_WIDTH {
             return invalid(format!(

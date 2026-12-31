@@ -61,25 +61,13 @@ impl BoundedIngestionQueue {
         std::mem::take(&mut self.buffer)
     }
 
-    pub fn is_degraded(&self) -> bool {
-        !self.dropped_by_trial.is_empty()
-    }
-
-    pub fn accepted_count(&self) -> u64 {
-        self.accepted_count
-    }
-
-    pub fn dropped_count(&self) -> u64 {
-        self.dropped_by_trial.values().sum()
-    }
-
     /// How many events of one trial were lost.
     pub fn dropped_events(&self, trial_id: &str) -> u64 {
         self.dropped_by_trial.get(trial_id).copied().unwrap_or(0)
     }
 
     pub fn report(&self) -> IngestionReport {
-        let dropped_count = self.dropped_count();
+        let dropped_count = self.dropped_by_trial.values().sum();
         let reason = saturation_reason(dropped_count);
         IngestionReport {
             capacity: self.capacity,

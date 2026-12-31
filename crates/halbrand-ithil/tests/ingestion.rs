@@ -206,7 +206,6 @@ fn a_queue_that_kept_everything_is_not_degraded() {
     let mut queue = BoundedIngestionQueue::new(2);
     queue.push_batch([of_trial("t", 0), of_trial("t", 1)]);
     let report = queue.report();
-    assert!(!queue.is_degraded());
     assert_eq!(
         (report.state, report.reason),
         (AssessmentState::Issued, None)
@@ -242,8 +241,9 @@ fn draining_makes_room_and_keeps_the_counts() {
     assert!(queue.drain().is_empty());
 
     assert!(queue.push(of_trial("t", 3)));
-    assert_eq!((queue.accepted_count(), queue.dropped_count()), (3, 1));
-    assert!(queue.is_degraded());
+    let report = queue.report();
+    assert_eq!((report.accepted_count, report.dropped_count), (3, 1));
+    assert_eq!(report.state, AssessmentState::Degraded);
     assert_eq!(queue.drain()[0].seq, 3);
 }
 
@@ -251,5 +251,6 @@ fn draining_makes_room_and_keeps_the_counts() {
 fn a_queue_without_room_loses_everything() {
     let mut queue = BoundedIngestionQueue::new(0);
     assert!(!queue.push(of_trial("t", 0)));
-    assert_eq!((queue.accepted_count(), queue.dropped_count()), (0, 1));
+    let report = queue.report();
+    assert_eq!((report.accepted_count, report.dropped_count), (0, 1));
 }

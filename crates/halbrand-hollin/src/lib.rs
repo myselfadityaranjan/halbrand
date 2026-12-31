@@ -30,7 +30,7 @@ pub use compare::{
 pub use error::{HollinError, HollinResult};
 pub use estimator::{EstimatorName, ModelInput};
 pub use gate::{Calibration, GateRules, GateStatus, LimitCheck, Named, ScoreLimits, Scored};
-pub use model::{Decision, FitTrials, GateReport, Model, Reason, RuleReport, MODEL_FORMAT};
+pub use model::{Decision, FitTrials, GateReport, Model, Reason, RuleReport};
 pub use scorecard::{
     AgentScore, JointSuccess, KnownScore, LeftOutTrial, Outcome, OutsiderScore, PairedSensitivity,
     Reliability, ReliabilityBin, ScoreCalibration, Scorecard, ScoredTrial, Uncertainty,
@@ -44,6 +44,4 @@ pub use study::{
     SelectionResult, Settings, StoredModel, StudySettings, TestRequest, TestSet,
 };
 pub use text::markdown_lines;
-pub use trial::{
-    count_by_agent, recording_digest, records_digest, OutsiderAgent, Trial, TrialRecord,
-};
+pub use trial::{recording_digest, OutsiderAgent, Trial, TrialRecord};

@@ -6,12 +6,12 @@
 //! What an agent did, the conditions it ran under and which agent it was are separate records, so
 //! that no model can see its own answer. Everything here also works in the browser.
 
-pub mod error;
+mod error;
 mod json;
-pub mod lineage;
-pub mod manifest;
-pub mod schema;
-pub mod study;
+mod lineage;
+mod manifest;
+mod schema;
+mod study;
 pub mod text;
 
 pub use error::{AnorError, AnorResult};
@@ -35,7 +35,7 @@ pub use schema::{
     LONGEST_TEXT, MAX_EXACT_INTEGER,
 };
 pub use study::{
-    parse_study_toml, problem_with_names, AuditConfig, ContinuityConfig, ExtractConfig,
+    parse_study_toml, problem_with_names, AuditConfig, ContinuityConfig, ExtractConfig, GateConfig,
     PrivacyConfig, StudyConfig, DEFAULT_SEED, MAX_SOLVER_WIDTH_CAP,
 };
 pub use text::{is_invisible, printable, printable_lines, shortened};

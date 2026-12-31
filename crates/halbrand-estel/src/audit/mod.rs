@@ -12,7 +12,10 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 pub use answer::{Answer, BlocksInReach, Choice, Decision, Pass, Recommendation, ShuffleCheck};
-pub use evidence::{why_unusable, PlannedTrial, TrialView};
+// Only the tests of this crate use it.
+#[doc(hidden)]
+pub use evidence::why_unusable;
+pub use evidence::{PlannedTrial, TrialView};
 
 use crate::ceiling::{empirical_ceiling, CeilingReport};
 use crate::error::{EstelError, EstelResult};
@@ -127,7 +130,7 @@ pub struct Assessment {
 }
 
 impl Assessment {
-    pub fn for_input(&self, input: InputKind) -> &KeyReport {
+    pub(crate) fn for_input(&self, input: InputKind) -> &KeyReport {
         match input {
             InputKind::FeatureVector => &self.feature_vector,
             InputKind::ExactKey => &self.exact_key,
