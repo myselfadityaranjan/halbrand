@@ -32,7 +32,7 @@ Next: halbrand check study.hb
 
 You do not need to say which format the files have. Halbrand finds out for each file.
 
-- **Unreadable** counts two things: files that Halbrand cannot read, and [runs that something else ended](#runs-that-something-else-ended). Both stay in the study as failed runs. The command gives the reasons and names examples.
+- **Unreadable** counts two things: traces that Halbrand cannot use, and [runs that something else ended](#runs-that-something-else-ended). Both stay in the study as failed runs. The command gives the reasons and names examples.
 - **Missing** means that other agents ran the task and this one has no trace of it. Every agent is expected on every task, in each harness that it was used in.
 
 Read the warnings before you go on. The study keeps them, and `halbrand check` repeats them. If you only want an answer and no study, `halbrand check traces` reads the same folder and writes nothing.
@@ -180,9 +180,7 @@ An error that Halbrand does not know counts as the agent's doing, except in [old
 
 A failed run stays in the study, with its cost and without its score. `check` leaves it out. `diff` counts it as not solved, because the new version may be the cause. The score of every other run counts, even if its trace is missing or damaged.
 
-In OpenTelemetry, the error is the `error.type` of the agent's span. If there is none and the status of the span is an error, it is the `exception.type` of its last exception. If a run has several agents, only the last ones count, after which no other agent started, and the spans around them.
-
-**Some traces do not say how the run ended.** These are lists of messages, the first event log of OpenHands, single logs of Harbor, and files without an `exit_status` or a `status`. A trace of OpenTelemetry says it only if the operation of the agent's span is `invoke_agent` or similar, and if it has no error that Halbrand does not know. A run that does not say how it ended counts as complete, and the command warns and says how many there are.
+**Some traces do not say how the run ended.** These are lists of messages, the first event log of OpenHands, single logs of Harbor, and files without an `exit_status` or a `status`. Some [traces of OpenTelemetry](opentelemetry.md#how-a-run-ended) do not say it either. A run that does not say how it ended counts as complete, and the command warns and says how many there are.
 
 - **Look in the log of the harness** for the name of an error, such as those in the table above.
 - **Look for runs without a final answer.** This is a sign only if most runs of the agent have one. In some published traces, no run has one.
@@ -212,7 +210,9 @@ Halbrand knows the tools of mini-swe-agent, OpenHands SDK, OpenCode, OpenCode 2,
 
 ## Traces of OpenTelemetry
 
-Many programs can record what an agent does with [OpenTelemetry](https://opentelemetry.io). [Traces of OpenTelemetry](opentelemetry.md) says how to record them, what counts as a run, and what is refused.
+Can your program send spans of [OpenTelemetry](https://opentelemetry.io), and does it write none of the other formats? Then Halbrand can read the spans, if a collector writes them into files as OTLP JSON. It knows the names that Gemini CLI, Pydantic AI, LangSmith, OpenInference, CrewAI, Google ADK and others use, and those of the GenAI conventions.
+
+The import uses a run only if its spans show which calls the agent made, and refuses the others. So read [Traces of OpenTelemetry](opentelemetry.md) before you record many runs. It says how to record them, what counts as a run, and what to do if one is refused.
 
 ## Tools that Halbrand does not know
 
@@ -346,6 +346,7 @@ The end of a run has these:
 | No task was run in more than one harness | Change the layout so that the same task gets the same name in every harness |
 | The traces name another model than the agent | Check that the files are in the folder of the right agent |
 | A folder cannot be opened | Correct its permissions. Its runs would be missing without a sign |
+| The spans of a run do not show which tool calls the agent made | Look for the rest of the message in the [table for OpenTelemetry](opentelemetry.md#what-is-refused) |
 
 ## In Python
 

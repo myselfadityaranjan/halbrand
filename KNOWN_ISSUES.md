@@ -1,6 +1,6 @@
 # Known issues
 
-This page lists problems and limits that you may meet in Halbrand 0.3.0, the version on `main`. We tried each one on 30 December 2026. The few that we only know from reading the code say so.
+This page lists problems and limits that you may meet in Halbrand 0.3.0, the version on `main`. We tried each one on 30 or 31 December 2026. The few that we only know from reading the code say so.
 
 If you use the release 0.1.0, read [the last section](#if-you-use-version-010) first.
 

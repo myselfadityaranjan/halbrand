@@ -15,6 +15,7 @@ from halbrand.cli import main
 
 DOCS = Path(__file__).parent.parent / "docs/import.md"
 SPANS = DOCS.with_name("opentelemetry.md")
+FIXTURES = DOCS.parent.parent / "crates/halbrand-traces/tests/fixtures"
 ACTIONS = ("read", "search", "edit", "run", "test", "other")
 
 
@@ -77,9 +78,10 @@ def layouts() -> list[tuple[str, str]]:
     text = DOCS.read_text(encoding="utf-8")
     table = text.split("| A path in your folder | Layout |\n|---|---|\n")[1].split("\n\n")[0]
     rows = [re.findall(r"`([^`]+)`", row) for row in table.splitlines()]
-    # The file that the collector of OpenTelemetry writes, and the layout below its settings.
+    # The file that the collector of OpenTelemetry writes, and the command below its settings.
     text = SPANS.read_text(encoding="utf-8")
-    collected = re.search(r"^    path: traces/(\S+)$.*?`--layout \"([^\"]+)\"`", text, re.M | re.S)
+    command = r"^    path: traces/(\S+)$.*?^halbrand import traces --layout \"([^\"]+)\""
+    collected = re.search(command, text, re.M | re.S)
     assert collected
     rows.append([collected[1].replace("my-model", "gpt-5"), collected[2]])
     return [(path, layout) for path, layout in rows]
@@ -114,3 +116,27 @@ def test_every_layout_reads_the_path_beside_it(path: str, layout: str, tmp_path:
     for name, value in names.items():
         layout = layout.replace(f"{{{name}}}", value)
     assert fnmatchcase(path, layout)
+
+
+def test_one_file_of_spans_can_be_tried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    text = SPANS.read_text(encoding="utf-8")
+    [code] = re.findall(r"^```python\n(.*?)^```$", text, re.M | re.S)
+    [path] = re.findall(r"^    path: (\S+)$", text, re.M)
+    assert f'Path("{path}")' in code
+    file = tmp_path / path
+    file.parent.mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    spans = (FIXTURES / "otel_claude_code.jsonl").read_text(encoding="utf-8")
+    file.write_text(spans, encoding="utf-8")
+    exec(compile(code, "<page>", "exec"), {})
+    assert capfd.readouterr().out.startswith("[(1, 'Read'), (2, 'Agent'), (3, 'Bash')")
+    # Without the span of the agent, the code stops with the words that the page explains.
+    lines = [line for line in spans.splitlines() if "claude_code.interaction" not in line]
+    assert len(lines) < len(spans.splitlines())
+    file.write_text("\n".join(lines), encoding="utf-8")
+    with pytest.raises(hb.TracesError) as refused:
+        exec(compile(code, "<page>", "exec"), {})
+    start, _, reason = str(refused.value).partition(": ")
+    assert f'"{start}"' in text and f"| {reason.split(', so')[0]} |" in text
