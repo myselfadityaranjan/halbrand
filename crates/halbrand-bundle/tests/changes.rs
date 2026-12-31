@@ -902,6 +902,12 @@ fn a_study_that_cannot_run_is_refused_with_a_reason() {
             "claim = 'runner' is not supported",
         ),
         (
+            "\"agent\"\nclaim = \"model_family\"",
+            "\"enrolled_continuity\"\nclaim = \"enrolled_continuity\"",
+            "cannot run as a study yet; in Python, halbrand.hollin.RobustContinuityComparator \
+             compares enrolled profiles directly",
+        ),
+        (
             "order_v1",
             "timing_v1",
             "timing_v1 measures time, so it needs cutoffs_ms",

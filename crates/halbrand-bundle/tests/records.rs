@@ -490,7 +490,9 @@ fn records_that_make_no_sense_are_refused() {
     let edits: [(Edit, &str); 8] = [
         (
             |e| e.clock_domain = halbrand_anor::ClockDomain::DeviceMonotonic,
-            "device_monotonic times cannot be compared with a server cutoff",
+            "device_monotonic times cannot be compared with a server cutoff; convert each batch \
+             with to_server_clock, which marks it as 'mapped_cross_clock' (in Rust, it is in the \
+             crate halbrand-ithil)",
         ),
         (
             |e| e.occurred_ms = 500,

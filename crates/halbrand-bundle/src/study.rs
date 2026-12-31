@@ -35,8 +35,8 @@ pub(crate) fn parse_supported(text: &str) -> Result<StudyConfig> {
     let study = parse_study(text)?;
     if study.recipe == RecipeKind::EnrolledContinuity {
         return Err(not_possible(
-            "recipe = 'enrolled_continuity' cannot run as a study yet; compare enrolled profiles \
-             directly with halbrand.hollin.RobustContinuityComparator",
+            "recipe = 'enrolled_continuity' cannot run as a study yet; in Python, \
+             halbrand.hollin.RobustContinuityComparator compares enrolled profiles directly",
         ));
     }
     if study.claim == ClaimLevel::OperatorMode {
@@ -96,7 +96,8 @@ pub(crate) fn check_new_clocks(events: &[ObservationRecord], study: &StudyConfig
     {
         return Err(unsupported(
             "device_monotonic times cannot be compared with a server cutoff; convert each batch \
-             with halbrand.to_server_clock, which marks it as 'mapped_cross_clock'",
+             with to_server_clock, which marks it as 'mapped_cross_clock' (in Rust, it is in the \
+             crate halbrand-ithil)",
         ));
     }
     check_clocks(events.iter().map(|e| Some(e.clock_domain.name())), study)

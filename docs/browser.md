@@ -122,7 +122,7 @@ These events can go into `observations.parquet`. [Build a study from your own re
 
 A web page counts time from when it was opened, and does not know when its events reach your server. So its times are marked `device_monotonic`, and a study refuses them until they are converted.
 
-`to_server_clock` in Python and `toServerClock` of the engine in JavaScript do the same. Both take two numbers in milliseconds, and round them if they have a fraction:
+`to_server_clock` in Python and `toServerClock` of the engine in JavaScript do the same. Both take two numbers in milliseconds, and round them if they have a fraction. In Rust, `to_server_clock` in the crate `halbrand-ithil` does the same with whole numbers. The two numbers are:
 
 - `received_ms` is when the batch arrived, counted from the start of the run.
 - `device_offset_ms` is what to add to a time of the device to get the time of the server. The difference between `received_ms` and `sent_ms` of the batch is a good estimate. `sent_ms` is the page's own clock at the moment of sending. With this estimate, all times are a little too late: by the time that the batch needed to reach your server.
