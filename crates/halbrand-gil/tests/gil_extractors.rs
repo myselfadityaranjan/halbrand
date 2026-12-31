@@ -814,3 +814,12 @@ fn view_names_can_be_given_without_their_version() {
             .contains("counts_v1, counts_bit_v1, order_v1"));
     }
 }
+
+/// It can come from a report that someone changed.
+#[test]
+fn an_unknown_view_does_not_fill_the_screen() {
+    let error = ViewKind::parse(&"\u{1b}[2J".repeat(20_000)).unwrap_err();
+    let message = error.to_string();
+    assert!(message.len() < 400 && message.contains("..."), "{message}");
+    assert!(!message.contains('\u{1b}'));
+}

@@ -1,3 +1,4 @@
+use halbrand_anor::text::shortened;
 use halbrand_anor::AnorError;
 use halbrand_ithil::IthilError;
 use thiserror::Error;
@@ -13,7 +14,7 @@ pub enum GilError {
     )]
     SummaryOnlyForbidsAdjacency { view: String },
 
-    #[error("unrecognized view name: '{view}' (the views are {known})")]
+    #[error("unrecognized view name: '{}' (the views are {known})", shortened(.view, 80))]
     UnknownView { view: String, known: String },
 
     #[error(
