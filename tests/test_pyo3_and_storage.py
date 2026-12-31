@@ -158,32 +158,38 @@ def test_calls_work_in_a_process_that_was_forked_after_other_calls(tmp_path: Pat
 
 
 FORKED_WHILE_A_THREAD_READS = """
-import multiprocessing, signal, sys, threading
+import os, signal, sys, threading
 import halbrand as hb
+from halbrand.adapters import read_trace
 
-many, large = sys.argv[1:]
+step, many, large = sys.argv[1:]
 is_over = threading.Event()
 
 def read_many():
+    read_trace(step)
     while not is_over.is_set():
         hb.list_tools(many)
 
 def read_large():
-    signal.alarm(60)  # ends a process that waits for ever
+    read_trace(step)
     try:
         hb.list_tools(large)
     except hb.TracesError:
         pass
 
 threading.Thread(target=read_many).start()
-# The first ones start while the thread is in the very first call.
-processes = [multiprocessing.get_context("fork").Process(target=read_large) for _ in range(20)]
-for process in processes:
-    process.start()
-for process in processes:
-    process.join()
+children = []
+# The first ones start while the thread is still in its first call.
+for _ in range(20):
+    child = os.fork()
+    if child == 0:
+        signal.alarm(30)  # ends a process that waits for ever
+        read_large()
+        os._exit(0)
+    children.append(child)
+ends = [os.waitpid(child, 0)[1] for child in children]
 is_over.set()
-assert [process.exitcode for process in processes] == [0] * 20
+assert ends == [0] * 20
 """
 
 
@@ -193,13 +199,16 @@ def test_a_forked_process_does_not_wait_for_the_threads_of_the_old_one(tmp_path:
     for folder in (many, large):
         folder.mkdir(parents=True)
     for task in range(20):
-        step = {"harness": "h", "agent": "a", "task": f"t{task}", "action": "read"}
-        (many / f"{task}.jsonl").write_text(json.dumps(step) + " " * 200_000)
+        step = json.dumps({"harness": "h", "agent": "a", "task": f"t{task}", "action": "read"})
+        (many / f"{task}.jsonl").write_text(step + " " * 200_000)
     # So many objects could need nearly all of the memory that an import may take.
     (large / "t.json").write_text("{" * 6_600_000)
     folders = [str(tmp_path / "many"), str(tmp_path / "large")]
-    command = [sys.executable, "-c", FORKED_WHILE_A_THREAD_READS, *folders]
-    subprocess.run(command, check=True, timeout=120)
+    # Python warns about such a fork. That takes so long that the first call is over by then.
+    command = [sys.executable, "-Wignore", "-c", FORKED_WHILE_A_THREAD_READS, step, *folders]
+    # Even so, not every program forks during its first call.
+    for _ in range(5):
+        subprocess.run(command, check=True, timeout=120)
 
 
 def test_a_study_can_be_copied_and_sent_to_another_process(tmp_path: Path) -> None:
