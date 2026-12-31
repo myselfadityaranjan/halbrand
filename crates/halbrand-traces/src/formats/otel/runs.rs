@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::mem;
 
 use super::names::{
-    Agent, Name, Sign, AGENTS, AGENT_NAME, CHAINS, CONVERSATION, LONGEST_NAME, MCP_CALLS,
+    Agent, Name, Sign, AGENTS, AGENT_NAME, CHAINS, CONVERSATION, LONGEST_NAME, MCP_CALL, MCP_CALLS,
     MODEL_CALLS, NO_TOOLS, NO_TOOL_CALLS, OF_SUBAGENT, OPERATION, OPERATIONS, REPEATED_CALLS,
     STARTS_SUBAGENT, TOOL_CALLS, TRACE_OF_SUBAGENT,
 };
@@ -25,6 +25,8 @@ pub(super) struct Found<'a> {
     pub of_subagents: usize,
     /// How many calls belong to no agent.
     pub outside: usize,
+    /// How many traces hold only one question to a model that a server passed on.
+    pub questions: usize,
 }
 
 /// One run, as places in the list of spans.
@@ -71,8 +73,7 @@ pub(super) struct Call<'a> {
     written_by: Option<&'a str>,
     repeats: Repeats,
     is_of_subagent: bool,
-    /// Whether a server of MCP wrote it, and not the program of the agent.
-    is_of_server: bool,
+    is_over_mcp: bool,
     /// Whether what stands below it is the work of a subagent.
     starts_subagent: bool,
 }
@@ -108,7 +109,6 @@ impl<'a> Role<'a> {
         }
         let mut marked = OF_SUBAGENT.iter();
         let mut starting = STARTS_SUBAGENT.iter();
-        let is_over_mcp = shows_any(MCP_CALLS);
         Self::Call(Call {
             tool,
             tools: row.tools,
@@ -117,14 +117,14 @@ impl<'a> Role<'a> {
             written_by: span.written_by,
             repeats: if shows_any(REPEATED_CALLS) {
                 Repeats::Always
-            } else if is_over_mcp {
+            } else if shows_any(MCP_CALLS) {
                 Repeats::IfSameTool
             } else {
                 Repeats::IfSameCall
             },
             is_of_subagent: marked
                 .any(|(sign, mark, _)| span.shows(*sign) && span.text(mark).is_some()),
-            is_of_server: is_over_mcp && span.is_of_server,
+            is_over_mcp: span.shows(MCP_CALL.0),
             starts_subagent: starting.any(|(sign, tools, _)| {
                 span.shows(*sign) && tool.is_some_and(|tool| tools.contains(&tool))
             }),
@@ -162,47 +162,57 @@ struct Place {
     top: Option<usize>,
     /// The nearest agent or call from this span up.
     nearest: Option<usize>,
-    /// The same for the span above, if this one is an agent or a call.
+    /// The same from the span above.
     outer: Option<usize>,
     /// Whether an agent that starts below would be a subagent.
     is_in_agent: bool,
     /// Whether a call that starts below would be nested. This and the one above also hold across a
     /// lost span.
     is_in_call: bool,
+    /// Whether a server wrote this span or one above.
+    is_in_server: bool,
     /// Whether this span belongs to a subagent.
     is_of_subagent: bool,
     /// Whether a span above is missing.
     is_cut_off: bool,
+    /// Whether this is a call that a server of MCP wrote, or something below it, and the span is
+    /// missing that links it to an agent.
+    is_unlinked: bool,
 }
 
 impl Place {
     /// The place of a span below this one.
-    fn below(self, at: usize, role: Role) -> Self {
+    fn below(self, at: usize, role: Role, span: &Span) -> Self {
+        let place = Self {
+            outer: self.nearest,
+            is_in_server: self.is_in_server || span.is_of_server,
+            ..self
+        };
         match role {
             Role::Agent(agent) => {
                 let is_of_subagent = self.is_of_subagent || self.is_in_agent;
                 Self {
                     top: self.top.or((!is_of_subagent).then_some(at)),
                     nearest: Some(at),
-                    outer: self.nearest,
                     is_in_agent: agent == Agent::Agent,
                     is_of_subagent,
-                    ..self
+                    ..place
                 }
             }
             // Only an agent calls a tool, also if its own span is not there.
             Role::Call(call) => Self {
                 nearest: Some(at),
-                outer: self.nearest,
                 is_in_agent: true,
                 is_in_call: true,
                 is_of_subagent: self.is_of_subagent || call.is_of_subagent,
-                ..self
+                is_unlinked: self.is_unlinked
+                    || (self.is_cut_off
+                        && self.nearest.is_none()
+                        && call.is_over_mcp
+                        && span.is_of_server),
+                ..place
             },
-            Role::Chain | Role::Model | Role::Unknown(_) | Role::Other => Self {
-                outer: None,
-                ..self
-            },
+            Role::Chain | Role::Model | Role::Unknown(_) | Role::Other => place,
         }
     }
 
@@ -268,16 +278,20 @@ pub(super) fn find_runs<'a>(spans: &[Span<'a>]) -> Result<Found<'a>, TraceError>
     let parents: Vec<Parent> = parents.collect();
     let roles: Vec<Role> = spans.iter().map(Role::of).collect();
     let mut roles = settled(&roles, &parents);
-    let places = places(&mut roles, &parents);
+    let places = places(spans, &mut roles, &parents);
 
     let is_of_subagent = |trace: &Vec<usize>| {
         let mut spans = trace.iter().map(|at| &spans[*at]);
         spans.any(|span| span.first(TRACE_OF_SUBAGENT).is_some())
     };
     let are_of_crew = |runs: &[Run]| are_of_lost_crew(runs, spans, &parents);
-    let (mut runs, mut of_subagents, mut outside) = (Vec::new(), 0, 0);
+    let (mut runs, mut of_subagents, mut outside, mut questions) = (Vec::new(), 0, 0, 0);
     for trace in &traces {
-        let (of_trace, beside) = runs_in(trace, &roles, &places, are_of_crew);
+        let (mut of_trace, beside) = runs_in(trace, &roles, &places, are_of_crew);
+        if of_trace.iter().any(|run| is_question(run, &roles, &places)) {
+            of_trace.clear();
+            questions += 1;
+        }
         if is_of_subagent(trace) {
             let calls = of_trace
                 .iter()
@@ -293,6 +307,7 @@ pub(super) fn find_runs<'a>(spans: &[Span<'a>]) -> Result<Found<'a>, TraceError>
         roles,
         of_subagents,
         outside,
+        questions,
     })
 }
 
@@ -333,7 +348,7 @@ fn settled<'a>(roles: &[Role<'a>], parents: &[Parent]) -> Vec<Role<'a>> {
 
 /// Follows the parents of each span, without going any way twice. What a chain or a call is depends
 /// on its place, so it gets the rest of its role here.
-fn places(roles: &mut [Role], parents: &[Parent]) -> Vec<Place> {
+fn places(spans: &[Span], roles: &mut [Role], parents: &[Parent]) -> Vec<Place> {
     let mut places: Vec<Option<Place>> = vec![None; roles.len()];
     let mut was_on_way = vec![false; roles.len()];
     for start in 0..roles.len() {
@@ -355,7 +370,8 @@ fn places(roles: &mut [Role], parents: &[Parent]) -> Vec<Place> {
                 Parent::Missing(root) => {
                     let of_root = root.map(|root| {
                         let role = roles[root];
-                        Place::default().below(root, role).within(role)
+                        let place = Place::default().below(root, role, &spans[root]);
+                        place.within(role)
                     });
                     break Place {
                         nearest: None,
@@ -374,7 +390,7 @@ fn places(roles: &mut [Role], parents: &[Parent]) -> Vec<Place> {
                 Role::Call(ref mut call) => call.is_nested = place.is_in_call,
                 _ => {}
             }
-            let of_span = place.below(at, roles[at]);
+            let of_span = place.below(at, roles[at], &spans[at]);
             places[at] = Some(of_span);
             place = of_span.within(roles[at]);
         }
@@ -435,6 +451,8 @@ fn runs_of(tops: &[usize], trace: &[usize], roles: &[Role], places: &[Place]) ->
         (Role::Call(call), Some(Role::Call(outer))) => !call.repeats(&outer),
         (role, _) => matches!(role, Role::Call(_)),
     };
+    let is_recorded = |at: &usize| is_call(*at) && !places[*at].is_unlinked;
+    let has_recorded = trace.iter().any(is_recorded);
     let number: HashMap<usize, usize> = tops.iter().copied().zip(0..).collect();
     let agents = match tops.is_empty() {
         true => vec![None],
@@ -451,6 +469,8 @@ fn runs_of(tops: &[usize], trace: &[usize], roles: &[Role], places: &[Place]) ->
     for at in trace.iter().copied() {
         let place = places[at];
         let run = match place.top {
+            // The agent has recorded its calls, so it has this one as well.
+            _ if place.is_unlinked && has_recorded => None,
             _ if number.is_empty() => Some(0),
             Some(top) => number.get(&top).copied(),
             // Nothing says whose work this is, unless there is only one agent.
@@ -469,17 +489,22 @@ fn runs_of(tops: &[usize], trace: &[usize], roles: &[Role], places: &[Place]) ->
             None => outside += usize::from(is_call(at)),
         }
     }
+    let around = |at: &usize| places[*at].outer.map(|outer| roles[outer]);
     // What stands below the call that a server wrote is its work as well.
-    let is_of_server = |at: &usize| match (places[*at].outer, roles[*at]) {
-        (Some(outer), _) => matches!(roles[outer], Role::Call(_)),
-        (None, Role::Call(call)) => call.is_of_server,
+    let is_of_server = |at: &usize| match (around(at), roles[*at]) {
+        (Some(outer), _) => matches!(outer, Role::Call(_)),
+        (None, Role::Call(call)) => call.is_over_mcp && places[*at].is_in_server,
         _ => false,
+    };
+    let is_question = |at: &usize| {
+        matches!(roles[*at], Role::Model) && !matches!(around(at), Some(Role::Call(_)))
     };
     runs.retain(|run| {
         let calls = run.calls.len() + run.of_subagents;
-        // The agent has these calls in another trace, or it is not in the file.
+        // The agent has these calls in another trace, or it is not in the file. If it was here, it
+        // would have asked a model.
         let is_of_server = !run.calls.is_empty() && run.calls.iter().all(is_of_server);
-        if run.agent.is_none() && is_of_server {
+        if run.agent.is_none() && is_of_server && !run.spans.iter().any(is_question) {
             outside += calls;
             return false;
         }
@@ -488,6 +513,15 @@ fn runs_of(tops: &[usize], trace: &[usize], roles: &[Role], places: &[Place]) ->
         run.of_subagents > 0 || !run.spans.iter().all(is_other)
     });
     (runs, outside)
+}
+
+/// Whether all that this trace holds is one question to a model that a server passed on. A gateway
+/// writes this for each question of an agent.
+fn is_question(run: &Run, roles: &[Role], places: &[Place]) -> bool {
+    let is_work = |at: &&usize| !matches!(roles[**at], Role::Other);
+    let mut work = run.spans.iter().filter(is_work);
+    let is_passed_on = |at: &usize| matches!(roles[*at], Role::Model) && places[*at].is_in_server;
+    run.of_subagents == 0 && work.next().is_some_and(is_passed_on) && work.next().is_none()
 }
 
 /// Whether an agent calls a tool of an MCP server by this name. It can have that of the server in

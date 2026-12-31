@@ -106,10 +106,12 @@ pub(super) const REPEATED_CALLS: &[(Sign, &str)] = &[
     (Sign::Span("MCPToolExecutor.call_tool"), OPENHANDS),
     (Sign::Span("execute mcp tool"), CREWAI),
 ];
-/// Spans of a call over MCP, from the client or the server, which repeat a call of the same tool
-/// right around them.
+/// The span of a call over MCP, from the client or the server.
+pub(super) const MCP_CALL: (Sign, &str) =
+    (Sign::Attribute("mcp.method.name", "tools/call"), CONVENTION);
+/// Spans that repeat a call of the same tool right around them.
 pub(super) const MCP_CALLS: &[(Sign, &str)] = &[
-    (Sign::Attribute("mcp.method.name", "tools/call"), CONVENTION),
+    MCP_CALL,
     (
         Sign::AttributeAlone("traceloop.span.kind", "tool"),
         OPENLLMETRY,

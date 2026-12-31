@@ -604,7 +604,21 @@ fn what_the_spans_leave_open_is_in_the_report() {
         with_calls(&[read_file(2, (1, 2)), of_nobody]),
         [
             "Tool calls in OpenTelemetry traces that stand below no agent: 1. They are left out. A \
-             server of MCP writes such calls if its spans are not linked to those of the agent."
+             server or a gateway of MCP writes such calls if its spans are not linked to those of \
+             the agent. Nothing is missing if the agent recorded the same calls."
+        ]
+    );
+    let chat = json!({"gen_ai.operation.name": "chat"});
+    let question = [
+        with(span(1, 0, "POST", (0, 9), json!({})), "kind", 2),
+        span(2, 1, "chat", (1, 2), chat),
+    ];
+    let questions = [2, 3].map(|trace| question.clone().map(|span| in_trace(span, trace)));
+    assert_eq!(
+        with_calls(&[&[read_file(2, (1, 2))], &questions.concat()[..]].concat()),
+        [
+            "OpenTelemetry traces that were skipped, because a server only passed on one question \
+             to a model: 2."
         ]
     );
     let odd = |id, name: &str| span(id, 1, "x", (3, 4), json!({"gen_ai.operation.name": name}));

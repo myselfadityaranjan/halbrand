@@ -53,6 +53,9 @@ pub struct Spans {
     pub calls_outside: usize,
     /// Lines of the file with logs or metrics. Only its first run counts them.
     pub skipped_lines: usize,
+    /// Traces of the file that hold only one question to a model that a server passed on. Only its
+    /// first run counts them.
+    pub skipped_questions: usize,
 }
 
 /// What the spans of one agent in one harness leave open. What belongs to a whole file, and calls
@@ -240,8 +243,8 @@ pub(crate) fn warnings(cells: &[&Cell]) -> Vec<String> {
     if outside > 0 {
         warnings.push(format!(
             "Tool calls in OpenTelemetry traces that stand below no agent: {outside}. They are \
-             left out. A server of MCP writes such calls if its spans are not linked to those of \
-             the agent."
+             left out. A server or a gateway of MCP writes such calls if its spans are not linked \
+             to those of the agent. Nothing is missing if the agent recorded the same calls."
         ));
     }
     let unknown = counts.iter().flat_map(|(_, c)| &c.unknown_operations);
@@ -257,13 +260,25 @@ pub(crate) fn warnings(cells: &[&Cell]) -> Vec<String> {
     warnings
 }
 
-/// How many lines beside the spans say nothing about the runs.
-pub(crate) fn note(runs: &[Run]) -> Option<String> {
-    let spans = runs.iter().filter_map(|run| run.spans.as_ref());
-    let skipped: usize = spans.map(|spans| spans.skipped_lines).sum();
-    (skipped > 0).then(|| {
-        format!("Lines with logs or metrics of OpenTelemetry that were skipped: {skipped}.")
-    })
+/// How much was skipped that says nothing about the runs.
+pub(crate) fn notes(runs: &[Run]) -> impl Iterator<Item = String> {
+    let sum = |part: fn(&Spans) -> usize| -> usize {
+        let spans = runs.iter().filter_map(|run| run.spans.as_ref());
+        spans.map(part).sum()
+    };
+    let skipped = [
+        (
+            sum(|spans| spans.skipped_lines),
+            "Lines with logs or metrics of OpenTelemetry that were skipped",
+        ),
+        (
+            sum(|spans| spans.skipped_questions),
+            "OpenTelemetry traces that were skipped, because a server only passed on one question \
+             to a model",
+        ),
+    ];
+    let skipped = skipped.into_iter().filter(|(count, _)| *count > 0);
+    skipped.map(|(count, what)| format!("{what}: {count}."))
 }
 
 /// Compares some calls with all of them, as `3 of 10 in one, 1 of 5 in other`.

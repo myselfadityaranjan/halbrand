@@ -58,6 +58,7 @@ pub(crate) fn read(lines: &[Value], context: Context) -> Traces {
         roles,
         of_subagents,
         outside,
+        questions,
     } = find_runs(&spans)?;
     let file = File {
         spans: &spans,
@@ -82,6 +83,7 @@ pub(crate) fn read(lines: &[Value], context: Context) -> Traces {
     if let Some(first) = traces.first_mut().and_then(|t| t.origin.spans.as_mut()) {
         let others = lines.iter().filter(|line| line.get(SIGNALS[0]).is_none());
         first.skipped_lines = others.count();
+        first.skipped_questions = questions;
         first.calls_of_subagents += of_subagents;
         first.calls_outside = outside;
         first.unknown_operations = file.unknown_operations();

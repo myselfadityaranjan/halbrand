@@ -726,6 +726,121 @@ fn a_trace_with_only_the_calls_that_a_server_of_mcp_saw_is_no_run() {
 }
 
 #[test]
+fn a_call_that_a_gateway_passed_on_is_no_run() {
+    let mcp = |id, parent, kind: u64| {
+        let method = json!({"mcp.method.name": "tools/call"});
+        with(call(id, parent, (id, id), "buy", method), "kind", kind)
+    };
+    let request = |name: &str| with(span(1, 0, name, (0, 9), json!({})), "kind", 2);
+    let own = [
+        agent(1, 0, (0, 9)),
+        call(2, 1, (1, 2), "shop_buy", json!({})),
+    ];
+    let own = own.map(|span| in_trace(span, 2));
+    let steps = |passed_on: &[Value]| {
+        let traces = read(&export(&[passed_on, &own].concat())).unwrap();
+        let outside = spans_of(&traces[0]).calls_outside;
+        (traces.iter().map(steps_of).collect::<Vec<_>>(), outside)
+    };
+    let own_steps = || vec!["1 shop_buy".to_owned()];
+    // The gateway is a client of the server, which can have written the call once more.
+    let gateway = [request("POST /mcp"), mcp(2, 1, 3), mcp(3, 2, 2)];
+    assert_eq!(steps(&gateway[..2]), (vec![own_steps()], 1));
+    assert_eq!(steps(&gateway), (vec![own_steps()], 1));
+    // A program that asks a model there does the work of an agent.
+    let question = span(
+        4,
+        1,
+        "chat",
+        (1, 1),
+        json!({"gen_ai.operation.name": "chat"}),
+    );
+    let program = [&gateway[..2], &[question.clone()]].concat();
+    let run = vec!["1 buy".to_owned()];
+    assert_eq!(steps(&program), (vec![run.clone(), own_steps()], 0));
+    // So does one that has no span for its calls, if those of the server are linked to it.
+    let program = [request("POST /chat"), question.clone(), mcp(2, 1, 2)];
+    assert_eq!(steps(&program), (vec![run, own_steps()], 0));
+    // A question inside a call is one of the tool.
+    let inside = with(question, "parentSpanId", id(2));
+    let tool = [request("POST /mcp"), mcp(2, 1, 2), inside];
+    assert_eq!(steps(&tool), (vec![own_steps()], 1));
+}
+
+#[test]
+fn a_question_that_a_gateway_passed_on_is_no_run() {
+    let request = with(span(1, 0, "POST /v1", (0, 9), json!({})), "kind", 2);
+    let step = |id, parent, operation: &str| {
+        let fields = json!({"gen_ai.operation.name": operation});
+        span(id, parent, "x", (1, 2), fields)
+    };
+    let own = [agent(1, 0, (0, 9)), call(2, 1, (1, 2), "a", json!({}))];
+    let own = own.map(|span| in_trace(span, 2));
+    // How many runs there are, and how many questions were left out.
+    let count = |spans: &[Value]| {
+        let traces = read(&export(&[spans, &own].concat())).unwrap();
+        let skipped = traces.iter().map(|t| spans_of(t).skipped_questions);
+        (traces.len(), skipped.collect::<Vec<_>>())
+    };
+    let question = [request.clone(), step(2, 1, "chat")];
+    assert_eq!(count(&question), (1, vec![1]));
+    let three = [3, 4, 5].map(|trace| question.clone().map(|span| in_trace(span, trace)));
+    assert_eq!(count(&three.concat()), (1, vec![3]));
+    // Alone in a file, it is no run either.
+    let problem = read(&export(&question)).unwrap_err();
+    assert!(matches!(problem, TraceError::NoToolSpans { .. }));
+    // Two questions can be those of an agent, and other work can be the call of a tool.
+    for more in ["chat", "use_tool", "invoke_agent"] {
+        let spans = [&question[..], &[step(3, 1, more)]].concat();
+        assert_eq!(count(&spans), (2, vec![0, 0]), "{more}");
+    }
+    // A program that is no server asked for itself.
+    let own_question = [span(1, 0, "x", (0, 9), json!({})), step(2, 1, "chat")];
+    assert_eq!(count(&own_question), (2, vec![0, 0]));
+}
+
+#[test]
+fn a_call_of_a_server_below_a_lost_span_counts_only_if_the_agent_recorded_none() {
+    let of_server = |id, parent| {
+        let method = json!({"mcp.method.name": "tools/call"});
+        with(call(id, parent, (id, id), "buy", method), "kind", 2)
+    };
+    let own = |id| call(id, 1, (id, id), "shop_buy", json!({}));
+    let found = |spans: &[Value]| {
+        let trace = only(&export(spans));
+        (steps_of(&trace).join(" "), spans_of(&trace).calls_outside)
+    };
+    let run = |steps: &str, outside| (steps.to_owned(), outside);
+    // The span of the request between the two was left out of the file.
+    let doubled = [own(2), of_server(3, 70), own(4), of_server(5, 71)];
+    let top = [agent(1, 0, (0, 9))];
+    let both = "1 shop_buy 2 shop_buy";
+    assert_eq!(found(&[&top[..], &doubled].concat()), run(both, 2));
+    // The same without the span of an agent, and with a tool that calls another one.
+    let raw = [
+        span(1, 0, "x", (0, 9), json!({})),
+        span(6, 1, "x", (0, 1), json!({"gen_ai.operation.name": "chat"})),
+        call(7, 3, (3, 3), "search", json!({})),
+    ];
+    assert_eq!(found(&[&raw[..], &doubled].concat()), run(both, 3));
+    // Without a call of its own, the agent did not record any.
+    let of_servers = [of_server(3, 70), of_server(5, 71)];
+    assert_eq!(
+        found(&[&top[..], &of_servers].concat()),
+        run("1 buy 2 buy", 0)
+    );
+    // One right below the agent is its call.
+    let linked = [own(2), of_server(3, 1)];
+    assert_eq!(
+        found(&[&top[..], &linked].concat()),
+        run("1 shop_buy 2 buy", 0)
+    );
+    // Other calls below a lost span were made by the agent.
+    let lost = [own(2), with(own(3), "parentSpanId", id(70))];
+    assert_eq!(found(&[&top[..], &lost].concat()), run(both, 0));
+}
+
+#[test]
 fn a_span_that_was_sent_twice_counts_once() {
     let one = call(2, 1, (1, 2), "read_file", json!({}));
     let same = with(one.clone(), "spanId", "0000000000000002");
