@@ -336,10 +336,17 @@ fn a_crew_and_a_pipeline_are_one_run_with_all_their_agents() {
 
 #[test]
 fn a_graph_and_a_crew_are_one_run_wherever_they_stand() {
-    // The first trace starts with the graph or the crew, the second with the span of another
-    // program around it, and the third has lost it.
+    // The first trace starts with the graph or the crew, and the second with the span of another
+    // program around it, which the third has lost. The last has lost the graph or the crew.
     let found = |text: &str| {
-        let traces = read(text).unwrap();
+        let mut around_lost: Value = serde_json::from_str(text.lines().nth(1).unwrap()).unwrap();
+        let spans = around_lost.pointer_mut("/resourceSpans/0/scopeSpans/0/spans");
+        let spans = spans.and_then(Value::as_array_mut).unwrap();
+        assert_eq!(spans.pop().unwrap()["spanId"], id(99));
+        for span in spans {
+            span["traceId"] = "f".repeat(32).into();
+        }
+        let traces = read(&format!("{text}\n{around_lost}")).unwrap();
         let runs = traces.iter().map(|trace| {
             let spans = spans_of(trace);
             assert_eq!(spans.calls_outside, 0);
@@ -355,24 +362,14 @@ fn a_graph_and_a_crew_are_one_run_wherever_they_stand() {
     let (graphs, known) = found(fixture!("otel_langgraph.jsonl"));
     let steps = "1 shell read, 2 ask_helper other, 3 shell test";
     let cut = "1 shell read, 2 ask_helper other";
-    assert_eq!(graphs, [whole(steps, 2), whole(steps, 2), whole(cut, 2)]);
-    assert_eq!(known, [(true, false), (true, false), (false, true)]);
-    // Nothing tells the agents of a lost crew from several runs.
+    let runs = [steps, steps, steps, cut].map(|steps| whole(steps, 2));
+    assert_eq!(graphs, runs);
+    let expected = [(true, false), (true, false), (true, true), (false, true)];
+    assert_eq!(known, expected);
     let (crews, known) = found(fixture!("otel_crew.jsonl"));
     let steps = "1 shell read, 2 shell edit, 3 shell test";
-    assert_eq!(
-        crews,
-        [
-            whole(steps, 0),
-            whole(steps, 0),
-            whole("1 shell read, 2 shell edit", 0),
-            whole("1 shell test", 0)
-        ]
-    );
-    assert_eq!(
-        known,
-        [(true, false), (true, false), (true, true), (true, true)]
-    );
+    assert_eq!(crews, vec![whole(steps, 0); 4]);
+    assert_eq!(known, expected);
 }
 
 #[test]
@@ -702,6 +699,13 @@ fn a_trace_with_only_the_calls_that_a_server_of_mcp_saw_is_no_run() {
     let linked = with(of_server[0].clone(), "parentSpanId", id(1));
     let trace = only(&export(&[in_trace(agent(1, 0, (0, 9)), 2), linked]));
     assert_eq!(steps_of(&trace), ["1 buy"]);
+    // The same if the span around several agents was lost.
+    let crew = [(11, 21), (12, 22)].map(|(helper, below)| {
+        let of_server = with(of_server[0].clone(), "parentSpanId", id(helper));
+        let of_server = with(of_server, "spanId", id(below));
+        [in_trace(agent(helper, 1, (0, 9)), 2), of_server]
+    });
+    assert_eq!(steps_of(&only(&export(&crew.concat()))).len(), 2);
     // A client, or a server of something else, does the work of the agent.
     for other in [on_server(2, 3, "tools/call"), on_server(2, 2, "x")] {
         let mixed = in_trace(with(of_server[1].clone(), "spanId", id(8)), 2);
@@ -1363,8 +1367,10 @@ fn a_lost_span_changes_only_what_stands_below_it() {
         tool(6, 71),
     ];
     let expected = (vec![run("1 t3"), run("1 t5")], (0, 1));
-    assert_eq!(found(&two), expected);
     assert_eq!(found(&[&two[..], &[root()]].concat()), expected);
+    // What they had in common is lost, which was a crew or something like it.
+    let of_crew = (vec![("1 t3 2 t5 3 t6".to_owned(), false)], (0, 0));
+    assert_eq!(found(&two), of_crew);
     // Everything stands below the first span of a trace, so what is cut off from an agent there is
     // its own call or its helper.
     let cut = [
@@ -2069,10 +2075,8 @@ impl Reference {
     fn owner(&self, at: usize) -> (Option<usize>, bool) {
         let (mut way, is_cut) = self.way_up(at);
         if is_cut {
-            let is_root = |at: &usize| self.steps[*at].parent.is_none();
-            let roots: Vec<usize> = self.kept.iter().copied().filter(is_root).collect();
-            let root = Some(&roots[..]).filter(|roots| roots.len() == 1);
-            way.extend(root.map(|roots| roots[0]));
+            let roots = self.roots();
+            way.extend(roots.first().filter(|_| roots.len() == 1));
         }
         let is_chosen = way[1..].iter().any(|at| self.starts_agent(*at));
         let Some(top) = way.iter().rposition(|at| self.is_agent(*at)) else {
@@ -2098,10 +2102,29 @@ impl Reference {
         }
         let (runs, outside) = self.runs_of(&agents);
         // If no agent called a tool, but somebody did, the whole trace is one run.
-        match outside > 0 && runs.iter().all(|(own, ..)| own.is_empty()) {
-            true => self.runs_of(&[None]),
+        let is_beside = outside > 0 && runs.iter().all(|(own, ..)| own.is_empty());
+        let whole = self.runs_of(&[None]);
+        match (is_beside || self.are_of_lost(&agents)) && !whole.0.is_empty() {
+            true => whole,
             false => (runs, outside),
         }
+    }
+
+    /// Whether these are several agents right below the same lost span, and nothing says that
+    /// anything stood around it.
+    fn are_of_lost(&self, agents: &[Option<usize>]) -> bool {
+        let parent = |agent: &Option<usize>| agent.and_then(|at| self.steps[at].parent);
+        let of_first = parent(&agents[0]);
+        agents.len() > 1
+            && self.roots().len() != 1
+            && of_first.is_some_and(|parent| self.steps[parent].is_lost)
+            && agents.iter().all(|agent| parent(agent) == of_first)
+    }
+
+    /// The spans in the file that have no parent.
+    fn roots(&self) -> Vec<usize> {
+        let is_root = |at: &usize| self.steps[*at].parent.is_none();
+        self.kept.iter().copied().filter(is_root).collect()
     }
 
     fn runs_of(&self, agents: &[Option<usize>]) -> (Vec<Found>, usize) {

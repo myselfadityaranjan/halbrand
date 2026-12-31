@@ -207,8 +207,8 @@ enum Parent {
 }
 
 /// Finds the runs in all traces. In each trace, the topmost span of an agent is a run with
-/// everything below it, unless it stands below a call. Without such a span, or if all calls stand
-/// beside such spans, the whole trace is one run.
+/// everything below it, unless it stands below a call. The whole trace is one run if it has no such
+/// span, or if the span around all of them seems to be lost.
 pub(super) fn find_runs<'a>(spans: &[Span<'a>]) -> Found<'a> {
     // Of a span that is there several times, the first one that has ended counts.
     let mut at_id: HashMap<(u128, u64), usize> = HashMap::new();
@@ -251,9 +251,13 @@ pub(super) fn find_runs<'a>(spans: &[Span<'a>]) -> Found<'a> {
         let mut spans = trace.iter().map(|at| &spans[*at]);
         spans.any(|span| span.first(TRACE_OF_SUBAGENT).is_some())
     };
+    let lost_parent = |at: usize| match parents[at] {
+        Parent::Missing(None) => spans[at].parent,
+        _ => None,
+    };
     let (mut runs, mut of_subagents, mut outside) = (Vec::new(), 0, 0);
     for trace in &traces {
-        let (of_trace, beside) = runs_in(trace, &roles, &places);
+        let (of_trace, beside) = runs_in(trace, &roles, &places, lost_parent);
         if is_of_subagent(trace) {
             let calls = of_trace
                 .iter()
@@ -359,12 +363,22 @@ fn places(roles: &mut [Role], parents: &[Parent]) -> Vec<Place> {
 }
 
 /// The runs in one trace, and how many of its calls belong to no agent.
-fn runs_in(trace: &[usize], roles: &[Role], places: &[Place]) -> (Vec<Run>, usize) {
+fn runs_in(
+    trace: &[usize],
+    roles: &[Role],
+    places: &[Place],
+    lost_parent: impl Fn(usize) -> Option<u64>,
+) -> (Vec<Run>, usize) {
     let is_top = |at: &usize| places[*at].top == Some(*at);
     let tops: Vec<usize> = trace.iter().copied().filter(is_top).collect();
     let (runs, outside) = runs_of(&tops, trace, roles, places);
-    if outside > 0 && runs.iter().all(|run| run.calls.is_empty()) {
-        // The calls stand beside these agents, as in a graph whose own span was never written.
+    // As in a graph whose own span was never written.
+    let calls_are_beside = outside > 0 && runs.iter().all(|run| run.calls.is_empty());
+    // As in a crew whose own span was never written.
+    let mut around: Vec<Option<u64>> = tops.iter().map(|top| lost_parent(*top)).collect();
+    around.dedup();
+    let is_lost_crew = tops.len() > 1 && matches!(around[..], [Some(_)]);
+    if calls_are_beside || is_lost_crew {
         let whole = runs_of(&[], trace, roles, places);
         if !whole.0.is_empty() {
             return whole;
@@ -418,10 +432,11 @@ fn runs_of(tops: &[usize], trace: &[usize], roles: &[Role], places: &[Place]) ->
             None => outside += usize::from(is_call(at)),
         }
     }
-    // What stands below such a call is the work of the server as well.
-    let is_of_server = |at: &usize| match (outer_call(*at), roles[*at]) {
+    // What stands below the call that a server wrote is its work as well.
+    let is_of_server = |at: &usize| match (places[*at].outer, roles[*at]) {
+        (Some(outer), _) => matches!(roles[outer], Role::Call(_)),
         (None, Role::Call(call)) => call.is_of_server,
-        (outer, _) => outer.is_some(),
+        _ => false,
     };
     runs.retain(|run| {
         let calls = run.calls.len() + run.of_subagents;
