@@ -476,14 +476,17 @@ fn runs_of(tops: &[usize], trace: &[usize], roles: &[Role], places: &[Place]) ->
 
 /// Whether an agent calls a tool of an MCP server by this name. It can have that of the server in
 /// front, as in `mcp__shop__buy`. Only letters and digits are compared, because programs change the
-/// rest: `admin.tools.list` becomes `admin_tools_list`, and `getUser` becomes `get_user`.
+/// rest: `admin.tools.list` becomes `admin_tools_list`, and `getUser` becomes `get_user`. Some also
+/// take out every letter that is not of ASCII.
 fn is_tool_over_mcp(name: &str, tool: &str) -> bool {
-    let is_plain = |c: &char| c.is_ascii_alphanumeric();
+    let is_ascii = name.is_ascii();
+    let is_plain = |c: &char| c.is_alphanumeric() && (c.is_ascii() || !is_ascii);
     let mut name = name.chars().rev();
-    let mut tool = tool.chars().rev().filter(is_plain);
+    let mut tool = tool.chars().rev().filter(is_plain).peekable();
+    let has_letters = tool.peek().is_some();
     let is_end = tool.all(|c| {
         let of_name = name.find(is_plain);
-        of_name.is_some_and(|other| other.eq_ignore_ascii_case(&c))
+        of_name.is_some_and(|other| other.to_lowercase().eq(c.to_lowercase()))
     });
-    is_end && !name.next().is_some_and(|before| is_plain(&before))
+    has_letters && is_end && !name.next().is_some_and(|before| is_plain(&before))
 }

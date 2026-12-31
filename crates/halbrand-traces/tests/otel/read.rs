@@ -576,6 +576,8 @@ fn a_call_that_two_libraries_saw_counts_once() {
         ("get_user", "getUser"),
         ("shop_http_get", "HTTPGet"),
         ("mcp__shop__gr__e", "größe"),
+        ("mcp__shop__größe", "Größe"),
+        ("mcp__shop__検索", "検索"),
     ] {
         assert_eq!(pair((name, json!({})), (tool, mcp(tool))), 1, "{tool}");
     }
@@ -583,6 +585,11 @@ fn a_call_that_two_libraries_saw_counts_once() {
         ("get_v1", "get.v2"),
         ("mcp__shop__tools_list", "admin.tools.list"),
         ("mcp__shop__budget_user", "getUser"),
+        ("実行", "検索"),
+        ("web検索", "検索"),
+        // Nothing is left of the name of the tool that could be compared.
+        ("run_code_", "検索"),
+        ("run_code_", "?"),
     ] {
         assert_eq!(pair((name, json!({})), (tool, mcp(tool))), 2, "{tool}");
     }
