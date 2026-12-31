@@ -170,6 +170,9 @@ def test_python_md_lists_every_step_and_error(capfd: pytest.CaptureFixture[str])
         assert command.split()[-1] in capfd.readouterr().out
     errors = set(re.findall(r"^\| `(\w+Error)` \|", page, re.M))
     assert errors == {name for name in hb.__all__ if name.endswith("Error")} - {"HalbrandError"}
+    also = re.findall(r"^\| `(\w+)` \| .* It is also an? `(\w+)`\. \|$", page, re.M)
+    bases = {(name, base) for name in errors for base in getattr(hb, name).__bases__}
+    assert set(also) == {(n, base.__name__) for n, base in bases if base.__module__ == "builtins"}
 
 
 def test_a_page_has_to_say_what_becomes_of_each_block() -> None:

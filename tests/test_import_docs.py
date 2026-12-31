@@ -34,7 +34,10 @@ def test_the_format_of_our_own_imports_as_printed(
     example: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     command = "import runs.jsonl --tools tools.toml --out own.hb"
-    assert f"halbrand {command}\n" in DOCS.read_text(encoding="utf-8")
+    text = DOCS.read_text(encoding="utf-8")
+    assert f"halbrand {command}\n" in text
+    [failed] = re.findall(r"^\| Your own format \| `status` is `(\w+)` \|$", text, re.M)
+    assert f'"status": "{failed}", "reason": "the machine stopped"' in text
     assert main(command.split()) == 0
     assert "the machine stopped" in capfd.readouterr().out
     bundle = hb.Study(example / "own.hb").bundle

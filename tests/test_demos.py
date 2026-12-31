@@ -37,6 +37,12 @@ def test_a_preset_is_on_disk_what_its_function_returns(tmp_path: Path, preset, m
     assert written.study_toml_path.read_text() == study["study_toml"]
 
 
+def test_the_archive_has_as_many_tasks_as_the_page_says() -> None:
+    page = (Path(__file__).parent.parent / "docs/demos.md").read_text("utf-8")
+    tasks = {row["block_id"] for row in niniel.grey_havens_archive()["assignments"]}
+    assert f"| `grey_havens_archive` | The nine agents on {len(tasks)} tasks, " in page
+
+
 def test_a_seed_is_used_or_refused(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     assert niniel.harness_study(seed=1) != niniel.harness_study(seed=2)
     assert niniel.nine_agent_benchmark(seed=1) != niniel.nine_agent_benchmark(seed=2)

@@ -22,7 +22,8 @@ import pytest
 import halbrand as hb
 from halbrand import cli, reports
 
-PAGE = (Path(__file__).parent.parent / "docs/reports.md").read_text("utf-8")
+DOCS = Path(__file__).parent.parent / "docs"
+PAGE = (DOCS / "reports.md").read_text("utf-8")
 # What `halbrand COMMAND --json` prints, besides `format` and `command`.
 PRINTED = {
     "check": reports.CheckReport,
@@ -285,7 +286,8 @@ def printed(capfd: pytest.CaptureFixture[str], line: str) -> dict[str, Any]:
     out, err = capfd.readouterr()
     assert code in (0, 3, 4), err
     report: dict[str, Any] = json.loads(out)
-    assert (report.pop("format"), report.pop("command")) == (1, line.split()[0])
+    assert f"| `format` | whole number | Always `{report.pop('format')}`." in PAGE
+    assert report.pop("command") == line.split()[0]
     return report
 
 
@@ -317,6 +319,9 @@ def test_diff_prints_what_the_page_lists(
     for name, field in {(name, field) for name, field, _ in words}:
         seen = {word for *place, word in words if place == [name, field]}
         assert set(quoted(every[name, field])) == seen, f"{field} of {name}"
+    advice = (DOCS / "compare-versions.md").read_text("utf-8").split("\n| `reason` |")[1]
+    reasons = {word for _, field, word in words if field == "reason"}
+    assert set(re.findall(r"^\| `(\w+)` \|", advice.split("\n\n")[0], re.M)) == reasons
 
 
 def test_the_other_commands_print_what_the_page_lists(

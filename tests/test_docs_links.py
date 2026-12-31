@@ -1,7 +1,7 @@
 """Every link between the pages leads to a file and a heading that exist, and every page has one.
 
 `mkdocs build --strict` checks `docs/` alone. This also checks the pages beside it, and the links to
-files of this repository on GitHub.
+files of this repository on GitHub, and the names of the crates and of the conformance tests.
 """
 
 from __future__ import annotations
@@ -71,3 +71,16 @@ def test_every_page_of_the_documentation_is_linked_and_in_the_menu() -> None:
     assert {name for name in pages if (ROOT / "docs" / name).resolve() not in linked} <= {
         "index.md"
     }
+
+
+def test_the_pages_about_the_code_name_what_is_there() -> None:
+    page = (ROOT / "docs/how-it-is-built.md").read_text("utf-8")
+    crates = {manifest.parent.name for manifest in (ROOT / "crates").glob("*/Cargo.toml")}
+    assert set(re.findall(r"^\| `(halbrand[\w-]*)` \|", page, re.M)) == crates
+    assert set(re.findall(r"`(halbrand-\w+)`", page)) <= crates
+    page = (ROOT / "docs/conformance.md").read_text("utf-8")
+    [name] = re.findall(r"`(test_fault_\w+)`", page)
+    files = re.findall(r"tests/test_\w+\.py", page)
+    assert len(files) == 2
+    for file in files:
+        assert f"def {name}(" in (ROOT / file).read_text("utf-8"), file
