@@ -639,16 +639,16 @@ fn calls_that_two_libraries_recorded_side_by_side_are_not_compared() {
         let steps = steps_of(&read(libraries, tools, start));
         assert_eq!(steps.len(), 2, "{libraries:?} {tools:?} {start}");
     }
-    // Shorter calls in between do not hide the one that went on for the longest time.
     let of = |library, id, times| written_by(library, &[call(id, 1, times, "a", json!({}))]);
-    let lines = [
-        export(&[agent(1, 0, (0, 9))]),
-        of("x", 2, (1, 8)),
-        of("x", 3, (2, 3)),
-        of("y", 4, (5, 6)),
-    ];
-    let trace = only(&lines.join("\n"));
-    assert!(doubt(&trace).starts_with("two calls at the same time can be one"));
+    for calls in [
+        // A shorter call in between does not hide the one that went on for the longest time.
+        vec![of("x", 2, (1, 8)), of("x", 3, (2, 3)), of("y", 4, (5, 6))],
+        // These ended in the moment in which they began.
+        vec![of("x", 2, (2, 2)), of("y", 4, (2, 2))],
+    ] {
+        let text = [export(&[agent(1, 0, (0, 9))]), calls.join("\n")].join("\n");
+        assert!(doubt(&only(&text)).starts_with("two calls at the same time can be one"));
+    }
 }
 
 #[test]

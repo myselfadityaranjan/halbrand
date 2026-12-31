@@ -158,6 +158,14 @@ fn only_a_link_shows_which_call_a_server_recorded() {
         [OUTSIDE]
     );
     assert_eq!(runs(&apart(&of_client(5, 0, (3, 4), "buy"))), [OUTSIDE]);
+    // The link to the agent counts, whatever the clock of the server says.
+    let [_, buy, served] = own(1);
+    let late = [
+        agent(1, 0, (5, 9)),
+        buy,
+        with(served, "startTimeUnixNano", "1"),
+    ];
+    assert_eq!(runs(&export(&late)), [OUTSIDE]);
     // The call of a subagent is no step of the agent.
     let helped = [
         agent(1, 0, (0, 9)),
@@ -823,6 +831,18 @@ fn a_missing_span_is_looked_for_in_every_run_that_went_on() {
     for below in [[query(20), later.clone()], [later, query(20)]] {
         assert_eq!(runs(&export(&[&own[..], &below].concat())), [LOST, LOST]);
     }
+    // If several programs wrote these spans, their clocks do not show which one came first.
+    let other = with(query(5), "spanId", id(22));
+    let other = [
+        export(&[&own[..], &[query(95)]].concat()),
+        written_by("b", &[other]),
+    ];
+    assert_eq!(runs(&other.join("\n")), [LOST, LOST]);
+    // What another program did for a run does not hide when the run was over.
+    let asked = export(&[span(23, 11, "POST", (12, 13), json!({}))]);
+    let own_and_missing = [&of(11, 30)[..], &[query(95)]].concat();
+    let both = [written_by("b", &own_and_missing), asked];
+    assert_eq!(runs(&both.join("\n")), ["a"]);
     // A run without a start can have begun at any time.
     let mut unknown = of(11, 30);
     unknown[0] = with(unknown[0].clone(), "startTimeUnixNano", "0");
@@ -843,6 +863,30 @@ fn an_agent_below_a_missing_span_is_a_run_if_nothing_else_went_on() {
     // The call of nobody can be one of its own.
     let beside = [&before(9)[..], &[tool(6, 1, "buy")]].concat();
     assert_eq!(runs(&export(&beside)), [OUTSIDE]);
+}
+
+#[test]
+fn what_other_programs_did_below_one_missing_span_can_be_one_run() {
+    let asked = |id| {
+        [
+            from_outside(agent(id, 70, (id, id + 9))),
+            tool(id + 1, id, "a"),
+        ]
+    };
+    assert_eq!(runs(&export(&asked(10))), ["a"]);
+    // One of the programs has no span of its agent.
+    let both = [&asked(10)[..], &request(30, 70)].concat();
+    assert_eq!(runs(&export(&both)), [SEVERAL]);
+    // Only one of them names its conversation.
+    let mut named = asked(40);
+    named[0] = and(named[0].clone(), "session.id", "x");
+    let mut crew = Vec::from(asked(10));
+    crew.truncate(1);
+    for (id, name) in [(11, "y"), (14, "z")] {
+        let member = and(agent(id, 10, (id, id + 2)), "session.id", name);
+        crew.extend([member, tool(id + 1, id, "b")]);
+    }
+    assert_eq!(runs(&export(&[&crew[..], &named].concat())), [SEVERAL, "a"]);
 }
 
 #[test]
@@ -1153,6 +1197,14 @@ fn a_client_beside_the_call_of_an_agent_can_have_recorded_the_same_one() {
     // The client called the tool twice at once.
     let twice = [client(2, "search"), of_client(5, 1, (2, 3), "search")];
     assert_eq!(found(&twice), ["search search"]);
+    // Another library than that of the agent can know a tool by another name.
+    let alias = |library: &str| {
+        let of_agent = [agent(1, 0, (0, 9)), own("search")];
+        let of_client = written_by(library, &[client(2, "find")]);
+        runs(&[written_by("agents", &of_agent), of_client].join("\n"))
+    };
+    assert_eq!(alias("mcp"), [COPIES]);
+    assert_eq!(alias("agents"), ["search find"]);
     // The message names both of them.
     let text = export(&[agent(1, 0, (0, 9)), own("web_search"), client(2, "search")]);
     let problem = read(&text)[0].actions.clone().unwrap_err().to_string();
