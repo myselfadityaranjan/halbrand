@@ -408,7 +408,7 @@ pub(crate) fn linked<'a>(
 ) -> HashSet<&'a String> {
     let real_folder = folder.canonicalize().unwrap_or_default();
     let sources = sources.par_bridge().map(|(name, files)| {
-        let places: Vec<_> = files.iter().map(|file| place(file)).collect();
+        let places = places(files.iter().copied());
         let is_link = files.iter().zip(&places).any(|(file, place)| {
             let inside = file.as_ref().ok().and_then(|p| p.strip_prefix(folder).ok());
             *place != inside.map(|inside| real_folder.join(inside))
@@ -424,18 +424,27 @@ pub(crate) fn linked<'a>(
     again.collect()
 }
 
-/// Where a file is, without any link in its path.
-fn place(file: &File) -> Option<PathBuf> {
-    file.as_ref().ok()?.canonicalize().ok()
+/// Where these files are, without any link in their paths. Each folder is looked up only once,
+/// because a run can have thousands of files with one event each.
+fn places<'a>(files: impl Iterator<Item = &'a File>) -> Vec<Option<PathBuf>> {
+    let mut folders: HashMap<&Path, Option<PathBuf>> = HashMap::new();
+    let place = |file: &'a File| {
+        let path = file.as_ref().ok()?;
+        match (path.parent(), path.file_name()) {
+            (Some(folder), Some(name)) if folder != Path::new("") && !path.is_symlink() => {
+                let place = folders.entry(folder);
+                let place = place.or_insert_with(|| folder.canonicalize().ok());
+                Some(place.as_ref()?.join(name))
+            }
+            _ => path.canonicalize().ok(),
+        }
+    };
+    files.map(place).collect()
 }
 
 /// Whether all of these places were seen before. From now on, they are.
-fn are_seen(
-    places: impl IntoIterator<Item = Option<PathBuf>>,
-    seen: &mut HashSet<PathBuf>,
-) -> bool {
-    let places = places.into_iter();
-    places.fold(true, |were_seen, place| {
+fn are_seen(places: Vec<Option<PathBuf>>, seen: &mut HashSet<PathBuf>) -> bool {
+    places.into_iter().fold(true, |were_seen, place| {
         let is_new = place.is_none_or(|place| seen.insert(place));
         were_seen && !is_new
     })
@@ -849,10 +858,10 @@ fn forget_links<'a>(
     if traces.is_empty() {
         return;
     }
-    let mut seen: HashSet<PathBuf> = used.filter_map(place).collect();
+    let mut seen: HashSet<PathBuf> = places(used).into_iter().flatten().collect();
     traces.retain(|name| {
         let files = sources[name].files();
-        !are_seen(files.into_iter().map(place), &mut seen)
+        !are_seen(places(files.into_iter()), &mut seen)
     });
 }
 
