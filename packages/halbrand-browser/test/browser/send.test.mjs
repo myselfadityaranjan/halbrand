@@ -6,13 +6,14 @@ import { examples, exampleServer } from "../readme.mjs";
 import { startChrome } from "./chrome.mjs";
 import { startSite } from "./site.mjs";
 
-let receive;
+/** What each page's server does with a batch. The last ones of a page can arrive in the next test. */
+const servers = new Map();
 const arrivals = [];
 const chrome = await startChrome();
-const site = await startSite((batch, path) => {
+const site = await startSite((batch, path, sender) => {
   if (path === "/other") return undefined;
   assert.equal(path, "/events");
-  const status = receive(batch);
+  const status = servers.get(sender)(batch);
   for (const { enough, resolve } of arrivals) if (enough()) resolve();
   return status;
 });
@@ -38,10 +39,10 @@ const CLICKS = `for (let i = 0; i < count; i++) collector.recordClick(performanc
 async function open(name, script = PAGE) {
   const batches = [];
   const server = await exampleServer();
-  receive = (batch) => {
+  servers.set(`/${name}`, (batch) => {
     server.store(batch);
     batches.push(batch);
-  };
+  });
   const tab = await chrome.open(site.page(name, script, `<button style="height: 40px">Button</button>`));
   await tab.until("window.ready");
   const arrived = () => batches.reduce((sum, batch) => sum + batch.events.length, 0);
@@ -124,7 +125,7 @@ test("a server that never answers does not keep the page waiting", async () => {
     AbortSignal.timeout = (ms) => asked.add(ms) && timeout.call(AbortSignal, 200);
     window.fetch = (url, settings) => asked.add(settings.keepalive) && request(url, settings);
     ${PAGE}`);
-  receive = () => new Promise(() => {});
+  servers.set("/silent", () => new Promise(() => {}));
   await tab.run(`{ const count = 10; ${CLICKS} }`);
   const left = await tab.run(`(async () => { ${STOP} return unconfirmed.map((e) => e.seq); })()`);
   assert.deepEqual(left, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);

@@ -10,9 +10,11 @@ const TYPES = { ".js": "text/javascript", ".wasm": "application/wasm" };
 const IMPORTS = JSON.stringify({ imports: { "@halbrand/browser": "/package/dist/index.js" } });
 
 /**
- * `receive` gets everything that is sent, and returns the status to answer with, or a promise of it.
- * Without one it is 204. A page is made with `page(name, script, body, headers, doctype)`,
- * and its script says that it is done with `ready = true`.
+ * `receive` gets everything that is sent, where it was sent to and the path of the page that sent it.
+ * It returns the status to answer with, or a promise of it. Without one it is 204.
+ *
+ * A page is made with `page(name, script, body, headers, doctype)`, and its script says that it is done
+ * with `ready = true`.
  */
 export async function startSite(receive = () => {}) {
   const pages = new Map([["/elsewhere", { html: "<!doctype html><title>elsewhere</title>" }]]);
@@ -20,7 +22,8 @@ export async function startSite(receive = () => {}) {
     const { pathname } = new URL(request.url, "http://localhost");
     if (request.method === "POST") {
       const parts = await Array.fromAsync(request);
-      const status = await receive(JSON.parse(Buffer.concat(parts).toString()), pathname);
+      const sender = new URL(request.headers.referer).pathname;
+      const status = await receive(JSON.parse(Buffer.concat(parts).toString()), pathname, sender);
       response.writeHead(status ?? 204).end();
     } else if (pages.has(pathname)) {
       const { html, headers } = pages.get(pathname);
