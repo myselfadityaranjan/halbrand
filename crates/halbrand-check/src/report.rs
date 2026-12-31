@@ -218,14 +218,14 @@ impl AtCutoff {
         self.is_lost() && self.length_alone.as_ref().is_some_and(lost)
     }
 
-    /// The same numbers if all errors were this many times as large, and `limit` were the limit for
-    /// a real drop.
-    fn with_errors(&self, times: f64, limit: f64) -> Self {
+    /// The same numbers of so many tasks if all errors were this many times as large, and `limit`
+    /// were the limit for a real drop.
+    fn with_errors(&self, times: f64, tasks: usize, limit: f64) -> Self {
         let drop = self.drop.with_error(times);
         Self {
             within: self.within.map(|e| e.with_error(times)),
             within_mean: self.within_mean.map(|e| e.with_error(times)),
-            real: drop.p_above(0.0) <= limit,
+            real: drop.p_above(0.0, tasks) <= limit,
             drop,
             ..self.clone()
         }
@@ -254,7 +254,9 @@ impl Comparison {
         let limit = ALPHA / tests.max(1) as f64;
         let steps = self.steps.iter();
         let mut other = Self {
-            steps: steps.map(|s| s.with_errors(times, limit)).collect(),
+            steps: steps
+                .map(|s| s.with_errors(times, self.tasks, limit))
+                .collect(),
             ..self.clone()
         };
         other.judge();
@@ -313,8 +315,9 @@ impl Comparison {
         let unknown = if any_apart { 1.0 } else { 0.0 };
         let apart = self.versions_apart[harness].unwrap_or(unknown);
         let limit = ALPHA / (self.versions_apart.len() * self.steps.len()) as f64;
-        let mut steps = self.steps.iter();
-        apart == 0.0 || steps.any(|s| s.within[harness].p_above(0.5 + apart / 2.0) <= limit)
+        let by_versions = 0.5 + apart / 2.0;
+        let is_more = |s: &AtCutoff| s.within[harness].p_above(by_versions, self.tasks) <= limit;
+        apart == 0.0 || self.steps.iter().any(is_more)
     }
 
     /// What is known about the versions in each harness.

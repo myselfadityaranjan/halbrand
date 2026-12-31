@@ -290,7 +290,7 @@ fn steps(rates: &Resampled<2>, used: &[Vec<usize>], measures: &[Measure]) -> Vec
             within: within(i),
             across: across(i),
             within_mean: Some(rates.estimate(i, |r| (r[0][0] + r[1][1]) / 2.0)),
-            p: drop(i).p_above(0.0),
+            p: drop(i).p_above(0.0, rates.groups),
             drop: drop(i),
             real: false,
             carries_over: None,
@@ -425,7 +425,7 @@ fn compare_scores(runs: &Runs, question: &Question, range: f64) -> Option<ScoreC
         means: [0, 1].map(|h| [0, 1].map(|a| mean(&scores[h][a]))),
         gaps: [0, 1].map(|h| mean(&gaps[h])),
         change,
-        p: change.p_not_zero(shared.groups()),
+        p: change.p_away_from(0.0, shared.groups()),
         verdict: ScoreVerdict::Unclear,
     })
 }

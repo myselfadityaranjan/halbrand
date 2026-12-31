@@ -44,6 +44,7 @@ impl Estimate {
         let (value, variance) = mean_and_variance(values);
         let error = (variance / groups as f64).sqrt();
         let error = error.max(least_error(groups) * range);
+        // The error is itself uncertain with few groups.
         Self::new(value, error * widened_by(groups))
     }
 
@@ -58,15 +59,23 @@ impl Estimate {
         }
     }
 
-    /// The chance of a value this high if the truth were `limit`.
-    pub fn p_above(&self, limit: f64) -> f64 {
-        0.5 * libm::erfc((self.value - limit) / self.error / std::f64::consts::SQRT_2)
+    /// The chance of a value from this many groups that is this high, if the truth were `limit`.
+    pub fn p_above(&self, limit: f64, groups: usize) -> f64 {
+        let half = 0.5 * self.p_away_from(limit, groups);
+        if self.value > limit {
+            half
+        } else {
+            1.0 - half
+        }
     }
 
-    /// The chance of a mean of this many groups as far from zero, on either side, if the truth were
-    /// zero.
-    pub fn p_not_zero(&self, groups: usize) -> f64 {
-        let t = self.value / self.error * widened_by(groups);
+    /// The chance of a value from this many groups that is this far from `limit`, on either side, if
+    /// that were the truth. It is 5% where the 95% interval ends.
+    ///
+    /// The error of a few groups is itself uncertain, so a value that is many errors away is not as
+    /// rare as in the normal curve (Student's t).
+    pub fn p_away_from(&self, limit: f64, groups: usize) -> f64 {
+        let t = (self.value - limit) / self.error * widened_by(groups);
         t_two_sided(t, groups as f64 - 1.0)
     }
 }
@@ -76,8 +85,7 @@ fn least_error(groups: usize) -> f64 {
     1.5 / groups as f64
 }
 
-/// The error of a mean of few groups is itself uncertain. So its 95% interval has to be this many
-/// times as wide (Student's t).
+/// How much wider the 95% interval of Student's t is than that of the normal curve.
 fn widened_by(groups: usize) -> f64 {
     student(groups as f64 - 1.0) / Z
 }
@@ -180,7 +188,7 @@ mod tests {
                     ..e
                 };
                 assert!(
-                    (moved.p_not_zero(values.len()) - 0.05).abs() < 1e-4,
+                    (moved.p_away_from(0.0, values.len()) - 0.05).abs() < 1e-4,
                     "{groups}"
                 );
             }
@@ -189,8 +197,10 @@ mod tests {
 
     #[test]
     fn a_test_for_one_side_counts_one() {
-        assert!((Estimate::new(Z, 1.0).p_above(0.0) - 0.025).abs() < 1e-9);
-        assert!((Estimate::new(-Z, 1.0).p_above(0.0) - 0.975).abs() < 1e-9);
+        let p = |value| Estimate::new(value, 1.0).p_above(0.0, 30);
+        assert!((p(Z) - 0.025).abs() < 1e-5);
+        assert!((p(-Z) - 0.975).abs() < 1e-5);
+        assert_eq!(p(0.0), 0.5);
     }
 
     #[test]
@@ -205,7 +215,7 @@ mod tests {
         };
         let alarms = (0..4000).filter(|_| {
             let change: Vec<f64> = (0..40).map(|_| third()).collect();
-            real(&[Estimate::from_groups(&change, 1.0).p_not_zero(40)])[0]
+            real(&[Estimate::from_groups(&change, 1.0).p_away_from(0.0, 40)])[0]
         });
         let alarms = alarms.count();
         assert!(
@@ -229,7 +239,7 @@ mod tests {
                     .zip(&agents[b])
                     .map(|(a, b)| a - b)
                     .collect();
-                Estimate::from_groups(&change, 1.0).p_not_zero(10)
+                Estimate::from_groups(&change, 1.0).p_away_from(0.0, 10)
             });
             real(&p.collect::<Vec<_>>()).contains(&true)
         });
