@@ -1896,8 +1896,8 @@ fn large_exports_are_read_quickly() {
     });
     let last = call(MANY + 9, 1, (1, 2), "read_file", json!({}));
     let chains: Vec<Value> = chains.chain([last]).collect();
-    // Each of these stands below a span with as many attributes, or below one that was lost.
-    let many = (0..MANY).map(|at| (format!("a{at}"), json!(1)));
+    // Each of these stands below a span with even more attributes, or below one that was lost.
+    let many = (0..5 * MANY).map(|at| (format!("a{at}"), json!(1)));
     let many: Map<String, Value> = many.chain([("tool_name".into(), json!("Agent"))]).collect();
     let below = |parent, top: &str| {
         let calls = (3..MANY).map(move |id| call(id, parent, (id, id), "read_file", json!({})));
