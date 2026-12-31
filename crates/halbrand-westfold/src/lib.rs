@@ -12,6 +12,7 @@ mod screen;
 mod shortcut;
 mod splits;
 mod study_splits;
+mod swaps;
 mod tables;
 
 pub use error::{WestfoldError, WestfoldResult};

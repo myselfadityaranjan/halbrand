@@ -20,5 +20,5 @@ A repeat counts as a task here. Independent counts repeats and related tasks onc
 4 runs joined after the first plan. No earlier run changed its part.
 1 withdrawn run left out.
 
-Warning: the recording setup alone (platform) names the right agent in 96% of runs, and chance
-is 57%: a model could learn the setup instead of the agent
+Warning: the recording setup alone names the right agent in 96% of runs, and chance is 57%: a
+model could learn the setup instead of the agent

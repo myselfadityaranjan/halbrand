@@ -9,6 +9,7 @@ use halbrand_math::largest;
 use halbrand_math::logistic::{Flags, Model, Problem};
 use serde::{Deserialize, Serialize};
 
+use crate::swaps::Swaps;
 use crate::tables::Trial;
 
 const FOLDS: usize = 5;
@@ -100,9 +101,13 @@ pub fn setup_shortcut(runs: &[&Trial]) -> SetupShortcut {
     // A field that is only recorded for some runs can give the agent away as well.
     let varying = columns.iter().filter(|(_, c)| c.iter().any(|v| *v != c[0]));
     let varying = Vec::from_iter(varying);
+    let swaps = Swaps::new(&table.groups, &table.agents, table.classes);
+    let tests = varying.iter().filter(|(_, c)| swaps.matter_to(c)).count();
+    // One of many fields goes with the agents by luck, so they share the 5%.
+    let limit = SIGNIFICANT / tests.max(1) as f64;
     let looked_at = varying.iter();
     let fields: Vec<Field> = looked_at
-        .filter_map(|(name, values)| table.look_at(name, values, varying.len()))
+        .filter_map(|(name, values)| table.look_at(name, values, &swaps, limit))
         .collect();
     let mut telling: Vec<SetupField> = fields
         .iter()
@@ -134,7 +139,7 @@ struct Field<'a> {
     hits: Vec<bool>,
     /// The same if every task is judged by the ones before it.
     in_order: Vec<bool>,
-    /// How likely luck is to be as good as that.
+    /// How likely luck makes it go with the agents as closely as it does.
     luck: f64,
     /// Whether it gives the agent away on its own.
     tells: bool,
@@ -174,44 +179,26 @@ impl<'a> Table<'a> {
         })
     }
 
-    /// Asks whether one of `tests` fields gives the agent away on its own.
-    fn look_at<'f>(&self, name: &'f str, values: &'f Column, tests: usize) -> Option<Field<'f>> {
+    /// Asks whether a field gives the agent away on its own, and luck makes it do so less often
+    /// than `limit`.
+    fn look_at<'f>(
+        &self,
+        name: &'f str,
+        values: &'f Column,
+        swaps: &Swaps,
+        limit: f64,
+    ) -> Option<Field<'f>> {
         let hits = self.held_out_hits(|run| values[run].into_iter().collect())?;
-        let in_order = self.hits_in_order(|run| values[run]);
-        // Such as a platform that two of four agents always ran on, and the others never.
-        let mut of_agent = vec![None; self.classes];
-        let mut runs = values.iter().zip(&self.agents);
-        let one_per_agent = runs.all(|(value, i)| *of_agent[*i].get_or_insert(value) == value);
-        let luck = self
-            .luck_without_mistakes(values, &hits)
-            .unwrap_or_else(|| self.chance_of_luck(&in_order, &self.by_chance));
-        let certain = one_per_agent || share(&hits) == 1.0;
+        let luck = swaps.luck(values, limit);
         Some(Field {
-            tells: is_notable(&hits, &self.by_chance)
-                && (certain || luck * (tests as f64) < SIGNIFICANT),
+            // A field that is right in every run misleads a model even if that is luck.
+            tells: is_notable(&hits, &self.by_chance) && (share(&hits) == 1.0 || luck < limit),
             name,
             values,
+            in_order: self.hits_in_order(|run| values[run]),
             hits,
-            in_order,
             luck,
         })
-    }
-
-    /// How likely luck is to make a field right in every run that records it, or `None` if it is
-    /// wrong in one. The first task with a value shows which agent it stands for, and each other
-    /// task with that value is a toss of a coin.
-    fn luck_without_mistakes(&self, values: &Column, hits: &[bool]) -> Option<f64> {
-        let mut told = BTreeSet::new();
-        let recorded = (0..hits.len()).filter(|run| values[*run].is_some());
-        for run in recorded {
-            if !hits[run] {
-                return None;
-            }
-            told.insert((values[run], self.groups[run]));
-        }
-        let distinct = BTreeSet::from_iter(told.iter().map(|(value, _)| value));
-        let tosses = told.len() - distinct.len();
-        Some(chance_of_at_least(tosses, tosses))
     }
 
     /// A classifier that adds fields up misses agents that swap sides: A on a Mac in one harness
@@ -374,8 +361,8 @@ fn is_notable(hits: &[bool], known: &[bool]) -> bool {
     share(hits) >= share(known) + NOTABLE - 1e-9
 }
 
-/// How many tasks it takes before luck cannot explain the best of `tests` fields or pairs. The
-/// first task only shows what a value stands for.
+/// How many tasks it takes before luck cannot explain the best of `tests` pairs. The first task only
+/// shows what a value stands for.
 fn tasks_to_judge(tests: usize) -> usize {
     let mut tasks = 1;
     while chance_of_at_least(tasks - 1, tasks - 1) * tests as f64 >= SIGNIFICANT {
