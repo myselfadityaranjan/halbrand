@@ -1,4 +1,6 @@
-//! The beta and Student t distributions, as far as intervals need them.
+//! The beta and Student t distributions, as far as intervals and tests need them.
+
+use std::f64::consts::PI;
 
 /// `ln Γ(x)` for `x > 0`, by the Lanczos approximation with nine terms.
 fn ln_gamma(x: f64) -> f64 {
@@ -19,7 +21,7 @@ fn ln_gamma(x: f64) -> f64 {
         series += term / (x + i as f64);
     }
     let t = x + G - 0.5;
-    0.5 * (2.0 * std::f64::consts::PI).ln() + (x - 0.5) * t.ln() - t + series.ln()
+    0.5 * libm::log(2.0 * PI) + (x - 0.5) * libm::log(t) - t + libm::log(series)
 }
 
 /// The continued fraction of the incomplete beta function, by Lentz's method.
@@ -48,24 +50,25 @@ fn continued_fraction(a: f64, b: f64, x: f64) -> f64 {
 }
 
 /// The chance that a beta variable with shapes `a, b > 0` is at most `x`.
-pub(crate) fn beta_cdf(a: f64, b: f64, x: f64) -> f64 {
+fn beta_cdf(a: f64, b: f64, x: f64) -> f64 {
     if x <= 0.0 {
         return 0.0;
     }
     if x >= 1.0 {
         return 1.0;
     }
-    let front = ln_gamma(a + b) - ln_gamma(a) - ln_gamma(b) + a * x.ln() + b * (-x).ln_1p();
+    let front =
+        ln_gamma(a + b) - ln_gamma(a) - ln_gamma(b) + a * libm::log(x) + b * libm::log1p(-x);
     // The fraction converges fast on one side of the bulk, so mirror the other side.
     if x < (a + 1.0) / (a + b + 2.0) {
-        front.exp() * continued_fraction(a, b, x) / a
+        libm::exp(front) * continued_fraction(a, b, x) / a
     } else {
-        1.0 - front.exp() * continued_fraction(b, a, 1.0 - x) / b
+        1.0 - libm::exp(front) * continued_fraction(b, a, 1.0 - x) / b
     }
 }
 
 /// The `x` that a beta variable stays below with chance `p`.
-pub(crate) fn beta_quantile(p: f64, a: f64, b: f64) -> f64 {
+pub fn beta_quantile(p: f64, a: f64, b: f64) -> f64 {
     const MOST_HALVINGS: usize = 200;
     let (mut low, mut high) = (0.0, 1.0);
     for _ in 0..MOST_HALVINGS {
@@ -83,7 +86,7 @@ pub(crate) fn beta_quantile(p: f64, a: f64, b: f64) -> f64 {
 }
 
 /// The square of the value that Student's t exceeds in size with chance `alpha`.
-pub(crate) fn t_critical_squared(alpha: f64, degrees: f64) -> f64 {
+pub fn t_critical_squared(alpha: f64, degrees: f64) -> f64 {
     let rest = beta_quantile(alpha, degrees / 2.0, 0.5);
     if rest < 0.5 {
         return degrees * (1.0 - rest) / rest;
@@ -91,6 +94,41 @@ pub(crate) fn t_critical_squared(alpha: f64, degrees: f64) -> f64 {
     // With many degrees `rest` is close to 1, so take its distance from 1 directly.
     let share = beta_quantile(1.0 - alpha, 0.5, degrees / 2.0);
     degrees * share / (1.0 - share)
+}
+
+/// `Γ(a + 1/2) / Γ(a)`. The logarithms of both would be so large that their difference loses digits.
+fn gamma_ratio(a: f64) -> f64 {
+    const LARGE: f64 = 100.0;
+    let (mut a, mut to_here) = (a, 1.0);
+    while a < LARGE {
+        to_here *= a / (a + 0.5);
+        a += 1.0;
+    }
+    let terms = [
+        -399.0 / 262_144.0,
+        -21.0 / 32_768.0,
+        5.0 / 1024.0,
+        1.0 / 128.0,
+        -1.0 / 8.0,
+        1.0,
+    ];
+    let series = terms.iter().fold(0.0, |sum, term| sum / a + term);
+    to_here * a.sqrt() * series
+}
+
+/// The chance that Student's t is at least as far from zero as `t`, on either side. Twelve digits
+/// are right, also of a very small chance.
+pub fn t_two_sided(t: f64, degrees: f64) -> f64 {
+    let (a, b) = (0.5 * degrees, 0.5);
+    let square = t * t / degrees;
+    // Both are worked out on their own, because `1 - x` would lose digits.
+    let (x, rest) = (1.0 / (1.0 + square), square / (1.0 + square));
+    let front = gamma_ratio(a) * libm::exp(-a * libm::log1p(square)) * (rest / PI).sqrt();
+    if x < (a + 1.0) / (a + b + 2.0) {
+        front * continued_fraction(a, b, x) / a
+    } else {
+        1.0 - front * continued_fraction(b, a, rest) / b
+    }
 }
 
 #[cfg(test)]
@@ -144,5 +182,50 @@ mod tests {
             close(t_critical_squared(alpha, degrees), expected, 1e-11);
         }
         close(t_critical_squared(0.05, 1e6), 3.841_468_119_843_163_3, 1e-8);
+    }
+
+    #[test]
+    fn the_chance_of_t_is_right_to_twelve_digits() {
+        // From the finite sums for whole degrees, in 80 digits. SciPy gives the same.
+        for (t, degrees, expected) in [
+            (0.158_384, 1.0, 0.900_000_273_459_423),
+            (12.7062, 1.0, 0.050_000_018_560_710_4),
+            (636_620_000_000.0, 1.0, 9.999_996_424_359_608e-13),
+            (4.302_65, 2.0, 0.050_000_058_764_505_79),
+            (1_000_000.0, 2.0, 9.999_999_999_985e-13),
+            (1.249_78, 3.0, 0.299_999_397_588_852_1),
+            (13_016.4, 3.0, 9.999_955_747_922_378e-13),
+            (0.129_253, 9.0, 0.899_999_947_831_079_8),
+            (1.099_72, 9.0, 0.299_998_428_508_749),
+            (2.262_16, 9.0, 0.049_999_768_134_626_73),
+            (4.780_91, 9.0, 0.001_000_003_611_588_244_9),
+            (55.5434, 9.0, 1.000_007_177_882_096_5e-12),
+            (1.0553, 29.0, 0.300_001_010_733_577_6),
+            (11.9513, 29.0, 1.000_089_985_299_613_6e-12),
+            (1.983_97, 100.0, 0.050_000_172_013_841_73),
+            (8.165_53, 100.0, 9.999_941_677_887_326e-13),
+            (1.036_97, 999.0, 0.300_000_768_317_324_14),
+            (3.300_29, 999.0, 0.001_000_008_601_755_237_1),
+            (7.224_05, 999.0, 9.999_941_792_263_952e-13),
+            (0.125_665, 10_000.0, 0.899_999_634_316_419_9),
+            (1.036_49, 10_000.0, 0.299_998_664_795_334_66),
+            (1.9602, 10_000.0, 0.050_000_144_885_790_98),
+            (3.2915, 10_000.0, 0.000_999_999_879_044_795_2),
+            (7.139_76, 10_000.0, 9.999_923_009_259_743e-13),
+        ] {
+            close(t_two_sided(t, degrees), expected, 1e-12);
+            assert_eq!(t_two_sided(-t, degrees), t_two_sided(t, degrees));
+        }
+        assert_eq!(t_two_sided(0.0, 9.0), 1.0);
+    }
+
+    #[test]
+    fn the_chance_of_the_critical_value_is_the_level() {
+        for degrees in [1.0, 6.5, 10.0, 299.0, 1e4] {
+            for alpha in [0.7, 0.05, 1e-6] {
+                let critical = t_critical_squared(alpha, degrees).sqrt();
+                close(t_two_sided(critical, degrees), alpha, 1e-9);
+            }
+        }
     }
 }

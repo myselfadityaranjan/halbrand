@@ -2,7 +2,6 @@
 //! intervals for what a model then does.
 
 pub mod audit;
-mod beta;
 pub mod ceiling;
 mod enumerate;
 mod error;
