@@ -450,10 +450,11 @@ fn a_check_repeats_what_the_import_warned_about() {
 }
 
 /// What a check says once a run of `beta` is withdrawn.
-const ONE_IS_MISSING: &str = "Some runs are missing, although the agent ran the same tasks in \
-                              another harness, and another agent ran them in this one: 1 of 3 of \
-                              beta in one. If that has to do with how good they were, the answers \
-                              may be wrong.";
+const ONE_IS_MISSING: &str =
+    "Some runs are missing: 1 of 3 of beta in one. The agent ran the same \
+                              tasks more often in another harness, and another agent did in this \
+                              one. If that has to do with how good the runs were, the answers may \
+                              be wrong.";
 
 #[test]
 fn a_check_has_no_warnings_after_an_import_without_any() {

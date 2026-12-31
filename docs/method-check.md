@@ -53,9 +53,9 @@ The interval is never narrower than chance allows for small studies. Say that al
 
 - failed and incomplete runs, even if the agent ran the task again and got a score
 - completed runs without a score
-- a missing run, if an agent has no run of a task in one harness, although it ran the task in the other one, and the other agent ran it in this one
+- missing runs, if an agent ran a task more often in the other harness, and the other agent did in this one. Failed runs that were tried again do not make it more often
 
-A run that does not say its version could belong to any version of its harness, so it counts in each of them. If the interval then goes beyond a tenth of the range, the answer is CAN'T TELL. A YES never comes from this. If an agent ran a task several times and only some of these runs are missing, the check cannot notice it.
+A run that does not say its version could belong to any version of its harness, so it counts in each of them. If the interval then goes beyond a tenth of the range, the answer is CAN'T TELL. A YES never comes from this.
 
 **How often a YES is wrong.** The t distribution fits scores with many values well. With scores of 0 and 1 and few tasks, it is a little off. If two agents solve each task by a coin toss, 3.3% of the studies with 10 tasks get a false YES. That is 1 in 30 and not 1 in 40. With 11 tasks or more, it is at most 2.7%.
 

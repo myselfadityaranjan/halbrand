@@ -212,7 +212,7 @@ Runs of one agent in one harness that say less than its others, or nothing.
 | `runs` | whole number | All its recorded runs there. |
 | `failed` | whole number | How many of them failed or are incomplete, so that their actions do not count. |
 | `unscored` | whole number | How many of them are completed and have no score, although another run of the task has one. |
-| `missing` | whole number | Tasks on which there is no run, although the agent ran them in another harness, and another agent ran them in this one. |
+| `missing` | whole number | How many are missing: the agent ran the same tasks more often in another harness, and another agent did in this one. |
 
 ### `OutlyingScore`
 

@@ -418,9 +418,8 @@ class LostRuns(TypedDict):
     """Runs of one agent in one harness that say less than its others, or nothing.
 
     Of all `runs` there, `failed` ones failed or are incomplete, and `unscored` ones are completed
-    and have no score, although another run of the task has one. `missing` counts the tasks without
-    a run there, although the agent ran them in another harness and another agent ran them in this
-    one.
+    and have no score, although another run of the task has one. `missing` ones are not among them:
+    the agent ran the same tasks more often in another harness, and another agent did in this one.
     """
 
     agent: str

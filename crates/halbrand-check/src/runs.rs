@@ -159,6 +159,15 @@ impl Run {
     }
 }
 
+/// How often an agent was to run a task, as far as its runs show. A failed run may be an earlier
+/// attempt at another one.
+pub fn repeats(runs: &[&Run]) -> usize {
+    let ended = runs
+        .iter()
+        .filter(|run| run.completed || run.score.is_some());
+    ended.count().max(runs.len().min(1))
+}
+
 /// No number of a run may be larger. Up to here, whole numbers and the squares of all numbers are
 /// still exact enough to compare.
 const LARGEST: f64 = 1e15;

@@ -15,7 +15,7 @@ use crate::report::{
     Answer, AtCutoff, Comparison, HarnessEffect, LengthAlone, LostRuns, OutlyingScore, Report,
     ScoreComparison, ScoreVerdict, Verdict, WholeRuns,
 };
-use crate::runs::{CheckError, LaterActions, Measure, Pair, Run, Runs, Shared, Tasks};
+use crate::runs::{repeats, CheckError, LaterActions, Measure, Pair, Run, Runs, Shared, Tasks};
 use crate::watch::{unwatched, Parts, Watch, Work};
 
 /// A drop of 10 points matters. Fixed before the first study on real traces.
@@ -570,7 +570,7 @@ fn most_frequent<'a>(reasons: impl Iterator<Item = &'a Option<String>>) -> Optio
 /// any. Those with the most come first.
 fn lost_runs(runs: &[Run]) -> Vec<LostRuns> {
     let mut places: BTreeMap<[&str; 2], LostRuns> = BTreeMap::new();
-    let mut ran: BTreeMap<&str, BTreeSet<[&str; 2]>> = BTreeMap::new();
+    let mut on_task: BTreeMap<&str, ByPlace> = BTreeMap::new();
     let scored = runs.iter().filter(|run| run.score.is_some());
     let scored: BTreeSet<&str> = scored.map(|run| run.task.as_str()).collect();
     for run in runs {
@@ -587,27 +587,32 @@ fn lost_runs(runs: &[Run]) -> Vec<LostRuns> {
         found.runs += 1;
         found.failed += usize::from(!run.completed);
         found.unscored += usize::from(run.completed && is_unscored);
-        ran.entry(&run.task).or_default().insert(place);
+        let on_task = on_task.entry(&run.task).or_default();
+        on_task.entry(place).or_default().push(run);
     }
-    for place in ran.values().flat_map(missing) {
-        // An agent that was never used with a harness is not missing there.
-        if let Some(found) = places.get_mut(&place) {
-            found.missing += 1;
-        }
+    // An agent that was never used with a harness is not missing there.
+    for (place, found) in &mut places {
+        found.missing = on_task.values().map(|runs| missing(runs, *place)).sum();
     }
     let mut found: Vec<LostRuns> = places.into_values().filter(|f| f.lost() > 0).collect();
     found.sort_by_key(|f| Reverse(f.lost()));
     found
 }
 
-/// Every agent and harness that ran a task, but not together.
-fn missing<'a>(ran: &BTreeSet<[&'a str; 2]>) -> Vec<[&'a str; 2]> {
-    let [agents, harnesses] =
-        [0, 1].map(|which| -> BTreeSet<&str> { ran.iter().map(|place| place[which]).collect() });
-    let all = agents
-        .iter()
-        .flat_map(|a| harnesses.iter().map(|h| [*a, *h]));
-    all.filter(|place| !ran.contains(place)).collect()
+/// The runs on a task by agent and harness.
+type ByPlace<'a> = BTreeMap<[&'a str; 2], Vec<&'a Run>>;
+
+/// How many runs an agent lacks in a harness. It ran the task more often in another harness, and
+/// another agent did in this one.
+fn missing(on_task: &ByPlace, [agent, harness]: [&str; 2]) -> usize {
+    let most = |is_other: &dyn Fn(&[&str; 2]) -> bool| {
+        let others = on_task.iter().filter(|(place, _)| is_other(place));
+        others.map(|(_, runs)| repeats(runs)).max().unwrap_or(0)
+    };
+    let elsewhere = most(&|[a, h]| *a == agent && *h != harness);
+    let of_others = most(&|[a, h]| *a != agent && *h == harness);
+    let here = on_task.get(&[agent, harness]).map_or(0, Vec::len);
+    elsewhere.min(of_others).saturating_sub(here)
 }
 
 type Versions = BTreeMap<String, BTreeMap<String, BTreeSet<Option<String>>>>;

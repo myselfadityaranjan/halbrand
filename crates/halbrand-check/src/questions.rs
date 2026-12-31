@@ -8,7 +8,7 @@ use halbrand_anor::text::listed;
 
 use crate::check::{MIN_TASKS, NOTABLE};
 use crate::report::{Answer, NotCompared};
-use crate::runs::{Pair, Run, Runs, Shared, Tasks};
+use crate::runs::{repeats, Pair, Run, Runs, Shared, Tasks};
 
 /// Where runs took place: a harness, or some versions of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,6 +109,22 @@ pub struct Question<'a> {
 /// The group of each task, and the mean scores on it by place and then by agent.
 pub type Scores<'a> = BTreeMap<&'a str, (&'a str, [[f64; 2]; 2])>;
 
+/// The runs of an agent on a task in one place.
+struct Cell<'a> {
+    runs: Vec<&'a Run>,
+    missing: usize,
+}
+
+impl Cell<'_> {
+    /// The mean score, or none if nothing is known about any run.
+    fn mean(&self, if_unknown: Option<f64>) -> Option<f64> {
+        let recorded = self.runs.iter().map(|run| run.score);
+        let all = recorded.chain((0..self.missing).map(|_| None));
+        let scores: Vec<f64> = all.filter_map(|score| score.or(if_unknown)).collect();
+        (!scores.is_empty()).then(|| scores.iter().sum::<f64>() / scores.len() as f64)
+    }
+}
+
 impl<'a> Question<'a> {
     fn new(agents: [&'a str; 2], places: impl IntoIterator<Item = Place<'a>>) -> Self {
         Self {
@@ -159,33 +175,25 @@ impl<'a> Question<'a> {
         });
         let tasks: BTreeSet<&str> = there.collect();
         let on_task = |task| {
-            let runs = self.runs_on(task, all, scored)?;
-            let mean = |runs: &Vec<&Run>| {
-                let scores = runs.iter().filter_map(|run| run.score.or(if_unknown));
-                let scores: Vec<f64> = scores.collect();
-                match scores.len() {
-                    0 => if_unknown,
-                    some => Some(scores.iter().sum::<f64>() / some as f64),
-                }
-            };
-            let [[a, b], [c, d]] = runs.each_ref().map(|runs| runs.each_ref().map(mean));
-            let group = runs.iter().flatten().flatten().next()?.group.as_str();
-            Some((task, (group, [[a?, b?], [c?, d?]])))
+            let cells = self.cells(task, all, scored);
+            let is_known = |cell: &&Cell| cell.runs.iter().any(|run| run.score.is_some());
+            let known = cells.as_flattened().iter().filter(is_known).count();
+            // Where all four are known, the question was asked for the right tasks already.
+            let is_asked = |tasks: &BTreeSet<&str>| known < 4 || tasks.contains(task);
+            if known == 0 || !self.tasks.as_ref().is_none_or(is_asked) {
+                return None;
+            }
+            let mean = |cell: &Cell| cell.mean(if_unknown);
+            let [[a, b], [c, d]] = cells.each_ref().map(|cells| cells.each_ref().map(mean));
+            let mut runs = cells.as_flattened().iter().flat_map(|cell| &cell.runs);
+            Some((task, (runs.next()?.group.as_str(), [[a?, b?], [c?, d?]])))
         };
         tasks.into_iter().filter_map(on_task).collect()
     }
 
-    /// All runs on a task by place and then by agent, if the question is about it and at least one of
-    /// them has a score.
-    ///
-    /// One of the four can be missing: an agent has no run in a harness, although it ran the task in
-    /// the other one, and the other agent ran it in this one.
-    fn runs_on(
-        &self,
-        task: &str,
-        all: &Runs<'a>,
-        scored: &Runs<'a>,
-    ) -> Option<[[Vec<&'a Run>; 2]; 2]> {
+    /// The runs on a task by place and then by agent. Some are missing if an agent ran the task more
+    /// often in the other place, and the other agent did in this one.
+    fn cells(&self, task: &str, all: &Runs<'a>, scored: &Runs<'a>) -> [[Cell<'a>; 2]; 2] {
         let in_harness = |h: usize, a: usize| {
             let runs = all.of(self.agents[a], self.places[h].harness).get(task);
             runs.into_iter().flatten().copied()
@@ -197,18 +205,13 @@ impl<'a> Question<'a> {
                     .collect()
             })
         });
-        let is_there = |h: usize, a: usize| !runs[h][a].is_empty();
-        let is_missing = |h: usize, a: usize| {
-            in_harness(h, a).next().is_none() && is_there(1 - h, a) && is_there(h, 1 - a)
-        };
-        let mut cells = [[0, 0], [0, 1], [1, 0], [1, 1]].into_iter();
-        let is_complete = cells.all(|[h, a]| is_there(h, a) || is_missing(h, a));
-        let has_score = |runs: &Vec<&Run>| runs.iter().any(|run| run.score.is_some());
-        let with_score = runs.iter().flatten().filter(|runs| has_score(runs)).count();
-        // Where all of them have a score, the question was asked for the right tasks already.
-        let is_asked = |tasks: &BTreeSet<&str>| with_score < 4 || tasks.contains(task);
-        let is_asked = self.tasks.as_ref().is_none_or(is_asked);
-        (is_complete && with_score > 0 && is_asked).then_some(runs)
+        let expected = |h: usize, a: usize| repeats(&runs[1 - h][a]).min(repeats(&runs[h][1 - a]));
+        [0, 1].map(|h| {
+            [0, 1].map(|a| Cell {
+                runs: runs[h][a].clone(),
+                missing: expected(h, a).saturating_sub(in_harness(h, a).count()),
+            })
+        })
     }
 
     /// Whether a report should have this answer to it.

@@ -1075,6 +1075,44 @@ fn failed_attempts_count_for_a_no_even_if_another_one_ended() {
 }
 
 #[test]
+fn a_repeat_that_only_one_agent_lacks_in_one_harness_is_missing() {
+    // Each run three times. Then only one is left of A in X on every second task.
+    let mut study = scored(3000, ALIKE, 1);
+    let once = study.runs.clone();
+    study.runs.extend(once.iter().chain(&once).cloned());
+    assert_eq!(ask(study.clone()).lost_runs, []);
+    let lost = |study: &Study, is_lost: fn(&Run) -> bool| {
+        let mut study = study.clone();
+        let mut i = 0;
+        study.runs.retain(|run| {
+            i += 1;
+            i <= once.len() || run.task.ends_with(['1', '3', '5', '7', '9']) || !is_lost(run)
+        });
+        let report = ask(study);
+        let missing = report.lost_runs.iter().map(|lost| lost.missing).sum();
+        (report.scores[0].verdict, missing)
+    };
+    use ScoreVerdict::{Holds, MissingScores};
+    let in_one = lost(&study, |run| run.agent == "A" && run.harness == "X");
+    assert_eq!(in_one, (MissingScores, 3000));
+    // A harness or an agent that was used less often lacks nothing.
+    assert_eq!(lost(&study, |run| run.harness == "X"), (Holds, 0));
+    assert_eq!(lost(&study, |run| run.agent == "A"), (Holds, 0));
+
+    // Nor do the others lack anything if one of them failed at first.
+    let mut tried_again = scored(40, ALIKE, 1);
+    for i in [1, 2] {
+        let mut failed = tried_again.runs[i].clone();
+        fail(&mut failed);
+        tried_again.runs.push(failed);
+    }
+    assert!(ask(tried_again)
+        .lost_runs
+        .iter()
+        .all(|lost| lost.missing == 0));
+}
+
+#[test]
 fn a_no_about_a_version_allows_for_the_runs_that_could_be_in_it() {
     // The second half ran in another version of X. There, A lost every fourth run.
     let verdicts = |version: fn(&str, bool) -> &'static str, lose: fn(&mut Run)| {
@@ -1190,9 +1228,9 @@ fn lost_runs_are_counted_by_agent_and_harness() {
             "Some completed runs have no usable score, although other runs of the same task have \
              one: 3 of 30 of B in X. If that has to do with how good they were, the answers about \
              scores may be wrong.",
-            "Some runs are missing, although the agent ran the same tasks in another harness, and \
-             another agent ran them in this one: 15 of 30 of B in Y. If that has to do with how \
-             good they were, the answers may be wrong.",
+            "Some runs are missing: 15 of 30 of B in Y. The agent ran the same tasks more often in \
+             another harness, and another agent did in this one. If that has to do with how good \
+             the runs were, the answers may be wrong.",
         ]
     );
     // Without any score, none is missing. Nor is an agent missing where it was never used.
