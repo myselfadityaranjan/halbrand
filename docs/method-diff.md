@@ -30,7 +30,7 @@ If the tasks are too few for any answer, a few missing runs are not the reason, 
 
 With `--partial`, only the tasks that both versions ran are compared, and no run is missing.
 
-**Runs that look the same.** If every run of the new version looks exactly like an old one, there is no comparison, because the wrong runs were probably read. Some agents do the same few things on every task, so that many of their runs look alike. If there are fewer than ten different runs among those of the old version, the comparison goes ahead, and a note asks you to check that the new version was run.
+**Runs that look the same.** If the runs of both versions look exactly the same, there is no comparison, because the wrong runs were probably read. Halbrand does not notice copies of old runs if one version has more runs of a task than the other. Some agents do the same few things on every task, so that many of their runs look alike. If there are fewer than ten different runs among those of the old version, the comparison goes ahead, and a note asks you to check that the new version was run.
 
 ## How results are compared
 

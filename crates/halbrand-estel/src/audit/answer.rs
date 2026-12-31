@@ -66,7 +66,7 @@ pub struct ShuffleCheck {
     pub shuffles: usize,
     /// Shuffled tables that meet the request too.
     pub passed: usize,
-    /// Those that the solver did not finish, and what stopped it.
+    /// Shuffled tables that the solver did not finish.
     pub undecided: usize,
     /// What ended the search in these.
     pub stopped_by: Option<StopReason>,

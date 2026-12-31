@@ -1,4 +1,4 @@
-"""Builds a study from a folder of agent traces. The Rust crate `halbrand-traces` reads them."""
+"""Builds a study from a folder of agent traces. Rust reads them."""
 
 from __future__ import annotations
 

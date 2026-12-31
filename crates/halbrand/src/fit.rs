@@ -40,6 +40,7 @@ impl Default for FitOptions {
 impl Study {
     /// Trains, calibrates and selects models without looking at any test trial.
     pub fn fit(&self, options: &FitOptions) -> Result<FitReport> {
+        self.stop.check()?;
         let mut contents = self.bundle.load()?;
         let plan = plan::before_a_step(&mut contents, &self.stop)?;
         let study = &contents.study;

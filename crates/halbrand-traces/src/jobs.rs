@@ -13,7 +13,7 @@ use crate::folder::{composed, linked, refuse_if_stopped, Files, Found, ImportErr
 use crate::formats::{read, CONTINUED};
 use crate::json::parse_json;
 use crate::read::{text_in, texts_of, File};
-use crate::room::ROOM;
+use crate::room::shared_room;
 use crate::tools::ToolMap;
 use crate::trace::{read_value, Context, Outcome, Trace};
 
@@ -203,7 +203,7 @@ pub(crate) fn read_jobs(
 
 /// Hands the values in a file to `read`, which must not keep them.
 fn with_json<T>(file: &File, read: impl FnOnce(Value) -> T) -> Option<T> {
-    let held = text_in(&ROOM, file).ok()?;
+    let held = text_in(shared_room(), file).ok()?;
     let [text] = &held.value;
     parse_json(text).map(read)
 }
@@ -233,6 +233,7 @@ fn read_trial(files: &Files, name: &str, folder: &str, result: &File, tools: &To
         Err(reason) => (Err(reason), None),
     };
     let cost_of_log = trace.as_ref().ok().and_then(|t| t.outcome.cost_usd);
+    let spans = trace.as_ref().ok().and_then(|t| t.origin.spans.clone());
     Entry::Run(Box::new(Run {
         group: None,
         harness_version: trial.agent_info.version.filter(|v| !v.is_empty()),
@@ -252,7 +253,7 @@ fn read_trial(files: &Files, name: &str, folder: &str, result: &File, tools: &To
         trace: trace.and_then(|t| t.actions.map_err(|problem| problem.to_string())),
         content_sha256,
         says_end: true,
-        spans: None,
+        spans,
         harness,
     }))
 }
@@ -282,7 +283,7 @@ fn read_log(
         harness: Some(harness),
     };
     let (sha256, traces) = {
-        let held = text_in(&ROOM, log)?;
+        let held = text_in(shared_room(), log)?;
         let [text] = &held.value;
         let is_whole = !text.contains(CONTINUED);
         let traces = is_whole.then(|| read(text, context));

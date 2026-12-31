@@ -7,6 +7,7 @@ use std::fmt::Display;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::mpsc::channel;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -328,27 +329,41 @@ fn every_step_takes_a_large_seed() {
     }
 }
 
+/// Some steps would also fail for another reason in the last two studies.
 #[test]
 fn every_step_stops_when_it_is_asked_to_and_stores_nothing() {
-    let (_folder, study) = easy_study();
-    study.plan().unwrap();
-    study.fit(&TREE).unwrap();
-    let root = study.bundle().root().to_owned();
-    let before = files(&root);
+    let (_folder, trained) = easy_study();
+    trained.plan().unwrap();
+    trained.fit(&TREE).unwrap();
+    let (_folder, never_trained) = easy_study();
+    let folder = tempdir().unwrap();
+    let without_runs = Study::create(folder.path().join("s.hb"), STUDY, NewStudy::default());
+    let studies = [
+        ("trained", trained),
+        ("never trained", never_trained),
+        ("without runs", without_runs.unwrap()),
+    ];
     type Step = fn(&Study) -> Result<(), Error>;
-    let steps: [(&str, Step); 5] = [
+    let steps: [(&str, Step); 8] = [
         ("plan", |s| s.plan().map(drop)),
         ("check", |s| s.check().map(drop)),
         ("audit", |s| s.audit(&AuditOptions::default()).map(drop)),
         ("fit", |s| s.fit(&TREE).map(drop)),
+        ("report", |s| s.report().map(drop)),
         ("test", |s| s.test(&TestOptions::default()).map(drop)),
+        ("withdraw", |s| s.withdraw("t0/A/X", "asked").map(drop)),
+        ("delete", |s| s.delete_withdrawn().map(drop)),
     ];
-    for (name, step) in steps {
-        let study = Study::open(&root);
-        study.stop_signal().stop();
-        let error = step(&study).unwrap_err();
-        assert!(matches!(error, Error::Stopped), "{name}: {error}");
-        assert_eq!(files(&root), before, "{name}");
+    for (kind, study) in studies {
+        let root = study.bundle().root().to_owned();
+        let before = files(&root);
+        for (name, step) in steps {
+            let study = Study::open(&root);
+            study.stop_signal().stop();
+            let error = step(&study).unwrap_err();
+            assert!(matches!(error, Error::Stopped), "{name}, {kind}: {error}");
+            assert_eq!(files(&root), before, "{name}, {kind}");
+        }
     }
 }
 
@@ -381,6 +396,53 @@ fn a_step_that_waits_for_another_program_can_be_stopped() {
         assert!(matches!(error, Error::Stopped), "{error}");
         assert_eq!(files(&root), before);
     }
+}
+
+#[test]
+fn a_program_can_hear_that_a_step_has_to_wait() {
+    let (_folder, study) = easy_study();
+    let root = study.bundle().root().to_owned();
+    let (sender, heard) = channel();
+    let study = study.on_wait(move |text| sender.send(text.to_owned()).unwrap());
+    let lock = fs::File::create(root.join(".lock")).unwrap();
+    lock.lock().unwrap();
+    thread::scope(|scope| {
+        let step = scope.spawn(|| study.plan());
+        let said = heard.recv_timeout(Duration::from_secs(60)).unwrap();
+        let root = root.display();
+        let expected = format!("another program is changing {root}; waiting until it is done");
+        drop(lock);
+        assert_eq!(said, expected);
+        step.join().unwrap().unwrap();
+    });
+}
+
+#[test]
+fn a_report_that_is_stopped_halfway_does_not_leave_out_the_test() {
+    let folder = tempdir().unwrap();
+    let study = study(&folder.path().join("s.hb"), STUDY, &easy(200));
+    study.fit(&TREE).unwrap();
+    study.test(&TestOptions::default()).unwrap();
+    let clock = Instant::now();
+    let whole = study.report().unwrap();
+    let takes = clock.elapsed();
+    assert!(whole.evaluation.is_some());
+    let mut stopped = 0;
+    for part in 0..20 {
+        let study = Study::open(study.bundle().root());
+        let signal = study.stop_signal();
+        let timer = thread::spawn(move || {
+            thread::sleep(takes * part / 20);
+            signal.stop();
+        });
+        match study.report() {
+            Err(Error::Stopped) => stopped += 1,
+            Err(other) => panic!("{other}"),
+            Ok(report) => assert_eq!(report, whole),
+        }
+        timer.join().unwrap();
+    }
+    assert!(stopped > 0);
 }
 
 #[test]

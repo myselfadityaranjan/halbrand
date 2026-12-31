@@ -6,14 +6,17 @@ import { examples, exampleServer } from "../readme.mjs";
 import { startChrome } from "./chrome.mjs";
 import { startSite } from "./site.mjs";
 
-/** What each page's server does with a batch. The last ones of a page can arrive in the next test. */
+/**
+ * What the server does with the batches of each stream. The last ones of a page can arrive in the
+ * next test.
+ */
 const servers = new Map();
 const arrivals = [];
 const chrome = await startChrome();
-const site = await startSite((batch, path, sender) => {
-  if (path === "/other") return undefined;
-  assert.equal(path, "/events");
-  const status = servers.get(sender)(batch);
+const site = await startSite((batch, request) => {
+  if (request.url === "/other") return undefined;
+  assert.equal(request.url, "/events");
+  const status = servers.get(batch.stream_id)(batch, request);
   for (const { enough, resolve } of arrivals) if (enough()) resolve();
   return status;
 });
@@ -36,15 +39,19 @@ const PAGE = `${START}
   Object.assign(window, { collector, stopRecording, stopSending });`;
 const CLICKS = `for (let i = 0; i < count; i++) collector.recordClick(performance.now());`;
 
-async function open(name, script = PAGE) {
+/** `refuse` gets a request before the server does. If it returns a status, the server never sees it. */
+async function open(name, script = PAGE, refuse = () => undefined) {
   const batches = [];
   const server = await exampleServer();
-  servers.set(`/${name}`, (batch) => {
-    server.store(batch);
-    batches.push(batch);
-  });
   const tab = await chrome.open(site.page(name, script, `<button style="height: 40px">Button</button>`));
   await tab.until("window.ready");
+  servers.set(await tab.run("collector.streamId"), (batch, request) => {
+    const refused = refuse(request);
+    if (refused !== undefined) return refused;
+    server.store(batch);
+    batches.push(batch);
+    return undefined;
+  });
   const arrived = () => batches.reduce((sum, batch) => sum + batch.events.length, 0);
   return { tab, server, batches, arrived };
 }
@@ -119,13 +126,86 @@ for (const [bytes, least] of [[10_000, 150], [58_000, 1]]) {
   });
 }
 
+test("the address of the page is sent to nobody", async () => {
+  const headers = [];
+  const { tab, arrived } = await open("address", PAGE, (request) => void headers.push(request.headers));
+  // As a page does that changes its address without loading again.
+  await tab.run(`history.pushState({}, "", "/step-2?token=secret")`);
+  await tab.run("collector.recordClick(performance.now())");
+  await until(() => arrived() === 1);
+  assert.equal(headers.length, 1);
+  assert.doesNotMatch(JSON.stringify(headers), /step-2|secret/);
+  // Servers compare one of these with their own name, to refuse what other sites send.
+  assert.equal(headers[0].origin, `http://${headers[0].host}`);
+  assert.equal(headers[0].referer, `http://${headers[0].host}/`);
+});
+
+for (const status of [302, 307]) {
+  test(`a page that answers after a redirect with ${status} has not stored anything`, async () => {
+    let redirects = 2;
+    const refuse = () => (redirects-- > 0 ? status : undefined);
+    const { tab, server, arrived } = await open(`redirect-${status}`, PAGE, refuse);
+    await tab.run(`{ const count = 30; ${CLICKS} }`);
+    await until(() => arrived() === 30);
+    assert.equal(server.result().lost, 0);
+  });
+}
+
+/** A page whose clock jumps to the end of each pause, and where the user always answers this. */
+const impatient = (answer) => `const [pause, now] = [setTimeout, performance.now.bind(performance)];
+  let skipped = 0;
+  performance.now = () => now() + skipped;
+  window.setTimeout = (next, ms) => pause(() => next(skipped += ms));
+  window.questions = 0;
+  window.confirm = () => (questions += 1) && ${answer};
+  ${PAGE}`;
+
+/** Such a page looks as if it had been open for long. So for the next server, the trial began 30 s ago. */
+function beginEarlier(t) {
+  const start = Date.now() - 30_000;
+  t.mock.method(Date, "now", () => start, { times: 1 });
+}
+
+test("the user can go on trying until the server is back", async (t) => {
+  beginEarlier(t);
+  // Two whole ends have ten attempts.
+  let refusals = 11;
+  const refuse = () => (refusals-- > 0 ? 503 : undefined);
+  const { tab, server } = await open("again", impatient(true), refuse);
+  const left = await tab.run(`(async () => {
+    const count = 400;
+    ${CLICKS}
+    ${STOP}
+    return unconfirmed.length;
+  })()`);
+  assert.deepEqual([left, await tab.run("questions")], [0, 2]);
+  const { lost, table } = server.result();
+  assert.deepEqual([lost, table.rows[0].values], [0, [400, 0, 400]]);
+});
+
+test("the user can leave the page while it goes on trying", async (t) => {
+  beginEarlier(t);
+  // The first end has five attempts. After the question, the pauses are as long as they really are.
+  let refusals = 6;
+  const refuse = () => (refusals-- > 0 ? 503 : undefined);
+  const script = impatient("(window.setTimeout = pause)");
+  const { tab, server, arrived } = await open("leave-again", script, refuse);
+  // Without `void`, this would wait until the end.
+  await tab.run(`{ const count = 80; ${CLICKS} void (async () => { ${STOP} })(); }`);
+  const refused = `performance.getEntriesByType("resource").filter((e) => e.responseStatus === 503)`;
+  await tab.until(`${refused}.length === 6`);
+  await tab.visit(site.elsewhere);
+  await until(() => arrived() === 80);
+  assert.equal(server.result().lost, 0);
+});
+
 test("a server that never answers does not keep the page waiting", async () => {
-  const { tab } = await open("silent", `const [request, { timeout }] = [fetch, AbortSignal];
+  const script = `const [request, { timeout }] = [fetch, AbortSignal];
     window.asked = new Set();
     AbortSignal.timeout = (ms) => asked.add(ms) && timeout.call(AbortSignal, 200);
     window.fetch = (url, settings) => asked.add(settings.keepalive) && request(url, settings);
-    ${PAGE}`);
-  servers.set("/silent", () => new Promise(() => {}));
+    ${impatient(false)}`;
+  const { tab } = await open("silent", script, () => new Promise(() => {}));
   await tab.run(`{ const count = 10; ${CLICKS} }`);
   const left = await tab.run(`(async () => { ${STOP} return unconfirmed.map((e) => e.seq); })()`);
   assert.deepEqual(left, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);

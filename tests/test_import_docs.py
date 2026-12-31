@@ -1,19 +1,23 @@
-"""The examples in docs/import.md work as they are printed there."""
+"""The examples in docs/import.md and docs/opentelemetry.md work as they are printed there."""
 
 from __future__ import annotations
 
+import ast
 import json
 import re
+import shutil
 from fnmatch import fnmatchcase
 from pathlib import Path
 
 import pytest
 
 import halbrand as hb
-from halbrand.adapters import import_traces, list_tools
+from halbrand.adapters import import_traces, list_tools, read_trace
 from halbrand.cli import main
 
 DOCS = Path(__file__).parent.parent / "docs/import.md"
+SPANS = DOCS.with_name("opentelemetry.md")
+FIXTURES = DOCS.parent.parent / "crates/halbrand-traces/tests/fixtures"
 ACTIONS = ("read", "search", "edit", "run", "test", "other")
 
 
@@ -23,7 +27,7 @@ def example(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     blocks = re.findall(
         r'^```\w+ title="([\w.]+)"\n(.*?)^```$', DOCS.read_text(encoding="utf-8"), re.M | re.S
     )
-    assert {name for name, _ in blocks} == {"collector.yaml", "runs.jsonl", "tools.toml"}
+    assert {name for name, _ in blocks} == {"runs.jsonl", "tools.toml"}
     for name, text in blocks:
         (tmp_path / name).write_text(text, encoding="utf-8")
     monkeypatch.chdir(tmp_path)
@@ -34,7 +38,10 @@ def test_the_format_of_our_own_imports_as_printed(
     example: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     command = "import runs.jsonl --tools tools.toml --out own.hb"
-    assert f"halbrand {command}\n" in DOCS.read_text(encoding="utf-8")
+    text = DOCS.read_text(encoding="utf-8")
+    assert f"halbrand {command}\n" in text
+    [failed] = re.findall(r"^\| Your own format \| `status` is `(\w+)` \|$", text, re.M)
+    assert f'"status": "{failed}", "reason": "the machine stopped"' in text
     assert main(command.split()) == 0
     assert "the machine stopped" in capfd.readouterr().out
     bundle = hb.Study(example / "own.hb").bundle
@@ -73,10 +80,11 @@ def layouts() -> list[tuple[str, str]]:
     text = DOCS.read_text(encoding="utf-8")
     table = text.split("| A path in your folder | Layout |\n|---|---|\n")[1].split("\n\n")[0]
     rows = [re.findall(r"`([^`]+)`", row) for row in table.splitlines()]
-    # The file that the collector of OpenTelemetry writes, and the layout below its settings.
-    collected = re.search(r"^    path: traces/(\S+)$.*?`--layout \"([^\"]+)\"`", text, re.M | re.S)
-    assert collected
-    rows.append([collected[1].replace("my-model", "gpt-5"), collected[2]])
+    # The files that the collector of OpenTelemetry writes: one for each task, or a folder.
+    text = SPANS.read_text(encoding="utf-8")
+    collected = re.findall(r"\bpath: traces/([^\s`]+).*?--layout \"([^\"]+)\"", text, re.S)
+    assert len(collected) == 2
+    rows += [(path.replace("my-model", "gpt-5"), layout) for path, layout in collected]
     return [(path, layout) for path, layout in rows]
 
 
@@ -109,3 +117,107 @@ def test_every_layout_reads_the_path_beside_it(path: str, layout: str, tmp_path:
     for name, value in names.items():
         layout = layout.replace(f"{{{name}}}", value)
     assert fnmatchcase(path, layout)
+
+
+def python_that_reads_spans() -> list[str]:
+    """The code in the last section on how to record spans. The code before it writes them."""
+    text = SPANS.read_text(encoding="utf-8").split("\n### Try one file first\n")[1]
+    return re.findall(r"^```python\n(.*?)^```$", text, re.M | re.S)
+
+
+def test_one_file_of_spans_can_be_tried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    text = SPANS.read_text(encoding="utf-8")
+    code, _ = python_that_reads_spans()
+    [path] = re.findall(r"^    path: (\S+)$", text, re.M)
+    assert f'Path("{path}")' in code
+    file = tmp_path / path
+    file.parent.mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    spans = (FIXTURES / "otel_claude_code.jsonl").read_text(encoding="utf-8")
+    file.write_text(spans, encoding="utf-8")
+    exec(compile(code, "<page>", "exec"), {})
+    assert capfd.readouterr().out.startswith("[(1, 'Read'), (2, 'Agent'), (3, 'Bash')")
+    # Without the span of the agent, the code stops with the words that the page explains.
+    lines = [line for line in spans.splitlines() if "claude_code.interaction" not in line]
+    assert len(lines) < len(spans.splitlines())
+    file.write_text("\n".join(lines), encoding="utf-8")
+    with pytest.raises(hb.TracesError) as refused:
+        exec(compile(code, "<page>", "exec"), {})
+    start, _, reason = str(refused.value).partition(": ")
+    assert f'"{start}"' in text and f"| {reason.split(', so')[0]} |" in text
+
+
+def test_a_file_of_tools_can_be_tried_on_one_file_of_spans(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    text = SPANS.read_text(encoding="utf-8")
+    code, with_tools = python_that_reads_spans()
+    [path] = re.findall(r"^    path: (\S+)$", text, re.M)
+    (tmp_path / path).parent.mkdir(parents=True)
+    shutil.copy(FIXTURES / "otel_openllmetry.json", tmp_path / path)
+    monkeypatch.chdir(tmp_path)
+    names: dict[str, object] = {}
+    with pytest.raises(hb.UnknownToolsError) as asked:
+        exec(compile(code, "<page>", "exec"), names)
+
+    # The page says which line stands above the list, and an empty line ends it.
+    [line] = re.findall(r"a list of tools below the line `(.+?)`", text)
+    _, _, tools = str(asked.value).partition(f"\n{line}\n")
+    rules = tools.partition("\n\n")[0].replace('"?"', '{ shell = "command" }')
+    [name] = re.findall(r'tools="(.+)"', with_tools)
+    [sections] = re.findall(r"section `(.+?)` counts for every harness, and `(.+?)` for", text)
+    for section in (line, *sections):
+        Path(name).write_text(f"{section}\n{rules}\n", encoding="utf-8")
+        exec(compile(with_tools, "<page>", "exec"), names)
+        assert capfd.readouterr().out == "[(1, 'shell'), (2, 'shell'), (3, 'shell')]\n"
+    # The name of the harness is in the path, which this code does not see.
+    Path(name).write_text(f"[my-harness]\n{rules}\n", encoding="utf-8")
+    with pytest.raises(hb.UnknownToolsError):
+        exec(compile(with_tools, "<page>", "exec"), names)
+
+
+def test_a_span_of_your_own_counts_by_its_attribute_and_not_by_its_name(tmp_path: Path) -> None:
+    text = SPANS.read_text(encoding="utf-8")
+    [attributes] = re.findall(r"attributes=({.+?})\)", text)
+    [(kind, of_a_run)] = ast.literal_eval(attributes).items()
+    head = f"| `{kind}` | Write the span around |\n|---|---|\n"
+    table = text.split(head)[1].split("\n\n")[0]
+    run, team, call, tool = re.findall(r"`([\w.]+)`", table)
+    assert run == of_a_run
+
+    def span(number: int, above: int, says: dict[str, str], name: str = "x", **more: int) -> object:
+        return {
+            "traceId": f"{1:032x}",
+            "spanId": f"{number:016x}",
+            "parentSpanId": f"{above:016x}" if above else "",
+            "name": name,
+            "startTimeUnixNano": str(number),
+            "endTimeUnixNano": str(100 - number),
+            "attributes": [{"key": key, "value": {"stringValue": says[key]}} for key in says],
+            **more,
+        }
+
+    rules = tmp_path / "tools.toml"
+    rules.write_text('["*"]\n"*" = "other"\n', encoding="utf-8")
+
+    def tools(*spans: object) -> list[str]:
+        file = {"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]}
+        actions = read_trace(json.dumps(file), tools=rules)
+        assert actions
+        return [name for _, name in actions.tools]
+
+    agent, shell = {kind: run}, {kind: call, tool: "shell"}
+    pair = [span(3, 2, agent), span(4, 3, shell), span(5, 2, agent), span(6, 5, shell)]
+    # An agent asks a server, which makes a call.
+    request = [span(1, 0, agent), span(3, 2, {}, kind=2), span(4, 3, shell)]
+    # What the new span is, the span above it, the other spans, and the calls that count then.
+    for value, above, others, expected in [
+        (run, 0, [span(3, 2, shell)], ["shell"]),
+        (team, 0, pair, ["shell", "shell"]),
+        (call, 1, request, ["ask"]),
+    ]:
+        assert tools(span(2, above, {kind: value, tool: "ask"}), *others) == expected
+        with pytest.raises(hb.TracesError):
+            tools(span(2, above, {}, name=value), *others)

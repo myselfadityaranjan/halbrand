@@ -449,10 +449,14 @@ fn harnesses_that_share_no_task_are_pointed_out() {
         write(root.path(), &format!("h1/{agent}/t1.traj.json"), &runs[0]);
         write(root.path(), &format!("h2/{agent}/t1.json"), &runs[1]);
     }
-    let [warning] = &plan_default(&root).report.warnings[..] else {
-        panic!("one warning")
-    };
-    assert!(warning.contains("t1.traj in h1 and t1 in h2"), "{warning}");
+    assert_eq!(
+        plan_default(&root).report.warnings,
+        [
+            "No task was run in more than one harness, so the harnesses cannot be compared: for \
+             example t1.traj in h1 and t1 in h2. If these are the same task, change the layout \
+             (--layout on the command line) so that they get the same name."
+        ]
+    );
 }
 
 #[test]
@@ -646,6 +650,8 @@ fn pokes() -> Vec<(&'static str, String)> {
     "startTimeUnixNano": "1", "attributes": [
         {"key": "codex.tool.phase", "value": {"stringValue": "dispatch"}}
     ]});
+    let question = json!({"traceId": "a".repeat(32), "spanId": "b".repeat(16),
+        "name": "run_sampling_request", "startTimeUnixNano": "1"});
     vec![
         (
             "own",
@@ -693,7 +699,7 @@ fn pokes() -> Vec<(&'static str, String)> {
                 json!({"type": "response_item", "payload": {"type": "poke_call"}}),
             ]),
         ),
-        ("otel", json!({"resourceSpans": [{"scopeSpans": [{"spans": [span]}]}]}).to_string()),
+        ("otel", json!({"resourceSpans": [{"scopeSpans": [{"spans": [span, question]}]}]}).to_string()),
     ]
 }
 
@@ -2336,6 +2342,42 @@ fn harbor_trials_keep_their_reward_and_cost_and_can_have_the_newer_log() {
     assert_eq!((outcome.score, outcome.cost_usd), (None, Some(0.6)));
     let plain = plan_default(&folder());
     assert!(plain.trials.iter().all(|trial| trial.outcome.is_none()));
+}
+
+#[test]
+fn a_log_of_spans_in_a_trial_of_harbor_has_the_same_warnings_as_elsewhere() {
+    let root = TempDir::new().unwrap();
+    for (name, model) in [("1", "a"), ("2", "b")] {
+        harbor_trial(root.path(), name, model, json!({}));
+        let spans = include_str!("fixtures/otel_claude_code.jsonl");
+        write(
+            root.path(),
+            &format!("job/{name}/agent/trajectory.json"),
+            spans,
+        );
+    }
+    let report = plan(&root, "harbor").unwrap().report;
+    let left_out = "Tool calls in OpenTelemetry traces that a subagent made";
+    let warnings = report.warnings.iter();
+    let warnings = warnings.filter(|warning| warning.starts_with(left_out));
+    assert_eq!(warnings.count(), 1, "{:?}", report.warnings);
+}
+
+#[test]
+fn only_a_file_that_cannot_be_read_may_be_no_run_of_its_own() {
+    let refused = |second: &str| {
+        let root = TempDir::new().unwrap();
+        write(root.path(), "h/a/1/t.json", trace());
+        write(root.path(), "h/a/2/t.json", second);
+        problem(plan(&root, "{harness}/{agent}/*/{task}.json"))
+    };
+    let unread = "h/a/2/t.json cannot be read, so it may be no run of its own";
+    assert!(refused("{").contains(unread));
+    // The file of a run that was cut short is still about a run.
+    let cut_short = trace().replace("LimitsExceeded", "RateLimitError");
+    let refused = refused(&cut_short);
+    assert!(refused.contains("h/a/2/t.json is the second"), "{refused}");
+    assert!(!refused.contains("cannot be read"), "{refused}");
 }
 
 #[test]

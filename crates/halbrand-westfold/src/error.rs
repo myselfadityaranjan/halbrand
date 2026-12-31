@@ -114,7 +114,7 @@ pub enum WestfoldError {
         trial_id: String,
     },
 
-    /// The group is left out, because its name can be any text.
+    /// Runs of one group are in different parts of the study.
     #[error(
         "split leakage detected: trials '{}' ({}) and '{}' ({}) belong to one group, so they need \
          the same part of the study; correct the splits if you made them yourself, or make a new \

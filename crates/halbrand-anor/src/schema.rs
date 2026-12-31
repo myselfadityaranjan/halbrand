@@ -837,15 +837,18 @@ pub fn validate_label_trust(
     if !(0.0..=1.0).contains(&label.confidence) {
         return Err(invalid("confidence", "must be from 0 to 1", Some(trial)));
     }
-    match label.source {
-        LabelSource::VerifiedLab => Ok(()),
-        LabelSource::Inferred if allow_inferred => Ok(()),
-        LabelSource::SelfDeclared if allow_self_declared => Ok(()),
-        other => Err(AnorError::UntrustedLabelSource {
-            trial_id: label.trial_id.clone(),
-            source_kind: format!("{other:?}"),
-        }),
+    let (source, is_trusted) = match label.source {
+        LabelSource::VerifiedLab => ("verified_lab", true),
+        LabelSource::Inferred => ("inferred", allow_inferred),
+        LabelSource::SelfDeclared => ("self_declared", allow_self_declared),
+    };
+    if is_trusted {
+        return Ok(());
     }
+    Err(AnorError::UntrustedLabelSource {
+        trial_id: label.trial_id.clone(),
+        source_kind: source.to_owned(),
+    })
 }
 
 /// Fails if two labels of one trial name different agents. Takes pairs of trial and target.

@@ -53,8 +53,8 @@ pub struct PlanReport {
     pub sealed_missing_slots: Vec<MissingSlot>,
     /// Known trials without a label or a runner, so that nothing says which run they are.
     pub unrecorded_trials: usize,
-    /// The runners and conditions that every agent is expected in on every task. A known trial in
-    /// any part names them.
+    /// The harnesses in which every agent should run every task. A known trial in any part names
+    /// them.
     pub runners: Vec<String>,
     /// The conditions under which every agent should run every task.
     pub conditions: Vec<String>,
@@ -191,7 +191,7 @@ pub enum WarningCode {
     NoSharedRunner,
     /// The recording setup alone names the agent.
     SetupNamesAgent,
-    /// A factor listed in `vary` moves together with the agent.
+    /// Some agent never ran under some value of a field in `vary`.
     FactorNotCrossed,
     /// An agent has no usable run in a part that the results depend on.
     AgentNeverRan,

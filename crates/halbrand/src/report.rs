@@ -51,6 +51,7 @@ impl Study {
     /// Puts the stored reports of all steps together. It leaves out what was made from withdrawn
     /// records, and a test that no longer describes the study.
     pub fn report(&self) -> Result<StudyReport> {
+        self.stop.check()?;
         let names = ["plan.json", "check.json", "audit.json", FIT, EVALUATION];
         let mut stored = self.bundle.reports(&names)?;
         let mut test = Ok(None);

@@ -161,6 +161,12 @@ impl From<BundleError> for Error {
     }
 }
 
+impl From<AnorError> for Error {
+    fn from(error: AnorError) -> Self {
+        BundleError::from(error).into()
+    }
+}
+
 /// The step that writes a file of a study.
 pub(crate) fn writer_of(file: &str) -> Option<&'static str> {
     if let Some(model) = file.strip_prefix("model/") {

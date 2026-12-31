@@ -64,7 +64,7 @@ impl Default for NineAgents {
 impl NineAgents {
     /// Makes the study for a seed. The splits are left to the plan.
     pub fn study(&self, seed: u64) -> Result<MadeUpStudy, DemoError> {
-        let mut study = MadeUpStudy::new("niniel-9agent-v1", study_toml(AGENTS.len(), seed)?);
+        let mut study = MadeUpStudy::new("nine-agents-v1", study_toml(AGENTS.len(), seed)?);
         let mut rng = Rng::new(seed, 0);
         let known = AGENTS.map(|agent| (agent, PlannedRole::Known));
         let outsiders = OUTSIDERS.map(|agent| (agent, PlannedRole::Outsider));

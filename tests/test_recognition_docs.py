@@ -19,8 +19,8 @@ import pytest
 
 import halbrand as hb
 from halbrand import reports
-from halbrand.hollin import RobustContinuityComparator
-from halbrand.niniel import write_harness_traces
+from halbrand.continuity import RobustContinuityComparator
+from halbrand.demo import write_harness_traces
 from study_factory import make_study, trial
 
 ROOT = Path(__file__).parent.parent
@@ -131,6 +131,7 @@ def test_the_reasons_for_no_distance_are_the_ones_in_the_table() -> None:
     comparator = RobustContinuityComparator(
         min_feature_overlap=2, allowed_input_modes=("mouse_keyboard", "touch")
     ).fit_population(rows, valid, **names_and_units, people=range(40))
+    assert f"`min_samples` values, {comparator.min_samples} by default" in page("continuity")
     profile = comparator.enroll("p", rows[:5], valid[:5], **names_and_units)
     other: list[dict[str, Any]] = [
         {"feature_names": ["b", "a"]},

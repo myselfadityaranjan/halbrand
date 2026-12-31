@@ -50,6 +50,8 @@ There are four ways to get a study:
 
 If you press Ctrl-C, a call stops. If it was nearly done, its result can still be in the study. If another program is changing the same study, a call waits until that is done. After a second it says so through Python's `logging`, under the name `halbrand`.
 
+You can use Halbrand in several threads or processes at once, such as those of `multiprocessing`. If you give a study to another process, it gets the path and opens the same folder. Each call uses all cores of the computer. To leave some for the other processes, set the environment variable [`RAYON_NUM_THREADS`](how-it-is-built.md#how-fast-it-is).
+
 ## Types for your editor
 
 The reports have types in `halbrand.reports`. With them, an editor can complete the keys, and mypy can check them:
@@ -138,6 +140,32 @@ print(len(x), "runs with", len(table["feature_names"]), "features")
 - `table["feature_names"]` names the columns. [What each view measures](features.md) explains them.
 - An imported study counts steps, so `cutoffs_ms=[10]` means the first 10 steps here.
 - Look at the runs of the part `test` once, at the very end. Only `study.evaluate()` keeps count of how often that happened.
+
+## Single calculations
+
+These functions work on plain values, without a study. `help` shows an example of each, such as `help(hb.grouped_interval)`.
+
+| Function | What it is for |
+| --- | --- |
+| `grouped_interval` | How far a success rate can be off, if some runs are related, such as those on one task |
+| `clopper_pearson_ci` | The same, if no two runs are related |
+| `zero_error_upper_bound` | How high the error rate can be if you saw no error at all |
+| `grouped_bootstrap_ci` | How far a ratio of two sums can be off, such as the cost of each solved task. With few groups, it is more than this says. |
+| `brier_calibration` | Whether something happens as often as the probabilities of a model say |
+| `extract_features` | [The numbers that a model reads](#features-for-a-model-of-your-own) |
+| `replay_and_extract_batch` | The same for one view and one cutoff, with the events behind each number |
+| `descriptor_for_view` | The names, units and meanings of [the numbers of a view](features.md) |
+| `to_server_clock` | Turns the times of a [web page](browser.md#times-of-the-device) into times of your server |
+| `analyze_coverage` | Which runs are missing until every agent did every task in every harness |
+| `assign_grouped_splits` | Shares runs out between the [parts](concepts.md#part) of a study, and keeps related ones together |
+| `verify_disjoint_splits` | Checks that no group of related runs is in two parts |
+| `validate_assignments` | Checks [rows of `assignments.parquet`](data-contract.md#assignmentsparquet) before you write them |
+| `validate_labels` | The same for the names of the agents, in `labels.parquet` |
+| `parse_study_toml` | What a [`study.toml`](settings.md) says, with every setting that it leaves out |
+| `compute_frontier` | How many outsiders any rule has to name by mistake to get 0, 1, 2 or more tasks right. This is [the audit](feasibility.md) for a table of your own. |
+| `zero_budget_intersection` | Which tasks a rule can get right without naming any outsider |
+| `empirical_ceiling` | How many runs the best rule names right if it has to name them all |
+| `profile_threshold_gap` | Whether [another threshold](continuity.md#would-another-threshold-help) can help to recognise a person |
 
 ## Train in one harness and test in another
 

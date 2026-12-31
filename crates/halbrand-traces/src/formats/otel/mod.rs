@@ -1,7 +1,9 @@
 //! Traces of OpenTelemetry in OTLP JSON, which many tools can write.
 
+mod links;
 mod names;
 mod runs;
+mod same;
 mod span;
 
 use std::cmp::Reverse;
@@ -11,17 +13,17 @@ use halbrand_anor::shortened;
 use serde::de::IgnoredAny;
 use serde_json::Value;
 
+use self::links::Role;
 use self::names::{
-    AGENT_NAME, ANY_TOOLS, CONVERSATION, KINDS, MODEL, NOT_RUN, OPERATION, OPERATIONS, SERVICE,
-    TOOL_CALLS,
+    AGENT_NAME, ANY_TOOLS, CONVERSATION, KINDS, MODEL, OPERATION, SERVICE, TOOL_CALLS,
 };
-use self::runs::{find_runs, Found, Role, Run};
-use self::span::{read_spans, Span};
+use self::runs::{find_runs, Found, Run};
+use self::span::{read_spans, Programs, Span};
 use super::outage::{refuse_outage, refuse_outage_code};
 use super::Traces;
 use crate::action::Actions;
 use crate::json::parse_json;
-use crate::recorder::Recorder;
+use crate::recorder::{Recorder, Step};
 use crate::spans::{Spans, NAMES_SHOWN, SHOWN};
 use crate::tools::is_name;
 use crate::trace::{Context, Origin, Outcome, Trace, TraceError};
@@ -47,9 +49,9 @@ pub(crate) fn is_export_start(start: &str) -> bool {
 
 /// Reads the lines of an export, which always holds a run or an error.
 pub(crate) fn read(lines: &[Value], context: Context) -> Traces {
-    let mut spans = Vec::new();
+    let (mut programs, mut spans) = (Programs::new(), Vec::new());
     for line in lines {
-        read_spans(line, &mut spans)?;
+        read_spans(line, &mut programs, &mut spans)?;
     }
     if spans.is_empty() {
         return Err(TraceError::NoSpans);
@@ -59,7 +61,8 @@ pub(crate) fn read(lines: &[Value], context: Context) -> Traces {
         roles,
         of_subagents,
         outside,
-    } = find_runs(&spans);
+        without_calls,
+    } = find_runs(&spans)?;
     let file = File {
         spans: &spans,
         roles: &roles,
@@ -71,8 +74,8 @@ pub(crate) fn read(lines: &[Value], context: Context) -> Traces {
         return Err(file.no_calls(0, 0..spans.len()));
     }
     runs.sort_by_cached_key(|run| {
-        let of_run = run.agent.iter().chain(&run.calls);
-        of_run.filter_map(|at| spans[*at].start).min()
+        let starts = run.spans.iter().filter_map(|at| spans[*at].start);
+        starts.min()
     });
     let traces = runs.iter().zip(1..).map(|(run, number)| {
         let mut trace = file.read(run);
@@ -83,8 +86,10 @@ pub(crate) fn read(lines: &[Value], context: Context) -> Traces {
     if let Some(first) = traces.first_mut().and_then(|t| t.origin.spans.as_mut()) {
         let others = lines.iter().filter(|line| line.get(SIGNALS[0]).is_none());
         first.skipped_lines = others.count();
+        first.traces_without_calls = without_calls;
         first.calls_of_subagents += of_subagents;
         first.calls_outside = outside;
+        first.unknown_operations = file.unknown_operations();
     }
     Ok(traces)
 }
@@ -123,10 +128,8 @@ impl File<'_> {
                 .map(|(name, value)| (name.to_owned(), shortened(value, SHOWN)))
                 .collect(),
             conversation: conversation.map(|(_, id)| id.to_owned()),
-            unknown_operations: self.unknown_operations(run),
             has_agent: agent.is_some(),
             lacks_spans: run.lacks_spans,
-            nested_calls: run.nested_calls,
             calls_of_subagents: run.of_subagents,
             ..Spans::default()
         };
@@ -161,14 +164,18 @@ impl File<'_> {
         agents.map(|at| &self.spans[*at])
     }
 
-    /// Those of them that say how the run ended. If another one started after an agent had ended,
-    /// the run went on, whatever happened to the first.
+    /// Those of them that say how the run ended, or the steps if no agent stands around it. If
+    /// another one started after one had ended, the run went on, whatever happened to the first.
     fn last_agents<'s>(&'s self, run: &'s Run) -> Vec<&'s Span<'s>> {
-        let last_start = self.agents(run).filter_map(|agent| agent.start).max();
+        let is_step = |at: &&usize| matches!(self.roles[**at], Role::Step);
+        let steps = run.spans.iter().filter(is_step);
+        let steps = steps.map(|at| &self.spans[*at]);
+        let all: Vec<_> = self.agents(run).chain(steps).collect();
+        let last_start = all.iter().filter_map(|agent| agent.start).max();
         let is_last = |agent: &&Span| {
             agent.start >= last_start || agent.end.is_none_or(|end| Some(end) > last_start)
         };
-        self.agents(run).filter(is_last).collect()
+        all.into_iter().filter(is_last).collect()
     }
 
     fn read_actions(
@@ -177,6 +184,9 @@ impl File<'_> {
         last_agents: &[&Span],
         found: &mut Spans,
     ) -> Result<Actions, TraceError> {
+        if let Some(doubt) = &run.doubt {
+            return Err(doubt.clone());
+        }
         for error in last_agents.iter().map(|agent| agent.error()) {
             refuse_outage(error)?;
             refuse_outage_code(error)?;
@@ -195,21 +205,18 @@ impl File<'_> {
             };
             let tool = call.tool.ok_or_else(|| lacks("name of its tool"))?;
             let start = span.start.ok_or_else(|| lacks("usable start time"))?;
-            calls.push((start, tool, span, call.tools));
+            calls.push((start, tool, span, call));
         }
-        // Spans are written when they end. Those that start together stay as they are in the file.
-        calls.sort_by_key(|(start, ..)| *start);
 
-        let mut tables = calls.iter().map(|(.., tools)| *tools);
+        let mut tables = calls.iter().map(|(.., call)| call.tools);
         let table = tables.next().filter(|first| tables.all(|t| t == *first));
         let Context { tools, harness } = self.context;
         let tables = [table.unwrap_or(ANY_TOOLS), ANY_TOOLS];
         let mut recorder = Recorder::new(tools.of(harness, &tables));
-        let mut times = Vec::new();
-        for (start, tool, span, _) in calls {
-            found.lacks_attributes |= span.has_lost_attributes;
+        let (mut times, mut steps) = (Vec::new(), Vec::new());
+        for (start, tool, span, call) in calls {
             found.lacks_ends |= span.end.is_none();
-            if span.shows(NOT_RUN.0) {
+            if call.never_ran {
                 recorder.request();
                 found.calls_not_run += 1;
                 continue;
@@ -217,32 +224,47 @@ impl File<'_> {
             let arguments = span.arguments();
             found.calls += 1;
             found.calls_without_arguments += usize::from(arguments.is_none());
-            found.written_by.extend(
-                span.written_by
-                    .filter(|name| is_name(name))
-                    .map(str::to_owned),
-            );
+            let library = span.written_by.map(|name| shortened(name, SHOWN));
+            found.written_by.extend(library);
             times.push((start, span.end.unwrap_or(start)));
-            let ms = i64::try_from(start / NANOSECONDS_PER_MS).ok();
-            recorder.call(tool, &arguments.map_or(Value::Null, Value::Object), ms);
+            let step = recorder.read(tool, &arguments.map_or(Value::Null, Value::Object));
+            steps.push((start, step, tool, span.end));
         }
-        found.lacks_ends |= last_agents.iter().any(|agent| agent.end.is_none());
-        found.lacks_attributes |= last_agents.iter().any(|agent| agent.has_lost_attributes);
+        // Spans are written when they end. Some clocks count only milliseconds, so calls at the same
+        // time can have the same start.
+        steps.sort_unstable();
+        for at_once in steps.chunk_by(|one, other| one.0 == other.0) {
+            let is_over = |call: &(u64, Step, &str, Option<u64>)| call.3 == Some(call.0);
+            let ends = at_once.first().zip(at_once.last());
+            let others = ends.filter(|(one, other)| (one.1, one.2) != (other.1, other.2));
+            if let Some((one, other)) = others.filter(|_| at_once.iter().any(is_over)) {
+                return Err(TraceError::NotProven {
+                    problem: format!(
+                        "two calls began in the same moment and one ended in it, so nothing says \
+                         which came first: '{}' and '{}'. Record the times of spans more exactly",
+                        shortened(one.2, SHOWN),
+                        shortened(other.2, SHOWN)
+                    ),
+                });
+            }
+            for (start, step, tool, _) in at_once {
+                let ms = i64::try_from(start / NANOSECONDS_PER_MS).ok();
+                recorder.add((*tool).to_owned(), *step, ms);
+            }
+        }
+        times.sort_unstable();
         found.overlapping_calls = overlapping(&times);
         Ok(recorder.finish(None))
     }
 
     /// Operations that Halbrand does not know, one of which could be the call of a tool.
-    fn unknown_operations(&self, run: &Run) -> BTreeSet<String> {
-        let others = run.spans.iter().filter(|at| {
-            let role = self.roles[**at];
-            matches!(role, Role::Other)
+    fn unknown_operations(&self) -> BTreeSet<String> {
+        let unknown = self.roles.iter().filter_map(|role| match role {
+            Role::Unknown(name) if is_name(name) => Some(*name),
+            // It can be a text that somebody wrote.
+            Role::Unknown(_) => Some("one that is no plain name"),
+            _ => None,
         });
-        let names = others.filter_map(|at| self.spans[*at].text(OPERATION));
-        let is_known = |name: &str| {
-            name.contains("memory") || OPERATIONS.iter().any(|(known, _)| *known == name)
-        };
-        let unknown = names.filter(|name| is_name(name) && !is_known(name));
         unknown.map(str::to_owned).collect()
     }
 

@@ -41,8 +41,10 @@ impl AuditOptions {
         for (setting, value) in given {
             *setting = value.unwrap_or(*setting);
         }
-        settings.check().map_err(Error::Setting)?;
-        Ok(settings)
+        match settings.problem() {
+            Some(problem) => Err(Error::Setting(problem)),
+            None => Ok(settings),
+        }
     }
 }
 
@@ -52,6 +54,7 @@ impl Study {
     /// Each view is solved twice: for models that read its numbers, and for models that read its
     /// exact key. The trials that are kept for calibration and for the test are not looked at.
     pub fn audit(&self, options: &AuditOptions) -> Result<AuditReport> {
+        self.stop.check()?;
         let mut contents = self.bundle.load()?;
         let settings = options.applied_to(contents.study.audit.clone())?;
         let plan = plan::before_a_step(&mut contents, &self.stop)?;

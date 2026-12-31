@@ -10,13 +10,13 @@ import random
 from collections.abc import Iterator
 
 import halbrand as hb
-from halbrand.hollin import (
+from halbrand.continuity import (
     ContinuityComparison,
     RobustContinuityComparator,
     evaluate_continuity_cohort,
     select_continuity_threshold,
 )
-from halbrand.niniel import companion_continuity_cohort
+from halbrand.demo import companion_continuity_cohort
 
 FEATURES = {"feature_names": ["key_gap", "path_efficiency"], "units": ["milliseconds", "ratio"]}
 ALL_VALID = [[True, True]] * 6

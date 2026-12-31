@@ -9,8 +9,8 @@ use halbrand::errors::{
     AnorError, BundleError, CheckError, EstelError, GilError, HollinError, ImportError, IthilError,
     Stale, ToolMapError, UnknownTools, WestfoldError,
 };
-use halbrand::records::Record;
-use halbrand::{Error, Study};
+use halbrand::records::{Manifest, Record, Tables, WithdrawalLedger};
+use halbrand::{Error, Layout, Study, ToolMap};
 
 /// Fails to compile if one of these types has no such name.
 macro_rules! names {
@@ -133,6 +133,23 @@ fn a_program_can_match_on_the_error_inside_an_error() {
     assert_eq!(kind(&error.unwrap_err()), "no folder");
     let error = rows::<halbrand::records::LabelRecord>(&Study::open(&nowhere)).unwrap_err();
     assert_eq!(kind(&error.into()), "no study");
+}
+
+#[test]
+fn the_exact_error_of_a_call_becomes_the_error_of_every_step() {
+    let files: Result<Tables, BundleError> = Study::open("nowhere").bundle().tables();
+    assert!(matches!(files.unwrap_err().into(), Error::Study(_)));
+    let layout: Result<Layout, ImportError> = "{nobody}".parse();
+    assert!(matches!(layout.unwrap_err().into(), Error::Import(_)));
+    let tools: Result<ToolMap, ToolMapError> = "no table".parse();
+    assert!(matches!(tools.unwrap_err().into(), Error::Tools(_)));
+    let manifest: Result<Manifest, AnorError> = Manifest::from_json("no manifest");
+    assert!(matches!(manifest.unwrap_err().into(), Error::Study(_)));
+    let mut ledger = WithdrawalLedger::new();
+    ledger.revoke("report/fit.json", "asked");
+    let withdrawn: Result<(), AnorError> = ledger.ensure_permitted("report/fit.json");
+    let error = withdrawn.unwrap_err().into();
+    assert!(matches!(error, Error::Revoked { step: "fit", .. }));
 }
 
 #[test]

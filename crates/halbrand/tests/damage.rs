@@ -456,9 +456,10 @@ fn check_damage(file: usize, place: usize, damage: &Damage, is_recorded: bool) {
         let is_plain = |c: char| c == '\n' || !c.is_control();
         assert!(text.chars().all(is_plain), "{place}: {step}: {text:?}");
         let is_a_name = NAMES.iter().any(|name| what.contains(name)) || !name.ends_with(".parquet");
-        // They name a trial and a setting, because nobody could act on them otherwise.
+        // They name a trial, a setting and a view, because nobody could act on them otherwise.
         let is_on_purpose = text.contains(") of the first test;")
-            || text.contains(" changed since training, from ");
+            || text.contains(" changed since training, from ")
+            || text.starts_with("unrecognized view name: ");
         let may_show = is_on_purpose || (is_a_name && found.said.is_ok());
         assert!(
             may_show || !text.contains("SECRET"),
@@ -492,6 +493,23 @@ fn an_event_that_names_no_trial_stops_every_step() {
     let mut files = whole().files.keys();
     let file = files.position(|file| file == "observations.parquet");
     check_damage(file.unwrap(), 0, &Damage::Value(Odd::Nothing), true);
+}
+
+/// Chance seldom finds these two, whose names an error repeats.
+#[test]
+fn an_error_that_names_a_value_of_a_training_shows_it_in_print() {
+    let files = &whole().files;
+    let file = files.keys().position(|name| name == "report/fit.json");
+    let report = serde_json::from_slice(&files["report/fit.json"]).unwrap();
+    let mut paths = Vec::new();
+    places(&report, "", &mut paths);
+    for (path, odd) in [
+        ("/settings/extract", Odd::NotANumber),
+        ("/view", Odd::Hostile),
+    ] {
+        let place = paths.iter().position(|found| found == path);
+        check_damage(file.unwrap(), place.unwrap(), &Damage::Value(odd), true);
+    }
 }
 
 proptest! {

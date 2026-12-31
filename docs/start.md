@@ -87,7 +87,7 @@ CAN'T TELL. The harness may matter, but these tasks do not settle it.
                                               across      42%       89%       94%       94%
   careful vs twin-a  editor, terminal     40  within      76%       98%      100%      100%
                                               across      55%       98%       99%       99%
-  ... and 2 more, listed with --json
+  ... and 2 more, listed in the JSON report (--json on the command line)
   -> Collect more tasks. If the harness does not matter, about 660 should settle it, of which a
      part is again kept for later tests.
 ...
@@ -118,7 +118,7 @@ CAN'T TELL. The gap between their scores may change, but these tasks do not sett
   Agents             Harness   Tasks          Scores     Gap      Change (95%)
   careful vs twin-b  editor       40  0.750 vs 0.600  +0.150            +0.200
                      terminal         0.650 vs 0.700  -0.050  [-0.141, +0.541]
-  ... and 5 more, listed with --json
+  ... and 5 more, listed in the JSON report (--json on the command line)
 ...
 ```
 

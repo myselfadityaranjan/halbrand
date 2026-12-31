@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 import halbrand as hb
+from halbrand import cli
 
 ROOT = Path(__file__).parent.parent
 PAGE = (ROOT / "docs" / "pipelines.md").read_text(encoding="utf-8")
@@ -281,6 +282,29 @@ def test_the_workflows_are_valid_and_use_actions_at_a_commit() -> None:
             assert ("run" in step) != ("uses" in step)
             uses = step.get("uses")
             assert uses is None or re.fullmatch(r"actions/[a-z-]+@[0-9a-f]{40}", uses)
+
+
+def test_every_report_has_the_fields_in_the_table(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    table = PAGE.split("| Field | Meaning |\n| --- | --- |\n")[1].split("\n\n")[0]
+    fields = re.findall(r"^\| `(\w+)` \| (.*) \|$", table, re.M)
+    assert len(fields) == len(table.splitlines())
+    traces = str(tmp_path / "traces")
+    assert cli.main(["demo", "--traces", traces]) == 0
+    capfd.readouterr()
+    commands = {
+        "diff": ["diff", traces, traces, "--agents", "careful,quick"],
+        "check": ["check", traces],
+    }
+    for command, words in commands.items():
+        assert cli.main([*words, "--json"]) == 3
+        report = json.loads(capfd.readouterr().out)
+        assert [name for name, _ in fields if name not in report] == []
+        meaning = dict(fields)
+        assert command == report["command"] and f"`{command}`" in meaning["command"]
+        [answers] = re.findall(rf"For `{command}`: ([^.]*)", meaning["answer"])
+        assert report["answer"] in re.findall(r"`(\w+)`", answers)
 
 
 def test_the_table_of_exit_codes_is_that_of_the_program() -> None:

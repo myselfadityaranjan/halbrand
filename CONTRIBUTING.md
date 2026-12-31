@@ -79,8 +79,8 @@ Some changes need one more step:
 
 - **Every run counts.** If a run cannot be used, say so and say why. Never leave it out in silence.
 - **An unclear answer is an answer.** Report "can't tell" rather than a guess.
-- **Test data is made up.** Files under `tests/` and `python/halbrand/niniel/` must not contain anything from real people or private traces.
-- **Internal names stay inside.** Users see words such as harness, study and step, and not the names of the crates.
+- **Test data is made up.** Tests and the studies of `halbrand demo` must not contain anything from real people or private traces.
+- **Internal names stay inside.** The crates have names of their own, such as `halbrand-hollin` for the models. [How Halbrand is built](docs/how-it-is-built.md#the-crates) explains them. Users see words such as harness, study and step instead, also in the names of Python modules.
 
 ## Rules for the documentation
 
@@ -115,16 +115,30 @@ pytest tests/test_docs_python.py
 
 If the output of a command changes, the test fails and shows what is printed now. Correct the page then.
 
-Some tables repeat what the code says, such as those in `commands.md`, `settings.md`, `reports.md`, `features.md` and `data-contract.md`. Tests compare them with the code. If you add an option, a setting or a field, the test tells you which row is missing.
+Some tables repeat what the code says, such as those in `commands.md`, `settings.md`, `reports.md`, `features.md`, `data-contract.md` and `opentelemetry.md`. Tests compare them with the code. If you add an option, a setting, a field or a reason to refuse a trace, the test tells you which row is missing.
 
 ## Make a release
 
 The workflow `Release` builds and tests the wheels for Linux (x86_64 and arm64), macOS and Windows, and the source package.
 
-1. Set the new version in `pyproject.toml`, in `Cargo.toml` (once for the workspace and once for each crate under `[workspace.dependencies]`) and in `packages/halbrand-browser/package.json`.
-2. Put the date into `CHANGELOG.md`, go through `KNOWN_ISSUES.md`, and merge this to `main`.
-3. Push a tag with the version, such as `v0.3.0`. The workflow puts the tested files on a draft of a GitHub release.
-4. Read the draft, add the notes and publish it.
+1. Put the new version into these files:
+   - `pyproject.toml`
+   - `Cargo.toml`, once for the workspace and once for each crate under `[workspace.dependencies]`
+   - `packages/halbrand-browser/package.json`, and the name of the package file in the `README.md` next to it
+   - `KNOWN_ISSUES.md`, in the first sentence. Go through the page too, and change the date there.
+   - `CHANGELOG.md`, in the first heading, with the date of the release
+2. Write the version into the lock files. Nothing else should change in them:
+
+   ```sh
+   cargo update --workspace
+   cargo update --workspace --manifest-path fuzz/Cargo.toml
+   (cd packages/halbrand-browser && npm install --package-lock-only)
+   ```
+
+3. Run `maturin develop` and `pytest tests/test_packaging.py`. The test names every place that you forgot.
+4. Merge this to `main`.
+5. Push a tag with the version, such as `v0.3.0`. The workflow puts the tested files on a draft of a GitHub release.
+6. Read the draft, add the notes and publish it.
 
 Do not upload packages that you built on your own computer. They contain the names of your folders.
 

@@ -6,7 +6,7 @@ from dataclasses import asdict, replace
 
 import pytest
 
-from halbrand.hollin import (
+from halbrand.continuity import (
     ContinuityComparison,
     RobustContinuityComparator,
     evaluate_continuity_cohort,

@@ -8,8 +8,9 @@ from typing import Any
 import pytest
 
 import halbrand as hb
+from halbrand._bridge import replay_bounded_queue
 from halbrand.cli import main
-from halbrand.niniel import east_west_panel
+from halbrand.demo import east_west_panel
 from halbrand.storage import RunBundle
 from study_factory import event, make_study, study_toml, trial
 
@@ -258,7 +259,7 @@ def test_fault_11_runtime_overload(tmp_path: Path) -> None:
         for t in rows:
             if t["trial_id"] in ("fit0/A/X", "test0/A/X"):
                 sent = [event(t["trial_id"], i, k, 100 + 100 * i) for i, k in enumerate(t["kinds"])]
-                queue = hb.replay_bounded_queue(t["trial_id"], sent, capacity, 800)["ingestion"]
+                queue = replay_bounded_queue(t["trial_id"], sent, capacity, 800)["ingestion"]
                 t["kinds"] = t["kinds"][:capacity]
                 t["assignment"]["dropped_events"] = queue["dropped_count"]
         return make_study(tmp_path / name, rows, views=("counts_v1",), extra=CLOSED_SET)

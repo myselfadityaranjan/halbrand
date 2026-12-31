@@ -109,7 +109,7 @@ impl Verdict {
             }
             Self::TooFewTasks => {
                 "Run both agents on more independent tasks in both harnesses. A check takes at \
-                 least 10, and a NO at least 30."
+                 least 10, and a NO nearly always 30 or more."
             }
             Self::VersionsDiffer => {
                 "Run them in the same version of at least one harness, and record it."
@@ -366,8 +366,8 @@ impl Comparison {
         match (self.verdict, self.enough_with_held_back) {
             (Verdict::TooFewTasks, true) => Some(
                 "Run both agents on more independent tasks in both harnesses. With the ones that \
-                 are kept for later tests, there would be enough to check, but a NO takes at \
-                 least 30.",
+                 are kept for later tests, there would be enough to check, but a NO nearly \
+                 always takes at least 30.",
             ),
             (_, true) => Some(
                 "The tasks that are kept for later tests should be enough. To use them, make the \
@@ -544,6 +544,8 @@ impl Serialize for Report {
 
 /// Longer lists are left to the full report.
 const MOST_ROWS: usize = 8;
+/// The full report, for readers of the command line, of a Rust program and of Python.
+const IN_JSON: &str = "the JSON report (--json on the command line)";
 /// A table shows this many rows before the notes below it are shortened.
 const FEW_ROWS: usize = 3;
 const MOST_CUTOFFS: usize = 4;
@@ -663,9 +665,9 @@ impl Report {
                 0 => {}
                 all if *shown == 0 => {
                     let all = count(all, "comparison");
-                    lines.push(format!("  {all}, listed with --json"));
+                    lines.push(format!("  {all}, listed in {IN_JSON}"));
                 }
-                more => lines.push(format!("  ... and {more} more, listed with --json")),
+                more => lines.push(format!("  ... and {more} more, listed in {IN_JSON}")),
             }
             if let (About::Behaviour(rows), true) = (&section.about, with_remarks) {
                 let remarks = self.remarks(&rows[..*shown]);
@@ -936,16 +938,17 @@ impl Report {
                     "Within and across: how often a classifier knows which run is whose, if it \
                      learned in the same harness (within) or in the other (across). 50% is a coin \
                      toss."
+                        .to_owned()
                 }
-                false => {
+                false => format!(
                     "Within and across: how often a classifier says correctly which of two runs of \
                      a task is whose, if it learned from other tasks in the same harness (within) \
                      or in the other (across). 50% is a coin toss. Below 50%, it swaps the \
-                     two. It sees only the type, order and number of actions. Each number is the \
-                     mean of both harnesses, and `--json` has both."
-                }
+                     two. It sees only the type, order and number of actions. Each number is a \
+                     mean; {IN_JSON} has it for each harness."
+                ),
             };
-            notes.push(note.to_owned());
+            notes.push(note);
         }
         if let Some(tasks) = self.tasks_in_groups.filter(|_| self.has_related_tasks()) {
             notes.push(format!(
@@ -1082,14 +1085,12 @@ impl Report {
     fn not_compared(&self, is_counted: bool) -> Vec<String> {
         let all = self.not_compared.len();
         if is_counted && all > 0 {
-            return vec![
-                "Some runs were not compared because of their versions. They are listed with \
-                 --json."
-                    .into(),
-            ];
+            return vec![format!(
+                "Runs left out for their versions are listed in {IN_JSON}."
+            )];
         }
         let shown = self.not_compared.iter().take(MOST_ROWS);
-        let more = (all > MOST_ROWS).then(|| "More such runs are listed with --json.".into());
+        let more = (all > MOST_ROWS).then(|| format!("More such runs are listed in {IN_JSON}."));
         shown.map(NotCompared::to_string).chain(more).collect()
     }
 
@@ -1109,7 +1110,7 @@ impl Report {
         let more = list.len().saturating_sub(MOST_ROWS);
         list.truncate(MOST_ROWS);
         if more > 0 {
-            list.push(format!("and {more} more, listed with --json"));
+            list.push(format!("and {more} more, listed in {IN_JSON}"));
         }
         (!list.is_empty()).then(|| {
             let which = match is_counted {
@@ -1533,7 +1534,7 @@ YES. The gap between the scores of these agents changes with the harness.
 - Within and across: how often a classifier says correctly which of two runs of a task is whose,
   if it learned from other tasks in the same harness (within) or in the other (across). 50% is a
   coin toss. Below 50%, it swaps the two. It sees only the type, order and number of actions.
-  Each number is the mean of both harnesses, and `--json` has both.
+  Each number is a mean; the JSON report (--json on the command line) has it for each harness.
 - If some tasks are related, such as tasks from one repository, the answers are too sure. Name
   their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.
 - The harness alone: runs of one agent in two harnesses are told apart 71% to 92% of the time.
@@ -1857,14 +1858,15 @@ YES. The gap between the scores of these agents changes with the harness.
         assert_eq!(
             said,
             "-> Run both agents on more tasks in both harnesses. With the ones that are kept for \
-             later tests, there would be enough to check, but a NO takes at least 30."
+             later tests, there would be enough to check, but a NO nearly always takes at least \
+             30."
         );
         // 9 of 100 seen and 11% more make 9.99.
         let (_, said) = advice_after_a_plan((0.0, 0.0), 9, 11);
         assert_eq!(
             said,
             "-> Run both agents on more tasks in both harnesses. A check takes at least 10, and a \
-             NO at least 30."
+             NO nearly always 30 or more."
         );
     }
 
@@ -1899,7 +1901,9 @@ YES. The gap between the scores of these agents changes with the harness.
         assert_eq!(text(MOST_ROWS).matches("Some runs").count(), MOST_ROWS);
         let many = text(MOST_ROWS + 1);
         assert_eq!(many.matches("Some runs").count(), MOST_ROWS);
-        assert!(many.ends_with("\n- More such runs are listed with --json.\n"));
+        assert!(many.ends_with(
+            "\n- More such runs are listed in the JSON report (--json on the command line).\n"
+        ));
     }
 
     #[test]
@@ -2006,7 +2010,7 @@ whether a difference holds elsewhere.
         let many = last_line(vec![left_out([0, 3]); MOST_ROWS + 1]).unwrap();
         assert_eq!(many.matches("3 of B").count(), MOST_ROWS);
         assert!(
-            many.ends_with("; and 1 more, listed with --json."),
+            many.ends_with("; and 1 more, listed in the JSON report (--json on the command line)."),
             "{many}"
         );
     }
@@ -2020,11 +2024,14 @@ whether a difference holds elsewhere.
                 ..report(vec![absent; n])
             };
             let text = report.to_string();
-            let more = text.lines().filter(|l| l.contains("listed with --json"));
+            let more = text
+                .lines()
+                .filter(|l| l.contains("listed in the JSON report"));
             more.map(String::from).collect::<Vec<_>>()
         };
         assert!(rows(MOST_ROWS).is_empty());
-        assert_eq!(rows(10), ["  ... and 2 more, listed with --json"; 2]);
+        let more = "  ... and 2 more, listed in the JSON report (--json on the command line)";
+        assert_eq!(rows(10), [more; 2]);
     }
 
     /// A comparison of `agent` with B in which the harness makes this much of a difference.
@@ -2106,11 +2113,13 @@ harnesses.
             3,
             "{text}"
         );
-        let more = text.lines().filter(|l| l.contains("listed with --json"));
+        let more = text
+            .lines()
+            .filter(|l| l.contains("listed in the JSON report"));
         let more: Vec<&str> = more.collect();
         let expected = [
-            "  ... and 104 more, listed with --json",
-            "  ... and 3 more, listed with --json",
+            "  ... and 104 more, listed in the JSON report (--json on the command line)",
+            "  ... and 3 more, listed in the JSON report (--json on the command line)",
         ];
         assert_eq!(more, expected);
     }
@@ -2184,7 +2193,9 @@ harnesses.
                        100  within      85%\n";
             assert!(text.contains(row), "{text}");
             assert!(
-                text.contains("\n  5 comparisons, listed with --json\n"),
+                text.contains(
+                    "\n  5 comparisons, listed in the JSON report (--json on the command line)\n"
+                ),
                 "{text}"
             );
         }

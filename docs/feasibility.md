@@ -97,7 +97,7 @@ Choose the numbers before you look at the answer. If you try many, some will pas
 
 A single view can also say `does_not_pass`, or `no_usable_evidence` if not one run of a listed agent could be used. The second is neither a pass nor a failure.
 
-The command exits with 0 whatever the answer is. It exits with 2 if there is no answer, for example because the target is above the number of blocks, or because no run can be used with any view.
+The [exit code](pipelines.md#exit-codes) does not depend on the answer. You get an error if there is no answer, for example because the target is above the number of blocks, or because no run can be used with any view.
 
 ## How it works
 

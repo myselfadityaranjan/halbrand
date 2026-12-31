@@ -228,7 +228,7 @@ If the versions ran in several harnesses, each task counts once for each harness
 | `cost` | [change](#a-change) or null | The cost of a run in US dollars. Null if it is not known for both. |
 | `harness_changes` | object of lists of lists of [runs](#runs-in-one-version-of-a-harness) | With `--with-harness`: each harness that ran in several versions, with the runs of the old and of the new version of the agent. |
 | `other_harnesses` | object of lists of whole numbers | How many runs of the old and of the new version were left out, by harness, because the versions have no task in common there. |
-| `look_alike` | true or false | Whether every new run looks like an old one, although too little was recorded to be sure. |
+| `look_alike` | true or false | Whether the runs of both versions look exactly the same, although too little was recorded to be sure that they are. |
 | `partial` | true or false | Whether you gave `--partial`. |
 | `unit` | text | What the cutoffs count: `steps` or `ms`. |
 
@@ -310,7 +310,7 @@ If the versions ran in several harnesses, each task counts once for each harness
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `reason` | text | `different_harness`: most tasks have no old and new run in the same harness. `harness_changed`: most have none in the same version of it. `no_shared_tasks`: the versions ran different tasks. `different_tasks`: fewer than half of all tasks were run by both. `same_runs`: every run of one version is also there as a run of the other. |
+| `reason` | text | `different_harness`: most tasks have no old and new run in the same harness. `harness_changed`: most have none in the same version of it. `no_shared_tasks`: the versions ran different tasks. `different_tasks`: fewer than half of all tasks were run by both. `same_runs`: the runs of both versions look exactly the same. |
 | `harness` | text, not always there | The harness that changed. |
 | `old` | list of texts or list of [runs](#runs-in-one-version-of-a-harness), not always there | The harnesses of the old version, or its runs in each version of the harness that changed. |
 | `new` | list of texts or list of [runs](#runs-in-one-version-of-a-harness), not always there | The same for the new version. |
@@ -361,22 +361,22 @@ What was read of one agent in one harness.
 
 ### `SpanCounts`
 
-What [traces of OpenTelemetry](import.md#traces-of-opentelemetry) leave open about the runs of one agent in one harness.
+What [traces of OpenTelemetry](opentelemetry.md) leave open about the runs of one agent in one harness.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `calls` | whole number | The calls of tools that count. |
 | `calls_without_arguments` | whole number | Calls whose arguments are missing, were cut or cannot be read. |
 | `overlapping_calls` | whole number | Calls that ran at the same time as another one. |
-| `nested_calls` | whole number | Calls below another one, which a subagent may have made. |
 | `calls_not_run` | whole number | Calls that the agent asked for, but that never ran. |
-| `calls_outside` | whole number | Calls that belong to no agent. |
+| `calls_of_subagents` | whole number | Calls that a subagent made, or that stand inside another call. They do not count as steps. |
+| `calls_outside` | whole number | Calls that belong to no agent. They do not count either. |
+| `traces_without_calls` | whole number | Traces, or parts of them, with work but without an agent and without the call of a tool. They are no runs. |
 | `unknown_operations` | list of texts | Kinds of operations that Halbrand does not know. |
 | `written_by` | list of texts | The libraries that recorded the calls. |
-| `lacking_spans` | whole number | Runs that lack spans. |
-| `lacking_ends` | whole number | Runs with a span that has no end. |
-| `lacking_attributes` | whole number | Runs that lack attributes of a span. |
-| `incomplete_example` | text or null | The file of a run that lacks any of these. |
+| `lacking_spans` | whole number | Runs whose agent stands below a missing span. |
+| `lacking_ends` | whole number | Runs with a call that has no end. |
+| `incomplete_example` | text or null | The file of a run that lacks one of these. |
 | `without_agent` | whole number | Runs without a span of the agent. |
 | `without_agent_example` | text or null | The file of one of them. |
 | `files_of_several` | whole number | Files with several runs. |
@@ -444,7 +444,7 @@ The content of `manifest.json`, which [Files of a study](data-contract.md) descr
 | `retention_days` | whole number | The setting `retention_days`. |
 | `allowed_outputs` | list of texts | Kept for older programs. |
 | `view_descriptors` | object of [`ViewDescriptor`](#viewdescriptor) | Kept for older programs. |
-| `artifact_checksums` | object of texts | The checksum of every file, by its name. |
+| `artifact_checksums` | object of texts | The checksum of every other file, by its name. That of `study.toml` is in `study_sha256`. |
 | `splits_made_with` | object of anything or null | The settings that divided the tasks into parts. Null if you did that yourself, or if there is no plan yet. |
 | `test_set_openings` | list of [`TestOpening`](#testopening) | Every look at the test runs. |
 | `changes` | whole number | How often the study was changed. |
@@ -876,7 +876,7 @@ The [settings](settings.md) of the study when the models were trained.
 | `artifact` | text | The file of the model, inside the study. |
 | `sha256` | text or null | The checksum of this file. |
 | `fit_trials` | whole number | Runs that the model learned from. |
-| `fit_trials_unusable` | whole number | Runs that it could not learn from, because they show too little. |
+| `fit_trials_unusable` | whole number | Runs with a label that it could not learn from. They show too little, did not finish or lost events, for example. |
 | `calibration_trials` | whole number | Runs that set the limits for giving a name. |
 | `gate` | [`GateReport`](#gatereport) | When the model gives a name. |
 
@@ -997,7 +997,7 @@ What one model did with the test runs.
 
 ### `KnownScore`
 
-The known runs.
+The known runs. All fields after `unlabelled` are about the runs with a label.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -1008,7 +1008,7 @@ The known runs.
 | `correct` | whole number | Runs that got their right name. |
 | `wrong` | whole number | Runs that got a wrong name. |
 | `abstain` | whole number | Runs without a name, because the model was not sure or may not give names. |
-| `insufficient` | whole number | Runs without a name, because they show too little. |
+| `insufficient` | whole number | Runs without a name, because they show too little or did not finish. |
 | `unsupported` | whole number | Runs without a name, because the view does not cover them. |
 | `degraded` | whole number | Runs without a name, because events contradict each other or were lost. |
 | `coverage` | number | The share of runs with a label that got a name. |
@@ -1024,7 +1024,7 @@ The known runs.
 | `correct` | whole number | Runs that got its name. |
 | `wrong` | whole number | Runs that got another name. |
 | `recall` | number | `correct` divided by `assigned`. |
-| `times_named` | whole number | How often any known run got its name, rightly or not. |
+| `times_named` | whole number | How often a known run with a label got its name, rightly or not. |
 
 ### `JointSuccess`
 
@@ -1270,7 +1270,7 @@ The two studies are called a and b, in the order of the command.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `record_id` | text | The run or the participant. |
-| `tainted_artifacts` | list of texts | The models and reports that may no longer be used. |
+| `tainted_artifacts` | list of texts | The models and reports that may no longer be used. For a participant also their runs. |
 | `requires_retraining` | true or false | Whether a model is among them. |
 | `audit_entry` | [`WithdrawalRecord`](#withdrawalrecord) | What the study keeps about the withdrawal. |
 | `not_searched` | list of texts | The tables that could not be read. If `assignments.parquet` is one of them, [runs of a participant can be missing here](data-contract.md#withdrawing-a-trial-or-participant). |
@@ -1281,7 +1281,7 @@ The two studies are called a and b, in the order of the command.
 | --- | --- | --- |
 | `record_id` | text | The run or the participant. |
 | `reason` | text | The reason that you gave. |
-| `affected_artifacts` | list of texts | The models and reports that may no longer be used. |
+| `affected_artifacts` | list of texts | The models and reports that may no longer be used. For a participant also their runs, until their data is deleted. |
 | `action` | text | What has to follow, as a code: `delete_derived_artifacts`, or `delete_views_and_trigger_retraining_review` if a model is among them. |
 
 ### `Deletion`
@@ -1332,8 +1332,8 @@ Some fields only have certain words as their value.
 
 | Value | Meaning |
 | --- | --- |
-| `crossed` | Nothing is missing. |
-| `collect` | Runs are missing. |
+| `crossed` | Nothing is missing. In a plan, this is only about the parts `fit` and `selection`. |
+| `collect` | Runs are missing there. |
 | `confounded_no_overlap` | Some agents share no harness with the others. |
 
 ### `FactorStatus`

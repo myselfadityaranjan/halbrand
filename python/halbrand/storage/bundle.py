@@ -1,4 +1,4 @@
-"""Studies in their `.hb` folders. All work is done in Rust, by the crate `halbrand-bundle`.
+"""Studies in their `.hb` folders. All work is done in Rust.
 
 `docs/data-contract.md` describes every file, table and column.
 """

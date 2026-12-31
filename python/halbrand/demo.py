@@ -1,4 +1,4 @@
-"""Made-up studies whose answers are known. The Rust crate `halbrand` makes them.
+"""Made-up studies whose answers are known, to try Halbrand and to test it.
 
 Each function returns the text of `study.toml` and the tables of a study, as lists of dicts that
 `RunBundle` writes. `Study.synthetic` writes a whole study to disk.
@@ -11,6 +11,18 @@ from pathlib import Path
 from typing import Any, Literal
 
 from halbrand import _core
+
+__all__ = [
+    "DEFAULT_SEED",
+    "companion_agent_cohort",
+    "companion_continuity_cohort",
+    "east_west_panel",
+    "experiment_preset",
+    "grey_havens_archive",
+    "harness_study",
+    "nine_agent_benchmark",
+    "write_harness_traces",
+]
 
 DEFAULT_SEED = 111
 

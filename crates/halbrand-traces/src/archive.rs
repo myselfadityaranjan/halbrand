@@ -9,7 +9,7 @@ use rawzip::{CompressionMethod, FileReader, ZipArchive, ZipArchiveEntryWayfinder
 use ruzstd::decoding::StreamingDecoder;
 use sha2::{Digest as _, Sha256};
 
-use crate::room::ROOM;
+use crate::room::shared_room;
 
 /// How many times larger than the file its parts can be. Text of agents gets about 10 times
 /// smaller, or 100 times if it repeats itself.
@@ -106,7 +106,7 @@ impl Archive {
         let size = part.place.uncompressed_size_hint();
         let left = self.left.checked_sub(size);
         self.left = left.ok_or("the file holds far more than its size allows")?;
-        let held = ROOM.read(size, || Ok([self.unpack(part)?]))?;
+        let held = shared_room().read(size, || Ok([self.unpack(part)?]))?;
         let [text] = &held.value;
         self.sha256.update(text);
         Ok(read(text))

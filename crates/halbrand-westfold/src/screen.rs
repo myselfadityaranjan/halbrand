@@ -144,7 +144,7 @@ impl PlanReport {
             let more = kinds.len() - rows;
             let _ = write!(
                 text,
-                "\n  ... and {more} more, listed in the JSON report (--json)"
+                "\n  ... and {more} more, listed in the JSON report (--json on the command line)"
             );
         }
         let runs: Vec<String> = start.iter().map(one_run).collect();

@@ -16,7 +16,7 @@ from sklearn.tree import DecisionTreeClassifier
 
 import halbrand as hb
 from halbrand.cli import main
-from halbrand.hollin import (
+from halbrand.models import (
     EstimatorName,
     estimators_for_input,
     score_model,

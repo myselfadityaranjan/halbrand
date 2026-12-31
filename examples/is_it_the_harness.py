@@ -14,7 +14,7 @@ from pathlib import Path
 from statistics import mean
 
 import halbrand as hb
-from halbrand.niniel import write_harness_traces
+from halbrand.demo import write_harness_traces
 
 
 def main() -> None:

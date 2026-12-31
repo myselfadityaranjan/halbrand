@@ -10,7 +10,7 @@ use halbrand_hollin::continuity::{
 };
 use pyo3::prelude::*;
 
-use crate::convert::whole;
+use crate::convert::{argument, whole};
 use crate::errors::to_py_err;
 
 pub fn add_to(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -252,15 +252,20 @@ fn comparisons(compared: Vec<Compared>) -> PyResult<Vec<Comparison>> {
 #[pyfunction]
 fn choose_continuity_threshold(
     compared: Vec<Compared>,
-    max_false_match_rate: f64,
+    max_false_match_rate: &Bound<'_, PyAny>,
 ) -> PyResult<Option<(f64, Option<String>)>> {
-    let chosen = choose_threshold(&comparisons(compared)?, max_false_match_rate);
+    let most = argument("max_false_match_rate", max_false_match_rate)?;
+    let chosen = choose_threshold(&comparisons(compared)?, most);
     let chosen = chosen.map_err(to_py_err)?;
     Ok(chosen.map(|threshold| (threshold.distance, threshold.warning)))
 }
 
 #[pyfunction]
-fn evaluate_continuity_json(compared: Vec<Compared>, threshold: f64) -> PyResult<String> {
+fn evaluate_continuity_json(
+    compared: Vec<Compared>,
+    threshold: &Bound<'_, PyAny>,
+) -> PyResult<String> {
+    let threshold = argument("threshold", threshold)?;
     let found = evaluate(&comparisons(compared)?, threshold).map_err(to_py_err)?;
     serde_json::to_string(&found).map_err(to_py_err)
 }

@@ -3,11 +3,9 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
 
 use halbrand_traces::{
-    describe, plan_study, read_folder, read_folder_until, Found, Import, ImportError, ToolMap,
-    CUTOFFS,
+    describe, plan_study, read_folder, Found, Import, ImportError, ToolMap, CUTOFFS,
 };
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -171,13 +169,11 @@ fn an_export_that_was_split_into_files_is_read_as_a_whole() {
         import.report.notes[..1],
         ["Lines with logs or metrics of OpenTelemetry that were skipped: 2."]
     );
-    // Without their agent, the same files would be two runs that are not complete.
-    let warnings = plan(&root, "{harness}/{agent}/t/{task}.jsonl");
-    let warnings = warnings.unwrap().report.warnings.join("\n");
-    assert!(
-        warnings.contains("1 lack spans that others name as their parent"),
-        "{warnings}"
-    );
+    // Without their agent, the calls of one of these files would belong to nobody.
+    let found = read(root.path(), "{harness}/{agent}/t/{task}.jsonl").unwrap();
+    let steps = found.runs.iter().map(|run| run.trace.as_ref().ok());
+    let steps: Vec<_> = steps.map(|run| run.map(|a| a.tools.len())).collect();
+    assert_eq!(steps, [Some(1), None, None, Some(2)]);
 
     // Nothing was written to the last file yet, or to the first one.
     for name in ["h/a/t/3.jsonl", "h/a/t/0.jsonl", "h/b/t/2.jsonl"] {
@@ -245,6 +241,50 @@ fn parts_of_an_export_without_a_run_are_unreadable() {
 }
 
 #[test]
+fn a_packed_part_of_an_export_is_named() {
+    for packed in ["1", "2"] {
+        let root = TempDir::new().unwrap();
+        for name in ["h/a/t/1.jsonl", "h/a/t/2.jsonl", "h/b/t/1.jsonl"] {
+            write(&root, name, export(&run(1)));
+        }
+        let packed = format!("h/a/t/{packed}.jsonl");
+        write(&root, &packed, b"\x1F\x8B\x08");
+        let found = read(root.path(), BY_FOLDER).unwrap();
+        assert_eq!(found.runs.len(), 2);
+        assert_eq!(
+            found.runs[0].trace.as_ref().unwrap_err(),
+            &format!("its part {packed} cannot be read: it is packed. Unpack it first")
+        );
+    }
+}
+
+#[test]
+fn a_part_with_a_damaged_start_is_named_beside_the_second_run() {
+    let good = export(&run(1));
+    for (first, second, damaged, reason) in [
+        (&good[4..], &good[..], "1", "not valid JSON"),
+        (&good, &good[4..], "2", "not valid JSON"),
+        (
+            &good,
+            &format!("some text\n{good}"),
+            "2",
+            "line 1 is not valid JSON",
+        ),
+    ] {
+        let root = TempDir::new().unwrap();
+        write(&root, "h/a/t/1.jsonl", first);
+        write(&root, "h/a/t/2.jsonl", second);
+        let refused = problem(&root, BY_FOLDER);
+        let expected = format!(
+            "h/a/t/2.jsonl is the second. If they are repeats, say with {{run}} in the layout \
+             where the path numbers them. But h/a/t/{damaged}.jsonl cannot be read, so it may be \
+             no run of its own: {reason}"
+        );
+        assert!(refused.ends_with(&expected), "{refused}");
+    }
+}
+
+#[test]
 fn a_part_can_be_a_list_or_text_in_utf_16() {
     let root = TempDir::new().unwrap();
     let spans = run(3);
@@ -308,9 +348,10 @@ fn a_link_to_any_part_is_no_trace_outside_the_layout() {
 #[test]
 fn a_run_with_a_part_of_its_own_is_no_link() {
     let root = TempDir::new().unwrap();
-    let spans = run(3);
-    write(&root, "h/a/t/1.jsonl", export(&spans[..1]));
-    write(&root, "h/a/t/2.jsonl", export(&spans[1..]));
+    let mut spans = run(3);
+    spans.rotate_right(1);
+    write(&root, "h/a/t/1.jsonl", export(&spans[..2]));
+    write(&root, "h/a/t/2.jsonl", export(&spans[2..]));
     write(&root, "h/b/t/1.jsonl", export(&run(5)));
     let other = run(4).into_iter().map(|span| in_trace(span, 2));
     let other = export(&Vec::from_iter(other));
@@ -345,7 +386,7 @@ fn a_run_with_a_part_of_its_own_is_no_link() {
             ("b", "t")
         ]
     );
-    assert_eq!(steps(&found), [4, 1, 4, 5, 3, 5]);
+    assert_eq!(steps(&found), [1, 4, 4, 5, 3, 5]);
 }
 
 #[test]
@@ -369,23 +410,12 @@ fn exports_outside_the_layout_are_named_if_they_can_hold_runs() {
     let outside = read(root.path(), BY_TASK).unwrap();
     assert_eq!(outside.ignored, ["logs.jsonl", "metrics.jsonl"]);
     let outside = outside.outside;
-    assert_eq!(outside.traces, ["helper.jsonl", "run.txt"]);
+    assert_eq!(outside.traces, ["run.txt"]);
     let damaged = outside.damaged.iter().map(|(name, _)| name);
     assert_eq!(
         Vec::from_iter(damaged),
-        ["console.json", "idle.jsonl", "server.jsonl"]
+        ["console.json", "helper.jsonl", "idle.jsonl", "server.jsonl"]
     );
-}
-
-#[test]
-fn an_import_can_be_stopped_while_exports_are_joined() {
-    let root = TempDir::new().unwrap();
-    write(&root, "h/a/t/1.jsonl", export(&run(1)));
-    write(&root, "h/a/t/2.jsonl", export(&run(1)));
-    let layout = BY_FOLDER.parse().unwrap();
-    let stop = AtomicBool::new(true);
-    let found = read_folder_until(root.path(), &layout, &ToolMap::default(), &stop);
-    assert_eq!(found, Err(ImportError::Stopped));
 }
 
 #[test]
@@ -393,11 +423,15 @@ fn a_warning_about_some_agents_is_only_repeated_for_these() {
     let root = TempDir::new().unwrap();
     let invalid = json!({"pydantic_ai.tool.failure_stage": "validation"});
     let open = [
-        with(agent(1, 0, (0, 9)), "endTimeUnixNano", "0"),
+        agent(1, 0, (0, 9)),
         call(2, 1, (1, 4), "read_file", json!({})),
-        call(3, 1, (2, 3), "read_file", arguments()),
+        with(
+            call(3, 1, (2, 3), "read_file", arguments()),
+            "endTimeUnixNano",
+            "0",
+        ),
         call(4, 1, (5, 6), "read_file", invalid),
-        call(5, 0, (5, 6), "read_file", arguments()),
+        call(5, 0, (10, 11), "shell", arguments()),
         span(6, 1, "x", (5, 6), json!({"gen_ai.operation.name": "do"})),
     ];
     let session = json!({"gen_ai.operation.name": "invoke_agent", "session.id": "s"});
@@ -408,7 +442,10 @@ fn a_warning_about_some_agents_is_only_repeated_for_these() {
         ];
         written_by("one", &spans.map(|span| in_trace(span, trace)))
     };
-    let without_agent = [call(2, 0, (1, 2), "read_file", arguments())];
+    let without_agent = [
+        call(2, 0, (1, 2), "read_file", arguments()),
+        span(3, 0, "x", (0, 1), json!({"gen_ai.operation.name": "chat"})),
+    ];
     write(&root, "h/bare/t.jsonl", written_by("one", &without_agent));
     write(&root, "h/calm/t.jsonl", written_by("one", &run(1)));
     write(&root, "h/open/t.jsonl", written_by("other", &open));
@@ -481,8 +518,9 @@ fn the_runs_of_one_file_are_repeats() {
     let root = TempDir::new().unwrap();
     let conversation = |trace: u64, id: &str| {
         let more = json!({"gen_ai.operation.name": "invoke_agent", "session.id": id});
-        let top = span(1, 0, "invoke_agent", (trace, 50), more);
-        let calls = [top, call(2, 1, (trace, 50), "read_file", arguments())];
+        let times = (trace * 10, trace * 10 + 5);
+        let top = span(1, 0, "invoke_agent", times, more);
+        let calls = [top, call(2, 1, times, "read_file", arguments())];
         export(&calls.map(|span| in_trace(span, trace)))
     };
     write(
@@ -496,8 +534,8 @@ fn the_runs_of_one_file_are_repeats() {
     assert_eq!(ids, ["t/h/a", "t/h/a/2", "t/h/b"]);
     let several =
         "OpenTelemetry files with several runs: 1, for example h/a/t.jsonl. Each topmost \
-                   span of an agent is a run, and the runs of a file count as repeats of the task \
-                   that its path names.";
+                   span of an agent is a run, or each conversation without one, and the runs of a \
+                   file count as repeats of the task that its path names.";
     assert_eq!(import.report.warnings, [several]);
 
     write(
@@ -553,10 +591,8 @@ fn what_the_spans_leave_open_is_in_the_report() {
     );
     let nested = with(read_file(3, (2, 3)), "parentSpanId", "0000000000000002");
     let nested = with_calls(&[read_file(2, (1, 5)), nested]);
-    let below = "Some tool calls in OpenTelemetry traces stand below another tool call: 1 of 5 in \
-                 h. They count as steps of the agent, but a subagent can have made them. Nothing \
-                 in these traces tells the two apart.";
-    assert!(nested.iter().any(|warning| warning == below), "{nested:?}");
+    // It is the same call once more, because it has the same name.
+    assert_eq!(nested, [""; 0]);
     let invalid = json!({"pydantic_ai.tool.failure_stage": "validation"});
     assert_eq!(
         with_calls(&[
@@ -568,12 +604,27 @@ fn what_the_spans_leave_open_is_in_the_report() {
              not valid: 1. They do not count as steps."
         ]
     );
-    let of_nobody = with(read_file(3, (3, 4)), "parentSpanId", "");
+    let of_nobody = with(read_file(3, (60, 61)), "parentSpanId", "");
     assert_eq!(
         with_calls(&[read_file(2, (1, 2)), of_nobody]),
         [
             "Tool calls in OpenTelemetry traces that stand below no agent: 1. They are left out. A \
-             server of MCP writes such calls if its spans are not linked to those of the agent."
+             server or a gateway of MCP writes such calls if its spans are not linked to those of \
+             the agent. A run that can have made one of them is not used."
+        ]
+    );
+    let chat = json!({"gen_ai.operation.name": "chat"});
+    let question = [
+        with(span(1, 0, "POST", (0, 9), json!({})), "kind", 2),
+        span(2, 1, "chat", (1, 2), chat),
+    ];
+    let questions = [2, 3].map(|trace| question.clone().map(|span| in_trace(span, trace)));
+    assert_eq!(
+        with_calls(&[&[read_file(2, (1, 2))], &questions.concat()[..]].concat()),
+        [
+            "OpenTelemetry traces, or parts of them, that are no runs because they hold \
+             neither the span of an agent nor the call of a tool: 2. That can be a question that a \
+             gateway passed on, the search for a title, or a run that ended before its first call."
         ]
     );
     let odd = |id, name: &str| span(id, 1, "x", (3, 4), json!({"gen_ai.operation.name": name}));
@@ -584,22 +635,59 @@ fn what_the_spans_leave_open_is_in_the_report() {
              of them is the call of a tool, that call is missing in the study. Please report it."
         ]
     );
+    let hidden = with_calls(&[
+        read_file(2, (1, 2)),
+        odd(3, "use my tool"),
+        odd(4, "\u{5de5}"),
+    ]);
+    let start =
+        "Halbrand does not know these values of gen_ai.operation.name: one that is no plain \
+                 name. If";
+    assert!(hidden[0].starts_with(start), "{hidden:?}");
     let many = (0..30_000).map(|id| odd(id + 3, &format!("do{id:05}")));
     let many = with_calls(&Vec::from_iter(many.chain([read_file(2, (1, 2))])));
     let first = "gen_ai.operation.name: do00000, do00001, do00002, do00003, do00004 and 29995 more";
     assert!(many[0].contains(first), "{many:?}");
     assert!(many.iter().all(|warning| warning.len() < 1000));
-    let helper = [
-        agent(3, 2, (1, 2)),
-        call(4, 3, (1, 2), "read_file", json!({})),
-    ];
-    assert_eq!(
-        with_calls(&[&[read_file(2, (1, 2))], &helper[..]].concat()),
+}
+
+#[test]
+fn calls_of_subagents_are_in_a_warning_that_compares_the_harnesses() {
+    let helper = |id, parent| {
         [
-            "Tool calls of subagents in OpenTelemetry traces: 1. They are left out, and only the \
-             call that started the subagent counts."
+            agent(id, parent, (1, 2)),
+            call(id + 1, id, (1, 2), "read_file", arguments()),
         ]
-    );
+    };
+    let helped = [&run(2)[..], &helper(10, 2), &helper(20, 3)].concat();
+    // This agent only asked a model itself, so its run failed. It still lost a call.
+    let question = json!({"gen_ai.operation.name": "chat"});
+    let idle = [
+        &[agent(1, 0, (0, 9)), span(7, 1, "x", (0, 1), question)],
+        &helper(10, 1)[..],
+    ];
+    let idle = idle.concat();
+    let root = study(&[
+        ("h/a/t.jsonl", export(&helped)),
+        ("h/a/u.jsonl", export(&idle)),
+    ]);
+    for path in ["i/a/t.jsonl", "i/b/t.jsonl"] {
+        write(&root, path, export(&run(2)));
+    }
+    let report = plan(&root, BY_TASK).unwrap().report;
+    let left_out = |shares: &str| {
+        format!(
+            "Tool calls in OpenTelemetry traces that a subagent made or that stand inside another \
+             tool call are left out, and only the outermost call counts: {shares}. If one harness \
+             loses more of its calls than another, the two can look different although the agents \
+             did the same."
+        )
+    };
+    assert!(report.warnings.contains(&left_out("3 of 8 in h")));
+    write(&root, "i/a/t.jsonl", export(&helped));
+    let report = plan(&root, BY_TASK).unwrap().report;
+    let of_both = left_out("3 of 8 in h, 2 of 6 in i");
+    assert!(report.warnings.contains(&of_both));
 }
 
 #[test]
@@ -619,13 +707,33 @@ fn calls_beside_agents_are_in_the_report_if_the_first_run_failed() {
         reasons,
         [
             "it holds no tool call of the agent itself, only 2 outside of any agent. These do not \
-             count"
+             count. A run needs the span of its agent (invoke_agent), or a question to a model \
+             beside its calls"
         ]
     );
     let outside = "Tool calls in OpenTelemetry traces that stand below no agent: 2. They are left";
     let warnings = report.warnings.iter();
     let warnings = warnings.filter(|warning| warning.starts_with(outside));
     assert_eq!(warnings.count(), 1);
+}
+
+#[test]
+fn unknown_operations_are_in_the_report_if_the_first_run_failed() {
+    let odd = span(
+        1,
+        0,
+        "x",
+        (0, 1),
+        json!({"gen_ai.operation.name": "use_tool"}),
+    );
+    let good = run(1).into_iter().map(|span| in_trace(span, 2));
+    let spans: Vec<Value> = [odd].into_iter().chain(good).collect();
+    let warnings = remarks(&[("h/a/t.jsonl", export(&spans))]);
+    let start = "Halbrand does not know these values of gen_ai.operation.name: use_tool.";
+    assert!(
+        warnings.iter().any(|text| text.starts_with(start)),
+        "{warnings:?}"
+    );
 }
 
 #[test]
@@ -646,17 +754,18 @@ fn one_section_of_a_tools_file_holds_for_all_spans() {
     let root = TempDir::new().unwrap();
     let claude = |id, tool: &str| {
         let fields = json!({"tool_name": tool, "file_path": "a"});
-        span(id, 0, "claude_code.tool", (id, id), fields)
+        span(id, 1, "claude_code.tool", (id, id), fields)
     };
+    let top = agent(1, 0, (0, 9));
     write(
         &root,
         "my/a/t.jsonl",
-        export(&[claude(2, "Read"), claude(3, "buy")]),
+        export(&[top.clone(), claude(2, "Read"), claude(3, "buy")]),
     );
     write(
         &root,
         "my/b/t.jsonl",
-        export(&[call(2, 0, (1, 2), "buy", arguments())]),
+        export(&[top, call(2, 1, (1, 2), "buy", arguments())]),
     );
     let actions = |tools: &str| {
         let tools: ToolMap = tools.parse().unwrap();
@@ -694,9 +803,13 @@ fn a_run_that_was_cut_short_is_left_out_of_the_warnings() {
     let fields = json!({"gen_ai.operation.name": "invoke_agent",
         "error.type": "openai.RateLimitError"});
     let spans = [
-        span(1, 0, "invoke_agent", (0, 0), fields),
+        span(1, 7, "invoke_agent", (0, 0), fields),
         call(2, 1, (1, 2), "read_file", json!({})),
-        call(3, 7, (1, 2), "read_file", json!({})),
+        with(
+            call(3, 1, (1, 2), "read_file", json!({})),
+            "endTimeUnixNano",
+            "0",
+        ),
     ];
     let root = study(&[
         ("h/a/t.jsonl", export(&run(1))),
@@ -710,39 +823,56 @@ fn a_run_that_was_cut_short_is_left_out_of_the_warnings() {
 
 #[test]
 fn runs_that_may_be_incomplete_are_in_the_report() {
-    let calls = |parent| call(2, parent, (1, 2), "read_file", arguments());
+    let bought = |parent| call(2, parent, (1, 2), "read_file", arguments());
     let of = |spans: &[Value]| remarks(&[("h/a/t.jsonl", export(spans))]);
     let start = "Some runs from OpenTelemetry traces may be incomplete, for example h/a/t.jsonl:";
+    let open = with(bought(1), "endTimeUnixNano", "0");
     let top = agent(1, 0, (0, 9));
     assert_eq!(
-        of(&[with(top.clone(), "endTimeUnixNano", "0"), calls(1)]),
-        [format!("{start} 1 have a span without an end.")]
+        of(&[top.clone(), open.clone()]),
+        [format!("{start} 1 have a call without an end.")]
     );
-    let lost = with(top.clone(), "droppedAttributesCount", 1);
+    let below_lost = with(top, "parentSpanId", "0000000000000007");
     assert_eq!(
-        of(&[lost.clone(), calls(1)]),
-        [format!("{start} 1 lost attributes of a span.")]
-    );
-    let below_lost = with(lost, "parentSpanId", "0000000000000007");
-    assert_eq!(
-        of(&[with(below_lost, "endTimeUnixNano", "0"), calls(1)]),
+        of(&[below_lost, open]),
         [format!(
-            "{start} 1 lack spans that others name as their parent, 1 have a span without an end, \
-             1 lost attributes of a span."
+            "{start} 1 stand below a span that is missing, so nothing shows whether it was a crew \
+             that started more agents, 1 have a call without an end."
         )]
     );
-    let warnings = of(&[calls(1)]);
+    // Nothing says when the run without an agent was over.
+    let question = json!({"gen_ai.operation.name": "chat"});
+    let warnings = of(&[bought(1), span(1, 0, "x", (0, 9), question)]);
     assert!(warnings[0].starts_with("Some traces do not say how their run ended"));
     assert_eq!(
         warnings[1..],
         [
-            format!("{start} 1 lack spans that others name as their parent."),
-            "OpenTelemetry traces without the span of an agent around their tool calls: 1, for \
-             example h/a/t.jsonl. All tool calls in such a trace count as one run. Some programs \
-             never write that span. Others write it when the agent ends, and then the run may be \
-             incomplete."
-                .to_owned()
+            "OpenTelemetry traces without the span of an agent: 1, for example h/a/t.jsonl. All \
+             tool calls in such a trace count as one run, or as one for each conversation in it. \
+             If a trace holds several runs, name their conversations (gen_ai.conversation.id)."
         ]
+    );
+}
+
+#[test]
+fn a_run_that_its_spans_do_not_prove_stays_in_the_study_as_a_failed_one() {
+    let open = with(agent(1, 0, (0, 9)), "endTimeUnixNano", "0");
+    let spans = [open, call(2, 1, (1, 2), "read_file", arguments())];
+    let root = study(&[
+        ("h/a/t.jsonl", export(&run(1))),
+        ("h/a/u.jsonl", export(&spans)),
+    ]);
+    write(&root, "h/b/u.jsonl", export(&run(2)));
+    let report = plan(&root, BY_TASK).unwrap().report;
+    let [unreadable] = &report.unreadable[..] else {
+        panic!("{:?}", report.unreadable);
+    };
+    assert_eq!(
+        unreadable.reason,
+        "its spans do not show which tool calls the agent made: the span of its agent is missing \
+         or has no end, so it was stopped or its last spans were not sent, and calls can be \
+         missing. End the program so that all spans are sent, or write a span of the agent \
+         (invoke_agent)"
     );
 }
 
@@ -768,6 +898,12 @@ fn harnesses_that_were_traced_by_different_libraries_are_pointed_out() {
              not from the agents."
         ]
     );
+    // Packages of JavaScript have such names, and nothing says that others are a single word.
+    for (one, other) in [("@x/langchain", "@y/langchain"), ("my tracer", "my.tracer")] {
+        let warnings = warnings([one, one, other]);
+        let named = format!("different libraries: {one} (h) and {other} (i).");
+        assert!(warnings[0].contains(&named), "{warnings:?}");
+    }
 }
 
 #[test]
@@ -796,7 +932,10 @@ fn a_shell_without_its_commands_is_asked_for() {
     let root = TempDir::new().unwrap();
     for agent_name in ["a", "b"] {
         let bash = json!({"tool_name": "Bash", "tool_use_id": "1"});
-        let spans = [span(2, 0, "claude_code.tool", (1, 2), bash)];
+        let spans = [
+            agent(1, 0, (0, 9)),
+            span(2, 1, "claude_code.tool", (1, 2), bash),
+        ];
         write(
             &root,
             &format!("my-claude/{agent_name}/t.jsonl"),

@@ -57,7 +57,7 @@ Both models name the runs of the `selection` part and the `outsider_dev` runs. A
 - a recording, a label, the context or the part of a training run changed,
 - a test run was used in training, or is related to a run that was.
 
-Every opening of the test set is counted. If you score a second model on it, a warning appears: whoever tries many models finds one that fits the test by luck. After the first opening, no run can join the study.
+Every opening of the test set is counted. If you score a second model on it, a warning appears: whoever tries many models finds one that fits the test by luck. After the first opening, `plan` lets no run join the study. If you [divide the runs yourself](plan.md#your-own-splits), one still can. Then every later test names it, and warns that this is not the test that was planned.
 
 `halbrand report` shows a test only while it still describes the study. If you change a setting or the data, the report leaves the result out and says what to run again.
 

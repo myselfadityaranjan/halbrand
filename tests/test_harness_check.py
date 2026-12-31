@@ -163,7 +163,7 @@ def test_many_agents_still_fit_on_one_screen(
     study(tmp_path / "s.hb", runs({(a, "X"): EVEN for a in agents}, tasks=1), candidates=agents)
     assert main(["check", str(tmp_path / "s.hb")]) == 4
     shown = capfd.readouterr().out
-    assert "... and 20 more, listed with --json" in shown
+    assert "... and 20 more, listed in the JSON report (--json on the command line)" in shown
     assert len(shown.splitlines()) < 25
 
 
