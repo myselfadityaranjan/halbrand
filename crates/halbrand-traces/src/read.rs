@@ -337,6 +337,7 @@ mod tests {
 
     const OWN: &str = r#"{"harness": "h", "agent": "a", "task": "t", "action": "read"}"#;
     const ROW: &str = r#"{"instance_id": "1", "history": [{"action": "x"}]}"#;
+    const LIST: &str = r#"[{"role": "assistant", "content": "x"}]"#;
     const LOG: &str = r#"{"type": "session_meta", "payload": {}}"#;
 
     fn file(bytes: &[u8]) -> (NamedTempFile, File) {
@@ -503,6 +504,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_list_on_one_line_is_read_whatever_empty_lines_are_around_it() {
+        for text in [
+            "LIST",
+            "LIST\n",
+            "LIST\n\n",
+            "\nLIST",
+            "\r\n\r\nLIST\r\n \n",
+        ] {
+            let text = text.replace("LIST", LIST);
+            assert_eq!(traces(text.as_bytes(), 1000).unwrap().len(), 1, "{text:?}");
+        }
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(1000))]
 
@@ -511,7 +526,7 @@ mod tests {
         fn a_file_says_the_same_as_its_text(
             parts in prop::collection::vec(
                 prop::sample::select(vec![
-                    OWN, OWN, ROW, LOG, "\n", "\n", "\n", "\r\n", " ", "{", "}", "[", "]", ",", "1",
+                    OWN, OWN, ROW, LOG, LIST, "\n", "\n", "\n", "\r\n", " ", "{", "}", "[", "]", ",", "1",
                     "NaN", "\"a", r#"{"harness": "h"}"#, r#"{"role": "assistant"}"#,
                     r#"{"messages": []}"#, "{\"messages\":\n[]}",
                 ]),

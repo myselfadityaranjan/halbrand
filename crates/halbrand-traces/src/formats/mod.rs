@@ -92,7 +92,7 @@ pub(crate) fn from_events(events: &[Value], context: Context) -> Trace {
 
 /// What a file with one JSON value on each line is.
 pub(crate) enum Kind {
-    /// The first lines are values, but none is an object, as in a list of numbers.
+    /// There are several lines, and each of the first ones is a value, but no object.
     Nothing,
     /// All lines together are one run.
     Together,
@@ -113,15 +113,13 @@ impl Kind {
         lines: impl Iterator<Item = Result<(usize, V), TraceError>>,
     ) -> Result<Self, TraceError> {
         let (mut is_json, mut is_log, mut is_own) = (false, false, false);
-        let mut may_be_trace = false;
         let mut is_first = true;
-        for (at, line) in lines.take(LOOKED_AT).enumerate() {
+        let (mut seen, mut others) = (0, 0);
+        for line in lines.take(LOOKED_AT) {
+            seen += 1;
             let value = match line {
                 Ok((_, value)) => value,
-                Err(TraceError::LineNotJson { .. }) => {
-                    may_be_trace = true;
-                    continue;
-                }
+                Err(TraceError::LineNotJson { .. }) => continue,
                 Err(problem) => return Err(problem),
             };
             let value = value.borrow();
@@ -129,15 +127,15 @@ impl Kind {
                 return Ok(Self::Alone(Alone::Rows));
             }
             // One wrong line does not make it another kind of file.
-            is_json |= at == 0 || value.is_object();
-            may_be_trace |= value.is_object();
+            is_json |= seen == 1 || value.is_object();
+            others += usize::from(!value.is_object());
             is_log |= is_first && atif_v2::is_log(value);
             is_own |= own::is_line(value, is_first, 1);
             is_first = false;
         }
         if !is_json {
             Err(TraceError::NotJson)
-        } else if !may_be_trace {
+        } else if seen > 1 && others == seen {
             Ok(Self::Nothing)
         } else if is_own && !is_log {
             Ok(Self::Alone(Alone::Own))
