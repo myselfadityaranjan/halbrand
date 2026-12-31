@@ -61,9 +61,7 @@ impl<'a> Role<'a> {
                 || tool.is_some_and(|tool| is_named(NO_TOOLS, tool));
             return match is_beside {
                 true => Self::Other,
-                false if span.is_of_server && span.shows(MCP_CALL.0) => {
-                    Self::Record(tool.or(Some("unknown")))
-                }
+                false if span.is_of_server => Self::Record(tool.or(Some("unknown"))),
                 false => Self::Call(Call {
                     tool,
                     tools: row.tools,
@@ -320,7 +318,6 @@ impl<'s, 'a> Links<'s, 'a> {
             let is_agent = matches!(self.roles[at], Role::Agent(_));
             let is_marked = is_step && (is_agent || within.marked);
             let asks_and_calls = |holds: Holds| holds.question && holds.call;
-            let is_first = self.spans[at].parent.is_none() || self.spans[at].has_remote_parent;
             let role = match self.roles[at] {
                 _ if is_step && self.is_in_graph[at] => Role::Other,
                 _ if is_step && within.agent && asks_and_calls(within) => {
@@ -338,7 +335,7 @@ impl<'s, 'a> Links<'s, 'a> {
                     Role::Loop
                 }
                 Role::Chain if within.agent => Role::Graph,
-                Role::Chain if is_first && within.question => Role::Chain,
+                Role::Chain if self.spans[at].parent.is_none() && within.question => Role::Chain,
                 Role::Chain if is_step && asks_and_calls(within) => Role::Subgraph,
                 Role::Chain => Role::Step,
                 role => role,

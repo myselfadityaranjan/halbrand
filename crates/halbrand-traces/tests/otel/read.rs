@@ -983,6 +983,15 @@ fn a_clock_that_counts_milliseconds_can_give_two_calls_the_same_start() {
         assert_eq!(steps_of(&trace), steps);
         assert_eq!(spans_of(&trace).overlapping_calls, 3);
     }
+    // If one was over at once, the other can have come after it. The same tool can do two things.
+    let over = with(
+        own[0].clone(),
+        "endTimeUnixNano",
+        own[0]["startTimeUnixNano"].clone(),
+    );
+    let calls = [agent(1, 0, (0, 9)), over, own[2].clone()];
+    let refused = only(&export(&calls)).actions.unwrap_err();
+    assert!(refused.to_string().contains("began in the same moment"));
 }
 
 #[test]
