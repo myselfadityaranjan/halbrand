@@ -29,7 +29,7 @@ The tables list problems in both v0.1.0 and `main`. Problems fixed on `main` mov
 | An agent without a tool call is a failed run in OpenTelemetry | The import cannot tell it from an agent whose calls have names that Halbrand does not know. | Reproduced |
 | Some failures of the model's service go unnoticed in OpenTelemetry | Pydantic AI has one name for every HTTP error, and OpenInference names no error for the OpenAI Agents SDK. These runs count, and the import warns that their traces do not say how the run ended. | From reading |
 | A handoff in OpenTelemetry counts as a call without arguments | The import can warn about it, although nothing is missing. | Reproduced |
-| A traced program that an agent starts can add calls | If it sends its spans into the trace of the agent, the calls of tools in it count as calls of the agent. | Reproduced |
+| A traced program that an agent starts can add calls | If it sends its spans into the trace of the agent, the calls of tools in it count as calls of the agent. The import warns about them. | Reproduced |
 | Some tests count as `run` | A script such as `./run_tests.sh` or `python test_foo.py`. | Reproduced |
 | Very large single files are refused | This holds for a file, line or sample above 512 MB, or a smaller one with millions of tiny values. Write one file for each run. | Reproduced |
 | The memory limit is an estimate | One file made for this purpose can take about 4 GB. So can one file with a million runs, because each run needs about 4 KB until the study is written. | Reproduced |
