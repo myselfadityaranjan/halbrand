@@ -115,6 +115,57 @@ fn trials_without_usable_actions_do_not_count_as_runs() {
 }
 
 #[test]
+fn the_most_common_reason_why_no_run_can_be_used_is_named() {
+    let error = |views: &[&str], trials: Vec<Trial>| {
+        let study = study(views, trials).measure().unwrap();
+        check(study, Effort::default()).unwrap_err().to_string()
+    };
+    let four = |change: &dyn Fn(usize, &mut Trial)| {
+        let trials = (0..4).map(|i| {
+            let id = i.to_string();
+            let mut one = trial(&id, ["A", "B"][i % 2], "X", "1", &["read", "edit"]);
+            change(i, &mut one);
+            one
+        });
+        trials.collect::<Vec<_>>()
+    };
+    // The times of three are those of a clock, and one has two events with the same number.
+    let late = four(&|i, one| match i {
+        0 => one.observations[1].seq = 0,
+        _ => {
+            for event in &mut one.observations {
+                event.occurred_ms += 1_790_000_000_000;
+                event.available_ms += 1_790_000_000_000;
+            }
+        }
+    });
+    let says = "no completed run can be checked; most often, ";
+    assert_eq!(
+        error(&["counts_v1", "order_v1"], late),
+        format!("{says}the run has no action in the first 3 steps, counted from its start")
+    );
+    let torn = four(&|_, one| one.observations[1].seq = 0);
+    assert_eq!(
+        error(&["counts_v1"], torn),
+        format!("{says}the run has different events with the same number (`seq`)")
+    );
+    let summary = |_, one: &mut Trial| one.source_granularity = SourceGranularity::SummaryOnly;
+    assert_eq!(
+        error(&["order_v1"], four(&summary)),
+        format!("{says}the views need the order of its events, which was not recorded")
+    );
+    // Most of them have no actions, or did not end.
+    let none = "there are no completed runs with recorded actions to check";
+    let idle = |i, one: &mut Trial| match i {
+        0 => one.observations[1].seq = 0,
+        _ => one.observations.clear(),
+    };
+    assert_eq!(error(&["counts_v1"], four(&idle)), none);
+    let failed = |_, one: &mut Trial| one.completed = false;
+    assert_eq!(error(&["counts_v1"], four(&failed)), none);
+}
+
+#[test]
 fn a_run_keeps_its_cost_and_counts_every_action_once() {
     let kinds = ["read", "edit", "read", "read", "click"];
     let mut good = trial("g", "A", "X", "1", &kinds);

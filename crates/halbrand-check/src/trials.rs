@@ -84,7 +84,11 @@ impl Trials {
             .trials
             .into_par_iter()
             .map(|trial| {
-                let Seen { features, lengths } = seen(&trial, &views, &self.cutoffs)?;
+                let Seen {
+                    features,
+                    lengths,
+                    unusable,
+                } = seen(&trial, &views, &self.cutoffs, &self.unit)?;
                 let actions = match features.iter().any(Option::is_some) {
                     true => actions(&trial),
                     false => BTreeMap::new(),
@@ -101,6 +105,7 @@ impl Trials {
                     cost_usd: trial.cost_usd,
                     actions,
                     lengths,
+                    unusable,
                 })
             })
             .collect();
@@ -125,6 +130,8 @@ struct Seen {
     features: Vec<Option<Vec<f64>>>,
     /// The number of actions behind each vector.
     lengths: Vec<u64>,
+    /// Why there is no vector although there are events.
+    unusable: Option<String>,
 }
 
 /// There is no vector if no view found usable actions, because runs that did nothing look alike and
@@ -133,19 +140,26 @@ fn seen(
     trial: &Trial,
     views: &[(ViewKind, Extractor)],
     cutoffs: &[i64],
+    unit: &str,
 ) -> Result<Seen, CheckError> {
     let nothing = Seen {
         features: vec![None; views.len() * cutoffs.len()],
         lengths: Vec::new(),
+        unusable: None,
     };
-    if !trial.completed {
+    if !trial.completed || trial.observations.is_empty() {
         return Ok(nothing);
     }
-    let (mut found, mut acted) = (nothing.clone(), false);
+    let unusable = |why: String| Seen {
+        unusable: Some(why),
+        ..nothing.clone()
+    };
+    let (mut found, mut acted, mut silence) = (nothing.clone(), false, None);
     for (c, &cutoff) in cutoffs.iter().enumerate() {
         let replay = replay(trial, cutoff)?;
         if replay.state == AssessmentState::Degraded {
-            return Ok(nothing);
+            let why = "the run has different events with the same number (`seq`)";
+            return Ok(unusable(why.to_owned()));
         }
         found.lengths.push(replay.visible_events().len() as u64);
         let ordered = replay.source_granularity == SourceGranularity::EventStream;
@@ -157,6 +171,7 @@ fn seen(
                 .row(&replay)
                 .map_err(|e| refused(trial, e.to_string()))?;
             acted |= view.state == AssessmentState::Issued;
+            silence = view.reason;
             let known = view.values.iter().zip(&view.validity_mask);
             let values = known.map(|(value, known)| if *known { *value } else { 0.0 });
             found.features[v * cutoffs.len() + c] = Some(values.collect());
@@ -164,7 +179,18 @@ fn seen(
     }
     // The measures go through all cutoffs of one view, and then through those of the next one.
     found.lengths = found.lengths.repeat(views.len());
-    Ok(if acted { found } else { nothing })
+    if acted {
+        return Ok(found);
+    }
+    let is_late = found.lengths.iter().all(|seen| *seen == 0);
+    Ok(unusable(match (is_late, silence) {
+        (true, _) => {
+            let last = cutoffs.iter().max().copied().unwrap_or_default();
+            format!("the run has no action in the first {last} {unit}, counted from its start")
+        }
+        (_, Some(reason)) => format!("the views see nothing in the run ({reason})"),
+        _ => "the views need the order of its events, which was not recorded".to_owned(),
+    }))
 }
 
 /// How often the whole run did each kind of action. An event that was sent twice counts once.

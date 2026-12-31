@@ -631,6 +631,9 @@ pub struct Report {
     pub tests: usize,
     /// Completed runs that were left out because they have no recorded actions.
     pub without_actions: usize,
+    /// The most common reason for that, unless it is that nothing was recorded.
+    #[serde(default)]
+    pub why_without_actions: Option<String>,
     /// Where runs were left out because they failed or are incomplete.
     #[serde(default)]
     pub failed_runs: Vec<FailedRuns>,
@@ -679,7 +682,7 @@ impl Report {
 impl Serialize for Report {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let comparisons = self.comparisons.iter().map(|c| InUnit(c, &self.unit));
-        let mut out = serializer.serialize_struct("Report", 13)?;
+        let mut out = serializer.serialize_struct("Report", 14)?;
         out.serialize_field("answer", &self.answer())?;
         out.serialize_field("comparisons", &comparisons.collect::<Vec<_>>())?;
         out.serialize_field("scores", &self.scores)?;
@@ -688,6 +691,7 @@ impl Serialize for Report {
         out.serialize_field("not_compared", &self.not_compared)?;
         out.serialize_field("tests", &self.tests)?;
         out.serialize_field("without_actions", &self.without_actions)?;
+        out.serialize_field("why_without_actions", &self.why_without_actions)?;
         out.serialize_field("failed_runs", &self.failed_runs)?;
         out.serialize_field("cutoff_unit", &self.unit)?;
         out.serialize_field("tasks", &self.tasks)?;
@@ -1153,12 +1157,15 @@ impl Report {
                 "{kept} more {what} are kept for later tests and were not looked at."
             )),
         }
+        let why = self.why_without_actions.as_ref();
+        let why = why.map_or(String::new(), |why| format!(" Most often, {why}."));
         match self.without_actions {
             0 => {}
-            1 => notes
-                .push("1 completed run has no usable record of actions and was left out.".into()),
+            1 => notes.push(format!(
+                "1 completed run has no usable record of actions and was left out.{why}"
+            )),
             n => notes.push(format!(
-                "{n} completed runs have no usable record of actions and were left out."
+                "{n} completed runs have no usable record of actions and were left out.{why}"
             )),
         }
         notes.extend(self.runs_left_out(is_counted));
@@ -1743,6 +1750,7 @@ mod tests {
             not_compared: vec![],
             tests: 1,
             without_actions: 0,
+            why_without_actions: None,
             failed_runs: Vec::new(),
             unit: "steps".into(),
             tasks: 100,
@@ -1804,6 +1812,7 @@ mod tests {
                 ),
             ]),
             without_actions: 1,
+            why_without_actions: None,
             failed_runs: Vec::new(),
             tasks_held_back: 1,
             ..report(vec![turned])
@@ -2504,6 +2513,21 @@ harnesses.
             text.ends_with("\n\n- No version is recorded for X, Y and Z.\n"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_report_says_why_most_runs_cannot_be_used() {
+        let without = |n: usize, why: Option<&str>| Report {
+            without_actions: n,
+            why_without_actions: why.map(String::from),
+            ..report(vec![])
+        };
+        let text = without(2, Some("the run is odd")).to_string();
+        let said = "- 2 completed runs have no usable record of actions and were left out. Most \
+                    often, the run is\n  odd.\n";
+        assert!(text.ends_with(said), "{text}");
+        let text = without(2, None).to_string();
+        assert!(text.ends_with("and were left out.\n"), "{text}");
     }
 
     #[test]

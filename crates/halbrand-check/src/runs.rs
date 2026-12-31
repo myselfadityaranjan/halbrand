@@ -18,6 +18,9 @@ pub enum CheckError {
     Stopped,
     #[error("there are no completed runs with recorded actions to check")]
     NoRuns,
+    /// There are such runs, but none can be used, most often for this reason.
+    #[error("no completed run can be checked; most often, {0}")]
+    NoneUsable(String),
     #[error("a check needs at least two agents")]
     OneAgent,
     #[error("{0}")]
@@ -80,6 +83,10 @@ pub struct Run {
     /// How many actions of the run each measure saw, or nothing if that is not known.
     #[serde(default)]
     pub lengths: Vec<u64>,
+    /// Why there is no vector although actions were recorded, such as "the run has no action in the
+    /// first 40 steps".
+    #[serde(default)]
+    pub unusable: Option<String>,
 }
 
 fn yes() -> bool {
@@ -101,6 +108,7 @@ impl Default for Run {
             cost_usd: None,
             actions: BTreeMap::new(),
             lengths: Vec::new(),
+            unusable: None,
         }
     }
 }

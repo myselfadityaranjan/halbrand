@@ -643,6 +643,34 @@ fn a_check_without_usable_runs_says_what_is_wrong_with_them() {
 }
 
 #[test]
+fn a_check_of_events_with_the_time_of_a_clock_says_so() {
+    let runs = scored(|run, solved| run.solved = Some(solved));
+    let folder = tempdir().unwrap();
+    let study = study(&folder.path().join("s.hb"), STUDY, &runs);
+    let events = runs.iter().flat_map(|run| {
+        events(run).into_iter().map(|event| ObservationRecord {
+            occurred_ms: 1_790_000_000_000 + event.occurred_ms,
+            available_ms: 1_790_000_000_000 + event.available_ms,
+            ..event
+        })
+    });
+    let events: Vec<_> = events.collect();
+    study.bundle().write_observations(&events).unwrap();
+    let why = "the run has no action in the first 800 ms, counted from its start";
+    // The scores can be compared all the same.
+    let report = study.check().unwrap();
+    assert_eq!(report.found.why_without_actions.as_deref(), Some(why));
+    assert!(
+        report.found.comparisons[0].verdict == Verdict::NoRuns && !report.found.scores.is_empty()
+    );
+    study.bundle().write_outcomes(&[]).unwrap();
+    assert_eq!(
+        study.check().unwrap_err().to_string(),
+        format!("no completed run can be checked; most often, {why}")
+    );
+}
+
+#[test]
 fn a_check_of_some_agents_counts_only_their_own_tasks() {
     let mut runs = Vec::new();
     for task in 0..60 {

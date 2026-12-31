@@ -182,16 +182,23 @@ fn check_contents(
         // Nothing says that a run failed if only its trace is missing.
         run.completed |= is_missing(trial);
     }
+    let completed = trials.trials.iter().filter(|run| run.completed).count();
     let study = trials.measure().map_err(Error::from)?;
     stop.check()?;
     let used = ids(used.iter().map(|t| t.id()));
-    let incomplete = contents.incomplete.clone().among(&used).warnings();
+    let incomplete = contents.incomplete.clone().among(&used);
+    let explained = incomplete.without_events.len() + incomplete.without_start.len();
+    let incomplete = incomplete.warnings();
     let watch = Watch {
         stop: stop.flag(),
         progress,
     };
     let found = check_watched(study, Effort::default(), watch).map_err(|error| match error {
-        CheckError::NoRuns if !incomplete.is_empty() => Error::NothingUsable(incomplete.join("; ")),
+        CheckError::NoRuns | CheckError::NoneUsable(_)
+            if explained > 0 && 2 * explained >= completed =>
+        {
+            Error::NothingUsable(incomplete.join("; "))
+        }
         error => error.into(),
     })?;
     Ok(Checked {

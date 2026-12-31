@@ -730,6 +730,7 @@ $ halbrand check small.jsonl --json
     }
   },
   "warnings": [],
+  "why_without_actions": null,
   "without_actions": 0
 }
 [exit 4]
@@ -1285,6 +1286,7 @@ $ halbrand check small.hb --json
     }
   },
   "warnings": [],
+  "why_without_actions": null,
   "without_actions": 0
 }
 [exit 4]

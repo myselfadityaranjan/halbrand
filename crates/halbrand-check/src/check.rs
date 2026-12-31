@@ -119,11 +119,13 @@ pub fn check_watched(study: Study, effort: Effort, watch: Watch) -> Result<Repor
     if agents.len() < 2 {
         return Err(CheckError::OneAgent);
     }
-    let without_actions = runs.iter().filter(|r| r.completed && !r.acted()).count();
+    let without_actions = runs.iter().filter(|r| r.completed && !r.acted());
+    let why_without_actions = most_frequent(without_actions.clone().map(|r| &r.unusable));
+    let without_actions = without_actions.count();
     let scored = Runs::new(runs.iter().filter(|r| r.score.is_some()), measures)?;
     let acted = Runs::new(runs.iter().filter(|r| r.completed && r.acted()), measures)?;
     if acted.is_empty() && scored.is_empty() {
-        return Err(CheckError::NoRuns);
+        return Err(why_without_actions.map_or(CheckError::NoRuns, CheckError::NoneUsable));
     }
 
     let is_stopped = || watch.stop.load(Ordering::Relaxed);
@@ -204,6 +206,7 @@ pub fn check_watched(study: Study, effort: Effort, watch: Watch) -> Result<Repor
         scores: scores.into_iter().map(|(_, s)| s).collect(),
         not_compared: not_compared(left),
         without_actions,
+        why_without_actions,
         failed_runs: failed_runs(&runs),
         unit,
         tasks,
@@ -477,6 +480,16 @@ impl Scale {
             range,
         }
     }
+}
+
+/// None if there are no reasons, or if most runs have none.
+fn most_frequent<'a>(reasons: impl Iterator<Item = &'a Option<String>>) -> Option<String> {
+    let mut counts: BTreeMap<&Option<String>, usize> = BTreeMap::new();
+    for reason in reasons {
+        *counts.entry(reason).or_default() += 1;
+    }
+    let (most, _) = counts.into_iter().max_by_key(|(_, count)| *count)?;
+    most.clone()
 }
 
 /// How many runs of each agent in each harness are not completed, where there are any. Those with
