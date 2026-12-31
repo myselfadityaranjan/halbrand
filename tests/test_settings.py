@@ -97,6 +97,8 @@ ODD = "\x1b[2J"
         lambda: hb.compute_frontier({ODD: []}, {"o": "k"}),
         lambda: hb.zero_budget_intersection({"g": [("a", "k")]}, {}, incomplete_groups=[ODD]),
         lambda: hb.parse_study_toml(study_toml(extra='"\\u001b[2J" = 1')),
+        lambda: hb.descriptor_for_view(ODD),
+        lambda: hb.extract_features([], [ODD], [500]),
     ],
 )
 def test_errors_show_hidden_characters_of_names_as_codes(call: Any) -> None:

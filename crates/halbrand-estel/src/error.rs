@@ -24,8 +24,7 @@ pub enum EstelError {
 
     #[error(
         "none of the {trials} development trials of known agents can be used in any view; most \
-         often the reason is '{}'{advice}",
-        printable(.reason)
+         often the reason is '{reason}'{advice}"
     )]
     NoUsableEvidence {
         trials: usize,

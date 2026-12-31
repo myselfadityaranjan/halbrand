@@ -3,7 +3,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::hash::Hash;
 
 use halbrand_anor::{
-    validate_observation, AnorError, AssessmentState, ObservationRecord, SourceGranularity,
+    printable, validate_observation, AnorError, AssessmentState, ObservationRecord,
+    SourceGranularity,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -12,14 +13,18 @@ use crate::clock::START_TOLERANCE_MS;
 
 pub type IthilResult<T> = Result<T, IthilError>;
 
-/// Why a trial could not be replayed, or a batch of device events not converted.
+/// Why a trial could not be replayed, or a batch of device events not converted. Names in the
+/// messages can come from someone else, so their invisible characters are shown as codes.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum IthilError {
     #[error(transparent)]
     Schema(#[from] AnorError),
 
-    #[error("conflicting duplicate observation for trial '{trial_id}' stream '{stream_id}' seq {seq} rev {revision}")]
+    #[error(
+        "conflicting duplicate observation for trial '{}' stream '{}' seq {seq} rev {revision}",
+        printable(.trial_id), printable(.stream_id)
+    )]
     ConflictingDuplicate {
         trial_id: String,
         stream_id: String,
@@ -30,14 +35,23 @@ pub enum IthilError {
     #[error("negative replay cutoff_ms: {cutoff_ms}")]
     NegativeCutoff { cutoff_ms: i64 },
 
-    #[error("trial '{trial_id}' stream '{stream_id}' seq {seq} does not have clock_domain 'device_monotonic'; convert each event once, from the device's own times")]
+    #[error(
+        "trial '{}' stream '{}' seq {seq} does not have clock_domain 'device_monotonic'; convert \
+         each event once, from the device's own times",
+        printable(.trial_id), printable(.stream_id)
+    )]
     NotDeviceTime {
         trial_id: String,
         stream_id: String,
         seq: u64,
     },
 
-    #[error("trial '{trial_id}' stream '{stream_id}' seq {seq} was recorded before the start of the trial: device time {device_ms} plus offset {device_offset_ms} is more than {limit} ms below 0; check the offset, or leave out what happened before the trial", limit = START_TOLERANCE_MS)]
+    #[error(
+        "trial '{}' stream '{}' seq {seq} was recorded before the start of the trial: device time \
+         {device_ms} plus offset {device_offset_ms} is more than {START_TOLERANCE_MS} ms below 0; \
+         check the offset, or leave out what happened before the trial",
+        printable(.trial_id), printable(.stream_id)
+    )]
     BeforeTrialStart {
         trial_id: String,
         stream_id: String,

@@ -267,12 +267,16 @@ fn errors_do_not_repeat_hidden_characters_of_a_study_file() {
             "[extract]\nvocabulary = [\"\\u001b[2J\"]",
             "extract.vocabulary[0] must be",
         ),
+        (
+            r#"candidates = ["a\u202e", "a\u202e"]"#,
+            "candidates[1] is listed twice",
+        ),
         (r#"claim = "\u001b[2J""#, "claim must be"),
         (r#""\u001b[2J" = 1"#, r"unknown field `\u{1b}[2J`"),
     ] {
         let error = parse_study_toml(&with(STUDY, line)).expect_err(line);
         let text = error.to_string();
-        assert!(!text.contains('\u{1b}'), "{text:?}");
+        assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text:?}");
         assert!(text.contains(expected), "{line}: {text}");
     }
 }

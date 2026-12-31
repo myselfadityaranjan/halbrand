@@ -176,6 +176,19 @@ fn a_request_decides_how_trials_are_replayed() {
     ));
 }
 
+/// Names can come from someone else's files, and an error is often shown in a terminal.
+#[test]
+fn errors_show_hidden_characters_of_names_as_codes() {
+    let view = ViewKind::parse("v\u{202e}1").unwrap_err().to_string();
+    assert!(
+        view.starts_with(r"unrecognized view name: 'v\u{202e}1' (the views are counts_v1,"),
+        "{view}"
+    );
+    let trial_id = "\u{1b}[2J".to_owned();
+    let trial = GilError::EventsOfAnotherTrial { trial_id }.to_string();
+    assert!(trial.starts_with(r"trial '\u{1b}[2J' was given"), "{trial}");
+}
+
 #[test]
 fn a_default_vocabulary_that_matches_nothing_is_an_error() {
     let recording = |kinds: &[&str]| -> TrialEvents {
