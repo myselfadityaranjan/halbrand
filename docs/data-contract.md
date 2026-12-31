@@ -285,7 +285,7 @@ Halbrand writes this file, and `RunBundle.read_manifest()` returns it.
 
 - **Checksums.** `manifest.json` has a SHA-256 checksum for every file, and each file is compared with it. This finds damage, changes by hand and mixed-up files. It does not stop a person who also changes the manifest.
 - **Rows.** Every command checks the values by the same rules as when you write them. An error names the file, the row and the field. `RunBundle` still returns such a row, so that you can correct it and write the table again.
-- **Runs.** A command stops if a row names no run, or one that is not in `assignments.parquet`. It also stops if a run has labels for two agents, or two rows of assignments, context, splits or outcomes.
+- **Runs.** A command stops if a row names no run, or one that is not in `assignments.parquet`. It also stops if a run has labels for two agents, or two rows of assignments, context, splits or outcomes. `plan` and `audit` warn about completed runs without events, and about streams whose `seq` does not start at 0.
 - **Sizes.** A small file can claim to contain any amount of data. So there are limits: 10 million observations, 1 million rows in any other table, 64 KiB for one text, 2 GiB for a table, 256 MiB for a JSON file and 1 MiB for `study.toml`. [More limits](#more-limits) are below. Halbrand does not write more than it reads.
 - **Models.** `halbrand test` refuses a model file that was changed since the training. If someone trains again while it runs, it stores nothing and says so.
 
