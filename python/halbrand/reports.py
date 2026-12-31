@@ -1105,7 +1105,8 @@ class WithdrawalRecord(TypedDict):
 
 
 class Withdrawal(TypedDict):
-    """What `Study.withdraw` returns: the models and reports that may no longer be used.
+    """What `Study.withdraw` returns: the models and reports that may no longer be used, and for a
+    participant also their trials.
 
     `not_searched` lists the tables that could not be read. Without `assignments.parquet`, trials of
     a participant can be missing here. Repair it and withdraw the participant again."""

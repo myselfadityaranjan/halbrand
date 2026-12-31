@@ -1270,7 +1270,7 @@ The two studies are called a and b, in the order of the command.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `record_id` | text | The run or the participant. |
-| `tainted_artifacts` | list of texts | The models and reports that may no longer be used. |
+| `tainted_artifacts` | list of texts | The models and reports that may no longer be used. For a participant also their runs. |
 | `requires_retraining` | true or false | Whether a model is among them. |
 | `audit_entry` | [`WithdrawalRecord`](#withdrawalrecord) | What the study keeps about the withdrawal. |
 | `not_searched` | list of texts | The tables that could not be read. If `assignments.parquet` is one of them, [runs of a participant can be missing here](data-contract.md#withdrawing-a-trial-or-participant). |
@@ -1281,7 +1281,7 @@ The two studies are called a and b, in the order of the command.
 | --- | --- | --- |
 | `record_id` | text | The run or the participant. |
 | `reason` | text | The reason that you gave. |
-| `affected_artifacts` | list of texts | The models and reports that may no longer be used. |
+| `affected_artifacts` | list of texts | The models and reports that may no longer be used. For a participant also their runs, until their data is deleted. |
 | `action` | text | What has to follow, as a code: `delete_derived_artifacts`, or `delete_views_and_trigger_retraining_review` if a model is among them. |
 
 ### `Deletion`

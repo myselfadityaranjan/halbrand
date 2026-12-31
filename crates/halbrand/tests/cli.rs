@@ -233,6 +233,30 @@ fn a_run_can_be_withdrawn_from_a_damaged_study() {
 }
 
 #[test]
+fn a_withdrawal_tells_the_runs_of_a_person_from_the_files() {
+    let folder = tempdir().unwrap();
+    let study = demo::archive(1).unwrap();
+    study.write(folder.path().join("s.hb")).unwrap();
+    let withdraw = |who| {
+        let done = run(
+            folder.path(),
+            &["withdraw", "s.hb", who, "--reason", "asked"],
+        );
+        let said = String::from_utf8(done.stdout).unwrap();
+        said.replace('\n', " ")
+    };
+    let said = withdraw("gh-subject-01");
+    let expected = "Withdrew gh-subject-01. No step uses it or its 24 runs from now on. Its data";
+    assert!(said.starts_with(expected), "{said}");
+
+    run(folder.path(), &["plan", "s.hb"]);
+    let said = withdraw("gh-subject-02");
+    let expected = "Withdrew gh-subject-02. No step uses it or its 24 runs from now on. 1 file \
+                    (report/plan.json) made from it can no longer be used.";
+    assert!(said.starts_with(expected), "{said}");
+}
+
+#[test]
 fn a_reader_may_stop_early() {
     let folder = tempdir().unwrap();
     demo::write_traces(1, &folder.path().join("traces")).unwrap();

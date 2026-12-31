@@ -27,7 +27,8 @@ pub struct WithdrawalAuditEntry {
     pub record_id: String,
     /// The reason that was given.
     pub reason: String,
-    /// The models and reports that may no longer be used.
+    /// The models and reports that may no longer be used. For a participant also their runs, until
+    /// their data is deleted.
     pub affected_artifacts: Vec<String>,
     /// What has to follow, as a code: `delete_derived_artifacts`, or
     /// `delete_views_and_trigger_retraining_review` if a model is among them.
@@ -39,7 +40,7 @@ pub struct WithdrawalAuditEntry {
 pub struct WithdrawalImpact {
     /// The run or the participant.
     pub record_id: String,
-    /// The models and reports that may no longer be used.
+    /// The models and reports that may no longer be used. For a participant also their runs.
     pub tainted_artifacts: Vec<String>,
     /// Whether a model is among them.
     pub requires_retraining: bool,
