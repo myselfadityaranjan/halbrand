@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use halbrand_anor::{sha256_hex, AnorError, RunManifest};
 
+use crate::bundle::LEDGER;
 use crate::disk;
 use crate::error::{At, BundleError, Result};
 use crate::json;
@@ -26,14 +27,61 @@ pub(crate) const STUDY: &str = "study.toml";
 const PENDING: &str = ".pending";
 const LOCK: &str = ".lock";
 
-/// The largest file of its kind, in bytes. Without a limit, a small archive that someone sends
+/// The most that a file of its kind may hold. Without a limit, a small archive that someone sends
 /// could hold a file that fills the memory.
-fn largest(name: &str) -> u64 {
-    match name {
-        STUDY => 1 << 20,
-        name if name.ends_with(".parquet") => 2 << 30,
-        _ => 256 << 20,
+struct Most {
+    mib: u64,
+    json: Option<MostJson>,
+}
+
+/// A value of JSON takes far more memory than space on the disk, and a list or an object takes
+/// many times that.
+struct MostJson {
+    values: usize,
+    groups: usize,
+}
+
+impl Most {
+    fn of(name: &str) -> Self {
+        let json = |values, groups| Some(MostJson { values, groups });
+        let (mib, json) = match name {
+            STUDY => (1, None),
+            // Every step holds several copies of it.
+            MANIFEST => (64, json(1_000_000, 10_000)),
+            // It has several for each trial, and there can be a million trials.
+            LEDGER => (256, json(10_000_000, 4_000_000)),
+            name if name.ends_with(".parquet") => (2048, None),
+            _ => (256, json(10_000_000, 2_000_000)),
+        };
+        Self { mib, json }
     }
+
+    /// Says what is wrong with a file of this size.
+    fn check_size(&self, bytes: u64) -> std::result::Result<(), String> {
+        if bytes > self.mib << 20 {
+            return Err(beyond(&format!("is larger than {} MiB", self.mib)));
+        }
+        Ok(())
+    }
+
+    /// Says what is wrong with the content. This only counts what separates the values, before
+    /// anything is made of them, so it also counts a comma that is part of a text.
+    fn check_content(&self, bytes: &[u8]) -> std::result::Result<(), String> {
+        let Some(MostJson { values, groups }) = self.json else {
+            return Ok(());
+        };
+        if count(bytes, |byte| byte == b',') > values {
+            return Err(beyond(&format!("has more than {values} values")));
+        }
+        if count(bytes, |byte| matches!(byte, b'[' | b'{')) > groups {
+            return Err(beyond(&format!("has more than {groups} lists and objects")));
+        }
+        Ok(())
+    }
+}
+
+fn count(bytes: &[u8], is_wanted: impl Fn(u8) -> bool) -> usize {
+    bytes.iter().filter(|byte| is_wanted(**byte)).count()
 }
 
 /// How often a change looks whether another program is done with the bundle.
@@ -487,30 +535,33 @@ fn read(path: &Path, name: &str) -> Result<Option<Vec<u8>>> {
     if !found.is_file() {
         return Err(BundleError::unreadable(name, "it is not a file"));
     }
-    if found.len() > largest(name) {
-        return Err(BundleError::unreadable(name, too_large(name)));
-    }
-    match fs::read(path) {
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-        bytes => bytes.at(path).map(Some),
-    }
+    let most = Most::of(name);
+    let unreadable = |problem| BundleError::unreadable(name, problem);
+    most.check_size(found.len()).map_err(unreadable)?;
+    let bytes = match fs::read(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        bytes => bytes.at(path)?,
+    };
+    most.check_content(&bytes).map_err(unreadable)?;
+    Ok(Some(bytes))
 }
 
 fn write(path: &Path, name: &str, bytes: &[u8]) -> Result<()> {
+    let most = Most::of(name);
+    let is_fit = most.check_size(bytes.len() as u64);
     // Nobody could read it again.
-    if bytes.len() as u64 > largest(name) {
-        return Err(BundleError::TooLarge {
+    is_fit
+        .and_then(|()| most.check_content(bytes))
+        .map_err(|problem| BundleError::TooLarge {
             file: name.to_owned(),
-            problem: too_large(name),
-        });
-    }
+            problem,
+        })?;
     make_folder_of(path)?;
     disk::write(path, bytes).at(path)
 }
 
-fn too_large(name: &str) -> String {
-    let most = largest(name) >> 20;
-    format!("it is larger than {most} MiB, the most that Halbrand reads")
+fn beyond(limit: &str) -> String {
+    format!("it {limit}, the most that Halbrand reads")
 }
 
 fn as_text(name: &str, bytes: Vec<u8>) -> Result<String> {
@@ -557,7 +608,7 @@ mod tests {
 
     use tempfile::TempDir;
 
-    use super::{sha256_hex, Files, Ordering, MANIFEST};
+    use super::{sha256_hex, Files, Most, Ordering, MANIFEST};
     use crate::{Bundle, BundleError, NewStudy};
 
     const STUDY: &str = "version = 1\nrecipe = \"agent\"\nclaim = \"model_family\"\n\
@@ -574,6 +625,43 @@ mod tests {
         let bundle = Bundle::create(folder.path().join("s.hb"), STUDY, new).unwrap();
         let files = Files::new(bundle.root());
         (folder, bundle, files)
+    }
+
+    #[test]
+    fn each_kind_of_file_has_its_own_limits() {
+        let beyond = |limit: &str| Err(format!("it {limit}, the most that Halbrand reads"));
+        for (name, mib) in [
+            ("study.toml", 1),
+            ("manifest.json", 64),
+            ("withdrawal_ledger.json", 256),
+            ("report/notes", 256),
+            ("labels.parquet", 2048),
+        ] {
+            let most = Most::of(name);
+            assert_eq!(most.check_size(mib << 20), Ok(()));
+            let too_large = beyond(&format!("is larger than {mib} MiB"));
+            assert_eq!(most.check_size((mib << 20) + 1), too_large);
+        }
+        let check = |name, mark: u8, count| Most::of(name).check_content(&vec![mark; count]);
+        for (name, mark, most, what) in [
+            ("manifest.json", b',', 1_000_000, "values"),
+            ("manifest.json", b'[', 10_000, "lists and objects"),
+            ("manifest.json", b'{', 10_000, "lists and objects"),
+            ("model/m.json", b',', 10_000_000, "values"),
+            ("model/m.json", b'{', 2_000_000, "lists and objects"),
+            (
+                "withdrawal_ledger.json",
+                b'[',
+                4_000_000,
+                "lists and objects",
+            ),
+        ] {
+            assert_eq!(check(name, mark, most), Ok(()));
+            let too_many = beyond(&format!("has more than {most} {what}"));
+            assert_eq!(check(name, mark, most + 1), too_many);
+        }
+        // The bytes of a table mean something else.
+        assert_eq!(check("labels.parquet", b',', 10_000_001), Ok(()));
     }
 
     #[test]

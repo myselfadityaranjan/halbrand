@@ -541,6 +541,30 @@ fn validate_number(field: &str, value: Option<f64>, trial_id: &str) -> AnorResul
     Ok(())
 }
 
+/// The columns of a context table.
+pub const CONTEXT_COLUMNS: [&str; 10] = [
+    "trial_id",
+    "task_lineage",
+    "application_family",
+    "runner",
+    "input_mode",
+    "condition",
+    "platform",
+    "protocol",
+    "source_granularity",
+    "factors_json",
+];
+
+/// Refuses a field that a study adds to its context records under the name of a column. It could
+/// replace what the column says.
+pub fn validate_own_field(name: &str) -> AnorResult<()> {
+    if CONTEXT_COLUMNS.contains(&name) {
+        let problem = "is a column already, so a field of your own needs another name";
+        return Err(invalid(name, problem, None));
+    }
+    Ok(())
+}
+
 pub fn validate_context(record: &ContextRecord) -> AnorResult<()> {
     validate_identifier("trial_id", &record.trial_id, 64)?;
     let trial = record.trial_id.as_str();
@@ -556,6 +580,7 @@ pub fn validate_context(record: &ContextRecord) -> AnorResult<()> {
     }
     for (name, value) in &record.factors {
         validate_name("the name of a field", name, trial)?;
+        validate_own_field(name).map_err(|error| error.in_trial(trial))?;
         let name = shown_field(name);
         match value {
             Some(Factor::Text(text)) => {

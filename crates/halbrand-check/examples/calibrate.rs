@@ -7,8 +7,9 @@
 //!
 //! Asks for verdicts on made-up agents whose differences are known. Some of their tasks are
 //! related: in each group, the agents have habits that no other group shows. `named` says that the
-//! study names these groups. In others, one harness is updated during the study, and the difference
-//! between the agents stays, is lost or turns around in the new version.
+//! study names these groups. In others, one harness is updated during the study, once or 14 times,
+//! and the difference between the agents stays, is lost or turns around in the end. In the last
+//! kind, only the version of the harnesses decides how an agent acts.
 //!
 //! If a study is given as trials, it also asks about random samples of its tasks:
 //!
@@ -243,31 +244,76 @@ fn made_up(answers: &mut Answers) {
     }
 }
 
-/// One harness is updated before the last tasks, and the answer of the whole report counts.
-fn updated_harness(answers: &mut Answers) {
-    let before = two_by_two([READS, EDITS], [READS, EDITS]);
+/// Studies in which the version of a harness is not always the same. The answer of the whole report
+/// counts, because each version can have a row of its own.
+fn versions(answers: &mut Answers) {
+    let (usual, none) = ([READS, EDITS], [NONE, NONE]);
+    // What the agents do in the first and in the last tasks of this harness, and in the other one.
     let changes = [
-        ("the difference stays", [READS, EDITS]),
-        ("the difference is lost", [NONE, NONE]),
-        ("the difference turns around", [EDITS, READS]),
+        ("the difference stays", [usual, usual], usual),
+        ("the difference is lost", [usual, none], usual),
+        (
+            "the difference turns around",
+            [usual, [EDITS, READS]],
+            usual,
+        ),
+        ("difference in one harness", [usual, usual], none),
     ];
-    let jobs = changes
-        .iter()
-        .flat_map(|change| [10, 25, 50].map(|share| (change, share)));
-    for ((change, habits), share) in jobs {
-        let after = two_by_two(*habits, [READS, EDITS]);
-        for tasks in [100, 300] {
-            let name = format!("updated for {share}% of the tasks: {change}");
-            answers.add(&name, tasks, || {
+    let updates = [("updated", 1, 10), ("updated", 1, 25), ("updated", 1, 50)];
+    let often = [
+        ("updated 14 times, changed", 14, 20),
+        ("updated 14 times, changed", 14, 40),
+    ];
+    for (change, [first, last], other) in changes {
+        for (what, updates, share) in updates.into_iter().chain(often) {
+            let (before, after) = (two_by_two(first, other), two_by_two(last, other));
+            let name = format!("{what} for {share}% of the tasks: {change}");
+            add_reports(answers, &name, |tasks, seed| {
                 let late = tasks * share / 100;
-                let last = if tasks < 300 { STUDIES } else { LARGE_STUDIES };
-                let reports = seeds(last).map(|seed| {
-                    let study = study_with_update(tasks, late, &before, &after, seed);
-                    check(study, Effort::default()).unwrap().answer()
-                });
-                count(reports.collect(), None)
+                let mut study = study_with_update(tasks, late, &before, &after, seed);
+                if updates > 1 {
+                    name_versions(&mut study, |run, task| match run.harness.as_str() {
+                        "X" => task * (updates + 1) / tasks,
+                        _ => 1,
+                    });
+                }
+                study
             });
         }
+    }
+    // A runs in version 1 and B in version 2, except for the last tasks. Both do what is usual there.
+    let name = "only the version matters, and differs for 91% of the tasks";
+    add_reports(answers, name, |tasks, seed| {
+        let late = tasks * 9 / 100;
+        let (first, second) = (ONLY_READS, ONLY_EDITS);
+        let before = two_by_two([first, second], [first, second]);
+        let after = two_by_two([first; 2], [first; 2]);
+        let mut study = study_with_update(tasks, late, &before, &after, seed);
+        name_versions(&mut study, |run, task| {
+            1 + usize::from(run.agent == "B" && task < tasks - late)
+        });
+        study
+    });
+}
+
+/// Says for each run in which version it ran, from the number of its task.
+fn name_versions(study: &mut Study, version: impl Fn(&Run, usize) -> usize) {
+    for run in &mut study.runs {
+        let task = run.task[1..].parse().unwrap();
+        run.harness_version = Some(version(run, task).to_string());
+    }
+}
+
+fn add_reports(answers: &mut Answers, name: &str, study: impl Fn(usize, u64) -> Study + Sync) {
+    for tasks in [100, 300] {
+        answers.add(name, tasks, || {
+            let last = if tasks < 300 { STUDIES } else { LARGE_STUDIES };
+            let reports = seeds(last).map(|seed| {
+                let report = check(study(tasks, seed), Effort::default());
+                report.unwrap().answer()
+            });
+            count(reports.collect(), None)
+        });
     }
 }
 
@@ -327,7 +373,7 @@ fn main() {
     let mut answers = Answers::open(PathBuf::from(&args[0]));
     made_up(&mut answers);
     many_comparisons(&mut answers);
-    updated_harness(&mut answers);
+    versions(&mut answers);
     if let Some(path) = args.get(1) {
         let trials = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         real_traces(&mut answers, trials);

@@ -9,9 +9,10 @@ use halbrand_anor::{
 use halbrand_bundle::{context_as_text, BundleError, Contents};
 use halbrand_westfold::{
     Context, ContextFields, Label, PlannedTrial, Retention, Settings, SplitRole, StudyTables,
+    WestfoldError,
 };
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 /// A planned trial with everything that the study says about it.
 pub(crate) struct Trial<'a> {
@@ -131,8 +132,35 @@ fn context(contents: &Contents) -> Context {
         .collect()
 }
 
+/// Does work on the design of the study.
+pub(crate) fn with_design<T>(
+    contents: &Contents,
+    work: impl FnOnce(&StudyTables) -> Result<T, WestfoldError>,
+) -> Result<T> {
+    work(&of_design(contents)?).map_err(|error| {
+        let (trial, problem) = match error {
+            WestfoldError::NotACandidate { trial_id, .. } => {
+                let advice = "is not in candidates; list it there or plan the trial as an outsider";
+                (trial_id, advice)
+            }
+            WestfoldError::OutsiderIsCandidate { trial_id, .. } => (
+                trial_id,
+                "is in candidates, but the trial is planned as an outsider",
+            ),
+            other => return other.into(),
+        };
+        let labels = contents.tables.labels.iter();
+        let before = labels.take_while(|label| label.trial_id != trial);
+        Error::Label {
+            row: before.count() + 1,
+            trial,
+            problem,
+        }
+    })
+}
+
 /// The tables as far as the design of the study depends on them.
-pub(crate) fn of_design(contents: &Contents) -> Result<StudyTables> {
+fn of_design(contents: &Contents) -> Result<StudyTables> {
     let (study, manifest, tables) = (&contents.study, &contents.manifest, &contents.tables);
     let made_with = manifest.splits_made_with.clone();
     let made_with = made_with.map(serde_json::from_value).transpose();

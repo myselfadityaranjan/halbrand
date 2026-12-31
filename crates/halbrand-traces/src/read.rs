@@ -7,7 +7,7 @@ use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
 use crate::archive::{is_archive, Archive};
-use crate::formats::{self, is_own, Alone, Kind};
+use crate::formats::{self, is_own, Kind};
 use crate::json::{decode, decode_start, is_utf16, parse_json, parse_line, parse_lines};
 use crate::room::{Held, Room, ROOM};
 use crate::trace::{read_events, Context, Trace, TraceError};
@@ -21,7 +21,8 @@ const PACKED: [&[u8]; 4] = [b"\x1F\x8B", b"\x28\xB5\x2F\xFD", b"\xFD7zXZ\0", b"B
 /// A file, or why it cannot be opened.
 pub(crate) type File = Result<PathBuf, String>;
 
-/// What one or more files say, with the checksum of their text.
+/// What one or more files say, with the checksum of their text if there are traces in it.
+#[derive(Default)]
 pub(crate) struct Content {
     pub traces: Vec<Trace>,
     pub sha256: String,
@@ -106,12 +107,16 @@ fn read_within(room: &Room, file: &File, context: Context) -> Result<Content, Tr
         return Err("it is packed. Unpack it first".to_owned().into());
     }
     if !is_utf16(start) {
-        if let Some(kind) = kind_of_lines(from, room)? {
-            let mut lines = Lines::new(open(file)?, room);
-            return Ok(Content {
-                traces: kind.read(&mut lines, context)?,
-                sha256: hex(lines.sha256),
-            });
+        match kind_of_lines(from, room)? {
+            Kind::Nothing => return Ok(Content::default()),
+            Kind::Alone(kind) => {
+                let mut lines = Lines::new(open(file)?, room);
+                return Ok(Content {
+                    traces: kind.read(&mut lines, context)?,
+                    sha256: hex(lines.sha256),
+                });
+            }
+            Kind::Together => {}
         }
     }
     let held = text_in(room, file)?;
@@ -161,8 +166,9 @@ fn hex(sha256: Sha256) -> String {
     format!("{:x}", sha256.finalize())
 }
 
-/// How to read a file line by line, if its first lines show that each one stands for itself.
-fn kind_of_lines(mut from: impl BufRead + Seek, room: &Room) -> Result<Option<Alone>, TraceError> {
+/// What the first lines of a file show. If it has only one, or if a value goes over several, all of
+/// it has to be read together.
+fn kind_of_lines(mut from: impl BufRead + Seek, room: &Room) -> Result<Kind, TraceError> {
     let mut has_lines = || {
         from.skip_until(b'\n')?;
         let has_lines = !from.fill_buf()?.is_empty();
@@ -170,17 +176,16 @@ fn kind_of_lines(mut from: impl BufRead + Seek, room: &Room) -> Result<Option<Al
         Ok(has_lines)
     };
     if !has_lines().map_err(|problem| not_read(&problem))? {
-        return Ok(None);
+        return Ok(Kind::Together);
     }
     let mut lines = Lines::new(from, room).peekable();
     // A value over several lines can hold lines that look like those of another format.
     if let Some(Err(TraceError::LineNotJson { .. })) = lines.peek() {
-        return Ok(None);
+        return Ok(Kind::Together);
     }
     match Kind::of(lines) {
-        Ok(Kind::Alone(kind)) => Ok(Some(kind)),
-        Ok(Kind::Together) | Err(TraceError::NotJson) => Ok(None),
-        Err(problem) => Err(problem),
+        Err(TraceError::NotJson) => Ok(Kind::Together),
+        kind => kind,
     }
 }
 
@@ -299,17 +304,20 @@ pub(crate) fn is_own_file(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::sync::Mutex;
     use std::thread;
 
     use halbrand_anor::sha256_hex;
     use peak_alloc::PeakAlloc;
     use proptest::prelude::*;
+    use serde_json::Value;
     use tempfile::NamedTempFile;
 
     use super::{
         is_own_file, open, read_event_files, read_within, text_in, text_of, Content, File, Lines,
     };
     use crate::formats;
+    use crate::json::parse_json;
     use crate::room::{memory_of, too_large, waits, Room, FREE, ROOM};
     use crate::tools::ToolMap;
     use crate::trace::{Context, Trace, TraceError};
@@ -317,8 +325,19 @@ mod tests {
     #[global_allocator]
     static MEMORY: PeakAlloc = PeakAlloc;
 
+    /// The most memory that this needs, if nothing else measures at the same time.
+    fn peak_of(read: impl FnOnce()) -> u64 {
+        static MEASURED: Mutex<()> = Mutex::new(());
+        let _alone = MEASURED.lock();
+        let before = MEMORY.current_usage();
+        MEMORY.reset_peak_usage();
+        read();
+        MEMORY.peak_usage().saturating_sub(before) as u64
+    }
+
     const OWN: &str = r#"{"harness": "h", "agent": "a", "task": "t", "action": "read"}"#;
     const ROW: &str = r#"{"instance_id": "1", "history": [{"action": "x"}]}"#;
+    const LIST: &str = r#"[{"role": "assistant", "content": "x"}]"#;
     const LOG: &str = r#"{"type": "session_meta", "payload": {}}"#;
 
     fn file(bytes: &[u8]) -> (NamedTempFile, File) {
@@ -446,16 +465,56 @@ mod tests {
         let size = 8 * room.largest;
         for line in ["{\"a\":0}\n", "{\"role\":\"user\"}\n", "[[]]\n", "0\n"] {
             let count = size * 2 / 5 / memory_of(line.as_bytes());
-            let (_kept, file) = file(line.repeat(usize::try_from(count).unwrap()).as_bytes());
-            let before = MEMORY.current_usage();
-            MEMORY.reset_peak_usage();
-            thread::scope(|scope| {
-                for _ in 0..6 {
-                    scope.spawn(|| read(&room, &file).is_ok());
-                }
+            // Without an object at the start, such a file is not read any further.
+            let text = format!("{{}}\n{}", line.repeat(usize::try_from(count).unwrap()));
+            let (_kept, file) = file(text.as_bytes());
+            let most = peak_of(|| {
+                thread::scope(|scope| {
+                    for _ in 0..6 {
+                        scope.spawn(|| read(&room, &file).is_ok());
+                    }
+                });
             });
-            let most = (MEMORY.peak_usage() - before) as u64;
             assert!(most > size / 5 && most < size, "{line}: {most} of {size}");
+        }
+    }
+
+    #[test]
+    fn a_large_text_that_is_damaged_needs_no_memory_for_its_values() {
+        let numbers = "0,".repeat(9 << 20);
+        let cut = format!("[{numbers}");
+        let most = peak_of(|| assert_eq!(parse_json(&cut), None));
+        assert!(most < 6 * cut.len() as u64, "{most}");
+        // What can be mended is still read.
+        let value = parse_json(&format!("[{numbers}NaN]")).unwrap();
+        assert_eq!(value.as_array().unwrap().last(), Some(&Value::Null));
+    }
+
+    #[test]
+    fn a_file_without_objects_is_not_read_to_its_end() {
+        let largest = 1000;
+        for line in ["0\n", "[{}]\n", "\"{}\"\n"] {
+            let rest = format!("{}{}", line.repeat(10), "[".repeat(largest + 1));
+            assert_eq!(traces(rest.as_bytes(), largest), Ok(Vec::new()), "{line}");
+            // Any of the first lines can show that it may be a trace.
+            for start in ["{}\n", "{\n"] {
+                let text = format!("{}{start}{rest}", line.repeat(9));
+                assert_eq!(traces(text.as_bytes(), largest), Err(too_large()), "{line}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_list_on_one_line_is_read_whatever_empty_lines_are_around_it() {
+        for text in [
+            "LIST",
+            "LIST\n",
+            "LIST\n\n",
+            "\nLIST",
+            "\r\n\r\nLIST\r\n \n",
+        ] {
+            let text = text.replace("LIST", LIST);
+            assert_eq!(traces(text.as_bytes(), 1000).unwrap().len(), 1, "{text:?}");
         }
     }
 
@@ -467,7 +526,7 @@ mod tests {
         fn a_file_says_the_same_as_its_text(
             parts in prop::collection::vec(
                 prop::sample::select(vec![
-                    OWN, OWN, ROW, LOG, "\n", "\n", "\n", "\r\n", " ", "{", "}", "[", "]", ",", "1",
+                    OWN, OWN, ROW, LOG, LIST, "\n", "\n", "\n", "\r\n", " ", "{", "}", "[", "]", ",", "1",
                     "NaN", "\"a", r#"{"harness": "h"}"#, r#"{"role": "assistant"}"#,
                     r#"{"messages": []}"#, "{\"messages\":\n[]}",
                 ]),
@@ -482,7 +541,7 @@ mod tests {
             let start = if mark { "\u{feff}" } else { "" };
             let (_kept, file) = file(format!("{start}{text}").as_bytes());
             let found = read(&Room::new(1 << 20), &file);
-            if let Ok(content) = &found {
+            if let Some(content) = found.as_ref().ok().filter(|content| !content.traces.is_empty()) {
                 prop_assert_eq!(&content.sha256, &sha256_hex(text.as_bytes()));
             }
             prop_assert_eq!(found.map(|content| content.traces), expected);

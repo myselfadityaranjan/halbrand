@@ -104,9 +104,19 @@ If one agent always ran on a Mac and the other on Linux, a model can tell them a
 
 A pair can say what neither field says alone. If agent A ran on a Mac in one harness and on Linux in the other, and agent B the other way round, then platform and harness together name the agent every time. Combinations of three or more fields are not looked for one by one.
 
-The plan warns if a classifier beats always naming the most common agent by at least 10 points, and luck does not explain it. Luck does not explain a classifier that is right in every run, or a field that was the same in all runs of each agent, such as a platform that two of four agents share. In all other cases, the classifier must be better in so many tasks that luck would do that less than once in 20 times.
+The plan warns if a classifier beats always naming the most common agent by at least 10 points, and luck does not explain it:
 
-If only some runs record a field, it can be right in all of them by luck, because they are few. The first task with a value then only shows which agent the value stands for, and each other task with that value counts as one toss of a coin. Take a proxy that only half of agent A's runs record, and one other field that differs between runs. The plan names the proxy if it was recorded in at least 7 tasks.
+- **A classifier that is right in every run** needs no further proof. A model could learn the setup instead of the agent, even if it was an accident.
+- **One field**: The plan swaps the agents of each task at random, many times. It names the field if fewer than 5% of these swaps go with the field as closely as the real agents do. If several fields differ between agents, they share the 5%. All runs of one agent in a task are swapped together.
+- **All fields together, or a pair**: The classifier must be better in so many tasks that luck would do that less than once in 20 times.
+
+So a field can give the agent away even if each agent has a pool of machines, if two of four agents share a platform, or if only some runs record it. But a small study has few ways to swap its agents, so luck can explain more. These are the fewest fit and selection tasks that can show a field that is not right in every run:
+
+| Fields that differ between agents | 2 agents, each with its own value | 4 agents, two for each value |
+| --- | --- | --- |
+| 1 | 6 | 3 |
+| 5 | 8 | 4 |
+| 15 | 10 | 5 |
 
 A pair is compared not only with chance, but also with each of its fields that says something on its own, so that a random field is not blamed for what its partner says.
 

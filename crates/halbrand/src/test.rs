@@ -38,7 +38,7 @@ impl Study {
         contents.uses("report/fit.json", &fit)?;
         let fit: FitReport = parsed("fit.json", &fit)?;
         // Runs may have finished, or been lost, since the last plan.
-        let plan = check_splits(&tables::of_design(&contents)?)?;
+        let plan = tables::with_design(&contents, check_splits)?;
         let names = fit.models.keys().copied();
         let names: Vec<EstimatorName> = names
             .filter(|name| options.model.is_none_or(|chosen| chosen == *name))
@@ -86,6 +86,7 @@ impl Study {
         });
         let planned: Vec<LeftOutTrial> = planned.collect();
         let excluded = excluded_by_hand(&contents);
+        let without_a_row = withdrawn_without_a_row(&contents);
         let opened_with = names.iter().map(ToString::to_string).collect();
         self.stop.check()?;
 
@@ -95,13 +96,14 @@ impl Study {
             let opened = update.open_test(&opened_with, sealed)?;
             // The report names them.
             sources.extend(opened.left_out.iter().cloned());
-            let report = sealed_test.run(TestSet {
+            let mut report = sealed_test.run(TestSet {
                 times_opened: opened.times_opened,
                 other_models_tested_before: opened.other_models_tested_before,
                 excluded,
                 left_out: find(planned, opened.left_out)?,
                 added: opened.added,
             })?;
+            report.warnings.extend(without_a_row);
             self.stop.check()?;
             update.report("evaluation.json", &report, &sources)?;
             Ok(report)
@@ -143,6 +145,25 @@ fn excluded_by_hand(contents: &Contents) -> usize {
         is_test && by_hand && !contents.withdrawn.contains(&row.trial_id)
     });
     rows.count()
+}
+
+/// Only its row says which block a withdrawn trial belongs to.
+fn withdrawn_without_a_row(contents: &Contents) -> Option<String> {
+    let rows = &contents.tables.assignments;
+    let mut gone: BTreeSet<&String> = contents.manifest.first_test_trials()?.iter().collect();
+    gone.retain(|trial| contents.ledger.is_withdrawn(trial));
+    for row in rows {
+        gone.remove(&row.trial_id);
+    }
+    let (trials, have) = match gone.len() {
+        0 => return None,
+        1 => ("1 withdrawn trial".to_owned(), "has"),
+        many => (format!("{many} withdrawn trials"), "have"),
+    };
+    Some(format!(
+        "{trials} of the first test {have} no row in assignments.parquet any more, so a block can \
+         pass although it is incomplete; confirm on new trials"
+    ))
 }
 
 /// Finds trials by their ID among all that are planned.

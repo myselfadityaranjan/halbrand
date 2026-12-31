@@ -361,7 +361,7 @@ impl<'py, 'a> Packed<'py, 'a> {
             return Ok(None);
         };
         let loads = py.import("json")?.getattr("loads")?;
-        let parsed = texts.distinct().iter().map(|text| loads.call1((text,)));
+        let parsed = texts.distinct().iter().map(|text| loads.call1((&**text,)));
         let parsed = parsed.collect::<PyResult<_>>()?;
         Ok(Some(Self { texts, parsed }))
     }
@@ -405,7 +405,8 @@ pub(crate) fn rows<'py>(py: Python<'py>, table: &Table) -> PyResult<Bound<'py, P
             }
         }
         if let Some(factors) = factors.as_ref().and_then(|f| f.get(row)) {
-            fields.update(factors.cast::<PyMapping>()?)?;
+            // A column counts more than an own field with its name.
+            fields.update_if_missing(factors.cast::<PyMapping>()?)?;
         }
         if let Some(flags) = &flags {
             // A list of its own for each row, because the caller may change it.

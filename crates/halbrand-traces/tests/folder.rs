@@ -7,7 +7,7 @@ use std::path::Path;
 use halbrand_anor::parse_study_toml;
 use halbrand_traces::{
     describe, plan_study, read_folder, read_folder_until, Action, Failure, Found, Import,
-    ImportError, Known, Layout, Report, ToolMap, CUTOFFS,
+    ImportError, Known, Layout, Report, ToolMap, Trial, CUTOFFS,
 };
 use proptest::prelude::*;
 use serde_json::json;
@@ -458,9 +458,13 @@ fn harnesses_that_share_no_task_are_pointed_out() {
 #[test]
 fn different_numbers_of_repeats_are_pointed_out() {
     let root = TempDir::new().unwrap();
-    for run in ["a/1/t1", "a/2/t1", "a/1/t2", "b/1/t1", "b/2/t1", "c/1/t1"] {
+    for run in [
+        "a/1/t1", "a/2/t1", "a/1/t2", "b/1/t1", "b/2/t1", "c/1/t1", "d/1/t1", "d/1/t2",
+    ] {
         write(root.path(), &format!("h/{run}.json"), numbered(run));
     }
+    // An attempt that was made again is no other number of runs.
+    write(root.path(), "h/d/2/t1.json", "broken");
     let import = plan(&root, "{harness}/{agent}/{run}/{task}.json").unwrap();
     // Tasks without a run are in the table already.
     assert_eq!(
@@ -1008,65 +1012,114 @@ fn the_score_of_a_failed_attempt_does_not_count() {
     );
 }
 
+/// Imports three trials of one task with their rewards. The first two are of the same agent.
+fn scores(trials: [(f64, serde_json::Value, Option<&str>); 3]) -> (Vec<Option<f64>>, Vec<bool>) {
+    let root = TempDir::new().unwrap();
+    for (number, (reward, mut more, log)) in trials.into_iter().enumerate() {
+        more["verifier_result"] = json!({"rewards": {"reward": reward}});
+        let agent = if number < 2 { "a" } else { "b" };
+        harbor_trial(root.path(), &number.to_string(), agent, more);
+        if let Some(log) = log {
+            write(
+                root.path(),
+                &format!("job/{number}/agent/trajectory.json"),
+                log,
+            );
+        }
+    }
+    let import = plan(&root, "harbor").unwrap();
+    let of_trial = |trial: &Trial| (trial.outcome.and_then(|o| o.score), trial.failed.is_none());
+    import.trials.iter().map(of_trial).unzip()
+}
+
+fn error(name: &str, has_valid_reward: Option<bool>) -> serde_json::Value {
+    let mut error = json!({"exception_type": name});
+    if let Some(valid) = has_valid_reward {
+        error["policy"] = json!({"has_valid_reward": valid});
+    }
+    json!({"exception_info": error})
+}
+
 /// Harbor grades a run even if its agent ran out of time, and a lost log changes nothing about the
 /// grade.
 #[test]
 fn a_graded_run_keeps_its_score_whatever_happened_to_its_log() {
     let log = include_str!("fixtures/atif_v1.json");
-    let error = |name: &str, policy| json!({"exception_type": name, "policy": policy});
-    let late = || error("AgentTimeoutError", json!({"has_valid_reward": true}));
-    let limited = error("ApiRateLimitError", json!({"has_valid_reward": false}));
-    let none = || json!(null);
+    let mut idle: serde_json::Value = serde_json::from_str(log).unwrap();
+    idle["steps"].as_array_mut().unwrap().truncate(1);
+    let idle = idle.to_string();
+    let timeout = || error("AgentTimeoutError", Some(true));
     let cases = [
-        ("late", late(), Some(log), true),
-        ("late, no log", late(), None, true),
-        ("late, cut log", late(), Some(&log[..99]), true),
-        ("no log", none(), None, true),
-        ("unknown log", none(), Some("{\"a\": 1}"), true),
-        ("old Harbor", error("AgentTimeoutError", none()), None, true),
+        ("ran out of time", timeout(), Some(log), Some(0.0)),
+        ("no log", timeout(), None, Some(0.0)),
+        ("cut log", timeout(), Some(&log[..99]), Some(0.0)),
+        ("no error, no log", json!({}), None, Some(0.0)),
+        ("no error, idle", json!({}), Some(&*idle), Some(0.0)),
+        ("unknown log", json!({}), Some("{\"a\": 1}"), Some(0.0)),
         (
-            "no container",
-            error("EnvironmentStartTimeoutError", none()),
+            "outage",
+            error("EnvironmentStartTimeoutError", None),
             None,
-            false,
+            None,
         ),
-        ("no model", limited, Some(log), false),
+        (
+            "outage of the model",
+            error("ApiRateLimitError", Some(false)),
+            Some(log),
+            None,
+        ),
     ];
-    for (case, exception, of_run, counts) in cases {
-        let root = TempDir::new().unwrap();
-        let trials = [
-            ("1", "a", 1.0, none(), Some(log)),
-            ("2", "a", 0.0, exception, of_run),
-            ("3", "b", 1.0, none(), Some(log)),
-        ];
-        for (name, agent, reward, exception, log) in trials {
-            let more = json!({
-                "verifier_result": {"rewards": {"reward": reward}},
-                "exception_info": exception,
-            });
-            harbor_trial(root.path(), name, agent, more);
-            if let Some(log) = log {
-                write(
-                    root.path(),
-                    &format!("job/{name}/agent/trajectory.json"),
-                    log,
-                );
-            }
-        }
-        let import = plan(&root, "harbor").unwrap();
-        let mut scores = Vec::from_iter(
-            import
-                .trials
-                .iter()
-                .map(|t| t.outcome.and_then(|o| o.score)),
-        );
-        scores.sort_by(|a, b| b.partial_cmp(a).unwrap());
-        assert_eq!(
-            scores,
-            [Some(1.0), Some(1.0), counts.then_some(0.0)],
-            "{case}"
-        );
+    for (case, more, of_run, expected) in cases {
+        let good = || (1.0, json!({}), Some(log));
+        let (found, _) = scores([good(), (0.0, more, of_run), good()]);
+        assert_eq!(found, [Some(1.0), expected, Some(1.0)], "{case}");
     }
+}
+
+#[test]
+fn an_older_harbor_does_not_say_which_errors_are_those_of_the_agent() {
+    let log = include_str!("fixtures/atif_v1.json");
+    let good = || (1.0, json!({}), Some(log));
+    let is_of_agent = |more| {
+        let (found, usable) = scores([good(), (0.0, more, Some(log)), good()]);
+        assert_eq!(found, [Some(1.0), usable[1].then_some(0.0), Some(1.0)]);
+        usable[1]
+    };
+    for name in [
+        "AgentSafetyRefusalError",
+        "AgentTimeoutError",
+        "ContentPolicyViolationError",
+        "ContextLengthExceededError",
+        "ContextWindowExceededError",
+        "NonZeroAgentExitCodeError",
+        "OutputLengthExceededError",
+        "OutputTokenExceededError",
+    ] {
+        assert!(is_of_agent(error(name, None)), "{name}");
+        // What Harbor says counts more than the name.
+        assert!(!is_of_agent(error(name, Some(false))), "{name}");
+    }
+    for name in [
+        "ApiRateLimitError",
+        "RuntimeError",
+        "AgentSetupTimeoutError",
+    ] {
+        assert!(!is_of_agent(error(name, None)), "{name}");
+        assert!(is_of_agent(error(name, Some(true))), "{name}");
+    }
+}
+
+#[test]
+fn a_graded_run_without_its_log_says_how_good_the_agent_was() {
+    let log = include_str!("fixtures/atif_v1.json");
+    let outage = error("ApiRateLimitError", Some(false));
+    let (found, usable) = scores([
+        (1.0, json!({}), None),
+        (0.0, outage, Some(log)),
+        (1.0, json!({}), Some(log)),
+    ]);
+    assert_eq!(usable, [false, false, true]);
+    assert_eq!(found, [Some(1.0), None, Some(1.0)]);
 }
 
 /// A newer mini-swe-agent trace, which names its task and its model.

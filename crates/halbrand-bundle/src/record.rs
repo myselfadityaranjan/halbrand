@@ -164,7 +164,11 @@ fn fits_a_float(whole: i128) -> bool {
 
 /// Fails if a field that has no default was left out.
 pub(crate) fn required<T>(name: &str, value: AnorResult<Option<T>>) -> AnorResult<T> {
-    value?.ok_or_else(|| problem(name, "is missing"))
+    value?.ok_or_else(|| missing(name))
+}
+
+pub(crate) fn missing(name: &str) -> AnorError {
+    problem(name, "is missing")
 }
 
 /// A kind of record that has a table of its own.
@@ -196,10 +200,40 @@ pub trait Record: Sized {
         self.check()
     }
 
+    /// How many fields of its own the study gave this record.
+    fn own_fields(&self) -> usize {
+        0
+    }
+
     /// Checks the records against each other.
     fn check_together(records: &[Self]) -> std::result::Result<(), String>;
 
     fn columns(records: &[Self]) -> Vec<(ColumnSpec, Column)>;
+}
+
+/// The most fields that a study can add to one table. Each takes far more memory than space on the
+/// disk, and a small file can have the same ones in every row.
+const MOST_OWN_FIELDS: usize = 2_000_000;
+
+/// Counts the fields that a study added, for one table.
+pub(crate) struct OwnFields(usize);
+
+impl OwnFields {
+    pub(crate) fn none() -> Self {
+        Self(0)
+    }
+
+    /// Says what is wrong if this record has one too many.
+    pub(crate) fn add(&mut self, record: &impl Record) -> std::result::Result<(), String> {
+        self.0 += record.own_fields();
+        if self.0 > MOST_OWN_FIELDS {
+            return Err(format!(
+                "its rows have more than {MOST_OWN_FIELDS} fields of your own, the most that \
+                 Halbrand reads"
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// The columns of a table.
@@ -283,6 +317,12 @@ pub fn to_table<R: Record>(records: &[R]) -> Result<Table> {
         file: R::FILE,
         problem,
     })?;
+    let mut own_fields = OwnFields::none();
+    let is_fit = records.iter().try_for_each(|r| own_fields.add(r));
+    is_fit.map_err(|problem| BundleError::TooLarge {
+        file: R::FILE.to_owned(),
+        problem,
+    })?;
     Ok(Table::new(records.len(), R::columns(records)))
 }
 
@@ -303,4 +343,31 @@ pub(crate) fn from_table<R: Record>(
         row: row + 1,
         problem,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use halbrand_anor::{ContextRecord, OutcomeRecord};
+
+    use super::{record, OwnFields, Row, Value, MOST_OWN_FIELDS};
+
+    #[test]
+    fn the_fields_that_a_study_adds_count_for_every_row() {
+        let own = (0..1000).map(|i| (format!("own {i}").into(), Value::Flag(true)));
+        let mut row: Row = own.collect();
+        for name in ["trial_id", "task_lineage", "runner"] {
+            row.set(name, Value::Text("x".into()));
+        }
+        let context: ContextRecord = record(1, row).unwrap();
+        let mut found = OwnFields::none();
+        for _ in 0..MOST_OWN_FIELDS / 1000 {
+            found.add(&context).unwrap();
+        }
+        let fixed: Row = [("trial_id".into(), Value::Text("x".into()))]
+            .into_iter()
+            .collect();
+        let outcome: OutcomeRecord = record(1, fixed).unwrap();
+        found.add(&outcome).unwrap();
+        assert!(found.add(&context).is_err());
+    }
 }

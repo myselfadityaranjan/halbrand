@@ -109,6 +109,44 @@ fn an_offset_that_is_a_little_too_small_places_events_at_the_start() {
     assert!(error.contains(reason), "{error}");
 }
 
+/// Names can come from someone else's files, and an error is often shown in a terminal.
+#[test]
+fn errors_show_hidden_characters_of_names_as_codes() {
+    let (trial_id, stream_id, seq) = ("t\u{202e}".to_owned(), "s\u{202e}".to_owned(), 7);
+    for (error, expected) in [
+        (
+            IthilError::ConflictingDuplicate {
+                trial_id: trial_id.clone(),
+                stream_id: stream_id.clone(),
+                seq,
+                revision: 1,
+            },
+            r"for trial 't\u{202e}' stream 's\u{202e}' seq 7 rev 1",
+        ),
+        (
+            IthilError::NotDeviceTime {
+                trial_id: trial_id.clone(),
+                stream_id: stream_id.clone(),
+                seq,
+            },
+            r"trial 't\u{202e}' stream 's\u{202e}' seq 7 does not have clock_domain",
+        ),
+        (
+            IthilError::BeforeTrialStart {
+                trial_id,
+                stream_id,
+                seq,
+                device_ms: 5,
+                device_offset_ms: -2000,
+            },
+            r"trial 't\u{202e}' stream 's\u{202e}' seq 7 was recorded before the start",
+        ),
+    ] {
+        let error = error.to_string();
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
 #[test]
 fn conversion_says_what_is_wrong_with_a_batch() {
     let convert =

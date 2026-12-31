@@ -427,6 +427,20 @@ def test_a_field_of_ones_own_can_be_dropped(tmp_path: Path) -> None:
     assert "limit" not in found and found["note"] == "n"
 
 
+def test_a_field_of_ones_own_does_not_hide_a_column(tmp_path: Path) -> None:
+    study = hb.Study.synthetic(tmp_path / "s.hb")
+    rows = study.bundle.read_context()
+    study.bundle.write_context([{**row, "RUNNER": "mine"} for row in rows])
+    data = (study.root / "context.parquet").read_bytes()
+    replace_table(study, "context.parquet", data.replace(b'"RUNNER"', b'"runner"'))
+    with pytest.raises(ValueError, match="^context.parquet, row 1: runner is a column already"):
+        study.plan()
+    # What is read can be written, and that repairs the study.
+    assert study.bundle.read_context() == rows
+    study.bundle.write_context(study.bundle.read_context())
+    study.plan()
+
+
 def test_studies_need_no_pyarrow(tmp_path: Path) -> None:
     shutil.copytree(OLD_BUNDLES / "before-newer-columns", tmp_path / "old.hb")
     program = """

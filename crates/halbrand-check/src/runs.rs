@@ -173,30 +173,41 @@ impl Shape {
 /// All runs of one agent in one harness, by task.
 pub type Tasks<'a> = BTreeMap<&'a str, Vec<&'a Run>>;
 
-/// The version that all of these runs name, apart from those that say nothing.
-fn only_version<'a>(tasks: &Tasks<'a>) -> Option<&'a str> {
-    let runs = tasks.values().flatten();
-    let versions: BTreeSet<&str> = runs.filter_map(|run| run.version()).collect();
-    versions.first().filter(|_| versions.len() == 1).copied()
+/// The runs of a study by agent and harness.
+pub struct Runs<'a> {
+    found: BTreeMap<&'a str, BTreeMap<&'a str, Tasks<'a>>>,
+    /// Every version that an agent names in a harness.
+    versions: BTreeMap<[&'a str; 2], BTreeSet<&'a str>>,
 }
 
-/// The runs of a study by agent and harness.
-pub struct Runs<'a>(BTreeMap<&'a str, BTreeMap<&'a str, Tasks<'a>>>);
-
 impl<'a> Runs<'a> {
+    /// Refuses runs that cannot be compared.
     pub fn new(
         runs: impl IntoIterator<Item = &'a Run>,
         measures: &[Measure],
     ) -> Result<Self, CheckError> {
+        let runs: Vec<&Run> = runs.into_iter().collect();
         let mut shape = Shape::new(measures);
-        let mut found: BTreeMap<_, BTreeMap<_, Tasks>> = BTreeMap::new();
-        for (index, run) in runs.into_iter().enumerate() {
+        for (index, run) in runs.iter().enumerate() {
             if let Some(detail) = shape.problem(run) {
                 let (agent, harness) = (shown(&run.agent), shown(&run.harness));
                 let run = format!("{index} ({agent} in {harness})");
                 return Err(CheckError::Malformed { run, detail });
             }
-            found
+        }
+        Ok(Self::unchecked(runs))
+    }
+
+    /// Any runs, only to see who ran what.
+    pub fn unchecked(runs: impl IntoIterator<Item = &'a Run>) -> Self {
+        let mut all = Self {
+            found: BTreeMap::new(),
+            versions: BTreeMap::new(),
+        };
+        for run in runs {
+            let versions = all.versions.entry([&run.agent, &run.harness]).or_default();
+            versions.extend(run.version());
+            all.found
                 .entry(run.agent.as_str())
                 .or_default()
                 .entry(run.harness.as_str())
@@ -205,22 +216,32 @@ impl<'a> Runs<'a> {
                 .or_default()
                 .push(run);
         }
-        Ok(Self(found))
+        all
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.found.is_empty()
     }
 
     /// The runs of an agent in one harness, by task.
     pub fn of(&self, agent: &str, harness: &str) -> &Tasks<'a> {
-        &self.0[agent][harness]
+        &self.found[agent][harness]
     }
 
     pub fn harnesses(&self, agent: &str) -> BTreeSet<&'a str> {
-        let runs = self.0.get(agent).into_iter();
+        let runs = self.found.get(agent).into_iter();
         runs.flat_map(|harnesses| harnesses.keys().copied())
             .collect()
+    }
+
+    /// The version that a run counts as. One that does not say it counts like the others of its agent
+    /// in this harness, if all of those that say it name the same one.
+    pub fn version(&self, run: &'a Run) -> Option<&'a str> {
+        let only = || {
+            let versions = self.versions.get(&[run.agent.as_str(), &run.harness])?;
+            versions.first().filter(|_| versions.len() == 1).copied()
+        };
+        run.version().or_else(only)
     }
 }
 
@@ -230,24 +251,38 @@ pub type Pair<'a> = [Tasks<'a>; 2];
 /// Tasks that every one of these pairs has run, with a number for the group each belongs to.
 pub struct Shared<'a> {
     pub tasks: Vec<(&'a str, usize)>,
-    pub groups: usize,
+    /// How many of these tasks each group has.
+    tasks_in: Vec<usize>,
 }
 
 impl<'a> Shared<'a> {
     pub fn new(pairs: &[Pair<'a>]) -> Self {
         let first = &pairs[0][0];
         let everywhere = |task: &str| pairs.iter().flatten().all(|t| t.contains_key(task));
+        let tasks = first.iter().filter(|(task, _)| everywhere(task));
+        Self::of(tasks.map(|(task, runs)| (*task, runs[0].group.as_str())))
+    }
+
+    /// These tasks, each with its group.
+    pub fn of<G: Ord>(tasks: impl IntoIterator<Item = (&'a str, G)>) -> Self {
         let mut numbers = BTreeMap::new();
-        let mut tasks = Vec::new();
-        for (task, runs) in first.iter().filter(|(task, _)| everywhere(task)) {
-            let next = numbers.len();
-            let group = *numbers.entry(runs[0].group.as_str()).or_insert(next);
-            tasks.push((*task, group));
-        }
+        let mut tasks_in = Vec::new();
+        let tasks = tasks.into_iter().map(|(task, group)| {
+            let group = *numbers.entry(group).or_insert(tasks_in.len());
+            if group == tasks_in.len() {
+                tasks_in.push(0);
+            }
+            tasks_in[group] += 1;
+            (task, group)
+        });
         Self {
-            tasks,
-            groups: numbers.len(),
+            tasks: tasks.collect(),
+            tasks_in,
         }
+    }
+
+    pub fn groups(&self) -> usize {
+        self.tasks_in.len()
     }
 
     /// How many runs of a pair belong to these tasks.
@@ -275,17 +310,13 @@ impl<'a> Shared<'a> {
     }
 
     /// How much of a comparison is between runs in different versions of the harness, from 0 to 1.
-    /// A run that does not say it counts like the other runs of its kind, if they all name the same
-    /// version. None if there is no version to compare.
-    pub fn versions_apart(&self, pair: &Pair<'a>) -> Option<f64> {
-        let usual = pair.each_ref().map(only_version);
+    /// None if there is no version to compare. `runs` knows what a run counts as.
+    pub fn versions_apart(&self, pair: &Pair<'a>, runs: &Runs<'a>) -> Option<f64> {
         let share = |counts: fn(&str, &str) -> bool| {
             self.mean(|task| {
-                let versions = [0, 1].map(|side| {
-                    let runs = pair[side][task].iter();
-                    runs.map(move |run| run.version().or(usual[side]))
-                });
-                let [ours, theirs] = versions;
+                let [ours, theirs] = pair
+                    .each_ref()
+                    .map(|tasks| tasks[task].iter().map(|run| runs.version(run)));
                 let all = ours.len() * theirs.len();
                 let pairs = ours.flat_map(|a| theirs.clone().map(move |b| a.zip(b)));
                 pairs.flatten().filter(|(a, b)| counts(a, b)).count() as f64 / all as f64
@@ -293,14 +324,6 @@ impl<'a> Shared<'a> {
         };
         let known = share(|_, _| true);
         (known > 0.0).then(|| share(|a, b| a != b) / known)
-    }
-
-    fn tasks_in(&self) -> Vec<usize> {
-        let mut tasks_in = vec![0; self.groups];
-        for (_, group) in &self.tasks {
-            tasks_in[*group] += 1;
-        }
-        tasks_in
     }
 
     /// Measures that all of these runs have, by number of steps seen.
@@ -346,7 +369,6 @@ impl<'a> Shared<'a> {
     }
 
     fn compared(&self, pair: &Pair<'a>) -> (Compared<'a>, Vec<Row>) {
-        let tasks_in = self.tasks_in();
         let (mut firsts, mut seconds, mut rows) = (Vec::new(), Vec::new(), Vec::new());
         for &(task, group) in &self.tasks {
             let (ours, theirs) = (&pair[0][task], &pair[1][task]);
@@ -358,7 +380,7 @@ impl<'a> Shared<'a> {
                     rows.push(Row {
                         group,
                         fit_weight: weight,
-                        score_weight: weight / tasks_in[group] as f64,
+                        score_weight: weight / self.tasks_in[group] as f64,
                     });
                 }
             }
@@ -368,28 +390,29 @@ impl<'a> Shared<'a> {
 
     /// One value for each group: the mean over its tasks.
     pub fn per_group(&self, value: impl Fn(&str) -> f64) -> Vec<f64> {
-        let mut sums = vec![(0.0, 0.0); self.groups];
+        let mut sums = vec![0.0; self.groups()];
         for (task, group) in &self.tasks {
-            let sum = &mut sums[*group];
-            *sum = (sum.0 + value(task), sum.1 + 1.0);
+            sums[*group] += value(task);
         }
-        sums.into_iter().map(|(sum, n)| sum / n).collect()
+        let sums = sums.into_iter().zip(&self.tasks_in);
+        sums.map(|(sum, n)| sum / *n as f64).collect()
     }
 
     /// The mean over all groups.
     fn mean(&self, value: impl Fn(&str) -> f64) -> f64 {
-        self.per_group(value).iter().sum::<f64>() / self.groups as f64
+        self.per_group(value).iter().sum::<f64>() / self.groups() as f64
     }
 
-    /// How much of the tasks these are, if each group counts once.
-    pub fn share(&self, which: impl Fn(&str) -> bool) -> f64 {
-        self.mean(|task| f64::from(u8::from(which(task))))
-    }
-
-    /// How many groups these tasks belong to.
-    pub fn groups_of(&self, which: impl Fn(&str) -> bool) -> usize {
-        let tasks = self.tasks.iter().filter(|(task, _)| which(task));
-        tasks.map(|(_, group)| group).collect::<BTreeSet<_>>().len()
+    /// How many groups some of these tasks belong to, and how much of all tasks they are if each group
+    /// counts once. The tasks are given by their places in the list.
+    pub fn part(&self, some: &[usize]) -> (usize, f64) {
+        let mut found: BTreeMap<usize, usize> = BTreeMap::new();
+        for task in some {
+            *found.entry(self.tasks[*task].1).or_default() += 1;
+        }
+        let of_group = |(group, n): (&usize, &usize)| *n as f64 / self.tasks_in[*group] as f64;
+        let share = found.iter().map(of_group).sum::<f64>() / self.groups() as f64;
+        (found.len(), share)
     }
 }
 
@@ -439,22 +462,20 @@ mod tests {
     /// How far the versions of two agents are apart. Each has one run on each task, and an empty
     /// text stands for no version.
     fn apart<const N: usize>(ours: [&str; N], theirs: [&str; N]) -> Option<f64> {
-        let runs = [ours, theirs].map(|versions| {
-            let runs = versions.iter().enumerate().map(|(task, version)| {
-                let run = serde_json::json!({
-                    "agent": "a", "harness": "x", "task": task.to_string(),
-                    "group": task.to_string(), "features": [],
-                    "harness_version": Some(version).filter(|v| !v.is_empty()),
-                });
-                serde_json::from_value(run).unwrap()
-            });
-            runs.collect::<Vec<Run>>()
+        let runs = [("a", ours), ("b", theirs)].map(|(agent, versions)| {
+            let runs = versions.into_iter().enumerate();
+            runs.map(move |(task, version)| Run {
+                agent: agent.into(),
+                harness_version: Some(version.to_string()).filter(|v| !v.is_empty()),
+                task: task.to_string(),
+                group: task.to_string(),
+                ..Run::default()
+            })
         });
-        let pair = runs.each_ref().map(|runs| {
-            let tasks = runs.iter().map(|run| (run.task.as_str(), vec![run]));
-            tasks.collect()
-        });
-        Shared::new(std::slice::from_ref(&pair)).versions_apart(&pair)
+        let runs: Vec<Run> = runs.into_iter().flatten().collect();
+        let runs = Runs::unchecked(&runs);
+        let pair = ["a", "b"].map(|agent| runs.of(agent, "").clone());
+        Shared::new(std::slice::from_ref(&pair)).versions_apart(&pair, &runs)
     }
 
     #[test]
@@ -469,5 +490,38 @@ mod tests {
         // Nobody knows which of the two versions the other runs had.
         assert_eq!(apart(["1", "2", "", ""], ["1", "1", "1", "1"]), Some(0.5));
         assert_eq!(apart(["", "", "", ""], ["1", "1", "1", "1"]), None);
+    }
+
+    #[test]
+    fn a_missing_version_is_that_of_the_same_agent_in_the_same_harness() {
+        let run = |agent: &str, harness: &str, version: Option<&str>| Run {
+            agent: agent.into(),
+            harness: harness.into(),
+            harness_version: version.map(String::from),
+            ..Run::default()
+        };
+        let runs = [
+            run("a", "x", Some("1")),
+            run("a", "x", None),
+            run("a", "y", None),
+            run("b", "x", None),
+            run("b", "y", Some("2")),
+            run("b", "y", Some("3")),
+            run("b", "y", None),
+        ];
+        let found = Runs::unchecked(&runs);
+        let versions = runs.each_ref().map(|run| found.version(run));
+        let expected = [Some("1"), Some("1"), None, None, Some("2"), Some("3"), None];
+        assert_eq!(versions, expected);
+    }
+
+    #[test]
+    fn a_part_of_the_tasks_is_as_large_as_its_share_of_each_group() {
+        let tasks = [("1", "g"), ("2", "g"), ("3", "h"), ("4", "g"), ("5", "g")];
+        let shared = Shared::of(tasks);
+        assert_eq!(shared.groups(), 2);
+        assert_eq!(shared.part(&[0, 4]), (1, 0.25));
+        assert_eq!(shared.part(&[2, 3]), (2, 0.625));
+        assert_eq!(shared.part(&[0, 1, 2, 3, 4]), (2, 1.0));
     }
 }

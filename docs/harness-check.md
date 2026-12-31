@@ -68,6 +68,7 @@ The report takes the 500 tasks for unrelated, but they come from 12 projects. If
 | CAN'T TELL | `one_harness` | They have completed runs in only one shared harness | Name it, or add a second one |
 | CAN'T TELL | `too_few_tasks` | Fewer than 10 independent tasks were run by both agents in both harnesses | Collect more tasks |
 | CAN'T TELL | `versions_differ` | The difference holds, but the versions of the harnesses could explain it as well | Run them in the same version of one, and record it |
+| CAN'T TELL | `mixed_versions` | A harness ran in several versions, each with too few tasks to look at on its own | Run all tasks in one version of each harness |
 | CAN'T TELL | `unclear` | The tasks do not settle it | Collect more. The report says about how many |
 | NO | `no_difference` | At every number of steps, the agents are told apart less than 60% of the time | Nothing |
 | NO | `holds` | They are told apart in both harnesses, and "across" is less than 10 points below "within" at every number of steps | Nothing |
@@ -81,13 +82,17 @@ The answer is YES even if a difference is lost only at some numbers of steps. Th
 
 ### Versions of a harness
 
-If two agents ran in different versions of a harness, the version could be what sets them apart. The check looks at the runs that it compares. Say the agents were in different versions for 40% of the tasks. If only the version mattered, a classifier could be right for all of those and for half of the others, so 70% of the time. A `holds` needs more than that in at least one of the two harnesses. A few runs in another version therefore change little.
+If two agents ran in different versions of a harness, the version could be what sets them apart. The check looks at the runs that it compares. Say the agents were in different versions for 40% of the tasks. If only the version mattered, a classifier could be right for all of those and for half of the others, so 70% of the time. A `holds` needs clearly more than that in at least one of the two harnesses. A few runs in another version therefore change little.
 
-If the versions are known to differ in one harness and are not known in the other, they count as different there too. If no run of a study says its version, the report only says so.
+A run that does not say its version counts like the others of the same agent in that harness, if all of those that say it name the same one. If the versions are known to differ in one harness and are not known in the other, they count as different there too. If no run of a study says its version, the report only says so.
 
-A harness can also be updated during a study. What sets two agents apart could then hold in one version and turn around in the next, and the mean over all tasks would hide that. So each version in which both agents ran more than a tenth of their common tasks gets its own row in the table, such as `X 1.0, Y` and `X 1.1, Y`. The other tasks, also those without a recorded version, share one more row if they are more than a tenth together. A row with fewer than 30 tasks can be a YES, but never a NO.
+A harness can also be updated during a study. What sets two agents apart could then hold in one version and be lost in the next, and the mean over all tasks would hide that. So the check sorts the tasks by the versions that they ran in:
 
-A tenth of the tasks or less cannot move the mean by more than 10 points, so such a version stays with the others. If it has at least 10 tasks, the check still looks at it on its own, and shows it only if the answer is YES. Runs that are in no comparison are listed under the report with their versions, and as `not_compared` in `--json`.
+- **Each version with more than a tenth of the tasks has its own row**, such as `X 1.0, Y` and `X 1.1, Y`. If the agents never ran in the same version, the row names both: `X 1.0 vs 2.0, Y`. A row with fewer than 30 tasks can be a YES, but never a NO.
+- **All smaller versions share one row** if they have more than a tenth of the tasks together. This row is never a NO, because a version that changes something could hide among the others. So a harness that changes every few tasks can get a YES, but no NO. If you can choose, run the whole study in one version.
+- **All tasks together** have a row only if its answer is YES. The same goes for a small version with at least 10 tasks, and for the runs with and without a version if only one version is known.
+
+If all smaller versions together have a tenth of the tasks or less, they stay with the others. Even if they change everything, that cannot move the mean by more than 10 points. Runs that are in no comparison are listed under the report with their versions, and as `not_compared` in `--json`.
 
 If both agents ran at least half of their common tasks in two versions of a harness, these versions are also compared with each other, like two harnesses.
 
@@ -132,7 +137,7 @@ The work is shared by all processor cores. The real case above takes about 10 se
 
 ## Which tasks it uses
 
-A study that you just imported is checked on all of its tasks. If you want to train a model later and test it on tasks that nobody has looked at, run `halbrand plan` first. `check` then uses only the development tasks and says how many it left alone. If they are too few, it says how many tasks the whole study needs, or that the ones left alone should be enough. If you check first, `plan`, `fit` and `test` warn that the test tasks have been seen.
+A study that you just imported is checked on all of its tasks. If you want to train a model later and test it on tasks that nobody has looked at, run `halbrand plan` first. `check` then uses only the development tasks and says how many it left alone. If they are too few, it says about how many tasks both agents have to run, or that the ones left alone should be enough. If you check first, `plan`, `fit` and `test` warn that the test tasks have been seen.
 
 ## How often it is wrong
 
@@ -150,7 +155,7 @@ We asked the check about made-up agents whose differences are known, 200 studies
 All other answers were "can't tell". In particular:
 
 - **It never said NO when the harness mattered**, in 3,240 studies of the last two kinds. It can say NO if the harness only weakens a difference: `holds` means that the drop is below 10 points, not that it is zero. When the difference was half as large in the second harness, 76 of 80 studies with 300 tasks said NO.
-- **A NO takes many tasks.** Where the harness does not matter, 80% of the studies with 100 tasks still end with "can't tell". The report says about how many tasks should settle it.
+- **A NO takes many tasks.** Where the harness does not matter, 80% of the studies with 100 tasks still end with "can't tell". The report says about how many tasks should settle it. If the study already has that many, and one of the agents did not run them all, it says that too.
 - **A false YES is rare.** The worst kind and size had 7 in 200. In 80 studies with 84 comparisons each, 1 had a false YES.
 - **The 95% intervals are a little too narrow in one case.** They held the true drop at least 93% of the time, except when the difference exists in only one harness. There it was 94% with 10 tasks and 82% with 300.
 
@@ -165,18 +170,28 @@ All other answers were "can't tell". In particular:
 
 So the promise of the check holds with related tasks if the study names their groups. If it does not, a false YES can become common. The check never said NO when the harness mattered.
 
-**A harness that is updated during the study.** The last tasks ran in a new version of one harness. In it, the difference between the agents stays, is lost or turns around. There were 200 studies of each kind with 100 tasks, and 80 with 300 tasks:
+**A harness that is updated during the study.** One harness is updated once, or 14 times after equally many tasks. In the last tasks, the difference between the agents stays, is lost or turns around. In a fourth kind it never changes, but exists only in this harness. There were 200 studies of each kind with 100 tasks, and 80 with 300 tasks:
 
-| Tasks | In the new version | The difference stays: NO | It is lost there: YES | It is lost there: NO | It turns around there: YES |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 100 | 10% | 39% | 8% | 32% | 99% |
-| 100 | 25% | 0% | 24% | 0% | 100% |
-| 100 | 50% | 0% | 47% | 0% | 100% |
-| 300 | 10% | 100% | 15% | 85% | 100% |
-| 300 | 25% | 21% | 65% | 0% | 100% |
-| 300 | 50% | 64% | 76% | 0% | 100% |
+| Tasks | Versions | Last tasks | The difference stays: NO | It is lost: YES | It is lost: NO | It turns around: YES | It exists in only one harness: YES |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 2 | 10% | 39% | 8% | 32% | 99% | 70% |
+| 100 | 2 | 25% | 0% | 21% | 0% | 100% | 75% |
+| 100 | 2 | 50% | 0% | 42% | 0% | 100% | 77% |
+| 100 | 15 | 20% | 0% | 0% | 0% | 0% | 80% |
+| 100 | 15 | 40% | 0% | 0% | 0% | 40% | 80% |
+| 300 | 2 | 10% | 100% | 15% | 85% | 100% | 96% |
+| 300 | 2 | 25% | 21% | 55% | 0% | 100% | 99% |
+| 300 | 2 | 50% | 64% | 73% | 0% | 100% | 98% |
+| 300 | 15 | 20% | 0% | 26% | 0% | 100% | 83% |
+| 300 | 15 | 40% | 0% | 43% | 0% | 100% | 83% |
 
-All other answers were "can't tell", except for 2 of 840 studies in which the difference stays and the answer was YES. So the check never said NO when the update mattered for more than a tenth of the tasks. The price is that a NO takes enough tasks in every version, so an update that changes nothing often ends with "can't tell". If a difference is lost for a tenth of the tasks or less, the answer can be NO, because a drop of up to 10 points counts as none.
+All other answers were "can't tell", except for 2 of 1,400 studies in which the difference stays and the answer was YES. In particular:
+
+- **It never said NO if the difference was lost or turned around for at least 20% of the tasks**, and never if it exists in only one harness. If it is lost for a tenth of the tasks or less, the answer can be NO, because a drop of up to 10 points counts as none.
+- **A NO is rarer.** It takes enough tasks in every version, so an update that changes nothing often ends with "can't tell". With many small versions there is no NO at all.
+- **A right YES is rarer too**, because each version has fewer tasks and more rows are looked at. Without an update, a difference that exists in only one harness was found in 80% of the studies with 100 tasks.
+
+**Agents in different versions.** In 280 more studies, the two agents ran in different versions of both harnesses for 91% of the tasks, and only the version decided how they act. The check said NO in 4 of them.
 
 We also drew random samples of the real traces above. As they are, the check said YES for 60% of the samples with 10 tasks, 91% with 50 and all with 300, and never NO. With the names of the harnesses or of the agents shuffled, so that the harness cannot matter, 9 of 2,880 samples got a false YES. These samples overlap and come from four models and two harnesses, so other data may behave differently.
 

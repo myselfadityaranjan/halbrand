@@ -192,8 +192,8 @@ const MISSING: u32 = u32::MAX;
 /// A column of text that keeps every distinct text once, because most texts repeat.
 #[derive(Debug, Clone, Default)]
 pub struct Texts {
-    distinct: Vec<String>,
-    index: HashMap<String, u32>,
+    distinct: Vec<Arc<str>>,
+    index: HashMap<Arc<str>, u32>,
     rows: Vec<u32>,
 }
 
@@ -240,14 +240,15 @@ impl Texts {
             return place;
         }
         let place = u32::try_from(self.distinct.len()).unwrap_or(MISSING);
-        self.distinct.push(text.to_owned());
-        self.index.insert(text.to_owned(), place);
+        let text: Arc<str> = text.into();
+        self.distinct.push(text.clone());
+        self.index.insert(text, place);
         place
     }
 
     #[must_use]
     pub fn get(&self, row: usize) -> Option<&str> {
-        self.distinct.get(self.place_of(row)?).map(String::as_str)
+        self.distinct.get(self.place_of(row)?).map(AsRef::as_ref)
     }
 
     /// The place of a row's text in [`Texts::distinct`].
@@ -257,9 +258,14 @@ impl Texts {
         (place != MISSING).then_some(place as usize)
     }
 
+    /// The first row that has no text.
+    pub(crate) fn first_missing(&self) -> Option<usize> {
+        self.rows.iter().position(|place| *place == MISSING)
+    }
+
     /// Every text that occurs, in the order in which it first does.
     #[must_use]
-    pub fn distinct(&self) -> &[String] {
+    pub fn distinct(&self) -> &[Arc<str>] {
         &self.distinct
     }
 
@@ -483,7 +489,7 @@ fn write_column(
             let distinct: Vec<ByteArray> = texts
                 .distinct
                 .iter()
-                .map(|text| ByteArray::from(text.as_str()))
+                .map(|text| ByteArray::from(&**text))
                 .collect();
             write_values(&texts.rows[rows], out, |&place| {
                 distinct.get(place as usize).cloned()

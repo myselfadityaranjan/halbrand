@@ -342,27 +342,34 @@ fn a_test_of_a_model_that_was_trained_again_meanwhile_is_not_stored() {
     );
 }
 
-#[test]
-fn a_trial_of_the_first_test_cannot_vanish() {
-    let (_folder, study) = trained(&easy(12));
-    test(&study);
-    let trial = &of(&study, SplitRole::Test, 1)[0];
+/// Takes the rows of a trial out of every table.
+fn drop_rows(study: &Study, trial: &str) {
     let bundle = study.bundle();
     let mut tables = bundle.tables().unwrap();
-    tables.assignments.retain(|row| row.trial_id != *trial);
-    tables.context.retain(|row| row.trial_id != *trial);
-    tables.labels.retain(|row| row.trial_id != *trial);
-    tables.splits.retain(|row| row.trial_id != *trial);
-    let runs = easy(12);
-    let left = runs.iter().filter(|run| run.id() != *trial);
-    let left: Vec<_> = left.flat_map(events).collect();
-    bundle.write_observations(&left).unwrap();
+    tables.assignments.retain(|row| row.trial_id != trial);
+    tables.context.retain(|row| row.trial_id != trial);
+    tables.labels.retain(|row| row.trial_id != trial);
+    tables.splits.retain(|row| row.trial_id != trial);
+    let left = tables.observations.trials().filter(|id| *id != trial);
+    let events: Vec<_> = left
+        .flat_map(|id| tables.observations.of_trial(id).unwrap())
+        .collect();
+    bundle.write_observations(&events).unwrap();
     bundle.write_assignments(&tables.assignments).unwrap();
     bundle.write_context(&tables.context).unwrap();
     bundle
         .write_labels(&tables.labels, Trust::default())
         .unwrap();
     bundle.write_splits(&tables.splits, None).unwrap();
+}
+
+#[test]
+fn a_trial_of_the_first_test_cannot_vanish() {
+    let (_folder, study) = trained(&easy(12));
+    test(&study);
+    let trial = &of(&study, SplitRole::Test, 1)[0];
+    drop_rows(&study, trial);
+    let bundle = study.bundle();
     let before = common::files(bundle.root());
     let error = study.test(&TestOptions::default()).unwrap_err();
     assert!(matches!(error, Error::TestTrialsGone(_)), "{error}");
@@ -374,6 +381,59 @@ fn a_trial_of_the_first_test_cannot_vanish() {
         )
     );
     assert_eq!(common::files(bundle.root()), before);
+}
+
+/// Nobody can be asked to put the rows of a withdrawn trial back.
+#[test]
+fn a_study_can_be_tested_again_after_the_rows_of_a_withdrawn_trial_are_gone() {
+    let known = |report: &EvaluationReport| {
+        let known = &report.models[&EstimatorName::WhiteTree].scorecard.known;
+        (known.assigned, known.withdrawn)
+    };
+    for by_person in [false, true] {
+        for (is_dropped_first, is_deleted) in [(true, false), (false, false), (false, true)] {
+            let case = format!("{by_person}, {is_dropped_first}, {is_deleted}");
+            let (_folder, study) = trained(&easy(20));
+            let gone = of(&study, SplitRole::Test, if by_person { 2 } else { 1 });
+            let mut trials = study.bundle().tables().unwrap().assignments;
+            for row in trials.iter_mut().filter(|row| gone.contains(&row.trial_id)) {
+                row.participant_id = Some("jane".into());
+            }
+            study.bundle().write_assignments(&trials).unwrap();
+            let first = test(&study);
+            let drop_all = || gone.iter().for_each(|trial| drop_rows(&study, trial));
+
+            if is_dropped_first {
+                drop_all();
+            }
+            let id = if by_person { "jane" } else { &gone[0] };
+            study.withdraw(id, "asked").unwrap();
+            if is_deleted {
+                study.delete_withdrawn().unwrap();
+            }
+            let left = known(&first).0 - gone.len();
+            if !is_dropped_first {
+                let counted = test(&study);
+                assert_eq!(known(&counted), (left, gone.len()), "{case}");
+                assert_eq!(counted.warnings, first.warnings, "{case}");
+                drop_all();
+            }
+            let warning = if by_person {
+                "2 withdrawn trials of the first test have no row in assignments.parquet any more"
+            } else {
+                "1 withdrawn trial of the first test has no row in assignments.parquet any more"
+            };
+            for _ in 0..2 {
+                let later = test(&study);
+                assert_eq!(known(&later), (left, 0), "{case}");
+                assert_eq!(later.test_set.left_out, [], "{case}");
+                let last = later.warnings.last().unwrap();
+                assert!(last.starts_with(warning), "{case}: {last}");
+                let shown = study.report().unwrap().to_string();
+                assert!(shown.contains(warning), "{case}: {shown}");
+            }
+        }
+    }
 }
 
 #[test]

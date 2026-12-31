@@ -199,7 +199,7 @@ impl Side {
     fn of_study(source: &Source, how: &ImportOptions) -> Result<Self> {
         let bundle = Bundle::at(source.path);
         let contents = bundle.load()?;
-        check_tables(&tables::of_design(&contents)?)?;
+        tables::with_design(&contents, check_tables)?;
         let recorded = recorded(&contents)?;
         source.compared.check(recorded.iter().map(place))?;
         let failed = |t: &Trial, why| t.plan.reason.as_deref() == Some(why);

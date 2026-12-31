@@ -5,9 +5,10 @@ use std::collections::BTreeMap;
 use halbrand_anor::{
     shown_field, validate_assignment, validate_context, validate_identifier,
     validate_label_targets, validate_label_trust, validate_new_observation, validate_observation,
-    validate_one_row_per_trial, validate_outcome, validate_text, AnorResult, AssignmentRecord,
-    ContextRecord, Factor, InputMode, LabelRecord, LabelSource, ObservationRecord, OutcomeRecord,
-    PhysicalUnit, SourceGranularity, TerminalStatus, LONGEST_TEXT,
+    validate_one_row_per_trial, validate_outcome, validate_own_field, validate_text, AnorResult,
+    AssignmentRecord, ContextRecord, Factor, InputMode, LabelRecord, LabelSource,
+    ObservationRecord, OutcomeRecord, PhysicalUnit, SourceGranularity, TerminalStatus,
+    LONGEST_TEXT,
 };
 use halbrand_westfold::{verify_disjoint_splits, TrialSplitRow};
 use serde_json::{Map, Value as Json};
@@ -156,7 +157,7 @@ impl Record for ObservationRecord {
 
     const MOST: Limits = Limits {
         rows: 10_000_000,
-        text_mib: 4096,
+        text_mib: 2048,
     };
 
     fn unpack(row: &mut Row) -> AnorResult<()> {
@@ -279,6 +280,7 @@ impl Record for ContextRecord {
             let fields = stored_factors(&text)
                 .ok_or_else(|| problem(FACTORS, "must hold fields by their name"))?;
             for (name, value) in fields {
+                validate_own_field(&name)?;
                 let value = match value {
                     Json::Null => Value::Missing,
                     Json::Bool(flag) => Value::Flag(flag),
@@ -298,6 +300,10 @@ impl Record for ContextRecord {
 
     fn check(&self) -> AnorResult<()> {
         validate_context(self)
+    }
+
+    fn own_fields(&self) -> usize {
+        self.factors.len()
     }
 
     fn check_together(records: &[Self]) -> std::result::Result<(), String> {

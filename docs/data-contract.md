@@ -26,13 +26,13 @@ Every file is a table, TOML or JSON, so opening a bundle does not run code from 
 ### Checks on every read
 
 - **Checksums.** `manifest.json` records a SHA-256 for every file, and each file is checked when it is read. This catches damage, hand edits and mixed-up files. It does not stop someone who also edits the manifest.
-- **Links.** Halbrand never changes a file through a link, because a study that someone sends you could then change your own files. If a file or folder of the study is a link, a change stops and names it. Reading a file through a link works.
+- **Links.** Halbrand never changes a file through a link, because a study that someone sends you could then change your own files. A change stops if a file or folder that it has to write is a link, and names it. Reading a file through a link works.
 - **Rows.** Every step checks the values that it reads by the same rules as when you write them. An error names the file, the row and the field, and never repeats the value, because it can be private. `RunBundle` still returns such a row, so that you can correct it and write the table again.
-- **Sizes.** A small file can claim to hold any amount of data, so there are limits: 10 million observations, 1 million rows in any other table, 64 KiB for one text, 2 GiB for a table, 256 MiB for a JSON file and 1 MiB for `study.toml`. The texts of all rows together may have 4 GiB in the observations and 512 MiB in any other table, and a text counts for every row that has it. Halbrand does not write more than it reads.
+- **Sizes.** A small file can claim to hold any amount of data, so there are limits: 10 million observations, 1 million rows in any other table, 64 KiB for one text, 2 GiB for a table, 256 MiB for a JSON file and 1 MiB for `study.toml`. The texts of all rows together may have 2 GiB in the observations and 512 MiB in any other table, and a text counts for every row that has it. All context records together may have 2 million fields of your own. A JSON file may have 10 million values in 2 million lists and objects, or 4 million in `withdrawal_ledger.json`. `manifest.json` may have 64 MiB, and 1 million values in 10,000 lists and objects. Halbrand does not write more than it reads. A study that reaches one of these limits can take 5 GB of memory.
 - **`study.toml`.** You can edit it, but the change counts only after you run `plan` again. If the change affects a trained model, train again too. Until then, `report()` leaves out the old evaluation and names the setting that changed. An error in this file names the setting, and the line if the file cannot be read, but not the value.
 - **Models.** `fit.json` holds a checksum of each model file and of the training data. `evaluate()` refuses to test anything else, and `report()` leaves out an evaluation that belongs to another training.
 - **Test set.** Every `evaluate()` is logged under `test_set_openings`, with the checksums of the models that it scored. If someone trains again while it runs, it stores nothing and says so. Reports say how often the test set was opened, and warn if it was already used to score a different model. The first opening also lists the trials of the test set. Later evaluations compare theirs with it, and name every trial that was left out or added since. The opening, the evaluation and the plan it rests on are stored in one change.
-- **Trials.** `plan`, `check`, `audit`, `train` and `evaluate` stop if a table has rows of a trial that is not in `assignments.parquet`. They also stop if the labels of a trial disagree, or if a trial has two rows of assignments, context, splits or outcomes. Such rows can no longer be written, but older studies can have them. `plan` and `audit` warn about completed trials without events, and about events that are not counted from 0.
+- **Trials.** `plan`, `check`, `audit`, `train` and `evaluate` stop if a table has rows of a trial that is not in `assignments.parquet`. They also stop if a row names no trial, if the labels of a trial disagree, or if a trial has two rows of assignments, context, splits or outcomes. Such rows can no longer be written, but older studies can have them. `plan` and `audit` warn about completed trials without events, and about events that are not counted from 0.
 
 ### Changes are all or nothing
 
@@ -396,7 +396,7 @@ halbrand import traces/ --out study.hb
 - For a folder of OpenHands events, the layout ends in the folder: `--layout "{harness}/{agent}/{task}/events"`. The run counts as failed if one of the numbered events is missing or there twice.
 - Inspect names the solver as the harness, such as `react`. Rules for tools can stand under that name.
 - In an `.eval` file of Inspect, each sample is read by itself. One that is damaged is a failed run, and the others count. If the name of a part is damaged, the whole file is refused, because a sample could be missing. A log of an evaluation that was stopped has the samples that were done until then.
-- A file can have any size if each of its lines is a run or a step, as in an `output.jsonl` of OpenHands or in Halbrand's own format. Any other file, each line and each sample can have up to 512 MB, or less if it holds very many small values, because these need far more memory than their text. If files are large, the import reads fewer of them at the same time, so that their content takes about 4 GB of memory at most, with any number of threads.
+- A file can have any size if each of its lines is a run or a step, as in an `output.jsonl` of OpenHands or in Halbrand's own format. Any other file, each line and each sample can have up to 512 MB, or less if it holds very many small values, because these need far more memory than their text. If files are large, the import reads fewer of them at the same time, so that their content takes about 4 GB of memory at most, with any number of threads. On a Mac with much memory, the program can take several times more for files with millions of numbers, because macOS keeps large blocks for a while after they were freed.
 - What a subagent did is not read, only that it was started.
 - Halbrand reads the order of the actions. Many formats also record the time of each action, but a study does not use it.
 - Scores and costs that a trace records are stored in the [outcomes](#outcomesparquet) of the study. `check` compares the scores. A run that was cut short keeps its cost, but not its score.
@@ -415,7 +415,7 @@ A run counts as failed if its trace says that the machine, the model's service o
 | Harbor, with `--layout harbor` | `result.json` has an exception that was not the agent's doing |
 | Halbrand's own format | `status` is `failed` |
 
-- An error that Halbrand does not know counts as the agent's doing.
+- An error that Halbrand does not know counts as the agent's doing, except in [trials of an older Harbor](#runs-made-with-harbor).
 - Lists of messages, the first event log of OpenHands and single logs of Harbor do not say how a run ended, and neither does a trace without an `exit_status` or a `status`. These runs count as complete. The import warns and says how many there are, so that you can take out those that something else ended.
 - A session of Claude Code does not mark that the user interrupted it, and many versions of Codex leave errors out of the session file. The import cannot see this, so check such runs yourself.
 
@@ -430,8 +430,9 @@ halbrand import jobs/ --layout harbor --out study.hb
 
 - The tools of mini-swe-agent, OpenHands SDK, OpenCode, OpenCode 2, Terminus 2, Claude Code, Codex, Gemini CLI and SWE-agent are known. For other harnesses, the import asks what their tools do.
 - The harness, model and task come from each trial's `result.json`, and so do the reward and the cost. A reward that Harbor calls invalid is left out.
-- A run counts as failed if the container, the API or Harbor itself cut it short. A run that hit a limit or timed out is kept, because that was the agent's doing.
-- Repeated runs of a task are numbered in the order of their folders, and all of them are kept. If a trial was cut short and Harbor tried it again, its reward is left out. The reward of a trial that ran to its end or timed out always counts, even if its log is missing.
+- A run counts as failed if the container, the API or Harbor itself cut it short. A run that crashed, hit a limit or timed out is kept, because that was the agent's doing.
+- Harbor writes into `result.json` whether an error leaves the reward valid (`policy`), which means that it was the agent's doing. Older versions do not write this. Then these errors count as the agent's doing, as in Harbor 0.32: `AgentTimeoutError`, `NonZeroAgentExitCodeError`, `ContextLengthExceededError`, `ContextWindowExceededError`, `OutputLengthExceededError`, `OutputTokenExceededError`, `AgentSafetyRefusalError` and `ContentPolicyViolationError`. A run with any other error counts as cut short, unless the error came from the grading.
+- Repeated runs of a task are numbered in the order of their folders, and all of them are kept. If a trial was cut short and Harbor tried it again, its reward is left out. The reward of any other trial always counts, even if its log is missing.
 - A trial without a usable `result.json` cannot be placed in the study, so the command counts these and names one.
 - If a trial has logs in both versions of the format, the older one is read.
 - Files in [Halbrand's own format](#a-format-you-can-write-yourself) can stand beside the trials, and are read as well. The command warns about every other trace that is not in the folder of a trial, such as a log without its `result.json`.
@@ -590,7 +591,7 @@ A field with more than 20 values among the test trials is summed up under `wide_
 - **`seed` and `group_by`** cannot change once `plan()` has made the splits. Make a new study instead. A plan that fails makes no splits.
 - **`[privacy] retention_days`** (90 by default) makes `plan()` warn once the study is older than that. Halbrand never deletes a study by itself.
 
-Both `vary` and `group_by` can use any context field. Records passed to `write_context` may carry fields of your own, such as `action_limit`, as short text, numbers or true/false. Other tables reject fields they do not know.
+Both `vary` and `group_by` can use any context field. Records passed to `write_context` may carry fields of your own, such as `action_limit`, as short text, numbers or true/false. They cannot have the name of a column. Other tables reject fields they do not know.
 
 With `outside_candidate_test = true` (the default), a model may name agents only after calibration on outsiders. `max_outsider_naming_rate` is the largest share of calibration outsiders that may be given a known name. It applies to every model. [Protocol A](protocols.md#4-name-an-agent-only-when-calibration-supports-it) explains how the limits are chosen.
 

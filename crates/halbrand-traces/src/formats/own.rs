@@ -232,7 +232,8 @@ impl<'a> Fields<'a> {
             return Ok(None);
         };
         let number = value.as_f64();
-        number.map(Some).ok_or_else(|| self.wrong(name, "a number"))
+        let should = "a number without quotes, up to 1.7e308";
+        number.map(Some).ok_or_else(|| self.wrong(name, should))
     }
 
     fn run(&self) -> Result<Key, TraceError> {

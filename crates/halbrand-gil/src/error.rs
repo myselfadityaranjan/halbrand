@@ -1,11 +1,12 @@
-use halbrand_anor::text::shortened;
+use halbrand_anor::text::{printable, shortened};
 use halbrand_anor::AnorError;
 use halbrand_ithil::IthilError;
 use thiserror::Error;
 
 pub type GilResult<T> = Result<T, GilError>;
 
-/// Why features could not be extracted.
+/// Why features could not be extracted. Names in the messages can come from someone else, so their
+/// invisible characters are shown as codes.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum GilError {
@@ -18,7 +19,8 @@ pub enum GilError {
     UnknownView { view: String, known: String },
 
     #[error(
-        "trial '{trial_id}' was given events of another trial; group the events by their trial_id"
+        "trial '{}' was given events of another trial; group the events by their trial_id",
+        printable(.trial_id)
     )]
     EventsOfAnotherTrial { trial_id: String },
 

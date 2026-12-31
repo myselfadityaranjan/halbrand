@@ -97,6 +97,8 @@ ODD = "\x1b[2J"
         lambda: hb.compute_frontier({ODD: []}, {"o": "k"}),
         lambda: hb.zero_budget_intersection({"g": [("a", "k")]}, {}, incomplete_groups=[ODD]),
         lambda: hb.parse_study_toml(study_toml(extra='"\\u001b[2J" = 1')),
+        lambda: hb.descriptor_for_view(ODD),
+        lambda: hb.extract_features([], [ODD], [500]),
     ],
 )
 def test_errors_show_hidden_characters_of_names_as_codes(call: Any) -> None:
@@ -338,7 +340,7 @@ def test_different_groups_never_share_a_name(tmp_path: Path) -> None:
 def test_known_trials_must_be_listed_candidates(tmp_path: Path) -> None:
     rows = [*crossed(FIT), trial("b0", "Z", "X", PATHS["A"])]
     study = make_study(tmp_path / "s.hb", rows)
-    with pytest.raises(ValueError, match="Z.*candidates"):
+    with pytest.raises(ValueError, match="target is not in candidates.*'b0/Z/X'"):
         study.plan()
 
 

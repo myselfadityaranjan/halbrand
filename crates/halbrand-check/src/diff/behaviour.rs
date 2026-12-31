@@ -123,7 +123,7 @@ pub fn behaviour(
     Some(Behaviour {
         verdict,
         tasks: measured.shared.tasks.len(),
-        groups: measured.shared.groups,
+        groups: measured.shared.groups(),
         p: together,
         told_apart,
         length,
@@ -170,7 +170,6 @@ struct Measured<'a> {
 impl<'a> Measured<'a> {
     fn new(tasks: &Tasks<'a>, measures: &[Measure]) -> Self {
         let mut runs = [BTreeMap::new(), BTreeMap::new()];
-        let mut numbers = BTreeMap::new();
         let mut shared = Vec::new();
         for (task, both) in tasks {
             let acted = both.runs.each_ref().map(|runs| {
@@ -180,16 +179,12 @@ impl<'a> Measured<'a> {
             if acted.iter().any(Vec::is_empty) {
                 continue;
             }
-            let next = numbers.len();
-            shared.push((*task, *numbers.entry(both.group).or_insert(next)));
+            shared.push((*task, both.group));
             for (of, acted) in runs.iter_mut().zip(acted) {
                 of.insert(*task, acted);
             }
         }
-        let shared = Shared {
-            tasks: shared,
-            groups: numbers.len(),
-        };
+        let shared = Shared::of(shared);
         let used = shared.measures(std::slice::from_ref(&runs), measures);
         Self { runs, shared, used }
     }
@@ -232,11 +227,11 @@ impl<'a> Measured<'a> {
         seed: u64,
         work: &Parts,
     ) -> Vec<ToldApart> {
-        if self.shared.groups < MIN_TASKS || self.used.is_empty() {
+        if self.shared.groups() < MIN_TASKS || self.used.is_empty() {
             return Vec::new();
         }
         let sides = [self.shared.side(&self.runs, &self.used, work)];
-        let mut rates = Resampled::new(&sides, self.shared.groups, seed, effort, work);
+        let mut rates = Resampled::new(&sides, self.shared.groups(), seed, effort, work);
         rates.resample(effort.resamples);
         let at = |(i, views): (usize, &Vec<usize>)| ToldApart {
             cutoff: measures[views[0]].cutoff,
