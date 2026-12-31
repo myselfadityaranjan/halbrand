@@ -5,8 +5,8 @@ mod common;
 use common::{easy_study, fit_request, test_request, trials, A, BETWEEN, FIRST_LOOK};
 use halbrand_anor::ClaimLevel;
 use halbrand_hollin::{
-    fit_models, EstimatorName, EvaluationReport, FitReport, FitRequest, SealedTest, Stale,
-    StoredEvaluation, StudySettings, TrialRecord,
+    fit_models, EstimatorName, EvaluationReport, FitReport, FitRequest, ModelResult, SealedTest,
+    Stale, StoredEvaluation, StudySettings, TrialRecord,
 };
 use halbrand_westfold::SplitRole::{OutsiderTest, Selection, Test};
 use serde_json::{json, Value};
@@ -97,6 +97,35 @@ fn after_editing(change: fn(&mut StudySettings)) -> String {
     let mut study = tested(None, |_| {});
     change(&mut study.study.settings);
     study.why().unwrap().to_string()
+}
+
+#[test]
+fn a_test_whose_scores_do_not_fit_its_answers_is_not_shown() {
+    let edits: [fn(&mut ModelResult); 5] = [
+        |model| model.scorecard.known.unlabelled = usize::MAX,
+        |model| model.scorecard.known.correct -= 1,
+        |model| model.scorecard.known.per_candidate.clear(),
+        |model| model.scorecard.outsider.named_wrongly = usize::MAX,
+        |model| drop(model.known_predictions.pop()),
+    ];
+    for edit in edits {
+        for name in [Logistic, WhiteTree] {
+            let mut study = tested(None, |_| {});
+            edit(study.evaluation.models.get_mut(&name).unwrap());
+            assert_eq!(study.why(), Some(Stale::DoesNotAddUp));
+        }
+    }
+}
+
+#[test]
+fn a_setting_with_an_odd_name_is_shown_in_print() {
+    let odd = "a\u{1b}[2J".to_owned();
+    let why = after(|study| study.fit.settings.extract = json!({ "a\u{1b}[2J": 1 }));
+    let Some(Stale::ModelSettingChanged(name, _)) = &why else {
+        panic!("{why:?}");
+    };
+    assert!(name.contains(&odd));
+    assert!(!why.unwrap().to_string().contains('\u{1b}'));
 }
 
 #[test]
