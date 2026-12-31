@@ -23,6 +23,7 @@ import pytest
 import halbrand as hb
 from halbrand import _bridge, _core, cli, reports
 from halbrand._bridge import replay_bounded_queue, verify_bundle_compatibility
+from halbrand.continuity import evaluate_continuity_cohort, select_continuity_threshold
 from study_factory import event, make_study, trial
 
 ROOT = Path(__file__).parent.parent
@@ -601,6 +602,8 @@ def test_a_step_names_the_argument_that_it_cannot_use(tmp_path: Path) -> None:
         (partial(hb.compare_runs, run_b="x"), "run_a", 3),
         (partial(hb.compare_runs, "x"), "run_b", None),
         (partial(hb.report_text, report={}), "step", 3),
+        (partial(select_continuity_threshold, []), "max_false_match_rate", "5%"),
+        (partial(evaluate_continuity_cohort, []), "threshold", None),
     ]
     for step, name, value in wrong_type:
         # Callers may expect the usual exception, or the one of this package.

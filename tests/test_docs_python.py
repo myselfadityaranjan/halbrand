@@ -149,6 +149,17 @@ def test_the_python_code_on_every_page_prints_what_it_shows(
             assert shows(block.text, printed), f"{code}prints this now:\n{printed}"
 
 
+def test_a_type_checker_finds_nothing_in_the_code_of_a_page(tmp_path: Path) -> None:
+    """It notices a page that forgets a result which can be missing."""
+    for name in pages():
+        found = blocks((ROOT / name).read_text("utf-8"))
+        code = [one.text for one in found if (one.kind, one.above) == ("python", "<!-- run -->")]
+        (tmp_path / f"{re.sub(r'[^a-zA-Z]', '_', name)}.py").write_text("".join(code), "utf-8")
+    command = [sys.executable, "-m", "mypy", "--config-file=", "."]
+    done = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
 def test_python_md_lists_every_step_and_error(capfd: pytest.CaptureFixture[str]) -> None:
     page = (ROOT / "docs/python.md").read_text("utf-8")
     call, report = r"`(hb|study)\.(\w+)\((.*?)\)`", r"\[`(\w+)`\]\(reports.md#(\w+)\)"

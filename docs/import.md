@@ -428,6 +428,7 @@ from pathlib import Path
 from halbrand.adapters import read_trace, to_observations
 
 actions = read_trace(Path("traces/editor/careful/task-01.jsonl").read_text())
+assert actions is not None, "this file is not a trace"
 events = to_observations("task-01/editor/careful", actions.shared)
 ```
 

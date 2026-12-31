@@ -67,6 +67,8 @@ comparator.fit_population(
 
 # 2. A second group chooses the threshold, and a third one tests it.
 threshold = select_continuity_threshold(compare_all([person() for _ in range(100)]))
+if threshold is None:
+    raise SystemExit("No threshold tells these people apart.")
 report = evaluate_continuity_cohort(compare_all([person() for _ in range(100)]), threshold)
 low, high = report["false_match_interval"]
 print(f"strangers let in: {report['false_match_rate']:.0%} (95% interval: {low:.0%} to {high:.0%})")
@@ -111,6 +113,8 @@ Without a distance, `state` and `reason` say why:
 ### 4. The threshold
 
 `select_continuity_threshold` chooses the largest distance that still counts as the same person. It accepts as many probes of the right person as it can, while at most 5% of the strangers match. `max_false_match_rate` changes this limit.
+
+If no distance keeps to this limit, the function returns `None`, for example because strangers are nearer to a profile than its own person. Then these features cannot tell the people apart, and there is nothing to test.
 
 It warns if there are too few people to show that the limit holds. Without a single false match among 10 people, the 95% interval still reaches 30.8%. It takes 72 people to bring it down to 5%.
 
