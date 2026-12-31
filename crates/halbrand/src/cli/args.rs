@@ -95,6 +95,14 @@ pub struct Reading {
     /// A TOML file that says what tools do that Halbrand does not know
     #[arg(long, value_name = "FILE")]
     pub tools: Option<PathBuf>,
+    /// Look at each run after this many steps [default: 5,10,20,40]
+    #[arg(
+        long,
+        value_name = "N,N",
+        value_delimiter = ',',
+        allow_negative_numbers = true
+    )]
+    pub cutoffs: Option<Vec<i64>>,
 }
 
 /// Ask whether the harness could explain the differences between agents

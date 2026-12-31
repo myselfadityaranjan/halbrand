@@ -2,7 +2,7 @@
 
 A trace is the file in which a harness records what an agent did in one run. This page shows how to lay out your traces, what to do if a file or a tool is not known, and which runs count as failed.
 
-All of it is true for `halbrand import`, `halbrand check` and `halbrand diff`. They read traces in the same way, and all three take `--layout` and `--tools`.
+All of it is true for `halbrand import`, `halbrand check` and `halbrand diff`. They read traces in the same way, and all three take `--layout`, `--tools` and `--cutoffs`.
 
 ## Start with one folder
 

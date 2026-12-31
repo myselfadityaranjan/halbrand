@@ -33,13 +33,14 @@ pub enum Verdict {
     TooFewTasks,
     VersionsDiffer,
     MixedVersions,
+    RunsGoOn,
     Unclear,
     NoDifference,
     Holds,
 }
 
 impl Verdict {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Confounded,
         Self::ConfoundedByVersion,
         Self::DependsOnHarness,
@@ -48,6 +49,7 @@ impl Verdict {
         Self::TooFewTasks,
         Self::VersionsDiffer,
         Self::MixedVersions,
+        Self::RunsGoOn,
         Self::Unclear,
         Self::NoDifference,
         Self::Holds,
@@ -61,8 +63,8 @@ impl Verdict {
         }
     }
 
-    pub fn finding(self) -> &'static str {
-        match self {
+    pub fn finding(self, seen: &str) -> String {
+        let finding = match self {
             Self::Confounded => {
                 "These agents have no completed runs in the same harness, so any difference \
                  between them could come from it."
@@ -92,10 +94,17 @@ impl Verdict {
                 "These tasks ran in several versions of a harness, each with too few of them to \
                  look at on its own. If only some versions matter, these numbers may not show it."
             }
+            Self::RunsGoOn => {
+                "In their first {seen}, the harness does not seem to matter. But many runs go on \
+                 after that, and their lengths tell these agents apart in at least one harness."
+            }
             Self::Unclear => "The harness may matter, but these tasks do not settle it.",
-            Self::NoDifference => "These agents act too much alike to tell apart.",
-            Self::Holds => "What sets these agents apart holds in both harnesses.",
-        }
+            Self::NoDifference => {
+                "In their first {seen}, these agents act too much alike to tell apart."
+            },
+            Self::Holds => "What sets them apart in their first {seen} holds in both harnesses.",
+        };
+        finding.replace("{seen}", seen)
     }
 
     pub fn advice(self) -> Option<&'static str> {
@@ -115,6 +124,7 @@ impl Verdict {
                 "Run them in the same version of at least one harness, and record it."
             }
             Self::MixedVersions => "Run both agents on all tasks in one version of each harness.",
+            Self::RunsGoOn => "Look at more of each run, with a later cutoff in study.toml.",
             Self::Unclear => "Collect more independent tasks.",
             Self::NoDifference | Self::Holds => return None,
         })
@@ -127,6 +137,35 @@ pub struct LengthAlone {
     pub within: [Estimate; 2],
     pub across: [Estimate; 2],
     pub drop: Estimate,
+}
+
+/// The whole runs of two agents, of which many go on after the last cutoff.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WholeRuns {
+    /// The mean number of actions of a run, by harness and then by agent.
+    pub mean_actions: [[f64; 2]; 2],
+    /// Nine of ten runs have at most this many actions.
+    pub nine_in_ten: u64,
+    pub length_alone: LengthAlone,
+}
+
+impl WholeRuns {
+    /// The same numbers if all errors were this many times as large.
+    fn with_errors(&self, times: f64) -> Self {
+        let mut found = self.clone();
+        found.length_alone.drop = self.length_alone.drop.with_error(times);
+        found
+    }
+
+    /// Whether the lengths of the whole runs agree with a no. They may hardly tell the agents apart,
+    /// or do it in both harnesses in the same way.
+    ///
+    /// Intervals for the first of these would cost half of the right answers with 100 tasks.
+    fn agree_with(&self, verdict: Verdict) -> bool {
+        let length = &self.length_alone;
+        length.within.iter().all(|w| w.value < 0.5 + NOTABLE)
+            || verdict == Verdict::Holds && length.drop.high < NOTABLE
+    }
 }
 
 /// Two agents in two harnesses, after a certain number of steps.
@@ -176,6 +215,9 @@ pub struct Comparison {
     #[serde(default)]
     pub runs_left_out: [usize; 2],
     pub steps: Vec<AtCutoff>,
+    /// None if at most a tenth of the runs goes on after the last cutoff, or if nothing says how long
+    /// all of them are.
+    pub whole_runs: Option<WholeRuns>,
     pub verdict: Verdict,
     /// About how many tasks both agents have to run to settle an answer that is unclear, if the
     /// harness does not matter. This counts the ones that a plan would keep for later tests, and the
@@ -257,6 +299,7 @@ impl Comparison {
             steps: steps
                 .map(|s| s.with_errors(times, self.tasks, limit))
                 .collect(),
+            whole_runs: self.whole_runs.as_ref().map(|w| w.with_errors(times)),
             ..self.clone()
         };
         other.judge();
@@ -300,6 +343,12 @@ impl Comparison {
         } else {
             Verdict::Unclear
         };
+        let whole_runs = self.whole_runs.as_ref();
+        if self.verdict.answer() == Answer::No
+            && whole_runs.is_some_and(|w| !w.agree_with(self.verdict))
+        {
+            self.verdict = Verdict::RunsGoOn;
+        }
     }
 
     /// If only the version set the agents apart, runs in the same version would be a coin toss. So
@@ -370,9 +419,14 @@ impl Comparison {
         }
     }
 
-    /// What to do about the finding.
-    pub fn advice(&self) -> Option<&'static str> {
-        match (self.verdict, self.enough_with_held_back) {
+    /// What was found, where `unit` is what the cutoffs count.
+    pub fn finding(&self, unit: &str) -> String {
+        self.verdict.finding(&seen_of_all(&[self], unit))
+    }
+
+    /// What to do about the finding, where `unit` is what the cutoffs count.
+    pub fn advice(&self, unit: &str) -> Option<String> {
+        let advice = match (self.verdict, self.enough_with_held_back) {
             (Verdict::TooFewTasks, true) => Some(
                 "Run both agents on more independent tasks in both harnesses. With the ones that \
                  are kept for later tests, there would be enough to check, but a NO takes at \
@@ -383,31 +437,65 @@ impl Comparison {
                  study again and check it before `halbrand plan`.",
             ),
             (verdict, false) => verdict.advice(),
-        }
+        }?;
+        Some(match self.later_cutoff().filter(|_| unit == "steps") {
+            Some(later) => {
+                let cutoffs = self.steps.iter().map(|s| s.cutoff).chain([later]);
+                let cutoffs: Vec<String> = cutoffs.map(|c| c.to_string()).collect();
+                format!(
+                    "{advice} Write `cutoffs_steps = [{}]` there, or read the traces with \
+                     `--cutoffs {}`.",
+                    cutoffs.join(", "),
+                    cutoffs.join(",")
+                )
+            }
+            None => advice.to_owned(),
+        })
+    }
+
+    /// Where nearly all runs have ended, if that would help to settle the answer.
+    fn later_cutoff(&self) -> Option<i64> {
+        let whole = self.whole_runs.as_ref();
+        let whole = whole.filter(|_| self.verdict == Verdict::RunsGoOn)?;
+        let nearly_all = i64::try_from(whole.nine_in_ten).ok()?;
+        // A step can hold several actions or none, so the number of actions is only a hint.
+        Some((nearly_all.max(2 * self.steps.last()?.cutoff) + 9) / 10 * 10)
     }
 }
 
-impl Serialize for Comparison {
+/// As much of a run as all of these comparisons looked at, such as "40 steps".
+fn seen_of_all(rows: &[&Comparison], unit: &str) -> String {
+    let last = rows.iter().filter_map(|row| row.steps.last());
+    let least = last.map(|s| s.cutoff).min();
+    format!("{} {unit}", least.unwrap_or_default())
+}
+
+/// A comparison and what its cutoffs count, which its finding names.
+struct InUnit<'a>(&'a Comparison, &'a str);
+
+impl Serialize for InUnit<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let some_left_out = self.runs_left_out != [0, 0];
-        let fields = 13 + usize::from(some_left_out);
+        let Self(found, unit) = self;
+        let some_left_out = found.runs_left_out != [0, 0];
+        let fields = 14 + usize::from(some_left_out);
         let mut out = serializer.serialize_struct("Comparison", fields)?;
-        out.serialize_field("agents", &self.agents)?;
-        out.serialize_field("harnesses", &self.harnesses)?;
-        out.serialize_field("ran_in", &self.ran_in)?;
-        out.serialize_field("versions_apart", &self.versions_apart)?;
-        out.serialize_field("answer", &self.verdict.answer())?;
-        out.serialize_field("verdict", &self.verdict)?;
-        out.serialize_field("finding", self.verdict.finding())?;
-        out.serialize_field("advice", &self.advice())?;
-        out.serialize_field("tasks", &self.tasks)?;
-        out.serialize_field("tasks_needed", &self.tasks_needed)?;
-        out.serialize_field("enough_with_held_back", &self.enough_with_held_back)?;
-        out.serialize_field("runs", &self.runs)?;
+        out.serialize_field("agents", &found.agents)?;
+        out.serialize_field("harnesses", &found.harnesses)?;
+        out.serialize_field("ran_in", &found.ran_in)?;
+        out.serialize_field("versions_apart", &found.versions_apart)?;
+        out.serialize_field("answer", &found.verdict.answer())?;
+        out.serialize_field("verdict", &found.verdict)?;
+        out.serialize_field("finding", &found.finding(unit))?;
+        out.serialize_field("advice", &found.advice(unit))?;
+        out.serialize_field("tasks", &found.tasks)?;
+        out.serialize_field("tasks_needed", &found.tasks_needed)?;
+        out.serialize_field("enough_with_held_back", &found.enough_with_held_back)?;
+        out.serialize_field("runs", &found.runs)?;
         if some_left_out {
-            out.serialize_field("runs_left_out", &self.runs_left_out)?;
+            out.serialize_field("runs_left_out", &found.runs_left_out)?;
         }
-        out.serialize_field("steps", &self.steps)?;
+        out.serialize_field("steps", &found.steps)?;
+        out.serialize_field("whole_runs", &found.whole_runs)?;
         out.end()
     }
 }
@@ -535,9 +623,10 @@ impl Report {
 
 impl Serialize for Report {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let comparisons = self.comparisons.iter().map(|c| InUnit(c, &self.unit));
         let mut out = serializer.serialize_struct("Report", 12)?;
         out.serialize_field("answer", &self.answer())?;
-        out.serialize_field("comparisons", &self.comparisons)?;
+        out.serialize_field("comparisons", &comparisons.collect::<Vec<_>>())?;
         out.serialize_field("scores", &self.scores)?;
         out.serialize_field("harness_effects", &self.harness_effects)?;
         out.serialize_field("versions", &self.versions)?;
@@ -707,10 +796,11 @@ impl Report {
             }
             rows.sort_by(|a, b| largest_drop(b).total_cmp(&largest_drop(a)));
             let advice = self.advice(&rows);
-            let mut heading = heading(verdict.answer(), verdict.finding());
+            let finding = verdict.finding(&seen_of_all(&rows, &self.unit));
+            let mut heading = heading(verdict.answer(), &finding);
             if verdict.answer() == Answer::No && !all_fine {
                 let names = rows.iter().map(|c| name(&c.agents, &c.harnesses));
-                heading = fine(width, &names.collect::<Vec<_>>(), verdict.finding());
+                heading = fine(width, &names.collect::<Vec<_>>(), &finding);
                 rows.clear();
             }
             sections.push(Section {
@@ -726,7 +816,8 @@ impl Report {
     fn advice(&self, rows: &[&Comparison]) -> Option<String> {
         let open = || rows.iter().filter(|row| !row.enough_with_held_back);
         let what = self.counted_as(2);
-        let advice = open().next().unwrap_or(&rows[0]).advice()?;
+        let longest = open().max_by_key(|row| row.later_cutoff());
+        let advice = longest.unwrap_or(&rows[0]).advice(&self.unit)?;
         let advice = advice.replace("independent tasks", what);
         let Some(needed) = open().filter_map(|row| row.tasks_needed).max() else {
             return Some(advice);
@@ -788,6 +879,14 @@ impl Report {
                     said.push(format!("At {at}, their runs in {harness} are alike."));
                     any_alike = true;
                 }
+            }
+            if let (Verdict::RunsGoOn, Some(whole)) = (row.verdict, &row.whole_runs) {
+                let means = row.harnesses.iter().zip(whole.mean_actions);
+                let means = means.map(|(h, [a, b])| format!("{a:.0} vs {b:.0} in {h}"));
+                let means = means.collect::<Vec<_>>().join(" and ");
+                said.push(format!(
+                    "The mean number of actions of a whole run is {means}."
+                ));
             }
             if row.verdict == Verdict::VersionsDiffer {
                 said.extend(row.versions().map(|text| text + "."));
@@ -939,23 +1038,26 @@ impl Report {
     fn notes(&self, width: usize) -> Vec<String> {
         let is_counted = width == 0;
         let mut notes = Vec::new();
-        let has_rates = self.comparisons.iter().any(|c| !c.steps.is_empty());
-        if has_rates {
+        let last_cutoffs = self.comparisons.iter().filter_map(|c| c.steps.last());
+        let last_cutoffs = last_cutoffs.map(|s| s.cutoff);
+        let has_rates = last_cutoffs.clone().next().is_some();
+        if let Some(last) = last_cutoffs.max() {
+            let seen = format!("{last} {}", self.unit);
             let note = match width < LONG_LIST {
-                true => {
+                true => format!(
                     "Within and across: how often a classifier knows which run is whose, if it \
-                     learned in the same harness (within) or in the other (across). 50% is a coin \
-                     toss."
-                }
-                false => {
+                     learned in the same harness (within) or in the other (across). It sees the \
+                     first {seen}. 50% is a coin toss."
+                ),
+                false => format!(
                     "Within and across: how often a classifier says correctly which of two runs of \
                      a task is whose, if it learned from other tasks in the same harness (within) \
                      or in the other (across). 50% is a coin toss. Below 50%, it swaps the \
-                     two. It sees only the type, order and number of actions. Each number is the \
-                     mean of both harnesses, and `--json` has both."
-                }
+                     two. It sees only the type, order and number of the actions in the first \
+                     {seen}. Each number is the mean of both harnesses, and `--json` has both."
+                ),
             };
-            notes.push(note.to_owned());
+            notes.push(note);
         }
         if let Some(tasks) = self.tasks_in_groups.filter(|_| self.has_related_tasks()) {
             notes.push(format!(
@@ -1228,6 +1330,7 @@ mod tests {
             runs: 400,
             runs_left_out: [0, 0],
             steps,
+            whole_runs: None,
             verdict: Verdict::Unclear,
             tasks_needed: None,
             enough_with_held_back: false,
@@ -1416,6 +1519,89 @@ mod tests {
         assert!(few.enough_with_held_back);
     }
 
+    /// Runs of which many go on after the last cutoff. Their lengths tell the agents apart this
+    /// often in each harness, and `drop` of that is lost in the other one.
+    fn going_on(within: [f64; 2], drop: (f64, f64)) -> Option<WholeRuns> {
+        let AtCutoff {
+            within,
+            across,
+            drop,
+            ..
+        } = at(within.map(|value| (value, 0.05)), drop, false);
+        Some(WholeRuns {
+            mean_actions: [[62.4, 118.0], [60.0, 61.0]],
+            nine_in_ten: 113,
+            length_alone: LengthAlone {
+                within,
+                across,
+                drop,
+            },
+        })
+    }
+
+    #[test]
+    fn a_no_has_to_hold_for_the_whole_runs_too() {
+        let holds = || at([(0.9, 0.05), (0.8, 0.05)], (0.0, 0.05), false);
+        let alike = || at([(0.5, 0.05), (0.5, 0.05)], (0.0, 0.05), false);
+        let verdict = |step, runs: Option<WholeRuns>| {
+            judged(vec![step], |c| c.whole_runs = runs.clone()).verdict
+        };
+        let hardly = || going_on([0.59, 0.59], (0.0, 0.2));
+        assert_eq!(verdict(alike(), hardly()), Verdict::NoDifference);
+        assert_eq!(verdict(holds(), hardly()), Verdict::Holds);
+        // The one is longer than the other, and that is the same in both harnesses.
+        let longer = || going_on([0.7, 0.7], (0.0, 0.09));
+        assert_eq!(verdict(alike(), longer()), Verdict::RunsGoOn);
+        assert_eq!(verdict(holds(), longer()), Verdict::Holds);
+        // It is longer in one harness only, or that is not settled.
+        for runs in [
+            going_on([0.61, 0.5], (0.05, 0.06)),
+            going_on([0.5, 0.9], (0.4, 0.05)),
+        ] {
+            assert_eq!(verdict(alike(), runs.clone()), Verdict::RunsGoOn);
+            assert_eq!(verdict(holds(), runs.clone()), Verdict::RunsGoOn);
+            // It is no reason for a yes, and none against one.
+            let unclear = at([(0.9, 0.05), (0.8, 0.05)], (0.0, 0.15), false);
+            assert_eq!(verdict(unclear, runs.clone()), Verdict::Unclear);
+            let lost = at([(0.9, 0.05), (0.8, 0.05)], (0.3, 0.05), true);
+            assert_eq!(verdict(lost, runs), Verdict::DependsOnHarness);
+        }
+        // More resamples could settle whether it is the same in both harnesses.
+        let is_clear =
+            |runs| judged(vec![holds()], |c| c.whole_runs = going_on([0.7; 2], runs)).is_clear(1);
+        assert!(is_clear((0.0, 0.05)) && !is_clear((0.0, 0.09)));
+    }
+
+    #[test]
+    fn runs_that_go_on_need_a_later_cutoff() {
+        let alike = || at([(0.5, 0.05), (0.5, 0.05)], (0.0, 0.05), false);
+        let found = |cutoff, most| {
+            judged(vec![alike(), AtCutoff { cutoff, ..alike() }], |c| {
+                c.whole_runs = going_on([0.9, 0.5], (0.0, 0.05));
+                c.whole_runs.as_mut().unwrap().nine_in_ten = most;
+            })
+        };
+        let text = report(vec![found(40, 113)]).to_string();
+        for said in [
+            "CAN'T TELL. In their first 40 steps, the harness does not seem to matter. But many runs",
+            "A vs B: The mean number of actions of a whole run is 62 vs 118 in X and 60 vs 61 in Y.",
+            "`cutoffs_steps = [5, 40, 120]`",
+            "`--cutoffs 5,40,120`.",
+        ] {
+            assert!(text.split_whitespace().collect::<Vec<_>>().join(" ").contains(said), "{text}");
+        }
+        // With several events in a step or none, their number does not say how many steps there are.
+        assert!(found(40, 45).advice("steps").unwrap().contains(" 80]`"));
+        assert!(found(40, 120).advice("steps").unwrap().contains(" 120]`"));
+        assert_eq!(
+            found(5000, 113).advice("ms").unwrap(),
+            "Look at more of each run, with a later cutoff in study.toml."
+        );
+        // One advice for several comparisons reaches the end of the longest runs.
+        let both = report(vec![found(40, 90), found(40, 200), found(40, 100)]);
+        assert!(both.to_string().contains("--cutoffs 5,40,200"), "{both}");
+    }
+
     #[test]
     fn a_difference_holds_only_if_the_versions_cannot_explain_it() {
         // A classifier is right 90% of the time in X and 80% in Y, each with an error of 2.5 points.
@@ -1582,8 +1768,8 @@ YES. The gap between the scores of these agents changes with the harness.
 
 - Within and across: how often a classifier says correctly which of two runs of a task is whose,
   if it learned from other tasks in the same harness (within) or in the other (across). 50% is a
-  coin toss. Below 50%, it swaps the two. It sees only the type, order and number of actions.
-  Each number is the mean of both harnesses, and `--json` has both.
+  coin toss. Below 50%, it swaps the two. It sees only the type, order and number of the actions
+  in the first 5 steps. Each number is the mean of both harnesses, and `--json` has both.
 - If some tasks are related, such as tasks from one repository, the answers are too sure. Name
   their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.
 - The harness alone: runs of one agent in two harnesses are told apart 71% to 92% of the time.
@@ -1808,7 +1994,7 @@ YES. The gap between the scores of these agents changes with the harness.
         let mut found = judged(steps, |c| c.tasks = tasks);
         (found.tasks_needed, found.enough_with_held_back) = (None, false);
         found.count_tasks_needed(100, 100, held_back, 1);
-        let json = serde_json::to_value(&found).unwrap();
+        let json = serde_json::to_value(InUnit(&found, "steps")).unwrap();
         assert_eq!(json["enough_with_held_back"], found.enough_with_held_back);
         let report = Report {
             tasks_held_back: held_back,
@@ -2045,7 +2231,7 @@ whether a difference holds elsewhere.
             note.map(|note| note.split_whitespace().collect::<Vec<_>>().join(" "))
         };
         assert_eq!(last_line(vec![left_out([0, 0])]), None);
-        let written = |runs| serde_json::to_value(left_out(runs)).unwrap();
+        let written = |runs| serde_json::to_value(InUnit(&left_out(runs), "steps")).unwrap();
         assert_eq!(written([0, 0]).get("runs_left_out"), None);
         assert_eq!(written([0, 2])["runs_left_out"], serde_json::json!([0, 2]));
         let found = vec![left_out([400, 0]), left_out([0, 0]), left_out([1, 20])];
@@ -2120,8 +2306,8 @@ CAN'T TELL. The harness may matter, but these tasks do not settle it.
   -> Collect more tasks. If the harness does not matter, about 790 should settle it, of which a
      part is again kept for later tests.
 
-NO for 2 comparisons (C vs B in X and Y, F vs B in X and Y). What sets these agents apart holds
-in both harnesses.
+NO for 2 comparisons (C vs B in X and Y, F vs B in X and Y). What sets them apart in their first
+5 steps holds in both harnesses.
 
 And the differences between their scores?
 

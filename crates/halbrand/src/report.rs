@@ -197,7 +197,10 @@ impl StudyReport {
                     .each_ref()
                     .map(|name| as_code(name))
                     .join(" vs ");
-                format!("- Harness check, {agents}: {}", pair.verdict.finding())
+                format!(
+                    "- Harness check, {agents}: {}",
+                    pair.finding(&check.found.unit)
+                )
             }));
             lines.extend(check.found.scores.iter().map(|pair| {
                 let agents = pair

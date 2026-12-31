@@ -12,7 +12,7 @@ use crate::paired::{divided, resampled, Rates, Side};
 use crate::questions::{left_out, not_compared, places_of, questions, Place, Question};
 use crate::report::{
     Answer, AtCutoff, Comparison, HarnessEffect, LengthAlone, Report, ScoreComparison,
-    ScoreVerdict, Verdict,
+    ScoreVerdict, Verdict, WholeRuns,
 };
 use crate::runs::{CheckError, Measure, Pair, Run, Runs, Shared, Tasks};
 use crate::watch::{unwatched, Parts, Watch, Work};
@@ -240,6 +240,7 @@ fn compare<'a>(runs: &Runs<'a>, question: &Question<'a>, settings: Settings) -> 
         runs: 0,
         runs_left_out: [0, 0],
         steps: Vec::new(),
+        whole_runs: None,
         verdict: Verdict::Unclear,
         tasks_needed: None,
         enough_with_held_back: false,
@@ -266,39 +267,51 @@ fn compare<'a>(runs: &Runs<'a>, question: &Question<'a>, settings: Settings) -> 
         return result;
     }
     let used = shared.measures(&pairs, settings.measures);
-    let sides = shared.sides_with_length(&pairs, &used, &work);
+    let long = shared.long_runs(&pairs, &used);
+    let sides = shared.sides_with_length(&pairs, &used, long.is_some(), &work);
     let mut rates = settings.learn(&sides, shared.groups(), &work);
-    result.steps = steps(&rates, &used, settings.measures);
+    let read = |rates: &Resampled<2>, result: &mut Comparison| {
+        result.steps = steps(rates, &used, settings.measures);
+        result.whole_runs = long.as_ref().map(|long| WholeRuns {
+            mean_actions: long.mean_actions,
+            nine_in_ten: long.nine_in_ten,
+            length_alone: told_apart(rates, rates.cutoffs() - 1),
+        });
+    };
+    read(&rates, &mut result);
     if !result.is_clear(settings.tests) {
         rates.resample(settings.effort.resamples);
-        result.steps = steps(&rates, &used, settings.measures);
+        read(&rates, &mut result);
     }
     result
+}
+
+/// How often two agents are told apart by what one of the tables shows.
+fn told_apart(rates: &Resampled<2>, table: usize) -> LengthAlone {
+    LengthAlone {
+        within: [0, 1].map(|h| rates.estimate(table, |r| r[h][h])),
+        across: [0, 1].map(|h| rates.estimate(table, |r| r[1 - h][h])),
+        drop: rates.estimate(table, |r| (r[0][0] + r[1][1] - r[1][0] - r[0][1]) / 2.0),
+    }
 }
 
 /// What the rates say for each number of steps seen. After those of all measures come the rates for
 /// the number of actions alone, if it is known.
 fn steps(rates: &Resampled<2>, used: &[Vec<usize>], measures: &[Measure]) -> Vec<AtCutoff> {
-    let within = |i| [0, 1].map(|h| rates.estimate(i, |r| r[h][h]));
-    let across = |i| [0, 1].map(|h| rates.estimate(i, |r| r[1 - h][h]));
-    let drop = |i| rates.estimate(i, |r| (r[0][0] + r[1][1] - r[1][0] - r[0][1]) / 2.0);
     let step = |(i, views): (usize, &Vec<usize>)| {
+        let found = told_apart(rates, i);
         let alone = used.len() + i;
         AtCutoff {
             cutoff: measures[views[0]].cutoff,
             views: views.iter().map(|&m| measures[m].view.clone()).collect(),
-            within: within(i),
-            across: across(i),
+            within: found.within,
+            across: found.across,
             within_mean: Some(rates.estimate(i, |r| (r[0][0] + r[1][1]) / 2.0)),
-            p: drop(i).p_above(0.0, rates.groups),
-            drop: drop(i),
+            p: found.drop.p_above(0.0, rates.groups),
+            drop: found.drop,
             real: false,
             carries_over: None,
-            length_alone: (alone < rates.cutoffs()).then(|| LengthAlone {
-                within: within(alone),
-                across: across(alone),
-                drop: drop(alone),
-            }),
+            length_alone: (alone < rates.cutoffs()).then(|| told_apart(rates, alone)),
         }
     };
     used.iter().enumerate().map(step).collect()

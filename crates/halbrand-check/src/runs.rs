@@ -6,6 +6,7 @@ use halbrand_anor::shortened;
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::check::NOTABLE;
 use crate::paired::{Row, Side};
 use crate::table::Table;
 use crate::watch::Parts;
@@ -111,6 +112,11 @@ impl Run {
 
     pub fn version(&self) -> Option<&str> {
         self.harness_version.as_deref()
+    }
+
+    /// How many actions the whole run did, or 0 if that is not known.
+    fn all_actions(&self) -> u64 {
+        self.actions.values().sum()
     }
 }
 
@@ -345,12 +351,48 @@ impl<'a> Shared<'a> {
         Side::new(tables(&compared, measures), rows, work)
     }
 
+    /// The lengths of the whole runs, if they are known and more than a tenth of the runs goes on
+    /// after the last cutoff. Whatever fewer runs do then, it could not move a mean by 10 points.
+    pub fn long_runs(&self, pairs: &[Pair<'a>; 2], measures: &[Vec<usize>]) -> Option<LongRuns> {
+        let last = measures.last()?[0];
+        let runs = pairs.iter().flatten().flat_map(|tasks| {
+            let runs = self.tasks.iter().map(|(task, _)| &tasks[task]);
+            runs.flatten()
+        });
+        let is_known = |run: &&Run| !run.lengths.is_empty() && run.all_actions() > 0;
+        if !runs.clone().all(is_known) {
+            return None;
+        }
+        let mean = |tasks: &Tasks<'a>, value: &dyn Fn(&Run) -> f64| {
+            self.mean(|task| {
+                let runs = &tasks[task];
+                runs.iter().map(|run| value(run)).sum::<f64>() / runs.len() as f64
+            })
+        };
+        let goes_on = |run: &Run| f64::from(u8::from(run.all_actions() > run.lengths[last]));
+        let share = pairs.iter().flatten().map(|tasks| mean(tasks, &goes_on));
+        if share.sum::<f64>() / 4.0 <= NOTABLE {
+            return None;
+        }
+        let mut lengths: Vec<u64> = runs.map(|run| run.all_actions()).collect();
+        lengths.sort_unstable();
+        let mean_actions = |tasks| mean(tasks, &|run| run.all_actions() as f64);
+        Some(LongRuns {
+            mean_actions: pairs
+                .each_ref()
+                .map(|pair| pair.each_ref().map(mean_actions)),
+            nine_in_ten: lengths[(9 * lengths.len()).div_ceil(10) - 1],
+        })
+    }
+
     /// The same for both harnesses. If every run says how long it was, there is one more table for
-    /// each cutoff at the end, with nothing but the number of actions.
+    /// each cutoff at the end, with nothing but the number of actions. If there are `long` runs, the
+    /// very last table has the number of actions of the whole runs.
     pub fn sides_with_length(
         &self,
         pairs: &[Pair<'a>; 2],
         measures: &[Vec<usize>],
+        long: bool,
         work: &Parts,
     ) -> [Side; 2] {
         let sides = pairs.each_ref().map(|pair| self.compared(pair));
@@ -361,8 +403,11 @@ impl<'a> Shared<'a> {
         sides.map(|(compared, rows)| {
             let mut cutoffs = tables(&compared, measures);
             if known {
-                let length = |views: &Vec<usize>| vec![lengths(&compared, views[0])];
-                cutoffs.extend(measures.iter().map(length));
+                let seen = |views: &Vec<usize>| vec![lengths(&compared, |r| r.lengths[views[0]])];
+                cutoffs.extend(measures.iter().map(seen));
+            }
+            if long {
+                cutoffs.push(vec![lengths(&compared, Run::all_actions)]);
             }
             Side::new(cutoffs, rows, work)
         })
@@ -416,6 +461,15 @@ impl<'a> Shared<'a> {
     }
 }
 
+/// How long the runs of a comparison are of which many go on after the last cutoff.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LongRuns {
+    /// The mean number of actions of a run, by harness and then by agent.
+    pub mean_actions: [[f64; 2]; 2],
+    /// Nine of ten runs have at most this many actions.
+    pub nine_in_ten: u64,
+}
+
 /// Runs that are compared one by one: the first of one kind with the first of the other, and so on.
 type Compared<'a> = [Vec<&'a Run>; 2];
 
@@ -433,9 +487,9 @@ fn tables<'a>(compared: &Compared<'a>, measures: &[Vec<usize>]) -> Vec<Vec<Table
 }
 
 /// A table with nothing but the number of actions.
-fn lengths(compared: &Compared, measure: usize) -> Table {
+fn lengths(compared: &Compared, length: impl Fn(&Run) -> u64) -> Table {
     let lengths = compared.each_ref().map(|runs| -> Vec<[f64; 1]> {
-        let lengths = runs.iter().map(|run| [run.lengths[measure] as f64]);
+        let lengths = runs.iter().map(|run| [length(run) as f64]);
         lengths.collect()
     });
     let [first, second] = lengths

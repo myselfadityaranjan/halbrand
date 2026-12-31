@@ -903,7 +903,7 @@ fn the_page_about_a_study_says_what_the_check_found() {
     assert_eq!(
         lines[3..],
         [
-            "- Harness check, `A` vs `B`: These agents act too much alike to tell apart.",
+            "- Harness check, `A` vs `B`: In their first 40 steps, these agents act too much alike to tell apart.",
             "- Scores of `A` vs `B` in `X` and `Y`: The gap between the scores of these agents changes with the harness.",
         ]
     );

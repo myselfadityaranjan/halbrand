@@ -116,6 +116,61 @@ fn a_fixed_opening_is_said_with_the_steps_that_it_hides() {
     );
 }
 
+/// Two agents that act alike, in runs of about 120 steps. `longer` says how many times as long
+/// the runs of an agent in a harness are.
+fn of_length(tasks: usize, longer: fn(&Cell) -> f64) -> Study {
+    let dice = Mutex::new(Dice::new(9));
+    let cells = two_by_two([NONE, NONE], [NONE, NONE]);
+    study_where(tasks, &cells, 1, |cell, actions| {
+        let mut dice = dice.lock().unwrap();
+        let length = 120.0 * longer(cell) * (0.5 * dice.normal()).exp();
+        let habits = |_| dice.usual_action(NONE);
+        *actions = (0..length as usize).map(habits).collect();
+    })
+}
+
+#[test]
+fn what_happens_after_the_last_cutoff_can_take_a_no_away() {
+    let whole_runs = |study| ask(study).comparisons.remove(0);
+    let equal = whole_runs(of_length(400, |_| 1.0));
+    assert_eq!(equal.verdict, Verdict::NoDifference);
+    let equal = equal.whole_runs.unwrap();
+    for mean in equal.mean_actions.as_flattened() {
+        assert!((120.0..150.0).contains(mean), "{mean}");
+    }
+
+    let one_is_longer = |cell: &Cell| if cell.agent == "B" { 3.0 } else { 1.0 };
+    let found = whole_runs(of_length(400, one_is_longer));
+    assert_eq!(found.verdict, Verdict::RunsGoOn);
+    let long = found.whole_runs.unwrap();
+    assert!(long.length_alone.within.iter().all(|w| w.value > 0.85));
+    assert!(long.length_alone.drop.high < 0.1);
+    assert!(long.mean_actions.iter().all(|[a, b]| 2.5 * a < *b));
+}
+
+#[test]
+fn a_few_runs_after_the_last_cutoff_do_not_matter() {
+    // All runs end after 40 steps, except for some of agent B.
+    let study = |go_on: usize| {
+        let mut study = study_where(100, &two_by_two([NONE; 2], [NONE; 2]), 1, |_, actions| {
+            actions.truncate(40);
+        });
+        let of_b = study.runs.iter_mut().filter(|run| run.agent == "B");
+        for run in of_b.take(go_on) {
+            *run.actions.entry("read".into()).or_default() += 100;
+        }
+        study
+    };
+    // A tenth of all 400 runs.
+    let whole_runs = |study| ask(study).comparisons.remove(0).whole_runs;
+    assert!(whole_runs(study(40)).is_none());
+    assert_eq!(whole_runs(study(41)).unwrap().nine_in_ten, 140);
+    // Nothing is known about whole runs if one of them cannot be read to its end.
+    let mut unknown = study(100);
+    unknown.runs[0].actions.clear();
+    assert!(whole_runs(unknown).is_none());
+}
+
 #[test]
 fn a_step_limit_in_one_harness_is_said_to_be_a_matter_of_length() {
     // Both act alike, but B stops early in X. In Y, a step limit ends all runs before that.
@@ -169,6 +224,9 @@ fn the_length_of_runs_is_left_out_if_one_of_them_does_not_say_it() {
     {
         step.length_alone.clone_from(&other.length_alone);
     }
+    assert!(without.comparisons[0].whole_runs.is_none());
+    let whole_runs = &all.comparisons[0].whole_runs;
+    without.comparisons[0].whole_runs.clone_from(whole_runs);
     assert_eq!(without.comparisons, all.comparisons);
 }
 

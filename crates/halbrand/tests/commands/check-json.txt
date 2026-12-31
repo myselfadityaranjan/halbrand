@@ -87,7 +87,7 @@ $ halbrand check small.jsonl --json
               }
             ]
           },
-          "p": 0.022750,
+          "p": 0.023113,
           "real": false,
           "views": [
             "counts_v1",
@@ -168,7 +168,7 @@ $ halbrand check small.jsonl --json
               }
             ]
           },
-          "p": 0.022750,
+          "p": 0.023113,
           "real": false,
           "views": [
             "counts_v1",
@@ -249,7 +249,7 @@ $ halbrand check small.jsonl --json
               }
             ]
           },
-          "p": 0.022750,
+          "p": 0.023113,
           "real": false,
           "views": [
             "counts_v1",
@@ -330,7 +330,7 @@ $ halbrand check small.jsonl --json
               }
             ]
           },
-          "p": 0.022750,
+          "p": 0.023113,
           "real": false,
           "views": [
             "counts_v1",
@@ -359,7 +359,8 @@ $ halbrand check small.jsonl --json
       "versions_apart": [
         0.0,
         0.0
-      ]
+      ],
+      "whole_runs": null
     }
   ],
   "cutoff_unit": "steps",
@@ -832,7 +833,7 @@ $ halbrand check small.hb --json
               }
             ]
           },
-          "p": 0.022750,
+          "p": 0.023113,
           "real": false,
           "views": [
             "counts_v1",
@@ -913,7 +914,7 @@ $ halbrand check small.hb --json
               }
             ]
           },
-          "p": 0.022750,
+          "p": 0.023113,
           "real": false,
           "views": [
             "counts_v1",
@@ -994,7 +995,7 @@ $ halbrand check small.hb --json
               }
             ]
           },
-          "p": 0.022750,
+          "p": 0.023113,
           "real": false,
           "views": [
             "counts_v1",
@@ -1075,7 +1076,7 @@ $ halbrand check small.hb --json
               }
             ]
           },
-          "p": 0.022750,
+          "p": 0.023113,
           "real": false,
           "views": [
             "counts_v1",
@@ -1104,7 +1105,8 @@ $ halbrand check small.hb --json
       "versions_apart": [
         0.0,
         0.0
-      ]
+      ],
+      "whole_runs": null
     }
   ],
   "cutoff_unit": "steps",
