@@ -418,7 +418,7 @@ A run counts as failed if its trace says that the machine, the model's service o
 | Halbrand's own format | `status` is `failed` |
 
 - An error that Halbrand does not know counts as the agent's doing, except in [trials of an older Harbor](#runs-made-with-harbor).
-- The error of an agent in OpenTelemetry is the `error.type` of its span. If there is none and the status of the span is an error, it is the `exception.type` of its last exception. If a run has several agents, only the last ones count, after which no other agent started, with the spans around them. In a run without an agent, the topmost spans that OpenInference marks as `CHAIN` count like agents, such as a graph of LangGraph.
+- The error of an agent in OpenTelemetry is the `error.type` of its span. If there is none and the status of the span is an error, it is the `exception.type` of its last exception. If a run has several agents, only the last ones count, after which no other agent started, with the spans around them. In a run without an agent, the topmost steps count like agents.
 - Lists of messages, the first event log of OpenHands and single logs of Harbor do not say how a run ended, and neither does a trace without an `exit_status` or a `status`. A trace of OpenTelemetry says it only if the operation of these spans is `invoke_agent` or similar, and if none of them has an error that Halbrand does not know. Runs that do not say it count as complete. The import warns and says how many there are, so that you can take out those that something else ended.
 - A session of Claude Code does not mark that the user interrupted it, and many versions of Codex leave errors out of the session file. The import cannot see this, so check such runs yourself.
 
@@ -485,26 +485,51 @@ No file from any of these programs was available when the reader was written. It
 
 - **Record the arguments.** Without them, a call of a shell says nothing about what the agent did. If most calls of a tool lack them, the import asks what the tool does. Arguments that were cut, hidden or stored elsewhere count as missing.
 - **Name the harness, the agent and the task in the path.** The file does not say which of its names are those, so the import never takes them from there. If the path leaves one out, the import stops and shows what the file says, such as `gen_ai.agent.name`, `service.name` and the conversation.
-- **Write each task of each agent into a file of its own.** The topmost span of an agent is one run, with everything below it. All of a trace is one run if it has no such span, if all calls stand beside such spans, or if several of them stand right below the same lost span, as in a crew that was stopped. But the last are runs of their own if the trace has exactly one first span, if they name different conversations, if all of them have the same name, or none, and do not say that they are one conversation, or if the `flags` of a span say that the lost one is of another program. A file with several runs counts as repeats of the same task, and the import warns about it.
-- **Name the conversation of each run if one job starts several without a span of an agent**, as with LangGraph or `codex exec`. Then each conversation in the trace is a run. This holds if all questions to a model and all calls of tools stand below a span that names one, and if all these spans use the same attribute, such as `session.id`. Otherwise the whole trace is one run.
+- **Write each task of each agent into a file of its own**, best with one trace for each run. A file with several runs counts as repeats of the same task, and the import warns about it.
 - **Let each run have ids of its own.** A file is refused if several of its runs have the same ids. The Python SDK takes them from the module `random`, so this happens if a program calls `random.seed(42)` when it starts. Then write each run into a file of its own, and number the files with `{run}` in the layout.
-- A trace without a tool call is a failed run if it has the span of an agent, a question to a model below another span, or an operation that the import does not know. All other traces, such as requests over HTTP, are left out. So is a trace that holds only one question to a model below the span of a server, because a gateway writes that for each question of an agent. The import says how many of these there are.
-- A span that only starts agents, such as `invoke_workflow`, is not an agent. All agents right below it belong to one run. The same holds for the span of an agent that called no tool itself and has other agents right below it, such as a crew of CrewAI, a pipeline of Google ADK, or the span that OpenInference puts around each trace of the OpenAI Agents SDK.
-- OpenInference marks a graph of LangGraph and a crew as `CHAIN`, like many smaller steps. Such a span starts agents if it is the first one of its trace, or if it stands around agents and not inside one. The span of a job around several conversations does not.
-- An agent that starts below a call is a subagent, also if the agent that made the call has no span. An agent right below another one that called a tool is a subagent as well. Google ADK writes this when an agent hands its work over with `transfer_to_agent`, so the calls of the second agent are left out.
-- If both a question to a model and calls of tools stand below a call, a subagent made these calls, also if no span says so. LangGraph writes this when a tool starts another graph. If the questions to the model were not traced, the calls count as steps of the agent itself, and the report says how many there are.
-- If a span was lost, what stood below it belongs to the agent at the top of the trace, or to the only agent that is there. If there are several, the calls below it are left out.
-- Calls that belong to no agent are left out if an agent of the same trace called a tool itself. So are the calls of a server or a gateway of MCP if its spans were not linked to those of the agent. They are known by a trace of their own, without an agent and without a question to a model. In the trace of the agent, they stand below a lost span, and are left out if other calls were recorded there. The import says how many there are.
 - A run can go over several files, because the collector can start a new file when one is full, if `rotation` is set. Give all of them the same names, for example with `--layout "{harness}/{agent}/{task}/*.jsonl"`, and they are read as one if each starts with `resourceSpans`, `resourceLogs` or `resourceMetrics`. Empty files among them are left out, and one that is packed or cannot be opened makes the run a failed one. Together they can hold as much as one file.
 - The order of the calls is the order in which they started, whatever the order in the file. For calls that ran at the same time, this may not be the order in which the agent asked for them. The import says how many there are.
-- A call that was recorded twice, one inside the other, counts once if both spans have the same id. Without two ids to compare, it counts once if two libraries recorded it under the same name of the tool, unless a model that was asked inside the first call chose the second one.
-- A call over MCP that the client and the server recorded counts once. The agent can call the tool `buy` of a server by a longer name that ends with it, such as `mcp__shop__buy` or `shop.buy`. Only letters and digits are compared, so `admin_tools_list` is the tool `admin.tools.list`, and `get_user` is `getUser`. Some programs take out letters such as `ö` and `ß`, so `mcp__shop__gr__e` is the tool `größe`.
-- Calls of subagents are left out, also if a subagent has a trace of its own, as in OpenHands. So are calls that never ran because their arguments were not valid. The import warns about both, and says for each harness how many calls of subagents there are. If one harness leaves more of the work to subagents than another, the two can look different although the agents did the same.
+- The agent can call the tool `buy` of an MCP server by a longer name that ends with it, such as `mcp__shop__buy` or `shop.buy`. Only letters and digits are compared, so `admin_tools_list` is the tool `admin.tools.list`, and `get_user` is `getUser`. Some programs take out letters such as `ö` and `ß`, so `mcp__shop__gr__e` is the tool `größe`.
+- Calls that never ran because their arguments were not valid are left out, and the import warns about them.
 - When an agent of the OpenAI Agents SDK hands its work over to another one, this counts as a call of the tool `handoff`, which is sorted as `other`.
-- The import warns about runs that may be incomplete: spans without an end, spans whose parent is not in the file, lost attributes, or no span of an agent around all of its calls.
+- The import warns about runs that may be incomplete although nothing speaks against them: a call has no end, or the span above the agent is missing, so that nothing shows whether it was a crew that started more agents.
 - The import warns if the harnesses were traced by different libraries. A difference can then come from the tracing and not from the agents.
 - The built-in rules for the tools of Claude Code, Codex and Gemini CLI hold for their own spans. Those of OpenHands hold if the path names the harness `openhands`. For other programs, name the tools in a [tools file](#tools-that-halbrand-does-not-know). Its section `[otel]` holds for all traces of OpenTelemetry.
 - Logs and metrics are skipped. The binary form of OTLP, the output of console exporters and span objects of JavaScript are refused.
+
+##### What is a run
+
+The spans of a program can be lost, and one trace can hold several runs. So the import follows a few fixed rules, and does not guess what is more likely:
+
+- **Each topmost agent is a run**, with everything below it. It is read also if spans above it are missing, unless one of the reasons below applies.
+- **A span that only starts agents is one run together with them.** This is a span such as `invoke_workflow`, or an agent that has other agents right below it, but calls no tool and asks no model itself. Examples are a crew of CrewAI and a pipeline of Google ADK. A step that OpenInference marks as `CHAIN` or LangSmith as `chain` starts agents if it is the first one of its trace, if agents stand right below it, or if steps with a `graph.node.id` do, as in a graph of LangGraph.
+- **A trace without an agent is one run** if it holds calls of tools, and a question to a model or a step around others. Calls alone can come from a gateway, so they belong to nobody.
+- **Each conversation is a run of its own** if all questions, calls and agents of a trace name one with the same attribute, such as `session.id`. Agents that name different conversations are different runs, also below a span that starts them.
+- **Only the outermost call of a tool counts.** What happens inside it was not a step of the agent. An agent inside a call or inside another agent is a subagent, and its calls are left out. The same holds for a subagent of OpenHands, which has a trace of its own. The import says for each harness how many calls were left out. If one harness leaves more of the work to subagents than another, the two can look different although the agents did the same.
+- **A call beside an agent belongs to nobody.** So does what a server or a gateway of MCP recorded. Such calls are left out and counted.
+- **An agent without a call is a failed run.** A trace, or a conversation in it, that has neither an agent nor the call of a tool is no run. This can be a question that a gateway passed on, or a run that ended before its first call. The import says how many there are.
+
+##### What is refused
+
+A run is used only if its spans show which calls its agent made. Otherwise it stays in the study as a run that cannot be read, and the import says why:
+
+| The import says that | This happens if | What you can do |
+|---|---|---|
+| the span of its agent is missing or has no end | the program was stopped, for example by a time limit, or did not send its last spans | end the program so that all spans are sent, or write a span `invoke_agent` around the agent |
+| spans are missing that can have stood in it | another span is missing that began while the run went on | export all spans of the trace |
+| one of its spans lost attributes | a span had more attributes than the limit | raise `OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT` |
+| the span above several of its agents is missing | nothing shows whether they are one crew or several runs | export that span, write a trace for each run, or name the conversation of each |
+| it can be a subagent | it began below a missing span while something else in its trace went on | export all spans, or write a trace for each run |
+| several steps made calls and none is marked as an agent | a job without an agent started several graphs or chains | write a trace for each run, or name the conversation of each |
+| its spans name several conversations, but not all of them say which | only some spans of a job name their conversation | name it in all spans, with the same attribute |
+| a call was recorded that can be one of its own | a server or somebody else recorded a call at the same time as the run, but the agent did not record the same one. | trace the calls of the agent, or leave the spans of the server out |
+| two libraries recorded calls of the same tool at the same time | an agent was traced twice | trace with only one of them |
+| the operation of a call is not known | a span names a tool, but its operation is new | report it, please |
+
+- The attribute for the name of a conversation is `gen_ai.conversation.id`, and `session.id` and others are known as well. Set it on the first span of each run. It counts for all spans below, but not for those below a missing span.
+- If the span above an agent is missing, nothing shows when the run began and ended. Then missing spans and calls of nobody count against it whenever they began. This does not hold if another program started the agent, which the `flags` of its span say.
+- A missing span is no call of the run if other programs wrote everything below it, at the same time as a call of the run or a question to its model. Then it was a step inside that call. This happens if a server sends its spans, but something between the agent and the server does not. What else a session of MCP asked for, such as the list of all tools, is no call either.
+- Some losses leave no trace in a file, so the import cannot notice them. They stand in the [known issues](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md#importing-traces).
 
 #### Tools that Halbrand does not know
 
