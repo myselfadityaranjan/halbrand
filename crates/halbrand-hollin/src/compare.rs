@@ -203,8 +203,8 @@ pub fn compare_runs(a: &Run, b: &Run) -> HollinResult<Comparison> {
         negative_control_a: a.report.negative_control,
         negative_control_b: b.report.negative_control,
         common_assigned_trials,
-        only_in_a: known_a.len() - common_assigned_trials - pairs(&known_a, &outsiders_b).len(),
-        only_in_b: known_b.len() - common_assigned_trials - pairs(&outsiders_a, &known_b).len(),
+        only_in_a: in_neither(&known_a, [&known_b, &outsiders_b]),
+        only_in_b: in_neither(&known_b, [&known_a, &outsiders_a]),
         left_out,
         compared_trials: compared.len(),
         independent_groups: groups.len(),
@@ -241,6 +241,11 @@ fn pairs<'a>(a: &ByTrial<'a>, b: &ByTrial<'a>) -> Vec<Pair<'a>> {
     a.iter()
         .filter_map(|(id, a)| Some((*a, *b.get(id)?)))
         .collect()
+}
+
+fn in_neither(trials: &ByTrial, others: [&ByTrial; 2]) -> usize {
+    let is_missing = |id: &&&str| others.iter().all(|other| !other.contains_key(**id));
+    trials.keys().filter(is_missing).count()
 }
 
 /// Drops pairs that share an ID but are not the same trial, and counts them.

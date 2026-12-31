@@ -12,17 +12,31 @@ All results on real traces come from one public set: about 4,500 readable runs o
 - **An import knows six actions only:** `read`, `search`, `edit`, `run`, `test` and `other`. For other actions, [build the study from your own records](docs/data-contract.md).
 - **Some published OpenHands runs do not say what the agent did.** Every action in them is recorded as `Action: unknown`. Halbrand refuses these files. In the public set, this is one of the five agents in OpenHands, with 489 traces.
 - **The work of subagents is not read.** Only the call that started them counts. We know this from the code.
-- **The names in traces of OpenTelemetry still change.** If a new version of a program gives its spans other names, Halbrand refuses the file or misses some calls. The import lists operations that it does not know, but it does not notice new names in other places. We know this from the code.
-- **In OpenTelemetry, an agent that called no tool counts as a failed run.** Halbrand cannot tell it from an agent whose calls have names that it does not know.
-- **In OpenTelemetry, some failures of the model's service go unnoticed.** Pydantic AI has one name for every HTTP error, and OpenInference names no error for the OpenAI Agents SDK. These runs count as complete. The import warns that their traces do not say how the run ended. We know this from the code.
-- **In OpenTelemetry, other programs can add calls.** If a program that the agent starts sends its spans into the trace of the agent, its calls count as calls of the agent. The import warns about them.
-- **In OpenTelemetry, a handoff counts as a call without arguments.** The import can warn about it, although nothing is missing.
 - **Some tests count as `run`.** Halbrand knows the usual commands, such as `pytest` and `npm test`. It does not know what your own script does, such as `./run_tests.sh` or `python test_foo.py`.
 - **A single run of more than 512 MB is refused.** So is a smaller file with many millions of tiny values.
-- **A few files need much memory.** A file of 38 MB with 4.8 million small objects took 3.4 GB. An import of one file with a million runs took 5.3 GB.
+- **A few files need much memory.** A file of 38 MB with 4.8 million small objects took 3.4 GB. An import of 200,000 runs in Halbrand's own format took 1.1 GB, and one of 100,000 small runs from OpenTelemetry took 2 GB.
 - **Packed files are not read.** Halbrand names files that end in `.gz`. Unpack them first.
 - **`import --out` cannot be the top folder of another drive.** You see `Cross-device link`. Name a new folder on that drive, such as `--out /Volumes/data/study.hb`.
 - **`check` and `diff` read all traces each time.** For the 5,000 public runs (1.1 GB), `check` takes [about 6 seconds with 5 threads](docs/how-it-is-built.md#how-fast-it-is). If you import the traces first, `check` needs about a fifth less.
+
+## Traces of OpenTelemetry
+
+Halbrand uses a run only if its spans show which calls the agent made. [What is refused](docs/opentelemetry.md#what-is-refused) lists the reasons and what to do. These problems remain:
+
+- **Many real files may be refused.** A run is not used if it was stopped, if one of its spans may be missing, or if several libraries, programs or servers recorded its calls and the spans do not show which of them belong together.
+- **Some lost spans leave no sign.** The run then counts without the calls in them. This happens in these cases:
+  - The span of a call was lost, and nothing stands below it.
+  - The span of an agent ended before its last calls, and these were lost.
+  - An agent lost all of its own questions and calls and has another agent inside it. It then looks like a span that only started the other one.
+  - Several agents worked together, and the program was stopped between two of them. The ones that had ended look like a complete run. The import warns that the span above them is missing.
+  - A thread lost the context of the trace, and its spans name neither the group of agents nor its conversation. Its agent then looks like a run of its own.
+  - A run without the span of an agent ended before its first call, and its trace also holds another run. The import then does not mention it.
+- **Some subagents look like runs.** This happens if a subagent has a trace of its own. Halbrand notices it only for OpenHands, because it does not read links between spans. It also happens if every span above the subagent was lost. The import warns about a missing span, unless the span of the subagent says that another program asked for it.
+- **Some calls that were recorded twice count twice.** This happens if two libraries recorded them beside each other under different names. If two libraries wrote the span of the same agent beside each other, it counts as two runs. So does a run whose questions and calls a gateway wrote into a second trace. Leave out the spans of the gateway then.
+- **The names of the spans still change.** If a new version of a program gives its spans other names, Halbrand refuses the file or misses some calls. The import lists operations that it does not know, but it does not notice new names in other places. We know this from the code.
+- **An agent that called no tool counts as a failed run.** Halbrand cannot tell it from an agent whose calls have names that it does not know. The same happens if a program only asked for a title and wrote the span of an agent around the question.
+- **Some failures of the model's service go unnoticed.** Pydantic AI has one name for every HTTP error, and OpenInference names no error for the OpenAI Agents SDK. These runs count as complete. The import warns that their traces do not say how the run ended. We know this from the code.
+- **A handoff counts as a call without arguments.** The import can warn about it, although nothing is missing.
 
 ## Answers
 

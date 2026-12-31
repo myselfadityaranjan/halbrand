@@ -233,6 +233,7 @@ fn read_trial(files: &Files, name: &str, folder: &str, result: &File, tools: &To
         Err(reason) => (Err(reason), None),
     };
     let cost_of_log = trace.as_ref().ok().and_then(|t| t.outcome.cost_usd);
+    let spans = trace.as_ref().ok().and_then(|t| t.origin.spans.clone());
     Entry::Run(Box::new(Run {
         group: None,
         harness_version: trial.agent_info.version.filter(|v| !v.is_empty()),
@@ -252,7 +253,7 @@ fn read_trial(files: &Files, name: &str, folder: &str, result: &File, tools: &To
         trace: trace.and_then(|t| t.actions.map_err(|problem| problem.to_string())),
         content_sha256,
         says_end: true,
-        spans: None,
+        spans,
         harness,
     }))
 }

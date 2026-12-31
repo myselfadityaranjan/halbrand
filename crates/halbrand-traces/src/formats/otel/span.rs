@@ -1,10 +1,13 @@
 //! Reads the spans in OTLP JSON.
 
+use std::collections::HashMap;
+
 use serde_json::{Map, Value};
 
 use super::names::{
-    Form, InEvent, Name, Sign, ToolCall, ARGUMENTS, ARGUMENTS_IN_EVENT, CALL_ID, CUT, ERROR,
-    ERROR_IN_EVENT, HANDOFF, NO_CALL_ID, OPERATION, PACKED, SERVICE, TOOL, TOOL_IN_SPAN,
+    Form, InEvent, Name, Sign, ToolCall, ARGUMENTS, ARGUMENTS_IN_EVENT, CUT, ENTITY, ERROR,
+    ERROR_IN_EVENT, HANDOFF, INSTANCE, LONGEST_NAME, OF_MODEL_CALLS, OPERATION, PACKED, SERVICE,
+    TOOL, TOOL_IN_SPAN,
 };
 use crate::fields::{optional, optional_list, text};
 use crate::json::parse_json;
@@ -13,36 +16,50 @@ use crate::trace::TraceError;
 /// How many lists and objects inside each other are read: what packs the arguments, the arguments
 /// and a list in one of them. No rule looks deeper.
 const DEEPEST_ARGUMENT: usize = 3;
-/// The status of a span that ended with an error.
-const FAILED: u8 = 2;
-/// The kind of a span that a server wrote.
-const SERVER: u8 = 2;
+/// The status of a span that ended with an error, as a number and as its name.
+const FAILED: (u8, &str) = (2, "STATUS_CODE_ERROR");
+/// The kinds of spans that a server and a client wrote.
+const SERVER: (u8, &str) = (2, "SPAN_KIND_SERVER");
+const CLIENT: (u8, &str) = (3, "SPAN_KIND_CLIENT");
+/// The flag of a span whose parent is known to be in another program.
+const REMOTE_PARENT: u64 = 0x200;
 
 /// One step of a program that somebody traced.
 pub(super) struct Span<'a> {
     pub trace: u128,
     pub id: u64,
     pub parent: Option<u64>,
+    /// Whether the parent is known to be a span of another program.
+    pub has_remote_parent: bool,
     pub name: &'a str,
     /// In nanoseconds since 1970.
     pub start: Option<u64>,
     pub end: Option<u64>,
     /// Whether a server wrote the span, about something that another program asked for.
     pub is_of_server: bool,
+    /// Whether it is about something that the program asked a server for.
+    pub is_of_client: bool,
     /// Whether the program left out attributes, because there were too many.
     pub has_lost_attributes: bool,
     has_failed: bool,
     attributes: &'a [Value],
     events: &'a [Value],
-    /// The program that the span comes from.
+    /// The name of the program that the span comes from.
     pub service: Option<&'a str>,
+    /// The number of that program, and whether it says which of its instances it is.
+    pub program: usize,
+    pub names_instance: bool,
     /// The library that wrote the span.
     pub written_by: Option<&'a str>,
 }
 
+/// The number of each program, by its name and by what tells its instances apart.
+pub(super) type Programs<'a> = HashMap<[Option<&'a str>; 3], usize>;
+
 /// Reads all spans of one export, which is a file or a line of it.
 pub(super) fn read_spans<'a>(
     export: &'a Value,
+    programs: &mut Programs<'a>,
     spans: &mut Vec<Span<'a>>,
 ) -> Result<(), TraceError> {
     for of_resource in optional_list(export, "resourceSpans")? {
@@ -50,9 +67,13 @@ pub(super) fn read_spans<'a>(
             Some(resource) => optional_list(resource, "attributes")?,
             None => &[],
         };
-        let service = find(resource, SERVICE).and_then(as_text);
+        let [service, instance, host] =
+            [SERVICE, INSTANCE[0], INSTANCE[1]].map(|name| find(resource, name).find_map(as_text));
+        let number = programs.len();
+        let program = programs.entry([service, instance, host]).or_insert(number);
         for of_scope in optional_list(of_resource, "scopeSpans")? {
             let written_by = of_scope.pointer("/scope/name").and_then(Value::as_str);
+            let written_by = written_by.filter(|name| (1..=LONGEST_NAME).contains(&name.len()));
             for span in optional_list(of_scope, "spans")? {
                 let has_parent = match span.get("parentSpanId") {
                     None | Some(Value::Null) => false,
@@ -66,19 +87,24 @@ pub(super) fn read_spans<'a>(
                     trace: id(span, "traceId", 32)?,
                     id: id(span, "spanId", 16)? as u64,
                     parent,
+                    has_remote_parent: span
+                        .get("flags")
+                        .and_then(Value::as_u64)
+                        .is_some_and(|flags| flags & REMOTE_PARENT != 0),
                     name: span.get("name").and_then(Value::as_str).unwrap_or_default(),
                     start: above_zero(span, "startTimeUnixNano"),
                     end: above_zero(span, "endTimeUnixNano"),
-                    is_of_server: span.get("kind").is_some_and(|kind| *kind == SERVER),
+                    is_of_server: is_one(span.get("kind"), SERVER),
+                    is_of_client: is_one(span.get("kind"), CLIENT),
                     has_lost_attributes: optional(span, "droppedAttributesCount")
                         .is_some_and(|count| *count != 0 && count != "0"),
-                    has_failed: span
-                        .pointer("/status/code")
-                        .is_some_and(|code| *code == FAILED),
+                    has_failed: is_one(span.pointer("/status/code"), FAILED),
                     attributes: optional_list(span, "attributes")?,
                     events: optional_list(span, "events")?,
                     service,
-                    written_by: written_by.filter(|name| !name.is_empty()),
+                    program: *program,
+                    names_instance: instance.or(host).is_some(),
+                    written_by,
                 });
             }
         }
@@ -107,10 +133,20 @@ fn above_zero(span: &Value, name: &str) -> Option<u64> {
     number.filter(|number| *number > 0)
 }
 
-/// The value of an attribute in a list of them.
-fn find<'a>(attributes: &'a [Value], name: &str) -> Option<&'a Value> {
-    let is_it = |attribute: &&Value| attribute.get("key").is_some_and(|key| key == name);
-    attributes.iter().find(is_it)?.get("value")
+fn is_one(value: Option<&Value>, (number, name): (u8, &str)) -> bool {
+    value.is_some_and(|value| *value == number || value == name)
+}
+
+/// The values of all attributes with this name. Different libraries can use one name for different
+/// things.
+fn find<'a: 'n, 'n>(
+    attributes: &'a [Value],
+    name: &'n str,
+) -> impl Iterator<Item = &'a Value> + 'n {
+    let named = attributes
+        .iter()
+        .filter(move |attribute| attribute.get("key").is_some_and(|key| key == name));
+    named.filter_map(|attribute| attribute.get("value"))
 }
 
 fn as_text(value: &Value) -> Option<&str> {
@@ -156,11 +192,11 @@ fn object(value: Value) -> Option<Map<String, Value>> {
 
 impl<'a> Span<'a> {
     fn attribute(&self, name: &str) -> Option<&'a Value> {
-        find(self.attributes, name)
+        find(self.attributes, name).next()
     }
 
     pub fn text(&self, name: &str) -> Option<&'a str> {
-        self.attribute(name).and_then(as_text)
+        find(self.attributes, name).find_map(as_text)
     }
 
     /// The first of these attributes that the span has, and its value.
@@ -175,24 +211,44 @@ impl<'a> Span<'a> {
             Sign::Operation(value) => operation() == Some(value),
             Sign::OperationStart(start) => operation().is_some_and(|name| name.starts_with(start)),
             Sign::Attribute(name, value) => self.text(name) == Some(value),
-            Sign::AttributeOfRoot(name, value) => {
-                self.parent.is_none() && self.text(name) == Some(value)
-            }
-            Sign::AttributeAlone(name, value) => {
-                operation().is_none() && self.text(name) == Some(value)
-            }
             Sign::Span(name) => self.name == name,
+            Sign::SpanLike(start, end) => self.name.starts_with(start) && self.name.ends_with(end),
         }
+    }
+
+    pub fn is_written_by(&self, libraries: &[Name]) -> bool {
+        let mut names = libraries.iter().map(|(name, _)| *name);
+        names.any(|name| self.written_by == Some(name))
+    }
+
+    /// Whether another program asked for this.
+    pub fn is_from_outside(&self) -> bool {
+        self.has_remote_parent || self.is_of_server
+    }
+
+    /// Whether the span has an attribute that only a question to a model has.
+    pub fn is_of_model(&self) -> bool {
+        let mut names = self
+            .attributes
+            .iter()
+            .filter_map(|a| a.get("key")?.as_str());
+        names.any(|name| {
+            OF_MODEL_CALLS
+                .iter()
+                .any(|(start, _)| name.starts_with(start))
+        })
     }
 
     /// The name of the tool that the span is a call of.
     pub fn tool(&self, call: &ToolCall) -> Option<&'a str> {
         let named = self.first(TOOL).map(|(_, tool)| tool);
+        let named = named.or_else(|| self.text(ENTITY.0));
         let of_span =
             || Some(self.name).filter(|name| call.is_named_after_tool && !name.is_empty());
         let in_span = || {
-            let after = self.name.strip_prefix(TOOL_IN_SPAN.0)?;
-            after.split_whitespace().next()
+            let mut words = TOOL_IN_SPAN.iter();
+            let after = words.find_map(|(words, _)| Some(self.name.split_once(words)?.1));
+            after?.split_whitespace().next()
         };
         let handoff = || self.name.starts_with(HANDOFF.0).then_some(HANDOFF.0);
         named.or_else(of_span).or_else(in_span).or_else(handoff)
@@ -204,11 +260,6 @@ impl<'a> Span<'a> {
         let in_event = || self.in_events(ERROR_IN_EVENT).last().and_then(as_text);
         let unnamed = || self.has_failed.then(|| in_event().unwrap_or_default());
         self.text(ERROR).or_else(unnamed)
-    }
-
-    pub fn call_id(&self) -> Option<&'a str> {
-        let (_, id) = self.first(CALL_ID)?;
-        NO_CALL_ID.iter().all(|(none, _)| *none != id).then_some(id)
     }
 
     /// The arguments of a call, unless they are not there, were cut or cannot be read.
@@ -251,7 +302,7 @@ impl<'a> Span<'a> {
         let events = events.filter(move |found| found.get("name").is_some_and(|n| n == event));
         events.filter_map(move |event| {
             let attributes = event.get("attributes")?.as_array()?;
-            find(attributes, attribute)
+            find(attributes, attribute).next()
         })
     }
 }

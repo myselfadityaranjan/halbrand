@@ -361,22 +361,22 @@ What was read of one agent in one harness.
 
 ### `SpanCounts`
 
-What [traces of OpenTelemetry](import.md#traces-of-opentelemetry) leave open about the runs of one agent in one harness.
+What [traces of OpenTelemetry](opentelemetry.md) leave open about the runs of one agent in one harness.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `calls` | whole number | The calls of tools that count. |
 | `calls_without_arguments` | whole number | Calls whose arguments are missing, were cut or cannot be read. |
 | `overlapping_calls` | whole number | Calls that ran at the same time as another one. |
-| `nested_calls` | whole number | Calls below another one, which a subagent may have made. |
 | `calls_not_run` | whole number | Calls that the agent asked for, but that never ran. |
-| `calls_outside` | whole number | Calls that belong to no agent. |
+| `calls_of_subagents` | whole number | Calls that a subagent made, or that stand inside another call. They do not count as steps. |
+| `calls_outside` | whole number | Calls that belong to no agent. They do not count either. |
+| `traces_without_calls` | whole number | Traces, or parts of them, with work but without an agent and without the call of a tool. They are no runs. |
 | `unknown_operations` | list of texts | Kinds of operations that Halbrand does not know. |
 | `written_by` | list of texts | The libraries that recorded the calls. |
-| `lacking_spans` | whole number | Runs that lack spans. |
-| `lacking_ends` | whole number | Runs with a span that has no end. |
-| `lacking_attributes` | whole number | Runs that lack attributes of a span. |
-| `incomplete_example` | text or null | The file of a run that lacks any of these. |
+| `lacking_spans` | whole number | Runs whose agent stands below a missing span. |
+| `lacking_ends` | whole number | Runs with a call that has no end. |
+| `incomplete_example` | text or null | The file of a run that lacks one of these. |
 | `without_agent` | whole number | Runs without a span of the agent. |
 | `without_agent_example` | text or null | The file of one of them. |
 | `files_of_several` | whole number | Files with several runs. |

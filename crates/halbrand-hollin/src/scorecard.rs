@@ -269,6 +269,13 @@ impl Scorecard {
             calibration: calibration(known),
         }
     }
+
+    /// Whether these are the counts of these trials. The trials do not say how many others were
+    /// withdrawn.
+    pub(crate) fn fits(&self, known: &[ScoredTrial], outsiders: &[ScoredTrial]) -> bool {
+        self.known == known_score(known, self.known.withdrawn)
+            && self.outsider == outsider_score(outsiders, self.outsider.withdrawn)
+    }
 }
 
 fn share(part: usize, whole: usize) -> Option<f64> {

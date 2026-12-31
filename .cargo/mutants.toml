@@ -6,6 +6,12 @@ exclude_re = [
     'replace < with <= in fit',
     # Rows without a weight add nothing. Leaving them out only saves time.
     'replace > with >= in fit',
+    # Which files are checked before their values are made only changes the time and the memory.
+    'json\.rs.* replace << with >>',
+    'json\.rs.* replace < with (==|<=) in parse_json',
+    # A chance of exactly the limit is as good as one just below or just above it.
+    'replace > with >= in Swaps::luck',
+    'replace < with <= in Table.*::look_at',
     # When to compute the curvature again, and when to give up halving a step, only changes the
     # time that the same optimum takes.
     'replace match guard largest < before / 5.0 with false in fit',

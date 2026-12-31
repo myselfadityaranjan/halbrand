@@ -91,8 +91,8 @@ pub enum TraceError {
     },
     #[error(
         "it records calls as '{name}', a form that Halbrand does not know, so some of what the \
-         agent did would be missing. Write such runs in the format of Halbrand, which is in \
-         docs/import.md"
+         agent did would be missing. Please report it. Until then, write such runs in the format \
+         of Halbrand, which is in docs/import.md"
     )]
     UnknownCall { name: String },
     #[error(
@@ -106,11 +106,15 @@ pub enum TraceError {
          report what its spans are called"
     )]
     NoToolSpans { seen: String, known: String },
+    #[error("its spans do not show which tool calls the agent made: {problem}")]
+    NotProven { problem: String },
     #[error(
-        "it holds no tool call of the agent itself, only {}. These do not count",
+        "it holds no tool call of the agent itself, only {}. These do not count. A run needs the \
+         span of its agent (invoke_agent), or a question to a model beside its calls",
         whose(*.of_subagents, *.outside)
     )]
     OnlyOthers {
+        /// Calls of subagents, and calls inside another call.
         of_subagents: usize,
         /// Calls that belong to no agent.
         outside: usize,
@@ -161,6 +165,7 @@ impl TraceError {
             | Self::UnknownVersion { .. }
             | Self::Pattern { .. }
             | Self::Part { .. }
+            | Self::NotProven { .. }
             | Self::OnlyOthers { .. } => true,
             Self::NotJson
             | Self::LineNotJson { .. }
@@ -184,9 +189,11 @@ fn no_replies(status: Option<&str>) -> String {
 
 fn whose(of_subagents: usize, outside: usize) -> String {
     match (of_subagents, outside) {
-        (calls, 0) => format!("{calls} of subagents"),
+        (calls, 0) => format!("{calls} of subagents or inside another call"),
         (0, calls) => format!("{calls} outside of any agent"),
-        _ => format!("{of_subagents} of subagents and {outside} outside of any agent"),
+        _ => format!(
+            "{of_subagents} of subagents or inside another call and {outside} outside of any agent"
+        ),
     }
 }
 

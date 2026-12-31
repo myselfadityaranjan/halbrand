@@ -47,6 +47,10 @@ fn not_text() -> String {
     "it is not text in UTF-8 or UTF-16".to_owned()
 }
 
+fn packed() -> String {
+    "it is packed. Unpack it first".to_owned()
+}
+
 fn is_packed(start: &[u8]) -> bool {
     PACKED.iter().any(|mark| start.starts_with(mark))
 }
@@ -77,6 +81,9 @@ pub(crate) fn text_of(file: &File) -> Result<String, String> {
     read.map_err(|problem| not_read(&problem))?;
     if is_archive(&bytes) {
         return Err("it is a ZIP file".to_owned());
+    }
+    if is_packed(&bytes) {
+        return Err(packed());
     }
     decode(bytes).ok_or_else(not_text)
 }
@@ -109,7 +116,7 @@ fn read_within(room: &Room, file: &File, context: Context) -> Result<Content, Tr
         return read_archive(from.into_inner(), context);
     }
     if is_packed(start) {
-        return Err("it is packed. Unpack it first".to_owned().into());
+        return Err(packed().into());
     }
     refuse_binary(start)?;
     if !is_utf16(start) {

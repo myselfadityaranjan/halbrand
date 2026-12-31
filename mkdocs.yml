@@ -43,6 +43,7 @@ nav:
       - Is it the agent or the harness?: harness-check.md
       - Is the new version worse?: compare-versions.md
       - Import your traces: import.md
+      - Traces of OpenTelemetry: opentelemetry.md
       - Check agents in CI: pipelines.md
       - Recognise an agent: recognise.md
       - Plan a study: plan.md

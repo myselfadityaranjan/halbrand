@@ -1,4 +1,4 @@
-"""The examples in docs/import.md work as they are printed there."""
+"""The examples in docs/import.md and docs/opentelemetry.md work as they are printed there."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from halbrand.adapters import import_traces, list_tools
 from halbrand.cli import main
 
 DOCS = Path(__file__).parent.parent / "docs/import.md"
+SPANS = DOCS.with_name("opentelemetry.md")
 ACTIONS = ("read", "search", "edit", "run", "test", "other")
 
 
@@ -23,7 +24,7 @@ def example(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     blocks = re.findall(
         r'^```\w+ title="([\w.]+)"\n(.*?)^```$', DOCS.read_text(encoding="utf-8"), re.M | re.S
     )
-    assert {name for name, _ in blocks} == {"collector.yaml", "runs.jsonl", "tools.toml"}
+    assert {name for name, _ in blocks} == {"runs.jsonl", "tools.toml"}
     for name, text in blocks:
         (tmp_path / name).write_text(text, encoding="utf-8")
     monkeypatch.chdir(tmp_path)
@@ -77,6 +78,7 @@ def layouts() -> list[tuple[str, str]]:
     table = text.split("| A path in your folder | Layout |\n|---|---|\n")[1].split("\n\n")[0]
     rows = [re.findall(r"`([^`]+)`", row) for row in table.splitlines()]
     # The file that the collector of OpenTelemetry writes, and the layout below its settings.
+    text = SPANS.read_text(encoding="utf-8")
     collected = re.search(r"^    path: traces/(\S+)$.*?`--layout \"([^\"]+)\"`", text, re.M | re.S)
     assert collected
     rows.append([collected[1].replace("my-model", "gpt-5"), collected[2]])

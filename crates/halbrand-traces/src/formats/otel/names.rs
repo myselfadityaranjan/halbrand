@@ -16,7 +16,7 @@ const STRANDS: &str = "Strands Agents 1.71.0";
 const GOOGLE: &str = "Google ADK 2.17.1";
 const CREWAI: &str = "CrewAI 1.15.56";
 const COPILOT: &str = "Copilot Chat of 2026-12-29";
-const AGENT_FRAMEWORK: &str = "Microsoft Agent Framework 1.29.0";
+const MICROSOFT: &str = "Microsoft Agent Framework 1.29.0";
 
 /// A name, and what it was read from.
 pub(super) type Name = (&'static str, &'static str);
@@ -32,12 +32,10 @@ pub(super) enum Sign {
     OperationStart(&'static str),
     /// An attribute and its value.
     Attribute(&'static str, &'static str),
-    /// The same for a span that has no parent.
-    AttributeOfRoot(&'static str, &'static str),
-    /// The same for a span without an operation.
-    AttributeAlone(&'static str, &'static str),
     /// The name of the span.
     Span(&'static str),
+    /// The start and the end of such a name.
+    SpanLike(&'static str, &'static str),
 }
 
 /// How to know the call of a tool. The first row that fits counts.
@@ -54,7 +52,6 @@ pub(super) struct ToolCall {
 pub(super) const ANY_TOOLS: &str = "otel";
 
 pub(super) const TOOL_CALLS: &[ToolCall] = &[
-    tool_call(Sign::Operation("execute_tool"), CONVENTION),
     ToolCall {
         tools: "gemini-cli",
         ..tool_call(Sign::Operation("tool_call"), GEMINI)
@@ -68,6 +65,7 @@ pub(super) const TOOL_CALLS: &[ToolCall] = &[
         is_named_after_tool: true,
         ..tool_call(Sign::Attribute("codex.tool.phase", "dispatch"), CODEX)
     },
+    tool_call(Sign::Operation("execute_tool"), CONVENTION),
     tool_call(
         Sign::Attribute("openinference.span.kind", "TOOL"),
         OPENINFERENCE,
@@ -80,6 +78,7 @@ pub(super) const TOOL_CALLS: &[ToolCall] = &[
     tool_call(Sign::Attribute("langsmith.span.kind", "tool"), LANGSMITH),
     tool_call(Sign::Span("ai.toolCall"), AI_SDK),
     tool_call(Sign::Span("running tool"), PYDANTIC),
+    tool_call(MCP_CALL.0, CONVENTION),
 ];
 
 const fn tool_call(sign: Sign, read_from: &'static str) -> ToolCall {
@@ -101,72 +100,99 @@ pub(super) const NO_TOOL_CALLS: &[Name] = &[
 /// Names that stand for several calls, each of which has a span of its own.
 pub(super) const NO_TOOLS: &[Name] = &[("(merged tools)", GOOGLE)];
 
-/// Spans that repeat the call right around them, whatever they call the tool.
-pub(super) const REPEATED_CALLS: &[(Sign, &str)] = &[
-    (Sign::Span("MCPToolExecutor.call_tool"), OPENHANDS),
-    (Sign::Span("execute mcp tool"), CREWAI),
-];
-/// Spans of a call over MCP, from the client or the server, which repeat a call of the same tool
-/// right around them.
-pub(super) const MCP_CALLS: &[(Sign, &str)] = &[
-    (Sign::Attribute("mcp.method.name", "tools/call"), CONVENTION),
-    (
-        Sign::AttributeAlone("traceloop.span.kind", "tool"),
-        OPENLLMETRY,
-    ),
-];
+/// The span of a call over MCP, from the client or the server.
+pub(super) const MCP_CALL: (Sign, &str) =
+    (Sign::Attribute("mcp.method.name", "tools/call"), CONVENTION);
+/// The span of a server around the calls that it answers. The call right inside names the tool.
+pub(super) const SERVER: (Sign, &str) = (
+    Sign::Attribute("traceloop.span.kind", "server"),
+    OPENLLMETRY,
+);
+/// What an agent calls every tool of MCP, whichever it is.
+pub(super) const ANY_MCP_TOOL: Name = ("MCPToolAction", OPENHANDS);
 
 /// What a span says about who works below it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Agent {
     /// It only starts agents, which all belong to the same run.
     Runner,
-    /// It is an agent. Another agent below it is its subagent, if it called a tool itself.
-    Agent,
+    /// The first step of a trace. Nothing in it says whether it is one run or starts several.
+    First,
+    /// It asks a model or calls tools itself. Another agent inside it is its subagent.
+    Worker,
 }
 
-/// Steps around others. One that stands around agents starts them, as a runner does.
-pub(super) const CHAINS: &[(Sign, &str)] = &[(
-    Sign::Attribute("openinference.span.kind", "CHAIN"),
-    OPENINFERENCE,
-)];
+/// Steps around others, which can be a whole graph of them.
+pub(super) const CHAINS: &[(Sign, &str)] = &[
+    (
+        Sign::Attribute("openinference.span.kind", "CHAIN"),
+        OPENINFERENCE,
+    ),
+    (Sign::Attribute("langsmith.span.kind", "chain"), LANGSMITH),
+];
+/// Libraries that write a span for every step of a graph. If such a step is marked as an agent, only
+/// its name says so, because it contains `agent`.
+pub(super) const GRAPHS: &[Name] = &[
+    ("openinference.instrumentation.langchain", OPENINFERENCE),
+    ("langsmith", LANGSMITH),
+];
+/// An agent that can stand in a team, a crew or a graph, or alone.
+pub(super) const NODE: Name = ("graph.node.id", OPENINFERENCE);
+/// Spans of agents that stand in another one. That one says whether this is a subagent.
+pub(super) const PARTS: &[Name] = &[
+    ("conversation.run", OPENHANDS),
+    ("conversation.arun", OPENHANDS),
+];
+/// The agent around this one, or the one before it.
+pub(super) const NODE_BEFORE: Name = ("graph.node.parent_id", OPENINFERENCE);
+/// The end of the name of an agent that always works for a crew.
+pub(super) const IN_CREW: Name = ("._execute_core", OPENINFERENCE);
 /// Questions to a model.
 pub(super) const MODEL_CALLS: &[(Sign, &str)] = &[
     (Sign::Operation("chat"), CONVENTION),
     (Sign::Operation("generate_content"), CONVENTION),
     (Sign::Operation("text_completion"), CONVENTION),
+    (Sign::Operation("llm_call"), GEMINI),
+    (Sign::Span("claude_code.llm_request"), CLAUDE_CODE),
+    (Sign::Span("run_sampling_request"), CODEX),
+    (Sign::SpanLike("ai.", ".doGenerate"), AI_SDK),
+    (Sign::SpanLike("ai.", ".doStream"), AI_SDK),
     (
         Sign::Attribute("openinference.span.kind", "LLM"),
         OPENINFERENCE,
     ),
+    (Sign::Attribute("lmnr.span.type", "LLM"), OPENHANDS),
 ];
+/// The start of attributes that only a question to a model has. It often has too many of them, and
+/// then the one that says what it is can be gone.
+pub(super) const OF_MODEL_CALLS: &[Name] =
+    &[("llm.", OPENINFERENCE), ("gen_ai.prompt", OPENLLMETRY)];
 
 /// How to know the span of an agent. The first row that fits counts.
 pub(super) const AGENTS: &[(Sign, Agent, &str)] = &[
-    (Sign::Operation("invoke_agent"), Agent::Agent, CONVENTION),
+    (Sign::Operation("invoke_agent"), Agent::Worker, CONVENTION),
     (Sign::OperationStart("invoke_"), Agent::Runner, CONVENTION),
-    (Sign::Operation("agent_call"), Agent::Agent, GEMINI),
-    (Sign::Operation("user_prompt"), Agent::Agent, GEMINI),
+    (Sign::Operation("agent_call"), Agent::Worker, GEMINI),
+    (Sign::Operation("user_prompt"), Agent::Worker, GEMINI),
     (
         Sign::Span("claude_code.interaction"),
-        Agent::Agent,
+        Agent::Worker,
         CLAUDE_CODE,
     ),
-    (Sign::Span("agent run"), Agent::Agent, PYDANTIC),
+    (Sign::Span("codex.exec"), Agent::Runner, CODEX),
+    (Sign::Span("session_loop"), Agent::Runner, CODEX),
+    (Sign::Span("session_task.turn"), Agent::Worker, CODEX),
+    (Sign::Span("agent run"), Agent::Worker, PYDANTIC),
     (Sign::Span("invocation"), Agent::Runner, GOOGLE),
+    (Sign::Span("workflow.run"), Agent::Runner, MICROSOFT),
     (Sign::Span("conversation"), Agent::Runner, OPENHANDS),
-    (Sign::Span("conversation.run"), Agent::Agent, OPENHANDS),
-    (Sign::Span("conversation.arun"), Agent::Agent, OPENHANDS),
-    (Sign::Span("ai.generateText"), Agent::Agent, AI_SDK),
-    (Sign::Span("ai.streamText"), Agent::Agent, AI_SDK),
+    (Sign::Span("conversation.run"), Agent::Worker, OPENHANDS),
+    (Sign::Span("conversation.arun"), Agent::Worker, OPENHANDS),
+    (Sign::Span("ai.generateText"), Agent::Worker, AI_SDK),
+    (Sign::Span("ai.streamText"), Agent::Worker, AI_SDK),
     (
         Sign::Attribute("openinference.span.kind", "AGENT"),
-        Agent::Agent,
-        OPENINFERENCE,
-    ),
-    (
-        Sign::AttributeOfRoot("openinference.span.kind", "CHAIN"),
-        Agent::Runner,
+        Agent::Worker,
         OPENINFERENCE,
     ),
     (
@@ -176,30 +202,26 @@ pub(super) const AGENTS: &[(Sign, Agent, &str)] = &[
     ),
     (
         Sign::Attribute("traceloop.span.kind", "agent"),
-        Agent::Agent,
+        Agent::Worker,
         OPENLLMETRY,
     ),
 ];
 
-/// An attribute that only the calls of a subagent have.
-pub(super) const OF_SUBAGENT: &[Name] = &[("agent_id", CLAUDE_CODE)];
+/// Calls that a subagent made if they have this attribute.
+pub(super) const OF_SUBAGENT: &[(Sign, &str, &str)] =
+    &[(Sign::Span("claude_code.tool"), "agent_id", CLAUDE_CODE)];
 /// An attribute that only the traces of subagents have, if these have traces of their own.
 pub(super) const TRACE_OF_SUBAGENT: &[Name] = &[(
     "lmnr.association.properties.metadata.delegate.parent_trace_id",
     OPENHANDS,
 )];
-/// Tools that start a subagent, also if no question to a model stands below them.
-pub(super) const STARTS_SUBAGENT: &[(Sign, &[&str], &str)] = &[(
-    Sign::Span("claude_code.tool"),
-    &["Agent", "Task"],
-    CLAUDE_CODE,
-)];
+/// No tool and no library has a longer name than this many bytes. Such a text can stand above any
+/// number of spans, so it is not compared with what they say.
+pub(super) const LONGEST_NAME: usize = 1024;
 
 pub(super) const OPERATION: &str = "gen_ai.operation.name";
-/// The operations whose meaning is known, besides those of agents.
+/// The operations whose meaning is known, besides those of agents and calls.
 pub(super) const OPERATIONS: &[Name] = &[
-    ("execute_tool", CONVENTION),
-    ("tool_call", GEMINI),
     ("chat", CONVENTION),
     ("generate_content", CONVENTION),
     ("text_completion", CONVENTION),
@@ -219,6 +241,7 @@ pub(super) const OPERATIONS: &[Name] = &[
     ("extract", AI_SDK),
     ("execute_event_loop_cycle", STRANDS),
     ("execute_task", CREWAI),
+    ("execute_method", CREWAI),
     ("execute_hook", COPILOT),
     ("chain", LANGSMITH),
     ("parser", LANGSMITH),
@@ -239,40 +262,34 @@ pub(super) const TOOL: &[Name] = &[
     ("tool.name", OPENINFERENCE),
     ("tool_name", CLAUDE_CODE),
     ("ai.toolCall.name", AI_SDK),
-    ("traceloop.entity.name", OPENLLMETRY),
 ];
-/// The start of the name of a span, with the name of the tool after it.
-pub(super) const TOOL_IN_SPAN: Name = ("execute_tool ", CONVENTION);
+/// The name of a tool, an agent or any other step.
+pub(super) const ENTITY: Name = ("traceloop.entity.name", OPENLLMETRY);
+/// Words in the name of a span, with the name of the tool after them.
+pub(super) const TOOL_IN_SPAN: &[Name] =
+    &[("execute_tool ", CONVENTION), ("tools/call ", CONVENTION)];
 /// The start of the name of a span that hands the work over to another agent. It names no tool, so
 /// this is what the tool is called.
 pub(super) const HANDOFF: Name = ("handoff", OPENINFERENCE);
-
-pub(super) const CALL_ID: &[Name] = &[
-    ("gen_ai.tool.call.id", CONVENTION),
-    ("gen_ai.tool.call_id", GEMINI),
-    ("tool_use_id", CLAUDE_CODE),
-    ("call_id", CODEX),
-    ("ai.toolCall.id", AI_SDK),
-    ("tool.id", OPENINFERENCE),
-];
-/// What stands there if the call has no id.
-pub(super) const NO_CALL_ID: &[Name] = &[("<not specified>", GOOGLE), ("unknown", AGENT_FRAMEWORK)];
 
 pub(super) const AGENT_NAME: &[Name] = &[
     ("gen_ai.agent.name", CONVENTION),
     ("gen_ai.workflow.name", CONVENTION),
     ("agent_name", PYDANTIC),
     ("agent.name", OPENINFERENCE),
-    ("graph.node.id", OPENINFERENCE),
-    ("traceloop.entity.name", OPENLLMETRY),
+    NODE,
+    ENTITY,
 ];
 pub(super) const CONVERSATION: &[Name] = &[
     ("gen_ai.conversation.id", CONVENTION),
     ("session.id", CLAUDE_CODE),
     ("conversation.id", CODEX),
+    ("thread.id", CODEX),
     ("gcp.vertex.agent.session_id", GOOGLE),
 ];
 pub(super) const SERVICE: &str = "service.name";
+/// Which instance of a service a program is.
+pub(super) const INSTANCE: [&str; 2] = ["service.instance.id", "host.id"];
 pub(super) const MODEL: &[Name] = &[
     ("gen_ai.response.model", CONVENTION),
     ("gen_ai.request.model", CONVENTION),

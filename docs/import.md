@@ -98,7 +98,7 @@ The import stores the version of the harness for each run, if the trace or a `{v
 | Claude Code, session files | agent | no | documentation, and Harbor's source code that reads them |
 | Codex, session files | agent | no | source code |
 | Inspect, `.eval` files and JSON logs | agent, task | if one scorer was used | source code |
-| [OpenTelemetry](#traces-of-opentelemetry), OTLP JSON | nothing | no | source code and documentation of the programs that write it |
+| [OpenTelemetry](opentelemetry.md), OTLP JSON | nothing | no | source code and documentation of the programs that write it |
 | [A format you can write yourself](#a-format-you-can-write-yourself) | everything | if you write one | its tests |
 
 A result is a score, or whether the run solved its task. If your format has none, [add scores to your runs](#add-scores-to-your-runs).
@@ -212,78 +212,7 @@ Halbrand knows the tools of mini-swe-agent, OpenHands SDK, OpenCode, OpenCode 2,
 
 ## Traces of OpenTelemetry
 
-Many programs can record what an agent does with [OpenTelemetry](https://opentelemetry.io), as **spans**. A span is one operation, such as a call of a tool, with its start, its end and the span above it. Halbrand reads spans as OTLP JSON, with one object in the file or one on each line. The collector of OpenTelemetry writes such files:
-
-```yaml title="collector.yaml"
-receivers:
-  otlp:
-    protocols:
-      http:
-exporters:
-  file:
-    path: traces/my-harness/my-model/task-1.jsonl
-    create_directory: true
-service:
-  pipelines:
-    traces:
-      receivers: [otlp]
-      exporters: [file]
-```
-
-This file ends in `.jsonl`, so import the folder with `--layout "{harness}/{agent}/{task}.jsonl"`.
-
-We never tried this import on a file from a real run, from any program. If yours is refused or read wrongly, please [report it](https://github.com/myselfadityaranjan/halbrand/issues).
-
-Three things decide whether your files can be used:
-
-- **The path names the harness, the agent and the task.** A file has many names in it, but it does not say which of them are these. If the path leaves one out, the import stops and shows the names in the file.
-- **Each task of each agent has a file of its own.** If a file has several runs, they count as repeats of one task, and the command warns.
-- **The arguments of the calls are recorded.** Without them, a call of a shell does not say what the agent did, and the command asks you what the tool does. Arguments that were cut, hidden or stored elsewhere count as missing.
-
-Programs do not agree yet on how a span says that it is a call of a tool, and the names still change. Halbrand knows the names of these programs, in these versions:
-
-| Names read from | A tool call is a span with | Are the arguments of a call recorded? |
-|---|---|---|
-| the GenAI conventions 0.1.0 | `gen_ai.operation.name` = `execute_tool` | only if you ask for it, for example with `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT=SPAN_ONLY` |
-| Claude Code 2.1.349 | the name `claude_code.tool` | only with `OTEL_LOG_TOOL_DETAILS=1` |
-| Codex 0.180.0 | `codex.tool.phase` = `dispatch` | never, so import its session files instead |
-| Gemini CLI 0.74.1 | `gen_ai.operation.name` = `tool_call` | only with its setting `telemetry.traces`, and long ones are cut |
-| OpenHands SDK 1.73.1, through Laminar | `lmnr.span.type` = `TOOL` | yes, but all tools of MCP servers are called `MCPToolAction` |
-| OpenInference of 2026-12-28 | `openinference.span.kind` = `TOOL` | yes |
-| OpenLLMetry 0.64.2 | the convention, or `traceloop.span.kind` = `tool` | yes |
-| LangSmith 0.14.9 | the convention, or `langsmith.span.kind` = `tool` | yes, but they can only be read if they are JSON |
-| AI SDK 7.1.23 | the convention, or the name `ai.toolCall` | yes |
-| Pydantic AI 2.85.0 | the convention, or the name `running tool` | yes |
-| Strands Agents 1.71.0 | the convention | yes |
-| CrewAI 1.15.56 | the convention | yes |
-| Google ADK 2.17.1 | the convention | not since version 2.13 |
-| Copilot Chat of 2026-12-29 | the convention | only with its setting `captureContent`. Without it, commands are there but cut at 256 characters |
-| Microsoft Agent Framework 1.29.0 | the convention | only with `ENABLE_SENSITIVE_DATA` |
-
-"The convention" is the one in the first row. Other programs work too if they follow it. A file with spans but without a call that Halbrand knows is refused, with a list of what is in it.
-
-Halbrand knows the tools of Claude Code, Codex and Gemini CLI in their own spans, and those of OpenHands if the path names the harness `openhands`. For all others, [say what the tools do](#tools-that-halbrand-does-not-know). In the file with your rules, the section `[otel]` counts for every trace of OpenTelemetry.
-
-### What counts as a run
-
-- The topmost span of an agent is one run, with everything below it. The whole trace is one run if it has no such span, or if all calls stand beside such spans. It is also one run if several of them stand right below the same lost span and the trace has no first span.
-- A span that only starts agents is not an agent, so all agents right below it belong to one run. Examples are `invoke_workflow`, a crew of CrewAI, a pipeline of Google ADK, and the span that OpenInference puts around each trace of the OpenAI Agents SDK. Halbrand sees this if a span called no tool itself and has other agents right below it.
-- OpenInference calls a graph of LangGraph a `CHAIN`, and many smaller steps too. Such a span starts agents if it is the first one of its trace, or if it stands around agents and not inside one.
-- A run can go on in several files, because the collector can start a new one when a file is full (`rotation`). Give all of them the same names, for example with `--layout "{harness}/{agent}/{task}/*.jsonl"`. They are read as one run if each starts with `resourceSpans`, `resourceLogs` or `resourceMetrics`. Empty files are left out. Together, they can be as large as one file.
-
-### Which calls count
-
-- **The order** is the one in which the calls started. Calls that ran at the same time may have been asked for in another order. The command says how many there are.
-- **Calls of subagents** are left out, as in every format, even if a subagent has a trace of its own. An agent is a subagent if it starts below a call, or right below an agent that called a tool. So if an agent of Google ADK hands its work over with `transfer_to_agent`, the calls of the second agent are left out. If a question to a model and calls of tools stand below a call, a subagent made these calls, even if no span says so. If the questions to the model are not in the trace, the calls count as steps of the agent itself, and the command says how many there are.
-- **Handing over** work in the OpenAI Agents SDK counts as a call of the tool `handoff`, which is sorted as `other`.
-- **A call that was recorded twice** counts once, if one span is inside the other and both have the same ID. If one of them has no ID, both must have the same name and come from two libraries.
-- **A call to an MCP server** counts once, even if the agent and the server both recorded it. The agent may use a longer name that ends with the one of the server, such as `mcp__shop__buy` for `buy`. Only letters and digits are compared, so `get_user` is `getUser`.
-- **Calls that never ran**, because their arguments were not valid, are left out.
-- **Calls that belong to no agent** are left out if an agent of the same trace called a tool itself. So are calls that only an MCP server recorded, in a trace without an agent. If a span was lost, the calls below it go to the agent at the top of the trace, or to the only agent there is. If there are several, they are left out.
-
-The command says how many calls it left out. It warns if a run may be incomplete: if a span has no end, if the span above it is not in the file, if attributes were lost, or if there is no span of the agent. It also warns if your harnesses were traced by different libraries, because the tracing can then look like a difference between agents.
-
-Logs and metrics are skipped. The binary form of OTLP, the output of console exporters and span objects of JavaScript are refused.
+Many programs can record what an agent does with [OpenTelemetry](https://opentelemetry.io). [Traces of OpenTelemetry](opentelemetry.md) says how to record them, what counts as a run, and what is refused.
 
 ## Tools that Halbrand does not know
 
