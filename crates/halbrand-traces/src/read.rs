@@ -86,10 +86,15 @@ pub(crate) fn text_in<'a>(room: &'a Room, file: &File) -> Result<Held<'a, [Strin
     room.read(size_of(file), || Ok([text_of(file)?]))
 }
 
-/// The texts of files that are needed together.
-pub(crate) fn texts_of(files: &[&File]) -> Result<Held<'static, Vec<String>>, String> {
+/// The texts of files that are needed together. `in_file` says of a problem which file has it, by
+/// the place of the file in the list.
+pub(crate) fn texts_of(
+    files: &[&File],
+    in_file: impl Fn(usize, String) -> String,
+) -> Result<Held<'static, Vec<String>>, String> {
     let size = files.iter().map(|file| size_of(file)).sum();
-    ROOM.read(size, || files.iter().map(|file| text_of(file)).collect())
+    let text = |(at, file): (usize, &&File)| text_of(file).map_err(|problem| in_file(at, problem));
+    ROOM.read(size, || files.iter().enumerate().map(text).collect())
 }
 
 /// Reads a file in any supported format. The list of traces is empty if it is something else.
@@ -150,7 +155,9 @@ pub(crate) fn read_event_files(
         }
     }
     let files: Vec<&File> = files.iter().map(|(_, file)| file).collect();
-    let texts = texts_of(&files)?;
+    let texts = texts_of(&files, |number, problem| {
+        format!("its event {number} cannot be read: {problem}")
+    })?;
     let mut sha256 = Sha256::new();
     let events = texts.value.iter().enumerate().map(|(number, text)| {
         sha256.update(text);
@@ -169,23 +176,18 @@ pub(crate) fn read_export_files(
     files: &[(String, File)],
     context: Context,
 ) -> Result<Content, TraceError> {
-    let in_part = |name: &String, problem: String| TraceError::Part {
-        part: name.clone(),
+    let in_part = |at: usize, problem: String| TraceError::Part {
+        part: files[at].0.clone(),
         problem,
     };
-    let text = |(name, file): &(String, File)| {
-        text_of(file).map_err(|problem| in_part(name, problem).to_string())
-    };
-    let size = files.iter().map(|(_, file)| size_of(file)).sum();
-    let texts = ROOM.read(size, || {
-        files.iter().map(text).collect::<Result<Vec<_>, _>>()
-    })?;
+    let parts: Vec<&File> = files.iter().map(|(_, file)| file).collect();
+    let texts = texts_of(&parts, |at, problem| in_part(at, problem).to_string())?;
     let mut sha256 = Sha256::new();
     let mut exports = Vec::new();
-    for ((name, _), text) in files.iter().zip(&texts.value) {
+    for (at, text) in texts.value.iter().enumerate() {
         sha256.update(text);
         let values = formats::values(text);
-        exports.extend(values.map_err(|problem| in_part(name, problem.to_string()))?);
+        exports.extend(values.map_err(|problem| in_part(at, problem.to_string()))?);
     }
     Ok(Content {
         traces: read_value(exports.into(), context)?,

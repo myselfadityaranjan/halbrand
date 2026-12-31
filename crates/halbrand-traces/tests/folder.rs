@@ -2236,6 +2236,9 @@ fn a_missing_or_doubled_event_makes_an_openhands_run_unreadable() {
     assert_eq!(reason(), "oh/a: its event 5 is missing");
     write("5-x", "{");
     assert_eq!(reason(), "oh/a: its event 5 is not valid JSON");
+    fs::write(root.path().join("oh/a/t/events/event-5-x.json"), b"\xff").unwrap();
+    let no_text = "oh/a: its event 5 cannot be read: it is not text in UTF-8 or UTF-16";
+    assert_eq!(reason(), no_text);
 }
 
 #[test]

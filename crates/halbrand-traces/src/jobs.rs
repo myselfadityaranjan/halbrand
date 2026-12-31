@@ -334,7 +334,7 @@ fn parts_of<'a>(files: &'a Files, folder: &str, log: &'a File) -> Result<Vec<Par
 /// Reads a log from all of its parts. The last one has the costs of all.
 fn read_parts(parts: &[Part], context: Context) -> Result<Vec<Trace>, String> {
     let files: Vec<&File> = parts.iter().map(|(_, file)| *file).collect();
-    let texts = texts_of(&files)?;
+    let texts = texts_of(&files, |_, problem| problem)?;
     let mut texts = parts.iter().zip(&texts.value);
     let Some((_, first)) = texts.next() else {
         return Ok(Vec::new());
