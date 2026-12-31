@@ -84,7 +84,9 @@ Some runs do not say how long they were. They count as runs that may go on. The 
 
 ## Repeated runs
 
-If agents ran a task several times, their first runs of it are compared with each other, then their second runs, and so on. The report says how many repeats had no counterpart. All repeats of a task together count once.
+If agents ran a task several times, their first runs of it are compared with each other, then their second runs, and so on. An import sorts the runs by their number or name, whatever order your files have. Failed runs come last, so that a good run takes their place. If the agents ran a task in the same two versions of a harness, the runs in each version are counted from 1. So the first run in one version can be compared with the first one in the other.
+
+The report says how many repeats had no counterpart. All repeats of a task together count once.
 
 ## Versions of a harness
 

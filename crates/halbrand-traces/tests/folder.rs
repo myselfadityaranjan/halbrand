@@ -973,6 +973,75 @@ fn a_failed_attempt_does_not_take_the_place_of_a_good_one() {
     assert!(report.notes.is_empty(), "{:?}", report.notes);
 }
 
+#[test]
+fn repeats_count_in_the_order_of_their_names_and_apart_in_each_shared_version() {
+    // Each run as its agent, name, version and the number of its block. A `-` stands for a failed one.
+    let check = |runs: &[(&str, &str, &str, &str)]| {
+        let line = |(agent, run, version, _): &(&str, &str, &str, &str)| {
+            let status = if version.ends_with('-') {
+                "failed"
+            } else {
+                "completed"
+            };
+            let version = Some(version.trim_end_matches('-')).filter(|v| !v.is_empty());
+            let run = json!({
+                "harness": "h", "agent": agent, "task": "t", "run": run, "status": status,
+                "harness_version": version,
+            });
+            format!("{run}\n")
+        };
+        let numbers = |lines: String| {
+            let root = TempDir::new().unwrap();
+            write(root.path(), "runs.jsonl", lines);
+            let import = plan(&root, "{harness}/{agent}/{task}").unwrap();
+            let trials = import.trials.iter().map(|trial| {
+                let run = trial.trial_id.strip_prefix("t/h/").unwrap().to_owned();
+                let number = trial.block_id.strip_prefix("t/").unwrap_or("1").to_owned();
+                (run, number)
+            });
+            trials.collect::<BTreeSet<_>>()
+        };
+        let expected = runs.iter();
+        let expected = expected.map(|(agent, run, _, n)| (format!("{agent}/{run}"), n.to_string()));
+        assert_eq!(numbers(runs.iter().map(line).collect()), expected.collect());
+        assert_eq!(
+            numbers(runs.iter().rev().map(line).collect()),
+            numbers(runs.iter().map(line).collect())
+        );
+    };
+    check(&[
+        ("a", "9", "", "1"),
+        ("a", "10", "", "2"),
+        ("b", "1", "", "1"),
+        ("b", "2", "-", "2"),
+    ]);
+    // Both agents ran the task in both versions.
+    check(&[
+        ("a", "1", "1.0", "1"),
+        ("a", "2", "2.0", "1"),
+        ("a", "3", "2.0", "2"),
+        ("b", "1", "2.0", "1"),
+        ("b", "2", "1.0", "1"),
+        ("b", "3", "1.0-", "2"),
+    ]);
+    // The other agent has no run in version 2.0, or none that is usable.
+    for second in ["1.0", "2.0-"] {
+        check(&[
+            ("a", "1", "2.0", "2"),
+            ("a", "2", "1.0", "1"),
+            ("b", "1", "1.0", "1"),
+            ("b", "2", second, "2"),
+        ]);
+    }
+    // They have no version in common.
+    check(&[
+        ("a", "1", "1.0", "1"),
+        ("a", "2", "2.0", "2"),
+        ("b", "1", "3.0", "1"),
+        ("b", "2", "", "2"),
+    ]);
+}
+
 /// One run in the format of Halbrand, which failed or was usable.
 fn scored(agent: &str, run: usize, status: &str, score: f64) -> String {
     let run = json!({

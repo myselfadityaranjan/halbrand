@@ -369,7 +369,7 @@ Every line names its run:
 | Field | |
 |---|---|
 | `harness`, `agent`, `task` | Needed on every line. |
-| `run` | A number or a name that tells repeats of the same task apart. |
+| `run` | A number or a name that tells repeats of the same task apart. They are compared in the order of these numbers or names. |
 | `group` | The [group of related tasks](#groups-of-related-tasks). Name it on every line or on none. |
 | `harness_version` | One line of the run is enough. |
 
