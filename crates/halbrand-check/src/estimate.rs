@@ -58,9 +58,9 @@ impl Estimate {
         }
     }
 
-    /// The chance of a value this high if the truth were zero.
-    pub fn p_above_zero(&self) -> f64 {
-        0.5 * libm::erfc(self.value / self.error / std::f64::consts::SQRT_2)
+    /// The chance of a value this high if the truth were `limit`.
+    pub fn p_above(&self, limit: f64) -> f64 {
+        0.5 * libm::erfc((self.value - limit) / self.error / std::f64::consts::SQRT_2)
     }
 
     /// The chance of a value this far from zero, on either side, if the truth were zero.
@@ -159,8 +159,8 @@ mod tests {
         for sign in [1.0, -1.0] {
             assert!((Estimate::new(sign * Z, 1.0).p_not_zero() - 0.05).abs() < 1e-9);
         }
-        assert!((Estimate::new(Z, 1.0).p_above_zero() - 0.025).abs() < 1e-9);
-        assert!((Estimate::new(-Z, 1.0).p_above_zero() - 0.975).abs() < 1e-9);
+        assert!((Estimate::new(Z, 1.0).p_above(0.0) - 0.025).abs() < 1e-9);
+        assert!((Estimate::new(-Z, 1.0).p_above(0.0) - 0.975).abs() < 1e-9);
     }
 
     #[test]

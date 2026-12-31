@@ -32,13 +32,14 @@ pub enum Verdict {
     OneHarness,
     TooFewTasks,
     VersionsDiffer,
+    MixedVersions,
     Unclear,
     NoDifference,
     Holds,
 }
 
 impl Verdict {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Confounded,
         Self::ConfoundedByVersion,
         Self::DependsOnHarness,
@@ -46,6 +47,7 @@ impl Verdict {
         Self::OneHarness,
         Self::TooFewTasks,
         Self::VersionsDiffer,
+        Self::MixedVersions,
         Self::Unclear,
         Self::NoDifference,
         Self::Holds,
@@ -86,6 +88,10 @@ impl Verdict {
                 "What sets these agents apart holds in both harnesses, but the versions of the \
                  harnesses could also explain it."
             }
+            Self::MixedVersions => {
+                "These tasks ran in several versions of a harness, each with too few of them to \
+                 look at on its own. If only some versions matter, these numbers may not show it."
+            }
             Self::Unclear => "The harness may matter, but these tasks do not settle it.",
             Self::NoDifference => "These agents act too much alike to tell apart.",
             Self::Holds => "What sets these agents apart holds in both harnesses.",
@@ -108,6 +114,7 @@ impl Verdict {
             Self::VersionsDiffer => {
                 "Run them in the same version of at least one harness, and record it."
             }
+            Self::MixedVersions => "Run both agents on all tasks in one version of each harness.",
             Self::Unclear => "Collect more independent tasks.",
             Self::NoDifference | Self::Holds => return None,
         })
@@ -157,6 +164,10 @@ pub struct Comparison {
     /// For each harness, how much of the comparison is between runs in different versions of it, from
     /// 0 to 1. None if that is not known.
     pub versions_apart: Vec<Option<f64>>,
+    /// Only used to reach the verdict: whether too many of the tasks ran in versions that are too
+    /// small to look at one by one.
+    #[serde(skip)]
+    pub mixes_versions: bool,
     /// Groups of related tasks that both agents ran in both harnesses.
     pub tasks: usize,
     pub runs: usize,
@@ -212,8 +223,8 @@ impl AtCutoff {
         Self {
             within: self.within.map(|e| e.with_error(times)),
             within_mean: self.within_mean.map(|e| e.with_error(times)),
-            p: drop.p_above_zero(),
-            real: drop.p_above_zero() <= limit,
+            p: drop.p_above(0.0),
+            real: drop.p_above(0.0) <= limit,
             drop,
             ..self.clone()
         }
@@ -232,7 +243,8 @@ impl Comparison {
         // ends holds between them.
         let at_best = findings(self.with_errors(1.0 / ERROR_IS_OFF_BY, 1));
         let at_worst = findings(self.with_errors(ERROR_IS_OFF_BY, tests));
-        at_best == at_worst && at_best.0.answer() != Answer::CannotTell
+        // How many tasks an open answer needs follows from the errors, so those have to be good.
+        at_best == at_worst && at_best.0 != Verdict::Unclear
     }
 
     /// What would follow if all errors were this many times as large, in a report where no more than
@@ -269,6 +281,8 @@ impl Comparison {
             Verdict::TooFewTasks
         } else if steps.iter().any(|s| carries_over(s, false)) {
             Verdict::DependsOnHarness
+        } else if self.mixes_versions {
+            Verdict::MixedVersions
         } else if !steps.is_empty() && steps.iter().all(alike) {
             Verdict::NoDifference
         } else if steps.iter().any(|s| carries_over(s, true))
@@ -284,8 +298,9 @@ impl Comparison {
     }
 
     /// If only the version set the agents apart, runs in the same version would be a coin toss. So
-    /// a classifier that is right more often than that has seen something else. Where the versions are
-    /// not known, they could be apart as well if they are in the other harness.
+    /// a classifier that is right more often than that has seen something else. This allows for
+    /// chance in every number that is looked at. Where the versions are not known, they could be
+    /// apart as well if they are in the other harness.
     fn is_more_than_versions(&self, harness: usize) -> bool {
         let any_apart = self
             .versions_apart
@@ -293,8 +308,10 @@ impl Comparison {
             .flatten()
             .any(|apart| *apart > 0.0);
         let unknown = if any_apart { 1.0 } else { 0.0 };
-        let most = 0.5 + self.versions_apart[harness].unwrap_or(unknown) / 2.0;
-        self.steps.iter().any(|s| s.within[harness].low > most)
+        let apart = self.versions_apart[harness].unwrap_or(unknown);
+        let limit = ALPHA / (self.versions_apart.len() * self.steps.len()) as f64;
+        let mut steps = self.steps.iter();
+        apart == 0.0 || steps.any(|s| s.within[harness].p_above(0.5 + apart / 2.0) <= limit)
     }
 
     /// What is known about the versions in each harness.
@@ -438,12 +455,12 @@ pub struct ScoreComparison {
 
 impl ScoreComparison {
     /// `real` says whether chance does not explain the change, and `scale` how far apart two
-    /// scores can be.
-    pub(crate) fn judge(&mut self, real: bool, scale: f64) {
+    /// scores can be. If this mixes small versions of a harness, one of them may change the gap.
+    pub(crate) fn judge(&mut self, real: bool, scale: f64, mixes_versions: bool) {
         let limit = NOTABLE * scale;
         self.verdict = if real {
             ScoreVerdict::ChangesWithHarness
-        } else if -limit < self.change.low && self.change.high < limit {
+        } else if !mixes_versions && -limit < self.change.low && self.change.high < limit {
             ScoreVerdict::Holds
         } else {
             ScoreVerdict::Unclear
@@ -967,12 +984,28 @@ impl Report {
     /// Which versions the agents ran in, if that could matter.
     fn version_notes(&self, is_counted: bool) -> Vec<String> {
         let list = |versions: &BTreeSet<Option<String>>| {
-            let known = versions.iter().flatten().cloned();
             let unknown = versions.contains(&None).then(|| "not recorded".to_owned());
-            listed(&known.chain(unknown).collect::<Vec<_>>())
+            let known = versions.iter().flatten().cloned();
+            list_some(
+                &unknown.into_iter().chain(known).collect::<Vec<_>>(),
+                MOST_ROWS,
+            )
         };
         let (mut unequal, mut several, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
+        let mut like_others = Vec::new();
+        let mut some_unknown = false;
         for (harness, agents) in &self.versions {
+            let named: BTreeSet<&String> = agents.values().flatten().flatten().collect();
+            let is_partly_known = agents.values().any(|versions| versions.contains(&None));
+            let is_partly_known = is_partly_known && !named.is_empty();
+            some_unknown |= is_partly_known;
+            let mut each = agents.values().map(|versions| versions.iter().flatten());
+            if let (true, [only]) = (is_partly_known, &Vec::from_iter(named)[..]) {
+                if each.all(|mut known| known.next().is_some()) {
+                    like_others.push((harness, (*only).clone()));
+                    continue;
+                }
+            }
             let mut used = agents.values();
             let Some(first) = used.next() else {
                 continue;
@@ -1003,6 +1036,9 @@ impl Report {
                 "Not all agents ran in the same version of {harness}, which can also set them apart"
             )
         });
+        notes.extend(said(&like_others, |harness| {
+            format!("Some runs in {harness} do not say their version, and count like the others")
+        }));
         notes.extend(said(&several, |harness| {
             format!("The runs in {harness} are not all from one version")
         }));
@@ -1019,6 +1055,9 @@ impl Report {
                 false => named,
             };
             notes.push(format!("No version is recorded for {unknown}."));
+        }
+        if some_unknown {
+            notes.push("Record the version of every run.".into());
         }
         notes
     }
@@ -1158,6 +1197,7 @@ mod tests {
             harnesses: names(["X", "Y"]).to_vec(),
             ran_in: [names(["X", "Y"]).to_vec(), names(["X", "Y"]).to_vec()],
             versions_apart: vec![Some(0.0); 2],
+            mixes_versions: false,
             tasks: 100,
             runs: 400,
             runs_left_out: [0, 0],
@@ -1312,22 +1352,62 @@ mod tests {
 
     #[test]
     fn a_difference_holds_only_if_the_versions_cannot_explain_it() {
-        // At the low end, a classifier is right 85% of the time in X and 75% in Y. Versions that
-        // differ in 70% and 50% of the comparison could do that alone.
-        let verdict = |versions_apart: [Option<f64>; 2]| {
-            let steps = vec![at([(0.9, 0.05), (0.8, 0.05)], (0.0, 0.05), false)];
+        // A classifier is right 90% of the time in X and 80% in Y, each with an error of 2.5 points.
+        // Of two numbers, one is 2.24 errors too high in one study of 40. That leaves 84.4% and
+        // 74.4%, which versions that differ in 68.8% and 48.8% of the comparison could explain.
+        let clear = || at([(0.9, 0.05), (0.8, 0.05)], (0.0, 0.05), false);
+        let of = |steps: usize, versions_apart: [Option<f64>; 2]| {
+            let steps = (0..steps).map(|_| clear()).collect();
             judged(steps, |c| c.versions_apart = versions_apart.to_vec()).verdict
         };
-        assert_eq!(verdict([Some(0.71), Some(0.51)]), Verdict::VersionsDiffer);
-        assert_eq!(verdict([Some(0.69), Some(1.0)]), Verdict::Holds);
-        assert_eq!(verdict([Some(1.0), Some(0.49)]), Verdict::Holds);
+        let verdict = |versions_apart| of(1, versions_apart);
+        assert_eq!(verdict([Some(0.69), Some(0.49)]), Verdict::VersionsDiffer);
+        assert_eq!(verdict([Some(0.68), Some(1.0)]), Verdict::Holds);
+        assert_eq!(verdict([Some(1.0), Some(0.48)]), Verdict::Holds);
+        // With more numbers to look at, one of them is more often high by chance: 2.73 errors.
+        let four = |versions_apart| of(4, versions_apart);
+        assert_eq!(four([Some(0.68), Some(1.0)]), Verdict::VersionsDiffer);
+        assert_eq!(four([Some(0.67), Some(1.0)]), Verdict::VersionsDiffer);
+        assert_eq!(four([Some(0.66), Some(1.0)]), Verdict::Holds);
+        // Versions that are the same explain nothing, however small the difference is.
+        assert_eq!(four([Some(0.0), Some(1.0)]), Verdict::Holds);
         // Nobody knows whether they are apart in Y too, but the difference in X is enough.
-        assert_eq!(verdict([Some(0.71), None]), Verdict::VersionsDiffer);
-        assert_eq!(verdict([None, Some(0.51)]), Verdict::VersionsDiffer);
-        assert_eq!(verdict([Some(0.69), None]), Verdict::Holds);
+        assert_eq!(verdict([Some(0.69), None]), Verdict::VersionsDiffer);
+        assert_eq!(verdict([None, Some(0.49)]), Verdict::VersionsDiffer);
+        assert_eq!(verdict([Some(0.68), None]), Verdict::Holds);
         // Nothing says that they are apart anywhere.
         assert_eq!(verdict([None, None]), Verdict::Holds);
         assert_eq!(verdict([None, Some(0.0)]), Verdict::Holds);
+    }
+
+    #[test]
+    fn a_difference_that_barely_shows_still_holds_if_the_versions_are_the_same() {
+        // 60% is 2.1 errors above a coin toss.
+        let steps = vec![at([(0.6, 0.095), (0.6, 0.095)], (0.0, 0.05), false)];
+        assert_eq!(judged(steps, |_| ()).verdict, Verdict::Holds);
+    }
+
+    #[test]
+    fn small_versions_together_are_never_a_no() {
+        let clear = [(0.9, 0.05), (0.8, 0.05)];
+        let chance = [(0.51, 0.05), (0.49, 0.05)];
+        let mixed = |step| judged(vec![step], |c| c.mixes_versions = true);
+        let holds = mixed(at(clear, (0.0, 0.05), false));
+        assert_eq!(holds.verdict, Verdict::MixedVersions);
+        assert_eq!(holds.verdict.answer(), Answer::CannotTell);
+        // More tasks are no help here, and neither are more resamples.
+        let open = mixed(at(clear, (0.0, 0.2), false));
+        assert_eq!((open.verdict, open.tasks_needed), (holds.verdict, None));
+        assert!(open.is_clear(1));
+        let alike = mixed(at(chance, (0.0, 0.05), false));
+        assert_eq!(alike.verdict, Verdict::MixedVersions);
+        // What they lose together is lost.
+        let lost = mixed(at(clear, (0.3, 0.05), true));
+        assert_eq!(lost.verdict, Verdict::DependsOnHarness);
+        assert_eq!(
+            remarks(&report(vec![holds])),
+            "-> Run both agents on all tasks in one version of each harness."
+        );
     }
 
     #[test]
@@ -1441,9 +1521,9 @@ YES. The gap between the scores of these agents changes with the harness.
 - If some tasks are related, such as tasks from one repository, the answers are too sure. Name
   their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.
 - The harness alone: runs of one agent in two harnesses are told apart 71% to 92% of the time.
-- Not all agents ran in the same version of X, which can also set them apart: A 1.0, B 1.0 and
-  not recorded.
+- Some runs in X do not say their version, and count like the others: 1.0.
 - No version is recorded for Y.
+- Record the version of every run.
 - 1 more task is kept for later tests and was not looked at.
 - 1 completed run has no usable record of actions and was left out.
 ";
@@ -1755,6 +1835,57 @@ YES. The gap between the scores of these agents changes with the harness.
     }
 
     #[test]
+    fn the_versions_are_said_in_one_short_note() {
+        let versions = |all: &[Option<&str>]| -> BTreeSet<_> {
+            all.iter().map(|v| v.map(String::from)).collect()
+        };
+        let note = |ours: &BTreeSet<Option<String>>, theirs: &BTreeSet<Option<String>>| {
+            let agents = [("A", ours), ("B", theirs)];
+            let agents = agents.map(|(agent, versions)| (agent.to_string(), versions.clone()));
+            let report = Report {
+                versions: BTreeMap::from([("X".to_string(), agents.into())]),
+                ..report(vec![])
+            };
+            report.version_notes(false).join(" ")
+        };
+        let same = |versions: &BTreeSet<Option<String>>| note(versions, versions);
+        let nine: Vec<String> = (1..=9).map(|v| v.to_string()).collect();
+        let nine: Vec<Option<&str>> = nine.iter().map(|v| Some(v.as_str())).collect();
+        let several = "The runs in X are not all from one version:";
+        let end = "Versions with more than a tenth of the tasks are looked at one by one.";
+        assert_eq!(
+            same(&versions(&nine[..8])),
+            format!("{several} 1, 2, 3, 4, 5, 6, 7 and 8. {end}")
+        );
+        assert_eq!(
+            same(&versions(&nine)),
+            format!("{several} 1, 2, 3, 4, 5, 6, 7, 8 and 1 more. {end}")
+        );
+        let record = "Record the version of every run.";
+        assert_eq!(
+            same(&versions(&[None, Some("1"), Some("2")])),
+            format!("{several} not recorded, 1 and 2. {end} {record}")
+        );
+        let (one, unknown) = (versions(&[Some("1")]), versions(&[None]));
+        assert_eq!(same(&one), "");
+        assert_eq!(same(&unknown), "No version is recorded for X.");
+        assert_eq!(
+            note(&one, &versions(&[None, Some("1")])),
+            format!(
+                "Some runs in X do not say their version, and count like the others: 1. {record}"
+            )
+        );
+        // Nothing says that B ran in the same version as A.
+        assert_eq!(
+            note(&one, &unknown),
+            format!(
+                "Not all agents ran in the same version of X, which can also set them apart: A 1, \
+                 B not recorded. {record}"
+            )
+        );
+    }
+
+    #[test]
     fn a_report_leaves_out_what_there_is_nothing_to_say_about() {
         let one_harness = judged(vec![], |c| {
             c.harnesses.truncate(1);
@@ -2032,7 +2163,7 @@ harnesses.
 
     #[test]
     fn scores_hold_if_even_a_change_at_the_end_of_the_interval_is_small() {
-        let verdict = |low, high, real, scale| {
+        let judged = |low, high, real, scale, mixes_versions| {
             let some = Estimate::new(0.0, 0.1);
             let mut found = ScoreComparison {
                 agents: ["A", "B"].map(String::from),
@@ -2044,9 +2175,10 @@ harnesses.
                 p: 0.5,
                 verdict: ScoreVerdict::Unclear,
             };
-            found.judge(real, scale);
+            found.judge(real, scale, mixes_versions);
             found.verdict
         };
+        let verdict = |low, high, real, scale| judged(low, high, real, scale, false);
         assert_eq!(verdict(-0.09, 0.09, false, 1.0), ScoreVerdict::Holds);
         assert_eq!(verdict(-0.1, 0.05, false, 1.0), ScoreVerdict::Unclear);
         assert_eq!(verdict(-0.05, 0.1, false, 1.0), ScoreVerdict::Unclear);
@@ -2057,6 +2189,10 @@ harnesses.
             verdict(0.01, 0.09, true, 1.0),
             ScoreVerdict::ChangesWithHarness
         );
+        // Small versions may change the gap in opposite ways.
+        let mixed = |real| judged(-0.09, 0.09, real, 1.0, true);
+        assert_eq!(mixed(false), ScoreVerdict::Unclear);
+        assert_eq!(mixed(true), ScoreVerdict::ChangesWithHarness);
     }
 
     #[test]

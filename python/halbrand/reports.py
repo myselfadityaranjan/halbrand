@@ -19,6 +19,7 @@ Verdict = Literal[
     "one_harness",
     "too_few_tasks",
     "versions_differ",
+    "mixed_versions",
     "unclear",
     "no_difference",
     "holds",

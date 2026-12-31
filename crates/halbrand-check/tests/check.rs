@@ -2,6 +2,7 @@
 
 mod made_up;
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
@@ -268,6 +269,32 @@ fn a_report_says_which_repeated_runs_had_no_counterpart() {
 }
 
 #[test]
+fn repeated_runs_without_a_counterpart_are_counted_with_their_version() {
+    let mut study = study(40, &two_by_two([READS, EDITS], [READS, EDITS]), 3);
+    let once = std::mem::take(&mut study.runs);
+    for run in once {
+        let is_first_half = run.group[1..].parse::<usize>().unwrap() < 20;
+        let version = if is_first_half { "1.0" } else { "1.1" };
+        let repeats = if run.agent == "A" { 3 } else { 1 };
+        study.runs.extend((1..=repeats).map(|repeat| Run {
+            task: format!("{} run {repeat}", run.task),
+            harness_version: (run.harness == "X").then(|| version.into()),
+            ..run.clone()
+        }));
+    }
+    let report = ask(study);
+    let found = report.comparisons.iter().map(|c| {
+        let places = c.harnesses.join(" and ");
+        (places, c.tasks, c.runs_left_out)
+    });
+    let expected = [
+        ("X 1.0 and Y".to_string(), 20, [80, 0]),
+        ("X 1.1 and Y".to_string(), 20, [80, 0]),
+    ];
+    assert_eq!(found.collect::<Vec<_>>()[..2], expected);
+}
+
+#[test]
 fn related_tasks_count_once() {
     let mut families = study(200, &two_by_two([READS, EDITS], [READS, EDITS]), 3);
     for (i, run) in families.runs.iter_mut().enumerate() {
@@ -473,19 +500,26 @@ fn a_version_that_turns_the_difference_around_is_not_lost_among_the_others() {
         let expected = [
             row("X 1 and Y", 120 - late, Answer::No),
             row("X 2 and Y", late, Answer::Yes),
+            row("X and Y", 120, Answer::Yes),
         ];
-        assert_eq!(rows(&report), expected);
+        let found = rows(&report);
+        assert_eq!(found[..2], expected[..2]);
+        // All tasks together only have a row if they show it too.
+        assert!(found == expected || found.len() == 2, "{found:?}");
+        assert_eq!(report.tests, 12);
         assert_eq!(report.answer(), Answer::Yes);
         assert_eq!(report.not_compared, []);
     }
     // With so few tasks, the version is only worth a row if it changes something.
-    let report = ask(turned_by_an_update(11, clear, 1));
-    let expected = [
-        row("X and Y", 120, Answer::No),
-        row("X 2 and Y", 11, Answer::Yes),
-    ];
-    assert_eq!(rows(&report), expected);
-    assert_eq!(report.tests, 8);
+    for late in [10, 12] {
+        let report = ask(turned_by_an_update(late, clear, 1));
+        let expected = [
+            row("X and Y", 120, Answer::No),
+            row("X 2 and Y", late, Answer::Yes),
+        ];
+        assert_eq!(rows(&report), expected);
+        assert_eq!(report.tests, 8);
+    }
     for late in [1, 9] {
         let report = ask(turned_by_an_update(late, clear, 1));
         assert_eq!(rows(&report), [row("X and Y", 120, Answer::No)]);
@@ -497,18 +531,163 @@ fn a_version_that_turns_the_difference_around_is_not_lost_among_the_others() {
     }
 }
 
-#[test]
-fn runs_without_a_version_are_not_mixed_with_those_of_a_known_one() {
-    let mut study = turned_by_an_update(60, [ONLY_READS, ONLY_EDITS], 1);
-    let is_old = |run: &&mut Run| run.harness_version.as_deref() == Some("1");
-    for run in study.runs.iter_mut().filter(is_old) {
-        run.harness_version = None;
+/// X hides what sets the agents apart in the last `late` tasks. `version` names the version of X for
+/// an agent and a task.
+fn lost_in_the_end(
+    tasks: usize,
+    late: usize,
+    version: impl Fn(&str, usize) -> Option<String>,
+) -> Report {
+    let habits = [ONLY_READS, ONLY_EDITS];
+    let (before, after) = (two_by_two(habits, habits), two_by_two([NONE, NONE], habits));
+    let mut study = study_with_update(tasks, late, &before, &after, 1);
+    for run in &mut study.runs {
+        run.harness_version = match run.harness.as_str() {
+            "X" => version(&run.agent, run.task[1..].parse().unwrap()),
+            _ => Some("7".into()),
+        };
     }
+    ask(study)
+}
+
+#[test]
+fn many_small_versions_never_hide_that_a_difference_is_lost() {
+    // Together, both harnesses seem to agree. So does this study if nobody names the versions.
+    let unnamed = lost_in_the_end(120, 56, |_, _| None);
+    assert_eq!(rows(&unnamed), [("X and Y".into(), 120, Answer::No)]);
+
+    // 15 versions with 8 tasks each. B may also be three versions ahead of A.
+    for ahead in [0, 3] {
+        let version = |agent: &str, task| {
+            let ahead = if agent == "B" { ahead } else { 0 };
+            Some(format!("1.{}", task / 8 + ahead))
+        };
+        let report = lost_in_the_end(120, 56, version);
+        assert_eq!(rows(&report), [("X and Y".into(), 120, Answer::CannotTell)]);
+        assert_eq!(report.comparisons[0].verdict, Verdict::MixedVersions);
+        assert_eq!(report.answer(), Answer::CannotTell);
+        // Even if nothing is lost, nobody can say so.
+        let same = lost_in_the_end(120, 0, version);
+        assert_eq!(same.comparisons[0].verdict, Verdict::MixedVersions);
+    }
+
+    // The first version is large enough, and the others together only seem to be.
+    let version = |_: &str, task: usize| Some(format!("1.{}", (task / 8).max(8)));
+    let report = lost_in_the_end(120, 24, version);
     let expected = [
-        ("X 2 and Y".to_string(), 60, Answer::Yes),
-        ("X (other versions) and Y".to_string(), 60, Answer::No),
+        ("X 1.8 and Y".into(), 72, Answer::No),
+        ("X (other versions) and Y".into(), 48, Answer::CannotTell),
     ];
-    assert_eq!(rows(&ask(study)), expected);
+    assert_eq!(rows(&report), expected);
+    assert_eq!(report.comparisons[1].verdict, Verdict::MixedVersions);
+}
+
+#[test]
+fn a_few_small_versions_are_no_reason_to_doubt() {
+    // 12 of 120 tasks are spread over six versions, and the 13th is one too many.
+    let verdict = |small: usize| {
+        let version = |_: &str, task: usize| match task < small {
+            true => Some(format!("0.{}", task / 2)),
+            false => Some("1".into()),
+        };
+        rows(&lost_in_the_end(120, 0, version))
+    };
+    assert_eq!(verdict(12), [("X and Y".into(), 120, Answer::No)]);
+    let expected = [
+        ("X 1 and Y".into(), 107, Answer::No),
+        ("X (other versions) and Y".into(), 13, Answer::CannotTell),
+    ];
+    assert_eq!(verdict(13), expected);
+}
+
+#[test]
+fn versions_that_two_agents_do_not_share_are_looked_at_one_by_one_too() {
+    // X was updated before the last 56 tasks, but the agents never ran in the same version of it.
+    let update = |agent: &str, task| {
+        let major = if agent == "A" { "1" } else { "2" };
+        let minor = usize::from(task >= 64);
+        Some(format!("{major}.{minor}"))
+    };
+    let report = lost_in_the_end(120, 56, update);
+    let expected = [
+        ("X 1.0 vs 2.0 and Y".to_string(), 64, Answer::No),
+        ("X 1.1 vs 2.1 and Y".into(), 56, Answer::Yes),
+    ];
+    assert_eq!(rows(&report)[..2], expected);
+    // The same if B does not say its version.
+    let report = lost_in_the_end(120, 56, |agent, task| {
+        update(agent, task).filter(|_| agent == "A")
+    });
+    let expected = [
+        ("X 1.0 vs not recorded and Y".to_string(), 64, Answer::No),
+        ("X 1.1 vs not recorded and Y".into(), 56, Answer::Yes),
+    ];
+    assert_eq!(rows(&report)[..2], expected);
+}
+
+#[test]
+fn runs_without_a_version_count_as_the_only_one_that_is_known() {
+    // The agents differ in the same way everywhere. Some runs do not say that they ran in 1.0.
+    let missing = |agents: &'static [&'static str], tasks: usize| {
+        lost_in_the_end(100, 0, move |agent, task| {
+            let is_missing = agents.contains(&agent) && task < tasks;
+            (!is_missing).then(|| "1.0".into())
+        })
+    };
+    for (agents, tasks) in [
+        (&["B"][..], 15),
+        (&["A"], 20),
+        (&["B"], 25),
+        (&["A", "B"], 25),
+    ] {
+        let report = missing(agents, tasks);
+        assert_eq!(rows(&report), [("X and Y".into(), 100, Answer::No)]);
+        assert_eq!(report.comparisons[0].versions_apart[0], Some(0.0));
+        assert_eq!(report.not_compared, []);
+        let text = report.to_string();
+        let words: Vec<&str> = text.split_whitespace().collect();
+        assert!(words.join(" ").contains(
+            "Some runs in X do not say their version, and count like the others: 1.0. \
+             - Record the version of every run."
+        ));
+    }
+}
+
+#[test]
+fn runs_without_a_version_are_looked_at_on_their_own_for_a_yes() {
+    // Perhaps the harness only says its version since the update that turned the difference around.
+    for (late, unknown) in [(30, "1"), (90, "2"), (60, "1")] {
+        let mut study = turned_by_an_update(late, [ONLY_READS, ONLY_EDITS], 1);
+        for run in &mut study.runs {
+            run.harness_version = run.harness_version.take().filter(|v| v != unknown);
+        }
+        let report = ask(study);
+        assert_eq!(report.answer(), Answer::Yes, "{late}");
+        let places = if unknown == "1" {
+            "X 2 and Y"
+        } else {
+            "X (version not recorded) and Y"
+        };
+        assert!(
+            rows(&report).contains(&(places.into(), late, Answer::Yes)),
+            "{late}"
+        );
+    }
+}
+
+#[test]
+fn runs_without_a_version_are_a_part_of_their_own_if_several_are_known() {
+    let version = |_: &str, task: usize| match task {
+        0..40 => None,
+        40..80 => Some("1".into()),
+        _ => Some("2".into()),
+    };
+    let expected = [
+        ("X 1 and Y".to_string(), 40, Answer::No),
+        ("X 2 and Y".into(), 40, Answer::No),
+        ("X (version not recorded) and Y".into(), 40, Answer::No),
+    ];
+    assert_eq!(rows(&lost_in_the_end(120, 0, version)), expected);
 }
 
 #[test]
@@ -584,6 +763,7 @@ fn a_version_that_has_other_tasks_than_the_rest_is_compared_as_well() {
         row("X 1 and Y", 60, Answer::No),
         row("X 2 and Y", 60, Answer::No),
         row("X 3 and Y", 60, Answer::Yes),
+        row("X and Y", 120, Answer::Yes),
     ];
     assert_eq!(rows(&report), expected);
     // If there is nothing to compare it with, that is no reason for a no.
@@ -747,6 +927,53 @@ fn a_run_that_failed_still_has_a_score() {
 fn scores_need_ten_tasks_as_well() {
     let scores = |tasks| with_scores(tasks, [0.5; 4], 1).scores.len();
     assert_eq!((scores(9), scores(10)), (0, 1));
+}
+
+/// The report on a study that only has scores. X ran in this version on each task.
+fn with_scores_only(tasks: usize, version: impl Fn(usize) -> usize) -> Report {
+    let mut study = study(tasks, &two_by_two([NONE, NONE], [NONE, NONE]), 1);
+    for run in &mut study.runs {
+        run.score = Some(0.5);
+        run.features.fill(None);
+        if run.harness == "X" {
+            let task = run.task[1..].parse().unwrap();
+            run.harness_version = Some(version(task).to_string());
+        }
+    }
+    ask(study)
+}
+
+#[test]
+fn versions_count_for_scores_as_they_do_for_actions() {
+    let rows = |report: &Report| -> Vec<(String, usize, ScoreVerdict)> {
+        let row =
+            |s: &halbrand_check::ScoreComparison| (s.harnesses.join(" and "), s.tasks, s.verdict);
+        report.scores.iter().map(row).collect()
+    };
+    let row = |places: &str, tasks, verdict| (places.to_string(), tasks, verdict);
+    // A small version only has a row if it changes something.
+    let small = with_scores_only(120, |task| if task < 11 { 2 } else { 1 });
+    assert_eq!(rows(&small), [row("X and Y", 120, ScoreVerdict::Holds)]);
+    assert_eq!((small.tests, small.not_compared.len()), (2, 0));
+
+    // 60 tasks ran in one version, 54 in another and 6 in a third.
+    let three = with_scores_only(120, |task| {
+        1 + usize::from(task >= 60) + usize::from(task >= 114)
+    });
+    let expected = [
+        row("X 1 and Y", 60, ScoreVerdict::Holds),
+        row("X 2 and Y", 54, ScoreVerdict::Holds),
+    ];
+    assert_eq!(rows(&three), expected);
+    let left = BTreeMap::from([
+        ("X 3".to_string(), 12),
+        ("Y (version not recorded)".into(), 12),
+    ]);
+    let listed: Vec<_> = three.not_compared.iter().map(|left| &left.runs).collect();
+    assert_eq!(listed, [&left]);
+
+    let many = with_scores_only(120, |task| task / 8);
+    assert_eq!(rows(&many), [row("X and Y", 120, ScoreVerdict::Unclear)]);
 }
 
 /// Says that every two tasks are related.
