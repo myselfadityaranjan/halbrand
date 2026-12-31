@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 from fnmatch import fnmatchcase
 from pathlib import Path
 
@@ -78,12 +79,11 @@ def layouts() -> list[tuple[str, str]]:
     text = DOCS.read_text(encoding="utf-8")
     table = text.split("| A path in your folder | Layout |\n|---|---|\n")[1].split("\n\n")[0]
     rows = [re.findall(r"`([^`]+)`", row) for row in table.splitlines()]
-    # The file that the collector of OpenTelemetry writes, and the command below its settings.
+    # The files that the collector of OpenTelemetry writes: one for each task, or a folder.
     text = SPANS.read_text(encoding="utf-8")
-    command = r"^    path: traces/(\S+)$.*?^halbrand import traces --layout \"([^\"]+)\""
-    collected = re.search(command, text, re.M | re.S)
-    assert collected
-    rows.append([collected[1].replace("my-model", "gpt-5"), collected[2]])
+    collected = re.findall(r"\bpath: traces/([^\s`]+).*?--layout \"([^\"]+)\"", text, re.S)
+    assert len(collected) == 2
+    rows += [(path.replace("my-model", "gpt-5"), layout) for path, layout in collected]
     return [(path, layout) for path, layout in rows]
 
 
@@ -122,7 +122,7 @@ def test_one_file_of_spans_can_be_tried(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     text = SPANS.read_text(encoding="utf-8")
-    [code] = re.findall(r"^```python\n(.*?)^```$", text, re.M | re.S)
+    code, _ = re.findall(r"^```python\n(.*?)^```$", text, re.M | re.S)
     [path] = re.findall(r"^    path: (\S+)$", text, re.M)
     assert f'Path("{path}")' in code
     file = tmp_path / path
@@ -140,3 +140,32 @@ def test_one_file_of_spans_can_be_tried(
         exec(compile(code, "<page>", "exec"), {})
     start, _, reason = str(refused.value).partition(": ")
     assert f'"{start}"' in text and f"| {reason.split(', so')[0]} |" in text
+
+
+def test_a_file_of_tools_can_be_tried_on_one_file_of_spans(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    text = SPANS.read_text(encoding="utf-8")
+    code, with_tools = re.findall(r"^```python\n(.*?)^```$", text, re.M | re.S)
+    [path] = re.findall(r"^    path: (\S+)$", text, re.M)
+    (tmp_path / path).parent.mkdir(parents=True)
+    shutil.copy(FIXTURES / "otel_openllmetry.json", tmp_path / path)
+    monkeypatch.chdir(tmp_path)
+    names: dict[str, object] = {}
+    with pytest.raises(hb.UnknownToolsError) as asked:
+        exec(compile(code, "<page>", "exec"), names)
+
+    # The page says which line stands above the list, and an empty line ends it.
+    [line] = re.findall(r"a list of tools below the line `(.+?)`", text)
+    _, _, tools = str(asked.value).partition(f"\n{line}\n")
+    rules = tools.partition("\n\n")[0].replace('"?"', '{ shell = "command" }')
+    [name] = re.findall(r'tools="(.+)"', with_tools)
+    [sections] = re.findall(r"section `(.+?)` counts for every harness, and `(.+?)` for", text)
+    for section in (line, *sections):
+        Path(name).write_text(f"{section}\n{rules}\n", encoding="utf-8")
+        exec(compile(with_tools, "<page>", "exec"), names)
+        assert capfd.readouterr().out == "[(1, 'shell'), (2, 'shell'), (3, 'shell')]\n"
+    # The name of the harness is in the path, which this code does not see.
+    Path(name).write_text(f"[my-harness]\n{rules}\n", encoding="utf-8")
+    with pytest.raises(hb.UnknownToolsError):
+        exec(compile(with_tools, "<page>", "exec"), names)

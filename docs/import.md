@@ -210,7 +210,7 @@ Halbrand knows the tools of mini-swe-agent, OpenHands SDK, OpenCode, OpenCode 2,
 
 ## Traces of OpenTelemetry
 
-Can your program send spans of [OpenTelemetry](https://opentelemetry.io), and does it write none of the other formats? Then Halbrand can read the spans, if a collector writes them into files as OTLP JSON. It knows the names that Gemini CLI, Pydantic AI, LangSmith, OpenInference, CrewAI, Google ADK and others use, and those of the GenAI conventions.
+Can your program send spans of [OpenTelemetry](https://opentelemetry.io), and does it write none of the other formats? Then Halbrand can read the spans, if a collector writes them into files as OTLP JSON. It knows the names that Pydantic AI, LangSmith, OpenInference, CrewAI, Google ADK and others use, and those of the GenAI conventions.
 
 The import uses a run only if its spans show which calls the agent made, and refuses the others. So read [Traces of OpenTelemetry](opentelemetry.md) before you record many runs. It says how to record them, what counts as a run, and what to do if one is refused.
 

@@ -45,8 +45,7 @@ fn texts(code: &str) -> Vec<String> {
         .collect()
 }
 
-/// Everything that the reader can say about a file or a run that it refuses, besides the errors that
-/// end a run in every format.
+/// Everything that the reader can say about a file or a run that it refuses.
 fn reasons() -> BTreeSet<String> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/formats/otel");
     let files = fs::read_dir(folder).unwrap().map(|file| file.unwrap());
@@ -63,6 +62,8 @@ fn reasons() -> BTreeSet<String> {
 
     let used = Regex::new(r"TraceError::(\w+)").unwrap();
     let used = used.captures_iter(&code).map(|error| error[1].to_owned());
+    // The code for all formats refuses a run that an error ended.
+    let used = used.chain(["CutShort".to_owned()]);
     for error in used.collect::<BTreeSet<_>>() {
         let of_error = Regex::new(&format!(r"\n    {error}(?: \{{|,)")).unwrap();
         let end = of_error.find(ERRORS).unwrap().start();
@@ -132,7 +133,7 @@ fn every_program_has_a_row_with_its_version_and_its_signs_of_a_call() {
 
     let sign = Regex::new("`[^`]+` = `[^`]+`|the name `[^`]+`").unwrap();
     let head =
-        "| Names read from | A tool call is a span with | Are the arguments of a call recorded? |";
+        "| Program or library | A tool call is a span with | Are the arguments of a call recorded? |";
     let listed = table(head).into_iter().map(|row| {
         let program = row[0].split(", through ").next().unwrap();
         let signs = sign.find_iter(row[1]).map(|sign| sign.as_str().to_owned());
