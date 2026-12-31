@@ -6,7 +6,7 @@
 
 ## What the answer means
 
-**It passes: "worth a test on fresh data".** Failure is not certain. That is all. The best rule was built with the names in view, and a model has to find it without them, on new runs. The [first study on real traces](https://github.com/myselfadityaranjan/halbrand/tree/main/studies/swe_bench_harness) tried 72 combinations of agents, view and cutoff. The audit passed 54 of them, and no model worked in any.
+**It passes: "worth a test on fresh data".** Failure is not certain. That is all. The best rule knows the right name of every run that it was made for. A model has to give the right names to new runs, without knowing them. The [first study on real traces](https://github.com/myselfadityaranjan/halbrand/tree/main/studies/swe_bench_harness) tried 72 combinations of agents, view and cutoff. The audit passed 54 of them, and no model worked in any.
 
 **It does not pass.** On these runs, no model that reads this view can do what you asked. But look at what you asked. The audit counts [blocks](concepts.md#block), and a block is only complete if every run of it gets its right name. A model can miss that everywhere and still name most runs. In the study of [nine agents](recognise.md), no view passes, and yet a model later names 125 of 162 runs right and 3 wrong.
 
@@ -19,8 +19,8 @@ This example uses [made-up agents](demos.md). `quick` plays the outsider. The sc
 <!-- run -->
 ```sh
 halbrand demo --traces traces
-halbrand import traces --outsider quick --out outsider.hb
-halbrand audit outsider.hb --target 20 --budget 2
+halbrand import traces --outsider quick --out audit.hb
+halbrand audit audit.hb --target 20 --budget 2
 ```
 
 <!-- printed -->
@@ -55,7 +55,7 @@ order_v1@10 is worth a test on fresh data: some rule that reads its numbers does
 In reach: blocks where some rule names all trials correctly within these limits.
 To name: the fewest outsiders that such a rule names for 20 complete blocks.
 
-Full report: outsider.hb/report/audit.json
+Full report: audit.hb/report/audit.json
 ```
 
 - **View** is what the rule may see. Most models read the numbers of a view. The line **its exact key** is about models that read the full text of the actions, and appears if its answer differs.

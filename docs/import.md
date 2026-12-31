@@ -6,7 +6,7 @@ All of it is true for `halbrand import`, `halbrand check` and `halbrand diff`. T
 
 ## Start with one folder
 
-Put one file for each run at `harness/agent/task.json`, and import the folder:
+Put one file for each run at `harness/agent/task.json`, and import the folder. Each import needs a new name after `--out`. If you have a `study.hb` already, for example from [Get started](start.md), choose another name:
 
 <!-- run -->
 ```sh
@@ -32,9 +32,7 @@ Next: halbrand check study.hb
 
 You do not need to say which format the files have. Halbrand finds out for each file.
 
-Each import needs a new name after `--out`. If you have a `study.hb` already, for example from [Get started](start.md), choose another name.
-
-- **Unreadable** traces stay in the study as failed runs. The command says why it cannot read them and names examples.
+- **Unreadable** counts two things: files that Halbrand cannot read, and [runs that something else ended](#runs-that-something-else-ended). Both stay in the study as failed runs. The command gives the reasons and names examples.
 - **Missing** means that other agents ran the task and this one has no trace of it. Every agent is expected on every task, in each harness that it was used in.
 
 Read the warnings before you go on. The study keeps them, and `halbrand check` repeats them. If you only want an answer and no study, `halbrand check traces` reads the same folder and writes nothing.
@@ -151,7 +149,7 @@ Then compare the versions:
 halbrand diff scores.hb scores.hb --agents careful,quick
 ```
 
-`print(runs)` shows the name of every run. For a score between 0 and 1, write `"score": 0.7` instead of `"solved"`. [Files of a study](data-contract.md#outcomesparquet) describes all columns. For a pipeline that does all of this, see [Check agents in CI](pipelines.md#if-your-traces-have-no-results).
+`print(runs)` shows the name of every run. If the layout names groups, a name starts with the group: `group/task/harness/agent`. If it has `{run}`, the number of the run comes last. For a score between 0 and 1, write `"score": 0.7` instead of `"solved"`. [Files of a study](data-contract.md#outcomesparquet) describes all columns. For a pipeline that does all of this, see [Check agents in CI](pipelines.md#if-your-traces-have-no-results).
 
 If you write the traces yourself, [the format of Halbrand](#a-format-you-can-write-yourself) has fields for the result.
 
@@ -171,11 +169,15 @@ A run that hit a limit, filled its context window or got stuck in a loop is not 
 | Harbor, with `--layout harbor` | `result.json` has an exception that was not the agent's doing |
 | Your own format | `status` is `failed` |
 
-A failed run stays in the study, with its cost and without its score. `check` leaves it out. `diff` counts it as not solved, because an agent that crashes more often is worse.
+A failed run stays in the study, with its cost and without its score. `check` leaves it out. `diff` counts it as not solved, because the new version may be the cause.
 
 **Some traces do not say how the run ended.** These are lists of messages, the first event log of OpenHands, single logs of Harbor, and files without an `exit_status` or a `status`. Such a run counts as complete, and the command warns and says how many there are.
 
-Look for these runs in the log of the harness. It may have the name of an error, such as those in the table above. A run without a final answer is another sign, but only if most runs of the agent have one. In some published traces, no run has one. Take the failed runs out. Then add `--partial` to `halbrand diff`, because tasks are missing on purpose. If you cannot find out, you can go on. But then a run that was cut short looks like the work of an agent that stops early.
+- **Look in the log of the harness** for the name of an error, such as those in the table above.
+- **Look for runs without a final answer.** This is a sign only if most runs of the agent have one. In some published traces, no run has one.
+- **Take the failed runs out**, and add `--partial` to `halbrand diff`, because these tasks are missing on purpose.
+
+If you cannot find out, you can go on. But then a run that was cut short looks like the work of an agent that stops early.
 
 Two cases leave no sign at all, so check them yourself: a session of Claude Code that the user interrupted, and errors in many versions of Codex.
 
@@ -200,21 +202,21 @@ Halbrand knows the tools of mini-swe-agent, OpenHands SDK, OpenCode, OpenCode 2,
 
 To compare harnesses, Halbrand sorts every tool call into one of six actions: `read`, `search`, `edit`, `run`, `test` or `other`. If it meets a tool that it does not know, it stops and lists it. A guess could look like a difference between agents.
 
-First write the list of tools into a file:
+First write the list of tools into a file. Here it is called `my-tools.toml`:
 
 <!-- run -->
 ```sh
-halbrand import traces --list-tools > tools.toml
+halbrand import traces --list-tools > my-tools.toml
 ```
 
 Then replace each `"?"` in the file by what the tool does, and import with that file:
 
 <!-- run -->
 ```sh
-halbrand import traces --tools tools.toml --out tools.hb
+halbrand import traces --tools my-tools.toml --out tools.hb
 ```
 
-The file has a section for each harness, with a line for each tool:
+The file has a section for each harness, with a line for each tool. This is an example:
 
 ```toml title="tools.toml"
 [my-harness]
@@ -231,7 +233,7 @@ shell = { shell = "command" }
 | Rule | Meaning |
 |---|---|
 | `"read"`, `"search"`, `"edit"`, `"run"`, `"test"`, `"other"` | The tool always does this. |
-| `"ignore"` | Planning and the like. It keeps its step number, but does not count as an action. |
+| `"ignore"` | For planning and the like. The study does not contain this step, but the steps after it keep their numbers. |
 | `"finish"` | The call that hands in the result. It is not a step. |
 | `{ shell = "command" }` | The tool runs the shell command in its argument `command`. The command decides. |
 | `{ python = "code" }` | The tool runs the Python code in its argument `code`. The code decides. |
@@ -252,7 +254,7 @@ The command warns if more than 10% of an agent's steps count as `other`. Little 
 - A target of a project is a `test` if a word in its name says so, as in `make unit-tests` or `npm run test:api`. A name that says that something is only prepared, such as `test-deps` or `build-tests`, is a `run`.
 - A script that has only a file name to go by, such as `./run_tests.sh` or `python test_foo.py`, is a `run`.
 - What a build is told to leave out does not count, as in `./gradlew build -x test`. In `cargo run test`, the word `test` goes to your own program, so the command is a `run`.
-- A program that Halbrand does not know counts for nothing. A command that starts nothing else is `other`. The command says how many shell commands start such a program, names some, and warns above 10%.
+- Halbrand skips a program that it does not know. A command that starts nothing else is `other`. The import says how many shell commands start such a program, names some, and warns above 10%.
 
 ## A format you can write yourself
 
@@ -268,7 +270,7 @@ If your harness is not in the table, write one JSON object for each line into a 
 {"harness": "my-harness", "agent": "model-b", "task": "fix-login", "run": 2, "status": "failed", "reason": "the machine stopped"}
 ```
 
-Its third line names a tool and not what the tool does, so it needs the `tools.toml` from above:
+Its third line names a tool and not what the tool does, so it needs rules. Save the example `tools.toml` [from above](#tools-that-halbrand-does-not-know) first:
 
 <!-- run -->
 ```sh
@@ -342,5 +344,5 @@ events = to_observations("task-01/editor/careful", actions.shared)
 ```
 
 - `actions.tools` has the names that the harness gives its tools. `actions.shared` has `read`, `search`, `edit`, `run`, `test` and `other`, so that harnesses can be compared. Each entry of these lists is a pair: the number of the step and the name.
-- For a file that is not a trace, `read_trace` returns `None`.
+- For JSON that is not a trace, `read_trace` returns `None`. For a file that is not JSON, or a trace without a usable action, it raises `TracesError`.
 - `to_observations` counts steps, not milliseconds. So the `study.toml` of your study needs [`cutoffs_steps`](settings.md#traces-without-times) instead of `cutoffs_ms`.

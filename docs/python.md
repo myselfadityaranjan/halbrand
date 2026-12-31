@@ -8,7 +8,7 @@ Python has a call for nearly every command. Each call returns its report as a di
 ```python
 import halbrand as hb
 
-study = hb.Study.from_traces("traces", "study.hb")
+study = hb.Study.from_traces("traces", "python.hb")
 report = study.check()
 print(report["answer"])
 ```
@@ -35,7 +35,7 @@ The answer is `yes`, `no` or `cannot_tell`. [Is it the agent or the harness?](ha
 | `study.report()` | `halbrand report` | [`StudyReport`](reports.md#studyreport) |
 | `study.withdraw(record, reason)` | `halbrand withdraw` | [`Withdrawal`](reports.md#withdrawal) |
 | `study.delete_withdrawn()` | `halbrand withdraw --delete` | [`Deletion`](reports.md#deletion) |
-| `hb.compare_runs(a, b)` | `halbrand compare` | [`ComparisonReport`](reports.md#comparisonreport) |
+| `hb.compare_runs("a.hb", "b.hb")` | `halbrand compare` | [`ComparisonReport`](reports.md#comparisonreport) |
 
 `halbrand diff`, which compares two versions of an agent, has no call in Python. Run the command with `--json` and read [its fields](reports.md#halbrand-diff).
 
@@ -48,7 +48,7 @@ There are four ways to get a study:
 
 `help(hb)` lists every public name. `help(hb.Study)` shows an example, and `help(hb.Study.audit)` the arguments of one call.
 
-If you press Ctrl-C, a call stops and the study stays as it was. If another program is changing the same study, a call waits until that is done. After a second it says so through Python's `logging`, under the name `halbrand`.
+If you press Ctrl-C, a call stops. If it was nearly done, its result can still be in the study. If another program is changing the same study, a call waits until that is done. After a second it says so through Python's `logging`, under the name `halbrand`.
 
 ## Types for your editor
 
@@ -74,7 +74,7 @@ print(pairs_to_watch(report))
 
 ## When something goes wrong
 
-If Halbrand refuses something, the error is an `hb.HalbrandError`, which is also a `ValueError`. The message says what is wrong and what to do. What Python itself refuses gives its usual errors, such as `PermissionError` for a file that you may not open, or `TypeError` for a folder that is not a path.
+If Halbrand refuses something, the error is an `hb.HalbrandError`, which is also a `ValueError`. The message says what is wrong and what to do. Python's own errors stay as they are, such as `PermissionError` for a file that you may not open, or `TypeError` for a folder that is not a path.
 
 <!-- run -->
 ```python
@@ -96,13 +96,11 @@ Catch one of these classes if your program should react to one kind of error onl
 | `WrongTypeError` | An argument is of a type that cannot be used. It is also a `TypeError`. |
 | `StudyNotFoundError` | The folder is not a study. It is also a `FileNotFoundError`. |
 | `UnreadableStudyError` | A file of the study is missing, was changed by hand, or is of another version. |
-| `NotReadyError` | Another step has to run first, or again. |
+| `NotReadyError` | Another command has to run first, or again. |
 | `WithdrawnError` | The record was withdrawn, or the model was made from one that was. |
 | `TracesError` | No study can be made from these traces. |
 | `UnknownToolsError` | A `TracesError`: the traces use tools that Halbrand does not know. |
 | `InternalError` | Halbrand has a bug. Please report it. |
-
-A file that cannot be opened or written gives the usual exceptions of Python, such as `PermissionError`.
 
 ## Features for a model of your own
 

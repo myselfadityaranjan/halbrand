@@ -26,7 +26,7 @@ The same traces, settings and seed give the same answer each time. Halbrand has 
 4. `halbrand-gil` turns the replayed actions into numbers, the features.
 5. `halbrand-check` compares agents within a harness and across harnesses, or two versions of an agent.
 
-If you want to train a model that names agents, three more steps follow:
+If you want to train a model that names agents, three more parts follow:
 
 1. `halbrand-westfold` plans the study. It finds missing runs and decides which tasks are for training and which are for the test.
 2. `halbrand-estel` runs the audit. It asks what any model could do with these features.
@@ -36,7 +36,7 @@ If you want to train a model that names agents, three more steps follow:
 
 | Crate | What it does |
 | --- | --- |
-| `halbrand` | Every step as one library, the program, and the made-up studies |
+| `halbrand` | Every command as one library, the program, and the made-up studies |
 | `halbrand-anor` | Settings, records and file formats that all parts share |
 | `halbrand-bundle` | Creates, reads, checks and changes `.hb` studies |
 | `halbrand-traces` | Reads the traces of agents, and the shell commands in them |
@@ -51,7 +51,7 @@ If you want to train a model that names agents, three more steps follow:
 | `halbrand-wasm` | The bridge to the browser |
 | `halbrand-silvertine` | Benchmarks |
 
-If you use Halbrand from Rust, [depend on `halbrand`](rust.md). It has all the steps of the program. You need `halbrand-check` too if you want to [compare runs that you read yourself](rust.md#compare-runs-that-you-read-yourself).
+If you use Halbrand from Rust, [depend on `halbrand`](rust.md). It has all the commands of the program. You need `halbrand-check` too if you want to [compare runs that you read yourself](rust.md#compare-runs-that-you-read-yourself).
 
 The Python code is in `python/halbrand`. The browser package is in `packages/halbrand-browser`.
 
@@ -60,7 +60,7 @@ The Python code is in `python/halbrand`. The browser package is in `packages/hal
 - **No unsafe Rust.** The compiler refuses it in every crate. Only the two bridges contain some, which PyO3 and wasm-bindgen generate.
 - **No silent overflow.** A number that gets too large stops the program, also in a release build.
 - **No code in files.** Models are stored as JSON, so opening a study never runs anything from it.
-- **All or nothing.** A step stores all its files in one change. If you stop it, the study is as it was before.
+- **All or nothing.** A command stores all its files in one change. If you stop it before that, the study is as it was.
 - **Checked when written, checked when read.** Halbrand refuses records that make no sense, and files whose checksum does not fit.
 
 ## How it is tested
@@ -73,7 +73,7 @@ The Python code is in `python/halbrand`. The browser package is in `packages/hal
 | Other software | Compare the models with scikit-learn, and the audit with an integer program in SciPy | `tests/test_hollin_recipes.py`, `tests/test_solver.py` |
 | Expected output | Compare what commands print with stored text | `crates/halbrand/tests/commands` |
 | Damage | Change files of a study and of traces. The answer must be a clear error or stay the same. | `damage.rs`, `hostile.rs` |
-| Stops | Look at the study at each moment at which a step could be killed | `crates/halbrand/tests/stops.rs` |
+| Stops | Look at the study at each moment at which a command could be killed | `crates/halbrand/tests/stops.rs` |
 | Fuzzing | Change files at random and look for a crash | [`fuzz/`](https://github.com/myselfadityaranjan/halbrand/blob/main/fuzz/README.md) |
 | Parity | Python and the browser must give the same text for the same recording, to the last digit | `tests/test_west_gate_parity.py` |
 | Conformance | Put 12 faults into complete studies, each of which must be noticed | [Conformance](conformance.md) |

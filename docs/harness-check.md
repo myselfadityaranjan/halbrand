@@ -1,6 +1,8 @@
 # Is it the agent or the harness?
 
-Two agents behave differently in your traces. The agents may differ, or the harness makes them differ. A harness is the program around a model, such as OpenHands or mini-swe-agent. It gives the model its tools and runs what the model asks for. Use `halbrand check` to find out which one it is, before you publish the comparison.
+A harness is the program around a model, such as OpenHands or mini-swe-agent. It gives the model its tools and runs what the model asks for. An agent is what you compare. Most often this is the model, such as GPT-5, without its harness.
+
+Say that two agents behave differently in your traces. The agents may differ, or the harness makes them differ. Use `halbrand check` to find out which one it is, before you publish the comparison.
 
 ## Run the check
 
@@ -88,7 +90,7 @@ YES. The gap between the scores of these agents changes with the harness.
                            openhands         0.696 vs 0.704  -0.008  [-0.134, -0.038]
 ```
 
-In mini-swe-agent, Qwen3-Coder solves 9 fewer tasks in 100 than Sonnet 4. In OpenHands, the two are almost equal. A ranking from one of the two harnesses may be wrong in the other. This YES counts each task as unrelated to the others. If you name the projects that the tasks come from, [it becomes CAN'T TELL](#related-tasks).
+In mini-swe-agent, Qwen3-Coder solves 9 fewer tasks in 100 than Sonnet 4. In OpenHands, the two are almost equal. A ranking from one of the two harnesses may be wrong in the other. This YES counts each task as unrelated to the others. If you name the repositories that the tasks come from, [it becomes CAN'T TELL](#related-tasks).
 
 | Answer | When | What to do |
 | --- | --- | --- |
@@ -98,7 +100,7 @@ In mini-swe-agent, Qwen3-Coder solves 9 fewer tasks in 100 than Sonnet 4. In Ope
 
 - This takes 10 independent tasks that both agents completed with a score in both harnesses. With fewer, the report does not ask the question.
 - Failed runs do not count. Completed runs without any action do.
-- Some runs may have a score, and others only say whether the task was solved. The check uses what more of the runs have. Solved counts as 1, and not solved as 0.
+- If some runs have a score and others only say whether the task was solved, the check uses the one that more runs have. Solved counts as 1, and not solved as 0.
 
 ## Read a YES more closely
 
@@ -117,7 +119,7 @@ If two agents ran in different versions of a harness, the version could be what 
 
 Tasks from one repository are often more alike than tasks from different ones. If you [name the groups](import.md#groups-of-related-tasks), each group counts once. The report then gives the number of groups instead of the number of tasks. If you name none, every task counts as unrelated to the others. If that is wrong, a YES can come from chance, and the intervals are too narrow.
 
-This matters in the real cases above. Their 500 tasks come from 12 projects. If each project counts once, GPT-5 against Qwen3-Coder is still a YES. For Qwen3-Coder against Sonnet 4, the answer about their actions and the one about their scores both go from YES to CAN'T TELL.
+This matters in the real cases above. Their 500 tasks come from 12 repositories. If each repository counts once, GPT-5 against Qwen3-Coder is still a YES. For Qwen3-Coder against Sonnet 4, the answer about their actions and the one about their scores both go from YES to CAN'T TELL.
 
 ## How often it is wrong
 

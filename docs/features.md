@@ -130,7 +130,7 @@ Nothing is measured across a place where something may be missing:
 - an event flagged `privacy_boundary`, `privacy_interruption`, `collection_gap` or `segment_reset`
 - a new `segment_id`
 
-Each of these is reported in the replay under `gaps`, if later events follow it. Events that arrived in conflicting versions are also listed under `quarantined`. Events in different streams are never neighbours either.
+Each of these is listed under `gaps` in the replay, if later events follow it. The replay is the record of what was known at the cutoff, and [`replay_and_extract_batch`](#extracting-features-yourself) returns it. Events that arrived in conflicting versions are also listed under `quarantined`. Events in different streams are never neighbours either.
 
 Lost events alone never make a result `degraded`, and events lost at the end of a recording do not even leave a gap. So count what your recorder loses, and store the number as [`dropped_events`](browser.md#lost-events) of the run. A study then neither trains on that run nor names it. If you extract features yourself, leave such runs out.
 

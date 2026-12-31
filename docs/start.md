@@ -72,7 +72,7 @@ Think of a guessing game. You see two runs of the same task in the same harness,
 | `across` | The classifier learned in the other harness. |
 | `->` | What to do now. |
 
-Now compare the two rows. Within a harness, the twins are easy to tell apart: 88% after 5 steps. Across harnesses, the classifier is right only 15% of the time, so it takes one twin for the other. What it learned was a habit of the harness and not of the agent. If both rows were 88%, the difference would belong to the agents.
+Now compare the two rows. Within a harness, the twins are easy to tell apart: 88% after 5 steps. Across harnesses, the classifier is right only 15% of the time, so it confuses the twins. What it learned was a habit of the harness and not of the agent. If both rows were 88%, the difference would belong to the agents.
 
 From 88% to 15% is a drop of 73 points. The answer is YES if the drop is at least 10 points at any cutoff and chance does not explain it.
 
@@ -178,7 +178,7 @@ Nothing was written. To keep these runs as a study, use halbrand import.
 
 ### Are all runs there?
 
-Look at this before you trust an answer. Import the folder, and compare the table with what you expect. If you have a `study.hb` already, for example from the README, choose another name:
+Look at this before you trust an answer. Import the folder, and compare the table with what you expect. If you have a `study.hb` already, choose another name:
 
 <!-- run -->
 ```sh
@@ -196,7 +196,7 @@ Imported 60 tasks into study.hb
 ```
 
 - **Traces** are the runs that could be read.
-- **Unreadable** are files without a usable trace. The text below the table says why.
+- **Unreadable** counts two things: files without a usable trace, and [runs that something else ended](import.md#runs-that-something-else-ended), such as the machine. Both stay in the study as failed runs. The text below the table gives the reasons.
 - **Missing** are runs without a file. Halbrand expects every agent to run every task in each harness where it ran at all.
 
 Read the lines that start with `Warning:` too. They name what could mislead you, such as two agents in different versions of a harness.
@@ -246,7 +246,7 @@ Name the harness in what you say about these agents. Do not write "`twin-a` star
 
 A YES does not mean that your traces are wrong. It also does not say which agent is better.
 
-To compare the agents within one harness, put its traces into a folder of their own, such as `one/openhands/...`. Then run `halbrand diff one one --agents gpt-5,sonnet-4`. The report calls the first agent the old version and the second one the new version. `halbrand check` cannot answer this, because it needs two harnesses.
+To compare the agents within one harness, put its traces into a folder of their own, such as `one/openhands/...`. Then run `halbrand diff one one --agents gpt-5,qwen3-coder`. The report calls the first agent the old version and the second one the new version. Read the part "Does it act differently?". The first answer is about results, and says CAN'T TELL if your traces have none. `halbrand check` cannot compare agents in one harness, because it needs two.
 
 ### After NO
 
@@ -267,7 +267,7 @@ A YES or a CAN'T TELL can also have another reason, such as two agents that neve
 
 Did you change the prompt or the model of your agent? Run the old and the new version on the same tasks in the same harness, and put the traces of each into a folder of its own. Then `halbrand diff traces-old traces-new` compares the two folders.
 
-To try it on the made-up traces, take `quick` for the new version of `careful`. One folder can stand on both sides:
+To try it on the made-up traces, let `quick` be the new version of `careful`. One folder can stand on both sides:
 
 <!-- run -->
 ```sh
@@ -298,7 +298,7 @@ The old version solved 70.8% of its runs, and the new one 39.2%. The true loss i
 | `a comparison needs at least two agents` | The folder has one agent only, and `check` and `import` need two. To compare two versions of one agent, use `halbrand diff OLD NEW`. |
 | `does not know what some tools in these traces do` | The message ends with lines for a file. Save them as `tools.toml`, replace each `"?"` by what the tool does, and add `--tools tools.toml`. |
 | `none of the ... traces in ... can be read` | The message gives the most common reason. If it says that the format may not be supported, write the traces in [a format of your own](import.md#a-format-you-can-write-yourself). |
-| `but the file says that it is` | The path and the content of the file name two different tasks. Compare your layout with [these examples](import.md#if-your-files-are-laid-out-differently). If it is right, rename the file, or write `*` instead of `{task}`. |
+| `but the file says that it is` | The path and the content of the file name two different tasks. Compare your layout with [these examples](import.md#if-your-files-are-laid-out-differently). If it is right, rename the file. If every file says its task, you can also write `*` instead of `{task}`. |
 | `holds runs of several agents` | `diff` compares one agent on each side. Choose them with `--agents OLD,NEW`. |
 | `already holds a study` | Add `--out` with a new name. If you do not need the old study, you can also delete its folder. |
 | `already exists and is not an empty folder` | Use the traces that are there, or give another name after `--traces`. |

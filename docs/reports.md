@@ -64,7 +64,7 @@ Most commands also store their report in the study, without `format` and `comman
 | `halbrand compare` | [`ComparisonReport`](#comparisonreport) | none |
 | `halbrand withdraw` | [its own fields](#halbrand-withdraw) | none |
 
-In Python, the steps of a [`Study`](python.md) return the same reports as dicts. A name such as `CheckReport` is their type in `halbrand.reports`, for editors and type checkers.
+In Python, the calls of a [`Study`](python.md) return the same reports as dicts. A name such as `CheckReport` is their type in `halbrand.reports`, for editors and type checkers.
 
 ## `halbrand check`
 
@@ -106,7 +106,7 @@ Could the harness explain the difference between two agents?
 | `tasks_needed` | whole number or null | If the answer is CAN'T TELL for lack of tasks: about how many tasks should settle it, [if the harness does not matter](method-check.md#the-number-of-tasks-that-a-report-asks-for). |
 | `enough_with_held_back` | true or false | Whether the check would have had enough tasks with those that a plan keeps for later tests. |
 | `runs` | whole number | Runs that were compared. |
-| `runs_left_out` | list of whole numbers, not always there | For each agent, more runs of these tasks that nothing could be compared with. Only there if there are any. |
+| `runs_left_out` | list of whole numbers, not always there | For each agent, how many other runs of these tasks were left out, because the other agent had no run to compare them with. The field is left out if there are none. |
 | `steps` | list of [`AtCutoff`](#atcutoff) | The numbers behind the answer, one entry for each cutoff. |
 
 ### `AtCutoff`
@@ -123,7 +123,7 @@ How often a classifier says correctly which of two runs is whose, if it sees the
 | `p` | number | The chance of such a drop if there were none. |
 | `real` | true or false | Whether chance does not explain the drop, allowing for all tests of the report. |
 | `carries_over` | true, false or null | Whether what sets the agents apart is the same in both harnesses. Null if these tasks do not settle it. |
-| `length_alone` | [`LengthAlone`](#lengthalone) or null | What a classifier finds out that only sees how many actions each run had done. Null if some run does not say how long it was. |
+| `length_alone` | [`LengthAlone`](#lengthalone) or null | The result of a classifier that only sees how many actions each run had done. Null if some run does not say how long it was. |
 
 ### `LengthAlone`
 
@@ -213,7 +213,7 @@ If the versions ran in several harnesses, each task counts once for each harness
 | --- | --- | --- |
 | `results` | [results](#results) | Whether the new version does worse. |
 | `unknown` | list of [counts](#runs-without-a-result) | Runs without a usable result: first of the old version, then of the new one. |
-| `behaviour` | [behaviour](#behaviour) or null | Whether the versions act differently. Null if not both have recorded actions on the same tasks. |
+| `behaviour` | [behaviour](#behaviour) or null | Whether the versions act differently. Null if there is no task on which both versions have recorded actions. |
 | `cost` | [change](#a-change) or null | The cost of a run in US dollars. Null if it is not known for both. |
 | `harness_changes` | object of lists of lists of [runs](#runs-in-one-version-of-a-harness) | With `--with-harness`: each harness that ran in several versions, with the runs of the old and of the new version of the agent. |
 | `other_harnesses` | object of lists of whole numbers | How many runs of the old and of the new version were left out, by harness, because the versions have no task in common there. |
@@ -372,7 +372,7 @@ One tool of a harness.
 
 ### `StudyReport`
 
-Each step has its own report. It is null if the step did not run yet, or if its result may no longer be used.
+Each command has its own report. It is null if the command did not run yet, or if its result may no longer be used.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -456,7 +456,7 @@ What a view measures.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `scope` | text | Always `study_plan`. |
-| `status` | [`CoverageStatus`](#coveragestatus) | How far the runs for the parts `fit` and `selection` are. |
+| `status` | [`CoverageStatus`](#coveragestatus) | Whether runs are missing in the parts `fit` and `selection`. |
 | `complete` | true or false | Whether the agents can be compared and no part lacks a run. Then the exit code is 0. |
 | `assigned_trials` | whole number | All runs in the study, apart from the withdrawn ones. |
 | `withdrawn_trials` | whole number | The withdrawn runs. |
@@ -475,7 +475,7 @@ What a view measures.
 | `splits` | [`SplitOrigin`](#splitorigin) | Who divided the tasks into parts. |
 | `training_refused` | text or null | Why no model may be trained on this study, if that is so. |
 | `warnings` | list of texts | All warnings, including the ones in `design_problems`. |
-| `design_problems` | list of [`DesignProblem`](#designproblem) | The warnings that also apply to the results of later steps. |
+| `design_problems` | list of [`DesignProblem`](#designproblem) | The warnings that also apply to the results of later commands. |
 | `splits_materialized` | true or false | Always `true`. |
 
 ### `CollectionPlan`
@@ -569,7 +569,7 @@ A warning about the study that limits later results.
 | --- | --- | --- |
 | `code` | [`WarningCode`](#warningcode) | Which warning it is. |
 | `text` | text | The warning. |
-| `limits` | list of [`LimitedStep`](#limitedstep) | The steps whose results it limits. |
+| `limits` | list of [`LimitedStep`](#limitedstep) | The commands whose results it limits. |
 
 ## `halbrand audit`
 

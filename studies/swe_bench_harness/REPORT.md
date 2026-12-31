@@ -8,6 +8,11 @@ Some words in this report:
 - The **notebook** check is what an analyst might do without Halbrand. It says yes if a simple classifier tells the two models apart much better than a guess.
 - The **zero-budget** check says yes if enough tasks can be named right without giving any outsider a name. The **exact audit** allows a few outsiders to get one.
 - **Tolerant** means that up to 5% of the runs of known models may get a wrong name.
+- A **trial** is a run. **Known** models are the two that a classifier may name, and **outsiders** are the other two.
+- A **harness shortcut** is a difference that a classifier learned from the harness and not from the model.
+- The **naming gate** decides when a classifier may give a name. A **threshold** is the lowest score that a name needs.
+
+[Concepts](../../docs/concepts.md) explains these words, and the others such as view and cutoff.
 
 ## Findings
 

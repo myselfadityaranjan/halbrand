@@ -75,7 +75,7 @@ def test_the_error_rates_in_the_readme_are_those_of_the_studies() -> None:
     worst = max(row["worse"] for row in versions if row["change"] == 0)
     assert f"At most {worst}% of the studies of each kind said WORSE." in README
     real = json.loads((ROOT / "studies/diff_check/real.json").read_text("utf-8"))
-    assert f"it was at most {max(row['worse'] for row in real)}%." in README
+    assert f"Then at most {max(row['worse'] for row in real)}% said WORSE." in README
     related = json.loads((ROOT / "studies/diff_check/related.json").read_text("utf-8"))
     worst = max(row["worse"] for row in related if not row["named"])
     assert f"and {worst:.0f}% got a false WORSE from `diff`" in README

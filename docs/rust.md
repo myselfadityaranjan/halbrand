@@ -16,6 +16,8 @@ halbrand = { git = "https://github.com/myselfadityaranjan/halbrand", default-fea
 
 It needs Rust 1.89 or later. `default-features = false` leaves out the command line and its dependencies.
 
+Run your program with `cargo run --release`. Without `--release`, a check takes many times longer.
+
 `cargo doc --package halbrand --open` shows the documentation of every type.
 
 ## Check a folder of traces
@@ -69,7 +71,7 @@ let options = ImportOptions {
     cutoffs: vec![5, 10],
     ..ImportOptions::default()
 };
-let (study, import) = Study::import("traces", "study.hb", &options)?;
+let (study, import) = Study::import("traces", "rust.hb", &options)?;
 println!("{} tasks", import.tasks);
 for warning in &import.warnings {
     println!("Warning: {warning}");
@@ -121,7 +123,7 @@ do not merge: The new version solves fewer tasks.
 ```rust
 use halbrand::{AuditOptions, EstimatorName, FitOptions, Study, TestOptions};
 
-let study = Study::open("study.hb");
+let study = Study::open("rust.hb");
 study.plan()?;
 let audit = study.audit(&AuditOptions {
     target: Some(20),
@@ -169,7 +171,7 @@ white_tree
 use halbrand::records::{AssignmentRecord, PlannedRole, TerminalStatus};
 use halbrand::{NewStudy, Study};
 
-let settings = std::fs::read_to_string("study.hb/study.toml")?;
+let settings = std::fs::read_to_string("rust.hb/study.toml")?;
 let study = Study::create("my-study.hb", &settings, NewStudy::default())?;
 study.bundle().write_assignments(&[AssignmentRecord {
     trial_id: "task-1/terminal/careful".into(),
@@ -219,7 +221,7 @@ A call can take a while. Another thread can stop it:
 ```rust
 use halbrand::{Error, Study};
 
-let study = Study::open("study.hb");
+let study = Study::open("rust.hb");
 let stop = study.stop_signal();
 std::thread::spawn(move || stop.stop()).join().unwrap();
 assert!(matches!(study.check(), Err(Error::Stopped)));
@@ -227,7 +229,7 @@ assert!(matches!(study.check(), Err(Error::Stopped)));
 
 A call that was stopped stores nothing. The signal also stops every later call of this `Study`, so open the study again to go on. `ImportOptions` has a field `stop` for `check_traces`, `diff` and `Study::import`.
 
-If another program is changing the same study, a call waits until that is done. `Study::open("study.hb").on_wait(|message| eprintln!("{message}"))` says so after a second.
+If another program is changing the same study, a call waits until that is done. `Study::open("rust.hb").on_wait(|message| eprintln!("{message}"))` says so after a second.
 
 ## Compare runs that you read yourself
 
@@ -317,7 +319,7 @@ YES. How strongly is not known, because these runs have no features.
   the second question.
 ```
 
-`report.to_markdown()` gives the same report to paste into a pull request, and `serde_json::to_string(&report)` gives all numbers.
+`report.answer()` gives the answer, without the `found` of the example above. `report.to_markdown()` gives the same report to paste into a pull request, and `serde_json::to_string(&report)` gives all numbers.
 
 What a run can say about itself:
 

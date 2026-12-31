@@ -8,7 +8,7 @@ You can try every command without traces of your own. Three made-up studies come
 | `companion` | Two agents that do the same things in another order, and three [outsiders](concepts.md#listed-agent-and-outsider) | A model that should stay silent |
 | `nine-agents` | Nine agents and three outsiders on 30 tasks in three harnesses | [A recognition study](recognise.md) from the plan to the test |
 
-Each one is a normal study, so every other command works on it.
+Each one is a normal study, so every other command works on it. If you have a `demo.hb` or a `nine.hb` already, choose other names after `--out`.
 
 ## Coding agents in two harnesses
 
@@ -100,7 +100,7 @@ What is known about companion.hb
 ...
 ```
 
-Both agents do each action equally often, so counting cannot tell them apart. The order of the actions could: a rule that reads it is right in 80% of the runs. The model stays silent all the same. In calibration, an outsider does exactly what a listed agent does in half of its runs. A model that names this agent would also name the outsider in those runs. The limit is 10% of the runs of outsiders, so this model may name nobody. [Models and the sealed test](protocols.md) explains this rule.
+Both agents do each action equally often, so counting cannot tell them apart. The order of the actions could: a rule that reads it is right in 80% of the runs. The model stays silent all the same. In calibration, half of the runs of one outsider look exactly like runs of a listed agent. A model that names this agent would also name the outsider in those runs. The limit is 10% of the runs of outsiders, so this model may name nobody. [Models and the sealed test](protocols.md) explains this rule.
 
 ## Other studies of the same kind
 

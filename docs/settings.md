@@ -85,7 +85,7 @@ A name of an action has 1 to 48 characters: ASCII letters, digits, `-`, `_` or `
 
 ## `[audit]`: what the audit asks
 
-[The audit](feasibility.md) explains the question. The options of [`halbrand audit`](commands.md#halbrand-audit) change the first three for one run.
+[The audit](feasibility.md) explains the question. The options of [`halbrand audit`](commands.md#halbrand-audit) replace the first three for one call.
 
 | Setting | Type | Default | Allowed values | What it does |
 | --- | --- | --- | --- | --- |

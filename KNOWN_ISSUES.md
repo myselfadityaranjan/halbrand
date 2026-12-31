@@ -35,10 +35,10 @@ All results on real traces come from one public set: about 4,500 readable runs o
 
 ## Studies
 
-- **Name related tasks before the first plan.** If you record a `task_lineage` later, and it joins tasks that are already in different parts, every step refuses the study. Then you need a new study.
+- **Name related tasks before the first plan.** If you record a `task_lineage` later, and it joins tasks that are already in different parts, every command refuses the study. Then you need a new study.
 - **A field in `group_by` may be needed for every run.** If it differs between the runs of one task, record it for all of them before you plan.
 - **Model names must differ in more than upper and lower case.** This concerns `RunBundle.write_model` in Python. On most Macs and Windows PCs, `M` and `m` are one file, and reading the first one fails with a checksum error.
-- **A study from a newer version may not open.** If its tables have columns that your version does not know, the steps ask for the version that wrote it. `halbrand withdraw --delete` still works.
+- **A study from a newer version may not open.** If its tables have columns that your version does not know, the commands ask for the version that wrote it. `halbrand withdraw --delete` still works.
 - **Very large whole numbers in your own fields of `manifest.json` are rounded.** This happens to numbers with more than 64 bits. Store them as text.
 - **The report of an import can contain a word from a command.** If Halbrand does not know the program that a command starts, it keeps its name in `report/import.json`. In a broken command, this can be any word, even a password. Read this file before you share a study.
 - **`report --format md` prints names as they are.** A name can contain a link or a picture. Read the page before you post a report on someone else's study. `diff --markdown` is safe, because it prints names as code.
@@ -55,5 +55,5 @@ All results on real traces come from one public set: about 4,500 readable runs o
 
 Use `main` instead if you can. If you cannot:
 
-- **Do not rely on its audit, on how many unknown agents its models reject, or on its withdrawals.** Each of these can be wrong. [The changelog](CHANGELOG.md) lists what was fixed since.
+- **Do not rely on its audit, on how often its models give outsiders a name, or on its withdrawals.** Each of these can be wrong. [The changelog](CHANGELOG.md) lists what was fixed since.
 - **Open only `.hb` studies that you made yourself.** Version 0.1.0 stores models as Python pickles, and evaluating a study can run code that someone hid in it.

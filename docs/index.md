@@ -1,6 +1,6 @@
 # Halbrand
 
-A **harness** is the program around a model, such as OpenHands or mini-swe-agent. It gives the model its tools and runs what the model asks for. While an agent works on a task, the harness writes what happens into a file, the **trace**.
+A **harness** is the program around a model, such as OpenHands or mini-swe-agent. It gives the model its tools and runs what the model asks for. An **agent** is what you compare. Most often this is the model, such as GPT-5, without its harness. While an agent works on a task, the harness writes what happens into a file, the **trace**.
 
 Two AI agents behave differently in your traces. Could the harness explain the difference? Halbrand reads the traces and answers YES, NO or CAN'T TELL. Try it on made-up agents:
 

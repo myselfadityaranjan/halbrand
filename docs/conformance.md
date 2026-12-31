@@ -12,7 +12,7 @@ One test puts all twelve into complete studies, one at a time. It runs each stud
 | 4 | The source gives only totals, and the order of the events is made up | Refuse features that need the order, and still allow counts |
 | 5 | A task can be solved in each harness alone, but not in both at once | Say that no view passes. An [outsider](concepts.md#listed-agent-and-outsider) that stands in the way of two tasks counts once. |
 | 6 | Outsiders look like a listed agent, or two listed agents look the same | Count every outsider that would get a name, or say `impossible`. A search that was stopped is `unresolved`. |
-| 7 | The model never gives a name | Report that it named nobody, with no error rate, and fail the check of how many runs were named |
+| 7 | The model never gives a name | Report that it named nobody, give no error rate, and say that it named too few runs |
 | 8 | The test uses a device that training never saw | Keep the model and its limits as they were, and report the new device on its own |
 | 9 | Some runs left nothing behind | Count them in every total, and say why they are empty |
 | 10 | The stored model expects its inputs in another order | Refuse the model, even though the number of inputs is right |

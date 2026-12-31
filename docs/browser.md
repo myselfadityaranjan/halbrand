@@ -108,7 +108,7 @@ A web page counts time from when it was opened, and does not know when its event
 `to_server_clock` in Python and `toServerClock` of the engine in JavaScript do the same. [The README of the package](https://github.com/myselfadityaranjan/halbrand/blob/main/packages/halbrand-browser/README.md#on-the-server) shows how to load the engine. Both take two numbers in milliseconds:
 
 - `received_ms` is when the batch arrived, counted from the start of the run.
-- `device_offset_ms` is what to add to a time of the device to get the time of the server. The difference between `received_ms` and the page's own clock at the moment of sending is a good estimate. It is too late by the time that the batch was on its way.
+- `device_offset_ms` is what to add to a time of the device to get the time of the server. The difference between `received_ms` and the page's own clock at the moment of sending is a good estimate. With this estimate, all times are a little too late: by the time that the batch needed to reach your server.
 
 What happens to the events:
 
@@ -142,7 +142,7 @@ A browser does not know where `@halbrand/browser` is. Tell it with an import map
 
 ## If the WebAssembly file is not found
 
-`HalbrandBrowserEngine.load()` looks for `halbrand_wasm_bg.wasm` next to the JavaScript of the package. Browsers without a bundler and Vite find it there. esbuild does not copy the file by itself, so give it `--loader:.wasm=file` and pass the address:
+`HalbrandBrowserEngine.load()` looks for `halbrand_wasm_bg.wasm` in the folder `pkg` of the package. Vite finds it there. So do browsers without a bundler, if your server hands out the folders `dist` and `pkg`. esbuild does not copy the file by itself, so give it `--loader:.wasm=file` and pass the address:
 
 <!-- not run: it needs esbuild and a web page -->
 ```js

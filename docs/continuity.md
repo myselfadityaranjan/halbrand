@@ -2,9 +2,9 @@
 
 Halbrand has functions that compare a later session of a person with earlier sessions of the same person. They look at things such as the time between two keys, and say how far the later session is from the earlier ones.
 
-> **Experimental.** These functions were only tried on made-up people. No command uses them, and a [study](concepts.md#study) cannot. Use them only for research with people who agreed to take part, and read [Responsible use](responsible-use.md) first. How somebody types or points can be personal data.
+> **Experimental.** These functions were only tried on made-up people. No command uses them, and you cannot use them in a [study](concepts.md#study). Use them only for research with people who agreed to take part, and read [Responsible use](responsible-use.md) first. How somebody types or points can be personal data.
 
-A later session is called a **probe**. It is compared with the one profile that it claims to belong to. The functions never search for a person among many.
+The earlier sessions of a person make a **profile**. A later session is called a **probe**. It is compared with one profile only: that of the person whom it claims to come from. The functions never search for a person among many.
 
 ## See what it can and cannot do
 
@@ -110,7 +110,7 @@ Without a distance, `state` and `reason` say why:
 
 ### 4. The threshold
 
-`select_continuity_threshold` chooses the largest distance that still counts as the same person. It accepts as many genuine probes as it can while at most 5% of the strangers match. `max_false_match_rate` changes this limit.
+`select_continuity_threshold` chooses the largest distance that still counts as the same person. It accepts as many probes of the right person as it can, while at most 5% of the strangers match. `max_false_match_rate` changes this limit.
 
 It warns if there are too few people to show that the limit holds. Without a single false match among 10 people, the 95% interval still reaches 30.8%. It takes 72 people to bring it down to 5%.
 

@@ -30,7 +30,7 @@ A folder whose name ends in `.hb`. It contains the runs, the settings in `study.
 
 ### Step
 
-One action of an agent, such as reading a file or running the tests. Steps are counted from the start of the run.
+One action of an agent, such as reading a file or running the tests. Steps are counted from the start of the run. On the pages about [recognising agents](recognise.md), a step is also one of the commands `plan`, `audit`, `fit` and `test`.
 
 ### Event
 

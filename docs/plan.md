@@ -2,7 +2,7 @@
 
 `halbrand plan` answers one question: does every agent have a run of every task in every harness? If not, it says which runs to collect. It also decides which tasks a model may learn from, and which ones nobody looks at until the final test.
 
-You need a plan only if you want to [recognise agents](recognise.md). `halbrand check` works without one.
+You need a plan only if you want to [recognise agents](recognise.md). `halbrand check` works without one. You cannot undo a plan. From then on, `halbrand check` leaves the test tasks of this study alone.
 
 <!-- run -->
 ```sh
@@ -38,7 +38,7 @@ Chance is 67% here because agent A made two thirds of these runs. Always saying 
 | Answer | `status` in `--json` | What to do |
 | --- | --- | --- |
 | YES | `crossed` | Go on with `halbrand audit`. |
-| NOT YET | `collect` | Collect the runs in the list. You can train without them, with a warning. |
+| NOT YET | `collect` | Collect the runs in the list, and [add them to the study](#when-you-add-runs). You can train without them, with a warning. |
 | NO | `confounded_no_overlap` | Run the agents in the same harness. Some agents share none with the others, not even through a third agent, so a difference between them could come from the harness. `halbrand fit` refuses. |
 
 The status looks at the `fit` and `selection` tasks only, because a model is made from those. The command exits with 0 if no run is missing in any part, with 3 if one is, and with 2 if the study cannot be planned.
@@ -47,7 +47,7 @@ The status looks at the `fit` and `selection` tasks only, because a model is mad
 
 ## Which runs are expected
 
-Every listed agent should run every task in each harness that any listed agent used. So if you tried a harness on one task only, the plan asks for runs in it on all other tasks. If a task was run more than once in the same way, one usable run is enough.
+Every listed agent should run every task in each harness that any listed agent used. So if you tried a harness on one task only, the plan asks for all other tasks in this harness too. If a task was run more than once in the same way, one usable run is enough.
 
 A run can be used if it finished and lost no events. An import takes care of the rest. If you [write the records yourself](data-contract.md#build-a-study-from-your-own-records), four more rules matter:
 
@@ -81,14 +81,14 @@ The first plan decides which task goes where. It uses `seed`, the names of the t
 
 If one agent always ran on a Mac and the other on Linux, a model can tell them apart without looking at what they did. So the plan tries to name the agent from the [recording setup](concepts.md#recording-setup) alone, on tasks that it did not learn from. It uses all fields together, each field, and each pair of fields.
 
-It warns if this beats always naming the most common agent by at least 10 points, and chance does not explain it. The warning names the fields. Every later result repeats it.
+The simplest guess is to always give the name of the most common agent. The plan warns if the recording setup is right at least 10 points more often than this guess, and chance does not explain it. The warning names the fields. Every later result repeats it.
 
-- **Two fields can say together what neither says alone.** Say agent A ran on a Mac in one harness and on Linux in the other, and agent B the other way round. Then platform and harness together name the agent every time. Three or more fields are not searched for such a combination.
+- **Two fields can give the agent away together, even if neither does so alone.** Say agent A ran on a Mac in one harness and on Linux in the other, and agent B the other way round. Then platform and harness together name the agent every time. Three or more fields are not searched for such a combination.
 - **No warning is no proof.** With 4 tasks, the plan only notices a setup that names the right agent in every run. It also warns by mistake in up to 8% of simulated studies. [Known issues](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md) has the numbers.
 
 ## Plan before you have all runs
 
-This also needs [records of your own](data-contract.md#build-a-study-from-your-own-records). You can register every run at the start, and the plan shows what is left. It needs one run of a listed agent with a label and a context record, because such records name the harnesses to compare. You can write them before the run starts.
+You can do this only if you [write the records yourself](data-contract.md#build-a-study-from-your-own-records). You can register every run at the start, and the plan shows what is left. It needs one run of a listed agent with a label and a context record, because such records name the harnesses to compare. You can write them before the run starts.
 
 Record two things early, because a later record can show that related tasks were already split, and Halbrand then refuses to go on:
 
@@ -97,7 +97,9 @@ Record two things early, because a later record can show that related tasks were
 
 ## When you add runs
 
-Write the larger tables and run `halbrand plan` again. No run changes its part:
+**If you imported traces**, put the new files into the same folder. Import the folder again with a new name after `--out`, and plan the new study. An import never changes a study that is there. Do this before you train, because the new study divides the tasks again.
+
+**If you write the records yourself**, write the tables again with the old and the new runs, and run `halbrand plan` again. No run changes its part:
 
 - A new run of a known task joins the part of that task.
 - A new task goes to the part that lacks the most tasks. Fit, test and calibration come first if one of them has no task of a listed agent.

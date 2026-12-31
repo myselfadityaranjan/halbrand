@@ -8,7 +8,7 @@ Put the traces of your agents in a folder as `harness/agent/task.json`. This rea
 use halbrand::{ImportOptions, Study};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (study, _) = Study::import("traces", "study.hb", &ImportOptions::default())?;
+    let (study, _) = Study::import("traces", "from-rust.hb", &ImportOptions::default())?;
     println!("{}", study.check()?);
     Ok(())
 }

@@ -28,7 +28,7 @@ There was no version 0.2.
 - `halbrand demo` shows a YES and a NO on made-up agents. `halbrand demo --traces` writes made-up traces to try the commands on.
 - Cutoffs can be counted in steps, for traces without times.
 - Python has a type for every report, and exact errors such as `NotReadyError`. [Using Halbrand from Python](docs/python.md).
-- [The Rust library `halbrand`](docs/rust.md) has every step of a study.
+- [The Rust library `halbrand`](docs/rust.md) has every command.
 - There is a first [study on real traces](studies/swe_bench_harness/REPORT.md).
 
 ### Breaking changes
@@ -40,7 +40,7 @@ There was no version 0.2.
 | `plan`, `audit`, `fit`, `test`, `compare` and `demo` print text instead of JSON. | Add `--json`. The fields have changed too: see [Reports as JSON](docs/reports.md). |
 | `halbrand demo` shows the harness check. | For the old demo, use `--preset companion`. |
 | Unknown settings in `study.toml`, and settings that cannot work, are errors. | Correct the setting that the error names. [All settings](docs/settings.md). |
-| `claim = "operator_mode"` is refused, because no step could answer it. | Use `model_family` or `model_release` if the study compares agents. |
+| `claim = "operator_mode"` is refused, because no command could answer it. | Use `model_family` or `model_release` if the study compares agents. |
 | `Study.audit`, `train` and `evaluate` have no `extract_options`. | Write these options under `[extract]` in `study.toml`. |
 | `compute_frontier` has no `bnb_width_limit` and `bnb_node_budget`. | Use `work_limit` and `time_limit_s`. |
 | `RunBundle.write_model` needs `sources`. | Give the ids of the runs that the model was made from. |
@@ -62,12 +62,12 @@ Each of these could make a result of 0.1.0 wrong.
 - The audit did not look at the same features as the models.
 - A search that was not finished was reported as "no view passes". It is now `unresolved`.
 - A high `solver_width_cap` gave wrong answers, and `max_known_errors` had no effect.
-- A study without unknown agents could pass.
+- A study without outsiders could pass.
 
 **Models and the test**
 
 - The naming gate opened without enough evidence. It now stays shut and says why.
-- The limit for naming unknown agents was tested on agents that the model had already seen.
+- The limit for naming outsiders was tested on agents that the model had already seen.
 - The runs that chose the model also set its gate.
 - Failed runs were used for training.
 - Agents that share no harness could count as comparable.
@@ -79,7 +79,7 @@ Each of these could make a result of 0.1.0 wrong.
 
 - A withdrawal did not reach every model and report. It now does, and `--delete` also removes the records.
 - A changed or damaged file was not noticed. Every file is now checked when it is read.
-- A step that was stopped could leave a broken study. A step now stores everything or nothing.
+- A command that was stopped could leave a broken study. A command now stores everything or nothing.
 - Free text, impossible times and labels that contradict each other were stored. They are now refused.
 - `vary`, `group_by`, `claim` and `retention_days` had no effect.
 

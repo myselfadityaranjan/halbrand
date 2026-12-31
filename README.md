@@ -7,7 +7,7 @@
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](https://github.com/myselfadityaranjan/halbrand/blob/main/pyproject.toml)
 [![Rust 1.89+](https://img.shields.io/badge/Rust-1.89%2B-orange.svg)](https://github.com/myselfadityaranjan/halbrand/blob/main/Cargo.toml)
 
-A harness is the program around a model. It gives the model its tools and runs what the model asks for. OpenHands and mini-swe-agent are two of them. If two agents behave differently, could the harness explain the difference? Halbrand reads the traces of their runs, which are the files that the harness wrote, and answers YES, NO or CAN'T TELL.
+A harness is the program around a model. It gives the model its tools and runs what the model asks for. OpenHands and mini-swe-agent are two of them. An agent is what you compare. Most often this is the model, such as GPT-5, without its harness. If two agents behave differently, could the harness explain the difference? Halbrand reads the traces of their runs, which are the files that the harness wrote, and answers YES, NO or CAN'T TELL.
 
 This is a part of its answer for two models that worked on the 500 tasks of SWE-bench Verified in both harnesses. The traces are public:
 
@@ -86,7 +86,7 @@ Halbrand reads the traces of:
 ```python
 import halbrand as hb
 
-study = hb.Study.from_traces("traces", "study.hb")
+study = hb.Study.from_traces("traces", "from-python.hb")
 print(hb.report_text("check", study.check()))
 ```
 
@@ -95,7 +95,7 @@ print(hb.report_text("check", study.check()))
 use halbrand::{ImportOptions, Study};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (study, _) = Study::import("traces", "study.hb", &ImportOptions::default())?;
+    let (study, _) = Study::import("traces", "from-rust.hb", &ImportOptions::default())?;
     println!("{}", study.check()?);
     Ok(())
 }
@@ -109,9 +109,9 @@ Halbrand is alpha software. Do not use the results of v0.1.0, the only published
 
 - **`check` rarely says YES by mistake.** We made up agents for which the harness does not matter, and ran 80 to 200 studies of each kind and size. In the worst case, 7 of 200 said YES.
 - **`check` often says CAN'T TELL.** With 100 tasks and a harness that does not matter, 4 of 5 studies ended that way.
-- **`diff` rarely says WORSE by mistake.** We made up versions that do not differ, and named the groups of related tasks. At most 3.1% of the studies of each kind said WORSE. If a coin decided for each task which of two real agents played the new version, it was at most 3.2%.
+- **`diff` rarely says WORSE by mistake.** We made up versions that do not differ, and named the groups of related tasks. At most 3.1% of the studies of each kind said WORSE. We also took runs of real agents, and let a coin decide for each task which of two agents is the new version. Then at most 3.2% said WORSE.
 - **Both need to know which tasks are related**, for example because they come from one repository. [Name their groups](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/import.md#groups-of-related-tasks). In the worst cases that we tried without names, 91 of 200 studies got a false YES from `check`, and 35% got a false WORSE from `diff`.
-- **Nobody has recognised real agents reliably with it.** [Our study](https://github.com/myselfadityaranjan/halbrand/tree/main/studies/swe_bench_harness) trained classifiers for 72 combinations of agents and of what a classifier may see. None met the rules that we had fixed beforehand.
+- **Nobody has recognised real agents reliably with it.** [Our study](https://github.com/myselfadityaranjan/halbrand/tree/main/studies/swe_bench_harness) tried 72 cases. They differ in the agents, in what a classifier sees of a run, and in how much of the run it sees. In no case did a classifier meet the rules that we had fixed beforehand.
 - **Much has never been tried.** Only published traces of mini-swe-agent and OpenHands were read. We wrote the import of the other formats from their source code and documentation, and never tried it on files from real runs. It may refuse your file or read it wrongly. `diff` has not been tried on two versions of one real agent.
 
 ## More

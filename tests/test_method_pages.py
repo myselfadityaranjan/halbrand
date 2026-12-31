@@ -397,7 +397,14 @@ def test_what_else_the_page_on_versions_says() -> None:
     worst = max(r["worse"] for r in nothing), max(r["better"] for r in nothing)
     assert f"{worst[0]}% false WORSE or {worst[1]}% false BETTER" in text
     at_margin = max(r["no_worse"] for r in results if r["change"] == -r["margin"])
-    assert f"a true loss of the margin NO WORSE more than {at_margin}% of the time" in text
+    assert f"at most {at_margin}% of the studies of each kind said NO WORSE" in text
+    in_tables = [
+        r
+        for r in results
+        if r["runs"] in ("one run", "three runs") and (r["solved"], r["margin"]) == ("85 in 100", 5)
+    ]
+    wrong = max(r["no_worse"] for r in in_tables if r["change"] < 0)
+    assert f"At most {wrong}% were a wrong NO WORSE." in text
     assert f"in at least {min(r['coverage'] for r in results)}% of each kind" in text
     kind = {"solved": "85 in 100", "change": -10.0, "margin": 5.0, "tasks": 100}
     lost, all_there = (
@@ -430,7 +437,8 @@ def test_what_else_the_page_on_versions_says() -> None:
 def test_the_number_of_tasks_that_a_report_asks_for() -> None:
     needed = measured("diff_check/needed")
     solved = "one run, solved 85 in 100"
-    rows = table("method-diff", "**The second number is only as good as the change you see.**")
+    above = "**The number for the change that you see is only as good as that change.**"
+    rows = table("method-diff", above)
     assert len(rows) == 7
     for row in rows:
         tasks, loss, gave_it, asked, showed = row.values()
