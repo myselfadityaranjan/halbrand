@@ -1103,10 +1103,10 @@ fn sub_agents_of_claude_code_have_no_span_of_their_own() {
         counted(&[marked.clone(), own]),
         (vec!["1 Edit edit".to_owned()], 1)
     );
-    // In another program, tools of these names start nothing.
+    // In another program, tools of these names start nothing, and the attribute can mean anything.
     let other = [
         agent(1, 0, (0, 9)),
-        call(2, 1, (1, 4), "Task", json!({})),
+        call(2, 1, (1, 4), "Task", json!({"agent_id": "a1"})),
         call(3, 2, (2, 3), "a", json!({})),
     ];
     assert_eq!(steps_of(&only(&export(&other))), ["1 Task", "2 a"]);
@@ -1837,6 +1837,7 @@ fn operations_that_nobody_knows_are_named_once() {
         "extract",
         "execute_event_loop_cycle",
         "execute_task",
+        "execute_method",
         "execute_hook",
         "chain",
         "parser",

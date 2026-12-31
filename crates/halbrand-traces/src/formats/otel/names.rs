@@ -184,8 +184,9 @@ pub(super) const AGENTS: &[(Sign, Agent, &str)] = &[
     ),
 ];
 
-/// An attribute that only the calls of a subagent have.
-pub(super) const OF_SUBAGENT: &[Name] = &[("agent_id", CLAUDE_CODE)];
+/// Calls that a subagent made if they have this attribute.
+pub(super) const OF_SUBAGENT: &[(Sign, &str, &str)] =
+    &[(Sign::Span("claude_code.tool"), "agent_id", CLAUDE_CODE)];
 /// An attribute that only the traces of subagents have, if these have traces of their own.
 pub(super) const TRACE_OF_SUBAGENT: &[Name] = &[(
     "lmnr.association.properties.metadata.delegate.parent_trace_id",
@@ -222,6 +223,7 @@ pub(super) const OPERATIONS: &[Name] = &[
     ("extract", AI_SDK),
     ("execute_event_loop_cycle", STRANDS),
     ("execute_task", CREWAI),
+    ("execute_method", CREWAI),
     ("execute_hook", COPILOT),
     ("chain", LANGSMITH),
     ("parser", LANGSMITH),

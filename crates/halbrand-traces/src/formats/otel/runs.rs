@@ -101,6 +101,7 @@ impl<'a> Role<'a> {
         if is_named(NO_TOOL_CALLS, span.name) || tool.is_some_and(|tool| is_named(NO_TOOLS, tool)) {
             return Self::Other;
         }
+        let mut marked = OF_SUBAGENT.iter();
         let mut starting = STARTS_SUBAGENT.iter();
         let is_over_mcp = shows_any(MCP_CALLS);
         Self::Call(Call {
@@ -115,7 +116,8 @@ impl<'a> Role<'a> {
             } else {
                 Repeats::IfSameCall
             },
-            is_of_subagent: span.first(OF_SUBAGENT).is_some(),
+            is_of_subagent: marked
+                .any(|(sign, mark, _)| span.shows(*sign) && span.text(mark).is_some()),
             is_of_server: is_over_mcp && span.is_of_server,
             starts_subagent: starting.any(|(sign, tools, _)| {
                 span.shows(*sign) && tool.is_some_and(|tool| tools.contains(&tool))
