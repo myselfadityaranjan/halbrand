@@ -168,15 +168,13 @@ impl<'a> Question<'a> {
         }
     }
 
-    /// The same question for all versions. If it is about two of one harness, only that one is left.
+    /// The same question for all versions.
     pub fn in_all_versions(&self) -> Self {
         let places = self.places.iter().map(|place| Place {
             versions: Versions::All,
             ..place.clone()
         });
-        let mut whole = Self::new(self.agents, places);
-        whole.places.dedup();
-        whole
+        Self::new(self.agents, places)
     }
 
     /// The runs of both agents in each place.
