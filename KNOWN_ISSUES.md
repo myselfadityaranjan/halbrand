@@ -8,40 +8,43 @@ All results on real traces come from one public set: about 4,500 readable runs o
 
 ## Reading traces
 
-- **Most formats were never tried on files from real runs.** We tried only mini-swe-agent 1 and OpenHands (lists of messages, and its first event log) on published traces. We wrote the import of the others from source code and documentation. It may refuse a real file or read it wrongly. If this happens to you, please [tell us](https://github.com/myselfadityaranjan/halbrand/issues/new/choose).
+- **Most formats were never tried on files from real runs.** We tried only mini-swe-agent 1 and OpenHands (lists of messages, and its first event log) on published traces. We wrote the import of the others from source code and documentation. It may refuse a real file or read it wrongly. We had no `.eval` file that Inspect itself wrote, and no traces of OpenTelemetry from any program. If this happens to you, please [tell us](https://github.com/myselfadityaranjan/halbrand/issues/new/choose).
 - **An import knows six actions only:** `read`, `search`, `edit`, `run`, `test` and `other`. For other actions, [build the study from your own records](docs/data-contract.md).
 - **Some published OpenHands runs do not say what the agent did.** Every action in them is recorded as `Action: unknown`. Halbrand refuses these files. In the public set, this is one of the five agents in OpenHands, with 489 traces.
 - **The work of subagents is not read.** Only the call that started them counts. We know this from the code.
+- **The names in traces of OpenTelemetry still change.** If a new version of a program gives its spans other names, Halbrand refuses the file or misses some calls. The import lists operations that it does not know, but it does not notice new names in other places. We know this from the code.
+- **In OpenTelemetry, an agent that called no tool counts as a failed run.** Halbrand cannot tell it from an agent whose calls have names that it does not know.
+- **In OpenTelemetry, some failures of the model's service go unnoticed.** Pydantic AI has one name for every HTTP error, and OpenInference names no error for the OpenAI Agents SDK. These runs count as complete. The import warns that their traces do not say how the run ended. We know this from the code.
+- **In OpenTelemetry, other programs can add calls.** If a program that the agent starts sends its spans into the trace of the agent, its calls count as calls of the agent. The import warns about them.
+- **In OpenTelemetry, a handoff counts as a call without arguments.** The import can warn about it, although nothing is missing.
 - **Some tests count as `run`.** Halbrand knows the usual commands, such as `pytest` and `npm test`. It does not know what your own script does, such as `./run_tests.sh` or `python test_foo.py`.
 - **A single run of more than 512 MB is refused.** So is a smaller file with many millions of tiny values.
-- **A few files need much memory.** A file of 80 MB with 40 million numbers took 3.9 GB. An import of one file with a million runs took 4.8 GB.
+- **A few files need much memory.** A file of 38 MB with 4.8 million small objects took 3.4 GB. An import of one file with a million runs took 5.3 GB.
 - **Packed files are not read.** Halbrand names files that end in `.gz`. Unpack them first.
 - **`import --out` cannot be the top folder of another drive.** You see `Cross-device link`. Name a new folder on that drive, such as `--out /Volumes/data/study.hb`.
-- **`check` and `diff` read all traces each time.** For the 5,000 public runs (1.1 GB), `check` takes [about 10 seconds on 18 cores](docs/how-it-is-built.md#how-fast-it-is). If you import the traces first, `check` needs about a fifth less.
+- **`check` and `diff` read all traces each time.** For the 5,000 public runs (1.1 GB), `check` takes [about 6 seconds with 5 threads](docs/how-it-is-built.md#how-fast-it-is). If you import the traces first, `check` needs about a fifth less.
 
 ## Answers
 
 - **Few groups of related tasks settle little.** With 12 groups, `check` noticed a difference that exists in only one harness in 36 of 200 made-up studies. It never said NO. Use tasks from more groups.
 - **Uneven groups make uneven parts.** `plan` never splits a group. The public runs cover 500 tasks from 12 repositories, and one repository has 231 of them. Grouped by repository, 403 tasks went into the fit part and 9 into the test. Look at the table that `plan` prints before you train.
 - **The audit is strict.** It can say that no view passes, while a model still names most runs right. [The page on the audit](docs/feasibility.md#what-the-answer-means) says why. In the demo `nine-agents`, no view passes, and the model names 125 of 162 runs right and 3 wrong.
-- **The audit can stop before it is done.** This happens if hundreds of tasks share few keys. In a made-up study, it looked for the answer for each number of tasks from 0 to 300. After 50 seconds, it had 20 of these 301 answers. The others were `unresolved`, with a proved range for each. A higher `solver_work_limit` lets the audit search longer.
+- **The audit can stop before it is done.** This happens if hundreds of tasks share few keys. In a made-up study, it looked for the answer for each number of tasks from 0 to 300. After 5 seconds, it had done its fixed amount of work and had 24 of these 301 answers. The others were `unresolved`, with a proved range for each. A higher `solver_work_limit` lets the audit search longer.
 - **The audit's check with shuffled names depends on luck.** In a study with 8 pairs of runs, 47 of 400 seeds gave `bound_is_uninformative`, and the others did not. Do not change the seed to get another answer.
 - **A model often names nobody on coding traces.** A rule decides when a model may give a name. [The first study](studies/swe_bench_harness/README.md) tried 72 combinations of agents, view and cutoff. In 66 of them, this rule kept the model silent. The rule tries nine score limits, from 0.5 to 0.9. A finer search let more models give names, but then the model often named outsiders.
-- **A failed run can hide a good one in the test.** If an agent has a failed and a good run of the same task in the same harness, the audit counts the task and `test` does not. So `joint_task_success` can be too low if you repeat failed runs.
-- **An interval can be too narrow if a few groups always fail.** If a few groups are nearly always wrong and the others nearly always right, a 95% interval contains the truth in about 9 of 10 made-up studies. If the groups also differ much in size, it is about 8 of 10.
-- **`plan` can miss that the setup gives the agent away.** It always warned if a recorded field named the agent in every run. If the field did so in 9 of 10 runs, `plan` missed it in most made-up studies with 4 tasks, in 22% to 48% with 5 tasks, and in less than 3% with 10 tasks. These studies had 2 agents and 2 harnesses.
-- **`plan` can also warn without a reason.** If the setup had nothing to do with the agent, it still warned in up to 8% of made-up studies.
+- **An interval can be too narrow if a few groups nearly always fail.** We made up studies in which 1 in 30 to 1 in 5 groups are nearly always wrong, and the others nearly always right. A 95% interval should contain the truth in 95 of 100 studies. In the worst cases, with 12 to 30 groups, it did so in only 69. If the groups also differed much in size, it was 63.
+- **`plan` can miss that the setup gives the agent away.** It always warned if a recorded field named the agent in every run. If the field did so in 9 of 10 runs, `plan` missed it in about 80% of made-up studies with 4 tasks in `fit` and `selection`, in 24% to 44% with 5 tasks, and in less than 2% with 10 tasks. These studies had 2 agents and 2 harnesses.
+- **`plan` can also warn without a reason.** If the setup had nothing to do with the agent, it still warned in up to 11% of made-up studies with 4 or more tasks. With 2 or 3 tasks and many such fields, it warned much more often, because a field can then easily name every agent right by chance.
 - **The first study used older rules for shell commands.** Its [report](studies/swe_bench_harness/REPORT.md) gives other numbers than `check` does today. The conclusions are the same: what sets two models apart in one harness does not fully carry over to the other.
 
 ## Studies
 
-- **Name related tasks before the first plan.** If you record a `task_lineage` later, and it joins tasks that are already in different parts, every command refuses the study. Then you need a new study.
+- **Name related tasks before the first plan.** If you record a `task_lineage` later, and it joins tasks that are already in different parts, `plan`, `check`, `audit`, `fit` and `test` refuse the study. Then you need a new study.
 - **A field in `group_by` may be needed for every run.** If it differs between the runs of one task, record it for all of them before you plan.
 - **Model names must differ in more than upper and lower case.** This concerns `RunBundle.write_model` in Python. On most Macs and Windows PCs, `M` and `m` are one file, and reading the first one fails with a checksum error.
 - **A study from a newer version may not open.** If its tables have columns that your version does not know, the commands ask for the version that wrote it. `halbrand withdraw --delete` still works.
 - **Very large whole numbers in your own fields of `manifest.json` are rounded.** This happens to numbers with more than 64 bits. Store them as text.
 - **The report of an import can contain a word from a command.** If Halbrand does not know the program that a command starts, it keeps its name in `report/import.json`. In a broken command, this can be any word, even a password. Read this file before you share a study.
-- **`report --format md` prints names as they are.** A name can contain a link or a picture. Read the page before you post a report on someone else's study. `diff --markdown` is safe, because it prints names as code.
 - **Some network drives have no file locks.** There, let only one program change a study at a time. We know this from the code.
 - **Deleted data can stay on the drive.** Halbrand deletes the files. It cannot reach free space, snapshots or backups.
 
@@ -49,7 +52,7 @@ All results on real traces come from one public set: about 4,500 readable runs o
 
 - **Halbrand is not on PyPI, npm or crates.io.** [Install it from source](README.md).
 - **The comparison of a person with their own earlier sessions is experimental.** It exists as Python functions only, not as a command, and was tried only on made-up people. Read [Is it still the same person?](docs/continuity.md) first.
-- **`@halbrand/browser` is experimental.** Its automatic tests run in Node.js, not in a browser.
+- **`@halbrand/browser` is experimental.** It was tried in Chrome only, and touch and pen were simulated. Its [README](packages/halbrand-browser/README.md#limits) lists what it does not see.
 
 ## If you use version 0.1.0
 

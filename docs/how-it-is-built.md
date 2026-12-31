@@ -99,15 +99,15 @@ Nobody knows how well Halbrand works on other agents and harnesses. All real tra
 
 ## How fast it is
 
-We measured this with the traces of 5,000 public runs, 1.1 GB in all, on an Apple M5 Max:
+We measured this with the traces of 5,000 public runs, 1.1 GB in all, on an Apple M5 Max, with 5 threads:
 
-| Command | Processor time | Most memory |
-| --- | --- | --- |
-| `halbrand check` on the folder of traces | 48 seconds | 316 MB |
-| `halbrand import` | 10 seconds | 275 MB |
-| `halbrand check` on the imported study | 38 seconds | 201 MB |
+| Command | Time | Processor time | Most memory |
+| --- | --- | --- | --- |
+| `halbrand check` on the folder of traces | 6 seconds | 27 seconds | 270 MB |
+| `halbrand import` | 2 seconds | 6 seconds | 210 MB |
+| `halbrand check` on the imported study | 5 seconds | 22 seconds | 177 MB |
 
-The work is spread over all cores. So the first command took about 10 seconds on the 18 cores of this computer, while other programs were running too.
+Halbrand uses all cores of the computer. To leave some for other programs, set the environment variable `RAYON_NUM_THREADS`, for example to 5 as here.
 
 To time single parts, such as the replay of 10,000 events, run `cargo bench -p halbrand-silvertine`.
 

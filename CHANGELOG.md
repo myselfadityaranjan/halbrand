@@ -10,12 +10,15 @@ There was no version 0.2.
 
 - `halbrand check` reads a folder of traces and says whether the harness could explain the differences between your agents. The answer is YES, NO or CAN'T TELL. [How it works and how often it is wrong](docs/method-check.md).
 - `halbrand diff` compares the runs of an old and a new version of an agent. It says whether the new one is worse, and whether it acts differently. With `--markdown`, you can post the answer on a pull request. [How it works and how often it is wrong](docs/method-diff.md).
-- Both have exit codes for [checks in CI](docs/pipelines.md).
+- Both count [related tasks](docs/import.md#groups-of-related-tasks), such as those of one repository, only once if you name their groups.
+- If a harness was updated during a study, `check` shows [each version](docs/harness-check.md#versions-of-a-harness) in a row of its own.
+- Both have exit codes for [checks in CI](docs/pipelines.md). In a terminal, they show how far they are if they take longer than a second.
 
 **Your own traces**
 
-- `halbrand import` makes a study from a folder of traces. It reads OpenHands, mini-swe-agent, SWE-agent, Claude Code, Codex, Inspect, and the jobs of Harbor. For any other harness, there is [a small format that you can write yourself](docs/import.md#a-format-you-can-write-yourself).
+- `halbrand import` makes a study from a folder of traces. It reads OpenHands, mini-swe-agent, SWE-agent, Claude Code, Codex, Inspect, and the jobs of Harbor. It also reads [traces of OpenTelemetry](docs/import.md#traces-of-opentelemetry) in OTLP JSON, which many other programs can write. For any other harness, there is [a small format that you can write yourself](docs/import.md#a-format-you-can-write-yourself).
 - An import keeps the type and order of the actions, and the score and cost of each run. It keeps no messages, no code and no arguments of commands.
+- An import warns about what could mislead you, such as traces that do not say how their run ended, copies of a trace, or files that do not fit the layout.
 - If a trace uses a tool that Halbrand does not know, the import stops and asks what the tool does. `--list-tools` and `--tools` let you answer in a file.
 
 **Studies**
@@ -27,6 +30,7 @@ There was no version 0.2.
 - Every command prints one readable screen. `--json` prints [the full report](docs/reports.md).
 - `halbrand demo` shows a YES and a NO on made-up agents. `halbrand demo --traces` writes made-up traces to try the commands on.
 - Cutoffs can be counted in steps, for traces without times.
+- `@halbrand/browser` records a whole page with `recordPage()`, and sends the events with `sendBatches()` until your server has them. Input with a pen has a mode of its own. [Record in the browser](docs/browser.md).
 - Python has a type for every report, and exact errors such as `NotReadyError`. [Using Halbrand from Python](docs/python.md).
 - [The Rust library `halbrand`](docs/rust.md) has every command.
 - There is a first [study on real traces](studies/swe_bench_harness/REPORT.md).
@@ -74,6 +78,7 @@ Each of these could make a result of 0.1.0 wrong.
 - Confidence intervals were too narrow if there were few groups of related tasks.
 - Related tasks could end up in both training and test.
 - Nothing said how often the test set was opened. Every opening is now recorded.
+- If a run of a task failed, the whole block counted as failed in the test, even if a repeat of the same run got its right name.
 
 **Studies**
 

@@ -487,9 +487,9 @@ def grouped_interval(groups: list[tuple[int, int]], alpha: float = 0.05) -> Grou
     """An interval for a share, from the (successes, trials) of each group of related trials.
 
     It holds the truth about as often as it says, with few groups and with groups of different
-    sizes. The exception is a share that a few hopeless groups among perfect ones decide. There a
-    95% interval holds in about 9 of 10 studies, and in 8 of 10 if the sizes differ a lot too. It
-    has width even when every trial is a success. `effective_trials` is the number of unrelated
+    sizes. The exception is a share that a few hopeless groups among nearly perfect ones decide.
+    There a 95% interval can hold in as few as 7 of 10 studies, or 6 of 10 if the sizes differ a
+    lot too. It has width even when every trial is a success. `effective_trials` is the number of unrelated
     trials that would say as much.
 
     >>> import halbrand as hb
