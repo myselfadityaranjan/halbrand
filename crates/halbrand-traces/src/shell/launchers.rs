@@ -234,50 +234,83 @@ const CONTAINER_VALUES: Words = &[
     "-w",
     "--add-host",
     "--annotation",
+    "--ansi",
     "--attach",
+    "--blkio-weight",
+    "--blkio-weight-device",
     "--cap-add",
     "--cap-drop",
+    "--cgroup-parent",
     "--cgroupns",
     "--cidfile",
     "--config",
     "--context",
+    "--cpu-period",
+    "--cpu-quota",
+    "--cpu-rt-period",
+    "--cpu-rt-runtime",
     "--cpu-shares",
     "--cpus",
     "--cpuset-cpus",
+    "--cpuset-mems",
     "--detach-keys",
     "--device",
+    "--device-cgroup-rule",
+    "--device-read-bps",
+    "--device-read-iops",
+    "--device-write-bps",
+    "--device-write-iops",
     "--dns",
+    "--dns-opt",
+    "--dns-option",
+    "--dns-search",
+    "--domainname",
     "--entrypoint",
     "--env",
     "--env-file",
+    "--env-from-file",
     "--expose",
     "--file",
     "--gpus",
     "--group-add",
     "--health-cmd",
+    "--health-interval",
+    "--health-retries",
+    "--health-start-interval",
+    "--health-start-period",
+    "--health-timeout",
     "--host",
     "--hostname",
     "--index",
     "--ip",
+    "--ip6",
     "--ipc",
+    "--isolation",
     "--label",
     "--label-file",
     "--link",
+    "--link-local-ip",
     "--log-driver",
     "--log-level",
     "--log-opt",
+    "--mac-address",
     "--memory",
+    "--memory-reservation",
     "--memory-swap",
+    "--memory-swappiness",
     "--mount",
     "--name",
     "--net",
+    "--net-alias",
     "--network",
     "--network-alias",
     "--oom-score-adj",
+    "--parallel",
     "--pid",
     "--pids-limit",
     "--platform",
     "--profile",
+    "--progress",
     "--project-directory",
     "--project-name",
     "--publish",
@@ -290,12 +323,16 @@ const CONTAINER_VALUES: Words = &[
     "--stop-timeout",
     "--storage-opt",
     "--sysctl",
+    "--tlscacert",
+    "--tlscert",
+    "--tlskey",
     "--tmpfs",
     "--ulimit",
     "--user",
     "--userns",
     "--uts",
     "--volume",
+    "--volume-driver",
     "--volumes-from",
     "--workdir",
 ];
@@ -425,9 +462,8 @@ fn after_name(arguments: &[String], values: Words) -> Option<Inside<'_>> {
     }
 }
 
-/// The script in one of these options or in `-c`, which can also be the last of several letters. One
-/// other word can stand before it, such as the name of a user. What follows a second one belongs to
-/// another program.
+/// The script in one of these options or in `-c`. One other word can stand before it, such as the
+/// name of a user. What follows a second one belongs to another program.
 fn option(arguments: &[String], names: Words, values: Words) -> Option<Inside<'static>> {
     let mut words = arguments;
     let mut others = 0;
@@ -440,9 +476,11 @@ fn option(arguments: &[String], names: Words, values: Words) -> Option<Inside<'s
             }
             continue;
         }
-        let letters = word.strip_prefix('-').unwrap_or_default();
-        let is_c = letters.ends_with('c') && letters.chars().all(|c| c.is_ascii_alphabetic());
-        if is_c || names.contains(&word.as_str()) {
+        let behind = behind_c(word, values);
+        if let Some(text) = behind.filter(|text| !text.is_empty()) {
+            return Some(Inside::Script(text.to_owned()));
+        }
+        if behind.is_some() || names.contains(&word.as_str()) {
             return script(rest.get(..1)?);
         }
         let value = word
@@ -454,6 +492,14 @@ fn option(arguments: &[String], names: Words, values: Words) -> Option<Inside<'s
         words = &rest[usize::from(takes_next(word, values)).min(rest.len())..];
     }
     None
+}
+
+/// What stands directly behind the option `-c` in a word such as `-c`, `-lc` or `-cpytest`. The
+/// letters before it are options without a value.
+fn behind_c(word: &str, values: Words) -> Option<&str> {
+    let (before, behind) = word.strip_prefix('-')?.split_once('c')?;
+    let is_flag = |c: char| c.is_ascii_alphabetic() && !values.contains(&&*format!("-{c}"));
+    before.chars().all(is_flag).then_some(behind)
 }
 
 /// `exec` or `run`, and what follows it.
