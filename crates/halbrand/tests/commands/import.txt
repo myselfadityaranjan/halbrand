@@ -263,6 +263,7 @@ Imported 2 tasks into mixed.hb
   Harness  Agent  Traces  Unreadable  Missing
   editor   alpha       2           0        0
   editor   beta        1           1        0
+  editor   gamma       1           0        1
 
 These traces cannot be read. They stay in the study as failed runs:
   1 x editor/beta: not valid JSON
@@ -277,12 +278,27 @@ Could the harness explain the differences between these agents?
 
 CAN'T TELL. These agents have completed runs in only one shared harness, so nothing shows
 whether a difference holds elsewhere.
-  Agents         Harness
-  alpha vs beta  editor
+  Agents          Harness
+  alpha vs beta   editor
+  alpha vs gamma  editor
+  beta vs gamma   editor
   -> Say which harness the comparison is about, or run both agents in a second one.
 
 1 trace cannot be read; --json says why. 1 file in mixed was ignored, because it is not a trace
 or does not fit the layout: notes.txt. Nothing was written. To keep these runs as a study, use
 halbrand import.
+[exit 4]
+
+$ halbrand check mixed --agents alpha,gamma
+Could the harness explain the differences between these agents?
+
+CAN'T TELL. These agents have completed runs in only one shared harness, so nothing shows
+whether a difference holds elsewhere.
+  Agents          Harness
+  alpha vs gamma  editor
+  -> Say which harness the comparison is about, or run both agents in a second one.
+
+1 file in mixed was ignored, because it is not a trace or does not fit the layout: notes.txt.
+Nothing was written. To keep these runs as a study, use halbrand import.
 [exit 4]
 

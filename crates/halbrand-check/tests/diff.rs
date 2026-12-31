@@ -1227,6 +1227,18 @@ fn large_numbers_are_short_enough_for_a_line() {
     ] {
         assert!(text.contains(shown), "{text}");
     }
+    // The short form starts at a billion.
+    large
+        .old
+        .iter_mut()
+        .for_each(|run| run.cost_usd = Some(999_999_990.0));
+    large
+        .new
+        .iter_mut()
+        .for_each(|run| run.cost_usd = Some(1e9));
+    let text = self::text(large.clone());
+    let cost = "Cost $999999990.00 $1.000e9 +$10.00 (+$10.00 to +$10.00)";
+    assert!(text.contains(cost), "{text}");
     // Two tasks are too few to say anything about a loss of a twentieth of the range.
     large.old.truncate(2);
     large.new.truncate(2);
